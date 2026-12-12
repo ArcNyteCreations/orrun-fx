@@ -352,21 +352,73 @@ class MuscleField:
         keep = simplify_chain_indices(resample_path(path, t), r, self.tolerance)
         return t[keep]
 
-    def at_pose(self, world: np.ndarray | None = None, activations: dict[str, float] | None = None) -> PosedField:
-        sk = self.ch.skeleton
+    def bone_rows(self, world: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Posed bone round cones: ends a, b (N, 3) and radii (N, 2)."""
+        if not hasattr(self, "_m_j"):
+            self._prepare()
+        world = self.rest_world if world is None else np.asarray(world, np.float64)
+        skin = np.einsum("jab,jbc->jac", world, np.linalg.inv(self.ch.skeleton.bind))
+        ba = np.einsum("nab,nb->na", skin[self._b_j], self._b_a)[:, :3]
+        bb = np.einsum("nab,nb->na", skin[self._b_j], self._b_b)[:, :3]
+        return ba, bb, self._b_r
+
+    def kinematic_knots(self, world: np.ndarray | None = None) -> np.ndarray:
+        """Where each muscle's round-cone ends sit when the muscle follows its path exactly
+        (no simulation): (M, T, 3). Padding knots (muscles with fewer cones) repeat the end."""
+        if not hasattr(self, "_m_j"):
+            self._prepare()
+        world = self.rest_world if world is None else np.asarray(world, np.float64)
+        M = len(self.ch.muscles)
+        path = np.einsum("mkab,mkb->mka", world[self._m_j], self._m_off)[..., :3]  # (M, K, 3)
+        seg = np.linalg.norm(np.diff(path, axis=1), axis=2)
+        L = seg.sum(1)
+        cum = np.concatenate([np.zeros((M, 1)), np.cumsum(seg, 1)], 1) / np.maximum(L, 1e-12)[:, None]
+        t = self._m_t
+        Kseg = path.shape[1] - 1
+        idx = np.clip((cum[:, None, :] <= t[:, :, None]).sum(2) - 1, 0, max(Kseg - 1, 0))
+        idx = np.minimum(idx, np.maximum(self._m_n - 2, 0)[:, None])
+        rows = np.arange(M)[:, None]
+        c0, c1 = cum[rows, idx], cum[rows, idx + 1]
+        f = np.clip((t - c0) / np.maximum(c1 - c0, 1e-15), 0.0, 1.0)
+        return path[rows, idx] + f[..., None] * (path[rows, idx + 1] - path[rows, idx])
+
+    def knot_valid(self) -> np.ndarray:
+        """(M, T) True for real knots, False for padding."""
+        if not hasattr(self, "_m_j"):
+            self._prepare()
+        v = self._m_valid
+        return np.c_[v, np.ones((len(v), 1), bool)] if len(v) else np.zeros((0, 1), bool)
+
+    def drawn_volume(self, knots: np.ndarray, radii: np.ndarray) -> np.ndarray:
+        """Volume of each muscle's chain of truncated cones (M,), padding segments ignored."""
+        h = np.linalg.norm(np.diff(knots, axis=1), axis=2)
+        ra, rb = radii[:, :-1], radii[:, 1:]
+        v = np.pi * h * (ra * ra + ra * rb + rb * rb) / 3.0
+        return np.where(self._m_valid, v, 0.0).sum(1)
+
+    def at_pose(
+        self,
+        world: np.ndarray | None = None,
+        activations: dict[str, float] | None = None,
+        knots: np.ndarray | None = None,
+    ) -> PosedField:
+        """The posed field. ``knots`` (M, T, 3): simulated round-cone ends (A2's muscle rod
+        solver) in place of the kinematic path; the radii then keep each muscle's drawn
+        volume (its chain of cones) equal to the rest pose's."""
         world = self.rest_world if world is None else np.asarray(world, np.float64)
         activations = activations or {}
         if not hasattr(self, "_m_j"):
             self._prepare()
         ms = self.ch.muscles
-        # bones ride their joint's skinning matrix
-        skin = np.einsum("jab,jbc->jac", world, np.linalg.inv(sk.bind))
-        ba = np.einsum("nab,nb->na", skin[self._b_j], self._b_a)[:, :3]
-        bb = np.einsum("nab,nb->na", skin[self._b_j], self._b_b)[:, :3]
+        ba, bb, _ = self.bone_rows(world)
         # organs ride their joint's world matrix
         op = np.einsum("nab,nb->na", world[self._o_j], self._o_p)[:, :3] if len(self._o_j) else np.zeros((0, 3))
         # muscles
         M = len(ms)
+        if knots is not None:
+            pts = np.asarray(knots, np.float64).reshape(M, -1, 3)
+            L = np.where(self._m_valid, np.linalg.norm(np.diff(pts, axis=1), axis=2), 0.0).sum(1)
+            return self._finish(ba, bb, op, pts, L, activations, drawn=True)
         path = np.einsum("mkab,mkb->mka", world[self._m_j], self._m_off)[..., :3]  # (M, K, 3)
         seg = np.linalg.norm(np.diff(path, axis=1), axis=2)  # padded segments have length 0
         L = seg.sum(1)
@@ -382,6 +434,11 @@ class MuscleField:
         c0, c1 = cum[rows, idx], cum[rows, idx + 1]
         f = np.clip((t - c0) / np.maximum(c1 - c0, 1e-15), 0.0, 1.0)
         pts = path[rows, idx] + f[..., None] * (path[rows, idx + 1] - path[rows, idx])  # (M, T, 3)
+        return self._finish(ba, bb, op, pts, L, activations)
+
+    def _finish(self, ba, bb, op, pts, L, activations, drawn: bool = False) -> PosedField:
+        ms = self.ch.muscles
+        M = len(ms)
         act = (
             np.array([float(np.clip(activations.get(m.name, 0.0), 0.0, 1.0)) for m in ms])
             if activations
@@ -396,6 +453,16 @@ class MuscleField:
         r_t = rT * gT * np.maximum(1.0 + x[:, None] * wT, MIN_RADIUS_SCALE)  # (M, T)
         r_s = r * np.maximum(1.0 + x[:, None] * wS, MIN_RADIUS_SCALE)
         vol = np.pi * L * _trapz_rows(r_s * r_s)
+        if drawn and M:
+            # simulated knots are not spread like the kinematic ones: scale the radii so the
+            # drawn chain keeps the rest chain's volume
+            if not hasattr(self, "_m_Vdrawn"):
+                rest = self.at_pose(self.rest_world)
+                self._m_Vdrawn = self.drawn_volume(rest.knots, rest.knot_radii)
+            vd = self.drawn_volume(pts, r_t)
+            scale = np.sqrt(self._m_Vdrawn / np.maximum(vd, 1e-18))
+            r_t = r_t * scale[:, None]
+            vol = self.drawn_volume(pts, r_t)
         T_len = self._m_tf * self._m_L0
         belly = (L - T_len) / np.maximum(self._m_L0 - T_len, 1e-9)
         rscale = _profile_peak(r_t, self._m_valid) / np.maximum(_profile_peak(rT, self._m_valid), 1e-12)
@@ -412,7 +479,15 @@ class MuscleField:
         rb = np.concatenate([self._b_r[:, 1], self._o_rb, r_t[:, 1:][v]])
         ks = np.concatenate([np.full(len(ba), BONE_K), self._o_k, self._m_k])
         return PosedField(
-            a.reshape(-1, 3), b.reshape(-1, 3), ra, rb, ks, self._b_owner + self._o_owner + self._m_owner, states
+            a.reshape(-1, 3),
+            b.reshape(-1, 3),
+            ra,
+            rb,
+            ks,
+            self._b_owner + self._o_owner + self._m_owner,
+            states,
+            pts,
+            r_t,
         )
 
 
@@ -466,6 +541,8 @@ class PosedField:
     k: np.ndarray  # (M,) smooth-union radius with everything before the row
     owner: list[str]  # muscle name or "bone:<joint>" per row
     muscles: dict[str, MuscleState]
+    knots: np.ndarray | None = None  # (M, T, 3) round-cone ends of each muscle
+    knot_radii: np.ndarray | None = None  # (M, T)
 
     def primitives(self) -> dict:
         """The rows as flat arrays, for GPU kernels: d = +inf; for each row, d = smin(d, round_cone, k)."""
