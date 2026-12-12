@@ -64,6 +64,11 @@ ROLES = (
     "neck",
     "finger",
     "toe",
+    "tail",  # tail segment
+    "wing",  # wing arm joint (shoulder to wrist of a wing)
+    "digit",  # finger, claw or wing finger of a creature
+    "jaw",
+    "tentacle",  # segment of a boneless (hydrostat) limb
     "other",
 )
 
