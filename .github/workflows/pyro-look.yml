@@ -16,7 +16,7 @@ on:
         description: Voxel detail (2 = voxels half the preset's size, about 8x the work)
         default: "2"
       frames:
-        description: Frames to render, space separated (multiples of 4; the sim writes every 4th frame)
+        description: Frames to render, space separated (the sim writes only these)
         default: "8 24 48 72"
       render_minutes:
         description: Expected minutes for sim + render (over 30 waits for the local 4090 when it is busy)
@@ -160,7 +160,7 @@ jobs:
       - name: Simulate smoke and fire (CUDA)
         run: |
           last=$(echo $FRAMES | tr ' ' '\n' | sort -n | tail -n1)
-          time "$VPY" examples/pyro_look/pyro_sim.py --presets $PRESETS --detail "$DETAIL" --end "$last" --every 4 --out out/pyro --device cuda:0 2>&1 | grep -v "^Module"
+          time "$VPY" examples/pyro_look/pyro_sim.py --presets $PRESETS --detail "$DETAIL" --end "$last" --frames $FRAMES --out out/pyro --device cuda:0 2>&1 | grep -v "^Module"
       - name: Render (Cycles, OptiX)
         run: |
           mkdir -p out/renders

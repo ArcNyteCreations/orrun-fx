@@ -25,6 +25,7 @@ def main(argv=None) -> int:
     p.add_argument("--detail", type=float, default=2.0)
     p.add_argument("--end", type=int, default=72)
     p.add_argument("--every", type=int, default=12)
+    p.add_argument("--frames", type=int, nargs="+", help="write only these frames (VDB writing is slow at detail 2)")
     p.add_argument("--out", default="out/pyro")
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--no-crate", action="store_true")
@@ -42,7 +43,7 @@ def main(argv=None) -> int:
                             half_extents=[side, side, side], density=400.0)
             e.set_coupling(source="rigid", target="gas", mode="lagged")
         t = time.time()
-        r = e.export_gas_sequence(folder=f"{a.out}/{preset}", end=a.end, every=a.every)
+        r = e.export_gas_sequence(folder=f"{a.out}/{preset}", end=a.end, every=a.every, frames=a.frames)
         stats = e.get_scene_stats()
         report[preset] = {"seconds": round(time.time() - t, 1), "frames": r["frames"], "stats": stats}
         print(f"{preset}: {a.end} frames in {report[preset]['seconds']} s -> {r['folder']}", flush=True)
