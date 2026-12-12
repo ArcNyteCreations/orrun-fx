@@ -766,7 +766,7 @@ class ZozoClothSolver:
     def _stacked_garments(self, garments: list[Garment]) -> dict:
         """Each garment meshed and placed, higher layers pushed out clear of the lower ones."""
         check_layers(garments)
-        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks) for g in garments}
+        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
         obstacles = [(frames[0], tris) for _, frames, tris, _ in self.bodies.values()]
         for box in self.colliders.values():
             m = self._pose_matrix(box, 0.0)
@@ -778,7 +778,7 @@ class ZozoClothSolver:
         return meshes
 
     def _add_garment(self, app, zs, g: Garment, start: int, gm=None) -> int:
-        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks)
+        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         flat = np.zeros_like(gm.positions)
         offs = list(gm.panel_offset) + [len(gm.rest)]
         for i, p in enumerate(g.panels):

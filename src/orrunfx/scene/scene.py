@@ -190,6 +190,30 @@ class Seam:
     b_edge: int
     reverse: bool = True
     stiffness: float = 2.0e3  # N/m per seam point while sewing
+    # how the seam is stitched, seen and rendered: None = a plain seam; else {"style": a preset of
+    # orrunfx.cloth.stitching.STITCH_STYLES (thread, twine, leather_cord, wire, ...), plus overrides:
+    # color [r, g, b], diameter, spacing, pattern, inset, gap (m), emission}
+    stitch: dict | None = None
+
+
+@dataclass
+class Fastener:
+    """A rivet, grommet, stud or spike on a garment panel, at pattern point (``u``, ``v``) of ``panel``.
+
+    ``style`` picks a preset of ``orrunfx.cloth.stitching.FASTENER_STYLES`` (its metal, colour, size and
+    shape); ``diameter`` (m) and ``color`` override it. A grommet punches its own hole through the panel,
+    for a cord to lace through. ``to`` (panel, u, v) rivets a second layer there: the two points are
+    joined like a tack."""
+
+    name: str
+    kind: str = "rivet"  # rivet | grommet | stud | spike
+    panel: str = ""
+    u: float = 0.0
+    v: float = 0.0
+    style: str = ""  # "" = the kind's default style
+    diameter: float = 0.0  # 0 = the style's
+    color: tuple[float, float, float] | None = None
+    to: tuple[str, float, float] | None = None
 
 
 @dataclass
@@ -228,6 +252,7 @@ class Garment:
     # cloth thickness the contact keeps around this garment [m] (ZOZO's contact offset): stacked layers
     # sit this far apart, as thick wool over a shirt does. 0: the solver's thin default
     contact_offset: float = 0.0
+    fasteners: list[Fastener] = field(default_factory=list)  # rivets, grommets, studs, spikes
 
 
 @dataclass
@@ -738,11 +763,20 @@ def panel_from_dict(d: dict) -> Panel:
     return Panel(**{k: (v if k in lists else _tup(v)) for k, v in d.items()})
 
 
+def fastener_from_dict(d: dict) -> Fastener:
+    d = dict(d)
+    for k in ("color", "to"):
+        if d.get(k) is not None:
+            d[k] = tuple(d[k])
+    return Fastener(**d)
+
+
 def garment_from_dict(d: dict) -> Garment:
     d = dict(d)
     d["panels"] = [p if isinstance(p, Panel) else panel_from_dict(p) for p in d.get("panels", [])]
     d["seams"] = [s if isinstance(s, Seam) else Seam(**s) for s in d.get("seams", [])]
     d["tacks"] = [t if isinstance(t, Tack) else Tack(**t) for t in d.get("tacks", [])]
+    d["fasteners"] = [f if isinstance(f, Fastener) else fastener_from_dict(f) for f in d.get("fasteners", [])]
     return Garment(**d)
 
 

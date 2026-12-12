@@ -469,7 +469,7 @@ class ClothSolver:
         from .cloth_zozo import body_frames
 
         check_layers(garments)
-        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks) for g in garments}
+        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
         obstacles = []
         for mc in scene.mesh_colliders:
             if mc.solver == self.name:
@@ -488,7 +488,7 @@ class ClothSolver:
     def _add_garment(self, b, g: Garment, gm=None) -> None:
         if g.pressure:
             raise ValueError(f"garment {g.name!r}: inflation pressure needs the zozo cloth backend")
-        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks)
+        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         if g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
             # VBD's rest shape is fixed at build: the garment starts already shrunk (ZOZO shrinks it while sewing)
             gm.rest = gm.rest * np.array([g.shrink_weft, g.shrink_warp])
