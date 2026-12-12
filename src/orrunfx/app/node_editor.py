@@ -63,6 +63,9 @@ class NodeItem(QGraphicsItem):
     def set_status(self, status: dict) -> None:
         self.status = status or {}
         tip = self.node.get("help") or self.node["title"]
+        if self.outdated:
+            tip = (f"Version {self.node['version']} of this node; version {self.node['latest_version']} is "
+                   f"available (select it and press Upgrade in Properties)\n\n{tip}")
         if self.status.get("error"):
             tip = f"⚠ {self.status['error']}\n\n{tip}"
         elif self.status.get("upstream_error"):
@@ -228,6 +231,18 @@ class NodeItem(QGraphicsItem):
             p.drawEllipse(QPointF(x, y), 6, 6)
             p.drawLine(QPointF(x, y), QPointF(x, y - 3.8))
             p.drawLine(QPointF(x, y), QPointF(x + 2.8, y + 1.2))
+            x -= 17
+        if self.outdated:  # an older node version: "v1" in amber until the artist upgrades it
+            p.setPen(QColor(TOKENS["state.warning"]))
+            f = p.font()
+            f.setPointSizeF(max(6.0, f.pointSizeF() * 0.8))
+            f.setBold(True)
+            p.setFont(f)
+            p.drawText(QRectF(x - 14, 0, 24, HEADER_H), Qt.AlignCenter, f"v{self.node.get('version', 1)}")
+
+    @property
+    def outdated(self) -> bool:
+        return self.node.get("version", 1) < self.node.get("latest_version", 1)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionHasChanged:

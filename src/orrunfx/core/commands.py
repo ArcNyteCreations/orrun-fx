@@ -1168,6 +1168,14 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
         raise CommandError(f"no node {name!r}; nodes are {sorted(self.scene.graph['nodes'])}")
 
     @_guarded(mutates=True)
+    def upgrade_node(self, node: str) -> dict:
+        """Move a node to the newest version of its type. Nodes keep the version they were made with, so
+        an old scene behaves as it did; get_node shows version and latest_version. One undo step."""
+        got: list = []
+        self._edit(f"upgrade {node}", lambda g: got.extend(g.upgrade_node(node)))
+        return {"node": node, "from_version": got[0], "version": got[1], "params": self.get_node(node)["params"]}
+
+    @_guarded(mutates=True)
     def set_node_param(self, name: str, param: str, value: Any) -> dict:
         """Set one parameter of a node. Only the nodes downstream of it recook."""
         self._edit(f"set {name}.{param}", lambda g: g.set_param(name, param, value))
@@ -1470,8 +1478,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
 
     @_guarded(mutates=False)
     def describe_scene(self) -> dict:
+        from ..scene import fileformat
+
         d = self.scene.to_dict()
         d["built"] = self.sim is not None
+        d["format_version"] = fileformat.FORMAT_VERSION
         return d
 
     @_guarded(mutates=False)
@@ -1496,12 +1507,18 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
             raise CommandError(f"could not read {p}: {e.strerror or e}") from None
         except (ValueError, RecursionError) as e:  # bad UTF-8, bad JSON, absurd nesting
             raise CommandError(f"{p.name} is not a valid scene file: {str(e)[:200]}") from None
-        scene = _check(scene_from_data, data)
+        notes: list[str] = []
+        scene = _check(scene_from_data, data, notes)
         self._adopt(scene)
         self._checkpoint(f"load {p.name}")
         self.scene = scene
         self._invalidate()
-        return self.describe_scene()
+        out = self.describe_scene()
+        out["upgraded"] = notes  # format migrations run on this file ([] when it was already current)
+        g = G.Graph(scene.graph) if scene.graph else None
+        out["outdated_nodes"] = [k for k, n in g.nodes.items()
+                                 if n.get("version", 1) < G.NODE_TYPES[n["type"]].version] if g else []
+        return out
 
     # -- running -------------------------------------------------------------------
     @_guarded(mutates=False)
@@ -1655,10 +1672,16 @@ def _path(path: Any) -> Path:
     return Path(path)
 
 
-def scene_from_data(data: Any) -> Scene:
-    """Build a Scene from untrusted JSON data (a file, an agent). Raises ValueError with the reason."""
+def scene_from_data(data: Any, notes: list | None = None) -> Scene:
+    """Build a Scene from untrusted JSON data (a file, an agent), migrating an older scene format first
+    (scene/fileformat.py). Raises ValueError with the reason; ``notes`` collects the migration steps."""
+    from ..scene import fileformat
+
     if not isinstance(data, dict):
         raise ValueError("a scene file holds a JSON object")
+    data, done = fileformat.migrate(data)
+    if notes is not None:
+        notes.extend(done)
     try:
         scene = Scene.from_dict(data)
     except (TypeError, KeyError, AttributeError, ValueError) as e:
@@ -1725,7 +1748,7 @@ COMMANDS = [
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
-    "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle",
+    "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",

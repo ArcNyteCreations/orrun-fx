@@ -72,7 +72,8 @@ from .widgets import Area, AreaHeader, EditorFocus, PropPanel, icon_button, join
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
-ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation")
+ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
+                 "move_handle", "upgrade_node")
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 
 
@@ -3139,23 +3140,45 @@ class MainWindow(QMainWindow):
     def _spec(self, kind: str, owner: str, key: str) -> P.ParamSpec | None:
         if owner.startswith(NODE_OWNER):
             node = self.engine.scene.graph["nodes"].get(owner[len(NODE_OWNER):])
-            return G.NODE_TYPES[node["type"]].params.get(key) if node else None
+            return G.type_for(node).params.get(key) if node else None
         return P.spec(kind, key)
 
     def _fill_node_params(self, node_id: str) -> None:
         node = self.engine.get_node(node_id)
-        t = G.NODE_TYPES[node["type"]]
+        t = G.type_for(node)
         self._title_row("nodetree", "text", node_id, t.label)
         about = QLabel(t.help)
         about.setObjectName("faint")
         about.setWordWrap(True)
         self.params_layout.addWidget(about)
+        if node.get("version", 1) < node.get("latest_version", 1):
+            self.params_layout.addWidget(self._upgrade_row(node_id, node["version"], node["latest_version"]))
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
             self.params_layout.addWidget(panel)
         self.params_layout.addStretch(1)
+
+    def _upgrade_row(self, node_id: str, version: int, latest: int) -> QWidget:
+        """An older node version: it behaves as when the scene was made until the artist upgrades it."""
+        row = QFrame()
+        row.setObjectName("upgradeRow")
+        row.setStyleSheet(f"QFrame#upgradeRow {{ border-left: 3px solid {TOKENS['state.warning']}; "
+                          f"background: {TOKENS['bg.raised']}; border-radius: 4px; }}")
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(8, 4, 4, 4)
+        lab = QLabel(f"Version {version} of this node. Version {latest} is available; the scene keeps "
+                     f"version {version}'s behaviour until you upgrade.")
+        lab.setWordWrap(True)
+        lay.addWidget(lab, 1)
+        b = QToolButton()
+        b.setObjectName("upgradeButton")
+        b.setText(f"Upgrade to {latest}")
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda: self._graph_edit("upgrade_node", node=node_id))
+        lay.addWidget(b)
+        return row
 
     def _fill_params(self, name: str) -> None:
         obj = self.engine.get_object(name)
@@ -3463,7 +3486,7 @@ class MainWindow(QMainWindow):
         """The graph node a property field animates: the node itself, or the source node of an object."""
         nodes = self.engine.scene.graph["nodes"]
         node = owner[len(NODE_OWNER):] if owner.startswith(NODE_OWNER) else owner
-        if node in nodes and (owner.startswith(NODE_OWNER) or G.NODE_TYPES[nodes[node]["type"]].makes):
+        if node in nodes and (owner.startswith(NODE_OWNER) or G.type_for(nodes[node]).makes):
             return node
         return None
 
