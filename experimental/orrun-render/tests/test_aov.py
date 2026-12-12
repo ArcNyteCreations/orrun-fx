@@ -51,7 +51,7 @@ def test_light_passes_match_renderer_split(device):
     """Direct light alone: with no bounces allowed there is no indirect light at all."""
     s = lit_hybrid()
     s.max_bounces = 0
-    r = Renderer(s, device=device)
+    r = Renderer(s, device=device, passes=True)
     r.render(16)
     lp = r.light_passes()
     assert lp["indirect"].max() == 0
@@ -190,3 +190,13 @@ def test_blender_compositor_reads_it(tmp_path, device):
     matte = np.load(str(out) + ".npy")
     assert expect.max() > 0.5
     assert np.allclose(matte, expect, atol=1e-6)
+
+
+def test_passes_off_by_default(device):
+    """The beauty render alone skips the pass bookkeeping (real-time budget), and gives the same image."""
+    s = lit_hybrid(16, 12)
+    plain = Renderer(s, device=device)
+    a = plain.render(8, seed=2)
+    assert all(v.max() == 0 for v in plain.light_passes().values())
+    b = Renderer(s, device=device, passes=True).render(8, seed=2)
+    assert np.array_equal(a, b)

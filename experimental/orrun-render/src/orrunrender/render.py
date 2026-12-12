@@ -539,6 +539,8 @@ N_LIGHT_PASSES = 4
 @wp.func
 def deposit(c: wp.vec3, bounce: int, src: int, group: int, pix: int, npix: int,
             passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3)):
+    if npix == 0:  # passes off (Renderer(passes=False)): no extra memory traffic
+        return
     cat = int(3)
     if bounce == 0:
         cat = src
@@ -565,12 +567,12 @@ def render_kernel(
     env: wp.vec3, cam_pos: wp.vec3, cam_right: wp.vec3, cam_up: wp.vec3, cam_fwd: wp.vec3,
     tan_half: float, width: int, height: int, max_bounces: int, sample0: int, n_samples: int, seed: int,
     accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
-    mat_lg: wp.array(dtype=int), env_lg: int,
+    mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int,
 ):
     pix = wp.tid()
     px = pix % width
     py = pix // width
-    npix = width * height
+    npix = width * height * use_passes
     aspect = float(height) / float(width)
     total = wp.vec3(0.0)
     for s in range(n_samples):
@@ -810,14 +812,14 @@ def render_spectral_kernel(
     cam_pos: wp.vec3, cam_right: wp.vec3, cam_up: wp.vec3, cam_fwd: wp.vec3,
     tan_half: float, width: int, height: int, max_bounces: int, sample0: int, n_samples: int, seed: int,
     accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
-    mat_lg: wp.array(dtype=int), env_lg: int,
+    mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int,
 ):
     """Like render_kernel, but every path carries four wavelengths (hero-wavelength sampling) and the
     result is CIE XYZ."""
     pix = wp.tid()
     px = pix % width
     py = pix // width
-    npix = width * height
+    npix = width * height * use_passes
     aspect = float(height) / float(width)
     total = wp.vec3(0.0)
     for s in range(n_samples):
@@ -1016,7 +1018,7 @@ class Renderer:
     ``spectral=False`` (R1) renders linear Rec.709 RGB, like Cycles. ``spectral=True`` (R2) carries four
     wavelengths per path and accumulates CIE XYZ; ``image(space)`` then gives linear sRGB or ACEScg."""
 
-    def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False):
+    def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False):
         wp.init()
         self.scene = scene
         self.spectral = bool(spectral)
@@ -1134,6 +1136,7 @@ class Renderer:
         self.accum = wp.zeros(npix, dtype=wp.vec3, device=dev)
         # light passes and light groups (orrunrender.aov writes them out under Blender's names)
         self.light_groups = scene.light_groups()
+        self.use_passes = int(bool(passes))
         self.passes = wp.zeros(N_LIGHT_PASSES * npix, dtype=wp.vec3, device=dev)
         self.lg = wp.zeros(max(len(self.light_groups), 1) * npix, dtype=wp.vec3, device=dev)
         gidx = {g: i for i, g in enumerate(self.light_groups)}
@@ -1193,7 +1196,7 @@ class Renderer:
             n = min(chunk, spp - done)
             cam_args = [wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), tan_half, self.width,
                         self.height, int(self.scene.max_bounces), self.samples + done, n, int(seed), self.accum,
-                        self.passes, self.lg, self.mat_lg, self.env_lg]
+                        self.passes, self.lg, self.mat_lg, self.env_lg, self.use_passes]
             if self.spectral:
                 wp.launch(render_spectral_kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
@@ -1242,7 +1245,8 @@ class Renderer:
         return sp.xyz_to(xyz, space)
 
     def light_passes(self, space: str = "srgb") -> dict[str, np.ndarray]:
-        """Running means of the light passes, (h, w, 3) each, same colour space rule as ``image``:
+        """Running means of the light passes (``Renderer(passes=True)``; zeros otherwise), (h, w, 3) each,
+        same colour space rule as ``image``:
         ``emit`` and ``env`` (seen directly by the camera), ``direct`` and ``indirect`` (light on the
         first surface, its colour included). They add up to ``image``."""
         npix = self.width * self.height

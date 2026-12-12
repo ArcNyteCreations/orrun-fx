@@ -224,7 +224,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
                   space: str = "srgb", ao_distance: float = 1.0, transparent: bool = False,
                   chunk: int = 16) -> Layers:
     """Beauty plus every pass above. ``space``: ``srgb`` (scene-linear Rec.709) or ``acescg``."""
-    r = Renderer(scene, device=device, spectral=spectral)
+    r = Renderer(scene, device=device, spectral=spectral, passes=True)
     combined = r.render(spp, seed=seed).astype(np.float64)
     if space != "srgb":
         combined = r.image(space).astype(np.float64)

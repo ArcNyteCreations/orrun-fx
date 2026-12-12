@@ -117,6 +117,8 @@ scene-linear Rec.709 or ACEScg (`--space acescg`, chromaticities tagged), ZIP, f
   light counts as diffuse (Blender 4 and later). Glossy and transmission passes arrive with materials that
   have those lobes.
 - Light groups: `Combined_<group>` from `Material.lightgroup` and `Scene.environment_lightgroup`.
+- The bookkeeping is off in plain renders (`Renderer(passes=False)`, the default), so the real-time
+  path pays nothing for it.
 - Data: `Depth` (view-axis Z, sky 1e10), `Normal` and `Position` (world), `AO`, `Vector` (Cycles' layout;
   set `Scene.camera_prev` / `camera_next`), `SplatCoverage` (share of samples whose first hit is a splat).
 - Cryptomatte 1.2: `CryptoObject`, `CryptoMaterial`, `CryptoAsset` (three rank layers each, MurmurHash3
