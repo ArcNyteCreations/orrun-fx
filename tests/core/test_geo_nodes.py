@@ -181,3 +181,11 @@ def test_graph_with_geometry_saves_and_loads(tmp_path):
     f = Engine()
     f.load_scene(str(tmp_path / "s.orrun"))
     assert f.get_geometry("s") == e.get_geometry("s")
+
+
+def test_an_empty_objects_wire_is_empty_geometry():
+    """The spreadsheet asks for the geometry of a node whose objects input was just removed (UI monkey seed 2)."""
+    from orrunfx.core.geo_nodes import bundle_to_geometry
+
+    g = bundle_to_geometry(None)
+    assert g.count("point") == 0

@@ -153,8 +153,11 @@ def _objects_to_points(ctx, inputs, p):
     return {"geometry": bundle_to_geometry(b)}
 
 
-def bundle_to_geometry(b: Bundle) -> Geometry:
-    """Objects on an ``objects`` wire as points with attributes (also what the spreadsheet shows for them)."""
+def bundle_to_geometry(b: Bundle | None) -> Geometry:
+    """Objects on an ``objects`` wire as points with attributes (also what the spreadsheet shows for them).
+    Nothing on the wire (a node whose input was just deleted or bypassed) is an empty geometry."""
+    if b is None:
+        return Geometry.from_points(np.zeros((0, 3)))
     objs = [*b.rigid_boxes, *b.fluids]
     pos, scale, vel, dens, names, kinds, snd = [], [], [], [], [], [], []
     for o in b.rigid_boxes:
