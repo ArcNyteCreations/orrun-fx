@@ -75,3 +75,48 @@ def test_cache_without_tank_frames_the_fluid(tmp_path):
     assert info["boxes"] == 0
     lo = bpy.data.objects["GlassFloor"].location
     assert 0.25 < lo.x < 0.35  # centred on the fluid's own bounds
+
+
+def test_look_replaces_the_studio_lights_and_world(cache, tmp_path):
+    """--look: the render uses the viewport's own sun, sky gradient, exposure and view."""
+    from orrunfx.look import Light, studio_look
+
+    look = studio_look()
+    look.lights.append(Light("rim", "spot", power=300.0, position=(1, 1, 2), direction=(-1, -1, -2), spot_angle=40))
+    path = tmp_path / "look.json"
+    look.to_json(path)
+    a = bs.args(["--cache", str(cache), "--out", str(tmp_path / "l_####"), "--frames", "1", "--samples", "2",
+                 "--res", "48x27", "--device", "CPU", "--look", str(path)])  # fmt: skip
+    info = bs.build(a)
+    assert info["look"] == {"lights": 2, "world": "gradient"}
+    lamps = {o.name: o for o in bpy.data.objects if o.type == "LIGHT"}
+    assert set(lamps) == {"key", "rim"}  # the studio's own area key is gone
+    key = lamps["key"]
+    assert key.data.type == "SUN" and key.data.energy == pytest.approx(3.2)
+    from mathutils import Vector
+
+    down = key.rotation_euler.to_matrix() @ Vector((0, 0, -1))  # a lamp shines down its own -Z
+    d = np.asarray(look.key().direction)
+    assert tuple(down) == pytest.approx(tuple(d / np.linalg.norm(d)), abs=1e-4)
+    assert lamps["rim"].data.type == "SPOT" and lamps["rim"].data.spot_size == pytest.approx(np.radians(40))
+    scn = bpy.context.scene
+    assert scn.view_settings.view_transform == "AgX"
+    assert 2 ** scn.view_settings.exposure == pytest.approx(1.25, abs=1e-3)
+    assert scn.world.name.startswith("Look")
+    assert bs.render(a, info["frames"])[0].endswith("l_0001.png")
+
+
+def test_look_material_matches_principled_v2():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(bs.__file__).parent))
+    import blender_look
+
+    from orrunfx.look import material
+
+    skin = material("skin")
+    m = blender_look.material(skin.__dict__)
+    b = m.node_tree.nodes["Principled BSDF"]
+    assert tuple(b.inputs["Base Color"].default_value)[:3] == pytest.approx(skin.base_color)
+    assert b.inputs["Subsurface Weight"].default_value == 1.0 and b.subsurface_method == "RANDOM_WALK"

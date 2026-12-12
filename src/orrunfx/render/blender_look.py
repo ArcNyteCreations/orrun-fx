@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Apply an orrun-fx Look (orrunfx.look, saved as JSON) to a Blender scene. Runs inside Blender.
+
+Uses only bpy, mathutils and the standard library, like blender_scene.py next door, so Blender's own Python
+can run it. The JSON is what ``Look.to_json()`` writes: lights, world, exposure, view transform and
+materials, all in Blender's names and units, so this file only copies numbers across.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+
+import bpy
+from mathutils import Vector
+
+# our field -> Principled BSDF v2 socket (kept in step with orrunfx.look.BLENDER_INPUTS by a test)
+BLENDER_INPUTS = {
+    "base_color": "Base Color",
+    "metallic": "Metallic",
+    "roughness": "Roughness",
+    "ior": "IOR",
+    "alpha": "Alpha",
+    "subsurface_weight": "Subsurface Weight",
+    "subsurface_radius": "Subsurface Radius",
+    "subsurface_scale": "Subsurface Scale",
+    "specular_ior_level": "Specular IOR Level",
+    "transmission_weight": "Transmission Weight",
+    "coat_weight": "Coat Weight",
+    "coat_roughness": "Coat Roughness",
+    "sheen_weight": "Sheen Weight",
+    "sheen_roughness": "Sheen Roughness",
+    "emission_color": "Emission Color",
+    "emission_strength": "Emission Strength",
+}
+RGBA = ("base_color", "emission_color")
+LAMP = {"sun": "SUN", "point": "POINT", "spot": "SPOT", "area": "AREA"}
+
+
+def read(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def material(d: dict, name: str | None = None) -> bpy.types.Material:
+    """A Blender material from one Look material dict."""
+    m = bpy.data.materials.new(name or d.get("name", "look"))
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    for ours, socket in BLENDER_INPUTS.items():
+        if ours in d and socket in b.inputs:
+            v = d[ours]
+            b.inputs[socket].default_value = (*v, 1.0) if ours in RGBA else v
+    if d.get("subsurface_weight", 0.0) > 0.0:
+        b.subsurface_method = "RANDOM_WALK"
+    return m
+
+
+def _aim(obj, direction) -> None:
+    obj.rotation_euler = Vector(direction).to_track_quat("-Z", "Y").to_euler()
+
+
+def lights(look: dict) -> list:
+    """Replace the scene's lamps with the look's."""
+    for o in [o for o in bpy.data.objects if o.type == "LIGHT"]:
+        bpy.data.objects.remove(o)
+    made = []
+    for d in look.get("lights", []):
+        kind = d.get("kind", "point")
+        lamp = bpy.data.lights.new(d["name"], LAMP[kind])
+        lamp.color = d.get("color", (1.0, 1.0, 1.0))
+        lamp.energy = d.get("power", 1000.0)  # watts, or W/m^2 for a sun
+        size = d.get("size", 0.25)
+        if kind == "sun":
+            lamp.angle = math.radians(size)
+        elif kind == "area":
+            lamp.size = size
+        else:
+            lamp.shadow_soft_size = size
+        if kind == "spot":
+            lamp.spot_size = math.radians(d.get("spot_angle", 45.0))
+            lamp.spot_blend = d.get("spot_blend", 0.15)
+        o = bpy.data.objects.new(d["name"], lamp)
+        o.location = d.get("position", (0.0, 0.0, 3.0))
+        _aim(o, d.get("direction", (0.0, 0.0, -1.0)))
+        bpy.context.scene.collection.objects.link(o)
+        made.append(o)
+    return made
+
+
+def world(look: dict) -> bpy.types.World:
+    """The look's world: a constant colour, the viewport's ground/horizon/zenith gradient, or an HDRI."""
+    d = look.get("world", {})
+    w = bpy.data.worlds.new("Look")
+    w.use_nodes = True
+    nt = w.node_tree
+    bg = nt.nodes["Background"]
+    bg.inputs["Strength"].default_value = d.get("strength", 1.0)
+    kind = d.get("kind", "gradient")
+    if kind == "const":
+        bg.inputs["Color"].default_value = (*d.get("color", (0.05, 0.05, 0.05)), 1.0)
+    elif kind == "hdri":
+        env = nt.nodes.new("ShaderNodeTexEnvironment")
+        env.image = bpy.data.images.load(d["hdri"])
+        mapping = nt.nodes.new("ShaderNodeMapping")
+        mapping.inputs["Rotation"].default_value[2] = math.radians(d.get("rotation", 0.0))
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        nt.links.new(tc.outputs["Generated"], mapping.inputs["Vector"])
+        nt.links.new(mapping.outputs["Vector"], env.inputs["Vector"])
+        nt.links.new(env.outputs["Color"], bg.inputs["Color"])
+    else:
+        _gradient(nt, bg, d)
+    bpy.context.scene.world = w
+    return w
+
+
+def _gradient(nt, bg, d) -> None:
+    """horizon + (zenith - horizon) * max(z, 0)^0.6 + (ground - horizon) * max(-z, 0)^0.35, z = view dir Z:
+    the same curve as the Lit viewport's sky()."""
+    zen, hor, gnd = (Vector(d.get(k, (0.2, 0.2, 0.2))) for k in ("zenith", "horizon", "ground"))
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Generated"], sep.inputs[0])
+
+    def weight(sign: float, power: float):
+        mul = nt.nodes.new("ShaderNodeMath")
+        mul.operation = "MULTIPLY"
+        mul.inputs[1].default_value = sign
+        nt.links.new(sep.outputs["Z"], mul.inputs[0])
+        clamp = nt.nodes.new("ShaderNodeMath")
+        clamp.operation = "MAXIMUM"
+        clamp.inputs[1].default_value = 0.0
+        nt.links.new(mul.outputs[0], clamp.inputs[0])
+        pw = nt.nodes.new("ShaderNodeMath")
+        pw.operation = "POWER"
+        pw.inputs[1].default_value = power
+        nt.links.new(clamp.outputs[0], pw.inputs[0])
+        return pw.outputs[0]
+
+    def scaled(colour: Vector, w):
+        node = nt.nodes.new("ShaderNodeVectorMath")
+        node.operation = "SCALE"
+        node.inputs[0].default_value = colour
+        nt.links.new(w, node.inputs["Scale"])
+        return node.outputs[0]
+
+    up = scaled(zen - hor, weight(1.0, 0.6))
+    down = scaled(gnd - hor, weight(-1.0, 0.35))
+    add1 = nt.nodes.new("ShaderNodeVectorMath")
+    add1.operation = "ADD"
+    nt.links.new(up, add1.inputs[0])
+    nt.links.new(down, add1.inputs[1])
+    add2 = nt.nodes.new("ShaderNodeVectorMath")
+    add2.operation = "ADD"
+    add2.inputs[1].default_value = hor
+    nt.links.new(add1.outputs[0], add2.inputs[0])
+    nt.links.new(add2.outputs[0], bg.inputs["Color"])
+
+
+def colour(look: dict) -> None:
+    """View transform, exposure and working space (Blender 5 keeps a working space per blend file)."""
+    scn = bpy.context.scene
+    scn.view_settings.view_transform = look.get("view", "AgX")
+    scn.view_settings.exposure = look.get("exposure", 0.0)
+    if look.get("working_space", "Rec709") != "ACEScg":
+        return
+    cs = getattr(bpy.data, "colorspace", None)  # bpy.types.BlendFileColorspace, Blender 5.0+
+    for name in ("ACEScg", "ACES AP1"):
+        try:
+            cs.working_space = name
+            return
+        except (AttributeError, TypeError, ValueError):
+            continue
+    print("blender_look: this Blender cannot render in ACEScg; colours stay in Rec.709")
+
+
+def apply(look: dict) -> dict:
+    """Lights, world and colour settings from the look. Returns what it made, for logging."""
+    made = lights(look)
+    world(look)
+    colour(look)
+    return {"lights": len(made), "world": look.get("world", {}).get("kind", "gradient")}

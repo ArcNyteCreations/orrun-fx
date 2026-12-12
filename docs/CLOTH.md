@@ -290,6 +290,32 @@ when a timed snap engages are refused. Not on VBD. Tests: `tests/cloth/test_snap
 and part again, a swinging strap is caught as it passes, a sheet's corner is caught up, a charm hangs from a
 strap until it is let go).
 
+### Stitching and fasteners
+
+Any seam can show its stitches: `Seam.stitch = {"style": "leather_cord"}` picks a style from
+`orrunfx.cloth.stitching.STITCH_STYLES` (thread, heavy thread, twine, leather cord, sinew, wire, chain, glow
+thread) and may change its `color`, `diameter`, stitch length `spacing`, `pattern` (running, saddle, backstitch,
+whip, cross, blanket, zigzag, lace), `inset` (holes this far in from each edge), `gap` (lacing) and `emission`
+(glow, for sci-fi thread). Bad values are refused with the allowed range. `list_stitch_styles()` lists the presets.
+
+`Garment.fasteners` places rivets, grommets, studs and spikes at a pattern point (`panel`, `u`, `v`), each with a
+style from `FASTENER_STYLES` (brass, copper or steel rivets, steel or brass grommets, dome or pyramid studs, black
+spikes) and its own `diameter` and `color` if wanted. A grommet punches its hole through the cloth; a rivet with
+`to=(panel, u, v)` also pins two layers together (paired like a tack while sewing).
+
+The holes are placed once on the flat pattern, as points on the cloth's triangles, so the stitches ride on the
+simulated cloth: each thread passes over the outer face, through its hole and along the inner face, lifted half the
+cloth's thickness plus its own radius. `garment_trims(g)` gives `curves(x)` and `meshes(x)` for any frame's
+positions. The USD cache writes each garment as an Xform with its cloth Mesh (`geo`), one `BasisCurves` per thread
+(widths = the thread's diameter, displayColor, and kind, style, pattern and emission in customData, for Blender's
+curve bevel or a renderer's hair/curve primitive) and one Mesh per fastener (metal name in customData).
+
+The stitch also sets how the seam behaves. A style with a `gap` (leather cord and chain lace by default, or
+any style given `gap`) holds the two edges that far apart instead of closing them: on ZOZO each seam pair gets
+its own rest length (`stitching.seam_rest`, the contact gap for ordinary seams), on VBD the sewing springs close
+to the gap. On VBD a seam left at the default stiffness takes its stitch style's (wire sews stiffer); ZOZO has one
+stitch stiffness per garment. Tests: `tests/cloth/test_stitching.py`, `tests/cloth/test_lacing.py`.
+
 ## The 2D pattern window
 
 The **Cloth** workspace (Ctrl+7) puts a garment's flat pattern beside the 3D view, the way a pattern maker works.

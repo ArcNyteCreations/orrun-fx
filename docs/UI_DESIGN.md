@@ -66,8 +66,10 @@ sessions.
 | **Solid** | working fast | the forward renderer: a fixed studio light, fluid as particles in one colour |
 | **Debug** | checking the solver | fluid particles coloured by speed, as before |
 
-Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Look values
-(light, sky, water colour, exposure) are numbers in `gl_film.LOOK`.
+Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Lights, sky,
+floor, exposure and material roughness come from the shared look (`orrunfx.look`, see [LOOK.md](LOOK.md)), the same
+data the Cycles export (`orrunfx-blender --look studio`) and Orrun Render read; only water colour and the shadow
+map size stay in `gl_film.LOOK`.
 
 ![Lit viewport](screenshots/app-lit-layout.png)
 
@@ -155,6 +157,14 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 ## Heuristic review
 
 Each UI milestone ends with a written review against Nielsen's ten usability heuristics. Findings are fixed or logged before the milestone ships.
+
+**Milestone U5 (part 1): one look for every renderer (December 2026)**
+
+Lit's hand-tuned constants became data in `orrunfx.look`: Principled BSDF v2 materials for every physical material
+the solvers name, Blender-unit lights, a world, working space, AgX view and exposure in stops. The Lit picture is
+unchanged (mean pixel difference 0.4 of 255 against the previous build). The Cycles export can now render with the
+viewport's look, so the two can be compared; the match gates are in [LOOK.md](LOOK.md). Heuristic check: #4
+consistency and standards (one definition of a material across views) is the gain; nothing on screen changed.
 
 **Milestone U4 (part 2): spreadsheet and flags restyled, one-click wedging (December 2026)**
 

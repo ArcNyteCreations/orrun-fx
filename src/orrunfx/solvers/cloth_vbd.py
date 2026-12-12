@@ -34,6 +34,7 @@ import numpy as np
 import warp as wp
 
 from ..cloth import materials as mats
+from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import build_garment, euler_matrix, lay_strap, place, strap_length, strip_mesh
 from ..coupling.interfaces import BoxColliders, ForceBatch
@@ -317,6 +318,7 @@ class ClothSolver:
         self.objects: dict[str, dict] = {}
         self.attachment_records: list[tuple[int, int, tuple]] = []  # (particle, body, body-local point)
         self._springs: list[tuple[int, int]] = []
+        self._spring_rest: list[float] = []  # where each seam spring ends up (a laced seam keeps its gap)
         if any(sn.solver == self.name for sn in scene.snaps):
             raise ValueError("snaps need the zozo cloth backend")
         garments = [g for g in scene.garments if g.solver == self.name]
@@ -339,6 +341,7 @@ class ClothSolver:
             x0 = self.model.particle_q.numpy()
             sp = np.array(self._springs)
             self._seam_gap0 = np.linalg.norm(x0[sp[:, 0]] - x0[sp[:, 1]], axis=1).astype(np.float32)
+            self._seam_gap1 = np.array(self._spring_rest, np.float32)
         self.model.soft_contact_ke = 1.0e4
         self.model.soft_contact_kd = 1.0e-2
         self.friction = 0.5
@@ -469,7 +472,7 @@ class ClothSolver:
         from .cloth_zozo import body_frames
 
         check_layers(garments)
-        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks) for g in garments}
+        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
         obstacles = []
         for mc in scene.mesh_colliders:
             if mc.solver == self.name:
@@ -488,7 +491,7 @@ class ClothSolver:
     def _add_garment(self, b, g: Garment, gm=None) -> None:
         if g.pressure:
             raise ValueError(f"garment {g.name!r}: inflation pressure needs the zozo cloth backend")
-        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks)
+        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         if g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
             # VBD's rest shape is fixed at build: the garment starts already shrunk (ZOZO shrinks it while sewing)
             gm.rest = gm.rest * np.array([g.shrink_weft, g.shrink_warp])
@@ -503,14 +506,19 @@ class ClothSolver:
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, gm.positions, gm.triangles, tri_mat, ranges, edges,
                                 offset=g.contact_offset)  # fmt: skip
-        for (a, c), si in zip(gm.seam_pairs, gm.seam_of_pair, strict=True):
+        rest = seam_rest(g, gm, 0.0)  # laced seams stay their gap apart
+        for i, ((a, c), si) in enumerate(zip(gm.seam_pairs, gm.seam_of_pair, strict=True)):
             # critically damped seam springs: seams close without snapping the panels around
             joins = g.seams + g.tacks
-            k = float(joins[si].stiffness) if si < len(joins) else DART_STIFFNESS  # darts come after the tacks
+            if si < len(g.seams):
+                k = seam_stiffness(g.seams[si])  # a stitch style sets it unless the seam does
+            else:
+                k = float(joins[si].stiffness) if si < len(joins) else DART_STIFFNESS  # darts come after the tacks
             m_pair = 0.5 * (b.particle_mass[int(a) + start] + b.particle_mass[int(c) + start])
             b.add_spring(int(a) + start, int(c) + start, k, 2.0 * math.sqrt(k * max(m_pair, 1e-9)), 0.0)
             b.spring_rest_length[-1] = 0.0
             self._springs.append((int(a) + start, int(c) + start))
+            self._spring_rest.append(0.0 if rest is None else float(rest[i]))
         self.objects[g.name]["seam_pairs"] = gm.seam_pairs + start
 
     def _add_strap(self, b, s: Strap) -> None:
@@ -624,14 +632,14 @@ class ClothSolver:
 
     def _sew(self) -> None:
         """Seams close at a steady pace: each seam spring's rest length shrinks from the starting
-        gap to zero over the first 70 % of the sewing time, so panels are drawn together instead
+        gap to zero (a laced seam: to its gap) over the first 70 % of the sewing time, so panels are drawn together instead
         of snapping shut and flinging fabric."""
         if not self._springs:
             return
         u = 1.0 if self.sew_time <= 0 else min(1.0, self.time / (0.7 * self.sew_time))
         if u >= 1.0 and self._sew_done:
             return
-        self.model.spring_rest_length.assign(self._seam_gap0 * (1.0 - u))
+        self.model.spring_rest_length.assign(self._seam_gap0 * (1.0 - u) + self._seam_gap1 * u)
         self._sew_done = u >= 1.0
 
     def step(self, dt: float) -> None:

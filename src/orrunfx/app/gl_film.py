@@ -33,6 +33,8 @@ import math
 import numpy as np
 from OpenGL import GL
 
+from ..look import Look, studio_look
+
 # --------------------------------------------------------------------------- shared GLSL
 _SKY = """
 uniform vec3 skyZenith; uniform vec3 skyHorizon; uniform vec3 skyGround;
@@ -369,15 +371,9 @@ def ortho(l: float, r: float, b: float, t: float, n: float, f: float) -> np.ndar
     return m
 
 
-# Look settings: plain numbers, one place to tune (linear light, before AgX).
+# Viewport-only settings (linear light, before AgX). Lights, sky, floor and exposure come from the
+# scene's Look (orrunfx.look), the same data the Cycles export and Orrun Render read.
 LOOK = {
-    "key_dir": (0.45, -0.55, 0.70),  # towards the key light: upper left, in front
-    "key_col": (3.2, 3.05, 2.85),  # warm white
-    "sky_zenith": (0.13, 0.14, 0.16),
-    "sky_horizon": (0.34, 0.345, 0.355),
-    "sky_ground": (0.07, 0.07, 0.072),
-    "ground": (0.2, 0.2, 0.205),
-    "exposure": 1.25,
     "water_absorb": (6.0, 2.2, 1.2),  # per metre: red goes first, so deep water turns blue-green
     "water_scatter": (0.06, 0.22, 0.30),
     "shadow_size": 2048,
@@ -400,6 +396,7 @@ class FilmPipeline:
         self.p_glass = c(LIT_VS, GLASS_FS)
         self.p_tone = c(FULLSCREEN_VS, TONEMAP_FS)
         self.size = (0, 0)
+        self.look: Look = studio_look()
         self._make_shadow(LOOK["shadow_size"])
 
     # -- targets ----------------------------------------------------------------------------
@@ -470,10 +467,31 @@ class FilmPipeline:
     def v3(self, prog, name, v):
         GL.glUniform3f(self._u(prog, name), *[float(x) for x in v])
 
+    # -- the look ---------------------------------------------------------------------------
+    def key_dir(self):
+        """Towards the key sun (straight up when the look has no sun)."""
+        key = self.look.key()
+        return key.towards() if key else (0.0, 0.0, 1.0)
+
+    def key_col(self):
+        key = self.look.key()
+        return key.radiance_scale() if key else (0.0, 0.0, 0.0)
+
+    def sky(self):
+        """Zenith, horizon and ground colours of the world, scaled by its strength."""
+        w = self.look.world
+        k = w.strength
+        if w.kind == "gradient":
+            cols = (w.zenith, w.horizon, w.ground)
+        else:  # const (and HDRI until the viewport reads images: its average is the const colour)
+            cols = (w.color, w.color, w.color)
+        return tuple(tuple(k * c for c in col) for col in cols)
+
     def sky_uniforms(self, prog):
-        self.v3(prog, "skyZenith", LOOK["sky_zenith"])
-        self.v3(prog, "skyHorizon", LOOK["sky_horizon"])
-        self.v3(prog, "skyGround", LOOK["sky_ground"])
+        zen, hor, gnd = self.sky()
+        self.v3(prog, "skyZenith", zen)
+        self.v3(prog, "skyHorizon", hor)
+        self.v3(prog, "skyGround", gnd)
 
     def shadow_uniforms(self, prog, unit=3, offset=0.004):
         GL.glUniform1f(self._u(prog, "shadowOffset"), offset)
@@ -489,8 +507,8 @@ class FilmPipeline:
         GL.glUseProgram(p)
         self.mat(p, "viewProj", self.vp)
         self.v3(p, "eye", eye)
-        self.v3(p, "light", LOOK["key_dir"])
-        self.v3(p, "lightCol", LOOK["key_col"])
+        self.v3(p, "light", self.key_dir())
+        self.v3(p, "lightCol", self.key_col())
         GL.glUniform1f(self._u(p, "rough"), rough)
         self.sky_uniforms(p)
         self.shadow_uniforms(p)
@@ -498,7 +516,7 @@ class FilmPipeline:
 
     # -- frame ------------------------------------------------------------------------------
     def fit_light(self, centre, radius) -> None:
-        L = np.asarray(LOOK["key_dir"], float)
+        L = np.asarray(self.key_dir(), float)
         L /= np.linalg.norm(L)
         from .gl_viewport import look_at
 
@@ -547,9 +565,9 @@ class FilmPipeline:
         GL.glUniform1f(self._u(p, "extent"), extent)
         GL.glUniform1f(self._u(p, "height"), ground_z)
         self.v3(p, "eye", eye)
-        self.v3(p, "lightDir", LOOK["key_dir"])
-        self.v3(p, "lightCol", LOOK["key_col"])
-        self.v3(p, "albedo", LOOK["ground"])
+        self.v3(p, "lightDir", self.key_dir())
+        self.v3(p, "lightCol", self.key_col())
+        self.v3(p, "albedo", (self.look.floor or self.look.material("concrete")).base_color)
         GL.glUniform1f(self._u(p, "fade"), extent * 0.45)
         GL.glUniform1f(self._u(p, "gridOn"), 1.0 if grid_on else 0.0)
         self.v3(p, "gridCol", (0.5, 0.5, 0.52))
@@ -650,8 +668,8 @@ class FilmPipeline:
         self.mat(p, "invView", np.linalg.inv(view))
         GL.glUniform2f(self._u(p, "projXY"), proj[0, 0], proj[1, 1])
         GL.glUniform2f(self._u(p, "texel0"), 1.0 / w, 1.0 / h)
-        self.v3(p, "lightDir", LOOK["key_dir"])
-        self.v3(p, "lightCol", LOOK["key_col"])
+        self.v3(p, "lightDir", self.key_dir())
+        self.v3(p, "lightCol", self.key_col())
         self.v3(p, "absorb", LOOK["water_absorb"])
         self.v3(p, "scatter", LOOK["water_scatter"])
         self.sky_uniforms(p)
@@ -675,7 +693,7 @@ class FilmPipeline:
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.t_depth)
         GL.glUniform1i(self._u(p, "depth"), 1)
         GL.glUniform2f(self._u(p, "texel"), 1.0 / self.size[0], 1.0 / self.size[1])
-        GL.glUniform1f(self._u(p, "exposure"), LOOK["exposure"])
+        GL.glUniform1f(self._u(p, "exposure"), self.look.exposure_scale())
         GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
         GL.glDepthFunc(GL.GL_LESS)
         GL.glActiveTexture(GL.GL_TEXTURE0)
