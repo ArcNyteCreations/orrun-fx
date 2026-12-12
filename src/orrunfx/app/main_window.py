@@ -74,6 +74,7 @@ from .worker import SimWorker, Snapshot
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation")
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
+PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
 
 def make_viewport():
@@ -269,6 +270,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
         apply_app_theme()  # dialogs and popups too, not only this window
+        try:  # load USD on the main thread before the worker can (launch deadlock, see __main__); also for tests
+            from pxr import Gf, Sdf, Tf, Usd, UsdGeom  # noqa: F401
+        except ImportError:
+            pass
         self.setStyleSheet(stylesheet())
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
@@ -322,7 +327,7 @@ class MainWindow(QMainWindow):
         self.agent_link.request.connect(self._agent_request)
 
         self.play_timer = QTimer(self)
-        self.play_timer.setInterval(0)
+        self.play_timer.setInterval(PLAY_MIN_MS)
         self.play_timer.timeout.connect(self._tick)
 
         self.viewport = make_viewport()
@@ -2310,7 +2315,7 @@ class MainWindow(QMainWindow):
 
     def _update_play_interval(self) -> None:
         fps = self.engine.scene.settings.fps or 24.0
-        self.play_timer.setInterval(round(1000 / fps) if self.realtime_btn.isChecked() else 0)
+        self.play_timer.setInterval(round(1000 / fps) if self.realtime_btn.isChecked() else PLAY_MIN_MS)
 
     def toggle_play(self) -> None:
         if self.play_timer.isActive():
