@@ -64,7 +64,8 @@ Two ways to build, and you can mix them:
 2. **Node tools** (procedural): `describe_node_types`, `create_node`, `connect`, `disconnect`, `set_node_param`, `delete_node`, `describe_graph`.
 3. **Geometry tools** (attributes and groups): geometry nodes (Grid, Box, Sphere, Line, Scatter, Attribute Create/Randomize/Promote/Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Objects to Points, Copy to Points), read back with `describe_geometry` and `get_geometry`.
 4. **Viewport tools**: `set_node_flag` (display, bypass, template), `get_node_status` (which node is broken, which change over time), `get_handles` and `move_handle` (drag a gizmo as an artist would; animated values get a keyframe).
-5. **Versions**: nodes keep the version they were made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
+5. **Assets**: `create_asset` packages nodes as one reusable node with promoted parameters (saved to the asset library), `explode_asset` unpacks one to edit it, `list_assets`, `describe_asset`, `install_asset` (load a .orrunasset file), `save_asset`.
+6. **Versions**: nodes keep the version they were made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
 
 ## Rules that save time
 
@@ -234,6 +235,19 @@ move_handle(node="crate", handle="size", part="+x", to=[0.3, 0, 0])
 
 A handle drag sets the parameters it drives in one undo step; a keyed channel gets a key at `frame`, a channel
 with an expression is refused.
+
+### Package nodes as an asset
+
+```
+create_node(type="sphere_mesh", name="pebble", params={"radius": 0.2})
+create_node(type="transform_geometry", name="squash", params={"scale": [1, 1, 0.5]})
+connect(source="pebble", output="geometry", target="squash", input="geometry")
+create_asset(nodes=["pebble", "squash"], name="Pebble", promote=["pebble.radius", "squash.scale"], save=False)
+list_assets()
+```
+
+The asset node replaces the nodes, wired the same way; its parameters are the promoted ones. Package again
+under the same name to make version 2 (old nodes keep version 1 until `upgrade_node`).
 
 ### Change how two solvers interact
 

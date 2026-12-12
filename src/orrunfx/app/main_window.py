@@ -73,7 +73,7 @@ from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
-                 "move_handle", "upgrade_node")
+                 "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset")
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
@@ -822,6 +822,8 @@ class MainWindow(QMainWindow):
         self.node_view.linkAdded.connect(self.add_link)
         self.node_view.addRequested.connect(self.add_node)
         self.node_view.flagToggled.connect(self.toggle_flag)
+        self.node_view.assetRequested.connect(self.package_asset)
+        self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
         self.node_view.node_types = self.engine.describe_node_types()
         self.selected_node: str | None = None  # a node that is not an object (Array, a solver…)
         self.anim_node: str | None = None  # the node whose keys the Curves editor and timeline show
@@ -2860,6 +2862,8 @@ class MainWindow(QMainWindow):
             g.addChild(t)
             g.setExpanded(True)
         self.outliner.blockSignals(False)
+        if len(self.node_view.node_types) != len(G.NODE_TYPES):  # an asset was made or loaded
+            self.node_view.node_types = self.engine.describe_node_types()
         self.node_view.set_graph(self.engine.describe_graph())
         self.node_view.select_object(self.selected)
         if self.selected_node in self.engine.scene.graph["nodes"]:
@@ -3197,6 +3201,21 @@ class MainWindow(QMainWindow):
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
             self.params_layout.addWidget(panel)
         self.params_layout.addStretch(1)
+
+    def package_asset(self, nodes: list, name: str | None = None) -> None:
+        """Package nodes as an asset (asks for a name; ``name`` skips the dialog for tests and scripts)."""
+        if name is not None:
+            self._graph_edit("create_asset", nodes=list(nodes), name=name)
+            return
+        dlg = QInputDialog(self)
+        dlg.setWindowTitle("Package as an asset")
+        dlg.setLabelText("Asset name. Parameters you changed from their defaults appear on the asset node;\n"
+                         "the same name again saves a new version. It is also saved to the asset library.")
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.textValueSelected.connect(lambda t: t.strip() and self._graph_edit("create_asset", nodes=list(nodes),
+                                                                              name=t.strip()))
+        self.asset_dialog = dlg
+        dlg.open()
 
     def _upgrade_row(self, node_id: str, version: int, latest: int) -> QWidget:
         """An older node version: it behaves as when the scene was made until the artist upgrades it."""

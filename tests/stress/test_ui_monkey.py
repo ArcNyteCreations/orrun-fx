@@ -709,12 +709,36 @@ def a_upgrade(r, w):
             break
 
 
+def a_assets(r, w):
+    """Package a few nodes as an asset, add it, unpack it, as a TD tidying a network would."""
+    from orrunfx.core import assets as AS
+
+    nodes = w.engine.scene.graph["nodes"]
+    packable = [k for k, n in nodes.items() if G.type_for(n).category in AS.INSIDE and not G.type_for(n).makes]
+    op = r.choice(["package", "package", "unpack", "add", "menu"])
+    if op == "package" and packable:
+        sel = r.sample(packable, min(len(packable), r.randint(1, 3)))
+        w.package_asset(sel, name=r.choice(["Rocks", "Lift", "Tidy", "Rocks"]))
+    elif op == "unpack":
+        assets = [k for k, n in nodes.items() if AS.is_asset(n["type"])]
+        if assets:
+            w.node_view.unpackRequested.emit(r.choice(assets))
+    elif op == "add":
+        types = [t for t in G.NODE_TYPES if AS.is_asset(t)]
+        if types:
+            w._graph_edit("create_node", type=r.choice(types))
+    else:
+        if packable:
+            w.node_view.select_node(r.choice(packable))
+        w.node_view.add_menu().deleteLater()
+
+
 ACTIONS = [
     (a_click_viewport, 6), (a_drag_viewport, 5), (a_wheel, 2), (a_key, 10), (a_undo_burst, 5), (a_select, 6),
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_metal_sheet, 1), (a_upgrade, 1),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1),
 ]  # fmt: skip
 

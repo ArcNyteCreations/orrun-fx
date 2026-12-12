@@ -299,6 +299,8 @@ class NodeView(QGraphicsView):
     linkAdded = Signal(str, str, str, str)  # source node, output, target node, input
     addRequested = Signal(str, list)  # node type, [x, y] in the graph
     flagToggled = Signal(str, str)  # node id, flag: display, bypass or template
+    assetRequested = Signal(list)  # node ids to package as an asset
+    unpackRequested = Signal(str)  # asset node id to unpack into its inner nodes
     message = Signal(str)
 
     def __init__(self, parent=None):
@@ -537,11 +539,20 @@ class NodeView(QGraphicsView):
             at = self.mapToScene(self.viewport().rect().center())
         pos = [round(at.x()), round(at.y())]
         m = QMenu(self)
+        sel = self.selected_nodes()
+        if sel:
+            m.addSection("Selection")
+            a = m.addAction(f"Package {len(sel)} node{'s' if len(sel) > 1 else ''} as an Asset…",
+                            lambda: self.assetRequested.emit(list(sel)))
+            a.setToolTip("One reusable node with its own parameters, saved to the asset library")
+            if len(sel) == 1 and str(self.items_by_id[sel[0]].node.get("type", "")).startswith("asset."):
+                m.addAction("Unpack Asset", lambda: self.unpackRequested.emit(sel[0]))
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("solver", "Solvers"), ("output", "Output")):
+                                ("field", "Fields (hard surface)"), ("asset", "Assets"), ("solver", "Solvers"),
+                                ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
             if group:
                 m.addSection(title)

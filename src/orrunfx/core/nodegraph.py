@@ -651,6 +651,27 @@ class Graph:
                                "pos": [float(c) for c in (pos or self._free_spot(t))]}
         return node_id
 
+    def register_assets(self) -> None:
+        """Make the assets stored in this graph (``data["assets"]``) node types, so the scene cooks on its own."""
+        from . import assets as AS
+
+        stored = self.data.get("assets", {})
+        if not isinstance(stored, dict):
+            raise GraphError("assets must be {type: {version: definition}}")
+        for t, versions in stored.items():
+            if not isinstance(versions, dict):
+                raise GraphError(f"assets[{t!r}] must be {{version: definition}}")
+            for v, defn in sorted(versions.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0):
+                try:
+                    if not isinstance(defn, dict) or defn.get("type") != t or str(defn.get("version")) != str(v):
+                        raise AS.AssetError(f"stored asset {t} v{v} does not match its definition")
+                    AS.register(defn)
+                except AS.AssetError as e:
+                    raise GraphError(str(e)) from None
+
+    def store_asset(self, defn: dict) -> None:
+        self.data.setdefault("assets", {}).setdefault(defn["type"], {})[str(defn["version"])] = copy.deepcopy(defn)
+
     def upgrade_node(self, node_id: str) -> tuple[int, int]:
         """Move a node to the newest version of its type, converting its parameters one version at a time.
         Keyframes and expressions on parameters that still exist are kept. Returns (old, new) versions."""
@@ -660,7 +681,7 @@ class Graph:
         if old == newest:
             return old, old
         params = copy.deepcopy(n["params"])
-        for v in range(old + 1, newest + 1):
+        for v in sorted(x for x in NODE_VERSIONS[n["type"]] if x > old):  # assets may skip versions
             t = node_type(n["type"], v)
             try:
                 params = dict(t.upgrade(copy.deepcopy(params)))
@@ -1006,6 +1027,7 @@ class Graph:
     # -- checking --------------------------------------------------------------------------------
     def validate(self) -> None:
         """Check a graph that came from a file: unknown types, bad sockets, loops, parameter limits."""
+        self.register_assets()
         for k, n in self.nodes.items():
             if n.get("type") not in NODE_TYPES:
                 raise GraphError(f"node {k!r} has unknown type {n.get('type')!r}")
@@ -1200,7 +1222,7 @@ class Graph:
             t = type_for(n)
             d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
                  {"source": "object"}.get(t.category, t.category),
-                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field") else t.label, "class": t.cls,
+                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset") else t.label, "class": t.cls,
                  "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
                  "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
                  "multi": [s.name for s in t.inputs if s.multi],
@@ -1225,9 +1247,11 @@ class Graph:
 class _Run:
     """One cook pass: content keys and values per node, answered from ``cache`` where possible."""
 
-    def __init__(self, graph: Graph, cache: dict, res: Cooked, frame: float = 0.0, fps: float = 24.0):
+    def __init__(self, graph: Graph, cache: dict, res: Cooked, frame: float = 0.0, fps: float = 24.0,
+                 given: dict | None = None):
         self.g, self.cache, self.res = graph, cache, res
         self.frame, self.fps = frame, fps
+        self.given = given or {}  # (node, input) -> values fed in from outside (an asset's inputs)
         self.params: dict[str, dict] = {}
         self.keys: dict[str, str] = {}
         self.values: dict[str, dict] = {}
@@ -1274,6 +1298,7 @@ class _Run:
                 if s.type in RELATION_TYPES:
                     continue
                 got = [self.value(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
+                got += self.given.get((node_id, s.name), [])
                 inputs[s.name] = got if s.multi else (got[0] if got else None)
             p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
             try:
