@@ -52,6 +52,7 @@ FURNACE_MAX_ERR = 0.005
 AGREE_MAX_FLIP = 0.03
 NOISE_MAX_RATIO = 2.0 / 3.0
 SSS_SPLAT_MAX_DE = 2.0
+SKIN_MAX_DE = 1.0  # N1: biophysical skin vs Mitsuba's volumetric path tracer on the same model
 
 
 def furnace_case(kind: str, albedo: float, res: int, spp: int, device: str | None) -> dict:
@@ -199,6 +200,36 @@ def spectral_cases(res: int, spp: int, device: str | None, with_cycles: bool, ou
     return rows
 
 
+def skin_cases(spp: int, mitsuba_spp: int, device: str | None) -> list[dict]:
+    """N1 gate: each skin preset, plus blanched and cyanotic skin, as a flat half-space: our spectral walk
+    against Mitsuba 3's volpath on the same absorption and scattering (CIEDE2000, white = the sky)."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    from .. import skin as SK  # noqa: PLC0415
+    from . import mitsuba as MB  # noqa: PLC0415
+
+    cases = dict(SK.PRESETS)
+    cases["fair_blanched"] = replace(SK.PRESETS["fair"], blood=0.001)
+    cases["fair_cyanotic"] = replace(SK.PRESETS["fair"], blood=0.02, oxygenation=0.2)
+    rows = []
+    for name, p in cases.items():
+        scene = S.skin_slab(p)
+        rs = Renderer(scene, device=device, spectral=True)
+        ours = rs.render(spp, seed=1).reshape(-1, 3).mean(0)
+        rgb = Renderer(scene, device=device).render(spp, seed=1).reshape(-1, 3).mean(0)
+        t0 = time.perf_counter()
+        ref = MB.skin_slab(p, spp=mitsuba_spp)
+        mt = time.perf_counter() - t0
+        lab = M.srgb_to_lab
+        row = {"scene": f"skin_{name}", "orrun": ours.tolist(), "mitsuba": ref.tolist(), "orrun_rgb_preview": rgb.tolist(),
+               "de": float(M.delta_e2000(lab(ours[None]), lab(ref[None]))[0]),
+               "rgb_preview_de": float(M.delta_e2000(lab(rgb[None]), lab(ref[None]))[0]),
+               "orrun_seconds": rs.stats.seconds, "mitsuba_seconds": mt}
+        row["pass"] = row["de"] <= SKIN_MAX_DE
+        rows.append(row)
+    return rows
+
+
 def report_md(report: dict) -> str:
     lines = ["# Orrun Render vs Cycles", "", f"Machine: {report['machine']}", ""]
     lines += ["| Scene | FLIP (target <= 0.03) | Brightness diff | Ours spp/s | Cycles spp/s | Equal-time noise, ours / Cycles (target <= 0.67) |",
@@ -229,6 +260,13 @@ def report_md(report: dict) -> str:
             else:
                 flip = "n/a" if r["flip"] is None else f"{r['flip']:.4f}"
                 lines.append(f"| {r['scene']} (FLIP, brightness) | {flip}, {100 * r['brightness_diff']:.2f}% | | |")
+    if report.get("skin"):
+        lines += ["", "Biophysical skin (N1): flat skin under a white sky, our spectral walk against Mitsuba 3 volpath "
+                  "on the same melanin/blood model (CIEDE2000; target <= 1):", "",
+                  "| Skin | Orrun spectral | Orrun RGB preview | Orrun s | Mitsuba s |", "| --- | --- | --- | --- | --- |"]
+        for r in report["skin"]:
+            lines.append(f"| {r['scene']} | {r['de']:.2f} {'pass' if r['pass'] else 'FAIL'} | {r['rgb_preview_de']:.2f} | "
+                         f"{r['orrun_seconds']:.1f} | {r['mitsuba_seconds']:.1f} |")
     if report.get("realtime_md"):
         lines += ["", "Real time (N0): one path per pixel per frame, no denoiser yet:", "", report["realtime_md"]]
     lines += ["", "| Furnace | Error (target <= 0.5%) |", "| --- | --- |"]
@@ -249,6 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-cycles", action="store_true", help="skip everything that needs Cycles")
     ap.add_argument("--no-spectral", action="store_true", help="skip the Mitsuba 3 spectral checks")
     ap.add_argument("--spectral-spp", type=int, default=4096)
+    ap.add_argument("--skin-spp", type=int, default=16384, help="N1 skin slabs, ours (8x8 pixels)")
+    ap.add_argument("--skin-mitsuba-spp", type=int, default=65536)
     ap.add_argument("--realtime", action="store_true", help="run the N0 real-time harness (1080p)")
     ap.add_argument("--rt-res", default="1920x1080")
     ap.add_argument("--rt-frames", type=int, default=60)
@@ -273,6 +313,10 @@ def main(argv: list[str] | None = None) -> int:
     if not a.no_spectral:
         report["spectral"] = spectral_cases(a.res // 2, a.spectral_spp, a.device, not a.no_cycles, out)
         for r in report["spectral"]:
+            print(r, flush=True)
+    if not a.no_spectral:
+        report["skin"] = skin_cases(a.skin_spp, a.skin_mitsuba_spp, a.device)
+        for r in report["skin"]:
             print(r, flush=True)
     if a.realtime:
         from .. import realtime as RT  # noqa: PLC0415
