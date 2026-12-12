@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 import warp as wp
+from scipy import ndimage
 
 from .grid import TILE, GridView, TileGrid, index, kind_at, voxel_of
 
@@ -163,6 +164,55 @@ class Level:
         grid.add_field("kind", wp.int32)
 
 
+def open_sealed_pockets(grid: TileGrid, kind: wp.array) -> int:
+    """Give every sealed pocket of FLUID one AIR voxel; returns how many pockets it opened.
+
+    A pocket that touches no AIR (gas walled in by colliders and closed domain sides, such as a few
+    voxels trapped between wreck pieces) makes the Poisson system singular: its pressure is fixed only up
+    to a constant, and when gas expands inside it (fire) the system has no answer at all, so CG runs off
+    to NaN. One AIR voxel per pocket pins its level and lets the expansion out: a pocket a few voxels big
+    leaks a little gas, which beats a solve that blows up. Labelling runs on the host over the bounding box
+    of the active tiles (the tile bookkeeping is host-side too)."""
+    tiles = grid.active_tiles()
+    if not len(tiles):
+        return 0
+    lo = tiles.min(axis=0) * TILE
+    hi = (tiles.max(axis=0) + 1) * TILE
+    box = np.zeros(tuple(hi - lo), dtype=np.int8)
+    k = kind.numpy().reshape(-1, TILE, TILE, TILE)
+    slots = grid._active
+    for s, t in zip(slots, tiles, strict=True):
+        x, y, z = t * TILE - lo
+        box[x:x + TILE, y:y + TILE, z:z + TILE] = k[s]
+    # one voxel of padding: AIR (inactive tiles), or SOLID behind a closed domain side
+    box = np.pad(box, 1, constant_values=0)
+    shape = np.array(grid.shape)
+    for axis in range(3):
+        if lo[axis] == 0 and grid.closed & (1 << (2 * axis)):
+            box[(slice(None),) * axis + (0,)] = 2
+        if hi[axis] >= shape[axis]:
+            if grid.closed & (2 << (2 * axis)):
+                box[(slice(None),) * axis + (slice(int(shape[axis] - lo[axis]) + 1, None),)] = 2
+            else:  # voxels past the domain's end in the last tile are outside: open air
+                box[(slice(None),) * axis + (slice(int(shape[axis] - lo[axis]) + 1, None),)] = 0
+    fluid = box == 1
+    lab, n = ndimage.label(fluid)
+    if n == 0:
+        return 0
+    open_ = np.unique(lab[ndimage.binary_dilation(box == 0) & fluid])
+    sealed = np.setdiff1d(np.arange(1, n + 1), open_)
+    if not len(sealed):
+        return 0
+    first = ndimage.minimum_position(lab, lab, sealed)
+    flat = kind.numpy()
+    for pos in first:
+        i, j, c = np.array(pos) - 1 + lo
+        s = grid._map[i // TILE, j // TILE, c // TILE]
+        flat[s * TILE**3 + ((i % TILE) << 6) + ((j % TILE) << 3) + (c % TILE)] = 0
+    kind.assign(flat)
+    return len(sealed)
+
+
 class PressureSolver:
     """MGPCG on a TileGrid. Call ``solve(kind, rhs, p)``; ``p`` is the warm start and the answer."""
 
@@ -179,6 +229,7 @@ class PressureSolver:
         self._topology = None
         self.last_iterations = 0
         self.last_residual = 0.0
+        self.pinned = 0
         for name in ("pcg_r", "pcg_z", "pcg_p", "pcg_ap"):
             grid.add_field(name)
         d = grid.device
@@ -267,6 +318,7 @@ class PressureSolver:
         n = g.threads
         if n == 0:
             return {"iterations": 0, "residual": 0.0}
+        self.pinned = open_sealed_pockets(g, kind)
         self._build_levels(kind)
         r, z, q, ap = g["pcg_r"], g["pcg_z"], g["pcg_p"], g["pcg_ap"]
         s = self._s
