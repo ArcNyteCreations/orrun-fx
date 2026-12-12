@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import sys
 
 import bpy
@@ -58,6 +59,8 @@ def args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--device", default="AUTO", choices=["AUTO", "GPU", "CPU"])
     p.add_argument("--blend", default="", help="also save the built scene here")
     p.add_argument("--no-render", action="store_true", help="build (and save) only")
+    p.add_argument("--look", default="", help="a Look JSON (orrunfx.look): its lights, world, exposure and view "
+                   "replace the studio's, so the render matches the Lit viewport")  # fmt: skip
     return p.parse_args(argv)
 
 
@@ -331,6 +334,12 @@ def build(a: argparse.Namespace) -> dict:
     build_tank(*tank)
     boxes = dress_boxes()
     studio(*tank)
+    look = None
+    if a.look:  # the viewport's lights and sky instead of the studio's own
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import blender_look  # bpy-only module next door
+
+        look = blender_look.apply(blender_look.read(a.look))
     w, h = (int(v) for v in a.res.lower().split("x"))
     scn.render.engine = "CYCLES"
     scn.render.resolution_x, scn.render.resolution_y = w, h
@@ -341,12 +350,14 @@ def build(a: argparse.Namespace) -> dict:
     scn.cycles.max_bounces = 16
     scn.cycles.transmission_bounces = 16
     scn.cycles.volume_bounces = 4
-    scn.view_settings.view_transform = "AgX"
+    if look is None:
+        scn.view_settings.view_transform = "AgX"
     device = use_gpu(a.device)
     frames = parse_frames(a.frames, start, end)
     if a.blend:
         bpy.ops.wm.save_as_mainfile(filepath=a.blend)
-    return {"start": start, "end": end, "frames": frames, "fluids": len(clouds), "boxes": boxes, "device": device}
+    return {"start": start, "end": end, "frames": frames, "fluids": len(clouds), "boxes": boxes, "device": device,
+            "look": look}
 
 
 def render(a: argparse.Namespace, frames: list[int]) -> list[str]:
