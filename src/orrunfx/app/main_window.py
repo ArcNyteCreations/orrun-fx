@@ -3385,9 +3385,9 @@ class MainWindow(QMainWindow):
         bar.adjustSize()
         bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - 12)
 
-    def handle_target(self) -> str | None:
+    def handle_target(self, graph: dict | None = None) -> str | None:
         """The node whose handles the viewport shows: the selected node, or the selected object's node."""
-        nodes = self.engine.scene.graph["nodes"]
+        nodes = (graph if graph is not None else self.engine.scene.graph)["nodes"]
         for k in (self.selected_node, self.selected):
             if k and k in nodes:
                 return k
@@ -3428,17 +3428,20 @@ class MainWindow(QMainWindow):
 
         if getattr(self, "handle_bar", None) is None:
             return
-        node = self.handle_target() if self.handles_on else None
-        gizmos, names, active = [], [], None
+        # one snapshot: the command worker can publish a new scene (a node packaged into an asset, deleted)
+        # while this runs, so never read self.engine.scene twice here
+        scene = self.engine.scene
+        graph = scene.graph
+        node = self.handle_target(graph) if self.handles_on else None
+        gizmos, names, active, t = [], [], None, None
         if node is not None:
-            t = self.engine.scene.graph["nodes"][node]["type"]
+            t = graph["nodes"][node]["type"]
             specs = H.specs(t)
             names = [s.name for s in specs]
             if specs:
                 active = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
                 try:
-                    p = G.Graph(self.engine.scene.graph).params_at(node, float(self.slider.value()),
-                                                                   self.engine.scene.settings.fps)
+                    p = G.Graph(graph).params_at(node, float(self.slider.value()), scene.settings.fps)
                     gizmos = [HV.Gizmo(node, t, H.describe(H.spec(t, active), p))]
                 except (G.GraphError, H.HandleError, KeyError, ValueError) as e:
                     self._log("error", f"handles: {e}", {})
@@ -3455,7 +3458,7 @@ class MainWindow(QMainWindow):
                 b.setText(n.capitalize())
                 b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
-                b.setToolTip(H.spec(self.engine.scene.graph["nodes"][node]["type"], n).help)
+                b.setToolTip(H.spec(t, n).help)
                 b.clicked.connect(lambda _=False, n=n: self.set_handle(n))
                 lay.addWidget(b)
                 self.handle_buttons.append(b)

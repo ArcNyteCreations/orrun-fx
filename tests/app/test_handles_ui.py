@@ -272,3 +272,24 @@ def test_release_flashes_the_changed_node(app, window, monkeypatch):
     assert w.node_view.items_by_id["xf"].flash
     w.node_view._unflash("xf")  # what the timer does when the second is up
     assert not w.node_view.items_by_id["xf"].flash
+
+
+def test_handles_refresh_survives_the_scene_changing_underneath(app, window, monkeypatch):
+    """The worker can publish a new scene while the handles refresh (the node got packaged into an asset):
+    the refresh reads one snapshot, so it never looks a node up in a scene where it is gone (UI monkey 12825)."""
+    w = window
+    w._on_graph_node("xf")
+    old = w.engine.scene
+    gone = type(old).from_dict({**old.to_dict(), "graph": {**old.graph, "nodes": {
+        k: n for k, n in old.graph["nodes"].items() if k != "xf"}, "edges": []}})
+    calls = {"n": 0}
+    cls = type(w.engine)
+
+    def scene_swapped(self):  # first read: the old scene; every later read: the new one without "xf"
+        calls["n"] += 1
+        return old if calls["n"] == 1 else gone
+
+    w.handle_buttons.clear()  # force the chips to be rebuilt
+    monkeypatch.setattr(cls, "scene", property(scene_swapped, lambda self, v: None), raising=False)
+    w._refresh_handles()
+    assert [g.node for g in w.viewport.handles] == ["xf"]
