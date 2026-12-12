@@ -37,6 +37,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
                 "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
                 "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length"),
+    "hair": ("groom_stroke", "groom_clear"),
     "destruction": ("add_joint", "remove_joint", "list_joints", "import_sim_ready", "destruction_sound"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "export_cache"),

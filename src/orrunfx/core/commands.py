@@ -29,6 +29,7 @@ from ..audio.commands import (
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
+from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
 from ..cloth import materials
@@ -256,7 +257,8 @@ def _validate_box(kind: str, values: dict) -> None:
         raise CommandError(f"hi {list(hi)} must be above lo {list(lo)} on every axis")
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, VisionCommands, HealthCommands):
+class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, CharacterCommands, VisionCommands,
+             HealthCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -1430,6 +1432,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
                 return preview_geometry(value)
             except G.GraphError as e:
                 raise CommandError(str(e)) from None
+        if value is None:  # a bypassed node with nothing wired in (e.g. a field node): no geometry
+            return Geometry()
         return bundle_to_geometry(value)
 
     @_guarded(mutates=False)
@@ -1739,6 +1743,8 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
     setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points"))(getattr(Engine, _name)))
+for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
@@ -1750,7 +1756,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
-    *PATTERN_COMMANDS,
+    *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "destruction_sound",
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,

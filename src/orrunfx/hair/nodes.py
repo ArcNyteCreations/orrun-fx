@@ -14,7 +14,7 @@ from ..core.geometry import Geometry
 from ..core.nodegraph import GraphError, Socket, node
 from ..core.params import ParamSpec
 from .field import GroomField, MeshSurface, Stroke
-from .grow import Roots, grow, scatter_roots
+from .grow import Roots, finish, grow_paths, scatter_roots
 from .kinds import KINDS
 from .strands import Strands
 
@@ -81,7 +81,16 @@ def _hair_roots(ctx, inputs, p):
     return {"roots": out}
 
 
+BRUSHES = ("comb", "part", "length", "density", "puff", "clump")
+BRUSH_HELP = ("comb: fibres near the stroke point along it; part: they point away from it; length: longer "
+              "(strength above 0) or shorter (below 0); density: thins fibres out; puff: lifts them off the skin; "
+              "clump: gathers them into locks (below 0 loosens)")
+MAX_STROKES = 2000
+MAX_STROKE_POINTS = 4000
+
+
 def _strokes(ctx, g: Geometry | None) -> list[Stroke]:
+    """Every stroke on the wire (comb and part bend the field; the rest change roots, see _root_brushes)."""
     if g is None:
         return []
     out = []
@@ -93,12 +102,191 @@ def _strokes(ctx, g: Geometry | None) -> list[Stroke]:
         if len(pts) < 2:
             continue
         what = str(pr["stroke"][i]) if "stroke" in pr else "comb"
-        if what not in ("comb", "part"):
-            raise GraphError(f"node {ctx.node_id!r}: stroke {i} is {what!r}; strokes are 'comb' or 'part'")
+        if what not in BRUSHES:
+            raise GraphError(f"node {ctx.node_id!r}: stroke {i} is {what!r}; strokes are {', '.join(BRUSHES)}")
         radius = float(pr["radius"][i]) if "radius" in pr else 0.03
         strength = float(pr["strength"][i]) if "strength" in pr else 1.0
-        out.append(Stroke(pts, max(radius, 1e-4), float(np.clip(strength, 0.0, 1.0)), parting=what == "part"))
+        out.append(Stroke(pts, max(radius, 1e-4), float(np.clip(strength, -1.0, 1.0)), parting=what == "part",
+                          brush=what))
     return out
+
+
+def _root_brushes(strokes: list[Stroke], roots: Roots, kind_lift: float, kind_volume: float, seed: int,
+                  clump: float = 0.0):
+    """Length, density, puff and clump strokes as per-root values: (keep mask, length scale, lift or None,
+    volume or None, clump or None)."""
+    from .field import _closest_on_polylines, wendland
+    from .grow import hash01
+
+    n = len(roots)
+    keep = np.ones(n, dtype=bool)
+    scale = np.ones(n)
+    lift = np.full(n, float(kind_lift))
+    volume = np.full(n, float(kind_volume))
+    puffed = False
+    clumps = np.full(n, float(clump))
+    clumped = False
+    for s in strokes:
+        if s.brush not in ("length", "density", "puff", "clump"):
+            continue
+        pts = np.asarray(s.points, np.float64)
+        puffed |= s.brush == "puff"
+        clumped |= s.brush == "clump"
+        sel = s.near(roots.positions)  # only roots within reach
+        if not len(sel):
+            continue
+        d, _, _ = _closest_on_polylines(roots.positions[sel], pts[:-1], pts[1:])
+        w = wendland(d / s.radius) * s.strength
+        if s.brush == "length":
+            scale[sel] *= np.maximum(1.0 + w, 0.05)
+        elif s.brush == "density":
+            keep[sel] &= hash01(roots.ids[sel], seed * 7 + 11) >= np.clip(w, 0.0, 1.0)
+        elif s.brush == "clump":
+            clumps[sel] = np.clip(clumps[sel] + w, 0.0, 1.0)
+        else:
+            lift[sel] = np.clip(lift[sel] + 50.0 * w, 0.0, 85.0)
+            volume[sel] = np.maximum(volume[sel] * (1.0 + 2.0 * w), 0.0) + 0.01 * np.clip(w, 0.0, None)
+    return keep, scale, (lift if puffed else None), (volume if puffed else None), (clumps if clumped else None)
+
+
+def preview_colour(melanin: float, redness: float, u: np.ndarray) -> np.ndarray:
+    """A viewport colour per point from pigment, the way Principled Hair reads melanin and redness (Cycles'
+    melanin to absorption mapping), lightened a little toward the tip."""
+    qty = -np.log(max(1.0 - melanin, 1e-4))
+    eu, pheo = qty * (1.0 - redness), qty * redness
+    sigma = eu * np.array([0.506, 0.841, 1.653]) + pheo * np.array([0.343, 0.733, 1.924])
+    base = np.exp(-sigma * 4.0)  # many fibres deep: darker than one fibre
+    tip = 1.0 + 0.25 * np.asarray(u)[:, None]
+    return np.clip(base[None, :] * tip, 0.0, 1.0)
+
+
+@node("groom_strokes", "Groom Strokes", "hair", "hair", outputs=[Socket("strokes", "geometry")],
+      params={"brush": ParamSpec("Brush", choices=BRUSHES, help="What the next stroke drawn in the viewport does: "
+                                 + BRUSH_HELP),
+              "radius": ParamSpec("Radius", "m", 0.001, 1.0, 0.002, 0.2, 0.001, help="How far the next stroke reaches"),
+              "strength": ParamSpec("Strength", "", -1.0, 1.0, -1.0, 1.0, 0.05,
+                                    help="How strongly the next stroke acts (below 0 shortens with Length)"),
+              "strokes": ParamSpec("Strokes", text=True, max_len=4_000_000,
+                                   help="The strokes drawn so far (JSON; the Groom brush in the viewport adds to it)")},
+      defaults={"brush": "comb", "radius": 0.03, "strength": 1.0, "strokes": "[]"})
+def _groom_strokes(ctx, inputs, p):
+    """Comb, part, length, density and puff strokes drawn with the Groom brush in the viewport (or sent by
+    an agent with groom_stroke), as curves for Groom Fibres' strokes input. Each keeps its own brush,
+    radius and strength, so the groom stays editable and moves to any body of the same shape."""
+    import json
+
+    try:
+        data = json.loads(p["strokes"] or "[]")
+    except ValueError as e:
+        raise GraphError(f"node {ctx.node_id!r}: strokes are not valid JSON ({e})") from None
+    if not isinstance(data, list):
+        raise GraphError(f"node {ctx.node_id!r}: strokes must be a list")
+    polys, pts, kinds, radii, strengths = [], [], [], [], []
+    n = 0
+    for i, st in enumerate(data):
+        try:
+            P_ = np.asarray(st["points"], np.float64).reshape(-1, 3)
+            kinds.append(str(st.get("brush", "comb")))
+            radii.append(float(st.get("radius", 0.03)))
+            strengths.append(float(st.get("strength", 1.0)))
+        except (KeyError, TypeError, ValueError):
+            raise GraphError(f"node {ctx.node_id!r}: stroke {i} needs points [[x, y, z], ...] and optional "
+                             "brush, radius and strength") from None
+        if kinds[-1] not in BRUSHES:
+            raise GraphError(f"node {ctx.node_id!r}: stroke {i} brush {kinds[-1]!r} is not one of {', '.join(BRUSHES)}")
+        if not np.isfinite(P_).all():
+            raise GraphError(f"node {ctx.node_id!r}: stroke {i} has a point that is not a number")
+        pts.append(P_)
+        polys.append(np.arange(n, n + len(P_)))
+        n += len(P_)
+    g = Geometry.from_polys(np.concatenate(pts) if pts else np.zeros((0, 3)), polys, closed=False)
+    if polys:
+        g.set_attrib("prim", "stroke", kinds, type="string")
+        g.set_attrib("prim", "radius", np.asarray(radii))
+        g.set_attrib("prim", "strength", np.asarray(strengths))
+    return {"strokes": g}
+
+
+_GROW_CACHE: dict = {}  # node id -> (key, stroke signatures, paths): a brush stroke regrows only what it reaches
+_PATH_PARAMS = ("kind", "segments", "length", "length_jitter", "lift", "volume", "flow", "flow2", "gravity", "seed")
+
+
+def _stroke_sig(s: Stroke) -> tuple:
+    return (s.brush, round(float(s.radius), 9), round(float(s.strength), 9),
+            np.ascontiguousarray(s.points, np.float64).tobytes())
+
+
+def _paths(ctx, p, roots_g, skin, roots, field, k, nseg, lift, volume, strokes, root_lift, root_volume):
+    """Grown paths for every root (dropped ones too). When only strokes changed since the last cook, only the
+    fibres within reach of the added or removed strokes are regrown: a brush stroke stays interactive."""
+    from collections import Counter
+
+    from .field import _closest_on_polylines
+
+    key = (_fingerprint(roots_g, attribs=True), _fingerprint(skin, attribs=False), roots_g.count("point"),
+           repr([p[n] for n in _PATH_PARAMS]))
+    sigs = [_stroke_sig(s) for s in strokes]
+    args = {"length": float(p["length"]), "segments": nseg, "length_jitter": float(p["length_jitter"]), "lift": lift,
+            "volume": volume, "seed": int(p["seed"]), "root_lift": root_lift, "root_volume": root_volume}
+    old = _GROW_CACHE.get(ctx.node_id)
+    if old is None or old[0] != key:
+        P = grow_paths(roots, field, k, **args)
+        N = field.surface.query(P.reshape(-1, 3))[1].reshape(P.shape)
+    else:
+        new_c, old_c = Counter(sigs), Counter(old[1])
+        changed = (new_c - old_c) + (old_c - new_c)
+        by_sig = {sg: s for sg, s in zip(sigs, strokes, strict=True)}
+        dirty = np.zeros(len(roots), dtype=bool)
+        L = float(p["length"]) if p["length"] > 0 else k.length
+        longest = max(float(roots.scale.max(initial=1.0)), old[3])  # before or after the stroke
+        reach_fibre = L * longest * (1.0 + float(p["length_jitter"])) * 1.05
+        base = old[2]
+        step = reach_fibre / max(nseg, 1)
+        for sg in changed:
+            s = by_sig.get(sg) or _sig_stroke(sg)
+            if s.brush in ("density", "clump"):
+                continue  # thinning drops roots and clumps are added after growth: no path changes
+            pts = np.asarray(s.points, np.float64)
+            d, _, _ = _closest_on_polylines(roots.positions, pts[:-1], pts[1:])
+            if s.brush not in ("comb", "part"):  # length, puff: the roots under the brush
+                dirty |= d < 1.15 * s.radius
+                continue
+            # the field changed only within the stroke's reach, so a fibre whose path never came near it
+            # (allowing for the half-step midpoints) grows exactly as before
+            cand = np.flatnonzero((d < 1.15 * s.radius + reach_fibre) & ~dirty)
+            if len(cand):
+                pad = Stroke(pts, 1.15 * s.radius + step, brush=s.brush)
+                hit = pad.near(base[cand].reshape(-1, 3))
+                dirty[cand[np.unique(hit // base.shape[1])]] = True
+        P = grow_paths(roots, field, k, only=dirty, base=base, **args)
+        N = old[4].copy()
+        if dirty.any():
+            N[dirty] = field.surface.query(P[dirty].reshape(-1, 3))[1].reshape(-1, *P.shape[1:])
+    if 2 * P.nbytes <= 1 << 30:
+        _GROW_CACHE[ctx.node_id] = (key, sigs, P, float(roots.scale.max(initial=1.0)), N)
+    else:
+        _GROW_CACHE.pop(ctx.node_id, None)
+    return P, N
+
+
+_SURFACES: dict = {}  # skin fingerprint -> MeshSurface (a few kept: rebuilding one each brush stroke is slow)
+
+
+def _surface(skin: Geometry, tris: np.ndarray) -> MeshSurface:
+    import hashlib
+
+    key = _fingerprint(skin) + hashlib.sha1(np.ascontiguousarray(tris, np.int64).tobytes()).hexdigest()
+    if key not in _SURFACES:
+        while len(_SURFACES) >= 4:
+            _SURFACES.pop(next(iter(_SURFACES)))
+        _SURFACES[key] = MeshSurface(skin.P, tris)
+    return _SURFACES[key]
+
+
+def _sig_stroke(sg: tuple) -> Stroke:
+    brush, radius, strength, raw = sg
+    return Stroke(np.frombuffer(raw, np.float64).reshape(-1, 3), radius, strength, parting=brush == "part",
+                  brush=brush)
 
 
 @node("groom_fibres", "Groom Fibres", "hair", "hair",
@@ -129,10 +317,14 @@ def _strokes(ctx, g: Geometry | None) -> list[Stroke]:
               "curl_radius": ParamSpec("Curl radius", "m", 0.0, 0.5, 0.0, 0.02, 0.0005),
               "curl_turns": ParamSpec("Curl turns", "", 0.0, 200.0, 0.0, 20.0, 0.1, help="Turns along a fibre"),
               "frizz": ParamSpec("Frizz", "m", 0.0, 0.1, 0.0, 0.01, 0.0002, help="Random wiggle toward the tip"),
+              "melanin": ParamSpec("Melanin", "", 0.0, 1.0, 0.0, 1.0, 0.01,
+                                   help="Pigment amount: 0 white, 0.2 blond, 0.5 brown, 0.9 black (as Principled Hair)"),
+              "redness": ParamSpec("Melanin redness", "", 0.0, 1.0, 0.0, 1.0, 0.01,
+                                   help="Share of red pigment (pheomelanin): 0 ash, 1 ginger"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True)},
       defaults={"kind": "hair", "length": 0.0, "length_jitter": 0.1, "segments": 0, "lift": -1.0, "volume": -1.0,
                 "flow": (0.0, 0.0, -1.0), "flow2": (0.0, 1.0, 0.0), "gravity": 1.0, "clump_size": 0, "clump": 0.0,
-                "curl_radius": 0.0, "curl_turns": 0.0, "frizz": 0.0, "seed": 0})
+                "curl_radius": 0.0, "curl_turns": 0.0, "frizz": 0.0, "melanin": 0.5, "redness": 0.2, "seed": 0})
 def _groom_fibres(ctx, inputs, p):
     """Grow a fibre from every root by following the groom field (flow, comb strokes, partings, lift),
     keeping it outside the skin, then clump, curl and frizz it. Wire curves into "strokes" to comb
@@ -150,7 +342,8 @@ def _groom_fibres(ctx, inputs, p):
     pa = roots_g.attribs["point"]
     if n == 0:
         return {"fibres": Geometry()}
-    nrm = pa["N"] if "N" in pa and pa["N"].ndim == 2 else MeshSurface(skin.P, tris).query(roots_g.P)[1]
+    surface = _surface(skin, tris)
+    nrm = pa["N"] if "N" in pa and pa["N"].ndim == 2 else surface.query(roots_g.P)[1]
     roots = Roots(
         positions=roots_g.P.copy(), normals=nrm,
         tri=pa["root_tri"].reshape(-1, 3) if "root_tri" in pa else np.full((n, 3), -1, np.int64),
@@ -158,14 +351,35 @@ def _groom_fibres(ctx, inputs, p):
         ids=pa["id"] if "id" in pa else np.arange(n, dtype=np.int64),
         scale=pa["length_scale"] if "length_scale" in pa else np.ones(n),
     )
-    field = GroomField(MeshSurface(skin.P, tris), flow=tuple(p["flow"]), flow2=tuple(p["flow2"]),
-                       gravity=float(p["gravity"]), strokes=_strokes(ctx, inputs.get("strokes")))
     if np.linalg.norm(p["flow"]) == 0 or np.linalg.norm(p["flow2"]) == 0:
         raise GraphError(f"node {ctx.node_id!r}: flow and crown flow cannot be (0, 0, 0)")
-    st = grow(roots, field, k, length=float(p["length"]), segments=nseg, length_jitter=float(p["length_jitter"]),
-              lift=None if p["lift"] < 0 else float(p["lift"]), volume=None if p["volume"] < 0 else float(p["volume"]),
-              clump_size=int(p["clump_size"]), clump=float(p["clump"]), curl_radius=float(p["curl_radius"]),
-              curl_turns=float(p["curl_turns"]), frizz=float(p["frizz"]), seed=int(p["seed"]))
+    strokes = _strokes(ctx, inputs.get("strokes"))
+    field = GroomField(surface, flow=tuple(p["flow"]), flow2=tuple(p["flow2"]),
+                       gravity=float(p["gravity"]), strokes=[s for s in strokes if s.brush in ("comb", "part")])
+    lift = k.lift if p["lift"] < 0 else float(p["lift"])
+    volume = k.volume if p["volume"] < 0 else float(p["volume"])
+    keep, scale, root_lift, root_volume, root_clump = _root_brushes(strokes, roots, lift, volume, int(p["seed"]),
+                                                                    float(p["clump"]))
+    roots.scale = roots.scale * scale
+    P, N = _paths(ctx, p, roots_g, skin, roots, field, k, nseg, lift, volume, strokes, root_lift, root_volume)
+    if not keep.all():
+        roots = Roots(roots.positions[keep], roots.normals[keep], roots.tri[keep], roots.uvw[keep], roots.ids[keep],
+                      roots.scale[keep])
+        P, N = P[keep], N[keep]
+        root_clump = None if root_clump is None else root_clump[keep]
+    clump_size = int(p["clump_size"])
+    if root_clump is not None and clump_size <= 1:
+        clump_size = 12  # a clump brush on a groom without clumps: locks of about a dozen fibres
+    st = finish(P, roots, field, k, clump_size=clump_size,
+                clump=float(p["clump"]) if root_clump is None else root_clump,
+                curl_radius=float(p["curl_radius"]), curl_turns=float(p["curl_turns"]), frizz=float(p["frizz"]),
+                seed=int(p["seed"]), skin_n=N)
+    S = len(st)
+    st.prim_extra["melanin"] = np.full(S, float(p["melanin"]))
+    st.prim_extra["melanin_redness"] = np.full(S, float(p["redness"]))
+    if S:
+        u = np.tile(np.linspace(0.0, 1.0, nseg + 1), S)
+        st.point_extra["Cd"] = preview_colour(float(p["melanin"]), float(p["redness"]), u)
     return {"fibres": st.to_geometry()}
 
 
@@ -186,13 +400,19 @@ class _SimState:
             self.frames[f] = a
 
 
-def _fingerprint(g: Geometry | None) -> str:
+def _fingerprint(g: Geometry | None, attribs: bool = False) -> str:
     import hashlib
 
     if g is None:
         return "-"
     h = hashlib.sha1(np.ascontiguousarray(g.P, np.float64).tobytes())
     h.update(np.ascontiguousarray(g.prim_start).tobytes())
+    h.update(np.ascontiguousarray(g.vertex_point).tobytes())
+    if attribs:
+        for name, a in sorted(g.attribs["point"].items()):
+            if a.dtype != object:
+                h.update(name.encode())
+                h.update(np.ascontiguousarray(a).tobytes())
     return h.hexdigest()
 
 

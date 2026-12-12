@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save"])
+                   "wedge", "save", "groom"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -462,6 +462,11 @@ def a_window(r, w):
             w.open_palette()
         w.palette.input.setText(r.choice(["", "pre", "undo", "zz", "node"]))
         QTest.keyClick(w.palette.input, Qt.Key_Escape)
+    elif op == "groom":  # the Groom tool: a stroke on whatever is shown (no groom -> a notice)
+        w.set_tool("groom")
+        pts = [[r.uniform(-0.2, 0.2), r.uniform(-0.2, 0.2), r.uniform(0.7, 1.1)] for _ in range(r.randint(2, 5))]
+        w._on_groom(pts)
+        w.set_tool("select")
     elif op == "save":  # Ctrl+S: asks once, then saves in place (the dialog is answered for it)
         from orrunfx.app import main_window as MW
 

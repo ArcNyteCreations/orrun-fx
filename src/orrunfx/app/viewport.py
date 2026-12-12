@@ -107,13 +107,15 @@ class OrbitCamera:
 class ViewportControls:
     """Display toggles and camera views shared by the software and GPU viewports."""
 
-    TOOLS = ("select", "move", "add")
+    TOOLS = ("select", "move", "add", "groom")
 
     def _init_controls(self) -> None:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
+        self.on_groom = None  # on_groom(points [[x, y, z], ...]): a Groom brush stroke drawn on the skin
+        self.groom_stroke: list | None = None  # the stroke being drawn
         self.setAcceptDrops(True)
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
         self._tool_drag = None
@@ -311,6 +313,12 @@ class ViewportControls:
 
     def mouseReleaseEvent(self, e):
         self._drag = None
+        if self.groom_stroke is not None:
+            pts, self.groom_stroke = self.groom_stroke, None
+            self.update()
+            if len(pts) >= 2 and self.on_groom:
+                self.on_groom([[float(v) for v in q] for q in pts])
+            return
         if self._handle_drag is not None:
             if e.button() != Qt.LeftButton:
                 return
@@ -329,6 +337,13 @@ class ViewportControls:
                 self.on_move(name, [float(v) for v in offset])
 
     def mouseMoveEvent(self, e):
+        if self.groom_stroke is not None:
+            o, d = self._ray(e.position())
+            hit = self.skin_hit(o, d)
+            if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
+                self.groom_stroke.append(hit)
+                self.update()
+            return
         if self._handle_drag is not None:
             drag, args, virt, last = self._handle_drag
             mods = e.modifiers()
@@ -423,6 +438,11 @@ class ViewportControls:
             if hit is not None:
                 self.on_arrange(hit)
                 return
+        if self.tool == "groom":
+            hit = self.skin_hit(o, d)
+            if hit is not None:
+                self.groom_stroke = [hit]
+            return
         if self.tool == "add":
             at = self.floor_point(e.position())
             if at is not None and self.on_add:
@@ -454,6 +474,27 @@ class ViewportControls:
                 off[2] = 0.0
                 self.ghost = (name, off)
         self.update()
+
+    def skin_hit(self, o, d) -> np.ndarray | None:
+        """Where a ray first meets the faces of the displayed or template geometry (the skin a groom grows
+        on), or None."""
+        from .picking import ray_triangles
+
+        best = None
+        for m in [*self.overlay_templates, self.overlay_display]:
+            if m is None or not len(m.tris):
+                continue
+            t = ray_triangles(o, d, m.points, m.tris)
+            if t is not None and (best is None or t < best):
+                best = t
+        return None if best is None else np.asarray(o, float) + best * np.asarray(d, float)
+
+    def groom_preview(self) -> np.ndarray:
+        """The stroke being drawn, as line pairs."""
+        if not self.groom_stroke or len(self.groom_stroke) < 2:
+            return np.zeros((0, 3), np.float32)
+        pts = np.asarray(self.groom_stroke, np.float32)
+        return np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3)
 
     def ghost_offset(self, name: str) -> np.ndarray | None:
         return self.ghost[1] if self.ghost and self.ghost[0] == name else None
@@ -536,9 +577,17 @@ class Viewport(ViewportControls, QWidget):
                 self._segments(p, pts, w, h, tc, 1.0)
         m = self.overlay_display
         if m is not None:
+            if len(m.fibres):  # hair: the software view draws at most 20k segments, in shade bands
+                eye = self.camera.eye()
+                light = eye + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+                step = max(1, len(m.fibres) // 40_000) * 2
+                sub = m.fibres.reshape(-1, 2, 3)[:: step // 2].reshape(-1, 3)
+                for pts, col in O.shade_fibres(sub, m.fibre_rgb[:: step // 2], eye, light):
+                    self._segments(p, pts, w, h, QColor.fromRgbF(*col), 1.0)
             self._segments(p, m.edges, w, h, QColor(TOKENS["geo.display"]), 1.0)
             self._segments(p, O.crosses(m.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
+        self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._draw_handles(p, w, h)
 
     def _draw_handles(self, p, w, h) -> None:
