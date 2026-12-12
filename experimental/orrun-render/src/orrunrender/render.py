@@ -525,6 +525,99 @@ def skin_coef(lam: float, ska: wp.vec4, skb: wp.vec3, tab_a: wp.array(dtype=wp.v
     return wp.vec3(epi, st, musp / st)
 
 
+# ------------------------------------------------------------------ N2: low-discrepancy sampler
+# Owen-scrambled Sobol (Burley, "Practical Hash-based Owen Scrambling", JCGT 2020): four Sobol dimensions
+# per call, the sample index shuffled and every dimension scrambled by hash, so each pixel and each use
+# (camera, every bounce's light and BSDF choice) gets its own decorrelated, still stratified sequence.
+# Directions for dimensions 1-3 from Joe and Kuo's table (new-joe-kuo-6.21201).
+
+def _sobol_directions() -> np.ndarray:
+    dirs = np.zeros((4, 32), dtype=np.uint64)
+    dirs[0] = [1 << (31 - i) for i in range(32)]
+    for d, (sdeg, a, m0) in enumerate(((1, 0, [1]), (2, 1, [1, 3]), (3, 1, [1, 3, 1])), start=1):
+        m = list(m0)
+        for k in range(sdeg, 32):
+            v = m[k - sdeg] ^ (m[k - sdeg] << sdeg)
+            for j in range(1, sdeg):
+                if (a >> (sdeg - 1 - j)) & 1:
+                    v ^= m[k - j] << j
+            m.append(v)
+        dirs[d] = [(m[k] << (31 - k)) & 0xFFFFFFFF for k in range(32)]
+    return dirs.astype(np.uint32).ravel()
+
+
+SOBOL_DIRECTIONS = _sobol_directions()
+
+
+@wp.func
+def reverse_bits(x: wp.uint32) -> wp.uint32:
+    x = ((x >> wp.uint32(1)) & wp.uint32(0x55555555)) | ((x & wp.uint32(0x55555555)) << wp.uint32(1))
+    x = ((x >> wp.uint32(2)) & wp.uint32(0x33333333)) | ((x & wp.uint32(0x33333333)) << wp.uint32(2))
+    x = ((x >> wp.uint32(4)) & wp.uint32(0x0F0F0F0F)) | ((x & wp.uint32(0x0F0F0F0F)) << wp.uint32(4))
+    x = ((x >> wp.uint32(8)) & wp.uint32(0x00FF00FF)) | ((x & wp.uint32(0x00FF00FF)) << wp.uint32(8))
+    return (x >> wp.uint32(16)) | (x << wp.uint32(16))
+
+
+@wp.func
+def nested_uniform_scramble(x: wp.uint32, seed: wp.uint32) -> wp.uint32:
+    x = reverse_bits(x)
+    x = x + seed  # Laine-Karras style permutation, Burley's constants
+    x = x ^ (x * wp.uint32(0x6C50B47C))
+    x = x ^ (x * wp.uint32(0xB82F1E52))
+    x = x ^ (x * wp.uint32(0xC7AFE638))
+    x = x ^ (x * wp.uint32(0x8D22F6E6))
+    return reverse_bits(x)
+
+
+@wp.func
+def hash_combine(seed: wp.uint32, v: wp.uint32) -> wp.uint32:
+    return seed ^ (v + (seed << wp.uint32(6)) + (seed >> wp.uint32(2)))
+
+
+@wp.func
+def hash_u32(x: wp.uint32) -> wp.uint32:
+    x = x ^ (x >> wp.uint32(16))
+    x = x * wp.uint32(0x7FEB352D)
+    x = x ^ (x >> wp.uint32(15))
+    x = x * wp.uint32(0x846CA68B)
+    return x ^ (x >> wp.uint32(16))
+
+
+@wp.func
+def sobol_u32(index: wp.uint32, dim: int, dirs: wp.array(dtype=wp.uint32)) -> wp.uint32:
+    r = wp.uint32(0)
+    i = index
+    b = int(0)
+    while i != wp.uint32(0):
+        if (i & wp.uint32(1)) != wp.uint32(0):
+            r = r ^ dirs[dim * 32 + b]
+        i = i >> wp.uint32(1)
+        b += 1
+    return r
+
+
+@wp.func
+def u32_to_unit(x: wp.uint32) -> float:
+    return wp.min(float(x >> wp.uint32(8)) * (1.0 / 16777216.0), 0.99999994)
+
+
+@wp.func
+def sample4(index: int, seed: wp.uint32, dirs: wp.array(dtype=wp.uint32)) -> wp.vec4:
+    """Four stratified numbers in [0, 1) for sample ``index`` of the sequence named ``seed``."""
+    i = nested_uniform_scramble(wp.uint32(index), seed)
+    return wp.vec4(u32_to_unit(nested_uniform_scramble(sobol_u32(i, 0, dirs), hash_combine(seed, wp.uint32(0x9E3779B9)))),
+                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 1, dirs), hash_combine(seed, wp.uint32(0x3C6EF372)))),
+                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 2, dirs), hash_combine(seed, wp.uint32(0xDAA66D2B)))),
+                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 3, dirs), hash_combine(seed, wp.uint32(0x78DDE6E4)))))
+
+
+@wp.func
+def stream_seed(pix: int, seed: int, use: int) -> wp.uint32:
+    """The sequence for one pixel and one use: 0 camera, 1 + 2 * bounce lights, 2 + 2 * bounce BSDF."""
+    return hash_u32(hash_combine(hash_u32(wp.uint32(pix) ^ hash_u32(wp.uint32(seed) + wp.uint32(0x51ED27))),
+                                 wp.uint32(use)))
+
+
 # Light passes (Blender's names): every contribution is also filed by where it came from. Bounce 0 is
 # what the camera sees directly: emission -> Emit, sky -> Env. Light that reached the first surface
 # straight from its source is direct, the rest indirect. A subsurface walk is not a bounce, so light
@@ -567,7 +660,7 @@ def render_kernel(
     env: wp.vec3, cam_pos: wp.vec3, cam_right: wp.vec3, cam_up: wp.vec3, cam_fwd: wp.vec3,
     tan_half: float, width: int, height: int, max_bounces: int, sample0: int, n_samples: int, seed: int,
     accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
-    mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int,
+    mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int, dirs: wp.array(dtype=wp.uint32),
 ):
     pix = wp.tid()
     px = pix % width
@@ -577,8 +670,10 @@ def render_kernel(
     total = wp.vec3(0.0)
     for s in range(n_samples):
         rng = wp.rand_init(seed, (sample0 + s) * width * height + pix)
-        sx = (float(px) + wp.randf(rng)) / float(width) * 2.0 - 1.0
-        sy = 1.0 - (float(py) + wp.randf(rng)) / float(height) * 2.0
+        si = sample0 + s
+        cs = sample4(si, stream_seed(pix, seed, 0), dirs)
+        sx = (float(px) + cs[0]) / float(width) * 2.0 - 1.0
+        sy = 1.0 - (float(py) + cs[1]) / float(height) * 2.0
         d = wp.normalize(cam_fwd + cam_right * (sx * tan_half) + cam_up * (sy * tan_half * aspect))
         o = cam_pos
         beta = wp.vec3(1.0)
@@ -588,6 +683,8 @@ def render_kernel(
         n_prev = wp.vec3(0.0, 0.0, 1.0)
         for bounce in range(max_bounces + 2):
             h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
+            ul = sample4(si, stream_seed(pix, seed, 1 + 2 * bounce), dirs)  # light point (dims 0-1, the stratified pair), light pick
+            ub = sample4(si, stream_seed(pix, seed, 2 + 2 * bounce), dirs)  # BSDF direction (2), subsurface choice
             if h.kind == 0:
                 c = wp.cw_mul(beta, env)
                 radiance += c
@@ -646,7 +743,7 @@ def render_kernel(
             if skb[2] > 0.0:
                 sss_w = 1.0
             if sss_w > 0.0:
-                if wp.randf(rng) < sss_w:
+                if ub[2] < sss_w:
                     wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                     if wp.length_sq(wo) == 0.0:
                         break
@@ -685,14 +782,14 @@ def render_kernel(
                         cur_skip = wk.prim
             # next-event estimation on an emissive triangle
             if n_lights > 0:
-                lpick = pick_light(wp.randf(rng), origin, n, light_tri, light_cdf, n_lights, verts, tris,
+                lpick = pick_light(ul[2], origin, n, light_tri, light_cdf, n_lights, verts, tris,
                                    tri_area, tri_light_pmf)
                 li = lpick.tri
                 a = verts[tris[li, 0]]
                 b = verts[tris[li, 1]]
                 c = verts[tris[li, 2]]
-                r1 = wp.sqrt(wp.randf(rng))
-                r2 = wp.randf(rng)
+                r1 = wp.sqrt(ul[0])
+                r2 = ul[1]
                 y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
                 wi = y - origin
                 dist = wp.length(wi)
@@ -712,7 +809,7 @@ def render_kernel(
                         radiance += c
                         deposit(c, bounce + 1, PASS_EMIT, mat_lg[tri_mat[li]], pix, npix, passes, lg)
             # cosine-sampled diffuse bounce (f cos / pdf = albedo)
-            nd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
+            nd = onb_cosine(n, ub[0], ub[1])
             pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
             beta = wp.cw_mul(beta, albedo)
             if bounce >= 3:
@@ -812,7 +909,7 @@ def render_spectral_kernel(
     cam_pos: wp.vec3, cam_right: wp.vec3, cam_up: wp.vec3, cam_fwd: wp.vec3,
     tan_half: float, width: int, height: int, max_bounces: int, sample0: int, n_samples: int, seed: int,
     accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
-    mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int,
+    mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int, dirs: wp.array(dtype=wp.uint32),
 ):
     """Like render_kernel, but every path carries four wavelengths (hero-wavelength sampling) and the
     result is CIE XYZ."""
@@ -824,9 +921,11 @@ def render_spectral_kernel(
     total = wp.vec3(0.0)
     for s in range(n_samples):
         rng = wp.rand_init(seed, (sample0 + s) * width * height + pix)
-        sx = (float(px) + wp.randf(rng)) / float(width) * 2.0 - 1.0
-        sy = 1.0 - (float(py) + wp.randf(rng)) / float(height) * 2.0
-        u0 = wp.randf(rng)
+        si = sample0 + s
+        cs = sample4(si, stream_seed(pix, seed, 0), dirs)
+        sx = (float(px) + cs[0]) / float(width) * 2.0 - 1.0
+        sy = 1.0 - (float(py) + cs[1]) / float(height) * 2.0
+        u0 = cs[2]
         lam = wp.vec4(360.0 + 470.0 * u0, 360.0 + 470.0 * wp.mod(u0 + 0.25, 1.0),
                       360.0 + 470.0 * wp.mod(u0 + 0.5, 1.0), 360.0 + 470.0 * wp.mod(u0 + 0.75, 1.0))
         d = wp.normalize(cam_fwd + cam_right * (sx * tan_half) + cam_up * (sy * tan_half * aspect))
@@ -838,6 +937,8 @@ def render_spectral_kernel(
         n_prev = wp.vec3(0.0, 0.0, 1.0)
         for bounce in range(max_bounces + 2):
             h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
+            ul = sample4(si, stream_seed(pix, seed, 1 + 2 * bounce), dirs)  # light point (dims 0-1, the stratified pair), light pick
+            ub = sample4(si, stream_seed(pix, seed, 2 + 2 * bounce), dirs)  # BSDF direction (2), subsurface choice
             if h.kind == 0:
                 c4 = wp.cw_mul(beta, emit4(env_kind, env_c, env_k, 0.0, lam, d65))
                 radiance += c4
@@ -899,7 +1000,7 @@ def render_spectral_kernel(
             if skb[2] > 0.0:
                 sss_w = 1.0
             if sss_w > 0.0:
-                if wp.randf(rng) < sss_w:
+                if ub[2] < sss_w:
                     wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                     if wp.length_sq(wo) == 0.0:
                         break
@@ -938,14 +1039,14 @@ def render_spectral_kernel(
                         origin = x
                         cur_skip = wk.prim
             if n_lights > 0:
-                lpick = pick_light(wp.randf(rng), origin, n, light_tri, light_cdf, n_lights, verts, tris,
+                lpick = pick_light(ul[2], origin, n, light_tri, light_cdf, n_lights, verts, tris,
                                    tri_area, tri_light_pmf)
                 li = lpick.tri
                 a = verts[tris[li, 0]]
                 b = verts[tris[li, 1]]
                 c = verts[tris[li, 2]]
-                r1 = wp.sqrt(wp.randf(rng))
-                r2 = wp.randf(rng)
+                r1 = wp.sqrt(ul[0])
+                r2 = ul[1]
                 y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
                 wi = y - origin
                 dist = wp.length(wi)
@@ -965,7 +1066,7 @@ def render_spectral_kernel(
                         c4 = wp.cw_mul(wp.cw_mul(beta, albedo), le) * (cos_x / PI * tr * w / pdf_l)
                         radiance += c4
                         deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
-            nd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
+            nd = onb_cosine(n, ub[0], ub[1])
             pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
             beta = wp.cw_mul(beta, albedo)
             if bounce >= 3:
@@ -1137,6 +1238,7 @@ class Renderer:
         # light passes and light groups (orrunrender.aov writes them out under Blender's names)
         self.light_groups = scene.light_groups()
         self.use_passes = int(bool(passes))
+        self.sobol_dirs = wp.array(SOBOL_DIRECTIONS, dtype=wp.uint32, device=dev)
         self.passes = wp.zeros(N_LIGHT_PASSES * npix, dtype=wp.vec3, device=dev)
         self.lg = wp.zeros(max(len(self.light_groups), 1) * npix, dtype=wp.vec3, device=dev)
         gidx = {g: i for i, g in enumerate(self.light_groups)}
@@ -1196,7 +1298,7 @@ class Renderer:
             n = min(chunk, spp - done)
             cam_args = [wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), tan_half, self.width,
                         self.height, int(self.scene.max_bounces), self.samples + done, n, int(seed), self.accum,
-                        self.passes, self.lg, self.mat_lg, self.env_lg, self.use_passes]
+                        self.passes, self.lg, self.mat_lg, self.env_lg, self.use_passes, self.sobol_dirs]
             if self.spectral:
                 wp.launch(render_spectral_kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,

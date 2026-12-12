@@ -144,13 +144,13 @@ def test_splat_skin_matches_mesh_skin(device):
         return Scene(camera=Camera(position=(0, -0.4, 0), target=(0, 0, 0), fov_deg=30, width=12, height=12),
                      environment=(1, 1, 1), max_bounces=8)
 
-    ref = sphere_colour(FAIR, device, spectral=False, spp=512)
+    ref = sphere_colour(FAIR, device, spectral=False, spp=2048)
     s = scene()
     g = sphere_surfels((0, 0, 0), 0.05, 16000, (1, 1, 1))
     g.subsurface[:] = 1.0
     g.skin = np.tile(FAIR.as_array(), (len(g), 1))
     s.add_gaussians(g)
-    ours = Renderer(s, device=device).render(512)[4:8, 4:8].reshape(-1, 3).mean(0)
+    ours = Renderer(s, device=device).render(1024)[4:8, 4:8].reshape(-1, 3).mean(0)
     assert np.allclose(ours, ref, rtol=0.04), (ours, ref)
 
 

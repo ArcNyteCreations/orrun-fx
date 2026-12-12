@@ -105,6 +105,16 @@ Skin colour comes from what is in skin, not from a picked colour and radius.
   path. A walk inside a splat shell ignored surfels closer than 0.1 mm and leaked through, which cost
   splat skin 30% of its blue; walk rays now see every crossing.
 
+## What N2 adds: a low-discrepancy sampler
+
+Camera jitter, the hero wavelength, every bounce's light choice and light point, and every bounce's
+diffuse direction now come from Owen-scrambled Sobol sequences (Burley, "Practical Hash-based Owen
+Scrambling", JCGT 2020), each pixel and each use hashed to its own sequence, like Cycles' default
+sampler. Subsurface walks and Russian roulette stay on the plain random stream. CPU, 64x64, error
+against a 4096-sample reference: the Cornell box has 3.1x less error at 4 samples and 1.35x at 64; the
+splat-and-mesh room 1.3x at 4 and 1.9x at 64; the skin scene is unchanged, because its noise lives in
+the subsurface walk. A light tree for scenes with many lights is the next part of N2.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
