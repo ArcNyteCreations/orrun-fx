@@ -874,6 +874,12 @@ class MainWindow(QMainWindow):
         self.pattern_place.setMenu(self.pattern_place_menu)
         self.pattern_place.toggled.connect(self._show_arrange_points)
         bl.addWidget(self.pattern_place)
+        snap = icon_button("snap_grid", "Snap to the grid while drawing and dragging (corners always snap; "
+                           "hold Ctrl to place freely)", checkable=True)  # fmt: skip
+        snap.setChecked(True)
+        snap.toggled.connect(lambda on: setattr(self.pattern, "snap_grid", on))
+        bl.addWidget(snap)
+        self.pattern_snap = snap
         bl.addWidget(icon_button("zoom_all", "Frame the pattern  (Home)",
                                  lambda: (setattr(self.pattern, "auto_frame", True), self.pattern.frame_all())))
         outer.addWidget(bar)

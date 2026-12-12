@@ -46,7 +46,8 @@ TOOL_IDS = tuple(t[0] for t in TOOLS)
 
 # seam colours: distinct hues that read on the dark window and on every fabric fill
 RUNGS = 7  # thread lines drawn across each seam
-PICK_PX = 7.0  # how close the cursor must be to an edge or point to pick it
+PICK_PX = 7.0
+SNAP_PX = 9.0  # how close a dragged point must come to a corner to snap onto it  # how close the cursor must be to an edge or point to pick it
 
 
 def fabric_colour(material: str) -> QColor:
@@ -80,6 +81,8 @@ class PatternEditor(QWidget):
         self.origin = QPointF(60.0, 400.0)  # screen position of pattern (0, 0)
         self.selected_panel: str | None = None
         self.selected_points: list[int] = []
+        self.snap_grid = True  # dragged and drawn points land on the grid (corners always snap; Ctrl: neither)
+        self.snap_mark = None  # ("point" | "grid", window position) of the last snap, drawn while dragging
         self.selected_edge: tuple[str, int] | None = None
         self.selected_seam: int | None = None
         self.hover: dict | None = None
@@ -287,6 +290,8 @@ class PatternEditor(QWidget):
         hit = self.pick(pos)
         g = self.current()
         t = self.tool
+        if t in ("rectangle", "ellipse", "line", "polygon"):
+            q = self._snap(q, e.modifiers())
         if t in ("rectangle", "ellipse", "line"):
             if t == "line" and (hit is None or "panel" not in hit):
                 self.message.emit("Internal line: start inside a panel")
@@ -313,8 +318,10 @@ class PatternEditor(QWidget):
                     self.selected_points = [hit["point"]]
                 self._set_panel(hit["panel"])
                 if self.selected_points:
+                    p = self._panel(hit["panel"])
+                    lead = np.asarray(p.outline[hit["point"]], float) + self._offset(p)
                     self._drag = {"kind": "points", "panel": hit["panel"], "points": list(self.selected_points),
-                                  "start": q, "delta": np.zeros(2), "moved": False}  # fmt: skip
+                                  "start": q, "delta": np.zeros(2), "moved": False, "lead": lead}  # fmt: skip
             elif hit and hit["kind"] == "handle":
                 p = self._panel(hit["panel"])
                 start = np.array([r[1:5] for r in p.curves if int(r[0]) == hit["edge"]][0], float).reshape(2, 2)
@@ -388,13 +395,45 @@ class PatternEditor(QWidget):
             self._cursor = q
             return
         if d["kind"] == "draw":
-            d["end"] = q
+            d["end"] = self._snap(q, e.modifiers())
+        elif d["kind"] == "points":
+            raw = d["lead"] + (q - d["start"])
+            exclude = {(d["panel"], i) for i in d["points"]}
+            d["delta"] = self._snap(raw, e.modifiers(), exclude) - d["lead"]
+            d["moved"] = d["moved"] or float(np.linalg.norm(q - d["start"])) * self.scale > 2.0
         else:
             d["delta"] = q - d["start"]
             d["moved"] = d["moved"] or float(np.linalg.norm(d["delta"])) * self.scale > 2.0
             if d["kind"] == "bend":
                 self._preview_bend(d, q)
         self.update()
+
+    def _snap(self, q, modifiers=None, exclude=()) -> np.ndarray:
+        """Where a dragged or drawn point lands: on a panel corner within reach, else on the grid's finest
+        visible line (when grid snapping is on). Ctrl holds snapping off. Sets ``snap_mark`` for drawing."""
+        self.snap_mark = None
+        q = np.asarray(q, float)
+        if modifiers is not None and modifiers & Qt.ControlModifier:
+            return q
+        g = self.current()
+        best, reach = None, SNAP_PX / self.scale
+        for p in g.panels if g is not None else ():
+            pts = np.asarray(p.outline, float) + self._offset(p)
+            for i, c in enumerate(pts):
+                if (p.name, i) in exclude:
+                    continue
+                d = float(np.linalg.norm(c - q))
+                if d < reach:
+                    best, reach = c, d
+        if best is not None:
+            self.snap_mark = ("point", best)
+            return best.copy()
+        if self.snap_grid:
+            step = next((st for st in (0.005, 0.01, 0.05, 0.1) if st * self.scale >= 8), 0.1)
+            snapped = np.round(q / step) * step
+            self.snap_mark = ("grid", snapped)
+            return snapped
+        return q
 
     def _preview_bend(self, d, q) -> None:
         p = self._panel(d["panel"])
@@ -417,6 +456,7 @@ class PatternEditor(QWidget):
             self.set_tool(self.tool)  # restores the tool's cursor
             return
         d, self._drag = self._drag, None
+        self.snap_mark = None
         g = self.current()
         if d is None:
             return
@@ -823,6 +863,10 @@ class PatternEditor(QWidget):
 
     def _draw_tool_preview(self, p: QPainter) -> None:
         d = self._drag
+        if d is not None and self.snap_mark is not None and self.snap_mark[0] == "point":
+            p.setPen(QPen(QColor(TOKENS["accent"]), 2.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(self.to_screen(*self.snap_mark[1]), 7.0, 7.0)
         if d and d["kind"] == "draw":
             a, b = d["start"], d["end"]
             p.setPen(QPen(QColor(TOKENS["accent"]), 1.5, Qt.DashLine))

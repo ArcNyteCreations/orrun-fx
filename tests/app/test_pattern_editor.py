@@ -131,6 +131,7 @@ def test_polygon_tool_and_seam_tool(app, window):
 
 def test_edit_points_drag_insert_and_delete(app, window):
     w = window
+    w.pattern_snap.setChecked(False)  # a free drag (snapping has its own test)
     w.pattern.set_tool("points")
     a = panel_point(w, "front", 0.0, 0.0)
     QTest.mousePress(w.pattern, Qt.LeftButton, Qt.NoModifier, a)
@@ -349,3 +350,31 @@ def test_number_fields_set_a_point_and_an_edge_length_exactly(app, window):
     assert garment(w).panels[0].outline[0] == pytest.approx((0.0, -0.03))
     QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, ed.to_screen(5.0, 5.0).toPoint())  # empty space
     assert not any(b.isVisible() for b in w.pattern_numbers.values())
+
+
+def test_dragged_points_snap_to_corners_and_the_grid(app, window):
+    w = window
+    ed = w.pattern
+    ed.set_tool("points")
+    g = garment(w)
+    back_corner = np.asarray(g.panels[1].outline[0]) + ed._layouts["back"]
+    a = panel_point(w, "front", 0.6, 0.0)  # the front's lower right corner (point 1)
+    target = ed.to_screen(*(back_corner + [0.004, 0.003])).toPoint()  # a few pixels off the back's corner
+    QTest.mousePress(ed, Qt.LeftButton, Qt.NoModifier, a)
+    QTest.mouseMove(ed, target)
+    assert ed.snap_mark is not None and ed.snap_mark[0] == "point"
+    QTest.mouseRelease(ed, Qt.LeftButton, Qt.NoModifier, target)
+    settle(app, w)
+    moved = np.asarray(garment(w).panels[0].outline[1]) + ed._layouts["front"]
+    assert np.allclose(moved, back_corner, atol=1e-6)  # exactly on the corner
+    # away from corners it lands on the grid
+    p0 = panel_point(w, "front", 0.0, 0.0)
+    QTest.mousePress(ed, Qt.LeftButton, Qt.NoModifier, p0)
+    QTest.mouseMove(ed, p0 + QPoint(17, 23))
+    QTest.mouseRelease(ed, Qt.LeftButton, Qt.NoModifier, p0 + QPoint(17, 23))
+    settle(app, w)
+    u, v = garment(w).panels[0].outline[0]
+    step = next(st for st in (0.005, 0.01, 0.05, 0.1) if st * ed.scale >= 8)
+    off = ed._layouts["front"]
+    assert (u + off[0]) / step == pytest.approx(round((u + off[0]) / step), abs=1e-6)
+    assert (v + off[1]) / step == pytest.approx(round((v + off[1]) / step), abs=1e-6)
