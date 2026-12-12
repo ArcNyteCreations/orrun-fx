@@ -69,3 +69,70 @@ def test_no_tank_no_tank_prim(tmp_path):
     rec.record(FakeSim(s))
     rec.write_usda(tmp_path / "n.usda", s)
     assert '"tank"' not in (tmp_path / "n.usda").read_text()
+
+
+# -- recording to a crash-safe frame cache file ----------------------------------------------------------------
+class RichSim(FakeSim):
+    def __init__(self, scene):
+        super().__init__(scene)
+        me = self
+        deb = type("D", (), {"chunks": lambda s: (np.full((2, 3), me.frame, np.float32), np.ones(2, np.float32), None),
+                             "dust": lambda s: (np.zeros((3, 3), np.float32),)})()
+        self.solvers["rigid"].debris = deb
+        ch = type("C", (), {"runs": [type("Run", (), {"obj": type("O", (), {"name": "kid"})()})()],
+                            "skin_mesh": lambda s, n: (np.full((5, 3), me.frame, np.float64),),
+                            "skin_faces": lambda s, n: (np.array([3]), np.array([0, 1, 2]))})()
+        self.solvers["character"] = ch
+
+
+def test_disk_recording_matches_memory(tmp_path):
+    s = scene()
+    mem, disk = CacheRecorder(), CacheRecorder(tmp_path / "rec.orc")
+    sim = RichSim(s)
+    for f in [0, 1, 2, 2]:
+        sim.frame = f
+        mem.record(sim)
+        disk.record(sim)
+    assert len(disk.frames) == 3 and disk.frames[-1]["frame"] == 2
+    for a, b in zip(mem.frames, disk.frames):
+        assert a.keys() == b.keys()
+        np.testing.assert_array_equal(a["bodies"], b["bodies"])
+        np.testing.assert_array_equal(a["debris"][0], b["debris"][0])
+        np.testing.assert_array_equal(a["skins"]["kid"], b["skins"]["kid"])
+    mem.write_usda(tmp_path / "m.usda", s)
+    disk.write_usda(tmp_path / "d.usda", s)
+    assert (tmp_path / "m.usda").read_text() == (tmp_path / "d.usda").read_text()
+    disk.close()
+    again = CacheRecorder(tmp_path / "rec.orc", resume=True)  # reopened (as after a crash): frames and faces kept
+    assert len(again.frames) == 3 and set(again.faces) == {"kid"}
+    again.write_usda(tmp_path / "r.usda", s)
+    assert (tmp_path / "r.usda").read_text() == (tmp_path / "m.usda").read_text()
+    fresh = CacheRecorder(tmp_path / "rec.orc")  # a new recording starts empty
+    assert len(fresh.frames) == 0
+
+
+def test_disk_recording_clear(tmp_path):
+    sim, rec = FakeSim(scene()), CacheRecorder(tmp_path / "rec.orc")
+    rec.record(sim)
+    rec.clear()
+    assert not rec.frames
+    sim.frame = 4
+    rec.record(sim)
+    assert [f["frame"] for f in rec.frames] == [4]
+
+
+def test_disk_full_stops_recording_not_the_sim(tmp_path, monkeypatch):
+    sim, rec = FakeSim(scene()), CacheRecorder(tmp_path / "rec.orc")
+    rec.record(sim)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(rec._writer, "commit", full)
+    sim.frame = 1
+    rec.record(sim)  # does not raise
+    assert rec.error and "frame 1" in rec.error and "No space" in rec.error
+    monkeypatch.undo()
+    sim.frame = 2
+    rec.record(sim)  # stays stopped: no gap-filled cache
+    assert [f["frame"] for f in rec.frames] == [0]

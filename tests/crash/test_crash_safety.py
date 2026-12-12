@@ -85,6 +85,24 @@ def test_kill_mid_simulation_autosave_recovers_scene_and_frame(tmp_path):
         e.step(1)  # the recovered scene simulates
 
 
+def test_kill_mid_recording_keeps_every_recorded_frame(tmp_path):
+    rng = random.Random(4)
+    path = tmp_path / "autosave.json"
+    p = _start("record", path)
+    _kill_at_random(p, 0.5, 2.0, rng)
+    logged = [int(x) for x in path.with_suffix(".log").read_text().split()] if path.with_suffix(".log").exists() else []
+    e = Engine.recover(path)
+    assert e.recorder is not None and e.recorder.path == path.with_suffix(".orc")
+    frames = [f["frame"] for f in e.recorder.frames]
+    assert frames[: len(logged) + 2] == list(range(len(frames)))[: len(logged) + 2]
+    assert max(logged, default=1) <= frames[-1] <= max(logged, default=1) + 1  # at most the frame in flight lost
+    out = e.export_cache(str(tmp_path / "cache.usda"))
+    assert out["frames"] == len(frames)
+    e.step(1)  # recording goes on into the same file
+    assert len(e.recorder.frames) >= 2
+    e.disable_autosave()
+
+
 def test_autosave_survives_a_full_disk(tmp_path, monkeypatch):
     path = tmp_path / "autosave.json"
     e = Engine()

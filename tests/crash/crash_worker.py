@@ -7,6 +7,8 @@
         edits a scene with autosave on, logging each finished edit, forever
     python crash_worker.py sim <autosave path> <ready file>
         simulates with autosave on, forever
+    python crash_worker.py record <autosave path> <ready file>
+        simulates with autosave on, recording every frame to <autosave>.orc, logging each recorded frame
 """
 
 from __future__ import annotations
@@ -57,6 +59,18 @@ def main() -> None:
         ready.write_text("go")
         while True:
             e.step(1)
+    elif mode == "record":
+        e = Engine()
+        e.new_scene("heavy_splash", spacing=0.1, device="cpu")
+        e.enable_autosave(path)
+        e.start_recording()  # streams to <autosave>.orc
+        log = path.with_suffix(".log")
+        e.step(1)
+        ready.write_text("go")
+        while True:
+            e.step(1)
+            with open(log, "a") as f:  # written only after the frame was recorded (committed)
+                f.write(f"{e.sim.frame}\n")
 
 
 if __name__ == "__main__":

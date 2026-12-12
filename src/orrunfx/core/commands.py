@@ -272,6 +272,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._adopt(self.scene)
         self.sim: Simulation | None = None
         self.recorder: CacheRecorder | None = None
+        self._resume_recording = False
         self._undo: list[tuple[str, bytes]] = []  # (label, frozen scene before the change)
         self._redo: list[tuple[str, bytes]] = []
         self._before: bytes | None = None  # frozen scene at the start of the running command
@@ -1781,16 +1782,29 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
     def get_scene_stats(self) -> dict:
         if self.sim is None:
             return {"built": False, "objects": self.scene.object_names()}
-        return {"built": True, **self.sim.stats()}
+        out = {"built": True, **self.sim.stats()}
+        if self.recorder is not None and self.recorder.error:
+            out["recording_error"] = self.recorder.error
+        return out
 
     # -- caches --------------------------------------------------------------------
     @_guarded(mutates=False)
-    def start_recording(self) -> dict:
-        """Record every following frame so it can be exported with export_cache."""
-        self.recorder = CacheRecorder()
+    def start_recording(self, path: str = "") -> dict:
+        """Record every following frame so it can be exported with export_cache.
+
+        With ``path`` (or, when autosave is on, next to the autosave as ``<autosave>.orc``) frames stream to a
+        crash-safe frame cache file as they cook, so a long recording does not have to fit in RAM and a crash
+        keeps every frame already cooked; without either, frames are kept in memory."""
+        p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else None)
+        if self.recorder is not None:
+            self.recorder.close()
+        try:
+            self.recorder = CacheRecorder(p)
+        except OSError as e:
+            raise CommandError(f"could not record to {p}: {e.strerror or e}") from None
         if self.sim:
             self.recorder.record(self.sim)
-        return {"recording": True}
+        return {"recording": True, **({"path": str(p)} if p else {})}
 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
@@ -1836,6 +1850,13 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         engine = cls(_check(scene_from_data, data.get("scene")))
         frame = data.get("frame")
         engine.recovered_frame = frame if isinstance(frame, int) and not isinstance(frame, bool) and frame >= 0 else 0
+        orc = p.with_suffix(".orc")
+        if orc.exists():  # the frames recorded before the crash: export_cache works, and recording goes on
+            try:
+                engine.recorder = CacheRecorder(orc, resume=True)
+                engine._resume_recording = True
+            except (OSError, ValueError):
+                engine.recorder = None
         engine.enable_autosave(p)
         return engine
 
@@ -1880,7 +1901,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             except (ValueError, TypeError, NotImplementedError) as e:  # solver refused this scene
                 raise CommandError(f"cannot build the simulation: {e}") from None
             if self.recorder:
-                self.recorder.clear()
+                if not self._resume_recording:  # a recovered cache keeps its frames until the sim restarts
+                    self.recorder.clear()
+                self._resume_recording = False
                 self.recorder.record(self.sim)
         return self.sim
 
