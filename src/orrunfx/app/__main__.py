@@ -305,6 +305,10 @@ def main(argv: list[str] | None = None) -> int:
 
     from .main_window import MainWindow
 
+    if QApplication.instance() is None:
+        from .gl_viewport import install_default_format
+
+        install_default_format()  # before the app exists: vsync and a depth buffer for every GL window
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("orrun-fx")
     preload_native_libraries()

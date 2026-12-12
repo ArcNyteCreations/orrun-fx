@@ -487,6 +487,9 @@ class MainWindow(QMainWindow):
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
                               tip="Save every cooked frame of the play range as a PNG sequence, as the viewport shows it")
         self.render_menu = menu("Render", [self.act_save_image, self.act_flipbook])
+        self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
+                                  tip="Spheres of each library material in front of the scene, in Lit: check that "
+                                      "materials shade as they should")
         self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
                              checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
         self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
@@ -526,6 +529,7 @@ class MainWindow(QMainWindow):
             a.setToolTip(tip)
         sh.addSeparator()
         self._fill_solid_menu(sh.addMenu(icon("shading_solid"), "Solid Options"))
+        sh.addAction(self.act_shader_check)
         ov = m.addMenu(icon("overlay"), "Overlays")
         for key, icon_name, label in DISPLAY:
             a = ov.addAction(icon(icon_name), label)
@@ -2112,6 +2116,23 @@ class MainWindow(QMainWindow):
         self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
                     + (f", {' and '.join(extra)}" if extra else ""), 2000)
 
+    def set_shader_check(self, on: bool | None = None) -> None:
+        """Shader Check: library-material spheres in front of the scene, shown in Lit, to see whether
+        materials shade as they should (None flips it)."""
+        v = self.viewport
+        on = (not v.shader_check) if on is None else bool(on)
+        v.set_shader_check(on)
+        if on:
+            if v.shading != "lit":
+                self.set_shading("lit")
+            v.frame_all()
+        self.act_shader_check.setChecked(on)
+        if on and v.shading != "lit":
+            self.notice("Shader Check: spheres shown in Solid (Lit needs float render targets on this GPU)", 4000)
+        else:
+            self.notice("Shader Check on: one sphere per library material, in front of the scene" if on
+                        else "Shader Check off", 2500)
+
     def _restore_solid(self, s) -> None:
         def flag(key, default):
             val = s.value(f"viewport/solid_{key}", default)
@@ -2596,7 +2617,9 @@ class MainWindow(QMainWindow):
               for name in MC.NAMES]
         e += [Entry(f"Turn cavity {'off' if v.cavity else 'on'}", "View", lambda: self.set_solid(cavity=not v.cavity)),
               Entry(f"Turn outline {'off' if v.outline else 'on'}", "View",
-                    lambda: self.set_solid(outline=not v.outline))]
+                    lambda: self.set_solid(outline=not v.outline)),
+              Entry(f"Turn Shader Check {'off' if v.shader_check else 'on'}", "View",
+                    lambda: self.set_shader_check())]
         for key, _, label in DISPLAY:
             on = self.display_buttons[key].isChecked()
             e.append(Entry(f"{'Hide' if on else 'Show'} {label.lower()}", "View",

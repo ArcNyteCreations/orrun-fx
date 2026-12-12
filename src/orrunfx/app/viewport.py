@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
+from . import shader_check as SC
 from .theme import TOKENS
 
 # Unit cube corners and faces (outward normals), for drawing boxes.
@@ -150,6 +151,7 @@ class ViewportControls:
         self.cavity_ridge = 1.0
         self.cavity_valley = 1.0
         self.outline = False
+        self.shader_check = False  # a rack of library-material spheres in front of the scene (shader_check.py)
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
         self.overlay_templates: list = []
@@ -283,8 +285,31 @@ class ViewportControls:
 
     def frame_all(self) -> None:
         """Frame the tank, the objects, the characters and the displayed geometry together."""
+        b = self.scene_bounds()
+        if b is not None and self.shader_check:
+            rb = SC.bounds(self.shader_spheres())
+            b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
+        if b is not None:
+            self.camera.frame(*b)
+        self.update()
+
+    def ground_height(self) -> float:
+        tank = self.scene.tank if self.scene is not None else None
+        return min(0.0, float(tank.lo[2])) - 1e-4 if tank is not None else 0.0
+
+    def shader_spheres(self):
+        """Shader Check's spheres: (material, centre, radius), in front of what the scene holds."""
+        b = self.scene_bounds()
+        return SC.layout(*(b if b is not None else (None, None)), ground=self.ground_height())
+
+    def set_shader_check(self, on: bool) -> None:
+        self.shader_check = bool(on)
+        self.update()
+
+    def scene_bounds(self):
+        """(lo, hi) around the tank, the objects, the characters and the displayed geometry, or None."""
         if self.scene is None:
-            return
+            return None
         lo, hi = [], []
         if self.scene.tank is not None:
             lo.append(np.array(self.scene.tank.lo, float))
@@ -307,8 +332,8 @@ class ViewportControls:
             lo.append(shown.points.min(0).astype(float))
             hi.append(shown.points.max(0).astype(float))
         if lo:
-            self.camera.frame(np.min(lo, 0), np.max(hi, 0))
-        self.update()
+            return np.min(lo, 0), np.max(hi, 0)
+        return None
 
     def set_view(self, name: str) -> None:
         self.camera.set_view(name)
