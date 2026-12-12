@@ -46,3 +46,60 @@ def write_exr(path, img: np.ndarray, space: str = "acescg") -> None:
             row = img[y]
             f.write(struct.pack("<ii", y, line_bytes))
             f.write(row[:, 2].tobytes() + row[:, 1].tobytes() + row[:, 0].tobytes())
+
+
+def _zip_block(raw: bytes) -> bytes:
+    """OpenEXR ZIP compression of one block: split even/odd bytes, delta predictor, zlib."""
+    import zlib  # noqa: PLC0415
+
+    a = np.frombuffer(raw, dtype=np.uint8)
+    t = np.concatenate([a[0::2], a[1::2]]).astype(np.int16)
+    if len(t) > 1:
+        t[1:] = (t[1:] - t[:-1] + 128) & 255
+    return zlib.compress(t.astype(np.uint8).tobytes(), 6)
+
+
+def write_multilayer(path, channels: dict[str, np.ndarray], space: str = "srgb",
+                     strings: dict[str, str] | None = None, compress: bool = True) -> None:
+    """Save named float32 channels, each (h, w), as one scanline OpenEXR (ZIP, 16 lines a block) with
+    chromaticities for ``space`` and extra string attributes (e.g. Cryptomatte manifests). Channel names
+    like ``ViewLayer.Combined.R`` make it a multilayer file for Blender and Nuke."""
+    names = sorted(channels, key=lambda n: n.encode())
+    h, w = np.asarray(channels[names[0]]).shape[:2]
+    data = [np.ascontiguousarray(channels[n], dtype=np.float32).reshape(h, w) for n in names]
+    chroma = ACESCG_CHROMATICITIES if space == "acescg" else REC709_CHROMATICITIES
+    chlist = b"".join(n.encode() + b"\0" + struct.pack("<iBBBBii", 2, 0, 0, 0, 0, 1, 1) for n in names) + b"\0"
+    box = struct.pack("<iiii", 0, 0, w - 1, h - 1)
+    lines = 16 if compress else 1
+    attrs = [
+        _attr("channels", "chlist", chlist),
+        _attr("chromaticities", "chromaticities", struct.pack("<8f", *chroma)),
+        _attr("compression", "compression", bytes([3 if compress else 0])),
+        _attr("dataWindow", "box2i", box),
+        _attr("displayWindow", "box2i", box),
+        _attr("lineOrder", "lineOrder", b"\0"),
+        _attr("pixelAspectRatio", "float", struct.pack("<f", 1.0)),
+        _attr("screenWindowCenter", "v2f", struct.pack("<ff", 0.0, 0.0)),
+        _attr("screenWindowWidth", "float", struct.pack("<f", 1.0)),
+    ]
+    attrs += [_attr(k, "string", v.encode("utf-8")) for k, v in sorted((strings or {}).items())]
+    header = struct.pack("<ii", 20000630, 2) + b"".join(attrs) + b"\0"
+    blocks = []
+    for y0 in range(0, h, lines):
+        y1 = min(y0 + lines, h)
+        raw = b"".join(d[y].tobytes() for y in range(y0, y1) for d in data)
+        if compress:
+            z = _zip_block(raw)
+            payload = z if len(z) < len(raw) else raw
+        else:
+            payload = raw
+        blocks.append(struct.pack("<ii", y0, len(payload)) + payload)
+    first = len(header) + 8 * len(blocks)
+    offsets, pos = [], first
+    for b in blocks:
+        offsets.append(pos)
+        pos += len(b)
+    with open(path, "wb") as f:
+        f.write(header + struct.pack(f"<{len(blocks)}Q", *offsets))
+        for b in blocks:
+            f.write(b)

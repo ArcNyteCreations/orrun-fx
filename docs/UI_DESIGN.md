@@ -156,6 +156,23 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 
 Each UI milestone ends with a written review against Nielsen's ten usability heuristics. Findings are fixed or logged before the milestone ships.
 
+**Milestone U4 (part 2): spreadsheet and flags restyled, one-click wedging (December 2026)**
+
+| Heuristic | Finding | Action |
+| --- | --- | --- |
+| Visibility of system status | Wedging reports "2 of 4 done" in the status bar; flags show on hover even when off | Keep |
+| Match with the real world | Flags in Houdini's colours (blue display, pink template, yellow bypass); vector columns in Blender's axis colours (P.x red, P.y green, P.z blue) | Keep |
+| User control and freedom | Esc stops a wedge and the original value comes back; the scene always ends as it began | Keep |
+| Consistency and standards | Wedge sits on the same right-click menu as keyframes and expressions, on every number field | Keep |
+| Error prevention | Wedge is greyed out while something cooks or another wedge runs | Keep |
+| Recognition over recall | Hovering a flag says what it does, its key (R, W, Q) and whether it is on | Keep |
+| Flexibility and efficiency | Spreadsheet rows copy as tab-separated text; columns fit to values from the right-click menu | Multi-parameter wedges (logged) |
+| Aesthetic and minimalist design | An empty spreadsheet shows one centred line instead of an empty grid | Keep |
+| Help users recover from errors | A failed wedge still reports that it ended and restores the value | Keep |
+| Help and documentation | The wedge dialog says what will happen; the contact sheet labels every picture | Keep |
+
+Contrast: new tokens `axis.x/y/z` pass 4.5:1 on header backgrounds; `flag.display`, `flag.template` and `state.warning` pass 3:1 on `node.body` (non-text).
+
 **Milestone U4 (part 1): workspaces that really differ, a shelf you arrange (December 2026)**
 
 | Heuristic | Finding | Action |

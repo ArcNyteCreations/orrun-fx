@@ -136,3 +136,53 @@ def render(scene: Scene, spp: int = 256, seed: int = 0, variant: str | None = No
         img = np.array(mi.render(sc, spp=int(spp), seed=int(seed)), dtype=np.float32)
         seconds = time.perf_counter() - t0
     return MitsubaResult(img[..., :3], seconds, int(spp), mi.variant())
+
+
+def _regular(values: np.ndarray) -> dict:
+    lam, _, _ = sp.tables()
+    return {"type": "regular", "wavelength_min": float(lam[0]), "wavelength_max": float(lam[-1]),
+            "values": ", ".join(f"{v:.9g}" for v in values)}
+
+
+def skin_slab(params, spp: int = 1024, size: int = 8, variant: str | None = None) -> np.ndarray:
+    """N1 reference: Mitsuba's volumetric path tracer on a flat half-space of the biophysical skin model
+    (orrunrender.skin), lit by a white sky and seen straight down, in metres. Built from Mitsuba's own
+    media, not our walk: a purely absorbing 'epidermis' layer over an isotropically scattering 'dermis',
+    index-matched (null) boundaries. Returns the mean linear sRGB of the image. Built in millimetres:
+    in metres Mitsuba's ray epsilon swallows the 60 um epidermis (the render comes out black).
+    Media are shared by reference; Mitsuba's own white sky is divided out (its spectral round trip of
+    RGB white is ~2% off one). Integrator volpathmis (spectral MIS): plain volpath converges very slowly
+    in skin's red (still 2% low after 131k samples per pixel)."""
+    from .. import skin  # noqa: PLC0415
+
+    mi = _mi(variant)
+    lam, _, _ = sp.tables()
+    c = skin.coefficients(params, lam, unit_scale=1e-3)
+    st = c["mua_derm"] + c["musp_derm"]
+    e = float(c["epidermis"])
+    media = {}
+    media["epi"] = {"type": "homogeneous", "sigma_t": _regular(c["mua_epi"]), "albedo": 0.0,
+           "phase": {"type": "isotropic"}}
+    media["derm"] = {"type": "homogeneous", "sigma_t": _regular(st), "albedo": _regular(c["musp_derm"] / st),
+            "phase": {"type": "isotropic"}}
+    T = mi.ScalarTransform4f
+
+    def plane(z, **sides):
+        return {"type": "rectangle", "to_world": T().translate([0, 0, z]) @ T().scale(500.0),
+                "bsdf": {"type": "null"}, **{k: {"type": "ref", "id": v} for k, v in sides.items()}}
+
+    d = {
+        "type": "scene",
+        "integrator": {"type": "volpathmis", "max_depth": -1, "rr_depth": 200},
+        "sensor": {"type": "perspective", "fov": 1.0, "to_world": _look_at((0, 0, 300.0), (0, 0, 0), (0, 1, 0)),
+                   "film": {"type": "hdrfilm", "width": size, "height": size, "rfilter": {"type": "box"},
+                            "pixel_format": "rgb", "component_format": "float32"},
+                   "sampler": {"type": "independent", "sample_count": int(spp)}},
+        "env": {"type": "constant", "radiance": {"type": "rgb", "value": [1.0, 1.0, 1.0]}},
+        **media,
+    }
+    sky = np.array(mi.render(mi.load_dict(d), spp=16), dtype=np.float32)[..., :3].reshape(-1, 3).mean(0)
+    d.update(top=plane(0.0, interior="epi"), interface=plane(-e, interior="derm", exterior="epi"),
+             bottom=plane(-200.0, exterior="derm"))
+    img = np.array(mi.render(mi.load_dict(d), spp=int(spp)), dtype=np.float32)
+    return img[..., :3].reshape(-1, 3).mean(0) / sky

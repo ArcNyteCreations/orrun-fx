@@ -308,7 +308,7 @@ simulated cloth: each thread passes over the outer face, through its hole and al
 cloth's thickness plus its own radius. `garment_trims(g)` gives `curves(x)` and `meshes(x)` for any frame's
 positions. The USD cache writes each garment as an Xform with its cloth Mesh (`geo`), one `BasisCurves` per thread
 (widths = the thread's diameter, displayColor, and kind, style, pattern and emission in customData, for Blender's
-curve bevel or a renderer's hair/curve primitive) and one Mesh per fastener (metal name in customData). 
+curve bevel or a renderer's hair/curve primitive) and one Mesh per fastener (metal name in customData).
 
 The stitch also sets how the seam behaves. A style with a `gap` (leather cord and chain lace by default, or
 any style given `gap`) holds the two edges that far apart instead of closing them: on ZOZO each seam pair gets
