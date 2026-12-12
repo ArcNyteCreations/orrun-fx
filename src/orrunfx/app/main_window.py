@@ -483,7 +483,7 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(n == self.selected)
         if not names:
-            m.addAction("No objects").setEnabled(False)
+            m.addAction("No Objects").setEnabled(False)
 
     def _fill_view_menu(self) -> None:
         m = self.view_menu
@@ -3218,7 +3218,7 @@ class MainWindow(QMainWindow):
         m.addAction("Edit expression…" if state == "expression" else "Add expression…",
                     lambda: self.edit_expression(node, chan))
         if state != "none":
-            m.addAction("Clear animation", lambda: self._anim_edit("clear_animation", node, chan))
+            m.addAction("Clear Animation", lambda: self._anim_edit("clear_animation", node, chan))
         m.addSeparator()
         m.addAction("Show in Curves", lambda: (self.curves_dock.show(), self.curves_dock.raise_(),
                                                self._on_graph_node(node)))
