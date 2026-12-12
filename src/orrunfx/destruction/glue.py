@@ -234,11 +234,19 @@ def _check_breaks(
     peak_force: wp.array[float],
     events: wp.array[wp.vec4i],  # (bond, step, kind of failure, 0)
     event_count: wp.array[wp.int32],
+    body_b: wp.array[wp.int32],
+    inv_mass: wp.array[float],
 ):
     c = wp.tid()
     if broken[c] != 0:
         lam_lin[c] = wp.vec3(0.0)
         lam_ang[c] = wp.vec3(0.0)
+        return
+    ab = body_a[c]
+    bb = body_b[c]
+    if (ab < 0 or inv_mass[ab] == 0.0) and (bb < 0 or inv_mass[bb] == 0.0):
+        # both ends asleep (rigid_sleep.py): nothing moved, so the bond carries what it carried when they fell
+        # asleep; keep that reading
         return
     inv = 1.0 / (dt * dt)
     # lam_lin is the impulse that moved a towards b: the bond's pull on a
@@ -444,6 +452,14 @@ class GlueNetwork:
         self.touched = wp.array(touched, dtype=wp.int32, device=device)
         self._q_before = wp.zeros(len(body_q0), dtype=wp.transform, device=device)
 
+    inv_mass = None  # the rigid solver's effective inverse masses (0 while asleep); None = the model's
+    inv_inertia = None
+
+    def _masses(self, model):
+        if self.inv_mass is not None:
+            return self.inv_mass, self.inv_inertia
+        return model.body_inv_mass, model.body_inv_inertia
+
     def reset(self) -> None:
         for x in (self.broken, self.load, self.force, self.peak_force, self.lam_lin, self.lam_ang, self.event_count,
                   self.step_index):
@@ -462,7 +478,7 @@ class GlueNetwork:
                 col, self.kind, self.body_a, self.body_b, self.anchor_a, self.anchor_b, self.rest_rot,
                 self.axis_a, self.axis_b, self.compliance, self.compliance_ang, self.normal_a, self.tension,
                 self.compression, self.shear, self.torque, self.broken, self.lam_lin, self.lam_ang,
-                body_q, model.body_com, model.body_inv_mass, model.body_inv_inertia, dt,
+                body_q, model.body_com, *self._masses(model), dt,
             ], device=self.device)
         wp.launch(_fix_velocity, len(self._q_before), [self._q_before, body_q, model.body_com, body_qd,
                                                         self.touched, 1.0 / dt], device=self.device)
@@ -478,12 +494,12 @@ class GlueNetwork:
                     col, self.kind, self.body_a, self.body_b, self.anchor_a, self.anchor_b, self.rest_rot,
                     self.axis_a, self.axis_b, self.compliance, self.compliance_ang, self.normal_a, self.tension,
                     self.compression, self.shear, self.torque, self.broken, self.lam_lin, self.lam_ang,
-                    state.body_q, model.body_com, model.body_inv_mass, model.body_inv_inertia, dt,
+                    state.body_q, model.body_com, *self._masses(model), dt,
                 ], device=self.device)
         wp.launch(_check_breaks, self.count, [
             self.body_a, self.normal_a, self.tension, self.compression, self.shear, self.torque, self.lam_lin,
             self.lam_ang, state.body_q, dt, self.step_index, self.broken, self.broke_step, self.load, self.force, self.peak_force, self.events,
-            self.event_count,
+            self.event_count, self.body_b, self._masses(model)[0],
         ], device=self.device)
         wp.launch(_fix_velocity, len(self._q_before), [self._q_before, state.body_q, model.body_com, state.body_qd,
                                                         self.touched, 1.0 / dt], device=self.device)

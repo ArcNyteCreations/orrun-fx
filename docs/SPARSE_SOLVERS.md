@@ -41,7 +41,7 @@ the 4090 gate runs listed in each PR.
 
 | Solver | What it wastes today | Measured | Fix | PR |
 | --- | --- | --- | --- | --- |
-| Rigid (Newton XPBD), incl. fracture pieces, glue, joints, debris | Solves and collides every body every substep, settled or not | 128 boxes, settled pile: 34.8 ms a frame, the same as while they fall (37.6 ms) | Sleeping islands: still bodies become kinematic, the broad phase drops sleeper pairs, glue skips sleeper bonds | Rigid PR |
+| Rigid (Newton XPBD), incl. fracture pieces, glue, joints, debris | Solves and collides every body every substep, settled or not | 128 boxes, settled pile: 34.8 ms a frame, the same as while they fall (37.6 ms) | Sleeping islands: still bodies become kinematic, the broad phase drops sleeper pairs, glue skips sleeper bonds | done |
 | Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Two-level index (VDB-style 16³-tile blocks), dilation over active coordinates only, upload only when the tile set changes | Gas PR |
 | SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical). Hash grid sized by particles, not by tank | SPH PR |
 | SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
@@ -52,7 +52,7 @@ the 4090 gate runs listed in each PR.
 | Muscle rods (splatchar MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | Muscle PR |
 | Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
 
-## Rigid sleeping (rigid PR)
+## Rigid sleeping
 
 `solvers/rigid_sleep.py`. A body is quiet when its speed is under 2 cm/s and 0.1 rad/s at the end of a
 frame and it moved less than that over the frame. Islands are built once a frame from the last contacts,
@@ -66,9 +66,13 @@ island before the solve; a coupled force (water, cloth) that differs from the on
 more than a tenth of its weight wakes it too. Glue between two sleepers is not solved and keeps its last
 force reading, so a hanging sign's bolts still report its weight.
 
-| Settled pile, 128 boxes, CPU | Before | After |
+| Settled pile, CPU | Awake | Asleep |
 | --- | ---: | ---: |
-| ms a frame | 34.8 | 3.7 |
+| 128 boxes in two layers, ms a frame | 34.8 | 3.7 |
+| 36 boxes (the `serial` speed test), ms a frame | 8.0 | 1.3 |
+
+Memory: 40 bytes more per body (sleep state, island, quiet time, force it fell asleep under). The pod crash
+gate (rigid, SPH, gas) runs on the 4090 with every merge to main; its pass 1 time is the busy-scene number.
 
 Tests (`tests/solvers/test_rigid_sleep.py`): identical while nothing sleeps; a pile sleeps and rests where
 it would awake (2 mm); a dropped box wakes the pile and lands on it (5 mm of the awake run); a coupled force
