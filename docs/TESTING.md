@@ -186,6 +186,11 @@ pytest tests/golden --update-goldens
 * Saves are atomic: a crash or a kill mid-save keeps the previous file.
 * With autosave on (`Engine.enable_autosave(path)`), every finished edit
   survives a crash; `Engine.recover(path)` brings the scene and cooked frame back.
+  The app turns autosave on for every session (`app/recovery.py`: one
+  `session-<pid>.json` in `%LOCALAPPDATA%\orrun-fx\autosave`, deleted on a clean
+  exit; `ORRUNFX_AUTOSAVE=0` turns it off) and, after a crash, offers the newest
+  leftover back on launch (`tests/app/test_recovery.py`). The autosave's scene carries
+  the format header, so recovering never re-runs migrations meant for older files.
 * Undo restores exactly the previous scene; save then load is identical.
 
 ### What these tests found and fixed (December 2026)
