@@ -86,6 +86,8 @@ TOKENS = {
     "node.filter": "#412b51",  # .nodeclass_filter: solvers
     "node.output": "#3e232a",  # .nodeclass_output
     "node.hair": "#6b4a1f",  # hair and fur nodes (warm brown, like a pelt)
+    "node.field": "#3f5468",  # field modeling nodes (hard-surface shapes; steel blue-grey, apart from hair's brown)
+    "socket.field": "#e8913a",  # field wires (wires only: orange badges and states mean warning)
     # type scale (Blender 4 ships Inter)
     "font.ui": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",
     "font.mono": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",

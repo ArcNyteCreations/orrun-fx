@@ -1,0 +1,169 @@
+# Field modeling (hard surface from signed distance fields)
+
+Model hard-surface parts (machines, pods, armour, props, buckles, buildings) by combining **fields** instead of
+editing polygons. A field gives, for any point in space, the signed distance to the surface: negative inside,
+positive outside. Shapes, booleans, fillets, chamfers, panel lines and patterns are small formulas on fields, so
+they never fail the way mesh booleans and bevels do. Polygons, splats and simulation colliders are all made *from*
+the field, at whatever detail the shot needs.
+
+Status: **phase F1 built**: field nodes in the node graph, a narrow-band mesher, and field nodes shown in the
+viewport and Spreadsheet. F2 to F8 (F8 is sculpting) and the field-in-simulation phases FS1 to FS6 are planned below.
+
+## Where we start from
+
+The field maths already exists in the character core: `splatchar.model` ([characters/field-modeling.md](characters/field-modeling.md)),
+built and tested in the character project and moved into this repo. It has exact primitives, booleans with sharp,
+smooth, round (fillet) and chamfer seams, grooves, shells, offsets, mirrors, arrays, radial arrays, surface patterns,
+2D profiles (extrude, revolve), polygon cages, edge bevels that follow their faces, gestures (pull, bevel, cut,
+loop cut on the picture), owner tracking ("which shape made this pixel"), a dense dual-contouring mesher, a GPU
+(Warp) evaluator and mesher benchmarked on the 4090, and crease-aware splat output. Its own reality check
+listed what was missing: no node graph or app UI, a dense mesher that runs out of memory on fine detail, and
+nothing for simulation.
+
+Orrun FX does not rewrite any of that. The field nodes build `splatchar.model` recipes, and this work adds what
+the reality check found missing.
+
+Code: `orrunfx/fields/model.py` (`FieldModel`, the value on a field wire), `orrunfx/fields/mesh.py` (narrow-band
+mesher), `orrunfx/core/field_nodes.py` (the nodes).
+
+## What is new here
+
+1. **Fields are part of the procedural graph.** A `field` wire (orange) carries the exact formula tree, never a
+   voxel grid. Change a fillet radius and only the nodes after it re-cook; the same graph cooks to the same mesh
+   on every machine; keyframes and expressions on any field parameter work like on every other node.
+2. **Every face knows which node made it.** Each recipe node is named after its graph node, and the mesher writes
+   the owner of each face to a `shape` attribute. Materials, sim-ready tags, selections and groups survive
+   booleans, which mesh booleans lose. A face cut by a subtract belongs to the cutter, so a bore or a cut face can
+   get its own material (a machined finish, the broken inside).
+3. **Narrow-band meshing, inside a memory budget.** The mesher reads the field once per block of 8 x 8 x 8 cells
+   and skips every block that is further from the surface than it is wide, then works through the remaining blocks
+   in chunks. Memory and time follow surface area, not volume. Edges stay sharp the same way as before (exact
+   crossings, exact normals, a least-squares vertex per cell), and the result matches the dense mesher face for
+   face. Measured on one CPU core, filleted hull with a bore:
+
+   | Resolution | Triangles | Time | Extra memory |
+   | --- | --- | --- | --- |
+   | 128 | 69k | 0.4 s | 93 MB |
+   | 256 | 284k | 2.0 s | 190 MB |
+   | 400 | 706k | 5.2 s | 393 MB |
+
+   The dense mesher needs 2.1 GB for the same box at 400. A request over 60 million near-surface samples is
+   refused with a message instead of running out of memory.
+4. **One truth for look, splats and physics** (F3 to F7): the render mesh, the splat cloud and the solver's
+   collider all come from the same tree, so they never drift apart.
+
+## Nodes (F1)
+
+| Kind | Nodes |
+| --- | --- |
+| Shapes | Field Box (corner radius), Field Sphere, Field Cylinder (edge radius), Field Cone, Field Torus, Field Capsule, Field Half Space |
+| Combine | Field Boolean: union, subtract, intersect; seam sharp, round (fillet), chamfer or smooth, with a radius. Field Groove: panel lines along a guide field |
+| Change | Field Transform (move, rotate, uniform scale), Field Mirror, Field Array, Field Radial Array, Field Shell, Field Offset, Field Surface Pattern (knurl, ripples, bumps) |
+| Output | Field to Mesh: closed polygons with point `N` and prim `shape`, `shape_id` |
+
+Every shape has a centre and a rotation (degrees about X, then Y, then Z), and its sizes in metres. Field Boolean
+takes one field in **A** and any number in **B**; each B is combined with the result in turn, so every cutter
+gets its own seam. With nothing in B it passes A through.
+
+Field nodes have display and template flags like geometry nodes: the viewport and the Spreadsheet show a quick
+64-cell mesh of the field (made once per change). Field to Mesh is where the final resolution is chosen.
+
+### Field to Mesh
+
+| Parameter | Meaning |
+| --- | --- |
+| Resolution | Cells along the longest side of the bounds (8 to 600). |
+| Sharp edges | On: vertices go where the surfaces meet, so corners stay sharp. Off: everything is softly rounded. |
+| Faces | Triangles (split on the diagonal closest to the surface; follows sharp edges best) or quads (half as many faces). |
+| Bounds | Auto (the field's own box) or a box from Min to Max. A boxed mesh is clipped by the box and stays closed; its cut faces have `shape` = `bounds`. A half space needs a box. |
+
+The output is closed, manifold and wound outward when every feature is at least about two cells across. Thinner
+walls (a 1 mm shell at 2 mm cells) break into pieces: raise the resolution, or mesh a smaller box. A grid that
+would need over 60 million samples near the surface is refused with a message.
+
+### Decisions
+
+| Decision | Why |
+| --- | --- |
+| Memory is a design limit, not an afterthought: the wire holds only the formula (kilobytes), meshing is narrow-band and chunked, previews are small and cached once per change. | Artists should never think about resolution while modeling, and a hero mesh must not need a workstation's RAM. Each phase's gate includes a memory number. |
+| Build on `splatchar.model` instead of a second field engine. | It is tested (blind agent test, Blender head-to-head, 4090 benchmark). One engine means characters, hardware and props share every fix. |
+| The wire carries the recipe; recipe node ids are graph node names. | Graph names are unique, so merging upstream recipes is safe, and the names are what `shape` shows on the mesh. |
+| Field Transform wraps its input in a one-child union carrying the transform. | The recipe already supports transforms on operations (the GPU path too), so nothing new in the maths. |
+| Only uniform scale. | Non-uniform scale breaks the distance property that meshing, offsets and shells rely on; use a shape's own sizes. |
+| The narrow-band test uses the field's Lipschitz bound (`Recipe.lipschitz`) and a two-cell margin. | Round, chamfer and groove seams can overestimate distance a little; the bound keeps every surface block. |
+| A field node's preview is a 64-cell mesh, cached on the field value. | Display flag, template flag and Spreadsheet work on field nodes today; F4 replaces the preview with a GPU ray-marched view. |
+
+## For agents
+
+```
+create_node(type="field_box", name="hull", params={"size": [1.2, 0.6, 0.4], "corner_radius": 0.02})
+create_node(type="field_cylinder", name="port", params={"radius": 0.12, "height": 1.0, "rotation": [90, 0, 0]})
+create_node(type="field_boolean", name="cut", params={"mode": "subtract", "seam": "round", "radius": 0.015})
+connect(source="hull", output="field", target="cut", input="a")
+connect(source="port", output="field", target="cut", input="b")
+create_node(type="field_to_mesh", name="hull_mesh", params={"resolution": 160})
+connect(source="cut", output="field", target="hull_mesh", input="field")
+describe_geometry(node="hull_mesh")
+```
+
+## Phase plan
+
+One pull request per phase, merged automatically when CI is green, with screenshots after every phase that
+changes the UI.
+
+| Phase | What | Done when |
+| --- | --- | --- |
+| **F1 Fields in the graph** (built) | Field wire; shape, boolean, groove, transform, mirror, array, radial, shell, offset and pattern nodes; narrow-band dual contouring with `shape` per face; display/template flags and Spreadsheet on field nodes; docs and agent reference. | A rotated box keeps its corners within 1% of a cell, a round seam measures its radius, a filleted bore is closed with every bore face labelled by the cutter, and the narrow band samples under a fifth of the grid. |
+| **F2 Profiles, details, greebles** | Profile Extrude and Revolve from curves on a geometry wire (draw a Line or polyline, get a solid); Field Copy to Points (instance a field on scattered points with `pscale`, `orient` and per-point seams: greebles, rivet rows, bolt patterns from any point cloud); lattices (gyroid, Schwarz P, cubic struts) clipped to a shell; panel lines from curves; engrave and emboss depth profiles. | A pod hull with panel lines from curves, an infill lattice and 200 greebles cooks and meshes under 10 s at 256 cells. |
+| **F3 Real materials on every part** | Any part of a model, a field node or a group of mesh faces, gets a real-world material from the Orrun FX library (steel, aluminium, oak, pine, glass, concrete, leather, ...), its form (solid or shell), thickness, **grain direction** (wood, and bedding for stone; set in the part's own frame so it turns with the part, defaulting to the part's long axis), and joints to its neighbours, as in [SIM_READY_MODELING.md](SIM_READY_MODELING.md) (approved, until now only a guide). Field Material node and a Material panel in the app (pick a part in the viewport or the Shapes list, choose a material, set thickness; the AI can suggest but the panel stands alone); tags ride on `shape` through every boolean, cut faces tagged as interiors; a wall-thickness measure from the field flags thin parts as shells. A new Physical Part node turns a tagged model into simulation objects, each material choosing its solver: brittle and splintering parts become breakables (destruction fracture and glue); wood breaks like wood: pieces are cut from the part's own field by **crack fields** (fibrous surfaces stretched along the grain, booleaned with the part and meshed by the narrow-band mesher), so splinters are long, curved and concave in the simulation itself, not flat Voronoi cuts with render-only roughness as today; the cut faces inherit the part's material and grain through `shape`; and new anisotropic glue makes bonds across the grain far weaker than along it (oak: about 10 times in tension), so cracks run and peel along the fibres instead of snapping across them, thin metal becomes a metal shell built from the part's own mid-surface (today's metal sheets are flat plates only), flammable parts become burning solids that feed fuel and heat into the smoke and fire solver from their surface and char as they burn (new: the gas solver has no burning solids yet), and joints (weld, bolt, pinned tang) become destruction joints between parts of different solvers. USD export and import carry the same tags. | **Sword gate:** a sword modeled with fields (steel blade and tang, oak handle and guard pinned to the tang) is struck against a post and then set alight: the blade bends and springs back (or keeps a set past yield) without breaking, the handle splinters under the blow into long fibres that follow the grain (pieces weighted by mass: median length at least 4 times their width, and at least 80% with their long axis within 15° of the grain; the cracks open along the grain before any break across it), the splinters and handle burn with flame and smoke for at least 3 s while the steel does not, and the tang stays joined to the guard throughout. Checked by numbers (blade tip deflection and residual bend, splinter shape and alignment, fuel burned per material, joint intact) and by a rendered contact sheet. |
+| **F4 Live GPU view and direct editing** | Field nodes drawn in the viewport by sphere tracing the exact tree on the GPU, depth-composited with meshes and lit like Lit mode, at full frame rate; slider drags update the GPU program's numbers only; viewport handles for sizes, rotation and seam radius (drag the fillet itself); click the surface to select the node that made it (owner tracking); the gestures (pull, bevel, cut, loop cut) as viewport tools; a Shapes list (solo, hide, reorder). UI monkey test covers the new tools. | Editing a 50-shape part stays at 60 fps on the 4090 and 30 fps on a laptop GPU. |
+| **F5 Splat output** | Field to Splats node on top of the crease-aware surfel export (`model_to_splats`): colour and roughness per `shape`, splats written for the splat pipeline and the renderer. | A filleted part renders as splats with edges as sharp as the mesh at the same pixel size. |
+| **F6 Clean topology** | Well-made quad meshes from a field, for animation, UVs and hand editing, not a dense triangle soup. A cross field (the directions quads should follow) comes from the field itself: exact principal curvature directions from its second derivatives, snapped to sharp edges and to the boundaries between `shape` regions, which the field knows exactly. Quads are then laid out along that cross field (field-aligned parametrisation, after Instant Meshes, BSD-3, and QuadriFlow, MIT; our own code, checked against theirs as a baseline), vertices are projected back onto the exact surface, and sharp edges and seams become edge loops. Controls: target face count or edge length, density by curvature, loops kept around chosen shapes (holes, bolts). UV seams placed on sharp edges and shape boundaries, then unwrapped. | On the gate set (filleted hull with bores, L bracket with chamfers, pod hatch with panel lines, a revolved knob): at least 95% quads and 90% of vertices with four edges; at least 98% of every sharp edge's length lies on mesh edges; distance to the true surface under 0.2% of the part's size (95th percentile); 95% of quad corners between 60° and 120°; no flipped or degenerate faces; UV stretch within 10% for 95% of the area; and a 5,000-quad result from a 400-cell field in under 30 s using under 2 GB. Blender's QuadriFlow remesher and Instant Meshes run on the same set as references. |
+| **F7 Scale and quality** | Narrow-band meshing on the GPU (Warp, reusing `model/gpu.py`); adaptive cells (fewer faces on flat areas); split vertices in cells crossed twice (thin walls); mesh to field (import a model and keep editing it with fields); crack fields for glass (curved conchoidal shards), concrete and stone, and shards colliding by their own fields instead of convex hulls. | Hero mesh at 1024 effective cells under 5 s on the 4090 in under 4 GB of GPU memory; cloth drapes over a field with no mesh in between. |
+
+### Field sculpting (F8)
+
+Organic detail (creatures, faces, rock, worn edges) is sculpted in Orrun FX on fields, not in Blender and
+imported. A sculpt is clay that sits beside the exact hard-surface nodes in the same graph.
+
+| Phase | What | Gate |
+| --- | --- | --- |
+| **F8 Field sculpting** | A Sculpt node holds layers of clay stored as a sparse field: small bricks of voxels only near the surface, finer bricks only where detail was brushed (an 8 x 8 x 8 tile tree, the same layout as the thin band in FS2), so pores cost memory only where there are pores. Brushes: add, carve, smooth, crease, inflate, pinch, flatten, grab and snake hook, with stamps and alpha textures, falloff curves, spacing, lazy mouse. Pen pressure and tilt (tablet events) drive radius and strength. Symmetry across any plane or radially. Layers: each stroke goes on a layer with its own strength slider, mask, blend (add, carve, replace) and on/off, and layers combine with the same seams as Field Boolean. **Bold part:** a layer can be sculpted *onto* any field node, exact or sculpted, and is stored relative to that surface (offset along its normal in its own frame), so changing the box, the fillet radius or the creature's base shape later keeps the sculpt attached instead of breaking it. Brushes run on the GPU (Warp) and the viewport shows strokes live through the F4 sphere tracer. Undo per stroke stores only the bricks it touched. Outputs are the same as every field: narrow-band mesh, clean quads (F6), splats (F5), material and grain tags per layer (F3). | A scripted session replays 2,000 recorded strokes (a creature head with skin folds, scales and pores, plus a carved armour plate made from exact nodes): peak memory under 1.5 GB with detail down to 0.2 mm where brushed; each brush dab under 10 ms on the 4090 and under 33 ms on a laptop GPU; symmetric strokes match their mirror within 0.5 voxel; undoing all 2,000 strokes returns the start field exactly; changing the base shape's size keeps every stroke attached within 0.5 voxel; mesh, quads and splats agree with the sculpt within one voxel. UI monkey test covers every brush, layer action and pressure input. |
+
+### Fields in simulation (FS1 to FS6)
+
+Fields can change during a shot in ways polygons cannot. Two rules keep memory small:
+
+- **Exact edits stay formulas.** A dent, a bullet hole, a sword cut or a scorch is a small recipe node added at
+  a time (a few hundred bytes each), so a thousand of them cost almost nothing and stay exact at any resolution.
+- **Free-form change lives in a thin band.** Melting, erosion and growth change the surface in ways no formula
+  describes. They are stored as a sparse correction on top of the formula, only in 8 x 8 x 8 tiles within a few
+  cells of the surface (the same tile layout as the smoke solver and OpenVDB). Memory follows the surface that
+  changed, never the volume.
+
+Order: FS1 and FS2 come right after F3 (they need its materials), the rest after F4.
+
+| Phase | What | Gate |
+| --- | --- | --- |
+| **FS1 Lasting damage** | Impacts from the rigid, destruction and metal solvers, and tools (bullet, blade, chisel, torch), write timed edits into the part's field: holes and gouges subtract, dents push in with a raised lip, scorch and soot go on a surface layer, carving follows a stroke. Every later frame, mesh, splat and collider sees the damage; edits are listed per part and can be removed. | 1,000 bullet holes and 50 dents on a hull plate: under 50 MB extra; re-meshing a damaged hull at 256 cells under 3 s; holes are exactly the bullet's size within 0.5 cell; mesh, splats and collider agree on every hole. |
+| **FS2 Melting and erosion** | Heat from the smoke and fire solver (or a torch), acid or flowing water removes material through the thin correction band at a rate set by the part's material (melting point, latent heat, hardness). Melted metal becomes liquid particles in the fluid solver with the same mass; eroded stone becomes sediment or dust. | A steel bar under a torch melts and drips: solid mass lost equals liquid mass made within 2%; the band stays under 300 MB at 2 mm cells for a 1 m bar; a sandstone cliff under a water jet wears into a groove that follows the jet, under the same memory limit. |
+| **FS3 Morphing and fusing** | Two hot parts that touch weld into one by a smooth union whose radius grows with temperature and time; a melted part re-solidifies where it cools; freezing liquid becomes an ice field that follows the surface it coats; any two fields can morph over time with volume kept. | Two hot plates weld into one closed solid (one piece, no gap) with a fillet matching the weld temperature; ice coating a statue follows its surface within one cell; a morph keeps volume within 1%. |
+| **FS4 Fields as colliders** | Liquid, smoke, cloth and rigid solvers ask the field for distance and normal directly, on the GPU, with no mesh in between; colliders update instantly when the field changes (damage, melting). | Liquid, smoke and cloth against a 200-cutter part with no mesh: no particle or cloth vertex inside the part by more than half its collision thickness; at least as fast as the mesh collider it replaces; a hole cut mid-shot lets liquid through on the next frame. |
+| **FS5 Inner structure** | Parts carry interior fields: wood rings and grain, rebar and aggregate in concrete, layers in stone, hollow chambers and ribs in hulls, a core in a cable. Breaks, cuts and melting reveal the right inside on the new faces, and inner parts act physically (rebar holds broken concrete together as joints, rings guide wood cracks). | A log broken in two shows rings on its cut faces where the ring field says (within one cell); broken reinforced concrete hangs on its rebar; a cut hull shows its ribs. |
+| **FS6 Growth** | Rust, ice, frost, moss, salt and crystals grow outward from the surface over time at rates from the material and the scene (only steel rusts, ice grows where it is cold and wet), stored in the thin band; growth adds mass and changes collisions. | Ice grows 5 mm per minute evenly within 10%; rust only appears on steel-tagged parts; a crystal cluster grows from seed points without memory beyond the band; frames are repeatable on every machine. |
+
+The AI is an optional helper throughout: every node and parameter works from the UI alone, and agents use the
+same nodes through `create_node` and `set_node_param`.
+
+## Parity
+
+| Need | Blender 5.3 | Houdini 22 | Orrun FX |
+| --- | --- | --- | --- |
+| Non-destructive booleans with fillets | Boolean + Bevel modifiers; bevels fail on hard cases, broken cutters give wrong results silently | VDB from polygons, VDB combine, VDB smooth (voxel, soft edges) | Exact field booleans with round and chamfer seams; cannot fail; sharp edges kept (F1) |
+| Know which part made a face after booleans | Face sets survive only some modifiers | Attributes on VDBs are lost | `shape` on every face (F1); sim tags ride on it (F3) |
+| A real material per part that drives every solver | Rigid body mass only; fracture and fire are separate add-ons | Per-solver setup by hand (RBD material fracture, Pyro sources) | One material per part picks fracture, bending or burning and the joints between them (F3) |
+| Polygons out | Already polygons | Convert VDB (marching cubes; rounds sharp edges) | Narrow-band dual contouring, exact crossings and normals (F1); GPU (F7) |
+| Clean quad topology | QuadriFlow remesh (ignores sharp edges unless marked) | Quad Remesher is a paid plug-in | Feature-aligned quads from the exact field, sharp edges and shape boundaries as edge loops (F6) |
+| Panel lines, patterns, greebles | Add-ons, manual | Procedural, voxel-based | Grooves and patterns (F1), curves and point instancing (F2) |
+| Live preview while editing | Modifier stack re-evaluates the mesh | Re-voxelise | Quick mesh (F1); GPU sphere tracing of the exact tree (F4) |
+| Splats out | None | None built in | Crease-aware surfels (F5) |

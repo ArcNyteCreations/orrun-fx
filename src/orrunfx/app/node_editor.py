@@ -26,9 +26,11 @@ HEADER_H = 24.0
 ROW_H = 20.0
 SOCKET_R = 5.0
 # socket colours by data type, following Blender's data-type colours
-SOCKET_COLOUR = {"objects": "#00d6a3", "solver": "#6363c7", "coupling": "#c7a363", "geometry": "#4cb8ff"}
+SOCKET_COLOUR = {"objects": "#00d6a3", "solver": "#6363c7", "coupling": "#c7a363", "geometry": "#4cb8ff",
+                 "field": TOKENS["socket.field"]}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
-             "geometry": "geometry (points, faces and attributes)"}
+             "geometry": "geometry (points, faces and attributes)",
+             "field": "a field (an exact solid shape, meshed by Field to Mesh)"}
 
 
 FLAG_W = 9.0  # width of the flag strips on the node's left (bypass) and right (display, template) edges
@@ -498,8 +500,8 @@ class NodeView(QGraphicsView):
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
-                                ("attribute", "Attributes and groups"), ("hair", "Hair and fur"), ("solver", "Solvers"),
-                                ("output", "Output")):
+                                ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
+                                ("field", "Fields (hard surface)"), ("solver", "Solvers"), ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
             if group:
                 m.addSection(title)
