@@ -121,6 +121,7 @@ class NodeType:
     help: str = ""
     makes: str | None = None  # "rigid_box" | "fluid_block": the node makes one object named after its id
     solver: str | None = None  # "rigid" | "fluid" for solver nodes
+    time_dependent: bool = False  # its result changes with the frame even with no keys (a simulation node)
 
     def input(self, name: str) -> Socket:
         return _socket(self.inputs, name, self, "input")
@@ -161,7 +162,7 @@ class Ctx:
 
 
 def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(), params=None, defaults=None,
-         help: str = "", makes: str | None = None, solver: str | None = None):
+         help: str = "", makes: str | None = None, solver: str | None = None, time_dependent: bool = False):
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
@@ -172,7 +173,8 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
         if missing:
             raise ValueError(f"node {name}: params and defaults differ on {sorted(missing)}")
         NODE_TYPES[name] = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
-                                    dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver)
+                                    dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
+                                    time_dependent)
         return fn
 
     return register
@@ -842,7 +844,7 @@ class Graph:
     def time_dependent(self, node_id: str) -> bool:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
-        if n.get("expr"):
+        if n.get("expr") or self.type_of(node_id).time_dependent:
             return True
         return any(len({k[1] for k in keys}) > 1 for keys in n.get("anim", {}).values())
 
@@ -1134,7 +1136,8 @@ class _Run:
             ups = [[s.name, [[self.key(e["from"]), e["out"]] for e in self.incoming(node_id, s.name)]]
                    for s in self.g.type_of(node_id).inputs]
             bypass = bool(n.get("flags", {}).get("bypass"))
-            blob = json.dumps([n["type"], node_id, self.params_of(node_id), ups, bypass], sort_keys=True)
+            frame = self.frame if self.g.type_of(node_id).time_dependent else None  # simulations: one value per frame
+            blob = json.dumps([n["type"], node_id, self.params_of(node_id), ups, bypass, frame], sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 
