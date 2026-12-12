@@ -282,6 +282,7 @@ class MainWindow(QMainWindow):
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
+        self.wedge_run = None  # the wedge running now (app/wedge.py), if any
         self.workspace = "Layout"
         self._workspace_states: dict[str, object] = {}
         self.settings = settings
@@ -1882,6 +1883,9 @@ class MainWindow(QMainWindow):
             self.notice(message)
 
     def escape(self) -> None:
+        if self.wedge_run is not None:
+            self.wedge_run.cancel()
+            return
         if self.start_screen is not None and self.start_screen.isVisible():
             self.start_screen.close_screen()
         elif self.palette.isVisible():
@@ -3255,7 +3259,16 @@ class MainWindow(QMainWindow):
         """A keyframe diamond beside a number field, a colour edge for keyed or expression fields, and a
         right-click menu: set or delete a key, add or edit an expression, clear the animation."""
         node = self._anim_node_of(owner)
-        if node is None:
+        spin.setContextMenuPolicy(Qt.CustomContextMenu)
+        spin.lineEdit().setContextMenuPolicy(Qt.CustomContextMenu)
+        if node is None:  # not animatable: the menu only wedges
+            def plain(pos, w):
+                m = QMenu(self)
+                self._add_wedge_action(m, owner, key, axis, spin)
+                m.popup(w.mapToGlobal(pos))
+
+            spin.customContextMenuRequested.connect(lambda pos: plain(pos, spin))
+            spin.lineEdit().customContextMenuRequested.connect(lambda pos: plain(pos, spin.lineEdit()))
             return
         chan = A.channel_name(key, axis)
         state = self._chan_state(node, chan)
@@ -3275,12 +3288,63 @@ class MainWindow(QMainWindow):
             text = self.engine.scene.graph["nodes"][node]["expr"][chan]
             spin.setReadOnly(True)
             spin.setToolTip(f"= {text}\nRight-click to edit the expression")
-        spin.setContextMenuPolicy(Qt.CustomContextMenu)
-        spin.lineEdit().setContextMenuPolicy(Qt.CustomContextMenu)
-        menu = lambda pos, w=spin: self.anim_menu(node, chan, spin).popup(w.mapToGlobal(pos))  # noqa: E731
-        spin.customContextMenuRequested.connect(menu)
-        spin.lineEdit().customContextMenuRequested.connect(lambda pos: self.anim_menu(node, chan, spin).popup(
-            spin.lineEdit().mapToGlobal(pos)))
+        def full(pos, w):
+            m = self.anim_menu(node, chan, spin)
+            m.addSeparator()
+            self._add_wedge_action(m, owner, key, axis, spin)
+            m.popup(w.mapToGlobal(pos))
+
+        spin.customContextMenuRequested.connect(lambda pos: full(pos, spin))
+        spin.lineEdit().customContextMenuRequested.connect(lambda pos: full(pos, spin.lineEdit()))
+
+    # -- wedging: one parameter, several values, one contact sheet --------------------------------------
+    def _add_wedge_action(self, m: QMenu, owner: str, key: str, axis, spin) -> None:
+        a = m.addAction(icon("render_animation"), "Wedge…", lambda: self.ask_wedge(owner, key, axis, spin))
+        a.setToolTip("Cook the shot at several values of this field and compare them side by side")
+        a.setEnabled(not self.busy and self.wedge_run is None)
+
+    def ask_wedge(self, owner: str, key: str, axis, spin) -> None:
+        from . import wedge as WG
+
+        label = self._wedge_label(owner, key, axis)
+        spec = self._spec("", owner, key)
+        dlg = WG.WedgeDialog(self, label, spin.value(), self.slider.value() or 24, self.slider.range_out,
+                             integer=bool(spec and spec.integer))
+        if dlg.exec():
+            self.wedge(owner, key, axis, dlg.values(), dlg.frame.value(), original=spin.value())
+
+    def _wedge_label(self, owner: str, key: str, axis) -> str:
+        who = owner[len(NODE_OWNER):] if owner.startswith(NODE_OWNER) else owner
+        return f"{who}.{key}" + (f".{axis}" if axis else "")
+
+    def wedge(self, owner: str, key: str, axis, values: list[float], frame: int, original: float | None = None,
+              folder: str | None = None, show: bool = True):
+        """Try values one after another, cooked to frame; returns the run (its finished(path) gives the sheet)."""
+        from pathlib import Path
+
+        from . import wedge as WG
+
+        if original is None:
+            cur = (self.engine.get_node(owner[len(NODE_OWNER):])["params"][key] if owner.startswith(NODE_OWNER)
+                   else self.engine.get_object(owner)[key])
+            original = cur["xyz".index(axis)] if axis else cur
+        plan = WG.WedgePlan(owner, key, axis, self._wedge_label(owner, key, axis), float(original), list(values),
+                            int(frame), Path(folder) if folder else Path.home() / "orrun-fx" / "wedges")
+        run = self.wedge_run = WG.WedgeRun(self, plan)
+        run.progress.connect(lambda i, n: self.notice(f"Wedging {plan.label}: {i} of {n} done (Esc stops)", 0))
+
+        def done(path: str) -> None:
+            self.wedge_run = None
+            if not path:
+                self.notice("Wedge stopped; the original value is back", 4000)
+                return
+            self.notice(f"Wedge sheet saved: {path}", 8000)
+            if show:
+                WG.SheetViewer(self, path).show()
+
+        run.finished.connect(done)
+        run.start()
+        return run
 
     def anim_menu(self, node: str, chan: str, spin=None) -> QMenu:
         m = QMenu(self)

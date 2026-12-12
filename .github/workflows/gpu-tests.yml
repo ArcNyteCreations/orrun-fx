@@ -134,7 +134,7 @@ jobs:
           if [ -n "$GPU_INPUT" ]; then GPU="$GPU_INPUT"
           else GPU=$(python -m orrunfx.cloud.runpod pick-gpu --est-minutes "$EST" $([ "$APPROVED" = "true" ] && echo --approved)); fi
           POD_ID=$(python -m orrunfx.cloud.runpod start-runner \
-            --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --gpu "$GPU" --minutes "$MINUTES" --image "$IMAGE")
+            --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --wait-online 300 --gpu "$GPU" --minutes "$MINUTES" --image "$IMAGE")
           echo "pod_id=$POD_ID" >> "$GITHUB_OUTPUT"
           echo "Started pod $POD_ID ($GPU, $IMAGE)"
       - if: steps.pick.outputs.target == 'cloud'
@@ -185,12 +185,19 @@ jobs:
           "$VPY" -c "import warp as wp; wp.init(); assert wp.is_cuda_available(), 'no CUDA device'; print(wp.get_cuda_device())"
       - name: Full test suite (CPU + CUDA)
         run: |
-          # parallel like the CPU jobs (one process took ~44 of the 45 minutes); at most 8 workers,
-          # since each one opens its own CUDA context (~0.3 GB) on a GPU other jobs may share
-          W=$("$VPY" -c "import os; print(max(1, min(8, (os.cpu_count() or 2) - 1)))")
+          # parallel like the CPU jobs (one process took ~44 of the 45 minutes); at most 8 workers, since each
+          # opens its own CUDA context on a GPU other jobs may share, and no more than the container's own CPUs
+          # and RAM allow (~5 GB each): a pod reports the host's cores, and sizing by them got workers
+          # OOM-killed at random (issue 140; orrunfx.cloud.workers)
+          W=$("$VPY" -m orrunfx.cloud.workers size --max 8)
           # one rerun of a failed test (reported as flaky); a hung test fails after 15 minutes with its stacks
           "$VPY" -m pytest -q --gpu -p no:cacheprovider -n "$W" --dist loadgroup -m "not serial and not cpu_heavy" --durations=30 --reruns 1 --timeout=900 --timeout-method=thread
           "$VPY" -m pytest -q --gpu -p no:cacheprovider -m serial --durations=10 --reruns 1 --timeout=900 --timeout-method=thread
+      - name: Memory report (OOM kills, peak)
+        if: always() && runner.os == 'Linux'
+        run: |
+          "$VPY" -m orrunfx.cloud.workers oom-report || true
+          (dmesg 2>/dev/null | grep -iE "killed process|out of memory" | tail -5) || true
       - name: Phase-1 gate on CUDA
         run: |
           "$VPY" -m orrunfx.gate --device cuda:0

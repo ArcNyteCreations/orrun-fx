@@ -114,7 +114,7 @@ jobs:
           export GH_RUNNER_TOKEN
           IMAGE=$(python -m orrunfx.cloud.runpod pick-image)
           POD_ID=$(python -m orrunfx.cloud.runpod start-runner \
-            --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --gpu "NVIDIA GeForce RTX 4090" --minutes "$MINUTES" --image "$IMAGE")
+            --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --wait-online 300 --gpu "NVIDIA GeForce RTX 4090" --minutes "$MINUTES" --image "$IMAGE")
           echo "pod_id=$POD_ID" >> "$GITHUB_OUTPUT"
       - if: steps.pick.outputs.target == 'cloud'
         env:

@@ -66,8 +66,10 @@ sessions.
 | **Solid** | working fast | the forward renderer: a fixed studio light, fluid as particles in one colour |
 | **Debug** | checking the solver | fluid particles coloured by speed, as before |
 
-Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Look values
-(light, sky, water colour, exposure) are numbers in `gl_film.LOOK`.
+Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Lights, sky,
+floor, exposure and material roughness come from the shared look (`orrunfx.look`, see [LOOK.md](LOOK.md)), the same
+data the Cycles export (`orrunfx-blender --look studio`) and Orrun Render read; only water colour and the shadow
+map size stay in `gl_film.LOOK`.
 
 ![Lit viewport](screenshots/app-lit-layout.png)
 
@@ -155,6 +157,31 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 ## Heuristic review
 
 Each UI milestone ends with a written review against Nielsen's ten usability heuristics. Findings are fixed or logged before the milestone ships.
+
+**Milestone U5 (part 1): one look for every renderer (December 2026)**
+
+Lit's hand-tuned constants became data in `orrunfx.look`: Principled BSDF v2 materials for every physical material
+the solvers name, Blender-unit lights, a world, working space, AgX view and exposure in stops. The Lit picture is
+unchanged (mean pixel difference 0.4 of 255 against the previous build). The Cycles export can now render with the
+viewport's look, so the two can be compared; the match gates are in [LOOK.md](LOOK.md). Heuristic check: #4
+consistency and standards (one definition of a material across views) is the gain; nothing on screen changed.
+
+**Milestone U4 (part 2): spreadsheet and flags restyled, one-click wedging (December 2026)**
+
+| Heuristic | Finding | Action |
+| --- | --- | --- |
+| Visibility of system status | Wedging reports "2 of 4 done" in the status bar; flags show on hover even when off | Keep |
+| Match with the real world | Flags in Houdini's colours (blue display, pink template, yellow bypass); vector columns in Blender's axis colours (P.x red, P.y green, P.z blue) | Keep |
+| User control and freedom | Esc stops a wedge and the original value comes back; the scene always ends as it began | Keep |
+| Consistency and standards | Wedge sits on the same right-click menu as keyframes and expressions, on every number field | Keep |
+| Error prevention | Wedge is greyed out while something cooks or another wedge runs | Keep |
+| Recognition over recall | Hovering a flag says what it does, its key (R, W, Q) and whether it is on | Keep |
+| Flexibility and efficiency | Spreadsheet rows copy as tab-separated text; columns fit to values from the right-click menu | Multi-parameter wedges (logged) |
+| Aesthetic and minimalist design | An empty spreadsheet shows one centred line instead of an empty grid | Keep |
+| Help users recover from errors | A failed wedge still reports that it ended and restores the value | Keep |
+| Help and documentation | The wedge dialog says what will happen; the contact sheet labels every picture | Keep |
+
+Contrast: new tokens `axis.x/y/z` pass 4.5:1 on header backgrounds; `flag.display`, `flag.template` and `state.warning` pass 3:1 on `node.body` (non-text).
 
 **Milestone U4 (part 1): workspaces that really differ, a shelf you arrange (December 2026)**
 

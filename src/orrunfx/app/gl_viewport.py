@@ -433,15 +433,16 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             tank_model[:3, :3] = np.diag((hi - lo) / 2)
             tank_model[:3, 3] = (lo + hi) / 2
             film.glass(self.vao_cube, tank_model, eye, GL.GL_FRONT, 0.6)  # far walls, seen through the water
-        lit = film.lit_program(eye, rough=0.42)
+        look = film.look  # roughness per kind of thing from the shared material library
+        lit = film.lit_program(eye, rough=look.material("plastic").roughness)
         if self.show_bodies:
             self._draw_boxes(film.vp, eye, None, prog=lit)
             self._draw_pieces(film.vp, eye, None, prog=lit)
-            lit = film.lit_program(eye, rough=0.3)  # bare metal is smoother
+            lit = film.lit_program(eye, rough=look.material("sheet_steel").roughness)
             self._draw_sheets(film.vp, eye, None, prog=lit)
-        lit = film.lit_program(eye, rough=0.6)
+        lit = film.lit_program(eye, rough=look.material("clay").roughness)
         self._draw_characters(film.vp, eye, None, what, prog=lit)
-        lit = film.lit_program(eye, rough=0.8)  # cloth: a soft, matte sheen
+        lit = film.lit_program(eye, rough=look.material("cotton").roughness)  # cloth: soft, matte
         self._draw_cloth(film.vp, eye, None, prog=lit)
         self._draw_overlay_faces(film.vp, eye, None, prog=film.lit_program(eye, rough=0.5))
         # 3. the liquid surface, then the near glass

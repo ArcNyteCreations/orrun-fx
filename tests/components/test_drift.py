@@ -23,7 +23,7 @@ SRC = ROOT / "src" / "orrunfx"
 # workspace packages count too: once the app imports them, what they download is Orrun FX's download
 PACKAGES = [ROOT / "packages" / "splatchar" / "src" / "splatchar"]
 NETWORK = re.compile(r"\burlopen\(|\burlretrieve\(|\brequests\.(get|post|Session)\b|\bhttpx\.|"
-                     r"\bhf_hub_download\(|\bsnapshot_download\(|\bfrom_pretrained\(|\bhttp\.client\b|\bwget\b|\bcurl\b|"
+                     r"\bhf_hub_download\(|\bsnapshot_download\(|\bfrom_pretrained\(|\bhttp\.client\b|\bwget\b|\bcurl\s+-|"  # curl the command (curl -fsSL ...), not hair curl
                      r"git\+https://|\bgit clone\b")
 
 

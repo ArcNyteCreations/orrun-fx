@@ -74,10 +74,65 @@ neural shortcut).
   camera needs to reach FLIP 0.05. `orrunrender-bench --realtime` (on in the `renderer-bench` workflow)
   reports it for the skin, splat-and-mesh and Cornell scenes. Gate for N3: 30 fps, every frame within FLIP 0.10.
 
+## What N1 adds: biophysical spectral skin
+
+Skin colour comes from what is in skin, not from a picked colour and radius.
+`SkinParams(melanin, eumelanin, blood, oxygenation, epidermis_mm, scatter)` goes on a material
+(`add_material(subsurface=1, skin=...)`) or per Gaussian (`Gaussians.skin`, n x 6, a NaN row = not skin);
+`Scene.unit_scale` says how many metres one scene unit is. Presets: `orrunrender.skin.PRESETS`
+(very_fair to very_dark).
+
+- Model (`orrunrender.skin`): an absorbing epidermis over a scattering dermis. Epidermis absorption mixes
+  eumelanin and pheomelanin with bloodless tissue by melanin volume fraction; the dermis mixes oxygenated
+  and deoxygenated whole blood with bloodless tissue by blood fraction; reduced scattering is Rayleigh
+  plus Mie. Sources: S. L. Jacques, "Skin optics", Oregon Medical Laser Center News, Jan 1998
+  (baseline, eumelanin, scattering, mixing, melanin ranges); S. Prahl, haemoglobin molar extinction
+  (omlc.org, tabulated in `data/haemoglobin.npz`, 150 g/L, 64 500 g/mol); C. Donner and H. W. Jensen,
+  "A spectral BSSRDF for shading human skin", EGSR 2006 (pheomelanin).
+- Rendering: the epidermis is a thin absorbing layer crossed on the way in and out (path length
+  thickness / max(|cos|, 0.2)); the dermis uses the R3 random walk with the real extinction and
+  single-scattering albedo at each hero wavelength (no van de Hulst mapping). RGB renders are a preview
+  that uses 625, 535 and 445 nm for R, G and B (mean CIEDE2000 1 to 7 off the spectral result; worst for
+  cyanosis).
+- Checked against two independent references on a flat skin half-space: a plain numpy Monte Carlo
+  (tests, CPU) and Mitsuba 3's volumetric path tracer with spectral MIS (`volpathmis`) on the same
+  coefficients (`bench.mitsuba.skin_slab`, in `renderer-bench`). CPU, all five presets plus blanched and
+  cyanotic skin: CIEDE2000 0.19 to 0.40 against Mitsuba (gate <= 1).
+- Behaviour tests: tones order by melanin and stay warm; blanching (less blood) loses red; low oxygen
+  turns skin bluer; a 4 mm backlit flap glows red; splat skin matches mesh skin within 3%.
+- Two walk bugs this found, both fixed. A mesh walk started 0.1 mm under the surface (the ray epsilon),
+  a third of skin's mean free path, which read 6 to 16% dark; it now starts within 1% of a mean free
+  path. A walk inside a splat shell ignored surfels closer than 0.1 mm and leaked through, which cost
+  splat skin 30% of its blue; walk rays now see every crossing.
+
+## Compositing in Blender: multilayer EXR with Blender's passes
+
+`orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
+one multilayer OpenEXR the way Cycles does, so Blender's compositor (and Nuke) can use it as a Render Layer:
+scene-linear Rec.709 or ACEScg (`--space acescg`, chromaticities tagged), ZIP, float32, channels
+`ViewLayer.<Pass>.<channel>`.
+
+- Light: `Combined`, `DiffDir`, `DiffInd`, `DiffCol`, `Emit`, `Env`, filed inside the path tracer (both
+  RGB and spectral), so `DiffCol * (DiffDir + DiffInd) + Emit + Env = Combined` holds exactly. Subsurface
+  light counts as diffuse (Blender 4 and later). Glossy and transmission passes arrive with materials that
+  have those lobes.
+- Light groups: `Combined_<group>` from `Material.lightgroup` and `Scene.environment_lightgroup`.
+- The bookkeeping is off in plain renders (`Renderer(passes=False)`, the default), so the real-time
+  path pays nothing for it.
+- Data: `Depth` (view-axis Z, sky 1e10), `Normal` and `Position` (world), `AO`, `Vector` (Cycles' layout;
+  set `Scene.camera_prev` / `camera_next`), `SplatCoverage` (share of samples whose first hit is a splat).
+- Cryptomatte 1.2: `CryptoObject`, `CryptoMaterial`, `CryptoAsset` (three rank layers each, MurmurHash3
+  ids and manifests in the header). Splats are named per Gaussian by `Gaussians.object_names` /
+  `object_index`; an asset is a name's part before the first "/".
+- Tested in Blender 5.3's own compositor (bpy, CPU): every pass shows up as an Image node socket, and the
+  Cryptomatte node's matte for an object equals our coverage exactly. Blender cannot read deep EXR, so
+  there is no deep output.
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13
     orrunrender cornell --spp 1024 --res 256 --out cornell    # cornell.png + cornell.npy
+    orrunrender hybrid --spp 256 --passes --out shot           # shot.exr: Blender passes + Cryptomatte
     orrunrender-bench --res 256 --ref-spp 4096 --seconds 10 --device cuda:0 --out bench-out
     cd experimental/orrun-render && python -m pytest -q       # ORRUNRENDER_GPU=1 runs them on CUDA
 

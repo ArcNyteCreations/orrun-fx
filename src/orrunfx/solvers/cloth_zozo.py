@@ -45,6 +45,7 @@ import numpy as np
 
 from ..cloth import materials as mats
 from ..cloth.hardware import volume as hardware_volume
+from ..cloth.stitching import seam_rest
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import build_garment, euler_matrix, folded_rest, lay_strap, place, strap_length, strip_mesh
 from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, MeshCollider, Scene, Strap
@@ -766,7 +767,7 @@ class ZozoClothSolver:
     def _stacked_garments(self, garments: list[Garment]) -> dict:
         """Each garment meshed and placed, higher layers pushed out clear of the lower ones."""
         check_layers(garments)
-        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks) for g in garments}
+        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
         obstacles = [(frames[0], tris) for _, frames, tris, _ in self.bodies.values()]
         for box in self.colliders.values():
             m = self._pose_matrix(box, 0.0)
@@ -778,7 +779,7 @@ class ZozoClothSolver:
         return meshes
 
     def _add_garment(self, app, zs, g: Garment, start: int, gm=None) -> int:
-        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks)
+        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         flat = np.zeros_like(gm.positions)
         offs = list(gm.panel_offset) + [len(gm.rest)]
         for i, p in enumerate(g.panels):
@@ -839,7 +840,8 @@ class ZozoClothSolver:
         if getattr(self, "layer_push", {}).get(g.name, 0.0) > 0:
             self._laid.add(g.name)  # pushed out over a lower layer: it starts stretched, and rests as cut
         if len(gm.seam_pairs):
-            o.stitch(f"{g.name}__seams")
+            rest = seam_rest(g, gm, min(1.0e-3, 0.25 * g.resolution))  # laced seams stay their gap apart
+            o.stitch(f"{g.name}__seams", rest_length=rest) if rest is not None else o.stitch(f"{g.name}__seams")
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         m0 = max(fabrics, key=lambda f: f.stretch)  # the stiffest fabric reads tension and stretch
         self.objects[g.name] = {
