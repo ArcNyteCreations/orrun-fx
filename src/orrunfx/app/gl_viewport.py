@@ -27,6 +27,7 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from . import character_view as CV
 from . import cloth_view as ClothV
 from . import geo_overlay as O
+from . import matcap as MC
 from .gl_film import FilmPipeline, light_radius
 from .theme import TOKENS
 from .viewport import OrbitCamera, ViewportControls, quat_to_matrix
@@ -40,7 +41,7 @@ void main() {
     gl_Position = vec4(p * 2.0 - 1.0, 0.999, 1.0);
 }"""
 _BG_FS = """#version 330 core
-in vec2 uv; out vec4 color;
+in vec2 uv; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 top; uniform vec3 bottom;
 void main() {
     float v = clamp(uv.y, 0.0, 1.0);
@@ -48,6 +49,7 @@ void main() {
     // soft vignette
     vec2 d = uv - 0.5; c *= 1.0 - 0.35 * dot(d, d);
     color = vec4(c, 1.0);
+    gnormal = vec4(0.0);
 }"""
 
 _GRID_VS = """#version 330 core
@@ -59,7 +61,7 @@ void main() {
     gl_Position = viewProj * vec4(world, 1.0);
 }"""
 _GRID_FS = """#version 330 core
-in vec3 world; out vec4 color;
+in vec3 world; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 eye; uniform vec3 minor; uniform vec3 major; uniform float fade;
 float lines(vec2 p, float step) {
     vec2 g = abs(fract(p / step - 0.5) - 0.5) / fwidth(p / step);
@@ -78,6 +80,7 @@ void main() {
     if (ax.x < 1.0) { c = vec3(0.26, 0.78, 0.55); a = max(a, (1.0 - ax.x) * f); }
     if (a < 0.01) discard;
     color = vec4(c, a);
+    gnormal = vec4(0.0);
 }"""
 
 _LINE_VS = """#version 330 core
@@ -85,8 +88,18 @@ layout(location = 0) in vec3 pos;
 uniform mat4 viewProj;
 void main() { gl_Position = viewProj * vec4(pos, 1.0); }"""
 _LINE_FS = """#version 330 core
-out vec4 color; uniform vec4 tint;
-void main() { color = tint; }"""
+layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal; uniform vec4 tint;
+void main() { color = tint; gnormal = vec4(0.0); }"""
+
+# Solid mode's other lightings, shared by the mesh and surfel shaders: MatCap (a lit sphere looked up by the
+# view-space normal, see matcap.py) and Flat (the colour as it is). lighting: 0 Studio, 1 MatCap, 2 Flat.
+_SOLID_COMMON = """uniform int lighting; uniform sampler2D matcap; uniform mat3 viewRot; uniform float tint;
+vec3 solid_other(vec3 Nv, vec3 base) {
+    if (lighting == 2) return base;
+    vec3 m = texture(matcap, vec2(Nv.x * 0.49 + 0.5, 0.5 - Nv.y * 0.49)).rgb;
+    vec3 b = base / max(max(base.r, max(base.g, base.b)), 1e-3);  // the colour's hue, at full brightness
+    return m * mix(vec3(1.0), b, tint);
+}"""
 
 _MESH_VS = """#version 330 core
 layout(location = 0) in vec3 pos;
@@ -101,11 +114,15 @@ void main() {
 SHEET_METAL = (0.62, 0.64, 0.68)  # bare sheet metal, a cool grey
 
 _MESH_FS = """#version 330 core
-in vec3 n; in vec3 wpos; out vec4 color;
+in vec3 n; in vec3 wpos; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 base; uniform vec3 eye; uniform vec3 light;
+""" + _SOLID_COMMON + """
 void main() {
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
     if (dot(N, V) < 0.0) N = -N;  // thin sheets show both sides; closed meshes never see their back faces
+    vec3 Nv = normalize(viewRot * N);
+    gnormal = vec4(Nv, 1.0);
+    if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0); return; }
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
     vec3 H = normalize(L + V);
@@ -135,13 +152,17 @@ void main() {
 }"""
 
 _SURFEL_FS = """#version 330 core
-in vec2 uv; in vec3 n; in vec3 wpos; in vec3 col; out vec4 color;
+in vec2 uv; in vec3 n; in vec3 wpos; in vec3 col; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 eye; uniform vec3 light;
+""" + _SOLID_COMMON + """
 void main() {
     float r2 = dot(uv, uv);
     if (r2 > 1.0) discard;  // a round splat on the skin's tangent plane
     vec3 V = normalize(eye - wpos);
     vec3 N = dot(n, V) < 0.0 ? -n : n;
+    vec3 Nv = normalize(viewRot * N);
+    gnormal = vec4(Nv, 1.0);
+    if (lighting != 0) { color = vec4(solid_other(Nv, col) * (1.0 - 0.15 * r2), 1.0); return; }
     vec3 L = normalize(light);
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
@@ -162,7 +183,7 @@ void main() {
     gl_Position = proj * vec4(vc.xy + uv * radius, vc.z, 1.0);
 }"""
 _SPHERE_FS = """#version 330 core
-in vec2 uv; in vec3 vcentre; in float vspeed; out vec4 color;
+in vec2 uv; in vec3 vcentre; in float vspeed; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform mat4 proj; uniform float radius; uniform vec3 deep; uniform vec3 foam; uniform vec3 lightView;
 void main() {
     float r2 = dot(uv, uv);
@@ -171,6 +192,7 @@ void main() {
     vec3 p = vcentre + N * radius;
     vec4 clip = proj * vec4(p, 1.0);
     gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
+    gnormal = vec4(N, 1.0);
     vec3 L = normalize(lightView);
     float diff = max(dot(N, L), 0.0);
     float spec = pow(max(dot(N, normalize(L + vec3(0, 0, 1))), 0.0), 64.0);
@@ -315,6 +337,13 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self.film, self.film_error = None, str(e)
             if self.shading == "lit":
                 self.shading = "solid"
+        try:  # Solid's cavity and outline need an off-screen target with normals; without it they are just off
+            from .gl_solid import SolidTargets
+
+            self.solid_fx = SolidTargets(_compile)
+        except Exception as e:  # noqa: BLE001
+            self.solid_fx, self.solid_fx_error = None, str(e)
+        self.tex_matcap, self._matcap_loaded = GL.glGenTextures(1), None
         self.vao_empty = GL.glGenVertexArrays(1)
         # cube mesh
         verts, norms = _cube()
@@ -388,8 +417,24 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             if self.shading == "lit" and self.film is not None:
                 self._paint_film(x0, max(1, w), h, what, ratio)
                 continue
-            GL.glViewport(int(x0 * ratio), 0, int(w * ratio), int(h * ratio))
-            self._paint_view(max(1, w), h, what)
+            fx = self.shading == "solid" and (self.cavity or self.outline) and self.solid_fx is not None
+            if fx:
+                try:
+                    self.solid_fx.begin(max(1, int(w * ratio)), int(h * ratio))
+                except Exception as e:  # noqa: BLE001 - this GPU can't: plain Solid from now on
+                    self.solid_fx, self.solid_fx_error = None, str(e)
+                    GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.defaultFramebufferObject())
+                    fx = False
+            if not fx:
+                GL.glViewport(int(x0 * ratio), 0, int(w * ratio), int(h * ratio))
+            view = self._paint_opaque(max(1, w), h, what)
+            if fx:
+                cam = self.camera
+                self.solid_fx.finish(self.defaultFramebufferObject(), int(x0 * ratio), 0,
+                                     max(cam.distance * 0.01, 1e-3), cam.distance * 50, ratio,
+                                     self.cavity, self.cavity_ridge, self.cavity_valley, self.outline,
+                                     (*_rgb("vp.outline"), 0.85))
+            self._paint_overlays(*view)
         GL.glBindVertexArray(0)
 
     def _camera(self, w, h):
@@ -467,7 +512,35 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._draw_handles()
         GL.glDisable(GL.GL_BLEND)
 
+    def _solid_uniforms(self, view) -> None:
+        """Solid lighting for the mesh and surfel shaders: Studio, MatCap or Flat (Debug keeps Studio)."""
+        mode = {"studio": 0, "matcap": 1, "flat": 2}.get(self.solid_light, 0) if self.shading == "solid" else 0
+        if mode == 1 and self._matcap_loaded != self.matcap:
+            img = MC.image(self.matcap)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex_matcap)
+            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB8, img.shape[1], img.shape[0], 0, GL.GL_RGB,
+                            GL.GL_UNSIGNED_BYTE, img)
+            for k in (GL.GL_TEXTURE_MIN_FILTER, GL.GL_TEXTURE_MAG_FILTER):
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, k, GL.GL_LINEAR)
+            for k in (GL.GL_TEXTURE_WRAP_S, GL.GL_TEXTURE_WRAP_T):
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, k, GL.GL_CLAMP_TO_EDGE)
+            self._matcap_loaded = self.matcap
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex_matcap)
+        rot = np.ascontiguousarray(np.asarray(view, np.float32)[:3, :3])
+        for p in (self.p_mesh, self.p_surfel):
+            GL.glUseProgram(p)
+            GL.glUniform1i(self._u(p, "lighting"), mode)
+            GL.glUniform1i(self._u(p, "matcap"), 0)
+            GL.glUniform1f(self._u(p, "tint"), 1.0 if self.matcap_tint else 0.0)
+            GL.glUniformMatrix3fv(self._u(p, "viewRot"), 1, GL.GL_TRUE, rot)
+
     def _paint_view(self, w, h, what):
+        self._paint_overlays(*self._paint_opaque(w, h, what))
+
+    def _paint_opaque(self, w, h, what):
+        """Backdrop and everything solid; returns what the overlays need."""
         cam = self.camera
         eye = cam.eye()
         view = look_at(eye, cam.target)
@@ -485,6 +558,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glDepthFunc(GL.GL_LESS)
 
         light = np.array(LIGHT)
+        self._solid_uniforms(view)
         if self.show_bodies:
             self._draw_boxes(vp, eye, light)
             self._draw_pieces(vp, eye, light)
@@ -500,7 +574,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._draw_cloth(vp, eye, light)
         self._vp, self._view_px = vp, (w * self.devicePixelRatioF(), h * self.devicePixelRatioF())
         self._draw_overlay_faces(vp, eye, light)
+        return vp, eye, w, h
 
+    def _paint_overlays(self, vp, eye, w, h):
+        """Grid, tank, selection, wires and handles: on top, depth-tested against the opaque scene."""
+        cam = self.camera
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
         if self.show_grid:

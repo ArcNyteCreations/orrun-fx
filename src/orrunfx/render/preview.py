@@ -239,9 +239,29 @@ def _decimate(tris: np.ndarray, limit: int) -> np.ndarray:
     return tris if len(tris) <= limit else tris[np.linspace(0, len(tris) - 1, limit).astype(int)]
 
 
+SHADINGS = ("matcap", "studio")
+
+
+def _shade(cam, nrm, lo: float, hi: float, shading: str, two_sided: bool = False) -> np.ndarray:
+    """Brightness of faces with world normals ``nrm``: Clay matcap brightness (the default: form reads from
+    every view, which is what agents and judges need) or the old fixed studio light."""
+    n = np.atleast_2d(np.asarray(nrm, float))
+    if shading == "studio":
+        d = n @ _LIGHT
+        return lo + (hi - lo) * (np.abs(d) if two_sided else np.clip(d, 0, 1))
+    from ..app import matcap as MC
+
+    nv = np.stack([n @ cam.r, n @ cam.u, -(n @ cam.f)], -1)
+    if two_sided:
+        nv = np.where(nv[:, 2:3] < 0, -nv, nv)
+    rgb = MC.lookup(MC.DEFAULT, nv)
+    return np.clip((rgb @ np.array([0.2126, 0.7152, 0.0722])) * 1.7, 0.08, 1.35)
+
+
 def render_scene(engine, view: str = "persp", width: int = 1024, height: int | None = None,
-                 path=None, labels: bool = True, title: str = "") -> dict:
-    """Draw the scene as it is now (simulated state when built) to a PNG."""
+                 path=None, labels: bool = True, title: str = "", shading: str = "matcap") -> dict:
+    """Draw the scene as it is now (simulated state when built) to a PNG. ``shading`` is "matcap" (Clay
+    matcap brightness on each object's colour, the default) or "studio" (one fixed light)."""
     from PySide6.QtCore import QPointF, QRectF, Qt
     from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPen, QPolygonF
 
@@ -249,6 +269,8 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
 
     if view not in VIEWS:
         raise CommandError(f"view must be one of {', '.join(VIEWS)}, not {view!r}")
+    if shading not in SHADINGS:
+        raise CommandError(f"shading must be one of {', '.join(SHADINGS)}, not {shading!r}")
     ensure_qt()
     w, h = clamp_size(width, height)
     scene, g = engine.scene, gather(engine)
@@ -302,7 +324,7 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
             ctr = world[list(idx)].mean(0)
             if np.dot(nrm, cam.eye - ctr) <= 0:
                 continue
-            sh = 0.45 + 0.55 * max(0.0, float(nrm @ _LIGHT))
+            sh = min(1.0, float(_shade(cam, nrm, 0.45, 1.0, shading)[0]))
             items.append((float((ctr - cam.eye) @ cam.f), xy[list(idx)],
                           QColor.fromRgbF(base.redF() * sh, base.greenF() * sh, base.blueF() * sh), QColor(0, 0, 0, 110)))
     for name, pts, tris, colour in g["cloth"] + g["colliders"]:
@@ -312,7 +334,7 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         a, b, cc = pts[tris[:, 0]], pts[tris[:, 1]], pts[tris[:, 2]]
         nrm = np.cross(b - a, cc - a)
         nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
-        sh = 0.35 + 0.65 * np.abs(nrm @ _LIGHT)  # two-sided: cloth has no inside
+        sh = np.minimum(_shade(cam, nrm, 0.35, 1.0, shading, two_sided=True), 1.0)  # cloth has no inside
         xy, z = cam.project(np.concatenate([a, b, cc]))
         k = len(tris)
         sxy = np.stack([xy[:k], xy[k:2 * k], xy[2 * k:]], 1)

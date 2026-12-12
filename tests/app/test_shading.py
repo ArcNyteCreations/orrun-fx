@@ -46,9 +46,11 @@ def test_z_menu_and_palette_offer_every_other_shading(app):
     try:
         w.set_shading("debug")
         m = w.shading_menu()
+        n = len(SHADINGS)
         labels = [a.text() for a in m.actions()]
-        assert labels == [label for _, _, label, _ in SHADINGS]
-        assert [a.isChecked() for a in m.actions()] == [k == "debug" for k, *_ in SHADINGS]
+        assert labels[:n] == [label for _, _, label, _ in SHADINGS]
+        assert labels[-1] == "Solid Options"  # lighting, matcap, cavity, outline
+        assert [a.isChecked() for a in m.actions()[:n]] == [k == "debug" for k, *_ in SHADINGS]
         m.actions()[0].trigger()
         assert w.viewport.shading == "solid"
         names = [e.title for e in w.palette_entries()]
