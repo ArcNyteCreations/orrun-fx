@@ -420,9 +420,11 @@ def _transform_geometry(ctx, inputs, p):
             if vec == "v":
                 g.attribs["point"][vec] = native.transform_points(g.attrib("point", vec), R, mask=m)
                 continue
-            # normals take the inverse scale before the rotation (n' = R S^-1 n), then unit length
+            # version 1 rotates normals, then divides by the scale (n' = S^-1 R n), then unit length. Exact
+            # for uniform scale; the correct R S^-1 n for non-uniform scale needs a node version 2
+            # (docs/SCENE_FORMAT.md: a shipped node never changes in place)
             inv = np.where(scale == 0, 0.0, 1.0 / np.where(scale == 0, 1.0, scale))
-            a = native.transform_points(g.attrib("point", vec), R @ np.diag(inv), mask=m)
+            a = native.transform_points(g.attrib("point", vec), np.diag(inv) @ R, mask=m)
             sel = a if m.all() else a[m]
             ln = np.linalg.norm(sel, axis=1, keepdims=True)
             sel = np.divide(sel, ln, out=sel, where=ln > 0)
