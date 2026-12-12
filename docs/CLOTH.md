@@ -308,9 +308,13 @@ simulated cloth: each thread passes over the outer face, through its hole and al
 cloth's thickness plus its own radius. `garment_trims(g)` gives `curves(x)` and `meshes(x)` for any frame's
 positions. The USD cache writes each garment as an Xform with its cloth Mesh (`geo`), one `BasisCurves` per thread
 (widths = the thread's diameter, displayColor, and kind, style, pattern and emission in customData, for Blender's
-curve bevel or a renderer's hair/curve primitive) and one Mesh per fastener (metal name in customData). The
-stitches do not change the seam's physics yet (lacing that leaves a gap, stiff wire seams come next). Tests:
-`tests/cloth/test_stitching.py`.
+curve bevel or a renderer's hair/curve primitive) and one Mesh per fastener (metal name in customData). 
+
+The stitch also sets how the seam behaves. A style with a `gap` (leather cord and chain lace by default, or
+any style given `gap`) holds the two edges that far apart instead of closing them: on ZOZO each seam pair gets
+its own rest length (`stitching.seam_rest`, the contact gap for ordinary seams), on VBD the sewing springs close
+to the gap. On VBD a seam left at the default stiffness takes its stitch style's (wire sews stiffer); ZOZO has one
+stitch stiffness per garment. Tests: `tests/cloth/test_stitching.py`, `tests/cloth/test_lacing.py`.
 
 ## Instant preview: Orrun Drape
 

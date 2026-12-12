@@ -45,6 +45,7 @@ import numpy as np
 
 from ..cloth import materials as mats
 from ..cloth.hardware import volume as hardware_volume
+from ..cloth.stitching import seam_rest
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import build_garment, euler_matrix, folded_rest, lay_strap, place, strap_length, strip_mesh
 from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, MeshCollider, Scene, Strap
@@ -839,7 +840,8 @@ class ZozoClothSolver:
         if getattr(self, "layer_push", {}).get(g.name, 0.0) > 0:
             self._laid.add(g.name)  # pushed out over a lower layer: it starts stretched, and rests as cut
         if len(gm.seam_pairs):
-            o.stitch(f"{g.name}__seams")
+            rest = seam_rest(g, gm, min(1.0e-3, 0.25 * g.resolution))  # laced seams stay their gap apart
+            o.stitch(f"{g.name}__seams", rest_length=rest) if rest is not None else o.stitch(f"{g.name}__seams")
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         m0 = max(fabrics, key=lambda f: f.stretch)  # the stiffest fabric reads tension and stretch
         self.objects[g.name] = {
