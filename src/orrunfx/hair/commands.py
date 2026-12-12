@@ -12,7 +12,7 @@ import json
 
 import numpy as np
 
-HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair")
+HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats")
 
 
 def _err(msg: str):
@@ -76,14 +76,8 @@ class HairCommands:
         self.set_node_param(node, "strokes", "[]")
         return {"node": node, "strokes": 0}
 
-    def export_hair(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
-        """Write a node's fibres (Groom Fibres, Fibre Solver...) to USD for Cycles: round fibres as BasisCurves
-        with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
-        .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
-        one as time samples. Render it with orrunfx-blender."""
-        from ..core.commands import _path
+    def _fibre_frames(self, node: str, start: int | None, end: int | None) -> list:
         from .strands import Strands
-        from .usd import write_hair_usda
 
         g = self.scene.graph
         if node not in g["nodes"]:
@@ -104,6 +98,36 @@ class HairCommands:
             if not len(st):
                 raise _err(f"node {node!r} has no fibres at frame {f}")
             out.append((float(f), st))
+        return out
+
+    def export_hair_splats(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
+        """Write a node's fibres as strand-aligned Gaussians for Orrun Render: one Gaussian per segment (x axis =
+        tangent, scales = half length, radius, radius) with a hair row per Gaussian (melanin, redness, roughness,
+        radial roughness, cuticle tilt). path ends in .npz (one frame), .usda or .usdc (a splat particle field;
+        give start and end to write a simulation as time samples)."""
+        from ..core.commands import _path
+        from .splats import write_hair_splats
+
+        out = self._fibre_frames(node, start, end)
+        p = _path(path)
+        if p.suffix not in (".npz", ".usda", ".usdc"):
+            raise _err(f"path must end in .npz, .usda or .usdc, got {p.name!r}")
+        try:
+            return write_hair_splats(p, out, name=node, fps=float(self.scene.settings.fps))
+        except ValueError as e:
+            raise _err(str(e)) from None
+        except OSError as e:
+            raise _err(f"could not write {p}: {e.strerror or e}") from None
+
+    def export_hair(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
+        """Write a node's fibres (Groom Fibres, Fibre Solver...) to USD for Cycles: round fibres as BasisCurves
+        with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
+        .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
+        one as time samples. Render it with orrunfx-blender."""
+        from ..core.commands import _path
+        from .usd import write_hair_usda
+
+        out = self._fibre_frames(node, start, end)
         p = _path(path)
         if p.suffix not in (".usda", ".usdc"):
             raise _err(f"path must end in .usda or .usdc, got {p.name!r}")
