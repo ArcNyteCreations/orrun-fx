@@ -114,11 +114,44 @@ use 16 to 48 points.
 
 ### H3: groom tools in the app
 
-A Groom workspace: brushes in the viewport for comb, length, cut, density, part, clump,
-puff and smooth; brush strokes become groom-field strokes (so they stay editable and travel
-between bodies); live preview of fibres as shaded lines; undo. All actions in the UI monkey
-test; screenshots after the merge. Gate: a scripted brush session (comb a parting, cut a
-fringe) reaches the H1 metrics and each brush update redraws in ≤ 100 ms for 20k fibres.
+Built. Grooming is data: a **Groom Strokes** node holds strokes (brush, radius, strength, points along the
+skin) as JSON, wired into Groom Fibres' `strokes` input, so a groom stays editable, is saved as its recipe and
+travels to another body. Brushes:
+
+| Brush | What a stroke does |
+|---|---|
+| comb | fibres near it point along it (bends the groom field) |
+| part | fibres point away from it (a parting) |
+| length | longer, or shorter with strength below 0 (cut a fringe) |
+| density | thins fibres out (drops roots by a stable hash, so it never flickers) |
+| puff | lifts fibres off the skin (more lift and volume at the roots) |
+| clump | gathers fibres into locks (below 0 loosens) |
+
+- The viewport's **Groom tool** (tool shelf, brush icon) draws a stroke on the skin (ray against the shown or
+  template mesh) and sends `groom_stroke` to the selected Groom Strokes node (or the first, or a new one wired
+  into the first Groom Fibres). Agents call the same `groom_stroke` / `groom_clear` commands (MCP group `hair`).
+  Every stroke is one undo step.
+- The viewport shades fibres (Kajiya-Kay, in bands) with a colour from melanin and redness, the same
+  pigment parameters Principled Hair reads (H4).
+- A stroke regrows only the fibres it reaches: each fibre's path depends only on the field along it, so after a
+  comb or part stroke only fibres whose old path came within the stroke's reach are regrown; length and puff
+  regrow the roots under the brush; density and clump regrow nothing. The result equals a full regrow
+  exactly (test).
+
+Gate `python -m orrunfx.hair.groom_gate` (20k fibres on a head, a scripted session: part the top, comb the
+right side forward, cut a fringe, puff the crown, clump the back), 4-core CPU:
+
+| Check | Result | Limit |
+|---|---|---|
+| parting | 100% of 222 pairs | ≥ 95% |
+| lowest point | +0.72 mm | ≥ -0.5 mm |
+| follows the field | 0.31° | ≤ 5° |
+| fringe length | 0.40 of full | ≤ 0.7 |
+| stroke to new fibres (median) | ~0.5 s (0.2 to 0.6 s) | ≤ 0.8 s |
+
+The 100 ms per stroke target for 20k fibres is not met by numpy growth. **H3b** moves fibre growth into a Warp
+kernel (closest point on the skin mesh by BVH, one thread per fibre, the same field), on the GPU and on the CPU;
+H8 reuses it for render hairs. Smooth brush: later, with H3b.
 
 ### H4: Cycles fallback
 

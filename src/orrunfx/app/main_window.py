@@ -114,7 +114,9 @@ SHADINGS = (("solid", "shading_solid", "Solid", "Fast studio light: for working 
             ("debug", "shading_wire", "Debug", "Solver view: fluid as particles coloured by speed"))  # fmt: skip
 TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("move", "empty_arrows", "Move  (G): drag an object's start position; Shift moves up and down"),
-         ("add", "add", "Add box  (Shift+A): click the floor to drop a box"))
+         ("add", "add", "Add box  (Shift+A): click the floor to drop a box"),
+         ("groom", "brush_data", "Groom: drag on the skin to comb, part, lengthen, thin, puff or clump hair "
+                                 "with the brush of the selected Groom Strokes node"))
 # Labels for parameters that have no ParamSpec yet (an imported character's body)
 FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose", "layer": "Layer",
                    "contact_offset": "Thickness"}  # fmt: skip
@@ -803,6 +805,7 @@ class MainWindow(QMainWindow):
         self.selected_node: str | None = None  # a node that is not an object (Array, a solver…)
         self.anim_node: str | None = None  # the node whose keys the Curves editor and timeline show
         self._reserved: set[str] = set()  # names given to queued create commands
+        self._groom_made: str | None = None  # a Groom Strokes node the Groom tool made
         self.node_view.message.connect(lambda m: self.notice(m, 5000))
         self.node_dock = self._dock("Node Editor", "nodetree", self.node_view, Qt.BottomDockWidgetArea)
         self.node_dock.header.add(icon_button("zoom_all", "Frame all nodes  (Home)", self.node_view.frame_all))
@@ -1213,7 +1216,9 @@ class MainWindow(QMainWindow):
         self.viewport.tool = tool
         self.tool_buttons[tool].setChecked(True)
         hints = {"select": "Click an object to select it", "move": "Drag an object to move its start position "
-                 "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there"}
+                 "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there",
+                 "groom": "Drag on the skin to groom: the selected Groom Strokes node's brush (comb, part, length, "
+                          "density, puff, clump) is used. Each stroke is one undo step"}
         self.notice(hints[tool], 4000)
 
     def _on_pick(self, name: str | None) -> None:
@@ -1231,6 +1236,33 @@ class MainWindow(QMainWindow):
         self.outliner.clearSelection()
         self.outliner.blockSignals(False)
         self._fill_props()
+
+    def groom_target(self) -> str | None:
+        """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
+        else a new one wired into the first Groom Fibres node. None when there is no groom."""
+        g = self.engine.scene.graph
+        nodes = g["nodes"]
+        strokes = [k for k, n in nodes.items() if n.get("type") == "groom_strokes"]
+        chosen = [k for k in self.node_view.selected_nodes() if k in strokes]
+        if chosen or strokes:
+            return (chosen or strokes)[0]
+        if self._groom_made in self._reserved:  # made by an earlier stroke, still in the command queue
+            return self._groom_made
+        fibres = [k for k, n in nodes.items() if n.get("type") == "groom_fibres"]
+        if not fibres:
+            return None
+        name = self._groom_made = self._new_name("groom_strokes")
+        self.send("create_node", type="groom_strokes", name=name)
+        self.send("connect", source=name, output="strokes", target=fibres[0], input="strokes")
+        return name
+
+    def _on_groom(self, points: list[list[float]]) -> None:
+        node = self.groom_target()
+        if node is None:
+            self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
+            return
+        self.cancel_cook()
+        self.send("groom_stroke", node=node, points=points)
 
     def _on_move(self, name: str, offset: list[float]) -> None:
         target = self.slider.value()
@@ -2905,6 +2937,7 @@ class MainWindow(QMainWindow):
         self.shelf.move(10, 10)
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
+        self.viewport.on_groom = self._on_groom
         if self.settings is not None:
             for tab in SH.TABS:
                 keys = self.settings.value(f"shelf/order/{tab}")

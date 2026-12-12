@@ -748,8 +748,15 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         m = self.overlay_display
         if m is None:
             return
+        if len(m.fibres):  # hair: shaded by fibre direction (Kajiya-Kay), coloured by its pigment
+            eye = self.camera.eye()
+            light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+            for pts, col in O.shade_fibres(m.fibres, m.fibre_rgb, eye, light):
+                self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("geo.wire")
         self._thick(m.edges, (r, g, b, 0.9), 1.0)
+        r, g, b = _rgb("select")
+        self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
         r, g, b = _rgb("geo.points")
         self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
         self._thick(m.boxes, (r, g, b, 0.95), 1.5)

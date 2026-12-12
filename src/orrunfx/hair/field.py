@@ -23,6 +23,11 @@ from scipy.spatial import cKDTree
 EPS = 1e-12
 
 
+def _workers(n: int) -> int:
+    """k-d tree threads: all cores for big queries; one for small ones (starting threads costs more)."""
+    return -1 if n > 20_000 else 1
+
+
 def _unit(v: np.ndarray) -> np.ndarray:
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), EPS)
 
@@ -78,17 +83,17 @@ class MeshSurface:
     def query(self, x: np.ndarray):
         """(signed distance (n,), normal (n, 3), closest point (n, 3)) for points x (n, 3)."""
         x = np.asarray(x, np.float64)
-        dc, ic = self.coarse_tree.query(x, k=1, workers=-1)
+        dc, ic = self.coarse_tree.query(x, k=1, workers=_workers(len(x)))
         i = self.coarse[ic]
         near = np.nonzero(dc < 6 * self.coarse_spacing)[0]
         if len(near):
-            _, i[near] = self.tree.query(x[near], k=1, workers=-1)
+            _, i[near] = self.tree.query(x[near], k=1, workers=_workers(len(near)))
         p, n = self.samples[i], self.sample_n[i]
         d = np.einsum("nd,nd->n", x - p, n)
         return d, n, x - d[:, None] * n
 
     def face_of(self, x: np.ndarray) -> np.ndarray:
-        _, i = self.tree.query(np.asarray(x, np.float64), k=1, workers=-1)
+        _, i = self.tree.query(np.asarray(x, np.float64), k=1, workers=_workers(len(x)))
         return self.sample_face[i]
 
 
@@ -143,20 +148,28 @@ class Stroke:
 
     points: np.ndarray  # (k, 3) along the skin
     radius: float = 0.03  # m, how far it reaches
-    strength: float = 1.0  # 0..1
+    strength: float = 1.0  # 0..1 (-1..1 for a length brush)
     parting: bool = False
+    brush: str = "comb"  # comb | part | length | density | puff (the last three change roots, not the field)
 
     def near(self, x: np.ndarray) -> np.ndarray:
-        """Indices of the points of x within reach (a k-d tree over the stroke resampled finely)."""
+        """Indices of the points of x within reach: a box test first (cheap, so thousands of strokes stay fast),
+        then a k-d tree over the stroke resampled finely."""
+        reach = 1.15 * self.radius
+        pts = np.asarray(self.points, np.float64)
+        lo, hi = pts.min(0) - reach, pts.max(0) + reach
+        x = np.asarray(x, np.float64)
+        box = np.flatnonzero(((x >= lo) & (x <= hi)).all(1))
+        if not len(box):
+            return box
         if not hasattr(self, "_tree"):
-            pts = np.asarray(self.points, np.float64)
             dense = [pts[:1]]
             for a, b in itertools.pairwise(pts):
                 k = max(1, int(np.ceil(np.linalg.norm(b - a) / (0.25 * self.radius))))
                 dense.append(a + (b - a) * (np.arange(1, k + 1) / k)[:, None])
             self._tree = cKDTree(np.concatenate(dense))
-        d, _ = self._tree.query(x, k=1, distance_upper_bound=1.15 * self.radius, workers=-1)
-        return np.nonzero(np.isfinite(d))[0]
+        d, _ = self._tree.query(x[box], k=1, distance_upper_bound=reach, workers=_workers(len(box)))
+        return box[np.isfinite(d)]
 
 
 @dataclass
@@ -210,17 +223,19 @@ class GroomField:
         x = np.asarray(x, np.float64)
         d, n, _ = self.surface.query(x) if query is None else query
         t = self.tangent_flow(x, n)
-        lift = self.lift if lift is None else lift
-        vol = self.volume if volume is None else volume
-        rise = np.clip(1.0 - np.maximum(d, 0.0) / vol, 0.0, 1.0) if vol > 0 else (d <= 0).astype(float)
+        lift = np.asarray(self.lift if lift is None else lift, np.float64)  # a number, or one per point
+        vol = np.broadcast_to(np.asarray(self.volume if volume is None else volume, np.float64), d.shape)
+        has = vol > 0
+        safe = np.where(has, vol, 1.0)
+        rise = np.where(has, np.clip(1.0 - np.maximum(d, 0.0) / safe, 0.0, 1.0), (d <= 0).astype(float))
         ang = np.radians(lift) * rise
         out = np.cos(ang)[:, None] * t + np.sin(ang)[:, None] * n
-        if self.gravity > 0 and vol > 0:
+        if self.gravity > 0:
             # hang: where the skin turns away underneath (its normal points with the flow, an overhang)
             # or the fibre is far past the body, it leaves the skin and falls along the flow
             g = _unit(np.asarray(self.flow, np.float64))
             over = np.clip(n @ g / 0.25, 0.0, 1.0)
-            far = np.clip((d - 1.5 * vol) / (1.5 * vol), 0.0, 1.0)
-            hang = self.gravity * np.maximum(over, far)
+            far = np.clip((d - 1.5 * safe) / (1.5 * safe), 0.0, 1.0)
+            hang = np.where(has, self.gravity * np.maximum(over, far), 0.0)
             out = (1 - hang)[:, None] * out + hang[:, None] * g[None]
         return _unit(out)
