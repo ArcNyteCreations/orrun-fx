@@ -1346,6 +1346,7 @@ class Engine(SoundCommands, AudioCommands, CharacterCommands, VisionCommands, He
     def geometry(self, node: str, output: str | None = None, frame: float = 0.0):
         """The Geometry a node outputs (objects wires are shown as points with attributes). For the UI and
         scripts; agents use get_geometry. Safe to call from another thread than the command worker."""
+        from ..fields.model import FieldModel
         from .geo_nodes import bundle_to_geometry
         from .geometry import Geometry
 
@@ -1354,7 +1355,7 @@ class Engine(SoundCommands, AudioCommands, CharacterCommands, VisionCommands, He
             raise CommandError(f"no node {node!r}; nodes are {sorted(graph['nodes'])}")
         g = G.Graph(graph)
         t = g.type_of(node)
-        outs = [s for s in t.outputs if s.type in ("geometry", "objects")]
+        outs = [s for s in t.outputs if s.type in G.SHOWN_TYPES]
         if output is not None:
             outs = [s for s in outs if s.name == output]
         if not outs:
@@ -1369,6 +1370,13 @@ class Engine(SoundCommands, AudioCommands, CharacterCommands, VisionCommands, He
                 raise CommandError(str(e)) from None
         if isinstance(value, Geometry):
             return value
+        if isinstance(value, FieldModel):
+            from .field_nodes import preview_geometry
+
+            try:
+                return preview_geometry(value)
+            except G.GraphError as e:
+                raise CommandError(str(e)) from None
         return bundle_to_geometry(value)
 
     @_guarded(mutates=False)

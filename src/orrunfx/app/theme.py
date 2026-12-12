@@ -78,6 +78,7 @@ TOKENS = {
     "node.attribute": "#1d2546",  # .nodeclass_attribute: colliders
     "node.filter": "#412b51",  # .nodeclass_filter: solvers
     "node.output": "#3e232a",  # .nodeclass_output
+    "node.field": "#6a4a22",  # field modeling nodes (hard-surface shapes and their operations)
     # type scale (Blender 4 ships Inter)
     "font.ui": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",
     "font.mono": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",

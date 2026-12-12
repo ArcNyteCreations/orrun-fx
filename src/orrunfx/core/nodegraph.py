@@ -105,13 +105,14 @@ class Socket:
 
 
 RELATION_TYPES = {"coupling"}  # wires of these types tie nodes together instead of carrying data
+SHOWN_TYPES = ("geometry", "objects", "field")  # wire types the viewport can show (display and template flags)
 
 
 @dataclass(frozen=True)
 class NodeType:
     name: str
     label: str
-    category: str  # "source" | "modify" | "geometry" | "attribute" | "solver" | "output"
+    category: str  # "source" | "modify" | "geometry" | "attribute" | "field" | "solver" | "output"
     cls: str  # header colour class in the node editor
     inputs: tuple[Socket, ...]
     outputs: tuple[Socket, ...]
@@ -642,7 +643,7 @@ class Graph:
         n = self._node(node_id)
         t = self.type_of(node_id)
         if flag == "display":
-            if on and not any(s.type in ("geometry", "objects") for s in t.outputs):
+            if on and not any(s.type in SHOWN_TYPES for s in t.outputs):
                 raise GraphError(f"{t.label} has no geometry or objects to display")
             if on:
                 self.data["display"] = node_id
@@ -651,7 +652,7 @@ class Graph:
             return
         if flag == "bypass" and on and t.category in ("solver", "output"):
             raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
-        if flag == "template" and on and not any(s.type in ("geometry", "objects") for s in t.outputs):
+        if flag == "template" and on and not any(s.type in SHOWN_TYPES for s in t.outputs):
             raise GraphError(f"{t.label} has no geometry or objects to show as a template")
         f = n.setdefault("flags", {})
         if on:
@@ -892,7 +893,7 @@ class Graph:
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
-        x = {"source": 0.0, "geometry": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
+        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
              "output": 520.0}.get(t.category, 130.0)
         ys = [n["pos"][1] for n in self.nodes.values() if abs(n["pos"][0] - x) < 100.0]
         return [x, max(ys) + (110.0 if t.category == "solver" else 62.0) if ys else 0.0]
@@ -1089,7 +1090,7 @@ class Graph:
             t = NODE_TYPES[n["type"]]
             d = {"id": k, "type": t.name, "kind": "collider" if t.name == "tank" else
                  {"source": "object"}.get(t.category, t.category),
-                 "title": k if t.category in ("source", "modify", "geometry", "attribute") else t.label, "class": t.cls,
+                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "field") else t.label, "class": t.cls,
                  "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
                  "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
                  "multi": [s.name for s in t.inputs if s.multi],
@@ -1324,3 +1325,4 @@ def auto_layout(g: Graph) -> None:
 
 
 from . import geo_nodes  # noqa: E402,F401  (registers the geometry node types)
+from . import field_nodes  # noqa: E402,F401  (registers the field modeling node types)
