@@ -137,9 +137,17 @@ def _segment_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray
 
 
 def _closed(tris: np.ndarray) -> bool:
-    e = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
-    _, counts = np.unique(e, axis=0, return_counts=True)
-    return bool((counts == 2).all())
+    """Every edge is walked as often one way as the other: the faces bound a volume, so the
+    winding number is exact. Two sheets that touch along an edge (four faces, as surface nets
+    makes between close muscles) still pass; a hole or a flipped face does not."""
+    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    key = np.sort(e, axis=1)
+    fwd = (e[:, 0] == key[:, 0]).astype(np.int64)
+    uniq, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    n_fwd = np.bincount(inv, weights=fwd, minlength=len(uniq))
+    n_all = np.bincount(inv, minlength=len(uniq))
+    return bool(len(uniq)) and bool((2 * n_fwd == n_all).all())
 
 
 def winding_number(points: np.ndarray, verts: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -162,6 +170,66 @@ def winding_number(points: np.ndarray, verts: np.ndarray, tris: np.ndarray) -> n
     return out
 
 
+def _exact_winding(points: np.ndarray, A0, B0, C0) -> np.ndarray:
+    out = np.zeros(len(points))
+    for s in range(0, len(points), 256):
+        p = points[s : s + 256, None, :]
+        a, b, c = A0[None] - p, B0[None] - p, C0[None] - p
+        la, lb, lc = (np.linalg.norm(x, axis=2) for x in (a, b, c))
+        det = np.einsum("pti,pti->pt", a, np.cross(b, c))
+        den = (
+            la * lb * lc
+            + np.einsum("pti,pti->pt", a, b) * lc
+            + np.einsum("pti,pti->pt", b, c) * la
+            + np.einsum("pti,pti->pt", c, a) * lb
+        )
+        out[s : s + 256] = 2 * np.arctan2(det, den).sum(1) / (4 * np.pi)
+    return out
+
+
+def fast_winding_number(
+    points: np.ndarray, verts: np.ndarray, tris: np.ndarray, leaf: int = 96, beta: float = 2.5
+) -> np.ndarray:
+    """``winding_number`` for big meshes (Barill et al. 2018, first order): triangles are split
+    into spatial clusters; a cluster far from a point (``beta`` times its radius) counts as one
+    dipole, near clusters are summed exactly. Accurate to a few thousandths, plenty to tell inside
+    (about 1) from outside (about 0)."""
+    points = np.asarray(points, np.float64)
+    A0, B0, C0 = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
+    cen = (A0 + B0 + C0) / 3
+    # clusters by recursive median splits along the longest side
+    stack, leaves = [np.arange(len(tris))], []
+    while stack:
+        idx = stack.pop()
+        if len(idx) <= leaf:
+            leaves.append(idx)
+            continue
+        c = cen[idx]
+        ax = int(np.argmax(c.max(0) - c.min(0)))
+        order = idx[np.argsort(c[:, ax], kind="stable")]
+        h = len(order) // 2
+        stack += [order[:h], order[h:]]
+    out = np.zeros(len(points))
+    for idx in leaves:
+        an = 0.5 * np.cross(B0[idx] - A0[idx], C0[idx] - A0[idx])  # area-weighted normals
+        area = np.linalg.norm(an, axis=1)
+        c = (cen[idx] * area[:, None]).sum(0) / max(area.sum(), 1e-30)
+        r = max(
+            np.linalg.norm(A0[idx] - c, axis=1).max(),
+            np.linalg.norm(B0[idx] - c, axis=1).max(),
+            np.linalg.norm(C0[idx] - c, axis=1).max(),
+        )
+        d = c - points
+        dist = np.linalg.norm(d, axis=1)
+        far = dist > beta * r
+        N = an.sum(0)
+        out[far] += (d[far] @ N) / (4 * np.pi * dist[far] ** 3)
+        near = np.nonzero(~far)[0]
+        if len(near):
+            out[near] += _exact_winding(points[near], A0[idx], B0[idx], C0[idx])
+    return out
+
+
 def signed_volume(pts: np.ndarray, tris: np.ndarray) -> float:
     """Volume enclosed by the faces about their centroid: negative when they face inward."""
     c = pts.mean(0)
@@ -176,21 +244,29 @@ class SkinDepth:
         self.pts = np.asarray(body.points, np.float64)
         self.tris = triangles(body)
         self.closed = _closed(self.tris)
+        big = len(self.tris) > 4000
+        self._winding = fast_winding_number if big else winding_number
         if self.closed:
             # overlapping shells (a chest and an arm): only points on the union's boundary count
-            self.outer = self.pts[winding_number(self.pts, self.pts, self.tris) < 1.0]
+            self.outer = self.pts[self._winding(self.pts, self.pts, self.tris) < 1.0 - (0.02 if big else 0.0)]
         else:
             self.outer = self.pts
             self.normals = vertex_normals(self.pts, self.tris)
         self.volume = signed_volume(self.pts, self.tris)
 
     def __call__(self, samples: np.ndarray) -> np.ndarray:
-        dist = np.linalg.norm(samples[:, None, :] - self.outer[None, :, :], axis=2)
-        d = dist.min(1)
+        # nearest skin point, in blocks so memory stays small on dense skins
+        d = np.empty(len(samples))
+        near = np.empty(len(samples), np.int64)
+        oo = np.einsum("ij,ij->i", self.outer, self.outer)
+        for s in range(0, len(samples), 512):
+            q = samples[s : s + 512]
+            d2 = np.einsum("ij,ij->i", q, q)[:, None] - 2 * q @ self.outer.T + oo[None]
+            near[s : s + 512] = d2.argmin(1)
+            d[s : s + 512] = np.sqrt(np.maximum(d2.min(1), 0.0))
         if self.closed:
-            inside = winding_number(samples, self.pts, self.tris) > 0.5
+            inside = self._winding(samples, self.pts, self.tris) > 0.5
         else:  # open surface: side of the nearest vertex's normal
-            near = dist.argmin(1)
             inside = np.einsum("ij,ij->i", samples - self.pts[near], self.normals[near]) < 0
         return np.where(inside, d, -d)
 
@@ -347,6 +423,11 @@ def check_character(ch) -> list[Issue]:
                 f = field.at_pose(pose_world(ch, {j: {d.name: angle}}))
                 for m in users:
                     st = f.muscles[m.name]
+                    two_joint = len([x for x in crosses[m.name] if x in specs and specs[x].dofs]) >= 2
+                    if two_joint and ch.ligaments:
+                        # a muscle over two moving joints may stop one of them (that is a coupled
+                        # joint limit, rig.limits) or go slack; it cannot reach both ends at once
+                        continue
                     if not FIBRE_RANGE[0] <= st.belly_ratio <= FIBRE_RANGE[1]:
                         err(
                             "muscle_overstretch",

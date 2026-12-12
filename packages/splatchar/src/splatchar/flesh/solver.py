@@ -94,6 +94,10 @@ class FleshSettings:
     max_slack: float = 0.0
     skin_age: float = 30.0  # years
     sleep_speed: float = 5e-5  # m/s; slower motion relative to the anchor is float32 noise, so it is dropped
+    # "kinematic": muscles follow their paths exactly. "sim": A2's muscle rod solver
+    # (.muscle_sim) gives them inertia, jiggle and contact; the skin rides the simulated rows
+    muscles: str = "kinematic"
+    muscle_sim: dict | None = None  # MuscleSimSettings overrides (fps follows this solver's)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -668,6 +672,14 @@ class FleshSolver:
         fat = np.maximum(fat, 1e-3)
         self.muscle_field = F.make_field(ch, s.surface)
         self.rest_prims = F.posed_primitives(self.muscle_field)
+        self.muscle_sim = None
+        if s.muscles == "sim" and s.mode == "sim":
+            from .muscle_sim import MuscleSim
+
+            mf = getattr(self.muscle_field, "field", self.muscle_field)
+            self.muscle_sim = MuscleSim(mf, {**(s.muscle_sim or {}), "fps": s.fps}, self.device)
+        elif s.muscles not in ("kinematic", "sim"):
+            raise ValueError(f"muscles must be 'kinematic' or 'sim', not {s.muscles!r}")
         hz = s.normal_hz * np.sqrt(s.ref_thickness / fat)
         alpha_n = np.array([_alpha(h) for h in hz])
         damp = 2.0 * s.damping_ratio * 2.0 * np.pi * hz
@@ -818,6 +830,14 @@ class FleshSolver:
             wp.copy(self.tgt1, self.anchor1)
             self._anchors_np = None
             return
+        if prims is None and self.muscle_sim is not None:
+            ms = self.muscle_sim
+            ms.set_pose(world, activation)
+            ms.step_frame()
+            self._mark("muscle_sim")
+            rows = self.muscle_field.at_pose(world, activation, ms.knots()).primitives()
+            prims = F.Primitives.from_rows(rows)
+            self._mark("rows_host")
         if prims is None:
             prims = F.posed_primitives(self.muscle_field, world, activation)
             self._mark("rows_host")
@@ -1043,6 +1063,8 @@ class FleshSolver:
         self.frame = 0
         self._sub = 0
         self._posed = False
+        if self.muscle_sim is not None:
+            self.muscle_sim.reset()
 
     # ---- results
     def points(self) -> np.ndarray:

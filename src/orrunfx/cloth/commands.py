@@ -21,8 +21,11 @@ PATTERN_COMMANDS = (
     "describe_pattern", "add_panel", "remove_panel", "set_panel", "duplicate_panel", "transform_panel",
     "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
-    "add_seam", "remove_seam", "flip_seam",
+    "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
 )  # fmt: skip
+
+
+WRAP_MAX = 0.9 * math.pi  # the widest angle a panel wraps around the body when arranged [rad]
 
 
 def _r(x: float) -> float:
@@ -132,10 +135,11 @@ class PatternCommands:
 
     def set_panel(self, garment: str, panel: str, name: str | None = None, material: str | None = None,
                   layout: list[float] | None = None, position: list[float] | None = None,
-                  rotation: list[float] | None = None, wrap_radius: float | None = None) -> dict:  # fmt: skip
+                  rotation: list[float] | None = None, wrap_radius: float | None = None,
+                  layer: int | None = None) -> dict:  # fmt: skip
         """Change a panel: rename it (every seam and pin follows), its fabric (see list_materials), where it
-        sits in the 2D window (layout), or where it starts in 3D (position, rotation in XYZ degrees, wrap_radius
-        to roll it around the body)."""
+        sits in the 2D window (layout), where it starts in 3D (position, rotation in XYZ degrees, wrap_radius
+        to roll it around the body), or its layer (0 next to the body, higher outside; -1 = the garment's)."""
 
         def fn(g, att, sn):
             p = g.panels[E.panel_index(g, panel)]
@@ -152,6 +156,10 @@ class PatternCommands:
                 if wrap_radius < 0:
                     raise E.EditError("wrap_radius cannot be negative")
                 p.wrap_radius = float(wrap_radius)
+            if layer is not None:
+                if isinstance(layer, bool) or not isinstance(layer, int) or not -1 <= layer <= 20:
+                    raise E.EditError("layer is a whole number 0 to 20, or -1 for the garment's layer")
+                p.layer = None if layer < 0 else layer
             if name is not None and name != panel:
                 return E.rename_panel(g, panel, name, att, sn)
             return []
@@ -210,11 +218,95 @@ class PatternCommands:
 
         return self._panel_result(garment, panel, self._pattern_edit(garment, f"transform {panel}", fn))
 
+    # -- arrangement: where panels start on the body ----------------------------------------
+    def _arrangement(self, gap: float):
+        from . import arrange as A
+
+        if not (0.0 <= float(gap) <= 0.5):
+            raise _err("gap is the start clearance from the body in metres, 0 to 0.5")
+        pts, names, warns = A.body_points(self.scene, self.sim)
+        if not len(pts):
+            raise _err("there is no body to arrange on: add a character, a mesh collider or animated boxes first")
+        return A.arrangement_points(A.regions(pts), float(gap)), names, warns
+
+    def arrangement_points(self, gap: float = 0.03) -> dict:
+        """Where panels can be put on the body before sewing, as Marvelous Designer's arrangement points:
+        named points around the torso (front, back, left, right at chest, waist, hip), the neck, and each arm
+        and leg (front, back, outside, inside; upper and lower). Each has its position, the way a panel there
+        faces (normal), up along the body, and the radius a panel wraps around. ``gap``: start clearance [m]."""
+        points, names, warns = self._arrangement(gap)
+        return {"body": names, "warnings": warns,
+                "points": [{"name": p["name"], "label": p["label"], "region": p["region"],
+                            "position": [_r(x) for x in p["position"]], "normal": [_r(x) for x in p["normal"]],
+                            "up": [_r(x) for x in p["up"]], "radius": _r(p["radius"])} for p in points]}  # fmt: skip
+
+    def arrange_panel(self, garment: str, panel: str, point: str, wrap: bool = True, offset: float = 0.0,
+                      gap: float = 0.03) -> dict:  # fmt: skip
+        """Put a panel on the body at an arrangement point (see arrangement_points): its centre on the point,
+        facing out from the body, its v running up along the body. ``wrap`` rolls it around the body part
+        (default) so sewing only closes short gaps; False keeps it flat, ``gap`` clear of the body.
+        ``offset`` slides it up (+) or down along the body [m]. The pattern itself is unchanged (its points
+        slide so the middle of its width is at u = 0, where it touches the body). Only where the panel starts
+        changes; simulate to sew it."""
+        import numpy as np
+
+        from . import arrange as A
+        from .pattern import build_garment, euler_from_matrix
+
+        points, _, body_warns = self._arrangement(gap)
+        by_name = {p["name"]: p for p in points}
+        if point not in by_name:
+            raise _err(f"no arrangement point {point!r}; this body has: {', '.join(by_name) or 'none'}")
+        pt = by_name[point]
+
+        def fn(g, _att, _sn):
+            p = g.panels[E.panel_index(g, panel)]
+            warns = list(body_warns)
+            cleared = [k for k in ("rings", "spine", "path") if getattr(p, k, None)]
+            if getattr(p, "cone_apex", None) is not None:
+                cleared.append("cone_apex")
+            for k in cleared:
+                setattr(p, k, None)
+            if cleared:
+                warns.append(f"{panel}: its own laying ({', '.join(cleared)}) was replaced by the arrangement")
+            cv = E.recentre_panel(g, panel)
+            pos, m, radius = A.placement(pt, cv, bool(wrap), float(offset))
+            if wrap:  # never more than half way round, so a front and a back meet at the sides, not overlap
+                span = float(np.ptp(np.asarray(p.outline, float)[:, 0]))
+                pt2 = pt
+                if span > WRAP_MAX * pt["radius"]:
+                    grow = span / WRAP_MAX - pt["radius"]
+                    pt2 = {**pt, "radius": span / WRAP_MAX, "position": pt["position"] + pt["normal"] * grow}
+                pos, m, radius = A.placement(pt2, cv, True, float(offset))
+            p.position = tuple(float(x) for x in pos)
+            p.rotation = tuple(float(x) for x in euler_from_matrix(m))
+            p.wrap_radius = float(radius)
+            # does it start touching another panel of the garment? (the solver refuses cloth that intersects)
+            mesh = build_garment(g.panels, g.seams, g.resolution, g.tacks)
+            i = E.panel_index(g, panel)
+            mine = mesh.vertex_panel == i
+            if mine.any() and (~mine).any():
+                from scipy.spatial import cKDTree
+
+                d, j = cKDTree(mesh.positions[~mine]).query(mesh.positions[mine])
+                if float(d.min()) < 0.5 * g.resolution:
+                    other = g.panels[int(mesh.vertex_panel[~mine][j[int(d.argmin())]])].name
+                    warns.append(f"{panel} starts touching {other}: move one of them (another point, or offset)")
+            return warns
+
+        return self._panel_result(garment, panel, self._pattern_edit(garment, f"arrange {panel} on {point}", fn))
+
     # -- points --------------------------------------------------------------------------
     def move_pattern_points(self, garment: str, panel: str, points: list[int], offset: list[float]) -> dict:
         """Move outline points of a panel by offset [du, dv] metres (their curve handles move with them)."""
         return self._panel_result(garment, panel, self._pattern_edit(
             garment, f"move points of {panel}", lambda g, *_: E.move_points(g, panel, list(points), offset)))
+
+    def set_edge_length(self, garment: str, panel: str, edge: int, length: float, anchor: str = "start") -> dict:
+        """Make an edge exactly ``length`` metres long, keeping its start corner, end corner or middle
+        (``anchor``) in place; a curved edge keeps its shape and the edges beside it follow."""
+        return self._panel_result(garment, panel, self._pattern_edit(
+            garment, f"length of {panel} edge {edge}", lambda g, *_: E.set_edge_length(g, panel, edge, length, anchor)))
 
     def set_pattern_point(self, garment: str, panel: str, point: int, uv: list[float]) -> dict:
         """Put one outline point at [u, v] metres exactly."""
@@ -339,6 +431,7 @@ def _describe_panel(g, p) -> dict:
         "inner_darts": [[_r(x) for x in r] for r in getattr(p, "inner_darts", None) or ()],
         "layout": [_r(x) for x in E.layouts(g)[p.name]],
         "mirror": p.mirror,
+        "layer": getattr(p, "layer", None),
         "position": [_r(x) for x in p.position],
         "rotation": [_r(x) for x in p.rotation],
         "wrap_radius": _r(p.wrap_radius),

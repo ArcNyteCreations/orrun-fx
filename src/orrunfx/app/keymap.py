@@ -1,0 +1,225 @@
+"""The one hotkey map for the whole app (docs/DESIGN_SYSTEM.md, "Hotkeys").
+
+Every shortcut in Orrun FX is listed here, live or planned, with the editor it works in and what Blender and
+Houdini use for the same job. Threads that add an editor add its keys here first; tests/app/test_keymap.py
+fails on a clash, on a live MainWindow shortcut missing from this table, and on a planned key taken by
+something else. Plain data: no Qt, so docs and tests read it without a display.
+
+Precedence is Blender's: the editor under the mouse first (``viewport.sculpt`` before ``viewport`` before
+``window``), so an editor may reuse a window key on purpose. ``shadow`` marks those reuses: the editor key
+wins there and the window key still works everywhere else.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+# editor contexts, most general first; a dotted name refines its parent (viewport.sculpt is inside viewport)
+CONTEXTS = (
+    "window", "viewport", "viewport.model", "viewport.sculpt", "viewport.pose", "viewport.paint", "viewport.groom",
+    "node_editor", "timeline", "graph_editor", "pattern", "spreadsheet", "outliner", "palette",
+)  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Key:
+    context: str
+    keys: str  # Qt's portable text, e.g. "Ctrl+Shift+Z"; several alternatives are separate rows
+    action: str  # what the user sees in menus and tooltips (Title Case)
+    blender: str = ""  # Blender 5.3's key for the same job ("" = none, "=" = the same)
+    houdini: str = ""  # Houdini 22's key for the same job
+    status: str = "live"  # live | planned
+    owner: str = "UI"  # the thread that builds it
+    shadow: bool = False  # deliberately reuses a parent context's key (the editor's meaning wins there)
+
+
+K = Key
+KEYMAP: tuple[Key, ...] = (
+    # -- window: works everywhere unless the editor under the mouse uses the key --------------------------------
+    K("window", "Ctrl+N", "New Scene", "="),
+    K("window", "Ctrl+Shift+N", "New Character…", "", "", owner="Workspaces"),
+    K("window", "Ctrl+O", "Open Scene…", "=", "Ctrl+O"),
+    K("window", "Ctrl+S", "Save Scene", "=", "Ctrl+S"),
+    K("window", "Ctrl+Shift+S", "Save Scene As…", "=", "Ctrl+Shift+S"),
+    K("window", "Ctrl+Q", "Quit", "="),
+    K("window", "Ctrl+Z", "Undo", "=", "Ctrl+Z"),
+    K("window", "Ctrl+Shift+Z", "Redo", "=", "Ctrl+Shift+Z"),
+    K("window", "Ctrl+Y", "Redo", "", "Ctrl+Y"),
+    K("window", "Ctrl+K", "Search…", "F3", "Tab (network)"),
+    K("window", "F3", "Search…", "="),
+    K("window", "Ctrl+Alt+Z", "Undo History…", "=", status="planned"),
+    K("window", "F9", "Adjust Last Operation", "=", status="planned"),
+    K("window", "Space", "Play / Pause", "="),
+    K("window", ".", "Next Frame", "Right", "Right"),
+    K("window", ",", "Previous Frame", "Left", "Left"),
+    K("window", "Shift+Left", "Jump to Start", "=", "Shift+Left"),
+    K("window", "Shift+Right", "Jump to Last Cooked Frame", "=", "Shift+Right"),
+    K("window", "Home", "Reset Simulation", "", ""),
+    K("window", "Esc", "Escape", "=", "Esc"),
+    K("window", "M", "Add Marker", "="),
+    K("window", "L", "Loop Playback", ""),
+    K("window", "Ctrl+Space", "Toggle Maximize Area", "=", "Ctrl+B"),
+    K("window", "Z", "Viewport Shading…", "="),
+    K("window", "W", "Select Tool", "="),
+    K("window", "G", "Move Tool", "=", "T"),
+    K("window", "Shift+A", "Add Box Tool", "Shift+A (Add menu)"),
+    K("window", "X", "Delete", "="),
+    K("window", "Del", "Delete", "=", "Del"),
+    K("window", "Ctrl+I", "Import Character…", "", "", owner="Workspaces"),
+    K("window", "Ctrl+PgDown", "Next Workspace", "=", ""),
+    K("window", "Ctrl+PgUp", "Previous Workspace", "=", ""),
+    K("window", "H", "Hide / Show", "="),
+    K("window", "Alt+H", "Show All", "="),
+    K("window", "Alt+A", "Select None", "="),
+    K("window", "Ctrl+`", "Show Handles", "Ctrl+` (Show Gizmos)", "Enter (Show Handles)", owner="Houdini core"),
+    K("window", "]", "Next Handle", "", "", owner="Houdini core"),
+    K("window", "[", "Previous Handle", "", "", owner="Houdini core"),
+    K("window", "F12", "Save Viewport Image…", "F12 (Render Image)", "Ctrl+F12"),
+    K("window", "Ctrl+F12", "Render Flipbook…", "Ctrl+F12 (Render Animation)"),
+    K("window", "Ctrl+1", "Layout Workspace"),
+    K("window", "Ctrl+2", "Character Workspace", owner="Workspaces"),
+    K("window", "Ctrl+3", "Poly Workspace", owner="Workspaces"),
+    K("window", "Ctrl+4", "Splat Workspace", owner="Workspaces"),
+    K("window", "Ctrl+5", "FX Workspace"),
+    K("window", "Ctrl+6", "Review Workspace"),
+    K("window", "Ctrl+7", "Cloth Workspace", owner="Cloth"),
+    K("window", "Ctrl+,", "Preferences…", "Ctrl+,", status="planned"),
+    K("window", "F1", "Help for This", "=", "F1", status="planned"),
+    # -- the 3D viewport --------------------------------------------------------------------------------------
+    K("viewport", "F", "Frame Selected", "Numpad .", "F"),
+    K("viewport", "Home", "Frame All", "=", "Space+A", shadow=True),
+    K("viewport", "R", "Rotate", "=", "R", status="planned"),
+    K("viewport", "S", "Scale", "=", "E", status="planned"),
+    K("viewport", "N", "Sidebar", "=", status="planned"),
+    K("viewport", "T", "Toolbar", "=", status="planned"),
+    K("viewport", "Ctrl+Alt+Q", "Toggle Quad View", "=", status="planned"),
+    K("viewport", "Shift+D", "Duplicate", "=", status="planned"),
+    K("viewport", "Tab", "Edit Mode", "=", status="planned", owner="Modeling", shadow=False),
+    K("viewport", "Ctrl+Tab", "Mode Pie", "=", status="planned"),
+    K("viewport", "Q", "Quick Favourites", "=", status="planned"),
+    # model: Blender's subdivision levels win over the workspace keys while the mouse is in the viewport
+    K("viewport.model", "Ctrl+1", "Subdivision Level 1", "=", status="planned", owner="Modeling", shadow=True),
+    K("viewport.model", "Ctrl+2", "Subdivision Level 2", "=", status="planned", owner="Modeling", shadow=True),
+    K("viewport.model", "Ctrl+3", "Subdivision Level 3", "=", status="planned", owner="Modeling", shadow=True),
+    K("viewport.model", "E", "Extrude", "=", status="planned", owner="Modeling"),
+    K("viewport.model", "I", "Inset", "=", status="planned", owner="Modeling"),
+    K("viewport.model", "Ctrl+R", "Loop Cut", "=", status="planned", owner="Modeling"),
+    K("viewport.model", "Ctrl+B", "Bevel", "=", status="planned", owner="Modeling"),
+    K("viewport.model", "K", "Knife", "=", status="planned", owner="Modeling"),
+    K("viewport.model", "1", "Vertex Select", "=", "1", status="planned", owner="Modeling"),
+    K("viewport.model", "2", "Edge Select", "=", "2", status="planned", owner="Modeling"),
+    K("viewport.model", "3", "Face Select", "=", "3", status="planned", owner="Modeling"),
+    K("viewport.sculpt", "F", "Brush Radius", "=", status="planned", owner="Modeling", shadow=True),
+    K("viewport.sculpt", "Shift+F", "Brush Strength", "=", status="planned", owner="Modeling"),
+    K("viewport.sculpt", "Ctrl+F", "Brush Angle", "=", status="planned", owner="Modeling"),
+    K("viewport.sculpt", "Shift+Space", "Brush Pie", "=", status="planned", owner="Modeling"),
+    K("viewport.sculpt", "M", "Mask Pie", "A (mask pie)", status="planned", owner="Modeling", shadow=True),
+    K("viewport.sculpt", "D", "Dyntopo / Remesh", "Ctrl+D", status="planned", owner="Modeling"),
+    K("viewport.pose", "I", "Insert Keyframe", "=", "K (Houdini: key)", status="planned", owner="Animation"),
+    K("viewport.pose", "Alt+I", "Delete Keyframe", "=", status="planned", owner="Animation"),
+    K("viewport.pose", "Alt+R", "Clear Rotation", "=", status="planned", owner="Animation"),
+    K("viewport.pose", "Alt+G", "Clear Location", "=", status="planned", owner="Animation"),
+    K("viewport.pose", "Ctrl+C", "Copy Pose", "=", status="planned", owner="Animation"),
+    K("viewport.pose", "Ctrl+V", "Paste Pose", "=", status="planned", owner="Animation"),
+    K("viewport.pose", "Ctrl+Shift+V", "Paste Pose Mirrored", "=", status="planned", owner="Animation"),
+    K("viewport.paint", "F", "Brush Radius", "=", status="planned", owner="Paint", shadow=True),
+    K("viewport.paint", "Shift+F", "Brush Strength", "=", status="planned", owner="Paint"),
+    K("viewport.paint", "S", "Sample Colour", "=", status="planned", owner="Paint", shadow=True),
+    K("viewport.paint", "[", "Smaller Brush", "", status="planned", owner="Paint", shadow=True),
+    K("viewport.paint", "]", "Bigger Brush", "", status="planned", owner="Paint", shadow=True),
+    K("viewport.groom", "F", "Brush Radius", "=", owner="Groom", shadow=True),
+    K("viewport.groom", "Shift+F", "Brush Strength", "=", owner="Groom"),
+    K("viewport.groom", "Ctrl+LMB", "Invert Brush (hold while stroking)", "=", owner="Groom"),
+    K("viewport.groom", "Shift+LMB", "Smooth (hold while stroking)", "=", status="planned", owner="Groom"),
+    K("viewport.groom", "Esc", "Cancel Stroke", "", owner="Groom", shadow=True),
+    K("viewport.groom", "RMB", "Cancel Stroke", "", owner="Groom"),
+    K("viewport.groom", "C", "Comb", "", status="planned", owner="Groom"),
+    # -- node network (Houdini's keys: this is the Houdini half of the app) ------------------------------------
+    K("node_editor", "Tab", "Add Node…", "Shift+A", "Tab", shadow=True),
+    K("node_editor", "Shift+A", "Add Node…", "=", "Tab", shadow=True),
+    K("node_editor", "F", "Frame All", "Home", "H", shadow=True),
+    K("node_editor", "Home", "Frame All", "=", "H", shadow=True),
+    K("node_editor", "Q", "Bypass Flag", "M (mute)", "Q (bypass)", shadow=True),
+    K("node_editor", "W", "Template Flag", "", "W (template)", shadow=True),
+    K("node_editor", "R", "Display Flag", "", "R (display)", shadow=True),
+    K("node_editor", "Ctrl+G", "Make Subnet", "=", "Shift+C", status="planned", owner="Houdini core"),
+    K("node_editor", "U", "Up a Level", "Tab (exit group)", "U", status="planned", owner="Houdini core"),
+    K("node_editor", "I", "Into Subnet", "Tab (enter group)", "I / Enter", status="planned", owner="Houdini core"),
+    # -- timeline and curves -----------------------------------------------------------------------------------
+    K("graph_editor", "F", "Frame All", "Home", "F", shadow=True),
+    K("graph_editor", "Home", "Frame All", "=", "H", shadow=True),
+    K("graph_editor", "N", "Normalise", "Ctrl+N (normalize toggle)", "", shadow=True),
+    K("graph_editor", "X", "Delete Key", "=", "Del", shadow=True),
+    K("graph_editor", "Del", "Delete Key", "=", "Del", shadow=True),
+    K("graph_editor", "T", "Interpolation…", "=", "", status="planned", owner="Animation"),
+    K("graph_editor", "V", "Handle Type…", "=", "", status="planned", owner="Animation"),
+    # -- the 2D pattern window (Marvelous Designer artists know these jobs, Blender keys for them) ------------
+    K("pattern", "Home", "Frame All", "=", "", shadow=True),
+    K("pattern", "F", "Flip Seam", "", "", owner="Cloth", shadow=True),  # review: F means Frame elsewhere
+    K("pattern", "X", "Delete", "=", "", owner="Cloth", shadow=True),
+    K("pattern", "Del", "Delete", "=", "", owner="Cloth", shadow=True),
+    K("pattern", "Backspace", "Delete", "", "", owner="Cloth"),
+    K("pattern", "Return", "Finish Shape", "=", "", owner="Cloth"),
+    K("pattern", "Esc", "Cancel Shape", "=", "", owner="Cloth", shadow=True),
+    # -- the search palette --------------------------------------------------------------------------------------
+    K("palette", "Up", "Previous Result", "="),
+    K("palette", "Down", "Next Result", "="),
+    K("palette", "Return", "Run Result", "="),
+    K("palette", "Esc", "Close", "=", shadow=True),
+)
+
+# Known issues the design review found; each has an owner and is checked off by removing it.
+REVIEW_NOTES = {
+    ("pattern", "F"): "F frames in every other editor; move Flip Seam to Shift+F or the seam's menu (Cloth thread).",
+    ("window", "Home"): "Home resets the simulation here but frames all in every editor; move Reset to "
+                        "Shift+Home (Blender has no reset key; Houdini uses the Restart button).",
+}
+
+
+def parents(context: str) -> list[str]:
+    """``viewport.sculpt`` -> [viewport.sculpt, viewport, window]: where a key is looked up, in order."""
+    parts = context.split(".")
+    chain = [".".join(parts[:i]) for i in range(len(parts), 0, -1)]
+    return chain + ([] if context == "window" else ["window"])
+
+
+def lookup(context: str, keys: str) -> Key | None:
+    """What a key does with the mouse over ``context`` (Blender's precedence)."""
+    for c in parents(context):
+        for k in KEYMAP:
+            if k.context == c and k.keys == keys:
+                return k
+    return None
+
+
+def clashes(keymap: tuple[Key, ...] = KEYMAP) -> list[str]:
+    """Two different actions on one key in one context, or an unmarked reuse of a parent's key."""
+    out = []
+    seen: dict[tuple[str, str], Key] = {}
+    for k in keymap:
+        prev = seen.get((k.context, k.keys))
+        if prev and prev.action != k.action:
+            out.append(f"{k.context} {k.keys}: {prev.action!r} and {k.action!r}")
+        seen[(k.context, k.keys)] = k
+    for k in keymap:
+        for c in parents(k.context)[1:]:
+            p = seen.get((c, k.keys))
+            if p and p.action != k.action and not k.shadow:
+                out.append(f"{k.context} {k.keys} ({k.action!r}) hides {c}'s {p.action!r}: mark it shadow=True "
+                           "if that is on purpose")
+                break
+    return out
+
+
+def as_markdown(keymap: tuple[Key, ...] = KEYMAP) -> str:
+    """The table in docs/DESIGN_SYSTEM.md is generated from this (python -m orrunfx.app.keymap)."""
+    rows = ["| Editor | Key | Action | Blender 5.3 | Houdini 22 | Status | Owner |", "|---|---|---|---|---|---|---|"]
+    for k in keymap:
+        b = k.keys if k.blender == "=" else k.blender
+        h = k.keys if k.houdini == "=" else k.houdini
+        rows.append(f"| {k.context} | `{k.keys}` | {k.action} | {b} | {h} | {k.status} | {k.owner} |")
+    return "\n".join(rows)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    print(as_markdown())

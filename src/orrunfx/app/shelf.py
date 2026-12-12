@@ -214,7 +214,7 @@ class Shelf(QFrame):
         m = QMenu(self)
         tab = TABS[self.tabs.currentIndex()]
         m.addAction(f"Reset {tab} tools to their first order", lambda: self.reset_order(tab))
-        m.addAction("Hide the shelf", self.hideRequested.emit)
+        m.addAction("Hide the Shelf", self.hideRequested.emit)
         m.exec(e.globalPos())
 
     def _show_tab(self, i: int) -> None:

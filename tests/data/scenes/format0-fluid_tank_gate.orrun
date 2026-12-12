@@ -1,0 +1,333 @@
+{
+ "settings": {
+  "fps": 24.0,
+  "gravity": [
+   0.0,
+   0.0,
+   -9.81
+  ],
+  "seed": 0,
+  "device": null,
+  "cloth_backend": "auto",
+  "repeatable": false
+ },
+ "tank": {
+  "lo": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "hi": [
+   1.2,
+   0.6,
+   1.0
+  ]
+ },
+ "rigid_boxes": [
+  {
+   "name": "light",
+   "position": [
+    0.25,
+    0.3,
+    0.6
+   ],
+   "half_extents": [
+    0.08,
+    0.08,
+    0.08
+   ],
+   "density": 400.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "solver": "rigid",
+   "sound_material": "auto"
+  },
+  {
+   "name": "neutral",
+   "position": [
+    0.6,
+    0.3,
+    0.6
+   ],
+   "half_extents": [
+    0.08,
+    0.08,
+    0.08
+   ],
+   "density": 1000.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "solver": "rigid",
+   "sound_material": "auto"
+  },
+  {
+   "name": "heavy",
+   "position": [
+    0.95,
+    0.3,
+    0.6
+   ],
+   "half_extents": [
+    0.08,
+    0.08,
+    0.08
+   ],
+   "density": 3000.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "solver": "rigid",
+   "sound_material": "auto"
+  }
+ ],
+ "fluids": [
+  {
+   "name": "water",
+   "lo": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "hi": [
+    1.2,
+    0.6,
+    0.4
+   ],
+   "spacing": 0.04,
+   "density": 1000.0,
+   "viscosity": 0.01,
+   "solver": "fluid"
+  }
+ ],
+ "garments": [],
+ "straps": [],
+ "hardware": [],
+ "animated_boxes": [],
+ "mesh_colliders": [],
+ "snaps": [],
+ "gas_domains": [],
+ "gas_sources": [],
+ "characters": [],
+ "attachments": [],
+ "coupling": [
+  {
+   "source": "rigid",
+   "target": "fluid",
+   "mode": "lagged"
+  }
+ ],
+ "markers": [],
+ "node_layout": {},
+ "graph": {
+  "nodes": {
+   "light": {
+    "type": "rigid_box",
+    "params": {
+     "position": [
+      0.25,
+      0.3,
+      0.6
+     ],
+     "half_extents": [
+      0.08,
+      0.08,
+      0.08
+     ],
+     "density": 400.0,
+     "velocity": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "sound_material": "auto"
+    },
+    "pos": [
+     0.0,
+     0.0
+    ]
+   },
+   "neutral": {
+    "type": "rigid_box",
+    "params": {
+     "position": [
+      0.6,
+      0.3,
+      0.6
+     ],
+     "half_extents": [
+      0.08,
+      0.08,
+      0.08
+     ],
+     "density": 1000.0,
+     "velocity": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "sound_material": "auto"
+    },
+    "pos": [
+     0.0,
+     62.0
+    ]
+   },
+   "heavy": {
+    "type": "rigid_box",
+    "params": {
+     "position": [
+      0.95,
+      0.3,
+      0.6
+     ],
+     "half_extents": [
+      0.08,
+      0.08,
+      0.08
+     ],
+     "density": 3000.0,
+     "velocity": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "sound_material": "auto"
+    },
+    "pos": [
+     0.0,
+     124.0
+    ]
+   },
+   "water": {
+    "type": "fluid_block",
+    "params": {
+     "lo": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "hi": [
+      1.2,
+      0.6,
+      0.4
+     ],
+     "spacing": 0.04,
+     "density": 1000.0,
+     "viscosity": 0.01
+    },
+    "pos": [
+     0.0,
+     186.0
+    ]
+   },
+   "tank": {
+    "type": "tank",
+    "params": {
+     "lo": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "hi": [
+      1.2,
+      0.6,
+      1.0
+     ]
+    },
+    "pos": [
+     0.0,
+     248.0
+    ]
+   },
+   "rigid_solver": {
+    "type": "rigid_solver",
+    "params": {},
+    "pos": [
+     260.0,
+     62.0
+    ]
+   },
+   "fluid_solver": {
+    "type": "fluid_solver",
+    "params": {},
+    "pos": [
+     260.0,
+     186.0
+    ]
+   },
+   "output": {
+    "type": "output",
+    "params": {},
+    "pos": [
+     520.0,
+     124.0
+    ]
+   }
+  },
+  "links": [
+   {
+    "from": "light",
+    "out": "objects",
+    "to": "rigid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "neutral",
+    "out": "objects",
+    "to": "rigid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "heavy",
+    "out": "objects",
+    "to": "rigid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "water",
+    "out": "objects",
+    "to": "fluid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "tank",
+    "out": "objects",
+    "to": "rigid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "rigid_solver",
+    "out": "state",
+    "to": "output",
+    "in": "solvers"
+   },
+   {
+    "from": "tank",
+    "out": "objects",
+    "to": "fluid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "fluid_solver",
+    "out": "state",
+    "to": "output",
+    "in": "solvers"
+   },
+   {
+    "from": "rigid_solver",
+    "out": "coupled out",
+    "to": "fluid_solver",
+    "in": "coupled in",
+    "mode": "lagged"
+   }
+  ]
+ }
+}

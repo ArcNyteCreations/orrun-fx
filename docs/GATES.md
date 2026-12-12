@@ -20,7 +20,9 @@ It runs in two passes, because the ZOZO cloth solver takes keyframed colliders o
    with two-piece side walls, nose and tail caps and a two-piece glass canopy resting on it. Nothing joins
    the pieces: in free fall nothing pushes them apart, and the impact throws them off. Each canopy pane is a
    glass `Breakable` (destruction): pre-fractured into about 16 shards glued together (annealed strength,
-   x0.1), which fly as a pane and shatter where the crash loads the glue. The pod is full of cryo
+   x0.1), which fly as a pane and shatter where the crash loads the glue. A gas domain over the crash site (pyro) adds
+   dust thrown up under the skidding bed and a fire in the wreck's nose (its power cell) that pours smoke; the
+   sources ride on the bed, and the pieces push the gas aside. The pod is full of cryo
    liquid (which starts moving with the pod: `FluidBlock.velocity`). The hull breaks apart but does not
    crumple.
 2. **Pilot, suit and straps (ZOZO):** the pilot is the InsideOut base body (`gates/data/pilot_body.npz`, the
@@ -34,8 +36,8 @@ It runs in two passes, because the ZOZO cloth solver takes keyframed colliders o
    tail, closing the hull, and speeding the pod up smoothly to its flight speed.
 
 **Checks:** pass 1 stays finite; the hull holds together in flight (< 1 cm) and breaks apart on impact (5 of 8
-pieces off by > 30 cm, a pane counting as off when most of its shards are; pieces against the pilot stay there); the glass canopy shatters (> 30 % of its glue breaks); the liquid spills (> 40 % outside the walls) and no particle stays stuck inside a solid (inside the same one for the last 1/8 s; a piece that just moved may overlap a few particles for an instant); the pod reaches
-the rock and the rock stays put. Pass 2 stays finite; the suit is sewn shut once dressed (95 % of seam points within 1 cm; one trouser crotch point stays 1-2 cm open on this body, a fit issue for the outfit tools) and its seams hold through the crash (95 % of seam points within 1 cm); the
+pieces off by > 30 cm, a pane counting as off when most of its shards are; pieces against the pilot stay there); the glass canopy shatters (> 30 % of its glue breaks); the liquid spills (> 40 % outside the walls) and no particle stays stuck inside a solid (inside the same one for the last 1/8 s; a piece that just moved may overlap a few particles for an instant); the gas stays finite, dust kicks up low where the pod lands, and the wreck burns with its hot plume rising over 1.2 m; the pod reaches
+the rock and the rock stays put. Pass 2 stays finite; the suit is sewn shut once dressed (95 % of seam points within 1 cm; one trouser crotch point stays 1-2 cm open on this body, a fit issue for the outfit tools) and its seams hold through set-up and crash (95 % of seam points within 1.5 cm; GPU runs vary by a few mm); the
 restraints stretch < 10 % and their rivets hold (< 5 mm); no cloth enters the hull or the bed (5 mm); the bed
 carries the suit every frame (< 1.5 cm); hull debris passes the cloth (< 5 cm; where pieces fly is chaotic); the suit stays on the pilot.
 
@@ -45,7 +47,7 @@ body and cloth points), `shot/report.json`. Render it in Blender:
     blender -b --factory-startup --python src/orrunfx/gates/pod_crash_render.py -- --shot shot/ --movie
 
 **On the 4090:** the `pod-crash-gate` workflow simulates on CUDA, renders in Cycles and uploads the frames,
-`shot.mp4` and the report (on the PC it copies the frames to `C:\orrun_data\renders\pod_crash_gate`, and only the movie and previews to `NewBeginnings\orrun_renders\pod_crash_gate`, since big data stays out of OneDrive).
+`shot.mp4` and the report. By default it renders one test frame (36, mid-crash with the fire burning); pass `frames=all` (or a range) for the whole shot and a movie (on the PC it copies the frames to `C:\orrun_data\renders\pod_crash_gate`, and only the movie and previews to `NewBeginnings\orrun_renders\pod_crash_gate`, since big data stays out of OneDrive).
 It prints a contact sheet and key frames into its log as base64 (`python -m orrunfx.gates.contact_sheet`).
 
 **Not covered yet:** the suit cannot push debris back (one-way, baked); the pilot is rigid on the bed (no

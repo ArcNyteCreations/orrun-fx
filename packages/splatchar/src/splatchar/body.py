@@ -170,8 +170,9 @@ class BodyField:
         organ = self._organs.get(owner)
         return float(getattr(organ, name)) if organ else muscle
 
-    def at_pose(self, world=None, activations=None) -> PosedBody:
-        f = self.field.at_pose(world, activations)
+    def at_pose(self, world=None, activations=None, knots=None) -> PosedBody:
+        """``knots``: simulated muscle knots (see :meth:`MuscleField.at_pose`)."""
+        f = self.field.at_pose(world, activations, knots)
         fl = self.fat_layer
         # per-row fat, density and softness do not depend on the pose: worked out once
         # (like MuscleField, the field reads the anatomy at its first pose; edit it -> new field)

@@ -14,7 +14,7 @@ import pytest
 
 from orrunfx.gates import pod_crash as P
 
-COARSE = P.Shot(seconds=1.5, spacing=0.03)
+COARSE = P.Shot(seconds=1.5, spacing=0.03, pyro=False)  # pyro has its own test below
 
 
 @pytest.fixture(scope="module")
@@ -234,3 +234,29 @@ def test_the_canopy_shatters_into_glued_shards(hull):
     assert len(shards) >= 10 and set(hull["glue"]) == {"canopy_front", "canopy_rear"}
     for n in shards:  # each shard knows its pane and its shape
         assert P.group_of(hull, n) in ("canopy_front", "canopy_rear") and len(hull["shards"][n]["planes"]) >= 4
+
+
+def test_the_pyro_starts_when_the_pod_lands():
+    shot = P.Shot()
+    t = P.ground_contact(shot)
+    z0 = shot.start[2] - 2 * P.BED_HE[2]
+    assert z0 + shot.velocity[2] * t - 0.5 * 9.81 * t * t == pytest.approx(0.0, abs=1e-9)  # the bed's underside
+    s = P.hull_scene(shot)
+    dust, fire = (next(g for g in s.gas_sources if g.name == n) for n in ("skid_dust", "wreck_fire"))
+    hit = int(t * P.FPS_A)
+    assert dust.attach_to == fire.attach_to == "bed" and dust.start == hit and dust.end > hit
+    assert fire.start == hit + int(shot.fire_delay * P.FPS_A) and fire.fuel > 0 and fire.end < 0
+    assert {"source": "rigid", "target": "gas", "mode": "one_way"} in s.coupling
+    assert not P.hull_scene(P.Shot(pyro=False)).gas_domains
+
+
+@pytest.mark.slow
+def test_dust_and_fire_in_the_crash(tmp_path):
+    shot = P.Shot(seconds=1.5, spacing=0.03, gas_voxel=0.16)
+    a = P.run_hull(shot, "cpu", log=lambda *a: None, gas_dir=tmp_path / "gas")
+    checks = {n: (ok, d) for n, ok, d in P.check_hull(shot, a)}
+    for n in ("the gas stays finite", "dust kicks up low where the pod lands (within 0.6 s)"):
+        assert checks[n][0], (n, checks[n][1])
+    assert any(g["flame"] > 0 for g in a["gas"])
+    assert len(a["gas"]) == len(a["liquid"])  # one gas entry per liquid frame
+    assert sorted(tmp_path.joinpath("gas").glob("f*.vdb"))  # frames for the renderer

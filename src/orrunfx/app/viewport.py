@@ -14,12 +14,13 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
+from . import shader_check as SC
 from .theme import TOKENS
 
 # Unit cube corners and faces (outward normals), for drawing boxes.
@@ -30,6 +31,7 @@ _FACES = [
     ((0, 2, 6, 4), (0, 0, -1)), ((1, 5, 7, 3), (0, 0, 1)),
 ]  # fmt: skip
 _LIGHT = np.array([0.35, -0.5, 0.8]) / np.linalg.norm([0.35, -0.5, 0.8])
+HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
 
 def quat_to_matrix(q) -> np.ndarray:
@@ -92,24 +94,38 @@ class OrbitCamera:
         d = f + ((x - w * 0.5) / s) * r + ((h * 0.5 - y) / s) * u
         return self.eye(), d / np.linalg.norm(d)
 
+    MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
+
     def frame(self, lo, hi):
         lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+        if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
+            return  # nothing sensible to frame: keep the view
         self.target = (lo + hi) / 2
-        radius = np.linalg.norm(hi - lo) / 2
-        self.distance = radius / math.sin(0.5 * self.fov) * 1.05
+        radius = max(float(np.linalg.norm(hi - lo)) / 2, self.MIN_FRAME_RADIUS)
+        self.distance = radius / math.sin(0.5 * self.fov) * 1.05  # never 0: pan and zoom divide by it
 
 
 class ViewportControls:
     """Display toggles and camera views shared by the software and GPU viewports."""
 
-    TOOLS = ("select", "move", "add")
+    TOOLS = ("select", "move", "add", "groom")
 
     def _init_controls(self) -> None:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
+        self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
+        self.groom_stroke: list | None = None  # the stroke being drawn
+        self.groom_invert = False  # Ctrl held while stroking: shorten, thin, unclump
+        # the brush the Groom tool draws with: groom_brush() -> (radius m, strength); on_groom_brush(radius,
+        # strength) when F / Shift+F change it
+        self.groom_brush = lambda: (0.03, 1.0)
+        self.on_groom_brush = None
+        self.groom_hover: np.ndarray | None = None  # where the brush circle sits on the skin
+        self._groom_adjust = None  # ("radius" | "strength", start x, start value, current value) during F / Shift+F
         self.setAcceptDrops(True)
+        self.setMouseTracking(True)  # the Groom brush circle follows the mouse
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
         self._tool_drag = None
         self.show_grid = True
@@ -118,15 +134,32 @@ class ViewportControls:
         self.show_bodies = True
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
+        # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
+        self.arrange_points: list[dict] = []
+        self.on_arrange = None  # on_arrange(point name)
         self.character_show = "mesh"  # mesh, surfels or compare (two views side by side, one camera)
         self._compare_labels: list[QLabel] = []
         # how the scene is shaded (Z pie, header buttons): lit (film look), solid (fast studio light) or debug
         self.shading = "lit"
         self.film = None
+        # Solid mode's options, as Blender's Solid popover has them: lighting (studio, matcap or flat), which
+        # matcap, matcap tinted by the object's colour or not, cavity (ridges and valleys) and outline
+        self.solid_light = "studio"
+        self.matcap = "Clay"
+        self.matcap_tint = False
+        self.cavity = False
+        self.cavity_ridge = 1.0
+        self.cavity_valley = 1.0
+        self.outline = False
+        self.shader_check = False  # a rack of library-material spheres in front of the scene (shader_check.py)
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
         self.overlay_templates: list = []
-        self.handles: list = []  # parameter handles (handles.py), drawn on top of everything
+        self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
+        self.on_handle = None  # set by the window: on_handle(gizmo, part, args, final)
+        self.on_handle_cancel = None  # set by the window: the drag was cancelled (Esc / right-click)
+        self._handle_drag = None  # (handles_view.Drag, last args, virtual mouse, last real mouse)
+        self.setMouseTracking(True)  # hover lights up handle parts
 
     SHADINGS = ("solid", "lit", "debug")
 
@@ -136,6 +169,45 @@ class ViewportControls:
         if mode == "lit" and getattr(self, "ready", False) and self.film is None:
             mode = "solid"  # no float render targets on this GPU
         self.shading = mode
+        self.update()
+
+    SOLID_LIGHTS = ("studio", "matcap", "flat")
+
+    def solid_shade(self, normals, lo: float, hi: float) -> np.ndarray:
+        """Brightness for world-space face normals in the software views: the studio light, or in Solid's
+        MatCap and Flat lighting the matcap's brightness (this view keeps object colours) or none at all."""
+        n = np.atleast_2d(np.asarray(normals, float))
+        light = self.solid_light if self.shading == "solid" else "studio"
+        if light == "flat":
+            return np.ones(len(n))
+        if light == "matcap":
+            from . import matcap as MC
+
+            f, r, u = self.camera.basis()
+            nv = np.stack([n @ r, n @ u, -(n @ f)], -1)
+            rgb = MC.lookup(self.matcap, nv)
+            return np.clip((rgb @ np.array([0.2126, 0.7152, 0.0722])) * 1.6, 0.05, 1.4)
+        return lo + (hi - lo) * np.clip(n @ _LIGHT, 0, 1)
+
+    def set_solid(self, light: str | None = None, matcap: str | None = None, tint: bool | None = None,
+                  cavity: bool | None = None, outline: bool | None = None) -> None:
+        """Change Solid mode's options (any left as None stay as they are)."""
+        from . import matcap as MC
+
+        if light is not None:
+            if light not in self.SOLID_LIGHTS:
+                raise ValueError(f"unknown solid lighting {light!r}")
+            self.solid_light = light
+        if matcap is not None:
+            if matcap not in MC.MATCAPS:
+                raise ValueError(f"unknown matcap {matcap!r}")
+            self.matcap = matcap
+        if tint is not None:
+            self.matcap_tint = bool(tint)
+        if cavity is not None:
+            self.cavity = bool(cavity)
+        if outline is not None:
+            self.outline = bool(outline)
         self.update()
 
     # -- views: one, or two side by side in Compare ------------------------------------------
@@ -213,8 +285,31 @@ class ViewportControls:
 
     def frame_all(self) -> None:
         """Frame the tank, the objects, the characters and the displayed geometry together."""
+        b = self.scene_bounds()
+        if b is not None and self.shader_check:
+            rb = SC.bounds(self.shader_spheres())
+            b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
+        if b is not None:
+            self.camera.frame(*b)
+        self.update()
+
+    def ground_height(self) -> float:
+        tank = self.scene.tank if self.scene is not None else None
+        return min(0.0, float(tank.lo[2])) - 1e-4 if tank is not None else 0.0
+
+    def shader_spheres(self):
+        """Shader Check's spheres: (material, centre, radius), in front of what the scene holds."""
+        b = self.scene_bounds()
+        return SC.layout(*(b if b is not None else (None, None)), ground=self.ground_height())
+
+    def set_shader_check(self, on: bool) -> None:
+        self.shader_check = bool(on)
+        self.update()
+
+    def scene_bounds(self):
+        """(lo, hi) around the tank, the objects, the characters and the displayed geometry, or None."""
         if self.scene is None:
-            return
+            return None
         lo, hi = [], []
         if self.scene.tank is not None:
             lo.append(np.array(self.scene.tank.lo, float))
@@ -237,8 +332,8 @@ class ViewportControls:
             lo.append(shown.points.min(0).astype(float))
             hi.append(shown.points.max(0).astype(float))
         if lo:
-            self.camera.frame(np.min(lo, 0), np.max(hi, 0))
-        self.update()
+            return np.min(lo, 0), np.max(hi, 0)
+        return None
 
     def set_view(self, name: str) -> None:
         self.camera.set_view(name)
@@ -249,8 +344,52 @@ class ViewportControls:
         x0, vw = self.view_at(pos.x())  # in Compare each half is its own view of the same camera
         return self.camera.ray(pos.x() - x0, pos.y(), max(1, vw), max(1, self.height()))
 
+    def _handle_at(self, pos):
+        from . import handles_view as HV
+
+        if not self.handles:
+            return None
+        x0, vw = self.view_at(pos.x())
+        return HV.pick(self.handles, self.camera, max(1, vw), max(1, self.height()), pos.x() - x0, pos.y())
+
+    def cancel_handle_drag(self) -> bool:
+        """Drop the handle drag in progress: nothing is committed (Esc or right-click, as in Blender)."""
+        if self._handle_drag is None:
+            return False
+        drag = self._handle_drag[0]
+        self._handle_drag = None
+        drag.g.hot = None
+        if self.on_handle_cancel:
+            self.on_handle_cancel(drag.g)
+        self.update()
+        return True
+
     def mousePressEvent(self, e):
+        if self._groom_adjust is not None:  # a click ends F / Shift+F: left keeps, right cancels
+            self._end_groom_adjust(keep=e.button() == Qt.LeftButton)
+            return
+        if self.groom_stroke is not None and e.button() == Qt.RightButton:  # a right-click cancels a stroke
+            self.groom_stroke = None
+            self.update()
+            return
         alt = e.modifiers() & Qt.AltModifier
+        if self._handle_drag is not None:  # any other button during a drag cancels it
+            if e.button() != Qt.LeftButton:
+                self.cancel_handle_drag()
+            return
+        if e.button() == Qt.LeftButton and not alt:
+            hit = self._handle_at(e.position())
+            if hit is not None:  # a handle under the mouse wins over the tool
+                from . import handles_view as HV
+
+                g, part = hit
+                g.hot = part
+                drag = HV.Drag(g, part, self.camera, max(1, self.height()), self._ray(e.position()),
+                               (e.position().x(), e.position().y()))
+                self._handle_drag = (drag, None, e.position(), e.position())
+                self.setFocus()  # so Esc reaches us
+                self.update()
+                return
         if e.button() == Qt.LeftButton and not alt and self.scene is not None:
             self._tool_press(e)
             return
@@ -262,6 +401,23 @@ class ViewportControls:
 
     def mouseReleaseEvent(self, e):
         self._drag = None
+        if self.groom_stroke is not None:
+            if e.button() != Qt.LeftButton:
+                return
+            pts, self.groom_stroke = self.groom_stroke, None
+            self.update()
+            if len(pts) >= 2 and self.on_groom:
+                self.on_groom([[float(v) for v in q] for q in pts], self.groom_invert)
+            return
+        if self._handle_drag is not None:
+            if e.button() != Qt.LeftButton:
+                return
+            drag, args = self._handle_drag[:2]
+            self._handle_drag = None
+            if args is not None and self.on_handle:
+                self.on_handle(drag.g, drag.part, args, True)
+            self.update()
+            return
         if self._tool_drag is not None:
             name, _, _ = self._tool_drag
             offset = self.ghost[1] if self.ghost else None
@@ -271,6 +427,49 @@ class ViewportControls:
                 self.on_move(name, [float(v) for v in offset])
 
     def mouseMoveEvent(self, e):
+        if self._groom_adjust is not None:
+            what, x0, v0, _ = self._groom_adjust
+            dx = e.position().x() - x0
+            v = max(0.001, min(1.0, v0 * 1.01 ** dx)) if what == "radius" else max(0.0, min(1.0, v0 + dx / 300))
+            self._groom_adjust = (what, x0, v0, v)
+            self.update()
+            return
+        if self.tool == "groom" and not self._drag:  # the brush circle follows the mouse over the skin
+            o, d = self._ray(e.position())
+            self.groom_hover = self.skin_hit(o, d)
+            self.update()
+        if self.groom_stroke is not None:
+            self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
+            o, d = self._ray(e.position())
+            hit = self.skin_hit(o, d)
+            if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
+                self.groom_stroke.append(hit)
+                self.update()
+            return
+        if self._handle_drag is not None:
+            drag, args, virt, last = self._handle_drag
+            mods = e.modifiers()
+            # Shift: fine control (the handle follows a tenth of the mouse); Ctrl: snap to grid / 5 degree steps
+            virt = virt + (e.position() - last) * (HANDLE_FINE if mods & Qt.ShiftModifier else 1.0)
+            new = drag.args(self._ray(virt), (virt.x(), virt.y()), snap=bool(mods & Qt.ControlModifier))
+            self._handle_drag = (drag, new if new is not None else args, virt, e.position())
+            args = new
+            if args is not None:
+                if self.on_handle:
+                    self.on_handle(drag.g, drag.part, args, False)
+            self.update()
+            return
+        if not e.buttons() and self.handles:  # hover: light up the part under the mouse
+            hit = self._handle_at(e.position())
+            hot = (hit[0], hit[1]) if hit else (None, None)
+            changed = False
+            for g in self.handles:
+                want = hot[1] if g is hot[0] else None
+                if g.hot != want:
+                    g.hot, changed = want, True
+            if changed:
+                self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
+                self.update()
         if self._tool_drag is not None:
             self._tool_move(e)
             return
@@ -319,10 +518,34 @@ class ViewportControls:
         self.on_drop(key, self.floor_point(e.position()))
         e.acceptProposedAction()
 
+    def arrange_point_at(self, o, d) -> str | None:
+        """The arrangement point the ray passes closest to, within a small angle of it."""
+        best, name = 0.03, None
+        for pt in self.arrange_points:
+            rel = np.asarray(pt["position"], float) - o
+            along = float(rel @ d)
+            if along <= 0:
+                continue
+            miss = float(np.linalg.norm(rel - along * d)) / along
+            if miss < best:
+                best, name = miss, pt["name"]
+        return name
+
     def _tool_press(self, e):
         from .picking import pick, ray_plane_z
 
         o, d = self._ray(e.position())
+        if self.arrange_points and self.on_arrange:
+            hit = self.arrange_point_at(o, d)
+            if hit is not None:
+                self.on_arrange(hit)
+                return
+        if self.tool == "groom":
+            hit = self.skin_hit(o, d)
+            if hit is not None:
+                self.groom_stroke = [hit]
+                self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
+            return
         if self.tool == "add":
             at = self.floor_point(e.position())
             if at is not None and self.on_add:
@@ -354,6 +577,80 @@ class ViewportControls:
                 off[2] = 0.0
                 self.ghost = (name, off)
         self.update()
+
+    def skin_hit(self, o, d) -> np.ndarray | None:
+        """Where a ray first meets the faces of the displayed or template geometry (the skin a groom grows
+        on), or None."""
+        from .picking import ray_triangles
+
+        best = None
+        for m in [*self.overlay_templates, self.overlay_display]:
+            if m is None or not len(m.tris):
+                continue
+            t = ray_triangles(o, d, m.points, m.tris)
+            if t is not None and (best is None or t < best):
+                best = t
+        return None if best is None else np.asarray(o, float) + best * np.asarray(d, float)
+
+    def groom_cursor(self) -> np.ndarray:
+        """The brush circle (line pairs): its radius on the skin where the mouse is, facing the camera."""
+        if self.tool != "groom" or self.groom_hover is None:
+            return np.zeros((0, 3), np.float32)
+        radius, strength = self.groom_brush()
+        if self._groom_adjust is not None:
+            what, _, _, v = self._groom_adjust
+            radius, strength = (v, strength) if what == "radius" else (radius, v)
+        view = self.camera.eye() - self.groom_hover
+        view /= max(np.linalg.norm(view), 1e-12)
+        a = np.cross(view, [0.0, 0.0, 1.0] if abs(view[2]) < 0.9 else [1.0, 0.0, 0.0])
+        a /= np.linalg.norm(a)
+        b = np.cross(view, a)
+        rings = [radius] if strength >= 0.999 else [radius, radius * max(strength, 0.05)]  # inner ring: strength
+        out = []
+        t = np.linspace(0, 2 * np.pi, 49)
+        for r in rings:
+            c = self.groom_hover + r * (np.cos(t)[:, None] * a + np.sin(t)[:, None] * b)
+            out.append(np.stack([c[:-1], c[1:]], 1).reshape(-1, 3))
+        return np.concatenate(out).astype(np.float32)
+
+    def groom_key(self, e) -> bool:
+        """The Groom tool's keys (app/keymap.py, viewport.groom): F radius, Shift+F strength, Esc cancels."""
+        if self.tool != "groom":
+            return False
+        if e.key() == Qt.Key_Escape and (self.groom_stroke is not None or self._groom_adjust is not None):
+            self.groom_stroke = None
+            if self._groom_adjust is not None:
+                self._end_groom_adjust(keep=False)
+            self.update()
+            return True
+        if e.key() == Qt.Key_F and not (e.modifiers() & ~(Qt.ShiftModifier | Qt.KeypadModifier)):
+            self.start_groom_adjust("strength" if e.modifiers() & Qt.ShiftModifier else "radius")
+            return True
+        return False
+
+    def start_groom_adjust(self, what: str) -> None:
+        """F (radius) or Shift+F (strength): drag left and right, click to keep, right-click or Esc to cancel."""
+        from PySide6.QtGui import QCursor
+
+        radius, strength = self.groom_brush()
+        v0 = radius if what == "radius" else strength
+        self._groom_adjust = (what, self.mapFromGlobal(QCursor.pos()).x(), v0, v0)
+        self.update()
+
+    def _end_groom_adjust(self, keep: bool) -> None:
+        what, _, _, v = self._groom_adjust
+        self._groom_adjust = None
+        self.update()
+        if keep and self.on_groom_brush:
+            radius, strength = self.groom_brush()
+            self.on_groom_brush(v if what == "radius" else radius, v if what == "strength" else strength)
+
+    def groom_preview(self) -> np.ndarray:
+        """The stroke being drawn, as line pairs."""
+        if not self.groom_stroke or len(self.groom_stroke) < 2:
+            return np.zeros((0, 3), np.float32)
+        pts = np.asarray(self.groom_stroke, np.float32)
+        return np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3)
 
     def ghost_offset(self, name: str) -> np.ndarray | None:
         return self.ghost[1] if self.ghost and self.ghost[0] == name else None
@@ -421,7 +718,6 @@ class Viewport(ViewportControls, QWidget):
         xy, z = self.camera.project(pts, w, h)
         ok = (z[0::2] > 0.01) & (z[1::2] > 0.01)
         a, b = xy[0::2][ok], xy[1::2][ok]
-        from PySide6.QtCore import QLineF
 
         p.setPen(QPen(colour, width, Qt.SolidLine, Qt.SquareCap))
         p.drawLines([QLineF(*a[i], *b[i]) for i in range(len(a))])
@@ -437,11 +733,36 @@ class Viewport(ViewportControls, QWidget):
                 self._segments(p, pts, w, h, tc, 1.0)
         m = self.overlay_display
         if m is not None:
+            if len(m.fibres):  # hair: the software view draws at most 20k segments, in shade bands
+                eye = self.camera.eye()
+                light = eye + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+                step = max(1, len(m.fibres) // 40_000) * 2
+                sub = m.fibres.reshape(-1, 2, 3)[:: step // 2].reshape(-1, 3)
+                for pts, col in O.shade_fibres(sub, m.fibre_rgb[:: step // 2], eye, light):
+                    self._segments(p, pts, w, h, QColor.fromRgbF(*col), 1.0)
             self._segments(p, m.edges, w, h, QColor(TOKENS["geo.display"]), 1.0)
             self._segments(p, O.crosses(m.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
-        for hd in self.handles:  # parameter handles, on top of everything
-            hd.paint_qt(self, p, w, h)
+        self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
+        self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["text"]), 1.0)
+        self._draw_handles(p, w, h)
+
+    def _draw_handles(self, p, w, h) -> None:
+        """Parameter handles, on top of everything (the software viewport draws in logical pixels)."""
+        for g in self.handles:
+            for s in g.shapes(self.camera, h):
+                c = QColor(TOKENS[s.token])
+                c.setAlphaF(s.alpha)
+                if len(s.lines):
+                    self._segments(p, s.lines, w, h, c, s.width)
+                if len(s.dots):
+                    pts, z = self.camera.project(s.dots, w, h)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(c)
+                    for q, zz in zip(pts, z, strict=True):
+                        if zz > 1e-3:
+                            p.drawRect(QRectF(q[0] - s.dot / 2, q[1] - s.dot / 2, s.dot, s.dot))
+                    p.setBrush(Qt.NoBrush)
 
     def _line(self, p, a, b, w, h):
         pts, z = self.camera.project(np.array([a, b]), w, h)
@@ -494,7 +815,7 @@ class Viewport(ViewportControls, QWidget):
             centre = (a + b + cc) / 3
             flip = np.einsum("ij,ij->i", nn, eye - centre) < 0
             nn[flip] *= -1
-            shade = 0.35 + 0.65 * np.clip(nn @ _LIGHT, 0, 1)
+            shade = self.solid_shade(nn, 0.35, 1.0)
             depth = (centre - eye) @ fwd
             visible = (z[tris] > 0.01).all(1)
             for panel, fabric, ids in c["panels"]:
@@ -514,14 +835,14 @@ class Viewport(ViewportControls, QWidget):
                 facing = np.einsum("ij,ij->i", n, eye - centre) > 0
                 front = facing & (z[tris] > 0.01).all(1)
                 nn = n[front] / np.maximum(np.linalg.norm(n[front], axis=1, keepdims=True), 1e-12)
-                shade = (0.35 + 0.65 * np.clip(nn @ _LIGHT, 0, 1)) * (0.5 if ghost else 1.0)
+                shade = self.solid_shade(nn, 0.35, 1.0) * (0.5 if ghost else 1.0)
                 depth = (centre[front] - eye) @ fwd
                 for t, s_, d in zip(tris[front], shade, depth, strict=True):
                     items.append((d, 2, (xy[t], s_, name == self.selected)))
             if "surfels" in what and c.get("surfels"):
                 sf = c["surfels"]
                 xy, z = self.camera.project(sf["centres"], w, h)
-                lit = 0.45 + 0.55 * np.clip(sf["normals"] @ _LIGHT, 0, 1)
+                lit = self.solid_shade(sf["normals"], 0.45, 1.0)
                 for i in range(len(xy)):
                     items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), sf["albedo"][i] * lit[i])))
         fluid_hidden = self.scene is not None and any(f.name in self.hidden for f in self.scene.fluids)
@@ -615,6 +936,36 @@ class Viewport(ViewportControls, QWidget):
                 p.drawEllipse(QPointF(*xy), r, r)
             else:
                 self._draw_box(p, w, h, *payload)
+        self._draw_seam_lines(p, w, h)
+        self._draw_arrange_points(p, w, h)
+
+    def _draw_arrange_points(self, p, w, h):
+        if not self.arrange_points:
+            return
+        col = QColor(TOKENS["solver.cloth"])
+        for pt in self.arrange_points:
+            pos = np.asarray(pt["position"], float)
+            (a, b), z = self.camera.project(np.stack([pos, pos + 0.05 * np.asarray(pt["normal"], float)]), w, h)
+            if z[0] <= 0.01:
+                continue
+            p.setPen(QPen(col, 1.4))
+            p.drawLine(QPointF(*a), QPointF(*b))
+            p.setBrush(col)
+            p.drawEllipse(QPointF(*a), 4.5, 4.5)
+
+    def _draw_seam_lines(self, p, w, h):
+        """Seams of unsimulated garments over everything: both edges in the seam's colour, thread lines between."""
+        for c in self.cloth().values():
+            for sm in c.get("seams", ()):
+                col = QColor(ClothV.SEAM_COLOURS[sm["index"] % len(ClothV.SEAM_COLOURS)])
+                p.setPen(QPen(col, 2.6, Qt.SolidLine, Qt.RoundCap))
+                for e in (sm["a"], sm["b"]):
+                    xy, _ = self.camera.project(e, w, h)
+                    p.drawPolyline(QPolygonF([QPointF(*q) for q in xy]))
+                p.setPen(QPen(QColor(TOKENS["state.error"]) if sm["twisted"] else col, 1.2, Qt.DashLine))
+                ra, _ = self.camera.project(sm["rungs"][:, 0], w, h)
+                rb, _ = self.camera.project(sm["rungs"][:, 1], w, h)
+                p.drawLines([QLineF(*ra[i], *rb[i]) for i in range(len(ra))])
 
     def _draw_box(self, p, w, h, box, xf):
         R = quat_to_matrix(xf[3:])
@@ -630,8 +981,8 @@ class Viewport(ViewportControls, QWidget):
             centre = world[list(idx)].mean(0)
             if np.dot(n, eye - centre) <= 0:
                 continue
-            shade = 0.45 + 0.55 * max(0.0, float(n @ _LIGHT))
-            col = QColor.fromRgbF(base.redF() * shade, base.greenF() * shade, base.blueF() * shade, 1.0)
+            shade = float(self.solid_shade(n, 0.45, 1.0)[0])
+            col = QColor.fromRgbF(*(min(1.0, c * shade) for c in (base.redF(), base.greenF(), base.blueF())), 1.0)
             p.setBrush(QBrush(col))
             edge = QColor(TOKENS["active"]) if selected else QColor(0, 0, 0, 90)
             p.setPen(QPen(edge, 2.0 if selected else 1.0))
@@ -655,6 +1006,10 @@ class Viewport(ViewportControls, QWidget):
         self.update()
 
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
+            return
+        if self.groom_key(e):
+            return
         if e.key() == Qt.Key_F:
             self.frame_all()
         else:

@@ -142,7 +142,11 @@ class NewtonRigidSolver:
         # iterations and none at 32 (docs/DESTRUCTION.md "Energy"). Scenes without breakables keep the default.
         iters = max(self.iterations, BREAKABLE_ITERATIONS) if bonds or self.breakables else self.iterations
         self.solver = _GluedXPBD(self.model, iterations=iters, deterministic=determinism.mode())
-        self.pipeline = newton.CollisionPipeline(self.model, deterministic=determinism.mode())
+        self.sleeping = bool(getattr(scene.settings, "sleep", False)) and self.model.body_count > 0
+        # sleeping bodies are flagged kinematic: drop pairs of two of them (or one and the ground) from the broad
+        # phase. With nothing asleep no body is kinematic, so the filter changes nothing.
+        self.pipeline = newton.CollisionPipeline(self.model, deterministic=determinism.mode(),
+                                                 include_static_kinematic_pairs=not self.sleeping)
         self.contacts = self.pipeline.contacts()
         self.control = self.model.control()
         n = self.model.body_count
@@ -164,6 +168,14 @@ class NewtonRigidSolver:
             self.glue = GlueNetwork(bonds, self.model.body_q.numpy(), device, iterations=self.glue_iterations,
                                     inv_mass=self.model.body_inv_mass.numpy(), dt=self.max_dt)
             self.solver.glue = self.glue if INTERLEAVE else None
+            # sleeping bodies weigh nothing to the glue either (equal to the model's masses while all are awake)
+            self.glue.inv_mass = self.solver.body_inv_mass_effective
+            self.glue.inv_inertia = self.solver.body_inv_inertia_effective
+        self.sleep = None
+        if self.sleeping:
+            from .rigid_sleep import RigidSleep
+
+            self.sleep = RigidSleep(self)
         self.debris = self._make_debris(scene, len(bonds), device)
         self.reset()
 
@@ -258,11 +270,20 @@ class NewtonRigidSolver:
             self.glue.reset()
         if getattr(self, "debris", None) is not None:
             self.debris.reset()
+        if getattr(self, "sleep", None) is not None:
+            self.sleep.reset()
+
+    def end_frame(self, frame_dt: float) -> None:
+        """Once a frame, outside any recorded graph: put still islands to sleep (rigid_sleep.py)."""
+        if self.sleep is not None:
+            self.sleep.end_frame(frame_dt)
 
     def step(self, dt: float) -> None:
         if self.model.body_count:
             wp.launch(_copy_wrench, self.model.body_count, [self._wrench, self.state_0.body_f], device=self.device)
         self.pipeline.collide(self.state_0, self.contacts)
+        if self.sleep is not None:
+            self.sleep.wake_up(self.contacts, self._wrench)
         self.solver.step(self.state_0, self.state_1, self.control, self.contacts, dt)
         if self.glue is not None:
             self.glue.solve(self.model, self.state_1, dt)
@@ -295,6 +316,8 @@ class NewtonRigidSolver:
                 }
         if getattr(self, "debris", None) is not None:
             out["debris"] = self.debris.counts()
+        if getattr(self, "sleep", None) is not None:
+            out["sleep"] = self.sleep.stats()
         if getattr(self, "joints", None):
             broken = self.glue.broken_mask()
             out["joints"] = {k: {"bonds": len(r), "broken": int(broken[r.start:r.stop].sum())}

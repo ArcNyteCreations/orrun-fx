@@ -88,7 +88,7 @@ map size stay in `gl_film.LOOK`.
 
 ## Design system
 
-The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`, checked by `tests/app/test_design_system.py`), so the UI cannot drift as it grows.
+The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`, checked by `tests/app/test_design_system.py`), so the UI cannot drift as it grows. `app/ui_lint.py` counts colours written into code, spacing off the grid, type sizes off the scale and menu items not in Title Case; `tests/app/test_ui_lint.py` lets those counts only go down from `tests/app/ui_lint_baseline.json` (run `python -m orrunfx.app.ui_lint` to see each finding). Shortcuts all live in `app/keymap.py`.
 
 **Layout conventions.** These follow what artists already know from studio tools (Houdini, Nuke, Blender, Unreal public docs), with our own visual design:
 - Scene and outliner on the left, the viewport in the centre, parameters on the right, and the timeline along the bottom.
@@ -157,6 +157,18 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 ## Heuristic review
 
 Each UI milestone ends with a written review against Nielsen's ten usability heuristics. Findings are fixed or logged before the milestone ships.
+
+**Fixes from the first AI judge run (December 2026)**
+
+Six AI judges (Blender veteran, Houdini TD, Marvelous Designer artist, ZBrush/Substance artist, first-time user,
+accessibility critic) used the app by sight only and scored it 6.0/10. Fixed here: the app could hang at launch
+(USD loaded on the worker thread while the main thread set up OpenGL; USD now loads on the main thread first);
+dialogs and popups were white with light text (the whole app now has a dark Fusion palette from the tokens);
+the setup window opened on top of the start screen (the start screen's This PC card offers it instead);
+Ctrl+S saves in place and F3 opens search, as in Blender; keys go to the editor under the mouse, so Tab, F and
+Home work in the node editor without a click and Home no longer resets the sim from there (`widgets.EditorFocus`).
+Every shortcut now lives in one table, `app/keymap.py`, with Blender's and Houdini's key for the same job;
+`tests/app/test_keymap.py` fails on a clash or on a live shortcut missing from it.
 
 **Milestone U5 (part 1): one look for every renderer (December 2026)**
 

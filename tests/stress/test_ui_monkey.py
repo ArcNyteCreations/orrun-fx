@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge"])
+                   "wedge", "save", "solid", "groom", "shader_check"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -420,6 +420,15 @@ def a_window(r, w):
             w.set_shelf_visible(not w.shelf_visible())
     elif op == "shading":  # Solid, Lit (film look) or Debug
         w.shading_buttons[r.choice(list(w.shading_buttons))].click()
+    elif op == "solid":  # Solid's lighting, matcap, cavity and outline, from the header arrow's menu
+        from orrunfx.app import matcap as MC
+
+        w.set_solid(**r.choice([{"light": r.choice(["studio", "matcap", "flat"])},
+                                {"light": "matcap", "matcap": r.choice(MC.NAMES)},
+                                {"cavity": r.random() < 0.5}, {"outline": r.random() < 0.5},
+                                {"tint": r.random() < 0.5}]))
+    elif op == "shader_check":  # library-material spheres in front of the scene (View > Shading)
+        w.act_shader_check.toggle()
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area
@@ -455,9 +464,31 @@ def a_window(r, w):
         d = r.choice(w.docks())
         d.pin_btn.setChecked(not d.pin_btn.isChecked())
     elif op == "palette":
-        w.open_palette()
+        if r.random() < 0.5:
+            w.setFocus()
+            QTest.keyClick(w, Qt.Key_F3)  # Blender's search key opens the same palette
+        else:
+            w.open_palette()
         w.palette.input.setText(r.choice(["", "pre", "undo", "zz", "node"]))
         QTest.keyClick(w.palette.input, Qt.Key_Escape)
+    elif op == "groom":  # the Groom tool: a stroke on whatever is shown (no groom -> a notice)
+        w.set_tool("groom")
+        pts = [[r.uniform(-0.2, 0.2), r.uniform(-0.2, 0.2), r.uniform(0.7, 1.1)] for _ in range(r.randint(2, 5))]
+        w._on_groom(pts, invert=r.random() < 0.3)
+        if r.random() < 0.5:  # F / Shift+F brush adjust, kept or cancelled
+            w.viewport.start_groom_adjust(r.choice(["radius", "strength"]))
+            w.viewport._end_groom_adjust(keep=r.random() < 0.5)
+        w.set_tool("select")
+    elif op == "save":  # Ctrl+S: asks once, then saves in place (the dialog is answered for it)
+        from orrunfx.app import main_window as MW
+
+        path = str(Path(tempfile.gettempdir()) / f"monkey_{r.randint(0, 3)}.orrun")
+        real = MW.QFileDialog.getSaveFileName
+        MW.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (path, ""))
+        try:
+            w.act_save_quick.trigger()
+        finally:
+            MW.QFileDialog.getSaveFileName = real
     elif op == "repeatable":
         w.repeat_badge.click()
     elif op == "components":  # Help > Components: tick things about, never start a download
@@ -530,16 +561,23 @@ def a_panels(r, w):
 
 
 def a_pattern(r, w):
-    """The 2D pattern window: any tool, clicks, drags, double-clicks and keys, then the garment goes again
-    (a cloth sim on the CPU is too slow for the timeline steps of the rest of the run)."""
+    """The 2D pattern window: any tool, clicks, drags, double-clicks and keys, then the garments go again
+    (a cloth sim on the CPU is too slow for the timeline steps of the rest of the run).
+
+    It never waits for the worker: earlier actions can leave a dozen builds and steps of a cloth-and-smoke scene
+    queued at ~10 s a frame on a shared CPU, and draining that here, several times a run, pushed seeds past
+    the 600 s test limit (issue 132). Commands queue in order, so the deletes still come after the edits."""
     from orrunfx.app.pattern_editor import TOOLS
 
     if r.random() < 0.3:
         w.set_workspace("Cloth")
+    # stop any cook and edit at the start, where a pattern maker works anyway: no edit re-cooks frames
+    w.go_to(0)
+    w.cancel_cook()
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -561,8 +599,15 @@ def a_pattern(r, w):
             w._set_pattern_fabric()
         elif op == "mirror":
             w._mirror_pattern_panel()
+        elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
+            w.pattern_place.setChecked(r.random() < 0.7)
+            w._fill_place_menu()
+            acts = [a for m in w.pattern_place_menu.actions() if m.menu() for a in m.menu().actions()]
+            if acts and r.random() < 0.5:
+                r.choice(acts).trigger()
+            else:
+                QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, rand_point(r, w.viewport))
         pump(QApplication.instance(), 0.01)
-    settle(QApplication.instance(), w)
     for g in list(w.engine.scene.garments):
         w.send("delete_object", name=g.name)
 
@@ -621,6 +666,34 @@ def a_flags(r, w):
         w._refresh_flags()
 
 
+def a_handles(r, w):
+    """Select a node with handles, switch handles, and drag parts with the mouse, as an artist would."""
+    from orrunfx.core import handles as H
+
+    nodes = [k for k, n in w.engine.scene.graph["nodes"].items() if H.specs(n["type"])]
+    if not nodes:
+        w._graph_edit("create_node", type=r.choice(["grid", "sphere_mesh", "box_mesh", "line", "transform_geometry"]))
+        return
+    k = r.choice(nodes)
+    w._on_graph_node(k)
+    if w.handle_buttons and r.random() < 0.4:
+        r.choice(w.handle_buttons).click()
+    if not w.viewport.handles:
+        return
+    vp = w.viewport
+    a = rand_point(r, vp)
+    QTest.mousePress(vp, Qt.LeftButton, pos=a)
+    for _ in range(r.randint(1, 6)):
+        QTest.mouseMove(vp, rand_point(r, vp))
+    QTest.mouseRelease(vp, Qt.LeftButton, pos=rand_point(r, vp))
+    if r.random() < 0.3:  # straight at a part, so the drag code runs often
+        g = vp.handles[0] if vp.handles else None
+        if g is not None:
+            part = r.choice(g.desc["parts"])
+            w._on_handle(g, part, {"by": [r.uniform(-0.3, 0.3) for _ in range(3)]} if g.desc["kind"] != "rotate"
+                         else {"by": r.uniform(-90, 90)}, r.random() < 0.5)
+
+
 def a_metal_sheet(r, w):
     """Add a metal sheet (the "metal" solver), or select and delete one."""
     sheets = [m.name for m in w.engine.scene.metal_sheets]
@@ -632,12 +705,52 @@ def a_metal_sheet(r, w):
         w.add_object("metal_sheet")
 
 
+def a_upgrade(r, w):
+    """Press Upgrade on a node of an older version, when the scene has one (old scenes from the corpus)."""
+    from PySide6.QtWidgets import QToolButton
+
+    old = [k for k, n in w.engine.scene.graph["nodes"].items()
+           if n.get("version", 1) < G.NODE_TYPES[n["type"]].version]
+    if not old:
+        return
+    k = r.choice(old)
+    w._on_graph_node(k)
+    for b in w.params.findChildren(QToolButton):
+        if b.objectName() == "upgradeButton" and b.isVisible():
+            b.click()
+            break
+
+
+def a_assets(r, w):
+    """Package a few nodes as an asset, add it, unpack it, as a TD tidying a network would."""
+    from orrunfx.core import assets as AS
+
+    nodes = w.engine.scene.graph["nodes"]
+    packable = [k for k, n in nodes.items() if G.type_for(n).category in AS.INSIDE and not G.type_for(n).makes]
+    op = r.choice(["package", "package", "unpack", "add", "menu"])
+    if op == "package" and packable:
+        sel = r.sample(packable, min(len(packable), r.randint(1, 3)))
+        w.package_asset(sel, name=r.choice(["Rocks", "Lift", "Tidy", "Rocks"]))
+    elif op == "unpack":
+        assets = [k for k, n in nodes.items() if AS.is_asset(n["type"])]
+        if assets:
+            w.node_view.unpackRequested.emit(r.choice(assets))
+    elif op == "add":
+        types = [t for t in G.NODE_TYPES if AS.is_asset(t)]
+        if types:
+            w._graph_edit("create_node", type=r.choice(types))
+    else:
+        if packable:
+            w.node_view.select_node(r.choice(packable))
+        w.node_view.add_menu().deleteLater()
+
+
 ACTIONS = [
     (a_click_viewport, 6), (a_drag_viewport, 5), (a_wheel, 2), (a_key, 10), (a_undo_burst, 5), (a_select, 6),
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_metal_sheet, 1),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1),
 ]  # fmt: skip
 

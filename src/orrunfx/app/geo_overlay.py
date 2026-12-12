@@ -25,6 +25,9 @@ class OverlayMesh:
     edges: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # pairs of points
     crosses: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # loose point positions
     boxes: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # box edges, pairs
+    # hair and fur (open polylines with a prim "kind"): segments as pairs, one colour per segment (from Cd)
+    fibres: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
+    fibre_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     label: str = ""
 
 
@@ -48,7 +51,9 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     m = OverlayMesh(label=label)
     P = np.ascontiguousarray(geo.P[:MAX_DRAW_POINTS], np.float32)
     m.points = P
-    if geo.count("prim"):
+    if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
+        m.fibres, m.fibre_rgb = fibre_segments(geo, len(P))
+    elif geo.count("prim"):
         tris, _ = geo.triangles()
         tris = tris[(tris < len(P)).all(axis=1)] if len(tris) else tris
         m.tris = np.ascontiguousarray(tris, np.uint32)
@@ -64,6 +69,74 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     else:
         m.crosses = P[loose][:MAX_CROSSES]
     return m
+
+
+HAIR_RGB = (0.35, 0.22, 0.12)  # a fibre with no Cd: mid brown
+
+
+def fibre_segments(geo: Geometry, npts: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each fibre's segments as pairs of positions, and a colour per segment (its first point's Cd)."""
+    vp = geo.vertex_point
+    ends = geo.prim_start[1:]
+    a = np.arange(len(vp) - 1)
+    last = np.zeros(len(vp), dtype=bool)
+    last[ends - 1] = True
+    a = a[~last[:-1]]
+    pa, pb = vp[a], vp[a + 1]
+    ok = (pa < npts) & (pb < npts)
+    pa, pb = pa[ok], pb[ok]
+    seg = np.ascontiguousarray(np.stack([geo.P[pa], geo.P[pb]], 1).reshape(-1, 3), np.float32)
+    if geo.has_attrib("point", "Cd") and geo.attrib("point", "Cd").shape[1:] == (3,):
+        rgb = np.asarray(geo.attrib("point", "Cd")[pa], np.float32)
+    else:
+        rgb = np.tile(np.asarray(HAIR_RGB, np.float32), (len(pa), 1))
+    return seg, rgb
+
+
+def shade_fibres(seg: np.ndarray, rgb: np.ndarray, eye: np.ndarray, light: np.ndarray, levels: int = 10):
+    """Kajiya-Kay shading of fibre segments for the viewport: diffuse sin(T, L) plus a highlight where the
+    fibre is square to the half vector. Returns [(segment pairs, rgb)] in ``levels`` shade bands, so the
+    line drawer needs only one colour per draw."""
+    if not len(seg):
+        return []
+    a, b = seg[0::2].astype(np.float64), seg[1::2].astype(np.float64)
+    t = b - a
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
+    mid = 0.5 * (a + b)
+    L = np.asarray(light, float) - mid
+    L /= np.maximum(np.linalg.norm(L, axis=1, keepdims=True), 1e-12)
+    V = np.asarray(eye, float) - mid
+    V /= np.maximum(np.linalg.norm(V, axis=1, keepdims=True), 1e-12)
+    H = L + V
+    H /= np.maximum(np.linalg.norm(H, axis=1, keepdims=True), 1e-12)
+    tl = np.einsum("nd,nd->n", t, L)
+    th = np.einsum("nd,nd->n", t, H)
+    diff = np.sqrt(np.clip(1 - tl * tl, 0, 1))
+    spec = np.sqrt(np.clip(1 - th * th, 0, 1)) ** 40
+    shade = 0.25 + 0.75 * diff
+    band = np.minimum((shade * levels).astype(int), levels - 1)
+    # colour groups: pigment varies per strand (melanin), so group segments by colour as well as by shade
+    rgb = np.asarray(rgb, np.float64).reshape(-1, 3)
+    if len(rgb) != len(a):
+        rgb = np.broadcast_to(rgb.mean(0), (len(a), 3))
+    for step in (12, 6, 3, 1):  # coarser until there are few enough groups to draw
+        key = np.round(np.clip(rgb, 0, 1) * step).astype(np.int64)
+        groups, which = np.unique(key[:, 0] * 10_000 + key[:, 1] * 100 + key[:, 2], return_inverse=True)
+        if len(groups) <= 32:
+            break
+    out = []
+    for gi in range(len(groups)):
+        in_group = which == gi
+        base = rgb[in_group].mean(0)
+        for k in range(levels):
+            sel = in_group & (band == k)
+            if not sel.any():
+                continue
+            lvl = (k + 0.5) / levels
+            col = np.clip(base * lvl * 1.3 + 0.3 * spec[sel].mean(), 0.0, 1.0)
+            out.append((np.stack([a[sel], b[sel]], 1).reshape(-1, 3).astype(np.float32),
+                        tuple(float(c) for c in col)))
+    return out
 
 
 def prim_edges(geo: Geometry, npts: int) -> np.ndarray:

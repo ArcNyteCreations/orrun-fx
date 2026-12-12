@@ -19,8 +19,8 @@ How Orrun FX keeps up as the technology under it changes, without breaking artis
 
 These are the rules that let people trust a 1.0.
 
-1. **Old scenes always open.** Every `.orrun` scene, character package and cache carries a format version. Each release ships migration steps from every earlier version. CI keeps a corpus of saved scenes from each release and opens all of them on every PR. *Needed now: `.orrun` files have no format version yet; add one before 1.0.*
-2. **Nodes are versioned, not changed.** When a node's behaviour must change, a new version of the node type is added (the way Houdini ships "Voronoi Fracture 2.0") and old scenes keep the old version until the artist upgrades it with one click. *Needed now: node types need a version field.*
+1. **Old scenes always open.** Every `.orrun` scene, character package and cache carries a format version. Each release ships migration steps from every earlier version. CI keeps a corpus of saved scenes from each release and opens all of them on every PR. Done: `.orrun` files carry a format version with migrations and an old-scene corpus test ([SCENE_FORMAT.md](SCENE_FORMAT.md)).
+2. **Nodes are versioned, not changed.** When a node's behaviour must change, a new version of the node type is added (the way Houdini ships "Voronoi Fracture 2.0") and old scenes keep the old version until the artist upgrades it with one click. Done: every node stores its type version; older versions keep cooking until upgraded with one click ([SCENE_FORMAT.md](SCENE_FORMAT.md)).
 3. **Tools and commands are stable.** MCP tools and commands keep their names and arguments within a major version. A tool to be removed is marked deprecated for at least two minor releases, and the agent skill says what replaces it.
 4. **Results stay the same on purpose.** A sim's result changes between releases only when the release notes say so. Golden tests catch accidental changes.
 5. **Updates never surprise.** The app checks for new versions and component updates (already built), shows what changed, and never updates a model or solver in the middle of a project unless asked. A project can pin its versions.
@@ -52,8 +52,8 @@ Every AI feature is a task (paint skin, background voice, voice conversion, neur
 
 ## Before 1.0 checklist
 
-- [ ] Format version in `.orrun` files and migrations, with an old-scene corpus test in CI
-- [ ] Version field on node types, and a one-click upgrade
+- [x] Format version in `.orrun` files and migrations, with an old-scene corpus test in CI
+- [x] Version field on node types, and a one-click upgrade
 - [ ] Viewport backend interface, then a Vulkan backend beside OpenGL
 - [ ] MCP server and command API version reported, plus a deprecation path in the agent skill
 - [ ] Project pinning of components and solver versions

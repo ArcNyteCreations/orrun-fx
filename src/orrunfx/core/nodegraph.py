@@ -41,7 +41,8 @@ from .params import ParamSpec
 
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
-ADDED_PARAMS = {"rigid_box": ("sound_material",)}
+ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",)}  # added with a default that keeps old
+# files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas")
 
 
@@ -105,13 +106,14 @@ class Socket:
 
 
 RELATION_TYPES = {"coupling"}  # wires of these types tie nodes together instead of carrying data
+SHOWN_TYPES = ("geometry", "objects", "field")  # wire types the viewport can show (display and template flags)
 
 
 @dataclass(frozen=True)
 class NodeType:
     name: str
     label: str
-    category: str  # "source" | "modify" | "geometry" | "attribute" | "solver" | "output"
+    category: str  # "source" | "modify" | "geometry" | "attribute" | "field" | "solver" | "output"
     cls: str  # header colour class in the node editor
     inputs: tuple[Socket, ...]
     outputs: tuple[Socket, ...]
@@ -121,6 +123,9 @@ class NodeType:
     help: str = ""
     makes: str | None = None  # "rigid_box" | "fluid_block": the node makes one object named after its id
     solver: str | None = None  # "rigid" | "fluid" for solver nodes
+    time_dependent: bool = False  # its result changes with the frame even with no keys (a simulation node)
+    version: int = 1  # a behaviour change ships as a new version; old scenes keep the old one (docs/SCENE_FORMAT.md)
+    upgrade: Callable | None = None  # params of version - 1 -> params of this version
 
     def input(self, name: str) -> Socket:
         return _socket(self.inputs, name, self, "input")
@@ -134,6 +139,7 @@ class NodeType:
             "inputs": [{"name": s.name, "type": s.type, "multi": s.multi} for s in self.inputs],
             "outputs": [{"name": s.name, "type": s.type} for s in self.outputs],
             "params": {k: {**s.to_dict(), "default": _plain(self.defaults[k])} for k, s in self.params.items()},
+            "version": self.version,
         }  # fmt: skip
 
 
@@ -144,7 +150,29 @@ def _socket(sockets, name, t, what) -> Socket:
     raise GraphError(f"{t.label} has no {what} {name!r}; it has {[s.name for s in sockets]}")
 
 
-NODE_TYPES: dict[str, NodeType] = {}
+NODE_TYPES: dict[str, NodeType] = {}  # name -> the newest version (what new nodes get)
+NODE_VERSIONS: dict[str, dict[int, NodeType]] = {}  # name -> every version still shipped, so old scenes cook
+
+
+def node_type(type_name: str, version: int | None = None) -> NodeType:
+    """A node type by name and version (newest when version is None or missing from an old file)."""
+    if type_name not in NODE_VERSIONS:
+        raise GraphError(f"unknown node type {type_name!r}; choose from {sorted(NODE_TYPES)}")
+    if version is None:
+        return NODE_TYPES[type_name]
+    got = NODE_VERSIONS[type_name].get(version)
+    if got is None:
+        newest = NODE_TYPES[type_name].version
+        if isinstance(version, int) and not isinstance(version, bool) and version > newest:
+            raise GraphError(f"{NODE_TYPES[type_name].label} version {version} comes from a newer Orrun FX "
+                             f"(this build has up to version {newest}); update Orrun FX to open it")
+        raise GraphError(f"{type_name!r} has no version {version!r}; versions are {sorted(NODE_VERSIONS[type_name])}")
+    return got
+
+
+def type_for(n: dict) -> NodeType:
+    """The type of a node as stored in a graph (a node saved before versions existed is version 1)."""
+    return node_type(n["type"], n.get("version", 1))
 
 
 @dataclass
@@ -161,18 +189,32 @@ class Ctx:
 
 
 def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(), params=None, defaults=None,
-         help: str = "", makes: str | None = None, solver: str | None = None):
+         help: str = "", makes: str | None = None, solver: str | None = None, time_dependent: bool = False,
+         version: int = 1, upgrade: Callable | None = None):
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
+    To change how a shipped node behaves, register the same name again with ``version`` one higher and an
+    ``upgrade(params) -> params`` from the previous version; never edit the old one (docs/SCENE_FORMAT.md).
     """
 
     def register(fn):
         missing = set(params or {}) ^ set(defaults or {})
         if missing:
             raise ValueError(f"node {name}: params and defaults differ on {sorted(missing)}")
-        NODE_TYPES[name] = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
-                                    dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver)
+        if not isinstance(version, int) or version < 1:
+            raise ValueError(f"node {name}: version must be a whole number from 1")
+        known = NODE_VERSIONS.setdefault(name, {})
+        if version in known:
+            raise ValueError(f"node {name} version {version} is registered twice")
+        if version > 1 and (version - 1 not in known or upgrade is None):
+            raise ValueError(f"node {name} version {version} needs version {version - 1} and an upgrade function")
+        t = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
+                     dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
+                     time_dependent, version, upgrade)
+        known[version] = t
+        if name not in NODE_TYPES or version > NODE_TYPES[name].version:
+            NODE_TYPES[name] = t
         return fn
 
     return register
@@ -566,7 +608,7 @@ class Graph:
         return self.data["links"]
 
     def type_of(self, node_id: str) -> NodeType:
-        return NODE_TYPES[self._node(node_id)["type"]]
+        return type_for(self._node(node_id))
 
     def _node(self, node_id: str) -> dict:
         if node_id not in self.nodes:
@@ -604,9 +646,60 @@ class Graph:
         values = dict(t.defaults)
         for k, v in (params or {}).items():
             values[k] = self._checked(t, k, v)
-        self.nodes[node_id] = {"type": type_name, "params": {k: _plain(v) for k, v in values.items()},
+        self.nodes[node_id] = {"type": type_name, "version": t.version,
+                               "params": {k: _plain(v) for k, v in values.items()},
                                "pos": [float(c) for c in (pos or self._free_spot(t))]}
         return node_id
+
+    def register_assets(self) -> None:
+        """Make the assets stored in this graph (``data["assets"]``) node types, so the scene cooks on its own."""
+        from . import assets as AS
+
+        stored = self.data.get("assets", {})
+        if not isinstance(stored, dict):
+            raise GraphError("assets must be {type: {version: definition}}")
+        for t, versions in stored.items():
+            if not isinstance(versions, dict):
+                raise GraphError(f"assets[{t!r}] must be {{version: definition}}")
+            for v, defn in sorted(versions.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0):
+                try:
+                    if not isinstance(defn, dict) or defn.get("type") != t or str(defn.get("version")) != str(v):
+                        raise AS.AssetError(f"stored asset {t} v{v} does not match its definition")
+                    AS.register(defn)
+                except AS.AssetError as e:
+                    raise GraphError(str(e)) from None
+
+    def store_asset(self, defn: dict) -> None:
+        self.data.setdefault("assets", {}).setdefault(defn["type"], {})[str(defn["version"])] = copy.deepcopy(defn)
+
+    def upgrade_node(self, node_id: str) -> tuple[int, int]:
+        """Move a node to the newest version of its type, converting its parameters one version at a time.
+        Keyframes and expressions on parameters that still exist are kept. Returns (old, new) versions."""
+        n = self._node(node_id)
+        old = n.get("version", 1)
+        newest = NODE_TYPES[n["type"]].version
+        if old == newest:
+            return old, old
+        params = copy.deepcopy(n["params"])
+        for v in sorted(x for x in NODE_VERSIONS[n["type"]] if x > old):  # assets may skip versions
+            t = node_type(n["type"], v)
+            try:
+                params = dict(t.upgrade(copy.deepcopy(params)))
+            except Exception as e:  # noqa: BLE001 - an upgrade bug must not lose the node
+                raise GraphError(f"node {node_id!r}: upgrade to version {v} failed: {e}") from None
+        t = NODE_TYPES[n["type"]]
+        if set(params) != set(t.params):
+            raise GraphError(f"node {node_id!r}: the upgrade gave parameters {sorted(params)}, "
+                             f"version {newest} needs {sorted(t.params)}")
+        n["params"] = {k: _plain(self._checked(t, k, v)) for k, v in params.items()}
+        n["version"] = newest
+        for key in ("anim", "expr"):
+            chans = {c: x for c, x in n.get(key, {}).items() if c.split(".")[0] in t.params}
+            if chans:
+                n[key] = chans
+            else:
+                n.pop(key, None)
+        return old, newest
 
     def remove_node(self, node_id: str) -> None:
         self._node(node_id)
@@ -642,7 +735,7 @@ class Graph:
         n = self._node(node_id)
         t = self.type_of(node_id)
         if flag == "display":
-            if on and not any(s.type in ("geometry", "objects") for s in t.outputs):
+            if on and not any(s.type in SHOWN_TYPES for s in t.outputs):
                 raise GraphError(f"{t.label} has no geometry or objects to display")
             if on:
                 self.data["display"] = node_id
@@ -651,7 +744,7 @@ class Graph:
             return
         if flag == "bypass" and on and t.category in ("solver", "output"):
             raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
-        if flag == "template" and on and not any(s.type in ("geometry", "objects") for s in t.outputs):
+        if flag == "template" and on and not any(s.type in SHOWN_TYPES for s in t.outputs):
             raise GraphError(f"{t.label} has no geometry or objects to show as a template")
         f = n.setdefault("flags", {})
         if on:
@@ -783,6 +876,38 @@ class Graph:
         if not n.get("expr"):
             n.pop("expr", None)
 
+    def set_values_at(self, node_id: str, values: dict, frame: float = 0.0, fps: float = 24.0) -> list[str]:
+        """Set parameters the way a drag in the viewport does: a component with keyframes gets a key at
+        ``frame``, a plain one is set, and one driven by an expression is refused (edit the expression).
+        Returns the channels that were keyed."""
+        n = self._node(node_id)
+        t = self.type_of(node_id)
+        keyed = []
+        for param, value in values.items():
+            spec = t.params.get(param)
+            if spec is None:
+                raise GraphError(f"{t.label} has no parameter {param!r}")
+            comps = list(enumerate(value)) if spec.vector else [(None, value)]
+            now = self.params_at(node_id, frame, fps)[param]
+            plain = list(n["params"][param]) if spec.vector else n["params"][param]
+            for i, v in comps:
+                chan = A.channel_name(param, i)
+                old = now[i] if spec.vector else now
+                if math.isclose(float(v), float(old), rel_tol=0, abs_tol=1e-12):
+                    continue
+                if chan in n.get("expr", {}):
+                    raise GraphError(f"{node_id}.{chan} follows the expression {n['expr'][chan]!r}; "
+                                     "edit or clear the expression to move it")
+                if chan in n.get("anim", {}):
+                    self.set_keyframe(node_id, chan, frame, float(v))
+                    keyed.append(chan)
+                elif spec.vector:
+                    plain[i] = v
+                else:
+                    plain = v
+            self.set_param(node_id, param, plain)
+        return keyed
+
     def animated(self, node_id: str) -> bool:
         n = self._node(node_id)
         return bool(n.get("anim") or n.get("expr"))
@@ -842,7 +967,7 @@ class Graph:
     def time_dependent(self, node_id: str) -> bool:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
-        if n.get("expr"):
+        if n.get("expr") or self.type_of(node_id).time_dependent:
             return True
         return any(len({k[1] for k in keys}) > 1 for keys in n.get("anim", {}).values())
 
@@ -892,18 +1017,26 @@ class Graph:
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
-        x = {"source": 0.0, "geometry": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
+        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
              "output": 520.0}.get(t.category, 130.0)
+        if t.category == "field" and t.inputs:  # field operations after the shapes, meshing after them
+            x = 260.0 if any(o.type == "geometry" for o in t.outputs) else 130.0
         ys = [n["pos"][1] for n in self.nodes.values() if abs(n["pos"][0] - x) < 100.0]
         return [x, max(ys) + (110.0 if t.category == "solver" else 62.0) if ys else 0.0]
 
     # -- checking --------------------------------------------------------------------------------
     def validate(self) -> None:
         """Check a graph that came from a file: unknown types, bad sockets, loops, parameter limits."""
+        self.register_assets()
         for k, n in self.nodes.items():
             if n.get("type") not in NODE_TYPES:
                 raise GraphError(f"node {k!r} has unknown type {n.get('type')!r}")
-            t = NODE_TYPES[n["type"]]
+            if "version" in n and (not isinstance(n["version"], int) or isinstance(n["version"], bool)):
+                raise GraphError(f"node {k!r}: version must be a whole number")
+            try:
+                t = type_for(n)
+            except GraphError as e:
+                raise GraphError(f"node {k!r}: {e}") from None
             for p in ADDED_PARAMS.get(n["type"], ()):
                 n.setdefault("params", {}).setdefault(p, _plain(t.defaults[p]))
             if set(n.get("params", {})) != set(t.params):
@@ -1086,10 +1219,10 @@ class Graph:
         """The graph for a node editor or an agent: nodes with their sockets and parameters, and edges."""
         nodes = []
         for k, n in self.nodes.items():
-            t = NODE_TYPES[n["type"]]
-            d = {"id": k, "type": t.name, "kind": "collider" if t.name == "tank" else
+            t = type_for(n)
+            d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
                  {"source": "object"}.get(t.category, t.category),
-                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair") else t.label, "class": t.cls,
+                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset") else t.label, "class": t.cls,
                  "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
                  "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
                  "multi": [s.name for s in t.inputs if s.multi],
@@ -1114,9 +1247,11 @@ class Graph:
 class _Run:
     """One cook pass: content keys and values per node, answered from ``cache`` where possible."""
 
-    def __init__(self, graph: Graph, cache: dict, res: Cooked, frame: float = 0.0, fps: float = 24.0):
+    def __init__(self, graph: Graph, cache: dict, res: Cooked, frame: float = 0.0, fps: float = 24.0,
+                 given: dict | None = None):
         self.g, self.cache, self.res = graph, cache, res
         self.frame, self.fps = frame, fps
+        self.given = given or {}  # (node, input) -> values fed in from outside (an asset's inputs)
         self.params: dict[str, dict] = {}
         self.keys: dict[str, str] = {}
         self.values: dict[str, dict] = {}
@@ -1134,7 +1269,9 @@ class _Run:
             ups = [[s.name, [[self.key(e["from"]), e["out"]] for e in self.incoming(node_id, s.name)]]
                    for s in self.g.type_of(node_id).inputs]
             bypass = bool(n.get("flags", {}).get("bypass"))
-            blob = json.dumps([n["type"], node_id, self.params_of(node_id), ups, bypass], sort_keys=True)
+            frame = self.frame if self.g.type_of(node_id).time_dependent else None  # simulations: one value per frame
+            blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame],
+                              sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 
@@ -1161,6 +1298,7 @@ class _Run:
                 if s.type in RELATION_TYPES:
                     continue
                 got = [self.value(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
+                got += self.given.get((node_id, s.name), [])
                 inputs[s.name] = got if s.multi else (got[0] if got else None)
             p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
             try:
@@ -1326,3 +1464,4 @@ def auto_layout(g: Graph) -> None:
 from . import geo_nodes  # noqa: E402,F401  (registers the geometry node types)
 
 from ..hair import nodes as _hair_nodes  # noqa: E402,F401  (registers the hair node types)
+from . import field_nodes  # noqa: E402,F401  (registers the field modeling node types)
