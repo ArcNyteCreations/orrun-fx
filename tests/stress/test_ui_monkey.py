@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom"])
+                   "wedge", "save", "solid", "groom", "shader_check"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -427,6 +427,8 @@ def a_window(r, w):
                                 {"light": "matcap", "matcap": r.choice(MC.NAMES)},
                                 {"cavity": r.random() < 0.5}, {"outline": r.random() < 0.5},
                                 {"tint": r.random() < 0.5}]))
+    elif op == "shader_check":  # library-material spheres in front of the scene (View > Shading)
+        w.act_shader_check.toggle()
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area
