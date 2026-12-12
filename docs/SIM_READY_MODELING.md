@@ -1,8 +1,8 @@
 # Sim-ready modeling
 
-How to model houses, mechanisms and props in Blender so Orrun FX can break, bend, crumple and tear them later without anyone redoing setup per shot. Each part carries what it is made of, how thick it is and how it is joined to its neighbours, and that travels with the model as USD.
+How to model houses, mechanisms and props so Orrun FX can break, bend, crumple and tear them later without anyone redoing setup per shot. Each part carries what it is made of, how thick it is and how it is joined to its neighbours, and that travels with the model as USD.
 
-This guide is the target for the **sim-ready modeling** item in [ROADMAP.md](ROADMAP.md) (phase 2, next to destruction). The Blender add-on described at the end is planned, not built.
+This guide is the target for the **sim-ready modeling** item in [ROADMAP.md](ROADMAP.md) (phase 2, next to destruction). Tagging happens **inside Orrun FX**: field modeling phase F3 gives every part a real material ([FIELD_MODELING.md](FIELD_MODELING.md)), and meshes from other tools get the same tags in Orrun FX after import or carry them in USD (layout below). The Blender add-on this guide once planned is dropped (Tora, 12 December 2026: Blender keeps compositing only). The modeling rules below apply to any mesh, whatever made it; Blender steps are given for meshes that still come from Blender.
 
 ## Should parts be modeled with real thickness?
 
@@ -18,13 +18,13 @@ Houdini works the same way: its metal destruction material "is designed primaril
 
 **Rule of thumb:** if the part is thinner than about 1/20 of its next smallest size, or if it should bend rather than snap, make it a shell. Otherwise make it a solid.
 
-**For looks, you still get thickness on shells.** Keep a Solidify modifier on shell parts in Blender so they render with real thickness. The add-on exports the mid-surface for the sim and the solidified mesh for render; the sim result is transferred back onto the render mesh. Never apply Solidify on a shell part.
+**For looks, you still get thickness on shells.** Orrun FX keeps the mid-surface for the sim and gives the render mesh its thickness (a field Shell or an offset); the sim result is transferred back onto the render mesh. In Blender, keep a Solidify modifier on shell parts and never apply it, so the mid-surface survives export.
 
 ### Two thicknesses, not one
 
 A shell part has two numbers that are easy to mix up:
 
-- **Structural thickness** is the real sheet thickness (1 mm steel). It sets stiffness and mass and is what you type in the add-on.
+- **Structural thickness** is the real sheet thickness (1 mm steel). It sets stiffness and mass and is what you type in the Material panel.
 - **Collision thickness** is how far apart the solver keeps surfaces. It is often larger than the real sheet for stability (a 0.5 mm foil may collide at 2 mm). The solver sets it from the structural thickness and mesh resolution, and you only override it when something passes through.
 
 ## Modeling guidelines
@@ -108,14 +108,14 @@ The model exports as USD with standard physics schemas, plus a small `orrun:` na
 
 Orrun FX reads these on import: solids go to the fracture and rigid-body path, shells to the shell and cloth path, joints become constraints, and presets come from the library by name (the file's own values win where they are set).
 
-## The Blender add-on (planned)
+## Tagging in Orrun FX (planned, field modeling F3)
 
-A small panel in Blender's sidebar:
+A Material panel and Physical Part node in Orrun FX:
 
 1. Select parts, pick a preset from the Orrun FX library (with a search box), and set form, thickness and behaviour. Defaults come from the preset, so most parts need one click.
 2. Select two parts and add a joint (weld, bolt, hinge, ...) with its strength; hinges and sliders get an axis gizmo.
 3. A **check** button flags common problems: unapplied scale, solids that are not watertight, shells with Solidify applied, overlapping parts, parts with no preset, joints whose parts don't touch.
 4. A colour overlay shows presets and joints in the viewport.
-5. Export writes the USD above. It stores everything as custom properties on the Blender objects, and a USD export hook (`bpy.types.USDHook`, Blender 4.0 and later; [Blender API](https://docs.blender.org/api/4.2/bpy.types.USDHook.html)) adds the physics schemas to the stage during Blender's normal USD export.
+5. Export writes the USD above; import reads it back, so tags made in Orrun FX or any UsdPhysics-aware tool travel both ways.
 
-The preset list comes from Orrun FX (exported as JSON by its `library()` call), so the add-on and the app never disagree about what `sheet_steel` means.
+Field parts keep their tags through booleans and remodeling, because every face knows which field node made it (the `shape` attribute). Presets come from the Orrun FX library, so there is one meaning of `sheet_steel` everywhere.

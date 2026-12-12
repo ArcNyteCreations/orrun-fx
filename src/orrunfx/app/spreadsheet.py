@@ -87,6 +87,14 @@ class GeometryModel(QAbstractTableModel):
         return None
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role == Qt.ForegroundRole and orientation == Qt.Horizontal and section < len(self.cols):
+            head = self.cols[section][0]  # vector parts in Blender's axis colours: P.x red, P.y green, P.z blue
+            if head[-2:] in (".x", ".y", ".z"):
+                return QColor(TOKENS[f"axis.{head[-1]}"])
+            return None
+        if role == Qt.ToolTipRole and orientation == Qt.Horizontal and section < len(self.cols):
+            head, name, comp = self.cols[section]
+            return f"{name or head}: component {comp}" if name and head != name else (name or head)
         if role != Qt.DisplayRole:
             return None
         if orientation == Qt.Vertical:
@@ -170,11 +178,27 @@ class Spreadsheet(QWidget):
             f"QTableView {{ background: {t['bg.input']}; alternate-background-color: {t['bg.tool']}; "
             f"color: {t['text']}; gridline-color: {t['border']}; border: none; "
             f"selection-background-color: {t['accent.soft']}; selection-color: {t['text.hi']}; }}"
-            f"QHeaderView::section {{ background: {t['bg.tab.active']}; color: {t['text.dim']}; border: none; "
+            f"QHeaderView::section {{ background: {t['bg.tab.active']}; border: none; "
             f"border-right: 1px solid {t['border']}; border-bottom: 1px solid {t['border']}; padding: 2px 6px; }}"
             f"QTableCornerButton::section {{ background: {t['bg.tab.active']}; border: none; }}"
             f"QHeaderView {{ background: {t['bg.tab.active']}; }}")
-        lay.addWidget(self.table, 1)
+        from PySide6.QtWidgets import QStackedWidget
+
+        self.empty = QLabel("Select a node in the node editor\nto see its points, primitives and attributes.")
+        self.empty.setObjectName("faint")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setStyleSheet(f"QLabel {{ background: {t['bg.input']}; color: {t['text.faint']}; }}")
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.table)
+        self.stack.addWidget(self.empty)
+        lay.addWidget(self.stack, 1)
+        for hv in (self.table.horizontalHeader(), self.table.verticalHeader()):  # plain headers in text.dim;
+            pal = hv.palette()  # vector parts keep their axis colour (a stylesheet colour would override it)
+            pal.setColor(pal.ColorRole.ButtonText, QColor(t["text.dim"]))
+            pal.setColor(pal.ColorRole.WindowText, QColor(t["text.dim"]))
+            hv.setPalette(pal)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
         self.message = QLabel("")
         self.message.setObjectName("faint")
         self.message.setWordWrap(True)
@@ -217,8 +241,10 @@ class Spreadsheet(QWidget):
             self.node_label.setText("No node selected")
             self.count_label.setText("")
             self.model.set_geometry(None, self.cls)
-            self.message.setText("Select a node in the node editor to see its points, primitives and attributes.")
+            self.message.setText("")
+            self.stack.setCurrentWidget(self.empty)
             return
+        self.stack.setCurrentWidget(self.table)
         from ..core.commands import CommandError
 
         try:
@@ -239,3 +265,22 @@ class Spreadsheet(QWidget):
         for k, b in self.tabs.items():
             b.setText(f"{CLASS_LABELS[k]}" if k == "detail" else f"{CLASS_LABELS[k]} {c[k]:,}")
         self.message.setText(err or "")
+
+    # -- copy out ---------------------------------------------------------------------------------------
+    def selected_text(self) -> str:
+        """The selected rows as tab-separated text with a header line (pastes into a spreadsheet app)."""
+        rows = sorted({i.row() for i in self.table.selectionModel().selectedIndexes()})
+        m = self.model
+        cols = range(m.columnCount())
+        lines = ["\t".join(["#"] + [str(m.headerData(c, Qt.Horizontal)) for c in cols])]
+        lines += ["\t".join([str(int(m.rows_idx[r]))] + [m.cell(r, c) for c in cols]) for r in rows]
+        return "\n".join(lines)
+
+    def _table_menu(self, pos) -> None:
+        from PySide6.QtWidgets import QApplication, QMenu
+
+        m = QMenu(self)
+        a = m.addAction("Copy selected rows", lambda: QApplication.clipboard().setText(self.selected_text()))
+        a.setEnabled(bool(self.table.selectionModel().selectedIndexes()))
+        m.addAction("Fit columns to values", self.table.resizeColumnsToContents)
+        m.exec(self.table.viewport().mapToGlobal(pos))

@@ -199,3 +199,5 @@ runs the gate on a sheet seeded over the stub arm (1.4k particles; passes).
 
 Edge passes default to `edge_iterations=0`, which picks 4 to 32 from the median edge length:
 sliding has to cross more edges on denser skin.
+
+The next step for bodies (simulated muscles, any skeleton, animation in Orrun FX): [anatomical-rig.md](anatomical-rig.md).
