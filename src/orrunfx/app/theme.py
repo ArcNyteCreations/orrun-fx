@@ -86,12 +86,13 @@ TOKENS = {
     "node.filter": "#412b51",  # .nodeclass_filter: solvers
     "node.output": "#3e232a",  # .nodeclass_output
     "node.hair": "#6b4a1f",  # hair and fur nodes (warm brown, like a pelt)
+    "node.field": "#3f5468",  # field modeling nodes (hard-surface shapes; steel blue-grey, apart from hair's brown)
     # node sockets and wires, by data type
     "socket.objects": "#00d6a3",
     "socket.solver": "#6363c7",
     "socket.coupling": "#c7a363",
     "socket.geometry": "#4cb8ff",
-    "socket.field": "#e8913a",  # field modeling; keep orange off badges
+    "socket.field": "#e8913a",  # field wires (wires only: orange badges and states mean warning)
     "socket.other": "#a1a1a1",
     # type scale (Blender 4 ships Inter)
     "font.ui": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",

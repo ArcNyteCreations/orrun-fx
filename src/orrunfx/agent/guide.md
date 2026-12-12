@@ -160,6 +160,24 @@ wired to the Output yet, and on object nodes (one point per object). Copy to Poi
 `density`, `v`, `name` and `sound_material` from the points. Group fields take a name, numbers like `0-9 20 40-60:2`,
 or `!name` for everything else.
 
+### Hard-surface parts from fields: a hull with a filleted bore
+
+Field nodes model solid parts with exact shapes and seams that cannot fail: `seam` is sharp, round (a fillet of
+`radius`), chamfer or smooth. Field to Mesh turns the field into closed polygons; each face's `shape` attribute
+names the field node that made it (a bore's faces belong to the cutter). Keep the thinnest wall at least two or
+three cells across (cells = longest side / `resolution`).
+
+```
+create_node(type="field_box", name="hull", params={"size": [1.2, 0.6, 0.4], "corner_radius": 0.02})
+create_node(type="field_cylinder", name="port", params={"radius": 0.12, "height": 1.0, "rotation": [90, 0, 0]})
+create_node(type="field_boolean", name="cut", params={"mode": "subtract", "seam": "round", "radius": 0.015})
+connect(source="hull", output="field", target="cut", input="a")
+connect(source="port", output="field", target="cut", input="b")
+create_node(type="field_to_mesh", name="hull_mesh", params={"resolution": 96})
+connect(source="cut", output="field", target="hull_mesh", input="field")
+describe_geometry(node="hull_mesh")
+```
+
 ### Animate a parameter: keyframes and expressions
 
 Any number parameter can change over time. A vector is keyed one component at a time.
@@ -240,7 +258,7 @@ attach(object="belt_tail", where="end", target="buckle")                   # the
 set_settings(params={"cloth_backend": "auto"})   # zozo (stiff leather, full contact) where installed, else vbd
 ```
 
-Edit a garment's flat pattern with the pattern tools, the same commands the app's 2D pattern window sends (each is one undo step, and a refused edit changes nothing). Start with `describe_pattern(garment=...)`: every panel's outline, its numbered edges (edge i runs from point i to point i + 1) with lengths and what each is sewn to, and every seam with a check (matched, gathered, twisted?). Then `add_panel` (an outline, or a shape: rectangle, ellipse, polygon), `insert_pattern_point` / `delete_pattern_point` / `move_pattern_points` (later edges are renumbered and seams, darts, notches and pins follow), `bend_edge` or `set_edge_curve` for curves, `add_dart`, `add_hole`, `add_fold`, `add_notch`, `add_seam` / `remove_seam` / `flip_seam`, `duplicate_panel(mirror="u")` for a left/right pair and `set_panel` for fabric, name or placement. Results carry `warnings` worth reading.
+Edit a garment's flat pattern with the pattern tools, the same commands the app's 2D pattern window sends (each is one undo step, and a refused edit changes nothing). Start with `describe_pattern(garment=...)`: every panel's outline, its numbered edges (edge i runs from point i to point i + 1) with lengths and what each is sewn to, and every seam with a check (matched, gathered, twisted?). Then `add_panel` (an outline, or a shape: rectangle, ellipse, polygon), `insert_pattern_point` / `delete_pattern_point` / `move_pattern_points` (later edges are renumbered and seams, darts, notches and pins follow), `bend_edge` or `set_edge_curve` for curves, `add_dart`, `add_hole`, `add_fold`, `add_notch`, `add_seam` / `remove_seam` / `flip_seam`, `duplicate_panel(mirror="u")` for a left/right pair and `set_panel` for fabric, name, layer or placement. To put panels on the body before sewing, `arrangement_points()` lists named points around the torso, neck, arms and legs, and `arrange_panel(garment, panel, point)` puts a panel's centre there, facing out and wrapped round that part (`wrap=False` keeps it flat, `offset` slides it up or down). Results carry `warnings` worth reading.
 
 A real character body comes from InsideOut: `import_character(path=...)` takes the character's folder, a package's root `.usda`, or a shot `.usda` that animates it, adds its collision proxy as a `mesh_collider` (skinned with UsdSkel at every time code), and returns its measurements (height_cm, mass_kg, bmi, age_years) and bounds, so you can place garments on it. A moving body needs the zozo backend.
 

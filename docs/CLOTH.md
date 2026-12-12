@@ -337,6 +337,24 @@ The bar over the window picks the garment, sets the selected panel's fabric and 
 left/right copy (`Panel.mirror`). Seams show in matching colours on both of their edges, with a dot where each edge
 starts; a seam that would cross itself is drawn red. Panels with no `layout` sit in a row (`cloth.edit.layouts`).
 
+**Seams show their thread.** Each seam is drawn in its own colour on both edges, with a dot where each edge
+starts, arrows along both edges showing the way the thread runs, and seven thread lines joining the points that
+sewing brings together (the selected seam's are bright). Lines that cross mean the seam is twisted and are drawn
+red; F flips it. Until the garment is simulated, the 3D view draws the same seam colours and thread lines between
+the panels where they start.
+
+**Place on body.** The button with the shrinkwrap icon shows arrangement points on the body in the 3D view (from
+animated boxes, mesh colliders and characters, `cloth/arrange.py`): front, back and sides of the torso at chest,
+waist and hip, the neck, and front, back, outside and inside of each arm and leg. Select a panel, then click a
+point (or pick it from the button's menu): the panel's centre goes there, facing out, rolled around that part of
+the body at most nine tenths of the way round, so a front and a back meet at the sides and sewing only closes short
+gaps (`arrange_panel`). The 2D pattern does not change. A warning says when a panel starts touching another.
+
+**Layers and fabric.** The bar sets the selected panel's fabric and its layer (by default the garment's).
+Properties sets the garment's layer and thickness (`contact_offset`): layers only decide who is pushed out of whom
+at the start; while simulating, every garment rests on whatever it touches, so a thin silk layer with a small
+thickness lies flush on a lumpy layer under it and falls onto the skin through a cut-out.
+
 Edge numbers matter: inserting or deleting a corner renumbers the edges after it, and seams, darts, curves, notches,
 pins ("panel:edge"), tacks and snaps all follow. A point reference "panel:edge:k" keeps its k (the k-th meshed point
 along the edge), so after a split it may move along the cloth; the command warns when that happens.

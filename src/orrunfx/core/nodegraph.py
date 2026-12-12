@@ -105,13 +105,14 @@ class Socket:
 
 
 RELATION_TYPES = {"coupling"}  # wires of these types tie nodes together instead of carrying data
+SHOWN_TYPES = ("geometry", "objects", "field")  # wire types the viewport can show (display and template flags)
 
 
 @dataclass(frozen=True)
 class NodeType:
     name: str
     label: str
-    category: str  # "source" | "modify" | "geometry" | "attribute" | "solver" | "output"
+    category: str  # "source" | "modify" | "geometry" | "attribute" | "field" | "solver" | "output"
     cls: str  # header colour class in the node editor
     inputs: tuple[Socket, ...]
     outputs: tuple[Socket, ...]
@@ -121,6 +122,7 @@ class NodeType:
     help: str = ""
     makes: str | None = None  # "rigid_box" | "fluid_block": the node makes one object named after its id
     solver: str | None = None  # "rigid" | "fluid" for solver nodes
+    time_dependent: bool = False  # its result changes with the frame even with no keys (a simulation node)
 
     def input(self, name: str) -> Socket:
         return _socket(self.inputs, name, self, "input")
@@ -161,7 +163,7 @@ class Ctx:
 
 
 def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(), params=None, defaults=None,
-         help: str = "", makes: str | None = None, solver: str | None = None):
+         help: str = "", makes: str | None = None, solver: str | None = None, time_dependent: bool = False):
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
@@ -172,7 +174,8 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
         if missing:
             raise ValueError(f"node {name}: params and defaults differ on {sorted(missing)}")
         NODE_TYPES[name] = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
-                                    dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver)
+                                    dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
+                                    time_dependent)
         return fn
 
     return register
@@ -642,7 +645,7 @@ class Graph:
         n = self._node(node_id)
         t = self.type_of(node_id)
         if flag == "display":
-            if on and not any(s.type in ("geometry", "objects") for s in t.outputs):
+            if on and not any(s.type in SHOWN_TYPES for s in t.outputs):
                 raise GraphError(f"{t.label} has no geometry or objects to display")
             if on:
                 self.data["display"] = node_id
@@ -651,7 +654,7 @@ class Graph:
             return
         if flag == "bypass" and on and t.category in ("solver", "output"):
             raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
-        if flag == "template" and on and not any(s.type in ("geometry", "objects") for s in t.outputs):
+        if flag == "template" and on and not any(s.type in SHOWN_TYPES for s in t.outputs):
             raise GraphError(f"{t.label} has no geometry or objects to show as a template")
         f = n.setdefault("flags", {})
         if on:
@@ -842,7 +845,7 @@ class Graph:
     def time_dependent(self, node_id: str) -> bool:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
-        if n.get("expr"):
+        if n.get("expr") or self.type_of(node_id).time_dependent:
             return True
         return any(len({k[1] for k in keys}) > 1 for keys in n.get("anim", {}).values())
 
@@ -892,8 +895,10 @@ class Graph:
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
-        x = {"source": 0.0, "geometry": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
+        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
              "output": 520.0}.get(t.category, 130.0)
+        if t.category == "field" and t.inputs:  # field operations after the shapes, meshing after them
+            x = 260.0 if any(o.type == "geometry" for o in t.outputs) else 130.0
         ys = [n["pos"][1] for n in self.nodes.values() if abs(n["pos"][0] - x) < 100.0]
         return [x, max(ys) + (110.0 if t.category == "solver" else 62.0) if ys else 0.0]
 
@@ -1089,7 +1094,7 @@ class Graph:
             t = NODE_TYPES[n["type"]]
             d = {"id": k, "type": t.name, "kind": "collider" if t.name == "tank" else
                  {"source": "object"}.get(t.category, t.category),
-                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair") else t.label, "class": t.cls,
+                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field") else t.label, "class": t.cls,
                  "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
                  "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
                  "multi": [s.name for s in t.inputs if s.multi],
@@ -1134,7 +1139,8 @@ class _Run:
             ups = [[s.name, [[self.key(e["from"]), e["out"]] for e in self.incoming(node_id, s.name)]]
                    for s in self.g.type_of(node_id).inputs]
             bypass = bool(n.get("flags", {}).get("bypass"))
-            blob = json.dumps([n["type"], node_id, self.params_of(node_id), ups, bypass], sort_keys=True)
+            frame = self.frame if self.g.type_of(node_id).time_dependent else None  # simulations: one value per frame
+            blob = json.dumps([n["type"], node_id, self.params_of(node_id), ups, bypass, frame], sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 
@@ -1326,3 +1332,4 @@ def auto_layout(g: Graph) -> None:
 from . import geo_nodes  # noqa: E402,F401  (registers the geometry node types)
 
 from ..hair import nodes as _hair_nodes  # noqa: E402,F401  (registers the hair node types)
+from . import field_nodes  # noqa: E402,F401  (registers the field modeling node types)

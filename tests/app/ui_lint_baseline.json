@@ -5,6 +5,9 @@
  "character_panel.py": {
   "spacing": 4
  },
+ "cloth_view.py": {
+  "colour": 12
+ },
  "components_dialog.py": {
   "spacing": 7,
   "type": 1
@@ -17,7 +20,7 @@
  },
  "main_window.py": {
   "colour": 4,
-  "spacing": 8
+  "spacing": 9
  },
  "node_editor.py": {
   "colour": 5
@@ -26,7 +29,7 @@
   "spacing": 1
  },
  "pattern_editor.py": {
-  "colour": 24
+  "colour": 12
  },
  "shelf.py": {
   "spacing": 2,
