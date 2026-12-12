@@ -11,6 +11,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QKeySequence
@@ -45,11 +46,11 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..cloth.commands import PATTERN_COMMANDS
+from ..cloth.materials import library as fabric_library
 from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
-from ..cloth.commands import PATTERN_COMMANDS
-from ..cloth.materials import library as fabric_library
 from ..core.commands import PRESETS, CommandError, Engine
 from ..gas.presets import PYRO_PRESETS
 from . import start_screen as SS
@@ -57,17 +58,17 @@ from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
 from .character_panel import CharacterPanel
 from .create_panel import CreatePanel, NewCharacterDialog
+from .curve_editor import CurveEditor
 from .icons import icon
 from .node_editor import NodeView
-from .curve_editor import CurveEditor
 from .palette import CommandPalette, Entry
 from .pattern_editor import TOOLS as PATTERN_TOOLS
 from .pattern_editor import PatternEditor
 from .spreadsheet import Spreadsheet
-from .theme import TOKENS, stylesheet
+from .theme import TOKENS, apply_app_theme, stylesheet
 from .timeline import TimelineWidget
 from .viewport import Viewport
-from .widgets import Area, AreaHeader, PropPanel, icon_button, join
+from .widgets import Area, AreaHeader, EditorFocus, PropPanel, icon_button, join
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
@@ -88,7 +89,7 @@ def make_viewport():
 
             if gl_available():
                 return GLViewport()
-        except Exception:  # noqa: BLE001 - PyOpenGL missing or driver trouble
+        except Exception:
             pass
     return Viewport()
 
@@ -267,6 +268,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
+        apply_app_theme()  # dialogs and popups too, not only this window
         self.setStyleSheet(stylesheet())
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
@@ -277,6 +279,7 @@ class MainWindow(QMainWindow):
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
+        self.scene_path: str | None = None  # the file Ctrl+S saves to (None until opened or saved)
         self.wedge_run = None  # the wedge running now (app/wedge.py), if any
         self.workspace = "Layout"
         self._workspace_states: dict[str, object] = {}
@@ -323,6 +326,7 @@ class MainWindow(QMainWindow):
         self.play_timer.timeout.connect(self._tick)
 
         self.viewport = make_viewport()
+        EditorFocus.install(self.viewport, (Qt.Key_F,))
         self._build_status()
         self._build_actions()
         self._build_topbar()
@@ -370,12 +374,15 @@ class MainWindow(QMainWindow):
         A = self._act
         self.act_new = A("New Scene", self.new_scene, "Ctrl+N", "file_new")
         self.act_open = A("Open Scene…", self.open_scene, "Ctrl+O", "file_folder")
+        self.act_save_quick = A("Save Scene", self.save_scene_quick, "Ctrl+S", "export",
+                                tip="Save to the scene's file (asks for a name the first time)")
         self.act_save = A("Save Scene As…", self.save_scene, "Ctrl+Shift+S", "export")
         self.act_quit = A("Quit", self.close, "Ctrl+Q")
         self.act_undo = A("Undo", self.undo, QKeySequence.Undo, "loop_back")
         self.act_redo = A("Redo", self.redo, "Ctrl+Shift+Z", "loop_forwards")
         A("Redo", self.redo, "Ctrl+Y")
         self.act_search = A("Search…", self.open_palette, "Ctrl+K", "viewzoom")
+        A("Search…", self.open_palette, "F3")  # Blender's key for the same search
         self.act_play = A("Play / Pause", self.toggle_play, Qt.Key_Space, "play")
         self.act_next = A("Next Frame", lambda: self.step(1), ".", "frame_next")
         self.act_prev = A("Previous Frame", self.prev_frame, ",", "frame_prev")
@@ -549,7 +556,7 @@ class MainWindow(QMainWindow):
         self.menus_btn.menu().aboutToShow.connect(self._fill_menus_btn)
         self.menus_btn.hide()
         h.addWidget(self.menus_btn)
-        self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save, None, self.act_new_character,
+        self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.act_new_character,
                                        self.act_import_character, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
@@ -780,6 +787,7 @@ class MainWindow(QMainWindow):
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
         self.node_view = NodeView()
+        EditorFocus.install(self.node_view, (Qt.Key_Home, Qt.Key_F, Qt.Key_Tab))
         self.node_view.objectSelected.connect(self._on_node_select)
         self.node_view.nodesMoved.connect(lambda pos: self.send("set_node_layout", positions=pos))
         self.node_view.nodeSelected.connect(self._on_graph_node)
@@ -801,6 +809,7 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(self.node_dock, self.spreadsheet_dock)
         # curves: keyframed and expression channels of the selected node (Blender's Graph Editor)
         self.curves = CurveEditor()
+        EditorFocus.install(self.curves, (Qt.Key_Home, Qt.Key_F, Qt.Key_N, Qt.Key_X, Qt.Key_Delete))
         self.curves.keysEdited.connect(lambda n, c, keys: self._anim_edit("set_keyframes", n, c, keys=keys))
         self.curves.keyAdded.connect(lambda n, c, f, v: self._anim_edit("set_keyframe", n, c, frame=f, value=v))
         self.curves.keyDeleted.connect(lambda n, c, f: self._anim_edit("delete_keyframe", n, c, frame=f))
@@ -821,6 +830,7 @@ class MainWindow(QMainWindow):
     def _build_pattern_dock(self) -> None:
         """The 2D pattern window (Cloth workspace): a garment's flat panels, edited through pattern commands."""
         self.pattern = PatternEditor()
+        EditorFocus.install(self.pattern, (Qt.Key_Home, Qt.Key_F, Qt.Key_X, Qt.Key_Delete))
         self.pattern.command.connect(lambda name, args: self.send(name, **args))
         self.pattern.message.connect(lambda m: self.notice(m, 6000))
         self.pattern.panelSelected.connect(self._on_pattern_panel)
@@ -1500,6 +1510,7 @@ class MainWindow(QMainWindow):
         self.stop()
         self.cancel_cook()
         self.preset = preset
+        self.scene_path = None
         if preset in self.preset_actions:
             self.preset_actions[preset].setChecked(True)
         self._clear_cache()
@@ -1510,6 +1521,7 @@ class MainWindow(QMainWindow):
         self.stop()
         self.cancel_cook()
         self.preset = None
+        self.scene_path = None
         for a in self.preset_actions.values():
             a.setChecked(False)
         self._clear_cache()
@@ -1527,13 +1539,27 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.preset = None
         self._clear_cache()
+        self.scene_path = path
         self.send("load_scene", path=path)
         self.send("build")
 
+    def save_scene_quick(self) -> None:
+        """Ctrl+S: save over the scene's own file, or ask for one the first time."""
+        if self.scene_path:
+            self._save_to(self.scene_path)
+        else:
+            self.save_scene()
+
+    def _save_to(self, path: str) -> None:
+        self.send("save_scene", path=path)
+        self.scene_path = path
+        self.scene_label.setText(Path(path).stem)
+        self.notice(f"Saved {Path(path).name}", 4000)
+
     def save_scene(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As", "scene.orrun", SCENE_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As", self.scene_path or "scene.orrun", SCENE_FILTER)
         if path:
-            self.send("save_scene", path=path)
+            self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
 
     def view_thumbnail(self):
@@ -1552,7 +1578,7 @@ class MainWindow(QMainWindow):
                 out.append(SS.Check("ok", f"GPU: {wp.get_cuda_device(0).name}"))
             else:
                 out.append(SS.Check("warn", "No CUDA GPU found: simulations run on the CPU, slower"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             out.append(SS.Check("warn", "Could not check the GPU"))
         try:
             from ..components import missing_required
@@ -1564,7 +1590,7 @@ class MainWindow(QMainWindow):
                                     self.show_components))
             else:
                 out.append(SS.Check("ok", "Required tools installed"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             out.append(SS.Check("warn", "Could not check the downloaded tools", "Open…", self.show_components))
         return out
 
@@ -2524,7 +2550,8 @@ class MainWindow(QMainWindow):
         if not self.pending:
             self._reserved.clear()
         self.viewport.set_scene(scene)
-        self.scene_label.setText(PRESETS[self.preset].label if self.preset in PRESETS else "untitled")
+        self.scene_label.setText(Path(self.scene_path).stem if self.scene_path
+                                 else PRESETS[self.preset].label if self.preset in PRESETS else "untitled")
         self.viewport.hidden &= set(scene.object_names())
         self.outliner.blockSignals(True)
         self.outliner.clear()
@@ -3039,7 +3066,7 @@ class MainWindow(QMainWindow):
         frame = float(self.slider.value())
         try:
             status = self.engine.node_status(frame)
-        except Exception as e:  # noqa: BLE001 - badges must never take the window down
+        except Exception as e:
             self._log("error", f"node status: {e}", {})
             return
         self.node_view.set_status(status["nodes"])
