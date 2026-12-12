@@ -21,7 +21,7 @@ PATTERN_COMMANDS = (
     "describe_pattern", "add_panel", "remove_panel", "set_panel", "duplicate_panel", "transform_panel",
     "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
-    "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel",
+    "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
 )  # fmt: skip
 
 
@@ -301,6 +301,12 @@ class PatternCommands:
         """Move outline points of a panel by offset [du, dv] metres (their curve handles move with them)."""
         return self._panel_result(garment, panel, self._pattern_edit(
             garment, f"move points of {panel}", lambda g, *_: E.move_points(g, panel, list(points), offset)))
+
+    def set_edge_length(self, garment: str, panel: str, edge: int, length: float, anchor: str = "start") -> dict:
+        """Make an edge exactly ``length`` metres long, keeping its start corner, end corner or middle
+        (``anchor``) in place; a curved edge keeps its shape and the edges beside it follow."""
+        return self._panel_result(garment, panel, self._pattern_edit(
+            garment, f"length of {panel} edge {edge}", lambda g, *_: E.set_edge_length(g, panel, edge, length, anchor)))
 
     def set_pattern_point(self, garment: str, panel: str, point: int, uv: list[float]) -> dict:
         """Put one outline point at [u, v] metres exactly."""

@@ -877,6 +877,7 @@ class MainWindow(QMainWindow):
         bl.addWidget(icon_button("zoom_all", "Frame the pattern  (Home)",
                                  lambda: (setattr(self.pattern, "auto_frame", True), self.pattern.frame_all())))
         outer.addWidget(bar)
+        outer.addWidget(self._build_pattern_numbers())
         row = QWidget()
         lay = QHBoxLayout(row)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -926,6 +927,83 @@ class MainWindow(QMainWindow):
             self.pattern_layer.blockSignals(False)
             if self.selected != garment:
                 self.select(garment)
+
+    def _build_pattern_numbers(self) -> QWidget:
+        """Exact numbers for what is picked in the pattern window: a point's U and V, an edge's length (cm)."""
+        strip = QFrame()
+        strip.setObjectName("toolbar")
+        lay = QHBoxLayout(strip)
+        lay.setContentsMargins(8, 2, 8, 2)
+        lay.setSpacing(6)
+        strip.setFixedHeight(28)
+        self.pattern_pick_label = QLabel("Pick a point (Edit Points) or an edge for exact numbers")
+        self.pattern_pick_label.setObjectName("dim")
+        lay.addWidget(self.pattern_pick_label)
+        self.pattern_numbers: dict[str, QDoubleSpinBox] = {}
+        for key, label, tip in (("u", "U", "Across the panel (cm)"), ("v", "V", "Up the panel (cm)"),
+                                ("length", "Length", "The edge's length along its curve (cm); its start stays put")):
+            box = QDoubleSpinBox()
+            box.setRange(-500.0 if key != "length" else 0.1, 500.0)
+            box.setDecimals(1)
+            box.setSuffix(" cm")
+            box.setPrefix(f"{label} ")
+            box.setToolTip(tip)
+            box.setKeyboardTracking(False)
+            box.valueChanged.connect(lambda _v, k=key: self._pattern_number(k))
+            lay.addWidget(box)
+            self.pattern_numbers[key] = box
+        lay.addStretch(1)
+        self.pattern_numbers_strip = strip  # always there, so the window never jumps while you pick
+        self.pattern.selectionChanged.connect(self._fill_pattern_numbers)
+        return strip
+
+    def _picked_pattern(self):
+        """(panel object, edge or None, point or None) picked in the pattern window."""
+        ed = self.pattern
+        g = ed.current()
+        p = next((x for x in g.panels if x.name == ed.selected_panel), None) if g is not None else None
+        if p is None:
+            return None, None, None
+        edge = ed.selected_edge[1] if ed.selected_edge and ed.selected_edge[0] == p.name else None
+        point = ed.selected_points[0] if len(ed.selected_points) == 1 and ed.tool == "points" else None
+        if point is not None and point >= len(p.outline):
+            point = None
+        if edge is not None and edge >= len(p.outline):
+            edge = None
+        return p, edge, point
+
+    def _fill_pattern_numbers(self) -> None:
+        from ..cloth.edit import edge_lengths
+
+        p, edge, point = self._picked_pattern()
+        show = {"u": point is not None, "v": point is not None, "length": edge is not None and point is None}
+        for key, box in self.pattern_numbers.items():
+            box.setVisible(show[key])
+            box.blockSignals(True)
+            if show[key]:
+                if key == "length":
+                    box.setValue(edge_lengths(p)[edge] * 100)
+                else:
+                    box.setValue(p.outline[point][0 if key == "u" else 1] * 100)
+            box.blockSignals(False)
+        if point is not None:
+            self.pattern_pick_label.setText(f"{p.name} point {point}")
+        elif edge is not None:
+            self.pattern_pick_label.setText(f"{p.name} edge {edge}")
+        else:
+            self.pattern_pick_label.setText("Pick a point (Edit Points) or an edge for exact numbers")
+
+    def _pattern_number(self, key: str) -> None:
+        p, edge, point = self._picked_pattern()
+        g = self.pattern.garment
+        if p is None or not g:
+            return
+        if key in ("u", "v") and point is not None:
+            uv = [self.pattern_numbers["u"].value() / 100, self.pattern_numbers["v"].value() / 100]
+            self.send("set_pattern_point", garment=g, panel=p.name, point=point, uv=uv)
+        elif key == "length" and edge is not None:
+            self.send("set_edge_length", garment=g, panel=p.name, edge=edge,
+                      length=self.pattern_numbers["length"].value() / 100)  # fmt: skip
 
     def _set_pattern_layer(self, value: int) -> None:
         g, panel = self.pattern.garment, self.pattern.selected_panel

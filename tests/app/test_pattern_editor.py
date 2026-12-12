@@ -325,3 +325,27 @@ def test_panel_layer_from_the_bar_and_garment_thickness_in_properties(app, windo
     w.send("set_param", name="tunic", param="contact_offset", value=0.0008)
     settle(app, w)
     assert garment(w).contact_offset == pytest.approx(0.0008)
+
+
+def test_number_fields_set_a_point_and_an_edge_length_exactly(app, window):
+    from orrunfx.cloth.edit import edge_lengths
+
+    w = window
+    ed = w.pattern
+    ed.set_tool("select")
+    QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, panel_point(w, "front", 0.3, 0.0))  # the hem, edge 0
+    assert ed.selected_edge == ("front", 0)
+    box = w.pattern_numbers["length"]
+    assert box.isVisible() and box.value() == pytest.approx(60.0)
+    box.setValue(52.0)
+    settle(app, w)
+    assert edge_lengths(garment(w).panels[0])[0] == pytest.approx(0.52)
+    ed.set_tool("points")
+    QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, panel_point(w, "front", 0.0, 0.0))
+    assert ed.selected_points == [0]
+    assert w.pattern_numbers["u"].isVisible() and not box.isVisible()
+    w.pattern_numbers["v"].setValue(-3.0)
+    settle(app, w)
+    assert garment(w).panels[0].outline[0] == pytest.approx((0.0, -0.03))
+    QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, ed.to_screen(5.0, 5.0).toPoint())  # empty space
+    assert not any(b.isVisible() for b in w.pattern_numbers.values())

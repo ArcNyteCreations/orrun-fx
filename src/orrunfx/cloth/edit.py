@@ -200,6 +200,37 @@ def move_points(garment, panel: str, points: list[int], offset) -> list[str]:
     return []
 
 
+def set_edge_length(garment, panel: str, edge: int, length: float, anchor: str = "start") -> list[str]:
+    """Make an edge ``length`` metres long by scaling it about its start corner, its end corner or its
+    middle (``anchor``): the other corner (or both) slides along the edge's line and a curved edge keeps its
+    shape. The edges next to it stretch to follow."""
+    p = garment.panels[panel_index(garment, panel)]
+    n = len(p.outline)
+    if not isinstance(edge, int) or isinstance(edge, bool) or not 0 <= edge < n:
+        raise EditError(f"{panel} has edges 0 to {n - 1}")
+    if anchor not in ("start", "end", "middle"):
+        raise EditError('anchor is "start", "end" or "middle"')
+    if not (isinstance(length, int | float) and math.isfinite(length) and length > 1e-4):
+        raise EditError("length must be a positive number of metres")
+    old = edge_lengths(p)[edge]
+    f = float(length) / max(old, 1e-12)
+    a, b = np.asarray(p.outline[edge], float), np.asarray(p.outline[(edge + 1) % n], float)
+    c = {"start": a, "end": b, "middle": (a + b) / 2}[anchor]
+    rows = _curve_rows(p)
+    handles = rows.get(edge)
+    for i, q in ((edge, a), ((edge + 1) % n, b)):
+        d = c + f * (q - c) - q
+        if np.linalg.norm(d) > 1e-12:
+            move_points(garment, panel, [i], (float(d[0]), float(d[1])))
+    if handles is not None:
+        h = np.asarray(handles, float).reshape(2, 2)
+        h = c + f * (h - c)
+        rows = _curve_rows(p)
+        rows[edge] = (float(h[0, 0]), float(h[0, 1]), float(h[1, 0]), float(h[1, 1]))
+        _set_curves(p, rows)
+    return []
+
+
 def set_point(garment, panel: str, point: int, uv) -> list[str]:
     """Put one corner at (u, v) exactly (numeric entry)."""
     p = garment.panels[panel_index(garment, panel)]

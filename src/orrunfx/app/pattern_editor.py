@@ -66,6 +66,7 @@ class PatternEditor(QWidget):
     panelSelected = Signal(str, str)  # garment, panel ("" for none)
     message = Signal(str)  # a short notice for the status bar
     toolChanged = Signal(str)
+    selectionChanged = Signal()  # picked panel, edge or points may have changed
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -109,6 +110,7 @@ class PatternEditor(QWidget):
         if not self._framed and g is not None and self.width() > 50:
             self.frame_all()
         self.update()
+        self.selectionChanged.emit()
 
     def garment_names(self) -> list[str]:
         return [g.name for g in self.scene.garments] if self.scene is not None else []
@@ -472,7 +474,10 @@ class PatternEditor(QWidget):
                     Qt.Key_Return, Qt.Key_Enter):  # fmt: skip
                 e.accept()
                 return True
-        return super().event(e)
+        done = super().event(e)
+        if e.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.KeyPress):
+            self.selectionChanged.emit()  # the window's number fields follow what is picked
+        return done
 
     def keyPressEvent(self, e):
         k = e.key()
