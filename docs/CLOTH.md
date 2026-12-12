@@ -324,5 +324,6 @@ ZOZO still makes the final cloth. See [NEURAL_CLOTH.md](NEURAL_CLOTH.md).
    `cloth_zozo.stitch_stiffness`: with the default stitch, canvas crotch seams stayed 3.5 cm open). The belt's leather takes its load at the buckle ties (local
    stretch up to about 10 %) until outfit belts are threaded through their buckles (frames are built; the belt builder does not use them yet); images go through an agent that writes the spec
    (no local image-to-pattern model yet).
-9. **ZOZO limits for now:** one material per garment (the first panel's), colliders must be keyframed (no two-way
+9. **ZOZO limits for now:** a garment that mixes fabrics gets one stitch stiffness for all its seams (the stiffest
+   fabric's); each panel otherwise keeps its own fabric (ZOZO spatial parameters). Colliders must be keyframed (no two-way
    coupling with simulated rigid bodies), and one ZOZO simulation per machine at a time.
