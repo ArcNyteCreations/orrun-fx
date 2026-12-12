@@ -511,16 +511,52 @@ def seam_report(garment) -> list[dict]:
     return out
 
 
+def along(poly, shares) -> np.ndarray:
+    """Points at arc-length ``shares`` (0 = first point, 1 = last) along a 2D or 3D polyline."""
+    poly = np.asarray(poly, float)
+    seg = np.linalg.norm(np.diff(poly, axis=0), axis=1)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    t = np.clip(np.asarray(shares, float), 0.0, 1.0) * cum[-1]
+    return np.stack([np.interp(t, cum, poly[:, k]) for k in range(poly.shape[1])], 1)
+
+
+def seam_rungs(poly_a, poly_b, reverse: bool, count: int = 7) -> np.ndarray:
+    """The thread lines of a seam, as a pattern maker draws them: ``count`` rungs (count, 2, dim) joining the
+    points of edge a and edge b that sewing brings together, at equal shares along each. With ``reverse``
+    a's start meets b's end. Rungs that cross each other mean the seam is twisted."""
+    t = (np.arange(count) + 0.5) / count
+    a = along(poly_a, t)
+    b = along(poly_b, 1.0 - t if reverse else t)
+    return np.stack([a, b], 1)
+
+
 # -- whole-panel transforms ------------------------------------------------------------
-def transform_panel(garment, panel: str, matrix, about=(0.0, 0.0)) -> list[str]:
+def recentre_panel(garment, panel: str) -> float:
+    """Slide a panel's pattern so the middle of its width sits at u = 0 (where a wrapped panel touches its
+    cylinder), keeping its place in the 2D window. The cloth is unchanged. Returns the panel's middle v."""
+    p = garment.panels[panel_index(garment, panel)]
+    poly = PT.outline_polygon(p.outline, p.curves)
+    lo, hi = poly.min(0), poly.max(0)
+    du = -float(lo[0] + hi[0]) / 2
+    if abs(du) > 1e-12:
+        transform_panel(garment, panel, np.eye(2), offset=(du, 0.0))
+        if p.layout is not None:
+            p.layout = (float(p.layout[0]) - du, float(p.layout[1]))
+    return float(lo[1] + hi[1]) / 2
+
+
+
+def transform_panel(garment, panel: str, matrix, about=(0.0, 0.0), offset=(0.0, 0.0)) -> list[str]:
     """Apply a 2x2 matrix to everything drawn in the panel (outline, handles, holes, folds, inner darts)
-    about a point. A mirror (negative determinant) reverses the outline's order to keep its winding."""
+    about a point, then move it by ``offset``. A mirror (negative determinant) reverses the outline's order
+    to keep its winding."""
     p = garment.panels[panel_index(garment, panel)]
     M = np.asarray(matrix, float).reshape(2, 2)
     c = np.asarray(_uv(about, "about"))
+    o = np.asarray(_uv(offset, "offset"))
 
     def tr(u, v):
-        q = M @ (np.array([u, v]) - c) + c
+        q = M @ (np.array([u, v]) - c) + c + o
         return float(q[0]), float(q[1])
 
     rows = _curve_rows(p)

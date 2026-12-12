@@ -530,7 +530,7 @@ def a_pattern(r, w):
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -552,6 +552,14 @@ def a_pattern(r, w):
             w._set_pattern_fabric()
         elif op == "mirror":
             w._mirror_pattern_panel()
+        elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
+            w.pattern_place.setChecked(r.random() < 0.7)
+            w._fill_place_menu()
+            acts = [a for m in w.pattern_place_menu.actions() if m.menu() for a in m.menu().actions()]
+            if acts and r.random() < 0.5:
+                r.choice(acts).trigger()
+            else:
+                QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, rand_point(r, w.viewport))
         pump(QApplication.instance(), 0.01)
     settle(QApplication.instance(), w)
     for g in list(w.engine.scene.garments):

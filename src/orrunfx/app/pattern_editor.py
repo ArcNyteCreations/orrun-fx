@@ -23,8 +23,8 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..cloth import pattern as PT
-from ..cloth.edit import layouts
-from .cloth_view import fabric_rgb
+from ..cloth.edit import along, layouts, seam_rungs
+from .cloth_view import SEAM_COLOURS, fabric_rgb
 from .theme import TOKENS
 
 # tool id, icon, label, key, hint
@@ -45,8 +45,7 @@ TOOLS = (
 TOOL_IDS = tuple(t[0] for t in TOOLS)
 
 # seam colours: distinct hues that read on the dark window and on every fabric fill
-SEAM_COLOURS = ("#ffb347", "#5fd4b4", "#f59ac8", "#7fb2ff", "#c9e265", "#ff7f6e", "#b78cff", "#4cd2e6",
-                "#ffd94d", "#9be3a7", "#ff9fd0", "#9fb4ff")  # fmt: skip
+RUNGS = 7  # thread lines drawn across each seam
 PICK_PX = 7.0  # how close the cursor must be to an edge or point to pick it
 
 
@@ -731,7 +730,9 @@ class PatternEditor(QWidget):
         f.setPointSizeF(8.0)
         p.setFont(f)
         p.setPen(QColor(TOKENS["text.dim"]))
-        p.drawText(QRectF(s.x() - 90, s.y() - 1, 180, 14), Qt.AlignCenter, panel.material)
+        layer = panel.layer if getattr(panel, "layer", None) is not None else getattr(g, "layer", 0)
+        sub = panel.material + (f"  ·  layer {layer}" if layer else "")
+        p.drawText(QRectF(s.x() - 90, s.y() - 1, 180, 14), Qt.AlignCenter, sub)
 
     def _draw_seams(self, p: QPainter, g) -> None:
         from ..cloth.edit import seam_report
@@ -755,11 +756,19 @@ class PatternEditor(QWidget):
                 q = poly[0] if start else poly[-1]
                 p.setBrush(col)
                 p.drawEllipse(self.to_screen(*q), 3.2, 3.2)
-            ma, mb = ea[len(ea) // 2] if len(ea) > 2 else ea.mean(0), eb[len(eb) // 2] if len(eb) > 2 else eb.mean(0)
+            # thread lines: rungs joining the points that sewing brings together, so a twist shows as a cross
             twisted = report.get(i, {}).get("status") == "twisted?"
-            pen = QPen(QColor(TOKENS["state.error"]) if twisted else col, 1.4 if not sel else 2.2, Qt.DashLine)
-            p.setPen(pen)
-            p.drawLine(self.to_screen(*ma), self.to_screen(*mb))
+            rungs = seam_rungs(ea, eb, s.reverse, RUNGS)
+            line = QColor(TOKENS["state.error"]) if twisted else QColor(col)
+            line.setAlpha(255 if sel or twisted else 110)  # quiet until picked, so panels stay readable
+            p.setPen(QPen(line, 2.0 if sel else 1.0, Qt.DashLine if not sel else Qt.SolidLine))
+            for ra, rb in rungs:
+                p.drawLine(self.to_screen(*ra), self.to_screen(*rb))
+            # arrows along both edges in the direction the thread runs (b's run backwards when reversed)
+            p.setPen(QPen(col.lighter(140), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            for poly, back in ((ea, False), (eb, s.reverse)):
+                self._draw_arrows(p, poly[::-1] if back else poly)
+            ma, mb = rungs[len(rungs) // 2]
             m = (ma + mb) / 2
             sm = self.to_screen(*m)
             p.setPen(QColor(TOKENS["text.hi"]))
@@ -767,6 +776,23 @@ class PatternEditor(QWidget):
             r = QRectF(sm.x() - 9, sm.y() - 8, 18, 16)
             p.drawRoundedRect(r, 4, 4)
             p.drawText(r, Qt.AlignCenter, str(i))
+
+    def _draw_arrows(self, p: QPainter, poly) -> None:
+        """Small chevrons along an edge, pointing the way it runs."""
+        pts = along(poly, (0.3, 0.7))
+        ahead = along(poly, (0.32, 0.72))
+        for a, b in zip(pts, ahead, strict=True):
+            sa, sb = self.to_screen(*a), self.to_screen(*b)
+            d = np.array([sb.x() - sa.x(), sb.y() - sa.y()])
+            n = np.linalg.norm(d)
+            if n < 1e-6:
+                continue
+            d /= n
+            side = np.array([-d[1], d[0]])
+            tip = np.array([sa.x(), sa.y()]) + d * 4
+            for k in (1, -1):
+                q = tip - d * 7 + side * 4.5 * k
+                p.drawLine(QPointF(*tip), QPointF(*q))
 
     def _draw_handles(self, p: QPainter, panel) -> None:
         pts = self._outline(panel)

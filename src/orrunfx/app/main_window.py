@@ -115,9 +115,14 @@ TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("move", "empty_arrows", "Move  (G): drag an object's start position; Shift moves up and down"),
          ("add", "add", "Add box  (Shift+A): click the floor to drop a box"))
 # Labels for parameters that have no ParamSpec yet (an imported character's body)
-FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose"}
+FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose", "layer": "Layer",
+                   "contact_offset": "Thickness"}  # fmt: skip
 FALLBACK_HELP = {"hold": "Seconds the body keeps its first pose before the shot plays (dressing sews in that time)",
-                 "friction": "How much cloth grips the body (0 slides, 1 sticks)"}
+                 "friction": "How much cloth grips the body (0 slides, 1 sticks)",
+                 "layer": "0 lies next to the body, higher layers outside: at the start each layer is pushed clear "
+                          "of the ones under it; while simulating every garment simply rests on what it touches",
+                 "contact_offset": "How thick the cloth is to other cloth and the body [m]: 0.0005 to 0.001 lets "
+                                   "silk lie flush on what is under it"}  # fmt: skip
 SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_grid", "gas": "force_force",
                "cloth": "mod_cloth", "anim": "mesh_cube"}
 # Object properties grouped into panels, as Blender groups Transform, Physics...
@@ -142,8 +147,8 @@ PANELS = {
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
-    "garment": (("Sewing", ("resolution", "sew_time")), ("Shrinkage", ("shrink_weft", "shrink_warp")),
-                ("Pressure", ("pressure",))),
+    "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")),
+                ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
 OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object
 
@@ -845,10 +850,30 @@ class MainWindow(QMainWindow):
         for combo in (self.pattern_garment, self.pattern_fabric):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(6)
+        self.pattern_layer = QSpinBox()
+        self.pattern_layer.setRange(-1, 20)
+        self.pattern_layer.setSpecialValueText("Layer: garment's")
+        self.pattern_layer.setPrefix("Layer ")
+        self.pattern_layer.setToolTip("Layer of the selected panel: 0 next to the body, higher outside (a patch "
+                                      "pocket over a front). The lowest value uses the garment's layer")
+        self.pattern_layer.setEnabled(False)
+        self.pattern_layer.valueChanged.connect(self._set_pattern_layer)
         bl.addWidget(self.pattern_garment, 1)
         bl.addWidget(self.pattern_fabric, 1)
+        bl.addWidget(self.pattern_layer)
         bl.addWidget(icon_button("mod_mirror", "Mirror the selected panel: a linked left/right copy",
                                  self._mirror_pattern_panel))  # fmt: skip
+        # place on body: shows the arrangement points in 3D (click one to put the selected panel there);
+        # the arrow lists them by body part
+        self.pattern_place = icon_button(
+            "mod_shrinkwrap", "Place on body: show the arrangement points in the 3D view, then click one to put "
+            "the selected panel there, wrapped around the body. The arrow lists every point", checkable=True)
+        self.pattern_place.setPopupMode(QToolButton.MenuButtonPopup)
+        self.pattern_place_menu = QMenu(self.pattern_place)
+        self.pattern_place_menu.aboutToShow.connect(self._fill_place_menu)
+        self.pattern_place.setMenu(self.pattern_place_menu)
+        self.pattern_place.toggled.connect(self._show_arrange_points)
+        bl.addWidget(self.pattern_place)
         bl.addWidget(icon_button("zoom_all", "Frame the pattern  (Home)",
                                  lambda: (setattr(self.pattern, "auto_frame", True), self.pattern.frame_all())))
         outer.addWidget(bar)
@@ -890,17 +915,73 @@ class MainWindow(QMainWindow):
         g = next((x for x in self.engine.scene.garments if x.name == garment), None)
         p = next((x for x in g.panels if x.name == panel), None) if g is not None else None
         self.pattern_fabric.setEnabled(p is not None)
+        self.pattern_layer.setEnabled(p is not None)
         if p is not None:
             self.pattern_fabric.blockSignals(True)
             self.pattern_fabric.setCurrentText(p.material)
             self.pattern_fabric.blockSignals(False)
+            self.pattern_layer.blockSignals(True)
+            layer = getattr(p, "layer", None)
+            self.pattern_layer.setValue(-1 if layer is None else int(layer))
+            self.pattern_layer.blockSignals(False)
             if self.selected != garment:
                 self.select(garment)
+
+    def _set_pattern_layer(self, value: int) -> None:
+        g, panel = self.pattern.garment, self.pattern.selected_panel
+        if g and panel:
+            self.send("set_panel", garment=g, panel=panel, layer=int(value))
 
     def _set_pattern_fabric(self, _index: int = 0) -> None:
         g, panel = self.pattern.garment, self.pattern.selected_panel
         if g and panel:
             self.send("set_panel", garment=g, panel=panel, material=self.pattern_fabric.currentText())
+
+    def _arrange_points(self) -> list[dict]:
+        """Arrangement points on the scene's body as it starts (cloth.arrange), [] when there is none."""
+        from ..cloth import arrange as A
+
+        chars = {n: c["mesh"]["points"] for n, c in self.viewport.characters().items() if c.get("mesh")}
+        try:
+            pts, _, _ = A.body_points(self.engine.scene, None, chars)
+            return A.arrangement_points(A.regions(pts)) if len(pts) else []
+        except Exception:  # noqa: BLE001 - a body that cannot be read offers no points
+            return []
+
+    def _show_arrange_points(self, on: bool) -> None:
+        pts = self._arrange_points() if on else []
+        if on and not pts:
+            self.notice("No body to place panels on: add a character, a mesh collider or animated boxes")
+        self.viewport.arrange_points = pts
+        self.viewport.update()
+
+    def _place_panel(self, point: str) -> None:
+        g, panel = self.pattern.garment, self.pattern.selected_panel
+        if not (g and panel):
+            self.notice("Select a panel in the pattern window first, then click where it goes on the body")
+            return
+        self.send("arrange_panel", garment=g, panel=panel, point=point)
+
+    def _fill_place_menu(self) -> None:
+        from ..cloth.arrange import REGION_LABELS
+
+        menu = self.pattern_place_menu
+        menu.clear()
+        pts = self._arrange_points()
+        if not pts:
+            menu.addAction("No body in the scene").setEnabled(False)
+            return
+        have = bool(self.pattern.garment and self.pattern.selected_panel)
+        if not have:
+            menu.addAction("Select a panel first").setEnabled(False)
+        subs: dict[str, QMenu] = {}
+        for pt in pts:
+            sub = subs.get(pt["region"])
+            if sub is None:
+                sub = subs[pt["region"]] = menu.addMenu(REGION_LABELS.get(pt["region"], pt["region"]))
+            act = sub.addAction(pt["label"])
+            act.setEnabled(have)
+            act.triggered.connect(lambda _=False, n=pt["name"]: self._place_panel(n))
 
     def _mirror_pattern_panel(self) -> None:
         g, panel = self.pattern.garment, self.pattern.selected_panel
@@ -927,6 +1008,8 @@ class MainWindow(QMainWindow):
             self.pattern_garment.setCurrentText(self.pattern.garment)
         self.pattern_garment.blockSignals(False)
         self._on_pattern_panel(self.pattern.garment or "", self.pattern.selected_panel or "")
+        if self.pattern_place.isChecked():  # the body may have moved or changed
+            self.viewport.arrange_points = self._arrange_points()
 
     def _build_viewport_area(self) -> QWidget:
         area = Area("view3d", "Viewport")
@@ -1004,6 +1087,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_pick = self._on_pick
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
+        self.viewport.on_arrange = self._place_panel
         return area
 
     def _build_toolbar(self) -> QWidget:
