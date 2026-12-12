@@ -270,6 +270,7 @@ class MainWindow(QMainWindow):
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
+        self.wedge_run = None  # the wedge running now (app/wedge.py), if any
         self.workspace = "Layout"
         self._workspace_states: dict[str, object] = {}
         self.settings = settings
@@ -1593,7 +1594,7 @@ class MainWindow(QMainWindow):
             self.notice(message)
 
     def escape(self) -> None:
-        if getattr(self, "wedge_run", None) is not None:
+        if self.wedge_run is not None:
             self.wedge_run.cancel()
             return
         if self.start_screen is not None and self.start_screen.isVisible():
@@ -2988,7 +2989,7 @@ class MainWindow(QMainWindow):
     def _add_wedge_action(self, m: QMenu, owner: str, key: str, axis, spin) -> None:
         a = m.addAction(icon("render_animation"), "Wedge…", lambda: self.ask_wedge(owner, key, axis, spin))
         a.setToolTip("Cook the shot at several values of this field and compare them side by side")
-        a.setEnabled(not self.busy and getattr(self, "wedge_run", None) is None)
+        a.setEnabled(not self.busy and self.wedge_run is None)
 
     def ask_wedge(self, owner: str, key: str, axis, spin) -> None:
         from . import wedge as WG
