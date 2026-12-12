@@ -1039,14 +1039,22 @@ class Engine(SoundCommands, AudioCommands, CharacterCommands, VisionCommands, He
                 "bytes": out.stat().st_size}
 
     @_guarded(mutates=False)
-    def export_gas_sequence(self, folder: str, end: int, every: int = 1) -> dict:
-        """Step on to frame ``end`` and write every ``every``-th frame as ``gas_####.vdb`` in ``folder``, plus
+    def export_gas_sequence(self, folder: str, end: int, every: int = 1, frames: list[int] | None = None) -> dict:
+        """Step on to frame ``end`` and write every ``every``-th frame (or only the listed ``frames``) as
+        ``gas_####.vdb`` in ``folder``, plus
         ``pyro.json`` (domain box, air temperature, fps, the files): the input for ``orrunfx-blender`` (pass the
         folder), which shades it with flame and soot in Cycles. Starts from the current frame."""
         import json
 
         _check(V.check_int, end, "end", 1, 10**6)
         _check(V.check_int, every, "every", 1, 10**4)
+        wanted = None
+        if frames is not None:
+            if not isinstance(frames, (list, tuple)) or not frames:
+                raise CommandError("frames must be a non-empty list of frame numbers")
+            for f in frames:
+                _check(V.check_int, f, "frames", 1, end)
+            wanted = set(frames)
         sim = self._ensure_sim()
         gas = sim.solvers.get("gas")
         if gas is None:
@@ -1062,7 +1070,7 @@ class Engine(SoundCommands, AudioCommands, CharacterCommands, VisionCommands, He
             while sim.frame < end:
                 self.step(frames=1)
                 sim = self.sim
-                if sim.frame % every == 0 or sim.frame == end:
+                if (sim.frame in wanted) if wanted is not None else (sim.frame % every == 0 or sim.frame == end):
                     p = sim.solvers["gas"].write_vdb(out / f"gas_{sim.frame:04d}.vdb")
                     files.append({"frame": sim.frame, "file": p.name})
             d = self.scene.gas_domains[0]

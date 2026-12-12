@@ -165,3 +165,8 @@ def test_gas_sequence_for_blender(engine, tmp_path):
     assert {"flame", "temperature"} <= set(read_vdb(tmp_path / "gas" / "gas_0006.vdb"))
     with pytest.raises(CommandError, match="after the current frame"):
         engine.export_gas_sequence(folder=str(tmp_path / "gas"), end=6)
+    r = engine.export_gas_sequence(folder=str(tmp_path / "picked"), end=10, frames=[7, 9])
+    assert r["frames"] == [7, 9]
+    assert sorted(p.name for p in (tmp_path / "picked").glob("*.vdb")) == ["gas_0007.vdb", "gas_0009.vdb"]
+    with pytest.raises(CommandError, match="frames"):
+        engine.export_gas_sequence(folder=str(tmp_path / "bad"), end=12, frames=[20])
