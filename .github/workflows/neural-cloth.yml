@@ -43,6 +43,10 @@ on:
       minutes:
         description: Hard pod deadline in minutes (pod runs only)
         default: "600"
+      local_only:
+        description: Only the local 4090; wait in its queue when it is busy (never a pod)
+        type: boolean
+        default: false
       force_cloud:
         description: Skip the local GPU and use RunPod
         type: boolean
@@ -80,13 +84,15 @@ jobs:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
           FORCE_CLOUD: ${{ inputs.force_cloud }}
+          LOCAL_ONLY: ${{ inputs.local_only }}
           GH_ACTIONS_TOKEN: ${{ github.token }}
           PYTHONPATH: src
         run: |
           if [ -z "$GH_RUNNER_PAT" ]; then
             echo "::error::needs the GH_RUNNER_PAT repository secret (see docs/CLOUD_GPU.md)"; exit 1
           fi
-          if [ "$FORCE_CLOUD" = "true" ]; then target=cloud
+          if [ "$LOCAL_ONLY" = "true" ]; then target=local
+          elif [ "$FORCE_CLOUD" = "true" ]; then target=cloud
           else target=$(python -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label local-gpu --kind short); fi
           if [ "$target" = "cloud" ] && [ -z "$RUNPOD_API_KEY" ]; then target=none; fi
           echo "target=$target" >> "$GITHUB_OUTPUT"
