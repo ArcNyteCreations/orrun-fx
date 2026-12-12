@@ -13,7 +13,7 @@ Digital Asset. Use it to share a setup between shots and people, or to tidy a bi
 - The asset appears under **Assets** in the Add menu, and is saved to the asset library
   (`%LOCALAPPDATA%\orrun-fx\assets` on Windows, `~/.local/share/orrun-fx/assets` on Linux, or
   `ORRUNFX_ASSET_DIR`) as `<name>-v<version>.orrunasset`.
-- **Unpack asset** puts the inner nodes back, with the asset node's values on them. Edit, then package again
+- **Unpack Asset** puts the inner nodes back, with the asset node's values on them. Edit, then package again
   under the same name: that saves **version 2**. Asset nodes made from version 1 keep version 1 (an amber `v1`
   badge and an Upgrade button), so finished shots never change by surprise. Upgrading keeps promoted values
   whose names match.

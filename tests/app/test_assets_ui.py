@@ -55,7 +55,7 @@ def test_package_add_and_unpack(app, tmp_path, monkeypatch):
     assert "Lift up" in [a.text() for a in w.node_view.add_menu().actions()]
     assert (tmp_path / "lift_up-v1.orrunasset").is_file()
     w.node_view.select_node(asset)
-    assert "Unpack asset" in [a.text() for a in w.node_view.add_menu().actions()]
+    assert "Unpack Asset" in [a.text() for a in w.node_view.add_menu().actions()]
     w.node_view.unpackRequested.emit(asset)
     wait(app, lambda: not w.busy)
     assert "lift" in e.scene.graph["nodes"] and asset not in e.scene.graph["nodes"]

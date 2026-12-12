@@ -542,11 +542,11 @@ class NodeView(QGraphicsView):
         sel = self.selected_nodes()
         if sel:
             m.addSection("Selection")
-            a = m.addAction(f"Package {len(sel)} node{'s' if len(sel) > 1 else ''} as an asset…",
+            a = m.addAction(f"Package {len(sel)} node{'s' if len(sel) > 1 else ''} as an Asset…",
                             lambda: self.assetRequested.emit(list(sel)))
             a.setToolTip("One reusable node with its own parameters, saved to the asset library")
             if len(sel) == 1 and str(self.items_by_id[sel[0]].node.get("type", "")).startswith("asset."):
-                m.addAction("Unpack asset", lambda: self.unpackRequested.emit(sel[0]))
+                m.addAction("Unpack Asset", lambda: self.unpackRequested.emit(sel[0]))
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
