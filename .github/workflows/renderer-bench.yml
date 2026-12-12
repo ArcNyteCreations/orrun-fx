@@ -102,7 +102,7 @@ jobs:
           IMAGE=$(python -m orrunfx.cloud.runpod pick-image)
           GPU=$(python -m orrunfx.cloud.runpod pick-gpu --est-minutes 20)
           POD_ID=$(python -m orrunfx.cloud.runpod start-runner \
-            --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --gpu "$GPU" --minutes 50 --image "$IMAGE")
+            --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --wait-online 300 --gpu "$GPU" --minutes 50 --image "$IMAGE")
           echo "Started pod $POD_ID ($GPU, $IMAGE)"
       - if: steps.pick.outputs.target == 'cloud'
         env:
