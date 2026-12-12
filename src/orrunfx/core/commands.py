@@ -1424,6 +1424,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
                 return preview_geometry(value)
             except G.GraphError as e:
                 raise CommandError(str(e)) from None
+        if value is None:  # a bypassed node with nothing wired in (e.g. a field node): no geometry
+            return Geometry()
         return bundle_to_geometry(value)
 
     @_guarded(mutates=False)

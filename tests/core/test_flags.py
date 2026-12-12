@@ -148,3 +148,14 @@ def test_thick_lines_clip_at_the_camera():
     across = np.array([[0, 0, 1], [0, 0, -2]], float)
     t = O.thick_line_tris(vp, across, 4, 100, 100)
     assert len(t) == 6 and np.isfinite(t).all()
+
+
+def test_a_bypassed_unwired_field_node_shows_no_geometry():
+    """UI monkey seed 2: a bypassed field node with nothing wired in passes None on; showing it (as a
+    template) must give empty geometry, not crash."""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_curve", "fc")
+    e.set_node_flag("fc", "bypass", True)
+    assert e.geometry("fc").count("point") == 0
