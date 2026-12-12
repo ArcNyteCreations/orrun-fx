@@ -19,6 +19,7 @@ from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPoly
 from PySide6.QtWidgets import QLabel, QWidget
 
 from . import character_view as CV
+from . import cloth_view as ClothV
 from .theme import TOKENS
 
 # Unit cube corners and faces (outward normals), for drawing boxes.
@@ -107,6 +108,8 @@ class ViewportControls:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
+        self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
+        self.setAcceptDrops(True)
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
         self._tool_drag = None
         self.show_grid = True
@@ -114,6 +117,7 @@ class ViewportControls:
         self.show_particles = True
         self.show_bodies = True
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
+        self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
         self.character_show = "mesh"  # mesh, surfels or compare (two views side by side, one camera)
         self._compare_labels: list[QLabel] = []
         # how the scene is shaded (Z pie, header buttons): lit (film look), solid (fast studio light) or debug
@@ -201,12 +205,17 @@ class ViewportControls:
     def character_bounds(self):
         return CV.bounds(self.characters())
 
+    def cloth(self) -> dict:
+        snap = self.snapshot
+        cloth = snap.cloth if snap is not None and getattr(snap, "cloth", None) else {}
+        return {n: c for n, c in cloth.items() if n not in self.hidden}
+
     def set_display(self, what: str, on: bool) -> None:
         setattr(self, f"show_{what}", bool(on))
         self.update()
 
     def frame_all(self) -> None:
-        """Frame the tank, the objects and the characters together."""
+        """Frame the tank, the objects, the characters and the displayed geometry together."""
         if self.scene is None:
             return
         lo, hi = [], []
@@ -219,9 +228,17 @@ class ViewportControls:
             lo.append(np.min(pts, 0) - 0.1)
             hi.append(np.max(pts, 0) + 0.1)
         cb = self.character_bounds()
+        clb = ClothV.bounds(self.cloth())
+        if clb is not None:
+            lo.append(np.asarray(clb[0], float) - 0.1)
+            hi.append(np.asarray(clb[1], float) + 0.1)
         if cb is not None:
             lo.append(np.asarray(cb[0], float) - 0.05)
             hi.append(np.asarray(cb[1], float) + 0.05)
+        shown = getattr(self, "overlay_display", None)  # the displayed node's geometry (a groom, a mesh)
+        if shown is not None and len(shown.points):
+            lo.append(shown.points.min(0).astype(float))
+            hi.append(shown.points.max(0).astype(float))
         if lo:
             self.camera.frame(np.min(lo, 0), np.max(hi, 0))
         self.update()
@@ -321,16 +338,45 @@ class ViewportControls:
             self.camera.target += (-d.x() * r + d.y() * u) * k
         self.update()
 
+    def floor_point(self, pos):
+        """Where a screen point lands on the tank floor, lifted to drop height (None if it misses)."""
+        from .picking import ray_plane_z
+
+        if self.scene is None:
+            return None
+        o, d = self._ray(pos)
+        floor = self.scene.tank.lo[2] if self.scene.tank is not None else 0.0
+        hit = ray_plane_z(o, d, floor)
+        if hit is None:
+            return None
+        top = self.scene.tank.hi[2] if self.scene.tank is not None else floor + 1.0
+        return [float(hit[0]), float(hit[1]), float(floor + 0.85 * (top - floor))]
+
+    def dragEnterEvent(self, e):
+        from .shelf import MIME
+
+        if e.mimeData().hasFormat(MIME):
+            e.acceptProposedAction()
+
+    dragMoveEvent = dragEnterEvent
+
+    def dropEvent(self, e):
+        from .shelf import MIME
+
+        if not e.mimeData().hasFormat(MIME) or self.on_drop is None:
+            return
+        key = bytes(e.mimeData().data(MIME)).decode()
+        self.on_drop(key, self.floor_point(e.position()))
+        e.acceptProposedAction()
+
     def _tool_press(self, e):
         from .picking import pick, ray_plane_z
 
         o, d = self._ray(e.position())
         if self.tool == "add":
-            floor = self.scene.tank.lo[2] if self.scene.tank is not None else 0.0
-            hit = ray_plane_z(o, d, floor)
-            if hit is not None and self.on_add:
-                top = self.scene.tank.hi[2] if self.scene.tank is not None else floor + 1.0
-                self.on_add([float(hit[0]), float(hit[1]), float(floor + 0.85 * (top - floor))])
+            at = self.floor_point(e.position())
+            if at is not None and self.on_add:
+                self.on_add(at)
             return
         name = pick(self.scene, self.snapshot, o, d, self.hidden)
         if self.on_pick:
@@ -505,6 +551,23 @@ class Viewport(ViewportControls, QWidget):
         snap = self.snapshot
         eye = self.camera.eye()
         fwd = self.camera.basis()[0]
+        for name, c in self.cloth().items():  # cloth: both sides lit, each panel in its fabric's colour (kind 5)
+            pts3, tris = c["points"], c["triangles"]
+            xy, z = self.camera.project(pts3, w, h)
+            a, b, cc = pts3[tris[:, 0]], pts3[tris[:, 1]], pts3[tris[:, 2]]
+            n = np.cross(b - a, cc - a)
+            nn = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+            centre = (a + b + cc) / 3
+            flip = np.einsum("ij,ij->i", nn, eye - centre) < 0
+            nn[flip] *= -1
+            shade = 0.35 + 0.65 * np.clip(nn @ _LIGHT, 0, 1)
+            depth = (centre - eye) @ fwd
+            visible = (z[tris] > 0.01).all(1)
+            for panel, fabric, ids in c["panels"]:
+                rgb = ClothV.shade_rgb(fabric)
+                hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
+                for t in ids[visible[ids]]:
+                    items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))
         for name, c in self.characters().items():  # characters: triangles (kind 2) or surfels (kind 3)
             ghost = "surfels" in what and not c.get("surfels")  # no surfels yet: a dim mesh stands in
             if ("mesh" in what or ghost) and c.get("mesh"):
@@ -534,6 +597,13 @@ class Viewport(ViewportControls, QWidget):
             sp = snap.speeds if snap.speeds is not None else np.zeros(len(pts))
             for i in range(len(pts)):
                 items.append((z[i], 0, (pts[i], z[i], sp[i])))
+        gas_hidden = self.scene is not None and any(d.name in self.hidden for d in getattr(self.scene, "gas_domains", ()))
+        if self.show_particles and not gas_hidden and snap is not None and snap.gas_points is not None \
+                and len(snap.gas_points):
+            stride = -(-len(snap.gas_points) // 6000)  # QPainter dots are slow: a thinner preview here
+            gp, gz = self.camera.project(snap.gas_points, w, h)
+            for i in range(0, len(gp), stride):
+                items.append((gz[i], 4, (gp[i], gz[i], snap.gas_density[i], snap.gas_heat[i])))
         if not self.show_bodies:
             pass
         elif snap is not None and snap.bodies is not None and self.scene is not None:
@@ -575,6 +645,15 @@ class Viewport(ViewportControls, QWidget):
                 )
                 p.setBrush(col)
                 p.drawEllipse(QPointF(*xy), r, r)
+            elif kind == 5:  # a cloth triangle in its fabric's colour
+                poly, shade, rgb, hi = payload
+                if hi:
+                    rgb = tuple(0.72 * c + 0.28 * a for c, a in zip(rgb, QColor(TOKENS["active"]).getRgbF()[:3], strict=True))
+                col = QColor.fromRgbF(*(min(1.0, c * shade) for c in rgb), 1.0)
+                p.setBrush(col)
+                p.setPen(QPen(col, 0.6))
+                p.drawPolygon(QPolygonF([QPointF(*v) for v in poly]))
+                p.setPen(Qt.NoPen)
             elif kind == 2:  # a character triangle, clay shaded
                 poly, shade, sel = payload
                 col = QColor(TOKENS["char.clay"])
@@ -590,6 +669,15 @@ class Viewport(ViewportControls, QWidget):
                     continue
                 r = max(0.8, radius3 * s / z)
                 p.setBrush(QColor.fromRgbF(*np.clip(rgb[:3], 0, 1), 0.9))
+                p.drawEllipse(QPointF(*xy), r, r)
+            elif kind == 4:  # smoke and fire: grey puffs, warming to flame orange
+                xy, z, dens, heat = payload
+                if z <= 0.01:
+                    continue
+                r = max(1.0, 0.45 * snap.gas_voxel * s / z)
+                col = QColor.fromRgbF(0.45 + 0.55 * heat, 0.45 + 0.1 * heat, 0.47 - 0.32 * heat,
+                                      min(0.6, 0.1 + 0.25 * dens + 0.5 * heat))
+                p.setBrush(col)
                 p.drawEllipse(QPointF(*xy), r, r)
             else:
                 self._draw_box(p, w, h, *payload)

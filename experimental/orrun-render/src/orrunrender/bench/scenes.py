@@ -19,7 +19,7 @@ import math
 
 import numpy as np
 
-from ..scene import Camera, Gaussians, Scene, quad, quat_from_axis_angle, uv_sphere
+from ..scene import Camera, Gaussians, Scene, box, quad, quat_from_axis_angle, uv_sphere
 
 
 def cornell(width: int = 128, height: int = 128, max_bounces: int = 8) -> Scene:
@@ -238,3 +238,14 @@ def skin(width: int = 128, height: int = 128, kind: str = "mesh", max_bounces: i
 
 
 SCENES = {"cornell": cornell, "furnace": furnace, "hybrid": hybrid, "chart": chart, "skin": skin}
+
+
+def skin_slab(params, res: int = 8) -> Scene:
+    """N1: a flat half-space of biophysical skin (``orrunrender.skin.SkinParams``) under a white sky, seen
+    straight down, in metres, with an index-matched smooth entry: the scene ``bench.mitsuba.skin_slab``
+    rebuilds from Mitsuba's own media."""
+    s = Scene(camera=Camera(position=(0, 0, 0.3), target=(0, 0, 0), up=(0, 1, 0), fov_deg=1, width=res, height=res),
+              environment=(1, 1, 1), max_bounces=8)
+    m = s.add_material(subsurface=1.0, subsurface_ior=1.0, subsurface_roughness=0.0, skin=params)
+    s.add_mesh("slab", *box((-1, -1, -0.5), (1, 1, 0)), m)
+    return s

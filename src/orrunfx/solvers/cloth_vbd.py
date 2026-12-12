@@ -271,6 +271,7 @@ class ClothSolver:
                             cfg=newton.ModelBuilder.ShapeConfig(mu=0.5, density=1000.0))  # fmt: skip
             self.mirror_ids.setdefault(o.solver, []).append(body)
             self.body_of[o.name] = body
+        self._mirror_pieces(b, scene, sources)
 
         # mesh bodies: still ones only (a deforming body needs the zozo backend)
         from .cloth_zozo import body_frames
@@ -381,6 +382,23 @@ class ClothSolver:
         mirrored = {i for ids in self.mirror_ids.values() for i in ids}
         return [n for n, i in self.body_of.items() if i in mirrored]
 
+    def _mirror_pieces(self, b, scene: Scene, sources: set) -> None:
+        """Breakable pieces of a coupled rigid solver, as kinematic mirrors with their real convex shapes, in
+        the rigid solver's body order (its boxes, then each breakable's pieces)."""
+        from ..destruction import build as D
+
+        for br in getattr(scene, "breakables", []):
+            if br.solver not in sources or br.solver == self.name:
+                continue
+            for p in D.break_up(br).pieces:
+                body = b.add_body(xform=wp.transform(tuple(p.centre), wp.quat_identity()), is_kinematic=True,
+                                  label=f"{br.name}/{p.index}")
+                mesh = newton.Mesh(p.hull_vertices.astype(np.float32), p.hull_faces.astype(np.int32).flatten(),
+                                   compute_inertia=False)
+                b.add_shape_convex_hull(body, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=0.5, density=1000.0))
+                self.mirror_ids.setdefault(br.solver, []).append(body)
+                self.body_of[f"{br.name}/{p.index}"] = body
+
     @staticmethod
     def _initial_pose(o):
         if isinstance(o, AnimatedBox):
@@ -451,7 +469,7 @@ class ClothSolver:
         from .cloth_zozo import body_frames
 
         check_layers(garments)
-        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks) for g in garments}
+        meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
         obstacles = []
         for mc in scene.mesh_colliders:
             if mc.solver == self.name:
@@ -470,7 +488,7 @@ class ClothSolver:
     def _add_garment(self, b, g: Garment, gm=None) -> None:
         if g.pressure:
             raise ValueError(f"garment {g.name!r}: inflation pressure needs the zozo cloth backend")
-        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks)
+        gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         if g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
             # VBD's rest shape is fixed at build: the garment starts already shrunk (ZOZO shrinks it while sewing)
             gm.rest = gm.rest * np.array([g.shrink_weft, g.shrink_warp])

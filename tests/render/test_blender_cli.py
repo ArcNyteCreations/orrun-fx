@@ -69,3 +69,37 @@ def test_main_errors(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(blender, "find_blender", lambda explicit=None: (_ for _ in ()).throw(FileNotFoundError("x")))
     assert blender.main([str(cache), "--out", str(tmp_path / "o_####")]) == 2
     assert "orrunfx-blender" in capsys.readouterr().err
+
+
+def test_a_smoke_and_fire_folder_runs_the_pyro_script(tmp_path, monkeypatch):
+    gas = tmp_path / "gas"
+    gas.mkdir()
+    monkeypatch.setattr(blender, "find_blender", lambda explicit=None: "blender")
+    with pytest.raises(SystemExit):  # no pyro.json yet
+        blender.main([str(gas)])
+    (gas / "pyro.json").write_text("{}")
+    monkeypatch.chdir(tmp_path)
+    seen = []
+    assert blender.main([str(gas)], run=lambda cmd: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0)) == 0
+    cmd = seen[0]
+    assert cmd[cmd.index("--python") + 1] == str(blender.PYRO_SCRIPT) and blender.PYRO_SCRIPT.is_file()
+    assert cmd[cmd.index("--dir") + 1] == str(gas.resolve()) and "--cache" not in cmd
+
+
+def test_look_studio_writes_the_viewport_look_and_passes_it(tmp_path, monkeypatch):
+    from orrunfx.look import load_look, studio_look
+
+    cache = tmp_path / "c.usda"
+    cache.write_text("#usda 1.0\n")
+    seen = {}
+
+    def fake_run(cmd):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(blender, "find_blender", lambda path=None, **kw: "blender")
+    out = tmp_path / "r" / "shot_####"
+    assert blender.main([str(cache), "--out", str(out), "--look", "studio"], run=fake_run) == 0
+    cmd = seen["cmd"]
+    look_file = Path(cmd[cmd.index("--look") + 1])
+    assert load_look(look_file) == studio_look()

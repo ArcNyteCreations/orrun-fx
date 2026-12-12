@@ -66,8 +66,10 @@ sessions.
 | **Solid** | working fast | the forward renderer: a fixed studio light, fluid as particles in one colour |
 | **Debug** | checking the solver | fluid particles coloured by speed, as before |
 
-Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Look values
-(light, sky, water colour, exposure) are numbers in `gl_film.LOOK`.
+Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Lights, sky,
+floor, exposure and material roughness come from the shared look (`orrunfx.look`, see [LOOK.md](LOOK.md)), the same
+data the Cycles export (`orrunfx-blender --look studio`) and Orrun Render read; only water colour and the shadow
+map size stay in `gl_film.LOOK`.
 
 ![Lit viewport](screenshots/app-lit-layout.png)
 
@@ -155,6 +157,65 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 ## Heuristic review
 
 Each UI milestone ends with a written review against Nielsen's ten usability heuristics. Findings are fixed or logged before the milestone ships.
+
+**Milestone U5 (part 1): one look for every renderer (December 2026)**
+
+Lit's hand-tuned constants became data in `orrunfx.look`: Principled BSDF v2 materials for every physical material
+the solvers name, Blender-unit lights, a world, working space, AgX view and exposure in stops. The Lit picture is
+unchanged (mean pixel difference 0.4 of 255 against the previous build). The Cycles export can now render with the
+viewport's look, so the two can be compared; the match gates are in [LOOK.md](LOOK.md). Heuristic check: #4
+consistency and standards (one definition of a material across views) is the gain; nothing on screen changed.
+
+**Milestone U4 (part 2): spreadsheet and flags restyled, one-click wedging (December 2026)**
+
+| Heuristic | Finding | Action |
+| --- | --- | --- |
+| Visibility of system status | Wedging reports "2 of 4 done" in the status bar; flags show on hover even when off | Keep |
+| Match with the real world | Flags in Houdini's colours (blue display, pink template, yellow bypass); vector columns in Blender's axis colours (P.x red, P.y green, P.z blue) | Keep |
+| User control and freedom | Esc stops a wedge and the original value comes back; the scene always ends as it began | Keep |
+| Consistency and standards | Wedge sits on the same right-click menu as keyframes and expressions, on every number field | Keep |
+| Error prevention | Wedge is greyed out while something cooks or another wedge runs | Keep |
+| Recognition over recall | Hovering a flag says what it does, its key (R, W, Q) and whether it is on | Keep |
+| Flexibility and efficiency | Spreadsheet rows copy as tab-separated text; columns fit to values from the right-click menu | Multi-parameter wedges (logged) |
+| Aesthetic and minimalist design | An empty spreadsheet shows one centred line instead of an empty grid | Keep |
+| Help users recover from errors | A failed wedge still reports that it ended and restores the value | Keep |
+| Help and documentation | The wedge dialog says what will happen; the contact sheet labels every picture | Keep |
+
+Contrast: new tokens `axis.x/y/z` pass 4.5:1 on header backgrounds; `flag.display`, `flag.template` and `state.warning` pass 3:1 on `node.body` (non-text).
+
+**Milestone U4 (part 1): workspaces that really differ, a shelf you arrange (December 2026)**
+
+| Heuristic | Finding | Action |
+| --- | --- | --- |
+| Visibility of system status | Each workspace says what it is for in the status bar; FX opens on the Simulate shelf tab, Review shows "Lit shading" | Keep |
+| Match with the real world | FX opens in Houdini's split: viewport left, parameters over the network on the right, spreadsheet under the viewport. Review is a screening room: viewport and timeline only | Keep |
+| User control and freedom | Any change to a workspace's areas is kept; the shelf can be shown or hidden per workspace (Review starts without it) | Keep |
+| Consistency and standards | Same areas and actions in every workspace, only arranged differently; switching back to Layout puts the network back under the viewport | Keep |
+| Error prevention | A workspace's first layout always starts from the home positions, so FX's arrangement never leaks into a fresh Layout | Keep |
+| Recognition over recall | The shelf tab follows the workspace (Create in Layout, Simulate in FX, View in Review) | Keep |
+| Flexibility and efficiency | Drag shelf tools into your own order; it is saved; right-click resets a tab | Custom shelf tabs and tools from the palette (logged) |
+| Aesthetic and minimalist design | Review hides every panel and the shelf; FX hides the outliner (the network is the scene) | Keep |
+| Help users recover from errors | Right-click > Reset brings back the first tool order | Keep |
+| Help and documentation | Workspace hints in tab tooltips and the status bar | Keep |
+
+Contrast: no new colours.
+
+**Milestone U3: full menus, floating shelf, live cook preview (December 2026)**
+
+| Heuristic | Finding | Action |
+| --- | --- | --- |
+| Visibility of system status | While a cook runs, a badge over the viewport says "Live preview · cooking 29 / 110" and frames appear as they finish | Keep |
+| Match with the real world | Menus follow Blender's order (File Edit Add Object Select View, then Simulate Render) with Blender's keys (Shift+A, H, Alt+H, Alt+A, F12) | Keep |
+| User control and freedom | Every menu tears off (dotted line on top) into a floating palette; the shelf tears off into its own window and back, and can be hidden (View > Shelf brings it back, the choice is kept) | Keep |
+| Consistency and standards | Shelf tools and menu items call the same actions as the header buttons and keys; Jump to Start and Start Screen no longer share one action | Keep |
+| Error prevention | A shortcut test fails if one key is bound twice; Render Flipbook says what to do when nothing is cooked yet | Keep |
+| Recognition over recall | Each menu item shows its key; shelf tools show icon, name and a tooltip with the key | Keep |
+| Flexibility and efficiency | Drag the Box tool onto the floor to drop a box where you point (Houdini shelf style); Select Next/Previous steps through objects | Reorderable and saved shelves come in U4 |
+| Aesthetic and minimalist design | Below about 1300 px the menus fold into one ☰ button before the workspace tabs fold | Keep |
+| Help users recover from errors | Hide is undone by Show Hidden (Alt+H); Stop in the shelf and Esc both cancel a cook and keep the cooked frames | Keep |
+| Help and documentation | Tooltips on every shelf tool; this section | Keep |
+
+Contrast: no new text colours (the cook badge uses `text` on a near-black panel and `state.cooking` for the dot); `tests/app/test_design_system.py` passes unchanged.
 
 **Milestone U2: start screen, headers that fit (December 2026)**
 

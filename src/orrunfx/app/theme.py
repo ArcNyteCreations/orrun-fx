@@ -50,12 +50,15 @@ TOKENS = {
     # solver colours (outliner icons, cache lanes, viewport)
     "solver.rigid": "#c9a7ff",
     "solver.fluid": "#4cc2ff",
+    "solver.cloth": "#f2b36b",
+    "solver.anim": "#b8c4d6",
     # character pipelines (orrun-fx): the Poly and Splat workspaces, their tabs, output cards and outliner rows
     "pipe.poly": "#5fd4b4",
     "pipe.splat": "#f59ac8",
     "pipe.poly.soft": "rgba(95, 212, 180, 0.10)",
     "pipe.splat.soft": "rgba(245, 154, 200, 0.10)",
     "char.clay": "#c9bcb1",  # orrun-fx: a character's posed mesh in the viewport (neutral sculpting clay)
+    "solver.gas": "#ff9f5a",
     # viewport (space_view3d)
     "vp.top": "#3d3d3d",  # .back
     "vp.bottom": "#303030",  # .back_grad
@@ -80,10 +83,16 @@ TOKENS = {
     "node.back": "#1d1d1d",  # .back over the region colour
     "node.grid": "#2a2a2a",  # .grid, lifted for the dot grid
     "node.body": "#303030",  # node backdrop
+    "flag.display": "#4fa3ff",  # Houdini's blue display flag
+    "flag.template": "#e58ad9",  # Houdini's pink template flag (bypass uses state.warning, Houdini's yellow)
+    "axis.x": "#ff6b81",  # Blender's axis colours, lifted to read as text on dark headers
+    "axis.y": "#9be22d",
+    "axis.z": "#5aa9ff",
     "node.geometry": "#1d725e",  # .nodeclass_geometry: object nodes
     "node.attribute": "#1d2546",  # .nodeclass_attribute: colliders
     "node.filter": "#412b51",  # .nodeclass_filter: solvers
     "node.output": "#3e232a",  # .nodeclass_output
+    "node.hair": "#6b4a1f",  # hair and fur nodes (warm brown, like a pelt)
     # type scale (Blender 4 ships Inter)
     "font.ui": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",
     "font.mono": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
@@ -108,7 +117,7 @@ TOKENS = {
 # large or bold labels and for non-text UI parts such as focus rings.
 CONTRAST_PAIRS = [
     (fg, bg, 4.5)
-    for fg in ("text", "text.dim", "text.faint", "active", "solver.rigid", "solver.fluid", "pipe.poly", "pipe.splat",
+    for fg in ("text", "text.dim", "text.faint", "active", "solver.rigid", "solver.fluid", "solver.gas", "pipe.poly", "pipe.splat",
                "state.cooking", "state.cached", "state.warning", "state.error")
     for bg in ("bg.app", "bg.panel", "bg.raised", "bg.input", "bg.tool", "bg.card")
 ] + [
@@ -116,6 +125,8 @@ CONTRAST_PAIRS = [
     ("text.hi", "accent", 4.5), ("text", "bg.tab", 4.5), ("text.dim", "bg.tab", 4.5),
     ("border.focus", "bg.input", 3.0), ("accent", "bg.app", 3.0),
     ("text.link", "bg.card", 4.5), ("text.link", "bg.panel", 4.5), ("text", "bg.hover", 4.5),
+    ("axis.x", "bg.tab.active", 4.5), ("axis.y", "bg.tab.active", 4.5), ("axis.z", "bg.tab.active", 4.5),
+    ("flag.display", "node.body", 3.0), ("flag.template", "node.body", 3.0), ("state.warning", "node.body", 3.0),
 ]  # fmt: skip
 
 # Spacing follows a 4 px grid; every margin and gap in the app is one of these.
@@ -185,6 +196,8 @@ QMenu::item:selected {{ background: {t["accent"]}; color: {t["text.hi"]}; }}
 QMenu::item:disabled {{ color: {t["text.disabled"]}; }}
 QMenu::separator {{ height: 1px; background: {t["border"]}; margin: 4px 6px; }}
 QMenu::icon {{ padding-left: 6px; }}
+QMenu::tearoff {{ height: 7px; margin: 0 8px 3px 8px; border-top: 2px dotted {t["text.faint"]}; }}
+QMenu::tearoff:selected {{ border-top: 2px dotted {t["text.hi"]}; }}
 QToolTip {{ background: {t["bg.input"]}; border: 1px solid {t["border"]}; color: {t["text"]}; padding: 4px 8px; }}
 
 /* lists (outliner, activity) */

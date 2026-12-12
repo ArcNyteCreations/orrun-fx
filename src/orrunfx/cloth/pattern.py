@@ -832,13 +832,16 @@ def _tack_point(where: str, index: dict, pedges) -> int:
     return int(edges[e][k])
 
 
-def build_garment(panels, seams, h: float, tacks=()) -> GarmentMesh:
+def build_garment(panels, seams, h: float, tacks=(), fasteners=()) -> GarmentMesh:
     """Mesh and place every panel and pair the seam vertices.
 
     ``panels``: objects with name, outline, position, rotation, wrap_radius (and optionally cone_apex).
     ``seams``: objects with a, a_edge, b, b_edge, reverse. ``tacks``: objects with a and b, each a
     "panel:edge:k" point; they pair like seams, numbered after them in ``seam_of_pair``.
+    ``fasteners`` (``scene.Fastener``): a grommet punches its hole; a rivet with ``to`` pins two layers
+    together, paired after the darts.
     """
+    from .stitching import fastener_holes, fastener_pairs
     names = [p.name for p in panels]
     if len(set(names)) != len(names):
         raise ValueError("panel names must be unique")
@@ -870,7 +873,8 @@ def build_garment(panels, seams, h: float, tacks=()) -> GarmentMesh:
     rest, pos, tris, tri_panel, vpanel, offsets, pedges, pfolds, pdarts = [], [], [], [], [], [], [], [], []
     off = 0
     for i, p in enumerate(panels):
-        m = mesh_panel(p.outline, h, counts[i], getattr(p, "holes", None) or (), getattr(p, "curves", None),
+        holes = [*(getattr(p, "holes", None) or ()), *fastener_holes(fasteners, p.name)]
+        m = mesh_panel(p.outline, h, counts[i], holes, getattr(p, "curves", None),
                        getattr(p, "folds", None), getattr(p, "darts", None), getattr(p, "inner_darts", None))  # fmt: skip
         rest.append(m.uv)
         laid = any(getattr(p, k, None) for k in ("rings", "spine", "path")) or p.wrap_radius > 0
@@ -904,6 +908,13 @@ def build_garment(panels, seams, h: float, tacks=()) -> GarmentMesh:
     for legs in pdarts:
         for a_ids, b_ids in legs:
             pairs += [(a, b, k) for a, b in zip(a_ids, b_ids, strict=True)]
+            k += 1
+    if any(getattr(f, "to", None) for f in fasteners):
+        flat = GarmentMesh(rest=np.concatenate(rest), positions=np.concatenate(pos), triangles=np.concatenate(tris),
+                           tri_panel=np.concatenate(tri_panel), vertex_panel=np.concatenate(vpanel),
+                           panel_offset=offsets, panel_edges=pedges)  # fmt: skip
+        for a, b in fastener_pairs(flat, panels, fasteners):
+            pairs.append((a, b, k))
             k += 1
     # corners shared by two seams would be paired twice; keep each pair once
     seen, uniq, owner = set(), [], []

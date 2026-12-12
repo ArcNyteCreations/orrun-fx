@@ -97,7 +97,7 @@ class ClothGraph:
         from .. import materials as mats
         from ..pattern import build_garment
 
-        gm = gm or build_garment(garment.panels, garment.seams, garment.resolution, getattr(garment, "tacks", ()))
+        gm = gm or build_garment(garment.panels, garment.seams, garment.resolution, getattr(garment, "tacks", ()), getattr(garment, "fasteners", ()))
         per_panel = np.stack([material_vector(mats.sheet(p.material)) for p in garment.panels])
         g = cls(gm.rest, gm.triangles, gm.seam_pairs, per_panel[gm.vertex_panel], gm.vertex_panel)
         return g, np.asarray(gm.positions, np.float64)

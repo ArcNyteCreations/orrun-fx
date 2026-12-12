@@ -11,10 +11,10 @@ Garment features (Marvelous Designer) have their own checklist, [GARMENT_PARITY.
 | **Covered** | Already in [ROADMAP.md](ROADMAP.md) or built. The phase is named. |
 | **Add** | Missing from the roadmap. Added here, with the phase it belongs in. |
 | **Better** | We plan to beat the reference, and say how. |
-| **Blender** | Blender already does this well and it is not Orrun FX's focus. Use Blender through the live link or USD; don't rebuild it. |
+| **Blender** | Blender's compositor does this; Orrun FX hands it clean renders. Since 12 December 2026 this mark is used for compositing only. |
 | **Skip** | Not needed for the film or the product. |
 
-**Scope rule:** parity effort goes to simulation, VFX, garments, the node workflow and the pipeline. Modeling, sculpting, general animation, rigging and final rendering stay in Blender.
+**Scope rule (Tora, 12 December 2026):** compositing stays in Blender; everything else lives in Orrun FX. Modeling and sculpting come from field modeling (phases F1 to F8, [FIELD_MODELING.md](FIELD_MODELING.md)), rigging and keyframe animation from the rig track, hair from the hair and fur track, materials, lights and cameras from the shared look module, and final frames from Orrun Render once it passes its hero gate. Until a track lands, its step still runs in Blender over USD, and Cycles stays the final renderer until Orrun Render is promoted. Cycles also stays a reference renderer in CI.
 
 Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blender 5.0 to 5.3 (5.2 LTS July 2026, 5.3 November 2026). Re-audited 12 December 2026: see [section 13](#13-re-audit-december-2026-calls-we-got-wrong-or-that-changed).
 
@@ -37,7 +37,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Viewport handles and tool states | Drag gizmos in the viewport to edit parameters | **Covered**: move, box, radius, scale, rotate and vector handles, 4K-thick, live preview, keys animated channels ([HANDLES.md](HANDLES.md)); emitters, pins and fracture centres get handles as those nodes arrive | 2 |
 | Spreadsheet (geometry inspector) | Table of every attribute value | **Covered**: Spreadsheet panel, `get_geometry` for agents | 2 |
 | Display, bypass and template flags; node error and time badges | See any node, A/B a node, show a reference wireframe; spot the broken node | **Covered**: flag strips and Q/W/R hotkeys in the node editor, red error and clock badges, `set_node_flag` and `get_node_status` for agents ([NODE_GRAPH.md](NODE_GRAPH.md#flags-and-badges)) | 2 |
-| Modeling SOPs (PolyExtrude, Boolean, Quad Remesh, Subdivide) | General modeling | **Blender** for modeling. **Add** only the few that sims need: boolean, remesh, tetrahedralize, VDB from mesh, scatter, smooth | 2 |
+| Modeling SOPs (PolyExtrude, Boolean, Quad Remesh, Subdivide) | General modeling | **Better** through field modeling: booleans, fillets and bevels on fields that never fail, clean quad output (F6), sculpting (F8). **Add** the mesh tools sims need: remesh, tetrahedralize, VDB from mesh, scatter, smooth | 2 to 4 |
 | Heightfield terrain tools | Terrain generation and erosion | **Skip** for now (Blender or World Creator); revisit for Orrun landscapes | later |
 | CHOPs (motion channels) | Signal processing on animation | **Skip**; a few filters (smooth, lag, noise) on parameters cover it | later |
 | Python scripting and shelf tools | Script everything; one-click presets | **Covered**: command API, MCP, preset library | 1, 5 |
@@ -64,7 +64,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Vellum Drape | Fit a garment onto a body before the shot | **Covered** by the cloth checklist (pattern and sewing) | 2 |
 | Plasticity, breaking constraints, tearing | Cloth that deforms permanently or rips | **Add**: plasticity and tear thresholds on cloth constraints | 2 |
 | Pressure and balloons | Inflated soft shapes | **Add** (pressure constraint) | 2 |
-| Hair and strands | Curves with bend and twist | **Covered** by Cosserat rods (YarnBall) for straps; **Add** hair grooms as a later use | 2, 5 |
+| Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), splat and Cycles hair (H4, H5) | 2, 5 |
 | Tetrahedral soft bodies | Volume-preserving jelly, flesh | **Add**: tet soft bodies via VBD | 2 |
 | Muscles and tissue (Otis, Vellum muscles; H22 sliding layers, velocity blending) | Muscle, fat and skin layers driven by a skeleton | **Built** in part: the character package's XPBD skin and fat sim over an anatomical body (docs/characters/flesh.md). **Add**: layers that slide over each other and velocity blending (H22 Otis), impact flesh for injured characters | 2 to 4 |
 | Grains | Particle sand and gravel with friction | **Covered** by MPM Lite (better for large volumes) | 4 |
@@ -77,15 +77,15 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Feature | What it is | Orrun FX | Phase |
 | --- | --- | --- | --- |
 | Voronoi fracture (3x faster in H22) | Break meshes into pieces | **Covered** (Voronoi pre-fracture) | 2 |
-| RBD Material Fracture (concrete, glass, wood) | Fracture styles that look like the material | **Add**: material-aware fracture presets (concrete chunks, glass shards, wood splinters, stone slabs) | 2 |
-| Interior detail on fractured faces | Noisy, displaced inside faces with their own material | **Add** | 2 |
-| Constraint networks: glue, soft, hard, cone twist, hinge, spring | Pieces held together until they break | **Add**: constraint network node with breaking thresholds, all types | 2 |
+| RBD Material Fracture (concrete, glass, wood) | Fracture styles that look like the material | **Built**: concrete chunks with crumbs, radial glass shards, wood splinters along the grain, stone slabs ([DESTRUCTION.md](DESTRUCTION.md)) | 2 |
+| Interior detail on fractured faces | Noisy, displaced inside faces with their own material | **Built**: rough broken faces that still fit their neighbours, flagged for the inside look | 2 |
+| Constraint networks: glue, soft, hard, cone twist, hinge, spring | Pieces held together until they break | **Built**: glue, weld seams, bolts and nails that pop one by one, hinge, ball, slider, spring (exact bond forces; breaks by tension, crush, shear, bending), plus sim-ready USD import of UsdPhysics joints with break forces. **Add**: cone-twist and hinge limits | 2 |
 | Bullet solver with packed primitives | Fast rigid bodies for many pieces | **Covered**: AVBD rigid bodies (Newton) | 2 |
-| Tearing and bending metal in Bullet (H22) | Rigid pieces that bend before breaking | **Add**: plastic bending constraints on rigid chunks, for the ship damage shots. **Better** later with Mixed MPM for true metal | 2, 4 |
+| Tearing and bending metal in Bullet (H22) | Rigid pieces that bend before breaking | **Built** as true thin metal: metal sheets with an elastoplastic shell (calibrated to plate theory, dents that stay, folds where the plate yields, tearing out of welds), hit two-way by rigid bodies, with their own crumple sound ([DESTRUCTION.md](DESTRUCTION.md)). **Add**: tearing through the plate, sheet-to-sheet contact. **Better** later with Mixed MPM for thick metal | 2, 4 |
 | Car destruction tools (H21) | Auto proxies, constraints and fracture for vehicles | **Add** as a preset: "vehicle / ship hull break" with auto proxies | 4 |
 | Active / inactive and auto freeze | Pieces wake on impact, sleep when still | **Add** | 2 |
-| Debris source (secondary dust and chunks) | Emit dust and small debris where pieces break | **Add**: debris and dust emitters driven by impacts, feeding pyro and particles | 3 |
-| Proxy collision geometry | Simple shapes for sims, high-res for render | **Add**: proxy / render geometry pairs on every piece | 2 |
+| Debris source (secondary dust and chunks) | Emit dust and small debris where pieces break | **Built**: chunks and dust thrown out at every glue break (per-material dust, bounce and rest on the ground, deterministic, cached as USD Points for pyro and renderers). **Add**: debris from impacts without breaks, chunks hitting pieces | 2 |
+| Proxy collision geometry | Simple shapes for sims, high-res for render | **Built** for fracture pieces (padded convex proxies, detailed render meshes); fluid, cloth and metal sheets collide with the same convex shapes through the coupler | 2 |
 | RBD Bullet guided by animation | Mix keyframed and simulated pieces | **Add** (kinematic to dynamic switch) | 2 |
 | Deforming geometry transfer (post-fracture) | Drive the high-res mesh from the sim | **Covered** in the cache and render export step | 2 |
 
@@ -148,17 +148,17 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Feature | What it is | Orrun FX | Phase |
 | --- | --- | --- | --- |
 | TOPs / PDG: task graphs, wedging, farm | Run many jobs with dependencies | **Covered**: wedging, batch caching, render farm | 2 to 3 |
-| Solaris / LOPs (USD stage editing) | Layout, lighting and look dev in USD | **Blender** for layout and lighting. Orrun FX writes clean USD layers that Blender or any USD tool opens | 1 to 3 |
-| Karma renderer | Production renderer | **Blender** (Cycles) for finals. An experimental splat-and-mesh path tracer is being built alongside (see ROADMAP), kept separate until it beats Cycles on our shots | n/a |
+| Solaris / LOPs (USD stage editing) | Layout, lighting and look dev in USD | **Add**: shot cameras, lights and materials in Orrun FX through the shared look module (UI phase U5), written to clean USD layers any USD tool opens | 2 to 3 |
+| Karma renderer | Production renderer | **Better**: Orrun Render, our own splat-and-mesh path tracer, takes over finals once it passes its hero gate and Tora promotes it. Until then finals render in Cycles through `orrunfx-blender` ([RENDERING.md](RENDERING.md)) | 3 to 5 |
 | Copernicus (GPU image and texture nodes) | 2D GPU compositing and texture work | **Add**, narrower: the built-in painter (poly and splat, Substance-class) needs GPU texture nodes for masks, generators, blur, curvature and bakes. Build those as a 2D node set shared by the painter and the flipbook; full compositing stays out | 3 |
 | ML training nodes (ML Deformer, Neural Point Surface); ONNX inference over 2 GB, SAM2 masks, MoGe depth (H22) | Train and run models inside the app | **Add**, sooner: an ONNX inference node (runs our own shipped models, such as the neural cloth trained on our ZOZO drapes) and "train from my sims" nodes. **In progress**: Orrun Drape, `orrunfx-drape gen/train` ([NEURAL_CLOTH.md](NEURAL_CLOTH.md)); its network runs on numpy, so it needs no ONNX runtime. SAM2-style masks help the painter's region masks | 2 to 5 |
-| APEX / KineFX rigging | Procedural rigging | **Blender** for custom rigs. Characters made in Orrun FX already carry their own skeleton (MHR), so **Add** retargeting of mocap and Blender actions onto it | 3 |
+| APEX / KineFX rigging | Procedural rigging | **Add**: the rig track builds anatomical rigs for humans and creatures in Orrun FX, with skeleton keying, curves, mocap import and retargeting. Characters already carry their own skeleton (MHR); rigs from other tools still come in as UsdSkel | 3 |
 | Theme editor, searchable preferences, rich tooltips (H22) | UI polish | **Covered** in [UI_DESIGN.md](UI_DESIGN.md); **Add** user themes and searchable prefs | 2 |
 | Visual ramp and colour picker editing (H22) | Edit ramps in place | **Add**: ramp widget used by every node with a ramp | 2 |
 
 ## 10. Nuke: what Orrun FX needs from compositing
 
-Nuke stays the compositor (or Blender's compositor). Orrun FX only needs to hand it clean data and to review sims well.
+Blender's compositor is the compositor (Nuke also works). Orrun FX only needs to hand it clean data and to review sims well.
 
 | Feature | What it is | Orrun FX | Phase |
 | --- | --- | --- | --- |
@@ -172,14 +172,14 @@ Nuke stays the compositor (or Blender's compositor). Orrun FX only needs to hand
 | Gaussian splat import, render, relight (17.0 / 17.1) | Splats in comp | **Add** splat export compatible with Nuke (PLY / SPZ) | 5 |
 | USD 3D system and Hydra viewer (17.x) | 3D in comp | **Covered**: our USD export loads there | 1 |
 | CopyCat / BigCat ML | Train image models | **Skip** (Nuke's job) | n/a |
-| Roto, keying, tracking, grading, paint | Core comp | **Skip** (use Nuke, Natron or Blender) | n/a |
+| Roto, keying, tracking, grading, paint | Core comp | **Blender** (its compositor), or Nuke | n/a |
 
 ## 11. Blender: what to use, what to take, what to beat
 
 | Feature | What it is | Orrun FX | Phase |
 | --- | --- | --- | --- |
-| Modeling, sculpting, UV, rigging, character animation | General 3D | **Blender** via USD and live link | n/a |
-| Cycles and EEVEE rendering | Final frames | **Blender** (Cycles is our render target) | 1 |
+| Modeling, sculpting, UV, rigging, character animation | General 3D | **Add** in Orrun FX: field modeling F1 to F8 (UVs in F6, sculpting in F8), the rig track (rigging and keyframe animation), the hair and fur track. Blender files still import over USD meanwhile | 2 to 4 |
+| Cycles and EEVEE rendering | Final frames | **Better**: Orrun Render (real-time path tracing, one look for viewport and final) after promotion; Cycles until then and as the CI reference. Lit is the fallback for weak GPUs | 1 to 5 |
 | Geometry Nodes with simulation zones; XPBD Solver node for cloth and hair (5.2 LTS, experimental); volume-grid building blocks for custom fluids (5.3) | Node-based procedural sims | **Better**: GPU solvers, intersection-free ZOZO cloth and real coupling. Blender now has node cloth, so ours must win on contact, garments and coupling, not on simply having nodes. Borrow zones and grid building blocks for custom solvers | 2 |
 | Bundles and closures (5.0) | Struct-like sockets; pass a sub-graph as a value | **Add**: bundle sockets and "function" inputs on nodes, useful for custom forces and spell presets | 3 |
 | Volume grid nodes, Advect Grid (5.0) | VDB grids in nodes | **Covered** (NanoVDB nodes) | 3 |
@@ -222,15 +222,17 @@ Houdini 22, Blender 5.2 LTS and 5.3, and Marvelous Designer 2026.1 all shipped a
 | RBD Replicator (copy clusters of pieces and constraints to points), painted constraint strength | Houdini 22 | **Add** to destruction | 2 |
 | Metal bend and tear inside material fracture | Houdini 22 | **Covered** (already Add in section 4); now a must for parity | 2 |
 | MPM: heightfield colliders, 64-bit positions for very stiff materials | Houdini 22 | **Add** to MPM (planet-scale double precision is already planned) | 4 |
-| Vellum hair: quasistatic bend and twist, angular damping | Houdini 22 | **Add** when hair grooms arrive | 5 |
+| Vellum hair: quasistatic bend and twist, angular damping | Houdini 22 | **Building**: hair phase H2 (docs/HAIR.md) | 5 |
 | Vulkan-only viewport (OpenGL removed), GPU subdivision, viewport fog, splat shadows | Houdini 22 | **Add**: plan the move off OpenGL (see [UPGRADE_PATH.md](UPGRADE_PATH.md)) | 3 |
 | UI: themeable new skin, OKHSL colour editor and palette recipes, ramp preset gallery, number rolling with arrow keys, panes that follow the network, F11 full screen, spreadsheet panning | Houdini 22 | **Add** to the UI polish work; user themes were already Add | 2 |
 | Online asset libraries hosted remotely | Blender 5.2 | **Add**: presets, materials and spells can come from a remote library, downloaded on demand through the Components window | 3 |
-| Compositor effects stack (bloom, grain, vignette, chromatic aberration) | Blender 5.3 | **Skip** in Orrun FX (Blender's job); our flipbook may borrow a light version for review | n/a |
+| Compositor effects stack (bloom, grain, vignette, chromatic aberration) | Blender 5.3 | **Blender** (compositing is Blender's one job); our flipbook may borrow a light version for review | n/a |
 | Project system: project root, path templates, per-project colour management (ACES 1.3 or 2.0) and asset libraries | Blender 5.3 | **Add**: an Orrun FX project folder with the same idea, so shots, caches and Blender files share one root and one colour setup | 3 |
 | OpenTimelineIO in the Video Sequencer | Blender 5.3 | **Covered**: our sound assembly already writes OTIO, so Blender's sequencer can take it as well as DaVinci Resolve | n/a |
 | Native splat import (PLY, SPZ, glTF), rudimentary relighting | Blender 5.3 | **Covered** by the splat row above: we export formats Blender reads, and keep film-quality relighting as our lead | 2 to 5 |
 | Brush pinching, seam rip with fraying, variable fold angle, saveable toolbars | Marvelous Designer 2026.1 | **Add**: see GARMENT_PARITY.md and the cloth editing work | 2 |
+
+**Scope change, 12 December 2026:** Tora decided that Blender keeps compositing only. The modeling, sculpting, UV, rigging, animation, layout, lighting and final-render rows moved from **Blender** to **Add** or **Better**; the audit behind it lists every step and the order to retire Blender ([What still needs Blender](https://claude.ai/artifact/NhY7q9R96Mry1gazxVCQAM)).
 
 **Rule from now on:** re-run this audit within a month of each Houdini (yearly, mid-year), Blender (three a year) and Marvelous Designer (two a year) release, and update the rows in place. [UPGRADE_PATH.md](UPGRADE_PATH.md) has the schedule.
 

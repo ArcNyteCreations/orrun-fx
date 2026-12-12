@@ -64,6 +64,53 @@ class RigidBox:
     velocity: Vec3 = (0.0, 0.0, 0.0)
     solver: str = "rigid"
     sound_material: str = "auto"  # acoustic material for the sound engine; auto = nearest by density
+    weld: str = ""  # name of another rigid box this one is welded to (they move as one solid)
+
+
+@dataclass
+class Breakable:
+    """A solid that breaks into pieces (destruction; see docs/DESTRUCTION.md).
+
+    ``shape`` "box" is a box of ``half_extents``; "mesh" is a modeled solid: ``source`` (OBJ, USD or
+    glTF/GLB; ``prim`` picks a mesh in a USD file) or inline ``points`` and ``triangles``, a closed
+    surface in its own coordinates (``scale`` turns file units into metres). ``position`` and
+    ``rotation`` (XYZ Euler, degrees) place it.
+
+    It is broken before the shot starts into about ``pieces`` pieces in the pattern of ``style`` ("auto"
+    takes the material's: concrete chunks, glass shards, wood splinters, stone slabs), crowded round
+    ``impact`` (a world point) if given. ``detail`` roughens the broken faces (share of a piece's size).
+    Neighbouring pieces are glued (``glue``) with the material's strength times ``strength``; the glue
+    breaks where the forces in the shot exceed it. ``anchored`` glues the pieces resting on the ground
+    or the tank floor to it.
+    """
+
+    name: str
+    position: Vec3 = (0.0, 0.0, 0.0)
+    half_extents: Vec3 = (0.5, 0.5, 0.5)
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    material: str = "concrete"
+    shape: str = "box"
+    source: str = ""
+    prim: str = ""
+    points: tuple[Vec3, ...] = ()
+    triangles: tuple[tuple[int, int, int], ...] = ()
+    scale: float = 1.0
+    density: float | None = None  # overrides the material's [kg/m^3]
+    velocity: Vec3 = (0.0, 0.0, 0.0)
+    pieces: int = 40
+    style: str = "auto"
+    seed: int = 0
+    impact: Vec3 | None = None
+    impact_focus: float = 1.0
+    grain: Vec3 | None = None  # wood: along the grain; stone: across the bedding
+    detail: float = 0.05
+    strength: float = 1.0
+    debris: float = 1.0  # small chunks thrown out at each break (x the usual amount)
+    dust: float = 1.0  # dust puffed out at each break (x the material's usual amount)
+    glue: bool = True
+    anchored: bool = True
+    solver: str = "rigid"
+    sound_material: str = "auto"
 
 
 @dataclass
@@ -76,6 +123,7 @@ class FluidBlock:
     spacing: float = 0.04
     density: float = 1000.0
     viscosity: float = 0.01
+    velocity: Vec3 = (0.0, 0.0, 0.0)  # initial velocity of every particle (fluid in a moving vessel)
     solver: str = "fluid"
 
 
@@ -125,6 +173,12 @@ class Panel:
     darts: list[tuple[float, float, float, float]] | None = None  # (edge, at, width, depth): sewn-shut wedges
     layer: int | None = None  # None: the garment's layer
     inner_darts: list[tuple[float, float, float, float]] | None = None  # (u, v, width, length): sewn-shut diamonds
+    # 2D pattern window only (the cloth never sees these): where the panel's (0, 0) sits in the window
+    # (None: in a row with the others, see cloth.edit.layouts), notches (edge, share) to line seams up by,
+    # and the panel this one mirrors (kept in step by pattern edits)
+    layout: tuple[float, float] | None = None
+    notches: list[tuple[float, float]] | None = None
+    mirror: str = ""
 
 
 @dataclass
@@ -142,6 +196,30 @@ class Seam:
     b_edge: int
     reverse: bool = True
     stiffness: float = 2.0e3  # N/m per seam point while sewing
+    # how the seam is stitched, seen and rendered: None = a plain seam; else {"style": a preset of
+    # orrunfx.cloth.stitching.STITCH_STYLES (thread, twine, leather_cord, wire, ...), plus overrides:
+    # color [r, g, b], diameter, spacing, pattern, inset, gap (m), emission}
+    stitch: dict | None = None
+
+
+@dataclass
+class Fastener:
+    """A rivet, grommet, stud or spike on a garment panel, at pattern point (``u``, ``v``) of ``panel``.
+
+    ``style`` picks a preset of ``orrunfx.cloth.stitching.FASTENER_STYLES`` (its metal, colour, size and
+    shape); ``diameter`` (m) and ``color`` override it. A grommet punches its own hole through the panel,
+    for a cord to lace through. ``to`` (panel, u, v) rivets a second layer there: the two points are
+    joined like a tack."""
+
+    name: str
+    kind: str = "rivet"  # rivet | grommet | stud | spike
+    panel: str = ""
+    u: float = 0.0
+    v: float = 0.0
+    style: str = ""  # "" = the kind's default style
+    diameter: float = 0.0  # 0 = the style's
+    color: tuple[float, float, float] | None = None
+    to: tuple[str, float, float] | None = None
 
 
 @dataclass
@@ -180,6 +258,7 @@ class Garment:
     # cloth thickness the contact keeps around this garment [m] (ZOZO's contact offset): stacked layers
     # sit this far apart, as thick wool over a shirt does. 0: the solver's thin default
     contact_offset: float = 0.0
+    fasteners: list[Fastener] = field(default_factory=list)  # rivets, grommets, studs, spikes
 
 
 @dataclass
@@ -441,10 +520,60 @@ class GasSource:
 
 
 @dataclass
+class MetalSheet:
+    """A thin metal plate that dents, folds and tears out of its welds (hull plating; docs/DESTRUCTION.md, D4).
+
+    A flat ``size`` (width, height) plate in its own x-y plane, placed by ``position`` and ``rotation``
+    (degrees, XYZ). ``welded`` says which of its edges are welded into a frame: "all", "none", or any of
+    "left", "right", "top", "bottom" (its -x, +x, +y and -y edges), comma separated; a welded edge is clamped
+    (it holds rotation too) and lets go at ``weld_strength`` N per metre of seam (0 never)."""
+
+    name: str
+    position: Vec3 = (0.0, 0.0, 1.0)
+    size: tuple[float, float] = (1.0, 1.0)
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    thickness: float = 0.002  # m
+    material: str = "sheet_steel"  # sheet_steel, aluminium, titanium
+    resolution: float = 0.05  # m, triangle size
+    welded: str = "all"
+    weld_strength: float = 0.0  # N/m
+    velocity: Vec3 = (0.0, 0.0, 0.0)
+    solver: str = "metal"
+    sound_material: str = "auto"
+
+
+@dataclass
+class Joint:
+    """How two parts are held together, and how hard they are to pull apart (docs/DESTRUCTION.md, D2).
+
+    ``a`` and ``b`` name rigid boxes or breakables ("world" holds a part in place). A breakable is joined
+    through the pieces nearest the joint; "wall/12" names one piece. ``kind``: weld (a seam that tears at
+    ``force_per_metre``), bolt, nail (``fasteners`` points that pop one by one at ``break_force`` each), glue
+    (bonded faces, ``break_force`` in all), fixed, hinge (turns about ``axis``), ball, slider (moves along
+    ``axis``), spring (``stiffness`` N/m). ``point`` is where it sits (world); unset, where the parts meet.
+    Strength 0 never breaks."""
+
+    name: str
+    a: str
+    b: str = "world"
+    kind: str = "weld"
+    point: Vec3 | None = None
+    axis: Vec3 = (0.0, 0.0, 1.0)
+    break_force: float = 0.0  # N (per fastener for bolts and nails)
+    break_torque: float = 0.0  # N m
+    force_per_metre: float = 0.0  # N/m of weld seam
+    fasteners: int = 0  # bolts or nails; 0 = from spacing, else 4
+    spacing: float = 0.0  # m between fasteners or weld bonds; 0 = automatic
+    stiffness: float = 0.0  # N/m (springs; 0 = rigid for the others)
+
+
+@dataclass
 class Scene:
     settings: Settings = field(default_factory=Settings)
     tank: Tank | None = None
     rigid_boxes: list[RigidBox] = field(default_factory=list)
+    breakables: list[Breakable] = field(default_factory=list)
+    metal_sheets: list[MetalSheet] = field(default_factory=list)
     fluids: list[FluidBlock] = field(default_factory=list)
     garments: list[Garment] = field(default_factory=list)
     straps: list[Strap] = field(default_factory=list)
@@ -456,6 +585,7 @@ class Scene:
     gas_sources: list[GasSource] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
+    joints: list[Joint] = field(default_factory=list)
     # Coupling rules: {"source": solver, "target": solver, "mode": "one_way" | "lagged" | "strong"}
     coupling: list[dict[str, str]] = field(default_factory=list)
     # Timeline markers for shot notes: {"frame": int, "name": str, "note": str}, sorted by frame
@@ -470,6 +600,8 @@ class Scene:
     def _lists(self) -> dict[type, list]:
         return {
             RigidBox: self.rigid_boxes,
+            Breakable: self.breakables,
+            MetalSheet: self.metal_sheets,
             FluidBlock: self.fluids,
             Garment: self.garments,
             Strap: self.straps,
@@ -507,6 +639,7 @@ class Scene:
         self._lists()[type(obj)].remove(obj)
         self.attachments = [a for a in self.attachments if name not in (a.object, a.target)]
         self.snaps = [sn for sn in self.snaps if name not in (sn.a, sn.b)]  # a snap goes with either half
+        self.joints = [j for j in self.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
 
     def colliders(self) -> list:
         """Objects other solvers see as colliders, in a fixed order: rigid boxes, then animated boxes."""
@@ -531,6 +664,8 @@ class Scene:
             settings=Settings(**fix(data.get("settings", {}))),
             tank=Tank(**fix(data["tank"])) if data.get("tank") else None,
             rigid_boxes=[RigidBox(**fix(b)) for b in data.get("rigid_boxes", [])],
+            breakables=[breakable_from_dict(b) for b in data.get("breakables", [])],
+            metal_sheets=[MetalSheet(**{k: _tup(v) for k, v in x.items()}) for x in data.get("metal_sheets", [])],
             fluids=[FluidBlock(**fix(f)) for f in data.get("fluids", [])],
             garments=[garment_from_dict(g) for g in data.get("garments", [])],
             straps=[
@@ -541,6 +676,7 @@ class Scene:
             animated_boxes=[animated_box_from_dict(x) for x in data.get("animated_boxes", [])],
             mesh_colliders=[mesh_collider_from_dict(x) for x in data.get("mesh_colliders", [])],
             snaps=[Snap(**x) for x in data.get("snaps", [])],
+            joints=[joint_from_dict(x) for x in data.get("joints", [])],
             gas_domains=[GasDomain(**fix(x)) for x in data.get("gas_domains", [])],
             gas_sources=[GasSource(**fix(x)) for x in data.get("gas_sources", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
@@ -626,11 +762,19 @@ def _tup(v):
 def panel_from_dict(d: dict) -> Panel:
     d = dict(d)
     d["outline"] = [tuple(p) for p in d["outline"]]
-    lists = ("outline", "rings", "spine", "path", "holes", "curves", "folds", "darts", "inner_darts")
+    lists = ("outline", "rings", "spine", "path", "holes", "curves", "folds", "darts", "inner_darts", "notches")
     for k in lists[1:]:
         if d.get(k) is not None:
             d[k] = [tuple(r) for r in d[k]]
     return Panel(**{k: (v if k in lists else _tup(v)) for k, v in d.items()})
+
+
+def fastener_from_dict(d: dict) -> Fastener:
+    d = dict(d)
+    for k in ("color", "to"):
+        if d.get(k) is not None:
+            d[k] = tuple(d[k])
+    return Fastener(**d)
 
 
 def garment_from_dict(d: dict) -> Garment:
@@ -638,6 +782,7 @@ def garment_from_dict(d: dict) -> Garment:
     d["panels"] = [p if isinstance(p, Panel) else panel_from_dict(p) for p in d.get("panels", [])]
     d["seams"] = [s if isinstance(s, Seam) else Seam(**s) for s in d.get("seams", [])]
     d["tacks"] = [t if isinstance(t, Tack) else Tack(**t) for t in d.get("tacks", [])]
+    d["fasteners"] = [f if isinstance(f, Fastener) else fastener_from_dict(f) for f in d.get("fasteners", [])]
     return Garment(**d)
 
 
@@ -655,6 +800,17 @@ def hardware_from_dict(d: dict) -> Hardware:
         d["triangles"] = tuple(tuple(int(i) for i in t) for t in d["triangles"])
     d["keys"] = [k if isinstance(k, Keyframe) else Keyframe(**{a: _tup(b) for a, b in k.items()}) for k in d.get("keys", [])]
     return Hardware(**d)
+
+
+def breakable_from_dict(d: dict[str, Any]) -> Breakable:
+    d = {k: _tup(v) for k, v in d.items()}
+    d["points"] = tuple(tuple(float(c) for c in p) for p in d.get("points", ()))
+    d["triangles"] = tuple(tuple(int(i) for i in t) for t in d.get("triangles", ()))
+    return Breakable(**d)
+
+
+def joint_from_dict(d: dict[str, Any]) -> Joint:
+    return Joint(**{k: _tup(v) for k, v in d.items()})
 
 
 def mesh_collider_from_dict(d: dict[str, Any]) -> MeshCollider:

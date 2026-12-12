@@ -48,7 +48,10 @@ from .. import __version__
 from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
+from ..cloth.commands import PATTERN_COMMANDS
+from ..cloth.materials import library as fabric_library
 from ..core.commands import PRESETS, CommandError, Engine
+from ..gas.presets import PYRO_PRESETS
 from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
@@ -58,6 +61,8 @@ from .icons import icon
 from .node_editor import NodeView
 from .curve_editor import CurveEditor
 from .palette import CommandPalette, Entry
+from .pattern_editor import TOOLS as PATTERN_TOOLS
+from .pattern_editor import PatternEditor
 from .spreadsheet import Spreadsheet
 from .theme import TOKENS, stylesheet
 from .timeline import TimelineWidget
@@ -96,7 +101,7 @@ CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
                 "create_character_batch", "reroll_character", "promote_character", "publish_character")
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
-LAYOUT_VERSION = 4  # bump when the set of docks changes, so layouts saved by older builds are not restored
+LAYOUT_VERSION = 5  # bump when the set of docks changes, so layouts saved by older builds are not restored
 VIEWS = (("persp", "view_perspective", "Perspective"), ("front", "axis_front", "Front"),
          ("side", "axis_side", "Side"), ("top", "axis_top", "Top"))  # fmt: skip
 DISPLAY = (("grid", "grid", "Grid"), ("tank", "shading_bbox", "Tank"), ("particles", "particles", "Particles"),
@@ -113,14 +118,34 @@ TOOLS = (("select", "select_set", "Select  (W): click an object"),
 FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose"}
 FALLBACK_HELP = {"hold": "Seconds the body keeps its first pose before the shot plays (dressing sews in that time)",
                  "friction": "How much cloth grips the body (0 slides, 1 sticks)"}
-SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim"}
+SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_grid", "gas": "force_force",
+               "cloth": "mod_cloth", "anim": "mesh_cube"}
 # Object properties grouped into panels, as Blender groups Transform, Physics...
 PANELS = {
     "rigid_box": (("Transform", ("position", "half_extents")), ("Rigid Body", ("density", "velocity")),
                   ("Sound", ("sound_material",))),
     "fluid_block": (("Domain", ("lo", "hi")), ("Fluid", ("spacing", "density", "viscosity"))),
+    "breakable": (("Transform", ("position", "half_extents", "rotation")),
+                  ("Material", ("material", "density", "velocity")),
+                  ("Fracture", ("pieces", "style", "seed", "impact", "impact_focus", "grain", "detail")),
+                  ("Glue", ("glue", "strength", "anchored")), ("Debris", ("debris", "dust")),
+                  ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
+    "metal_sheet": (("Transform", ("position", "size", "rotation")),
+                    ("Metal", ("material", "thickness", "resolution", "velocity")),
+                    ("Welds", ("welded", "weld_strength")), ("Sound", ("sound_material",))),
+    "gas_domain": (("Domain", ("lo", "hi", "voxel_size")),
+                   ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling")),
+                   ("Fire", ("ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
+                             "expansion")),
+                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps"))),
+    "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
+                   ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
+                   ("Breakup", ("noise", "noise_size"))),
+    "garment": (("Sewing", ("resolution", "sew_time")), ("Shrinkage", ("shrink_weft", "shrink_warp")),
+                ("Pressure", ("pressure",))),
 }
+OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object
 
 
 class KeyButton(QWidget):
@@ -258,6 +283,7 @@ class MainWindow(QMainWindow):
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
+        self.wedge_run = None  # the wedge running now (app/wedge.py), if any
         self.workspace = "Layout"
         self._workspace_states: dict[str, object] = {}
         self.settings = settings
@@ -286,10 +312,13 @@ class MainWindow(QMainWindow):
         self.worker.moveToThread(self.thread)
         self.command.connect(self.worker.run_command)
         self.worker.frameReady.connect(self._on_frame)
+        self.worker.previewReady.connect(self._on_preview)
         self.worker.commandDone.connect(self._on_done)
         self.worker.failed.connect(self._on_failed)
         self.agentCommand.connect(self.worker.run_agent)
         self.worker.agentDone.connect(self._on_agent_done)
+        # a MainWindow slot, so Qt queues it onto the UI thread (a bare lambda would run in the worker)
+        self.worker.agentProgress.connect(self._on_agent_progress)
         self.thread.start()
         # agents (Claude, Hermes) share this scene over the live link; start_agent_link opens it
         self.agent_link = AgentLink(self)
@@ -316,11 +345,13 @@ class MainWindow(QMainWindow):
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
+        self._build_shelf()
         self._hint_areas = {self.viewport: "viewport", self.node_view.viewport(): "nodes", self.slider: "timeline",
                             self.outliner.viewport(): "outliner"}
         for w in self._hint_areas:
             w.installEventFilter(self)
         self.show_mouse_hints("viewport")
+        self._base_state = self.saveState(LAYOUT_VERSION)  # every workspace's default starts from this
         self._restore_settings()
 
     # -- actions (menus, shortcuts and the palette share them) ------------------------------
@@ -371,7 +402,7 @@ class MainWindow(QMainWindow):
         self.act_max = A("Toggle Maximize Area", lambda: self.toggle_maximize(self.area_under_cursor() or "viewport"),
                          "Ctrl+Space", "fullscreen_enter")  # fmt: skip
         self.act_about = A("About orrun-fx", self.about)
-        self.act_start = A("Start Screen", lambda: self.show_start_screen(), None, "file_new",
+        self.act_start_screen = A("Start Screen", lambda: self.show_start_screen(), None, "file_new",
                            tip="New scene, templates, recent scenes and checks of this PC")
         self.act_components = A("Components…", self.show_components, None, "file_refresh",
                                 tip="Download and check the outside tools and models orrun-fx uses")
@@ -393,6 +424,93 @@ class MainWindow(QMainWindow):
             if w.shortcut:
                 A(f"{w.name} Workspace", lambda _=False, n=w.name: self.set_workspace(n), w.shortcut)
 
+    def _build_scene_menus(self, menu) -> None:
+        """Add, Object, Select, View, Simulate and Render: every scene command, with its shortcut (Blender's order)."""
+        A = self._act
+        self.act_add_box = A("Rigid Box", lambda: self.add_object("rigid_box"), None, "mesh_cube",
+                             tip="A rigid box in the tank, ready to simulate")
+        self.act_add_fluid = A("Fluid Block", lambda: self.add_object("fluid_block"), None, "matfluid",
+                               tip="A block of fluid in the tank")
+        self.add_node_menu = QMenu("Node")
+        self.add_node_menu.setIcon(icon("nodetree"))
+        self.add_node_menu.aboutToShow.connect(self._fill_add_node_menu)
+        self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, None, self.add_node_menu, None,
+                                     self.act_import_character, self.act_marker])
+        self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
+        self.act_delete = A("Delete", self.delete_selected, None, "trash", tip="Delete the selection  (X)")
+        self.act_hide = A("Hide / Show", self.toggle_selected_hidden, "H", "hide_off",
+                          tip="Hide the selected object in the viewport, or show it again")
+        self.act_show_all = A("Show All", self.show_all, "Alt+H", "hide_off")
+        self.act_props = A("Properties", lambda: (self.params_dock.show(), self.show_props("object")), None,
+                           "properties", tip="Open the selected object's properties")
+        self.object_menu = menu("Object", [self.act_move, self.act_delete, None, self.act_hide, self.act_show_all,
+                                           None, self.act_props])
+        self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
+                                 tip="Select tool  (W)")
+        self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")
+        self.act_select_next = A("Next Object", lambda: self.select_step(1), None, "frame_next")
+        self.act_select_prev = A("Previous Object", lambda: self.select_step(-1), None, "frame_prev")
+        self.select_objects_menu = QMenu("Objects")
+        self.select_objects_menu.aboutToShow.connect(self._fill_select_menu)
+        self.select_menu = menu("Select", [self.act_select_tool, self.act_select_none, None, self.act_select_next,
+                                           self.act_select_prev, None, self.select_objects_menu])
+        self.view_menu = menu("View", [])
+        self.view_menu.aboutToShow.connect(self._fill_view_menu)
+        self.act_autocook = A("Auto-cook", lambda on: self.autocook_btn.setChecked(on), None, "file_refresh",
+                              checkable=True, checked=True, tip="Re-simulate after each edit")
+        self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
+                                               self.act_end, None, self.act_reset, self.act_cook, self.act_cancel,
+                                               None, self.act_autocook, self.loop_btn, self.realtime_btn])
+        self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
+                                tip="Save the viewport as it looks now as a PNG")
+        self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
+                              tip="Save every cooked frame of the play range as a PNG sequence, as the viewport shows it")
+        self.render_menu = menu("Render", [self.act_save_image, self.act_flipbook])
+
+    def _fill_add_node_menu(self) -> None:
+        m = self.add_node_menu
+        m.clear()
+        for a in self.node_view.add_menu().actions():
+            m.addAction(a) if not a.isSeparator() else m.addSection(a.text())
+
+    def _fill_select_menu(self) -> None:
+        m = self.select_objects_menu
+        m.clear()
+        names = self.engine.scene.object_names()
+        for n in names:
+            a = m.addAction(n, lambda n=n: self.select(n))
+            a.setCheckable(True)
+            a.setChecked(n == self.selected)
+        if not names:
+            m.addAction("No objects").setEnabled(False)
+
+    def _fill_view_menu(self) -> None:
+        m = self.view_menu
+        m.clear()
+        for key, icon_name, label in VIEWS:
+            m.addAction(icon(icon_name), f"{label} View", lambda k=key: self.set_view(k))
+        m.addAction(icon("zoom_all"), "Frame All", self.frame_all).setShortcut(QKeySequence("F"))
+        m.addSeparator()
+        sh = m.addMenu(icon("shading_rendered"), "Shading")
+        for key, icon_name, label, tip in SHADINGS:
+            a = sh.addAction(icon(icon_name), label, lambda k=key: self.set_shading(k))
+            a.setCheckable(True)
+            a.setChecked(self.viewport.shading == key)
+            a.setToolTip(tip)
+        ov = m.addMenu(icon("overlay"), "Overlays")
+        for key, icon_name, label in DISPLAY:
+            a = ov.addAction(icon(icon_name), label)
+            a.setCheckable(True)
+            a.setChecked(self.display_buttons[key].isChecked())
+            a.toggled.connect(lambda on, k=key: self.set_display(k, on))
+        m.addSeparator()
+        a = m.addAction(icon("tool_settings"), "Shelf", lambda: self.set_shelf_visible(not self.shelf_visible()))
+        a.setCheckable(True)
+        a.setChecked(self.shelf_visible())
+        m.addAction(self.act_max)
+        m.addAction(self.act_search)
+        m.addAction(self.act_start_screen)
+
     def _build_topbar(self):
         bar = QFrame()
         bar.setObjectName("topbar")
@@ -410,7 +528,7 @@ class MainWindow(QMainWindow):
             b.setObjectName("menu")
             b.setText(title)
             b.setPopupMode(QToolButton.InstantPopup)
-            m = QMenu(b)
+            m = QMenu(title, b)
             for it in items:
                 if it is None:
                     m.addSeparator()
@@ -418,13 +536,29 @@ class MainWindow(QMainWindow):
                     m.addMenu(it)
                 else:
                     m.addAction(it)
+            m.setTearOffEnabled(True)  # every menu can be torn off into a floating palette (dashed line on top)
+            m.setToolTipsVisible(True)
             b.setMenu(m)
             h.addWidget(b)
+            self.top_menus.append(b)
             return m
 
+        self.top_menus: list[QToolButton] = []
+        # narrow windows fold every menu into one button (Blender's collapsed menus)
+        self.menus_btn = QToolButton()
+        self.menus_btn.setObjectName("menu")
+        self.menus_btn.setText("☰")
+        self.menus_btn.setToolTip("Menus")
+        self.menus_btn.setAccessibleName("Menus")
+        self.menus_btn.setPopupMode(QToolButton.InstantPopup)
+        self.menus_btn.setMenu(QMenu(self.menus_btn))
+        self.menus_btn.menu().aboutToShow.connect(self._fill_menus_btn)
+        self.menus_btn.hide()
+        h.addWidget(self.menus_btn)
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save, None, self.act_new_character,
-                      self.act_import_character, None, self.act_quit])
+                                       self.act_import_character, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
+        self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
         group = QActionGroup(self)
         group.setExclusive(True)
@@ -449,7 +583,7 @@ class MainWindow(QMainWindow):
             self.presets_menu.addSeparator() if a is None else self.presets_menu.addAction(a)
         self.file_menu.insertMenu(self.file_menu.actions()[1], self.presets_menu)
         self.window_menu = menu("Window", [self.act_max])
-        menu("Help", [self.act_start, self.act_components, None, self.act_about])
+        menu("Help", [self.act_start_screen, self.act_components, None, self.act_about])
         h.addSpacing(16)
 
         # workspace tabs
@@ -566,7 +700,9 @@ class MainWindow(QMainWindow):
         self.outliner.setColumnWidth(1, 28)
         self.outliner.itemSelectionChanged.connect(self._on_select)
         self.outliner.itemClicked.connect(self._on_outliner_click)
+        self._build_pattern_dock()  # first, so it gets its own column left of the outliner and properties
         self.outliner_dock = self._dock("Outliner", "outliner", self.outliner, Qt.RightDockWidgetArea)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.outliner_dock, Qt.Horizontal)
         self.outliner_dock.setMinimumHeight(150)
 
         # properties: vertical tabs (Scene, Object) and collapsible panels
@@ -688,6 +824,117 @@ class MainWindow(QMainWindow):
         self.coupling_list = QListWidget()  # shown in Scene properties
         self.coupling_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.coupling_list.setTextElideMode(Qt.ElideRight)
+
+    def _build_pattern_dock(self) -> None:
+        """The 2D pattern window (Cloth workspace): a garment's flat panels, edited through pattern commands."""
+        self.pattern = PatternEditor()
+        self.pattern.command.connect(lambda name, args: self.send(name, **args))
+        self.pattern.message.connect(lambda m: self.notice(m, 6000))
+        self.pattern.panelSelected.connect(self._on_pattern_panel)
+        body = QWidget()
+        body.setObjectName("panel")
+        outer = QVBoxLayout(body)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        # a slim bar over the window: which garment, the selected panel's fabric, mirror, frame
+        bar = QFrame()
+        bar.setObjectName("toolbar")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(6, 3, 6, 3)
+        bl.setSpacing(4)
+        self.pattern_garment = QComboBox()
+        self.pattern_garment.setToolTip("The garment shown in the pattern window")
+        self.pattern_garment.currentTextChanged.connect(lambda n: n and self.pattern.set_garment(n))
+        self.pattern_fabric = QComboBox()
+        self.pattern_fabric.setToolTip("Fabric of the selected panel")
+        self.pattern_fabric.addItems(sorted(fabric_library()["sheet"]))
+        self.pattern_fabric.setEnabled(False)
+        self.pattern_fabric.activated.connect(self._set_pattern_fabric)
+        for combo in (self.pattern_garment, self.pattern_fabric):
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(6)
+        bl.addWidget(self.pattern_garment, 1)
+        bl.addWidget(self.pattern_fabric, 1)
+        bl.addWidget(icon_button("mod_mirror", "Mirror the selected panel: a linked left/right copy",
+                                 self._mirror_pattern_panel))  # fmt: skip
+        bl.addWidget(icon_button("zoom_all", "Frame the pattern  (Home)",
+                                 lambda: (setattr(self.pattern, "auto_frame", True), self.pattern.frame_all())))
+        outer.addWidget(bar)
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        outer.addWidget(row, 1)
+        shelf = QFrame()
+        shelf.setObjectName("toolbar")
+        sl = QVBoxLayout(shelf)
+        sl.setContentsMargins(3, 4, 3, 4)
+        sl.setSpacing(2)
+        self.pattern_tools: dict[str, QToolButton] = {}
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        for i, (tid, icon_name, label, key, hint) in enumerate(PATTERN_TOOLS):
+            if i in (3, 6):  # draw tools, then sewing and details
+                rule = QFrame()
+                rule.setObjectName("tabGroup")
+                rule.setFixedHeight(1)
+                sl.addWidget(rule)
+            b = icon_button(icon_name, f"{label}  ({key})\n{hint}", checkable=True, object_name="tool")
+            b.clicked.connect(lambda _=False, t=tid: self.pattern.set_tool(t))
+            group.addButton(b)
+            sl.addWidget(b)
+            self.pattern_tools[tid] = b
+        self.pattern_tools["select"].setChecked(True)
+        self.pattern.toolChanged.connect(lambda t: self.pattern_tools[t].setChecked(True))
+        sl.addStretch(1)
+        lay.addWidget(shelf)
+        lay.addWidget(self.pattern, 1)
+        self.pattern_dock = self._dock("Pattern", "mod_cloth", body, Qt.RightDockWidgetArea)
+        self.pattern_dock.hide()  # the Cloth workspace shows it
+
+    def _on_pattern_panel(self, garment: str, panel: str) -> None:
+        self.viewport.cloth_highlight = (garment, panel) if panel else None
+        self.viewport.update()
+        g = next((x for x in self.engine.scene.garments if x.name == garment), None)
+        p = next((x for x in g.panels if x.name == panel), None) if g is not None else None
+        self.pattern_fabric.setEnabled(p is not None)
+        if p is not None:
+            self.pattern_fabric.blockSignals(True)
+            self.pattern_fabric.setCurrentText(p.material)
+            self.pattern_fabric.blockSignals(False)
+            if self.selected != garment:
+                self.select(garment)
+
+    def _set_pattern_fabric(self, _index: int = 0) -> None:
+        g, panel = self.pattern.garment, self.pattern.selected_panel
+        if g and panel:
+            self.send("set_panel", garment=g, panel=panel, material=self.pattern_fabric.currentText())
+
+    def _mirror_pattern_panel(self) -> None:
+        g, panel = self.pattern.garment, self.pattern.selected_panel
+        if not (g and panel):
+            self.notice("Select a panel to mirror")
+            return
+        names = {p.name for x in self.engine.scene.garments if x.name == g for p in x.panels}
+        base = panel[:-2] if panel.endswith(("_l", "_r")) else panel
+        new = base + ("_l" if not panel.endswith("_l") else "_r")
+        i = 2
+        while new in names:
+            new, i = f"{base}_mirror{i}", i + 1
+        self.send("duplicate_panel", garment=g, panel=panel, name=new, mirror="u")
+
+    def _refresh_pattern(self) -> None:
+        scene = self.engine.scene
+        names = [g.name for g in scene.garments]
+        self.pattern.set_scene(scene)
+        self.pattern_garment.blockSignals(True)
+        if [self.pattern_garment.itemText(i) for i in range(self.pattern_garment.count())] != names:
+            self.pattern_garment.clear()
+            self.pattern_garment.addItems(names)
+        if self.pattern.garment:
+            self.pattern_garment.setCurrentText(self.pattern.garment)
+        self.pattern_garment.blockSignals(False)
+        self._on_pattern_panel(self.pattern.garment or "", self.pattern.selected_panel or "")
 
     def _build_viewport_area(self) -> QWidget:
         area = Area("view3d", "Viewport")
@@ -846,6 +1093,21 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
+    def add_pyro(self, preset: str, scale: float = 1.0, detail: float = 1.0) -> None:
+        """Drop a ready-made smoke or fire effect at the middle of the floor (one gas domain per scene)."""
+        if self.engine.scene.gas_domains:
+            self.notice("The scene already has smoke and fire; add sources to its domain instead")
+            return
+        name = self._new_name(preset.split("_")[0])
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_pyro", preset=preset, name=name, scale=scale, detail=detail)
+        if self.engine.scene.rigid_boxes and not any(r["target"] == "gas" for r in self.engine.scene.coupling):
+            self.send("set_coupling", source="rigid", target="gas", mode="lagged")
+        self._select_after = name
+        self._scene_changed(target)
+
     def add_coupling(self, source: str, target: str) -> None:
         target_frame = self.slider.value()
         self.cancel_cook()
@@ -872,7 +1134,7 @@ class MainWindow(QMainWindow):
 
     def add_node(self, node_type: str, pos: list | None = None) -> None:
         """Objects arrive wired to their solver and ready to simulate; other nodes arrive loose."""
-        if node_type in ("rigid_box", "fluid_block"):
+        if node_type in OBJECT_NODES:
             self.add_object(node_type)
         else:
             self._graph_edit("create_node", type=node_type, pos=pos)
@@ -882,7 +1144,7 @@ class MainWindow(QMainWindow):
         self.anim_node = node_id if node_id in self.engine.scene.graph["nodes"] else None
         self._refresh_anim()
         nodes = self.engine.scene.graph["nodes"]
-        is_object = node_id in nodes and nodes[node_id]["type"] in ("rigid_box", "fluid_block")
+        is_object = node_id in nodes and nodes[node_id]["type"] in OBJECT_NODES
         had = self.selected_node
         self.selected_node = node_id if node_id in nodes and not is_object else None
         if had and not self.selected_node and not is_object:
@@ -902,6 +1164,32 @@ class MainWindow(QMainWindow):
                 self._on_add([c[0], c[1], tank.lo[2] + 0.85 * (tank.hi[2] - tank.lo[2])])
             else:
                 self._on_add([0.0, 0.0, 1.0])
+            return
+        if kind == "metal_sheet":
+            name = self._new_name("plate")
+            tank = self.engine.scene.tank
+            floor = tank.lo[2] if tank is not None else 0.0
+            c = [(a + b) / 2 for a, b in zip(tank.lo, tank.hi, strict=True)] if tank is not None else [0.0, 0.0, 0.0]
+            target = self.slider.value()
+            self.cancel_cook()
+            self.stop()
+            self.send("create_object", kind="metal_sheet", name=name, position=[c[0], c[1], floor + 0.6],
+                      size=[1.0, 1.0], resolution=0.1)  # a quick preview; a finer resolution folds sharper
+            self._select_after = name
+            self._scene_changed(target)
+            return
+        if kind == "breakable":
+            name = self._new_name("wall")
+            tank = self.engine.scene.tank
+            floor = tank.lo[2] if tank is not None else 0.0
+            c = [(a + b) / 2 for a, b in zip(tank.lo, tank.hi, strict=True)] if tank is not None else [0.0, 0.0, 0.0]
+            target = self.slider.value()
+            self.cancel_cook()
+            self.stop()
+            self.send("create_object", kind="breakable", name=name, position=[c[0], c[1], floor + 0.5],
+                      half_extents=[0.5, 0.1, 0.5])
+            self._select_after = name
+            self._scene_changed(target)
             return
         name = self._new_name("fluid")
         tank = self.engine.scene.tank
@@ -1048,6 +1336,7 @@ class MainWindow(QMainWindow):
             "Off: edits only rebuild frame 0; press Play to cook.", checkable=True, object_name="toggle",
             text="Auto-cook")
         self.autocook_btn.setChecked(True)
+        self.autocook_btn.toggled.connect(lambda on: self.act_autocook.setChecked(on))
         hd.add(self.autocook_btn)
         hd.stretch()
         self.play_btn = icon_button("play", "Play / pause  (Space)", self.toggle_play)
@@ -1159,13 +1448,37 @@ class MainWindow(QMainWindow):
     def start_agent_link(self, port: int = 0, path=None):
         """Let agents work on this scene: ``orrunfx-mcp`` finds the app and its tools run here."""
         if self.agent_link.server is None:
-            self.agent_link.start(port=port, path=path)
+            self.agent_link.start(port=port, path=path, extra={
+                "capture_view": lambda width=1024, path=None: self.agent_link.on_ui(
+                    lambda: self.capture_view(width, path))})
+            self.agent_link.server.progress = lambda: self.worker.agent_progress
             self.agent_panel.refresh()
         return self.agent_link.server
 
     def stop_agent_link(self) -> None:
         self.agent_link.stop()
         self.agent_panel.refresh()
+
+    def capture_view(self, width: int = 1024, path=None) -> dict:
+        """The artist's viewport as they see it (their camera, their timeline frame), as a PNG for an agent."""
+        from ..render import preview
+
+        w, _ = preview.clamp_size(width, None)
+        img = self.viewport.grab().toImage()
+        if img.width() > w:
+            img = img.scaledToWidth(w, Qt.SmoothTransformation)
+        shown = self.slider.value()
+        sim_frame = self.engine.sim.frame if self.engine.sim is not None else 0
+        parts = [f"the artist's viewport, frame {shown} on their timeline", f"{self.workspace} workspace"]
+        if self.selected:
+            parts.append(f"{self.selected} selected")
+        if sim_frame != shown:
+            parts.append(f"the simulation itself is at frame {sim_frame}")
+        hidden = sorted(getattr(self.viewport, "hidden", set()))
+        if hidden:
+            parts.append("hidden: " + ", ".join(hidden))
+        return preview.save(img, preview.out_path(path, "view"), " · ".join(parts), frame=shown,
+                            source="app viewport", selected=self.selected, workspace=self.workspace)
 
     @Slot(str, object, object)
     def _agent_request(self, name: str, args: dict, reply) -> None:
@@ -1179,7 +1492,12 @@ class MainWindow(QMainWindow):
         self.agentCommand.emit(name, args, reply)
 
     @Slot(str, object, str)
+    @Slot(int, int, str)
+    def _on_agent_progress(self, done: int, total: int, message: str) -> None:
+        self.agent_panel.set_progress(done, total, message)
+
     def _on_agent_done(self, name: str, result, error: str) -> None:
+        self.agent_panel.set_progress(0, 0, "")
         if error:
             self._on_failed(error)
         else:
@@ -1387,6 +1705,7 @@ class MainWindow(QMainWindow):
         self.cook_label.setText(f"Cooking {start} / {frame}")
         for w in (self.cook_label, self.cook_bar, self.cancel_btn):
             w.setVisible(True)
+        self._show_cook_badge(f"Live preview · cooking {start} / {frame}")
         self.send("step", frames=frame - start, cook=self.cook_id)
 
     def cancel_cook(self) -> None:
@@ -1402,10 +1721,14 @@ class MainWindow(QMainWindow):
         self.slider.update()
         for w in (self.cook_label, self.cook_bar, self.cancel_btn):
             w.setVisible(False)
+        self._show_cook_badge(None)
         if message:
             self.notice(message)
 
     def escape(self) -> None:
+        if self.wedge_run is not None:
+            self.wedge_run.cancel()
+            return
         if self.start_screen is not None and self.start_screen.isVisible():
             self.start_screen.close_screen()
         elif self.palette.isVisible():
@@ -1479,7 +1802,7 @@ class MainWindow(QMainWindow):
 
     def docks(self) -> tuple:
         return (self.outliner_dock, self.params_dock, self.log_dock, self.node_dock, self.character_dock,
-                self.create_dock, self.spreadsheet_dock, self.agent_dock, self.curves_dock)
+                self.create_dock, self.pattern_dock, self.spreadsheet_dock, self.agent_dock, self.curves_dock)
 
     def area_under_cursor(self):
         """The dock the mouse is over, or None (the viewport, timeline or outside the window)."""
@@ -1543,25 +1866,61 @@ class MainWindow(QMainWindow):
         if name != self.workspace:
             self._workspace_states[self.workspace] = self.saveState(LAYOUT_VERSION)
         self.workspace = name
+        # the parameter pane may grow in FX, where it shares the right column with the network
+        self.params_dock.setMaximumWidth(16777215 if name == "FX" else 460)
         self.workspace_buttons[name].setChecked(True)
         if hasattr(self, "ws_menu_btn"):
             self.ws_menu_btn.setText(name)
         saved = self._workspace_states.get(name)
         if saved is None or not self.restoreState(saved, LAYOUT_VERSION):
+            base = getattr(self, "_base_state", None)
+            if base is not None:  # docks back to their home areas before this workspace's own arrangement
+                self.restoreState(base, LAYOUT_VERSION)
             for dock in self.docks():
                 dock.setVisible(dock.objectName() in WORKSPACE_DOCKS[name])
+            self._arrange_workspace(name)
             if "Character" in WORKSPACE_DOCKS[name]:  # outliner, character and properties share the column
                 self.resizeDocks([self.outliner_dock, self.character_dock, self.params_dock], [230, 330, 300],
                                  Qt.Vertical)
+            if "Pattern" in WORKSPACE_DOCKS[name]:  # 3D and 2D side by side, as a pattern maker works
+                self.resizeDocks([self.pattern_dock, self.outliner_dock], [int(self.width() * 0.42), 300], Qt.Horizontal)
+                self.resizeDocks([self.outliner_dock, self.params_dock], [260, 600], Qt.Vertical)
             if "Create" in WORKSPACE_DOCKS[name]:
                 self.resizeDocks([self.create_dock], [380], Qt.Horizontal)
         for dock in self.pinned_docks():  # pinned areas stay open in every workspace
             dock.show()
+        if hasattr(self, "shelf"):
+            self.shelf.setVisible(self._shelf_wanted(name))
+            if name in self.SHELF_TAB:
+                self.shelf.set_tab(self.SHELF_TAB[name])
+        if name == "Review":  # watching: the film look, looping in real time
+            self.set_shading("lit")
+            self.loop_btn.setChecked(True)
+            self.realtime_btn.setChecked(True)
         ws = WS.BY_NAME[name]
         if ws.show:
             self.set_character_show(ws.show)
         self._show_pipeline()
         self.status_left.setText(ws.hint)
+
+    def _arrange_workspace(self, name: str) -> None:
+        """A workspace's own first layout, beyond which areas are open (kept once the user changes it)."""
+        if name == "FX":  # Houdini's split: viewport left, parameters over the network on the right,
+            # the spreadsheet under the viewport
+            self.addDockWidget(Qt.RightDockWidgetArea, self.node_dock)
+            self.splitDockWidget(self.params_dock, self.node_dock, Qt.Vertical)
+            self.node_dock.show()
+            self.params_dock.show()
+            self.spreadsheet_dock.raise_()
+            QTimer.singleShot(0, self._size_fx)  # sizes stick only once the docks have moved
+
+    def _size_fx(self) -> None:
+        if self.workspace != "FX" or self.dockWidgetArea(self.node_dock) != Qt.RightDockWidgetArea:
+            return
+        self.resizeDocks([self.node_dock], [max(420, self.width() // 2)], Qt.Horizontal)  # Houdini: half and half
+        self.resizeDocks([self.params_dock, self.node_dock], [280, 520], Qt.Vertical)
+        self.resizeDocks([self.spreadsheet_dock], [max(200, self.height() // 4)], Qt.Vertical)
+        QTimer.singleShot(50, self.node_view.frame_all)
 
     @property
     def pipeline(self) -> str | None:
@@ -1862,7 +2221,11 @@ class MainWindow(QMainWindow):
             Entry("Select tool", "Tool", lambda: self.set_tool("select"), "W"),
             Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
             Entry("Add fluid block node", "Node", lambda: self.add_object("fluid_block"), "Tab"),
+            Entry("Add breakable wall node", "Node", lambda: self.add_object("breakable"), "Tab"),
+            Entry("Add metal sheet", "Object", lambda: self.add_object("metal_sheet")),
             Entry("Frame all nodes", "Node", self.node_view.frame_all, "Home"),
+            *[Entry(f"Add {p.replace('_', ' ')} (smoke and fire)", "Add", lambda p=p: self.add_pyro(p),
+                    hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
@@ -2032,12 +2395,12 @@ class MainWindow(QMainWindow):
         self.pending = max(0, self.pending - 1)
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS):
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS):
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo"):
@@ -2048,6 +2411,10 @@ class MainWindow(QMainWindow):
                 else:  # an agent steps the scene itself; re-cooking here would move frames under it
                     self._clear_cache()
             self.notice(f"{'Undid' if name == 'undo' else 'Redid'} {label}")
+        if name in PATTERN_COMMANDS and isinstance(result, dict) and result.get("warnings"):
+            self.notice("  ·  ".join(result["warnings"]), 8000)
+        if name in PATTERN_COMMANDS and name != "describe_pattern":
+            self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
         if name == "import_character":
@@ -2108,7 +2475,17 @@ class MainWindow(QMainWindow):
         if self.cooking is not None:
             self.cook_bar.setValue(snap.frame)
             self.cook_label.setText(f"Cooking {snap.frame} / {self.cooking['target']}")
+            self._show_cook_badge(f"Live preview · cooking {snap.frame} / {self.cooking['target']}")
         self._show(snap)
+
+    def _on_preview(self, snap: Snapshot) -> None:
+        """The scene was edited and is not simulated: draw where everything starts (a garment fresh from the
+        pattern window), unless cooked frames are on show."""
+        if not self.frames:
+            first = not (self.viewport.snapshot is not None and getattr(self.viewport.snapshot, "cloth", None))
+            self.viewport.set_snapshot(snap)
+            if first and snap.cloth:
+                self.viewport.frame_all()
 
     def _scrub(self, frame: int) -> None:
         # scrub through cached frames instantly; nothing is re-simulated
@@ -2126,6 +2503,16 @@ class MainWindow(QMainWindow):
         fluid = st.get("fluid", {})
         n = len(self.engine.scene.rigid_boxes)
         parts = [f"{n} rigid {'body' if n == 1 else 'bodies'}"]
+        brk = st.get("rigid", {}).get("breakables", {})
+        if brk:
+            pieces = sum(b["pieces"] for b in brk.values())
+            broken = sum(b["broken"] for b in brk.values())
+            bonds = sum(b["bonds"] for b in brk.values())
+            parts.append(f"{pieces} pieces, {broken} of {bonds} glue bonds broken")
+        sheets = st.get("metal", {}).get("sheets", {})
+        if sheets:
+            dented = sum(1 for d in sheets.values() if d["max_fold"] > 0)
+            parts.append(f"{len(sheets)} metal {'sheet' if len(sheets) == 1 else 'sheets'}, {dented} dented")
         if fluid:
             parts.append(f"{fluid['particles']:,} particles")
             if fluid["mean_density"] > 0:  # not computed until the first step
@@ -2172,8 +2559,18 @@ class MainWindow(QMainWindow):
 
         if scene.rigid_boxes:
             group("Rigid Bodies", [b.name for b in scene.rigid_boxes], "rigid")
+        if scene.breakables:
+            group("Breakables", [b.name for b in scene.breakables], "rigid")
         if scene.fluids:
             group("Fluids", [f.name for f in scene.fluids], "fluid")
+        if scene.metal_sheets:
+            group("Metal Sheets", [m.name for m in scene.metal_sheets], "metal")
+        cloth = [o.name for o in (*scene.garments, *scene.straps, *scene.hardware, *scene.snaps)]
+        if cloth:
+            group("Cloth", cloth, "cloth")
+        moving = [o.name for o in (*scene.animated_boxes, *(m for m in scene.mesh_colliders if not m.source))]
+        if moving:
+            group("Animated Colliders", moving, "anim")
         chars = self.characters()
         if chars:  # each character lists its two outputs, so one body visibly feeds both pipelines
             g = QTreeWidgetItem(["Characters", ""])
@@ -2200,6 +2597,8 @@ class MainWindow(QMainWindow):
                     it.addChild(out)
                 it.setExpanded(True)
             g.setExpanded(True)
+        if scene.gas_domains or scene.gas_sources:
+            group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
         if scene.tank:
             g = QTreeWidgetItem(["Colliders", ""])
             g.setForeground(0, QColor(TOKENS["text.dim"]))
@@ -2219,7 +2618,8 @@ class MainWindow(QMainWindow):
         self.spreadsheet.refresh()
         self._refresh_anim()
         self._refresh_flags()
-        self.slider.lanes = [(s, f"solver.{s}") for s, objs in (("rigid", scene.rigid_boxes), ("fluid", scene.fluids)) if objs]
+        self.slider.lanes = [(s, f"solver.{s}") for s, objs in (("rigid", [*scene.rigid_boxes, *scene.breakables]),
+                                                                ("fluid", scene.fluids)) if objs]
         self.slider.fps = scene.settings.fps
         self.slider.update()
         self._show_rate()
@@ -2238,6 +2638,7 @@ class MainWindow(QMainWindow):
         self.character_panel.set_characters(chars)
         self._fill_create(self.create_name)
         self._show_pipeline()
+        self._refresh_pattern()
         self._fill_props()
 
     def _set_eye(self, item: QTreeWidgetItem, visible: bool) -> None:
@@ -2248,6 +2649,147 @@ class MainWindow(QMainWindow):
         name = item.data(0, Qt.UserRole)
         if name and column == 1:
             self.set_hidden(name, name not in self.viewport.hidden)
+
+    def toggle_selected_hidden(self) -> None:
+        if self.selected:
+            self.set_hidden(self.selected, self.selected not in self.viewport.hidden)
+        else:
+            self.notice("Select an object to hide it", 3000)
+
+    def show_all(self) -> None:
+        for name in list(self.viewport.hidden):
+            self.set_hidden(name, False)
+
+    def select_step(self, step: int) -> None:
+        """Select the next (or previous) object in outliner order, wrapping around."""
+        names = self.engine.scene.object_names()
+        if not names:
+            return
+        i = names.index(self.selected) if self.selected in names else (-1 if step > 0 else 0)
+        self.select(names[(i + step) % len(names)])
+
+    # -- render menu: what the viewport shows, saved as pictures --------------------------------------
+    def save_viewport_image(self, path: str | None = None) -> str | None:
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Save Viewport Image", "viewport.png", "PNG image (*.png)")
+        if not path:
+            return None
+        ok = self.view_thumbnail().save(path)
+        self.notice(f"Saved {path}" if ok else f"Could not write {path}", 5000)
+        return path if ok else None
+
+    def render_flipbook(self, folder: str | None = None) -> list[str]:
+        """Every cooked frame in the play range, as the viewport draws it, to folder/frame_0000.png...."""
+        from pathlib import Path
+
+        if not folder:
+            folder = QFileDialog.getExistingDirectory(self, "Render Flipbook: pick a folder")
+        if not folder:
+            return []
+        lo, hi = self.slider.range_in, self.slider.range_out
+        frames = [f for f in sorted(self.frames) if lo <= f <= hi]
+        if not frames:
+            self.notice("Nothing cooked in the play range yet: press Play or Cook to End first", 6000)
+            return []
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        out, keep = [], self.slider.value()
+        for f in frames:
+            self._show(self.frames[f])
+            QApplication.processEvents()
+            p = str(Path(folder) / f"frame_{f:04d}.png")
+            if self.view_thumbnail().save(p):
+                out.append(p)
+        self._scrub(keep)
+        self.notice(f"Flipbook: {len(out)} frames in {folder}", 6000)
+        return out
+
+    # -- shelf ---------------------------------------------------------------------------------------------
+    def _build_shelf(self) -> None:
+        from . import shelf as SH
+
+        self.shelf = SH.Shelf(self.viewport)
+        self.shelf.setStyleSheet(SH.stylesheet())
+        SH.apply_actions(self.shelf, {
+            "box": lambda: self.add_object("rigid_box"), "fluid": lambda: self.add_object("fluid_block"),
+            "character": lambda: self.import_character(), "marker": lambda: self.add_marker(),
+            "play": self.toggle_play, "reset": self.reset, "cook": lambda: self.cook_to(self.slider.range_out),
+            "cancel": self.cancel_cook, "solid": lambda: self.set_shading("solid"),
+            "lit": lambda: self.set_shading("lit"), "debug": lambda: self.set_shading("debug"),
+            "frame": self.frame_all,
+        })  # fmt: skip
+        self.shelf.hideRequested.connect(lambda: self.set_shelf_visible(False))
+        self.shelf.floatToggled.connect(self.set_shelf_floating)
+        self.shelf.move(10, 10)
+        self.shelf.adjustSize()
+        self.viewport.on_drop = self._on_tool_drop
+        if self.settings is not None:
+            for tab in SH.TABS:
+                keys = self.settings.value(f"shelf/order/{tab}")
+                if keys:
+                    self.shelf.set_order(tab, [str(k) for k in (keys if isinstance(keys, list) else [keys])])
+        self.shelf.orderChanged.connect(self._save_shelf_order)
+        self.shelf.setVisible(self._shelf_wanted(getattr(self, "workspace", "Layout")))
+
+    SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View"}
+    SHELF_HIDDEN_IN = ("Review",)  # the shelf starts hidden here: Review is for watching
+
+    def _shelf_wanted(self, workspace: str) -> bool:
+        default = "false" if workspace in self.SHELF_HIDDEN_IN else "true"
+        if self.settings is None:
+            return default == "true"
+        return str(self.settings.value(f"shelf/visible/{workspace}", default)).lower() != "false"
+
+    def _save_shelf_order(self, tab: str, keys: list) -> None:
+        if self.settings is not None:
+            self.settings.setValue(f"shelf/order/{tab}", list(keys))
+
+    def shelf_visible(self) -> bool:
+        return not self.shelf.isHidden()
+
+    def set_shelf_visible(self, on: bool) -> None:
+        """Show or hide the shelf; remembered for each workspace."""
+        self.shelf.setVisible(on)
+        if on:
+            self.shelf.raise_()
+        if self.settings is not None:
+            self.settings.setValue(f"shelf/visible/{self.workspace}", "true" if on else "false")
+
+    def set_shelf_floating(self, on: bool) -> None:
+        """Tear the shelf off into its own small window, or put it back over the viewport."""
+        pos = self.shelf.mapToGlobal(self.shelf.rect().topLeft())
+        if on:
+            self.shelf.setParent(self, Qt.Tool | Qt.WindowStaysOnTopHint)
+            self.shelf.setWindowTitle("Shelf")
+            self.shelf.move(pos)
+        else:
+            self.shelf.setParent(self.viewport)
+            self.shelf.move(10, 10)
+        self.shelf.show()
+        if self.shelf.float_btn.isChecked() != on:
+            self.shelf.float_btn.setChecked(on)
+
+    def _on_tool_drop(self, key: str, position) -> None:
+        if key == "box" and position is not None:
+            self._on_add(position)
+
+    def _show_cook_badge(self, text: str | None) -> None:
+        """The live preview badge over the viewport while a cook runs (frames show as they finish)."""
+        b = getattr(self, "cook_badge", None)
+        if b is None:
+            b = self.cook_badge = QLabel(self.viewport)
+            b.setObjectName("cookBadge")
+            b.setAttribute(Qt.WA_TransparentForMouseEvents)
+            b.setStyleSheet(f"QLabel#cookBadge {{ background: rgba(24,24,24,220); color: {TOKENS['text']};"
+                            f" border: 1px solid {TOKENS['state.cooking']}; border-radius: 12px; padding: 5px 14px; }}")
+        if not text:
+            b.hide()
+            return
+        b.setText(f"<span style='color:{TOKENS['state.cooking']}'>●</span>&nbsp; {text}"
+                  f"&nbsp;&nbsp;<span style='color:{TOKENS['text.faint']}'>Esc stops</span>")
+        b.adjustSize()
+        b.move((self.viewport.width() - b.width()) // 2, self.viewport.height() - b.height() - 14)
+        b.show()
+        b.raise_()
 
     def set_hidden(self, name: str, hidden: bool) -> None:
         (self.viewport.hidden.add if hidden else self.viewport.hidden.discard)(name)
@@ -2315,7 +2857,7 @@ class MainWindow(QMainWindow):
         elif self.selected_node and self.selected_node in self.engine.scene.graph["nodes"]:
             self._fill_node_params(self.selected_node)
         else:
-            hint = QLabel("Select an object in the outliner to see its properties.")
+            hint = QLabel("Select an object or a node to see its properties.")
             hint.setObjectName("faint")
             hint.setWordWrap(True)
             self.params_layout.addWidget(hint)
@@ -2334,7 +2876,7 @@ class MainWindow(QMainWindow):
             head.addWidget(badge(kind_text, TOKENS[colour] if colour in TOKENS else colour))
         self.params_layout.addLayout(head)
 
-    def _rows(self, panel: PropPanel, kind: str, owner: str, values: dict, keys) -> None:
+    def _rows(self, panel: PropPanel, kind: str, owner: str, values: dict, keys, specs: dict | None = None) -> None:
         """Blender-style rows: right-aligned labels; vectors stack X, Y, Z under one label."""
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
@@ -2344,7 +2886,7 @@ class MainWindow(QMainWindow):
         for key in keys:
             # No spec (an unknown key, or the node was just removed by the worker mid-refresh): show the value
             # as what it is. A text value in a number box crashed the window (ui-stress seed 7415, issue 96).
-            spec = self._spec(kind, owner, key) or P.ParamSpec(
+            spec = (specs or {}).get(key) or self._spec(kind, owner, key) or P.ParamSpec(
                 FALLBACK_LABELS.get(key, key.replace("_", " ").capitalize()), vector=isinstance(values[key], list),
                 text=isinstance(values[key], str), toggle=isinstance(values[key], bool),
                 help=FALLBACK_HELP.get(key, ""))
@@ -2400,7 +2942,7 @@ class MainWindow(QMainWindow):
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
-            self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params))
+            self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
             self.params_layout.addWidget(panel)
         self.params_layout.addStretch(1)
 
@@ -2418,7 +2960,19 @@ class MainWindow(QMainWindow):
             note.setObjectName("faint")
             note.setWordWrap(True)
             self.params_layout.addWidget(note)
-        for title, keys in PANELS.get(kind, (("Properties", [k for k in obj if k not in ("kind", "name", "solver")]),)):
+        panels = PANELS.get(kind, (("Properties", [k for k in obj if k not in ("kind", "name", "solver")]),))
+        node = self.engine.scene.graph["nodes"].get(name)
+        if kind == "breakable":
+            if node is not None and node["type"] == "breakable":
+                obj = {**obj, **node["params"]}  # the node's own values (on/off, 0 = the material's)
+            else:  # a modeled solid from a file: changed by command (set_param) for now
+                panels = ()
+                note = QLabel(f"A modeled {obj['material']} solid in {obj['pieces']} pieces. Change it with "
+                              "set_param from the agent panel or a script.")
+                note.setObjectName("faint")
+                note.setWordWrap(True)
+                self.params_layout.addWidget(note)
+        for title, keys in panels:
             panel = PropPanel(title)
             if self._anim_node_of(name):  # an animated object shows its values on the current frame
                 plain = self.engine.scene.graph["nodes"][name]["params"]
@@ -2688,7 +3242,16 @@ class MainWindow(QMainWindow):
         """A keyframe diamond beside a number field, a colour edge for keyed or expression fields, and a
         right-click menu: set or delete a key, add or edit an expression, clear the animation."""
         node = self._anim_node_of(owner)
-        if node is None:
+        spin.setContextMenuPolicy(Qt.CustomContextMenu)
+        spin.lineEdit().setContextMenuPolicy(Qt.CustomContextMenu)
+        if node is None:  # not animatable: the menu only wedges
+            def plain(pos, w):
+                m = QMenu(self)
+                self._add_wedge_action(m, owner, key, axis, spin)
+                m.popup(w.mapToGlobal(pos))
+
+            spin.customContextMenuRequested.connect(lambda pos: plain(pos, spin))
+            spin.lineEdit().customContextMenuRequested.connect(lambda pos: plain(pos, spin.lineEdit()))
             return
         chan = A.channel_name(key, axis)
         state = self._chan_state(node, chan)
@@ -2708,12 +3271,63 @@ class MainWindow(QMainWindow):
             text = self.engine.scene.graph["nodes"][node]["expr"][chan]
             spin.setReadOnly(True)
             spin.setToolTip(f"= {text}\nRight-click to edit the expression")
-        spin.setContextMenuPolicy(Qt.CustomContextMenu)
-        spin.lineEdit().setContextMenuPolicy(Qt.CustomContextMenu)
-        menu = lambda pos, w=spin: self.anim_menu(node, chan, spin).popup(w.mapToGlobal(pos))  # noqa: E731
-        spin.customContextMenuRequested.connect(menu)
-        spin.lineEdit().customContextMenuRequested.connect(lambda pos: self.anim_menu(node, chan, spin).popup(
-            spin.lineEdit().mapToGlobal(pos)))
+        def full(pos, w):
+            m = self.anim_menu(node, chan, spin)
+            m.addSeparator()
+            self._add_wedge_action(m, owner, key, axis, spin)
+            m.popup(w.mapToGlobal(pos))
+
+        spin.customContextMenuRequested.connect(lambda pos: full(pos, spin))
+        spin.lineEdit().customContextMenuRequested.connect(lambda pos: full(pos, spin.lineEdit()))
+
+    # -- wedging: one parameter, several values, one contact sheet --------------------------------------
+    def _add_wedge_action(self, m: QMenu, owner: str, key: str, axis, spin) -> None:
+        a = m.addAction(icon("render_animation"), "Wedge…", lambda: self.ask_wedge(owner, key, axis, spin))
+        a.setToolTip("Cook the shot at several values of this field and compare them side by side")
+        a.setEnabled(not self.busy and self.wedge_run is None)
+
+    def ask_wedge(self, owner: str, key: str, axis, spin) -> None:
+        from . import wedge as WG
+
+        label = self._wedge_label(owner, key, axis)
+        spec = self._spec("", owner, key)
+        dlg = WG.WedgeDialog(self, label, spin.value(), self.slider.value() or 24, self.slider.range_out,
+                             integer=bool(spec and spec.integer))
+        if dlg.exec():
+            self.wedge(owner, key, axis, dlg.values(), dlg.frame.value(), original=spin.value())
+
+    def _wedge_label(self, owner: str, key: str, axis) -> str:
+        who = owner[len(NODE_OWNER):] if owner.startswith(NODE_OWNER) else owner
+        return f"{who}.{key}" + (f".{axis}" if axis else "")
+
+    def wedge(self, owner: str, key: str, axis, values: list[float], frame: int, original: float | None = None,
+              folder: str | None = None, show: bool = True):
+        """Try values one after another, cooked to frame; returns the run (its finished(path) gives the sheet)."""
+        from pathlib import Path
+
+        from . import wedge as WG
+
+        if original is None:
+            cur = (self.engine.get_node(owner[len(NODE_OWNER):])["params"][key] if owner.startswith(NODE_OWNER)
+                   else self.engine.get_object(owner)[key])
+            original = cur["xyz".index(axis)] if axis else cur
+        plan = WG.WedgePlan(owner, key, axis, self._wedge_label(owner, key, axis), float(original), list(values),
+                            int(frame), Path(folder) if folder else Path.home() / "orrun-fx" / "wedges")
+        run = self.wedge_run = WG.WedgeRun(self, plan)
+        run.progress.connect(lambda i, n: self.notice(f"Wedging {plan.label}: {i} of {n} done (Esc stops)", 0))
+
+        def done(path: str) -> None:
+            self.wedge_run = None
+            if not path:
+                self.notice("Wedge stopped; the original value is back", 4000)
+                return
+            self.notice(f"Wedge sheet saved: {path}", 8000)
+            if show:
+                WG.SheetViewer(self, path).show()
+
+        run.finished.connect(done)
+        run.start()
+        return run
 
     def anim_menu(self, node: str, chan: str, spin=None) -> QMenu:
         m = QMenu(self)
@@ -2864,11 +3478,13 @@ class MainWindow(QMainWindow):
             self.notice(f"{node or name} no longer exists")
             return
         if axis:
-            new = list(current)
+            new = list(current) if current is not None else [0.0, 0.0, 0.0]  # an unset point (an impact) starts at 0
+            if "xyz".index(axis) >= len(new):  # a 2-vector (a sheet's size) has no Z
+                return
             new["xyz".index(axis)] = value
         else:
             new = value
-        if (list(new) if axis else new) == (list(current) if axis else current):
+        if (list(new) if axis else new) == (list(current) if axis and current is not None else current):
             return
         anim_node = node or (name if not settings and self._anim_node_of(name) else None)
         if anim_node and not isinstance(value, (str, bool)):
@@ -2899,6 +3515,21 @@ class MainWindow(QMainWindow):
             self.live_label.setText(
                 f"<span style='color:{TOKENS['text.faint']}'>position</span>&nbsp;&nbsp;"
                 f"{p[0]:+.3f}&nbsp;&nbsp;{p[1]:+.3f}&nbsp;&nbsp;{p[2]:+.3f}&nbsp;m"
+            )
+        elif name in snap.stats.get("rigid", {}).get("breakables", {}):
+            b = snap.stats["rigid"]["breakables"][name]
+            self.live_label.setText(
+                f"<span style='color:{TOKENS['text.faint']}'>pieces</span>&nbsp;&nbsp;{b['pieces']}<br>"
+                f"<span style='color:{TOKENS['text.faint']}'>glue</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"
+                f"{b['broken']} of {b['bonds']} bonds broken"
+            )
+        elif name in snap.stats.get("metal", {}).get("sheets", {}):
+            d = snap.stats["metal"]["sheets"][name]
+            self.live_label.setText(
+                f"<span style='color:{TOKENS['text.faint']}'>dent</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"
+                f"{d['out_of_plane'] * 1000:.0f} mm<br>"
+                f"<span style='color:{TOKENS['text.faint']}'>folds</span>&nbsp;&nbsp;&nbsp;&nbsp;"
+                f"{d['max_fold']:.2f} rad sharpest, {d['bend_energy']:.0f} J into bending"
             )
         elif name in [f.name for f in self.engine.scene.fluids] and snap.stats.get("fluid"):
             f = snap.stats["fluid"]
@@ -2937,9 +3568,16 @@ class MainWindow(QMainWindow):
     # The top bar narrows in steps so nothing ever overlaps or elides (1366 px laptops, half-screen windows).
     TOPBAR_SEARCH = ("Search actions, presets, objects…     Ctrl K", "Search…   Ctrl K", "")
 
+    def _fill_menus_btn(self) -> None:
+        m = self.menus_btn.menu()
+        m.clear()
+        for b in self.top_menus:
+            m.addMenu(b.menu())
+
     def _topbar_folds(self):
         tabs = list(self.workspace_buttons.values()) + self.tab_rules
-        return [("search", 1), ("scene", None), ("search", 2), ("tabs", tabs), ("badge", self.repeat_badge)]
+        return [("search", 1), ("scene", None), ("menus", None), ("search", 2), ("tabs", tabs),
+                ("badge", self.repeat_badge)]
 
     def _fit_topbar(self) -> None:
         b = getattr(self, "palette_button", None)
@@ -2955,10 +3593,14 @@ class MainWindow(QMainWindow):
         # unfold everything, then fold the most optional parts until the bar fits the window
         search(0)
         self.scene_label.show()
-        for wdg in self._topbar_folds()[3][1]:
+        for wdg in dict(self._topbar_folds())["tabs"]:
             wdg.show()
+        for mb in self.top_menus:
+            mb.show()
+        self.menus_btn.hide()
         self.ws_menu_btn.hide()
         self.repeat_badge.show()
+
         def fits():  # measured fresh after each fold
             b.updateGeometry()
             self.topbar_layout.invalidate()
@@ -2972,6 +3614,10 @@ class MainWindow(QMainWindow):
                 search(what)
             elif kind == "scene":
                 self.scene_label.hide()
+            elif kind == "menus":
+                for mb in self.top_menus:
+                    mb.hide()
+                self.menus_btn.show()
             elif kind == "tabs":
                 for wdg in what:
                     wdg.hide()

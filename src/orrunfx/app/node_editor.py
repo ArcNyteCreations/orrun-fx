@@ -48,7 +48,8 @@ class NodeItem(QGraphicsItem):
         self.setPos(*node["pos"])
         rows = max(len(node["inputs"]), len(node["outputs"]), 1)
         self.h = HEADER_H + rows * ROW_H + 8
-        self.setToolTip(node.get("help") or node["title"])
+        self._base_tip = node.get("help") or node["title"]
+        self.setToolTip(self._base_tip)
         self.setAcceptHoverEvents(True)
         self._hover = False
 
@@ -65,6 +66,7 @@ class NodeItem(QGraphicsItem):
             tip = f"Waiting on {self.status['upstream_error']!r}, which does not cook\n\n{tip}"
         if self.status.get("time_dependent"):
             tip += "\n\nChanges over time (keyframes or expressions)"
+        self._base_tip = tip
         self.setToolTip(tip)
         self.update()
 
@@ -88,9 +90,19 @@ class NodeItem(QGraphicsItem):
         self._hover = False
         self.update()
 
+    FLAG_TIPS = {
+        "display": "Display flag (R): the viewport and the spreadsheet show this node's result",
+        "template": "Template flag (W): also show this node faintly, as a guide",
+        "bypass": "Bypass flag (Q): pass the input through unchanged, as if this node were not there",
+    }
+
     def hoverMoveEvent(self, e):
         f = self.flag_at(e.pos())
         self.setCursor(Qt.PointingHandCursor if f else Qt.ArrowCursor)
+        if "flags" in self.node:
+            on = f and self.flags.get(f)
+            self.setToolTip(f"{self.FLAG_TIPS[f]}. {'On' if on else 'Off'}: click to turn it {'off' if on else 'on'}"
+                            if f else self._base_tip)
 
     def socket_type(self, name: str) -> str:
         return self.node.get("socket_types", {}).get(name, "objects")
@@ -157,17 +169,15 @@ class NodeItem(QGraphicsItem):
         t = TOKENS
         f = self.flags
         strips = (("bypass", QRectF(0, 0, FLAG_W, self.h), t["state.warning"]),
-                  ("template", QRectF(NODE_W - 2 * FLAG_W, 0, FLAG_W, self.h), t["accent"]),
-                  ("display", QRectF(NODE_W - FLAG_W, 0, FLAG_W, self.h), t["accent"]))
+                  ("template", QRectF(NODE_W - 2 * FLAG_W, 0, FLAG_W, self.h), t["flag.template"]),
+                  ("display", QRectF(NODE_W - FLAG_W, 0, FLAG_W, self.h), t["flag.display"]))
         for name, r, colour in strips:
             on = bool(f.get(name))
             if not on and not self._hover:
                 continue
             c = QColor(colour)
-            if name == "template" and on:
-                c.setAlphaF(0.55)
-            elif not on:
-                c.setAlphaF(0.16)
+            if not on:
+                c.setAlphaF(0.22)
             path = QPainterPath()
             path.addRoundedRect(r, 4, 4)
             if name == "bypass":
@@ -488,7 +498,8 @@ class NodeView(QGraphicsView):
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
-                                ("attribute", "Attributes and groups"), ("solver", "Solvers"), ("output", "Output")):
+                                ("attribute", "Attributes and groups"), ("hair", "Hair and fur"), ("solver", "Solvers"),
+                                ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
             if group:
                 m.addSection(title)

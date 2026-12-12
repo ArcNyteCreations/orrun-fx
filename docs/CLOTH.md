@@ -290,6 +290,53 @@ when a timed snap engages are refused. Not on VBD. Tests: `tests/cloth/test_snap
 and part again, a swinging strap is caught as it passes, a sheet's corner is caught up, a charm hangs from a
 strap until it is let go).
 
+### Stitching and fasteners
+
+Any seam can show its stitches: `Seam.stitch = {"style": "leather_cord"}` picks a style from
+`orrunfx.cloth.stitching.STITCH_STYLES` (thread, heavy thread, twine, leather cord, sinew, wire, chain, glow
+thread) and may change its `color`, `diameter`, stitch length `spacing`, `pattern` (running, saddle, backstitch,
+whip, cross, blanket, zigzag, lace), `inset` (holes this far in from each edge), `gap` (lacing) and `emission`
+(glow, for sci-fi thread). Bad values are refused with the allowed range. `list_stitch_styles()` lists the presets.
+
+`Garment.fasteners` places rivets, grommets, studs and spikes at a pattern point (`panel`, `u`, `v`), each with a
+style from `FASTENER_STYLES` (brass, copper or steel rivets, steel or brass grommets, dome or pyramid studs, black
+spikes) and its own `diameter` and `color` if wanted. A grommet punches its hole through the cloth; a rivet with
+`to=(panel, u, v)` also pins two layers together (paired like a tack while sewing).
+
+The holes are placed once on the flat pattern, as points on the cloth's triangles, so the stitches ride on the
+simulated cloth: each thread passes over the outer face, through its hole and along the inner face, lifted half the
+cloth's thickness plus its own radius. `garment_trims(g)` gives `curves(x)` and `meshes(x)` for any frame's
+positions. The USD cache writes each garment as an Xform with its cloth Mesh (`geo`), one `BasisCurves` per thread
+(widths = the thread's diameter, displayColor, and kind, style, pattern and emission in customData, for Blender's
+curve bevel or a renderer's hair/curve primitive) and one Mesh per fastener (metal name in customData). The
+stitches do not change the seam's physics yet (lacing that leaves a gap, stiff wire seams come next). Tests:
+`tests/cloth/test_stitching.py`.
+
+## The 2D pattern window
+
+The **Cloth** workspace (Ctrl+7) puts a garment's flat pattern beside the 3D view, the way a pattern maker works.
+The window draws the garment straight from the scene and sends pattern commands (`cloth/commands.py`, MCP group
+`pattern`), so anything you do there an agent can do too, and every edit is one undo step. Each edit is checked by
+meshing the garment before it is accepted. Before simulating, the 3D view shows where every panel starts, panel by
+panel in its fabric's colour, so edits show at once; the panel picked in 2D lights up in 3D.
+
+| Tool (key) | What it does |
+| --- | --- |
+| Select (Q) | Drag a panel to move it in the window (`Panel.layout`, the cloth is unchanged); click an edge to see its length; click a seam's edge, then Delete removes it and F flips it |
+| Edit Points (W) | Drag corners (Shift adds to the selection) and curve handles; double-click an edge to add a point; Delete removes the point |
+| Curve (C) | Drag an edge sideways to bow it; drag it back to straighten |
+| Rectangle (R), Ellipse (E), Polygon (P) | Draw a new panel (polygon: click the corners, double-click or Enter closes). In a scene with no garment the first panel starts one |
+| Seam (S) | Click an edge, then the edge to sew it to; the direction is chosen so the seam does not twist |
+| Dart (D), Hole (H), Notch (N), Internal Line (L) | Add those where you click (a line: drag across the panel) |
+
+The bar over the window picks the garment, sets the selected panel's fabric and mirrors a panel into a linked
+left/right copy (`Panel.mirror`). Seams show in matching colours on both of their edges, with a dot where each edge
+starts; a seam that would cross itself is drawn red. Panels with no `layout` sit in a row (`cloth.edit.layouts`).
+
+Edge numbers matter: inserting or deleting a corner renumbers the edges after it, and seams, darts, curves, notches,
+pins ("panel:edge"), tacks and snaps all follow. A point reference "panel:edge:k" keeps its k (the k-th meshed point
+along the edge), so after a split it may move along the cloth; the command warns when that happens.
+
 ## Instant preview: Orrun Drape
 
 Our own small drape network, trained on our ZOZO sims, previews a garment in well under a second;
@@ -324,5 +371,6 @@ ZOZO still makes the final cloth. See [NEURAL_CLOTH.md](NEURAL_CLOTH.md).
    `cloth_zozo.stitch_stiffness`: with the default stitch, canvas crotch seams stayed 3.5 cm open). The belt's leather takes its load at the buckle ties (local
    stretch up to about 10 %) until outfit belts are threaded through their buckles (frames are built; the belt builder does not use them yet); images go through an agent that writes the spec
    (no local image-to-pattern model yet).
-9. **ZOZO limits for now:** one material per garment (the first panel's), colliders must be keyframed (no two-way
+9. **ZOZO limits for now:** a garment that mixes fabrics gets one stitch stiffness for all its seams (the stiffest
+   fabric's); each panel otherwise keeps its own fabric (ZOZO spatial parameters). Colliders must be keyframed (no two-way
    coupling with simulated rigid bodies), and one ZOZO simulation per machine at a time.

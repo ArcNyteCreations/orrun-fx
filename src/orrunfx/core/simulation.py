@@ -78,11 +78,11 @@ class Simulation:
             from ..solvers.animated import AnimatedSolver
 
             solvers["anim"] = AnimatedSolver()
-        if scene.rigid_boxes:
+        if scene.rigid_boxes or scene.breakables:
             # XPBD rigid bodies stay stable at half the fluid's substeps (gate results within 1 cm, see
             # docs/PERFORMANCE.md) and the rigid solver is most of a frame's kernel launches.
             rs = rigid_substeps or substeps
-            if min(min(b.half_extents) for b in scene.rigid_boxes) < TINY_BOX:
+            if scene.rigid_boxes and min(min(b.half_extents) for b in scene.rigid_boxes) < TINY_BOX:
                 # boxes under ~2 cm need the fluid's full step and handover rate, or lagged contact
                 # forces can spin them up (found by the extreme-settings test)
                 rs = max(rs, substeps)
@@ -103,6 +103,10 @@ class Simulation:
             from ..solvers.character import CharacterSolver
 
             solvers["character"] = CharacterSolver()
+        if getattr(scene, "metal_sheets", None):
+            from ..solvers.metal_shell import MetalSheetSolver
+
+            solvers["metal"] = MetalSheetSolver()
         if scene.gas_domains:
             from ..solvers.gas import GasDomainSolver
 
@@ -114,6 +118,11 @@ class Simulation:
         for s in solvers.values():
             s.build(scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
+        if "metal" in solvers and not any(r.target == "metal" for r in rules):
+            # metal sheets are hit by whatever moves unless the scene says otherwise
+            for src, mode in (("rigid", "lagged"), ("anim", "one_way")):
+                if src in solvers:
+                    rules.append(CouplingRule.from_dict({"source": src, "target": "metal", "mode": mode}))
         self.solvers = solvers
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the

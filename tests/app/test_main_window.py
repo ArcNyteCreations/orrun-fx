@@ -135,15 +135,19 @@ def test_screenshot(window, tmp_path):
 
 
 def test_workspaces_switch_panels(app, window):
-    assert not window.workspace_buttons["Cloth"].isEnabled()
+    assert window.workspace_buttons["Cloth"].isEnabled()
     window.set_workspace("Review")
     assert not window.params_dock.isVisible() and not window.outliner_dock.isVisible()
     window.set_workspace("FX")
     assert window.params_dock.isVisible() and not window.log_dock.isVisible()
     window.set_workspace("Layout")  # back to its saved layout
     assert window.log_dock.isVisible() and window.outliner_dock.isVisible()
-    window.set_workspace("Cloth")  # not available yet: ignored
-    assert window.workspace == "Layout"
+    window.set_workspace("Cloth")  # the pattern window beside the 3D view
+    assert window.pattern_dock.isVisible() and not window.node_dock.isVisible()
+    window.set_workspace("Bogus")  # not a workspace: ignored
+    assert window.workspace == "Cloth"
+    window.set_workspace("Layout")
+    assert not window.pattern_dock.isVisible()
 
 
 def test_view_rails(window):
@@ -281,6 +285,58 @@ def test_sound_material_is_a_drop_down_that_edits_the_box(app, window):
     window._edit("heavy", "sound_material", None, "teapot")  # not on the list: refused, not raised
     wait(app, lambda: not window.busy)
     assert window.engine.get_param("heavy", "sound_material") == "wood"
+
+
+def test_pyro_preset_from_the_window(app, window):
+    """A smoke preset lands in the outliner, its panels show, and the ride-on name is a text field."""
+    from PySide6.QtWidgets import QLineEdit
+
+    window.new_scene()  # nothing else in the scene may refresh the views for it
+    wait(app, lambda: not window.busy)
+    window.add_pyro("smoke_column", scale=0.25, detail=0.5)
+    wait(app, lambda: not window.busy and window.engine.sim is not None)
+    top = [window.outliner.topLevelItem(i).text(0) for i in range(window.outliner.topLevelItemCount())]
+    assert "Smoke and Fire" in top
+    assert [d.name for d in window.engine.scene.gas_domains] == ["smoke1"]
+    source = window.engine.scene.gas_sources[0].name
+    window.select(source)
+    app.processEvents()
+    fields = [w for w in window.params.findChildren(QLineEdit)
+              if w.isVisibleTo(window.params) and w.objectName() != "qt_spinbox_lineedit"]
+    assert len(fields) == 1 and fields[0].text() == ""
+    window._edit(source, "attach_to", None, "ghost")  # names nothing: refused, not raised
+    wait(app, lambda: not window.busy)
+    assert window.engine.get_param(source, "attach_to") == ""
+    window.add_pyro("campfire")  # one gas domain per scene: a notice, not a crash
+    wait(app, lambda: not window.busy)
+    assert len(window.engine.scene.gas_domains) == 1
+    window.step(1)
+    wait(app, lambda: not window.busy and 1 in window.frames)
+    window.select("smoke1")
+    app.processEvents()
+
+
+def test_a_breakable_wall_from_the_node_menu_shows_its_panels_and_pieces(app, window):
+    from PySide6.QtWidgets import QComboBox
+
+    window.new_scene()
+    wait(app, lambda: not window.busy)
+    window.add_node("breakable")
+    wait(app, lambda: not window.busy and window.engine.scene.breakables)
+    name = window.engine.scene.breakables[0].name
+    shown = [window.outliner.topLevelItem(i).text(0) for i in range(window.outliner.topLevelItemCount())]
+    assert "Breakables" in shown
+    window.select(name)
+    app.processEvents()
+    combos = [w for w in window.params.findChildren(QComboBox) if w.isVisibleTo(window.params)]
+    assert {c.currentText() for c in combos} >= {"concrete", "auto", "on"}
+    window._edit(name, "material", None, "glass")
+    wait(app, lambda: not window.busy and window.engine.sim is not None)
+    assert window.engine.get_object(name)["material"] == "glass"
+    window.step()
+    wait(app, lambda: not window.busy and window.engine.sim is not None and window.engine.sim.frame >= 1)
+    app.processEvents()
+    assert "pieces" in window.status_left.text()
 
 
 def test_params_without_a_spec_show_text_and_toggles_not_number_boxes(window):

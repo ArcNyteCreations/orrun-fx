@@ -378,3 +378,39 @@ def test_fallback_never_swaps_a_card_picked_on_purpose_or_hides_other_errors():
         runpod.create_with_fallback(RunPodClient("K", transport=t), lambda g, c: {"gpu": {"id": g}, "cloud": c},
                                     runpod.DEFAULT_GPU, log=lambda m: None)
     assert len(t.calls) == 4
+
+
+def test_bootstrap_checks_cuda_before_registering():
+    s = runpod.RUNNER_BOOTSTRAP
+    assert "cuInit" in s and s.index("cuInit") < s.index("./config.sh")
+
+
+def test_a_pod_that_exits_early_is_replaced_at_once():
+    class C:
+        n = 0
+        terminated = []
+
+        def create_pod(self, spec):
+            C.n += 1
+            return {"id": f"pod{C.n}"}
+
+        def terminate_pod(self, pid):
+            C.terminated.append(pid)
+
+    waited = []
+
+    def wait(pred, t):
+        waited.append(t)
+        return pred()
+
+    alive = {"pod1": False, "pod2": True}
+    online = iter([False, True])
+    pod = runpod.launch_runner(C(), lambda cloud: {"cloud": cloud}, lambda: next(online), 300, 2,
+                               wait=wait, alive=alive.get, log=lambda m: None)
+    assert pod == "pod2" and C.terminated == ["pod1"] and len(waited) == 2
+
+
+def test_pod_alive_reads_exit_and_404():
+    t = FakeTransport((200, {"desiredStatus": "RUNNING"}), (200, {"desiredStatus": "EXITED"}), (404, None))
+    c = RunPodClient("K", transport=t)
+    assert runpod.pod_alive(c, "a") and not runpod.pod_alive(c, "b") and not runpod.pod_alive(c, "c")

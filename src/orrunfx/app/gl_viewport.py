@@ -25,6 +25,7 @@ from PySide6.QtGui import QColor, QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import character_view as CV
+from . import cloth_view as ClothV
 from . import geo_overlay as O
 from .gl_film import FilmPipeline, light_radius
 from .theme import TOKENS
@@ -97,11 +98,14 @@ void main() {
     wpos = w.xyz; n = mat3(model) * nrm;
     gl_Position = viewProj * w;
 }"""
+SHEET_METAL = (0.62, 0.64, 0.68)  # bare sheet metal, a cool grey
+
 _MESH_FS = """#version 330 core
 in vec3 n; in vec3 wpos; out vec4 color;
 uniform vec3 base; uniform vec3 eye; uniform vec3 light;
 void main() {
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
+    if (dot(N, V) < 0.0) N = -N;  // thin sheets show both sides; closed meshes never see their back faces
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
     vec3 H = normalize(L + V);
@@ -412,7 +416,10 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         prog = film.begin_shadow()
         if self.show_bodies:
             self._draw_boxes(film.light_vp, eye, None, prog=prog)
+            self._draw_pieces(film.light_vp, eye, None, prog=prog)
+            self._draw_sheets(film.light_vp, eye, None, prog=prog)
         self._draw_characters(film.light_vp, eye, None, mesh_what, prog=prog, surfels=False)
+        self._draw_cloth(film.light_vp, eye, None, prog=prog)
         self._draw_overlay_faces(film.light_vp, eye, None, prog=prog)
         if count:
             film.shadow_spheres(self.vao_parts, count, pradius)
@@ -426,11 +433,17 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             tank_model[:3, :3] = np.diag((hi - lo) / 2)
             tank_model[:3, 3] = (lo + hi) / 2
             film.glass(self.vao_cube, tank_model, eye, GL.GL_FRONT, 0.6)  # far walls, seen through the water
-        lit = film.lit_program(eye, rough=0.42)
+        look = film.look  # roughness per kind of thing from the shared material library
+        lit = film.lit_program(eye, rough=look.material("plastic").roughness)
         if self.show_bodies:
             self._draw_boxes(film.vp, eye, None, prog=lit)
-        lit = film.lit_program(eye, rough=0.6)
+            self._draw_pieces(film.vp, eye, None, prog=lit)
+            lit = film.lit_program(eye, rough=look.material("sheet_steel").roughness)
+            self._draw_sheets(film.vp, eye, None, prog=lit)
+        lit = film.lit_program(eye, rough=look.material("clay").roughness)
         self._draw_characters(film.vp, eye, None, what, prog=lit)
+        lit = film.lit_program(eye, rough=look.material("cotton").roughness)  # cloth: soft, matte
+        self._draw_cloth(film.vp, eye, None, prog=lit)
         self._draw_overlay_faces(film.vp, eye, None, prog=film.lit_program(eye, rough=0.5))
         # 3. the liquid surface, then the near glass
         film.fluid(self.vao_parts, count, pradius, near, far)
@@ -472,9 +485,17 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         light = np.array(LIGHT)
         if self.show_bodies:
             self._draw_boxes(vp, eye, light)
+            self._draw_pieces(vp, eye, light)
+            self._draw_joints(vp)
         if self.show_particles:
             self._draw_particles(view, proj, light)
+            self._draw_gas(view, proj, light)
+        if self.show_bodies:
+            self._draw_debris(view, proj, light)
+        if self.show_bodies:
+            self._draw_sheets(vp, eye, light)
         self._draw_characters(vp, eye, light, what)
+        self._draw_cloth(vp, eye, light)
         self._vp, self._view_px = vp, (w * self.devicePixelRatioF(), h * self.devicePixelRatioF())
         self._draw_overlay_faces(vp, eye, light)
 
@@ -500,6 +521,43 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._draw_overlay_lines(vp)
         self._draw_handles()
         GL.glDisable(GL.GL_BLEND)
+
+    def _draw_cloth(self, vp, eye, light, prog=None):
+        """Garments panel by panel in their fabric's colour, lit from whichever side faces you.
+
+        ``prog``: the film's shadow or lit program; None for the plain mesh shader (all three are two-sided)."""
+        cloth = self.cloth()
+        if not cloth:
+            return
+        p = prog or self.p_mesh
+        GL.glUseProgram(p)
+        self._mat(p, "viewProj", vp)
+        self._mat(p, "model", np.eye(4))
+        GL.glUniform3f(self._u(p, "eye"), *eye)
+        if light is not None:
+            GL.glUniform3f(self._u(p, "light"), *light)
+        GL.glBindVertexArray(self.vao_char)
+        for name, c in cloth.items():
+            pts = np.ascontiguousarray(c["points"], np.float32)
+            key = id(c["points"])
+            cached = self._normals_cache.get("cloth:" + name)
+            if cached is None or cached[0] != key:
+                cached = (key, CV.vertex_normals(pts, c["triangles"]))
+                self._normals_cache["cloth:" + name] = cached
+            for loc, data in ((0, pts), (1, cached[1])):
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
+                GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
+            for panel, fabric, ids in c["panels"]:
+                tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
+                if not tris.size:
+                    continue
+                GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
+                GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, tris.nbytes, tris, GL.GL_STREAM_DRAW)
+                base = ClothV.shade_rgb(fabric)
+                if self.cloth_highlight == (name, panel) or (name == self.selected and not panel):
+                    base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
+                GL.glUniform3f(self._u(p, "base"), *base)
+                GL.glDrawElements(GL.GL_TRIANGLES, tris.size, GL.GL_UNSIGNED_INT, None)
 
     def _draw_characters(self, vp, eye, light, what, prog=None, surfels=True):
         chars = self.characters()
@@ -554,6 +612,44 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                     GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[loc])
                     GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
                 GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, len(sf["centres"]))
+
+    def _draw_sheets(self, vp, eye, light, prog=None):
+        """Metal sheets (the "metal" solver), as lit two-sided meshes."""
+        sheets = getattr(self.snapshot, "sheets", None) if self.snapshot is not None else None
+        if not sheets:
+            return
+        pm = prog or self.p_mesh
+        GL.glUseProgram(pm)
+        self._mat(pm, "viewProj", vp)
+        self._mat(pm, "model", np.eye(4))
+        GL.glUniform3f(self._u(pm, "eye"), *eye)
+        if light is not None:
+            GL.glUniform3f(self._u(pm, "light"), *light)
+        GL.glBindVertexArray(self.vao_char)
+        for name, (pts, tris) in sheets.items():
+            if name in self.hidden:
+                continue
+            pts = np.ascontiguousarray(pts, np.float32)
+            idx = np.ascontiguousarray(tris, np.uint32)
+            for loc, data in ((0, pts), (1, CV.vertex_normals(pts, tris))):
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
+                GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
+            GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
+            GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, idx.nbytes, idx, GL.GL_STREAM_DRAW)
+            base = SHEET_METAL
+            if name == self.selected:
+                base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
+            GL.glUniform3f(self._u(pm, "base"), *base)
+            GL.glDrawElements(GL.GL_TRIANGLES, idx.size, GL.GL_UNSIGNED_INT, None)
+
+    def _draw_joints(self, vp):
+        """A small cross at every joint bond that still holds (welds, bolts, hinges...); broken ones vanish."""
+        pts = getattr(self.snapshot, "joints", None) if self.snapshot is not None else None
+        if pts is None or not len(pts):
+            return
+        r = 0.012
+        segs = np.concatenate([np.stack([pts - r * e, pts + r * e], axis=1) for e in np.eye(3)]).reshape(-1, 3)
+        self._lines(vp, segs, (*_rgb("accent"), 1.0), depth=False)
 
     def _lines(self, vp, pts: np.ndarray, rgba, depth=True):
         # core profile only guarantees 1 px lines; thicker strokes come from layering
@@ -680,6 +776,84 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._mat(p, "model", m)
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, 36)
 
+    # -- breakable solids: their pieces, moved by the rigid solver --------------------------------
+    def _piece_meshes(self, b):
+        """Upload a breakable's pieces once per fracture: one buffer, each piece's outside then inside faces."""
+        from ..destruction.build import break_up
+
+        cache = self.__dict__.setdefault("_pieces", {})
+        fr = break_up(b)
+        key = (b.name, id(fr))
+        hit = cache.get(b.name)
+        if hit is not None and hit[0] == key:
+            return hit[1], fr
+        if hit is not None:
+            GL.glDeleteVertexArrays(1, [hit[1][0]])
+            GL.glDeleteBuffers(2, hit[1][2])
+        verts, norms, ranges, start = [], [], [], 0
+        for p in fr.pieces:
+            counts = []
+            for inside in (False, True):
+                f = p.faces[p.interior == inside]
+                tri = p.vertices[f].reshape(-1, 3)
+                n = np.cross(tri[1::3] - tri[0::3], tri[2::3] - tri[0::3])
+                n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
+                verts.append(tri)
+                norms.append(np.repeat(n, 3, axis=0))
+                counts.append(len(tri))
+            ranges.append((start, counts[0], counts[1]))
+            start += sum(counts)
+        vao = GL.glGenVertexArrays(1)
+        GL.glBindVertexArray(vao)
+        bufs = []
+        for loc, data in ((0, np.concatenate(verts)), (1, np.concatenate(norms))):
+            data = np.ascontiguousarray(data, np.float32)
+            buf = GL.glGenBuffers(1)
+            bufs.append(buf)
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buf)
+            GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STATIC_DRAW)
+            GL.glEnableVertexAttribArray(loc)
+            GL.glVertexAttribPointer(loc, 3, GL.GL_FLOAT, False, 0, None)
+        GL.glBindVertexArray(0)
+        entry = (vao, ranges, bufs)
+        cache[b.name] = (key, entry)
+        return entry, fr
+
+    def _draw_pieces(self, vp, eye, light, prog=None):
+        if self.scene is None or not getattr(self.scene, "breakables", None):
+            return
+        bodies = self.snapshot.bodies if self.snapshot is not None else None
+        first = sum(1 for b in self.scene.rigid_boxes if b.solver == "rigid")
+        pm = prog or self.p_mesh
+        GL.glUseProgram(pm)
+        self._mat(pm, "viewProj", vp)
+        GL.glUniform3f(self._u(pm, "eye"), *eye)
+        if light is not None:
+            GL.glUniform3f(self._u(pm, "light"), *light)
+        outside, inside = _rgb("solver.rigid"), _rgb("text.dim")
+        for b in self.scene.breakables:
+            if b.solver != "rigid":
+                continue
+            try:
+                (vao, ranges, _), fr = self._piece_meshes(b)
+            except (ValueError, KeyError):  # a breakable that cannot be built yet: the panel reports why
+                continue
+            if b.name not in self.hidden:
+                GL.glBindVertexArray(vao)
+                for p, (start, n_out, n_in) in zip(fr.pieces, ranges, strict=True):
+                    k = first + p.index
+                    xf = bodies[k] if bodies is not None and k < len(bodies) else np.array([*p.centre, 0, 0, 0, 1.0])
+                    m = np.eye(4)
+                    m[:3, :3] = quat_to_matrix(xf[3:])
+                    m[:3, 3] = xf[:3]
+                    self._mat(pm, "model", m)
+                    GL.glUniform3f(self._u(pm, "base"), *outside)
+                    GL.glDrawArrays(GL.GL_TRIANGLES, start, n_out)
+                    if n_in:
+                        GL.glUniform3f(self._u(pm, "base"), *inside)
+                        GL.glDrawArrays(GL.GL_TRIANGLES, start + n_out, n_in)
+            first += len(fr.pieces)
+
     def _draw_selection(self, vp):
         for name, m in self._boxes():
             if name == self.selected:
@@ -726,6 +900,55 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glUniform3f(self._u(self.p_sphere, "lightView"), *lv)
         GL.glBindVertexArray(self.vao_parts)
         GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, count)
+
+    def _draw_gas(self, view, proj, light):
+        """Smoke and fire preview: smoky voxels as small grey spheres, hot ones shading to flame orange."""
+        snap = self.snapshot
+        if snap is None or snap.gas_points is None or not len(snap.gas_points):
+            return
+        if self.scene is not None and any(d.name in self.hidden for d in getattr(self.scene, "gas_domains", ())):
+            return
+        pos = np.ascontiguousarray(snap.gas_points, np.float32)
+        heat = np.ascontiguousarray(snap.gas_heat * 1.5 / 0.85, np.float32)  # the shader maps 1.5 to full mix
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_pos)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, pos.nbytes, pos, GL.GL_STREAM_DRAW)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_speed)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, heat.nbytes, heat, GL.GL_STREAM_DRAW)
+        GL.glUseProgram(self.p_sphere)
+        self._mat(self.p_sphere, "view", view)
+        self._mat(self.p_sphere, "proj", proj)
+        GL.glUniform1f(self._u(self.p_sphere, "radius"), 0.35 * snap.gas_voxel)
+        GL.glUniform3f(self._u(self.p_sphere, "deep"), 0.42, 0.42, 0.44)
+        GL.glUniform3f(self._u(self.p_sphere, "foam"), 1.0, 0.55, 0.15)
+        GL.glUniform3f(self._u(self.p_sphere, "lightView"), *(view[:3, :3] @ light))
+        GL.glBindVertexArray(self.vao_parts)
+        GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, len(pos))
+
+    def _draw_debris(self, view, proj, light):
+        """Debris chunks as small grey spheres and dust as fine pale specks (destruction, D3)."""
+        snap = self.snapshot
+        if snap is None:
+            return
+        for pts, radius, deep, foam in ((getattr(snap, "debris", None), max(getattr(snap, "debris_size", 0.0), 0.003),
+                                         (0.42, 0.41, 0.39), (0.62, 0.6, 0.57)),
+                                        (getattr(snap, "dust", None), 0.004, (0.7, 0.68, 0.64), (0.85, 0.83, 0.8))):
+            if pts is None or not len(pts):
+                continue
+            pos = np.ascontiguousarray(pts, np.float32)
+            spd = np.zeros(len(pos), np.float32)
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_pos)
+            GL.glBufferData(GL.GL_ARRAY_BUFFER, pos.nbytes, pos, GL.GL_STREAM_DRAW)
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_speed)
+            GL.glBufferData(GL.GL_ARRAY_BUFFER, spd.nbytes, spd, GL.GL_STREAM_DRAW)
+            GL.glUseProgram(self.p_sphere)
+            self._mat(self.p_sphere, "view", view)
+            self._mat(self.p_sphere, "proj", proj)
+            GL.glUniform1f(self._u(self.p_sphere, "radius"), radius)
+            GL.glUniform3f(self._u(self.p_sphere, "deep"), *deep)
+            GL.glUniform3f(self._u(self.p_sphere, "foam"), *foam)
+            GL.glUniform3f(self._u(self.p_sphere, "lightView"), *(view[:3, :3] @ light))
+            GL.glBindVertexArray(self.vao_parts)
+            GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, len(pos))
 
     # -- interaction (same controls as the software viewport) ------------------------------
     def wheelEvent(self, e):

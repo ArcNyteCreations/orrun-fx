@@ -14,6 +14,7 @@ import importlib.util
 import os
 import random
 import sys
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -176,10 +177,15 @@ def a_edit_param(r, w):
     if spec.choices:  # a drop-down: a listed pick, or now and then one that must be refused
         w._edit(name, key, None, r.choice(spec.choices) if r.random() < 0.9 else "teapot")
         return
+    if spec.text:  # a name to ride on: a real box, nothing, or one that must be refused
+        w._edit(name, key, None, r.choice([*(b.name for b in w.engine.scene.rigid_boxes), "", "ghost"]))
+        return
     value = r.uniform(spec.soft_min, spec.soft_max)
     if r.random() < 0.1:
         value = spec.max * 10 if spec.max != float("inf") else 1e9  # past the limit: must be refused, not crash
-    w._edit(name, key, r.choice("xyz") if spec.vector else None, value)
+    if spec.text:
+        value = r.choice(["all", "none", "left,top", "middle"]) if obj["kind"] == "metal_sheet" else str(value)
+    w._edit(name, key, r.choice("xyz"[: len(obj[key] or "xyz")]) if spec.vector else None, value)
 
 
 def a_add_node(r, w):
@@ -367,7 +373,8 @@ def a_timeline(r, w):
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
-                   "create", "start"])
+                   "create", "start", "menus", "shelf",
+                   "wedge"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -390,6 +397,27 @@ def a_window(r, w):
             scr.close_screen()
         else:
             scr.new_buttons[r.choice(["fluid_tank_gate", "dam_break"])].click()
+    elif op == "wedge":  # one-click wedge on a box's density; stopped half the time
+        boxes = [b.name for b in w.engine.scene.rigid_boxes]
+        if boxes and w.wedge_run is None and not w.busy:
+            run = w.wedge(r.choice(boxes), "density", None, [300.0, 900.0], frame=1,
+                          folder=str(Path(tempfile.gettempdir()) / "orrunfx-monkey-wedge"), show=False)
+            if r.random() < 0.5:
+                run.cancel()
+    elif op == "menus":  # Object / Select menu items that act on the scene
+        r.choice([w.toggle_selected_hidden, w.show_all, lambda: w.select_step(r.choice([-1, 1])),
+                  w.act_select_none.trigger])()
+    elif op == "shelf":  # shelf tools, tear-off and back, hide and show
+        pick = r.choice(["tool", "float", "hide", "reorder"])
+        if pick == "tool":
+            key = r.choice([k for k in w.shelf.buttons if k not in ("character", "cook")])
+            w.shelf.buttons[key].click()
+        elif pick == "float":
+            w.shelf.float_btn.toggle()
+        elif pick == "reorder":
+            w.shelf.move_tool(r.choice(list(w.shelf.buttons)), r.randint(0, 4))
+        else:
+            w.set_shelf_visible(not w.shelf_visible())
     elif op == "shading":  # Solid, Lit (film look) or Debug
         w.shading_buttons[r.choice(list(w.shading_buttons))].click()
     elif op == "show":  # mesh, surfels or compare, in any workspace
@@ -453,7 +481,7 @@ AREAS = [Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea, Qt.TopDockWidgetArea, Qt
 
 
 def docks(w) -> list[QDockWidget]:
-    return [w.outliner_dock, w.params_dock, w.log_dock, w.node_dock]
+    return [w.outliner_dock, w.params_dock, w.log_dock, w.node_dock, w.pattern_dock]
 
 
 def a_panels(r, w):
@@ -501,6 +529,44 @@ def a_panels(r, w):
         w.restoreState(w.saveState())
 
 
+def a_pattern(r, w):
+    """The 2D pattern window: any tool, clicks, drags, double-clicks and keys, then the garment goes again
+    (a cloth sim on the CPU is too slow for the timeline steps of the rest of the run)."""
+    from orrunfx.app.pattern_editor import TOOLS
+
+    if r.random() < 0.3:
+        w.set_workspace("Cloth")
+    ed = w.pattern
+    for _ in range(r.randint(1, 6)):
+        ed.set_tool(r.choice([t[0] for t in TOOLS]))
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror"])
+        a = rand_point(r, ed)
+        if op == "click":
+            QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
+        elif op == "drag":
+            b = rand_point(r, ed)
+            QTest.mousePress(ed, Qt.LeftButton, Qt.NoModifier, a)
+            QTest.mouseMove(ed, b)
+            QTest.mouseRelease(ed, Qt.LeftButton, Qt.NoModifier, b)
+        elif op == "double":
+            QTest.mouseDClick(ed, Qt.LeftButton, Qt.NoModifier, a)
+        elif op == "key":
+            QTest.keyClick(ed, r.choice([Qt.Key_Delete, Qt.Key_Return, Qt.Key_Escape, Qt.Key_F, Qt.Key_Home,
+                                         Qt.Key_W, Qt.Key_R, Qt.Key_S]))
+        elif op == "wheel":
+            ed.auto_frame = False
+            ed.scale = max(20.0, ed.scale * r.choice([0.5, 2.0]))
+        elif op == "fabric" and w.pattern_fabric.isEnabled():
+            w.pattern_fabric.setCurrentIndex(r.randrange(w.pattern_fabric.count()))
+            w._set_pattern_fabric()
+        elif op == "mirror":
+            w._mirror_pattern_panel()
+        pump(QApplication.instance(), 0.01)
+    settle(QApplication.instance(), w)
+    for g in list(w.engine.scene.garments):
+        w.send("delete_object", name=g.name)
+
+
 def a_scene(r, w):
     op = r.choice(["preset", "preset", "new"])
     if op == "new":
@@ -515,7 +581,7 @@ def a_agent(r, w):
 
     names = w.engine.scene.object_names()
     obj = r.choice(names) if names else "ghost"
-    op = r.choice(["set", "set", "step", "read", "undo", "pause", "panel_undo", "bad"])
+    op = r.choice(["set", "set", "step", "read", "undo", "pause", "panel_undo", "bad", "look"])
     if op == "pause":
         w.agent_panel.allow.setChecked(not w.agent_panel.allow.isChecked())
     elif op == "panel_undo":
@@ -523,8 +589,15 @@ def a_agent(r, w):
     else:
         call = {"set": ("translate_object", {"name": obj, "offset": [r.uniform(-0.05, 0.05), 0.0, 0.0]}),
                 "step": ("step", {"frames": r.randint(1, 3)}), "read": ("describe_scene", {}),
-                "undo": ("undo", {}), "bad": ("set_param", {"name": obj, "param": "density", "value": -1})}[op]
+                "undo": ("undo", {}), "look": ("scene_image", {"width": 160}), "bad": ("set_param", {"name": obj, "param": "density", "value": -1})}[op]
         w._agent_request(*call, Future())
+
+
+def a_pyro(r, w):
+    """Drop a smoke or fire preset, kept coarse so CPU cooks stay quick; a second one must be refused politely."""
+    from orrunfx.gas.presets import PYRO_PRESETS
+
+    w.add_pyro(r.choice(list(PYRO_PRESETS)), scale=0.25, detail=0.5)
 
 
 def a_flags(r, w):
@@ -576,11 +649,24 @@ def a_handles(r, w):
                          else {"by": r.uniform(-90, 90)}, r.random() < 0.5)
 
 
+def a_metal_sheet(r, w):
+    """Add a metal sheet (the "metal" solver), or select and delete one."""
+    sheets = [m.name for m in w.engine.scene.metal_sheets]
+    if sheets and r.random() < 0.5:
+        w.node_view.select_node(None)
+        w.select(r.choice(sheets))
+        w.delete_selected()
+    else:
+        w.add_object("metal_sheet")
+
+
 ACTIONS = [
     (a_click_viewport, 6), (a_drag_viewport, 5), (a_wheel, 2), (a_key, 10), (a_undo_burst, 5), (a_select, 6),
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4),
+    (a_pattern, 3),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_metal_sheet, 1),
+    (a_pyro, 1),
 ]  # fmt: skip
 
 
@@ -607,6 +693,8 @@ def check_consistent(w):
     fresh = G.Graph(graph).cook()
     assert [b.name for b in fresh.rigid_boxes] == [b.name for b in scene.rigid_boxes]
     assert [f.name for f in fresh.fluids] == [f.name for f in scene.fluids]
+    assert [b.name for b in fresh.breakables] == [b.name for b in scene.breakables if b.shape == "box"]
+    assert [g.name for g in fresh.gas_sources] == [g.name for g in scene.gas_sources]
 
 
 def run_monkey(app, w, errors, seed, steps):
