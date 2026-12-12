@@ -51,7 +51,7 @@ def _title_case_problem(text: str) -> str | None:
 
 def scan_file(path: Path) -> dict[str, list[str]]:
     """Findings by rule for one source file: colour, spacing, type, wording."""
-    src = path.read_text()
+    src = path.read_text(encoding="utf-8")
     out: dict[str, list[str]] = {"colour": [], "spacing": [], "type": [], "wording": []}
     tree = ast.parse(src)
     for node in ast.walk(tree):  # colours and font sizes inside string literals (stylesheets, HTML)

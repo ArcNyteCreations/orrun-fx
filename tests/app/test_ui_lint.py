@@ -11,7 +11,7 @@ BASELINE = Path(__file__).with_name("ui_lint_baseline.json")
 
 
 def test_no_new_design_system_debt():
-    base = json.loads(BASELINE.read_text())
+    base = json.loads(BASELINE.read_text(encoding="utf-8"))
     found = L.scan()
     worse = []
     for name, rules in found.items():
@@ -24,7 +24,7 @@ def test_no_new_design_system_debt():
 
 def test_baseline_only_goes_down():
     """When you fix debt, lower the baseline too so it can't creep back: python -m orrunfx.app.ui_lint."""
-    base = json.loads(BASELINE.read_text())
+    base = json.loads(BASELINE.read_text(encoding="utf-8"))
     now = L.counts()
     stale = [f"{n} {r}: baseline {v}, now {now.get(n, {}).get(r, 0)}" for n, rules in base.items()
              for r, v in rules.items() if now.get(n, {}).get(r, 0) < v]  # fmt: skip
