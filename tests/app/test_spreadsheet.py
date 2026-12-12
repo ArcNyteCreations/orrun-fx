@@ -70,7 +70,7 @@ def test_pin_keeps_the_node_and_errors_show_as_text(app, engine):
     assert "missing" in s.message.text() and s.model.rowCount() == 0
     engine.delete_node("bad")
     s.refresh()
-    assert s.node is None and "Select a node" in s.message.text()
+    assert s.node is None and s.stack.currentWidget() is s.empty and "Select a node" in s.empty.text()
 
 
 def test_large_geometry_stays_lazy(app):
@@ -80,3 +80,21 @@ def test_large_geometry_stays_lazy(app):
     s.show_node("big")
     assert s.model.rowCount() == 1_000_000
     assert s.model.data(s.model.index(999_999, 0)) is not None
+
+
+def test_vector_headers_wear_axis_colours():
+    from PySide6.QtCore import Qt as _Qt
+
+    from orrunfx.app.spreadsheet import GeometryModel
+    from orrunfx.app.theme import TOKENS
+    from orrunfx.core.geometry import Geometry
+
+    geo = Geometry.from_points([[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]) if hasattr(Geometry, "from_points") else None
+    if geo is None:
+        pytest.skip("no simple Geometry constructor")
+    m = GeometryModel()
+    m.set_geometry(geo, "point")
+    heads = [m.headerData(c, _Qt.Horizontal) for c in range(m.columnCount())]
+    i = heads.index("P.x")
+    assert m.headerData(i, _Qt.Horizontal, _Qt.ForegroundRole).name() == TOKENS["axis.x"]
+    assert m.headerData(i + 2, _Qt.Horizontal, _Qt.ForegroundRole).name() == TOKENS["axis.z"]

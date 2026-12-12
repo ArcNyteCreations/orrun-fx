@@ -14,6 +14,7 @@ import importlib.util
 import os
 import random
 import sys
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -372,7 +373,8 @@ def a_timeline(r, w):
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
-                   "create", "start", "menus", "shelf"])
+                   "create", "start", "menus", "shelf",
+                   "wedge"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -395,6 +397,13 @@ def a_window(r, w):
             scr.close_screen()
         else:
             scr.new_buttons[r.choice(["fluid_tank_gate", "dam_break"])].click()
+    elif op == "wedge":  # one-click wedge on a box's density; stopped half the time
+        boxes = [b.name for b in w.engine.scene.rigid_boxes]
+        if boxes and w.wedge_run is None and not w.busy:
+            run = w.wedge(r.choice(boxes), "density", None, [300.0, 900.0], frame=1,
+                          folder=str(Path(tempfile.gettempdir()) / "orrunfx-monkey-wedge"), show=False)
+            if r.random() < 0.5:
+                run.cancel()
     elif op == "menus":  # Object / Select menu items that act on the scene
         r.choice([w.toggle_selected_hidden, w.show_all, lambda: w.select_step(r.choice([-1, 1])),
                   w.act_select_none.trigger])()
