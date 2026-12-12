@@ -48,6 +48,10 @@ class Material:
     subsurface_roughness: float = 1.0
     # N1 biophysical skin: melanin/blood layers replace albedo and radius for the subsurface walk.
     skin: SkinParams | None = None
+    # names for compositing: Cryptomatte material name (default "material<i>") and the light group an
+    # emitter's light is filed under ("" = none), as Blender's light groups
+    name: str = ""
+    lightgroup: str = ""
 
     @property
     def is_emissive(self) -> bool:
@@ -98,6 +102,10 @@ class Gaussians:
     subsurface_roughness: float = 1.0
     # N1: per-Gaussian biophysical skin (n, 6) = SkinParams fields; a row of NaN = not skin.
     skin: np.ndarray | None = None
+    # compositing: which named object each Gaussian belongs to (Cryptomatte object/asset; an asset is the
+    # part of a name before the first "/", e.g. "hero/hair" -> "hero")
+    object_index: np.ndarray | None = None
+    object_names: list[str] | None = None
 
     def __post_init__(self) -> None:
         self.positions = np.asarray(self.positions, dtype=np.float64).reshape(-1, 3)
@@ -110,6 +118,11 @@ class Gaussians:
                            else np.broadcast_to(np.asarray(self.subsurface, dtype=np.float64), (n,)).copy())
         self.subsurface_radius = (np.ones((n, 3)) if self.subsurface_radius is None
                                   else np.broadcast_to(np.asarray(self.subsurface_radius, dtype=np.float64), (n, 3)).copy())
+        self.object_names = list(self.object_names) if self.object_names else ["splats"]
+        self.object_index = (np.zeros(n, dtype=np.int64) if self.object_index is None
+                             else np.broadcast_to(np.asarray(self.object_index, dtype=np.int64), (n,)).copy())
+        if n and (self.object_index.min() < 0 or self.object_index.max() >= len(self.object_names)):
+            raise ValueError("Gaussian object_index must index object_names")
         if self.skin is not None:
             self.skin = np.broadcast_to(np.asarray(self.skin, dtype=np.float64), (n, 6)).copy()
             ok = ~np.isnan(self.skin[:, 0])
@@ -160,7 +173,21 @@ class Gaussians:
             parts[0].subsurface_roughness,
             None if all(p.skin is None for p in parts) else np.concatenate(
                 [p.skin if p.skin is not None else np.full((len(p), 6), np.nan) for p in parts]),
+            *Gaussians._merge_objects(parts),
         )
+
+    @staticmethod
+    def _merge_objects(parts: list[Gaussians]) -> tuple[np.ndarray, list[str]]:
+        names: list[str] = []
+        idx = []
+        for p in parts:
+            remap = []
+            for nm in p.object_names:
+                if nm not in names:
+                    names.append(nm)
+                remap.append(names.index(nm))
+            idx.append(np.asarray(remap, dtype=np.int64)[p.object_index])
+        return np.concatenate(idx), names
 
 
 def quat_to_matrix(q: np.ndarray) -> np.ndarray:
@@ -195,10 +222,25 @@ class Scene:
     environment: tuple[float, float, float] = (0.0, 0.0, 0.0)  # constant background radiance
     max_bounces: int = 8
     unit_scale: float = 1.0  # metres per scene unit (biophysical skin coefficients are physical)
+    environment_lightgroup: str = ""
+    # previous and next frame's cameras, for the Vector (motion) pass; None = camera did not move
+    camera_prev: Camera | None = None
+    camera_next: Camera | None = None
+
+    def light_groups(self) -> list[str]:
+        """Light group names in use, sorted."""
+        names = {m.lightgroup for m in self.materials if m.lightgroup and m.is_emissive}
+        if self.environment_lightgroup and max(self.environment) > 0:
+            names.add(self.environment_lightgroup)
+        return sorted(names)
+
+    def material_name(self, i: int) -> str:
+        return self.materials[i].name or f"material{i}"
 
     def add_material(self, albedo=(0.8, 0.8, 0.8), emission=(0.0, 0.0, 0.0), blackbody_k: float = 0.0,
                      subsurface: float = 0.0, subsurface_radius=(1.0, 0.2, 0.1), subsurface_ior: float = 1.4,
-                     subsurface_roughness: float = 1.0, skin: SkinParams | None = None) -> int:
+                     subsurface_roughness: float = 1.0, skin: SkinParams | None = None, name: str = "",
+                     lightgroup: str = "") -> int:
         """A blackbody emitter: ``emission=(L, L, L)`` sets its luminance, ``blackbody_k`` its temperature.
         ``subsurface`` > 0 makes (that share of) the surface a random-walk subsurface material."""
         if not 0.0 <= subsurface <= 1.0:
@@ -209,7 +251,8 @@ class Scene:
             _check_skin(skin)
         self.materials.append(Material(tuple(map(float, albedo)), tuple(map(float, emission)), float(blackbody_k),
                                        float(subsurface), tuple(map(float, subsurface_radius)),
-                                       float(subsurface_ior), float(subsurface_roughness), skin))
+                                       float(subsurface_ior), float(subsurface_roughness), skin, str(name),
+                                       str(lightgroup)))
         return len(self.materials) - 1
 
     def add_mesh(self, name: str, vertices, triangles, material: int = 0) -> Mesh:
@@ -246,6 +289,7 @@ class Scene:
             "materials": [{**m.__dict__, "skin": None if m.skin is None else m.skin.__dict__}
                           for m in self.materials],
             "unit_scale": self.unit_scale,
+            "environment_lightgroup": self.environment_lightgroup,
             "meshes": [],
             "environment": list(self.environment),
             "max_bounces": self.max_bounces,
@@ -262,6 +306,8 @@ class Scene:
             meta["gaussian_sss"] = [g.subsurface_ior, g.subsurface_roughness]
             if g.skin is not None:
                 arrays["g_skin"] = g.skin
+            arrays["g_obj"] = g.object_index
+            meta["gaussian_objects"] = g.object_names
         np.savez_compressed(path.with_suffix(".npz"), **arrays)
         path.with_suffix(".json").write_text(json.dumps(meta, indent=1))
 
@@ -276,8 +322,10 @@ class Scene:
             materials=[Material(tuple(m["albedo"]), tuple(m["emission"]), float(m.get("blackbody_k", 0.0)),
                                 float(m.get("subsurface", 0.0)), tuple(m.get("subsurface_radius", (1.0, 0.2, 0.1))),
                                 float(m.get("subsurface_ior", 1.4)), float(m.get("subsurface_roughness", 1.0)),
-                                SkinParams(**m["skin"]) if m.get("skin") else None)
+                                SkinParams(**m["skin"]) if m.get("skin") else None,
+                                str(m.get("name", "")), str(m.get("lightgroup", "")))
                        for m in meta["materials"]],
+            environment_lightgroup=str(meta.get("environment_lightgroup", "")),
             unit_scale=float(meta.get("unit_scale", 1.0)),
             environment=tuple(meta["environment"]),
             max_bounces=int(meta["max_bounces"]),
@@ -289,7 +337,8 @@ class Scene:
             scene.gaussians = Gaussians(arrays["g_pos"], arrays["g_scale"], arrays["g_rot"], arrays["g_op"], arrays["g_alb"],
                                         arrays["g_sss"] if "g_sss" in arrays else None,
                                         arrays["g_sss_r"] if "g_sss_r" in arrays else None, float(ior), float(rough),
-                                        arrays["g_skin"] if "g_skin" in arrays else None)
+                                        arrays["g_skin"] if "g_skin" in arrays else None,
+                                        arrays["g_obj"] if "g_obj" in arrays else None, meta.get("gaussian_objects"))
         return scene
 
 
