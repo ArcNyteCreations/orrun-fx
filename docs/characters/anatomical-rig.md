@@ -1,0 +1,334 @@
+# Anatomical rig: bones, simulated muscles, fat and skin, for humans and creatures
+
+Status: design (2026-12-12). Phases A1 to A10 below, one PR each, each with a gate that must pass
+before the next phase builds on it. Owner thread: "Splat+Poly: Build an anatomical rig for humans
+and creatures".
+
+## Why
+
+Ordinary rigs bend skin with painted weights and ignore what is underneath. Our characters already
+*have* an underneath: a skeleton, Z-Anatomy bones and muscles as distance-field rows, organs, a fat
+layer, and a Warp XPBD skin that slides and jiggles over them ([flesh.md](flesh.md)). What is still
+missing is that the muscles are **kinematic**: their shape follows bone length and a hand-set
+activation, but they never move on their own, never press on each other and never react to the motion.
+And everything assumes a human skeleton and a human anatomy file.
+
+The goal is one rig in which **bones drive muscles that are simulated volumes, fat jiggles over the
+muscles, and skin slides on the fat**, for any body: humans, quadrupeds, six-limbed aliens, winged
+creatures, serpents, and boneless parts like tentacles and trunks. The same layered body is then the
+collider and the "what is under this point" answer for cloth, hair, wounds and destruction.
+
+## What we do differently (bold, not copied)
+
+Film tools (Ziva VFX, Houdini's Otis muscles and tissue, now with sliding shell/core in Houdini 22)
+tetrahedralise every muscle and the tissue, then run FEM. That is accurate, but it is heavy (millions
+of tets for a hero), slow to set up, and it needs a human template to transfer from. We do not copy
+that. Our bets:
+
+1. **Muscles are rods, not tet meshes.** A muscle is a Cosserat-style rod: a centre line of particles
+   with a radius per knot (the round-cone rows we already have). Its volume is kept exactly by the
+   radius profile, which is how muscles really behave (incompressible), so the rod is enough to
+   simulate the *motion* of the volume: jiggle, sag, bulge, being pushed aside. A full human (about
+   2,000 muscles, about 22,000 knots) is a few megabytes, not gigabytes.
+2. **Contact through fields.** Muscles press on bones and on each other through the same field rows
+   the skin already rides. No collision meshes, no tet-tet contact: a knot queries the rows around it
+   (the culled row lists from flesh.md) and is pushed out. Fascia sliding is free: a rod slides along
+   a neighbour's field.
+3. **Activation is measured, not painted.** From the animation we compute the joint torques the body
+   needs (gravity, acceleration, contacts) and split them over the muscles by their *measured* moment
+   arms (the validator already measures them). A punch flexes the right muscles without anyone keying
+   them. Artists can still key or override any muscle.
+4. **Anatomy for any body plan.** A creature starts from a body-plan template (or a skeleton drawn in
+   the viewport), and the rig **grows muscles automatically**: an agonist and antagonist for every
+   degree of freedom, placed and sized from the bone shapes and checked by the anatomy validator's
+   moment-arm rules. Artists then sculpt the result with field strokes, the same way the field modeler
+   works. No human template is needed, so a dragon is not a stretched human.
+5. **Boneless bodies are first-class.** Tentacles, trunks and tongues are muscular hydrostats: a rod
+   body with longitudinal, ring and helical muscle sets and constant volume. Wings get a membrane skin
+   stretched between bones that folds without flapping through them.
+6. **One body for every solver.** The posed layered field (bone, muscle, fat, skin, each row tagged
+   with its layer, owner and velocity) is what cloth, hair, wounds and destruction query.
+
+## Blender's role
+
+Blender does not understand this rig (simulated muscle rods, activation from motion, field rows), and
+it does not need to. Bodies, creature anatomy and hard-surface parts are made from fields **inside
+Orrun FX** (A5 and docs/FIELD_MODELING.md), animation is keyed here (A7), and nothing is sculpted in
+Blender and imported. Blender (or any other tool) only receives **baked USD**: joints and their
+animation, the posed skin as a mesh cache, surfels as points. That keeps render and layout open to
+outside tools without making them the place where characters are built or animated.
+
+## Layers
+
+| Layer | What it is | Simulated by | New in |
+| --- | --- | --- | --- |
+| Skeleton | any joint tree; body-plan roles per joint | animation, control rig | A1 (roles), A6 |
+| Bones | round-cone chains per joint (Z-Anatomy for humans, grown or sculpted for creatures) | rigid with their joint | exists |
+| Muscles | rods of round cones with constant volume, tendons | **muscle rod solver** | A2 |
+| Organs | soft lobes fixed to a joint | rigid now; jiggle with the muscle solver | A2 |
+| Fat | per-row thickness over everything, softer when thicker | existing skin/fat XPBD | exists |
+| Skin | sheet particles that slide on the fat, slack over joints | existing skin/fat XPBD | exists |
+| Membranes | skin stretched between bones (wings, webbing, frills) | skin/fat XPBD with membrane rules | A4 |
+| Hydrostats | boneless rod bodies with muscle sets | muscle rod solver | A4 |
+
+## Phases and gates
+
+Every timing is measured with `check_speed`/`assert_fast` (docs/TESTING.md). GPU numbers are on the
+RunPod 4090 pod and are started by hand (pod-heavy gates are never automatic). CPU numbers run in CI.
+Memory is the peak of the process (tracemalloc for host, Warp's allocator for device).
+
+### A1. Any skeleton: body plans and automatic muscles
+
+`splatchar.rig.plans` builds a skeleton, joint specs (degrees of freedom, limits, roles) and bone
+shapes from a **body-plan template**: `biped`, `quadruped`, `hexapod` (six limbs, e.g. four legs and
+two arms), `winged` (biped or quadruped plus wing arms), `serpent`, `centaur`, and a free `custom`
+where limbs are added by spec. Templates take proportions (lengths, girths, number of spine, tail
+and neck segments, digits), so one template makes many species. New joint roles: `tail`, `wing`,
+`digit`, `jaw`, `tentacle`.
+
+`splatchar.rig.automuscle` grows muscles: for every degree of freedom, one or more muscles on each
+side of the axis (agonist and antagonist), with origin and insertion on the bones' surfaces, a via
+point over the joint so the moment arm keeps its sign through the range, and a radius from the
+segment's girth. Two-joint muscles (like a biceps or a hamstring) are grown where a template asks
+for them.
+
+Gate A1:
+
+| Check | Threshold |
+| --- | --- |
+| Every template builds and its validator report has 0 errors | all 7 templates |
+| Every degree of freedom is actuated both ways through its whole range | 100 % |
+| Moment arm sign never flips inside the range for grown muscles | 100 % |
+| Grown muscles never pass through bone at rest | 0 |
+| Build time (skeleton, bones, muscles, validate), CPU | < 2 s per template |
+| A quadruped foreleg passes the existing flesh gate (slides, jiggles, settles, no jitter) | pass |
+
+### A2. Simulated muscles (the muscle rod solver)
+
+`splatchar.flesh.muscle_sim`, Warp, CPU and CUDA. Each muscle's knots are particles. Per substep:
+inertia, attachment to its origin and insertion (tendons stiff), stretch and bend along the centre
+line (bend stiffness rises with activation: a flexed muscle is firm), radius follows the
+constant-volume profile from the current length, contact against bone rows and other muscles' rows
+(pushed out along the field normal; neighbours slide past each other), damping relative to the
+kinematic pose. Organs join as short rods tied to their joint. The output is the same round-cone
+rows (`PosedField.primitives()`), so the skin and fat sim on top does not change.
+
+Gate A2 (stub arm on CPU in CI; full Z-Anatomy body on the 4090 by hand):
+
+| Check | Threshold |
+| --- | --- |
+| Volume of each muscle versus rest | within 2 % at every frame |
+| Muscle into bone | 0 knots deeper than 0.5 mm |
+| Muscle into muscle | p99 < 1 mm |
+| Jiggle after a stop, relaxed biceps | overshoot >= 2 mm, settles < 0.8 s |
+| Activated (1.0) biceps jiggles less | overshoot <= 40 % of relaxed |
+| No jitter in hold | <= 0.01 mm per frame |
+| Full body muscles, 4090 | < 4 ms per frame (with skin sim still < 100 ms hero total) |
+| Device memory for the muscle solver, full body | < 64 MB |
+
+### A3. Activation from motion
+
+`splatchar.rig.activation`: inverse dynamics on the skeleton (segment masses from the field volumes,
+gravity, joint accelerations from the animation, optional contact forces and held weights), then a
+per-frame non-negative least-squares split of each joint torque over the muscles that cross it, using
+their measured moment arms and minimum effort, with optional co-contraction (`brace`) and smoothing.
+Keyed or expression activations override per muscle.
+
+Gate A3:
+
+| Check | Threshold |
+| --- | --- |
+| Arm curl with a 10 kg weight: biceps and brachialis activation | >= 0.5; triceps <= 0.15 |
+| Same curl with no weight, slow | biceps <= 0.25 |
+| Frame-to-frame change in activation (smoothed) | <= 0.1 per frame at 24 fps |
+| Torque residual (requested minus produced) | < 5 % where muscles can produce it |
+| 2,000 muscles, one frame, CPU | < 3 ms |
+
+### A4. Hydrostats and membranes
+
+Tentacles, trunks and tongues: a rod body whose radius comes from constant volume, with three muscle
+sets (longitudinal bands shorten and bend, rings thin and extend, helical bands twist). Driven by
+activations, by the control rig's spline target, or both (activations are solved to follow the
+target). Wing membranes: skin sheet regions stretched between bones, with high stretch tension, fold
+slack from the wing's range of motion (the existing slack rule), and contact against the bones.
+
+Gate A4:
+
+| Check | Threshold |
+| --- | --- |
+| Tentacle volume through curl, extend, twist | within 3 % |
+| Tentacle reaches a target point by activations | < 2 cm error, length 1 m |
+| Extension from rings alone | >= 15 % longer |
+| Wing folds fully and opens: membrane through bone | 0 particles deeper than 1 mm |
+| Open wing at rest: no flutter | <= 0.05 mm per frame |
+
+### A5. Creature anatomy in the field modeler
+
+New field nodes: **Bone**, **Muscle** and **Organ** strokes (a stroke is a curve with radii, on a
+joint), **Mirror**, and **Fit Muscles to Field**, which turns any sculpted field volume (from the field
+modeler, docs/FIELD_MODELING.md) into round-cone rows by skeletonising the field and fitting radii.
+A fat-thickness paint mode sets `FatLayer.by_row`. The anatomy validator runs live and marks problems
+on the strokes.
+
+Gate A5:
+
+| Check | Threshold |
+| --- | --- |
+| Fitted rows versus the sculpted field | p95 surface error < 1.5 mm |
+| A dragon built from a template plus strokes passes the validator | 0 errors |
+| Rows of a sculpted muscle | <= 24 (memory: the field stays rows, not voxels) |
+| Edit-to-preview time for one stroke | < 100 ms |
+
+### A6. Control rig for animators
+
+`splatchar.rig.control` (numpy reference, Warp later if needed): a control rig built from the body
+plan. FK controls; analytic two-bone IK with pole; multi-bone IK (FABRIK) for digits and insect legs;
+spline IK for spines, necks, tails and tentacles; foot and paw roll; look-at for heads and eyes;
+IK/FK blend and space switching (world, root, chest, hand). **IK solves inside the joints' anatomical
+limits** (the `Dof` ranges), so a pose can never break a knee. Controls are channels, so the existing
+keyframes, expressions and Curves editor (docs/ANIMATION.md) animate them.
+
+In the app: a **Rig** workspace tab with viewport controls (rings, boxes, arrows drawn on top), a
+Pose panel (selection sets, mirror pose, reset, IK/FK switch), and the muscle activation overlay
+(colours muscles by activation). AI can drive it through `char_rig_*` commands, but every action has a
+button: the UI stands alone.
+
+Gate A6:
+
+| Check | Threshold |
+| --- | --- |
+| Reachable IK target | within 1 mm |
+| Joint limits during IK | 0 violations |
+| Rig evaluation, 300 joints, CPU | < 0.5 ms |
+| UI monkey test covers every Rig action | pass |
+| Screenshots after merge | attached |
+
+### A7. Animate inside Orrun FX
+
+Blender cannot read this rig: at best it gets the bones and a baked mesh, so an animator there works
+blind to the flesh. So keyframe animation happens **in Orrun FX**, on the control rig, with the
+muscles and skin live while posing. This builds on the Houdini core's keyframes, expressions and
+Curves editor (docs/ANIMATION.md), it does not start a second animation system.
+
+- **Dope Sheet**: one row per control (grouped by limb, selection set and character), keys as
+  diamonds; move, scale, copy, paste, mirror-paste and retime keys; summary row per character;
+  breakdowns and holds marked. The Curves editor gains control channels, tangent handles per key,
+  and an Euler filter.
+- **Onion skins**: ghosts of the posed skin (or the bones, for speed) at chosen frames before and
+  after, tinted, drawn in the viewport. Cached per frame, so scrubbing is free.
+- **Pose library**: save a pose or a selection of it, apply fully or blend with a slider, mirror on
+  apply; poses are small JSON files, per character or shared by body plan (a pose saved on one
+  quadruped applies to another through roles).
+- **Live flesh while posing**: while a control is dragged, the muscles update from the rig at once
+  (kinematic bulge, under 16 ms); when the drag stops the muscle rods and skin settle in the
+  background (A2 plus the skin sim, a few frames). Playback shows the cached sim; the timeline
+  marks frames whose sim is out of date.
+- **Muscle channels**: every muscle's activation (A3's computed value plus an override) shows as a
+  channel in the Dope Sheet and Curves editor, so an artist can key a clench by hand.
+- **Playblast**: play the shot at the chosen tier (crowd tier = no sim, real time) and write a
+  flipbook.
+- **Out of Orrun FX**: USD export of baked results (UsdSkel joints and animation, the posed skin as a
+  mesh cache, surfels as points, muscle rows as a cache for our own tools). Blender and other tools
+  read the bake; the rig itself stays here.
+
+Gate A7:
+
+| Check | Threshold |
+| --- | --- |
+| Drag a control: rig plus kinematic muscles redrawn, full human | < 16 ms per update (60 fps) |
+| After release: muscles and skin settled, 4090 | < 0.5 s |
+| Scrub the timeline through a cached 240-frame shot | >= 24 fps |
+| Onion skins (6 ghosts, crowd-tier skin) | < 4 ms extra per frame |
+| Pose library: save, apply, blend, mirror | exact round trip (< 1e-6 rad) |
+| Apply a pose across two quadrupeds of different proportions | 0 limit violations |
+| Dope Sheet edits are single undo steps | 100 % |
+| USD bake opens in Blender 5.3 with the same skin positions | < 0.1 mm |
+| UI monkey test covers Dope Sheet, Pose library and onion skin actions | pass |
+
+### A8. Mocap and retargeting to any skeleton
+
+Readers for BVH (our own parser) and USD skeletal animation. Mapping by **role** (shoulder, elbow,
+hip, knee, spine, neck, tail...) and side, filled in automatically and editable. Retargeting is
+done on the control rig, not on joint angles: end effectors (hands, feet, head) follow scaled targets,
+contacts are found from the source and kept locked on the target (no foot slide), and the IK holds
+everything inside the target's limits.
+
+Non-human targets:
+- **Biped to quadruped:** arms become forelegs; the gait is re-timed so each foot keeps contact, spine
+  bends carry over.
+- **Extra limbs:** a source limb drives several target limbs with a phase offset or mirror.
+- **Tails, wings, tentacles:** driven from the spine and root motion as follow-through (spline IK
+  with lag), or from a source chain mapped by role.
+
+Gate A8 (test clips are generated by our own walking rig, so no outside data is needed):
+
+| Check | Threshold |
+| --- | --- |
+| Foot slide during contact frames, biped to biped (different proportions) | < 5 mm |
+| Same, biped to quadruped walk | < 8 mm, each foot in contact >= 40 % of the cycle |
+| Joint-limit violations | 0 |
+| Root path error versus scaled source | < 1 % |
+| Retarget 1,000 frames to a 150-joint creature, CPU | < 1 s |
+
+### A9. One body for every solver
+
+`PosedBody.query(points)` returns, for each point: distance, normal, velocity, layer (skin, fat,
+muscle, organ, bone) and owner. Cloth (ZOZO moving colliders, docs/characters/in-orrun-fx.md M3), hair
+strands, the field modeler's colliders (FS4) and destruction read it. Velocities come from the rig and
+the muscle sim, so cloth is dragged by a flexing muscle, not only by bones.
+
+Gate A9:
+
+| Check | Threshold |
+| --- | --- |
+| Query 1 M points, 4090 | < 5 ms |
+| Velocity versus finite difference of positions | < 2 % |
+| Shirt on a flexing creature arm: cloth into skin | p99 < 1 mm |
+| Layer answer at 1,000 random interior points versus a dense voxel reference | >= 99 % agree |
+
+### A10. Wounds and lasting damage
+
+A cut, puncture or bite subtracts a field from the layers that lie under it: the skin opens and its
+edges retract by skin tension, fat shows, the muscle beneath is nicked and its volume drops. Damage is
+stored as sparse correction rows on top of the anatomy (the field modeler's memory rule), so it lasts
+for the rest of the shot and costs only what was hit. Ties into the field thread's FS1 (lasting damage).
+
+Gate A10:
+
+| Check | Threshold |
+| --- | --- |
+| Skin edge retraction of a 10 cm cut across the grain of tension | 3 to 10 mm |
+| Damaged muscle volume equals rest minus the cut volume | within 3 % |
+| Extra memory per wound | < 1 MB |
+| A wound moves with the body through a 2 s walk | no drift > 1 mm |
+
+## Memory rules
+
+- Anatomy is always rows (round cones), never voxels or tets. A full human is about 11,000 rows and
+  22,000 muscle knots.
+- Row culling (flesh.md) applies to the muscle solver too: each knot keeps the rows near it.
+- Damage and sculpted edits are sparse rows or sparse 8^3 correction tiles on top of the recipe.
+- Background and crowd tiers turn the muscle sim off (kinematic muscles, as today) and keep the
+  activation from motion, which is cheap.
+
+## Hair
+
+Hair stays strands for simulation; it reads the body through A9's query (distance, normal, velocity)
+for collision and the layer for where it grows. Grooming and rendering are a separate thread.
+
+## Outside tools and data
+
+None needed. Every phase is our own code on numpy and Warp, which are already listed. Test motion is
+generated by our own rig. If a later phase adds an outside mocap set for tests, it goes into
+`components.toml` with its licence first, and only if the licence allows redistribution and
+commercial use (no SMPL, SKEL, FLAME, AMASS or non-commercial sets).
+
+## Where things live
+
+| Code | Path |
+| --- | --- |
+| Body plans, automatic muscles, control rig, poses, activation, retargeting | `packages/splatchar/src/splatchar/rig/` |
+| Muscle rod solver, hydrostats, membranes | `packages/splatchar/src/splatchar/flesh/` |
+| Field strokes for anatomy | `src/orrunfx/fields/` (field nodes), `splatchar.model` |
+| Commands | `char_rig_*` (Engine methods in `src/orrunfx/character/commands.py`) |
+| Rig workspace, Pose panel, viewport controls, Dope Sheet, onion skins | `src/orrunfx/app/` |
