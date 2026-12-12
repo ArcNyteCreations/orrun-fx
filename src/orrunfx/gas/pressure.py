@@ -207,7 +207,7 @@ def open_sealed_pockets(grid: TileGrid, kind: wp.array) -> int:
     flat = kind.numpy()
     for pos in first:
         i, j, c = np.array(pos) - 1 + lo
-        s = grid._map[i // TILE, j // TILE, c // TILE]
+        s = grid.slot_at(i // TILE, j // TILE, c // TILE)
         flat[s * TILE**3 + ((i % TILE) << 6) + ((j % TILE) << 3) + (c % TILE)] = 0
     kind.assign(flat)
     return len(sealed)
@@ -254,10 +254,8 @@ class PressureSolver:
                 cg = TileGrid(g.origin, hi, dx, device=g.device, capacity=len(tiles), closed=g.closed, wind=g.wind)
                 if cg.shape != tuple(int(s) for s in shape):  # float rounding of the box: force the size
                     raise RuntimeError("coarse grid size mismatch")
-                mask = np.zeros(cg.tiles_shape, dtype=bool)
-                mask[tuple(tiles.T)] = True
                 lvl = Level(cg)
-                cg.set_tiles(mask)
+                cg.set_tiles(tiles)
                 self.levels.append(lvl)
                 if len(self.levels) >= 8:
                     break

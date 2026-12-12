@@ -18,7 +18,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import warp as wp
-from scipy import ndimage
 
 from . import ops
 from .grid import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z, TileGrid
@@ -115,15 +114,17 @@ class GasSolver:
         return self.grid[name]
 
     def reset(self) -> None:
-        self.grid.set_tiles(np.zeros(self.grid.tiles_shape, dtype=bool))
+        self.grid.set_tiles(np.zeros((0, 3), dtype=np.int32))
         self.grid.zero()
         self.time = 0.0
         self.steps = 0
 
     # -- topology -------------------------------------------------------------
     def wanted_tiles(self) -> np.ndarray:
+        """Coordinates (n, 3) of the tiles the next step needs: tiles holding gas, tiles under active sources,
+        and ``pad`` tiles round them. Works on the active tiles only, never on the whole domain."""
         g = self.grid
-        busy = np.zeros(g.tiles_shape, dtype=bool)
+        parts = []
         n = g.n_active
         if n:
             out = wp.zeros(n, dtype=float, device=self.device)
@@ -133,16 +134,23 @@ class GasSolver:
                 f = g[c.name]
                 wp.launch(ops.k_tile_activity, n, [g.view, 1, f, f, f, f, out], device=self.device)
                 keep |= out.numpy() > c.threshold
-            busy[tuple(tiles[keep].T)] = True
+            parts.append(tiles[keep])
         for src in self.sources:
             if src.active:
                 lo, hi = src.bounds()
-                t = g.tiles_in_box(lo, hi)
-                if len(t):
-                    busy[tuple(t.T)] = True
-        if self.s.pad > 0 and busy.any():
-            busy = ndimage.binary_dilation(busy, structure=np.ones((3, 3, 3), bool), iterations=self.s.pad)
-        return busy
+                parts.append(g.tiles_in_box(lo, hi))
+        busy = np.concatenate(parts).astype(np.int64) if parts else np.zeros((0, 3), np.int64)
+        shape = np.array(g.tiles_shape)
+        if len(busy) and self.s.pad > 0:
+            lin = np.unique(np.ravel_multi_index(tuple(busy.T), g.tiles_shape))
+            off = np.stack(np.meshgrid(*[np.arange(-1, 2)] * 3, indexing="ij"), -1).reshape(-1, 3)
+            for _ in range(self.s.pad):  # grow by one tile (26 neighbours), as binary_dilation did
+                c = np.stack(np.unravel_index(lin, g.tiles_shape), 1)
+                c = (c[:, None, :] + off[None]).reshape(-1, 3)
+                c = c[((c >= 0) & (c < shape)).all(1)]
+                lin = np.unique(np.ravel_multi_index(tuple(c.T), g.tiles_shape))
+            return np.stack(np.unravel_index(lin, g.tiles_shape), 1).astype(np.int32)
+        return busy.astype(np.int32)
 
     def update_tiles(self) -> dict:
         return self.grid.set_tiles(self.wanted_tiles())
