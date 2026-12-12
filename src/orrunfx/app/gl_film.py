@@ -12,7 +12,7 @@ would set it up:
   are smooth; without multisample float targets a light FXAA pass stands in.
 - **One key light with soft shadows.** A directional shadow map fitted to the
   scene; boxes, characters and the fluid all cast and receive, filtered with
-  hardware depth compares on a fixed 4x4 grid (smooth, no grain). The offset
+  hardware depth compares on a tent-weighted 5x5 grid (smooth, no grain). The offset
   that keeps surfaces from shadowing themselves follows the size of a shadow
   texel in the world, so big and small scenes are both free of acne.
 - **Metals and dielectrics.** Surfaces take base colour, roughness and metallic
@@ -64,12 +64,16 @@ float shadowAt(vec3 wpos, vec3 N, vec3 L) {
     vec3 s = p.xyz / p.w * 0.5 + 0.5;
     if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;
     float ref = s.z - 0.0002;
-    // 16 bilinear depth compares (each already blends 4 texels): soft, stable, no noise
-    float lit = 0.0;
-    for (int y = 0; y < 4; y++)
-        for (int x = 0; x < 4; x++)
-            lit += texture(shadowMap, vec3(s.xy + (vec2(x, y) - 1.5) * shadowTexel * 1.6, ref));
-    return lit / 16.0;
+    // 25 bilinear depth compares (each already blends 4 texels), tent-weighted: soft, stable, no noise,
+    // and wide enough that shadow-map texels never show as steps along a shadow edge
+    float lit = 0.0, wsum = 0.0;
+    for (int y = -2; y <= 2; y++)
+        for (int x = -2; x <= 2; x++) {
+            float w = (3.0 - abs(float(x))) * (3.0 - abs(float(y)));
+            lit += w * texture(shadowMap, vec3(s.xy + vec2(x, y) * shadowTexel * 1.25, ref));
+            wsum += w;
+        }
+    return lit / wsum;
 }
 """
 
@@ -169,7 +173,10 @@ uniform float metallic; uniform float linearBase;
 """ + _SKY + _SHADOW + _PBR + """
 void main() {
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
-    if (dot(N, V) < 0.0) N = -N;
+    // both sides of thin sheets: mirror (continuous) rather than flip, so edge-on smooth meshes get no stair line
+    vec3 Ng = normalize(cross(dFdx(wpos), dFdy(wpos)));
+    if (dot(Ng, V) < 0.0) Ng = -Ng;
+    N = normalize(N - 2.0 * min(dot(N, Ng), 0.0) * Ng + 1e-6 * Ng);
     vec3 albedo = linearBase > 0.5 ? base : pow(base, vec3(2.2));
     color = vec4(shadeM(albedo, rough, metallic, N, V, L, lightCol, shadowAt(wpos, N, L)), 1.0);
 }"""
@@ -330,6 +337,22 @@ void main() {
 }"""
 
 # AgX (Troy Sobotka's view transform) as fitted by Benjamin Wrensch, plus FXAA and finishing
+# MSAA resolve weighted by 1 / (1 + brightness) after exposure (Karis, "High quality temporal
+# supersampling", SIGGRAPH 2014): edges against highlights stay smooth after tone mapping
+RESOLVE_FS = """#version 330 core
+out vec4 color;
+uniform sampler2DMS src; uniform int samples; uniform float exposure;
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec3 sum = vec3(0.0); float wsum = 0.0;
+    for (int i = 0; i < samples; i++) {
+        vec3 c = texelFetch(src, p, i).rgb;
+        float w = 1.0 / (1.0 + max(max(c.r, c.g), c.b) * exposure);
+        sum += c * w; wsum += w;
+    }
+    color = vec4(sum / max(wsum, 1e-6), 1.0);
+}"""
+
 TONEMAP_FS = """#version 330 core
 in vec2 uv; out vec4 color;
 uniform sampler2D hdr; uniform sampler2D depth; uniform vec2 texel; uniform float exposure; uniform float fxaa;
@@ -392,6 +415,8 @@ LOOK = {
     "water_scatter": (0.06, 0.22, 0.30),
     "shadow_size": 4096,  # 2048 where the GPU cannot (or is software)
     "msaa": 8,  # samples for the opaque scene, capped by the GPU; ORRUNFX_MSAA overrides (0 = off)
+    "supersample": True,  # render at 2x and average down where the view is small enough (render_scale)
+    "supersample_max_px": 2560 * 1440,
 }
 
 
@@ -410,6 +435,7 @@ class FilmPipeline:
         self.p_fluid = c(FULLSCREEN_VS, FLUID_SHADE_FS)
         self.p_glass = c(LIT_VS, GLASS_FS)
         self.p_tone = c(FULLSCREEN_VS, TONEMAP_FS)
+        self.p_resolve = c(FULLSCREEN_VS, RESOLVE_FS)
         self.size = (0, 0)
         self.look: Look = studio_look()
         renderer = (GL.glGetString(GL.GL_RENDERER) or b"").decode("latin-1", "replace").lower()
@@ -418,6 +444,9 @@ class FilmPipeline:
         self._make_shadow(LOOK["shadow_size"] if big else 2048)
         self.samples = msaa_samples(int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
         self.f_ms = 0
+        self.samples_used = 0
+        self.software = software
+        self.scale = 1.0  # render scale: 2 = supersampled (each window pixel averages 2x2 rendered ones)
         self.shadow_offset = 0.004
 
     # -- targets ----------------------------------------------------------------------------
@@ -456,9 +485,20 @@ class FilmPipeline:
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_COMPARE_FUNC, GL.GL_LEQUAL)
         self.f_shadow = self._fbo(depth=self.t_shadow)
 
-    def resize(self, w: int, h: int) -> None:
-        if (w, h) == self.size:
+    def render_scale(self, w: int, h: int) -> float:
+        """2 (supersample) on a real GPU when the view is at most ~2.5 megapixels, else 1. LOOK["supersample"]
+        or ORRUNFX_SUPERSAMPLE (0 / 1) turns it off or on."""
+        import os
+
+        on = os.environ.get("ORRUNFX_SUPERSAMPLE")
+        want = LOOK["supersample"] if on is None else on not in ("0", "", "false", "off")
+        forced = on is not None and want  # asked for by name: also on a software GPU (CI screenshots)
+        return 2.0 if want and (forced or not self.software) and w * h <= LOOK["supersample_max_px"] else 1.0
+
+    def resize(self, w: int, h: int, scale: float = 1.0) -> None:
+        if (w, h) == self.size and scale == self.scale:
             return
+        self.scale = scale
         if self.size != (0, 0):
             GL.glDeleteFramebuffers(6, [self.f_hdr, self.f_comp, self.f_fdepth, self.f_fthick, self.f_blur, self.f_blur2])
             GL.glDeleteTextures([self.t_hdr, self.t_comp, self.t_depth, self.t_fdepth, self.t_fthick, self.t_blur,
@@ -482,39 +522,65 @@ class FilmPipeline:
         self._make_msaa(w, h)
 
     def _make_msaa(self, w: int, h: int) -> None:
-        """The multisampled target the opaque scene is drawn into (resolved into t_hdr / t_depth)."""
+        """The multisampled target the opaque scene is drawn into (resolved into t_hdr / t_depth).
+
+        Colour is a multisample texture so resolve() can average tone-compressed samples: a plain
+        average lets one very bright sample (a highlight, the sky) win the whole pixel and the edge
+        steps come back after tone mapping."""
         if self.f_ms:
             GL.glDeleteFramebuffers(1, [self.f_ms])
-            GL.glDeleteRenderbuffers(2, self.rb_ms)
+            GL.glDeleteTextures([self.t_ms])
+            GL.glDeleteRenderbuffers(1, [self.rb_ms])
             self.f_ms = 0
-        if self.samples < 2:
+        n = self.samples if self.scale < 1.5 else min(self.samples, 4)  # supersampled: 4x is plenty
+        self.samples_used = 0
+        if n < 2:
             return
         try:
-            self.rb_ms = list(GL.glGenRenderbuffers(2))
-            for rb, fmt in zip(self.rb_ms, (GL.GL_RGBA16F, GL.GL_DEPTH_COMPONENT24), strict=True):
-                GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, rb)
-                GL.glRenderbufferStorageMultisample(GL.GL_RENDERBUFFER, self.samples, fmt, w, h)
+            self.t_ms = GL.glGenTextures(1)
+            GL.glBindTexture(GL.GL_TEXTURE_2D_MULTISAMPLE, self.t_ms)
+            GL.glTexImage2DMultisample(GL.GL_TEXTURE_2D_MULTISAMPLE, n, GL.GL_RGBA16F, w, h, True)
+            GL.glBindTexture(GL.GL_TEXTURE_2D_MULTISAMPLE, 0)
+            self.rb_ms = GL.glGenRenderbuffers(1)
+            GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, self.rb_ms)
+            GL.glRenderbufferStorageMultisample(GL.GL_RENDERBUFFER, n, GL.GL_DEPTH_COMPONENT24, w, h)
             self.f_ms = GL.glGenFramebuffers(1)
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.f_ms)
-            GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_RENDERBUFFER, self.rb_ms[0])
-            GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_ATTACHMENT, GL.GL_RENDERBUFFER, self.rb_ms[1])
+            GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D_MULTISAMPLE,
+                                      self.t_ms, 0)
+            GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_ATTACHMENT, GL.GL_RENDERBUFFER, self.rb_ms)
             if GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) != GL.GL_FRAMEBUFFER_COMPLETE:
                 raise RuntimeError("multisample target incomplete")
+            self.samples_used = n
         except Exception:  # noqa: BLE001 - this GPU can't: single-sampled with FXAA from now on
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
             if self.f_ms:
                 GL.glDeleteFramebuffers(1, [self.f_ms])
-            self.f_ms, self.samples = 0, 0
+            self.f_ms, self.samples, self.samples_used = 0, 0, 0
 
     def resolve(self) -> None:
-        """Average the multisampled scene into t_hdr (colour) and t_depth (depth) for the passes that read them."""
+        """Resolve the multisampled scene into t_hdr (colour, tone-weighted average) and t_depth (depth)."""
         if not self.f_ms:
             return
         w, h = self.size
         GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, self.f_ms)
         GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, self.f_hdr)
-        GL.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT, GL.GL_NEAREST)
+        GL.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.GL_DEPTH_BUFFER_BIT, GL.GL_NEAREST)
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.f_hdr)
+        GL.glViewport(0, 0, w, h)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glDepthMask(GL.GL_FALSE)
+        p = self.p_resolve
+        GL.glUseProgram(p)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D_MULTISAMPLE, self.t_ms)
+        GL.glUniform1i(self._u(p, "src"), 0)
+        GL.glUniform1i(self._u(p, "samples"), self.samples_used)
+        GL.glUniform1f(self._u(p, "exposure"), self.look.exposure_scale())
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+        GL.glBindTexture(GL.GL_TEXTURE_2D_MULTISAMPLE, 0)
+        GL.glDepthMask(GL.GL_TRUE)
+        GL.glEnable(GL.GL_DEPTH_TEST)
 
     # -- uniforms ---------------------------------------------------------------------------
     @staticmethod
@@ -789,7 +855,7 @@ def light_radius(lo, hi, fallback: float) -> tuple[np.ndarray, float]:
     if lo is None:
         return np.zeros(3), fallback
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)
-    return (lo + hi) / 2, max(0.5, float(np.linalg.norm(hi - lo)) * 0.85)
+    return (lo + hi) / 2, max(0.5, float(np.linalg.norm(hi - lo)) * 0.6)  # the bounding sphere and a margin
 
 
 __all__ = ["FilmPipeline", "LOOK", "light_radius", "ortho", "math"]
