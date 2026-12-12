@@ -38,6 +38,8 @@ def args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--res", default="1920x1080")
     p.add_argument("--device", default="GPU", choices=["GPU", "CPU"])
     p.add_argument("--movie", action="store_true", help="also write shot.mp4 from the rendered frames")
+    p.add_argument("--night", action="store_true", help="moonlight: the fire and the gel light the wreck")
+    p.add_argument("--flame", type=float, default=6.0, help="fire brightness (blackbody intensity)")
     p.add_argument("--blend", default="", help="save the built scene (first frame) to this .blend")
     return p.parse_args(argv)
 
@@ -172,6 +174,59 @@ def liquid_nodes(spacing: float, material):
     return ng
 
 
+def night_sky() -> None:
+    """A dark blue night with a low moon behind the wreck and a faint cool fill: the fire is the key."""
+    w = bpy.data.worlds.new("Night")
+    bpy.context.scene.world = w
+    w.use_nodes = True
+    bg = w.node_tree.nodes["Background"]
+    bg.inputs["Color"].default_value = (0.004, 0.007, 0.016, 1)
+    bg.inputs["Strength"].default_value = 1.0
+    moon = bpy.data.lights.new("Moon", "SUN")
+    moon.energy = 0.08
+    moon.angle = math.radians(0.6)
+    moon.color = (0.6, 0.72, 1.0)
+    mo = bpy.data.objects.new("Moon", moon)
+    bpy.context.collection.objects.link(mo)
+    mo.rotation_euler = (math.radians(58), 0.0, math.radians(30))
+
+
+def pyro_material(ambient: float, flame: float):
+    """Smoke and fire from the gas VDB (as orrunfx/render/blender_pyro.py: the node's own attribute fields
+    would multiply its inputs by the grids again, so they are cleared and the grids are linked in)."""
+    m = bpy.data.materials.new("Pyro")
+    m.use_nodes = True
+    nt = m.node_tree
+    for node in list(nt.nodes):
+        nt.nodes.remove(node)
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    vol = nt.nodes.new("ShaderNodeVolumePrincipled")
+    vol.inputs["Color"].default_value = (0.42, 0.38, 0.34, 1.0)  # dust and soot scatter a warm grey
+    vol.inputs["Absorption Color"].default_value = (0.02, 0.02, 0.02, 1.0)
+    vol.inputs["Anisotropy"].default_value = 0.3
+    for field in ("Density Attribute", "Color Attribute", "Temperature Attribute"):
+        if field in vol.inputs:
+            vol.inputs[field].default_value = ""
+
+    def attr(name: str):
+        a = nt.nodes.new("ShaderNodeAttribute")
+        a.attribute_name = name
+        return a.outputs["Fac"]
+
+    def math_node(op: str, a, b: float):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = op
+        nt.links.new(a, n.inputs[0])
+        n.inputs[1].default_value = b
+        return n.outputs[0]
+
+    nt.links.new(math_node("MULTIPLY", attr("density"), 4.0), vol.inputs["Density"])
+    nt.links.new(math_node("MULTIPLY", attr("flame"), flame), vol.inputs["Blackbody Intensity"])
+    nt.links.new(math_node("ADD", attr("temperature"), ambient), vol.inputs["Temperature"])
+    nt.links.new(vol.outputs[0], out.inputs["Volume"])
+    return m
+
+
 def world_and_sun() -> None:
     w = bpy.data.worlds.new("Sky")
     bpy.context.scene.world = w
@@ -237,7 +292,7 @@ def place_camera(ob, k: int, n: int, focus: Vector) -> None:
     ob.data.dof.focus_distance = (focus - ob.location).length
 
 
-def build(shot: Path, m: dict, mats: dict) -> dict:
+def build(shot: Path, m: dict, mats: dict, night: bool = False, flame: float = 6.0) -> dict:
     scn = bpy.context.scene
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
@@ -285,12 +340,31 @@ def build(shot: Path, m: dict, mats: dict) -> dict:
     mod = liquid.modifiers.new("Surface", "NODES")
     mod.node_group = liquid_nodes(float(m["spacing"]), mats["gel"])
     objs["liquid"] = liquid
-    world_and_sun()
+    gas = m.get("gas")
+    if gas:  # dust, fire and smoke: one volume whose file changes per frame
+        vdb = sorted((shot / gas["dir"]).glob("f*.vdb"))
+        if vdb:
+            vol = bpy.data.volumes.new("Pyro")
+            vol.filepath = str(vdb[0].resolve())
+            vol.materials.append(pyro_material(float(gas["ambient"]), flame))
+            ob = bpy.data.objects.new("Pyro", vol)
+            scn.collection.objects.link(ob)
+            objs["pyro"] = (ob, shot / gas["dir"])
+            scn.cycles.volume_bounces = 2
+            scn.cycles.volume_step_rate = 1.0
+            scn.cycles.volume_max_steps = 1024
+    night_sky() if night else world_and_sun()
     return objs
 
 
 def show_frame(shot: Path, objs: dict, k: int) -> Vector:
     d = np.load(shot / "frames" / f"f{k:04d}.npz")
+    if "pyro" in objs:
+        ob, folder = objs["pyro"]
+        f = folder / f"f{k:04d}.vdb"
+        ob.hide_render = not f.exists()
+        if f.exists():
+            ob.data.filepath = str(f.resolve())
     for ob, q in zip(objs["pieces"], d["q"], strict=True):
         ob.location = tuple(map(float, q[:3]))
         ob.rotation_quaternion = Quaternion((float(q[6]), float(q[3]), float(q[4]), float(q[5])))
@@ -351,11 +425,11 @@ def main(argv: list[str] | None = None) -> int:
     scn.cycles.samples = a.samples
     scn.cycles.use_denoising = True
     scn.view_settings.view_transform = "AgX" if "AgX" in [v.identifier for v in type(scn.view_settings).bl_rna.properties["view_transform"].enum_items] else "Filmic"
-    scn.view_settings.exposure = -0.6
+    scn.view_settings.exposure = 1.0 if a.night else -0.6
     scn.view_settings.look = "AgX - Medium High Contrast" if scn.view_settings.view_transform == "AgX" else "None"
     w, h = (int(v) for v in a.res.split("x"))
     mats = materials()
-    objs = build(shot, m, mats)
+    objs = build(shot, m, mats, a.night, a.flame)
     cam = camera((w, h))
     frames = frames_list(a.frames, int(m["frames"]))
     for i, k in enumerate(frames):

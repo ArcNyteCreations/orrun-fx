@@ -21,8 +21,8 @@ on:
         description: Cycles samples per pixel
         default: "128"
       frames:
-        description: Frames to render (all, 0-72, 0-72x2)
-        default: "all"
+        description: Frames to render (one frame such as 36, or all, 0-72, 0-72x2). Single test frames by default (Tora, Dec 12)
+        default: "36"
       render_minutes:
         description: Expected minutes for sim + render (over 30 waits for the local 4090 when it is busy)
         default: "25"
@@ -30,6 +30,10 @@ on:
         description: Skip the local RTX 4090 and use RunPod
         type: boolean
         default: false
+      night:
+        description: Night look (moonlight; the wreck fire and the cryo gel light the scene)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -129,7 +133,8 @@ jobs:
       SPACING: ${{ inputs.spacing || '0.02' }}
       RESOLUTION: ${{ inputs.resolution || '0.03' }}
       SAMPLES: ${{ inputs.samples || '128' }}
-      FRAMES: ${{ inputs.frames || 'all' }}
+      NIGHT: ${{ github.event_name == 'push' || inputs.night }}
+      FRAMES: ${{ inputs.frames || '36' }}  # single test frame (mid-crash, fire burning) unless asked
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
@@ -182,7 +187,7 @@ jobs:
           echo "BL=$BL" >> "$GITHUB_ENV"
       - name: Simulate the shot (CUDA)
         id: sim
-        timeout-minutes: 45
+        timeout-minutes: 55
         run: |
           set +e
           "$VPY" -m orrunfx.gates.pod_crash --out out/shot --device cuda:0 --spacing "$SPACING" --resolution "$RESOLUTION" 2>&1 \
@@ -192,7 +197,9 @@ jobs:
       - name: Render (Cycles, OptiX)
         run: |
           "$BL" --background --factory-startup --python src/orrunfx/gates/pod_crash_render.py -- \
-            --shot out/shot --out out/shot/renders --samples "$SAMPLES" --res 1920x1080 --frames "$FRAMES" --movie 2>&1 \
+            --shot out/shot --out out/shot/renders --samples "$SAMPLES" --res 1920x1080 --frames "$FRAMES" \
+            $([[ "$FRAMES" =~ [-a-z] ]] && echo --movie) \
+            $([ "$NIGHT" = "true" ] && echo --night) 2>&1 \
             | grep "orrun-fx\|Error\|error" | tail -n 120
           ls out/shot/renders | head
       - name: Previews into the log

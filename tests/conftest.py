@@ -91,6 +91,8 @@ _CPU_HEAVY = (
     "tests/coupling/test_fluid_tank_gate.py::test_gate_check",
     "tests/coupling/test_fluid_tank_gate.py::test_repeatable[cpu]",
     "tests/coupling/test_pod_crash_gate.py::test_hull_and_liquid_pass",
+    "tests/coupling/test_pod_crash_gate.py::test_dust_and_fire_in_the_crash",
+    "tests/coupling/test_pod_crash_gate.py::test_the_canopy_shatters_into_glued_shards",
     "tests/solvers/test_cloth_vbd.py::test_heavy_buckle_loads_its_strap",
     "tests/solvers/test_cloth_vbd.py::test_heavy_buckle_hangs_and_stays_pinned",
     "tests/solvers/test_cloth_vbd.py::test_reaction_forces_carry_the_cloth_weight",

@@ -64,6 +64,7 @@ Two ways to build, and you can mix them:
 2. **Node tools** (procedural): `describe_node_types`, `create_node`, `connect`, `disconnect`, `set_node_param`, `delete_node`, `describe_graph`.
 3. **Geometry tools** (attributes and groups): geometry nodes (Grid, Box, Sphere, Line, Scatter, Attribute Create/Randomize/Promote/Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Objects to Points, Copy to Points), read back with `describe_geometry` and `get_geometry`.
 4. **Viewport tools**: `set_node_flag` (display, bypass, template), `get_node_status` (which node is broken, which change over time), `get_handles` and `move_handle` (drag a gizmo as an artist would; animated values get a keyframe).
+5. **Versions**: nodes keep the version they were made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
 
 ## Rules that save time
 

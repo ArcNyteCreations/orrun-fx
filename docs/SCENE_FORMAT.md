@@ -1,0 +1,42 @@
+# Scene format and node versions
+
+Two promises from [UPGRADE_PATH.md](UPGRADE_PATH.md): **old scenes always open**, and **nodes are versioned,
+not changed**.
+
+## Scene files
+
+Every `.orrun` file starts with its format:
+
+```json
+{"format": {"name": "orrun-scene", "version": 1, "app": "0.4.0"}, "settings": {...}, "graph": {...}}
+```
+
+- Loading runs every migration step from the file's version up to the current one (`scene/fileformat.py`,
+  `MIGRATIONS`). Files saved before versions existed are format 0. `load_scene` reports the steps it ran
+  under `upgraded`; the file on disk is only rewritten when you save.
+- A file from a newer build is refused with "update Orrun FX", never half read.
+- **Changing the format:** bump `FORMAT_VERSION`, add `MIGRATIONS[old] = (what, step)` where `step` turns a
+  version `old` dict into version `old + 1` (plain data; do not call app code that may change later), and save
+  a file of the old version into `tests/data/scenes/`. `tests/core/test_versions.py` opens and builds every
+  file there on every PR, forever.
+
+| Format | Change |
+| --- | --- |
+| 0 | Files before versions (up to Dec 2026) |
+| 1 | `format` header; every node stores its type `version` |
+
+## Node versions
+
+Every node stores the version of its type it was made with (`"version": 1`). A node keeps cooking with that
+version's code even after a newer one ships, so an old shot looks the same when it is reopened.
+
+- **Changing how a node behaves:** never edit the shipped cook function. Register the same name again with
+  `version=N + 1` and `upgrade=lambda params: new_params` (`@node(..., version=2, upgrade=...)`), and keep the
+  old one registered. New nodes get the newest version.
+- An older node shows an amber `v1` badge in the node editor and an **Upgrade** button in Properties. Upgrading
+  runs each version's `upgrade` in turn, keeps keyframes and expressions on parameters that still exist, and is
+  one undo step. Agents use `upgrade_node(node)`; `get_node` and `describe_graph` give `version` and
+  `latest_version`, and `load_scene` lists `outdated_nodes`.
+- A node whose version is newer than this build knows is refused with "update Orrun FX".
+- Small additions that keep behaviour (a new parameter whose default changes nothing) do not need a new
+  version: list the parameter in `ADDED_PARAMS` in `core/nodegraph.py` so old files fill in the default.

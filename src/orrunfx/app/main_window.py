@@ -73,7 +73,8 @@ from .widgets import Area, AreaHeader, EditorFocus, PropPanel, icon_button, join
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
-ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation")
+ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
+                 "move_handle", "upgrade_node")
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
@@ -116,7 +117,9 @@ SHADINGS = (("solid", "shading_solid", "Solid", "Fast studio light: for working 
             ("debug", "shading_wire", "Debug", "Solver view: fluid as particles coloured by speed"))  # fmt: skip
 TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("move", "empty_arrows", "Move  (G): drag an object's start position; Shift moves up and down"),
-         ("add", "add", "Add box  (Shift+A): click the floor to drop a box"))
+         ("add", "add", "Add box  (Shift+A): click the floor to drop a box"),
+         ("groom", "brush_data", "Groom: drag on the skin to comb, part, lengthen, thin, puff or clump hair "
+                                 "with the brush of the selected Groom Strokes node"))
 # Labels for parameters that have no ParamSpec yet (an imported character's body)
 FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose", "layer": "Layer",
                    "contact_offset": "Thickness"}  # fmt: skip
@@ -828,6 +831,7 @@ class MainWindow(QMainWindow):
         self.handle_choice: dict[str, str] = {}  # node type -> the handle shown (Move, Size, Rotate ...)
         self.handles_on = True  # View > Show Handles (Ctrl+`)
         self._reserved: set[str] = set()  # names given to queued create commands
+        self._groom_made: str | None = None  # a Groom Strokes node the Groom tool made
         self.node_view.message.connect(lambda m: self.notice(m, 5000))
         self.node_dock = self._dock("Node Editor", "nodetree", self.node_view, Qt.BottomDockWidgetArea)
         self.node_dock.header.add(icon_button("zoom_all", "Frame all nodes  (Home)", self.node_view.frame_all))
@@ -1245,7 +1249,9 @@ class MainWindow(QMainWindow):
         self.viewport.tool = tool
         self.tool_buttons[tool].setChecked(True)
         hints = {"select": "Click an object to select it", "move": "Drag an object to move its start position "
-                 "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there"}
+                 "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there",
+                 "groom": "Drag on the skin to groom: the selected Groom Strokes node's brush (comb, part, length, "
+                          "density, puff, clump) is used. Each stroke is one undo step"}
         self.notice(hints[tool], 4000)
 
     def _on_pick(self, name: str | None) -> None:
@@ -1264,6 +1270,33 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(False)
         self._fill_props()
         self._refresh_handles()
+
+    def groom_target(self) -> str | None:
+        """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
+        else a new one wired into the first Groom Fibres node. None when there is no groom."""
+        g = self.engine.scene.graph
+        nodes = g["nodes"]
+        strokes = [k for k, n in nodes.items() if n.get("type") == "groom_strokes"]
+        chosen = [k for k in self.node_view.selected_nodes() if k in strokes]
+        if chosen or strokes:
+            return (chosen or strokes)[0]
+        if self._groom_made in self._reserved:  # made by an earlier stroke, still in the command queue
+            return self._groom_made
+        fibres = [k for k, n in nodes.items() if n.get("type") == "groom_fibres"]
+        if not fibres:
+            return None
+        name = self._groom_made = self._new_name("groom_strokes")
+        self.send("create_node", type="groom_strokes", name=name)
+        self.send("connect", source=name, output="strokes", target=fibres[0], input="strokes")
+        return name
+
+    def _on_groom(self, points: list[list[float]]) -> None:
+        node = self.groom_target()
+        if node is None:
+            self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
+            return
+        self.cancel_cook()
+        self.send("groom_stroke", node=node, points=points)
 
     def _on_move(self, name: str, offset: list[float]) -> None:
         target = self.slider.value()
@@ -3026,6 +3059,7 @@ class MainWindow(QMainWindow):
         self.shelf.move(10, 10)
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
+        self.viewport.on_groom = self._on_groom
         if self.settings is not None:
             for tab in SH.TABS:
                 keys = self.settings.value(f"shelf/order/{tab}")
@@ -3232,23 +3266,45 @@ class MainWindow(QMainWindow):
     def _spec(self, kind: str, owner: str, key: str) -> P.ParamSpec | None:
         if owner.startswith(NODE_OWNER):
             node = self.engine.scene.graph["nodes"].get(owner[len(NODE_OWNER):])
-            return G.NODE_TYPES[node["type"]].params.get(key) if node else None
+            return G.type_for(node).params.get(key) if node else None
         return P.spec(kind, key)
 
     def _fill_node_params(self, node_id: str) -> None:
         node = self.engine.get_node(node_id)
-        t = G.NODE_TYPES[node["type"]]
+        t = G.type_for(node)
         self._title_row("nodetree", "text", node_id, t.label)
         about = QLabel(t.help)
         about.setObjectName("faint")
         about.setWordWrap(True)
         self.params_layout.addWidget(about)
+        if node.get("version", 1) < node.get("latest_version", 1):
+            self.params_layout.addWidget(self._upgrade_row(node_id, node["version"], node["latest_version"]))
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
             self.params_layout.addWidget(panel)
         self.params_layout.addStretch(1)
+
+    def _upgrade_row(self, node_id: str, version: int, latest: int) -> QWidget:
+        """An older node version: it behaves as when the scene was made until the artist upgrades it."""
+        row = QFrame()
+        row.setObjectName("upgradeRow")
+        row.setStyleSheet(f"QFrame#upgradeRow {{ border-left: 3px solid {TOKENS['state.warning']}; "
+                          f"background: {TOKENS['bg.raised']}; border-radius: 4px; }}")
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(8, 4, 4, 4)
+        lab = QLabel(f"Version {version} of this node. Version {latest} is available; the scene keeps "
+                     f"version {version}'s behaviour until you upgrade.")
+        lab.setWordWrap(True)
+        lay.addWidget(lab, 1)
+        b = QToolButton()
+        b.setObjectName("upgradeButton")
+        b.setText(f"Upgrade to {latest}")
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda: self._graph_edit("upgrade_node", node=node_id))
+        lay.addWidget(b)
+        return row
 
     def _fill_params(self, name: str) -> None:
         obj = self.engine.get_object(name)
@@ -3556,7 +3612,7 @@ class MainWindow(QMainWindow):
         """The graph node a property field animates: the node itself, or the source node of an object."""
         nodes = self.engine.scene.graph["nodes"]
         node = owner[len(NODE_OWNER):] if owner.startswith(NODE_OWNER) else owner
-        if node in nodes and (owner.startswith(NODE_OWNER) or G.NODE_TYPES[nodes[node]["type"]].makes):
+        if node in nodes and (owner.startswith(NODE_OWNER) or G.type_for(nodes[node]).makes):
             return node
         return None
 

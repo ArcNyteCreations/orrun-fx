@@ -29,6 +29,7 @@ from ..audio.commands import (
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
+from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
 from ..cloth import materials
@@ -256,7 +257,8 @@ def _validate_box(kind: str, values: dict) -> None:
         raise CommandError(f"hi {list(hi)} must be above lo {list(lo)} on every axis")
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, VisionCommands, HealthCommands):
+class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, CharacterCommands, VisionCommands,
+             HealthCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -1168,6 +1170,14 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
         raise CommandError(f"no node {name!r}; nodes are {sorted(self.scene.graph['nodes'])}")
 
     @_guarded(mutates=True)
+    def upgrade_node(self, node: str) -> dict:
+        """Move a node to the newest version of its type. Nodes keep the version they were made with, so
+        an old scene behaves as it did; get_node shows version and latest_version. One undo step."""
+        got: list = []
+        self._edit(f"upgrade {node}", lambda g: got.extend(g.upgrade_node(node)))
+        return {"node": node, "from_version": got[0], "version": got[1], "params": self.get_node(node)["params"]}
+
+    @_guarded(mutates=True)
     def set_node_param(self, name: str, param: str, value: Any) -> dict:
         """Set one parameter of a node. Only the nodes downstream of it recook."""
         self._edit(f"set {name}.{param}", lambda g: g.set_param(name, param, value))
@@ -1422,6 +1432,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
                 return preview_geometry(value)
             except G.GraphError as e:
                 raise CommandError(str(e)) from None
+        if value is None:  # a bypassed node with nothing wired in (e.g. a field node): no geometry
+            return Geometry()
         return bundle_to_geometry(value)
 
     @_guarded(mutates=False)
@@ -1470,8 +1482,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
 
     @_guarded(mutates=False)
     def describe_scene(self) -> dict:
+        from ..scene import fileformat
+
         d = self.scene.to_dict()
         d["built"] = self.sim is not None
+        d["format_version"] = fileformat.FORMAT_VERSION
         return d
 
     @_guarded(mutates=False)
@@ -1496,12 +1511,18 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
             raise CommandError(f"could not read {p}: {e.strerror or e}") from None
         except (ValueError, RecursionError) as e:  # bad UTF-8, bad JSON, absurd nesting
             raise CommandError(f"{p.name} is not a valid scene file: {str(e)[:200]}") from None
-        scene = _check(scene_from_data, data)
+        notes: list[str] = []
+        scene = _check(scene_from_data, data, notes)
         self._adopt(scene)
         self._checkpoint(f"load {p.name}")
         self.scene = scene
         self._invalidate()
-        return self.describe_scene()
+        out = self.describe_scene()
+        out["upgraded"] = notes  # format migrations run on this file ([] when it was already current)
+        g = G.Graph(scene.graph) if scene.graph else None
+        out["outdated_nodes"] = [k for k, n in g.nodes.items()
+                                 if n.get("version", 1) < G.NODE_TYPES[n["type"]].version] if g else []
+        return out
 
     # -- running -------------------------------------------------------------------
     @_guarded(mutates=False)
@@ -1655,10 +1676,16 @@ def _path(path: Any) -> Path:
     return Path(path)
 
 
-def scene_from_data(data: Any) -> Scene:
-    """Build a Scene from untrusted JSON data (a file, an agent). Raises ValueError with the reason."""
+def scene_from_data(data: Any, notes: list | None = None) -> Scene:
+    """Build a Scene from untrusted JSON data (a file, an agent), migrating an older scene format first
+    (scene/fileformat.py). Raises ValueError with the reason; ``notes`` collects the migration steps."""
+    from ..scene import fileformat
+
     if not isinstance(data, dict):
         raise ValueError("a scene file holds a JSON object")
+    data, done = fileformat.migrate(data)
+    if notes is not None:
+        notes.extend(done)
     try:
         scene = Scene.from_dict(data)
     except (TypeError, KeyError, AttributeError, ValueError) as e:
@@ -1716,6 +1743,8 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
     setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points"))(getattr(Engine, _name)))
+for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
@@ -1725,9 +1754,9 @@ COMMANDS = [
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
-    "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle",
+    "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
-    *PATTERN_COMMANDS,
+    *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "destruction_sound",
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,

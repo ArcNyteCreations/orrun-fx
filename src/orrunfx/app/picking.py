@@ -73,3 +73,28 @@ def pick(scene, snapshot, o, d, hidden=()) -> str | None:
         if best is None or key < best[0]:
             best = (key, name)
     return best[1] if best else None
+
+
+def ray_triangles(o, d, points, tris) -> float | None:
+    """Distance along a ray to the nearest triangle it meets (Moller-Trumbore, all triangles at once), or None."""
+    pts = np.asarray(points, np.float64)
+    t = np.asarray(tris, np.int64).reshape(-1, 3)
+    if not len(t):
+        return None
+    o = np.asarray(o, np.float64)
+    d = np.asarray(d, np.float64)
+    a, b, c = pts[t[:, 0]], pts[t[:, 1]], pts[t[:, 2]]
+    e1, e2 = b - a, c - a
+    p = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, p)
+    ok = np.abs(det) > 1e-12
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    s = o - a
+    u = np.einsum("ij,ij->i", s, p) * inv
+    q = np.cross(s, e1)
+    v = (q @ d) * inv
+    dist = np.einsum("ij,ij->i", e2, q) * inv
+    hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (dist > 1e-6)
+    if not hit.any():
+        return None
+    return float(dist[hit].min())
