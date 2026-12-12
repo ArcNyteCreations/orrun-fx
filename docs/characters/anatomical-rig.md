@@ -263,7 +263,8 @@ Gate A5:
 plan. FK controls; analytic two-bone IK with pole; multi-bone IK (FABRIK) for digits and insect legs;
 spline IK for spines, necks, tails and tentacles; foot and paw roll; look-at for heads and eyes;
 IK/FK blend and space switching (world, root, chest, hand). **IK solves inside the joints' anatomical
-limits** (the `Dof` ranges), so a pose can never break a knee. Controls are channels, so the existing
+limits** (A2b `JointLimits`), so a pose can never break a knee, and every control is coloured by how
+close it is to a limit (see A7, "The engine guides"). Controls are channels, so the existing
 keyframes, expressions and Curves editor (docs/ANIMATION.md) animate them.
 
 In the app: a **Rig** workspace tab with viewport controls (rings, boxes, arrows drawn on top), a
@@ -301,6 +302,21 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
   (kinematic bulge, under 16 ms); when the drag stops the muscle rods and skin settle in the
   background (A2 plus the skin sim, a few frames). Playback shows the cached sim; the timeline
   marks frames whose sim is out of date.
+- **The engine guides, the animator never does the maths (Tora 2026-12-12).** Every control shows
+  how close it is to what the body can do, live while dragging and along the timeline:
+  - *Reach*: a control's ring or arrow shifts from neutral through amber to red as the pose nears
+    its limit (A2b `margin`), and the reachable cone or arc is drawn around the joint while it is
+    dragged, so the animator sees the room left before hitting it. Hovering names the cause in plain
+    words ("hamstrings fully stretched, bend the knee for more", "forearm pressing on biceps").
+  - *Speed and strength*: from the keys, the engine works out what the muscles must deliver (A3:
+    joint speed, acceleration, torque, using the muscles' force-velocity curve, size and the body's
+    build). Frames where a limb moves faster or harder than those muscles can drive it are marked on
+    the timeline and on the Dope Sheet and Curves rows (amber = near the limit, red = past it), and the
+    ghost of that limb tints the same way. Hovering says it simply: "arm swings 40 % faster than this
+    character can"; a one-click fix offers to stretch the timing or ease the key, never forced.
+  - *Settings*: warnings on, quiet (marks only) or off per shot, a style slider from realistic to
+    cartoon (cartoon widens what counts as allowed, so stylised motion is not nagged), and limits
+    scale with the character (a big brute is strong and slow, a small creature quick and light).
 - **Muscle channels**: every muscle's activation (A3's computed value plus an override) shows as a
   channel in the Dope Sheet and Curves editor, so an artist can key a clench by hand.
 - **Playblast**: play the shot at the chosen tier (crowd tier = no sim, real time) and write a
@@ -319,6 +335,10 @@ Gate A7:
 | Onion skins (6 ghosts, crowd-tier skin) | < 4 ms extra per frame |
 | Pose library: save, apply, blend, mirror | exact round trip (< 1e-6 rad) |
 | Apply a pose across two quadrupeds of different proportions | 0 limit violations |
+| Reach warning while dragging a control (colour plus cone), full human | < 2 ms extra per update |
+| Speed and strength check of a 240-frame shot, 50-joint character, CPU | < 200 ms, re-run on each key edit |
+| Too-fast test: a punch keyed in 2 frames versus 8 frames | 2-frame flagged red with a named muscle group, 8-frame clean |
+| Warnings name the cause in plain words, with no units an animator has to know | 100 % |
 | Dope Sheet edits are single undo steps | 100 % |
 | USD bake opens in Blender 5.3 with the same skin positions | < 0.1 mm |
 | UI monkey test covers Dope Sheet, Pose library and onion skin actions | pass |
