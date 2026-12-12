@@ -136,7 +136,7 @@ jobs:
       - name: Benchmark against Cycles (OptiX)
         run: |
           "$VPY" -m orrunrender.bench.run --res "$RES" --ref-spp "$REF_SPP" --seconds "$SECONDS_EACH" \
-            --device cuda:0 --cycles-device GPU --out bench-out
+            --device cuda:0 --cycles-device GPU --realtime --out bench-out
           cat bench-out/report.md >> "$GITHUB_STEP_SUMMARY"
           echo "BENCH_JSON $(tr -d '\n' < bench-out/report.json)"
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,141 @@
+"""N0: the real-time harness. Measures what the viewport would feel like, so every later phase is
+judged on frames per second and per-frame quality, not only on converged images.
+
+Two modes, both at a given resolution (1080p by default) and one path per pixel per frame:
+- **moving**: the camera orbits and every frame starts from scratch (what you see while tumbling the
+  view). We time each frame and score some of them against a converged render of the same view with
+  FLIP. The gate (design page, N3) is 30 fps with every frame within FLIP 0.10.
+- **still**: the camera stops and frames accumulate (what you see when you let go). We record how FLIP
+  against the converged image falls with the number of frames, and how long it takes to reach 0.05.
+
+No denoiser yet, so today's per-frame FLIP is raw path-traced noise; later phases (caches, denoiser)
+are meant to bring it down.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import metrics as M
+from .render import Renderer
+from .scene import Camera, Scene
+
+TARGET_FPS = 30.0
+FRAME_MAX_FLIP = 0.10
+STILL_FLIP = 0.05
+
+
+@dataclass
+class RealtimeReport:
+    scene: str
+    width: int
+    height: int
+    device: str
+    frame_ms: list[float] = field(default_factory=list)  # moving camera, 1 path per pixel each
+    moving_flip: list[float] = field(default_factory=list)  # per scored moving frame
+    still_frames: list[int] = field(default_factory=list)
+    still_flip: list[float] = field(default_factory=list)
+    still_ms_to_target: float | None = None  # wall time until the accumulated still frame hits STILL_FLIP
+    converged_spp: int = 0
+
+    @property
+    def median_ms(self) -> float:
+        return float(np.median(self.frame_ms)) if self.frame_ms else float("nan")
+
+    @property
+    def fps(self) -> float:
+        return 1000.0 / self.median_ms if self.frame_ms else 0.0
+
+    @property
+    def worst_moving_flip(self) -> float | None:
+        vals = [f for f in self.moving_flip if f is not None]
+        return max(vals) if vals else None
+
+    @property
+    def passes(self) -> bool:
+        worst = self.worst_moving_flip
+        return self.fps >= TARGET_FPS and worst is not None and worst <= FRAME_MAX_FLIP
+
+    def as_dict(self) -> dict:
+        return {"scene": self.scene, "width": self.width, "height": self.height, "device": self.device,
+                "median_frame_ms": self.median_ms, "fps": self.fps, "frame_ms": self.frame_ms,
+                "moving_flip": self.moving_flip, "worst_moving_flip": self.worst_moving_flip,
+                "still_frames": self.still_frames, "still_flip": self.still_flip,
+                "still_ms_to_target": self.still_ms_to_target, "converged_spp": self.converged_spp,
+                "pass": self.passes}
+
+
+def orbit(camera: Camera, frames: int, degrees: float) -> list[Camera]:
+    """The camera turned about the vertical axis through its target, ``degrees`` in total."""
+    pos = np.asarray(camera.position, dtype=np.float64)
+    tgt = np.asarray(camera.target, dtype=np.float64)
+    out = []
+    for i in range(frames):
+        a = math.radians(degrees) * (i / max(frames - 1, 1) - 0.5)
+        c, s = math.cos(a), math.sin(a)
+        d = pos - tgt
+        p = tgt + np.array([c * d[0] - s * d[1], s * d[0] + c * d[1], d[2]])
+        cam = copy.copy(camera)
+        cam.position = tuple(p)
+        out.append(cam)
+    return out
+
+
+def _converged(scene: Scene, camera: Camera, spp: int, device: str | None) -> np.ndarray:
+    s = copy.copy(scene)
+    s.camera = camera
+    return Renderer(s, device=device).render(spp, seed=99)
+
+
+def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, frames: int = 60,
+            orbit_degrees: float = 20.0, scored_frames: int = 3, converged_spp: int = 1024,
+            still_frames: int = 256, device: str | None = None) -> RealtimeReport:
+    scene = copy.copy(scene)
+    scene.camera = copy.copy(scene.camera)
+    scene.camera.width, scene.camera.height = int(width), int(height)
+    cams = orbit(scene.camera, frames, orbit_degrees)
+    r = Renderer(scene, device=device)
+    rep = RealtimeReport(name, width, height, str(r.device), converged_spp=converged_spp)
+    r.render(1)  # compile and warm up outside the timings
+    scored = set(np.linspace(0, frames - 1, scored_frames).round().astype(int).tolist()) if scored_frames else set()
+    for i, cam in enumerate(cams):
+        scene.camera = cam
+        r.reset()
+        t0 = time.perf_counter()
+        img = r.render(1, seed=i, chunk=1)
+        rep.frame_ms.append(1000.0 * (time.perf_counter() - t0))
+        if i in scored:
+            rep.moving_flip.append(M.flip(img, _converged(scene, cam, converged_spp, device)))
+    # still camera: accumulate one path per pixel per frame
+    scene.camera = cams[len(cams) // 2]
+    ref = _converged(scene, scene.camera, converged_spp, device)
+    r.reset()
+    checkpoints = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024}
+    total_ms = 0.0
+    for n in range(1, still_frames + 1):
+        t0 = time.perf_counter()
+        img = r.render(1, seed=1000 + n, chunk=1)
+        total_ms += 1000.0 * (time.perf_counter() - t0)
+        if n in checkpoints or n == still_frames:
+            f = M.flip(img, ref)
+            rep.still_frames.append(n)
+            rep.still_flip.append(f)
+            if f is not None and f <= STILL_FLIP and rep.still_ms_to_target is None:
+                rep.still_ms_to_target = total_ms
+    return rep
+
+
+def report_md(reports: list[RealtimeReport]) -> str:
+    lines = ["| Scene | Resolution | Median frame | fps (target >= 30) | Worst moving-frame FLIP (target <= 0.10) | "
+             "Still: time to FLIP 0.05 |", "| --- | --- | --- | --- | --- | --- |"]
+    for r in reports:
+        worst = "n/a" if r.worst_moving_flip is None else f"{r.worst_moving_flip:.3f}"
+        still = "not reached" if r.still_ms_to_target is None else f"{r.still_ms_to_target / 1000:.2f} s"
+        lines.append(f"| {r.scene} | {r.width}x{r.height} | {r.median_ms:.1f} ms | {r.fps:.1f} "
+                     f"{'pass' if r.passes else 'not yet'} | {worst} | {still} |")
+    return "\n".join(lines) + "\n"
