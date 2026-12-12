@@ -142,15 +142,24 @@ class Geometry:
         return g
 
     def add_prims(self, polys, closed: bool | list[bool] = True) -> None:
-        polys = [np.asarray(p, dtype=np.int64).ravel() for p in polys]
         n = self.count("point")
-        for p in polys:
-            if len(p) and (p.min() < 0 or p.max() >= n):
-                raise GeometryError(f"a primitive refers to point {int(p.max() if p.max() >= n else p.min())}, "
+        if isinstance(polys, np.ndarray) and polys.ndim == 2:  # all the same size (a mesher's output): no loop
+            arr = polys.astype(np.int64, copy=False)
+            if arr.size and (arr.min() < 0 or arr.max() >= n):
+                raise GeometryError(f"a primitive refers to point {int(arr.max() if arr.max() >= n else arr.min())}, "
                                     f"but there are {n} points")
-        sizes = np.array([len(p) for p in polys], dtype=np.int64)
+            sizes = np.full(len(arr), arr.shape[1], dtype=np.int64)
+            verts = arr.ravel().copy()
+            polys = arr
+        else:
+            polys = [np.asarray(p, dtype=np.int64).ravel() for p in polys]
+            for p in polys:
+                if len(p) and (p.min() < 0 or p.max() >= n):
+                    raise GeometryError(f"a primitive refers to point {int(p.max() if p.max() >= n else p.min())}, "
+                                        f"but there are {n} points")
+            sizes = np.array([len(p) for p in polys], dtype=np.int64)
+            verts = np.concatenate(polys) if polys else np.zeros(0, dtype=np.int64)
         start = self.prim_start[-1] + np.concatenate([[0], np.cumsum(sizes)])
-        verts = np.concatenate(polys) if polys else np.zeros(0, dtype=np.int64)
         nv, npr = len(verts), len(polys)
         self.vertex_point = np.concatenate([self.vertex_point, verts])
         self.prim_start = np.concatenate([self.prim_start, start[1:]])

@@ -1390,6 +1390,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
         """The Geometry a node outputs (objects wires are shown as points with attributes). For the UI and
         scripts; agents use get_geometry. Safe to call from another thread than the command worker. ``graph``
         cooks a changed copy of the scene's graph instead (a live preview while a handle is dragged)."""
+        from ..fields.model import FieldModel
         from .geo_nodes import bundle_to_geometry
         from .geometry import Geometry
 
@@ -1399,7 +1400,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
             raise CommandError(f"no node {node!r}; nodes are {sorted(graph['nodes'])}")
         g = G.Graph(graph)
         t = g.type_of(node)
-        outs = [s for s in t.outputs if s.type in ("geometry", "objects")]
+        outs = [s for s in t.outputs if s.type in G.SHOWN_TYPES]
         if output is not None:
             outs = [s for s in outs if s.name == output]
         if not outs:
@@ -1414,6 +1415,13 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
                 raise CommandError(str(e)) from None
         if isinstance(value, Geometry):
             return value
+        if isinstance(value, FieldModel):
+            from .field_nodes import preview_geometry
+
+            try:
+                return preview_geometry(value)
+            except G.GraphError as e:
+                raise CommandError(str(e)) from None
         return bundle_to_geometry(value)
 
     @_guarded(mutates=False)
@@ -1705,9 +1713,9 @@ def _check_materials(obj) -> None:
 for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
               *VISION_COMMANDS, *HEALTH_COMMANDS):
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
-# pattern edits change the scene: all-or-nothing, validated, one undo step each (describe_pattern only reads)
+# pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
-    setattr(Engine, _name, _guarded(mutates=_name != "describe_pattern")(getattr(Engine, _name)))
+    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points"))(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",

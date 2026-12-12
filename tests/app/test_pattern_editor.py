@@ -131,6 +131,7 @@ def test_polygon_tool_and_seam_tool(app, window):
 
 def test_edit_points_drag_insert_and_delete(app, window):
     w = window
+    w.pattern_snap.setChecked(False)  # a free drag (snapping has its own test)
     w.pattern.set_tool("points")
     a = panel_point(w, "front", 0.0, 0.0)
     QTest.mousePress(w.pattern, Qt.LeftButton, Qt.NoModifier, a)
@@ -263,3 +264,117 @@ def test_cloth_view_falls_back_and_never_raises():
     assert (hi - lo).min() > 0.1
     assert CLV.fabric_rgb("denim") == CLV.fabric_rgb("denim") != CLV.fabric_rgb("silk")
     assert CLV.bounds({}) is None
+
+
+def test_place_on_body_from_the_menu_and_by_clicking_a_point_in_3d(app, window):
+    w = window
+    w.pattern._set_panel("front")
+    w.pattern_place.setChecked(True)  # show the arrangement points in the 3D view
+    names = {p["name"] for p in w.viewport.arrange_points}
+    assert {"torso_front_chest", "torso_back_waist", "neck_front"} <= names
+    w._fill_place_menu()
+    regions = [a.text() for a in w.pattern_place_menu.actions()]
+    assert regions[:2] == ["Torso", "Neck"]
+    torso = w.pattern_place_menu.actions()[0].menu()
+    chest = next(a for a in torso.actions() if a.text() == "Torso front, chest")
+    assert chest.isEnabled()
+    chest.trigger()
+    settle(app, w)
+    assert garment(w).panels[0].wrap_radius > 0.15
+    # a click on a point in the 3D view puts the selected panel there
+    w.pattern._set_panel("back")
+    vp = w.viewport
+    vp.set_view("persp")
+    pt = next(p for p in vp.arrange_points if p["name"] == "torso_back_waist")
+    vp.camera.yaw += np.pi  # look at the back
+    app.processEvents()
+    xy, z = vp.camera.project(np.asarray(pt["position"], float)[None], max(1, vp.width()), max(1, vp.height()))
+    assert z[0] > 0
+    QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, QPointF(*xy[0]).toPoint())
+    settle(app, w)
+    back = garment(w).panels[1]
+    assert back.wrap_radius > 0.15 and back.position[1] > 0.15  # on the back (+y), facing out
+    w.pattern_place.setChecked(False)
+    assert w.viewport.arrange_points == []
+
+
+def test_seams_show_in_3d_until_simulated(app, window):
+    from orrunfx.app import cloth_view as CLV
+
+    w = window
+    cloth = CLV.gather(w.engine)
+    seams = cloth["tunic"]["seams"]
+    assert len(seams) == len(garment(w).seams) and all(s["rungs"].shape == (CLV.SEAM_RUNGS, 2, 3) for s in seams)
+    assert not any(s["twisted"] for s in seams)
+    w.send("flip_seam", garment="tunic", index=0)
+    settle(app, w)
+    assert CLV.gather(w.engine)["tunic"]["seams"][0]["twisted"]
+    w.grab()  # both viewports draw them without error
+
+
+def test_panel_layer_from_the_bar_and_garment_thickness_in_properties(app, window):
+    w = window
+    w.pattern._set_panel("front")
+    assert w.pattern_layer.isEnabled() and w.pattern_layer.value() == -1  # the garment's layer
+    w.pattern_layer.setValue(2)
+    settle(app, w)
+    assert garment(w).panels[0].layer == 2
+    w.pattern_layer.setValue(-1)
+    settle(app, w)
+    assert garment(w).panels[0].layer is None
+    w.grab()
+    w.send("set_param", name="tunic", param="contact_offset", value=0.0008)
+    settle(app, w)
+    assert garment(w).contact_offset == pytest.approx(0.0008)
+
+
+def test_number_fields_set_a_point_and_an_edge_length_exactly(app, window):
+    from orrunfx.cloth.edit import edge_lengths
+
+    w = window
+    ed = w.pattern
+    ed.set_tool("select")
+    QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, panel_point(w, "front", 0.3, 0.0))  # the hem, edge 0
+    assert ed.selected_edge == ("front", 0)
+    box = w.pattern_numbers["length"]
+    assert box.isVisible() and box.value() == pytest.approx(60.0)
+    box.setValue(52.0)
+    settle(app, w)
+    assert edge_lengths(garment(w).panels[0])[0] == pytest.approx(0.52)
+    ed.set_tool("points")
+    QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, panel_point(w, "front", 0.0, 0.0))
+    assert ed.selected_points == [0]
+    assert w.pattern_numbers["u"].isVisible() and not box.isVisible()
+    w.pattern_numbers["v"].setValue(-3.0)
+    settle(app, w)
+    assert garment(w).panels[0].outline[0] == pytest.approx((0.0, -0.03))
+    QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, ed.to_screen(5.0, 5.0).toPoint())  # empty space
+    assert not any(b.isVisible() for b in w.pattern_numbers.values())
+
+
+def test_dragged_points_snap_to_corners_and_the_grid(app, window):
+    w = window
+    ed = w.pattern
+    ed.set_tool("points")
+    g = garment(w)
+    back_corner = np.asarray(g.panels[1].outline[0]) + ed._layouts["back"]
+    a = panel_point(w, "front", 0.6, 0.0)  # the front's lower right corner (point 1)
+    target = ed.to_screen(*(back_corner + [0.004, 0.003])).toPoint()  # a few pixels off the back's corner
+    QTest.mousePress(ed, Qt.LeftButton, Qt.NoModifier, a)
+    QTest.mouseMove(ed, target)
+    assert ed.snap_mark is not None and ed.snap_mark[0] == "point"
+    QTest.mouseRelease(ed, Qt.LeftButton, Qt.NoModifier, target)
+    settle(app, w)
+    moved = np.asarray(garment(w).panels[0].outline[1]) + ed._layouts["front"]
+    assert np.allclose(moved, back_corner, atol=1e-6)  # exactly on the corner
+    # away from corners it lands on the grid
+    p0 = panel_point(w, "front", 0.0, 0.0)
+    QTest.mousePress(ed, Qt.LeftButton, Qt.NoModifier, p0)
+    QTest.mouseMove(ed, p0 + QPoint(17, 23))
+    QTest.mouseRelease(ed, Qt.LeftButton, Qt.NoModifier, p0 + QPoint(17, 23))
+    settle(app, w)
+    u, v = garment(w).panels[0].outline[0]
+    step = next(st for st in (0.005, 0.01, 0.05, 0.1) if st * ed.scale >= 8)
+    off = ed._layouts["front"]
+    assert (u + off[0]) / step == pytest.approx(round((u + off[0]) / step), abs=1e-6)
+    assert (v + off[1]) / step == pytest.approx(round((v + off[1]) / step), abs=1e-6)

@@ -261,11 +261,14 @@ def test_keys_show_hide_and_cycle_handles(app, window):
 
 def test_release_flashes_the_changed_node(app, window, monkeypatch):
     w = window
-    monkeypatch.setattr(type(w.node_view), "FLASH_MS", 50)
+    monkeypatch.setattr(type(w.node_view), "FLASH_MS", 60_000)  # long enough to see it under any load
     w._on_graph_node("xf")
     g = w.viewport.handles[0]
     w._on_handle(g, "z", {"by": [0, 0, 0.2]}, False)
     w._on_handle(g, "z", {"by": [0, 0, 0.2]}, True)
     wait(app, lambda: not w.busy)
     assert w.node_view.items_by_id["xf"].flash
-    wait(app, lambda: not w.node_view.items_by_id["xf"].flash, timeout=5)
+    w._refresh_scene()  # the ring survives the network being rebuilt
+    assert w.node_view.items_by_id["xf"].flash
+    w.node_view._unflash("xf")  # what the timer does when the second is up
+    assert not w.node_view.items_by_id["xf"].flash

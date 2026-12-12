@@ -35,3 +35,18 @@ viewport pick the one shown; the choice is remembered per node type.
 
 Add a `HandleSpec` for the node type in `core/handles.py` (`HANDLES`). The window, the MCP tools and the tests
 pick it up; `tests/core/test_handles.py` checks that every handle names real parameters.
+
+## Keys and modifiers
+
+| While dragging | Does |
+|---|---|
+| Esc or right-click | Cancel: the preview is dropped and nothing changes |
+| Ctrl | Snap: positions and sizes to 0.1 m, rotations to 5°, scale to steps of 0.1 |
+| Shift | Fine: the handle follows a tenth of the mouse movement |
+
+| Key | Does |
+|---|---|
+| Ctrl+` | View > Show Handles: show or hide the selected node's handles (Blender's gizmo toggle) |
+| ] and [ | Next and previous handle of the selected node, like clicking the chips in turn |
+
+On release the changed node is ringed in the network for a second, so you can see which node changed.

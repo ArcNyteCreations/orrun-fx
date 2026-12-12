@@ -492,3 +492,24 @@ def garment_trims(g, gm=None) -> Trims:
 
 def has_trims(g) -> bool:
     return bool(getattr(g, "fasteners", None)) or any(getattr(s, "stitch", None) for s in g.seams)
+
+
+def seam_rest(g, gm, contact_gap: float) -> np.ndarray | None:
+    """Rest length of each seam pair of ``gm`` (``seam_pairs`` order): a laced seam's edges stay its
+    stitch's ``gap`` apart, every other join closes to ``contact_gap``. None when nothing is laced."""
+    gaps = []
+    for s in g.seams:
+        st = resolve_stitch(getattr(s, "stitch", None))
+        gaps.append(st.gap if st is not None else 0.0)
+    if not any(gaps):
+        return None
+    owner = np.asarray(gm.seam_of_pair)
+    per = np.array([gaps[i] if i < len(gaps) else 0.0 for i in owner], float)
+    return np.maximum(per, contact_gap)
+
+
+def seam_stiffness(seam) -> float:
+    """Spring stiffness of a seam while sewing (VBD): the seam's own when set, else its stitch style's."""
+    st = resolve_stitch(getattr(seam, "stitch", None))
+    own = float(seam.stiffness)
+    return st.stiffness if st is not None and own == 2.0e3 else own

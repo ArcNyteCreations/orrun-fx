@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Field modeling nodes in the app: the Add menu's Fields section, orange field wires, and field nodes shown
+in the viewport through the display and template flags (docs/FIELD_MODELING.md)."""
+
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+from PySide6.QtWidgets import QApplication
+
+from orrunfx.app.main_window import MainWindow
+from orrunfx.app.node_editor import SOCKET_COLOUR
+from orrunfx.core.commands import Engine
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def wait(app, cond, timeout=60):
+    end = time.time() + timeout
+    while not cond():
+        assert time.time() < end, "timed out"
+        app.processEvents()
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def window(app):
+    e = Engine()
+    e.create_node("field_box", "hull", {"size": [1.2, 0.6, 0.4], "corner_radius": 0.02, "center": [0, 0, 0.5]})
+    e.create_node("field_cylinder", "port", {"radius": 0.12, "height": 1.0, "rotation": [90, 0, 0],
+                                             "center": [0, 0, 0.5]})
+    e.create_node("field_boolean", "cut", {"mode": "subtract", "seam": "round", "radius": 0.02})
+    e.connect("hull", "field", "cut", "a")
+    e.connect("port", "field", "cut", "b")
+    e.create_node("field_to_mesh", "hull_mesh", {"resolution": 64})
+    e.connect("cut", "field", "hull_mesh", "field")
+    w = MainWindow(engine=e, end_frame=24)
+    w.resize(1400, 900)
+    w.show()
+    w._refresh_scene()
+    app.processEvents()
+    yield w
+    w.close()
+
+
+def test_add_menu_has_a_fields_section(app, window):
+    m = window.node_view.add_menu()
+    labels = [a.text() for a in m.actions()]
+    assert "Fields (hard surface)" in labels
+    assert {"Field Box", "Field Boolean", "Field to Mesh"} <= set(labels)
+    assert "field" in SOCKET_COLOUR
+    assert window.node_view.items_by_id["cut"].node["socket_types"]["a"] == "field"
+
+
+def test_field_nodes_show_in_the_viewport(app, window):
+    w = window
+    w.toggle_flag("cut", "display")  # a field node: its quick preview mesh
+    wait(app, lambda: not w.busy)
+    assert w.engine.scene.graph.get("display") == "cut"
+    wait(app, lambda: w.viewport.overlay_display is not None)
+    assert len(w.viewport.overlay_display.tris) > 100
+    w.toggle_flag("hull_mesh", "display")  # the final mesh
+    wait(app, lambda: not w.busy)
+    assert w.engine.scene.graph.get("display") == "hull_mesh"
+    w.toggle_flag("port", "template")
+    wait(app, lambda: not w.busy)
+    wait(app, lambda: len(w.viewport.overlay_templates) == 1)

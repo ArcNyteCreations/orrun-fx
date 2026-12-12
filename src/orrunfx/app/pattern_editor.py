@@ -23,8 +23,8 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..cloth import pattern as PT
-from ..cloth.edit import layouts
-from .cloth_view import fabric_rgb
+from ..cloth.edit import along, layouts, seam_rungs
+from .cloth_view import SEAM_COLOURS, fabric_rgb
 from .theme import TOKENS
 
 # tool id, icon, label, key, hint
@@ -45,9 +45,9 @@ TOOLS = (
 TOOL_IDS = tuple(t[0] for t in TOOLS)
 
 # seam colours: distinct hues that read on the dark window and on every fabric fill
-SEAM_COLOURS = ("#ffb347", "#5fd4b4", "#f59ac8", "#7fb2ff", "#c9e265", "#ff7f6e", "#b78cff", "#4cd2e6",
-                "#ffd94d", "#9be3a7", "#ff9fd0", "#9fb4ff")  # fmt: skip
-PICK_PX = 7.0  # how close the cursor must be to an edge or point to pick it
+RUNGS = 7  # thread lines drawn across each seam
+PICK_PX = 7.0
+SNAP_PX = 9.0  # how close a dragged point must come to a corner to snap onto it  # how close the cursor must be to an edge or point to pick it
 
 
 def fabric_colour(material: str) -> QColor:
@@ -67,6 +67,7 @@ class PatternEditor(QWidget):
     panelSelected = Signal(str, str)  # garment, panel ("" for none)
     message = Signal(str)  # a short notice for the status bar
     toolChanged = Signal(str)
+    selectionChanged = Signal()  # picked panel, edge or points may have changed
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -80,6 +81,8 @@ class PatternEditor(QWidget):
         self.origin = QPointF(60.0, 400.0)  # screen position of pattern (0, 0)
         self.selected_panel: str | None = None
         self.selected_points: list[int] = []
+        self.snap_grid = True  # dragged and drawn points land on the grid (corners always snap; Ctrl: neither)
+        self.snap_mark = None  # ("point" | "grid", window position) of the last snap, drawn while dragging
         self.selected_edge: tuple[str, int] | None = None
         self.selected_seam: int | None = None
         self.hover: dict | None = None
@@ -110,6 +113,7 @@ class PatternEditor(QWidget):
         if not self._framed and g is not None and self.width() > 50:
             self.frame_all()
         self.update()
+        self.selectionChanged.emit()
 
     def garment_names(self) -> list[str]:
         return [g.name for g in self.scene.garments] if self.scene is not None else []
@@ -286,6 +290,8 @@ class PatternEditor(QWidget):
         hit = self.pick(pos)
         g = self.current()
         t = self.tool
+        if t in ("rectangle", "ellipse", "line", "polygon"):
+            q = self._snap(q, e.modifiers())
         if t in ("rectangle", "ellipse", "line"):
             if t == "line" and (hit is None or "panel" not in hit):
                 self.message.emit("Internal line: start inside a panel")
@@ -312,8 +318,10 @@ class PatternEditor(QWidget):
                     self.selected_points = [hit["point"]]
                 self._set_panel(hit["panel"])
                 if self.selected_points:
+                    p = self._panel(hit["panel"])
+                    lead = np.asarray(p.outline[hit["point"]], float) + self._offset(p)
                     self._drag = {"kind": "points", "panel": hit["panel"], "points": list(self.selected_points),
-                                  "start": q, "delta": np.zeros(2), "moved": False}  # fmt: skip
+                                  "start": q, "delta": np.zeros(2), "moved": False, "lead": lead}  # fmt: skip
             elif hit and hit["kind"] == "handle":
                 p = self._panel(hit["panel"])
                 start = np.array([r[1:5] for r in p.curves if int(r[0]) == hit["edge"]][0], float).reshape(2, 2)
@@ -387,13 +395,45 @@ class PatternEditor(QWidget):
             self._cursor = q
             return
         if d["kind"] == "draw":
-            d["end"] = q
+            d["end"] = self._snap(q, e.modifiers())
+        elif d["kind"] == "points":
+            raw = d["lead"] + (q - d["start"])
+            exclude = {(d["panel"], i) for i in d["points"]}
+            d["delta"] = self._snap(raw, e.modifiers(), exclude) - d["lead"]
+            d["moved"] = d["moved"] or float(np.linalg.norm(q - d["start"])) * self.scale > 2.0
         else:
             d["delta"] = q - d["start"]
             d["moved"] = d["moved"] or float(np.linalg.norm(d["delta"])) * self.scale > 2.0
             if d["kind"] == "bend":
                 self._preview_bend(d, q)
         self.update()
+
+    def _snap(self, q, modifiers=None, exclude=()) -> np.ndarray:
+        """Where a dragged or drawn point lands: on a panel corner within reach, else on the grid's finest
+        visible line (when grid snapping is on). Ctrl holds snapping off. Sets ``snap_mark`` for drawing."""
+        self.snap_mark = None
+        q = np.asarray(q, float)
+        if modifiers is not None and modifiers & Qt.ControlModifier:
+            return q
+        g = self.current()
+        best, reach = None, SNAP_PX / self.scale
+        for p in g.panels if g is not None else ():
+            pts = np.asarray(p.outline, float) + self._offset(p)
+            for i, c in enumerate(pts):
+                if (p.name, i) in exclude:
+                    continue
+                d = float(np.linalg.norm(c - q))
+                if d < reach:
+                    best, reach = c, d
+        if best is not None:
+            self.snap_mark = ("point", best)
+            return best.copy()
+        if self.snap_grid:
+            step = next((st for st in (0.005, 0.01, 0.05, 0.1) if st * self.scale >= 8), 0.1)
+            snapped = np.round(q / step) * step
+            self.snap_mark = ("grid", snapped)
+            return snapped
+        return q
 
     def _preview_bend(self, d, q) -> None:
         p = self._panel(d["panel"])
@@ -416,6 +456,7 @@ class PatternEditor(QWidget):
             self.set_tool(self.tool)  # restores the tool's cursor
             return
         d, self._drag = self._drag, None
+        self.snap_mark = None
         g = self.current()
         if d is None:
             return
@@ -473,7 +514,10 @@ class PatternEditor(QWidget):
                     Qt.Key_Return, Qt.Key_Enter):  # fmt: skip
                 e.accept()
                 return True
-        return super().event(e)
+        done = super().event(e)
+        if e.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.KeyPress):
+            self.selectionChanged.emit()  # the window's number fields follow what is picked
+        return done
 
     def keyPressEvent(self, e):
         k = e.key()
@@ -731,7 +775,9 @@ class PatternEditor(QWidget):
         f.setPointSizeF(8.0)
         p.setFont(f)
         p.setPen(QColor(TOKENS["text.dim"]))
-        p.drawText(QRectF(s.x() - 90, s.y() - 1, 180, 14), Qt.AlignCenter, panel.material)
+        layer = panel.layer if getattr(panel, "layer", None) is not None else getattr(g, "layer", 0)
+        sub = panel.material + (f"  ·  layer {layer}" if layer else "")
+        p.drawText(QRectF(s.x() - 90, s.y() - 1, 180, 14), Qt.AlignCenter, sub)
 
     def _draw_seams(self, p: QPainter, g) -> None:
         from ..cloth.edit import seam_report
@@ -755,11 +801,19 @@ class PatternEditor(QWidget):
                 q = poly[0] if start else poly[-1]
                 p.setBrush(col)
                 p.drawEllipse(self.to_screen(*q), 3.2, 3.2)
-            ma, mb = ea[len(ea) // 2] if len(ea) > 2 else ea.mean(0), eb[len(eb) // 2] if len(eb) > 2 else eb.mean(0)
+            # thread lines: rungs joining the points that sewing brings together, so a twist shows as a cross
             twisted = report.get(i, {}).get("status") == "twisted?"
-            pen = QPen(QColor(TOKENS["state.error"]) if twisted else col, 1.4 if not sel else 2.2, Qt.DashLine)
-            p.setPen(pen)
-            p.drawLine(self.to_screen(*ma), self.to_screen(*mb))
+            rungs = seam_rungs(ea, eb, s.reverse, RUNGS)
+            line = QColor(TOKENS["state.error"]) if twisted else QColor(col)
+            line.setAlpha(255 if sel or twisted else 110)  # quiet until picked, so panels stay readable
+            p.setPen(QPen(line, 2.0 if sel else 1.0, Qt.DashLine if not sel else Qt.SolidLine))
+            for ra, rb in rungs:
+                p.drawLine(self.to_screen(*ra), self.to_screen(*rb))
+            # arrows along both edges in the direction the thread runs (b's run backwards when reversed)
+            p.setPen(QPen(col.lighter(140), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            for poly, back in ((ea, False), (eb, s.reverse)):
+                self._draw_arrows(p, poly[::-1] if back else poly)
+            ma, mb = rungs[len(rungs) // 2]
             m = (ma + mb) / 2
             sm = self.to_screen(*m)
             p.setPen(QColor(TOKENS["text.hi"]))
@@ -767,6 +821,23 @@ class PatternEditor(QWidget):
             r = QRectF(sm.x() - 9, sm.y() - 8, 18, 16)
             p.drawRoundedRect(r, 4, 4)
             p.drawText(r, Qt.AlignCenter, str(i))
+
+    def _draw_arrows(self, p: QPainter, poly) -> None:
+        """Small chevrons along an edge, pointing the way it runs."""
+        pts = along(poly, (0.3, 0.7))
+        ahead = along(poly, (0.32, 0.72))
+        for a, b in zip(pts, ahead, strict=True):
+            sa, sb = self.to_screen(*a), self.to_screen(*b)
+            d = np.array([sb.x() - sa.x(), sb.y() - sa.y()])
+            n = np.linalg.norm(d)
+            if n < 1e-6:
+                continue
+            d /= n
+            side = np.array([-d[1], d[0]])
+            tip = np.array([sa.x(), sa.y()]) + d * 4
+            for k in (1, -1):
+                q = tip - d * 7 + side * 4.5 * k
+                p.drawLine(QPointF(*tip), QPointF(*q))
 
     def _draw_handles(self, p: QPainter, panel) -> None:
         pts = self._outline(panel)
@@ -792,6 +863,10 @@ class PatternEditor(QWidget):
 
     def _draw_tool_preview(self, p: QPainter) -> None:
         d = self._drag
+        if d is not None and self.snap_mark is not None and self.snap_mark[0] == "point":
+            p.setPen(QPen(QColor(TOKENS["accent"]), 2.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(self.to_screen(*self.snap_mark[1]), 7.0, 7.0)
         if d and d["kind"] == "draw":
             a, b = d["start"], d["end"]
             p.setPen(QPen(QColor(TOKENS["accent"]), 1.5, Qt.DashLine))
