@@ -466,6 +466,12 @@ class MainWindow(QMainWindow):
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
                               tip="Save every cooked frame of the play range as a PNG sequence, as the viewport shows it")
         self.render_menu = menu("Render", [self.act_save_image, self.act_flipbook])
+        self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
+                             checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
+        self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
+                                 tip="Show the selected node's next handle (Move, Size, Rotate...)  (])")
+        self.act_handle_prev = A("Previous Handle", lambda: self.cycle_handle(-1), "[", None,
+                                 tip="Show the selected node's previous handle  ([)")
 
     def _fill_add_node_menu(self) -> None:
         m = self.add_node_menu
@@ -503,6 +509,9 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(self.display_buttons[key].isChecked())
             a.toggled.connect(lambda on, k=key: self.set_display(k, on))
+        m.addAction(self.act_handles)
+        m.addAction(self.act_handle_next)
+        m.addAction(self.act_handle_prev)
         m.addSeparator()
         a = m.addAction(icon("tool_settings"), "Shelf", lambda: self.set_shelf_visible(not self.shelf_visible()))
         a.setCheckable(True)
@@ -796,6 +805,7 @@ class MainWindow(QMainWindow):
         self.selected_node: str | None = None  # a node that is not an object (Array, a solver…)
         self.anim_node: str | None = None  # the node whose keys the Curves editor and timeline show
         self.handle_choice: dict[str, str] = {}  # node type -> the handle shown (Move, Size, Rotate ...)
+        self.handles_on = True  # View > Show Handles (Ctrl+`)
         self._reserved: set[str] = set()  # names given to queued create commands
         self.node_view.message.connect(lambda m: self.notice(m, 5000))
         self.node_dock = self._dock("Node Editor", "nodetree", self.node_view, Qt.BottomDockWidgetArea)
@@ -1013,6 +1023,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
         self.viewport.on_handle = self._on_handle
+        self.viewport.on_handle_cancel = self._cancel_handle
         self.handle_bar = self._build_handle_bar(self.viewport)
         return area
 
@@ -1726,6 +1737,8 @@ class MainWindow(QMainWindow):
             self.notice(message)
 
     def escape(self) -> None:
+        if self.viewport.cancel_handle_drag():  # Esc during a handle drag drops it, as in Blender
+            return
         if self.wedge_run is not None:
             self.wedge_run.cancel()
             return
@@ -2230,6 +2243,9 @@ class MainWindow(QMainWindow):
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
+            Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
+            Entry("Next handle", "View", lambda: self.cycle_handle(1), "]"),
+            Entry("Previous handle", "View", lambda: self.cycle_handle(-1), "["),
             Entry(f"Switch to {'fast' if self.engine.scene.settings.repeatable else 'repeatable'} runs", "Simulation",
                   self.toggle_repeatable, hint="Fast is quicker on the GPU; repeatable re-runs are bit-identical"),
             Entry("Add marker at this frame", "Timeline", self.add_marker, "M"),
@@ -3081,7 +3097,7 @@ class MainWindow(QMainWindow):
         bar.setObjectName("handleBar")
         bar.setStyleSheet(f"QFrame#handleBar {{ background: {TOKENS['bg.raised']}; border-radius: 6px; }}")
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(4, 3, 4, 3)
+        lay.setContentsMargins(4, 2, 4, 2)
         lay.setSpacing(2)
         self.handle_buttons: list[QToolButton] = []
         bar.hide()
@@ -3108,13 +3124,36 @@ class MainWindow(QMainWindow):
             self.handle_choice[self.engine.scene.graph["nodes"][node]["type"]] = name
         self._refresh_handles()
 
+    def set_handles_visible(self, on: bool) -> None:
+        """View > Show Handles: show or hide the selected node's handles (Blender's gizmo toggle)."""
+        self.handles_on = bool(on)
+        if self.act_handles.isChecked() != self.handles_on:
+            self.act_handles.setChecked(self.handles_on)
+        if not on:
+            self.viewport.cancel_handle_drag()
+        self._refresh_handles()
+
+    def cycle_handle(self, step: int) -> None:
+        """[ and ]: show the selected node's previous / next handle, like clicking the chips in turn."""
+        from ..core import handles as H
+
+        node = self.handle_target()
+        if node is None or self._handle_dragging():
+            return
+        t = self.engine.scene.graph["nodes"][node]["type"]
+        names = [s.name for s in H.specs(t)]
+        if len(names) < 2:
+            return
+        cur = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
+        self.set_handle(names[(names.index(cur) + step) % len(names)])
+
     def _refresh_handles(self) -> None:
         from ..core import handles as H
         from . import handles_view as HV
 
         if getattr(self, "handle_bar", None) is None:
             return
-        node = self.handle_target()
+        node = self.handle_target() if self.handles_on else None
         gizmos, names, active = [], [], None
         if node is not None:
             t = self.engine.scene.graph["nodes"][node]["type"]
@@ -3164,6 +3203,12 @@ class MainWindow(QMainWindow):
             return
         if final:
             self._graph_edit("move_handle", node=gizmo.node, handle=gizmo.name, part=part, frame=frame, **args)
+            if gizmo.node in self.engine.scene.graph["nodes"]:  # show which node and values changed
+                self.node_view.flash_node(gizmo.node)
+                vals = getattr(self, "_handle_values", None) or {}
+                self.status_left.setText(f"Changed {gizmo.node}: "
+                                         + "  ".join(f"{k} {_fmt_value(v)}" for k, v in vals.items()))
+            self._handle_values = None
             return
         try:
             g = G.Graph(self.engine.scene.graph)
@@ -3174,8 +3219,15 @@ class MainWindow(QMainWindow):
         except (G.GraphError, H.HandleError) as e:
             self.status_left.setText(str(e))
             return
+        self._handle_values = values
         self.status_left.setText("  ".join(f"{k} {_fmt_value(v)}" for k, v in values.items()))
         self._preview_handle(gizmo.node, values, frame)
+
+    def _cancel_handle(self, gizmo) -> None:
+        """Esc or right-click during a handle drag: drop the preview, change nothing."""
+        self._preview_pending, self._handle_values = None, None
+        self.status_left.setText("Handle drag cancelled")
+        self._refresh_flags()  # rebuilds the display overlay and the handles from the unchanged graph
 
     def _preview_handle(self, node: str, values: dict, frame: float) -> None:
         """Live preview of the displayed node while a handle is dragged, cooked on a copy of the graph (the

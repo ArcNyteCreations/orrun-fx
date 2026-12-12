@@ -30,6 +30,7 @@ _FACES = [
     ((0, 2, 6, 4), (0, 0, -1)), ((1, 5, 7, 3), (0, 0, 1)),
 ]  # fmt: skip
 _LIGHT = np.array([0.35, -0.5, 0.8]) / np.linalg.norm([0.35, -0.5, 0.8])
+HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
 
 def quat_to_matrix(q) -> np.ndarray:
@@ -128,7 +129,8 @@ class ViewportControls:
         self.overlay_templates: list = []
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
         self.on_handle = None  # set by the window: on_handle(gizmo, part, args, final)
-        self._handle_drag = None  # (handles_view.Drag, last args)
+        self.on_handle_cancel = None  # set by the window: the drag was cancelled (Esc / right-click)
+        self._handle_drag = None  # (handles_view.Drag, last args, virtual mouse, last real mouse)
         self.setMouseTracking(True)  # hover lights up handle parts
 
     SHADINGS = ("solid", "lit", "debug")
@@ -260,8 +262,24 @@ class ViewportControls:
         x0, vw = self.view_at(pos.x())
         return HV.pick(self.handles, self.camera, max(1, vw), max(1, self.height()), pos.x() - x0, pos.y())
 
+    def cancel_handle_drag(self) -> bool:
+        """Drop the handle drag in progress: nothing is committed (Esc or right-click, as in Blender)."""
+        if self._handle_drag is None:
+            return False
+        drag = self._handle_drag[0]
+        self._handle_drag = None
+        drag.g.hot = None
+        if self.on_handle_cancel:
+            self.on_handle_cancel(drag.g)
+        self.update()
+        return True
+
     def mousePressEvent(self, e):
         alt = e.modifiers() & Qt.AltModifier
+        if self._handle_drag is not None:  # any other button during a drag cancels it
+            if e.button() != Qt.LeftButton:
+                self.cancel_handle_drag()
+            return
         if e.button() == Qt.LeftButton and not alt:
             hit = self._handle_at(e.position())
             if hit is not None:  # a handle under the mouse wins over the tool
@@ -271,7 +289,8 @@ class ViewportControls:
                 g.hot = part
                 drag = HV.Drag(g, part, self.camera, max(1, self.height()), self._ray(e.position()),
                                (e.position().x(), e.position().y()))
-                self._handle_drag = (drag, None)
+                self._handle_drag = (drag, None, e.position(), e.position())
+                self.setFocus()  # so Esc reaches us
                 self.update()
                 return
         if e.button() == Qt.LeftButton and not alt and self.scene is not None:
@@ -286,7 +305,9 @@ class ViewportControls:
     def mouseReleaseEvent(self, e):
         self._drag = None
         if self._handle_drag is not None:
-            drag, args = self._handle_drag
+            if e.button() != Qt.LeftButton:
+                return
+            drag, args = self._handle_drag[:2]
             self._handle_drag = None
             if args is not None and self.on_handle:
                 self.on_handle(drag.g, drag.part, args, True)
@@ -302,10 +323,14 @@ class ViewportControls:
 
     def mouseMoveEvent(self, e):
         if self._handle_drag is not None:
-            drag, _ = self._handle_drag
-            args = drag.args(self._ray(e.position()), (e.position().x(), e.position().y()))
+            drag, args, virt, last = self._handle_drag
+            mods = e.modifiers()
+            # Shift: fine control (the handle follows a tenth of the mouse); Ctrl: snap to grid / 5 degree steps
+            virt = virt + (e.position() - last) * (HANDLE_FINE if mods & Qt.ShiftModifier else 1.0)
+            new = drag.args(self._ray(virt), (virt.x(), virt.y()), snap=bool(mods & Qt.ControlModifier))
+            self._handle_drag = (drag, new if new is not None else args, virt, e.position())
+            args = new
             if args is not None:
-                self._handle_drag = (drag, args)
                 if self.on_handle:
                     self.on_handle(drag.g, drag.part, args, False)
             self.update()
@@ -721,6 +746,8 @@ class Viewport(ViewportControls, QWidget):
         self.update()
 
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
+            return
         if e.key() == Qt.Key_F:
             self.frame_all()
         else:

@@ -58,12 +58,12 @@ def screen_of(w, point):
     return QPoint(int(round(p[0][0] + x0)), int(round(p[0][1])))
 
 
-def mouse(w, kind, pos, buttons=Qt.LeftButton):
+def mouse(w, kind, pos, buttons=Qt.LeftButton, mods=Qt.NoModifier, button=Qt.LeftButton):
     t = {"press": QMouseEvent.MouseButtonPress, "move": QMouseEvent.MouseMove,
          "release": QMouseEvent.MouseButtonRelease}[kind]
-    btn = Qt.LeftButton if kind != "move" else Qt.NoButton
+    btn = button if kind != "move" else Qt.NoButton
     ev = QMouseEvent(t, pos, w.viewport.mapToGlobal(pos), btn, buttons if kind != "release" else Qt.NoButton,
-                     Qt.NoModifier)
+                     mods)
     QApplication.sendEvent(w.viewport, ev)
 
 
@@ -163,3 +163,109 @@ def test_handles_keep_their_size_on_screen():
         pts, _ = cam.project(np.array([[0, 0, 0], tip]), 1200, 800)
         sizes.append(np.linalg.norm(pts[1] - pts[0]))
     assert max(sizes) - min(sizes) < 1.0
+
+
+def start_z_drag(app, w, dz=0.3, mods=Qt.NoModifier):
+    """Press on the translate handle's z arrow and drag it up by dz (world units of mouse movement)."""
+    w._on_graph_node("xf")
+    g = w.viewport.handles[0]
+    tip = np.array(g.desc["origin"]) + np.array([0, 0, g.unit(w.viewport.camera, w.viewport.height())])
+    start, end = screen_of(w, tip), screen_of(w, tip + np.array([0, 0, dz]))
+    mouse(w, "press", start)
+    for i in range(1, 6):
+        mouse(w, "move", start + (end - start) * i / 5, mods=mods)
+    t0 = time.time()
+    while time.time() - t0 < 0.1:
+        app.processEvents()
+    return end
+
+
+def test_esc_or_right_click_cancels_a_drag_and_changes_nothing(app, window):
+    from PySide6.QtGui import QKeyEvent
+
+    w = window
+    for how in ("esc", "right"):
+        undo0 = len(w.engine._undo)
+        end = start_z_drag(app, w)
+        assert w.viewport.overlay_display.points[:, 2].max() == pytest.approx(1.1, abs=0.03)  # previewing
+        if how == "esc":
+            QApplication.sendEvent(w.viewport, QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        else:
+            mouse(w, "press", end, Qt.LeftButton | Qt.RightButton, button=Qt.RightButton)
+        assert w.viewport._handle_drag is None
+        mouse(w, "release", end)  # letting go afterwards commits nothing either
+        wait(app, lambda: not w.busy)
+        assert w.engine.get_node("xf")["params"]["translate"] == [0, 0, 0], how
+        assert len(w.engine._undo) == undo0
+        assert w.viewport.overlay_display.points[:, 2].max() == pytest.approx(0.8, abs=0.01)  # preview dropped
+        assert "cancelled" in w.status_left.text()
+
+
+def test_shift_drag_is_fine_and_ctrl_drag_snaps(app, window):
+    w = window
+    end = start_z_drag(app, w, dz=0.3, mods=Qt.ShiftModifier)
+    mouse(w, "release", end)
+    wait(app, lambda: not w.busy)
+    z = w.engine.get_node("xf")["params"]["translate"][2]
+    assert z == pytest.approx(0.03, abs=0.01)  # a tenth of the mouse movement
+    w.undo()
+    wait(app, lambda: not w.busy)
+    end = start_z_drag(app, w, dz=0.27, mods=Qt.ControlModifier)
+    mouse(w, "release", end)
+    wait(app, lambda: not w.busy)
+    z = w.engine.get_node("xf")["params"]["translate"][2]
+    assert z == pytest.approx(0.3, abs=1e-9)  # snapped to the 0.1 grid
+
+
+def test_snapping_maths():
+    cam = OrbitCamera()
+    cam.distance = 3
+    w, h = 1000, 700
+    from orrunfx.core import nodegraph as G
+
+    p = {**G.NODE_TYPES["transform_geometry"].defaults, "rotate": [12.0, 0, 0]}
+    s = H.spec("transform_geometry", "rotate")
+    g = HV.Gizmo("n", "transform_geometry", H.describe(s, p))
+    for part in ("x", "y", "z"):
+        d = HV.Drag(g, part, cam, h, cam.ray(w / 2 + 40, h / 2, w, h), (w / 2 + 40, h / 2))
+        a = d.args(cam.ray(w / 2 + 10, h / 2 + 60, w, h), (w / 2 + 10, h / 2 + 60), snap=True)
+        if a is None:
+            continue
+        new = H.drag(s, p, part, **a)["rotate"][H.AXES.index(part)]
+        assert new / HV.SNAP_ANGLE == pytest.approx(round(new / HV.SNAP_ANGLE), abs=1e-6), (part, new)
+    s = H.spec("sphere_mesh", "radius")
+    q = {**G.NODE_TYPES["sphere_mesh"].defaults}
+    g = HV.Gizmo("n", "sphere_mesh", H.describe(s, q))
+    d = HV.Drag(g, "radius", cam, h, cam.ray(w / 2, h / 2, w, h), (w / 2, h / 2))
+    a = d.args(cam.ray(w / 2 + 77, h / 2 - 13, w, h), (w / 2 + 77, h / 2 - 13), snap=True)
+    r = H.drag(s, q, "radius", **a)["radius"]
+    assert r / HV.SNAP_STEP == pytest.approx(round(r / HV.SNAP_STEP), abs=1e-6)
+
+
+def test_keys_show_hide_and_cycle_handles(app, window):
+    w = window
+    assert w.act_handles.shortcut().toString() == "Ctrl+`"
+    assert (w.act_handle_prev.shortcut().toString(), w.act_handle_next.shortcut().toString()) == ("[", "]")
+    w._on_graph_node("xf")
+    assert w.viewport.handles[0].name == "translate"
+    w.act_handle_next.trigger()
+    assert w.viewport.handles[0].name == "rotate" and w.handle_buttons[1].isChecked()
+    w.act_handle_prev.trigger()
+    w.act_handle_prev.trigger()  # wraps round to the last one
+    assert w.viewport.handles[0].name == "pivot"
+    w.act_handles.trigger()
+    assert w.viewport.handles == [] and not w.handle_bar.isVisible() and not w.handles_on
+    w.act_handles.trigger()
+    assert w.viewport.handles[0].name == "pivot" and w.handle_bar.isVisible()
+
+
+def test_release_flashes_the_changed_node(app, window, monkeypatch):
+    w = window
+    monkeypatch.setattr(type(w.node_view), "FLASH_MS", 50)
+    w._on_graph_node("xf")
+    g = w.viewport.handles[0]
+    w._on_handle(g, "z", {"by": [0, 0, 0.2]}, False)
+    w._on_handle(g, "z", {"by": [0, 0, 0.2]}, True)
+    wait(app, lambda: not w.busy)
+    assert w.node_view.items_by_id["xf"].flash
+    wait(app, lambda: not w.node_view.items_by_id["xf"].flash, timeout=5)

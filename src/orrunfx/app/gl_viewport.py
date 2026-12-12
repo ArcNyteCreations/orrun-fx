@@ -956,6 +956,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self.update()
 
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
+            return
         if e.key() == Qt.Key_F:
             self.frame_all()
         else:

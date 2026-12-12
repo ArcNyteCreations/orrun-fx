@@ -167,6 +167,18 @@ def ray_plane(ro, rd, p0, n) -> np.ndarray | None:
     return ro + rd * s if s > 0 else None
 
 
+SNAP_STEP = 0.1  # Ctrl while dragging: positions and sizes snap to 0.1 m (the viewport grid's fine lines)
+SNAP_ANGLE = 5.0  # ... and rotations to 5 degree steps
+SNAP_SCALE = 0.1  # ... and scale factors to steps of 0.1
+
+
+def snap(v, step: float):
+    """v (a number or a list of numbers) rounded to the nearest multiple of step."""
+    if isinstance(v, (list, tuple, np.ndarray)):
+        return [snap(x, step) for x in v]
+    return round(float(v) / step) * step
+
+
 class Drag:
     """A drag of one handle part: give it the mouse ray as it moves, get the arguments for move_handle."""
 
@@ -203,12 +215,18 @@ class Drag:
             return None if t is None else p0 + v / np.linalg.norm(v) * t
         return ray_plane(ro, rd, p0, v)
 
-    def args(self, ray, mouse) -> dict | None:
-        """{"to": [...]} or {"by": ...} for core.handles.drag / move_handle, or None (no usable hit)."""
+    def args(self, ray, mouse, snap: bool = False) -> dict | None:
+        """{"to": [...]} or {"by": ...} for core.handles.drag / move_handle, or None (no usable hit).
+        snap (Ctrl held): moves snap to SNAP_STEP, rotations to SNAP_ANGLE, scale factors to SNAP_SCALE."""
+        return self._args(ray, mouse, snap)
+
+    def _args(self, ray, mouse, snapping: bool) -> dict | None:
         d, k, p = self.desc0, self.desc0["kind"], self.part
         o = np.asarray(d["origin"], float)
         if k == "scale" and p == "uniform":  # drag right to grow, left to shrink
             f = max(1e-3, 1.0 + (mouse[0] - self.mouse0[0]) / SIZE)
+            if snapping:
+                f = max(SNAP_SCALE, snap(f, SNAP_SCALE))
             return {"to": (o + np.array([f, 0.0, 0.0])).tolist()}
         hit = self._hit(*ray)
         if hit is None or self.start is None:
@@ -217,6 +235,9 @@ class Drag:
             ax = np.asarray(d["axes"][p], float)
             a0, a1 = H.ring_angle(ax, o, self.start), H.ring_angle(ax, o, hit)
             delta = (a1 - a0 + 180.0) % 360.0 - 180.0
+            if snapping:  # snap the resulting angle, not the change, so it lands on 0, 5, 10...
+                r0 = float(d["angles"][H.AXES.index(p)])
+                delta = snap(r0 + delta, SNAP_ANGLE) - r0
             return {"by": float(delta)}
         if k == "scale":
             i = H.AXES.index(p)
@@ -225,7 +246,24 @@ class Drag:
             if abs(len0) < 1e-9:
                 return None
             new = s0 * (hit - o)[i] / len0
+            if snapping:
+                new = snap(new, SNAP_SCALE) or SNAP_SCALE
             return {"to": (o + np.eye(3)[i] * new).tolist()}
-        if k in ("radius", "vector"):
+        if k == "radius":
+            if snapping:  # snap the radius (distance from the centre), keep the direction
+                v = hit - o
+                r = float(np.linalg.norm(v))
+                if r > 1e-9:
+                    hit = o + v / r * max(SNAP_STEP, snap(r, SNAP_STEP))
             return {"to": hit.tolist()}
+        if k == "vector":
+            return {"to": snap(hit, SNAP_STEP) if snapping else hit.tolist()}
+        if snapping and k == "box" and p in H.FACES:  # the face lands on the grid along its own axis
+            i = H.AXES.index(p[1])
+            f0 = float(d["faces"][p][i])
+            by = np.zeros(3)
+            by[i] = snap(f0 + (hit - self.start)[i], SNAP_STEP) - f0
+            return {"by": by.tolist()}
+        if snapping:  # moves: whole grid steps from where the drag started
+            return {"by": snap(hit - self.start, SNAP_STEP)}
         return {"by": (hit - self.start).tolist()}
