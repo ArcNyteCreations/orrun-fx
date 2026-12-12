@@ -280,7 +280,7 @@ class Spreadsheet(QWidget):
         from PySide6.QtWidgets import QApplication, QMenu
 
         m = QMenu(self)
-        a = m.addAction("Copy selected rows", lambda: QApplication.clipboard().setText(self.selected_text()))
+        a = m.addAction("Copy Selected Rows", lambda: QApplication.clipboard().setText(self.selected_text()))
         a.setEnabled(bool(self.table.selectionModel().selectedIndexes()))
-        m.addAction("Fit columns to values", self.table.resizeColumnsToContents)
+        m.addAction("Fit Columns to Values", self.table.resizeColumnsToContents)
         m.exec(self.table.viewport().mapToGlobal(pos))

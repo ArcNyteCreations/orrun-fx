@@ -341,7 +341,7 @@ class CurveEditor(QWidget):
             a.setCheckable(True)
             a.setChecked(key[2] == interp)
         m.addSeparator()
-        m.addAction("Delete key", lambda: self.keyDeleted.emit(self.node, chan, float(key[0])))
+        m.addAction("Delete Key", lambda: self.keyDeleted.emit(self.node, chan, float(key[0])))
         return m
 
     def _set_interp(self, chan: str, i: int, interp: str) -> None:

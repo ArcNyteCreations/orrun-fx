@@ -88,7 +88,7 @@ map size stay in `gl_film.LOOK`.
 
 ## Design system
 
-The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`, checked by `tests/app/test_design_system.py`), so the UI cannot drift as it grows.
+The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`, checked by `tests/app/test_design_system.py`), so the UI cannot drift as it grows. `app/ui_lint.py` counts colours written into code, spacing off the grid, type sizes off the scale and menu items not in Title Case; `tests/app/test_ui_lint.py` lets those counts only go down from `tests/app/ui_lint_baseline.json` (run `python -m orrunfx.app.ui_lint` to see each finding). Shortcuts all live in `app/keymap.py`.
 
 **Layout conventions.** These follow what artists already know from studio tools (Houdini, Nuke, Blender, Unreal public docs), with our own visual design:
 - Scene and outliner on the left, the viewport in the centre, parameters on the right, and the timeline along the bottom.

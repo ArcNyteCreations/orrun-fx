@@ -74,6 +74,7 @@ from .worker import SimWorker, Snapshot
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation")
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
+PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
 
 def make_viewport():
@@ -280,6 +281,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
         apply_app_theme()  # dialogs and popups too, not only this window
+        try:  # load USD on the main thread before the worker can (launch deadlock, see __main__); also for tests
+            from pxr import Gf, Sdf, Tf, Usd, UsdGeom  # noqa: F401
+        except ImportError:
+            pass
         self.setStyleSheet(stylesheet())
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
@@ -333,7 +338,7 @@ class MainWindow(QMainWindow):
         self.agent_link.request.connect(self._agent_request)
 
         self.play_timer = QTimer(self)
-        self.play_timer.setInterval(0)
+        self.play_timer.setInterval(PLAY_MIN_MS)
         self.play_timer.timeout.connect(self._tick)
 
         self.viewport = make_viewport()
@@ -500,7 +505,7 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(n == self.selected)
         if not names:
-            m.addAction("No objects").setEnabled(False)
+            m.addAction("No Objects").setEnabled(False)
 
     def _fill_view_menu(self) -> None:
         m = self.view_menu
@@ -1081,11 +1086,11 @@ class MainWindow(QMainWindow):
         menu.clear()
         pts = self._arrange_points()
         if not pts:
-            menu.addAction("No body in the scene").setEnabled(False)
+            menu.addAction("No Body in the Scene").setEnabled(False)
             return
         have = bool(self.pattern.garment and self.pattern.selected_panel)
         if not have:
-            menu.addAction("Select a panel first").setEnabled(False)
+            menu.addAction("Select a Panel First").setEnabled(False)
         subs: dict[str, QMenu] = {}
         for pt in pts:
             sub = subs.get(pt["region"])
@@ -2506,7 +2511,7 @@ class MainWindow(QMainWindow):
 
     def _update_play_interval(self) -> None:
         fps = self.engine.scene.settings.fps or 24.0
-        self.play_timer.setInterval(round(1000 / fps) if self.realtime_btn.isChecked() else 0)
+        self.play_timer.setInterval(round(1000 / fps) if self.realtime_btn.isChecked() else PLAY_MIN_MS)
 
     def toggle_play(self) -> None:
         if self.play_timer.isActive():
@@ -3589,7 +3594,7 @@ class MainWindow(QMainWindow):
         m.addAction("Edit expression…" if state == "expression" else "Add expression…",
                     lambda: self.edit_expression(node, chan))
         if state != "none":
-            m.addAction("Clear animation", lambda: self._anim_edit("clear_animation", node, chan))
+            m.addAction("Clear Animation", lambda: self._anim_edit("clear_animation", node, chan))
         m.addSeparator()
         m.addAction("Show in Curves", lambda: (self.curves_dock.show(), self.curves_dock.raise_(),
                                                self._on_graph_node(node)))

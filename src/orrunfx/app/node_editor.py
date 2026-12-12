@@ -26,8 +26,7 @@ HEADER_H = 24.0
 ROW_H = 20.0
 SOCKET_R = 5.0
 # socket colours by data type, following Blender's data-type colours
-SOCKET_COLOUR = {"objects": "#00d6a3", "solver": "#6363c7", "coupling": "#c7a363", "geometry": "#4cb8ff",
-                 "field": TOKENS["socket.field"]}
+SOCKET_COLOUR = {k: TOKENS[f"socket.{k}"] for k in ("objects", "solver", "coupling", "geometry", "field")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)"}
@@ -162,7 +161,7 @@ class NodeItem(QGraphicsItem):
                 y = HEADER_H + (i + 0.5) * ROW_H + 4
                 x = 0.0 if is_input else NODE_W
                 p.setPen(QPen(QColor(0, 0, 0, 160), 1))
-                p.setBrush(QColor(SOCKET_COLOUR.get(self.socket_type(n), "#a1a1a1")))
+                p.setBrush(QColor(SOCKET_COLOUR.get(self.socket_type(n), TOKENS["socket.other"])))
                 p.drawEllipse(QPointF(x, y), SOCKET_R, SOCKET_R)
                 p.setPen(QColor(t["text.dim"]))
                 r = QRectF(12, y - ROW_H / 2, NODE_W - 24, ROW_H)
@@ -261,7 +260,7 @@ class EdgeItem(QGraphicsPathItem):
         self.setPath(wire(self.a.socket_pos(self.edge["out"], False), self.b.socket_pos(self.edge["in"], True)))
 
     def paint(self, p, option, widget=None):
-        colour = QColor(SOCKET_COLOUR.get(self.type, "#a1a1a1"))
+        colour = QColor(SOCKET_COLOUR.get(self.type, TOKENS["socket.other"]))
         if self.isSelected():
             colour = QColor(TOKENS["text.hi"])
         p.setRenderHint(QPainter.Antialiasing)
@@ -437,7 +436,7 @@ class NodeView(QGraphicsView):
                                           "select it and press X")
                         return
                     tmp = QGraphicsPathItem()
-                    tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), "#a1a1a1")), 2, Qt.DashLine))
+                    tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), TOKENS["socket.other"])), 2, Qt.DashLine))
                     self.scene().addItem(tmp)
                     self._wire = (item, name, tmp)
                     return
