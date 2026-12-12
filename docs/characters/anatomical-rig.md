@@ -64,6 +64,7 @@ outside tools without making them the place where characters are built or animat
 | --- | --- | --- | --- |
 | Skeleton | any joint tree; body-plan roles per joint | animation, control rig | A1 (roles), A6 |
 | Bones | round-cone chains per joint (Z-Anatomy for humans, grown or sculpted for creatures) | rigid with their joint | exists |
+| Ligaments, capsules | elastic bands between bones with a slack length; they, bone contact and stretched muscles set the joint limits | muscle rod solver (as passive rods) | A2 |
 | Muscles | rods of round cones with constant volume, tendons | **muscle rod solver** | A2 |
 | Organs | soft lobes fixed to a joint | rigid now; jiggle with the muscle solver | A2 |
 | Fat | per-row thickness over everything, softer when thicker | existing skin/fat XPBD | exists |
@@ -153,6 +154,56 @@ Gate A2 (stub arm on CPU in CI; full Z-Anatomy body on the 4090 by hand):
 | Full body muscles, 4090 | < 4 ms per frame (with skin sim still < 100 ms hero total) |
 | Device memory for the muscle solver, full body | < 64 MB |
 
+### A2b. Ligaments and joint limits that emerge from anatomy
+
+Tora (2026-12-12): rigs never moved past per-axis min/max angles. A real joint stops where bone meets
+bone, where its ligaments and capsule go taut, and where the muscles on the far side reach full
+stretch, so its limits are coupled (the hip flexes further with the knee bent, because the hamstrings
+go slack) and a ball joint's reach is an irregular cone, not three boxes.
+
+- **Ligaments and capsules as parts.** `splatchar.anatomy.Ligament`: two attachments on two bones
+  (joint-local, like muscles), optional via points, a slack length (taut at the end of the range),
+  a stiffness, and a kind (`collateral`, `cruciate`, `capsule`, `nuchal`, `wing_web`...). Written in
+  anatomy.usda next to muscles. Humans get the main ligaments from the atlas data; creatures get them
+  grown automatically (`rig.autoligament`: a capsule ring around every moving joint plus collateral
+  bands across hinges), sized from the measured range so the template's range is where they go taut.
+- **Emergent limits.** A pose is allowed while (1) no ligament is stretched past its slack plus its
+  give, (2) the bone fields of the two segments do not interpenetrate, and (3) every muscle crossing
+  the joint stays within its fibre reach (the validator's 0.45 to 1.8). `rig.limits.JointLimits`
+  answers `allowed(pose)`, `margin(pose)` (how far to the nearest limit, and which structure sets it)
+  and `project(pose)` (the nearest allowed pose). The per-axis min/max of `Dof` stays only as a
+  coarse safety box.
+- **Body build limits motion too (Tora 2026-12-12).** A fourth stop: (4) soft tissue meets soft tissue.
+  The posed body field already knows where fat and muscle are, so the limit checks self-contact of the
+  flesh across the joint (forearm against biceps, thigh against belly, calf against hamstrings, neck
+  rolls, wing or tail meeting the flank) and how hard that flesh can be squashed (fat squashes far,
+  flexed muscle little). So a heavy build loses hip and elbow flexion, a bodybuilder loses elbow
+  flexion and shoulder adduction from bulk, and a thin build reaches further until a ligament or bone
+  stops it, all from the same character data, with no per-body limit tables. Muscle size also changes
+  stiffness: a bulkier, shorter-fibred muscle reaches full stretch sooner (the fibre-reach stop, rule 3),
+  and the creation sliders (weight, fitness, frailty) and the anatomy-aware fat layer feed straight in.
+  Flesh contact gives a soft stop (squash, then stiffen); `margin` reports it as `soft_tissue:<region>`.
+- **Passive torque.** Near a limit the stretched ligaments and muscles push back smoothly (a stiffening
+  spring, not a wall), so the muscle and skin sims, IK and retargeting all feel the same soft stop.
+- **Who uses it.** The control rig's IK solves inside `JointLimits` (A6) and shows the reachable cone
+  while posing; retargeting (A8) projects every frame into it; activation from motion (A3) adds the
+  passive torque before splitting the rest over muscles.
+
+Gate A2b:
+
+| Check | Threshold |
+| --- | --- |
+| Hip flexion limit, knee bent 90 degrees, versus knee straight (hamstrings slack) | at least 20 degrees more |
+| Ankle dorsiflexion, knee bent versus straight (gastrocnemius slack) | at least 10 degrees more |
+| Shoulder reach cone versus the per-axis box | measured as a cone; covers no pose where a ligament tears or bones meet |
+| Human ranges (biped template and MHR body) versus published range-of-motion data | within 15 % per main motion |
+| Every limit names what sets it (ligament, bone contact, muscle, soft tissue) | 100 % of limit hits |
+| Elbow and hip flexion, heavy build versus thin build (same skeleton, creation sliders only) | heavy at least 15 degrees less; thin limited by bone or ligament, not flesh |
+| Muscular build (fitness slider high) versus average: elbow flexion | at least 8 degrees less, limit named `soft_tissue` |
+| Soft-tissue limit check per pose (flesh self-contact across a joint), CPU | < 1 ms per joint |
+| `project(pose)` for 10,000 random poses of a 50-joint creature, CPU | < 50 ms, every result allowed |
+| Grown ligaments on all six templates: taut at the template ranges | within 5 degrees |
+
 ### A3. Activation from motion
 
 `splatchar.rig.activation`: inverse dynamics on the skeleton (segment masses from the field volumes,
@@ -212,7 +263,8 @@ Gate A5:
 plan. FK controls; analytic two-bone IK with pole; multi-bone IK (FABRIK) for digits and insect legs;
 spline IK for spines, necks, tails and tentacles; foot and paw roll; look-at for heads and eyes;
 IK/FK blend and space switching (world, root, chest, hand). **IK solves inside the joints' anatomical
-limits** (the `Dof` ranges), so a pose can never break a knee. Controls are channels, so the existing
+limits** (A2b `JointLimits`), so a pose can never break a knee, and every control is coloured by how
+close it is to a limit (see A7, "The engine guides"). Controls are channels, so the existing
 keyframes, expressions and Curves editor (docs/ANIMATION.md) animate them.
 
 In the app: a **Rig** workspace tab with viewport controls (rings, boxes, arrows drawn on top), a
@@ -250,6 +302,14 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
   (kinematic bulge, under 16 ms); when the drag stops the muscle rods and skin settle in the
   background (A2 plus the skin sim, a few frames). Playback shows the cached sim; the timeline
   marks frames whose sim is out of date.
+- **The engine guides, the animator never does the maths (Tora 2026-12-12).** Every control shows
+  how close it is to what the body can do, live while dragging and along the timeline:
+  - *Reach*: a control's ring or arrow shifts from neutral through amber to red as the pose nears
+    its limit (A2b `margin`), and the reachable cone or arc is drawn around the joint while it is
+    dragged, so the animator sees the room left before hitting it. Hovering names the cause in plain
+    words ("hamstrings fully stretched, bend the knee for more", "forearm pressing on biceps").
+  - *Speed* is not part of this phase (Tora 2026-12-12: range of motion matters far more; speed is a
+    rabbit hole for fantasy, magic and aliens). See "Later, optional: speed warnings" at the end.
 - **Muscle channels**: every muscle's activation (A3's computed value plus an override) shows as a
   channel in the Dope Sheet and Curves editor, so an artist can key a clench by hand.
 - **Playblast**: play the shot at the chosen tier (crowd tier = no sim, real time) and write a
@@ -268,6 +328,8 @@ Gate A7:
 | Onion skins (6 ghosts, crowd-tier skin) | < 4 ms extra per frame |
 | Pose library: save, apply, blend, mirror | exact round trip (< 1e-6 rad) |
 | Apply a pose across two quadrupeds of different proportions | 0 limit violations |
+| Reach warning while dragging a control (colour plus cone), full human | < 2 ms extra per update |
+| Warnings name the cause in plain words, with no units an animator has to know | 100 % |
 | Dope Sheet edits are single undo steps | 100 % |
 | USD bake opens in Blender 5.3 with the same skin positions | < 0.1 mm |
 | UI monkey test covers Dope Sheet, Pose library and onion skin actions | pass |
@@ -372,3 +434,36 @@ commercial use (no SMPL, SKEL, FLAME, AMASS or non-commercial sets).
 | Field strokes for anatomy | `src/orrunfx/fields/` (field nodes), `splatchar.model` |
 | Commands | `char_rig_*` (Engine methods in `src/orrunfx/character/commands.py`) |
 | Rig workspace, Pose panel, viewport controls, Dope Sheet, onion skins | `src/orrunfx/app/` |
+
+## Later, optional: speed warnings
+
+Parked (Tora 2026-12-12): useful for realistic shots, but magic, aliens and stylised motion make it
+a rabbit hole, and range of motion matters more. Only built if asked for later, and always off by
+default. Muscle activation (A3) still computes the effort a motion needs, because the muscle sim
+uses it; this phase would only show it to the animator. The idea, kept for then:
+
+  - *Speed and strength*: from the keys, the engine works out what the muscles must deliver (A3:
+    joint speed, acceleration, torque, using the muscles' force-velocity curve, size and the body's
+    build). Frames where a limb moves faster or harder than those muscles can drive it are marked on
+    the timeline and on the Dope Sheet and Curves rows (amber = near the limit, red = past it), and the
+    ghost of that limb tints the same way. Hovering says it simply: "arm swings 40 % faster than this
+    character can"; a one-click fix offers to stretch the timing or ease the key, never forced.
+  - *Speed limits are measured, not guessed (Tora 2026-12-12).* The speed and strength model is
+    calibrated against real motion: open, permissively licensed mocap and sports-science data
+    (sprints, punches, throws, jumps; no AMASS or other non-commercial sets), plus video of real
+    animals for quadrupeds, birds and insects. A held-out test set checks it: real recorded motion
+    must come out clean (no false alarms) and the same motion played faster must be flagged. Each
+    character can be re-calibrated from its own reference motion (mocap or approved shots), so the
+    limits fit that performer, not an average.
+  - *Aliens and invented creatures*: nobody knows how fast they are, so their muscles have a
+    **physiology** setting (fibre speed, strength per size, endurance) with presets (human, big cat,
+    insect, bird, cartoon, "unknown"). "Unknown" turns speed warnings off and keeps only reach
+    (bones and ligaments still exist), or the director picks a preset or sets "twice as fast as a
+    big cat". Approving a shot can teach the creature its limits: marking flagged frames "this is
+    how fast it moves" raises that creature's limits so the warning stops for later shots.
+  - *Settings*: warnings on, quiet (marks only) or off per shot, a style slider from realistic to
+    cartoon (cartoon widens what counts as allowed, so stylised motion is not nagged), and limits
+    scale with the character (a big brute is strong and slow, a small creature quick and light).
+
+Gates if built: real recorded motion (permissive data, held out) < 2 % false alarms; the same motion
+played 1.5x faster flagged >= 90 %; "unknown" physiology and per-shot "off" give no speed warnings.
