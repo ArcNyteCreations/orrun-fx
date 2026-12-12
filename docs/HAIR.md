@@ -204,11 +204,38 @@ Sizes, from a 3,000-hair groom (17 points each): 2.4 MB as `.usda`, 0.65 MB as `
 
 ### H5: splat hair
 
-Strand-aligned 3D Gaussians from fibres (one or more per segment, long axis on the tangent,
-radii from `width`, opacity from coverage), a fibre shading model on splats (R, TT, TRT with
-melanin absorption), handed to Orrun Render through the shared look definitions, and drawn
-in the splat viewport. Gate against the H4 Cycles render of the same groom and lights: FLIP
-≤ 0.05 for a human head and a fur patch, and splat count and memory reported.
+**Direction (Tora, 12 December 2026):** final frames come from Orrun Render, so H4's Cycles path is a test
+yardstick, not the product. H5 is the product path, built in two parts with the renderer thread.
+
+**H5a, the fibre splat contract (built).** `export_hair_splats(node, path, start=None, end=None)` (MCP group
+`hair`, `hair/splats.py`) turns every fibre segment into one Gaussian:
+
+- centre = segment middle, local x axis = strand tangent, local z = the fibre normal (which way a ribbon faces);
+- `scales` = (half segment length, fibre radius, fibre radius), so a renderer can treat a hair row as an exact
+  **capsule**, which gives the offset `h` across the fibre that a hair BSDF needs;
+- `hair` (n, 5) per Gaussian = melanin, redness (pheomelanin share, the skin pigment model), longitudinal
+  roughness, azimuthal roughness, cuticle tilt in degrees. Defaults follow Principled Hair (0.3, 0.3, 2°), with
+  smoother whiskers, quills and spines. A NaN row means "not a hair": feather vanes and scales are flat Gaussians
+  (wide along the ribbon, thin through it) with an albedo until a ribbon BSDF exists;
+- `fibre` and `segment` per Gaussian, `ids` and `kinds` per fibre, so the renderer can tell fibres apart.
+
+Files: `.npz` (one frame; the renderer's tests load it without importing the app) or `.usda`/`.usdc`: a
+`ParticleField3DGaussianSplat` prim, the schema the character packages use, with `primvars:orrun:hair`
+(float, element size 5, -1 for "not a hair" because USD text has no NaN), `orrun:fibre`, `orrun:segment` and
+`splatchar:albedo`. A simulation writes positions, orientations and scales as time samples. Memory: 82 bytes per
+Gaussian (26 MB for 20,000 hairs of 16 segments). The renderer's fixture is `tests/data/hair/groom_small.npz`
+(400 hairs plus 24 feathers), rebuilt with `python -m orrunfx.hair.splats_fixture`.
+
+Gate: capsule ends equal the fibre points within 1 µm; frames orthonormal and right-handed; pigment equals the
+node; NPZ round trip exact; USD read back by usd-core within 1 µm; time samples per frame.
+
+**H5b, the hair BSDF in Orrun Render (renderer thread, next renderer phase after N2).** Agreed with the renderer
+thread: hair rows stay in the same Gaussian BVH, but the hit test for a hair row is an analytic ray-capsule
+intersection (exact `h`, hard edge); Gaussian falloff stays for far level-of-detail fur only. The BSDF starts
+from the near-field microfacet hair model of Huang et al. (EGSR 2022), energy conserving, IOR 1.55. Chiang 2016
+(Cycles' Principled Hair) is the yardstick only. Dense-fur multiple scattering in real time goes with the
+renderer's light caches (N3). Gates: a white-fibre furnace test within 0.5%, then a 20k-hair groom against the
+H4 Cycles render (FLIP and colour difference), with Gaussian count and memory reported.
 
 ### H6: creatures
 
