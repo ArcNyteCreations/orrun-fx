@@ -37,6 +37,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import native
+
 CLASSES = ("point", "vertex", "prim", "detail")
 GROUP_CLASSES = ("point", "vertex", "prim")
 TYPES = ("float", "int", "string")
@@ -142,16 +144,23 @@ class Geometry:
         return g
 
     def add_prims(self, polys, closed: bool | list[bool] = True) -> None:
-        polys = [np.asarray(p, dtype=np.int64).ravel() for p in polys]
+        if isinstance(polys, np.ndarray) and polys.ndim == 2:  # (m, k): every primitive has k corners
+            verts = np.ascontiguousarray(polys, dtype=np.int64).ravel()
+            sizes = np.full(len(polys), polys.shape[1], dtype=np.int64)
+        else:
+            polys = [np.asarray(p, dtype=np.int64).ravel() for p in polys]
+            sizes = np.array([len(p) for p in polys], dtype=np.int64)
+            verts = np.concatenate(polys) if polys else np.zeros(0, dtype=np.int64)
         n = self.count("point")
-        for p in polys:
-            if len(p) and (p.min() < 0 or p.max() >= n):
-                raise GeometryError(f"a primitive refers to point {int(p.max() if p.max() >= n else p.min())}, "
-                                    f"but there are {n} points")
-        sizes = np.array([len(p) for p in polys], dtype=np.int64)
+        if native.any_out_of_range(verts, n):  # one check over every vertex, not a loop per primitive
+            ends = np.cumsum(sizes)
+            first_bad = int(np.flatnonzero((verts < 0) | (verts >= n))[0])
+            k = int(np.searchsorted(ends, first_bad, side="right"))
+            p = verts[ends[k] - sizes[k]:ends[k]]
+            raise GeometryError(f"a primitive refers to point {int(p.max() if p.max() >= n else p.min())}, "
+                                f"but there are {n} points")
         start = self.prim_start[-1] + np.concatenate([[0], np.cumsum(sizes)])
-        verts = np.concatenate(polys) if polys else np.zeros(0, dtype=np.int64)
-        nv, npr = len(verts), len(polys)
+        nv, npr = len(verts), len(sizes)
         self.vertex_point = np.concatenate([self.vertex_point, verts])
         self.prim_start = np.concatenate([self.prim_start, start[1:]])
         flags = np.full(npr, closed, dtype=bool) if isinstance(closed, bool) else np.asarray(closed, dtype=bool)

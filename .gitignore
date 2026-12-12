@@ -15,3 +15,7 @@ coverage.xml
 tests/golden/_out/
 packaging/build/
 mutants/
+
+# compiled core build output (native/orrunfx-core)
+native/orrunfx-core/target/
+dist-native/
