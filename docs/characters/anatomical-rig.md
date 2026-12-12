@@ -308,28 +308,8 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
     its limit (A2b `margin`), and the reachable cone or arc is drawn around the joint while it is
     dragged, so the animator sees the room left before hitting it. Hovering names the cause in plain
     words ("hamstrings fully stretched, bend the knee for more", "forearm pressing on biceps").
-  - *Speed and strength*: from the keys, the engine works out what the muscles must deliver (A3:
-    joint speed, acceleration, torque, using the muscles' force-velocity curve, size and the body's
-    build). Frames where a limb moves faster or harder than those muscles can drive it are marked on
-    the timeline and on the Dope Sheet and Curves rows (amber = near the limit, red = past it), and the
-    ghost of that limb tints the same way. Hovering says it simply: "arm swings 40 % faster than this
-    character can"; a one-click fix offers to stretch the timing or ease the key, never forced.
-  - *Speed limits are measured, not guessed (Tora 2026-12-12).* The speed and strength model is
-    calibrated against real motion: open, permissively licensed mocap and sports-science data
-    (sprints, punches, throws, jumps; no AMASS or other non-commercial sets), plus video of real
-    animals for quadrupeds, birds and insects. A held-out test set checks it: real recorded motion
-    must come out clean (no false alarms) and the same motion played faster must be flagged. Each
-    character can be re-calibrated from its own reference motion (mocap or approved shots), so the
-    limits fit that performer, not an average.
-  - *Aliens and invented creatures*: nobody knows how fast they are, so their muscles have a
-    **physiology** setting (fibre speed, strength per size, endurance) with presets (human, big cat,
-    insect, bird, cartoon, "unknown"). "Unknown" turns speed warnings off and keeps only reach
-    (bones and ligaments still exist), or the director picks a preset or sets "twice as fast as a
-    big cat". Approving a shot can teach the creature its limits: marking flagged frames "this is
-    how fast it moves" raises that creature's limits so the warning stops for later shots.
-  - *Settings*: warnings on, quiet (marks only) or off per shot, a style slider from realistic to
-    cartoon (cartoon widens what counts as allowed, so stylised motion is not nagged), and limits
-    scale with the character (a big brute is strong and slow, a small creature quick and light).
+  - *Speed* is not part of this phase (Tora 2026-12-12: range of motion matters far more; speed is a
+    rabbit hole for fantasy, magic and aliens). See "Later, optional: speed warnings" at the end.
 - **Muscle channels**: every muscle's activation (A3's computed value plus an override) shows as a
   channel in the Dope Sheet and Curves editor, so an artist can key a clench by hand.
 - **Playblast**: play the shot at the chosen tier (crowd tier = no sim, real time) and write a
@@ -349,12 +329,6 @@ Gate A7:
 | Pose library: save, apply, blend, mirror | exact round trip (< 1e-6 rad) |
 | Apply a pose across two quadrupeds of different proportions | 0 limit violations |
 | Reach warning while dragging a control (colour plus cone), full human | < 2 ms extra per update |
-| Speed and strength check of a 240-frame shot, 50-joint character, CPU | < 200 ms, re-run on each key edit |
-| Too-fast test: a punch keyed in 2 frames versus 8 frames | 2-frame flagged red with a named muscle group, 8-frame clean |
-| Speed model on held-out real recorded motion (permissive data): false alarms | < 2 % of frames |
-| Same motion played 1.5x faster: flagged | >= 90 % of its fast moves |
-| "Unknown" physiology: speed warnings | none; reach warnings kept |
-| Teach-from-shot: frames marked as allowed, re-check | 0 warnings on those frames, others unchanged |
 | Warnings name the cause in plain words, with no units an animator has to know | 100 % |
 | Dope Sheet edits are single undo steps | 100 % |
 | USD bake opens in Blender 5.3 with the same skin positions | < 0.1 mm |
@@ -460,3 +434,36 @@ commercial use (no SMPL, SKEL, FLAME, AMASS or non-commercial sets).
 | Field strokes for anatomy | `src/orrunfx/fields/` (field nodes), `splatchar.model` |
 | Commands | `char_rig_*` (Engine methods in `src/orrunfx/character/commands.py`) |
 | Rig workspace, Pose panel, viewport controls, Dope Sheet, onion skins | `src/orrunfx/app/` |
+
+## Later, optional: speed warnings
+
+Parked (Tora 2026-12-12): useful for realistic shots, but magic, aliens and stylised motion make it
+a rabbit hole, and range of motion matters more. Only built if asked for later, and always off by
+default. Muscle activation (A3) still computes the effort a motion needs, because the muscle sim
+uses it; this phase would only show it to the animator. The idea, kept for then:
+
+  - *Speed and strength*: from the keys, the engine works out what the muscles must deliver (A3:
+    joint speed, acceleration, torque, using the muscles' force-velocity curve, size and the body's
+    build). Frames where a limb moves faster or harder than those muscles can drive it are marked on
+    the timeline and on the Dope Sheet and Curves rows (amber = near the limit, red = past it), and the
+    ghost of that limb tints the same way. Hovering says it simply: "arm swings 40 % faster than this
+    character can"; a one-click fix offers to stretch the timing or ease the key, never forced.
+  - *Speed limits are measured, not guessed (Tora 2026-12-12).* The speed and strength model is
+    calibrated against real motion: open, permissively licensed mocap and sports-science data
+    (sprints, punches, throws, jumps; no AMASS or other non-commercial sets), plus video of real
+    animals for quadrupeds, birds and insects. A held-out test set checks it: real recorded motion
+    must come out clean (no false alarms) and the same motion played faster must be flagged. Each
+    character can be re-calibrated from its own reference motion (mocap or approved shots), so the
+    limits fit that performer, not an average.
+  - *Aliens and invented creatures*: nobody knows how fast they are, so their muscles have a
+    **physiology** setting (fibre speed, strength per size, endurance) with presets (human, big cat,
+    insect, bird, cartoon, "unknown"). "Unknown" turns speed warnings off and keeps only reach
+    (bones and ligaments still exist), or the director picks a preset or sets "twice as fast as a
+    big cat". Approving a shot can teach the creature its limits: marking flagged frames "this is
+    how fast it moves" raises that creature's limits so the warning stops for later shots.
+  - *Settings*: warnings on, quiet (marks only) or off per shot, a style slider from realistic to
+    cartoon (cartoon widens what counts as allowed, so stylised motion is not nagged), and limits
+    scale with the character (a big brute is strong and slow, a small creature quick and light).
+
+Gates if built: real recorded motion (permissive data, held out) < 2 % false alarms; the same motion
+played 1.5x faster flagged >= 90 %; "unknown" physiology and per-shot "off" give no speed warnings.
