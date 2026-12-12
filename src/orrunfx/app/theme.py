@@ -50,6 +50,8 @@ TOKENS = {
     # solver colours (outliner icons, cache lanes, viewport)
     "solver.rigid": "#c9a7ff",
     "solver.fluid": "#4cc2ff",
+    "solver.cloth": "#f2b36b",
+    "solver.anim": "#b8c4d6",
     # character pipelines (orrun-fx): the Poly and Splat workspaces, their tabs, output cards and outliner rows
     "pipe.poly": "#5fd4b4",
     "pipe.splat": "#f59ac8",
@@ -74,6 +76,11 @@ TOKENS = {
     "node.back": "#1d1d1d",  # .back over the region colour
     "node.grid": "#2a2a2a",  # .grid, lifted for the dot grid
     "node.body": "#303030",  # node backdrop
+    "flag.display": "#4fa3ff",  # Houdini's blue display flag
+    "flag.template": "#e58ad9",  # Houdini's pink template flag (bypass uses state.warning, Houdini's yellow)
+    "axis.x": "#ff6b81",  # Blender's axis colours, lifted to read as text on dark headers
+    "axis.y": "#9be22d",
+    "axis.z": "#5aa9ff",
     "node.geometry": "#1d725e",  # .nodeclass_geometry: object nodes
     "node.attribute": "#1d2546",  # .nodeclass_attribute: colliders
     "node.filter": "#412b51",  # .nodeclass_filter: solvers
@@ -111,6 +118,8 @@ CONTRAST_PAIRS = [
     ("text.hi", "accent", 4.5), ("text", "bg.tab", 4.5), ("text.dim", "bg.tab", 4.5),
     ("border.focus", "bg.input", 3.0), ("accent", "bg.app", 3.0),
     ("text.link", "bg.card", 4.5), ("text.link", "bg.panel", 4.5), ("text", "bg.hover", 4.5),
+    ("axis.x", "bg.tab.active", 4.5), ("axis.y", "bg.tab.active", 4.5), ("axis.z", "bg.tab.active", 4.5),
+    ("flag.display", "node.body", 3.0), ("flag.template", "node.body", 3.0), ("state.warning", "node.body", 3.0),
 ]  # fmt: skip
 
 # Spacing follows a 4 px grid; every margin and gap in the app is one of these.

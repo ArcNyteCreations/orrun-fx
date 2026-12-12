@@ -718,29 +718,49 @@ class ZozoClothSolver:
                 target = target + shift  # ZOZO reads a one-point target as a move of the object's centre
             pin.move_to(target, float(ta), float(tb))
 
-    def _sheet_params(self, o, m: mats.SheetMaterial, h: float) -> None:
-        o.param.set("density", m.areal_density)
-        # StVK membrane, as in VBD: its stiffness is the material's (ZOZO's default Baraff-Witkin model
-        # reads young-mod as a softer stiffness: a strap then stretches about 2.5x as far under the same load)
-        o.param.set("model", "stvk")
-        o.param.set("young-mod", m.stretch / m.areal_density)
-        o.param.set("poiss-rat", min(m.poisson, 0.49))
+    @staticmethod
+    def _sheet_values(m: mats.SheetMaterial) -> dict[str, float]:
+        """ZOZO's numeric shell parameters for one fabric (checked)."""
         bend = BEND_SCALE * m.bend / m.areal_density
         su, sv = float(m.bend_weft_scale), float(m.bend_warp_scale)
         if su <= 0 or sv <= 0:
             raise ValueError(f"material {m.name!r}: bending scales must be positive")
-        # ZOZO adds directional stiffness on top of an isotropic part, along UV x (our u, weft) and y (v)
-        base = min(su, sv)
-        o.param.set("bend", bend * base)
-        if su != sv:
-            o.param.set("bend-warp", bend * (su - base)).set("bend-weft", bend * (sv - base))
         if not 0 < m.buckle_ratio <= 1 or m.buckle_curvature < 0:
             raise ValueError(f"material {m.name!r}: buckle_ratio must be in (0, 1] and buckle_curvature >= 0")
-        if m.buckle_ratio < 1:
-            if not has_buckling():
-                raise ValueError(f"material {m.name!r} buckles, which needs Orrun FX's own ZOZO build; reinstall ZOZO")
-            o.param.set("bend-buckle-ratio", m.buckle_ratio).set("bend-buckle-curvature", m.buckle_curvature)
-        o.param.set("friction", m.friction)
+        # ZOZO adds directional stiffness on top of an isotropic part, along UV x (our u, weft) and y (v)
+        base = min(su, sv)
+        # StVK membrane, as in VBD: its stiffness is the material's (ZOZO's default Baraff-Witkin model
+        # reads young-mod as a softer stiffness: a strap then stretches about 2.5x as far under the same load)
+        return {
+            "density": m.areal_density, "young-mod": m.stretch / m.areal_density, "poiss-rat": min(m.poisson, 0.49),
+            "bend": bend * base, "bend-warp": bend * (su - base), "bend-weft": bend * (sv - base),
+            "bend-buckle-ratio": m.buckle_ratio, "bend-buckle-curvature": m.buckle_curvature, "friction": m.friction,
+        }  # fmt: skip
+
+    def _sheet_params(self, o, m: mats.SheetMaterial, h: float, panels=None) -> None:
+        """Set a sheet's parameters from its fabric. ``panels``: (fabric, vertex mask) per panel, for a
+        garment that mixes fabrics: each parameter that differs is mapped across the panels (ZOZO's
+        spatial parameters, lerp(base, target, w) per element, every element lying in one panel)."""
+        fabrics = [m] if not panels else [f for f, _ in panels]
+        vals = [self._sheet_values(f) for f in fabrics]
+        if any(v["bend-buckle-ratio"] < 1 for v in vals) and not has_buckling():
+            name = next(f.name for f, v in zip(fabrics, vals, strict=True) if v["bend-buckle-ratio"] < 1)
+            raise ValueError(f"material {name!r} buckles, which needs Orrun FX's own ZOZO build; reinstall ZOZO")
+        o.param.set("model", "stvk")
+        for key in vals[0]:
+            col = np.array([v[key] for v in vals], float)
+            if key.startswith("bend-buckle") and np.all(col == vals[0][key]) and vals[0]["bend-buckle-ratio"] >= 1:
+                continue  # no buckling anywhere: leave ZOZO's defaults (an unpatched build lacks the keys)
+            if key in ("bend-warp", "bend-weft") and not np.any(col):
+                continue
+            lo, hi = float(col.min()), float(col.max())
+            o.param.set(key, lo)
+            if hi > lo:
+                n = len(panels[0][1])
+                w = np.zeros(n)
+                for (_, mask), v in zip(panels, col, strict=True):
+                    w[mask] = (v - lo) / (hi - lo)
+                o.set_param_spatial(key, w, hi)
         o.param.set("contact-gap", min(1.0e-3, 0.25 * h))
 
     def _stacked_garments(self, garments: list[Garment]) -> dict:
@@ -771,8 +791,8 @@ class ZozoClothSolver:
         if not np.all((shrink >= 0.3) & (shrink <= 1.5)):
             raise ValueError(f"garment {g.name!r}: shrink {shrink.tolist()} is outside 0.3 to 1.5")
         shrinks = bool(np.any(shrink != 1.0))
-        m0 = mats.sheet(g.panels[0].material)
-        needs_uv = shrinks or m0.bend_weft_scale != m0.bend_warp_scale
+        fabrics = [mats.sheet(p.material) for p in g.panels]
+        needs_uv = shrinks or any(f.bend_weft_scale != f.bend_warp_scale for f in fabrics)
         if g.pressure:
             if g.pressure < 0:
                 raise ValueError(f"garment {g.name!r}: pressure must not be negative")
@@ -796,9 +816,10 @@ class ZozoClothSolver:
             w = np.column_stack([np.ones(n), np.ones(n), np.zeros(n), np.zeros(n)])
             app.asset.add.stitch(f"{g.name}__seams", (ind.astype(np.int64), w))
         o = zs.add(g.name)
-        # one material per garment for now: the first panel's (per-panel materials need spatial params)
-        self._sheet_params(o, mats.sheet(g.panels[0].material), g.resolution)
-        o.param.set("stitch-stiffness", stitch_stiffness(mats.sheet(g.panels[0].material)))
+        # a fabric per panel: parameters that differ are mapped across the panels
+        panels = [(f, gm.vertex_panel == i) for i, f in enumerate(fabrics)]
+        self._sheet_params(o, fabrics[0], g.resolution, panels if len({f.name for f in fabrics}) > 1 else None)
+        o.param.set("stitch-stiffness", max(stitch_stiffness(f) for f in fabrics))
         if g.contact_offset:
             o.param.set("contact-offset", float(g.contact_offset))
         if g.pressure:
@@ -820,7 +841,7 @@ class ZozoClothSolver:
         if len(gm.seam_pairs):
             o.stitch(f"{g.name}__seams")
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
-        m0 = mats.sheet(g.panels[0].material)
+        m0 = max(fabrics, key=lambda f: f.stretch)  # the stiffest fabric reads tension and stretch
         self.objects[g.name] = {
             "kind": "garment", "start": start, "count": len(gm.positions), "triangles": gm.triangles,
             "flat": flat, "rest_uv": gm.rest, "edges": edges, "seam_pairs": gm.seam_pairs + start,

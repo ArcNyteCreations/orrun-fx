@@ -24,11 +24,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--spectral", action="store_true", help="four wavelengths per path (R2) instead of RGB")
     ap.add_argument("--space", default="srgb", choices=["srgb", "acescg"], help="colour space of the .npy and .exr")
     ap.add_argument("--exr", action="store_true", help="also write an OpenEXR file (float, with chromaticities)")
+    ap.add_argument("--passes", action="store_true",
+                    help="write a multilayer OpenEXR with Blender's passes and Cryptomatte for compositing")
+    ap.add_argument("--transparent", action="store_true", help="with --passes: transparent film (no sky, alpha)")
     ap.add_argument("--out", default="render")
     a = ap.parse_args(argv)
     scene = S.SCENES[a.scene]() if a.scene in S.SCENES else Scene.load(a.scene)
     if a.res:
         scene.camera.width = scene.camera.height = a.res
+    if a.passes:
+        from .aov import render_layers, write_blender_exr  # noqa: PLC0415
+
+        layers = render_layers(scene, a.spp, seed=a.seed, device=a.device, spectral=a.spectral, space=a.space,
+                               transparent=a.transparent)
+        out = Path(a.out)
+        write_blender_exr(out.with_suffix(".exr"), layers)
+        print(f"{len(layers.passes)} passes + Cryptomatte -> {out.with_suffix('.exr')}")
+        return 0
     r = Renderer(scene, device=a.device, spectral=a.spectral)
     r.render(a.spp, seed=a.seed)
     out = Path(a.out)

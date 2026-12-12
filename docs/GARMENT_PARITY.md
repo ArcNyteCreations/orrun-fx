@@ -14,9 +14,9 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 | MD feature | What it does | Orrun FX | Phase |
 | --- | --- | --- | --- |
-| Polygon, rectangle and circle pattern tools | Draw panels as outlines | **Built**: any polygon outline (`Panel.outline`). **Add**: drawing tools in a 2D pattern window | 2 (UI) |
-| Curves (Bézier / smooth curve points) on pattern edges | Curved necklines, armholes | **Built**: `Panel.curves` makes any outline edge a cubic Bézier; its points are spaced evenly along the curve, so it sews to straight or curved edges like any other. **Add**: curve editing in the 2D pattern window | 2 |
-| Edit points, edit curvature, edit segment length | Precise pattern edits, numeric input | **Add**: point and segment editing with numeric fields, measurements and snapping | 2 (UI) |
+| Polygon, rectangle and circle pattern tools | Draw panels as outlines | **Built**: any polygon outline (`Panel.outline`), and Rectangle, Ellipse and Polygon tools in the 2D pattern window (Cloth workspace; `add_panel`) | 2 (UI) |
+| Curves (Bézier / smooth curve points) on pattern edges | Curved necklines, armholes | **Built**: `Panel.curves` makes any outline edge a cubic Bézier; its points are spaced evenly along the curve, so it sews to straight or curved edges like any other. **Built**: curve editing in the 2D pattern window (Curve tool and handles; `bend_edge`, `set_edge_curve`) | 2 |
+| Edit points, edit curvature, edit segment length | Precise pattern edits, numeric input | **Built**: drag, add and delete points in the 2D pattern window, edge lengths on click, numeric `set_pattern_point`; every seam, dart and pin follows renumbered edges. **Add**: numeric fields in the window, snapping, segment length entry | 2 (UI) |
 | Internal lines, internal shapes, holes | Fold lines, pockets, cut-outs inside a panel | **Built** in part: square holes punched through any panel (`Panel.holes`, graded mesh round each; belts use them for the buckle's prong). **Add**: internal lines as mesh-conforming edges (for folds, pleats, topstitch), holes of any outline | 2 |
 | Darts | Shaping by taking in a wedge | **Built**: `Panel.darts` (edge, at, width, depth) cut a wedge into a straight edge and sew its legs shut while sewing, so a flat panel takes a curve; the edge keeps its number and its point count, so seams to it are unchanged (both backends). `Panel.inner_darts` (u, v, width, length) are diamond darts inside a panel, sewn shut side to side. **Add**: darts on curved edges, slanted inner darts | 2 |
 | Symmetric patterns and unfold | Edit one side, mirror the other | **Add**: linked symmetric panels | 2 |
@@ -52,7 +52,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 | MD feature | What it does | Orrun FX | Phase |
 | --- | --- | --- | --- |
-| Fabric presets (cotton, denim, silk, leather and more) | Starting points for common fabrics | **Built**: material library with SI units per area, `list_materials` | 2 |
+| Fabric presets (cotton, denim, silk, leather and more) | Starting points for common fabrics | **Built**: material library with SI units per area, `list_materials`; a fabric per panel in one garment on both backends (ZOZO maps stretch, bending, grain bending, weight, friction and buckling per panel) | 2 |
 | Stretch weft / warp, shear | Anisotropic in-plane stiffness | **Add**: anisotropic membrane (separate weft, warp and shear), with grain direction per panel. Newton's Style3D solver supports this; VBD needs an anisotropic energy | 2 |
 | Bending weft / warp / bias | Anisotropic bending | **Built** for weft and warp on ZOZO: `SheetMaterial.bend_weft_scale / bend_warp_scale` (the pattern's u is the weft); a flap droops less along its stiff grain, and the same both ways when even (`tests/cloth/test_grain.py`). **Add**: bias, and a grain angle per panel | 2 |
 | Buckling ratio and buckling stiffness | Softer bending once fabric starts to fold, for fine wrinkles | **Built** (ZOZO, Orrun FX's own build): `SheetMaterial.buckle_ratio` and `buckle_curvature`; past that curvature a fold bends on at that share of the stiffness (a strip buckled from the start sags exactly like one that much softer). **Add**: calibrated defaults per fabric | 2 |
@@ -126,7 +126,7 @@ MD has no way to turn words or a picture into a garment. We add one, approved by
 
 ## Top gaps to build next (in order)
 
-1. Per-panel materials in ZOZO, and outfit belts threaded through their buckle frames (straps already slide through buckles on ZOZO).
+1. Outfit belts threaded through their buckle frames (straps already slide through buckles on ZOZO). Per-panel fabrics on ZOZO are built.
 2. Mesh colliders and animated characters (FBX / USD / Alembic), plus mesh hardware import.
 3. Anisotropic fabric (weft, warp, shear, bias) with grain direction, plus buckling for fine wrinkles.
 4. Curved outlines, internal lines (folds, darts, pleats), seam types and welding.

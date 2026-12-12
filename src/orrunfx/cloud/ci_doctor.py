@@ -53,10 +53,11 @@ from typing import Any, Callable, Iterable
 GITHUB_API = "https://api.github.com"
 # Workflows the doctor looks after. sound-reference and look-test are long by design and started by hand.
 WATCHED = ("tests", "windows-app", "ui-stress", "gpu-tests", "components", "gpu-image", "mutation")
-RETRYABLE = ("tests", "windows-app", "ui-stress", "gpu-tests", "components", "gpu-image")
+RETRYABLE = ("tests", "windows-app", "ui-stress", "gpu-tests", "components", "gpu-image",
+             "pyro-look", "pod-crash-gate", "renderer-bench", "neural-cloth")
 # Workflows whose runner label includes the attempt number (a fresh pod per attempt): re-run them whole,
 # or the test job would wait for a pod that the skipped start job never made.
-RERUN_WHOLE = ("gpu-tests", "look-test")
+RERUN_WHOLE = ("gpu-tests", "look-test", "pyro-look", "pod-crash-gate", "renderer-bench", "neural-cloth")
 OVERDUE_FACTOR = 2.5
 OVERDUE_MIN_EXTRA = 20.0  # minutes over the median before a job counts as stuck
 OVERDUE_DEFAULT = 90.0  # minutes, for a job with no successful history yet
@@ -79,7 +80,9 @@ NIGHTLY_MAX_AGE_H = 26.0
 HEALTH_ISSUE = "CI health"
 CRASH_EXIT = re.compile(r"exit code (137|139|134|143|-1073741819|3221225477)\b")
 LOST_RUNNER = re.compile(r"runner has received a shutdown signal|lost communication with the server|"
-                         r"The operation was canceled|runner .* did not connect|No space left on device", re.I)
+                         r"The operation was canceled|runner .* did not connect|No space left on device|"
+                         # a rented pod with a broken GPU (nvidia-smi looks fine; Warp can't open the device)
+                         r"CUDA error 999|Invalid device identifier: cuda", re.I)
 # Steps that set the machine up rather than test our code: their failure is the outside world's fault.
 INFRA_STEP = re.compile(r"set up|checkout|setup-python|setup-uv|install|system librar|apt|fetch|download|cache|"
                         r"start|wait-runner|runner|pod|curl|docker|login|nvidia-smi|python \d", re.I)

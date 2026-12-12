@@ -25,6 +25,7 @@ from PySide6.QtGui import QColor, QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import character_view as CV
+from . import cloth_view as ClothV
 from . import geo_overlay as O
 from .gl_film import FilmPipeline, light_radius
 from .theme import TOKENS
@@ -418,6 +419,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._draw_pieces(film.light_vp, eye, None, prog=prog)
             self._draw_sheets(film.light_vp, eye, None, prog=prog)
         self._draw_characters(film.light_vp, eye, None, mesh_what, prog=prog, surfels=False)
+        self._draw_cloth(film.light_vp, eye, None, prog=prog)
         self._draw_overlay_faces(film.light_vp, eye, None, prog=prog)
         if count:
             film.shadow_spheres(self.vao_parts, count, pradius)
@@ -439,6 +441,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._draw_sheets(film.vp, eye, None, prog=lit)
         lit = film.lit_program(eye, rough=0.6)
         self._draw_characters(film.vp, eye, None, what, prog=lit)
+        lit = film.lit_program(eye, rough=0.8)  # cloth: a soft, matte sheen
+        self._draw_cloth(film.vp, eye, None, prog=lit)
         self._draw_overlay_faces(film.vp, eye, None, prog=film.lit_program(eye, rough=0.5))
         # 3. the liquid surface, then the near glass
         film.fluid(self.vao_parts, count, pradius, near, far)
@@ -489,6 +493,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if self.show_bodies:
             self._draw_sheets(vp, eye, light)
         self._draw_characters(vp, eye, light, what)
+        self._draw_cloth(vp, eye, light)
         self._vp, self._view_px = vp, (w * self.devicePixelRatioF(), h * self.devicePixelRatioF())
         self._draw_overlay_faces(vp, eye, light)
 
@@ -513,6 +518,43 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._draw_selection(vp)
         self._draw_overlay_lines(vp)
         GL.glDisable(GL.GL_BLEND)
+
+    def _draw_cloth(self, vp, eye, light, prog=None):
+        """Garments panel by panel in their fabric's colour, lit from whichever side faces you.
+
+        ``prog``: the film's shadow or lit program; None for the plain mesh shader (all three are two-sided)."""
+        cloth = self.cloth()
+        if not cloth:
+            return
+        p = prog or self.p_mesh
+        GL.glUseProgram(p)
+        self._mat(p, "viewProj", vp)
+        self._mat(p, "model", np.eye(4))
+        GL.glUniform3f(self._u(p, "eye"), *eye)
+        if light is not None:
+            GL.glUniform3f(self._u(p, "light"), *light)
+        GL.glBindVertexArray(self.vao_char)
+        for name, c in cloth.items():
+            pts = np.ascontiguousarray(c["points"], np.float32)
+            key = id(c["points"])
+            cached = self._normals_cache.get("cloth:" + name)
+            if cached is None or cached[0] != key:
+                cached = (key, CV.vertex_normals(pts, c["triangles"]))
+                self._normals_cache["cloth:" + name] = cached
+            for loc, data in ((0, pts), (1, cached[1])):
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
+                GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
+            for panel, fabric, ids in c["panels"]:
+                tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
+                if not tris.size:
+                    continue
+                GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
+                GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, tris.nbytes, tris, GL.GL_STREAM_DRAW)
+                base = ClothV.shade_rgb(fabric)
+                if self.cloth_highlight == (name, panel) or (name == self.selected and not panel):
+                    base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
+                GL.glUniform3f(self._u(p, "base"), *base)
+                GL.glDrawElements(GL.GL_TRIANGLES, tris.size, GL.GL_UNSIGNED_INT, None)
 
     def _draw_characters(self, vp, eye, light, what, prog=None, surfels=True):
         chars = self.characters()
