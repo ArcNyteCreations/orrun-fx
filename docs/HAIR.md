@@ -174,10 +174,33 @@ falloff) come with the Groom workspace.
 
 ### H4: Cycles fallback
 
-Fibres out as USD BasisCurves (width, `kind`, melanin), and into Blender with Principled Hair
-BSDF (Chiang) via `orrunfx-blender`. Flat kinds become ribbon meshes (feathers, scales).
-Gate: the export loads in Blender 5.3 and renders; curve count, widths and melanin match
-the groom exactly.
+Built. `export_hair(node, path, start=None, end=None)` (MCP group `hair`) writes a node's fibres to USD
+(`hair/usd.py`, plain text; `.usdc` with usd-core):
+
+- Round fibres become one `BasisCurves`: cubic Catmull-Rom, `wrap = "pinned"` so every curve runs through its
+  root and tip, and `widths` per point (diameters, 2 × the fibre radius). Each curve carries `melanin`,
+  `melanin_redness`, `kind_index` (into `customData.kinds`) and `displayColor`.
+- Flat kinds become a `Mesh` of ribbons facing off the skin (`hair/usd.py` `ribbon_width`). A feather vane
+  starts past a bare quill and narrows to the tip; a scale is broad with a rounded tip.
+- A simulated groom (Fibre Solver) is written as time samples over `start..end`.
+
+`orrunfx-blender groom.usda` imports it with Blender's USD importer. Curves become Blender hair curves, with
+the primvars kept as curve attributes. The curves get **Principled Hair (Chiang, melanin parametrization)**,
+with Melanin and Melanin Redness read from each curve's attributes and a little random colour. Ribbons get a
+Principled BSDF coloured from `displayColor`. A groom on its own is framed by its bounds, with no glass tank.
+
+Gate:
+- the export matches the groom exactly: counts, points within 1 µm, widths and melanin;
+- a feather ribbon has zero width at the quill and full kind width mid-vane;
+- a simulated groom writes time samples equal to the solver's frames;
+- in Blender 5.3 (bpy, CI job "Blender render"), every curve, point (within 10 µm), radius and melanin value
+  comes through;
+- the material is Principled Hair Chiang with both pigment sockets linked;
+- ribbons are not dressed as boxes;
+- the animated curves match frame 2;
+- a frame renders in Cycles.
+
+Sizes, from a 3,000-hair groom (17 points each): 2.4 MB as `.usda`, 0.65 MB as `.usdc`.
 
 ### H5: splat hair
 

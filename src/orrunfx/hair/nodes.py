@@ -16,6 +16,7 @@ from ..core.params import ParamSpec
 from .field import GroomField, MeshSurface, Stroke
 from .grow import Roots, finish, grow_paths, scatter_roots
 from .kinds import KINDS
+from .pigment import preview_colour
 from .strands import Strands
 
 MAX_ROOTS = 2_000_000  # stored fibres; film-density fur is made at render time (phase H8)
@@ -147,17 +148,6 @@ def _root_brushes(strokes: list[Stroke], roots: Roots, kind_lift: float, kind_vo
             lift[sel] = np.clip(lift[sel] + 50.0 * w, 0.0, 85.0)
             volume[sel] = np.maximum(volume[sel] * (1.0 + 2.0 * w), 0.0) + 0.01 * np.clip(w, 0.0, None)
     return keep, scale, (lift if puffed else None), (volume if puffed else None), (clumps if clumped else None)
-
-
-def preview_colour(melanin: float, redness: float, u: np.ndarray) -> np.ndarray:
-    """A viewport colour per point from pigment, the way Principled Hair reads melanin and redness (Cycles'
-    melanin to absorption mapping), lightened a little toward the tip."""
-    qty = -np.log(max(1.0 - melanin, 1e-4))
-    eu, pheo = qty * (1.0 - redness), qty * redness
-    sigma = eu * np.array([0.506, 0.841, 1.653]) + pheo * np.array([0.343, 0.733, 1.924])
-    base = np.exp(-sigma * 4.0)  # many fibres deep: darker than one fibre
-    tip = 1.0 + 0.25 * np.asarray(u)[:, None]
-    return np.clip(base[None, :] * tip, 0.0, 1.0)
 
 
 @node("groom_strokes", "Groom Strokes", "hair", "hair", outputs=[Socket("strokes", "geometry")],

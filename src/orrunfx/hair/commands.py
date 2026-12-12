@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hair commands of the command API (MCP group ``hair``): add and clear groom strokes.
+"""Hair commands of the command API (MCP group ``hair``): add and clear groom strokes, export fibres as USD.
 
 The viewport's Groom brush sends exactly these, so a person and an agent groom the same way, and every
 stroke is one undo step. Strokes live on a Groom Strokes node as data (brush, radius, strength, points),
@@ -12,7 +12,7 @@ import json
 
 import numpy as np
 
-HAIR_COMMANDS = ("groom_stroke", "groom_clear")
+HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair")
 
 
 def _err(msg: str):
@@ -75,3 +75,41 @@ class HairCommands:
         self._strokes_node(node)
         self.set_node_param(node, "strokes", "[]")
         return {"node": node, "strokes": 0}
+
+    def export_hair(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
+        """Write a node's fibres (Groom Fibres, Fibre Solver...) to USD for Cycles: round fibres as BasisCurves
+        with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
+        .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
+        one as time samples. Render it with orrunfx-blender."""
+        from ..core.commands import _path
+        from .strands import Strands
+        from .usd import write_hair_usda
+
+        g = self.scene.graph
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        if (start is None) != (end is None):
+            raise _err("give both start and end, or neither")
+        frames = [0] if start is None else list(range(int(start), int(end) + 1))
+        if not frames:
+            raise _err(f"end ({end}) is before start ({start})")
+        if len(frames) > 10_000:
+            raise _err("at most 10,000 frames per export")
+        out = []
+        for f in frames:
+            try:
+                st = Strands.from_geometry(self.geometry(node, frame=float(f)))
+            except (KeyError, ValueError) as e:
+                raise _err(f"node {node!r} does not output fibres ({e})") from None
+            if not len(st):
+                raise _err(f"node {node!r} has no fibres at frame {f}")
+            out.append((float(f), st))
+        p = _path(path)
+        if p.suffix not in (".usda", ".usdc"):
+            raise _err(f"path must end in .usda or .usdc, got {p.name!r}")
+        try:
+            return write_hair_usda(p, out, name=node, fps=float(self.scene.settings.fps))
+        except ValueError as e:
+            raise _err(str(e)) from None
+        except OSError as e:
+            raise _err(f"could not write {p}: {e.strerror or e}") from None
