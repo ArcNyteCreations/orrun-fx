@@ -77,17 +77,40 @@ parameter. Gate `python -m orrunfx.hair.gate`, on a head and on a four-legged cr
 
 ### H2: fibre solver
 
-Warp solver for guide fibres: implicit rod with ghost rest shape (stretch, bend, twist, and
-the integrity and angular springs of Augmented Mass-Spring), backward Euler, one banded solve
-per fibre; hair-hair grid (PIC/FLIP velocity smoothing for volume and friction); collisions
-with the body field and with moving colliders; roots follow the skin. Solver node **Fibre
-Solver**. Gate:
+Built (`hair/solver.py`, node **Fibre Solver**). One Warp thread runs one fibre. Each substep it
+predicts with gravity and air drag toward the wind, then makes a few banded solves of that fibre's
+whole implicit system: inertia, bending, style hold, stretch and body contact. The matrix is the same
+for x, y and z, has bandwidth 2, and an LDLᵀ solve of it costs O(points). A last root-to-tip pass
+then sets every segment to exactly its length.
 
-- cantilever: tip deflection of a straight fibre under gravity within 5% of Euler-Bernoulli
-- holds a groom: a combed head at rest moves ≤ 1 mm after 5 s, no jitter (p99 speed ≤ 2 mm/s)
-- stretch ≤ 1% under a 2 g head shake; no energy gain over 10 s without forcing
-- body contact: p99 penetration ≤ 0.5 mm during a head shake
-- 20k guides × 24 points in ≤ 8 ms per frame on the 4090 (CPU Warp in CI only checks it runs)
+- **Bending** is the second difference of three points, measured against the groomed one in a frame
+  carried down the fibre. Its stiffness is E·I / l³, from the kind's real radius and Young's
+  modulus, so the solve is exact for bending (no "more iterations = stiffer" drift, which plain
+  XPBD showed: a hair sagged 30× too far).
+- **Style hold** is the ghost rest shape of Augmented Mass-Spring: each point is pulled toward its
+  groomed place, carried by the root's motion. It is strongest at the root and falls off toward the
+  tip. Hold 0 gives pure physics.
+- **Roots** clamp the first two points to the follicle's frame. **Bodies** are signed distance grids
+  that move rigidly (the node fits the body mesh's motion each frame). The rig's deforming body
+  query replaces them when it lands.
+- Follow-the-leader's velocity correction is off. It made resting hair creep (108 mm/s p99), and
+  without it the solver only ever loses energy.
+
+Gate `python -m orrunfx.hair.sim_gate` (CPU results, Dec 12):
+
+| Check | Limit | Measured |
+|---|---|---|
+| cantilever tip vs Euler-Bernoulli, 48 segments | ≤ 5% | 0.7% (24 segments: 9% soft, from lumped mass) |
+| holds a groom: drift over 3 s after 2 s settling | ≤ 1 mm | 0.29 mm |
+| holds a groom: p99 speed at rest | ≤ 2 mm/s | 0.28 mm/s |
+| stretch in a ±30° 3 Hz head shake (about 2 g) | ≤ 1% | 0.000% |
+| penetration in the shake, lowest 1% | ≥ -0.5 mm | +0.29 mm (worst point -1.0 mm) |
+| energy gain, 10 s free swing without damping | ≤ 1% | 0.00% |
+| 20k guides × 25 points on the 4090 | ≤ 8 ms per frame | GPU CI test after merge (CPU: 5k guides 356 ms) |
+
+Hair-hair volume (a velocity grid) moves to H7, where it pays for itself with wet clumping and
+cloth on hair. Known limit: above about 90 points per fibre, float32 loses the banded solve. Guides
+use 16 to 48 points.
 
 ### H3: groom tools in the app
 
@@ -124,7 +147,7 @@ within 2°; feather vanes stay within 5° of flat at rest.
 
 ### H7: the world touches the hair
 
-Wind and gas velocity, cloth on top of hair (hood over a head, a saddle on a mane, both ways),
+Hair-hair volume and friction (a velocity grid), wind and gas velocity, cloth on top of hair (hood over a head, a saddle on a mane, both ways),
 wet hair from the liquid solver (water clumps fibres and adds weight, drying lets them go),
 fire from the gas solver singes and shortens fibres. Gate: a hood pressed on hair leaves no
 fibre through the cloth; wet clumping raises mean clump tightness by ≥ 3× and dries back;

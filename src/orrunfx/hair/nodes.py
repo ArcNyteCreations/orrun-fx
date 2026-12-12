@@ -16,6 +16,7 @@ from ..core.params import ParamSpec
 from .field import GroomField, MeshSurface, Stroke
 from .grow import Roots, grow, scatter_roots
 from .kinds import KINDS
+from .strands import Strands
 
 MAX_ROOTS = 2_000_000  # stored fibres; film-density fur is made at render time (phase H8)
 MAX_POINTS = 40_000_000
@@ -166,3 +167,119 @@ def _groom_fibres(ctx, inputs, p):
               clump_size=int(p["clump_size"]), clump=float(p["clump"]), curl_radius=float(p["curl_radius"]),
               curl_turns=float(p["curl_turns"]), frizz=float(p["frizz"]), seed=int(p["seed"]))
     return {"fibres": st.to_geometry()}
+
+
+# -- simulation ------------------------------------------------------------------------------------------
+_SIM_CACHE: dict = {}  # node id -> _SimState (one live simulation per node)
+SIM_CACHE_BYTES = 512 * 1024 * 1024  # frames kept per node for scrubbing back
+
+
+class _SimState:
+    def __init__(self, key, solver, body_rest, start):
+        self.key, self.solver, self.body_rest, self.start = key, solver, body_rest, start
+        self.frame = start
+        self.frames: dict[int, np.ndarray] = {start: solver.x.numpy().copy()}
+
+    def keep(self, f: int) -> None:
+        a = self.solver.x.numpy().copy()
+        if (len(self.frames) + 1) * a.nbytes <= SIM_CACHE_BYTES:
+            self.frames[f] = a
+
+
+def _fingerprint(g: Geometry | None) -> str:
+    import hashlib
+
+    if g is None:
+        return "-"
+    h = hashlib.sha1(np.ascontiguousarray(g.P, np.float64).tobytes())
+    h.update(np.ascontiguousarray(g.prim_start).tobytes())
+    return h.hexdigest()
+
+
+def _rigid_fit(rest: np.ndarray, now: np.ndarray):
+    """Rotation (x, y, z, w) and translation that best carry ``rest`` points onto ``now`` (Kabsch)."""
+    from scipy.spatial.transform import Rotation
+
+    a, b = rest.mean(0), now.mean(0)
+    H = (rest - a).T @ (now - b)
+    U, _, Vt = np.linalg.svd(H)
+    D = np.diag([1.0, 1.0, np.sign(np.linalg.det(Vt.T @ U.T))])
+    Rm = Vt.T @ D @ U.T
+    return Rotation.from_matrix(Rm).as_quat(), b - Rm @ a
+
+
+@node("hair_sim", "Fibre Solver", "hair", "hair",
+      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[Socket("fibres", "geometry")], time_dependent=True,
+      params={"start": ParamSpec("Start frame", "", 0, 10**6, 0, 240, 1, 0, integer=True,
+                                 help="The groom is the rest state at this frame"),
+              "hold": ParamSpec("Hold", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+                                help="How strongly fibres keep their groom (0 = pure physics)"),
+              "stiffness": ParamSpec("Stiffness", "x", 0.01, 100.0, 0.1, 10.0, 0.1,
+                                     help="Multiplies the material's real stiffness (Young's modulus)"),
+              "damping": ParamSpec("Damping", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1),
+              "drag": ParamSpec("Air drag", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1, help="Pull toward the wind"),
+              "wind": ParamSpec("Wind", "m/s", -100.0, 100.0, -10.0, 10.0, 0.1, vector=True),
+              "gravity": ParamSpec("Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, vector=True),
+              "friction": ParamSpec("Body friction", "", 0.0, 1.0, 0.0, 1.0, 0.05),
+              "substeps": ParamSpec("Substeps", "per frame", 1, 64, 1, 32, 1, 0, integer=True),
+              "iterations": ParamSpec("Iterations", "per substep", 1, 32, 1, 16, 1, 0, integer=True),
+              "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
+                                 help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
+      defaults={"start": 0, "hold": 1.0, "stiffness": 1.0, "damping": 1.0, "drag": 2.0, "wind": (0.0, 0.0, 0.0),
+                "gravity": (0.0, 0.0, -9.81), "friction": 0.3, "substeps": 8, "iterations": 4, "voxel": 0.0})
+def _hair_sim(ctx, inputs, p):
+    """Simulates guide fibres from the start frame on: they bend like their material, hold their groom,
+    never stretch, and rest on and slide over the body (wired into "body"; it may move, and its rigid
+    motion carries the fibres' roots). Frames are kept for scrubbing back. 2k to 20k guides is the
+    intended size; film-density fur is made from guides at render time."""
+    from .solver import FibreParams, FibreSolver, SdfGrid
+
+    fib = _need(inputs, ctx, "fibres")
+    body = inputs.get("body")
+    frame = round(ctx.frame)
+    start = int(p["start"])
+    if frame <= start or fib.count("prim") == 0:
+        return {"fibres": fib}
+    st = Strands.from_geometry(fib)
+    if st.uniform() is None or st.uniform() < 3:
+        raise GraphError(f"node {ctx.node_id!r}: every fibre needs the same number of points (at least 3)")
+    params = FibreParams(gravity=tuple(p["gravity"]), wind=tuple(p["wind"]), drag=float(p["drag"]),
+                         damping=float(p["damping"]), hold=float(p["hold"]), substeps=int(p["substeps"]),
+                         iterations=int(p["iterations"]), friction=float(p["friction"]),
+                         youngs_scale=float(p["stiffness"]))
+    key = (tuple(sorted((k, str(v)) for k, v in p.items())), _fingerprint(fib), _fingerprint(body))
+    state = _SIM_CACHE.get(ctx.node_id)
+    if state is None or state.key != key or (frame < state.frame and frame not in state.frames):
+        grid, rest = None, None
+        if body is not None:
+            tris = _skin(ctx, body)
+            lo, hi = body.P.min(0), body.P.max(0)
+            size = float(np.max(hi - lo))
+            vox = float(p["voxel"]) or max(size / 160.0, 0.002)
+            pad = 0.1 * size + 4 * vox
+            grid = SdfGrid.from_surface(MeshSurface(body.P, tris), lo - pad, hi + pad, vox)
+            rest = body.P.copy()
+        state = _SimState(key, FibreSolver(st, params, body=grid), rest, start)
+        _SIM_CACHE[ctx.node_id] = state
+    if frame in state.frames and frame <= state.frame:
+        out = Strands(state.frames[frame].astype(np.float32), st.counts, st.width, st.normal, st.kind, st.root_tri,
+                      st.root_uvw, st.ids, st.prim_extra, st.point_extra)
+        return {"fibres": out.to_geometry()}
+    if frame - state.frame > 10_000:
+        raise GraphError(f"node {ctx.node_id!r}: {frame - state.frame} frames to simulate at once is too many")
+    fps = ctx.fps
+    s = state.solver
+    for f in range(state.frame + 1, frame + 1):
+        # the graph hands over this frame's upstream; frames skipped while scrubbing forward use it too
+        roots = st.grid()[:, 0]
+        rot = None
+        if body is not None and state.body_rest is not None:
+            q, t = _rigid_fit(state.body_rest, body.P)
+            s.set_body(t, q)
+            rot = np.tile(q, (s.S, 1))
+        s.set_roots(roots, rot)
+        s.step(1.0 / fps)
+        state.frame = f
+        state.keep(f)
+    return {"fibres": s.strands(st).to_geometry()}
