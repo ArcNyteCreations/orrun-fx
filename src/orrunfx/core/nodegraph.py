@@ -895,6 +895,8 @@ class Graph:
     def _free_spot(self, t: NodeType) -> list[float]:
         x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
              "output": 520.0}.get(t.category, 130.0)
+        if t.category == "field" and t.inputs:  # field operations after the shapes, meshing after them
+            x = 260.0 if any(o.type == "geometry" for o in t.outputs) else 130.0
         ys = [n["pos"][1] for n in self.nodes.values() if abs(n["pos"][0] - x) < 100.0]
         return [x, max(ys) + (110.0 if t.category == "solver" else 62.0) if ys else 0.0]
 
