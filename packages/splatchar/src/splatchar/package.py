@@ -33,7 +33,7 @@ import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel, UsdVol, Vt
 
 from . import conventions as C
-from .anatomy import BODY_PLANS, Dof, FatLayer, JointSpec, Muscle, Organ, frustum_volume
+from .anatomy import BODY_PLANS, Dof, FatLayer, JointSpec, Ligament, Muscle, Organ, frustum_volume
 from .sheet import SheetSplats, SkinSheet
 from .skeleton import Skeleton, prim_name
 from .splats import SplatSet, rest_world
@@ -66,6 +66,7 @@ class Character:
     body_plan: str = "human"  # human: checked against population data; creature: structural rules only
     sheet: SkinSheet | None = None  # v0.2 field-riding skin particles (needed by sheet-bound splats)
     organs: list[Organ] = field(default_factory=list)  # soft volumes under the muscles
+    ligaments: list[Ligament] = field(default_factory=list)  # passive bands that set joint limits
     fat_layer: FatLayer | None = None  # fat over the field body; None = the default layer
     muscle_segments: int = 10  # round cones per muscle in the field
     muscle_tolerance: float = 0.0  # metres; > 0: as few cones per muscle as keep its shape within this (background LOD)
@@ -272,6 +273,8 @@ def _write_anatomy(ch: Character, path: Path):
             _custom(prim, f"{a}:group", T, m.group)
         if m.tendon_fraction:
             _custom(prim, f"{a}:tendonFraction", F, float(m.tendon_fraction))
+        if m.fibre_fraction is not None:
+            _custom(prim, f"{a}:fibreFraction", F, float(m.fibre_fraction))
         if m.via:
             _custom(prim, f"{a}:viaJoints", Sdf.ValueTypeNames.TokenArray, Vt.TokenArray([paths[j] for j, _ in m.via]))
             _custom(
@@ -292,6 +295,31 @@ def _write_anatomy(ch: Character, path: Path):
         _custom(prim, f"{a}:density", F, float(o.density))
         _custom(prim, f"{a}:softness", F, float(o.softness))
         _custom(prim, f"{a}:blendRadius", F, float(o.blend_radius))
+    for li in ch.ligaments:
+        for j in (li.joint_a, li.joint_b, *(j for j, _ in li.via)):
+            if j not in paths:
+                raise ValueError(f"ligament {li.name!r} on unknown joint {j!r}")
+        if not st.GetPrimAtPath(f"/{ch.root}/{C.ANATOMY}/{C.LIGAMENTS}"):
+            UsdGeom.Scope.Define(st, f"/{ch.root}/{C.ANATOMY}/{C.LIGAMENTS}")
+        prim = st.DefinePrim(f"/{ch.root}/{C.ANATOMY}/{C.LIGAMENTS}/{prim_name(li.name)}", "Scope")
+        a = f"{C.NS}:ligament"
+        _custom(prim, f"{a}:name", S, li.name)
+        _custom(prim, f"{a}:jointA", T, paths[li.joint_a])
+        _custom(prim, f"{a}:jointB", T, paths[li.joint_b])
+        _custom(prim, f"{a}:offsetA", Sdf.ValueTypeNames.Float3, Gf.Vec3f(*li.offset_a))
+        _custom(prim, f"{a}:offsetB", Sdf.ValueTypeNames.Float3, Gf.Vec3f(*li.offset_b))
+        _custom(prim, f"{a}:slack", F, float(li.slack))
+        _custom(prim, f"{a}:give", F, float(li.give))
+        _custom(prim, f"{a}:stiffness", F, float(li.stiffness))
+        _custom(prim, f"{a}:kind", T, li.kind)
+        if li.via:
+            _custom(prim, f"{a}:viaJoints", Sdf.ValueTypeNames.TokenArray, Vt.TokenArray([paths[j] for j, _ in li.via]))
+            _custom(
+                prim,
+                f"{a}:viaOffsets",
+                Sdf.ValueTypeNames.Float3Array,
+                Vt.Vec3fArray([Gf.Vec3f(*o) for _, o in li.via]),
+            )
     if ch.fat_layer is not None:
         fl = ch.fat_layer
         prim = st.DefinePrim(f"/{ch.root}/{C.ANATOMY}/{C.FAT}", "Scope")
@@ -516,7 +544,7 @@ def publish(
     layers = ["geo", "rig"]
     _write_geo(ch, tmp / "geo.usda")
     _write_rig(ch, tmp / "rig.usda")
-    if ch.muscles or ch.joint_specs or ch.organs or ch.fat_layer or ch.body.fat_thickness is not None:
+    if ch.muscles or ch.joint_specs or ch.organs or ch.ligaments or ch.fat_layer or ch.body.fat_thickness is not None:
         _write_anatomy(ch, tmp / "anatomy.usda")
         layers.append("anatomy")
     if ch.splats is not None or ch.fuzz is not None:
@@ -732,6 +760,7 @@ def read_character(path: str | Path | Usd.Stage) -> Character:
                 blend_radius=float(g(m, f"{a}:blendRadius", 0.01)),
                 group=str(g(m, f"{a}:group", "")),
                 tendon_fraction=float(g(m, f"{a}:tendonFraction", 0.0)),
+                fibre_fraction=(None if (ff := g(m, f"{a}:fibreFraction", None)) is None else float(ff)),
                 via=[
                     (path_to_name[str(j)], tuple(float(x) for x in o))
                     for j, o in zip(g(m, f"{a}:viaJoints", []), g(m, f"{a}:viaOffsets", []), strict=True)
@@ -782,6 +811,27 @@ def read_character(path: str | Path | Usd.Stage) -> Character:
                 blend_radius=float(g(o, f"{a}:blendRadius", 0.01)),
             )
         )
+    ligaments = []
+    lscope = stage.GetPrimAtPath(rp.AppendPath(f"{C.ANATOMY}/{C.LIGAMENTS}"))
+    for li in lscope.GetChildren() if lscope else []:
+        a = f"{C.NS}:ligament"
+        ligaments.append(
+            Ligament(
+                name=str(g(li, f"{a}:name", li.GetName())),
+                joint_a=path_to_name[g(li, f"{a}:jointA")],
+                joint_b=path_to_name[g(li, f"{a}:jointB")],
+                offset_a=tuple(float(x) for x in g(li, f"{a}:offsetA", (0, 0, 0))),
+                offset_b=tuple(float(x) for x in g(li, f"{a}:offsetB", (0, 0, 0))),
+                slack=float(g(li, f"{a}:slack", 0.0)),
+                give=float(g(li, f"{a}:give", 0.06)),
+                stiffness=float(g(li, f"{a}:stiffness", 2.0e4)),
+                kind=str(g(li, f"{a}:kind", "capsule")),
+                via=[
+                    (path_to_name[str(j)], tuple(float(x) for x in o))
+                    for j, o in zip(g(li, f"{a}:viaJoints", []), g(li, f"{a}:viaOffsets", []), strict=True)
+                ],
+            )
+        )
     fat_layer = None
     fprim = stage.GetPrimAtPath(rp.AppendPath(f"{C.ANATOMY}/{C.FAT}"))
     if fprim:
@@ -828,5 +878,6 @@ def read_character(path: str | Path | Usd.Stage) -> Character:
         muscle_tolerance=float(g(root, C.MUSCLE_TOLERANCE, 0.0)),
         sheet=read_sheet(stage),
         organs=organs,
+        ligaments=ligaments,
         fat_layer=fat_layer,
     )

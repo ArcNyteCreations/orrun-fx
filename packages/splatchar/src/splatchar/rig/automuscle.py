@@ -412,5 +412,6 @@ def _mirror(m: Muscle) -> Muscle:
         blend_radius=m.blend_radius,
         group=m.group,
         tendon_fraction=m.tendon_fraction,
+        fibre_fraction=m.fibre_fraction,
         via=[(mirror_name(j), mp(o)) for j, o in m.via],
     )

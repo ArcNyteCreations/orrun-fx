@@ -35,6 +35,10 @@ class Muscle:
     blend_radius: float = 0.01  # smooth-union radius with neighbours, metres
     group: str = ""  # flexor, extensor, ... (informational; actions are measured from geometry)
     tendon_fraction: float = 0.0  # share of the rest length that is tendon (inextensible), 0..0.9
+    # share of the rest length that is stretchable fibre, for range of motion only. Pennate muscles
+    # (the calf) have fibres much shorter than their belly, so they stop a joint sooner than their
+    # shape suggests. None = the whole belly (1 - tendon_fraction).
+    fibre_fraction: float | None = None
     # via points the path bends through (a biceps over the brachialis, a deltoid over the humeral head):
     # (joint name, offset in that joint's bind frame), in order from origin to insertion
     via: list[tuple[str, tuple[float, float, float]]] = field(default_factory=list)
@@ -45,6 +49,8 @@ class Muscle:
             raise ValueError(f"unknown muscle profile {self.profile!r}")
         if not 0.0 <= self.tendon_fraction < 0.95:
             raise ValueError("tendon_fraction must be in [0, 0.95)")
+        if self.fibre_fraction is not None and not 0.01 <= self.fibre_fraction <= 1.0 - self.tendon_fraction:
+            raise ValueError("fibre_fraction must be in [0.01, 1 - tendon_fraction]")
 
 
 BODY_PLANS = ("human", "creature")
@@ -142,6 +148,36 @@ ORGAN_KINDS = (
     "muscle",  # passive muscle that spans no moving joint (face, intercostals, short spinal muscles)
     "other",
 )
+
+
+LIGAMENT_KINDS = ("capsule", "collateral", "cruciate", "nuchal", "interosseous", "wing_web", "other")
+
+
+@dataclass
+class Ligament:
+    """A passive band between two bones (anatomical rig A2b). It is slack until its path is
+    longer than ``slack``; then it pulls back, stiffening, and past ``slack * (1 + give)`` the
+    joint has reached its limit (the ligament or capsule would tear).
+
+    Attachments are like a muscle's: (joint, offset in that joint's bind frame), with optional
+    via points the band wraps through."""
+
+    name: str  # e.g. "knee_collateral_medial.L"
+    joint_a: str  # the proximal bone's joint
+    joint_b: str  # the distal bone's joint
+    offset_a: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    offset_b: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    slack: float = 0.0  # metres of path length at which it goes taut; 0 = the rest length
+    give: float = 0.06  # strain past slack at the limit (ligaments fail at roughly 6 to 10 %)
+    stiffness: float = 2.0e4  # N/m at the limit, for passive torque
+    kind: str = "capsule"
+    via: list[tuple[str, tuple[float, float, float]]] = field(default_factory=list)
+
+    def __post_init__(self):
+        if self.kind not in LIGAMENT_KINDS:
+            raise ValueError(f"unknown ligament kind {self.kind!r}")
+        if self.slack < 0 or self.give <= 0:
+            raise ValueError(f"ligament {self.name!r}: slack must be >= 0 and give > 0")
 
 
 @dataclass
