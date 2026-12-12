@@ -279,3 +279,20 @@ def test_random_edits_never_crash_or_break_the_garment():
             pass
         gar = e.scene.garments[0]
         build_garment(gar.panels, gar.seams, gar.resolution, gar.tacks)
+
+
+def test_set_edge_length_scales_about_its_anchor_and_keeps_curves():
+    from orrunfx.core.commands import CommandError, Engine
+
+    e = Engine()
+    e.new_scene("cloth_gate")
+    e.set_edge_length("tunic", "front", 0, 0.5)
+    p = e.scene.garments[0].panels[0]
+    assert p.outline[0] == pytest.approx((0.0, 0.0)) and p.outline[1] == pytest.approx((0.5, 0.0))
+    e.bend_edge("tunic", "front", 0, 0.04)
+    e.set_edge_length("tunic", "front", 0, 0.7, anchor="middle")
+    p = e.scene.garments[0].panels[0]
+    assert E.edge_lengths(p)[0] == pytest.approx(0.7, rel=1e-3)
+    assert (p.outline[0][0] + p.outline[1][0]) / 2 == pytest.approx(0.25)  # the middle stayed put
+    with pytest.raises(CommandError):
+        e.set_edge_length("tunic", "front", 0, -1.0)

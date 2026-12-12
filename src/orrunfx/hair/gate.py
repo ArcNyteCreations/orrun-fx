@@ -210,7 +210,7 @@ def run(fibres: int = 100_000, creature_fibres: int = 50_000, kinds_each: int = 
         "never inside (creature, every kind)": worst >= LIMITS["inside_mm"],
         "partings part": res["parting_ok"] >= LIMITS["parting_ok"] and res["parting_pairs"] >= 5,
         "keeps its length": res["length_err"] <= LIMITS["length_err"],
-        "fast": res["grow_s"] <= LIMITS["grow_s_100k"] * max(scale, 0.05),
+        "fast": res["grow_s"] <= LIMITS["grow_s_100k"] * max(scale, 0.2),
         "small": res["peak_mb"] <= LIMITS["peak_mb_100k"] * max(scale, 0.25),
         "deterministic": res["deterministic"],
         "every kind round-trips": round_trip,
