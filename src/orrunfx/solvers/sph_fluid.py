@@ -266,10 +266,13 @@ def k_hull_collide(
     x: wp.array[wp.vec3], v: wp.array[wp.vec3], mass: float, inv_dt: float, r: float,
     count: int, xf: wp.array[wp.transform], planes: wp.array[wp.vec4], prange: wp.array[wp.vec2i],
     bv: wp.array[wp.spatial_vector], bmass: wp.array[float], body: wp.array[wp.int32], force: wp.array[wp.vec3],
-    torque: wp.array[wp.vec3], hits: wp.array[float],
+    torque: wp.array[wp.vec3], hits: wp.array[float], lo: wp.vec3, hi: wp.vec3,
 ):
     """As k_box_collide, for convex solids given by their face planes: a particle closer than its radius to
-    every face is inside; it leaves through the face it is least deep behind."""
+    every face is inside; it leaves through the face it is least deep behind, of the faces that let it out
+    into the tank and not into another solid. (A thin shard lying on the floor with a particle under it:
+    leaving through the bottom face puts the particle under the floor, the tank puts it back inside the
+    shard, and it is trapped there; the same between two shards lying one on the other.)"""
     i = wp.tid()
     for b in range(count):
         T = xf[b]
@@ -287,6 +290,44 @@ def k_hull_collide(
                 depth = dk
                 n_l = nk
         if depth < 0.0:
+            best = float(-1.0e30)  # least deep of the faces that open into the tank, clear of other solids
+            n_b = n_l
+            tank = float(-1.0e30)  # least deep of the faces that open into the tank
+            n_t = n_l
+            for k in range(pr[1]):
+                pl = planes[pr[0] + k]
+                nk = wp.vec3(pl[0], pl[1], pl[2])
+                dk = wp.dot(nk, lp) - pl[3] - r
+                xk = c + wp.quat_rotate(R, lp - dk * nk)
+                ok = xk[2] >= lo[2] + 0.5 * r
+                for a in range(2):
+                    ok = ok and xk[a] >= lo[a] + 0.5 * r and xk[a] <= hi[a] - 0.5 * r
+                if ok and dk > tank:
+                    tank = dk
+                    n_t = nk
+                if ok and dk > best:
+                    free = int(1)
+                    for b2 in range(count):
+                        if b2 != b and free == 1:
+                            T2 = xf[b2]
+                            lq = wp.quat_rotate_inv(wp.transform_get_rotation(T2), xk - wp.transform_get_translation(T2))
+                            pr2 = prange[b2]
+                            d2 = float(-1.0e30)
+                            for k2 in range(pr2[1]):
+                                q2 = planes[pr2[0] + k2]
+                                d2 = wp.max(d2, wp.dot(wp.vec3(q2[0], q2[1], q2[2]), lq) - q2[3])
+                            if d2 < 0.0:
+                                free = int(0)
+                    if free == 1:
+                        best = dk
+                        n_b = nk
+            if best > -1.0e29:
+                depth = best
+                n_l = n_b
+            elif tank > -1.0e29:
+                depth = tank
+                n_l = n_t
+            # else no face opens into the tank: the nearest, as before
             lp = lp - depth * n_l
             xn = c + wp.quat_rotate(R, lp)
             n = wp.quat_rotate(R, n_l)
@@ -480,7 +521,8 @@ class SPHFluidSolver:
                 wp.launch(
                     k_hull_collide, self.n,
                     [self.x, self.v, self.mass, 1.0 / dt, self.radius, cols.count, cols.transform, cols.planes,
-                     cols.plane_range, cols.velocity, self._collider_mass(src, cols), cols.body, f, t, self._hits[src]],
+                     cols.plane_range, cols.velocity, self._collider_mass(src, cols), cols.body, f, t, self._hits[src],
+                     self.lo, self.hi],
                     device=d,
                 )
             else:
