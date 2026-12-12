@@ -85,6 +85,9 @@ TOKENS = {
     "node.attribute": "#1d2546",  # .nodeclass_attribute: colliders
     "node.filter": "#412b51",  # .nodeclass_filter: solvers
     "node.output": "#3e232a",  # .nodeclass_output
+    "node.hair": "#6b4a1f",  # hair and fur nodes (warm brown, like a pelt)
+    "node.field": "#3f5468",  # field modeling nodes (hard-surface shapes; steel blue-grey, apart from hair's brown)
+    "socket.field": "#e8913a",  # field wires (wires only: orange badges and states mean warning)
     # type scale (Blender 4 ships Inter)
     "font.ui": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",
     "font.mono": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
@@ -276,3 +279,41 @@ QScrollBar::handle:horizontal {{ background: {t["bg.button"]}; border-radius: 3p
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 """
+
+
+def palette(t: dict = TOKENS):
+    """A dark QPalette from the tokens, so widgets the stylesheet doesn't reach (message boxes, file dialogs,
+    combo-box popups, tooltips) are dark too. The stylesheet sets light text everywhere; on the platform's light
+    palette that text was unreadable on white (AI judge run, December 2026)."""
+    from PySide6.QtGui import QColor, QPalette
+
+    p = QPalette()
+    roles = {
+        QPalette.Window: "bg.panel", QPalette.WindowText: "text", QPalette.Base: "bg.input",
+        QPalette.AlternateBase: "bg.raised", QPalette.Text: "text", QPalette.Button: "bg.button",
+        QPalette.ButtonText: "text", QPalette.BrightText: "text.hi", QPalette.Highlight: "accent",
+        QPalette.HighlightedText: "text.hi", QPalette.ToolTipBase: "bg.raised", QPalette.ToolTipText: "text",
+        QPalette.PlaceholderText: "text.faint", QPalette.Link: "text.link", QPalette.LinkVisited: "text.link",
+        QPalette.Light: "border.strong", QPalette.Midlight: "bg.button", QPalette.Mid: "border",
+        QPalette.Dark: "bg.app", QPalette.Shadow: "bg.app",
+    }  # fmt: skip
+    for role, key in roles.items():
+        p.setColor(role, QColor(t[key]))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        p.setColor(QPalette.Disabled, role, QColor(t["text.disabled"]))
+    return p
+
+
+def apply_app_theme(app=None) -> None:
+    """Fusion style + the dark palette + the stylesheet on the whole application, so every window, dialog
+    and popup (including ones with no parent) wears the theme. Safe to call more than once."""
+    from PySide6.QtWidgets import QApplication
+
+    app = app or QApplication.instance()
+    if app is None or app.property("orrunfx_theme"):
+        return
+    app.setStyle("Fusion")
+    app.setPalette(palette())
+    # Fusion puts stock icons on OK/Cancel; Blender-style dialogs have plain text buttons
+    app.setStyleSheet(stylesheet() + "\nQDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }\n")
+    app.setProperty("orrunfx_theme", True)

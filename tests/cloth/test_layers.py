@@ -249,3 +249,88 @@ def test_zozo_contact_offset_keeps_layers_apart_by_their_thickness():
         finally:
             sim.close()
     assert gaps[1] > gaps[0] + 0.004, gaps
+
+
+# -- a thin top over a lumpy bodysuit with a cut-out ------------------------------------------
+BODY_R = 0.12
+LUMPS = [(0.0, 1.00), (2.1, 1.12), (3.6, 0.95)]  # (angle, z) of 1.5 cm lumps
+HOLE = (-np.pi / 2, 1.05, 0.07)  # angle, z, size of the bodysuit's square cut-out
+
+
+def _body_radius(a, z):
+    r = np.full(np.shape(a), BODY_R)
+    for ab, zb in LUMPS:
+        da = np.angle(np.exp(1j * (a - ab))) * BODY_R
+        r = r + 0.015 * np.exp(-(da**2 + (z - zb) ** 2) / (2 * 0.03**2))
+    return r
+
+
+def _lumpy_body(nu=96, nv=50, z0=0.80, z1=1.30):
+    a = np.linspace(0, 2 * np.pi, nu, endpoint=False)
+    A, Zg = np.meshgrid(a, np.linspace(z0, z1, nv + 1))
+    r = _body_radius(A, Zg)
+    pts = np.column_stack([(r * np.cos(A)).ravel(), (r * np.sin(A)).ravel(), Zg.ravel()])
+    tris = []
+    for j in range(nv):
+        for i in range(nu):
+            i1 = (i + 1) % nu
+            p, q, s, t = j * nu + i, j * nu + i1, (j + 1) * nu + i, (j + 1) * nu + i1
+            tris += [(p, q, t), (p, t, s)]
+    bot, top = len(pts), len(pts) + 1
+    tris += [(bot, (i + 1) % nu, i) for i in range(nu)] + [(top, nv * nu + i, nv * nu + (i + 1) % nu) for i in range(nu)]
+    return np.vstack([pts, [[0, 0, z0], [0, 0, z1]]]), np.array(tris)
+
+
+@pytest.mark.zozo
+@pytest.mark.slow
+def test_zozo_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_cut_out():
+    """Layers only set the start: a silk top (layer 1) over a tight bodysuit (layer 0) on a lumpy body takes
+    the lumps, rests one contact gap off the suit, and drops toward the skin where the suit is cut away."""
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import MeshCollider, Seam
+    from orrunfx.solvers import cloth_zozo as Z
+
+    if not Z.available()[0]:
+        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
+
+    def tube(name, r, z0, height, layer, offset, material, holes=None):
+        w = np.pi * r - 0.015  # u = 0 faces -y (angle -pi/2), where the cut-out is
+        p = Panel(name, [(-w, 0.0), (w, 0.0), (w, height), (-w, height)], position=(0.0, -r, z0),
+                  rotation=(90, 0, 0), wrap_radius=r, material=material, holes=holes)  # fmt: skip
+        shrink = BODY_R / r * (0.97 if layer == 0 else 1.0)  # both cut to the body, the suit a little tight
+        return Garment(name, [p], [Seam(name, 1, name, 3)], resolution=0.015, sew_time=0.5, layer=layer,
+                       contact_offset=offset, shrink_weft=shrink)  # fmt: skip
+
+    suit_off, silk_off = 0.0015, 0.0008
+    s = Scene()
+    s.settings.cloth_backend = "zozo"
+    pts, tris = _lumpy_body()
+    s.add(MeshCollider("body", points=[tuple(map(float, x)) for x in pts], triangles=[tuple(map(int, x)) for x in tris]))
+    s.garments.append(tube("suit", 0.145, 0.88, 0.34, 0, suit_off, "spandex", holes=[(0.0, HOLE[1] - 0.88, HOLE[2])]))
+    s.garments.append(tube("silk", 0.155, 0.90, 0.30, 1, silk_off, "silk"))
+    sim = Simulation(s)
+    try:
+        sim.step(36)  # 1.5 s: sewn and shrunk onto the body by 0.5 s, then settled
+        c = sim.solvers["cloth"]
+        silk, suit = c.positions("silk"), c.positions("suit")
+        d_suit = np.linalg.norm(silk - closest_on_triangles(silk, suit, np.asarray(c.triangles("suit"))), axis=1)
+        d_skin = np.linalg.norm(silk - closest_on_triangles(silk, pts, tris), axis=1)
+    finally:
+        sim.close()
+    a, z = np.arctan2(silk[:, 1], silk[:, 0]), silk[:, 2]
+    r_over = np.hypot(silk[:, 0], silk[:, 1]) - _body_radius(a, z)
+    mid = (z > 0.93) & (z < 1.17)
+    lump = mid & (_body_radius(a, z) > BODY_R + 0.008)
+    hole_u = np.angle(np.exp(1j * (a - HOLE[0]))) * BODY_R
+    in_hole = mid & (np.abs(hole_u) < HOLE[2] / 2 - 0.015) & (np.abs(z - HOLE[1]) < HOLE[2] / 2 - 0.015)
+    on_suit = mid & ~lump & (d_suit < 0.01)
+    assert lump.sum() > 20 and in_hole.sum() > 5 and on_suit.sum() > 200
+    gap = min(1.0e-3, 0.25 * 0.015)  # ZOZO's contact gap at this resolution (cloth_zozo sets it)
+    flush = suit_off + silk_off + gap + 0.0007  # the two layers' thickness and the contact gap
+    # over the lumps it sits on the suit as flush as anywhere, and takes the lumps' full height
+    assert np.percentile(d_suit[lump], 90) < flush, np.percentile(d_suit[lump], 90)
+    assert abs(np.median(r_over[lump]) - np.median(r_over[on_suit])) < 0.001
+    # in the cut-out it is off the suit and drops toward the skin, well below where it rides over the suit
+    assert d_suit[in_hole].min() > 0.01
+    assert np.median(d_skin[in_hole]) < np.median(r_over[on_suit]) - 0.0015, (np.median(d_skin[in_hole]), np.median(r_over[on_suit]))
+    assert d_skin[mid].min() > 0.0005, "never through the skin"

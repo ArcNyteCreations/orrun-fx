@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QLineF, QPointF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QLabel, QWidget
 
@@ -118,6 +118,9 @@ class ViewportControls:
         self.show_bodies = True
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
+        # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
+        self.arrange_points: list[dict] = []
+        self.on_arrange = None  # on_arrange(point name)
         self.character_show = "mesh"  # mesh, surfels or compare (two views side by side, one camera)
         self._compare_labels: list[QLabel] = []
         # how the scene is shaded (Z pie, header buttons): lit (film look), solid (fast studio light) or debug
@@ -212,7 +215,7 @@ class ViewportControls:
         self.update()
 
     def frame_all(self) -> None:
-        """Frame the tank, the objects and the characters together."""
+        """Frame the tank, the objects, the characters and the displayed geometry together."""
         if self.scene is None:
             return
         lo, hi = [], []
@@ -232,6 +235,10 @@ class ViewportControls:
         if cb is not None:
             lo.append(np.asarray(cb[0], float) - 0.05)
             hi.append(np.asarray(cb[1], float) + 0.05)
+        shown = getattr(self, "overlay_display", None)  # the displayed node's geometry (a groom, a mesh)
+        if shown is not None and len(shown.points):
+            lo.append(shown.points.min(0).astype(float))
+            hi.append(shown.points.max(0).astype(float))
         if lo:
             self.camera.frame(np.min(lo, 0), np.max(hi, 0))
         self.update()
@@ -315,10 +322,28 @@ class ViewportControls:
         self.on_drop(key, self.floor_point(e.position()))
         e.acceptProposedAction()
 
+    def arrange_point_at(self, o, d) -> str | None:
+        """The arrangement point the ray passes closest to, within a small angle of it."""
+        best, name = 0.03, None
+        for pt in self.arrange_points:
+            rel = np.asarray(pt["position"], float) - o
+            along = float(rel @ d)
+            if along <= 0:
+                continue
+            miss = float(np.linalg.norm(rel - along * d)) / along
+            if miss < best:
+                best, name = miss, pt["name"]
+        return name
+
     def _tool_press(self, e):
         from .picking import pick, ray_plane_z
 
         o, d = self._ray(e.position())
+        if self.arrange_points and self.on_arrange:
+            hit = self.arrange_point_at(o, d)
+            if hit is not None:
+                self.on_arrange(hit)
+                return
         if self.tool == "add":
             at = self.floor_point(e.position())
             if at is not None and self.on_add:
@@ -417,7 +442,6 @@ class Viewport(ViewportControls, QWidget):
         xy, z = self.camera.project(pts, w, h)
         ok = (z[0::2] > 0.01) & (z[1::2] > 0.01)
         a, b = xy[0::2][ok], xy[1::2][ok]
-        from PySide6.QtCore import QLineF
 
         p.setPen(QPen(colour, width, Qt.SolidLine, Qt.SquareCap))
         p.drawLines([QLineF(*a[i], *b[i]) for i in range(len(a))])
@@ -611,6 +635,36 @@ class Viewport(ViewportControls, QWidget):
                 p.drawEllipse(QPointF(*xy), r, r)
             else:
                 self._draw_box(p, w, h, *payload)
+        self._draw_seam_lines(p, w, h)
+        self._draw_arrange_points(p, w, h)
+
+    def _draw_arrange_points(self, p, w, h):
+        if not self.arrange_points:
+            return
+        col = QColor(TOKENS["solver.cloth"])
+        for pt in self.arrange_points:
+            pos = np.asarray(pt["position"], float)
+            (a, b), z = self.camera.project(np.stack([pos, pos + 0.05 * np.asarray(pt["normal"], float)]), w, h)
+            if z[0] <= 0.01:
+                continue
+            p.setPen(QPen(col, 1.4))
+            p.drawLine(QPointF(*a), QPointF(*b))
+            p.setBrush(col)
+            p.drawEllipse(QPointF(*a), 4.5, 4.5)
+
+    def _draw_seam_lines(self, p, w, h):
+        """Seams of unsimulated garments over everything: both edges in the seam's colour, thread lines between."""
+        for c in self.cloth().values():
+            for sm in c.get("seams", ()):
+                col = QColor(ClothV.SEAM_COLOURS[sm["index"] % len(ClothV.SEAM_COLOURS)])
+                p.setPen(QPen(col, 2.6, Qt.SolidLine, Qt.RoundCap))
+                for e in (sm["a"], sm["b"]):
+                    xy, _ = self.camera.project(e, w, h)
+                    p.drawPolyline(QPolygonF([QPointF(*q) for q in xy]))
+                p.setPen(QPen(QColor(TOKENS["state.error"]) if sm["twisted"] else col, 1.2, Qt.DashLine))
+                ra, _ = self.camera.project(sm["rungs"][:, 0], w, h)
+                rb, _ = self.camera.project(sm["rungs"][:, 1], w, h)
+                p.drawLines([QLineF(*ra[i], *rb[i]) for i in range(len(ra))])
 
     def _draw_box(self, p, w, h, box, xf):
         R = quat_to_matrix(xf[3:])

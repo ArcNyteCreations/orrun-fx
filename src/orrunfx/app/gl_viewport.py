@@ -433,15 +433,16 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             tank_model[:3, :3] = np.diag((hi - lo) / 2)
             tank_model[:3, 3] = (lo + hi) / 2
             film.glass(self.vao_cube, tank_model, eye, GL.GL_FRONT, 0.6)  # far walls, seen through the water
-        lit = film.lit_program(eye, rough=0.42)
+        look = film.look  # roughness per kind of thing from the shared material library
+        lit = film.lit_program(eye, rough=look.material("plastic").roughness)
         if self.show_bodies:
             self._draw_boxes(film.vp, eye, None, prog=lit)
             self._draw_pieces(film.vp, eye, None, prog=lit)
-            lit = film.lit_program(eye, rough=0.3)  # bare metal is smoother
+            lit = film.lit_program(eye, rough=look.material("sheet_steel").roughness)
             self._draw_sheets(film.vp, eye, None, prog=lit)
-        lit = film.lit_program(eye, rough=0.6)
+        lit = film.lit_program(eye, rough=look.material("clay").roughness)
         self._draw_characters(film.vp, eye, None, what, prog=lit)
-        lit = film.lit_program(eye, rough=0.8)  # cloth: a soft, matte sheen
+        lit = film.lit_program(eye, rough=look.material("cotton").roughness)  # cloth: soft, matte
         self._draw_cloth(film.vp, eye, None, prog=lit)
         self._draw_overlay_faces(film.vp, eye, None, prog=film.lit_program(eye, rough=0.5))
         # 3. the liquid surface, then the near glass
@@ -461,6 +462,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._draw_selection(vp)
         self._vp, self._view_px = vp, (pw, ph)
         self._draw_overlay_lines(vp)  # display/template wires and handles, on top of the film image
+        self._draw_seam_lines()
+        self._draw_arrange_points()
         GL.glDisable(GL.GL_BLEND)
 
     def _paint_view(self, w, h, what):
@@ -517,6 +520,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if self.show_bodies:
             self._draw_selection(vp)
         self._draw_overlay_lines(vp)
+        self._draw_seam_lines()
+        self._draw_arrange_points()
         GL.glDisable(GL.GL_BLEND)
 
     def _draw_cloth(self, vp, eye, light, prog=None):
@@ -682,6 +687,32 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glDisable(GL.GL_DEPTH_TEST)
         GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(tris))
         GL.glEnable(GL.GL_DEPTH_TEST)
+
+    def _draw_arrange_points(self):
+        """Arrangement points on the body: a small cross with a stalk showing which way a panel there faces."""
+        if not self.arrange_points:
+            return
+        r, g, b = _rgb("solver.cloth")
+        size = max(self.camera.distance * 0.008, 4e-3)
+        pos = np.array([pt["position"] for pt in self.arrange_points], float)
+        nrm = np.array([pt["normal"] for pt in self.arrange_points], float)
+        stalks = np.stack([pos, pos + nrm * size * 4], 1).reshape(-1, 3)
+        for depth, alpha in ((False, 0.3), (True, 1.0)):
+            self._thick(O.crosses(pos, size), (r, g, b, alpha), 2.5, depth=depth)
+            self._thick(stalks, (r, g, b, alpha), 1.5, depth=depth)
+
+    def _draw_seam_lines(self):
+        """Seams of unsimulated garments, as in the 2D window: both edges in the seam's colour and thread
+        lines between them (red when twisted), faint where the body hides them."""
+        for c in self.cloth().values():
+            for sm in c.get("seams", ()):
+                r, g, b = QColor(ClothV.SEAM_COLOURS[sm["index"] % len(ClothV.SEAM_COLOURS)]).getRgbF()[:3]
+                edges = np.concatenate([np.stack([e[:-1], e[1:]], 1).reshape(-1, 3) for e in (sm["a"], sm["b"])])
+                rr, rg, rb = _rgb("state.error") if sm["twisted"] else (r, g, b)
+                rungs = sm["rungs"].reshape(-1, 3)
+                for depth, alpha in ((False, 0.25), (True, 1.0)):
+                    self._thick(edges, (r, g, b, alpha), 3.0, depth=depth)
+                    self._thick(rungs, (rr, rg, rb, alpha * 0.85), 1.5, depth=depth)
 
     def _draw_overlay_faces(self, vp, eye, light, prog=None):
         """The displayed node's faces: solid shading, or a film program (shadow depth or lit HDR) in Lit."""

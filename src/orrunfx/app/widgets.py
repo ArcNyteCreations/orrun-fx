@@ -4,8 +4,15 @@ panels and icon buttons."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .icons import icon, pixmap
 
@@ -115,3 +122,48 @@ class PropPanel(QFrame):
     @property
     def is_open(self) -> bool:
         return self.toggle.isChecked()
+
+
+class EditorFocus(QObject):
+    """Blender's rule: keys go to the editor under the mouse. Install on an editor widget with
+    ``EditorFocus.install(widget, keys)``: hovering gives it keyboard focus (unless you are typing in a field
+    or a popup is open), and ``keys`` (Qt key codes it handles itself, without Ctrl/Alt) win over window
+    shortcuts while it has focus, so Home frames the node editor instead of resetting the simulation.
+    The AI judge run (December 2026) found Tab, F and Home dead in the node editor until it was clicked."""
+
+    def __init__(self, widget: QWidget, keys=()):
+        super().__init__(widget)
+        self.widget, self.keys = widget, set(keys)
+
+    @classmethod
+    def install(cls, widget: QWidget, keys=()) -> EditorFocus:
+        f = cls(widget, keys)
+        widget.installEventFilter(f)
+        widget.setAttribute(Qt.WA_Hover, True)
+        return f
+
+    def eventFilter(self, obj, e) -> bool:
+        t = e.type()
+        if t == QEvent.Enter and self._may_take_focus():
+            self.widget.setFocus(Qt.MouseFocusReason)
+        elif (t == QEvent.ShortcutOverride and e.key() in self.keys
+              and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
+            e.accept()
+            return True
+        return False
+
+    def _may_take_focus(self) -> bool:
+        from PySide6.QtWidgets import (
+            QAbstractSpinBox,
+            QApplication,
+            QLineEdit,
+            QPlainTextEdit,
+            QTextEdit,
+        )
+
+        if QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+            return False
+        if not self.widget.window().isActiveWindow():
+            return False
+        f = QApplication.focusWidget()
+        return not isinstance(f, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit))

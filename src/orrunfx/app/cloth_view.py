@@ -47,6 +47,30 @@ def _rest(key: str):
     g = garment_from_dict(json.loads(key))
     return build_garment(g.panels, g.seams, g.resolution, g.tacks)
 
+SEAM_COLOURS = ("#ffb347", "#5fd4b4", "#f59ac8", "#7fb2ff", "#c9e265", "#ff7f6e", "#b78cff", "#4cd2e6",
+                "#ffd94d", "#9be3a7", "#ff9fd0", "#9fb4ff")  # fmt: skip  # seam i, the same in 2D and 3D
+SEAM_RUNGS = 7  # thread lines across each seam in 3D before simulating
+
+
+def seam_lines(g, rest) -> list[dict]:
+    """Each seam of an unsimulated garment in 3D: its two edges where the panels start, the thread lines
+    (rungs) joining the points sewing brings together, and whether it looks twisted."""
+    from ..cloth.edit import panel_index, seam_report, seam_rungs
+
+    report = {r["index"]: r.get("status") for r in seam_report(g)}
+    out = []
+    for i, s in enumerate(g.seams):
+        try:
+            ia, ib = panel_index(g, s.a), panel_index(g, s.b)
+            ea = rest.positions[rest.panel_edges[ia][s.a_edge]]
+            eb = rest.positions[rest.panel_edges[ib][s.b_edge]]
+        except Exception:  # noqa: BLE001 - a broken seam draws nothing (the 2D window shows it)
+            continue
+        out.append({"index": i, "a": ea.astype(np.float32), "b": eb.astype(np.float32),
+                    "rungs": seam_rungs(ea, eb, s.reverse, SEAM_RUNGS).astype(np.float32),
+                    "twisted": report.get(i) == "twisted?"})  # fmt: skip
+    return out
+
 
 def garment_mesh(g):
     """A garment's start mesh (cached by its pattern), or None if it does not mesh."""
@@ -82,7 +106,9 @@ def gather(engine) -> dict[str, dict]:
                 panels.append((p.name, p.material, np.flatnonzero(rest.tri_panel == i)))
         else:
             panels.append(("", g.panels[0].material if g.panels else "cotton", np.arange(len(tris))))
-        out[g.name] = {"points": pts, "triangles": tris, "panels": panels, "kind": "garment", "simulated": simulated}
+        seams = seam_lines(g, rest) if rest is not None and not simulated else []
+        out[g.name] = {"points": pts, "triangles": tris, "panels": panels, "kind": "garment", "simulated": simulated,
+                       "seams": seams}  # fmt: skip
     if solver is not None:
         for s in scene.straps:
             try:

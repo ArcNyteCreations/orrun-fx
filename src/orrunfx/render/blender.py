@@ -78,7 +78,8 @@ def find_blender(explicit: str | None = None, env: dict | None = None, platform:
 
 
 def command(blender: str, cache: str, *, out: str, frames: str = "all", samples: int = 256,
-            res: str = "1920x1080", device: str = "AUTO", blend: str = "", no_render: bool = False) -> list[str]:  # fmt: skip
+            res: str = "1920x1080", device: str = "AUTO", blend: str = "", no_render: bool = False,
+            look: str = "") -> list[str]:  # fmt: skip
     pyro = Path(cache).is_dir()  # a smoke and fire folder (pyro.json + gas_####.vdb)
     cmd = [blender, "--background", "--factory-startup", "--python", str(PYRO_SCRIPT if pyro else SCENE_SCRIPT), "--",
            "--dir" if pyro else "--cache", str(Path(cache).resolve()), "--out", out, "--frames", frames,
@@ -87,6 +88,8 @@ def command(blender: str, cache: str, *, out: str, frames: str = "all", samples:
         cmd += ["--blend", str(Path(blend).resolve())]
     if no_render:
         cmd.append("--no-render")
+    if look and not pyro:
+        cmd += ["--look", str(Path(look).resolve())]
     return cmd
 
 
@@ -101,6 +104,8 @@ def main(argv: list[str] | None = None, run=subprocess.run) -> int:
     p.add_argument("--blend", default="", help="also save the built scene as a .blend")
     p.add_argument("--no-render", action="store_true")
     p.add_argument("--blender", default=None, help="path to blender(.exe)")
+    p.add_argument("--look", default="", help='"studio" (the Lit viewport\'s lights and sky) or a Look JSON file; '
+                   "default: the film studio")  # fmt: skip
     a = p.parse_args(argv)
     if Path(a.cache).is_dir():
         if not (Path(a.cache) / "pyro.json").is_file():
@@ -116,8 +121,14 @@ def main(argv: list[str] | None = None, run=subprocess.run) -> int:
     except FileNotFoundError as exc:
         print(f"orrunfx-blender: {exc}", file=sys.stderr)
         return 2
+    look = a.look
+    if look == "studio":  # the viewport's own look, written next to the images
+        from ..look import studio_look
+
+        look = str(Path(out).parent / "look.json")
+        studio_look().to_json(look)
     cmd = command(blender, a.cache, out=str(Path(out).resolve()), frames=a.frames, samples=a.samples, res=a.res,
-                  device=a.device, blend=a.blend, no_render=a.no_render)  # fmt: skip
+                  device=a.device, blend=a.blend, no_render=a.no_render, look=look)  # fmt: skip
     return run(cmd).returncode
 
 

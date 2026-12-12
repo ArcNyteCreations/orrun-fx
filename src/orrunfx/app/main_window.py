@@ -11,6 +11,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QKeySequence
@@ -45,11 +46,11 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..cloth.commands import PATTERN_COMMANDS
+from ..cloth.materials import library as fabric_library
 from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
-from ..cloth.commands import PATTERN_COMMANDS
-from ..cloth.materials import library as fabric_library
 from ..core.commands import PRESETS, CommandError, Engine
 from ..gas.presets import PYRO_PRESETS
 from . import start_screen as SS
@@ -57,17 +58,17 @@ from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
 from .character_panel import CharacterPanel
 from .create_panel import CreatePanel, NewCharacterDialog
+from .curve_editor import CurveEditor
 from .icons import icon
 from .node_editor import NodeView
-from .curve_editor import CurveEditor
 from .palette import CommandPalette, Entry
 from .pattern_editor import TOOLS as PATTERN_TOOLS
 from .pattern_editor import PatternEditor
 from .spreadsheet import Spreadsheet
-from .theme import TOKENS, stylesheet
+from .theme import TOKENS, apply_app_theme, stylesheet
 from .timeline import TimelineWidget
 from .viewport import Viewport
-from .widgets import Area, AreaHeader, PropPanel, icon_button, join
+from .widgets import Area, AreaHeader, EditorFocus, PropPanel, icon_button, join
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
@@ -88,7 +89,7 @@ def make_viewport():
 
             if gl_available():
                 return GLViewport()
-        except Exception:  # noqa: BLE001 - PyOpenGL missing or driver trouble
+        except Exception:
             pass
     return Viewport()
 
@@ -115,9 +116,14 @@ TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("move", "empty_arrows", "Move  (G): drag an object's start position; Shift moves up and down"),
          ("add", "add", "Add box  (Shift+A): click the floor to drop a box"))
 # Labels for parameters that have no ParamSpec yet (an imported character's body)
-FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose"}
+FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose", "layer": "Layer",
+                   "contact_offset": "Thickness"}  # fmt: skip
 FALLBACK_HELP = {"hold": "Seconds the body keeps its first pose before the shot plays (dressing sews in that time)",
-                 "friction": "How much cloth grips the body (0 slides, 1 sticks)"}
+                 "friction": "How much cloth grips the body (0 slides, 1 sticks)",
+                 "layer": "0 lies next to the body, higher layers outside: at the start each layer is pushed clear "
+                          "of the ones under it; while simulating every garment simply rests on what it touches",
+                 "contact_offset": "How thick the cloth is to other cloth and the body [m]: 0.0005 to 0.001 lets "
+                                   "silk lie flush on what is under it"}  # fmt: skip
 SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_grid", "gas": "force_force",
                "cloth": "mod_cloth", "anim": "mesh_cube"}
 # Object properties grouped into panels, as Blender groups Transform, Physics...
@@ -142,8 +148,8 @@ PANELS = {
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
-    "garment": (("Sewing", ("resolution", "sew_time")), ("Shrinkage", ("shrink_weft", "shrink_warp")),
-                ("Pressure", ("pressure",))),
+    "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")),
+                ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
 OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object
 
@@ -267,6 +273,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
+        apply_app_theme()  # dialogs and popups too, not only this window
         self.setStyleSheet(stylesheet())
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
@@ -277,6 +284,7 @@ class MainWindow(QMainWindow):
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
+        self.scene_path: str | None = None  # the file Ctrl+S saves to (None until opened or saved)
         self.wedge_run = None  # the wedge running now (app/wedge.py), if any
         self.workspace = "Layout"
         self._workspace_states: dict[str, object] = {}
@@ -323,6 +331,7 @@ class MainWindow(QMainWindow):
         self.play_timer.timeout.connect(self._tick)
 
         self.viewport = make_viewport()
+        EditorFocus.install(self.viewport, (Qt.Key_F,))
         self._build_status()
         self._build_actions()
         self._build_topbar()
@@ -370,12 +379,15 @@ class MainWindow(QMainWindow):
         A = self._act
         self.act_new = A("New Scene", self.new_scene, "Ctrl+N", "file_new")
         self.act_open = A("Open Scene…", self.open_scene, "Ctrl+O", "file_folder")
+        self.act_save_quick = A("Save Scene", self.save_scene_quick, "Ctrl+S", "export",
+                                tip="Save to the scene's file (asks for a name the first time)")
         self.act_save = A("Save Scene As…", self.save_scene, "Ctrl+Shift+S", "export")
         self.act_quit = A("Quit", self.close, "Ctrl+Q")
         self.act_undo = A("Undo", self.undo, QKeySequence.Undo, "loop_back")
         self.act_redo = A("Redo", self.redo, "Ctrl+Shift+Z", "loop_forwards")
         A("Redo", self.redo, "Ctrl+Y")
         self.act_search = A("Search…", self.open_palette, "Ctrl+K", "viewzoom")
+        A("Search…", self.open_palette, "F3")  # Blender's key for the same search
         self.act_play = A("Play / Pause", self.toggle_play, Qt.Key_Space, "play")
         self.act_next = A("Next Frame", lambda: self.step(1), ".", "frame_next")
         self.act_prev = A("Previous Frame", self.prev_frame, ",", "frame_prev")
@@ -549,7 +561,7 @@ class MainWindow(QMainWindow):
         self.menus_btn.menu().aboutToShow.connect(self._fill_menus_btn)
         self.menus_btn.hide()
         h.addWidget(self.menus_btn)
-        self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save, None, self.act_new_character,
+        self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.act_new_character,
                                        self.act_import_character, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
@@ -780,6 +792,7 @@ class MainWindow(QMainWindow):
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
         self.node_view = NodeView()
+        EditorFocus.install(self.node_view, (Qt.Key_Home, Qt.Key_F, Qt.Key_Tab))
         self.node_view.objectSelected.connect(self._on_node_select)
         self.node_view.nodesMoved.connect(lambda pos: self.send("set_node_layout", positions=pos))
         self.node_view.nodeSelected.connect(self._on_graph_node)
@@ -801,6 +814,7 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(self.node_dock, self.spreadsheet_dock)
         # curves: keyframed and expression channels of the selected node (Blender's Graph Editor)
         self.curves = CurveEditor()
+        EditorFocus.install(self.curves, (Qt.Key_Home, Qt.Key_F, Qt.Key_N, Qt.Key_X, Qt.Key_Delete))
         self.curves.keysEdited.connect(lambda n, c, keys: self._anim_edit("set_keyframes", n, c, keys=keys))
         self.curves.keyAdded.connect(lambda n, c, f, v: self._anim_edit("set_keyframe", n, c, frame=f, value=v))
         self.curves.keyDeleted.connect(lambda n, c, f: self._anim_edit("delete_keyframe", n, c, frame=f))
@@ -821,6 +835,7 @@ class MainWindow(QMainWindow):
     def _build_pattern_dock(self) -> None:
         """The 2D pattern window (Cloth workspace): a garment's flat panels, edited through pattern commands."""
         self.pattern = PatternEditor()
+        EditorFocus.install(self.pattern, (Qt.Key_Home, Qt.Key_F, Qt.Key_X, Qt.Key_Delete))
         self.pattern.command.connect(lambda name, args: self.send(name, **args))
         self.pattern.message.connect(lambda m: self.notice(m, 6000))
         self.pattern.panelSelected.connect(self._on_pattern_panel)
@@ -846,13 +861,40 @@ class MainWindow(QMainWindow):
         for combo in (self.pattern_garment, self.pattern_fabric):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(6)
+        self.pattern_layer = QSpinBox()
+        self.pattern_layer.setRange(-1, 20)
+        self.pattern_layer.setSpecialValueText("Layer: garment's")
+        self.pattern_layer.setPrefix("Layer ")
+        self.pattern_layer.setToolTip("Layer of the selected panel: 0 next to the body, higher outside (a patch "
+                                      "pocket over a front). The lowest value uses the garment's layer")
+        self.pattern_layer.setEnabled(False)
+        self.pattern_layer.valueChanged.connect(self._set_pattern_layer)
         bl.addWidget(self.pattern_garment, 1)
         bl.addWidget(self.pattern_fabric, 1)
+        bl.addWidget(self.pattern_layer)
         bl.addWidget(icon_button("mod_mirror", "Mirror the selected panel: a linked left/right copy",
                                  self._mirror_pattern_panel))  # fmt: skip
+        # place on body: shows the arrangement points in 3D (click one to put the selected panel there);
+        # the arrow lists them by body part
+        self.pattern_place = icon_button(
+            "mod_shrinkwrap", "Place on body: show the arrangement points in the 3D view, then click one to put "
+            "the selected panel there, wrapped around the body. The arrow lists every point", checkable=True)
+        self.pattern_place.setPopupMode(QToolButton.MenuButtonPopup)
+        self.pattern_place_menu = QMenu(self.pattern_place)
+        self.pattern_place_menu.aboutToShow.connect(self._fill_place_menu)
+        self.pattern_place.setMenu(self.pattern_place_menu)
+        self.pattern_place.toggled.connect(self._show_arrange_points)
+        bl.addWidget(self.pattern_place)
+        snap = icon_button("snap_grid", "Snap to the grid while drawing and dragging (corners always snap; "
+                           "hold Ctrl to place freely)", checkable=True)  # fmt: skip
+        snap.setChecked(True)
+        snap.toggled.connect(lambda on: setattr(self.pattern, "snap_grid", on))
+        bl.addWidget(snap)
+        self.pattern_snap = snap
         bl.addWidget(icon_button("zoom_all", "Frame the pattern  (Home)",
                                  lambda: (setattr(self.pattern, "auto_frame", True), self.pattern.frame_all())))
         outer.addWidget(bar)
+        outer.addWidget(self._build_pattern_numbers())
         row = QWidget()
         lay = QHBoxLayout(row)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -891,17 +933,150 @@ class MainWindow(QMainWindow):
         g = next((x for x in self.engine.scene.garments if x.name == garment), None)
         p = next((x for x in g.panels if x.name == panel), None) if g is not None else None
         self.pattern_fabric.setEnabled(p is not None)
+        self.pattern_layer.setEnabled(p is not None)
         if p is not None:
             self.pattern_fabric.blockSignals(True)
             self.pattern_fabric.setCurrentText(p.material)
             self.pattern_fabric.blockSignals(False)
+            self.pattern_layer.blockSignals(True)
+            layer = getattr(p, "layer", None)
+            self.pattern_layer.setValue(-1 if layer is None else int(layer))
+            self.pattern_layer.blockSignals(False)
             if self.selected != garment:
                 self.select(garment)
+
+    def _build_pattern_numbers(self) -> QWidget:
+        """Exact numbers for what is picked in the pattern window: a point's U and V, an edge's length (cm)."""
+        strip = QFrame()
+        strip.setObjectName("toolbar")
+        lay = QHBoxLayout(strip)
+        lay.setContentsMargins(8, 2, 8, 2)
+        lay.setSpacing(6)
+        strip.setFixedHeight(28)
+        self.pattern_pick_label = QLabel("Pick a point (Edit Points) or an edge for exact numbers")
+        self.pattern_pick_label.setObjectName("dim")
+        lay.addWidget(self.pattern_pick_label)
+        self.pattern_numbers: dict[str, QDoubleSpinBox] = {}
+        for key, label, tip in (("u", "U", "Across the panel (cm)"), ("v", "V", "Up the panel (cm)"),
+                                ("length", "Length", "The edge's length along its curve (cm); its start stays put")):
+            box = QDoubleSpinBox()
+            box.setRange(-500.0 if key != "length" else 0.1, 500.0)
+            box.setDecimals(1)
+            box.setSuffix(" cm")
+            box.setPrefix(f"{label} ")
+            box.setToolTip(tip)
+            box.setKeyboardTracking(False)
+            box.valueChanged.connect(lambda _v, k=key: self._pattern_number(k))
+            lay.addWidget(box)
+            self.pattern_numbers[key] = box
+        lay.addStretch(1)
+        self.pattern_numbers_strip = strip  # always there, so the window never jumps while you pick
+        self.pattern.selectionChanged.connect(self._fill_pattern_numbers)
+        return strip
+
+    def _picked_pattern(self):
+        """(panel object, edge or None, point or None) picked in the pattern window."""
+        ed = self.pattern
+        g = ed.current()
+        p = next((x for x in g.panels if x.name == ed.selected_panel), None) if g is not None else None
+        if p is None:
+            return None, None, None
+        edge = ed.selected_edge[1] if ed.selected_edge and ed.selected_edge[0] == p.name else None
+        point = ed.selected_points[0] if len(ed.selected_points) == 1 and ed.tool == "points" else None
+        if point is not None and point >= len(p.outline):
+            point = None
+        if edge is not None and edge >= len(p.outline):
+            edge = None
+        return p, edge, point
+
+    def _fill_pattern_numbers(self) -> None:
+        from ..cloth.edit import edge_lengths
+
+        p, edge, point = self._picked_pattern()
+        show = {"u": point is not None, "v": point is not None, "length": edge is not None and point is None}
+        for key, box in self.pattern_numbers.items():
+            box.setVisible(show[key])
+            box.blockSignals(True)
+            if show[key]:
+                if key == "length":
+                    box.setValue(edge_lengths(p)[edge] * 100)
+                else:
+                    box.setValue(p.outline[point][0 if key == "u" else 1] * 100)
+            box.blockSignals(False)
+        if point is not None:
+            self.pattern_pick_label.setText(f"{p.name} point {point}")
+        elif edge is not None:
+            self.pattern_pick_label.setText(f"{p.name} edge {edge}")
+        else:
+            self.pattern_pick_label.setText("Pick a point (Edit Points) or an edge for exact numbers")
+
+    def _pattern_number(self, key: str) -> None:
+        p, edge, point = self._picked_pattern()
+        g = self.pattern.garment
+        if p is None or not g:
+            return
+        if key in ("u", "v") and point is not None:
+            uv = [self.pattern_numbers["u"].value() / 100, self.pattern_numbers["v"].value() / 100]
+            self.send("set_pattern_point", garment=g, panel=p.name, point=point, uv=uv)
+        elif key == "length" and edge is not None:
+            self.send("set_edge_length", garment=g, panel=p.name, edge=edge,
+                      length=self.pattern_numbers["length"].value() / 100)  # fmt: skip
+
+    def _set_pattern_layer(self, value: int) -> None:
+        g, panel = self.pattern.garment, self.pattern.selected_panel
+        if g and panel:
+            self.send("set_panel", garment=g, panel=panel, layer=int(value))
 
     def _set_pattern_fabric(self, _index: int = 0) -> None:
         g, panel = self.pattern.garment, self.pattern.selected_panel
         if g and panel:
             self.send("set_panel", garment=g, panel=panel, material=self.pattern_fabric.currentText())
+
+    def _arrange_points(self) -> list[dict]:
+        """Arrangement points on the scene's body as it starts (cloth.arrange), [] when there is none."""
+        from ..cloth import arrange as A
+
+        chars = {n: c["mesh"]["points"] for n, c in self.viewport.characters().items() if c.get("mesh")}
+        try:
+            pts, _, _ = A.body_points(self.engine.scene, None, chars)
+            return A.arrangement_points(A.regions(pts)) if len(pts) else []
+        except Exception:  # noqa: BLE001 - a body that cannot be read offers no points
+            return []
+
+    def _show_arrange_points(self, on: bool) -> None:
+        pts = self._arrange_points() if on else []
+        if on and not pts:
+            self.notice("No body to place panels on: add a character, a mesh collider or animated boxes")
+        self.viewport.arrange_points = pts
+        self.viewport.update()
+
+    def _place_panel(self, point: str) -> None:
+        g, panel = self.pattern.garment, self.pattern.selected_panel
+        if not (g and panel):
+            self.notice("Select a panel in the pattern window first, then click where it goes on the body")
+            return
+        self.send("arrange_panel", garment=g, panel=panel, point=point)
+
+    def _fill_place_menu(self) -> None:
+        from ..cloth.arrange import REGION_LABELS
+
+        menu = self.pattern_place_menu
+        menu.clear()
+        pts = self._arrange_points()
+        if not pts:
+            menu.addAction("No body in the scene").setEnabled(False)
+            return
+        have = bool(self.pattern.garment and self.pattern.selected_panel)
+        if not have:
+            menu.addAction("Select a panel first").setEnabled(False)
+        subs: dict[str, QMenu] = {}
+        for pt in pts:
+            sub = subs.get(pt["region"])
+            if sub is None:
+                sub = subs[pt["region"]] = menu.addMenu(REGION_LABELS.get(pt["region"], pt["region"]))
+            act = sub.addAction(pt["label"])
+            act.setEnabled(have)
+            act.triggered.connect(lambda _=False, n=pt["name"]: self._place_panel(n))
 
     def _mirror_pattern_panel(self) -> None:
         g, panel = self.pattern.garment, self.pattern.selected_panel
@@ -928,6 +1103,8 @@ class MainWindow(QMainWindow):
             self.pattern_garment.setCurrentText(self.pattern.garment)
         self.pattern_garment.blockSignals(False)
         self._on_pattern_panel(self.pattern.garment or "", self.pattern.selected_panel or "")
+        if self.pattern_place.isChecked():  # the body may have moved or changed
+            self.viewport.arrange_points = self._arrange_points()
 
     def _build_viewport_area(self) -> QWidget:
         area = Area("view3d", "Viewport")
@@ -1005,6 +1182,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_pick = self._on_pick
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
+        self.viewport.on_arrange = self._place_panel
         return area
 
     def _build_toolbar(self) -> QWidget:
@@ -1500,6 +1678,7 @@ class MainWindow(QMainWindow):
         self.stop()
         self.cancel_cook()
         self.preset = preset
+        self.scene_path = None
         if preset in self.preset_actions:
             self.preset_actions[preset].setChecked(True)
         self._clear_cache()
@@ -1510,6 +1689,7 @@ class MainWindow(QMainWindow):
         self.stop()
         self.cancel_cook()
         self.preset = None
+        self.scene_path = None
         for a in self.preset_actions.values():
             a.setChecked(False)
         self._clear_cache()
@@ -1527,13 +1707,27 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.preset = None
         self._clear_cache()
+        self.scene_path = path
         self.send("load_scene", path=path)
         self.send("build")
 
+    def save_scene_quick(self) -> None:
+        """Ctrl+S: save over the scene's own file, or ask for one the first time."""
+        if self.scene_path:
+            self._save_to(self.scene_path)
+        else:
+            self.save_scene()
+
+    def _save_to(self, path: str) -> None:
+        self.send("save_scene", path=path)
+        self.scene_path = path
+        self.scene_label.setText(Path(path).stem)
+        self.notice(f"Saved {Path(path).name}", 4000)
+
     def save_scene(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As", "scene.orrun", SCENE_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As", self.scene_path or "scene.orrun", SCENE_FILTER)
         if path:
-            self.send("save_scene", path=path)
+            self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
 
     def view_thumbnail(self):
@@ -1552,7 +1746,7 @@ class MainWindow(QMainWindow):
                 out.append(SS.Check("ok", f"GPU: {wp.get_cuda_device(0).name}"))
             else:
                 out.append(SS.Check("warn", "No CUDA GPU found: simulations run on the CPU, slower"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             out.append(SS.Check("warn", "Could not check the GPU"))
         try:
             from ..components import missing_required
@@ -1564,7 +1758,7 @@ class MainWindow(QMainWindow):
                                     self.show_components))
             else:
                 out.append(SS.Check("ok", "Required tools installed"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             out.append(SS.Check("warn", "Could not check the downloaded tools", "Open…", self.show_components))
         return out
 
@@ -2524,7 +2718,8 @@ class MainWindow(QMainWindow):
         if not self.pending:
             self._reserved.clear()
         self.viewport.set_scene(scene)
-        self.scene_label.setText(PRESETS[self.preset].label if self.preset in PRESETS else "untitled")
+        self.scene_label.setText(Path(self.scene_path).stem if self.scene_path
+                                 else PRESETS[self.preset].label if self.preset in PRESETS else "untitled")
         self.viewport.hidden &= set(scene.object_names())
         self.outliner.blockSignals(True)
         self.outliner.clear()
@@ -3039,7 +3234,7 @@ class MainWindow(QMainWindow):
         frame = float(self.slider.value())
         try:
             status = self.engine.node_status(frame)
-        except Exception as e:  # noqa: BLE001 - badges must never take the window down
+        except Exception as e:
             self._log("error", f"node status: {e}", {})
             return
         self.node_view.set_status(status["nodes"])

@@ -43,6 +43,12 @@ class CacheRecorder:
             m = sim.solvers["metal"]
             f["sheets"] = {sh.name: m.positions(sh.name).astype(np.float32) for sh in m.sheets}
             self.sheet_faces = {sh.name: m.triangles(sh.name) for sh in m.sheets}
+        if "cloth" in sim.solvers:
+            c = sim.solvers["cloth"]
+            names = [g.name for g in sim.scene.garments if g.solver == "cloth"]
+            names += [s.name for s in getattr(sim.scene, "straps", []) if getattr(s, "solver", "cloth") == "cloth"]
+            f["cloth"] = {n: c.positions(n).astype(np.float32).copy() for n in names if n in c.objects}
+            self.cloth_faces = {n: c.triangles(n) for n in f["cloth"]}
         if self.frames and self.frames[-1]["frame"] == f["frame"]:
             self.frames[-1] = f
         else:
@@ -105,6 +111,7 @@ class CacheRecorder:
         out += self._breakables_usda(scene, len(boxes), idents)
         out += self._debris_usda()
         out += self._sheets_usda(scene, idents)
+        out += self._cloth_usda(scene, idents)
         if any("points" in f for f in self.frames):
             fluid = scene.fluids[0]
             width = fluid.spacing
@@ -148,6 +155,81 @@ class CacheRecorder:
                 if pts is not None:
                     out.append(f"            {f['frame']}: [{', '.join(f'({_v(x)})' for x in pts)}],")
             out += ["        }", "    }"]
+        return out
+
+    def _cloth_usda(self, scene, used: list[str]) -> list[str]:
+        """Garments and straps as animated Meshes; a garment's stitches as BasisCurves (one curve per
+        thread, widths = the thread's diameter, its colour, kind and style in customData) and its
+        fasteners as Meshes riding on the cloth."""
+        from ..cloth.stitching import has_trims
+
+        faces = getattr(self, "cloth_faces", {})
+        names = [n for n in faces if any(n in f.get("cloth", {}) for f in self.frames)]
+        if not names:
+            return []
+        frames = {n: [f for f in self.frames if n in f.get("cloth", {})] for n in names}
+        idents = _unique_idents(list(used) + names)[len(used):]
+        garments = {g.name: g for g in scene.garments}
+        out: list[str] = []
+        for ident, name in zip(idents, names, strict=True):
+            tri = faces[name]
+            kind = "garment" if name in garments else "strap"
+            # an Xform holding the cloth Mesh ("geo") and, for a garment, its stitches and fasteners
+            out += [f'    def Xform "{ident}" (', f'        customData = {{string orrunfx = "{kind}"}}', "    )", "    {",
+                    '        def Mesh "geo"', "        {",
+                    f"            int[] faceVertexCounts = [{', '.join('3' for _ in range(len(tri)))}]",
+                    f"            int[] faceVertexIndices = [{', '.join(str(int(i)) for i in tri.ravel())}]",
+                    "            uniform bool doubleSided = 1",
+                    '            uniform token subdivisionScheme = "none"',
+                    "            point3f[] points.timeSamples = {",
+                    *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in f['cloth'][name])}]," for f in frames[name]],
+                    "            }", "        }"]  # fmt: skip
+            g = garments.get(name)
+            if g is not None and has_trims(g):
+                out += self._trims_usda(g, frames[name])
+            out.append("    }")
+        return out
+
+    def _trims_usda(self, g, frames: list[dict]) -> list[str]:
+        from ..cloth.stitching import garment_trims
+
+        tr = garment_trims(g)
+        curves = [tr.curves(f["cloth"][g.name]) for f in frames]
+        meshes = [tr.meshes(f["cloth"][g.name]) for f in frames]
+        out: list[str] = []
+        for i, r in enumerate(tr.runs):
+            st = r.style
+            n = len(r.over)
+            out += [f'        def BasisCurves "stitch_{i:03d}" (',
+                    f'            customData = {{string orrunfx = "stitch"; string kind = "{st.kind}"; string style = {_str(st.name)};'
+                    f' string pattern = "{st.pattern}"; int seam = {r.seam}; double emission = {st.emission:g}}}',
+                    "        )", "        {",
+                    '            uniform token type = "linear"',
+                    f"            int[] curveVertexCounts = [{n}]",
+                    f"            float[] widths = [{st.diameter:g}]",
+                    '            uniform token widths:interpolation = "constant"',
+                    f"            color3f[] primvars:displayColor = [({_v(st.color)})]",
+                    '            uniform token primvars:displayColor:interpolation = "constant"',
+                    "            point3f[] points.timeSamples = {",
+                    *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in c[i])}]," for f, c in zip(frames, curves, strict=True)],
+                    "            }", "        }"]  # fmt: skip
+        fidents = _unique_idents([f"fastener_{fp.fastener.name}" for fp in tr.fasteners])
+        for j, fp in enumerate(tr.fasteners):
+            st = fp.style
+            per_frame = [(f["frame"], m[j]) for f, m in zip(frames, meshes, strict=True)]
+            tri = per_frame[0][1][1]
+            out += [f'        def Mesh "{fidents[j]}" (',
+                    f'            customData = {{string orrunfx = "fastener"; string kind = "{fp.fastener.kind}"; string style = {_str(st.name)};'
+                    f' string metal = "{st.metal}"}}',
+                    "        )", "        {",
+                    f"            int[] faceVertexCounts = [{', '.join('3' for _ in range(len(tri)))}]",
+                    f"            int[] faceVertexIndices = [{', '.join(str(int(i)) for i in tri.ravel())}]",
+                    '            uniform token subdivisionScheme = "none"',
+                    f"            color3f[] primvars:displayColor = [({_v(st.color)})]",
+                    '            uniform token primvars:displayColor:interpolation = "constant"',
+                    "            point3f[] points.timeSamples = {",
+                    *[f"                {fr}: [{', '.join(f'({_p(x)})' for x in m[0])}]," for fr, m in per_frame],
+                    "            }", "        }"]  # fmt: skip
         return out
 
     def _debris_usda(self) -> list[str]:

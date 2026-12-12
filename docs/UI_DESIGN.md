@@ -66,8 +66,10 @@ sessions.
 | **Solid** | working fast | the forward renderer: a fixed studio light, fluid as particles in one colour |
 | **Debug** | checking the solver | fluid particles coloured by speed, as before |
 
-Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Look values
-(light, sky, water colour, exposure) are numbers in `gl_film.LOOK`.
+Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Lights, sky,
+floor, exposure and material roughness come from the shared look (`orrunfx.look`, see [LOOK.md](LOOK.md)), the same
+data the Cycles export (`orrunfx-blender --look studio`) and Orrun Render read; only water colour and the shadow
+map size stay in `gl_film.LOOK`.
 
 ![Lit viewport](screenshots/app-lit-layout.png)
 
@@ -155,6 +157,26 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 ## Heuristic review
 
 Each UI milestone ends with a written review against Nielsen's ten usability heuristics. Findings are fixed or logged before the milestone ships.
+
+**Fixes from the first AI judge run (December 2026)**
+
+Six AI judges (Blender veteran, Houdini TD, Marvelous Designer artist, ZBrush/Substance artist, first-time user,
+accessibility critic) used the app by sight only and scored it 6.0/10. Fixed here: the app could hang at launch
+(USD loaded on the worker thread while the main thread set up OpenGL; USD now loads on the main thread first);
+dialogs and popups were white with light text (the whole app now has a dark Fusion palette from the tokens);
+the setup window opened on top of the start screen (the start screen's This PC card offers it instead);
+Ctrl+S saves in place and F3 opens search, as in Blender; keys go to the editor under the mouse, so Tab, F and
+Home work in the node editor without a click and Home no longer resets the sim from there (`widgets.EditorFocus`).
+Every shortcut now lives in one table, `app/keymap.py`, with Blender's and Houdini's key for the same job;
+`tests/app/test_keymap.py` fails on a clash or on a live shortcut missing from it.
+
+**Milestone U5 (part 1): one look for every renderer (December 2026)**
+
+Lit's hand-tuned constants became data in `orrunfx.look`: Principled BSDF v2 materials for every physical material
+the solvers name, Blender-unit lights, a world, working space, AgX view and exposure in stops. The Lit picture is
+unchanged (mean pixel difference 0.4 of 255 against the previous build). The Cycles export can now render with the
+viewport's look, so the two can be compared; the match gates are in [LOOK.md](LOOK.md). Heuristic check: #4
+consistency and standards (one definition of a material across views) is the gain; nothing on screen changed.
 
 **Milestone U4 (part 2): spreadsheet and flags restyled, one-click wedging (December 2026)**
 
