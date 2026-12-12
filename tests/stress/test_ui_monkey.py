@@ -465,7 +465,10 @@ def a_window(r, w):
     elif op == "groom":  # the Groom tool: a stroke on whatever is shown (no groom -> a notice)
         w.set_tool("groom")
         pts = [[r.uniform(-0.2, 0.2), r.uniform(-0.2, 0.2), r.uniform(0.7, 1.1)] for _ in range(r.randint(2, 5))]
-        w._on_groom(pts)
+        w._on_groom(pts, invert=r.random() < 0.3)
+        if r.random() < 0.5:  # F / Shift+F brush adjust, kept or cancelled
+            w.viewport.start_groom_adjust(r.choice(["radius", "strength"]))
+            w.viewport._end_groom_adjust(keep=r.random() < 0.5)
         w.set_tool("select")
     elif op == "save":  # Ctrl+S: asks once, then saves in place (the dialog is answered for it)
         from orrunfx.app import main_window as MW

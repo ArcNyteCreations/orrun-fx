@@ -162,6 +162,13 @@ def grow_paths(
     step = (lengths / nseg)[:, None]
     u = np.linspace(0.0, 1.0, npts)
     gap = SKIN_GAP + kind.radius_at(u)
+    from .grow_wp import grow_paths_warp, wanted
+
+    device = wanted(field.surface)
+    if device is not None:  # one GPU thread per fibre (H3b)
+        P[idx] = grow_paths_warp(device, roots.positions[idx], step.ravel(), lift, volume, gap, field,
+                                 kind.straight)
+        return P
     x = roots.positions[idx].copy()
     Q = np.zeros((len(idx), npts, 3))
     Q[:, 0] = x
@@ -229,12 +236,19 @@ def finish(
                 r = 2.0 * hash01(ids[:, None] * npts + np.arange(npts)[None], seed * 7 + 4 + k) - 1.0
                 P = P + (frizz * u[None, :] ** 1.5 * r)[..., None] * B
     moved = bool(prim_extra) or curl_radius > 0 or frizz > 0
-    if moved:  # modifiers can pull points into the body
+    from .grow_wp import push_points, wanted
+
+    device = wanted(field.surface)
+    if moved and device is not None:  # push out and find the skin normals on the GPU
+        g = np.tile(np.concatenate([[-np.inf], gap[1:]]), S)  # roots stay where they are
+        flat, nrm = push_points(device, field.surface, P.reshape(-1, 3), g)
+        P, skin_n = flat.reshape(S, npts, 3), nrm.reshape(S, npts, 3)
+    elif moved:  # modifiers can pull points into the body
         P = P.copy()
         flat = P[:, 1:].reshape(-1, 3)
         flat, _ = push_out(flat, field.surface, np.tile(gap[1:], S))
         P[:, 1:] = flat.reshape(S, nseg, 3)
-    if skin_n is None or moved:
+    if skin_n is None or (moved and device is None):
         skin_n = field.surface.query(P.reshape(-1, 3))[1].reshape(S, npts, 3)
     return _pack(P, roots, kind, u, skin_n, seed, prim_extra)
 

@@ -114,9 +114,17 @@ class ViewportControls:
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
-        self.on_groom = None  # on_groom(points [[x, y, z], ...]): a Groom brush stroke drawn on the skin
+        self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.groom_stroke: list | None = None  # the stroke being drawn
+        self.groom_invert = False  # Ctrl held while stroking: shorten, thin, unclump
+        # the brush the Groom tool draws with: groom_brush() -> (radius m, strength); on_groom_brush(radius,
+        # strength) when F / Shift+F change it
+        self.groom_brush = lambda: (0.03, 1.0)
+        self.on_groom_brush = None
+        self.groom_hover: np.ndarray | None = None  # where the brush circle sits on the skin
+        self._groom_adjust = None  # ("radius" | "strength", start x, start value, current value) during F / Shift+F
         self.setAcceptDrops(True)
+        self.setMouseTracking(True)  # the Groom brush circle follows the mouse
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
         self._tool_drag = None
         self.show_grid = True
@@ -284,6 +292,13 @@ class ViewportControls:
         return True
 
     def mousePressEvent(self, e):
+        if self._groom_adjust is not None:  # a click ends F / Shift+F: left keeps, right cancels
+            self._end_groom_adjust(keep=e.button() == Qt.LeftButton)
+            return
+        if self.groom_stroke is not None and e.button() == Qt.RightButton:  # a right-click cancels a stroke
+            self.groom_stroke = None
+            self.update()
+            return
         alt = e.modifiers() & Qt.AltModifier
         if self._handle_drag is not None:  # any other button during a drag cancels it
             if e.button() != Qt.LeftButton:
@@ -314,10 +329,12 @@ class ViewportControls:
     def mouseReleaseEvent(self, e):
         self._drag = None
         if self.groom_stroke is not None:
+            if e.button() != Qt.LeftButton:
+                return
             pts, self.groom_stroke = self.groom_stroke, None
             self.update()
             if len(pts) >= 2 and self.on_groom:
-                self.on_groom([[float(v) for v in q] for q in pts])
+                self.on_groom([[float(v) for v in q] for q in pts], self.groom_invert)
             return
         if self._handle_drag is not None:
             if e.button() != Qt.LeftButton:
@@ -337,7 +354,19 @@ class ViewportControls:
                 self.on_move(name, [float(v) for v in offset])
 
     def mouseMoveEvent(self, e):
+        if self._groom_adjust is not None:
+            what, x0, v0, _ = self._groom_adjust
+            dx = e.position().x() - x0
+            v = max(0.001, min(1.0, v0 * 1.01 ** dx)) if what == "radius" else max(0.0, min(1.0, v0 + dx / 300))
+            self._groom_adjust = (what, x0, v0, v)
+            self.update()
+            return
+        if self.tool == "groom" and not self._drag:  # the brush circle follows the mouse over the skin
+            o, d = self._ray(e.position())
+            self.groom_hover = self.skin_hit(o, d)
+            self.update()
         if self.groom_stroke is not None:
+            self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
             o, d = self._ray(e.position())
             hit = self.skin_hit(o, d)
             if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
@@ -442,6 +471,7 @@ class ViewportControls:
             hit = self.skin_hit(o, d)
             if hit is not None:
                 self.groom_stroke = [hit]
+                self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
             return
         if self.tool == "add":
             at = self.floor_point(e.position())
@@ -488,6 +518,59 @@ class ViewportControls:
             if t is not None and (best is None or t < best):
                 best = t
         return None if best is None else np.asarray(o, float) + best * np.asarray(d, float)
+
+    def groom_cursor(self) -> np.ndarray:
+        """The brush circle (line pairs): its radius on the skin where the mouse is, facing the camera."""
+        if self.tool != "groom" or self.groom_hover is None:
+            return np.zeros((0, 3), np.float32)
+        radius, strength = self.groom_brush()
+        if self._groom_adjust is not None:
+            what, _, _, v = self._groom_adjust
+            radius, strength = (v, strength) if what == "radius" else (radius, v)
+        view = self.camera.eye() - self.groom_hover
+        view /= max(np.linalg.norm(view), 1e-12)
+        a = np.cross(view, [0.0, 0.0, 1.0] if abs(view[2]) < 0.9 else [1.0, 0.0, 0.0])
+        a /= np.linalg.norm(a)
+        b = np.cross(view, a)
+        rings = [radius] if strength >= 0.999 else [radius, radius * max(strength, 0.05)]  # inner ring: strength
+        out = []
+        t = np.linspace(0, 2 * np.pi, 49)
+        for r in rings:
+            c = self.groom_hover + r * (np.cos(t)[:, None] * a + np.sin(t)[:, None] * b)
+            out.append(np.stack([c[:-1], c[1:]], 1).reshape(-1, 3))
+        return np.concatenate(out).astype(np.float32)
+
+    def groom_key(self, e) -> bool:
+        """The Groom tool's keys (app/keymap.py, viewport.groom): F radius, Shift+F strength, Esc cancels."""
+        if self.tool != "groom":
+            return False
+        if e.key() == Qt.Key_Escape and (self.groom_stroke is not None or self._groom_adjust is not None):
+            self.groom_stroke = None
+            if self._groom_adjust is not None:
+                self._end_groom_adjust(keep=False)
+            self.update()
+            return True
+        if e.key() == Qt.Key_F and not (e.modifiers() & ~(Qt.ShiftModifier | Qt.KeypadModifier)):
+            self.start_groom_adjust("strength" if e.modifiers() & Qt.ShiftModifier else "radius")
+            return True
+        return False
+
+    def start_groom_adjust(self, what: str) -> None:
+        """F (radius) or Shift+F (strength): drag left and right, click to keep, right-click or Esc to cancel."""
+        from PySide6.QtGui import QCursor
+
+        radius, strength = self.groom_brush()
+        v0 = radius if what == "radius" else strength
+        self._groom_adjust = (what, self.mapFromGlobal(QCursor.pos()).x(), v0, v0)
+        self.update()
+
+    def _end_groom_adjust(self, keep: bool) -> None:
+        what, _, _, v = self._groom_adjust
+        self._groom_adjust = None
+        self.update()
+        if keep and self.on_groom_brush:
+            radius, strength = self.groom_brush()
+            self.on_groom_brush(v if what == "radius" else radius, v if what == "strength" else strength)
 
     def groom_preview(self) -> np.ndarray:
         """The stroke being drawn, as line pairs."""
@@ -588,6 +671,7 @@ class Viewport(ViewportControls, QWidget):
             self._segments(p, O.crosses(m.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
+        self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["text"]), 1.0)
         self._draw_handles(p, w, h)
 
     def _draw_handles(self, p, w, h) -> None:
@@ -850,6 +934,8 @@ class Viewport(ViewportControls, QWidget):
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
+            return
+        if self.groom_key(e):
             return
         if e.key() == Qt.Key_F:
             self.frame_all()

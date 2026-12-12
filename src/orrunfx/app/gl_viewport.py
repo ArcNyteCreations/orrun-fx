@@ -759,6 +759,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._thick(m.edges, (r, g, b, 0.9), 1.0)
         r, g, b = _rgb("select")
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
+        r, g, b = _rgb("text")
+        self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
         self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
         self._thick(m.boxes, (r, g, b, 0.95), 1.5)
@@ -994,6 +996,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
+            return
+        if self.groom_key(e):
             return
         if e.key() == Qt.Key_F:
             self.frame_all()

@@ -231,7 +231,7 @@ def _paths(ctx, p, roots_g, skin, roots, field, k, nseg, lift, volume, strokes, 
     old = _GROW_CACHE.get(ctx.node_id)
     if old is None or old[0] != key:
         P = grow_paths(roots, field, k, **args)
-        N = field.surface.query(P.reshape(-1, 3))[1].reshape(P.shape)
+        N = _skin_normals(field, P)
     else:
         new_c, old_c = Counter(sigs), Counter(old[1])
         changed = (new_c - old_c) + (old_c - new_c)
@@ -261,12 +261,22 @@ def _paths(ctx, p, roots_g, skin, roots, field, k, nseg, lift, volume, strokes, 
         P = grow_paths(roots, field, k, only=dirty, base=base, **args)
         N = old[4].copy()
         if dirty.any():
-            N[dirty] = field.surface.query(P[dirty].reshape(-1, 3))[1].reshape(-1, *P.shape[1:])
+            N[dirty] = _skin_normals(field, P[dirty])
     if 2 * P.nbytes <= 1 << 30:
         _GROW_CACHE[ctx.node_id] = (key, sigs, P, float(roots.scale.max(initial=1.0)), N)
     else:
         _GROW_CACHE.pop(ctx.node_id, None)
     return P, N
+
+
+def _skin_normals(field, P: np.ndarray) -> np.ndarray:
+    """The skin normal under every path point (on the GPU when fibres grow there)."""
+    from .grow_wp import push_points, wanted
+
+    device = wanted(field.surface)
+    if device is not None:
+        return push_points(device, field.surface, P.reshape(-1, 3), -np.inf)[1].reshape(P.shape)
+    return field.surface.query(P.reshape(-1, 3))[1].reshape(P.shape)
 
 
 _SURFACES: dict = {}  # skin fingerprint -> MeshSurface (a few kept: rebuilding one each brush stroke is slow)

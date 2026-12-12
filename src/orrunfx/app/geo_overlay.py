@@ -115,15 +115,27 @@ def shade_fibres(seg: np.ndarray, rgb: np.ndarray, eye: np.ndarray, light: np.nd
     spec = np.sqrt(np.clip(1 - th * th, 0, 1)) ** 40
     shade = 0.25 + 0.75 * diff
     band = np.minimum((shade * levels).astype(int), levels - 1)
+    # colour groups: pigment varies per strand (melanin), so group segments by colour as well as by shade
+    rgb = np.asarray(rgb, np.float64).reshape(-1, 3)
+    if len(rgb) != len(a):
+        rgb = np.broadcast_to(rgb.mean(0), (len(a), 3))
+    for step in (12, 6, 3, 1):  # coarser until there are few enough groups to draw
+        key = np.round(np.clip(rgb, 0, 1) * step).astype(np.int64)
+        groups, which = np.unique(key[:, 0] * 10_000 + key[:, 1] * 100 + key[:, 2], return_inverse=True)
+        if len(groups) <= 32:
+            break
     out = []
-    base = rgb.mean(0)
-    for k in range(levels):
-        sel = band == k
-        if not sel.any():
-            continue
-        lvl = (k + 0.5) / levels
-        col = np.clip(base * lvl * 1.3 + 0.3 * spec[sel].mean(), 0.0, 1.0)
-        out.append((np.stack([a[sel], b[sel]], 1).reshape(-1, 3).astype(np.float32), tuple(float(c) for c in col)))
+    for gi in range(len(groups)):
+        in_group = which == gi
+        base = rgb[in_group].mean(0)
+        for k in range(levels):
+            sel = in_group & (band == k)
+            if not sel.any():
+                continue
+            lvl = (k + 0.5) / levels
+            col = np.clip(base * lvl * 1.3 + 0.3 * spec[sel].mean(), 0.0, 1.0)
+            out.append((np.stack([a[sel], b[sel]], 1).reshape(-1, 3).astype(np.float32),
+                        tuple(float(c) for c in col)))
     return out
 
 
