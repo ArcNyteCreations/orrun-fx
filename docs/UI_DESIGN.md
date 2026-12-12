@@ -158,6 +158,18 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 
 Each UI milestone ends with a written review against Nielsen's ten usability heuristics. Findings are fixed or logged before the milestone ships.
 
+**Fixes from the first AI judge run (December 2026)**
+
+Six AI judges (Blender veteran, Houdini TD, Marvelous Designer artist, ZBrush/Substance artist, first-time user,
+accessibility critic) used the app by sight only and scored it 6.0/10. Fixed here: the app could hang at launch
+(USD loaded on the worker thread while the main thread set up OpenGL; USD now loads on the main thread first);
+dialogs and popups were white with light text (the whole app now has a dark Fusion palette from the tokens);
+the setup window opened on top of the start screen (the start screen's This PC card offers it instead);
+Ctrl+S saves in place and F3 opens search, as in Blender; keys go to the editor under the mouse, so Tab, F and
+Home work in the node editor without a click and Home no longer resets the sim from there (`widgets.EditorFocus`).
+Every shortcut now lives in one table, `app/keymap.py`, with Blender's and Houdini's key for the same job;
+`tests/app/test_keymap.py` fails on a clash or on a live shortcut missing from it.
+
 **Milestone U5 (part 1): one look for every renderer (December 2026)**
 
 Lit's hand-tuned constants became data in `orrunfx.look`: Principled BSDF v2 materials for every physical material

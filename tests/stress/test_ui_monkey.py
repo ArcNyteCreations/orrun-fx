@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge"])
+                   "wedge", "save"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -455,9 +455,23 @@ def a_window(r, w):
         d = r.choice(w.docks())
         d.pin_btn.setChecked(not d.pin_btn.isChecked())
     elif op == "palette":
-        w.open_palette()
+        if r.random() < 0.5:
+            w.setFocus()
+            QTest.keyClick(w, Qt.Key_F3)  # Blender's search key opens the same palette
+        else:
+            w.open_palette()
         w.palette.input.setText(r.choice(["", "pre", "undo", "zz", "node"]))
         QTest.keyClick(w.palette.input, Qt.Key_Escape)
+    elif op == "save":  # Ctrl+S: asks once, then saves in place (the dialog is answered for it)
+        from orrunfx.app import main_window as MW
+
+        path = str(Path(tempfile.gettempdir()) / f"monkey_{r.randint(0, 3)}.orrun")
+        real = MW.QFileDialog.getSaveFileName
+        MW.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (path, ""))
+        try:
+            w.act_save_quick.trigger()
+        finally:
+            MW.QFileDialog.getSaveFileName = real
     elif op == "repeatable":
         w.repeat_badge.click()
     elif op == "components":  # Help > Components: tick things about, never start a download
