@@ -34,11 +34,12 @@ class HairCommands:
             raise _err(f"{node!r} holds strokes that are not valid JSON; clear them with groom_clear") from None
 
     def groom_stroke(self, node: str, points: list, brush: str | None = None, radius: float | None = None,
-                     strength: float | None = None) -> dict:
+                     strength: float | None = None, invert: bool = False) -> dict:
         """Add one stroke to a Groom Strokes node: points [[x, y, z], ...] along the skin (metres, at least 2).
         brush: comb (fibres point along it), part (away from it), length (longer, or shorter with strength
         below 0), density (thins), puff (lifts off the skin) or clump (gathers locks; below 0 loosens); radius (m) and strength default to the node's
-        brush settings. One undo step."""
+        brush settings; invert flips the strength (the viewport's Ctrl: shorten, thin back, unclump). One undo
+        step."""
         from .nodes import BRUSHES, MAX_STROKE_POINTS, MAX_STROKES
 
         strokes = self._strokes_node(node)
@@ -48,6 +49,8 @@ class HairCommands:
             raise _err(f"brush must be one of {', '.join(BRUSHES)}; got {brush!r}")
         radius = float(params.get("radius", 0.03) if radius is None else radius)
         strength = float(params.get("strength", 1.0) if strength is None else strength)
+        if invert:
+            strength = -strength
         if not 0.001 <= radius <= 1.0:
             raise _err(f"radius = {radius} is outside its limits [0.001, 1] m")
         if not -1.0 <= strength <= 1.0:

@@ -149,9 +149,28 @@ right side forward, cut a fringe, puff the crown, clump the back), 4-core CPU:
 | fringe length | 0.40 of full | ≤ 0.7 |
 | stroke to new fibres (median) | ~0.5 s (0.2 to 0.6 s) | ≤ 0.8 s |
 
-The 100 ms per stroke target for 20k fibres is not met by numpy growth. **H3b** moves fibre growth into a Warp
-kernel (closest point on the skin mesh by BVH, one thread per fibre, the same field), on the GPU and on the CPU;
-H8 reuses it for render hairs. Smooth brush: later, with H3b.
+The 100 ms per stroke target for 20k fibres is not met by numpy growth; on a CUDA GPU growth runs in Warp (H3b).
+
+### H3b: growth on the GPU and brush handling
+
+Built. `hair/grow_wp.py` grows fibres in a Warp kernel, one thread per fibre. It uses the same field (flow,
+crown flow, comb and part strokes tested against a padded box, lift, volume, hang) and the same RK2 steps with
+push-out. The skin is a `wp.Mesh`: exact closest point by BVH, with the smooth vertex normal there. Pushing
+modified points back out and finding the skin normals run on the GPU too. Tips match numpy growth within
+0.08 mm median (test). It runs for mesh skins when a CUDA device is present. On the CPU, numpy stays faster,
+because Warp's CPU launches use one thread. `ORRUNFX_HAIR_WARP=1` forces Warp and `=0` turns it off. The GPU
+gate test (`gpu` marker) checks a median of ≤ 100 ms per stroke for 20k fibres.
+
+Brush handling follows the design authority's review:
+- a brush circle on the skin follows the mouse, with an inner ring for strength;
+- F drags the radius and Shift+F the strength. A click keeps the value; Esc or a right-click cancels;
+- Ctrl while stroking inverts the brush: shorten, thin back, unclump, comb the other way;
+- Esc or a right-click cancels a stroke;
+- a notice appears when the tool makes a Groom Strokes node;
+- each strand keeps its own pigment in the viewport.
+
+Shift for smooth comes with the smooth brush. Brushes as separate tools plus a header strip (radius, strength,
+falloff) come with the Groom workspace.
 
 ### H4: Cycles fallback
 

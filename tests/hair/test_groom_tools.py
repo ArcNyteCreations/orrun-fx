@@ -97,6 +97,11 @@ def test_shade_fibres_bands_and_highlight():
     for _pairs, c in bands:
         assert all(0.0 <= v <= 1.0 for v in c)
     assert shade_fibres(np.zeros((0, 3), np.float32), rgb[:0], np.zeros(3), np.ones(3)) == []
+    # strands keep their own pigment: a blond and a black strand are not averaged together
+    two = np.array([[0.8, 0.6, 0.3], [0.05, 0.04, 0.03]], np.float32)
+    seg2 = np.array([[0, 0, 0], [0, 0, 1], [0.1, 0, 0], [0.1, 0, 1]], np.float32)
+    cols = [c for _p, c in shade_fibres(seg2, two, np.array([0, -5.0, 0.5]), np.array([0, -5.0, 0.5]))]
+    assert len(cols) == 2 and max(cols)[0] > 2 * min(cols)[0]
 
 
 def test_ray_triangles():

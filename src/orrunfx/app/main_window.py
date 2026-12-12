@@ -1266,9 +1266,9 @@ class MainWindow(QMainWindow):
         self._fill_props()
         self._refresh_handles()
 
-    def groom_target(self) -> str | None:
+    def groom_target(self, create: bool = True) -> str | None:
         """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
-        else a new one wired into the first Groom Fibres node. None when there is no groom."""
+        else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
         g = self.engine.scene.graph
         nodes = g["nodes"]
         strokes = [k for k, n in nodes.items() if n.get("type") == "groom_strokes"]
@@ -1278,20 +1278,37 @@ class MainWindow(QMainWindow):
         if self._groom_made in self._reserved:  # made by an earlier stroke, still in the command queue
             return self._groom_made
         fibres = [k for k, n in nodes.items() if n.get("type") == "groom_fibres"]
-        if not fibres:
+        if not fibres or not create:
             return None
         name = self._groom_made = self._new_name("groom_strokes")
         self.send("create_node", type="groom_strokes", name=name)
         self.send("connect", source=name, output="strokes", target=fibres[0], input="strokes")
+        self.notice(f"Made Groom Strokes node {name!r} (wired into {fibres[0]!r}): your strokes are kept there", 5000)
         return name
 
-    def _on_groom(self, points: list[list[float]]) -> None:
+    def groom_brush(self) -> tuple[float, float]:
+        """(radius, strength) of the brush the Groom tool draws with: the target Groom Strokes node's."""
+        node = self.groom_target(create=False)
+        params = self.engine.scene.graph["nodes"][node]["params"] if node in self.engine.scene.graph["nodes"] \
+            else {}
+        return float(params.get("radius", 0.03)), float(params.get("strength", 1.0))
+
+    def _on_groom_brush(self, radius: float, strength: float) -> None:
+        node = self.groom_target(create=False)
+        if node is None:
+            self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
+            return
+        self.send("set_node_param", name=node, param="radius", value=round(float(radius), 4))
+        self.send("set_node_param", name=node, param="strength", value=round(float(strength), 3))
+
+    def _on_groom(self, points: list[list[float]], invert: bool = False) -> None:
         node = self.groom_target()
         if node is None:
             self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
             return
         self.cancel_cook()
-        self.send("groom_stroke", node=node, points=points)
+        args = {"invert": True} if invert else {}  # Ctrl: shorten, thin back, unclump, comb the other way
+        self.send("groom_stroke", node=node, points=points, **args)
 
     def _on_move(self, name: str, offset: list[float]) -> None:
         target = self.slider.value()
@@ -2976,6 +2993,8 @@ class MainWindow(QMainWindow):
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
         self.viewport.on_groom = self._on_groom
+        self.viewport.on_groom_brush = self._on_groom_brush
+        self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:
             for tab in SH.TABS:
                 keys = self.settings.value(f"shelf/order/{tab}")

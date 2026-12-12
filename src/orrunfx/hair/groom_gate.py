@@ -23,9 +23,10 @@ LIMITS = {
     "inside_mm": H1_LIMITS["inside_mm"],
     "follow_deg": H1_LIMITS["follow_deg"],
     "fringe_ratio": 0.7,  # fringe fibres' mean length vs the rest
-    # median seconds from a stroke to new fibres, 20k fibres, 4-core CPU with numpy growth. The 100 ms target
-    # (docs/HAIR.md) needs the Warp growth kernel (H3b)
+    # median seconds from a stroke to new fibres, 20k fibres: 4-core CPU with numpy growth, or a CUDA GPU growing
+    # with the Warp kernel (grow_wp.py)
     "update_s_20k": 0.8,
+    "update_s_20k_gpu": 0.1,
 }
 
 
@@ -81,6 +82,11 @@ def run(fibres: int = 20_000, length: float = 0.15, seed: int = 0) -> dict:
         e.geometry("groom")
         res["strokes"].append({"brush": s["brush"], "seconds": round(time.perf_counter() - t0, 4)})
     res["update_s"] = float(np.median([s["seconds"] for s in res["strokes"]]))
+    from .grow_wp import wanted
+
+    head = e.geometry("head")
+    surf = MeshSurface(head.P, head.triangles()[0])
+    res["device"] = wanted(surf) or "numpy"
 
     st = Strands.from_geometry(e.geometry("groom"))
     P = st.grid().astype(np.float64)
@@ -88,8 +94,6 @@ def run(fibres: int = 20_000, length: float = 0.15, seed: int = 0) -> dict:
     normals = roots / np.linalg.norm(roots, axis=1, keepdims=True)
     res["parting_ok"], res["parting_pairs"] = parting_share(st, normals)
     res["inside_mm"] = float((np.linalg.norm(P[:, 1:], axis=2) - HEAD_R).min() * 1000)
-    head = e.geometry("head")
-    surf = MeshSurface(head.P, head.triangles()[0])
     combs = [Stroke(np.asarray(s["points"]), s["radius"], s["strength"], parting=s["brush"] == "part",
                     brush=s["brush"]) for s in session() if s["brush"] in ("comb", "part")]
     field = GroomField(surf, strokes=combs)
@@ -107,7 +111,8 @@ def run(fibres: int = 20_000, length: float = 0.15, seed: int = 0) -> dict:
         "never inside": res["inside_mm"] >= LIMITS["inside_mm"],
         "follows the field": res["follow_deg"] <= LIMITS["follow_deg"],
         "fringe cut": res["fringe_ratio"] <= LIMITS["fringe_ratio"],
-        "stroke updates fast": res["update_s"] <= LIMITS["update_s_20k"] * max(fibres / 20_000, 0.25),
+        "stroke updates fast": res["update_s"] <= LIMITS["update_s_20k_gpu" if res["device"] == "cuda"
+                                                         else "update_s_20k"] * max(fibres / 20_000, 0.25),
     }
     res["passed"] = all(res["checks"].values())
     return res
@@ -122,7 +127,7 @@ def main(argv=None) -> int:
     if a.json:
         print(json.dumps(res, indent=2))
         return 0 if res["passed"] else 1
-    print(f"groom session on {a.fibres:,} fibres: first grow {res['first_s']:.2f} s")
+    print(f"groom session on {a.fibres:,} fibres ({res['device']}): first grow {res['first_s']:.2f} s")
     for s in res["strokes"]:
         print(f"  {s['brush']:7s} stroke -> fibres in {s['seconds'] * 1000:6.0f} ms")
     print(f"  parting {res['parting_ok']:.1%} of {res['parting_pairs']} pairs, lowest {res['inside_mm']:+.2f} mm, "
