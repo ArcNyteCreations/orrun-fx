@@ -59,7 +59,7 @@ env:
 jobs:
   start:
     runs-on: ubuntu-latest
-    timeout-minutes: 25  # pod start + 15-minute runner wait
+    timeout-minutes: 45  # up to 20 min waiting for a pod slot, then pod start + runner wait
     outputs:
       target: ${{ steps.pick.outputs.target }}
       label: ${{ steps.pick.outputs.label }}
@@ -89,6 +89,13 @@ jobs:
             cloud) echo "label=$RUNNER_LABEL" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::local GPU offline and no RUNPOD_API_KEY"; exit 1 ;;
           esac
+      - name: Pod guard (stop pods of ended runs, wait for a free slot)
+        if: steps.pick.outputs.target == 'cloud'
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+        run: python -m orrunfx.cloud.pod_guard --repo "${{ github.repository }}" --wait-minutes 20
       - id: pod
         if: steps.pick.outputs.target == 'cloud'
         env:

@@ -6,6 +6,7 @@ name: pyro-look
 
 on:
   push:
+    branches: [main]  # branches dispatch it by hand: a branch push started 2 pods per thread (2026-12-12)
     paths: ["examples/pyro_look/**", "src/orrunfx/render/blender_pyro.py", ".github/workflows/pyro-look.yml"]
   workflow_dispatch:
     inputs:
@@ -41,7 +42,7 @@ env:
 jobs:
   start:
     runs-on: ubuntu-latest
-    timeout-minutes: 25  # pod start + runner wait
+    timeout-minutes: 45  # up to 20 min waiting for a pod slot, then pod start + runner wait
     outputs:
       target: ${{ steps.pick.outputs.target }}
       label: ${{ steps.pick.outputs.label }}
@@ -75,6 +76,13 @@ jobs:
             cloud) echo "label=$RUNNER_LABEL" >> "$GITHUB_OUTPUT"; echo "::notice::Local GPU busy or offline: using RunPod." ;;
             *) echo "::notice::GPU tests skipped: local GPU runner offline and no RUNPOD_API_KEY secret." ;;
           esac
+      - name: Pod guard (stop pods of ended runs, wait for a free slot)
+        if: steps.pick.outputs.target == 'cloud'
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+        run: python -m orrunfx.cloud.pod_guard --repo "${{ github.repository }}" --wait-minutes 20
       - id: pod
         if: steps.pick.outputs.target == 'cloud'
         env:
