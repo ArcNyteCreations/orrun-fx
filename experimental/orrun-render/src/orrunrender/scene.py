@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .skin import SkinParams
+
 CUTOFF_SIGMA = 3.0
 
 
@@ -44,6 +46,8 @@ class Material:
     subsurface_radius: tuple[float, float, float] = (1.0, 0.2, 0.1)
     subsurface_ior: float = 1.4
     subsurface_roughness: float = 1.0
+    # N1 biophysical skin: melanin/blood layers replace albedo and radius for the subsurface walk.
+    skin: SkinParams | None = None
 
     @property
     def is_emissive(self) -> bool:
@@ -92,6 +96,8 @@ class Gaussians:
     subsurface_radius: np.ndarray | None = None
     subsurface_ior: float = 1.4
     subsurface_roughness: float = 1.0
+    # N1: per-Gaussian biophysical skin (n, 6) = SkinParams fields; a row of NaN = not skin.
+    skin: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         self.positions = np.asarray(self.positions, dtype=np.float64).reshape(-1, 3)
@@ -104,6 +110,12 @@ class Gaussians:
                            else np.broadcast_to(np.asarray(self.subsurface, dtype=np.float64), (n,)).copy())
         self.subsurface_radius = (np.ones((n, 3)) if self.subsurface_radius is None
                                   else np.broadcast_to(np.asarray(self.subsurface_radius, dtype=np.float64), (n, 3)).copy())
+        if self.skin is not None:
+            self.skin = np.broadcast_to(np.asarray(self.skin, dtype=np.float64), (n, 6)).copy()
+            ok = ~np.isnan(self.skin[:, 0])
+            k = self.skin[ok]
+            if np.any((k[:, :4] < 0) | (k[:, :4] > 1)) or np.any(k[:, 4:] <= 0):
+                raise ValueError("Gaussian skin: fractions must be in [0, 1], thickness and scatter positive")
         if np.any((self.subsurface < 0) | (self.subsurface > 1)):
             raise ValueError("Gaussian subsurface weights must be in [0, 1]")
         if np.any(self.subsurface_radius <= 0):
@@ -146,6 +158,8 @@ class Gaussians:
             np.concatenate([p.subsurface_radius for p in parts]),
             parts[0].subsurface_ior,
             parts[0].subsurface_roughness,
+            None if all(p.skin is None for p in parts) else np.concatenate(
+                [p.skin if p.skin is not None else np.full((len(p), 6), np.nan) for p in parts]),
         )
 
 
@@ -180,19 +194,22 @@ class Scene:
     gaussians: Gaussians | None = None
     environment: tuple[float, float, float] = (0.0, 0.0, 0.0)  # constant background radiance
     max_bounces: int = 8
+    unit_scale: float = 1.0  # metres per scene unit (biophysical skin coefficients are physical)
 
     def add_material(self, albedo=(0.8, 0.8, 0.8), emission=(0.0, 0.0, 0.0), blackbody_k: float = 0.0,
                      subsurface: float = 0.0, subsurface_radius=(1.0, 0.2, 0.1), subsurface_ior: float = 1.4,
-                     subsurface_roughness: float = 1.0) -> int:
+                     subsurface_roughness: float = 1.0, skin: SkinParams | None = None) -> int:
         """A blackbody emitter: ``emission=(L, L, L)`` sets its luminance, ``blackbody_k`` its temperature.
         ``subsurface`` > 0 makes (that share of) the surface a random-walk subsurface material."""
         if not 0.0 <= subsurface <= 1.0:
             raise ValueError("subsurface must be in [0, 1]")
         if min(subsurface_radius) <= 0:
             raise ValueError("subsurface_radius must be positive")
+        if skin is not None:
+            _check_skin(skin)
         self.materials.append(Material(tuple(map(float, albedo)), tuple(map(float, emission)), float(blackbody_k),
                                        float(subsurface), tuple(map(float, subsurface_radius)),
-                                       float(subsurface_ior), float(subsurface_roughness)))
+                                       float(subsurface_ior), float(subsurface_roughness), skin))
         return len(self.materials) - 1
 
     def add_mesh(self, name: str, vertices, triangles, material: int = 0) -> Mesh:
@@ -226,7 +243,9 @@ class Scene:
         arrays: dict[str, np.ndarray] = {}
         meta = {
             "camera": self.camera.__dict__,
-            "materials": [m.__dict__ for m in self.materials],
+            "materials": [{**m.__dict__, "skin": None if m.skin is None else m.skin.__dict__}
+                          for m in self.materials],
+            "unit_scale": self.unit_scale,
             "meshes": [],
             "environment": list(self.environment),
             "max_bounces": self.max_bounces,
@@ -241,6 +260,8 @@ class Scene:
             arrays.update(g_pos=g.positions, g_scale=g.scales, g_rot=g.rotations, g_op=g.opacities, g_alb=g.albedos,
                           g_sss=g.subsurface, g_sss_r=g.subsurface_radius)
             meta["gaussian_sss"] = [g.subsurface_ior, g.subsurface_roughness]
+            if g.skin is not None:
+                arrays["g_skin"] = g.skin
         np.savez_compressed(path.with_suffix(".npz"), **arrays)
         path.with_suffix(".json").write_text(json.dumps(meta, indent=1))
 
@@ -254,8 +275,10 @@ class Scene:
             camera=Camera(**{k: tuple(v) if isinstance(v, list) else v for k, v in cam.items()}),
             materials=[Material(tuple(m["albedo"]), tuple(m["emission"]), float(m.get("blackbody_k", 0.0)),
                                 float(m.get("subsurface", 0.0)), tuple(m.get("subsurface_radius", (1.0, 0.2, 0.1))),
-                                float(m.get("subsurface_ior", 1.4)), float(m.get("subsurface_roughness", 1.0)))
+                                float(m.get("subsurface_ior", 1.4)), float(m.get("subsurface_roughness", 1.0)),
+                                SkinParams(**m["skin"]) if m.get("skin") else None)
                        for m in meta["materials"]],
+            unit_scale=float(meta.get("unit_scale", 1.0)),
             environment=tuple(meta["environment"]),
             max_bounces=int(meta["max_bounces"]),
         )
@@ -265,8 +288,16 @@ class Scene:
             ior, rough = meta.get("gaussian_sss", [1.4, 1.0])
             scene.gaussians = Gaussians(arrays["g_pos"], arrays["g_scale"], arrays["g_rot"], arrays["g_op"], arrays["g_alb"],
                                         arrays["g_sss"] if "g_sss" in arrays else None,
-                                        arrays["g_sss_r"] if "g_sss_r" in arrays else None, float(ior), float(rough))
+                                        arrays["g_sss_r"] if "g_sss_r" in arrays else None, float(ior), float(rough),
+                                        arrays["g_skin"] if "g_skin" in arrays else None)
         return scene
+
+
+def _check_skin(p: SkinParams) -> None:
+    if not all(0.0 <= v <= 1.0 for v in (p.melanin, p.eumelanin, p.blood, p.oxygenation)):
+        raise ValueError("skin melanin, eumelanin, blood and oxygenation must be fractions in [0, 1]")
+    if p.epidermis_mm <= 0 or p.scatter <= 0:
+        raise ValueError("skin epidermis_mm and scatter must be positive")
 
 
 # --- small geometry helpers for building test scenes ---

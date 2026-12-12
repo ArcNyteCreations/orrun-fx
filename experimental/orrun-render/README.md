@@ -74,6 +74,37 @@ neural shortcut).
   camera needs to reach FLIP 0.05. `orrunrender-bench --realtime` (on in the `renderer-bench` workflow)
   reports it for the skin, splat-and-mesh and Cornell scenes. Gate for N3: 30 fps, every frame within FLIP 0.10.
 
+## What N1 adds: biophysical spectral skin
+
+Skin colour comes from what is in skin, not from a picked colour and radius.
+`SkinParams(melanin, eumelanin, blood, oxygenation, epidermis_mm, scatter)` goes on a material
+(`add_material(subsurface=1, skin=...)`) or per Gaussian (`Gaussians.skin`, n x 6, a NaN row = not skin);
+`Scene.unit_scale` says how many metres one scene unit is. Presets: `orrunrender.skin.PRESETS`
+(very_fair to very_dark).
+
+- Model (`orrunrender.skin`): an absorbing epidermis over a scattering dermis. Epidermis absorption mixes
+  eumelanin and pheomelanin with bloodless tissue by melanin volume fraction; the dermis mixes oxygenated
+  and deoxygenated whole blood with bloodless tissue by blood fraction; reduced scattering is Rayleigh
+  plus Mie. Sources: S. L. Jacques, "Skin optics", Oregon Medical Laser Center News, Jan 1998
+  (baseline, eumelanin, scattering, mixing, melanin ranges); S. Prahl, haemoglobin molar extinction
+  (omlc.org, tabulated in `data/haemoglobin.npz`, 150 g/L, 64 500 g/mol); C. Donner and H. W. Jensen,
+  "A spectral BSSRDF for shading human skin", EGSR 2006 (pheomelanin).
+- Rendering: the epidermis is a thin absorbing layer crossed on the way in and out (path length
+  thickness / max(|cos|, 0.2)); the dermis uses the R3 random walk with the real extinction and
+  single-scattering albedo at each hero wavelength (no van de Hulst mapping). RGB renders are a preview
+  that uses 625, 535 and 445 nm for R, G and B (mean CIEDE2000 1 to 7 off the spectral result; worst for
+  cyanosis).
+- Checked against two independent references on a flat skin half-space: a plain numpy Monte Carlo
+  (tests, CPU) and Mitsuba 3's volumetric path tracer with spectral MIS (`volpathmis`) on the same
+  coefficients (`bench.mitsuba.skin_slab`, in `renderer-bench`). CPU, all five presets plus blanched and
+  cyanotic skin: CIEDE2000 0.19 to 0.40 against Mitsuba (gate <= 1).
+- Behaviour tests: tones order by melanin and stay warm; blanching (less blood) loses red; low oxygen
+  turns skin bluer; a 4 mm backlit flap glows red; splat skin matches mesh skin within 3%.
+- Two walk bugs this found, both fixed. A mesh walk started 0.1 mm under the surface (the ray epsilon),
+  a third of skin's mean free path, which read 6 to 16% dark; it now starts within 1% of a mean free
+  path. A walk inside a splat shell ignored surfels closer than 0.1 mm and leaked through, which cost
+  splat skin 30% of its blue; walk rays now see every crossing.
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13
