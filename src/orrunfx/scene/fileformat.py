@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The version of the ``.orrun`` scene format, and the steps that bring older files up to it.
+
+Promise to artists (docs/UPGRADE_PATH.md): old scenes always open. Every saved scene carries
+``"format": {"name": "orrun-scene", "version": N, "app": "<Orrun FX version>"}``. Loading runs every
+migration step from the file's version up to ``FORMAT_VERSION``, in order; a file from a newer build is
+refused with a clear message instead of being half read. Files saved before versions existed are version 0.
+
+To change the format: bump ``FORMAT_VERSION``, add ``MIGRATIONS[old] = step`` that turns a version ``old``
+dict into a version ``old + 1`` dict (pure data, no imports of app code that may change later), and save
+a file of the old version under ``tests/data/scenes/`` so the corpus test keeps opening it forever.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable
+
+FORMAT_NAME = "orrun-scene"
+FORMAT_VERSION = 1
+
+
+class FormatError(ValueError):
+    pass
+
+
+def _v0_to_v1(d: dict) -> dict:
+    """Version 1 adds node type versions: every node of an older file is version 1 of its type."""
+    g = d.get("graph")
+    if isinstance(g, dict) and isinstance(g.get("nodes"), dict):
+        for n in g["nodes"].values():
+            if isinstance(n, dict):
+                n.setdefault("version", 1)
+    return d
+
+
+MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
+    0: ("node type versions", _v0_to_v1),
+}
+
+
+def header(app_version: str) -> dict:
+    return {"name": FORMAT_NAME, "version": FORMAT_VERSION, "app": app_version}
+
+
+def file_version(data: dict) -> int:
+    f = data.get("format")
+    if f is None:
+        return 0
+    if not isinstance(f, dict) or f.get("name") != FORMAT_NAME:
+        raise FormatError(f"not an Orrun FX scene (format {f!r})")
+    v = f.get("version")
+    if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+        raise FormatError(f"scene format version must be a whole number, got {v!r}")
+    return v
+
+
+def migrate(data: dict) -> tuple[dict, list[str]]:
+    """Bring a scene dict up to FORMAT_VERSION. Returns (new dict, what was done); never changes ``data``."""
+    if not isinstance(data, dict):
+        raise FormatError("a scene file holds a JSON object")
+    v = file_version(data)
+    if v > FORMAT_VERSION:
+        app = (data.get("format") or {}).get("app", "a newer build")
+        raise FormatError(f"this scene was saved by Orrun FX {app} (scene format {v}); this build reads up to "
+                          f"format {FORMAT_VERSION}. Update Orrun FX to open it")
+    if v == FORMAT_VERSION:
+        return data, []
+    out = copy.deepcopy(data)
+    done = []
+    while v < FORMAT_VERSION:
+        what, step = MIGRATIONS[v]
+        out = step(out)
+        done.append(f"format {v} → {v + 1}: {what}")
+        v += 1
+    out["format"] = {**(out.get("format") or {}), "name": FORMAT_NAME, "version": FORMAT_VERSION}
+    return out, done

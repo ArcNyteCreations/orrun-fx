@@ -1,0 +1,140 @@
+{
+ "settings": {
+  "fps": 24.0,
+  "gravity": [
+   0.0,
+   0.0,
+   -9.81
+  ],
+  "seed": 0,
+  "device": null,
+  "cloth_backend": "auto",
+  "repeatable": false
+ },
+ "tank": {
+  "lo": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "hi": [
+   1.6,
+   0.5,
+   0.9
+  ]
+ },
+ "rigid_boxes": [],
+ "fluids": [
+  {
+   "name": "water",
+   "lo": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "hi": [
+    0.5,
+    0.5,
+    0.6
+   ],
+   "spacing": 0.04,
+   "density": 1000.0,
+   "viscosity": 0.01,
+   "solver": "fluid"
+  }
+ ],
+ "garments": [],
+ "straps": [],
+ "hardware": [],
+ "animated_boxes": [],
+ "mesh_colliders": [],
+ "snaps": [],
+ "gas_domains": [],
+ "gas_sources": [],
+ "characters": [],
+ "attachments": [],
+ "coupling": [],
+ "markers": [],
+ "node_layout": {},
+ "graph": {
+  "nodes": {
+   "water": {
+    "type": "fluid_block",
+    "params": {
+     "lo": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "hi": [
+      0.5,
+      0.5,
+      0.6
+     ],
+     "spacing": 0.04,
+     "density": 1000.0,
+     "viscosity": 0.01
+    },
+    "pos": [
+     0.0,
+     0.0
+    ]
+   },
+   "tank": {
+    "type": "tank",
+    "params": {
+     "lo": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "hi": [
+      1.6,
+      0.5,
+      0.9
+     ]
+    },
+    "pos": [
+     0.0,
+     62.0
+    ]
+   },
+   "fluid_solver": {
+    "type": "fluid_solver",
+    "params": {},
+    "pos": [
+     260.0,
+     0.0
+    ]
+   },
+   "output": {
+    "type": "output",
+    "params": {},
+    "pos": [
+     520.0,
+     0.0
+    ]
+   }
+  },
+  "links": [
+   {
+    "from": "water",
+    "out": "objects",
+    "to": "fluid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "tank",
+    "out": "objects",
+    "to": "fluid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "fluid_solver",
+    "out": "state",
+    "to": "output",
+    "in": "solvers"
+   }
+  ]
+ }
+}

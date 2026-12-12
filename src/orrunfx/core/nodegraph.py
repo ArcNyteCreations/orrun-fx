@@ -41,7 +41,8 @@ from .params import ParamSpec
 
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
-ADDED_PARAMS = {"rigid_box": ("sound_material",)}
+ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",)}  # added with a default that keeps old
+# files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas")
 
 
@@ -123,6 +124,8 @@ class NodeType:
     makes: str | None = None  # "rigid_box" | "fluid_block": the node makes one object named after its id
     solver: str | None = None  # "rigid" | "fluid" for solver nodes
     time_dependent: bool = False  # its result changes with the frame even with no keys (a simulation node)
+    version: int = 1  # a behaviour change ships as a new version; old scenes keep the old one (docs/SCENE_FORMAT.md)
+    upgrade: Callable | None = None  # params of version - 1 -> params of this version
 
     def input(self, name: str) -> Socket:
         return _socket(self.inputs, name, self, "input")
@@ -136,6 +139,7 @@ class NodeType:
             "inputs": [{"name": s.name, "type": s.type, "multi": s.multi} for s in self.inputs],
             "outputs": [{"name": s.name, "type": s.type} for s in self.outputs],
             "params": {k: {**s.to_dict(), "default": _plain(self.defaults[k])} for k, s in self.params.items()},
+            "version": self.version,
         }  # fmt: skip
 
 
@@ -146,7 +150,29 @@ def _socket(sockets, name, t, what) -> Socket:
     raise GraphError(f"{t.label} has no {what} {name!r}; it has {[s.name for s in sockets]}")
 
 
-NODE_TYPES: dict[str, NodeType] = {}
+NODE_TYPES: dict[str, NodeType] = {}  # name -> the newest version (what new nodes get)
+NODE_VERSIONS: dict[str, dict[int, NodeType]] = {}  # name -> every version still shipped, so old scenes cook
+
+
+def node_type(type_name: str, version: int | None = None) -> NodeType:
+    """A node type by name and version (newest when version is None or missing from an old file)."""
+    if type_name not in NODE_VERSIONS:
+        raise GraphError(f"unknown node type {type_name!r}; choose from {sorted(NODE_TYPES)}")
+    if version is None:
+        return NODE_TYPES[type_name]
+    got = NODE_VERSIONS[type_name].get(version)
+    if got is None:
+        newest = NODE_TYPES[type_name].version
+        if isinstance(version, int) and not isinstance(version, bool) and version > newest:
+            raise GraphError(f"{NODE_TYPES[type_name].label} version {version} comes from a newer Orrun FX "
+                             f"(this build has up to version {newest}); update Orrun FX to open it")
+        raise GraphError(f"{type_name!r} has no version {version!r}; versions are {sorted(NODE_VERSIONS[type_name])}")
+    return got
+
+
+def type_for(n: dict) -> NodeType:
+    """The type of a node as stored in a graph (a node saved before versions existed is version 1)."""
+    return node_type(n["type"], n.get("version", 1))
 
 
 @dataclass
@@ -163,19 +189,32 @@ class Ctx:
 
 
 def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(), params=None, defaults=None,
-         help: str = "", makes: str | None = None, solver: str | None = None, time_dependent: bool = False):
+         help: str = "", makes: str | None = None, solver: str | None = None, time_dependent: bool = False,
+         version: int = 1, upgrade: Callable | None = None):
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
+    To change how a shipped node behaves, register the same name again with ``version`` one higher and an
+    ``upgrade(params) -> params`` from the previous version; never edit the old one (docs/SCENE_FORMAT.md).
     """
 
     def register(fn):
         missing = set(params or {}) ^ set(defaults or {})
         if missing:
             raise ValueError(f"node {name}: params and defaults differ on {sorted(missing)}")
-        NODE_TYPES[name] = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
-                                    dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
-                                    time_dependent)
+        if not isinstance(version, int) or version < 1:
+            raise ValueError(f"node {name}: version must be a whole number from 1")
+        known = NODE_VERSIONS.setdefault(name, {})
+        if version in known:
+            raise ValueError(f"node {name} version {version} is registered twice")
+        if version > 1 and (version - 1 not in known or upgrade is None):
+            raise ValueError(f"node {name} version {version} needs version {version - 1} and an upgrade function")
+        t = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
+                     dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
+                     time_dependent, version, upgrade)
+        known[version] = t
+        if name not in NODE_TYPES or version > NODE_TYPES[name].version:
+            NODE_TYPES[name] = t
         return fn
 
     return register
@@ -569,7 +608,7 @@ class Graph:
         return self.data["links"]
 
     def type_of(self, node_id: str) -> NodeType:
-        return NODE_TYPES[self._node(node_id)["type"]]
+        return type_for(self._node(node_id))
 
     def _node(self, node_id: str) -> dict:
         if node_id not in self.nodes:
@@ -607,9 +646,39 @@ class Graph:
         values = dict(t.defaults)
         for k, v in (params or {}).items():
             values[k] = self._checked(t, k, v)
-        self.nodes[node_id] = {"type": type_name, "params": {k: _plain(v) for k, v in values.items()},
+        self.nodes[node_id] = {"type": type_name, "version": t.version,
+                               "params": {k: _plain(v) for k, v in values.items()},
                                "pos": [float(c) for c in (pos or self._free_spot(t))]}
         return node_id
+
+    def upgrade_node(self, node_id: str) -> tuple[int, int]:
+        """Move a node to the newest version of its type, converting its parameters one version at a time.
+        Keyframes and expressions on parameters that still exist are kept. Returns (old, new) versions."""
+        n = self._node(node_id)
+        old = n.get("version", 1)
+        newest = NODE_TYPES[n["type"]].version
+        if old == newest:
+            return old, old
+        params = copy.deepcopy(n["params"])
+        for v in range(old + 1, newest + 1):
+            t = node_type(n["type"], v)
+            try:
+                params = dict(t.upgrade(copy.deepcopy(params)))
+            except Exception as e:  # noqa: BLE001 - an upgrade bug must not lose the node
+                raise GraphError(f"node {node_id!r}: upgrade to version {v} failed: {e}") from None
+        t = NODE_TYPES[n["type"]]
+        if set(params) != set(t.params):
+            raise GraphError(f"node {node_id!r}: the upgrade gave parameters {sorted(params)}, "
+                             f"version {newest} needs {sorted(t.params)}")
+        n["params"] = {k: _plain(self._checked(t, k, v)) for k, v in params.items()}
+        n["version"] = newest
+        for key in ("anim", "expr"):
+            chans = {c: x for c, x in n.get(key, {}).items() if c.split(".")[0] in t.params}
+            if chans:
+                n[key] = chans
+            else:
+                n.pop(key, None)
+        return old, newest
 
     def remove_node(self, node_id: str) -> None:
         self._node(node_id)
@@ -940,7 +1009,12 @@ class Graph:
         for k, n in self.nodes.items():
             if n.get("type") not in NODE_TYPES:
                 raise GraphError(f"node {k!r} has unknown type {n.get('type')!r}")
-            t = NODE_TYPES[n["type"]]
+            if "version" in n and (not isinstance(n["version"], int) or isinstance(n["version"], bool)):
+                raise GraphError(f"node {k!r}: version must be a whole number")
+            try:
+                t = type_for(n)
+            except GraphError as e:
+                raise GraphError(f"node {k!r}: {e}") from None
             for p in ADDED_PARAMS.get(n["type"], ()):
                 n.setdefault("params", {}).setdefault(p, _plain(t.defaults[p]))
             if set(n.get("params", {})) != set(t.params):
@@ -1123,8 +1197,8 @@ class Graph:
         """The graph for a node editor or an agent: nodes with their sockets and parameters, and edges."""
         nodes = []
         for k, n in self.nodes.items():
-            t = NODE_TYPES[n["type"]]
-            d = {"id": k, "type": t.name, "kind": "collider" if t.name == "tank" else
+            t = type_for(n)
+            d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
                  {"source": "object"}.get(t.category, t.category),
                  "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field") else t.label, "class": t.cls,
                  "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
@@ -1172,7 +1246,8 @@ class _Run:
                    for s in self.g.type_of(node_id).inputs]
             bypass = bool(n.get("flags", {}).get("bypass"))
             frame = self.frame if self.g.type_of(node_id).time_dependent else None  # simulations: one value per frame
-            blob = json.dumps([n["type"], node_id, self.params_of(node_id), ups, bypass, frame], sort_keys=True)
+            blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame],
+                              sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 

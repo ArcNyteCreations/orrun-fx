@@ -688,12 +688,28 @@ def a_metal_sheet(r, w):
         w.add_object("metal_sheet")
 
 
+def a_upgrade(r, w):
+    """Press Upgrade on a node of an older version, when the scene has one (old scenes from the corpus)."""
+    from PySide6.QtWidgets import QToolButton
+
+    old = [k for k, n in w.engine.scene.graph["nodes"].items()
+           if n.get("version", 1) < G.NODE_TYPES[n["type"]].version]
+    if not old:
+        return
+    k = r.choice(old)
+    w._on_graph_node(k)
+    for b in w.params.findChildren(QToolButton):
+        if b.objectName() == "upgradeButton" and b.isVisible():
+            b.click()
+            break
+
+
 ACTIONS = [
     (a_click_viewport, 6), (a_drag_viewport, 5), (a_wheel, 2), (a_key, 10), (a_undo_burst, 5), (a_select, 6),
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_metal_sheet, 1),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_metal_sheet, 1), (a_upgrade, 1),
     (a_pyro, 1),
 ]  # fmt: skip
 
