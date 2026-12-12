@@ -85,6 +85,13 @@ if [ ! -x /actions-runner/config.sh ]; then
   ./bin/installdependencies.sh >/dev/null
 fi
 cd /actions-runner
+# Some hosts hand out a GPU that nvidia-smi lists but CUDA cannot open (Warp "CUDA error 999 ... Invalid device
+# identifier cuda:0": 2 of 22 pod jobs on 2026-12-12). Check before registering: a bad pod exits here (and
+# terminates itself), so it never takes the job, and start-runner replaces it with another pod.
+if ! python3 -c 'import ctypes, sys; c = ctypes.CDLL("libcuda.so.1"); n = ctypes.c_int(); sys.exit(0 if c.cuInit(0) == 0 and c.cuDeviceGetCount(ctypes.byref(n)) == 0 and n.value > 0 else 1)'; then
+  echo "GPU check failed: CUDA cannot open this pod's GPU; exiting so a new pod is started"
+  exit 3
+fi
 export RUNNER_ALLOW_RUNASROOT=1
 ./config.sh --unattended --ephemeral --disableupdate \
   --url "https://github.com/${GH_REPO}" --token "${GH_RUNNER_TOKEN}" \
@@ -383,6 +390,7 @@ def launch_runner(
     clouds: tuple[str, ...] = ("SECURE", "COMMUNITY"),
     wait: Callable[[Callable[[], bool], float], bool] | None = None,
     log: Callable[[str], None] = lambda m: print(m, file=sys.stderr),
+    alive: Callable[[str], bool] | None = None,
 ) -> str:
     """Start a runner pod; if its runner is not online within ``wait_online_s``, terminate it and
     try again (alternating secure and community cloud), up to ``retries`` more times. A normal
@@ -403,12 +411,35 @@ def launch_runner(
             continue
         if wait_online_s <= 0:
             return pod_id
-        if wait(online, wait_online_s):
+        dead = [False]
+
+        def ready(pid=pod_id) -> bool:
+            if online():
+                return True
+            if alive is not None and not alive(pid):  # exited (e.g. failed its GPU check): stop waiting
+                dead[0] = True
+                return True
+            return False
+
+        if wait(ready, wait_online_s) and not dead[0]:
             log(f"pod {pod_id} ({cloud}) online on attempt {attempt + 1}")
             return pod_id
-        log(f"::warning::pod {pod_id} ({cloud}) not online after {wait_online_s:.0f} s; terminating it")
+        why = "exited before its runner came online (GPU check failed?)" if dead[0] else \
+            f"not online after {wait_online_s:.0f} s"
+        log(f"::warning::pod {pod_id} ({cloud}) {why}; replacing it")
         client.terminate_pod(pod_id)
     raise RunPodError(f"no runner came online after {retries + 1} pods")
+
+
+def pod_alive(client: RunPodClient, pod_id: str) -> bool:
+    """False once a pod has exited or is gone; True when it runs or cannot be read (keep waiting)."""
+    try:
+        status, data = client._call("GET", f"/pods/{pod_id}", ok=(200, 404))
+    except RunPodError:
+        return True
+    if status == 404 or not data:
+        return False
+    return str(data.get("desiredStatus") or data.get("status") or "").upper() not in ("EXITED", "TERMINATED", "DEAD")
 
 
 def _env(name: str) -> str:
@@ -532,7 +563,8 @@ def main(argv: list[str] | None = None) -> int:
         pat = os.environ.get("GH_RUNNER_PAT", "") if a.wait_online > 0 else ""
         other = "COMMUNITY" if a.cloud == "SECURE" else "SECURE"
         print(launch_runner(_Pods(), lambda cloud: {"cloud": cloud}, lambda: github_runner_online(a.repo, a.label, pat),
-                            a.wait_online if pat else 0.0, a.retries, clouds=(a.cloud, other)))
+                            a.wait_online if pat else 0.0, a.retries, clouds=(a.cloud, other),
+                            alive=lambda pid: pod_alive(client, pid)))
         return 0
     if a.cmd == "terminate":
         gone = client.terminate_pod(a.pod_id)
