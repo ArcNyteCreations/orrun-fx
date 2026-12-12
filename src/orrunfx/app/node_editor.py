@@ -9,7 +9,7 @@ window turns those into commands, so an agent can do everything the editor can.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -26,8 +26,7 @@ HEADER_H = 24.0
 ROW_H = 20.0
 SOCKET_R = 5.0
 # socket colours by data type, following Blender's data-type colours
-SOCKET_COLOUR = {"objects": "#00d6a3", "solver": "#6363c7", "coupling": "#c7a363", "geometry": "#4cb8ff",
-                 "field": TOKENS["socket.field"]}
+SOCKET_COLOUR = {k: TOKENS[f"socket.{k}"] for k in ("objects", "solver", "coupling", "geometry", "field")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)"}
@@ -54,6 +53,7 @@ class NodeItem(QGraphicsItem):
         self.setToolTip(self._base_tip)
         self.setAcceptHoverEvents(True)
         self._hover = False
+        self.flash = False  # briefly ringed after a viewport handle changed this node
 
     @property
     def flags(self) -> dict:
@@ -62,6 +62,9 @@ class NodeItem(QGraphicsItem):
     def set_status(self, status: dict) -> None:
         self.status = status or {}
         tip = self.node.get("help") or self.node["title"]
+        if self.outdated:
+            tip = (f"Version {self.node['version']} of this node; version {self.node['latest_version']} is "
+                   f"available (select it and press Upgrade in Properties)\n\n{tip}")
         if self.status.get("error"):
             tip = f"⚠ {self.status['error']}\n\n{tip}"
         elif self.status.get("upstream_error"):
@@ -110,7 +113,7 @@ class NodeItem(QGraphicsItem):
         return self.node.get("socket_types", {}).get(name, "objects")
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-SOCKET_R - 2, -2, NODE_W + 2 * SOCKET_R + 4, self.h + 4)
+        return QRectF(-SOCKET_R - 2, -6, NODE_W + 2 * SOCKET_R + 4, self.h + 12)  # room for the flash ring
 
     def socket_pos(self, name: str, is_input: bool) -> QPointF:
         names = self.node["inputs"] if is_input else self.node["outputs"]
@@ -140,6 +143,11 @@ class NodeItem(QGraphicsItem):
         p.setPen(QPen(outline, 2 if self.isSelected() else 1))
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
+        if self.flash:  # a viewport handle just changed this node: ring it so the user sees which one
+            ring = QPainterPath()
+            ring.addRoundedRect(body.adjusted(-4, -4, 4, 4), 8, 8)
+            p.setPen(QPen(QColor(t["active"]), 3))
+            p.drawPath(ring)
         f = QFont(p.font())
         f.setPixelSize(t["size.sm"])
         f.setBold(True)
@@ -156,7 +164,7 @@ class NodeItem(QGraphicsItem):
                 y = HEADER_H + (i + 0.5) * ROW_H + 4
                 x = 0.0 if is_input else NODE_W
                 p.setPen(QPen(QColor(0, 0, 0, 160), 1))
-                p.setBrush(QColor(SOCKET_COLOUR.get(self.socket_type(n), "#a1a1a1")))
+                p.setBrush(QColor(SOCKET_COLOUR.get(self.socket_type(n), TOKENS["socket.other"])))
                 p.drawEllipse(QPointF(x, y), SOCKET_R, SOCKET_R)
                 p.setPen(QColor(t["text.dim"]))
                 r = QRectF(12, y - ROW_H / 2, NODE_W - 24, ROW_H)
@@ -222,6 +230,18 @@ class NodeItem(QGraphicsItem):
             p.drawEllipse(QPointF(x, y), 6, 6)
             p.drawLine(QPointF(x, y), QPointF(x, y - 3.8))
             p.drawLine(QPointF(x, y), QPointF(x + 2.8, y + 1.2))
+            x -= 17
+        if self.outdated:  # an older node version: "v1" in amber until the artist upgrades it
+            p.setPen(QColor(TOKENS["state.warning"]))
+            f = p.font()
+            f.setPointSizeF(max(6.0, f.pointSizeF() * 0.8))
+            f.setBold(True)
+            p.setFont(f)
+            p.drawText(QRectF(x - 14, 0, 24, HEADER_H), Qt.AlignCenter, f"v{self.node.get('version', 1)}")
+
+    @property
+    def outdated(self) -> bool:
+        return self.node.get("version", 1) < self.node.get("latest_version", 1)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionHasChanged:
@@ -255,7 +275,7 @@ class EdgeItem(QGraphicsPathItem):
         self.setPath(wire(self.a.socket_pos(self.edge["out"], False), self.b.socket_pos(self.edge["in"], True)))
 
     def paint(self, p, option, widget=None):
-        colour = QColor(SOCKET_COLOUR.get(self.type, "#a1a1a1"))
+        colour = QColor(SOCKET_COLOUR.get(self.type, TOKENS["socket.other"]))
         if self.isSelected():
             colour = QColor(TOKENS["text.hi"])
         p.setRenderHint(QPainter.Antialiasing)
@@ -279,6 +299,8 @@ class NodeView(QGraphicsView):
     linkAdded = Signal(str, str, str, str)  # source node, output, target node, input
     addRequested = Signal(str, list)  # node type, [x, y] in the graph
     flagToggled = Signal(str, str)  # node id, flag: display, bypass or template
+    assetRequested = Signal(list)  # node ids to package as an asset
+    unpackRequested = Signal(str)  # asset node id to unpack into its inner nodes
     message = Signal(str)
 
     def __init__(self, parent=None):
@@ -301,6 +323,7 @@ class NodeView(QGraphicsView):
         self._syncing = False
         self.user_view = False  # until the user zooms or pans, the view keeps everything framed
         self.status: dict[str, dict] = {}  # node id -> status (error, time_dependent, ...)
+        self._flash: set[str] = set()  # nodes ringed for a moment (flash_node)
         self.scene().selectionChanged.connect(self._on_selection)
 
     # -- model --------------------------------------------------------------------------------
@@ -314,6 +337,7 @@ class NodeView(QGraphicsView):
             item.set_status(self.status.get(n["id"], {}))
             self.scene().addItem(item)
             item.setSelected(n["id"] in selected)
+            item.flash = n["id"] in self._flash
             self.items_by_id[n["id"]] = item
         for e in graph["edges"]:
             a, b = self.items_by_id.get(e["from"]), self.items_by_id.get(e["to"])
@@ -343,6 +367,24 @@ class NodeView(QGraphicsView):
         for item in self.items_by_id.values():
             item.setSelected(name is not None and item.node.get("object") == name)
         self._syncing = False
+
+    FLASH_MS = 1000
+
+    def flash_node(self, node_id: str) -> None:
+        """Ring a node for a second (after a viewport handle changed it), even across a graph refresh."""
+        self._flash.add(node_id)
+        self._set_flash(node_id, True)
+        QTimer.singleShot(self.FLASH_MS, self, lambda: self._unflash(node_id))  # dies with the view
+
+    def _unflash(self, node_id: str) -> None:
+        self._flash.discard(node_id)
+        self._set_flash(node_id, False)
+
+    def _set_flash(self, node_id: str, on: bool) -> None:
+        item = self.items_by_id.get(node_id)
+        if item is not None:
+            item.flash = on
+            item.update()
 
     def select_node(self, node_id: str | None) -> None:
         self._syncing = True
@@ -411,7 +453,7 @@ class NodeView(QGraphicsView):
                                           "select it and press X")
                         return
                     tmp = QGraphicsPathItem()
-                    tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), "#a1a1a1")), 2, Qt.DashLine))
+                    tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), TOKENS["socket.other"])), 2, Qt.DashLine))
                     self.scene().addItem(tmp)
                     self._wire = (item, name, tmp)
                     return
@@ -497,11 +539,20 @@ class NodeView(QGraphicsView):
             at = self.mapToScene(self.viewport().rect().center())
         pos = [round(at.x()), round(at.y())]
         m = QMenu(self)
+        sel = self.selected_nodes()
+        if sel:
+            m.addSection("Selection")
+            a = m.addAction(f"Package {len(sel)} node{'s' if len(sel) > 1 else ''} as an Asset…",
+                            lambda: self.assetRequested.emit(list(sel)))
+            a.setToolTip("One reusable node with its own parameters, saved to the asset library")
+            if len(sel) == 1 and str(self.items_by_id[sel[0]].node.get("type", "")).startswith("asset."):
+                m.addAction("Unpack Asset", lambda: self.unpackRequested.emit(sel[0]))
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("solver", "Solvers"), ("output", "Output")):
+                                ("field", "Fields (hard surface)"), ("asset", "Assets"), ("solver", "Solvers"),
+                                ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
             if group:
                 m.addSection(title)

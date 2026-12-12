@@ -15,3 +15,5 @@
   time assert. **One owner per shared failure:** if a failure isn't from your change, check the open
   `ci-broken` and `flaky` issues before fixing it. If one is assigned, wait or rebase; if none, open one, assign
   yourself, and fix it in its own small PR, so parallel PRs don't fix the same bug three times.
+- **Never change a shipped node's behaviour or the scene format in place.** Add a node version or a format
+  migration instead, and add an old file to `tests/data/scenes/` (docs/SCENE_FORMAT.md).

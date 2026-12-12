@@ -112,6 +112,147 @@ def _frames(P: np.ndarray, up: np.ndarray):
     return T, B1, np.cross(T, B1)
 
 
+def grow_paths(
+    roots: Roots,
+    field: GroomField,
+    kind: Kind,
+    length: float | None = None,
+    segments: int | None = None,
+    length_jitter: float = 0.1,
+    lift: float | None = None,
+    volume: float | None = None,
+    seed: int = 0,
+    root_lift=None,
+    root_volume=None,
+    only=None,
+    base=None,
+) -> np.ndarray:
+    """Points (S, segments + 1, 3) of fibres grown from ``roots`` along ``field``, before clumps, curl and frizz.
+
+    Each fibre grows on its own, so a brush stroke only needs the fibres it reaches regrown: pass ``only``
+    (a mask or indices) and ``base`` (the previous paths) to grow just those and keep the rest.
+    """
+    S = len(roots)
+    nseg = int(segments or kind.segments)
+    npts = nseg + 1
+    L = float(length if length is not None and length > 0 else kind.length)
+    lift = kind.lift if lift is None else lift
+    volume = kind.volume if volume is None else volume
+    if root_lift is not None:
+        lift = np.asarray(root_lift, np.float64)
+    if root_volume is not None:
+        volume = np.asarray(root_volume, np.float64)
+    idx = np.arange(S) if only is None else np.flatnonzero(only) if np.asarray(only).dtype == bool \
+        else np.asarray(only, np.int64)
+    if base is not None and only is not None:
+        if base.shape != (S, npts, 3):
+            raise ValueError(f"base paths have shape {base.shape}, expected {(S, npts, 3)}")
+        P = base.copy()
+    else:
+        P = np.zeros((S, npts, 3))
+        idx = np.arange(S)
+    if not len(idx):
+        return P
+    if np.ndim(lift):
+        lift = lift[idx]
+    if np.ndim(volume):
+        volume = volume[idx]
+    ids = roots.ids[idx]
+    lengths = L * roots.scale[idx] * (1.0 + length_jitter * (2.0 * hash01(ids, seed * 7 + 1) - 1.0))
+    step = (lengths / nseg)[:, None]
+    u = np.linspace(0.0, 1.0, npts)
+    gap = SKIN_GAP + kind.radius_at(u)
+    from .grow_wp import grow_paths_warp, wanted
+
+    device = wanted(field.surface)
+    if device is not None:  # one GPU thread per fibre (H3b)
+        P[idx] = grow_paths_warp(device, roots.positions[idx], step.ravel(), lift, volume, gap, field,
+                                 kind.straight)
+        return P
+    x = roots.positions[idx].copy()
+    Q = np.zeros((len(idx), npts, 3))
+    Q[:, 0] = x
+    q = None
+    root_dir = None
+    for i in range(1, npts):
+        if kind.straight and root_dir is not None:
+            dirn = root_dir
+        else:
+            k1 = field.direction(x, lift=lift, volume=volume, query=q)
+            mid, qm = push_out(x + 0.5 * step * k1, field.surface, gap[i - 1])
+            dirn = field.direction(mid, lift=lift, volume=volume, query=qm)  # midpoint (RK2)
+            if root_dir is None:
+                root_dir = dirn
+        x = x + step * dirn
+        x, q = push_out(x, field.surface, gap[i])
+        Q[:, i] = x
+    P[idx] = Q
+    return P
+
+
+def finish(
+    P: np.ndarray,
+    roots: Roots,
+    field: GroomField,
+    kind: Kind,
+    clump_size: int = 0,
+    clump: float = 0.0,
+    clump_profile: float = 1.5,
+    curl_radius: float = 0.0,
+    curl_turns: float = 0.0,
+    frizz: float = 0.0,
+    seed: int = 0,
+    skin_n: np.ndarray | None = None,
+) -> Strands:
+    """Grown paths (from grow_paths) with clumps, curl and frizz added, as Strands. skin_n: the skin normal
+    under each path point, when the caller already has it (used only if no modifier moved the points)."""
+    S, npts = P.shape[:2]
+    nseg = npts - 1
+    u = np.linspace(0.0, 1.0, npts)
+    gap = SKIN_GAP + kind.radius_at(u)
+    if S == 0:
+        return _pack(P, roots, kind, u, np.zeros((0, npts, 3)), seed, {})
+    ids = roots.ids
+    prim_extra: dict[str, np.ndarray] = {}
+    clump = np.asarray(clump, np.float64)  # one value, or one per fibre (a clump brush)
+    if clump_size > 1 and (clump > 0).any():
+        nlead = max(1, S // int(clump_size))
+        lead = np.sort(np.argsort(hash01(ids, seed * 7 + 2))[:nlead])
+        _, which = cKDTree(roots.positions[lead]).query(roots.positions, k=1, workers=-1)
+        leader = lead[which]
+        w = (clump.reshape(-1, 1) * u[None, :] ** clump_profile)[..., None]
+        P = P + w * (P[leader] - P)
+        prim_extra["clump"] = leader.astype(np.int64)
+    if (curl_radius > 0 and curl_turns > 0) or frizz > 0:
+        _T, B1, B2 = _frames(P, roots.normals)
+        ramp = np.clip(u / 0.15, 0.0, 1.0)[None, :]  # no curl right at the root
+        if curl_radius > 0 and curl_turns > 0:
+            phase = 2 * np.pi * hash01(ids, seed * 7 + 3)[:, None] + 2 * np.pi * curl_turns * u[None, :]
+            off = curl_radius * ramp
+            P = P + off[..., None] * (np.cos(phase)[..., None] * B1 + np.sin(phase)[..., None] * B2) \
+                - (off * np.cos(phase[:, :1]))[..., None] * B1[:, :1]  # keep the root on the skin
+        if frizz > 0:
+            for k, B in enumerate((B1, B2)):
+                r = 2.0 * hash01(ids[:, None] * npts + np.arange(npts)[None], seed * 7 + 4 + k) - 1.0
+                P = P + (frizz * u[None, :] ** 1.5 * r)[..., None] * B
+    moved = bool(prim_extra) or curl_radius > 0 or frizz > 0
+    from .grow_wp import push_points, wanted
+
+    device = wanted(field.surface)
+    if moved and device is not None:  # push out and find the skin normals on the GPU
+        g = np.tile(np.concatenate([[-np.inf], gap[1:]]), S)  # roots stay where they are
+        flat, nrm = push_points(device, field.surface, P.reshape(-1, 3), g)
+        P, skin_n = flat.reshape(S, npts, 3), nrm.reshape(S, npts, 3)
+    elif moved:  # modifiers can pull points into the body
+        P = P.copy()
+        flat = P[:, 1:].reshape(-1, 3)
+        flat, _ = push_out(flat, field.surface, np.tile(gap[1:], S))
+        P[:, 1:] = flat.reshape(S, nseg, 3)
+    if skin_n is None or (moved and device is None):
+        skin_n = field.surface.query(P.reshape(-1, 3))[1].reshape(S, npts, 3)
+    return _pack(P, roots, kind, u, skin_n, seed, prim_extra)
+
+
 def grow(
     roots: Roots,
     field: GroomField,
@@ -128,72 +269,18 @@ def grow(
     curl_turns: float = 0.0,
     frizz: float = 0.0,
     seed: int = 0,
+    root_lift=None,
+    root_volume=None,
 ) -> Strands:
     """Fibres grown from ``roots`` through ``field``.
 
-    clump_size: fibres per clump (0 = no clumps); clump: 0..1 how tightly they gather toward their clump's
+    clump_size: fibres per clump (0 = no clumps); clump: 0..1 (or one per fibre) how tightly they gather toward their clump's
     leader, rising from root to tip by ``clump_profile``; curl_radius/turns: a helix around each fibre;
-    frizz: random wiggle (m) growing toward the tip.
+    frizz: random wiggle (m) growing toward the tip. root_lift / root_volume: per-fibre values (degrees, m)
+    that replace lift and volume (a puff brush).
     """
-    S = len(roots)
-    nseg = int(segments or kind.segments)
-    npts = nseg + 1
-    L = float(length if length is not None and length > 0 else kind.length)
-    lift = kind.lift if lift is None else lift
-    volume = kind.volume if volume is None else volume
-    ids = roots.ids
-    lengths = L * roots.scale * (1.0 + length_jitter * (2.0 * hash01(ids, seed * 7 + 1) - 1.0))
-    step = (lengths / nseg)[:, None]
-    u = np.linspace(0.0, 1.0, npts)
-    gap = SKIN_GAP + kind.radius_at(u)
-
-    P = np.zeros((S, npts, 3))
-    P[:, 0] = roots.positions
-    if S == 0:
-        return _pack(P, roots, kind, u, np.zeros((0, npts, 3)), seed, {})
-    x = roots.positions.copy()
-    q = None
-    root_dir = None
-    for i in range(1, npts):
-        if kind.straight and root_dir is not None:
-            dirn = root_dir
-        else:
-            k1 = field.direction(x, lift=lift, volume=volume, query=q)
-            mid, qm = push_out(x + 0.5 * step * k1, field.surface, gap[i - 1])
-            dirn = field.direction(mid, lift=lift, volume=volume, query=qm)  # midpoint (RK2)
-            if root_dir is None:
-                root_dir = dirn
-        x = x + step * dirn
-        x, q = push_out(x, field.surface, gap[i])
-        P[:, i] = x
-
-    prim_extra: dict[str, np.ndarray] = {}
-    if clump_size > 1 and clump > 0:
-        nlead = max(1, S // int(clump_size))
-        lead = np.sort(np.argsort(hash01(ids, seed * 7 + 2))[:nlead])
-        _, which = cKDTree(roots.positions[lead]).query(roots.positions, k=1, workers=-1)
-        leader = lead[which]
-        w = (clump * u ** clump_profile)[None, :, None]
-        P = P + w * (P[leader] - P)
-        prim_extra["clump"] = leader.astype(np.int64)
-    if (curl_radius > 0 and curl_turns > 0) or frizz > 0:
-        _T, B1, B2 = _frames(P, roots.normals)
-        ramp = np.clip(u / 0.15, 0.0, 1.0)[None, :]  # no curl right at the root
-        if curl_radius > 0 and curl_turns > 0:
-            phase = 2 * np.pi * hash01(ids, seed * 7 + 3)[:, None] + 2 * np.pi * curl_turns * u[None, :]
-            off = curl_radius * ramp
-            P = P + off[..., None] * (np.cos(phase)[..., None] * B1 + np.sin(phase)[..., None] * B2) \
-                - (off * np.cos(phase[:, :1]))[..., None] * B1[:, :1]  # keep the root on the skin
-        if frizz > 0:
-            for k, B in enumerate((B1, B2)):
-                r = 2.0 * hash01(ids[:, None] * npts + np.arange(npts)[None], seed * 7 + 4 + k) - 1.0
-                P = P + (frizz * u[None, :] ** 1.5 * r)[..., None] * B
-    if prim_extra or curl_radius > 0 or frizz > 0:  # modifiers can pull points into the body
-        flat = P[:, 1:].reshape(-1, 3)
-        flat, _ = push_out(flat, field.surface, np.tile(gap[1:], S))
-        P[:, 1:] = flat.reshape(S, nseg, 3)
-    qn = field.surface.query(P.reshape(-1, 3))[1].reshape(S, npts, 3)
-    return _pack(P, roots, kind, u, qn, seed, prim_extra)
+    P = grow_paths(roots, field, kind, length, segments, length_jitter, lift, volume, seed, root_lift, root_volume)
+    return finish(P, roots, field, kind, clump_size, clump, clump_profile, curl_radius, curl_turns, frizz, seed)
 
 
 def _pack(P, roots, kind, u, skin_n, seed, prim_extra) -> Strands:

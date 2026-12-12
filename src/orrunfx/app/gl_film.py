@@ -7,10 +7,16 @@ would set it up:
 
 - **HDR and AgX.** The scene renders into a 16-bit float buffer and is tone
   mapped with an AgX fit (the default view transform in Blender 4 and later),
-  with FXAA, a soft vignette and dither against banding.
+  with a soft vignette and dither against banding. The opaque scene is drawn
+  multisampled (up to 8x, MSAA) and resolved before the liquid, so mesh edges
+  are smooth; without multisample float targets a light FXAA pass stands in.
 - **One key light with soft shadows.** A directional shadow map fitted to the
-  scene; boxes, characters and the fluid all cast and receive, filtered with a
-  rotated Poisson disc so edges are soft.
+  scene; boxes, characters and the fluid all cast and receive, filtered with
+  hardware depth compares on a fixed 4x4 grid (smooth, no grain). The offset
+  that keeps surfaces from shadowing themselves follows the size of a shadow
+  texel in the world, so big and small scenes are both free of acne.
+- **Metals and dielectrics.** Surfaces take base colour, roughness and metallic
+  from the shared material library (orrunfx.look).
 - **A studio cyclorama.** A sky gradient that the ground plane fades into, so
   there is no hard horizon; the ground catches shadows and keeps a faint grid.
 - **Liquid as a surface.** Screen-space fluid rendering (van der Laan, Green and
@@ -50,44 +56,49 @@ vec3 sky(vec3 d) {
 """
 
 _SHADOW = """
-uniform sampler2D shadowMap; uniform mat4 lightVP; uniform float shadowTexel; uniform float shadowOffset;
-const vec2 POISSON[12] = vec2[](
-    vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
-    vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893),
-    vec2(0.507, 0.064), vec2(0.896, 0.412), vec2(-0.322, -0.933), vec2(-0.792, -0.598));
+uniform sampler2DShadow shadowMap; uniform mat4 lightVP; uniform float shadowTexel; uniform float shadowOffset;
 float shadowAt(vec3 wpos, vec3 N, vec3 L) {
-    vec4 p = lightVP * vec4(wpos + N * shadowOffset + L * shadowOffset * 0.5, 1.0);
+    // normal offset in world units (about 1.5 shadow texels), more where the light grazes the surface
+    float NL = clamp(dot(N, L), 0.0, 1.0);
+    vec4 p = lightVP * vec4(wpos + N * shadowOffset * (1.0 + 1.5 * (1.0 - NL)) + L * shadowOffset * 0.5, 1.0);
     vec3 s = p.xyz / p.w * 0.5 + 0.5;
     if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;
-    float bias = 0.0008 + 0.0025 * (1.0 - clamp(dot(N, L), 0.0, 1.0));
-    float a = fract(sin(dot(wpos.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
-    mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a));
+    float ref = s.z - 0.0002;
+    // 16 bilinear depth compares (each already blends 4 texels): soft, stable, no noise
     float lit = 0.0;
-    for (int i = 0; i < 12; i++) {
-        float d = texture(shadowMap, s.xy + r * POISSON[i] * shadowTexel * 2.5).r;
-        lit += s.z - bias <= d ? 1.0 : 0.0;
-    }
-    return lit / 12.0;
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            lit += texture(shadowMap, vec3(s.xy + (vec2(x, y) - 1.5) * shadowTexel * 1.6, ref));
+    return lit / 16.0;
 }
 """
 
 _PBR = """
 const float PI = 3.14159265;
-vec3 shade(vec3 albedo, float rough, vec3 N, vec3 V, vec3 L, vec3 lightCol, float shadow) {
+vec3 shadeM(vec3 albedo, float rough, float metallic, vec3 N, vec3 V, vec3 L, vec3 lightCol, float shadow) {
+    rough = clamp(rough, 0.04, 1.0);
     vec3 H = normalize(L + V);
     float NL = max(dot(N, L), 0.0), NV = max(dot(N, V), 1e-3), NH = max(dot(N, H), 0.0);
     float a = rough * rough, a2 = a * a;
     float D = a2 / (PI * pow(NH * NH * (a2 - 1.0) + 1.0, 2.0));
     float k = (rough + 1.0) * (rough + 1.0) / 8.0;
     float G = (NL / (NL * (1.0 - k) + k)) * (NV / (NV * (1.0 - k) + k));
-    float F = 0.04 + 0.96 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
-    vec3 spec = vec3(D * G * F / max(4.0 * NL * NV, 1e-3));
-    vec3 direct = (albedo / PI * (1.0 - F) + spec) * lightCol * NL * shadow;
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);  // metals tint their reflection and have no diffuse
+    vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+    vec3 spec = D * G * F / max(4.0 * NL * NV, 1e-3);
+    vec3 diff = albedo * (1.0 - metallic);
+    vec3 direct = (diff / PI * (1.0 - F) + spec) * lightCol * NL * shadow;
     // image-based fill: the sky above, the ground bounce below, darker in crevices facing down
-    vec3 amb = albedo * mix(skyGround * 1.4, skyZenith * 1.1 + skyHorizon * 0.4, 0.5 + 0.5 * N.z);
-    float fres = pow(1.0 - NV, 5.0);
-    vec3 refl = sky(reflect(-V, N)) * mix(0.04, 1.0, fres) * (1.0 - rough) * 0.6;
+    vec3 amb = diff * mix(skyGround * 1.4, skyZenith * 1.1 + skyHorizon * 0.4, 0.5 + 0.5 * N.z);
+    // reflection of the studio: sharp when smooth, towards the average sky when rough
+    vec3 R = reflect(-V, N);
+    vec3 env = mix(sky(R), mix(skyGround * 1.4, skyZenith * 1.1 + skyHorizon * 0.4, 0.5 + 0.5 * N.z), rough * rough);
+    vec3 Fr = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NV, 5.0);
+    vec3 refl = env * Fr * mix(0.6, 1.0, metallic);
     return direct + amb + refl;
+}
+vec3 shade(vec3 albedo, float rough, vec3 N, vec3 V, vec3 L, vec3 lightCol, float shadow) {
+    return shadeM(albedo, rough, 0.0, N, V, L, lightCol, shadow);
 }
 """
 
@@ -154,12 +165,13 @@ void main() {
 LIT_FS = """#version 330 core
 in vec3 n; in vec3 wpos; out vec4 color;
 uniform vec3 base; uniform vec3 eye; uniform vec3 light; uniform vec3 lightCol; uniform float rough;
+uniform float metallic; uniform float linearBase;
 """ + _SKY + _SHADOW + _PBR + """
 void main() {
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
     if (dot(N, V) < 0.0) N = -N;
-    vec3 albedo = pow(base, vec3(2.2));
-    color = vec4(shade(albedo, rough, N, V, L, lightCol, shadowAt(wpos, N, L)), 1.0);
+    vec3 albedo = linearBase > 0.5 ? base : pow(base, vec3(2.2));
+    color = vec4(shadeM(albedo, rough, metallic, N, V, L, lightCol, shadowAt(wpos, N, L)), 1.0);
 }"""
 
 DEPTH_VS = """#version 330 core
@@ -320,7 +332,7 @@ void main() {
 # AgX (Troy Sobotka's view transform) as fitted by Benjamin Wrensch, plus FXAA and finishing
 TONEMAP_FS = """#version 330 core
 in vec2 uv; out vec4 color;
-uniform sampler2D hdr; uniform sampler2D depth; uniform vec2 texel; uniform float exposure;
+uniform sampler2D hdr; uniform sampler2D depth; uniform vec2 texel; uniform float exposure; uniform float fxaa;
 vec3 agxContrast(vec3 x) {
     vec3 x2 = x * x, x4 = x2 * x2;
     return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
@@ -343,18 +355,20 @@ vec3 agx(vec3 c) {
 vec3 tone(vec2 t) { return agx(texture(hdr, t).rgb * exposure); }
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
-    // FXAA, light: blend along the edge where local contrast is high
     vec3 c = tone(uv);
-    vec3 n = tone(uv + vec2(0.0, texel.y)), s = tone(uv - vec2(0.0, texel.y));
-    vec3 e = tone(uv + vec2(texel.x, 0.0)), w = tone(uv - vec2(texel.x, 0.0));
-    float lc = luma(c), ln = luma(n), ls = luma(s), le = luma(e), lw = luma(w);
-    float mx = max(lc, max(max(ln, ls), max(le, lw))), mn = min(lc, min(min(ln, ls), min(le, lw)));
-    if (mx - mn > max(0.0312, mx * 0.125)) {
-        vec2 dir = vec2(-((ln + ls) - (le + lw)), (le + lw) - (ln + ls));
-        dir = normalize(vec2((ls - ln), (le - lw)) + 1e-5) * texel;
-        vec3 a = 0.5 * (tone(uv + dir * (1.0 / 3.0 - 0.5)) + tone(uv + dir * (2.0 / 3.0 - 0.5)));
-        vec3 b = a * 0.5 + 0.25 * (tone(uv + dir * -0.5) + tone(uv + dir * 0.5));
-        c = luma(b) < mn || luma(b) > mx ? a : b;
+    if (fxaa > 0.5) {  // only when the scene could not be multisampled: blend along edges (FXAA 3 style)
+        vec3 nw = tone(uv + vec2(-texel.x, texel.y)), ne = tone(uv + texel);
+        vec3 sw = tone(uv - texel), se = tone(uv + vec2(texel.x, -texel.y));
+        float lc = luma(c), lnw = luma(nw), lne = luma(ne), lsw = luma(sw), lse = luma(se);
+        float mx = max(lc, max(max(lnw, lne), max(lsw, lse))), mn = min(lc, min(min(lnw, lne), min(lsw, lse)));
+        if (mx - mn > max(0.0312, mx * 0.125)) {
+            vec2 dir = vec2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));  // along the edge
+            float red = max((lnw + lne + lsw + lse) * 0.03125, 1.0 / 128.0);
+            dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), vec2(-8.0), vec2(8.0)) * texel;
+            vec3 a = 0.5 * (tone(uv + dir * (1.0 / 3.0 - 0.5)) + tone(uv + dir * (2.0 / 3.0 - 0.5)));
+            vec3 b = a * 0.5 + 0.25 * (tone(uv + dir * -0.5) + tone(uv + dir * 0.5));
+            c = luma(b) < mn || luma(b) > mx ? a : b;
+        }
     }
     vec2 d = uv - 0.5;
     c *= 1.0 - 0.28 * dot(d, d) * 2.0;  // gentle lens vignette
@@ -376,7 +390,8 @@ def ortho(l: float, r: float, b: float, t: float, n: float, f: float) -> np.ndar
 LOOK = {
     "water_absorb": (6.0, 2.2, 1.2),  # per metre: red goes first, so deep water turns blue-green
     "water_scatter": (0.06, 0.22, 0.30),
-    "shadow_size": 2048,
+    "shadow_size": 4096,  # 2048 where the GPU cannot (or is software)
+    "msaa": 8,  # samples for the opaque scene, capped by the GPU; ORRUNFX_MSAA overrides (0 = off)
 }
 
 
@@ -397,7 +412,13 @@ class FilmPipeline:
         self.p_tone = c(FULLSCREEN_VS, TONEMAP_FS)
         self.size = (0, 0)
         self.look: Look = studio_look()
-        self._make_shadow(LOOK["shadow_size"])
+        renderer = (GL.glGetString(GL.GL_RENDERER) or b"").decode("latin-1", "replace").lower()
+        software = any(k in renderer for k in ("llvmpipe", "softpipe", "swrast", "software"))
+        big = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE)) >= LOOK["shadow_size"] and not software
+        self._make_shadow(LOOK["shadow_size"] if big else 2048)
+        self.samples = msaa_samples(int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
+        self.f_ms = 0
+        self.shadow_offset = 0.004
 
     # -- targets ----------------------------------------------------------------------------
     @staticmethod
@@ -430,6 +451,9 @@ class FilmPipeline:
     def _make_shadow(self, n):
         self.shadow_n = n
         self.t_shadow = self._tex(n, n, GL.GL_DEPTH_COMPONENT24, GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT)
+        # hardware depth compare: each lookup returns a bilinear blend of 4 lit/shadowed answers
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_COMPARE_MODE, GL.GL_COMPARE_REF_TO_TEXTURE)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_COMPARE_FUNC, GL.GL_LEQUAL)
         self.f_shadow = self._fbo(depth=self.t_shadow)
 
     def resize(self, w: int, h: int) -> None:
@@ -455,6 +479,42 @@ class FilmPipeline:
         self.f_fthick = self._fbo(self.t_fthick)
         self.f_blur = self._fbo(self.t_blur)
         self.f_blur2 = self._fbo(self.t_blur2)
+        self._make_msaa(w, h)
+
+    def _make_msaa(self, w: int, h: int) -> None:
+        """The multisampled target the opaque scene is drawn into (resolved into t_hdr / t_depth)."""
+        if self.f_ms:
+            GL.glDeleteFramebuffers(1, [self.f_ms])
+            GL.glDeleteRenderbuffers(2, self.rb_ms)
+            self.f_ms = 0
+        if self.samples < 2:
+            return
+        try:
+            self.rb_ms = list(GL.glGenRenderbuffers(2))
+            for rb, fmt in zip(self.rb_ms, (GL.GL_RGBA16F, GL.GL_DEPTH_COMPONENT24), strict=True):
+                GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, rb)
+                GL.glRenderbufferStorageMultisample(GL.GL_RENDERBUFFER, self.samples, fmt, w, h)
+            self.f_ms = GL.glGenFramebuffers(1)
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.f_ms)
+            GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_RENDERBUFFER, self.rb_ms[0])
+            GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_ATTACHMENT, GL.GL_RENDERBUFFER, self.rb_ms[1])
+            if GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) != GL.GL_FRAMEBUFFER_COMPLETE:
+                raise RuntimeError("multisample target incomplete")
+        except Exception:  # noqa: BLE001 - this GPU can't: single-sampled with FXAA from now on
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+            if self.f_ms:
+                GL.glDeleteFramebuffers(1, [self.f_ms])
+            self.f_ms, self.samples = 0, 0
+
+    def resolve(self) -> None:
+        """Average the multisampled scene into t_hdr (colour) and t_depth (depth) for the passes that read them."""
+        if not self.f_ms:
+            return
+        w, h = self.size
+        GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, self.f_ms)
+        GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, self.f_hdr)
+        GL.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT, GL.GL_NEAREST)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.f_hdr)
 
     # -- uniforms ---------------------------------------------------------------------------
     @staticmethod
@@ -493,18 +553,20 @@ class FilmPipeline:
         self.v3(prog, "skyHorizon", hor)
         self.v3(prog, "skyGround", gnd)
 
-    def shadow_uniforms(self, prog, unit=3, offset=0.004):
-        GL.glUniform1f(self._u(prog, "shadowOffset"), offset)
+    def shadow_uniforms(self, prog, unit=3, offset=None):
+        GL.glUniform1f(self._u(prog, "shadowOffset"), self.shadow_offset if offset is None else max(offset, self.shadow_offset))
         GL.glActiveTexture(GL.GL_TEXTURE0 + unit)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.t_shadow)
         GL.glUniform1i(self._u(prog, "shadowMap"), unit)
         self.mat(prog, "lightVP", self.light_vp)
         GL.glUniform1f(self._u(prog, "shadowTexel"), 1.0 / self.shadow_n)
 
-    def lit_program(self, eye, rough=0.45):
-        """Bind the lit surface program, ready for draws that set model and base."""
+    def lit_program(self, eye, rough=0.45, metallic=0.0, linear_base=False):
+        """Bind the lit surface program, ready for draws that set model and base (sRGB unless linear_base)."""
         p = self.p_lit
         GL.glUseProgram(p)
+        GL.glUniform1f(self._u(p, "metallic"), metallic)
+        GL.glUniform1f(self._u(p, "linearBase"), 1.0 if linear_base else 0.0)
         self.mat(p, "viewProj", self.vp)
         self.v3(p, "eye", eye)
         self.v3(p, "light", self.key_dir())
@@ -525,6 +587,7 @@ class FilmPipeline:
         self.light_view = look_at(centre + L * radius * 2.0, centre, up)
         self.light_proj = ortho(-radius, radius, -radius, radius, 0.01, radius * 4.0)
         self.light_vp = self.light_proj @ self.light_view
+        self.shadow_offset = shadow_offset(radius, self.shadow_n)
 
     def begin_shadow(self):
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.f_shadow)
@@ -532,6 +595,8 @@ class FilmPipeline:
         GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
         GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glDepthFunc(GL.GL_LESS)
+        GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)  # slope-scaled bias: steep faces push their depth back further
+        GL.glPolygonOffset(1.5, 2.0)
         GL.glUseProgram(self.p_depth)
         self.mat(self.p_depth, "viewProj", self.light_vp)
         return self.p_depth
@@ -548,7 +613,8 @@ class FilmPipeline:
     def begin_scene(self, view, proj, eye, ground_z, extent, grid_on):
         w, h = self.size
         self.view, self.proj, self.vp = view, proj, proj @ view
-        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.f_hdr)
+        GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.f_ms or self.f_hdr)
         GL.glViewport(0, 0, w, h)
         GL.glClearColor(0, 0, 0, 1)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
@@ -596,6 +662,7 @@ class FilmPipeline:
 
     def fluid(self, vao, count, radius, near, far):
         """Smooth liquid surface from particle centres in vao; result lands in the comp target."""
+        self.resolve()
         w, h = self.size
         view, proj = self.view, self.proj
         has = count > 0
@@ -694,9 +761,27 @@ class FilmPipeline:
         GL.glUniform1i(self._u(p, "depth"), 1)
         GL.glUniform2f(self._u(p, "texel"), 1.0 / self.size[0], 1.0 / self.size[1])
         GL.glUniform1f(self._u(p, "exposure"), self.look.exposure_scale())
+        GL.glUniform1f(self._u(p, "fxaa"), 0.0 if self.f_ms else 1.0)
         GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
         GL.glDepthFunc(GL.GL_LESS)
         GL.glActiveTexture(GL.GL_TEXTURE0)
+
+
+def msaa_samples(max_samples: int) -> int:
+    """Samples for the Lit scene target: LOOK["msaa"] (or ORRUNFX_MSAA), capped by the GPU; 0 or 1 = off."""
+    import os
+
+    try:
+        want = int(os.environ.get("ORRUNFX_MSAA", LOOK["msaa"]))
+    except ValueError:
+        want = LOOK["msaa"]
+    n = min(max(want, 0), max(max_samples, 0))
+    return n if n >= 2 else 0
+
+
+def shadow_offset(radius: float, shadow_n: int) -> float:
+    """Normal offset (world units) that keeps lit surfaces from shadowing themselves: 1.5 shadow texels."""
+    return max(1.5 * 2.0 * float(radius) / max(int(shadow_n), 1), 1e-4)
 
 
 def light_radius(lo, hi, fallback: float) -> tuple[np.ndarray, float]:

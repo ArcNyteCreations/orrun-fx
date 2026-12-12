@@ -53,6 +53,7 @@ from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..gas.presets import PYRO_PRESETS
+from . import matcap as MC
 from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
@@ -72,8 +73,10 @@ from .widgets import Area, AreaHeader, EditorFocus, PropPanel, icon_button, join
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
-ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation")
+ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
+                 "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset")
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
+PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
 
 def make_viewport():
@@ -114,7 +117,9 @@ SHADINGS = (("solid", "shading_solid", "Solid", "Fast studio light: for working 
             ("debug", "shading_wire", "Debug", "Solver view: fluid as particles coloured by speed"))  # fmt: skip
 TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("move", "empty_arrows", "Move  (G): drag an object's start position; Shift moves up and down"),
-         ("add", "add", "Add box  (Shift+A): click the floor to drop a box"))
+         ("add", "add", "Add box  (Shift+A): click the floor to drop a box"),
+         ("groom", "brush_data", "Groom: drag on the skin to comb, part, lengthen, thin, puff or clump hair "
+                                 "with the brush of the selected Groom Strokes node"))
 # Labels for parameters that have no ParamSpec yet (an imported character's body)
 FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose", "layer": "Layer",
                    "contact_offset": "Thickness"}  # fmt: skip
@@ -262,6 +267,12 @@ def badge(text: str, colour: str) -> QLabel:
     return b
 
 
+def _fmt_value(v) -> str:
+    if isinstance(v, (list, tuple)):
+        return "(" + ", ".join(f"{x:.3g}" for x in v) + ")"
+    return f"{v:.3g}" if isinstance(v, float) else str(v)
+
+
 class MainWindow(QMainWindow):
     command = Signal(str, dict)  # to the worker thread
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
@@ -274,6 +285,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
         apply_app_theme()  # dialogs and popups too, not only this window
+        try:  # load USD on the main thread before the worker can (launch deadlock, see __main__); also for tests
+            from pxr import Gf, Sdf, Tf, Usd, UsdGeom  # noqa: F401
+        except ImportError:
+            pass
         self.setStyleSheet(stylesheet())
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
@@ -327,7 +342,7 @@ class MainWindow(QMainWindow):
         self.agent_link.request.connect(self._agent_request)
 
         self.play_timer = QTimer(self)
-        self.play_timer.setInterval(0)
+        self.play_timer.setInterval(PLAY_MIN_MS)
         self.play_timer.timeout.connect(self._tick)
 
         self.viewport = make_viewport()
@@ -472,6 +487,15 @@ class MainWindow(QMainWindow):
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
                               tip="Save every cooked frame of the play range as a PNG sequence, as the viewport shows it")
         self.render_menu = menu("Render", [self.act_save_image, self.act_flipbook])
+        self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
+                                  tip="Spheres of each library material in front of the scene, in Lit: check that "
+                                      "materials shade as they should")
+        self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
+                             checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
+        self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
+                                 tip="Show the selected node's next handle (Move, Size, Rotate...)  (])")
+        self.act_handle_prev = A("Previous Handle", lambda: self.cycle_handle(-1), "[", None,
+                                 tip="Show the selected node's previous handle  ([)")
 
     def _fill_add_node_menu(self) -> None:
         m = self.add_node_menu
@@ -488,7 +512,7 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(n == self.selected)
         if not names:
-            m.addAction("No objects").setEnabled(False)
+            m.addAction("No Objects").setEnabled(False)
 
     def _fill_view_menu(self) -> None:
         m = self.view_menu
@@ -503,12 +527,18 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(self.viewport.shading == key)
             a.setToolTip(tip)
+        sh.addSeparator()
+        self._fill_solid_menu(sh.addMenu(icon("shading_solid"), "Solid Options"))
+        sh.addAction(self.act_shader_check)
         ov = m.addMenu(icon("overlay"), "Overlays")
         for key, icon_name, label in DISPLAY:
             a = ov.addAction(icon(icon_name), label)
             a.setCheckable(True)
             a.setChecked(self.display_buttons[key].isChecked())
             a.toggled.connect(lambda on, k=key: self.set_display(k, on))
+        m.addAction(self.act_handles)
+        m.addAction(self.act_handle_next)
+        m.addAction(self.act_handle_prev)
         m.addSeparator()
         a = m.addAction(icon("tool_settings"), "Shelf", lambda: self.set_shelf_visible(not self.shelf_visible()))
         a.setCheckable(True)
@@ -799,10 +829,15 @@ class MainWindow(QMainWindow):
         self.node_view.linkAdded.connect(self.add_link)
         self.node_view.addRequested.connect(self.add_node)
         self.node_view.flagToggled.connect(self.toggle_flag)
+        self.node_view.assetRequested.connect(self.package_asset)
+        self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
         self.node_view.node_types = self.engine.describe_node_types()
         self.selected_node: str | None = None  # a node that is not an object (Array, a solver…)
         self.anim_node: str | None = None  # the node whose keys the Curves editor and timeline show
+        self.handle_choice: dict[str, str] = {}  # node type -> the handle shown (Move, Size, Rotate ...)
+        self.handles_on = True  # View > Show Handles (Ctrl+`)
         self._reserved: set[str] = set()  # names given to queued create commands
+        self._groom_made: str | None = None  # a Groom Strokes node the Groom tool made
         self.node_view.message.connect(lambda m: self.notice(m, 5000))
         self.node_dock = self._dock("Node Editor", "nodetree", self.node_view, Qt.BottomDockWidgetArea)
         self.node_dock.header.add(icon_button("zoom_all", "Frame all nodes  (Home)", self.node_view.frame_all))
@@ -1128,11 +1163,11 @@ class MainWindow(QMainWindow):
         menu.clear()
         pts = self._arrange_points()
         if not pts:
-            menu.addAction("No body in the scene").setEnabled(False)
+            menu.addAction("No Body in the Scene").setEnabled(False)
             return
         have = bool(self.pattern.garment and self.pattern.selected_panel)
         if not have:
-            menu.addAction("Select a panel first").setEnabled(False)
+            menu.addAction("Select a Panel First").setEnabled(False)
         subs: dict[str, QMenu] = {}
         for pt in pts:
             sub = subs.get(pt["region"])
@@ -1229,6 +1264,10 @@ class MainWindow(QMainWindow):
             buttons.append(b)
             self.shading_buttons[key] = b
         self.shading_buttons[self.viewport.shading].setChecked(True)
+        # Blender's little arrow beside the shading buttons: Solid's lighting, matcap, cavity and outline
+        self.solid_btn = icon_button("tria_down", "Solid options: Studio, MatCap or Flat light, cavity, outline",
+                                     lambda: self.solid_menu().popup(QCursor.pos()))
+        buttons.append(self.solid_btn)
         self.shading_row = hd.add(join(buttons))
         hd.lay.addSpacing(6)
         self.view_more = self._overflow_button(hd, "More viewport options", self._viewport_more_menu)
@@ -1247,6 +1286,9 @@ class MainWindow(QMainWindow):
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
         self.viewport.on_arrange = self._place_panel
+        self.viewport.on_handle = self._on_handle
+        self.viewport.on_handle_cancel = self._cancel_handle
+        self.handle_bar = self._build_handle_bar(self.viewport)
         return area
 
     def _build_toolbar(self) -> QWidget:
@@ -1277,7 +1319,9 @@ class MainWindow(QMainWindow):
         self.viewport.tool = tool
         self.tool_buttons[tool].setChecked(True)
         hints = {"select": "Click an object to select it", "move": "Drag an object to move its start position "
-                 "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there"}
+                 "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there",
+                 "groom": "Drag on the skin to groom: the selected Groom Strokes node's brush (comb, part, length, "
+                          "density, puff, clump) is used. Each stroke is one undo step"}
         self.notice(hints[tool], 4000)
 
     def _on_pick(self, name: str | None) -> None:
@@ -1295,6 +1339,51 @@ class MainWindow(QMainWindow):
         self.outliner.clearSelection()
         self.outliner.blockSignals(False)
         self._fill_props()
+        self._refresh_handles()
+
+    def groom_target(self, create: bool = True) -> str | None:
+        """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
+        else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
+        g = self.engine.scene.graph
+        nodes = g["nodes"]
+        strokes = [k for k, n in nodes.items() if n.get("type") == "groom_strokes"]
+        chosen = [k for k in self.node_view.selected_nodes() if k in strokes]
+        if chosen or strokes:
+            return (chosen or strokes)[0]
+        if self._groom_made in self._reserved:  # made by an earlier stroke, still in the command queue
+            return self._groom_made
+        fibres = [k for k, n in nodes.items() if n.get("type") == "groom_fibres"]
+        if not fibres or not create:
+            return None
+        name = self._groom_made = self._new_name("groom_strokes")
+        self.send("create_node", type="groom_strokes", name=name)
+        self.send("connect", source=name, output="strokes", target=fibres[0], input="strokes")
+        self.notice(f"Made Groom Strokes node {name!r} (wired into {fibres[0]!r}): your strokes are kept there", 5000)
+        return name
+
+    def groom_brush(self) -> tuple[float, float]:
+        """(radius, strength) of the brush the Groom tool draws with: the target Groom Strokes node's."""
+        node = self.groom_target(create=False)
+        params = self.engine.scene.graph["nodes"][node]["params"] if node in self.engine.scene.graph["nodes"] \
+            else {}
+        return float(params.get("radius", 0.03)), float(params.get("strength", 1.0))
+
+    def _on_groom_brush(self, radius: float, strength: float) -> None:
+        node = self.groom_target(create=False)
+        if node is None:
+            self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
+            return
+        self.send("set_node_param", name=node, param="radius", value=round(float(radius), 4))
+        self.send("set_node_param", name=node, param="strength", value=round(float(strength), 3))
+
+    def _on_groom(self, points: list[list[float]], invert: bool = False) -> None:
+        node = self.groom_target()
+        if node is None:
+            self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
+            return
+        self.cancel_cook()
+        args = {"invert": True} if invert else {}  # Ctrl: shorten, thin back, unclump, comb the other way
+        self.send("groom_stroke", node=node, points=points, **args)
 
     def _on_move(self, name: str, offset: list[float]) -> None:
         target = self.slider.value()
@@ -1386,6 +1475,7 @@ class MainWindow(QMainWindow):
             self.viewport.selected = None
             self.viewport.update()
             self.show_props("object")
+        self._refresh_handles()
 
     def add_object(self, kind: str) -> None:
         if kind == "rigid_box":
@@ -1973,6 +2063,8 @@ class MainWindow(QMainWindow):
             self.notice(message)
 
     def escape(self) -> None:
+        if self.viewport.cancel_handle_drag():  # Esc during a handle drag drops it, as in Blender
+            return
         if self.wedge_run is not None:
             self.wedge_run.cancel()
             return
@@ -2030,6 +2122,92 @@ class MainWindow(QMainWindow):
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in SHADINGS)[mode]} shading", 2000)
 
+    # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
+    SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
+                    ("matcap", "MatCap", "A lit sphere picture: form reads the same from every angle"),
+                    ("flat", "Flat", "Each object's colour with no light: shapes as silhouettes"))
+
+    def solid_menu(self) -> QMenu:
+        m = QMenu(self)
+        self._fill_solid_menu(m)
+        return m
+
+    def _fill_solid_menu(self, m: QMenu) -> None:
+        from PySide6.QtGui import QIcon, QPixmap
+
+        v = self.viewport
+        m.addSection("Lighting")
+        for key, label, tip in self.SOLID_LIGHTS:
+            a = m.addAction(label, lambda k=key: self.set_solid(light=k))
+            a.setCheckable(True)
+            a.setChecked(v.solid_light == key)
+            a.setToolTip(tip)
+        mc = m.addMenu("Choose MatCap")
+        mc.setToolTipsVisible(True)
+        for name in MC.NAMES:
+            a = mc.addAction(QIcon(QPixmap.fromImage(MC.qimage(name, 48))), name,
+                             lambda n=name: self.set_solid(light="matcap", matcap=n))
+            a.setCheckable(True)
+            a.setChecked(v.matcap == name)
+            a.setToolTip(MC.MATCAPS[name].tip)
+        mc.setStyleSheet("QMenu { icon-size: 32px; }")
+        a = m.addAction("Tint MatCap by Object Colour", lambda: self.set_solid(tint=not v.matcap_tint))
+        a.setCheckable(True)
+        a.setChecked(v.matcap_tint)
+        m.addSection("Options")
+        fx = getattr(v, "solid_fx", True) is not None  # the software view draws neither
+        for key, label, tip in (("cavity", "Cavity", "Ridges and hard edges lighter, creases darker"),
+                                ("outline", "Outline", "A dark line around each object")):
+            a = m.addAction(label, lambda k=key: self.set_solid(**{k: not getattr(v, k)}))
+            a.setCheckable(True)
+            a.setChecked(getattr(v, key))
+            a.setEnabled(fx)
+            a.setToolTip(tip if fx else f"{tip} (needs the GPU viewport)")
+        m.setToolTipsVisible(True)
+
+    def set_solid(self, **kw) -> None:
+        """Change Solid's options; picking any of them shows Solid shading, as it only applies there."""
+        v = self.viewport
+        v.set_solid(**kw)
+        if v.shading != "solid":
+            self.set_shading("solid")
+        if self.settings is not None:
+            for key, val in (("light", v.solid_light), ("matcap", v.matcap), ("tint", v.matcap_tint),
+                             ("cavity", v.cavity), ("outline", v.outline)):
+                self.settings.setValue(f"viewport/solid_{key}", val)
+        light = {k: lab for k, lab, _ in self.SOLID_LIGHTS}[v.solid_light]
+        extra = [x for x, on in (("cavity", v.cavity), ("outline", v.outline)) if on]
+        self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
+                    + (f", {' and '.join(extra)}" if extra else ""), 2000)
+
+    def set_shader_check(self, on: bool | None = None) -> None:
+        """Shader Check: library-material spheres in front of the scene, shown in Lit, to see whether
+        materials shade as they should (None flips it)."""
+        v = self.viewport
+        on = (not v.shader_check) if on is None else bool(on)
+        v.set_shader_check(on)
+        if on:
+            if v.shading != "lit":
+                self.set_shading("lit")
+            v.frame_all()
+        self.act_shader_check.setChecked(on)
+        if on and v.shading != "lit":
+            self.notice("Shader Check: spheres shown in Solid (Lit needs float render targets on this GPU)", 4000)
+        else:
+            self.notice("Shader Check on: one sphere per library material, in front of the scene" if on
+                        else "Shader Check off", 2500)
+
+    def _restore_solid(self, s) -> None:
+        def flag(key, default):
+            val = s.value(f"viewport/solid_{key}", default)
+            return val in (True, "true", "1", 1) if not isinstance(val, bool) else val
+
+        light = s.value("viewport/solid_light", "studio")
+        name = s.value("viewport/solid_matcap", MC.DEFAULT)
+        self.viewport.set_solid(light=light if light in self.viewport.SOLID_LIGHTS else "studio",
+                                matcap=name if name in MC.MATCAPS else MC.DEFAULT, tint=flag("tint", False),
+                                cavity=flag("cavity", False), outline=flag("outline", False))
+
     def shading_menu(self) -> QMenu:
         """Z over the viewport: the shading choice at the mouse, as Blender's pie offers it."""
         m = QMenu(self)
@@ -2039,6 +2217,8 @@ class MainWindow(QMainWindow):
             a.setChecked(self.viewport.shading == key)
             a.setToolTip(tip)
             a.triggered.connect(lambda _=False, k=key: self.set_shading(k))
+        m.addSeparator()
+        self._fill_solid_menu(m.addMenu(icon("shading_solid"), "Solid Options"))
         return m
 
     def set_display(self, what: str, on: bool) -> None:
@@ -2390,6 +2570,7 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, e):
         if obj is self.viewport and e.type() == QEvent.Resize:
             self._place_viewport_hint()
+            self._place_handle_bar()
             self._fit_headers()
         if e.type() == QEvent.Enter and obj in self._hint_areas:
             self.show_mouse_hints(self._hint_areas[obj])
@@ -2416,6 +2597,8 @@ class MainWindow(QMainWindow):
     def _restore_settings(self) -> None:
         """Workspace layouts and the last workspace, from the previous session."""
         s = self.settings
+        if s is not None:
+            self._restore_solid(s)
         if s is not None and s.value("viewport/shading") in ("solid", "lit", "debug"):
             self.set_shading(s.value("viewport/shading"))
         if s is None or int(s.value("layout_version", 0) or 0) != LAYOUT_VERSION:
@@ -2476,6 +2659,9 @@ class MainWindow(QMainWindow):
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
+            Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
+            Entry("Next handle", "View", lambda: self.cycle_handle(1), "]"),
+            Entry("Previous handle", "View", lambda: self.cycle_handle(-1), "["),
             Entry(f"Switch to {'fast' if self.engine.scene.settings.repeatable else 'repeatable'} runs", "Simulation",
                   self.toggle_repeatable, hint="Fast is quicker on the GPU; repeatable re-runs are bit-identical"),
             Entry("Add marker at this frame", "Timeline", self.add_marker, "M"),
@@ -2488,6 +2674,16 @@ class MainWindow(QMainWindow):
         e += [Entry(f"{label} view", "View", lambda k=key: self.set_view(k)) for key, _, label in VIEWS]
         e += [Entry(f"{label} shading", "View", lambda k=key: self.set_shading(k), "Z", hint=tip)
               for key, _, label, tip in SHADINGS if key != self.viewport.shading]
+        v = self.viewport
+        e += [Entry(f"Solid: {label} lighting", "View", lambda k=key: self.set_solid(light=k), "", hint=tip)
+              for key, label, tip in self.SOLID_LIGHTS if not (v.shading == "solid" and v.solid_light == key)]
+        e += [Entry(f"MatCap: {name}", "View", lambda n=name: self.set_solid(light="matcap", matcap=n))
+              for name in MC.NAMES]
+        e += [Entry(f"Turn cavity {'off' if v.cavity else 'on'}", "View", lambda: self.set_solid(cavity=not v.cavity)),
+              Entry(f"Turn outline {'off' if v.outline else 'on'}", "View",
+                    lambda: self.set_solid(outline=not v.outline)),
+              Entry(f"Turn Shader Check {'off' if v.shader_check else 'on'}", "View",
+                    lambda: self.set_shader_check())]
         for key, _, label in DISPLAY:
             on = self.display_buttons[key].isChecked()
             e.append(Entry(f"{'Hide' if on else 'Show'} {label.lower()}", "View",
@@ -2542,7 +2738,7 @@ class MainWindow(QMainWindow):
 
     def _update_play_interval(self) -> None:
         fps = self.engine.scene.settings.fps or 24.0
-        self.play_timer.setInterval(round(1000 / fps) if self.realtime_btn.isChecked() else 0)
+        self.play_timer.setInterval(round(1000 / fps) if self.realtime_btn.isChecked() else PLAY_MIN_MS)
 
     def toggle_play(self) -> None:
         if self.play_timer.isActive():
@@ -2858,6 +3054,8 @@ class MainWindow(QMainWindow):
             g.addChild(t)
             g.setExpanded(True)
         self.outliner.blockSignals(False)
+        if len(self.node_view.node_types) != len(G.NODE_TYPES):  # an asset was made or loaded
+            self.node_view.node_types = self.engine.describe_node_types()
         self.node_view.set_graph(self.engine.describe_graph())
         self.node_view.select_object(self.selected)
         if self.selected_node in self.engine.scene.graph["nodes"]:
@@ -2969,6 +3167,9 @@ class MainWindow(QMainWindow):
         self.shelf.move(10, 10)
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
+        self.viewport.on_groom = self._on_groom
+        self.viewport.on_groom_brush = self._on_groom_brush
+        self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:
             for tab in SH.TABS:
                 keys = self.settings.value(f"shelf/order/{tab}")
@@ -3066,6 +3267,7 @@ class MainWindow(QMainWindow):
             self.anim_node = name
             self._refresh_anim()
         self.show_props("object")
+        self._refresh_handles()
         for i in range(self.outliner.topLevelItemCount()):
             g = self.outliner.topLevelItem(i)
             for k in range(g.childCount()):
@@ -3174,23 +3376,60 @@ class MainWindow(QMainWindow):
     def _spec(self, kind: str, owner: str, key: str) -> P.ParamSpec | None:
         if owner.startswith(NODE_OWNER):
             node = self.engine.scene.graph["nodes"].get(owner[len(NODE_OWNER):])
-            return G.NODE_TYPES[node["type"]].params.get(key) if node else None
+            return G.type_for(node).params.get(key) if node else None
         return P.spec(kind, key)
 
     def _fill_node_params(self, node_id: str) -> None:
         node = self.engine.get_node(node_id)
-        t = G.NODE_TYPES[node["type"]]
+        t = G.type_for(node)
         self._title_row("nodetree", "text", node_id, t.label)
         about = QLabel(t.help)
         about.setObjectName("faint")
         about.setWordWrap(True)
         self.params_layout.addWidget(about)
+        if node.get("version", 1) < node.get("latest_version", 1):
+            self.params_layout.addWidget(self._upgrade_row(node_id, node["version"], node["latest_version"]))
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
             self.params_layout.addWidget(panel)
         self.params_layout.addStretch(1)
+
+    def package_asset(self, nodes: list, name: str | None = None) -> None:
+        """Package nodes as an asset (asks for a name; ``name`` skips the dialog for tests and scripts)."""
+        if name is not None:
+            self._graph_edit("create_asset", nodes=list(nodes), name=name)
+            return
+        dlg = QInputDialog(self)
+        dlg.setWindowTitle("Package as an asset")
+        dlg.setLabelText("Asset name. Parameters you changed from their defaults appear on the asset node;\n"
+                         "the same name again saves a new version. It is also saved to the asset library.")
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.textValueSelected.connect(lambda t: t.strip() and self._graph_edit("create_asset", nodes=list(nodes),
+                                                                              name=t.strip()))
+        self.asset_dialog = dlg
+        dlg.open()
+
+    def _upgrade_row(self, node_id: str, version: int, latest: int) -> QWidget:
+        """An older node version: it behaves as when the scene was made until the artist upgrades it."""
+        row = QFrame()
+        row.setObjectName("upgradeRow")
+        row.setStyleSheet(f"QFrame#upgradeRow {{ border-left: 3px solid {TOKENS['state.warning']}; "
+                          f"background: {TOKENS['bg.raised']}; border-radius: 4px; }}")
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(8, 4, 4, 4)
+        lab = QLabel(f"Version {version} of this node. Version {latest} is available; the scene keeps "
+                     f"version {version}'s behaviour until you upgrade.")
+        lab.setWordWrap(True)
+        lay.addWidget(lab, 1)
+        b = QToolButton()
+        b.setObjectName("upgradeButton")
+        b.setText(f"Upgrade to {latest}")
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda: self._graph_edit("upgrade_node", node=node_id))
+        lay.addWidget(b)
+        return row
 
     def _fill_params(self, name: str) -> None:
         obj = self.engine.get_object(name)
@@ -3317,6 +3556,183 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_display = mesh(disp) if disp else None
         self.viewport.overlay_templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
                                                        if n.get("flags", {}).get("template") and k != disp) if m]
+        self._refresh_handles()
+        self.viewport.update()
+
+    # -- viewport handles ------------------------------------------------------------------------------------
+    def _build_handle_bar(self, parent: QWidget) -> QFrame:
+        """Chips over the viewport naming the selected node's handles; the checked one is shown."""
+        bar = QFrame(parent)
+        bar.setObjectName("handleBar")
+        bar.setStyleSheet(f"QFrame#handleBar {{ background: {TOKENS['bg.raised']}; border-radius: 6px; }}")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(4, 2, 4, 2)
+        lay.setSpacing(2)
+        self.handle_buttons: list[QToolButton] = []
+        bar.hide()
+        return bar
+
+    def _place_handle_bar(self) -> None:
+        bar = getattr(self, "handle_bar", None)
+        if bar is None or not bar.isVisible():
+            return
+        bar.adjustSize()
+        bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - 12)
+
+    def handle_target(self, graph: dict | None = None) -> str | None:
+        """The node whose handles the viewport shows: the selected node, or the selected object's node."""
+        nodes = (graph if graph is not None else self.engine.scene.graph)["nodes"]
+        for k in (self.selected_node, self.selected):
+            if k and k in nodes:
+                return k
+        return None
+
+    def set_handle(self, name: str) -> None:
+        node = self.handle_target()
+        if node is not None:
+            self.handle_choice[self.engine.scene.graph["nodes"][node]["type"]] = name
+        self._refresh_handles()
+
+    def set_handles_visible(self, on: bool) -> None:
+        """View > Show Handles: show or hide the selected node's handles (Blender's gizmo toggle)."""
+        self.handles_on = bool(on)
+        if self.act_handles.isChecked() != self.handles_on:
+            self.act_handles.setChecked(self.handles_on)
+        if not on:
+            self.viewport.cancel_handle_drag()
+        self._refresh_handles()
+
+    def cycle_handle(self, step: int) -> None:
+        """[ and ]: show the selected node's previous / next handle, like clicking the chips in turn."""
+        from ..core import handles as H
+
+        node = self.handle_target()
+        if node is None or self._handle_dragging():
+            return
+        t = self.engine.scene.graph["nodes"][node]["type"]
+        names = [s.name for s in H.specs(t)]
+        if len(names) < 2:
+            return
+        cur = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
+        self.set_handle(names[(names.index(cur) + step) % len(names)])
+
+    def _refresh_handles(self) -> None:
+        from ..core import handles as H
+        from . import handles_view as HV
+
+        if getattr(self, "handle_bar", None) is None:
+            return
+        # one snapshot: the command worker can publish a new scene (a node packaged into an asset, deleted)
+        # while this runs, so never read self.engine.scene twice here
+        scene = self.engine.scene
+        graph = scene.graph
+        node = self.handle_target(graph) if self.handles_on else None
+        gizmos, names, active, t = [], [], None, None
+        if node is not None:
+            t = graph["nodes"][node]["type"]
+            specs = H.specs(t)
+            names = [s.name for s in specs]
+            if specs:
+                active = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
+                try:
+                    p = G.Graph(graph).params_at(node, float(self.slider.value()), scene.settings.fps)
+                    gizmos = [HV.Gizmo(node, t, H.describe(H.spec(t, active), p))]
+                except (G.GraphError, H.HandleError, KeyError, ValueError) as e:
+                    self._log("error", f"handles: {e}", {})
+        if not (self._handle_dragging() and gizmos and self.viewport.handles
+                and self.viewport.handles[0].node == node):
+            self.viewport.handles = gizmos
+        lay = self.handle_bar.layout()
+        if [b.text() for b in self.handle_buttons] != [n.capitalize() for n in names]:
+            for b in self.handle_buttons:
+                b.setParent(None)
+            self.handle_buttons = []
+            for n in names:
+                b = QToolButton()
+                b.setText(n.capitalize())
+                b.setCheckable(True)
+                b.setCursor(Qt.PointingHandCursor)
+                b.setToolTip(H.spec(t, n).help)
+                b.clicked.connect(lambda _=False, n=n: self.set_handle(n))
+                lay.addWidget(b)
+                self.handle_buttons.append(b)
+        for b, n in zip(self.handle_buttons, names, strict=True):
+            b.setChecked(n == active)
+        self.handle_bar.setVisible(len(names) > 1)
+        self._place_handle_bar()
+        self.viewport.update()
+
+    def _handle_dragging(self) -> bool:
+        return getattr(self.viewport, "_handle_drag", None) is not None
+
+    def _on_handle(self, gizmo, part: str, args: dict, final: bool) -> None:
+        """A handle drag: preview the new values while the mouse moves, one undoable edit on release."""
+        from ..core import handles as H
+
+        frame = float(self.slider.value())
+        nodes = self.engine.scene.graph["nodes"]
+        if gizmo.node not in nodes:
+            return
+        if final:
+            self._graph_edit("move_handle", node=gizmo.node, handle=gizmo.name, part=part, frame=frame, **args)
+            if gizmo.node in self.engine.scene.graph["nodes"]:  # show which node and values changed
+                self.node_view.flash_node(gizmo.node)
+                vals = getattr(self, "_handle_values", None) or {}
+                self.status_left.setText(f"Changed {gizmo.node}: "
+                                         + "  ".join(f"{k} {_fmt_value(v)}" for k, v in vals.items()))
+            self._handle_values = None
+            return
+        try:
+            g = G.Graph(self.engine.scene.graph)
+            p = g.params_at(gizmo.node, frame, self.engine.scene.settings.fps)
+            spec = H.spec(gizmo.node_type, gizmo.name)
+            values = H.drag(spec, p, part, **args)
+            gizmo.desc = H.describe(spec, {**p, **values})
+        except (G.GraphError, H.HandleError) as e:
+            self.status_left.setText(str(e))
+            return
+        self._handle_values = values
+        self.status_left.setText("  ".join(f"{k} {_fmt_value(v)}" for k, v in values.items()))
+        self._preview_handle(gizmo.node, values, frame)
+
+    def _cancel_handle(self, gizmo) -> None:
+        """Esc or right-click during a handle drag: drop the preview, change nothing."""
+        self._preview_pending, self._handle_values = None, None
+        self.status_left.setText("Handle drag cancelled")
+        self._refresh_flags()  # rebuilds the display overlay and the handles from the unchanged graph
+
+    def _preview_handle(self, node: str, values: dict, frame: float) -> None:
+        """Live preview of the displayed node while a handle is dragged, cooked on a copy of the graph (the
+        content-keyed cache makes untouched nodes free). At most 30 previews a second; the last one always runs."""
+        self._preview_pending = (node, values, frame)
+        wait = 1 / 30 - (time.monotonic() - getattr(self, "_preview_t", 0.0))
+        if wait <= 0:
+            self._flush_preview()
+        elif not getattr(self, "_preview_timer_on", False):
+            self._preview_timer_on = True
+            QTimer.singleShot(int(wait * 1000) + 1, self._flush_preview)
+
+    def _flush_preview(self) -> None:
+        import copy
+
+        from . import geo_overlay as O
+
+        self._preview_timer_on = False
+        pending, self._preview_pending = getattr(self, "_preview_pending", None), None
+        if pending is None or not self._handle_dragging():
+            return
+        node, values, frame = pending
+        self._preview_t = time.monotonic()
+        disp = self.engine.scene.graph.get("display")
+        if not disp or disp not in self.engine.scene.graph["nodes"]:
+            return
+        data = copy.deepcopy(self.engine.scene.graph)
+        try:
+            G.Graph(data).set_values_at(node, values, frame, self.engine.scene.settings.fps)
+            geo = self.engine.geometry(disp, frame=frame, graph=data)
+        except (G.GraphError, CommandError, ValueError):
+            return
+        self.viewport.overlay_display = O.build(geo, disp)
         self.viewport.update()
 
     # -- keyframes and expressions in the properties pane --------------------------------------------------
@@ -3324,7 +3740,7 @@ class MainWindow(QMainWindow):
         """The graph node a property field animates: the node itself, or the source node of an object."""
         nodes = self.engine.scene.graph["nodes"]
         node = owner[len(NODE_OWNER):] if owner.startswith(NODE_OWNER) else owner
-        if node in nodes and (owner.startswith(NODE_OWNER) or G.NODE_TYPES[nodes[node]["type"]].makes):
+        if node in nodes and (owner.startswith(NODE_OWNER) or G.type_for(nodes[node]).makes):
             return node
         return None
 
@@ -3450,7 +3866,7 @@ class MainWindow(QMainWindow):
         m.addAction("Edit expression…" if state == "expression" else "Add expression…",
                     lambda: self.edit_expression(node, chan))
         if state != "none":
-            m.addAction("Clear animation", lambda: self._anim_edit("clear_animation", node, chan))
+            m.addAction("Clear Animation", lambda: self._anim_edit("clear_animation", node, chan))
         m.addSeparator()
         m.addAction("Show in Curves", lambda: (self.curves_dock.show(), self.curves_dock.raise_(),
                                                self._on_graph_node(node)))

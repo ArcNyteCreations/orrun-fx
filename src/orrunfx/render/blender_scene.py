@@ -12,7 +12,9 @@ What it builds:
 - fluid points meshed every frame (points -> volume -> mesh, smoothed) and shaded as water;
 - the tank (a guide cube in the cache) as a glass tank on a dark frame;
 - boxes with bevelled edges and a material each;
-- a studio: glossy floor, soft lit backdrop, key light, a camera framing the tank.
+- hair and fur from export_hair: curves shaded with Principled Hair (Chiang) from each curve's melanin and
+  redness, feathers and scales as ribbons coloured from the same pigment;
+- a studio: glossy floor, soft lit backdrop, key light, a camera framing the tank (or the hair).
 Pass ``--blend out.blend`` to also save the scene for lighting by hand.
 """
 
@@ -201,13 +203,84 @@ def build_tank(lo, hi) -> None:
     box("Base", (x0 - t - f - 0.02, y0 - t - f - 0.02, z0 - t - 0.06), (x1 + t + f + 0.02, y1 + t + f + 0.02, z0 - t), frame)
 
 
+def hair_objects() -> list:
+    """Hair from export_hair: curves and ribbon meshes that carry a melanin attribute."""
+    return [o for o in bpy.data.objects if o.type in ("CURVES", "MESH") and o.data is not None
+            and "melanin" in o.data.attributes]
+
+
+def hair_material() -> bpy.types.Material:
+    """Principled Hair (Chiang) reading each curve's melanin and redness, the pigment the groom set."""
+    mat = bpy.data.materials.new("Hair")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfHairPrincipled")
+    bsdf.model, bsdf.parametrization = "CHIANG", "MELANIN"
+    bsdf.inputs["Roughness"].default_value = 0.3
+    bsdf.inputs["Radial Roughness"].default_value = 0.3
+    bsdf.inputs["Random Color"].default_value = 0.1  # strand to strand variation, as real hair has
+    for name, socket in (("melanin", "Melanin"), ("melanin_redness", "Melanin Redness")):
+        a = nt.nodes.new("ShaderNodeAttribute")
+        a.attribute_type, a.attribute_name = "GEOMETRY", name
+        nt.links.new(a.outputs["Fac"], bsdf.inputs[socket])
+    nt.links.new(bsdf.outputs[0], out.inputs["Surface"])
+    return mat
+
+
+def ribbon_material() -> bpy.types.Material:
+    """Feather vanes and scales: a thin surface coloured from the same pigment (displayColor)."""
+    mat = principled("Ribbons", **{"Roughness": 0.5, "Sheen Weight": 0.3})
+    nt = mat.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    a = nt.nodes.new("ShaderNodeAttribute")
+    a.attribute_type, a.attribute_name = "GEOMETRY", "displayColor"
+    nt.links.new(a.outputs["Color"], bsdf.inputs["Base Color"])
+    return mat
+
+
+def dress_hair() -> int:
+    """Shade every groom the cache brought in; returns how many objects."""
+    objs = hair_objects()
+    if not objs:
+        return 0
+    hair, ribbons = hair_material(), None
+    for o in objs:
+        o.data.materials.clear()
+        if o.type == "CURVES":
+            o.data.materials.append(hair)
+        else:
+            ribbons = ribbons or ribbon_material()
+            o.data.materials.append(ribbons)
+            for poly in o.data.polygons:
+                poly.use_smooth = True
+    return len(objs)
+
+
+def hair_bounds() -> tuple | None:
+    dg = bpy.context.evaluated_depsgraph_get()
+    pts = []
+    for o in hair_objects():
+        e = o.evaluated_get(dg)
+        mw = o.matrix_world
+        cloud = e.data.points if o.type == "CURVES" else e.data.vertices
+        step = max(1, len(cloud) // 20000)
+        pts += [mw @ (p.position if o.type == "CURVES" else p.co) for p in list(cloud)[::step]]
+    if not pts:
+        return None
+    lo = Vector([min(p[i] for p in pts) for i in range(3)])
+    hi = Vector([max(p[i] for p in pts) for i in range(3)])
+    return tuple(lo), tuple(hi)
+
+
 def dress_boxes() -> int:
     """Bevel and colour every rigid box the cache brought in (Xform with a cube child)."""
     n = 0
     for o in sorted(bpy.data.objects, key=lambda o: o.name):
         if o.type != "MESH" or o.name.split(".")[0] == "tank" or o.hide_render or o.name.startswith(("Glass", "Post", "Base", "Floor", "Backdrop")):
             continue
-        if not o.parent or o.parent.type != "EMPTY":
+        if not o.parent or o.parent.type != "EMPTY" or "melanin" in o.data.attributes:  # hair ribbons are not boxes
             continue
         r, g, b = BOX_COLOURS[n % len(BOX_COLOURS)]
         o.data.materials.clear()
@@ -327,11 +400,16 @@ def build(a: argparse.Namespace) -> dict:
     start, end = scn.frame_start, scn.frame_end
     scn.frame_set(start)
     clouds = [o for o in bpy.data.objects if o.type == "POINTCLOUD"]
-    tank = find_tank() or fluid_bounds(clouds)  # before meshing: afterwards the clouds evaluate to meshes
+    tank_prim = find_tank()
+    tank = tank_prim or fluid_bounds(clouds)  # before meshing: afterwards the clouds evaluate to meshes
     mesh_fluids(water_material())
+    hair = dress_hair()
+    if tank is None and hair:  # a groom alone: frame the hair, no glass tank around it
+        tank = hair_bounds()
     if tank is None:
-        raise RuntimeError("the cache has no tank and no fluid to frame")
-    build_tank(*tank)
+        raise RuntimeError("the cache has no tank, no fluid and no hair to frame")
+    if tank_prim is not None or clouds:
+        build_tank(*tank)
     boxes = dress_boxes()
     studio(*tank)
     look = None
@@ -356,8 +434,8 @@ def build(a: argparse.Namespace) -> dict:
     frames = parse_frames(a.frames, start, end)
     if a.blend:
         bpy.ops.wm.save_as_mainfile(filepath=a.blend)
-    return {"start": start, "end": end, "frames": frames, "fluids": len(clouds), "boxes": boxes, "device": device,
-            "look": look}
+    return {"start": start, "end": end, "frames": frames, "fluids": len(clouds), "boxes": boxes, "hair": hair,
+            "device": device, "look": look}
 
 
 def render(a: argparse.Namespace, frames: list[int]) -> list[str]:

@@ -151,3 +151,53 @@ def test_add_mode_and_box_source():
     total = s.total("density")
     # 2 units per second for 0.1 s over a 0.2 m box (0.008 m^3) -> about 0.0016
     assert total == pytest.approx(0.0016, rel=0.25)
+
+
+def _kind_and_rhs(s, kind_of, seed=5):
+    """Set the kind of every active voxel from kind_of(ijk) and give FLUID voxels a random rhs (net inflow)."""
+    g = s.grid
+    ijk = g.voxel_coords()
+    k = np.zeros(g.fields["kind"].shape[0], np.int32)
+    rhs = np.zeros(g.fields["rhs"].shape[0], np.float32)
+    idx = (g._active[:, None] * 512 + np.arange(512)[None]).reshape(-1)
+    kinds = kind_of(ijk).astype(np.int32)
+    k[idx] = kinds
+    rhs[idx] = np.where(kinds == 1, np.random.default_rng(seed).uniform(0.5, 1.0, len(idx)), 0.0)
+    g["kind"].assign(k)
+    g["rhs"].assign(rhs)
+    g["pressure"].zero_()
+    return g
+
+
+@pytest.mark.parametrize("multigrid", [True, False])
+def test_a_sealed_pocket_of_expanding_gas_stays_finite(multigrid):
+    # gas trapped between wreck pieces while a fire expands it: no outflow, so no exact answer; the solve
+    # must pin the pocket and stay finite (it ran to NaN in the pod crash gate)
+    s = solver(closed=LO_Z, multigrid=multigrid)
+    all_tiles(s)
+
+    def kind_of(ijk):
+        k = np.ones(len(ijk), int)
+        shell = np.all((ijk >= 4) & (ijk <= 7), axis=1)
+        k[shell] = 2
+        k[np.all((ijk >= 5) & (ijk <= 6), axis=1)] = 1  # a 2x2x2 pocket inside a solid shell
+        return k
+
+    g = _kind_and_rhs(s, kind_of)
+    s.pressure.solve(g["kind"], g["rhs"], g["pressure"])
+    assert s.pressure.pinned == 1
+    assert np.isfinite(g["pressure"].numpy()).all()
+    assert np.isfinite(s.pressure.last_residual) and s.pressure.last_residual < 1e-3
+
+
+def test_a_fully_closed_box_is_pinned_and_open_gas_is_not():
+    s = solver(closed=ALL)
+    all_tiles(s)
+    g = _kind_and_rhs(s, lambda ijk: np.ones(len(ijk), int))
+    s.pressure.solve(g["kind"], g["rhs"], g["pressure"])
+    assert s.pressure.pinned == 1 and np.isfinite(g["pressure"].numpy()).all()
+    s = solver(closed=ALL & ~HI_Z)
+    all_tiles(s)
+    g = _kind_and_rhs(s, lambda ijk: np.ones(len(ijk), int))
+    s.pressure.solve(g["kind"], g["rhs"], g["pressure"])
+    assert s.pressure.pinned == 0

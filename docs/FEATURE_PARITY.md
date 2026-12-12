@@ -30,11 +30,11 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Wrangles (VEX snippets) | Write a few lines of code per point inside a node | **Better**: Warp kernel wrangle node, compiled to GPU, plus "describe it in words" so an agent writes the kernel | 2 |
 | VOPs (visual programming) | Node-based version of wrangles | **Add** later; agents and wrangles cover most use first | 4 |
 | For-each loops and compile blocks | Run a sub-network per piece, fast | **Add**: for-each subnet node | 2 |
-| Subnets and Digital Assets (HDAs) | Package a network as one reusable node with its own UI | **Covered** in part (subnets in UI track). **Add**: packaged assets with promoted parameters, versioning and help text, shareable as files | 2 to 3 |
+| Subnets and Digital Assets (HDAs) | Package a network as one reusable node with its own UI | **Covered**: assets with promoted parameters, versions with upgrade, help text, shareable `.orrunasset` files and stored in each scene ([ASSETS.md](ASSETS.md)). Custom parameter layouts and editing an asset in place come next | 2 to 3 |
 | Parameter expressions and channel references | A parameter computed from another, or from time | **Covered**: safe expression subset with `ch()` references ([ANIMATION.md](ANIMATION.md)) | 2 |
 | Keyframes and animation curves on any parameter | Animate stiffness, wind, emission rate | **Covered**: keyframes on every number parameter, Curves editor. Solvers reading them per step come with force and emitter nodes | 2 |
 | Takes | Variations of parameter values in one scene | **Covered** by wedging and scene version control | 2 |
-| Viewport handles and tool states | Drag gizmos in the viewport to edit parameters | **Add**: handles for transforms, emitters, pins, fracture centres | 2 |
+| Viewport handles and tool states | Drag gizmos in the viewport to edit parameters | **Covered**: move, box, radius, scale, rotate and vector handles, 4K-thick, live preview, keys animated channels ([HANDLES.md](HANDLES.md)); emitters, pins and fracture centres get handles as those nodes arrive | 2 |
 | Spreadsheet (geometry inspector) | Table of every attribute value | **Covered**: Spreadsheet panel, `get_geometry` for agents | 2 |
 | Display, bypass and template flags; node error and time badges | See any node, A/B a node, show a reference wireframe; spot the broken node | **Covered**: flag strips and Q/W/R hotkeys in the node editor, red error and clock badges, `set_node_flag` and `get_node_status` for agents ([NODE_GRAPH.md](NODE_GRAPH.md#flags-and-badges)) | 2 |
 | Modeling SOPs (PolyExtrude, Boolean, Quad Remesh, Subdivide) | General modeling | **Better** through field modeling: booleans, fillets and bevels on fields that never fail, clean quad output (F6), sculpting (F8). **Add** the mesh tools sims need: remesh, tetrahedralize, VDB from mesh, scatter, smooth | 2 to 4 |
@@ -64,7 +64,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Vellum Drape | Fit a garment onto a body before the shot | **Covered** by the cloth checklist (pattern and sewing) | 2 |
 | Plasticity, breaking constraints, tearing | Cloth that deforms permanently or rips | **Add**: plasticity and tear thresholds on cloth constraints | 2 |
 | Pressure and balloons | Inflated soft shapes | **Add** (pressure constraint) | 2 |
-| Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), splat and Cycles hair (H4, H5) | 2, 5 |
+| Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), groom brushes in the viewport (H3), Cycles hair over USD with Principled Hair as a yardstick (H4), splat hair for Orrun Render (H5: capsule Gaussians with pigment built; hair BSDF next in the renderer) | 2, 5 |
 | Tetrahedral soft bodies | Volume-preserving jelly, flesh | **Add**: tet soft bodies via VBD | 2 |
 | Muscles and tissue (Otis, Vellum muscles; H22 sliding layers, velocity blending) | Muscle, fat and skin layers driven by a skeleton | **Built** in part: the character package's XPBD skin and fat sim over an anatomical body (docs/characters/flesh.md). **Add**: layers that slide over each other and velocity blending (H22 Otis), impact flesh for injured characters | 2 to 4 |
 | Grains | Particle sand and gravel with friction | **Covered** by MPM Lite (better for large volumes) | 4 |

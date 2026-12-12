@@ -63,6 +63,9 @@ Two ways to build, and you can mix them:
 1. **Object tools** (quick): `new_scene`, `set_tank`, `create_object`, `set_param`, `translate_object`, `set_coupling`. These edit the matching nodes and wire new objects to their solver for you.
 2. **Node tools** (procedural): `describe_node_types`, `create_node`, `connect`, `disconnect`, `set_node_param`, `delete_node`, `describe_graph`.
 3. **Geometry tools** (attributes and groups): geometry nodes (Grid, Box, Sphere, Line, Scatter, Attribute Create/Randomize/Promote/Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Objects to Points, Copy to Points), read back with `describe_geometry` and `get_geometry`.
+4. **Viewport tools**: `set_node_flag` (display, bypass, template), `get_node_status` (which node is broken, which change over time), `get_handles` and `move_handle` (drag a gizmo as an artist would; animated values get a keyframe).
+5. **Assets**: `create_asset` packages nodes as one reusable node with promoted parameters (saved to the asset library), `explode_asset` unpacks one to edit it, `list_assets`, `describe_asset`, `install_asset` (load a .orrunasset file), `save_asset`.
+6. **Versions**: nodes keep the version they were made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
 
 ## Rules that save time
 
@@ -178,6 +181,30 @@ connect(source="cut", output="field", target="hull_mesh", input="field")
 describe_geometry(node="hull_mesh")
 ```
 
+### Greebles, panel lines and lattice infill from fields
+
+Field Copy to Points puts a copy of a field on every point (sized by `pscale`, aligned to `N`); Field Curve
+makes a tube along lines, which Field Groove uses as the guide for panel lines; Field Lattice is an endless
+infill: intersect it with a part.
+
+```
+create_node(type="field_capsule", name="pod", params={"length": 1.2, "radius": 0.35, "rotation": [0, 90, 0]})
+create_node(type="field_to_mesh", name="pod_proxy", params={"resolution": 32})
+connect(source="pod", output="field", target="pod_proxy", input="field")
+create_node(type="scatter", name="pod_points", params={"count": 50, "seed": 3})
+connect(source="pod_proxy", output="geometry", target="pod_points", input="geometry")
+create_node(type="field_box", name="greeble", params={"size": [0.04, 0.03, 0.03], "corner_radius": 0.004})
+create_node(type="field_copy_to_points", name="greebles", params={"spin": 180})
+connect(source="greeble", output="field", target="greebles", input="field")
+connect(source="pod_points", output="geometry", target="greebles", input="points")
+create_node(type="field_boolean", name="pod_detail", params={"mode": "union", "seam": "round", "radius": 0.004})
+connect(source="pod", output="field", target="pod_detail", input="a")
+connect(source="greebles", output="field", target="pod_detail", input="b")
+create_node(type="field_to_mesh", name="pod_mesh", params={"resolution": 96})
+connect(source="pod_detail", output="field", target="pod_mesh", input="field")
+describe_geometry(node="pod_mesh")
+```
+
 ### Animate a parameter: keyframes and expressions
 
 Any number parameter can change over time. A vector is keyed one component at a time.
@@ -195,6 +222,32 @@ Expressions know F (frame), T (seconds), FPS, value (the keyed value), pi, e, ma
 (clamp, lerp, fit, smoothstep, noise, rand) and ch("node.param[.x]"). Nothing else runs, so ask for a function
 that is missing instead of trying to import one. Simulations start from the values at frame 0; geometry nodes
 (and get_geometry with frame=) follow the frame.
+
+### Flags, status and handles
+
+```
+set_node_flag(node="crate", flag="display")             # the viewport shows this node
+get_node_status(frame=0)                                # errors, nodes waiting on them, time-dependent nodes
+get_handles(node="crate")                               # the gizmos: kind, parts, where they sit
+move_handle(node="crate", handle="position", part="z", by=[0, 0, 0.1])
+move_handle(node="crate", handle="size", part="+x", to=[0.3, 0, 0])
+```
+
+A handle drag sets the parameters it drives in one undo step; a keyed channel gets a key at `frame`, a channel
+with an expression is refused.
+
+### Package nodes as an asset
+
+```
+create_node(type="sphere_mesh", name="pebble", params={"radius": 0.2})
+create_node(type="transform_geometry", name="squash", params={"scale": [1, 1, 0.5]})
+connect(source="pebble", output="geometry", target="squash", input="geometry")
+create_asset(nodes=["pebble", "squash"], name="Pebble", promote=["pebble.radius", "squash.scale"], save=False)
+list_assets()
+```
+
+The asset node replaces the nodes, wired the same way; its parameters are the promoted ones. Package again
+under the same name to make version 2 (old nodes keep version 1 until `upgrade_node`).
 
 ### Change how two solvers interact
 

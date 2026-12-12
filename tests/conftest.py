@@ -91,6 +91,8 @@ _CPU_HEAVY = (
     "tests/coupling/test_fluid_tank_gate.py::test_gate_check",
     "tests/coupling/test_fluid_tank_gate.py::test_repeatable[cpu]",
     "tests/coupling/test_pod_crash_gate.py::test_hull_and_liquid_pass",
+    "tests/coupling/test_pod_crash_gate.py::test_dust_and_fire_in_the_crash",
+    "tests/coupling/test_pod_crash_gate.py::test_the_canopy_shatters_into_glued_shards",
     "tests/solvers/test_cloth_vbd.py::test_heavy_buckle_loads_its_strap",
     "tests/solvers/test_cloth_vbd.py::test_heavy_buckle_hangs_and_stays_pinned",
     "tests/solvers/test_cloth_vbd.py::test_reaction_forces_carry_the_cloth_weight",
@@ -121,3 +123,12 @@ def pytest_collection_modifyitems(config, items):
             # these modules share one expensive module fixture (a whole gate run, 25-100 s); spread over
             # workers, every worker ran it again, so keep each module on one worker
             item.add_marker(pytest.mark.xdist_group(item.path.stem))
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _private_asset_library(tmp_path_factory):
+    """Assets saved by tests (create_asset saves to the library) go to a temporary folder, never the asset
+    library in the real home folder of the machine running the tests (the PC runners use Tora's)."""
+    if not os.environ.get("ORRUNFX_ASSET_DIR"):
+        os.environ["ORRUNFX_ASSET_DIR"] = str(tmp_path_factory.mktemp("asset-library"))
+    yield

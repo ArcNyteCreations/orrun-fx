@@ -42,6 +42,9 @@ class Settings:
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
+    # sleep: still parts stop costing time (rigid islands, cloth, hair, sheets) and wake on contact or force
+    # (docs/SPARSE_SOLVERS.md). Off in files saved before format 2, so old shots replay as they were.
+    sleep: bool = True
 
 
 @dataclass
@@ -688,13 +691,21 @@ class Scene:
         )
 
     def save(self, path: str | Path) -> None:
-        """Write the scene as JSON, atomically: a crash or kill mid-save leaves the previous file intact."""
-        text = json.dumps(self.to_dict(), indent=2, ensure_ascii=False, allow_nan=False)
+        """Write the scene as JSON, atomically: a crash or kill mid-save leaves the previous file intact.
+        The file starts with its format version (scene/fileformat.py), so later builds can migrate it."""
+        from .. import __version__
+        from . import fileformat
+
+        text = json.dumps({"format": fileformat.header(__version__), **self.to_dict()}, indent=2,
+                          ensure_ascii=False, allow_nan=False)
         atomic_write_text(Path(path), text)
 
     @classmethod
     def load(cls, path: str | Path) -> Scene:
-        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+        from . import fileformat
+
+        data, _ = fileformat.migrate(json.loads(Path(path).read_text(encoding="utf-8")))
+        return cls.from_dict(data)
 
 
 _FIELDS: dict[type, tuple[str, ...]] = {}

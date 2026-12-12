@@ -62,6 +62,11 @@ class FieldModel:
         """Names of the shape nodes, in the order of the ``shape_id`` values a mesh carries."""
         return self.recipe().shape_ids()
 
+    def shape_names(self) -> list[str]:
+        """What a mesh face shows as ``shape``: the graph node that made it (``hull``), ``bounds`` for a face cut
+        by Field to Mesh's box."""
+        return [("bounds" if k.endswith(":bounds") else k.split(":")[0]) for k in self.shapes()]
+
     def evaluate(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Signed distance (negative inside) and owning shape index per point."""
         return self.recipe().evaluate(np.asarray(p, np.float64).reshape(-1, 3))
@@ -90,8 +95,10 @@ class FieldModel:
 
     # -- building ---------------------------------------------------------------------------------
     @staticmethod
-    def build(name: str, node: dict, inputs: list[FieldModel] = ()) -> FieldModel:
-        """A new field whose root is ``node`` (named ``name``), on top of the merged ``inputs``."""
+    def build(name: str, node: dict, inputs: list[FieldModel] = (), parts: dict | None = None) -> FieldModel:
+        """A new field whose root is ``node`` (named ``name``), on top of the merged ``inputs``. ``parts`` are
+        helper nodes the root refers to (``{"name:0": node, ...}``), added first; a mesh face they make is named
+        after ``name`` (the text before the colon)."""
         rec = _recipe_mod()
         merged: dict = {}
         for f in inputs:
@@ -101,6 +108,13 @@ class FieldModel:
                 merged[k] = v
         if name in merged:
             raise FieldError(f"field node {name!r} feeds into itself")
+        for k, v in (parts or {}).items():
+            v = copy.deepcopy(v)
+            try:
+                rec.check_node(k, v, merged)
+            except rec.RecipeError as e:
+                raise FieldError(str(e)) from None
+            merged[k] = v
         node = copy.deepcopy(node)
         try:
             rec.check_node(name, node, merged)

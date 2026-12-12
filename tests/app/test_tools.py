@@ -185,3 +185,100 @@ def test_deselect_clears_properties(app, window):
     window._on_pick(None)
     app.processEvents()
     assert window.selected is None and window.viewport.selected is None
+
+
+def test_groom_tool_draws_a_stroke_on_the_skin(vp):
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    pts = np.array([[0.0, 0.0, 0.5], [1.0, 0.0, 0.5], [1.0, 1.0, 0.5], [0.0, 1.0, 0.5]], np.float32)
+    vp.overlay_display = OverlayMesh(tris=np.array([[0, 1, 2], [0, 2, 3]], np.uint32), points=pts)
+    got = []
+    vp.on_groom = lambda pts, invert: got.append(pts)
+    vp.tool = "groom"
+    a, b, c = screen_of(vp, (0.3, 0.5, 0.5)), screen_of(vp, (0.5, 0.5, 0.5)), screen_of(vp, (0.7, 0.5, 0.5))
+    QTest.mousePress(vp, Qt.LeftButton, pos=a)
+    QTest.mouseMove(vp, b)
+    assert len(vp.groom_preview()) == 2  # the stroke so far, drawn as it grows
+    QTest.mouseMove(vp, c)
+    QTest.mouseRelease(vp, Qt.LeftButton, pos=c)
+    assert vp.groom_stroke is None and len(got) == 1
+    stroke = np.array(got[0])
+    assert len(stroke) == 3 and np.allclose(stroke[:, 2], 0.5, atol=1e-4)
+    assert stroke[0, 0] == pytest.approx(0.3, abs=0.01) and stroke[-1, 0] == pytest.approx(0.7, abs=0.01)
+    QTest.mouseClick(vp, Qt.LeftButton, pos=QPoint(5, 5))  # off the skin: no stroke
+    assert len(got) == 1
+    # the brush circle follows the mouse; Ctrl inverts; Esc and a right-click cancel a stroke
+    QTest.mouseMove(vp, b)
+    assert vp.groom_hover is not None and len(vp.groom_cursor()) >= 48 * 2
+    inverted = []
+    vp.on_groom = lambda pts, invert: inverted.append(invert)
+    QTest.mousePress(vp, Qt.LeftButton, Qt.ControlModifier, a)
+    QTest.mouseMove(vp, c)
+    QTest.mouseRelease(vp, Qt.LeftButton, Qt.ControlModifier, c)
+    assert inverted == [True]
+    QTest.mousePress(vp, Qt.LeftButton, pos=a)
+    QTest.mouseMove(vp, c)
+    QTest.keyClick(vp, Qt.Key_Escape)
+    QTest.mouseRelease(vp, Qt.LeftButton, pos=c)
+    QTest.mousePress(vp, Qt.LeftButton, pos=a)
+    QTest.mouseMove(vp, c)
+    QTest.mousePress(vp, Qt.RightButton, pos=c)
+    QTest.mouseRelease(vp, Qt.LeftButton, pos=c)
+    assert inverted == [True] and vp.groom_stroke is None
+    vp.overlay_display, vp.tool = None, "select"
+
+
+def test_groom_brush_radius_and_strength_keys(vp):
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    pts = np.array([[0.0, 0.0, 0.5], [1.0, 0.0, 0.5], [1.0, 1.0, 0.5], [0.0, 1.0, 0.5]], np.float32)
+    vp.overlay_display = OverlayMesh(tris=np.array([[0, 1, 2], [0, 2, 3]], np.uint32), points=pts)
+    vp.tool = "groom"
+    brush = {"r": 0.03, "s": 1.0}
+    vp.groom_brush = lambda: (brush["r"], brush["s"])
+    set_to = []
+    vp.on_groom_brush = lambda r, s: set_to.append((r, s))
+    mid = screen_of(vp, (0.5, 0.5, 0.5))
+    QTest.mouseMove(vp, mid)
+    vp.start_groom_adjust("radius")  # F
+    vp._groom_adjust = ("radius", mid.x(), 0.03, 0.03)
+    QTest.mouseMove(vp, mid + QPoint(70, 0))  # drag right: bigger
+    QTest.mouseClick(vp, Qt.LeftButton, pos=mid + QPoint(70, 0))
+    assert set_to and set_to[0][0] == pytest.approx(0.03 * 1.01**70, rel=1e-3) and set_to[0][1] == 1.0
+    vp.start_groom_adjust("strength")  # Shift+F, then cancelled
+    QTest.keyClick(vp, Qt.Key_Escape)
+    assert len(set_to) == 1 and vp._groom_adjust is None
+    QTest.keyClick(vp, Qt.Key_F)
+    assert vp._groom_adjust is not None and vp._groom_adjust[0] == "radius"
+    QTest.mouseClick(vp, Qt.RightButton, pos=mid)
+    assert vp._groom_adjust is None and len(set_to) == 1
+    vp.overlay_display, vp.tool = None, "select"
+
+
+def test_groom_tool_makes_a_strokes_node_and_grooms(app, window):
+    window._on_groom([[0, 0, 1], [0.1, 0, 1]])  # nothing to groom yet: only a notice
+    assert window.groom_brush() == (0.03, 1.0)
+    assert window.groom_target() is None
+    for cmd, args in [("create_node", {"type": "sphere_mesh", "name": "head", "params": {"radius": 0.1}}),
+                      ("create_node", {"type": "hair_roots", "name": "roots", "params": {"count": 300}}),
+                      ("create_node", {"type": "groom_fibres", "name": "groom"}),
+                      ("connect", {"source": "head", "output": "geometry", "target": "roots", "input": "skin"}),
+                      ("connect", {"source": "roots", "output": "roots", "target": "groom", "input": "roots"}),
+                      ("connect", {"source": "head", "output": "geometry", "target": "groom", "input": "skin"})]:
+        window.send(cmd, **args)
+    wait(app, lambda: not window.busy and "groom" in window.engine.scene.graph["nodes"])
+    stroke = [[0.0, -0.05, 0.09], [0.0, 0.05, 0.09]]
+    window._on_groom(stroke)
+    window._on_groom(stroke)  # a second stroke before the first lands reuses the new node
+    wait(app, lambda: not window.busy and window.pending == 0)
+    g = window.engine.scene.graph
+    made = [k for k, n in g["nodes"].items() if n["type"] == "groom_strokes"]
+    assert len(made) == 1
+    assert {"from": made[0], "out": "strokes", "to": "groom", "in": "strokes"} in g["links"]
+    assert window.engine.geometry(made[0]).count("prim") == 2
+    window._on_groom_brush(0.05, 0.5)
+    window._on_groom(stroke, invert=True)  # Ctrl: the brush the other way
+    wait(app, lambda: not window.busy and window.pending == 0)
+    assert window.groom_brush() == (0.05, 0.5)
+    strengths = window.engine.geometry(made[0]).attribs["prim"]["strength"]
+    assert list(strengths) == pytest.approx([1.0, 1.0, -0.5])

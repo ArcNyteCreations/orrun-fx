@@ -21,12 +21,14 @@ import math
 import numpy as np
 from OpenGL import GL
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QSurfaceFormat
+from PySide6.QtGui import QColor, QFont, QPainter, QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
 from . import geo_overlay as O
+from . import matcap as MC
+from . import shader_check as SC
 from .gl_film import FilmPipeline, light_radius
 from .theme import TOKENS
 from .viewport import OrbitCamera, ViewportControls, quat_to_matrix
@@ -40,7 +42,7 @@ void main() {
     gl_Position = vec4(p * 2.0 - 1.0, 0.999, 1.0);
 }"""
 _BG_FS = """#version 330 core
-in vec2 uv; out vec4 color;
+in vec2 uv; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 top; uniform vec3 bottom;
 void main() {
     float v = clamp(uv.y, 0.0, 1.0);
@@ -48,6 +50,7 @@ void main() {
     // soft vignette
     vec2 d = uv - 0.5; c *= 1.0 - 0.35 * dot(d, d);
     color = vec4(c, 1.0);
+    gnormal = vec4(0.0);
 }"""
 
 _GRID_VS = """#version 330 core
@@ -59,7 +62,7 @@ void main() {
     gl_Position = viewProj * vec4(world, 1.0);
 }"""
 _GRID_FS = """#version 330 core
-in vec3 world; out vec4 color;
+in vec3 world; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 eye; uniform vec3 minor; uniform vec3 major; uniform float fade;
 float lines(vec2 p, float step) {
     vec2 g = abs(fract(p / step - 0.5) - 0.5) / fwidth(p / step);
@@ -78,6 +81,7 @@ void main() {
     if (ax.x < 1.0) { c = vec3(0.26, 0.78, 0.55); a = max(a, (1.0 - ax.x) * f); }
     if (a < 0.01) discard;
     color = vec4(c, a);
+    gnormal = vec4(0.0);
 }"""
 
 _LINE_VS = """#version 330 core
@@ -85,8 +89,18 @@ layout(location = 0) in vec3 pos;
 uniform mat4 viewProj;
 void main() { gl_Position = viewProj * vec4(pos, 1.0); }"""
 _LINE_FS = """#version 330 core
-out vec4 color; uniform vec4 tint;
-void main() { color = tint; }"""
+layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal; uniform vec4 tint;
+void main() { color = tint; gnormal = vec4(0.0); }"""
+
+# Solid mode's other lightings, shared by the mesh and surfel shaders: MatCap (a lit sphere looked up by the
+# view-space normal, see matcap.py) and Flat (the colour as it is). lighting: 0 Studio, 1 MatCap, 2 Flat.
+_SOLID_COMMON = """uniform int lighting; uniform sampler2D matcap; uniform mat3 viewRot; uniform float tint;
+vec3 solid_other(vec3 Nv, vec3 base) {
+    if (lighting == 2) return base;
+    vec3 m = texture(matcap, vec2(Nv.x * 0.49 + 0.5, 0.5 - Nv.y * 0.49)).rgb;
+    vec3 b = base / max(max(base.r, max(base.g, base.b)), 1e-3);  // the colour's hue, at full brightness
+    return m * mix(vec3(1.0), b, tint);
+}"""
 
 _MESH_VS = """#version 330 core
 layout(location = 0) in vec3 pos;
@@ -101,11 +115,15 @@ void main() {
 SHEET_METAL = (0.62, 0.64, 0.68)  # bare sheet metal, a cool grey
 
 _MESH_FS = """#version 330 core
-in vec3 n; in vec3 wpos; out vec4 color;
+in vec3 n; in vec3 wpos; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 base; uniform vec3 eye; uniform vec3 light;
+""" + _SOLID_COMMON + """
 void main() {
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
     if (dot(N, V) < 0.0) N = -N;  // thin sheets show both sides; closed meshes never see their back faces
+    vec3 Nv = normalize(viewRot * N);
+    gnormal = vec4(Nv, 1.0);
+    if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0); return; }
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
     vec3 H = normalize(L + V);
@@ -135,13 +153,17 @@ void main() {
 }"""
 
 _SURFEL_FS = """#version 330 core
-in vec2 uv; in vec3 n; in vec3 wpos; in vec3 col; out vec4 color;
+in vec2 uv; in vec3 n; in vec3 wpos; in vec3 col; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 eye; uniform vec3 light;
+""" + _SOLID_COMMON + """
 void main() {
     float r2 = dot(uv, uv);
     if (r2 > 1.0) discard;  // a round splat on the skin's tangent plane
     vec3 V = normalize(eye - wpos);
     vec3 N = dot(n, V) < 0.0 ? -n : n;
+    vec3 Nv = normalize(viewRot * N);
+    gnormal = vec4(Nv, 1.0);
+    if (lighting != 0) { color = vec4(solid_other(Nv, col) * (1.0 - 0.15 * r2), 1.0); return; }
     vec3 L = normalize(light);
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
@@ -162,7 +184,7 @@ void main() {
     gl_Position = proj * vec4(vc.xy + uv * radius, vc.z, 1.0);
 }"""
 _SPHERE_FS = """#version 330 core
-in vec2 uv; in vec3 vcentre; in float vspeed; out vec4 color;
+in vec2 uv; in vec3 vcentre; in float vspeed; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform mat4 proj; uniform float radius; uniform vec3 deep; uniform vec3 foam; uniform vec3 lightView;
 void main() {
     float r2 = dot(uv, uv);
@@ -171,6 +193,7 @@ void main() {
     vec3 p = vcentre + N * radius;
     vec4 clip = proj * vec4(p, 1.0);
     gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
+    gnormal = vec4(N, 1.0);
     vec3 L = normalize(lightView);
     float diff = max(dot(N, L), 0.0);
     float spec = pow(max(dot(N, normalize(L + vec3(0, 0, 1))), 0.0), 64.0);
@@ -260,7 +283,19 @@ def gl_format() -> QSurfaceFormat:
     f.setProfile(QSurfaceFormat.CoreProfile)
     f.setDepthBufferSize(24)
     f.setSamples(4)
+    f.setSwapInterval(1)  # vsync: present whole frames, never a torn one
+    f.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
     return f
+
+
+def install_default_format() -> None:
+    """Make gl_format() the default for every window (call before QApplication), so the top-level
+    window that shows the viewport also swaps with vsync."""
+    f = QSurfaceFormat.defaultFormat()
+    f.setSwapInterval(1)
+    f.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
+    f.setDepthBufferSize(max(f.depthBufferSize(), 24))
+    QSurfaceFormat.setDefaultFormat(f)
 
 
 class GLViewport(ViewportControls, QOpenGLWidget):
@@ -315,11 +350,29 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self.film, self.film_error = None, str(e)
             if self.shading == "lit":
                 self.shading = "solid"
+        try:  # Solid's cavity and outline need an off-screen target with normals; without it they are just off
+            from .gl_solid import SolidTargets
+
+            self.solid_fx = SolidTargets(_compile)
+        except Exception as e:  # noqa: BLE001
+            self.solid_fx, self.solid_fx_error = None, str(e)
+        self.tex_matcap, self._matcap_loaded = GL.glGenTextures(1), None
         self.vao_empty = GL.glGenVertexArrays(1)
         # cube mesh
         verts, norms = _cube()
         self.vao_cube = GL.glGenVertexArrays(1)
         GL.glBindVertexArray(self.vao_cube)
+        for loc, data in ((0, verts), (1, norms)):
+            buf = GL.glGenBuffers(1)
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buf)
+            GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STATIC_DRAW)
+            GL.glEnableVertexAttribArray(loc)
+            GL.glVertexAttribPointer(loc, 3, GL.GL_FLOAT, False, 0, None)
+        # Shader Check's sphere
+        verts, norms = SC.uv_sphere()
+        self.sphere_count = len(verts)
+        self.vao_sphere = GL.glGenVertexArrays(1)
+        GL.glBindVertexArray(self.vao_sphere)
         for loc, data in ((0, verts), (1, norms)):
             buf = GL.glGenBuffers(1)
             GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buf)
@@ -382,15 +435,97 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         h = max(1, self.height())
         ratio = self.devicePixelRatioF()
         GL.glViewport(0, 0, int(self.width() * ratio), int(h * ratio))
+        # Shader Check's labels are painted with QPainter, which leaves its own GL state: start clean
+        GL.glDisable(GL.GL_SCISSOR_TEST)
+        GL.glDisable(GL.GL_STENCIL_TEST)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glDisable(GL.GL_CULL_FACE)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+        GL.glDepthFunc(GL.GL_LESS)
+        GL.glDepthMask(GL.GL_TRUE)
+        GL.glColorMask(True, True, True, True)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glClearColor(0, 0, 0, 1)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
         for x0, w, what in self.views():  # one view, or two side by side in Compare (same camera)
             if self.shading == "lit" and self.film is not None:
                 self._paint_film(x0, max(1, w), h, what, ratio)
                 continue
-            GL.glViewport(int(x0 * ratio), 0, int(w * ratio), int(h * ratio))
-            self._paint_view(max(1, w), h, what)
+            fx = self.shading == "solid" and (self.cavity or self.outline) and self.solid_fx is not None
+            if fx:
+                try:
+                    self.solid_fx.begin(max(1, int(w * ratio)), int(h * ratio))
+                except Exception as e:  # noqa: BLE001 - this GPU can't: plain Solid from now on
+                    self.solid_fx, self.solid_fx_error = None, str(e)
+                    GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.defaultFramebufferObject())
+                    fx = False
+            if not fx:
+                GL.glViewport(int(x0 * ratio), 0, int(w * ratio), int(h * ratio))
+            view = self._paint_opaque(max(1, w), h, what)
+            if fx:
+                cam = self.camera
+                self.solid_fx.finish(self.defaultFramebufferObject(), int(x0 * ratio), 0,
+                                     max(cam.distance * 0.01, 1e-3), cam.distance * 50, ratio,
+                                     self.cavity, self.cavity_ridge, self.cavity_valley, self.outline,
+                                     (*_rgb("vp.outline"), 0.85))
+            self._paint_overlays(*view)
         GL.glBindVertexArray(0)
+        if self.shader_check:
+            self._label_shader_check(h)
+
+    def _label_shader_check(self, h):
+        """Material names under Shader Check's spheres (each view in Compare)."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.TextAntialiasing)
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.5, f.pointSizeF() - 1))
+        painter.setFont(f)
+        painter.setPen(QColor(TOKENS["text.dim"]))
+        for x0, w, _ in self.views():
+            _, view, proj, _, _ = self._camera(max(1, w), h)
+            vp = proj @ view
+            for name, c, r in self.shader_spheres():
+                p = vp @ np.array([c[0], c[1], c[2] - r * 1.08, 1.0])
+                if p[3] <= 1e-6:
+                    continue
+                x = x0 + (p[0] / p[3] * 0.5 + 0.5) * w
+                y = (1.0 - (p[1] / p[3] * 0.5 + 0.5)) * h
+                if 0 <= x - x0 <= w and 0 <= y <= h:
+                    painter.drawText(int(x - 50), int(y + 2), 100, 16, Qt.AlignHCenter | Qt.AlignTop,
+                                     name.replace("_", " ").title())
+        painter.end()
+
+    def _draw_shader_check(self, vp, eye, light, prog=None):
+        """Shader Check's material spheres. prog: the film's shadow program (depth only); in Lit each sphere
+        binds the lit program with its material; in Solid they take the plain mesh shader and base colour."""
+        if not self.shader_check:
+            return
+        from ..look import LIBRARY
+
+        film = self.film if self.shading == "lit" else None
+        GL.glBindVertexArray(self.vao_sphere)
+        p = prog or self.p_mesh
+        if prog is not None or film is None:
+            GL.glUseProgram(p)
+            self._mat(p, "viewProj", vp)
+            if prog is None:
+                GL.glUniform3f(self._u(p, "eye"), *eye)
+                if light is not None:
+                    GL.glUniform3f(self._u(p, "light"), *light)
+        for name, c, r in self.shader_spheres():
+            m = LIBRARY.get(name)
+            if m is None:
+                continue
+            if prog is None and film is not None:
+                p = film.lit_program(eye, rough=m.roughness, metallic=m.metallic, linear_base=True)
+                GL.glUniform3f(self._u(p, "base"), *m.base_color)
+            elif prog is None:
+                GL.glUniform3f(self._u(p, "base"), *(float(v) ** (1 / 2.2) for v in m.base_color))
+            model = np.eye(4)
+            model[:3, :3] *= r
+            model[:3, 3] = c
+            self._mat(p, "model", model)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, self.sphere_count)
 
     def _camera(self, w, h):
         cam = self.camera
@@ -421,10 +556,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._draw_characters(film.light_vp, eye, None, mesh_what, prog=prog, surfels=False)
         self._draw_cloth(film.light_vp, eye, None, prog=prog)
         self._draw_overlay_faces(film.light_vp, eye, None, prog=prog)
+        self._draw_shader_check(film.light_vp, eye, None, prog=prog)
         if count:
             film.shadow_spheres(self.vao_parts, count, pradius)
         # 2. the opaque scene in HDR
-        ground_z = min(0.0, float(tank.lo[2])) - 1e-4 if tank is not None else 0.0
+        ground_z = self.ground_height()
         film.begin_scene(view, proj, eye, ground_z, max(6.0, self.camera.distance * 6), self.show_grid)
         tank_model = None
         if tank is not None and self.show_tank:
@@ -438,13 +574,15 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if self.show_bodies:
             self._draw_boxes(film.vp, eye, None, prog=lit)
             self._draw_pieces(film.vp, eye, None, prog=lit)
-            lit = film.lit_program(eye, rough=look.material("sheet_steel").roughness)
+            steel = look.material("sheet_steel")
+            lit = film.lit_program(eye, rough=steel.roughness, metallic=steel.metallic)
             self._draw_sheets(film.vp, eye, None, prog=lit)
         lit = film.lit_program(eye, rough=look.material("clay").roughness)
         self._draw_characters(film.vp, eye, None, what, prog=lit)
         lit = film.lit_program(eye, rough=look.material("cotton").roughness)  # cloth: soft, matte
         self._draw_cloth(film.vp, eye, None, prog=lit)
         self._draw_overlay_faces(film.vp, eye, None, prog=film.lit_program(eye, rough=0.5))
+        self._draw_shader_check(film.vp, eye, None)
         # 3. the liquid surface, then the near glass
         film.fluid(self.vao_parts, count, pradius, near, far)
         if tank_model is not None:
@@ -464,9 +602,38 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._draw_overlay_lines(vp)  # display/template wires and handles, on top of the film image
         self._draw_seam_lines()
         self._draw_arrange_points()
+        self._draw_handles()
         GL.glDisable(GL.GL_BLEND)
 
+    def _solid_uniforms(self, view) -> None:
+        """Solid lighting for the mesh and surfel shaders: Studio, MatCap or Flat (Debug keeps Studio)."""
+        mode = {"studio": 0, "matcap": 1, "flat": 2}.get(self.solid_light, 0) if self.shading == "solid" else 0
+        if mode == 1 and self._matcap_loaded != self.matcap:
+            img = MC.image(self.matcap)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex_matcap)
+            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB8, img.shape[1], img.shape[0], 0, GL.GL_RGB,
+                            GL.GL_UNSIGNED_BYTE, img)
+            for k in (GL.GL_TEXTURE_MIN_FILTER, GL.GL_TEXTURE_MAG_FILTER):
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, k, GL.GL_LINEAR)
+            for k in (GL.GL_TEXTURE_WRAP_S, GL.GL_TEXTURE_WRAP_T):
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, k, GL.GL_CLAMP_TO_EDGE)
+            self._matcap_loaded = self.matcap
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex_matcap)
+        rot = np.ascontiguousarray(np.asarray(view, np.float32)[:3, :3])
+        for p in (self.p_mesh, self.p_surfel):
+            GL.glUseProgram(p)
+            GL.glUniform1i(self._u(p, "lighting"), mode)
+            GL.glUniform1i(self._u(p, "matcap"), 0)
+            GL.glUniform1f(self._u(p, "tint"), 1.0 if self.matcap_tint else 0.0)
+            GL.glUniformMatrix3fv(self._u(p, "viewRot"), 1, GL.GL_TRUE, rot)
+
     def _paint_view(self, w, h, what):
+        self._paint_overlays(*self._paint_opaque(w, h, what))
+
+    def _paint_opaque(self, w, h, what):
+        """Backdrop and everything solid; returns what the overlays need."""
         cam = self.camera
         eye = cam.eye()
         view = look_at(eye, cam.target)
@@ -484,6 +651,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glDepthFunc(GL.GL_LESS)
 
         light = np.array(LIGHT)
+        self._solid_uniforms(view)
         if self.show_bodies:
             self._draw_boxes(vp, eye, light)
             self._draw_pieces(vp, eye, light)
@@ -497,9 +665,14 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._draw_sheets(vp, eye, light)
         self._draw_characters(vp, eye, light, what)
         self._draw_cloth(vp, eye, light)
+        self._draw_shader_check(vp, eye, light)
         self._vp, self._view_px = vp, (w * self.devicePixelRatioF(), h * self.devicePixelRatioF())
         self._draw_overlay_faces(vp, eye, light)
+        return vp, eye, w, h
 
+    def _paint_overlays(self, vp, eye, w, h):
+        """Grid, tank, selection, wires and handles: on top, depth-tested against the opaque scene."""
+        cam = self.camera
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
         if self.show_grid:
@@ -522,6 +695,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._draw_overlay_lines(vp)
         self._draw_seam_lines()
         self._draw_arrange_points()
+        self._draw_handles()
         GL.glDisable(GL.GL_BLEND)
 
     def _draw_cloth(self, vp, eye, light, prog=None):
@@ -531,6 +705,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         cloth = self.cloth()
         if not cloth:
             return
+        from ..look import LIBRARY
+
         p = prog or self.p_mesh
         GL.glUseProgram(p)
         self._mat(p, "viewProj", vp)
@@ -556,6 +732,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
                 GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, tris.nbytes, tris, GL.GL_STREAM_DRAW)
                 base = ClothV.shade_rgb(fabric)
+                if self.film is not None and p == self.film.p_lit and fabric in LIBRARY:  # Lit: the fabric's own sheen
+                    GL.glUniform1f(self._u(p, "rough"), LIBRARY[fabric].roughness)
                 if self.cloth_highlight == (name, panel) or (name == self.selected and not panel):
                     base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
                 GL.glUniform3f(self._u(p, "base"), *base)
@@ -765,11 +943,30 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         m = self.overlay_display
         if m is None:
             return
+        if len(m.fibres):  # hair: shaded by fibre direction (Kajiya-Kay), coloured by its pigment
+            eye = self.camera.eye()
+            light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+            for pts, col in O.shade_fibres(m.fibres, m.fibre_rgb, eye, light):
+                self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("geo.wire")
         self._thick(m.edges, (r, g, b, 0.9), 1.0)
+        r, g, b = _rgb("select")
+        self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
+        r, g, b = _rgb("text")
+        self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
         self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
         self._thick(m.boxes, (r, g, b, 0.95), 1.5)
+
+    def _draw_handles(self):
+        """Parameter handles on top of everything: thick lines, and dots as zero-length square-capped lines."""
+        for g in self.handles:
+            for sh in g.shapes(self.camera, max(1, self.height())):
+                rgba = (*_rgb(sh.token), sh.alpha)
+                if len(sh.lines):
+                    self._thick(sh.lines, rgba, sh.width, depth=False)
+                if len(sh.dots):
+                    self._thick(np.repeat(sh.dots, 2, axis=0), rgba, sh.dot, depth=False)
 
     def _draw_tank(self, vp):
         if self.scene is None or self.scene.tank is None:
@@ -991,6 +1188,10 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self.update()
 
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
+            return
+        if self.groom_key(e):
+            return
         if e.key() == Qt.Key_F:
             self.frame_all()
         else:

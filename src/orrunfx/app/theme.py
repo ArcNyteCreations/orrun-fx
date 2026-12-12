@@ -64,11 +64,19 @@ TOKENS = {
     "vp.bottom": "#303030",  # .back_grad
     "vp.grid": "#474747",  # .grid (#545454 at 50 % over the background)
     "vp.grid.major": "#545454",  # .grid_major
+    "vp.outline": "#0a0a0a",  # Solid outline around objects (Blender's shading.object_outline_color)
     # displayed and template geometry (display / template node flags)
     "geo.display": "#a7b6c9",  # faces of the displayed node
     "geo.wire": "#1f2a36",  # its edges
     "geo.points": "#7fd3ff",  # its loose points and object boxes
     "geo.template": "#c9a7ff",  # template nodes: a faint wireframe
+    # viewport handles (gizmos): Blender's axis colours, a warm box, white when hot
+    "axis.x": "#ff3352",
+    "axis.y": "#8bdc00",
+    "axis.z": "#2890ff",
+    "handle.box": "#ffbe33",
+    "handle.center": "#e6e6e6",
+    "handle.hot": "#ffffff",
     # timeline (space_action)
     "tl.playhead": "#4772b3",  # .playhead
     "tl.marker": "#ffffff",  # .time_marker_selected
@@ -86,8 +94,15 @@ TOKENS = {
     "node.filter": "#412b51",  # .nodeclass_filter: solvers
     "node.output": "#3e232a",  # .nodeclass_output
     "node.hair": "#6b4a1f",  # hair and fur nodes (warm brown, like a pelt)
+    "node.asset": "#5a4314",  # assets (packaged networks): warm, like a group node
     "node.field": "#3f5468",  # field modeling nodes (hard-surface shapes; steel blue-grey, apart from hair's brown)
+    # node sockets and wires, by data type
+    "socket.objects": "#00d6a3",
+    "socket.solver": "#6363c7",
+    "socket.coupling": "#c7a363",
+    "socket.geometry": "#4cb8ff",
     "socket.field": "#e8913a",  # field wires (wires only: orange badges and states mean warning)
+    "socket.other": "#a1a1a1",
     # type scale (Blender 4 ships Inter)
     "font.ui": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",
     "font.mono": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",

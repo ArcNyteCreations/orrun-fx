@@ -77,40 +77,165 @@ parameter. Gate `python -m orrunfx.hair.gate`, on a head and on a four-legged cr
 
 ### H2: fibre solver
 
-Warp solver for guide fibres: implicit rod with ghost rest shape (stretch, bend, twist, and
-the integrity and angular springs of Augmented Mass-Spring), backward Euler, one banded solve
-per fibre; hair-hair grid (PIC/FLIP velocity smoothing for volume and friction); collisions
-with the body field and with moving colliders; roots follow the skin. Solver node **Fibre
-Solver**. Gate:
+Built (`hair/solver.py`, node **Fibre Solver**). One Warp thread runs one fibre. Each substep it
+predicts with gravity and air drag toward the wind, then makes a few banded solves of that fibre's
+whole implicit system: inertia, bending, style hold, stretch and body contact. The matrix is the same
+for x, y and z, has bandwidth 2, and an LDLᵀ solve of it costs O(points). A last root-to-tip pass
+then sets every segment to exactly its length.
 
-- cantilever: tip deflection of a straight fibre under gravity within 5% of Euler-Bernoulli
-- holds a groom: a combed head at rest moves ≤ 1 mm after 5 s, no jitter (p99 speed ≤ 2 mm/s)
-- stretch ≤ 1% under a 2 g head shake; no energy gain over 10 s without forcing
-- body contact: p99 penetration ≤ 0.5 mm during a head shake
-- 20k guides × 24 points in ≤ 8 ms per frame on the 4090 (CPU Warp in CI only checks it runs)
+- **Bending** is the second difference of three points, measured against the groomed one in a frame
+  carried down the fibre. Its stiffness is E·I / l³, from the kind's real radius and Young's
+  modulus, so the solve is exact for bending (no "more iterations = stiffer" drift, which plain
+  XPBD showed: a hair sagged 30× too far).
+- **Style hold** is the ghost rest shape of Augmented Mass-Spring: each point is pulled toward its
+  groomed place, carried by the root's motion. It is strongest at the root and falls off toward the
+  tip. Hold 0 gives pure physics.
+- **Roots** clamp the first two points to the follicle's frame. **Bodies** are signed distance grids
+  that move rigidly (the node fits the body mesh's motion each frame). The rig's deforming body
+  query replaces them when it lands.
+- Follow-the-leader's velocity correction is off. It made resting hair creep (108 mm/s p99), and
+  without it the solver only ever loses energy.
+
+Gate `python -m orrunfx.hair.sim_gate` (CPU results, Dec 12):
+
+| Check | Limit | Measured |
+|---|---|---|
+| cantilever tip vs Euler-Bernoulli, 48 segments | ≤ 5% | 0.7% (24 segments: 9% soft, from lumped mass) |
+| holds a groom: drift over 3 s after 2 s settling | ≤ 1 mm | 0.29 mm |
+| holds a groom: p99 speed at rest | ≤ 2 mm/s | 0.28 mm/s |
+| stretch in a ±30° 3 Hz head shake (about 2 g) | ≤ 1% | 0.000% |
+| penetration in the shake, lowest 1% | ≥ -0.5 mm | +0.29 mm (worst point -1.0 mm) |
+| energy gain, 10 s free swing without damping | ≤ 1% | 0.00% |
+| 20k guides × 25 points on the 4090 | ≤ 8 ms per frame | GPU CI test after merge (CPU: 5k guides 356 ms) |
+
+Hair-hair volume (a velocity grid) moves to H7, where it pays for itself with wet clumping and
+cloth on hair. Known limit: above about 90 points per fibre, float32 loses the banded solve. Guides
+use 16 to 48 points.
 
 ### H3: groom tools in the app
 
-A Groom workspace: brushes in the viewport for comb, length, cut, density, part, clump,
-puff and smooth; brush strokes become groom-field strokes (so they stay editable and travel
-between bodies); live preview of fibres as shaded lines; undo. All actions in the UI monkey
-test; screenshots after the merge. Gate: a scripted brush session (comb a parting, cut a
-fringe) reaches the H1 metrics and each brush update redraws in ≤ 100 ms for 20k fibres.
+Built. Grooming is data: a **Groom Strokes** node holds strokes (brush, radius, strength, points along the
+skin) as JSON, wired into Groom Fibres' `strokes` input, so a groom stays editable, is saved as its recipe and
+travels to another body. Brushes:
+
+| Brush | What a stroke does |
+|---|---|
+| comb | fibres near it point along it (bends the groom field) |
+| part | fibres point away from it (a parting) |
+| length | longer, or shorter with strength below 0 (cut a fringe) |
+| density | thins fibres out (drops roots by a stable hash, so it never flickers) |
+| puff | lifts fibres off the skin (more lift and volume at the roots) |
+| clump | gathers fibres into locks (below 0 loosens) |
+
+- The viewport's **Groom tool** (tool shelf, brush icon) draws a stroke on the skin (ray against the shown or
+  template mesh) and sends `groom_stroke` to the selected Groom Strokes node (or the first, or a new one wired
+  into the first Groom Fibres). Agents call the same `groom_stroke` / `groom_clear` commands (MCP group `hair`).
+  Every stroke is one undo step.
+- The viewport shades fibres (Kajiya-Kay, in bands) with a colour from melanin and redness, the same
+  pigment parameters Principled Hair reads (H4).
+- A stroke regrows only the fibres it reaches: each fibre's path depends only on the field along it, so after a
+  comb or part stroke only fibres whose old path came within the stroke's reach are regrown; length and puff
+  regrow the roots under the brush; density and clump regrow nothing. The result equals a full regrow
+  exactly (test).
+
+Gate `python -m orrunfx.hair.groom_gate` (20k fibres on a head, a scripted session: part the top, comb the
+right side forward, cut a fringe, puff the crown, clump the back), 4-core CPU:
+
+| Check | Result | Limit |
+|---|---|---|
+| parting | 100% of 222 pairs | ≥ 95% |
+| lowest point | +0.72 mm | ≥ -0.5 mm |
+| follows the field | 0.31° | ≤ 5° |
+| fringe length | 0.40 of full | ≤ 0.7 |
+| stroke to new fibres (median) | ~0.5 s (0.2 to 0.6 s) | ≤ 0.8 s |
+
+The 100 ms per stroke target for 20k fibres is not met by numpy growth; on a CUDA GPU growth runs in Warp (H3b).
+
+### H3b: growth on the GPU and brush handling
+
+Built. `hair/grow_wp.py` grows fibres in a Warp kernel, one thread per fibre. It uses the same field (flow,
+crown flow, comb and part strokes tested against a padded box, lift, volume, hang) and the same RK2 steps with
+push-out. The skin is a `wp.Mesh`: exact closest point by BVH, with the smooth vertex normal there. Pushing
+modified points back out and finding the skin normals run on the GPU too. Tips match numpy growth within
+0.08 mm median (test). It runs for mesh skins when a CUDA device is present. On the CPU, numpy stays faster,
+because Warp's CPU launches use one thread. `ORRUNFX_HAIR_WARP=1` forces Warp and `=0` turns it off. The GPU
+gate test (`gpu` marker) checks a median of ≤ 100 ms per stroke for 20k fibres.
+
+Brush handling follows the design authority's review:
+- a brush circle on the skin follows the mouse, with an inner ring for strength;
+- F drags the radius and Shift+F the strength. A click keeps the value; Esc or a right-click cancels;
+- Ctrl while stroking inverts the brush: shorten, thin back, unclump, comb the other way;
+- Esc or a right-click cancels a stroke;
+- a notice appears when the tool makes a Groom Strokes node;
+- each strand keeps its own pigment in the viewport.
+
+Shift for smooth comes with the smooth brush. Brushes as separate tools plus a header strip (radius, strength,
+falloff) come with the Groom workspace.
 
 ### H4: Cycles fallback
 
-Fibres out as USD BasisCurves (width, `kind`, melanin), and into Blender with Principled Hair
-BSDF (Chiang) via `orrunfx-blender`. Flat kinds become ribbon meshes (feathers, scales).
-Gate: the export loads in Blender 5.3 and renders; curve count, widths and melanin match
-the groom exactly.
+Built. `export_hair(node, path, start=None, end=None)` (MCP group `hair`) writes a node's fibres to USD
+(`hair/usd.py`, plain text; `.usdc` with usd-core):
+
+- Round fibres become one `BasisCurves`: cubic Catmull-Rom, `wrap = "pinned"` so every curve runs through its
+  root and tip, and `widths` per point (diameters, 2 × the fibre radius). Each curve carries `melanin`,
+  `melanin_redness`, `kind_index` (into `customData.kinds`) and `displayColor`.
+- Flat kinds become a `Mesh` of ribbons facing off the skin (`hair/usd.py` `ribbon_width`). A feather vane
+  starts past a bare quill and narrows to the tip; a scale is broad with a rounded tip.
+- A simulated groom (Fibre Solver) is written as time samples over `start..end`.
+
+`orrunfx-blender groom.usda` imports it with Blender's USD importer. Curves become Blender hair curves, with
+the primvars kept as curve attributes. The curves get **Principled Hair (Chiang, melanin parametrization)**,
+with Melanin and Melanin Redness read from each curve's attributes and a little random colour. Ribbons get a
+Principled BSDF coloured from `displayColor`. A groom on its own is framed by its bounds, with no glass tank.
+
+Gate:
+- the export matches the groom exactly: counts, points within 1 µm, widths and melanin;
+- a feather ribbon has zero width at the quill and full kind width mid-vane;
+- a simulated groom writes time samples equal to the solver's frames;
+- in Blender 5.3 (bpy, CI job "Blender render"), every curve, point (within 10 µm), radius and melanin value
+  comes through;
+- the material is Principled Hair Chiang with both pigment sockets linked;
+- ribbons are not dressed as boxes;
+- the animated curves match frame 2;
+- a frame renders in Cycles.
+
+Sizes, from a 3,000-hair groom (17 points each): 2.4 MB as `.usda`, 0.65 MB as `.usdc`.
 
 ### H5: splat hair
 
-Strand-aligned 3D Gaussians from fibres (one or more per segment, long axis on the tangent,
-radii from `width`, opacity from coverage), a fibre shading model on splats (R, TT, TRT with
-melanin absorption), handed to Orrun Render through the shared look definitions, and drawn
-in the splat viewport. Gate against the H4 Cycles render of the same groom and lights: FLIP
-≤ 0.05 for a human head and a fur patch, and splat count and memory reported.
+**Direction (Tora, 12 December 2026):** final frames come from Orrun Render, so H4's Cycles path is a test
+yardstick, not the product. H5 is the product path, built in two parts with the renderer thread.
+
+**H5a, the fibre splat contract (built).** `export_hair_splats(node, path, start=None, end=None)` (MCP group
+`hair`, `hair/splats.py`) turns every fibre segment into one Gaussian:
+
+- centre = segment middle, local x axis = strand tangent, local z = the fibre normal (which way a ribbon faces);
+- `scales` = (half segment length, fibre radius, fibre radius), so a renderer can treat a hair row as an exact
+  **capsule**, which gives the offset `h` across the fibre that a hair BSDF needs;
+- `hair` (n, 5) per Gaussian = melanin, redness (pheomelanin share, the skin pigment model), longitudinal
+  roughness, azimuthal roughness, cuticle tilt in degrees. Defaults follow Principled Hair (0.3, 0.3, 2°), with
+  smoother whiskers, quills and spines. A NaN row means "not a hair": feather vanes and scales are flat Gaussians
+  (wide along the ribbon, thin through it) with an albedo until a ribbon BSDF exists;
+- `fibre` and `segment` per Gaussian, `ids` and `kinds` per fibre, so the renderer can tell fibres apart.
+
+Files: `.npz` (one frame; the renderer's tests load it without importing the app) or `.usda`/`.usdc`: a
+`ParticleField3DGaussianSplat` prim, the schema the character packages use, with `primvars:orrun:hair`
+(float, element size 5, -1 for "not a hair" because USD text has no NaN), `orrun:fibre`, `orrun:segment` and
+`splatchar:albedo`. A simulation writes positions, orientations and scales as time samples. Memory: 82 bytes per
+Gaussian (26 MB for 20,000 hairs of 16 segments). The renderer's fixture is `tests/data/hair/groom_small.npz`
+(400 hairs plus 24 feathers), rebuilt with `python -m orrunfx.hair.splats_fixture`.
+
+Gate: capsule ends equal the fibre points within 1 µm; frames orthonormal and right-handed; pigment equals the
+node; NPZ round trip exact; USD read back by usd-core within 1 µm; time samples per frame.
+
+**H5b, the hair BSDF in Orrun Render (renderer thread, next renderer phase after N2).** Agreed with the renderer
+thread: hair rows stay in the same Gaussian BVH, but the hit test for a hair row is an analytic ray-capsule
+intersection (exact `h`, hard edge); Gaussian falloff stays for far level-of-detail fur only. The BSDF starts
+from the near-field microfacet hair model of Huang et al. (EGSR 2022), energy conserving, IOR 1.55. Chiang 2016
+(Cycles' Principled Hair) is the yardstick only. Dense-fur multiple scattering in real time goes with the
+renderer's light caches (N3). Gates: a white-fibre furnace test within 0.5%, then a 20k-hair groom against the
+H4 Cycles render (FLIP and colour difference), with Gaussian count and memory reported.
 
 ### H6: creatures
 
@@ -124,7 +249,7 @@ within 2°; feather vanes stay within 5° of flat at rest.
 
 ### H7: the world touches the hair
 
-Wind and gas velocity, cloth on top of hair (hood over a head, a saddle on a mane, both ways),
+Hair-hair volume and friction (a velocity grid), wind and gas velocity, cloth on top of hair (hood over a head, a saddle on a mane, both ways),
 wet hair from the liquid solver (water clumps fibres and adds weight, drying lets them go),
 fire from the gas solver singes and shortens fibres. Gate: a hood pressed on hair leaves no
 fibre through the cloth; wet clumping raises mean clump tightness by ≥ 3× and dries back;
