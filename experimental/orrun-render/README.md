@@ -105,10 +105,34 @@ Skin colour comes from what is in skin, not from a picked colour and radius.
   path. A walk inside a splat shell ignored surfels closer than 0.1 mm and leaked through, which cost
   splat skin 30% of its blue; walk rays now see every crossing.
 
+## Compositing in Blender: multilayer EXR with Blender's passes
+
+`orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
+one multilayer OpenEXR the way Cycles does, so Blender's compositor (and Nuke) can use it as a Render Layer:
+scene-linear Rec.709 or ACEScg (`--space acescg`, chromaticities tagged), ZIP, float32, channels
+`ViewLayer.<Pass>.<channel>`.
+
+- Light: `Combined`, `DiffDir`, `DiffInd`, `DiffCol`, `Emit`, `Env`, filed inside the path tracer (both
+  RGB and spectral), so `DiffCol * (DiffDir + DiffInd) + Emit + Env = Combined` holds exactly. Subsurface
+  light counts as diffuse (Blender 4 and later). Glossy and transmission passes arrive with materials that
+  have those lobes.
+- Light groups: `Combined_<group>` from `Material.lightgroup` and `Scene.environment_lightgroup`.
+- The bookkeeping is off in plain renders (`Renderer(passes=False)`, the default), so the real-time
+  path pays nothing for it.
+- Data: `Depth` (view-axis Z, sky 1e10), `Normal` and `Position` (world), `AO`, `Vector` (Cycles' layout;
+  set `Scene.camera_prev` / `camera_next`), `SplatCoverage` (share of samples whose first hit is a splat).
+- Cryptomatte 1.2: `CryptoObject`, `CryptoMaterial`, `CryptoAsset` (three rank layers each, MurmurHash3
+  ids and manifests in the header). Splats are named per Gaussian by `Gaussians.object_names` /
+  `object_index`; an asset is a name's part before the first "/".
+- Tested in Blender 5.3's own compositor (bpy, CPU): every pass shows up as an Image node socket, and the
+  Cryptomatte node's matte for an object equals our coverage exactly. Blender cannot read deep EXR, so
+  there is no deep output.
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13
     orrunrender cornell --spp 1024 --res 256 --out cornell    # cornell.png + cornell.npy
+    orrunrender hybrid --spp 256 --passes --out shot           # shot.exr: Blender passes + Cryptomatte
     orrunrender-bench --res 256 --ref-spp 4096 --seconds 10 --device cuda:0 --out bench-out
     cd experimental/orrun-render && python -m pytest -q       # ORRUNRENDER_GPU=1 runs them on CUDA
 

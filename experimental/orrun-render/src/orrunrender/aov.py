@@ -1,0 +1,375 @@
+"""Render passes for compositing in Blender (and Nuke): the multilayer OpenEXR Cycles writes.
+
+``render_layers(scene, spp)`` renders the beauty image together with its passes and returns them under
+Blender's pass names; ``write_blender_exr`` saves them as one multilayer OpenEXR (scene-linear Rec.709
+or ACEScg, chromaticities tagged) that Blender's compositor opens as a Render Layer: every pass is a
+socket of the Image node and the Cryptomatte node picks mattes from it.
+
+Passes (all averaged over the pixel's samples, like Cycles):
+
+- ``Combined`` RGBA (A = 1, or the share of samples that hit something with ``transparent=True``,
+  which also leaves the sky out, like Blender's transparent film).
+- Light: ``DiffDir``, ``DiffInd`` (light on the first surface, divided by ``DiffCol`` as Cycles does,
+  so ``DiffCol * (DiffDir + DiffInd) + Emit + Env = Combined``), ``DiffCol``, ``Emit``, ``Env``.
+  Subsurface light is filed under diffuse, as in Blender 4 and later. Glossy and transmission passes
+  come with the materials that have those lobes.
+- Light groups: ``Combined_<group>`` per ``Material.lightgroup`` / ``Scene.environment_lightgroup``.
+- Data: ``Depth`` (Z, distance along the view axis; 1e10 for the sky, as Blender), ``Normal`` (world
+  space), ``Position`` (world space), ``AO`` (share of a cosine hemisphere free within ``ao_distance``),
+  ``Vector`` (Cycles' layout: XY = motion to the previous frame, ZW = from the next frame, raster pixels
+  with y up; zero without ``Scene.camera_prev`` / ``camera_next``).
+- ``CryptoObject``, ``CryptoMaterial``, ``CryptoAsset``: Cryptomatte 1.2 (MurmurHash3_32 ids, three
+  ranks layers of two ids each, manifests in the header). Mesh objects are named by ``Mesh.name``,
+  splats by ``Gaussians.object_names``; an asset is a name's part before the first "/".
+- Splats (extra layer ``Splat``): ``Coverage``, the share of samples whose first hit is a Gaussian.
+
+Blender cannot read deep EXR, so there is no deep output.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import struct
+from dataclasses import dataclass, field
+
+import numpy as np
+import warp as wp
+
+from . import spectral as sp
+from .render import RAY_EPS, Renderer, gaussian_normal, onb_cosine, trace
+from .scene import Camera, Scene
+
+CRYPTO_RANKS = 6  # three layers (00, 01, 02) of two id/coverage pairs, Blender's default depth
+SKY_DEPTH = 1.0e10
+
+
+@wp.kernel
+def aov_kernel(
+    mesh: wp.uint64, tri_mat: wp.array(dtype=int), tri_obj: wp.array(dtype=int),
+    mat_albedo: wp.array(dtype=wp.vec3),
+    gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+    g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
+    g_obj: wp.array(dtype=int), n_mesh_obj: int, n_mats: int,
+    cam_pos: wp.vec3, cam_right: wp.vec3, cam_up: wp.vec3, cam_fwd: wp.vec3, tan_half: float,
+    width: int, height: int, sample0: int, n_samples: int, seed: int, ao_dist: float,
+    hits: wp.array(dtype=float), depth: wp.array(dtype=float), normal: wp.array(dtype=wp.vec3),
+    position: wp.array(dtype=wp.vec3), albedo: wp.array(dtype=wp.vec3), ao: wp.array(dtype=float),
+    splat: wp.array(dtype=float), obj_ids: wp.array(dtype=int, ndim=2), mat_ids: wp.array(dtype=int, ndim=2),
+):
+    pix = wp.tid()
+    px = pix % width
+    py = pix // width
+    aspect = float(height) / float(width)
+    for s in range(n_samples):
+        rng = wp.rand_init(seed + 7919, (sample0 + s) * width * height + pix)
+        sx = (float(px) + wp.randf(rng)) / float(width) * 2.0 - 1.0
+        sy = 1.0 - (float(py) + wp.randf(rng)) / float(height) * 2.0
+        d = wp.normalize(cam_fwd + cam_right * (sx * tan_half) + cam_up * (sy * tan_half * aspect))
+        h = trace(mesh, gbvh, cam_pos, d, -1, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
+        obj_ids[s, pix] = -1
+        mat_ids[s, pix] = -1
+        if h.kind == 0:
+            continue
+        x = cam_pos + h.t * d
+        n = h.normal
+        skip = int(-1)
+        if h.kind == 1:
+            albedo[pix] = albedo[pix] + mat_albedo[tri_mat[h.prim]]
+            obj_ids[s, pix] = tri_obj[h.prim]
+            mat_ids[s, pix] = tri_mat[h.prim]
+        else:
+            n = gaussian_normal(x, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], d)
+            albedo[pix] = albedo[pix] + g_albedo[h.prim]
+            obj_ids[s, pix] = n_mesh_obj + g_obj[h.prim]
+            mat_ids[s, pix] = n_mats  # splats share one material entry ("splat") for now
+            splat[pix] = splat[pix] + 1.0
+            skip = h.prim
+        if wp.dot(n, d) > 0.0:
+            n = -n
+        hits[pix] = hits[pix] + 1.0
+        depth[pix] = depth[pix] + wp.dot(x - cam_pos, cam_fwd)
+        normal[pix] = normal[pix] + n
+        position[pix] = position[pix] + x
+        o = x + n * RAY_EPS
+        if h.kind == 2:
+            o = x
+        ad = onb_cosine(n, wp.randf(rng), wp.randf(rng))
+        ha = trace(mesh, gbvh, o, ad, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, ao_dist, 0)
+        if ha.kind == 0:
+            ao[pix] = ao[pix] + 1.0
+
+
+# ----------------------------------------------------------------------------------- Cryptomatte
+
+def murmur3_32(data: bytes, seed: int = 0) -> int:
+    """MurmurHash3, x86 32-bit (the hash Cryptomatte names)."""
+    c1, c2 = 0xCC9E2D51, 0x1B873593
+    h = seed & 0xFFFFFFFF
+    n = len(data) // 4
+    for i in range(n):
+        k = struct.unpack_from("<I", data, 4 * i)[0]
+        k = (k * c1) & 0xFFFFFFFF
+        k = ((k << 15) | (k >> 17)) & 0xFFFFFFFF
+        k = (k * c2) & 0xFFFFFFFF
+        h ^= k
+        h = ((h << 13) | (h >> 19)) & 0xFFFFFFFF
+        h = (h * 5 + 0xE6546B64) & 0xFFFFFFFF
+    tail = data[4 * n:]
+    k = 0
+    if len(tail) >= 3:
+        k ^= tail[2] << 16
+    if len(tail) >= 2:
+        k ^= tail[1] << 8
+    if len(tail) >= 1:
+        k ^= tail[0]
+        k = (k * c1) & 0xFFFFFFFF
+        k = ((k << 15) | (k >> 17)) & 0xFFFFFFFF
+        k = (k * c2) & 0xFFFFFFFF
+        h ^= k
+    h ^= len(data)
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & 0xFFFFFFFF
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & 0xFFFFFFFF
+    h ^= h >> 16
+    return h
+
+
+def crypto_hash(name: str) -> int:
+    """A name's Cryptomatte id: MurmurHash3_32 with the float exponent kept away from 0 and 255 (the
+    spec's rule, so the id read as a float32 is never denormal, inf or NaN)."""
+    h = murmur3_32(name.encode("utf-8"))
+    exp = (h >> 23) & 0xFF
+    if exp in (0, 255):
+        h ^= 1 << 23
+    return h
+
+
+def crypto_key(layer: str) -> str:
+    """Header key of a Cryptomatte layer: the first 7 hex digits of its name's hash (as Blender)."""
+    return f"{murmur3_32(layer.encode('utf-8')):08x}"[:7]
+
+
+class _CryptoAccum:
+    """Per-pixel coverage of each id, accumulated over sample chunks as sparse (pixel, id) counts."""
+
+    def __init__(self, npix: int):
+        self.npix = npix
+        self.keys = np.zeros(0, dtype=np.int64)
+        self.counts = np.zeros(0, dtype=np.int64)
+
+    def add(self, ids: np.ndarray) -> None:  # ids: (samples, npix) int, -1 = nothing
+        pix = np.broadcast_to(np.arange(self.npix, dtype=np.int64), ids.shape)
+        ok = ids >= 0
+        k = pix[ok] * (1 << 32) + ids[ok].astype(np.int64)
+        keys = np.concatenate([self.keys, k])
+        counts = np.concatenate([self.counts, np.ones(len(k), dtype=np.int64)])
+        self.keys, inv = np.unique(keys, return_inverse=True)
+        self.counts = np.bincount(inv, weights=counts).astype(np.int64)
+
+    def ranks(self, samples: int, id_floats: np.ndarray, ranks: int = CRYPTO_RANKS) -> np.ndarray:
+        """(npix, ranks, 2) float32: per pixel the ``ranks`` largest ids (as float32 bit patterns) and
+        their coverage, largest first."""
+        out = np.zeros((self.npix, ranks, 2), dtype=np.float32)
+        if not len(self.keys):
+            return out
+        pix = self.keys >> 32
+        ids = self.keys & 0xFFFFFFFF
+        order = np.lexsort((-self.counts, pix))
+        pix, ids, cnt = pix[order], ids[order], self.counts[order]
+        first = np.searchsorted(pix, pix, side="left")
+        rank = np.arange(len(pix)) - first
+        keep = rank < ranks
+        out[pix[keep], rank[keep], 0] = id_floats[ids[keep]]
+        out[pix[keep], rank[keep], 1] = cnt[keep] / max(samples, 1)
+        return out
+
+
+# ----------------------------------------------------------------------------------- layers
+
+@dataclass
+class Layers:
+    """Passes by Blender name: each an (h, w, c) float32 array with its channel letters."""
+    width: int
+    height: int
+    space: str
+    passes: dict[str, tuple[np.ndarray, str]] = field(default_factory=dict)
+    crypto: dict[str, tuple[np.ndarray, dict[str, str]]] = field(default_factory=dict)  # layer -> ranks, manifest
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        return self.passes[name][0]
+
+
+def _raster(cam: Camera, p: np.ndarray, width: int, height: int) -> np.ndarray:
+    """World points (..., 3) to raster pixels (x right, y up from the bottom edge), as Cycles."""
+    pos, right, up, fwd = cam.basis()
+    tan_half = math.tan(math.radians(cam.fov_deg) / 2)
+    aspect = height / width
+    q = p - pos
+    z = np.maximum(q @ fwd, 1e-9)
+    sx = (q @ right) / (z * tan_half)
+    sy = (q @ up) / (z * tan_half * aspect)
+    return np.stack([(sx + 1) * 0.5 * width, (sy + 1) * 0.5 * height], axis=-1)
+
+
+def _object_names(scene: Scene) -> list[str]:
+    names = [m.name for m in scene.meshes]
+    if scene.gaussians is not None and len(scene.gaussians):
+        names += list(scene.gaussians.object_names)
+    return names
+
+
+def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = None, spectral: bool = False,
+                  space: str = "srgb", ao_distance: float = 1.0, transparent: bool = False,
+                  chunk: int = 16) -> Layers:
+    """Beauty plus every pass above. ``space``: ``srgb`` (scene-linear Rec.709) or ``acescg``."""
+    r = Renderer(scene, device=device, spectral=spectral, passes=True)
+    combined = r.render(spp, seed=seed).astype(np.float64)
+    if space != "srgb":
+        combined = r.image(space).astype(np.float64)
+    light = {k: v.astype(np.float64) for k, v in r.light_passes(space).items()}
+    groups = r.light_group_images(space)
+    w, h = r.width, r.height
+    npix = w * h
+    dev = r.device
+
+    # first-hit data passes
+    tri_obj = np.concatenate([np.full(len(m.triangles), i, dtype=np.int32) for i, m in enumerate(scene.meshes)]) \
+        if scene.meshes else np.zeros(0, dtype=np.int32)
+    if len(tri_obj) < r.tri_mat.shape[0]:  # the renderer pads an empty scene with one hidden triangle
+        tri_obj = np.concatenate([tri_obj, np.zeros(r.tri_mat.shape[0] - len(tri_obj), dtype=np.int32)])
+    g = scene.gaussians
+    g_obj = g.object_index.astype(np.int32) if g is not None and len(g) else np.zeros(1, dtype=np.int32)
+    acc = {k: wp.zeros(npix, dtype=float, device=dev) for k in ("hits", "depth", "ao", "splat")}
+    acc.update({k: wp.zeros(npix, dtype=wp.vec3, device=dev) for k in ("normal", "position", "albedo")})
+    obj_ids = wp.zeros((chunk, npix), dtype=int, device=dev)
+    mat_ids = wp.zeros((chunk, npix), dtype=int, device=dev)
+    crypto_obj, crypto_mat = _CryptoAccum(npix), _CryptoAccum(npix)
+    pos, right, up, fwd = scene.camera.basis()
+    tan_half = math.tan(math.radians(scene.camera.fov_deg) / 2)
+    tri_obj_wp = wp.array(tri_obj, dtype=int, device=dev)
+    g_obj_wp = wp.array(g_obj, dtype=int, device=dev)
+    done = 0
+    while done < spp:
+        n = min(chunk, spp - done)
+        wp.launch(aov_kernel, dim=npix, device=dev, inputs=[
+            r.mesh.id, r.tri_mat, tri_obj_wp, r.mat_albedo,
+            r.gbvh.id, r.g_pos, r.g_rt, r.g_inv_s, r.g_op, r.g_surfel, r.g_albedo,
+            g_obj_wp, len(scene.meshes), len(scene.materials),
+            wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), tan_half,
+            w, h, done, n, int(seed), float(ao_distance),
+            acc["hits"], acc["depth"], acc["normal"], acc["position"], acc["albedo"], acc["ao"], acc["splat"],
+            obj_ids, mat_ids])
+        crypto_obj.add(obj_ids.numpy()[:n])
+        crypto_mat.add(mat_ids.numpy()[:n])
+        done += n
+
+    def get(k, c=1):
+        a = acc[k].numpy().astype(np.float64)
+        return a.reshape(h, w, c) if c > 1 else a.reshape(h, w, 1)
+
+    hits = get("hits")
+    cov = hits / spp
+    inv = np.where(hits > 0, 1.0 / np.maximum(hits, 1), 0.0)
+    depth = np.where(hits > 0, get("depth") * inv, SKY_DEPTH)
+    normal = get("normal", 3) * inv
+    normal /= np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-12)
+    position = get("position", 3) * inv
+    diffcol = get("albedo", 3) / spp  # Cycles: colour passes are means over all samples (sky = 0)
+    if space != "srgb":
+        diffcol = sp.xyz_to((diffcol @ sp.SRGB_TO_XYZ.T), space).astype(np.float64)
+    ao_pass = np.where(hits > 0, get("ao") * inv, 1.0)
+
+    # Cycles divides light passes by their colour pass; where a pixel has light but no colour (a sample
+    # mismatch at a splat edge), the colour is taken as 1 so the passes still add up exactly
+    surface = light["direct"] + light["indirect"]
+    col = np.where((diffcol <= 1e-8) & (np.abs(surface) > 0), 1.0, diffcol)
+    diff_dir = np.divide(light["direct"], col, out=np.zeros_like(col), where=col > 1e-8)
+    diff_ind = np.divide(light["indirect"], col, out=np.zeros_like(col), where=col > 1e-8)
+
+    if transparent:
+        combined = combined - light["env"]
+        alpha = cov
+    else:
+        alpha = np.ones_like(cov)
+    vector = np.zeros((h, w, 4))
+    if scene.camera_prev is not None or scene.camera_next is not None:
+        centre = _raster(scene.camera, position, w, h)
+        if scene.camera_prev is not None:
+            vector[..., 0:2] = _raster(scene.camera_prev, position, w, h) - centre
+        if scene.camera_next is not None:
+            vector[..., 2:4] = centre - _raster(scene.camera_next, position, w, h)
+        vector *= (hits > 0)
+
+    f = np.float32
+    out = Layers(w, h, space)
+    out.passes = {
+        "Combined": (np.concatenate([combined, alpha], axis=-1).astype(f), "RGBA"),
+        "Depth": (depth.astype(f), "Z"),
+        "Normal": (normal.astype(f), "XYZ"),
+        "Position": (position.astype(f), "XYZ"),
+        "Vector": (vector.astype(f), "XYZW"),
+        "AO": (np.repeat(ao_pass, 3, axis=-1).astype(f), "RGB"),
+        "DiffDir": (diff_dir.astype(f), "RGB"),
+        "DiffInd": (diff_ind.astype(f), "RGB"),
+        "DiffCol": (col.astype(f), "RGB"),
+        "Emit": (light["emit"].astype(f), "RGB"),
+        "Env": (light["env"].astype(f), "RGB"),
+    }
+    for gname, img in groups.items():
+        out.passes[f"Combined_{gname}"] = (img.astype(f), "RGB")
+    out.passes["SplatCoverage"] = ((get("splat") / spp).astype(f), "X")
+
+    # Cryptomatte
+    objects = _object_names(scene)
+    materials = [scene.material_name(i) for i in range(len(scene.materials))] + ["splat"]
+    assets = [nm.split("/", 1)[0] for nm in objects]
+    asset_names = sorted(set(assets))
+
+    def to_float(hashes: list[int]) -> np.ndarray:
+        return np.array(hashes, dtype=np.uint32).view(np.float32) if hashes else np.zeros(1, dtype=np.float32)
+
+    obj_hash = [crypto_hash(nm) for nm in objects]
+    mat_hash = [crypto_hash(nm) for nm in materials]
+    out.crypto["CryptoObject"] = (crypto_obj.ranks(spp, to_float(obj_hash)).reshape(h, w, -1, 2),
+                                  {nm: f"{hh:08x}" for nm, hh in zip(objects, obj_hash)})
+    out.crypto["CryptoMaterial"] = (crypto_mat.ranks(spp, to_float(mat_hash)).reshape(h, w, -1, 2),
+                                    {nm: f"{hh:08x}" for nm, hh in zip(materials, mat_hash)})
+    # assets: object coverage summed by asset
+    asset_accum = _CryptoAccum(npix)
+    a_index = np.array([asset_names.index(a) for a in assets], dtype=np.int64) if assets else np.zeros(0, np.int64)
+    if len(crypto_obj.keys):
+        pix = crypto_obj.keys >> 32
+        oid = crypto_obj.keys & 0xFFFFFFFF
+        keys = pix * (1 << 32) + a_index[oid]
+        asset_accum.keys, inv = np.unique(keys, return_inverse=True)
+        asset_accum.counts = np.bincount(inv, weights=crypto_obj.counts).astype(np.int64)
+    asset_hash = [crypto_hash(nm) for nm in asset_names]
+    out.crypto["CryptoAsset"] = (asset_accum.ranks(spp, to_float(asset_hash)).reshape(h, w, -1, 2),
+                                 {nm: f"{hh:08x}" for nm, hh in zip(asset_names, asset_hash)})
+    return out
+
+
+def write_blender_exr(path, layers: Layers, view_layer: str = "ViewLayer") -> None:
+    """One multilayer OpenEXR (ZIP, float32) with channels ``<view_layer>.<pass>.<channel>``, as Blender
+    writes them, plus Cryptomatte layers and manifests."""
+    from .exr import write_multilayer  # noqa: PLC0415
+
+    chans: dict[str, np.ndarray] = {}
+    for name, (img, letters) in layers.passes.items():
+        for i, c in enumerate(letters):
+            chans[f"{view_layer}.{name}.{c}"] = img[..., i]
+    header: dict[str, str] = {}
+    for layer, (ranks, manifest) in layers.crypto.items():
+        full = f"{view_layer}.{layer}"
+        for j in range(ranks.shape[2] // 2):
+            for k, c in enumerate("RGBA"):
+                rank, part = 2 * j + k // 2, k % 2
+                chans[f"{full}{j:02d}.{c}"] = ranks[:, :, rank, part]
+        key = crypto_key(full)
+        header[f"cryptomatte/{key}/name"] = full
+        header[f"cryptomatte/{key}/hash"] = "MurmurHash3_32"
+        header[f"cryptomatte/{key}/conversion"] = "uint32_to_float32"
+        header[f"cryptomatte/{key}/manifest"] = json.dumps(manifest, separators=(",", ":"))
+    write_multilayer(path, chans, layers.space, header)

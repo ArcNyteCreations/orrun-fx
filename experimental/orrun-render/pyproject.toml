@@ -14,7 +14,7 @@ dependencies = ["warp-lang>=1.20", "numpy"]
 [project.optional-dependencies]
 # Cycles benchmark: Blender's Python module (its wheels need the matching Python, e.g. bpy 5.3 = Python 3.13)
 bench = ["bpy", "flip-evaluator", "mitsuba"]  # mitsuba: the spectral reference (R2)
-dev = ["pytest", "pytest-timeout"]
+dev = ["pytest", "pytest-timeout", "OpenEXR"]  # OpenEXR: reads back the multilayer EXR in tests
 
 [project.scripts]
 orrunrender = "orrunrender.cli:main"

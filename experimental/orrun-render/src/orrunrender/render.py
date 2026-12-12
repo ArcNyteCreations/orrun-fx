@@ -525,6 +525,32 @@ def skin_coef(lam: float, ska: wp.vec4, skb: wp.vec3, tab_a: wp.array(dtype=wp.v
     return wp.vec3(epi, st, musp / st)
 
 
+# Light passes (Blender's names): every contribution is also filed by where it came from. Bounce 0 is
+# what the camera sees directly: emission -> Emit, sky -> Env. Light that reached the first surface
+# straight from its source is direct, the rest indirect. A subsurface walk is not a bounce, so light
+# entering skin straight from a lamp is direct, as in Cycles. PASS_* index the ``passes`` buffer.
+PASS_EMIT = 0
+PASS_ENV = 1
+PASS_DIRECT = 2
+PASS_INDIRECT = 3
+N_LIGHT_PASSES = 4
+
+
+@wp.func
+def deposit(c: wp.vec3, bounce: int, src: int, group: int, pix: int, npix: int,
+            passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3)):
+    if npix == 0:  # passes off (Renderer(passes=False)): no extra memory traffic
+        return
+    cat = int(3)
+    if bounce == 0:
+        cat = src
+    elif bounce == 1:
+        cat = 2
+    passes[cat * npix + pix] = passes[cat * npix + pix] + c
+    if group >= 0:
+        lg[group * npix + pix] = lg[group * npix + pix] + c
+
+
 @wp.kernel
 def render_kernel(
     mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
@@ -540,11 +566,13 @@ def render_kernel(
     g_skb: wp.array(dtype=wp.vec3), skin_ta: wp.array(dtype=wp.vec3), skin_tb: wp.array(dtype=wp.vec3),
     env: wp.vec3, cam_pos: wp.vec3, cam_right: wp.vec3, cam_up: wp.vec3, cam_fwd: wp.vec3,
     tan_half: float, width: int, height: int, max_bounces: int, sample0: int, n_samples: int, seed: int,
-    accum: wp.array(dtype=wp.vec3),
+    accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
+    mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int,
 ):
     pix = wp.tid()
     px = pix % width
     py = pix // width
+    npix = width * height * use_passes
     aspect = float(height) / float(width)
     total = wp.vec3(0.0)
     for s in range(n_samples):
@@ -561,7 +589,9 @@ def render_kernel(
         for bounce in range(max_bounces + 2):
             h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
             if h.kind == 0:
-                radiance += wp.cw_mul(beta, env)
+                c = wp.cw_mul(beta, env)
+                radiance += c
+                deposit(c, bounce, PASS_ENV, env_lg, pix, npix, passes, lg)
                 break
             x = o + h.t * d
             albedo = wp.vec3(0.0)
@@ -569,13 +599,13 @@ def render_kernel(
                 m = tri_mat[h.prim]
                 le = mat_emit[m]
                 if wp.length_sq(le) > 0.0:
-                    if bounce == 0:
-                        radiance += wp.cw_mul(beta, le)
-                    else:
+                    c = wp.cw_mul(beta, le)
+                    if bounce > 0:
                         cos_l = wp.abs(wp.dot(h.normal, d))
                         pdf_l = light_pmf(o, n_prev, h.prim, light_tri, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
-                        w = pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l)
-                        radiance += wp.cw_mul(beta, le) * w
+                        c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
+                    radiance += c
+                    deposit(c, bounce, PASS_EMIT, mat_lg[m], pix, npix, passes, lg)
                 albedo = mat_albedo[m]
             else:
                 albedo = g_albedo[h.prim]
@@ -678,7 +708,9 @@ def render_kernel(
                         pdf_b = cos_x / PI
                         w = pdf_l * pdf_l / (pdf_l * pdf_l + pdf_b * pdf_b)
                         le = mat_emit[tri_mat[li]]
-                        radiance += wp.cw_mul(wp.cw_mul(beta, albedo), le) * (cos_x / PI * tr * w / pdf_l)
+                        c = wp.cw_mul(wp.cw_mul(beta, albedo), le) * (cos_x / PI * tr * w / pdf_l)
+                        radiance += c
+                        deposit(c, bounce + 1, PASS_EMIT, mat_lg[tri_mat[li]], pix, npix, passes, lg)
             # cosine-sampled diffuse bounce (f cos / pdf = albedo)
             nd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
             pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
@@ -752,6 +784,15 @@ def emit4(kind: int, c: wp.vec3, k: float, temp: float, lam: wp.vec4, d65: wp.ar
                    emit1(kind, c, k, temp, lam[2], d65), emit1(kind, c, k, temp, lam[3], d65))
 
 
+@wp.func
+def xyz_of(c: wp.vec4, lam: wp.vec4, cmf: wp.array(dtype=wp.vec3)) -> wp.vec3:
+    """XYZ estimate of one hero-wavelength sample: mean over the four of L * cmf / pdf (pdf = 1/470 nm)."""
+    xyz = wp.vec3(0.0)
+    for k in range(4):
+        xyz += table_lookup3(cmf, lam[k]) * c[k]
+    return xyz * (470.0 / 4.0)
+
+
 @wp.kernel
 def render_spectral_kernel(
     mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
@@ -770,13 +811,15 @@ def render_spectral_kernel(
     env_kind: int, env_c: wp.vec3, env_k: float, d65: wp.array(dtype=float), cmf: wp.array(dtype=wp.vec3),
     cam_pos: wp.vec3, cam_right: wp.vec3, cam_up: wp.vec3, cam_fwd: wp.vec3,
     tan_half: float, width: int, height: int, max_bounces: int, sample0: int, n_samples: int, seed: int,
-    accum: wp.array(dtype=wp.vec3),
+    accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
+    mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int,
 ):
     """Like render_kernel, but every path carries four wavelengths (hero-wavelength sampling) and the
     result is CIE XYZ."""
     pix = wp.tid()
     px = pix % width
     py = pix // width
+    npix = width * height * use_passes
     aspect = float(height) / float(width)
     total = wp.vec3(0.0)
     for s in range(n_samples):
@@ -796,7 +839,9 @@ def render_spectral_kernel(
         for bounce in range(max_bounces + 2):
             h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
             if h.kind == 0:
-                radiance += wp.cw_mul(beta, emit4(env_kind, env_c, env_k, 0.0, lam, d65))
+                c4 = wp.cw_mul(beta, emit4(env_kind, env_c, env_k, 0.0, lam, d65))
+                radiance += c4
+                deposit(xyz_of(c4, lam, cmf), bounce, PASS_ENV, env_lg, pix, npix, passes, lg)
                 break
             x = o + h.t * d
             albedo = wp.vec4(0.0)
@@ -804,13 +849,13 @@ def render_spectral_kernel(
                 m = tri_mat[h.prim]
                 if mat_ekind[m] != 0:
                     le = emit4(mat_ekind[m], mat_ec[m], mat_ek[m], mat_et[m], lam, d65)
-                    if bounce == 0:
-                        radiance += wp.cw_mul(beta, le)
-                    else:
+                    c4 = wp.cw_mul(beta, le)
+                    if bounce > 0:
                         cos_l = wp.abs(wp.dot(h.normal, d))
                         pdf_l = light_pmf(o, n_prev, h.prim, light_tri, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
-                        w = pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l)
-                        radiance += wp.cw_mul(beta, le) * w
+                        c4 = c4 * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
+                    radiance += c4
+                    deposit(xyz_of(c4, lam, cmf), bounce, PASS_EMIT, mat_lg[m], pix, npix, passes, lg)
                 albedo = refl4(mat_refl[m], lam)
             else:
                 albedo = refl4(g_refl[h.prim], lam)
@@ -917,7 +962,9 @@ def render_spectral_kernel(
                         w = pdf_l * pdf_l / (pdf_l * pdf_l + pdf_b * pdf_b)
                         lm = tri_mat[li]
                         le = emit4(mat_ekind[lm], mat_ec[lm], mat_ek[lm], mat_et[lm], lam, d65)
-                        radiance += wp.cw_mul(wp.cw_mul(beta, albedo), le) * (cos_x / PI * tr * w / pdf_l)
+                        c4 = wp.cw_mul(wp.cw_mul(beta, albedo), le) * (cos_x / PI * tr * w / pdf_l)
+                        radiance += c4
+                        deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
             nd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
             pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
             beta = wp.cw_mul(beta, albedo)
@@ -930,11 +977,7 @@ def render_spectral_kernel(
             d = nd
             skip = cur_skip
             n_prev = n
-        # XYZ estimate: mean over the four wavelengths of L * cmf / pdf, pdf = 1 / 470 nm
-        xyz = wp.vec3(0.0)
-        for k in range(4):
-            xyz += table_lookup3(cmf, lam[k]) * radiance[k]
-        total += xyz * (470.0 / 4.0)
+        total += xyz_of(radiance, lam, cmf)
     accum[pix] = accum[pix] + total
 
 
@@ -975,7 +1018,7 @@ class Renderer:
     ``spectral=False`` (R1) renders linear Rec.709 RGB, like Cycles. ``spectral=True`` (R2) carries four
     wavelengths per path and accumulates CIE XYZ; ``image(space)`` then gives linear sRGB or ACEScg."""
 
-    def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False):
+    def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False):
         wp.init()
         self.scene = scene
         self.spectral = bool(spectral)
@@ -1089,7 +1132,17 @@ class Renderer:
 
         cam = scene.camera
         self.width, self.height = int(cam.width), int(cam.height)
-        self.accum = wp.zeros(self.width * self.height, dtype=wp.vec3, device=dev)
+        npix = self.width * self.height
+        self.accum = wp.zeros(npix, dtype=wp.vec3, device=dev)
+        # light passes and light groups (orrunrender.aov writes them out under Blender's names)
+        self.light_groups = scene.light_groups()
+        self.use_passes = int(bool(passes))
+        self.passes = wp.zeros(N_LIGHT_PASSES * npix, dtype=wp.vec3, device=dev)
+        self.lg = wp.zeros(max(len(self.light_groups), 1) * npix, dtype=wp.vec3, device=dev)
+        gidx = {g: i for i, g in enumerate(self.light_groups)}
+        self.mat_lg = wp.array(np.array([gidx.get(m.lightgroup, -1) for m in scene.materials], dtype=np.int32),
+                               dtype=int, device=dev)
+        self.env_lg = int(gidx.get(scene.environment_lightgroup, -1))
         self.samples = 0
         self.seconds = 0.0
 
@@ -1126,6 +1179,8 @@ class Renderer:
 
     def reset(self) -> None:
         self.accum.zero_()
+        self.passes.zero_()
+        self.lg.zero_()
         self.samples = 0
         self.seconds = 0.0
 
@@ -1140,7 +1195,8 @@ class Renderer:
         while done < spp:
             n = min(chunk, spp - done)
             cam_args = [wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), tan_half, self.width,
-                        self.height, int(self.scene.max_bounces), self.samples + done, n, int(seed), self.accum]
+                        self.height, int(self.scene.max_bounces), self.samples + done, n, int(seed), self.accum,
+                        self.passes, self.lg, self.mat_lg, self.env_lg, self.use_passes]
             if self.spectral:
                 wp.launch(render_spectral_kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
@@ -1181,6 +1237,31 @@ class Renderer:
         if not self.spectral and space == "srgb":
             return img.astype(np.float32)
         return sp.xyz_to(xyz, space)
+
+    def _to_space(self, img: np.ndarray, space: str) -> np.ndarray:
+        xyz = img if self.spectral else img @ sp.SRGB_TO_XYZ.T
+        if not self.spectral and space == "srgb":
+            return img.astype(np.float32)
+        return sp.xyz_to(xyz, space)
+
+    def light_passes(self, space: str = "srgb") -> dict[str, np.ndarray]:
+        """Running means of the light passes (``Renderer(passes=True)``; zeros otherwise), (h, w, 3) each,
+        same colour space rule as ``image``:
+        ``emit`` and ``env`` (seen directly by the camera), ``direct`` and ``indirect`` (light on the
+        first surface, its colour included). They add up to ``image``."""
+        npix = self.width * self.height
+        raw = self.passes.numpy().reshape(N_LIGHT_PASSES, self.height, self.width, 3).astype(np.float64)
+        raw /= max(self.samples, 1)
+        names = ("emit", "env", "direct", "indirect")
+        return {k: self._to_space(raw[i], space) for i, k in enumerate(names)} if npix else {}
+
+    def light_group_images(self, space: str = "srgb") -> dict[str, np.ndarray]:
+        """Running mean per light group (``Material.lightgroup``, ``Scene.environment_lightgroup``)."""
+        if not self.light_groups:
+            return {}
+        raw = self.lg.numpy().reshape(len(self.light_groups), self.height, self.width, 3).astype(np.float64)
+        raw /= max(self.samples, 1)
+        return {g: self._to_space(raw[i], space) for i, g in enumerate(self.light_groups)}
 
     @property
     def stats(self) -> RenderStats:
