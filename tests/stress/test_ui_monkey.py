@@ -544,16 +544,23 @@ def a_panels(r, w):
 
 
 def a_pattern(r, w):
-    """The 2D pattern window: any tool, clicks, drags, double-clicks and keys, then the garment goes again
-    (a cloth sim on the CPU is too slow for the timeline steps of the rest of the run)."""
+    """The 2D pattern window: any tool, clicks, drags, double-clicks and keys, then the garments go again
+    (a cloth sim on the CPU is too slow for the timeline steps of the rest of the run).
+
+    It never waits for the worker: earlier actions can leave a dozen builds and steps of a cloth-and-smoke scene
+    queued at ~10 s a frame on a shared CPU, and draining that here, several times a run, pushed seeds past
+    the 600 s test limit (issue 132). Commands queue in order, so the deletes still come after the edits."""
     from orrunfx.app.pattern_editor import TOOLS
 
     if r.random() < 0.3:
         w.set_workspace("Cloth")
+    # stop any cook and edit at the start, where a pattern maker works anyway: no edit re-cooks frames
+    w.go_to(0)
+    w.cancel_cook()
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -575,8 +582,15 @@ def a_pattern(r, w):
             w._set_pattern_fabric()
         elif op == "mirror":
             w._mirror_pattern_panel()
+        elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
+            w.pattern_place.setChecked(r.random() < 0.7)
+            w._fill_place_menu()
+            acts = [a for m in w.pattern_place_menu.actions() if m.menu() for a in m.menu().actions()]
+            if acts and r.random() < 0.5:
+                r.choice(acts).trigger()
+            else:
+                QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, rand_point(r, w.viewport))
         pump(QApplication.instance(), 0.01)
-    settle(QApplication.instance(), w)
     for g in list(w.engine.scene.garments):
         w.send("delete_object", name=g.name)
 
