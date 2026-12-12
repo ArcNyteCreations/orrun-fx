@@ -54,7 +54,10 @@ class CacheRecorder:
         else:
             self.frames.append(f)
 
-    def write_usda(self, path: str, scene) -> dict:
+    def write_usda(self, path: str, scene, hero: bool = False) -> dict:
+        """Write the recorded frames as USD. ``hero`` adds, for each garment, its thick shell ("hero": rolled
+        hems, seam ridges, pattern UVs in primvars:st) and its surfels ("Surfels") for close-up renders."""
+        self.hero = bool(hero)
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         start, end = self.frames[0]["frame"], self.frames[-1]["frame"]
@@ -187,7 +190,54 @@ class CacheRecorder:
             g = garments.get(name)
             if g is not None and has_trims(g):
                 out += self._trims_usda(g, frames[name])
+            if g is not None and getattr(self, "hero", False):
+                out += self._hero_usda(g, frames[name])
             out.append("    }")
+        return out
+
+    def _hero_usda(self, g, frames: list[dict]) -> list[str]:
+        """A garment's hero shell (Mesh "hero") and surfels (Points "Surfels", orrun:/splatchar: primvars)."""
+        from ..cloth import hero as H
+        from ..cloth.pattern import build_garment
+
+        gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, getattr(g, "fasteners", ()))
+        if len(gm.positions) != len(frames[0]["cloth"][g.name]):
+            return []  # the cloth on record is not this pattern's mesh (edited since): no hero output
+        shells = [H.hero_shell(g, gm, f["cloth"][g.name]) for f in frames]
+        sh = shells[0]
+        sb = H.hero_surfels(g, gm)
+        surf = [sb.frame(f["cloth"][g.name]) for f in frames]
+        s0 = surf[0]
+        mats = ", ".join(_str(m) for m in sb.materials)
+        out = ['        def Mesh "hero" (',
+               f'            customData = {{string orrunfx = "hero_shell"; string[] materials = [{mats}]}}',
+               "        )", "        {",
+               f"            int[] faceVertexCounts = [{', '.join('3' for _ in range(len(sh.triangles)))}]",
+               f"            int[] faceVertexIndices = [{', '.join(str(int(i)) for i in sh.triangles.ravel())}]",
+               '            uniform token subdivisionScheme = "none"',
+               f"            texCoord2f[] primvars:st = [{', '.join(f'({_p(u)})' for u in sh.st)}]" + ' (interpolation = "vertex")',
+               f"            int[] primvars:orrun:panel = [{', '.join(str(int(i)) for i in sh.panel)}]" + ' (interpolation = "uniform")',
+               f"            int[] primvars:orrun:side = [{', '.join(str(int(i)) for i in sh.side)}]" + ' (interpolation = "uniform")',
+               "            point3f[] points.timeSamples = {",
+               *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in s.points)}]," for f, s in zip(frames, shells, strict=True)],
+               "            }", "        }",
+               '        def Points "Surfels" (',
+               f'            customData = {{string orrunfx = "cloth_surfels"; string kernel = "surfel"; string[] materials = [{mats}]}}',
+               "        )", "        {",
+               "            point3f[] points.timeSamples = {",
+               *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in s['position'])}]," for f, s in zip(frames, surf, strict=True)],
+               "            }",
+               "            quatf[] orientations.timeSamples = {",
+               *[f"                {f['frame']}: [{', '.join(f'({_p(q)})' for q in s['rotation'])}]," for f, s in zip(frames, surf, strict=True)],
+               "            }",
+               f"            float3[] scales = [{', '.join(f'({_p(x)})' for x in s0['scale'])}]",
+               f"            float[] widths = [{', '.join(f'{6 * float(x[0]):.5g}' for x in s0['scale'])}]",
+               f"            float[] opacities = [{', '.join('1' for _ in s0['opacity'])}]",
+               f"            color3f[] primvars:splatchar:albedo = [{', '.join(f'({_v(c)})' for c in s0['albedo'])}]" + ' (interpolation = "vertex")',
+               f"            float[] primvars:splatchar:roughness = [{', '.join(f'{float(r):.4g}' for r in s0['roughness'])}]" + ' (interpolation = "vertex")',
+               f"            int[] primvars:orrun:material = [{', '.join(str(int(m)) for m in s0['material'])}]" + ' (interpolation = "vertex")',
+               f"            int[] primvars:orrun:shell = [{', '.join(str(int(m)) for m in s0['shell'])}]" + ' (interpolation = "vertex")',
+               "        }"]  # fmt: skip
         return out
 
     def _trims_usda(self, g, frames: list[dict]) -> list[str]:

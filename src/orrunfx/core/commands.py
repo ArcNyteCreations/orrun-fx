@@ -1745,14 +1745,16 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         return {"recording": True}
 
     @_guarded(mutates=False)
-    def export_cache(self, path: str) -> dict:
+    def export_cache(self, path: str, hero: bool = False) -> dict:
         """Write recorded frames as USD (.usda): rigid bodies as xforms, fluid as points, each character's
-        simulated skin as an animated mesh (or points for a meshless skin sheet)."""
+        simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
+        stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
+        UVs) and its fabric surfels, for close-up renders (bigger files)."""
         if not self.recorder or not self.recorder.frames:
             raise CommandError("nothing recorded; call start_recording before step")
         p = _path(path)
         try:
-            return self.recorder.write_usda(p, self.scene)
+            return self.recorder.write_usda(p, self.scene, hero=bool(hero))
         except OSError as e:
             raise CommandError(f"could not write {p}: {e.strerror or e}") from None
 

@@ -82,7 +82,7 @@ Two ways to build, and you can mix them:
 - `build` makes the simulation at frame 0; `step(frames=N)` advances it and returns stats. Editing the scene resets the simulation; step again afterwards.
 - `get_scene_stats` returns, per rigid body, its `position` and velocity, and for the fluid its particle count and `surface_height`.
 - Particle spacing sets detail and cost: 0.1 m is a fast preview, 0.04 m is the default, 0.02 m is detailed and much slower. Preview coarse, then refine.
-- To keep results: `start_recording`, step, then `export_cache(path)` writes USD (`.usda`): rigid bodies as transforms, fluid as points, characters' skin as animated meshes.
+- To keep results: `start_recording`, step, then `export_cache(path)` writes USD (`.usda`): rigid bodies as transforms, fluid as points, characters' skin as animated meshes, cloth with its stitches and fasteners; `hero=True` adds each garment's thick shell (hems, seam ridges, pattern UVs) and fabric surfels for close-ups.
 - `save_scene(path)` writes a `.orrun` file the app opens; `load_scene(path)` reads one.
 
 ## Sound

@@ -360,6 +360,17 @@ Fastener tool (B) puts on rivets, grommets, studs and spikes at their real size 
 punches its own hole for lacing; a rivet with `to` joins two layers. Fasteners move with their panel when it is
 flipped, turned, renamed, copied or mirrored, and go with it when it is deleted.
 
+**Hero shots.** `export_cache(path, hero=True)` adds, for each garment, what a close-up needs (`cloth/hero.py`):
+a closed thick shell ("hero": the sheet pushed out and in by half its render thickness, rolled half-round hems on
+free edges, a seam ridge where the seam allowance lifts the cloth, pattern UVs in `primvars:st` with one UDIM tile
+per panel at one texel density) and fabric surfels ("Surfels": 2D Gaussian discs in the outer face, bound to the
+cloth so they ride on every frame, with `orientations` (+z out, +x along the weft), `scales` (sx, sy, 0),
+`primvars:splatchar:albedo` and `roughness` from the fabric's look, `primvars:orrun:material` indexing the
+garment's fabric list and `primvars:orrun:shell`). A fabric's `render_thickness` sets how thick it looks; the
+shell never leaves the room the simulation kept (half the collision `thickness` plus the garment's
+`contact_offset`), so it cannot cut into the body or the layer under it. A surfel's 3-sigma disc stays inside
+the cloth at hems and seams.
+
 **Layers and fabric.** The bar sets the selected panel's fabric and its layer (by default the garment's).
 Properties sets the garment's layer and thickness (`contact_offset`): layers only decide who is pushed out of whom
 at the start; while simulating, every garment rests on whatever it touches, so a thin silk layer with a small
