@@ -62,6 +62,18 @@ renderer joins the app.
   mesh render by mean CIEDE2000 over the skin pixels (target 4: <= 2), and does the same for Cycles
   rendering those surfels as disc meshes.
 
+## Direction from here, and what N0 adds
+
+Tora set the north star on Dec 12: the best renderer for splat digital humans, real time in the viewport
+and exact for the final frame, going for new approaches over well-trodden ones (phases N0 to N5 on the
+design page: biophysical spectral skin, skin-glued light caches, inverse skin from photos, an unbiased
+neural shortcut).
+
+- N0 `orrunrender.realtime` is the real-time harness: 1080p, one path per pixel per frame, frame times while
+  the camera orbits, per-frame FLIP against converged renders of the same views, and the time a still
+  camera needs to reach FLIP 0.05. `orrunrender-bench --realtime` (on in the `renderer-bench` workflow)
+  reports it for the skin, splat-and-mesh and Cornell scenes. Gate for N3: 30 fps, every frame within FLIP 0.10.
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13
