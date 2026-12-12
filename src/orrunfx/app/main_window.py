@@ -2022,7 +2022,7 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(v.solid_light == key)
             a.setToolTip(tip)
-        mc = m.addMenu("MatCap")
+        mc = m.addMenu("Choose MatCap")
         mc.setToolTipsVisible(True)
         for name in MC.NAMES:
             a = mc.addAction(QIcon(QPixmap.fromImage(MC.qimage(name, 48))), name,
