@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
 
+from ..cloth.commands import PATTERN_COMMANDS
 from ..core import progress
 from ..core.commands import Engine
 from ..core.validate import MAX_STEP_FRAMES
-from . import character_view
+from . import character_view, cloth_view
 
 
 @dataclass
@@ -33,6 +34,7 @@ class Snapshot:
     stats: dict = field(default_factory=dict)
     step_ms: float = 0.0
     characters: dict = field(default_factory=dict)  # name -> posed mesh and surfels (character_view.gather)
+    cloth: dict = field(default_factory=dict)  # name -> cloth mesh by panel (cloth_view.gather)
     joints: np.ndarray | None = None  # world points of joint bonds that still hold (M, 3)
     debris: np.ndarray | None = None  # debris chunk positions (K, 3)
     debris_size: float = 0.0  # their mean radius (m)
@@ -43,7 +45,7 @@ class Snapshot:
 def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
     sim = engine.sim
     if sim is None:
-        return Snapshot(0, 0.0, characters=character_view.gather(engine))
+        return Snapshot(0, 0.0, characters=character_view.gather(engine), cloth=cloth_view.gather(engine))
     s = Snapshot(sim.frame, sim.time, stats=sim.stats(), step_ms=step_ms)
     if "fluid" in sim.solvers:
         f = sim.solvers["fluid"]
@@ -61,6 +63,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
         m = sim.solvers["metal"]
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}
     s.characters = character_view.gather(engine)
+    s.cloth = cloth_view.gather(engine)
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()
@@ -68,12 +71,16 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
     return s
 
 
+# edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
+PREVIEW_AFTER = {"new_scene", "load_scene", "create_object", "delete_object", "set_param", "undo", "redo",
+                 "translate_object", *PATTERN_COMMANDS}
 # commands that change what the current frame shows without a rebuild: send that frame at once
 LIVE = {"set_character_sliders": lambda a: a.get("final") is False}
 
 
 class SimWorker(QObject):
     frameReady = Signal(object)  # Snapshot
+    previewReady = Signal(object)  # Snapshot of an unsimulated scene after an edit (what will start)
     commandDone = Signal(str, object)  # command name, result
     failed = Signal(str)
     agentDone = Signal(str, object, str)  # command name, result, error ("" when it worked)
@@ -153,4 +160,6 @@ class SimWorker(QObject):
             self.engine.frame_hook = None
         if self.engine.sim is not None and (name in ("build", "reset") or LIVE.get(name, lambda a: False)(args)):
             self.frameReady.emit(snapshot(self.engine))
+        elif self.engine.sim is None and name in PREVIEW_AFTER:
+            self.previewReady.emit(snapshot(self.engine))
         return result

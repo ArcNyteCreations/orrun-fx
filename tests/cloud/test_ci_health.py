@@ -372,3 +372,19 @@ def test_log_redirects_to_another_host_drop_the_token():
     assert "Authorization" not in off.headers and off.headers.get("Accept") == "x"
     same = h.redirect_request(req, None, 302, "Found", {}, "https://api.github.com/other")
     assert same.headers.get("Authorization") == "Bearer secret"
+
+
+def test_a_pod_with_a_broken_gpu_is_an_outside_cause():
+    job = _job(id=3, failed_step="Full test suite (CPU + CUDA)")
+    for log in ("Warp CUDA error 999: unknown error (in function init_cuda_driver)",
+                "RuntimeError: Invalid device identifier: cuda:0"):
+        assert d.failure_cause(job, log) == "infra"
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_retried_pod_workflows_rerun_whole(path):
+    # A runner label with run_attempt means a fresh pod per attempt: re-running only the failed job would
+    # wait for a pod the skipped start job never made.
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if data.get("name") in d.RETRYABLE and "run_attempt" in path.read_text(encoding="utf-8"):
+        assert data["name"] in d.RERUN_WHOLE, path.name
