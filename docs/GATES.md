@@ -37,7 +37,7 @@ It runs in two passes, because the ZOZO cloth solver takes keyframed colliders o
 
 **Checks:** pass 1 stays finite; the hull holds together in flight (< 1 cm) and breaks apart on impact (5 of 8
 pieces off by > 30 cm, a pane counting as off when most of its shards are; pieces against the pilot stay there); the glass canopy shatters (> 30 % of its glue breaks); the liquid spills (> 40 % outside the walls) and no particle stays stuck inside a solid (inside the same one for the last 1/8 s; a piece that just moved may overlap a few particles for an instant); the gas stays finite, dust kicks up low where the pod lands, and the wreck burns with its hot plume rising over 1.2 m; the pod reaches
-the rock and the rock stays put. Pass 2 stays finite; the suit is sewn shut once dressed (95 % of seam points within 1 cm; one trouser crotch point stays 1-2 cm open on this body, a fit issue for the outfit tools) and its seams hold through the crash (95 % of seam points within 1 cm); the
+the rock and the rock stays put. Pass 2 stays finite; the suit is sewn shut once dressed (95 % of seam points within 1 cm; one trouser crotch point stays 1-2 cm open on this body, a fit issue for the outfit tools) and its seams hold through set-up and crash (95 % of seam points within 1.5 cm; GPU runs vary by a few mm); the
 restraints stretch < 10 % and their rivets hold (< 5 mm); no cloth enters the hull or the bed (5 mm); the bed
 carries the suit every frame (< 1.5 cm); hull debris passes the cloth (< 5 cm; where pieces fly is chaotic); the suit stays on the pilot.
 

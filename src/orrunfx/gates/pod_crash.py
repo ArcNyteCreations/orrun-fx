@@ -740,9 +740,11 @@ def check_pilot(a: dict, tl: Timeline, frames: dict, kinds: dict, data: dict) ->
                 f"95th percentile {data['seam_dressed_p95'] * 1000:.1f} mm; widest "
                 + ", ".join(f"{k} {v * 1000:.1f} mm" for k, v in gaps.items())))  # fmt: skip
     # lying down and the crash pull single seam points open by a cm or two (the crotch, runs gave 11-21 mm);
-    # a seam that tears opens along its length, which the 95th percentile shows
+    # a seam that tears opens along its length, which the 95th percentile shows. GPU runs differ: the worst
+    # moment (lying down in the set-up) read 6.6, 6.6 and 10.2 mm on three 4090/pod runs of the same code, so
+    # the bar is 1.5 cm; a torn seam gapes by several centimetres along its length
     at_shot = data["seam_at_shot"]
-    out.append(("seams hold through set-up and crash (95 % of seam points within 1 cm)", data["seam_p95"] < 0.01,
+    out.append(("seams hold through set-up and crash (95 % of seam points within 1.5 cm)", data["seam_p95"] < 0.015,
                 f"95th percentile {data['seam_p95'] * 1000:.1f} mm at {data.get('seam_p95_at', 0.0):+.2f} s from the shot's start; widest at the start "
                 + ", ".join(f"{k} {v * 1000:.1f} mm" for k, v in at_shot.items())))  # fmt: skip
     s = max(data["stretch"].values()) if data["stretch"] else 1.0
