@@ -173,6 +173,16 @@ go slack) and a ball joint's reach is an irregular cone, not three boxes.
   answers `allowed(pose)`, `margin(pose)` (how far to the nearest limit, and which structure sets it)
   and `project(pose)` (the nearest allowed pose). The per-axis min/max of `Dof` stays only as a
   coarse safety box.
+- **Body build limits motion too (Tora 2026-12-12).** A fourth stop: (4) soft tissue meets soft tissue.
+  The posed body field already knows where fat and muscle are, so the limit checks self-contact of the
+  flesh across the joint (forearm against biceps, thigh against belly, calf against hamstrings, neck
+  rolls, wing or tail meeting the flank) and how hard that flesh can be squashed (fat squashes far,
+  flexed muscle little). So a heavy build loses hip and elbow flexion, a bodybuilder loses elbow
+  flexion and shoulder adduction from bulk, and a thin build reaches further until a ligament or bone
+  stops it, all from the same character data, with no per-body limit tables. Muscle size also changes
+  stiffness: a bulkier, shorter-fibred muscle reaches full stretch sooner (the fibre-reach stop, rule 3),
+  and the creation sliders (weight, fitness, frailty) and the anatomy-aware fat layer feed straight in.
+  Flesh contact gives a soft stop (squash, then stiffen); `margin` reports it as `soft_tissue:<region>`.
 - **Passive torque.** Near a limit the stretched ligaments and muscles push back smoothly (a stiffening
   spring, not a wall), so the muscle and skin sims, IK and retargeting all feel the same soft stop.
 - **Who uses it.** The control rig's IK solves inside `JointLimits` (A6) and shows the reachable cone
@@ -187,7 +197,10 @@ Gate A2b:
 | Ankle dorsiflexion, knee bent versus straight (gastrocnemius slack) | at least 10 degrees more |
 | Shoulder reach cone versus the per-axis box | measured as a cone; covers no pose where a ligament tears or bones meet |
 | Human ranges (biped template and MHR body) versus published range-of-motion data | within 15 % per main motion |
-| Every limit names what sets it (ligament, bone contact, muscle) | 100 % of limit hits |
+| Every limit names what sets it (ligament, bone contact, muscle, soft tissue) | 100 % of limit hits |
+| Elbow and hip flexion, heavy build versus thin build (same skeleton, creation sliders only) | heavy at least 15 degrees less; thin limited by bone or ligament, not flesh |
+| Muscular build (fitness slider high) versus average: elbow flexion | at least 8 degrees less, limit named `soft_tissue` |
+| Soft-tissue limit check per pose (flesh self-contact across a joint), CPU | < 1 ms per joint |
 | `project(pose)` for 10,000 random poses of a 50-joint creature, CPU | < 50 ms, every result allowed |
 | Grown ligaments on all six templates: taut at the template ranges | within 5 degrees |
 
