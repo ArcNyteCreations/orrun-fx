@@ -8,6 +8,8 @@ Shapes (leaves), each with an optional ``transform`` {translate, rotate (degrees
     capsule {a, b, radius}, cone {radius1, radius2, height},
     profile {points (2D), mode: extrude {depth} | revolve, round},
     cage {cage: Cage dict, levels}
+    polyline {points (3D, two or more), radius, closed}: a tube along a polyline (panel lines, pipes, cables)
+    lattice {pattern: gyroid|schwarz_p|cubic, cell, thickness}: an endless lattice; intersect it with a part
 Operations:
     union / intersect {children, blend: sharp|smooth|round|chamfer, radius}
     subtract {children: [base, cutter, ...], blend, radius}
@@ -15,6 +17,7 @@ Operations:
     shell {child, thickness}  offset {child, amount}
     mirror {child, axis}  array {child, count, step}  radial {child, count, axis}
     displace {child, pattern: knurl|bumps|ripples, amplitude, scale}
+    scatter {child, instances: [[x, y, z, scale, rx, ry, rz], ...]}: copies of the child (greebles, rivets)
 
 Evaluating returns the distance and, per point, the index of the shape that owns the
 surface there, which is how "click the result" finds the cage or cutter behind a pixel.
@@ -33,9 +36,24 @@ import numpy as np
 from . import sdf
 from .cage import Cage, MeshField
 
-SHAPES = {"box", "sphere", "cylinder", "torus", "capsule", "cone", "profile", "cage", "halfspace", "edge"}
+SHAPES = {
+    "box",
+    "sphere",
+    "cylinder",
+    "torus",
+    "capsule",
+    "cone",
+    "profile",
+    "cage",
+    "halfspace",
+    "edge",
+    "polyline",
+    "lattice",
+}
 BOOLEANS = {"union", "intersect", "subtract"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace"}
+MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter"}
+MAX_INSTANCES = 100_000
+LATTICES = ("gyroid", "schwarz_p", "cubic")
 KINDS = SHAPES | BOOLEANS | MODIFIERS
 FORMAT = "splatchar.model/0.1"
 
@@ -233,7 +251,7 @@ class Recipe:
             ch = n["children"]
             cur = list(self._eval(ch[0], p, ids, track))
             blend, r = n.get("blend", "sharp"), float(n.get("radius", 0.0))
-            cull, bound = None, None
+            cull, bound, skip_margin = None, None, None
             if kind == "subtract" and len(ch) > 2 and len(p) >= 256:
                 blo, bhi = self._bounds_cached(ch[0])
                 # exact for 0.5% of the part's size below the surface too, so gradients there stay clean
@@ -263,6 +281,35 @@ class Recipe:
                         for a, b in zip(cur, res, strict=True):
                             a = a.copy()  # arrays may alias the caller's points
                             a[near] = b
+                            merged.append(a)
+                        cur = merged
+                        continue
+                # Value culling: where the result so far is already deep inside a union (or far outside an
+                # intersect or subtract), the next child cannot change the sign and the value so far is a bound
+                # of the right sign that is never too large, so the child is evaluated only on the rest.
+                if len(p) >= 256:
+                    if skip_margin is None:
+                        blo, bhi = self._bounds_cached(ch[0])
+                        skip_margin = 2.0 * r + 0.005 * float(np.max(bhi - blo)) + 1e-5
+                    live = cur[0] >= -skip_margin if kind == "union" else cur[0] <= skip_margin
+                    if not live.all():
+                        if not live.any():
+                            continue
+                        nxt = list(self._eval(c, p[live], ids, track))
+                        part = [a[live] for a in cur]
+                        d, d2 = part[0], nxt[0]
+                        if kind == "union":
+                            nd, take = sdf.union(d, d2, blend, r), d2 < d
+                        elif kind == "intersect":
+                            nd, take = sdf.intersect(d, d2, blend, r), d2 > d
+                        else:
+                            nd, take = sdf.subtract(d, d2, blend, r), -d2 > d
+                        res = pick(take, part, nxt)
+                        res[0] = nd
+                        merged = []
+                        for a, b in zip(cur, res, strict=True):
+                            a = a.copy()
+                            a[live] = b
                             merged.append(a)
                         cur = merged
                         continue
@@ -303,6 +350,8 @@ class Recipe:
             if track:
                 cur[3][neg, ax, :] *= -1  # reflect the normal back into the negative half
             return tuple(cur)
+        if kind == "scatter":
+            return self._scatter(n, p, ids, track)
         if kind in ("array", "radial"):
             count = int(n["count"])
             best = None
@@ -323,6 +372,133 @@ class Recipe:
             return tuple(best)
         raise RecipeError(f"unknown kind {kind!r}")
 
+    def _scatter(self, n: dict, p: np.ndarray, ids: dict[str, int], track: bool):
+        """Copies of the child at each instance (position, uniform scale, rotation).
+
+        Each copy is evaluated only on points within ``reach`` of it (its bounding sphere plus one radius). The
+        (point, copy) pairs are found with a grid of cells two reaches wide, then every pair is moved into its
+        copy's frame and the child is evaluated once for all of them, so thousands of copies cost one evaluation
+        of the child. A point no copy reaches gets a lower bound on the distance (never an overestimate)."""
+        N = len(p)
+        owner0 = ids[_first_shape(self, n["child"])]
+        out = [np.full(N, np.inf), np.full(N, owner0, np.int64)]
+        if track:
+            out += [np.zeros((N, 3)), np.broadcast_to(np.eye(3), (N, 3, 3)).copy()]
+        if N == 0:
+            return tuple(out)
+        g = self._scatter_grid(n)
+        inst, cen, rad, reach, size, origin = g["inst"], g["cen"], g["rad"], g["reach"], g["size"], g["origin"]
+        margin, cmin, span = g["margin"], g["cmin"], g["span"]
+        c = np.floor((p - origin) / size).astype(np.int64) - cmin
+        inr = np.all((c >= 0) & (c < span), axis=1)
+        key = np.where(inr, (c[:, 0] * span[1] + c[:, 1]) * span[2] + c[:, 2], 0)
+        cnt = np.where(inr, g["count"][key], 0)
+        pi = np.repeat(np.arange(N), cnt)
+        if len(pi):
+            start = np.repeat(g["start"][key] - np.concatenate([[0], np.cumsum(cnt)[:-1]]), cnt)
+            ci = g["order"][start + np.arange(len(pi))]
+            d = p[pi] - cen[ci]
+            near = np.einsum("ij,ij->i", d, d) <= reach[ci] ** 2
+            pi, ci, d = pi[near], ci[near], d[near]
+        if len(pi):
+            Rs, s = g["Rs"], inst[:, 3]
+            q = np.einsum("nk,nkj->nj", d + (cen - inst[:, :3])[ci], Rs[ci]) / s[ci, None]  # R^T (p - t) / s
+            sub = list(self._eval(n["child"], q, ids, track))
+            sub[0] = sub[0] * s[ci]
+            if track:
+                sub[3] = np.einsum("nij,njk->nik", Rs[ci], sub[3])
+            # nearest copy per point: pairs come grouped by point (pi never decreases), so a segmented minimum
+            # finds it without sorting
+            seg = np.flatnonzero(np.concatenate([[True], pi[1:] != pi[:-1]]))
+            dmin = np.minimum.reduceat(sub[0], seg)
+            idx = np.flatnonzero(sub[0] == np.repeat(dmin, np.diff(np.append(seg, len(pi)))))
+            sel = idx[np.concatenate([[True], pi[idx][1:] != pi[idx][:-1]])]
+            for arr, val in zip(out, sub, strict=True):
+                arr[pi[sel]] = val[sel]
+        far = ~np.isfinite(out[0])
+        # a copy not evaluated at a point is more than ``margin`` from it, so capping at ``margin`` keeps the
+        # value exact near the surface and never above the true distance
+        np.minimum(out[0], margin, out=out[0], where=~far)
+        if far.any():
+            # outside every copy's reach: a lower bound kept per grid cell (distance from the cell to the nearest
+            # centre minus the largest radius), so empty space stays large and the mesher and sphere tracing
+            # skip it; points outside the grid ask the tree directly
+            lb = np.empty(int(far.sum()))
+            fin = inr[far]
+            lb[fin] = g["lower"][key[far][fin]]
+            if not fin.all():
+                dist, _ = g["tree"].query(p[far][~fin])
+                lb[~fin] = dist - float(rad.max())
+            out[0][far] = np.maximum(lb, margin)
+        return tuple(out)
+
+    def _scatter_grid(self, n: dict) -> dict:
+        """Per scatter node, made once: each copy's frame and bounding sphere, and a grid of cells two reaches
+        wide (over the copies, one cell of padding) listing the copies that reach each cell and a lower bound
+        on the distance from the cell to any copy."""
+        ck = ("scatter", id(n["instances"]), n["child"])
+        g = self._cache.get(ck)
+        if g is not None:
+            return g
+        from scipy.spatial import cKDTree
+
+        inst = np.asarray(n["instances"], np.float64)
+        clo, chi = self._bounds_cached(n["child"])
+        cen, rad = _instance_spheres(clo, chi, n["instances"])
+        margin = float(rad.max()) + 1e-6  # exact within one copy radius of each copy (the meshing band)
+        reach = rad + margin
+        size = 2.0 * float(reach.max())
+        origin = cen.min(0) - 2.0 * size
+        lo_c = np.floor((cen - reach[:, None] - origin) / size).astype(np.int64)
+        hi_c = np.floor((cen + reach[:, None] - origin) / size).astype(np.int64)
+        offs = np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)], np.int64)
+        cells = lo_c[:, None, :] + offs[None]  # (m, 8, 3): cells are two reaches wide, so at most 8
+        valid = np.all(cells <= hi_c[:, None, :], axis=2)
+        cmin = lo_c.min(0) - 1
+        span = hi_c.max(0) + 2 - cmin
+        ncell = int(np.prod(span))
+        if ncell > 8_000_000:  # copies spread over a huge space: coarser cells keep the table small
+            size *= (ncell / 8_000_000) ** (1 / 3) * 1.01
+            origin = cen.min(0) - 2.0 * size
+            lo_c = np.floor((cen - reach[:, None] - origin) / size).astype(np.int64)
+            hi_c = np.floor((cen + reach[:, None] - origin) / size).astype(np.int64)
+            cmin = lo_c.min(0) - 1
+            span = hi_c.max(0) + 2 - cmin
+            ncell = int(np.prod(span))
+            # a copy can now be listed in up to 8 cells still (cells only grew)
+            cells = lo_c[:, None, :] + offs[None]
+            valid = np.all(cells <= hi_c[:, None, :], axis=2)
+        c = cells[valid] - cmin
+        ckey = (c[:, 0] * span[1] + c[:, 1]) * span[2] + c[:, 2]
+        cinst = np.broadcast_to(np.arange(len(inst))[:, None], valid.shape)[valid]
+        order = np.argsort(ckey, kind="stable")
+        count = np.bincount(ckey, minlength=ncell)
+        start = np.concatenate([[0], np.cumsum(count)[:-1]])
+        tree = cKDTree(cen)
+        idx = np.stack(np.unravel_index(np.arange(ncell), tuple(span)), 1) + cmin
+        dist, _ = tree.query(origin + (idx + 0.5) * size)
+        lower = dist - 0.5 * np.sqrt(3.0) * size - float(rad.max())
+        Rs = np.stack([sdf.rotation_matrix(r) for r in inst[:, 4:]])
+        g = dict(
+            inst=inst,
+            cen=cen,
+            rad=rad,
+            reach=reach,
+            size=size,
+            origin=origin,
+            margin=margin,
+            cmin=cmin,
+            span=span,
+            order=cinst[order],
+            count=count,
+            start=start,
+            lower=lower,
+            tree=tree,
+            Rs=Rs,
+        )
+        self._cache[ck] = g
+        return g
+
     def _shape(self, nid: str, n: dict, q: np.ndarray) -> np.ndarray:
         k = n["kind"]
         if k == "box":
@@ -342,6 +518,10 @@ class Recipe:
             return q @ (nn / np.linalg.norm(nn)) - float(n.get("offset", 0.0))
         if k == "edge":
             return self._edge_field(n, q)
+        if k == "polyline":
+            return sdf.polyline(q, n["points"], float(n["radius"]), bool(n.get("closed", False)))
+        if k == "lattice":
+            return sdf.lattice(q, n.get("pattern", "gyroid"), float(n["cell"]), float(n["thickness"]))
         if k == "profile":
             if n.get("mode", "extrude") == "revolve":
                 return sdf.revolve(q, n["points"])
@@ -465,6 +645,8 @@ class Recipe:
                 L = max(L, np.sqrt(2.0) * 1.05)
             elif k == "groove":
                 L = max(L, 1.5)
+            elif k == "lattice" and n.get("pattern", "gyroid") != "cubic":
+                L = max(L, 1.25)
             elif k == "displace":
                 L = max(L, 1.0 + 2 * np.pi * 2 * abs(float(n["amplitude"])) / float(n["scale"]))
         return float(L)
@@ -564,6 +746,9 @@ class Recipe:
         if k == "array":
             step = np.asarray(n["step"], np.float64) * (int(n["count"]) - 1)
             return np.minimum(lo, lo + step), np.maximum(hi, hi + step)
+        if k == "scatter":
+            c, rad = _instance_spheres(lo, hi, n["instances"])
+            return (c - rad[:, None]).min(0), (c + rad[:, None]).max(0)
         if k == "radial":
             ax = int(n.get("axis", 2))
             others = [i for i in range(3) if i != ax]
@@ -600,6 +785,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "groove": ["children", "depth", "width"], "shell": ["child", "thickness"], "offset": ["child", "amount"],
         "mirror": ["child"], "array": ["child", "count", "step"], "radial": ["child", "count"],
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
+        "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -632,7 +818,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
             raise RecipeError(f"{node_id}: cage is not closed ({len(c.open_edges())} open edges)")
 
 
-_POSITIVE = {"radius", "height", "major", "minor", "depth", "thickness", "scale", "width", "count"}
+_POSITIVE = {"radius", "height", "major", "minor", "depth", "thickness", "scale", "width", "count", "cell"}
 _NONNEG = {"round", "radius1", "radius2"}
 _NUMBERS = _POSITIVE | _NONNEG | {"amount", "amplitude", "offset"}
 _VEC3 = {"size", "a", "b", "step", "normal"}
@@ -645,7 +831,20 @@ def _num(x) -> bool:
 def _check_params(node_id: str, n: dict) -> None:
     kind = n["kind"]
     for k, v in n.items():
-        if k in ("kind", "children", "child", "points", "cage", "transform", "blend", "pattern", "mode", "axis"):
+        if k in (
+            "kind",
+            "children",
+            "child",
+            "points",
+            "cage",
+            "transform",
+            "blend",
+            "pattern",
+            "mode",
+            "axis",
+            "instances",
+            "closed",
+        ):
             continue
         if k == "scale" and kind != "displace":
             continue
@@ -667,6 +866,30 @@ def _check_params(node_id: str, n: dict) -> None:
         raise RecipeError(f"{node_id}: axis must be 0 (x), 1 (y) or 2 (z), got {n['axis']!r}")
     if kind in ("array", "radial") and (not isinstance(n["count"], int) or isinstance(n["count"], bool)):
         raise RecipeError(f"{node_id}: count must be a whole number, got {n['count']!r}")
+    if kind == "polyline":
+        pts = n["points"]
+        if not (
+            isinstance(pts, list)
+            and len(pts) >= 2
+            and all(isinstance(q, (list, tuple)) and len(q) == 3 and all(_num(x) for x in q) for q in pts)
+        ):
+            raise RecipeError(f"{node_id}: points must be at least two [x, y, z] triples")
+        if len(pts) > 100_000:
+            raise RecipeError(f"{node_id}: at most 100000 points in a polyline")
+    if kind == "lattice" and n.get("pattern", "gyroid") not in LATTICES:
+        raise RecipeError(f"{node_id}: pattern must be one of {', '.join(LATTICES)}")
+    if kind == "scatter":
+        inst = n["instances"]
+        if not (isinstance(inst, list) and 1 <= len(inst) <= MAX_INSTANCES):
+            raise RecipeError(f"{node_id}: instances must be a list of 1 to {MAX_INSTANCES} entries")
+        try:
+            a = np.asarray(inst, np.float64)
+        except (TypeError, ValueError):
+            a = None
+        if a is None or a.ndim != 2 or a.shape[1] != 7 or not np.all(np.isfinite(a)):
+            raise RecipeError(f"{node_id}: each instance is [x, y, z, scale, rx, ry, rz] numbers")
+        if np.any(a[:, 3] <= 0):
+            raise RecipeError(f"{node_id}: instance scales must be positive")
     if kind == "displace" and n.get("pattern", "bumps") not in ("knurl", "ripples", "bumps"):
         raise RecipeError(f"{node_id}: pattern must be knurl, ripples or bumps")
     if kind == "profile":
@@ -735,8 +958,12 @@ def _local_corners(n: dict) -> np.ndarray:
             lo = np.array([v[:, 0].min(), v[:, 1].min(), -0.5 * n["depth"]])
             hi = np.array([v[:, 0].max(), v[:, 1].max(), 0.5 * n["depth"]])
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
-    elif k == "halfspace":  # unbounded: only meaningful under an intersect (or as a cutter)
+    elif k in ("halfspace", "lattice"):  # unbounded: only meaningful under an intersect (or as a cutter)
         h = np.full(3, 1.0e3)
+    elif k == "polyline":
+        v, r = np.asarray(n["points"], np.float64), float(n["radius"])
+        lo, hi = v.min(0) - r, v.max(0) + r
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "cage":
         v = np.asarray(n["cage"]["verts"], np.float64)
         lo, hi = v.min(0), v.max(0)
@@ -758,3 +985,21 @@ def _pattern(name: str, q: np.ndarray) -> np.ndarray:
     if name == "bumps":
         return np.sin(tau * q[:, 0]) * np.sin(tau * q[:, 1]) * np.sin(tau * q[:, 2])
     raise RecipeError(f"unknown pattern {name!r}")
+
+
+def _instance_spheres(lo, hi, instances) -> tuple[np.ndarray, np.ndarray]:
+    """World centre and radius of the sphere around each scatter copy of a child with local bounds lo..hi."""
+    inst = np.asarray(instances, np.float64)
+    lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
+    c0, r0 = 0.5 * (lo + hi), 0.5 * float(np.linalg.norm(hi - lo))
+    R = np.stack([sdf.rotation_matrix(a) for a in inst[:, 4:]])
+    cen = inst[:, :3] + inst[:, 3:4] * np.einsum("nij,j->ni", R, c0)
+    return cen, inst[:, 3] * r0
+
+
+def _first_shape(r: Recipe, nid: str) -> str:
+    """The first shape under a node (owner for points no copy reaches)."""
+    n = r.nodes[nid]
+    if n["kind"] in SHAPES:
+        return nid
+    return _first_shape(r, children_of(n)[0])

@@ -1,0 +1,56 @@
+{
+ "agent_panel.py": {
+  "spacing": 1
+ },
+ "character_panel.py": {
+  "spacing": 4
+ },
+ "cloth_view.py": {
+  "colour": 12
+ },
+ "components_dialog.py": {
+  "spacing": 7,
+  "type": 1
+ },
+ "create_panel.py": {
+  "spacing": 7
+ },
+ "curve_editor.py": {
+  "colour": 13
+ },
+ "main_window.py": {
+  "colour": 4,
+  "spacing": 9
+ },
+ "node_editor.py": {
+  "colour": 5
+ },
+ "palette.py": {
+  "spacing": 1
+ },
+ "pattern_editor.py": {
+  "colour": 12
+ },
+ "shelf.py": {
+  "spacing": 2,
+  "type": 2
+ },
+ "spreadsheet.py": {
+  "colour": 1,
+  "spacing": 2
+ },
+ "start_screen.py": {
+  "colour": 7,
+  "spacing": 2,
+  "type": 1
+ },
+ "timeline.py": {
+  "colour": 3
+ },
+ "viewport.py": {
+  "colour": 4
+ },
+ "widgets.py": {
+  "spacing": 3
+ }
+}

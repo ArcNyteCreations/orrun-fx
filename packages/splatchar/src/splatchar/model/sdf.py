@@ -104,6 +104,45 @@ def revolve(p: np.ndarray, verts) -> np.ndarray:
     return polygon2d(q, verts)
 
 
+def polyline(p: np.ndarray, verts, radius: float, closed: bool = False, chunk: int = 64) -> np.ndarray:
+    """A tube of ``radius`` around a 3D polyline (exact: distance to the nearest segment minus the radius)."""
+    v = np.asarray(verts, np.float64)
+    if closed:
+        v = np.concatenate([v, v[:1]])
+    a, b = v[:-1], v[1:]
+    ab = b - a
+    ll = np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-30)
+    best = np.full(len(p), np.inf)
+    for s in range(0, len(a), chunk):  # segments in chunks keep memory at (points x chunk)
+        pa = p[:, None, :] - a[None, s : s + chunk]
+        h = np.clip(np.einsum("nsk,sk->ns", pa, ab[s : s + chunk]) / ll[None, s : s + chunk], 0.0, 1.0)
+        d = _len(pa - h[..., None] * ab[None, s : s + chunk])
+        best = np.minimum(best, d.min(axis=1))
+    return best - radius
+
+
+def lattice(p: np.ndarray, pattern: str, cell: float, thickness: float) -> np.ndarray:
+    """An endless lattice of walls (gyroid, Schwarz P) or struts (cubic) with period ``cell`` and wall or strut
+    thickness ``thickness``. The minimal surfaces are scaled to stay close to a true distance (within 25%)."""
+    if pattern == "cubic":  # struts along x, y and z through the cell corners: exact distance
+        q = np.abs(np.mod(p + 0.5 * cell, cell) - 0.5 * cell)
+        dx = np.hypot(q[:, 1], q[:, 2])
+        dy = np.hypot(q[:, 0], q[:, 2])
+        dz = np.hypot(q[:, 0], q[:, 1])
+        return np.minimum(np.minimum(dx, dy), dz) - 0.5 * thickness
+    k = 2.0 * np.pi / cell
+    x, y, z = (p * k).T
+    if pattern == "gyroid":
+        g = np.sin(x) * np.cos(y) + np.sin(y) * np.cos(z) + np.sin(z) * np.cos(x)
+        slope = 1.5  # typical gradient length of the gyroid function on its zero set
+    elif pattern == "schwarz_p":
+        g = np.cos(x) + np.cos(y) + np.cos(z)
+        slope = 1.6
+    else:
+        raise ValueError(f"unknown lattice {pattern!r}")
+    return np.abs(g) / (slope * k) - 0.5 * thickness
+
+
 # ---------------------------------------------------------------- booleans with seam treatments
 
 

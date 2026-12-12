@@ -26,10 +26,12 @@ MAX_CORNERS = 60_000_000  # sampled corners in the band; refuses past this with 
 
 
 def mesh_field(dist: Callable, grad: Callable, lo, hi, resolution: int, *, sharp: bool = True,
-               lipschitz: float = 1.0, svd_tol: float = 0.1, chunk: int = 1_000_000, stats: dict | None = None):
+               lipschitz: float = 1.0, svd_tol: float = 0.1, chunk: int = 1_000_000, stats: dict | None = None, normals: bool = False):
     """Mesh the zero set of ``dist`` in [lo, hi] with ``resolution`` cells along the longest side.
 
     Returns ``(points (n, 3), quads (m, 4), cell)``: quads are wound so their normal points out of the solid.
+    With ``normals`` a fourth value is returned: unit vertex normals, the mean of the exact field normals at
+    the cell's crossings (no extra field evaluations).
     ``stats``, if given, gets the block counts (``blocks``, ``blocks_near``) and ``corner_samples``.
     """
     lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
@@ -53,7 +55,7 @@ def mesh_field(dist: Callable, grad: Callable, lo, hi, resolution: int, *, sharp
     if stats is not None:
         stats.update(blocks=len(keep), blocks_near=len(bi), corner_samples=len(bi) * (BLOCK + 1) ** 3)
     if not len(bi):
-        return np.zeros((0, 3)), np.zeros((0, 4), np.int64), cell
+        return (np.zeros((0, 3)), np.zeros((0, 4), np.int64), cell) + ((np.zeros((0, 3)),) if normals else ())
 
     # 2. per block: sample its (B+1)^3 corners, keep the crossing edges the block owns. An edge belongs to the
     # block that holds its lower corner (corners on a block's far faces belong to the next block, except at the
@@ -99,14 +101,28 @@ def mesh_field(dist: Callable, grad: Callable, lo, hi, resolution: int, *, sharp
             step[axis] = cell
             p0 = lo + idx * cell
             t0, t1 = np.zeros(len(e)), np.ones(len(e))
-            for _ in range(10):  # bisection on the exact field, then a last linear step inside the bracket
-                tm = 0.5 * (t0 + t1)
-                fm = evaluate(p0 + tm[:, None] * step)
-                same = (fm < 0) == (f0 < 0)
-                t0, f0 = np.where(same, tm, t0), np.where(same, fm, f0)
-                t1, f1 = np.where(same, t1, tm), np.where(same, f1, fm)
-            den = f0 - f1
-            t = np.where(np.abs(den) > 1e-30, t0 + (t1 - t0) * f0 / np.where(den == 0, 1, den), 0.5 * (t0 + t1))
+            # find the crossing on the exact field: safeguarded false position (a step clamped inside the
+            # middle 80% of the bracket, so it always shrinks), stopping per edge once |f| is below 1e-3 of a
+            # cell; a distance field is nearly linear along one cell, so most edges stop after one or two steps
+            tol = 1e-3 * cell
+            t = np.full(len(e), -1.0)
+            act = np.arange(len(e))
+            for _ in range(12):
+                if not len(act):
+                    break
+                a0, a1, g0, g1 = t0[act], t1[act], f0[act], f1[act]
+                w = a1 - a0
+                tm = np.clip(a0 + w * g0 / (g0 - g1), a0 + 0.1 * w, a1 - 0.1 * w)
+                fm = evaluate(p0[act] + tm[:, None] * step)
+                done = np.abs(fm) < tol
+                t[act[done]] = tm[done]
+                same = (fm < 0) == (g0 < 0)
+                t0[act], f0[act] = np.where(same, tm, a0), np.where(same, fm, g0)
+                t1[act], f1[act] = np.where(same, a1, tm), np.where(same, g1, fm)
+                act = act[~done]
+            if len(act):  # out of steps: a last linear step inside the bracket
+                den = f0[act] - f1[act]
+                t[act] = t0[act] + (t1[act] - t0[act]) * f0[act] / np.where(den == 0, 1, den)
             x = p0 + np.clip(t, 0.0, 1.0)[:, None] * step
             o1, o2 = [k for k in range(3) if k != axis]
             cs = []
@@ -130,7 +146,7 @@ def mesh_field(dist: Callable, grad: Callable, lo, hi, resolution: int, *, sharp
             flip = lower_inside ^ (axis == 1)
             quads.append(np.where(flip[:, None], ck, ck[:, ::-1]))
     if not pts:
-        return np.zeros((0, 3)), np.zeros((0, 4), np.int64), cell
+        return (np.zeros((0, 3)), np.zeros((0, 4), np.int64), cell) + ((np.zeros((0, 3)),) if normals else ())
     X, G, C = np.concatenate(pts), np.concatenate(nrm), np.concatenate(cells_of)
 
     # 4. one vertex per cell
@@ -147,22 +163,48 @@ def mesh_field(dist: Callable, grad: Callable, lo, hi, resolution: int, *, sharp
             for j in range(i, 3):
                 A[:, i, j] = A[:, j, i] = np.bincount(inv, G[:, i] * G[:, j], m)
         r = rhs - np.einsum("nij,nj->ni", A, mass)
-        U, S, Vt = np.linalg.svd(A)
-        Sinv = np.where(S > svd_tol * S[:, :1], 1.0 / np.maximum(S, 1e-30), 0.0)
-        V = mass + np.einsum("nji,nj,nkj,nk->ni", Vt, Sinv, U, r)
+        # Nearly flat cells (almost all of A's weight along the mean normal, so the truncated solve keeps one
+        # direction): move the mass point along the mean normal only. The rest (edges and corners) get the
+        # full truncated solve; A is symmetric positive semi-definite, so eigh is its SVD, and faster.
+        nb = np.stack([np.bincount(inv, G[:, k], m) for k in range(3)], 1)
+        nb /= np.maximum(np.linalg.norm(nb, axis=1, keepdims=True), 1e-18)
+        qa = np.einsum("ni,nij,nj->n", nb, A, nb)
+        flat = np.trace(A, axis1=1, axis2=2) - qa <= 0.25 * svd_tol * qa
+        V = mass + nb * (np.einsum("ni,ni->n", nb, r) / np.maximum(qa, 1e-30))[:, None]
+        hard = ~flat
+        if hard.any():
+            S, W = np.linalg.eigh(A[hard])
+            Sinv = np.where(S > svd_tol * S[:, -1:], 1.0 / np.maximum(S, 1e-30), 0.0)
+            V[hard] = mass[hard] + np.einsum("nij,nj,nkj,nk->ni", W, Sinv, W, r[hard])
         cmin = lo + np.stack([ucell // cstride[0], (ucell // cstride[1]) % n[1], ucell % n[2]], 1) * cell
         V = np.clip(V, cmin - 0.5 * cell, cmin + 1.5 * cell)
     else:
         V = mass
     Q = np.searchsorted(ucell, np.concatenate(quads))
+    if normals:
+        Nv = np.stack([np.bincount(inv, G[:, k], m) for k in range(3)], 1)
+        Nv /= np.maximum(np.linalg.norm(Nv, axis=1, keepdims=True), 1e-18)
+        return V, Q, cell, Nv
     return V, Q, cell
 
 
-def split_quads(Q: np.ndarray, V: np.ndarray, dist: Callable) -> np.ndarray:
-    """Triangles: each quad split along the diagonal whose midpoint lies closer to the surface."""
+def split_quads(Q: np.ndarray, V: np.ndarray, dist: Callable | None = None, normals: np.ndarray | None = None
+                ) -> np.ndarray:
+    """Triangles: each quad split along the diagonal whose midpoint lies closer to the surface (``dist``), or,
+    given vertex ``normals`` instead, whose two triangles face most nearly along them (no field evaluations)."""
     if not len(Q):
         return np.zeros((0, 3), np.int64)
-    use02 = np.abs(dist(0.5 * (V[Q[:, 0]] + V[Q[:, 2]]))) <= np.abs(dist(0.5 * (V[Q[:, 1]] + V[Q[:, 3]])))
+    if normals is not None:
+        def facing(a, b, c):
+            f = np.cross(V[b] - V[a], V[c] - V[a])
+            f /= np.maximum(np.linalg.norm(f, axis=1, keepdims=True), 1e-30)
+            return np.einsum("ij,ij->i", f, normals[a] + normals[b] + normals[c])
+
+        q0, q1, q2, q3 = Q.T
+        use02 = facing(q0, q1, q2) + facing(q0, q2, q3) >= facing(q0, q1, q3) + facing(q1, q2, q3)
+    else:
+        use02 = (np.abs(dist(0.5 * (V[Q[:, 0]] + V[Q[:, 2]])))
+                 <= np.abs(dist(0.5 * (V[Q[:, 1]] + V[Q[:, 3]]))))
     t = np.where(use02[:, None, None], np.stack([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]], 1),
                  np.stack([Q[:, [0, 1, 3]], Q[:, [1, 2, 3]]], 1))
     return t.reshape(-1, 3)

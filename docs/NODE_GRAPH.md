@@ -31,7 +31,7 @@ Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_gr
 | Modify | Merge, Transform, Array, Randomize, Set Density, Sound Material, Fracture, Glue |
 | Geometry | Grid, Box, Sphere, Line, Objects to Points (see [GEOMETRY.md](GEOMETRY.md)) |
 | Attributes and groups | Attribute Create, Attribute Randomize, Attribute Promote, Attribute Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Scatter, Copy to Points |
-| Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space; Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
+| Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Field Profile (extrude or revolve an outline), Field Curve (tubes along lines), Field Copy to Points; Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
 | Solvers | Rigid Solver, Fluid Solver |
 | Output | Output (one per graph) |
 
