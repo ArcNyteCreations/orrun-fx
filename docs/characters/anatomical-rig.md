@@ -64,6 +64,7 @@ outside tools without making them the place where characters are built or animat
 | --- | --- | --- | --- |
 | Skeleton | any joint tree; body-plan roles per joint | animation, control rig | A1 (roles), A6 |
 | Bones | round-cone chains per joint (Z-Anatomy for humans, grown or sculpted for creatures) | rigid with their joint | exists |
+| Ligaments, capsules | elastic bands between bones with a slack length; they, bone contact and stretched muscles set the joint limits | muscle rod solver (as passive rods) | A2 |
 | Muscles | rods of round cones with constant volume, tendons | **muscle rod solver** | A2 |
 | Organs | soft lobes fixed to a joint | rigid now; jiggle with the muscle solver | A2 |
 | Fat | per-row thickness over everything, softer when thicker | existing skin/fat XPBD | exists |
@@ -152,6 +153,43 @@ Gate A2 (stub arm on CPU in CI; full Z-Anatomy body on the 4090 by hand):
 | No jitter in hold | <= 0.01 mm per frame |
 | Full body muscles, 4090 | < 4 ms per frame (with skin sim still < 100 ms hero total) |
 | Device memory for the muscle solver, full body | < 64 MB |
+
+### A2b. Ligaments and joint limits that emerge from anatomy
+
+Tora (2026-12-12): rigs never moved past per-axis min/max angles. A real joint stops where bone meets
+bone, where its ligaments and capsule go taut, and where the muscles on the far side reach full
+stretch, so its limits are coupled (the hip flexes further with the knee bent, because the hamstrings
+go slack) and a ball joint's reach is an irregular cone, not three boxes.
+
+- **Ligaments and capsules as parts.** `splatchar.anatomy.Ligament`: two attachments on two bones
+  (joint-local, like muscles), optional via points, a slack length (taut at the end of the range),
+  a stiffness, and a kind (`collateral`, `cruciate`, `capsule`, `nuchal`, `wing_web`...). Written in
+  anatomy.usda next to muscles. Humans get the main ligaments from the atlas data; creatures get them
+  grown automatically (`rig.autoligament`: a capsule ring around every moving joint plus collateral
+  bands across hinges), sized from the measured range so the template's range is where they go taut.
+- **Emergent limits.** A pose is allowed while (1) no ligament is stretched past its slack plus its
+  give, (2) the bone fields of the two segments do not interpenetrate, and (3) every muscle crossing
+  the joint stays within its fibre reach (the validator's 0.45 to 1.8). `rig.limits.JointLimits`
+  answers `allowed(pose)`, `margin(pose)` (how far to the nearest limit, and which structure sets it)
+  and `project(pose)` (the nearest allowed pose). The per-axis min/max of `Dof` stays only as a
+  coarse safety box.
+- **Passive torque.** Near a limit the stretched ligaments and muscles push back smoothly (a stiffening
+  spring, not a wall), so the muscle and skin sims, IK and retargeting all feel the same soft stop.
+- **Who uses it.** The control rig's IK solves inside `JointLimits` (A6) and shows the reachable cone
+  while posing; retargeting (A8) projects every frame into it; activation from motion (A3) adds the
+  passive torque before splitting the rest over muscles.
+
+Gate A2b:
+
+| Check | Threshold |
+| --- | --- |
+| Hip flexion limit, knee bent 90 degrees, versus knee straight (hamstrings slack) | at least 20 degrees more |
+| Ankle dorsiflexion, knee bent versus straight (gastrocnemius slack) | at least 10 degrees more |
+| Shoulder reach cone versus the per-axis box | measured as a cone; covers no pose where a ligament tears or bones meet |
+| Human ranges (biped template and MHR body) versus published range-of-motion data | within 15 % per main motion |
+| Every limit names what sets it (ligament, bone contact, muscle) | 100 % of limit hits |
+| `project(pose)` for 10,000 random poses of a 50-joint creature, CPU | < 50 ms, every result allowed |
+| Grown ligaments on all six templates: taut at the template ranges | within 5 degrees |
 
 ### A3. Activation from motion
 
