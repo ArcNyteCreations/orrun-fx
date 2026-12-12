@@ -64,7 +64,9 @@ def test_buckling_softens_bending_past_its_curvature_and_only_there(monkeypatch)
     past_5 = sag(monkeypatch, buckle_ratio=0.3, buckle_curvature=5.0)
     never = sag(monkeypatch, buckle_ratio=0.3, buckle_curvature=1000.0)
     softer = sag(monkeypatch, bend=M.SHEETS["leather"].bend * 3)  # 0.3 of the stiffness everywhere
-    assert never == pytest.approx(stiff, abs=1e-6)  # a curvature it never reaches changes nothing
+    # a curvature it never reaches changes nothing: bit for bit on the CPU, within float32 rounding of the
+    # secant ratio on CUDA (1.3 micrometres seen on the 4090)
+    assert never == pytest.approx(stiff, abs=1e-5)
     assert from_start == pytest.approx(softer, abs=2e-3)  # buckled from the start: 0.3 of the stiffness
     print(f"stiff {stiff:.4f} past 5/m {past_5:.4f} from the start {from_start:.4f} (0.3 x bend {softer:.4f})")
     assert from_start + 5e-3 < past_5 < stiff - 5e-3  # past 5 /m only the bent part softens
