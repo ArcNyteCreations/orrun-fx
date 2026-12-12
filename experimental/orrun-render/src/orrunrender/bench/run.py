@@ -24,6 +24,10 @@ Subsurface (R3), the B4 skin scene (a head-sized sphere and a thin ear lit from 
   mean CIEDE2000 over the skin pixels (target 4: <= 2), for Orrun Render and for Cycles rendering the
   same surfels as disc meshes.
 
+Real time (N0, ``--realtime``): frames per second at 1080p with one path per pixel per frame while the
+camera orbits, per-frame FLIP against converged renders of the same views, and how fast a still camera's
+accumulated image reaches FLIP 0.05 (``orrunrender.realtime``).
+
 Writes ``report.json``, ``report.md``, float images (.npy) and side-by-side PNGs to ``--out``.
 """
 
@@ -225,6 +229,8 @@ def report_md(report: dict) -> str:
             else:
                 flip = "n/a" if r["flip"] is None else f"{r['flip']:.4f}"
                 lines.append(f"| {r['scene']} (FLIP, brightness) | {flip}, {100 * r['brightness_diff']:.2f}% | | |")
+    if report.get("realtime_md"):
+        lines += ["", "Real time (N0): one path per pixel per frame, no denoiser yet:", "", report["realtime_md"]]
     lines += ["", "| Furnace | Error (target <= 0.5%) |", "| --- | --- |"]
     for f in report["furnace"]:
         lines.append(f"| {f['scene']} | {100 * f['error']:.3f}% {'pass' if f['pass'] else 'FAIL'} |")
@@ -243,6 +249,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-cycles", action="store_true", help="skip everything that needs Cycles")
     ap.add_argument("--no-spectral", action="store_true", help="skip the Mitsuba 3 spectral checks")
     ap.add_argument("--spectral-spp", type=int, default=4096)
+    ap.add_argument("--realtime", action="store_true", help="run the N0 real-time harness (1080p)")
+    ap.add_argument("--rt-res", default="1920x1080")
+    ap.add_argument("--rt-frames", type=int, default=60)
+    ap.add_argument("--rt-converged-spp", type=int, default=1024)
     ap.add_argument("--out", default="bench-out")
     a = ap.parse_args(argv)
     out = Path(a.out)
@@ -264,6 +274,17 @@ def main(argv: list[str] | None = None) -> int:
         report["spectral"] = spectral_cases(a.res // 2, a.spectral_spp, a.device, not a.no_cycles, out)
         for r in report["spectral"]:
             print(r, flush=True)
+    if a.realtime:
+        from .. import realtime as RT  # noqa: PLC0415
+
+        w, h = (int(v) for v in a.rt_res.lower().split("x"))
+        reps = []
+        for name in ("skin", "hybrid", "cornell"):
+            reps.append(RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames,
+                                   converged_spp=a.rt_converged_spp, device=a.device))
+            print(reps[-1].as_dict(), flush=True)
+        report["realtime"] = [r.as_dict() for r in reps]
+        report["realtime_md"] = RT.report_md(reps)
     (out / "report.json").write_text(json.dumps(report, indent=1))
     (out / "report.md").write_text(report_md(report))
     print(report_md(report))
