@@ -1,0 +1,132 @@
+# Sparse and sleeping solvers
+
+Every solver should spend time and memory only where something happens: not on a settled pile of rubble,
+not on empty air inside a big domain, not on hair that hangs still. This page is the audit of every solver
+(Dec 12, 2026), what each one wastes today, and how each fix is built and gated. It is written for the
+"living town" north star (a whole town, live, around 10 billion splats and polygons, see
+[NATIVE_CORE.md](NATIVE_CORE.md) on the
+[compiled core branch](https://github.com/ToraEch/orrun-fx/pull/147)): in a town nearly everything is
+still nearly all the time, so a solver whose cost follows the scene's size instead of its activity can't get
+there.
+
+Three tools, in the order to reach for them:
+
+1. **Sleep**: a part that has been still for a while stops being solved, and wakes on contact or force.
+   Exact in the sense that matters: a sleeping part does not move, and while nothing sleeps a run is
+   bit-identical to a run with sleeping off.
+2. **Active region**: work is launched only over what is awake or near something awake (islands, tiles,
+   fibres, chunks), never over the bounding box or the whole object list.
+3. **Sparse storage**: memory follows the active parts. No dense array over the whole domain, not even an
+   index.
+
+## Rules for every solver
+
+- **Identical while nothing sleeps.** A scene where nothing qualifies for sleep gives bit-identical
+  results with sleeping on or off (CPU, and GPU in repeatable mode). Each PR has a test for it.
+- **Wake before it matters.** Waking runs on the device, inside the frame, before the solve that needs
+  the part (rigid: right after collision detection). Deciding to sleep runs on the host once a frame,
+  between frames (`end_frame`, called by the scheduler outside any recorded frame graph), so frame graphs
+  keep working.
+- **A sleeper keeps what it reads out.** Joint and glue forces, stats and caches keep the values they had
+  when the part fell asleep.
+- **Measured gate.** Each PR shows speed and memory on a busy scene, before and after, with
+  `check_speed`/`assert_fast` limits (warn-only on pull requests, as every speed limit).
+- **Old shots replay as saved.** `Settings.sleep` is on for new scenes. Scene format 2 adds it; files of
+  format 1 and older load with it off ([SCENE_FORMAT.md](SCENE_FORMAT.md)).
+
+## The audit
+
+Measured on the cloud CPU machine (4 cores), main at 554cd51, best of a few runs. GPU numbers come from
+the 4090 gate runs listed in each PR.
+
+| Solver | What it wastes today | Measured | Fix | PR |
+| --- | --- | --- | --- | --- |
+| Rigid (Newton XPBD), incl. fracture pieces, glue, joints, debris | Solves and collides every body every substep, settled or not | 128 boxes, settled pile: 34.8 ms a frame, the same as while they fall (37.6 ms) | Sleeping islands: still bodies become kinematic, the broad phase drops sleeper pairs, glue skips sleeper bonds | Rigid PR |
+| Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Two-level index (VDB-style 16³-tile blocks), dilation over active coordinates only, upload only when the tile set changes | Gas PR |
+| SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical). Hash grid sized by particles, not by tank | SPH PR |
+| SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
+| Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | Cloth PR |
+| Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
+| Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Per-sheet sleep, wake on contact | Metal PR |
+| Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | Hair PR |
+| Muscle rods (splatchar MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | Muscle PR |
+| Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
+
+## Rigid sleeping (rigid PR)
+
+`solvers/rigid_sleep.py`. A body is quiet when its speed is under 2 cm/s and 0.1 rad/s at the end of a
+frame and it moved less than that over the frame. Islands are built once a frame from the last contacts,
+unbroken glue bonds, joints and what already sleeps together (connected components). An island where every
+body has been quiet for 0.5 s falls asleep: flagged kinematic, velocity zero. Newton then gives it infinite
+mass in contacts, does not integrate it, and its broad phase (`include_static_kinematic_pairs=False`) drops
+every sleeper-sleeper and sleeper-ground pair, which is where a pile's cost was.
+
+Wake, every substep on the device: an awake body in contact with a sleeper wakes the sleeper's whole
+island before the solve; a coupled force (water, cloth) that differs from the one it fell asleep under by
+more than a tenth of its weight wakes it too. Glue between two sleepers is not solved and keeps its last
+force reading, so a hanging sign's bolts still report its weight.
+
+| Settled pile, 128 boxes, CPU | Before | After |
+| --- | ---: | ---: |
+| ms a frame | 34.8 | 3.7 |
+
+Tests (`tests/solvers/test_rigid_sleep.py`): identical while nothing sleeps; a pile sleeps and rests where
+it would awake (2 mm); a dropped box wakes the pile and lands on it (5 mm of the awake run); a coupled force
+wakes a sleeper; a glued wall sleeps whole and still breaks when a slug lands on it; frame graphs replay
+sleeping exactly; reset wakes everything; old files load with sleep off.
+
+## View- and influence-driven activation (living town)
+
+Tora (Dec 12): in a whole town, simulations should use the GPU only when they are in view, or when they
+would affect something in view. Sleep handles what is still. This handles what is busy but off screen: a
+fire two streets away, a river behind the camera, a crowd in another district.
+
+**Relevance.** Each frame, every active region (rigid island, gas tile block, SPH 64K chunk, cloth or hair
+object, character) gets a relevance:
+
+- **in view**: its bounds meet any open view's frustum (all viewports and the render camera, with a margin
+  of one second of its own motion);
+- **influencing**: it can reach something in view within the look-ahead time, through the same links
+  sleeping uses (contacts, bonds, coupling rules) or by its own reach: gas plume speed times look-ahead,
+  fluid flow speed, a falling body's path. Found by growing the in-view set over these links (a breadth-first
+  pass over regions, cheap because regions are coarse);
+- **dormant**: neither.
+
+**What dormant regions do**, chosen per object (`offscreen` setting), with a safe default per solver:
+
+| Policy | What happens off screen | When it comes back | Default for |
+| --- | --- | --- | --- |
+| `freeze` | Not stepped; state kept as it is | Continues from where it stopped (its clock is behind, which nobody saw) | rigid islands, cloth, hair, characters standing |
+| `proxy` | Stepped by a cheap stand-in: coarse gas grid (2x voxel), 1/8 of the SPH particles, a looped cache of a steady fire | Full detail re-seeded from the proxy (gas upres from the coarse grid, particles re-sampled) | gas, liquids that flow (rivers) |
+| `catch_up` | Not stepped; time missed is recorded | Simulated forward over the missed time in big steps before it is shown (budgeted per frame, shows a "catching up" badge) | slow processes: settling, burning down |
+| `always` | Always stepped | n/a | anything a shot depends on (hero objects) |
+
+**Consistency rules.**
+
+- Sim data stays the truth: render culling and LOD never change a simulation (as before).
+- **Repeatable runs and caches for renders ignore views**: every object in the shot's camera path is
+  `always` for that run, so a film frame never depends on where someone happened to look while working.
+  View-driven activation is for interactive work and live towns.
+- An object waking from `freeze` or `catch_up` is woken one look-ahead before it enters view, so it is
+  never seen jumping.
+- Influence is conservative: when in doubt (unknown coupling, a scripted force), a region is relevant.
+
+**Where it lives.** A small `core/activity.py` keeps the region list and relevance, fed by the viewport's
+open views (the UI concept's views = cameras) and by each solver's `regions()` (bounds, speed, links).
+Solvers take a `set_relevance(mask)` and skip dormant regions the same way they skip sleepers, so the
+kernels need no second mechanism. With the compiled core's 64K chunks and streaming store
+([NATIVE_CORE.md](NATIVE_CORE.md), phases 2 and 4), a dormant region's state can also leave VRAM (and RAM)
+and stream back before it is relevant again; that is the step that makes a 10-billion-element town fit.
+
+## Order of work
+
+1. This audit (docs).
+2. Rigid sleeping, incl. fracture, glue, joints (largest scenes are rubble).
+3. Gas sparse index (the only place where memory follows the domain size).
+4. SPH collider BVH and hash grid size.
+5. Hair per-fibre sleep, muscle frame skip, cloth VBD per-object sleep, metal sheets.
+6. Activity regions and view/influence activation (`core/activity.py`), first for rigid islands and gas
+   blocks, then the rest; then streaming dormant regions out with the compiled core.
+7. ZOZO frame skipping; sleeping inside ZOZO only in our fork.
+
+Each step is its own PR with its own gate; nothing here is estimated in calendar time.
