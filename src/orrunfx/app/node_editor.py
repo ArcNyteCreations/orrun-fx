@@ -9,7 +9,7 @@ window turns those into commands, so an agent can do everything the editor can.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -54,6 +54,7 @@ class NodeItem(QGraphicsItem):
         self.setToolTip(self._base_tip)
         self.setAcceptHoverEvents(True)
         self._hover = False
+        self.flash = False  # briefly ringed after a viewport handle changed this node
 
     @property
     def flags(self) -> dict:
@@ -110,7 +111,7 @@ class NodeItem(QGraphicsItem):
         return self.node.get("socket_types", {}).get(name, "objects")
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-SOCKET_R - 2, -2, NODE_W + 2 * SOCKET_R + 4, self.h + 4)
+        return QRectF(-SOCKET_R - 2, -6, NODE_W + 2 * SOCKET_R + 4, self.h + 12)  # room for the flash ring
 
     def socket_pos(self, name: str, is_input: bool) -> QPointF:
         names = self.node["inputs"] if is_input else self.node["outputs"]
@@ -140,6 +141,11 @@ class NodeItem(QGraphicsItem):
         p.setPen(QPen(outline, 2 if self.isSelected() else 1))
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
+        if self.flash:  # a viewport handle just changed this node: ring it so the user sees which one
+            ring = QPainterPath()
+            ring.addRoundedRect(body.adjusted(-4, -4, 4, 4), 8, 8)
+            p.setPen(QPen(QColor(t["active"]), 3))
+            p.drawPath(ring)
         f = QFont(p.font())
         f.setPixelSize(t["size.sm"])
         f.setBold(True)
@@ -301,6 +307,7 @@ class NodeView(QGraphicsView):
         self._syncing = False
         self.user_view = False  # until the user zooms or pans, the view keeps everything framed
         self.status: dict[str, dict] = {}  # node id -> status (error, time_dependent, ...)
+        self._flash: set[str] = set()  # nodes ringed for a moment (flash_node)
         self.scene().selectionChanged.connect(self._on_selection)
 
     # -- model --------------------------------------------------------------------------------
@@ -314,6 +321,7 @@ class NodeView(QGraphicsView):
             item.set_status(self.status.get(n["id"], {}))
             self.scene().addItem(item)
             item.setSelected(n["id"] in selected)
+            item.flash = n["id"] in self._flash
             self.items_by_id[n["id"]] = item
         for e in graph["edges"]:
             a, b = self.items_by_id.get(e["from"]), self.items_by_id.get(e["to"])
@@ -343,6 +351,24 @@ class NodeView(QGraphicsView):
         for item in self.items_by_id.values():
             item.setSelected(name is not None and item.node.get("object") == name)
         self._syncing = False
+
+    FLASH_MS = 1000
+
+    def flash_node(self, node_id: str) -> None:
+        """Ring a node for a second (after a viewport handle changed it), even across a graph refresh."""
+        self._flash.add(node_id)
+        self._set_flash(node_id, True)
+        QTimer.singleShot(self.FLASH_MS, self, lambda: self._unflash(node_id))  # dies with the view
+
+    def _unflash(self, node_id: str) -> None:
+        self._flash.discard(node_id)
+        self._set_flash(node_id, False)
+
+    def _set_flash(self, node_id: str, on: bool) -> None:
+        item = self.items_by_id.get(node_id)
+        if item is not None:
+            item.flash = on
+            item.update()
 
     def select_node(self, node_id: str | None) -> None:
         self._syncing = True
