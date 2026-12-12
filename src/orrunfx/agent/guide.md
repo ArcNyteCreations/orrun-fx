@@ -178,6 +178,30 @@ connect(source="cut", output="field", target="hull_mesh", input="field")
 describe_geometry(node="hull_mesh")
 ```
 
+### Greebles, panel lines and lattice infill from fields
+
+Field Copy to Points puts a copy of a field on every point (sized by `pscale`, aligned to `N`); Field Curve
+makes a tube along lines, which Field Groove uses as the guide for panel lines; Field Lattice is an endless
+infill: intersect it with a part.
+
+```
+create_node(type="field_capsule", name="pod", params={"length": 1.2, "radius": 0.35, "rotation": [0, 90, 0]})
+create_node(type="field_to_mesh", name="pod_proxy", params={"resolution": 32})
+connect(source="pod", output="field", target="pod_proxy", input="field")
+create_node(type="scatter", name="pod_points", params={"count": 50, "seed": 3})
+connect(source="pod_proxy", output="geometry", target="pod_points", input="geometry")
+create_node(type="field_box", name="greeble", params={"size": [0.04, 0.03, 0.03], "corner_radius": 0.004})
+create_node(type="field_copy_to_points", name="greebles", params={"spin": 180})
+connect(source="greeble", output="field", target="greebles", input="field")
+connect(source="pod_points", output="geometry", target="greebles", input="points")
+create_node(type="field_boolean", name="pod_detail", params={"mode": "union", "seam": "round", "radius": 0.004})
+connect(source="pod", output="field", target="pod_detail", input="a")
+connect(source="greebles", output="field", target="pod_detail", input="b")
+create_node(type="field_to_mesh", name="pod_mesh", params={"resolution": 96})
+connect(source="pod_detail", output="field", target="pod_mesh", input="field")
+describe_geometry(node="pod_mesh")
+```
+
 ### Animate a parameter: keyframes and expressions
 
 Any number parameter can change over time. A vector is keyed one component at a time.

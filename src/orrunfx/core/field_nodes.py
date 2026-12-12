@@ -15,7 +15,7 @@ import numpy as np
 
 from ..fields.mesh import mesh_field, split_quads
 from ..fields.model import FieldError, FieldModel
-from .geometry import Geometry
+from .geometry import Geometry, GeometryError
 from .nodegraph import GraphError, Socket, node
 from .params import ParamSpec
 
@@ -44,9 +44,9 @@ def _xf(p) -> dict:
     return t
 
 
-def _build(ctx, rnode: dict, inputs: list[FieldModel] = ()) -> dict:
+def _build(ctx, rnode: dict, inputs: list[FieldModel] = (), parts: dict | None = None) -> dict:
     try:
-        return {"field": FieldModel.build(ctx.node_id, rnode, list(inputs))}
+        return {"field": FieldModel.build(ctx.node_id, rnode, list(inputs), parts)}
     except FieldError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 
@@ -140,8 +140,11 @@ def _boolean(ctx, inputs, p):
     bs = [b for b in (inputs.get("b") or []) if b is not None]
     if not bs:
         return {"field": a}  # nothing to combine with yet: pass A through
-    rn = {"kind": p["mode"], "children": [a.root, *[b.root for b in bs]], "blend": p["seam"],
-          "radius": float(p["radius"])}
+    rn = {"kind": p["mode"], "children": [a.root, *[b.root for b in bs]], "blend": p["seam"]}
+    if p["seam"] != "sharp" and p["radius"] > 0:  # a seam of radius 0 is a sharp edge
+        rn["radius"] = float(p["radius"])
+    else:
+        rn["blend"] = "sharp"
     return _build(ctx, rn, [a, *bs])
 
 
@@ -219,6 +222,174 @@ def _transform(ctx, inputs, p):
     return _build(ctx, {"kind": "union", "children": [f.root], "transform": t}, [f])
 
 
+# -- curves, points and lattices (F2) -------------------------------------------------------------
+GEO_IN = Socket("geometry", "geometry")
+_PLANES = ("XY", "XZ", "YZ")
+# local frame (columns: where local x, y, z point in the world) for a profile drawn in each plane
+_EXTRUDE_FRAME = {"XY": np.eye(3), "XZ": np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float),
+                  "YZ": np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]], float)}
+_PLANE_AXES = {"XY": (0, 1), "XZ": (0, 2), "YZ": (1, 2)}
+
+
+def _euler(M: np.ndarray) -> list[float]:
+    """Euler angles in degrees (X, then Y, then Z, about fixed axes) of a rotation matrix."""
+    from scipy.spatial.transform import Rotation
+
+    return [float(a) for a in Rotation.from_matrix(M).as_euler("xyz", degrees=True)]
+
+
+def _rot(deg) -> np.ndarray:
+    from splatchar.model import sdf
+
+    return sdf.rotation_matrix(deg)
+
+
+def _curves(ctx, g: Geometry | None, closed_only=False) -> list[np.ndarray]:
+    if g is None:
+        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into 'geometry'")
+    out = [g.P[g.prim_points(i)] for i in range(g.count("prim"))]
+    out = [c for c in out if len(c) >= 2]
+    if not out:
+        raise GraphError(f"node {ctx.node_id!r}: the geometry has no lines or faces to follow (wire in a Line, or "
+                         "polygons)")
+    return out
+
+
+@node("field_profile", "Field Profile", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
+      params={"mode": ParamSpec("Mode", choices=("extrude", "revolve"),
+                                help="extrude: push the outline into a slab; revolve: spin it round an axis (lathe)"),
+              "plane": ParamSpec("Plane", choices=_PLANES,
+                                 help="The plane the outline is drawn in. Extrude pushes along the third axis; revolve "
+                                      "spins round the plane's second axis, with the first as the radius"),
+              "depth": _len("Depth", "Thickness of the extruded slab, centred on the plane"),
+              "corner_radius": _len("Corner radius", "Rounds the slab's edges (extrude only)", 0.0, (0.0, 0.05)),
+              "center": _CENTER, "rotation": _ROT},
+      defaults={"mode": "extrude", "plane": "XY", "depth": 0.1, "corner_radius": 0.0, "center": (0.0, 0.0, 0.0),
+                "rotation": (0.0, 0.0, 0.0)})  # fmt: skip
+def _profile(ctx, inputs, p):
+    """A solid from a drawn outline: the first line or face of the geometry wire, read in a plane, extruded into
+    a slab or revolved like a lathe. Concave outlines work; the outline is closed for you."""
+    c = _curves(ctx, inputs.get("geometry"))[0]
+    a, b = _PLANE_AXES[p["plane"]]
+    pts = c[:, [a, b]]
+    if len(pts) > 1 and np.allclose(pts[0], pts[-1]):
+        pts = pts[:-1]
+    if len(pts) < 3:
+        raise GraphError(f"node {ctx.node_id!r}: an outline needs at least three points")
+    if p["mode"] == "extrude":
+        F = _EXTRUDE_FRAME[p["plane"]]
+        rn = {"kind": "profile", "mode": "extrude", "points": pts.tolist(), "depth": float(p["depth"]),
+              "round": float(p["corner_radius"])}
+    else:
+        # revolve spins round local z with local x as the radius: put local z on the plane's second axis
+        F = np.zeros((3, 3))
+        F[a, 0] = 1.0
+        F[b, 2] = 1.0
+        F[:, 1] = np.cross(F[:, 2], F[:, 0])
+        pts = np.stack([np.abs(pts[:, 0]), pts[:, 1]], 1)
+        rn = {"kind": "profile", "mode": "revolve", "points": pts.tolist()}
+    R = _rot(p["rotation"]) @ F
+    t = {"rotate": _euler(R)}
+    if any(p["center"]):
+        t["translate"] = [float(v) for v in p["center"]]
+    rn["transform"] = t
+    return _build(ctx, rn)
+
+
+@node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
+      params={"radius": _len("Radius", "Radius of the tube along each line", 1e-5, (0.0005, 0.1)),
+              "closed": ParamSpec("Closed", toggle=True, help="Join each line's last point back to its first")},
+      defaults={"radius": 0.005, "closed": False})
+def _curve(ctx, inputs, p):
+    """A round tube along every line of the geometry wire: pipes, cables, rods, and panel lines (use it as the
+    guide of a Field Groove, or subtract it for a rounded channel)."""
+    cs = _curves(ctx, inputs.get("geometry"))
+    r = float(p["radius"])
+    if len(cs) == 1:
+        return _build(ctx, {"kind": "polyline", "points": cs[0].tolist(), "radius": r, "closed": p["closed"]})
+    parts = {f"{ctx.node_id}:{i}": {"kind": "polyline", "points": c.tolist(), "radius": r, "closed": p["closed"]}
+             for i, c in enumerate(cs)}
+    return _build(ctx, {"kind": "union", "children": list(parts)}, parts=parts)
+
+
+@node("field_copy_to_points", "Field Copy to Points", "field", "field",
+      inputs=[FIELD_IN, Socket("points", "geometry")], outputs=[FIELD_OUT],
+      params={"scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.1, 4.0, 0.01, 3,
+                                 help="Size of every copy (times the point's pscale, if it has one)"),
+              "align": ParamSpec("Align to normal", toggle=True,
+                                 help="Turn each copy so its local +Z follows the point's N (greebles on a surface)"),
+              "spin": ParamSpec("Random spin", "°", 0.0, 360.0, 0.0, 360.0, 1.0, 1,
+                                help="Turns each copy about its own Z by a random angle up to this"),
+              "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
+                                help="Same seed, same spins, on every machine")},
+      defaults={"scale": 1.0, "align": True, "spin": 0.0, "seed": 0})  # fmt: skip
+def _copy_to_points(ctx, inputs, p):
+    """A copy of the field on every point: greebles, rivets, bolt rows, vents. Reads pscale (size) and N
+    (direction, with Align to normal) or rot (Euler degrees, x y z) from the points. Union the result with a
+    hull for greebles, or subtract it to drill a hole at every point. Copies are evaluated only near
+    themselves, so thousands stay fast."""
+    f = _need(ctx, inputs)
+    g = inputs.get("points")
+    if g is None:
+        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into 'points'")
+    P_ = g.P
+    n = len(P_)
+    if n == 0:
+        raise GraphError(f"node {ctx.node_id!r}: the points input has no points")
+    from splatchar.model.recipe import MAX_INSTANCES
+
+    if n > MAX_INSTANCES:
+        raise GraphError(f"node {ctx.node_id!r}: {n} points is more than {MAX_INSTANCES} copies")
+    s = np.full(n, float(p["scale"]))
+    try:
+        if g.has_attrib("point", "pscale"):
+            s = s * np.asarray(g.attrib("point", "pscale"), float).reshape(n, -1)[:, 0]
+    except GeometryError:
+        pass
+    if np.any(s <= 0) or not np.all(np.isfinite(s)):
+        raise GraphError(f"node {ctx.node_id!r}: every copy needs a size above 0 (check pscale)")
+    Rs = np.broadcast_to(np.eye(3), (n, 3, 3)).copy()
+    if g.has_attrib("point", "rot"):
+        rot = np.asarray(g.attrib("point", "rot"), float).reshape(n, -1)
+        if rot.shape[1] != 3:
+            raise GraphError(f"node {ctx.node_id!r}: rot must have 3 values (degrees about X, Y, Z)")
+        Rs = np.stack([_rot(r) for r in rot])
+    elif p["align"] and g.has_attrib("point", "N"):
+        N = np.asarray(g.attrib("point", "N"), float).reshape(n, 3)
+        N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+        up = np.where(np.abs(N[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])
+        X = np.cross(up, N)
+        X /= np.linalg.norm(X, axis=1, keepdims=True)
+        Y = np.cross(N, X)
+        Rs = np.stack([X, Y, N], axis=2)
+    if p["spin"] > 0:
+        from .geo_nodes import _hash_uniform
+
+        ang = np.radians(_hash_uniform(np.arange(n), int(p["seed"]), 1)[:, 0] * float(p["spin"]))
+        c, sn = np.cos(ang), np.sin(ang)
+        Rz = np.zeros((n, 3, 3))
+        Rz[:, 0, 0], Rz[:, 0, 1], Rz[:, 1, 0], Rz[:, 1, 1], Rz[:, 2, 2] = c, -sn, sn, c, 1.0
+        Rs = Rs @ Rz
+    from scipy.spatial.transform import Rotation
+
+    eul = Rotation.from_matrix(Rs).as_euler("xyz", degrees=True)
+    inst = np.concatenate([P_, s[:, None], eul], axis=1)
+    return _build(ctx, {"kind": "scatter", "child": f.root, "instances": inst.tolist()}, [f])
+
+
+_shape("field_lattice", "Field Lattice",
+       {"pattern": ParamSpec("Pattern", choices=("gyroid", "schwarz_p", "cubic"),
+                             help="gyroid and schwarz_p: smooth curved walls (light, stiff infill); cubic: straight "
+                                  "struts"),
+        "cell": _len("Cell size", "Size of one repeat of the lattice", 1e-4, (0.005, 0.2)),
+        "thickness": _len("Thickness", "Wall or strut thickness", 1e-5, (0.0005, 0.02))},
+       {"pattern": "gyroid", "cell": 0.05, "thickness": 0.004},
+       lambda p: {"kind": "lattice", "pattern": p["pattern"], "cell": float(p["cell"]),
+                  "thickness": float(p["thickness"])},
+       "An endless lattice. Intersect it with a part for infill (keep a Field Shell of the part for its skin), or "
+       "subtract it for a perforated look. Endless, so mesh it inside a part or with set bounds.")  # fmt: skip
+
+
 # -- output ---------------------------------------------------------------------------------------
 @node("field_to_mesh", "Field to Mesh", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
       params={"resolution": ParamSpec("Resolution", "", 8, 600, 16, 400, 1, 0, integer=True,
@@ -264,17 +435,20 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
         pad = 2.0 * float(np.max(hi - lo)) / resolution
         lo, hi = lo - pad, hi + pad
     try:
-        V, Q, _cell = mesh_field(f.distance, f.gradient, lo, hi, resolution, sharp=sharp, lipschitz=f.lipschitz())
+        V, Q, _cell, N = mesh_field(f.distance, f.gradient, lo, hi, resolution, sharp=sharp,
+                                    lipschitz=f.lipschitz(), normals=True)
     except FieldError as e:
         raise GraphError(f"node {who!r}: {e}") from None
-    prims = Q if quads else split_quads(Q, V, f.distance)
+    prims = Q if quads else split_quads(Q, V, normals=N)
     g = Geometry.from_polys(V, prims)
     if len(V):
-        g.set_attrib("point", "N", f.gradient(V))
+        g.set_attrib("point", "N", N)
     if len(prims):
-        centre = V[prims].mean(axis=1)
-        _, owner = f.evaluate(centre)
-        names = np.array([s.split(":")[-1] if ":" in s else s for s in f.shapes()], dtype=object)
+        # the shape that owns each quad's centre owns the quad (and both its triangles)
+        _, owner = f.evaluate(V[Q].mean(axis=1))
+        if not quads:
+            owner = np.repeat(owner, 2)
+        names = np.array(f.shape_names(), dtype=object)
         g.set_attrib("prim", "shape_id", owner.astype(np.int64)[:, None], type="int")
         g.set_attrib("prim", "shape", names[owner], type="string")
     return g
