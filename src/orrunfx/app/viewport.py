@@ -212,7 +212,7 @@ class ViewportControls:
         self.update()
 
     def frame_all(self) -> None:
-        """Frame the tank, the objects and the characters together."""
+        """Frame the tank, the objects, the characters and the displayed geometry together."""
         if self.scene is None:
             return
         lo, hi = [], []
@@ -232,6 +232,10 @@ class ViewportControls:
         if cb is not None:
             lo.append(np.asarray(cb[0], float) - 0.05)
             hi.append(np.asarray(cb[1], float) + 0.05)
+        shown = getattr(self, "overlay_display", None)  # the displayed node's geometry (a groom, a mesh)
+        if shown is not None and len(shown.points):
+            lo.append(shown.points.min(0).astype(float))
+            hi.append(shown.points.max(0).astype(float))
         if lo:
             self.camera.frame(np.min(lo, 0), np.max(hi, 0))
         self.update()

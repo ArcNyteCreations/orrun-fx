@@ -64,7 +64,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Vellum Drape | Fit a garment onto a body before the shot | **Covered** by the cloth checklist (pattern and sewing) | 2 |
 | Plasticity, breaking constraints, tearing | Cloth that deforms permanently or rips | **Add**: plasticity and tear thresholds on cloth constraints | 2 |
 | Pressure and balloons | Inflated soft shapes | **Add** (pressure constraint) | 2 |
-| Hair and strands | Curves with bend and twist | **Covered** by Cosserat rods (YarnBall) for straps; **Add** hair grooms as a later use | 2, 5 |
+| Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), splat and Cycles hair (H4, H5) | 2, 5 |
 | Tetrahedral soft bodies | Volume-preserving jelly, flesh | **Add**: tet soft bodies via VBD | 2 |
 | Muscles and tissue (Otis, Vellum muscles; H22 sliding layers, velocity blending) | Muscle, fat and skin layers driven by a skeleton | **Built** in part: the character package's XPBD skin and fat sim over an anatomical body (docs/characters/flesh.md). **Add**: layers that slide over each other and velocity blending (H22 Otis), impact flesh for injured characters | 2 to 4 |
 | Grains | Particle sand and gravel with friction | **Covered** by MPM Lite (better for large volumes) | 4 |
@@ -222,7 +222,7 @@ Houdini 22, Blender 5.2 LTS and 5.3, and Marvelous Designer 2026.1 all shipped a
 | RBD Replicator (copy clusters of pieces and constraints to points), painted constraint strength | Houdini 22 | **Add** to destruction | 2 |
 | Metal bend and tear inside material fracture | Houdini 22 | **Covered** (already Add in section 4); now a must for parity | 2 |
 | MPM: heightfield colliders, 64-bit positions for very stiff materials | Houdini 22 | **Add** to MPM (planet-scale double precision is already planned) | 4 |
-| Vellum hair: quasistatic bend and twist, angular damping | Houdini 22 | **Add** when hair grooms arrive | 5 |
+| Vellum hair: quasistatic bend and twist, angular damping | Houdini 22 | **Building**: hair phase H2 (docs/HAIR.md) | 5 |
 | Vulkan-only viewport (OpenGL removed), GPU subdivision, viewport fog, splat shadows | Houdini 22 | **Add**: plan the move off OpenGL (see [UPGRADE_PATH.md](UPGRADE_PATH.md)) | 3 |
 | UI: themeable new skin, OKHSL colour editor and palette recipes, ramp preset gallery, number rolling with arrow keys, panes that follow the network, F11 full screen, spreadsheet panning | Houdini 22 | **Add** to the UI polish work; user themes were already Add | 2 |
 | Online asset libraries hosted remotely | Blender 5.2 | **Add**: presets, materials and spells can come from a remote library, downloaded on demand through the Components window | 3 |

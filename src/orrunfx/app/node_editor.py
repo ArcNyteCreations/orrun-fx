@@ -488,7 +488,8 @@ class NodeView(QGraphicsView):
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
-                                ("attribute", "Attributes and groups"), ("solver", "Solvers"), ("output", "Output")):
+                                ("attribute", "Attributes and groups"), ("hair", "Hair and fur"), ("solver", "Solvers"),
+                                ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
             if group:
                 m.addSection(title)

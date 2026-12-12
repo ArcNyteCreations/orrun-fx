@@ -1,0 +1,153 @@
+# Hair, fur and creature appendages
+
+Orrun FX grows, simulates and renders hair, fur and every other thing that grows out of a skin:
+manes, whiskers, feathers, quills, spines, scales and tendrils. One system covers humans,
+animals and monsters. This page is the design and the gate for each phase. Code lives in
+`src/orrunfx/hair/`.
+
+North star: a creature walks through wind and rain in a coat, its fur flattens under the
+coat and dries back up, its quills rise when it is scared, and the shot renders as soft,
+film-quality splats in Orrun Render or as curves in Cycles. The human UI does all of it
+without AI; an agent can drive the same commands.
+
+## The big choices
+
+| Choice | What we do | Why |
+|---|---|---|
+| One model for every appendage | Every appendage is a **fibre**: a rod of points with a cross-section (round, flat ribbon or plate), a taper, a stiffness from a real material, and a rest shape. Feathers are a stiff rachis with a vane; scales are one-segment plates; quills are short, near-rigid rods on a hinge; tendrils are thick soft rods that can curl on command | One groom tool, one solver, one renderer. A monster that is half scales, half fur and has a tentacle beard is one groom, not three systems |
+| Groom as fields, not stored strands | The groom is a set of fields over the body: direction (combed by strokes), partings, length, density, clump and curl. Strands are grown from roots by following the direction field and kept outside the body field | Fields work on any body without UVs (our bodies are SDFs), so a groom transfers between a human, a wolf and a monster of the same family. Memory: a groom stores strokes and parameters, not millions of curves |
+| Roots are follicles on the skin sheet | Each root stores the skin triangle, barycentric coordinates and offset, like skin splats (`splatchar.splats.bind`) | When skin slides over muscle (anatomical rig), the hair moves with it. Piloerection (hair and quills rising) is a follicle angle, driven by the rig |
+| Simulate strands, not cards | Guide fibres run in our own Warp solver: an implicit rod with a ghost rest shape (Augmented Mass-Spring, ICCV 2025) so a groom holds its style, plus a hair-hair grid for volume and friction, plus collisions against fields | Cards cannot clump, part or tangle. The ghost rest shape stops the "hair sags into spaghetti" problem every simple solver has |
+| Collide with fields | Body: the anatomical rig's body field (one lookup per point). Cloth: distance to the cloth surface. Gas and wind: sample the gas solver's velocity grid | Field lookups are cheap and exact enough to rest hair on skin without jitter |
+| Render as strand-aligned splats | Each segment becomes a thin, long 3D Gaussian along the fibre, with a fibre shading model (R, TT, TRT lobes) and pigment from melanin, as in the renderer's biophysical skin | Soft, film-like hair that sits in the same splat world as the skin, rendered by Orrun Render. Pigment, not paint: a family's hair colour is genetic, like their skin |
+| Cycles fallback | Curves out as USD BasisCurves, shaded by Blender's Principled Hair BSDF (Chiang model) with the same melanin values | Final frames today come from Cycles; the fallback is also the reference the splat render must match |
+| Render strands are made, not stored | Only guides (thousands) are stored and simulated. Render strands (up to millions for fur) are made each frame from roots, guides and the groom fields, on the GPU, from a hash of the root id | Fur at film density would otherwise need gigabytes per frame |
+
+## Data
+
+`hair.Strands` (in `strands.py`) holds fibres as flat arrays: points `(P, 3)` float32,
+`counts` per fibre, a per-point radius and ribbon normal `N` (for flat fibres), per-fibre
+`kind`, root triangle and barycentric coordinates, and free per-fibre and per-point extras
+(`clump`, `melanin`, `wet`). On a graph wire they travel as a geometry with one open
+polyline per fibre and these attributes:
+
+| Class | Attribute | Meaning |
+|---|---|---|
+| point | `P` | position (m) |
+| point | `width` | radius of the fibre at this point (m) |
+| point | `N` | ribbon normal: which way a flat fibre (feather vane, scale) faces |
+| prim | `kind` | `hair`, `fur`, `mane`, `whisker`, `feather`, `quill`, `spine`, `scale`, `tendril` |
+| prim | `root_tri`, `root_uvw` | the follicle's skin triangle (three point numbers) and barycentric position in it, the same binding skin splats use |
+| prim | `clump` | which clump the fibre belongs to (-1 for none) |
+| prim | `id` | stable fibre id (the render-strand hash and the sim use it) |
+
+Kinds and their physical defaults (`kinds.py`; keratin unless noted):
+
+| Kind | Radius root to tip | Length | Young's modulus | Section | Notes |
+|---|---|---|---|---|---|
+| hair | 40 to 30 µm | 20 cm | 3.5 GPa | round | human scalp |
+| fur | 20 to 8 µm | 2.5 cm | 3 GPa | round | dense, short |
+| mane | 75 to 50 µm | 40 cm | 4 GPa | round | heavy clumps |
+| whisker | 100 to 10 µm | 6 cm | 3 GPa | round | stiff, tapered |
+| feather | 1 mm to 0.2 mm | 15 cm | 2.5 GPa | ribbon (vane 2.5 cm wide) | vane faces away from the skin |
+| quill | 1 mm to 0.3 mm | 7 cm | 1.5 GPa (foam core) | round | near-rigid, hinge at the root |
+| spine | 2.5 mm to 0.2 mm | 4 cm | 3 GPa | round | dermal spine |
+| scale | plate 1.2 cm | 1.5 cm | 2 GPa | plate | one segment, overlaps the next |
+| tendril | 6 mm to 1.5 mm | 30 cm | 50 kPa (soft tissue) | round | can curl on command |
+
+## Phases and gates
+
+Each phase is one PR, auto-merged when green. A gate is a script or test that prints numbers
+and fails when one is out of bounds. Pod-heavy gates are started by hand only.
+
+### H1: groom core (fields and growth)
+
+`hair/` package: kinds, `Strands`, groom field (direction from comb strokes and a flow,
+partings, lift off the skin), root scatter by density, growth by following the field and
+staying outside the body, clumping, curl and frizz. Graph nodes **Hair Roots** and
+**Groom Fibres** (category "Hair and fur"), so a groom is a graph and every number is a
+parameter. Gate `python -m orrunfx.hair.gate`, on a head and on a four-legged creature body:
+
+- follows the field: mean angle between a fibre and the field ≤ 5° (clump and curl off)
+- never inside the body: every point at signed distance ≥ -0.5 mm
+- partings part: fibres within 1 cm on opposite sides of a parting point away from each other (dot of tangents ≤ -0.5 for ≥ 95% of pairs)
+- lengths: arc length within 2% of the asked length (curl off)
+- 100k fibres × 16 points grown in ≤ 10 s on one CPU core class machine; peak extra memory ≤ 400 MB
+- same seed, same bytes; every kind grows and round-trips through a geometry wire
+
+### H2: fibre solver
+
+Warp solver for guide fibres: implicit rod with ghost rest shape (stretch, bend, twist, and
+the integrity and angular springs of Augmented Mass-Spring), backward Euler, one banded solve
+per fibre; hair-hair grid (PIC/FLIP velocity smoothing for volume and friction); collisions
+with the body field and with moving colliders; roots follow the skin. Solver node **Fibre
+Solver**. Gate:
+
+- cantilever: tip deflection of a straight fibre under gravity within 5% of Euler-Bernoulli
+- holds a groom: a combed head at rest moves ≤ 1 mm after 5 s, no jitter (p99 speed ≤ 2 mm/s)
+- stretch ≤ 1% under a 2 g head shake; no energy gain over 10 s without forcing
+- body contact: p99 penetration ≤ 0.5 mm during a head shake
+- 20k guides × 24 points in ≤ 8 ms per frame on the 4090 (CPU Warp in CI only checks it runs)
+
+### H3: groom tools in the app
+
+A Groom workspace: brushes in the viewport for comb, length, cut, density, part, clump,
+puff and smooth; brush strokes become groom-field strokes (so they stay editable and travel
+between bodies); live preview of fibres as shaded lines; undo. All actions in the UI monkey
+test; screenshots after the merge. Gate: a scripted brush session (comb a parting, cut a
+fringe) reaches the H1 metrics and each brush update redraws in ≤ 100 ms for 20k fibres.
+
+### H4: Cycles fallback
+
+Fibres out as USD BasisCurves (width, `kind`, melanin), and into Blender with Principled Hair
+BSDF (Chiang) via `orrunfx-blender`. Flat kinds become ribbon meshes (feathers, scales).
+Gate: the export loads in Blender 5.3 and renders; curve count, widths and melanin match
+the groom exactly.
+
+### H5: splat hair
+
+Strand-aligned 3D Gaussians from fibres (one or more per segment, long axis on the tangent,
+radii from `width`, opacity from coverage), a fibre shading model on splats (R, TT, TRT with
+melanin absorption), handed to Orrun Render through the shared look definitions, and drawn
+in the splat viewport. Gate against the H4 Cycles render of the same groom and lights: FLIP
+≤ 0.05 for a human head and a fur patch, and splat count and memory reported.
+
+### H6: creatures
+
+Feathers (rachis plus vane that stays flat until ruffled, barbs as splats), quills and spines
+(near-rigid with a hinge and piloerection angle from the rig), scales (overlapping plates
+that slide over each other and never pass through), tendrils (thick soft rods with curl
+actuation along their length), manes (long heavy clumps). Gate per kind, for example:
+scales overlap in rest and pose with no plate passing through another; a tendril asked to
+curl reaches its target curvature within 10%; a raised quill angle reaches its target
+within 2°; feather vanes stay within 5° of flat at rest.
+
+### H7: the world touches the hair
+
+Wind and gas velocity, cloth on top of hair (hood over a head, a saddle on a mane, both ways),
+wet hair from the liquid solver (water clumps fibres and adds weight, drying lets them go),
+fire from the gas solver singes and shortens fibres. Gate: a hood pressed on hair leaves no
+fibre through the cloth; wet clumping raises mean clump tightness by ≥ 3× and dries back;
+fibres in a 600 °C gas region lose length.
+
+### H8: fur at film density
+
+Render fibres made on the GPU each frame from guides and the groom fields (never stored),
+with screen-size level of detail. Gate: 2 million fur fibres on a creature in ≤ 2 GB of GPU
+memory and ≤ 50 ms per frame to make; matching H5's look at the same density.
+
+## Coordination
+
+- **Anatomical rig thread**: owns the body field, skin sliding and follicle motion. Hair
+  asks it for: a signed distance and gradient lookup of the posed body; the posed skin
+  sheet triangles (to move roots); a per-region piloerection value (quills, fur). Hair gives
+  back: nothing it needs to read; fibres are an optional load on the skin later.
+- **Cloth threads**: cloth gives a surface hair collides with; H7 makes it two-way.
+- **Orrun Render**: hair adds a fibre shading model and strand-aligned splats (its R4).
+- **Field modeling**: groom fields reuse the field ideas; no second SDF engine.
+
+## Licences and outside tools
+
+H1 to H3 use only numpy, scipy and Warp, already dependencies. The Augmented Mass-Spring
+paper is followed from its text (no code used). Blender (H4) is already in
+`components.toml`. Any new tool gets a `components.toml` entry in the phase that adds it.
