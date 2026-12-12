@@ -82,3 +82,21 @@ def test_a_particle_under_a_flat_piece_on_the_floor_leaves_upward():
     assert out[0][2] == pytest.approx(0.025 + 0.01, abs=1e-5)  # on top of the plate, not under the floor
     free = _push(x, planes, r=0.01)  # no floor in the way: the nearest face, as before
     assert free[0][2] == pytest.approx(-0.025 - 0.01, abs=1e-5)
+
+
+def test_a_particle_between_two_stacked_pieces_leaves_where_it_is_free():
+    """Two plates lying one on the other on the floor: a particle under the lower one leaves through the side
+    (going up would put it into the upper plate, which would push it straight back)."""
+    lower = box_planes((0.3, 0.3, 0.025))
+    upper = box_planes((0.3, 0.3, 0.025))
+    x = wp.array(np.array([(0.25, 0.0, -0.015)], np.float32), dtype=wp.vec3)  # near the lower plate's +x edge
+    v = wp.zeros(1, dtype=wp.vec3)
+    one = lambda dtype: wp.zeros(2, dtype=dtype)  # noqa: E731
+    xf = wp.array([wp.transform_identity(), wp.transform(wp.vec3(0.0, 0.0, 0.05), wp.quat_identity())], dtype=wp.transform)
+    pl = wp.array(np.asarray(lower + upper, np.float32), dtype=wp.vec4)
+    rng = wp.array([wp.vec2i(0, len(lower)), wp.vec2i(len(lower), len(upper))], dtype=wp.vec2i)
+    wp.launch(k_hull_collide, 1, [x, v, 1e-3, 100.0, 0.01, 2, xf, pl, rng, one(wp.spatial_vector), one(float),
+                                  wp.array([0, 1], dtype=wp.int32), one(wp.vec3), one(wp.vec3), one(float),
+                                  wp.vec3(-5.0, -5.0, -0.025), wp.vec3(5.0, 5.0, 5.0)])  # fmt: skip
+    out = x.numpy()[0]
+    assert out[0] == pytest.approx(0.3 + 0.01, abs=1e-5) and out[2] == pytest.approx(-0.015, abs=1e-5)
