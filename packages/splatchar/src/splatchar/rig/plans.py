@@ -128,7 +128,8 @@ def biped(scale: float = 1.0, spine: int = 3, arm: float = 1.0) -> Plan:
     js += _biped_upper("chest", 1.34, 0.0, arm)
     js += [
         _j("thigh.L", "pelvis", (0.09, 0, 0.92), "hip", "ball", 0.07, mirror=True),
-        _j("shin.L", "thigh.L", (0.09, 0, 0.50), "knee", "hinge", 0.055, mirror=True),
+        # the knee bends backward (+X hinge), the opposite way to the hip and elbow
+        _j("shin.L", "thigh.L", (0.09, 0, 0.50), "knee", "hinge", 0.055, mirror=True, hinge=(1.0, 0.0, 0.0)),
         _j("foot.L", "shin.L", (0.09, 0, 0.08), "ankle", "wrist", 0.035, mirror=True),
         _j("toe.L", "foot.L", (0.09, -0.13, 0.025), "toe", "digit", 0.02, mirror=True),
         _j("toe_end.L", "toe.L", (0.09, -0.20, 0.02), mirror=True),
@@ -509,7 +510,12 @@ def default_bone_radius(girth: float, length: float) -> float:
 
 
 def build_plan(
-    plan: Plan | dict | str, muscles: bool = True, skin: bool = True, voxel: float | None = None, **template_kw
+    plan: Plan | dict | str,
+    muscles: bool = True,
+    skin: bool = True,
+    voxel: float | None = None,
+    ligaments: bool = True,
+    **template_kw,
 ) -> Plan:
     """Make the character of a plan (a ``Plan``, its JSON, or a template name)."""
     if isinstance(plan, str):
@@ -542,6 +548,13 @@ def build_plan(
         from .automuscle import grow_muscles
 
         ch.muscles = grow_muscles(plan)
+        from .biarticular import grow_biarticular
+
+        ch.muscles = ch.muscles + grow_biarticular(plan)
+    if ligaments:
+        from .autoligament import grow_ligaments
+
+        ch.ligaments = grow_ligaments(plan)
     if skin:
         ch.body = skin_from_field(ch, voxel or _voxel_for(girth))
     return plan

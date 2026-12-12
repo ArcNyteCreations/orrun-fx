@@ -33,6 +33,7 @@ ANATOMY = "Anatomy"
 MUSCLES = "Muscles"
 JOINTS = "Joints"  # degrees of freedom and limits, one Scope per joint
 ORGANS = "Organs"  # soft volumes under the muscles, one Scope each
+LIGAMENTS = "Ligaments"  # passive bands between bones (joint limits), one Scope each
 FAT = "Fat"  # the field body's fat layer: default, per-owner thickness, skin blend
 SPLATS = "Splats"
 SKIN_SPLATS = "Skin"  # 2D Gaussian surfels lying in the skin (ParticleField + surflet kernel)

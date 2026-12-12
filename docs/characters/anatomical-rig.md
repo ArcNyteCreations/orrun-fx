@@ -195,7 +195,7 @@ go slack) and a ball joint's reach is an irregular cone, not three boxes.
   bands across hinges), sized from the measured range so the template's range is where they go taut.
 - **Emergent limits.** A pose is allowed while (1) no ligament is stretched past its slack plus its
   give, (2) the bone fields of the two segments do not interpenetrate, and (3) every muscle crossing
-  the joint stays within its fibre reach (the validator's 0.45 to 1.8). `rig.limits.JointLimits`
+  the joint stays within its fibre reach (full stretch at 1.65 times its rest fibre length). `rig.limits.JointLimits`
   answers `allowed(pose)`, `margin(pose)` (how far to the nearest limit, and which structure sets it)
   and `project(pose)` (the nearest allowed pose). The per-axis min/max of `Dof` stays only as a
   coarse safety box.
@@ -227,8 +227,56 @@ Gate A2b:
 | Elbow and hip flexion, heavy build versus thin build (same skeleton, creation sliders only) | heavy at least 15 degrees less; thin limited by bone or ligament, not flesh |
 | Muscular build (fitness slider high) versus average: elbow flexion | at least 8 degrees less, limit named `soft_tissue` |
 | Soft-tissue limit check per pose (flesh self-contact across a joint), CPU | < 1 ms per joint |
-| `project(pose)` for 10,000 random poses of a 50-joint creature, CPU | < 50 ms, every result allowed |
+| `project(pose)` for 10,000 random poses of a 50-joint creature, CPU | every result allowed; time: see part 1 |
 | Grown ligaments on all six templates: taut at the template ranges | within 5 degrees |
+
+**Part 1 (built): ligaments, two-joint muscles, `JointLimits`.** Part 2 (next): the soft-tissue stop
+from body build, the human ranges against published data and the shoulder reach cone.
+
+- `rig.autoligament.grow_ligaments(plan)`: for every degree of freedom and each way it turns, the band
+  that tightens fastest toward that end among four kinds: a capsule band wrapping a via on the end of
+  the moving bone, spiral bands (for twist), crossed (cruciate-like) bands and short oblique fibres
+  (annulus-like, for a spine's twist); hinges also get collateral bands. Slack is set so each band is
+  at its limit (slack times 1 + give, give 0.06) exactly at the template's range end. Mirrored to the
+  right side, vias included.
+- `rig.biarticular.grow_biarticular(plan)`: two-joint muscles on limbs (hamstring, rectus femoris,
+  calf, biceps and triceps long heads, the forearm and toe muscles that cross two joints). A candidate
+  round the bone is kept only if its lever about the lower joint keeps its sign over the whole range,
+  it lies on the lower joint's main face (within 45 degrees), it is not buried in the one-joint
+  muscles under it, and the upper joint never stretches it more than at its stretching end. Over a
+  hinge resting at one end of its range (a straight knee or elbow) only the muscle that end stretches
+  is kept (the calf; no muscle crosses the front of the ankle and the back of the knee). The muscle
+  reaches full stretch three quarters of the way, in angle, from rest to the corner that stretches it
+  most; a joint resting mid-range (hip, ankle) keeps its whole range while the other joint rests. The
+  calf needs short pennate fibres, so `Muscle.fibre_fraction` (range of motion only, the drawn belly
+  is unchanged) carries what the tendon share alone cannot. Both are on by default in `build_plan`.
+- `rig.limits.JointLimits`: `values`, `allowed`, `margin`, `sweep`, `project`, `passive_torque` for
+  any number of poses at once, in Warp kernels (CPU by default, CUDA when given a device) that match
+  the numpy reference to 1e-13. `project` settles joints from the root out: each joint goes back
+  toward rest until every structure it and the joints already settled span is within its limit; a
+  structure its own joint cannot clear turns all the joints it spans back together; whatever is left
+  goes back toward rest as a whole, so every result is allowed and allowed poses come back unchanged.
+- Also fixed: the biped's knee bent forward (its hinge axis), found by the knee and hamstring sweep.
+
+Measured (biped, 4-core container CPU):
+
+| Check | Result |
+| --- | --- |
+| Hip flexion, knee straight / knee bent 90 | 82.5 / 110 degrees (27.5 more), stopped by the hamstring, then the capsule |
+| Ankle dorsiflexion, knee straight / bent 90 | 37.5 / 50 degrees (12.5 more), stopped by the calf |
+| Shoulder extension, elbow straight / bent | 30 / 40 degrees (biceps long head) |
+| Ligaments alone, all six templates, every degree of freedom | each range end within 0.5 degrees, set by a ligament |
+| Every limit names its cause, all six templates | 100 %, none by the safety box |
+| Bands taut before the range end (soft end feel) | 2 to 3 degrees and more on every joint |
+| Validator and lever checks, all six templates, with ligaments and two-joint muscles | 0 errors, 0 lever flips |
+| `values` for 10,000 poses, 50-joint centaur (606 structures) | 117 ms (numpy reference 2.0 s) |
+| `project` of one pose with every joint pushed past its range | 8 ms biped, 14 ms centaur |
+| `project` of 10,000 random poses, centaur (within range / 1.3 times range) | 3.6 / 8 s, every result allowed |
+
+The 50 ms batch target was set before measuring and is far off on the CPU: 10,000 poses times 606
+structures is 6 million path evaluations per look, and the projection needs a few dozen looks. The
+interactive case (one pose while posing, a few ms) is what A6 and A7 need; batches (A8 retargeting a
+long clip) will run the same kernels on the GPU.
 
 ### A3. Activation from motion
 

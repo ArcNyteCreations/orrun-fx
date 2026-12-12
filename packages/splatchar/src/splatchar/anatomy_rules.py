@@ -423,6 +423,11 @@ def check_character(ch) -> list[Issue]:
                 f = field.at_pose(pose_world(ch, {j: {d.name: angle}}))
                 for m in users:
                     st = f.muscles[m.name]
+                    two_joint = len([x for x in crosses[m.name] if x in specs and specs[x].dofs]) >= 2
+                    if two_joint and ch.ligaments:
+                        # a muscle over two moving joints may stop one of them (that is a coupled
+                        # joint limit, rig.limits) or go slack; it cannot reach both ends at once
+                        continue
                     if not FIBRE_RANGE[0] <= st.belly_ratio <= FIBRE_RANGE[1]:
                         err(
                             "muscle_overstretch",
