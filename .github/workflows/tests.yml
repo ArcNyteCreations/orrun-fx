@@ -367,7 +367,7 @@ jobs:
     # every finished tests run also wakes it (watchdog, retries, flaky quarantine, the ci-broken issue).
     # A dispatch, not workflow_run (tests/cloud/test_runner_security.py). Fork PRs get a read-only token.
     name: wake the CI doctor
-    needs: [where, test, test-windows, zozo, blender, audio]
+    needs: [where, test, test-windows, zozo, blender, audio, native-core]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
