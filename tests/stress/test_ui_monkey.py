@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "groom"])
+                   "wedge", "save", "solid", "groom"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -420,6 +420,13 @@ def a_window(r, w):
             w.set_shelf_visible(not w.shelf_visible())
     elif op == "shading":  # Solid, Lit (film look) or Debug
         w.shading_buttons[r.choice(list(w.shading_buttons))].click()
+    elif op == "solid":  # Solid's lighting, matcap, cavity and outline, from the header arrow's menu
+        from orrunfx.app import matcap as MC
+
+        w.set_solid(**r.choice([{"light": r.choice(["studio", "matcap", "flat"])},
+                                {"light": "matcap", "matcap": r.choice(MC.NAMES)},
+                                {"cavity": r.random() < 0.5}, {"outline": r.random() < 0.5},
+                                {"tint": r.random() < 0.5}]))
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area

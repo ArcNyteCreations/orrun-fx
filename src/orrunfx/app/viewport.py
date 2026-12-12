@@ -141,6 +141,15 @@ class ViewportControls:
         # how the scene is shaded (Z pie, header buttons): lit (film look), solid (fast studio light) or debug
         self.shading = "lit"
         self.film = None
+        # Solid mode's options, as Blender's Solid popover has them: lighting (studio, matcap or flat), which
+        # matcap, matcap tinted by the object's colour or not, cavity (ridges and valleys) and outline
+        self.solid_light = "studio"
+        self.matcap = "Clay"
+        self.matcap_tint = False
+        self.cavity = False
+        self.cavity_ridge = 1.0
+        self.cavity_valley = 1.0
+        self.outline = False
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
         self.overlay_templates: list = []
@@ -158,6 +167,45 @@ class ViewportControls:
         if mode == "lit" and getattr(self, "ready", False) and self.film is None:
             mode = "solid"  # no float render targets on this GPU
         self.shading = mode
+        self.update()
+
+    SOLID_LIGHTS = ("studio", "matcap", "flat")
+
+    def solid_shade(self, normals, lo: float, hi: float) -> np.ndarray:
+        """Brightness for world-space face normals in the software views: the studio light, or in Solid's
+        MatCap and Flat lighting the matcap's brightness (this view keeps object colours) or none at all."""
+        n = np.atleast_2d(np.asarray(normals, float))
+        light = self.solid_light if self.shading == "solid" else "studio"
+        if light == "flat":
+            return np.ones(len(n))
+        if light == "matcap":
+            from . import matcap as MC
+
+            f, r, u = self.camera.basis()
+            nv = np.stack([n @ r, n @ u, -(n @ f)], -1)
+            rgb = MC.lookup(self.matcap, nv)
+            return np.clip((rgb @ np.array([0.2126, 0.7152, 0.0722])) * 1.6, 0.05, 1.4)
+        return lo + (hi - lo) * np.clip(n @ _LIGHT, 0, 1)
+
+    def set_solid(self, light: str | None = None, matcap: str | None = None, tint: bool | None = None,
+                  cavity: bool | None = None, outline: bool | None = None) -> None:
+        """Change Solid mode's options (any left as None stay as they are)."""
+        from . import matcap as MC
+
+        if light is not None:
+            if light not in self.SOLID_LIGHTS:
+                raise ValueError(f"unknown solid lighting {light!r}")
+            self.solid_light = light
+        if matcap is not None:
+            if matcap not in MC.MATCAPS:
+                raise ValueError(f"unknown matcap {matcap!r}")
+            self.matcap = matcap
+        if tint is not None:
+            self.matcap_tint = bool(tint)
+        if cavity is not None:
+            self.cavity = bool(cavity)
+        if outline is not None:
+            self.outline = bool(outline)
         self.update()
 
     # -- views: one, or two side by side in Compare ------------------------------------------
@@ -742,7 +790,7 @@ class Viewport(ViewportControls, QWidget):
             centre = (a + b + cc) / 3
             flip = np.einsum("ij,ij->i", nn, eye - centre) < 0
             nn[flip] *= -1
-            shade = 0.35 + 0.65 * np.clip(nn @ _LIGHT, 0, 1)
+            shade = self.solid_shade(nn, 0.35, 1.0)
             depth = (centre - eye) @ fwd
             visible = (z[tris] > 0.01).all(1)
             for panel, fabric, ids in c["panels"]:
@@ -762,14 +810,14 @@ class Viewport(ViewportControls, QWidget):
                 facing = np.einsum("ij,ij->i", n, eye - centre) > 0
                 front = facing & (z[tris] > 0.01).all(1)
                 nn = n[front] / np.maximum(np.linalg.norm(n[front], axis=1, keepdims=True), 1e-12)
-                shade = (0.35 + 0.65 * np.clip(nn @ _LIGHT, 0, 1)) * (0.5 if ghost else 1.0)
+                shade = self.solid_shade(nn, 0.35, 1.0) * (0.5 if ghost else 1.0)
                 depth = (centre[front] - eye) @ fwd
                 for t, s_, d in zip(tris[front], shade, depth, strict=True):
                     items.append((d, 2, (xy[t], s_, name == self.selected)))
             if "surfels" in what and c.get("surfels"):
                 sf = c["surfels"]
                 xy, z = self.camera.project(sf["centres"], w, h)
-                lit = 0.45 + 0.55 * np.clip(sf["normals"] @ _LIGHT, 0, 1)
+                lit = self.solid_shade(sf["normals"], 0.45, 1.0)
                 for i in range(len(xy)):
                     items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), sf["albedo"][i] * lit[i])))
         fluid_hidden = self.scene is not None and any(f.name in self.hidden for f in self.scene.fluids)
@@ -908,8 +956,8 @@ class Viewport(ViewportControls, QWidget):
             centre = world[list(idx)].mean(0)
             if np.dot(n, eye - centre) <= 0:
                 continue
-            shade = 0.45 + 0.55 * max(0.0, float(n @ _LIGHT))
-            col = QColor.fromRgbF(base.redF() * shade, base.greenF() * shade, base.blueF() * shade, 1.0)
+            shade = float(self.solid_shade(n, 0.45, 1.0)[0])
+            col = QColor.fromRgbF(*(min(1.0, c * shade) for c in (base.redF(), base.greenF(), base.blueF())), 1.0)
             p.setBrush(QBrush(col))
             edge = QColor(TOKENS["active"]) if selected else QColor(0, 0, 0, 90)
             p.setPen(QPen(edge, 2.0 if selected else 1.0))

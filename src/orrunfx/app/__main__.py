@@ -41,6 +41,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--then-start", action="store_true", help="with --components: open the app too, setup on top")
     p.add_argument("--install-components", metavar="IDS", help='"required", "all" or ids joined by commas')
     p.add_argument("--report", metavar="PATH", help="where --install-components writes its JSON report")
+    p.add_argument("--shading", metavar="MODE",
+                   help='start in this viewport shading: solid, lit, debug or "matcap[:NAME]" (Solid with a matcap, '
+                        'cavity and outline: what the AI judges and test captures use)')
     p.add_argument("--zozo-check", metavar="PATH", help=argparse.SUPPRESS)
     return p.parse_args(argv)
 
@@ -318,6 +321,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # layouts, shading, recent scenes and the start screen choice are kept between sessions
     w = MainWindow(settings=QSettings("orrun-fx", "orrun-fx"))
+    from . import errors
+
+    errors.install(w)  # every uncaught error: a toast with Details, and the rotating log
     if args.scene:
         w.open_path(args.scene)
     else:
@@ -327,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
             w.start_agent_link()  # Claude or Hermes, through orrunfx-mcp, now edit what the artist sees
         except OSError as e:  # no local socket: the app still works, agents get a headless scene
             print(f"agent link not started: {e}", file=sys.stderr)
+    if args.shading:
+        apply_shading(w, args.shading)
     w.show()
     start = None
     if not args.scene and not args.components:
@@ -336,6 +344,22 @@ def main(argv: list[str] | None = None) -> int:
     elif start is None:
         offer_first_run(w)  # with the start screen up, its "This PC" card offers setup instead of a second window
     return app.exec()
+
+
+def apply_shading(w, spec: str) -> None:
+    """--shading: "solid", "lit", "debug", or "matcap[:Name]" = Solid, that matcap (Clay), cavity and outline."""
+    from . import matcap as MC
+
+    mode, _, name = spec.partition(":")
+    if mode == "matcap":
+        name = name or MC.DEFAULT
+        if name not in MC.MATCAPS:
+            raise SystemExit(f"--shading: unknown matcap {name!r}; choose from {', '.join(MC.NAMES)}")
+        w.set_solid(light="matcap", matcap=name, cavity=True, outline=True)
+    elif mode in ("solid", "lit", "debug"):
+        w.set_shading(mode)
+    else:
+        raise SystemExit(f"--shading: {spec!r} is not solid, lit, debug or matcap[:NAME]")
 
 
 if __name__ == "__main__":

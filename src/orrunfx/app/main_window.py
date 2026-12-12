@@ -53,6 +53,7 @@ from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..gas.presets import PYRO_PRESETS
+from . import matcap as MC
 from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
@@ -523,6 +524,8 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(self.viewport.shading == key)
             a.setToolTip(tip)
+        sh.addSeparator()
+        self._fill_solid_menu(sh.addMenu(icon("shading_solid"), "Solid Options"))
         ov = m.addMenu(icon("overlay"), "Overlays")
         for key, icon_name, label in DISPLAY:
             a = ov.addAction(icon(icon_name), label)
@@ -1193,6 +1196,10 @@ class MainWindow(QMainWindow):
             buttons.append(b)
             self.shading_buttons[key] = b
         self.shading_buttons[self.viewport.shading].setChecked(True)
+        # Blender's little arrow beside the shading buttons: Solid's lighting, matcap, cavity and outline
+        self.solid_btn = icon_button("tria_down", "Solid options: Studio, MatCap or Flat light, cavity, outline",
+                                     lambda: self.solid_menu().popup(QCursor.pos()))
+        buttons.append(self.solid_btn)
         self.shading_row = hd.add(join(buttons))
         hd.lay.addSpacing(6)
         self.view_more = self._overflow_button(hd, "More viewport options", self._viewport_more_menu)
@@ -2047,6 +2054,75 @@ class MainWindow(QMainWindow):
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in SHADINGS)[mode]} shading", 2000)
 
+    # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
+    SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
+                    ("matcap", "MatCap", "A lit sphere picture: form reads the same from every angle"),
+                    ("flat", "Flat", "Each object's colour with no light: shapes as silhouettes"))
+
+    def solid_menu(self) -> QMenu:
+        m = QMenu(self)
+        self._fill_solid_menu(m)
+        return m
+
+    def _fill_solid_menu(self, m: QMenu) -> None:
+        from PySide6.QtGui import QIcon, QPixmap
+
+        v = self.viewport
+        m.addSection("Lighting")
+        for key, label, tip in self.SOLID_LIGHTS:
+            a = m.addAction(label, lambda k=key: self.set_solid(light=k))
+            a.setCheckable(True)
+            a.setChecked(v.solid_light == key)
+            a.setToolTip(tip)
+        mc = m.addMenu("Choose MatCap")
+        mc.setToolTipsVisible(True)
+        for name in MC.NAMES:
+            a = mc.addAction(QIcon(QPixmap.fromImage(MC.qimage(name, 48))), name,
+                             lambda n=name: self.set_solid(light="matcap", matcap=n))
+            a.setCheckable(True)
+            a.setChecked(v.matcap == name)
+            a.setToolTip(MC.MATCAPS[name].tip)
+        mc.setStyleSheet("QMenu { icon-size: 32px; }")
+        a = m.addAction("Tint MatCap by Object Colour", lambda: self.set_solid(tint=not v.matcap_tint))
+        a.setCheckable(True)
+        a.setChecked(v.matcap_tint)
+        m.addSection("Options")
+        fx = getattr(v, "solid_fx", True) is not None  # the software view draws neither
+        for key, label, tip in (("cavity", "Cavity", "Ridges and hard edges lighter, creases darker"),
+                                ("outline", "Outline", "A dark line around each object")):
+            a = m.addAction(label, lambda k=key: self.set_solid(**{k: not getattr(v, k)}))
+            a.setCheckable(True)
+            a.setChecked(getattr(v, key))
+            a.setEnabled(fx)
+            a.setToolTip(tip if fx else f"{tip} (needs the GPU viewport)")
+        m.setToolTipsVisible(True)
+
+    def set_solid(self, **kw) -> None:
+        """Change Solid's options; picking any of them shows Solid shading, as it only applies there."""
+        v = self.viewport
+        v.set_solid(**kw)
+        if v.shading != "solid":
+            self.set_shading("solid")
+        if self.settings is not None:
+            for key, val in (("light", v.solid_light), ("matcap", v.matcap), ("tint", v.matcap_tint),
+                             ("cavity", v.cavity), ("outline", v.outline)):
+                self.settings.setValue(f"viewport/solid_{key}", val)
+        light = {k: lab for k, lab, _ in self.SOLID_LIGHTS}[v.solid_light]
+        extra = [x for x, on in (("cavity", v.cavity), ("outline", v.outline)) if on]
+        self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
+                    + (f", {' and '.join(extra)}" if extra else ""), 2000)
+
+    def _restore_solid(self, s) -> None:
+        def flag(key, default):
+            val = s.value(f"viewport/solid_{key}", default)
+            return val in (True, "true", "1", 1) if not isinstance(val, bool) else val
+
+        light = s.value("viewport/solid_light", "studio")
+        name = s.value("viewport/solid_matcap", MC.DEFAULT)
+        self.viewport.set_solid(light=light if light in self.viewport.SOLID_LIGHTS else "studio",
+                                matcap=name if name in MC.MATCAPS else MC.DEFAULT, tint=flag("tint", False),
+                                cavity=flag("cavity", False), outline=flag("outline", False))
+
     def shading_menu(self) -> QMenu:
         """Z over the viewport: the shading choice at the mouse, as Blender's pie offers it."""
         m = QMenu(self)
@@ -2056,6 +2132,8 @@ class MainWindow(QMainWindow):
             a.setChecked(self.viewport.shading == key)
             a.setToolTip(tip)
             a.triggered.connect(lambda _=False, k=key: self.set_shading(k))
+        m.addSeparator()
+        self._fill_solid_menu(m.addMenu(icon("shading_solid"), "Solid Options"))
         return m
 
     def set_display(self, what: str, on: bool) -> None:
@@ -2434,6 +2512,8 @@ class MainWindow(QMainWindow):
     def _restore_settings(self) -> None:
         """Workspace layouts and the last workspace, from the previous session."""
         s = self.settings
+        if s is not None:
+            self._restore_solid(s)
         if s is not None and s.value("viewport/shading") in ("solid", "lit", "debug"):
             self.set_shading(s.value("viewport/shading"))
         if s is None or int(s.value("layout_version", 0) or 0) != LAYOUT_VERSION:
@@ -2509,6 +2589,14 @@ class MainWindow(QMainWindow):
         e += [Entry(f"{label} view", "View", lambda k=key: self.set_view(k)) for key, _, label in VIEWS]
         e += [Entry(f"{label} shading", "View", lambda k=key: self.set_shading(k), "Z", hint=tip)
               for key, _, label, tip in SHADINGS if key != self.viewport.shading]
+        v = self.viewport
+        e += [Entry(f"Solid: {label} lighting", "View", lambda k=key: self.set_solid(light=k), "", hint=tip)
+              for key, label, tip in self.SOLID_LIGHTS if not (v.shading == "solid" and v.solid_light == key)]
+        e += [Entry(f"MatCap: {name}", "View", lambda n=name: self.set_solid(light="matcap", matcap=n))
+              for name in MC.NAMES]
+        e += [Entry(f"Turn cavity {'off' if v.cavity else 'on'}", "View", lambda: self.set_solid(cavity=not v.cavity)),
+              Entry(f"Turn outline {'off' if v.outline else 'on'}", "View",
+                    lambda: self.set_solid(outline=not v.outline))]
         for key, _, label in DISPLAY:
             on = self.display_buttons[key].isChecked()
             e.append(Entry(f"{'Hide' if on else 'Show'} {label.lower()}", "View",

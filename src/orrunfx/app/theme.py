@@ -64,6 +64,7 @@ TOKENS = {
     "vp.bottom": "#303030",  # .back_grad
     "vp.grid": "#474747",  # .grid (#545454 at 50 % over the background)
     "vp.grid.major": "#545454",  # .grid_major
+    "vp.outline": "#0a0a0a",  # Solid outline around objects (Blender's shading.object_outline_color)
     # displayed and template geometry (display / template node flags)
     "geo.display": "#a7b6c9",  # faces of the displayed node
     "geo.wire": "#1f2a36",  # its edges
