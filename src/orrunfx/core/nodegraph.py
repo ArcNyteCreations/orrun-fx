@@ -1089,7 +1089,7 @@ class Graph:
             t = NODE_TYPES[n["type"]]
             d = {"id": k, "type": t.name, "kind": "collider" if t.name == "tank" else
                  {"source": "object"}.get(t.category, t.category),
-                 "title": k if t.category in ("source", "modify", "geometry", "attribute") else t.label, "class": t.cls,
+                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair") else t.label, "class": t.cls,
                  "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
                  "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
                  "multi": [s.name for s in t.inputs if s.multi],
@@ -1324,3 +1324,5 @@ def auto_layout(g: Graph) -> None:
 
 
 from . import geo_nodes  # noqa: E402,F401  (registers the geometry node types)
+
+from ..hair import nodes as _hair_nodes  # noqa: E402,F401  (registers the hair node types)
