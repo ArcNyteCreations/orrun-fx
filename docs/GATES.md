@@ -47,7 +47,7 @@ body and cloth points), `shot/report.json`. Render it in Blender:
     blender -b --factory-startup --python src/orrunfx/gates/pod_crash_render.py -- --shot shot/ --movie
 
 **On the 4090:** the `pod-crash-gate` workflow simulates on CUDA, renders in Cycles and uploads the frames,
-`shot.mp4` and the report (on the PC it copies the frames to `C:\orrun_data\renders\pod_crash_gate`, and only the movie and previews to `NewBeginnings\orrun_renders\pod_crash_gate`, since big data stays out of OneDrive).
+`shot.mp4` and the report. By default it renders one test frame (36, mid-crash with the fire burning); pass `frames=all` (or a range) for the whole shot and a movie (on the PC it copies the frames to `C:\orrun_data\renders\pod_crash_gate`, and only the movie and previews to `NewBeginnings\orrun_renders\pod_crash_gate`, since big data stays out of OneDrive).
 It prints a contact sheet and key frames into its log as base64 (`python -m orrunfx.gates.contact_sheet`).
 
 **Not covered yet:** the suit cannot push debris back (one-way, baked); the pilot is rigid on the bed (no
