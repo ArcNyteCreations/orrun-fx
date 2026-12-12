@@ -93,11 +93,15 @@ class OrbitCamera:
         d = f + ((x - w * 0.5) / s) * r + ((h * 0.5 - y) / s) * u
         return self.eye(), d / np.linalg.norm(d)
 
+    MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
+
     def frame(self, lo, hi):
         lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+        if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
+            return  # nothing sensible to frame: keep the view
         self.target = (lo + hi) / 2
-        radius = np.linalg.norm(hi - lo) / 2
-        self.distance = radius / math.sin(0.5 * self.fov) * 1.05
+        radius = max(float(np.linalg.norm(hi - lo)) / 2, self.MIN_FRAME_RADIUS)
+        self.distance = radius / math.sin(0.5 * self.fov) * 1.05  # never 0: pan and zoom divide by it
 
 
 class ViewportControls:
