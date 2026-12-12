@@ -560,6 +560,19 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                     base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
                 GL.glUniform3f(self._u(p, "base"), *base)
                 GL.glDrawElements(GL.GL_TRIANGLES, tris.size, GL.GL_UNSIGNED_INT, None)
+            for fpts, ftris, rgb in c.get("fasteners", ()):  # rivets, grommets, studs, spikes riding on it
+                if not len(ftris):
+                    continue
+                fpts = np.ascontiguousarray(fpts, np.float32)
+                for loc, data in ((0, fpts), (1, np.ascontiguousarray(CV.vertex_normals(fpts, ftris), np.float32))):
+                    GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
+                    GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
+                ft = np.ascontiguousarray(ftris, np.uint32)
+                GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
+                GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, ft.nbytes, ft, GL.GL_STREAM_DRAW)
+                base = rgb if prog is not None else tuple(min(1.0, x ** (1 / 2.2)) for x in rgb)  # film is linear
+                GL.glUniform3f(self._u(p, "base"), *base)
+                GL.glDrawElements(GL.GL_TRIANGLES, ft.size, GL.GL_UNSIGNED_INT, None)
 
     def _draw_characters(self, vp, eye, light, what, prog=None, surfels=True):
         chars = self.characters()
@@ -705,6 +718,10 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         """Seams of unsimulated garments, as in the 2D window: both edges in the seam's colour and thread
         lines between them (red when twisted), faint where the body hides them."""
         for c in self.cloth().values():
+            for line, rgb, _dia in c.get("stitches", ()):  # visible stitching rides on the cloth, start or simulated
+                if len(line) > 1:
+                    col = tuple(min(1.0, x ** (1 / 2.2)) for x in rgb)
+                    self._thick(np.stack([line[:-1], line[1:]], 1).reshape(-1, 3), (*col, 1.0), 2.0)
             for sm in c.get("seams", ()):
                 r, g, b = QColor(ClothV.SEAM_COLOURS[sm["index"] % len(ClothV.SEAM_COLOURS)]).getRgbF()[:3]
                 edges = np.concatenate([np.stack([e[:-1], e[1:]], 1).reshape(-1, 3) for e in (sm["a"], sm["b"])])

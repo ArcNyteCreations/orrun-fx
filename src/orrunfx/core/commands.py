@@ -1671,7 +1671,8 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
-    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points"))(getattr(Engine, _name)))
+    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points",
+                                                   "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",

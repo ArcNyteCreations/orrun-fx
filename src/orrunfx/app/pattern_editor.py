@@ -41,6 +41,8 @@ TOOLS = (
     ("hole", "mod_mask", "Hole", "H", "Hole: click inside a panel"),
     ("notch", "snap_midpoint", "Notch", "N", "Notch: click an edge to mark it"),
     ("line", "mod_simpledeform", "Internal Line", "L", "Internal line: drag across a panel (a fold line)"),
+    ("fastener", "radiobut_on", "Fastener", "B",
+     "Fastener: click a panel to put on a rivet, grommet, stud or spike (pick the style in the bar); drag one to move it"),
 )  # fmt: skip
 TOOL_IDS = tuple(t[0] for t in TOOLS)
 
@@ -53,6 +55,16 @@ SNAP_PX = 9.0  # how close a dragged point must come to a corner to snap onto it
 def fabric_colour(material: str) -> QColor:
     """A steady, muted fill colour per fabric, so panels of one fabric match at a glance."""
     return QColor.fromRgbF(*fabric_rgb(material))
+
+
+def fastener_radius(f) -> float:
+    """A fastener's drawn radius in metres (its style's, or its own diameter)."""
+    from ..cloth.stitching import fastener_style
+
+    try:
+        return fastener_style(f).diameter / 2
+    except ValueError:
+        return 0.004
 
 
 def _seg_dist(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
@@ -85,6 +97,8 @@ class PatternEditor(QWidget):
         self.snap_mark = None  # ("point" | "grid", window position) of the last snap, drawn while dragging
         self.selected_edge: tuple[str, int] | None = None
         self.selected_seam: int | None = None
+        self.selected_fastener: str | None = None
+        self.fastener_style = "brass_rivet"  # what the Fastener tool puts on (cloth.stitching.FASTENER_STYLES)
         self.hover: dict | None = None
         self.show_edge_numbers = True
         self._drag: dict | None = None
@@ -232,6 +246,14 @@ class PatternEditor(QWidget):
             return None
         q = self.to_pattern(pos)
         tol = PICK_PX / self.scale
+        if self.tool in ("select", "fastener"):
+            lay = self._layouts
+            for f in reversed(g.fasteners):
+                if f.panel in lay:
+                    c = np.array([f.u, f.v]) + np.asarray(lay[f.panel], float)
+                    r = max(fastener_radius(f), tol)
+                    if np.linalg.norm(c - q) < r:
+                        return {"kind": "fastener", "fastener": f.name, "panel": f.panel}
         if self.tool in ("points", "curve"):
             for p in reversed(g.panels):
                 for e, c in self._curves(p).items():
@@ -305,7 +327,22 @@ class PatternEditor(QWidget):
         if g is None:
             self.message.emit("No garment yet: draw a panel with Rectangle, Ellipse or Polygon to start one")
             return
-        if t == "select":
+        if t in ("select", "fastener") and hit and hit["kind"] == "fastener":
+            self._select(hit, e.modifiers())
+            f = next(f for f in g.fasteners if f.name == hit["fastener"])
+            self._drag = {"kind": "fastener", "fastener": f.name, "panel": f.panel, "start": q, "delta": np.zeros(2),
+                          "lead": np.array([f.u, f.v]) + np.asarray(self._layouts[f.panel], float), "moved": False}  # fmt: skip
+        elif t == "fastener":
+            if hit and "panel" in hit:
+                from ..cloth.stitching import FASTENER_STYLES
+
+                st = FASTENER_STYLES.get(self.fastener_style) or FASTENER_STYLES["brass_rivet"]
+                uv = self._snap(q, e.modifiers()) - np.asarray(self._layouts[hit["panel"]], float)
+                self._send("add_fastener", garment=g.name, panel=hit["panel"], at=[round(float(x), 5) for x in uv],
+                           kind=st.kind, style=st.name)  # fmt: skip
+            else:
+                self.message.emit("Fastener: click inside a panel")
+        elif t == "select":
             self._select(hit, e.modifiers())
             if hit and hit["kind"] in ("panel", "edge"):
                 self._drag = {"kind": "panel", "panel": hit["panel"], "start": q, "delta": np.zeros(2), "moved": False}
@@ -396,6 +433,9 @@ class PatternEditor(QWidget):
             return
         if d["kind"] == "draw":
             d["end"] = self._snap(q, e.modifiers())
+        elif d["kind"] == "fastener":
+            d["delta"] = self._snap(d["lead"] + (q - d["start"]), e.modifiers()) - d["lead"]
+            d["moved"] = d["moved"] or float(np.linalg.norm(q - d["start"])) * self.scale > 2.0
         elif d["kind"] == "points":
             raw = d["lead"] + (q - d["start"])
             exclude = {(d["panel"], i) for i in d["points"]}
@@ -468,6 +508,9 @@ class PatternEditor(QWidget):
         elif d["kind"] == "panel":
             p = self._panel(d["panel"])
             self._send("set_panel", garment=g.name, panel=p.name, layout=r4(np.asarray(self._layouts[p.name]) + d["delta"]))
+        elif d["kind"] == "fastener":
+            uv = d["lead"] + d["delta"] - np.asarray(self._layouts[d["panel"]], float)
+            self._send("set_fastener", garment=g.name, name=d["fastener"], at=r4(uv))
         elif d["kind"] == "points":
             self._send("move_pattern_points", garment=g.name, panel=d["panel"], points=d["points"], offset=r4(d["delta"]))
         elif d["kind"] == "handle":
@@ -526,7 +569,7 @@ class PatternEditor(QWidget):
             if e.text().upper() == key and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
                 self.set_tool(tid)
                 return
-        if k == Qt.Key_Home:
+        if k == Qt.Key_Home or (k == Qt.Key_F and not e.modifiers() & Qt.ShiftModifier):  # F frames, as everywhere
             self.auto_frame = True
             self.frame_all()
         elif k in (Qt.Key_Return, Qt.Key_Enter) and self.tool == "polygon":
@@ -538,7 +581,7 @@ class PatternEditor(QWidget):
             self.update()
         elif k in (Qt.Key_Delete, Qt.Key_Backspace, Qt.Key_X) and g is not None:
             self.delete_selected()
-        elif k == Qt.Key_F and g is not None and self.selected_seam is not None:
+        elif k == Qt.Key_F and g is not None and self.selected_seam is not None:  # Shift+F: flip the seam
             self._send("flip_seam", garment=g.name, index=self.selected_seam)
         else:
             super().keyPressEvent(e)
@@ -547,7 +590,10 @@ class PatternEditor(QWidget):
         g = self.current()
         if g is None:
             return
-        if self.tool == "points" and self.selected_panel and len(self.selected_points) == 1:
+        if self.selected_fastener is not None:
+            self._send("remove_fastener", garment=g.name, name=self.selected_fastener)
+            self.selected_fastener = None
+        elif self.tool == "points" and self.selected_panel and len(self.selected_points) == 1:
             self._send("delete_pattern_point", garment=g.name, panel=self.selected_panel, point=self.selected_points[0])
             self.selected_points = []
         elif self.selected_seam is not None:
@@ -569,17 +615,21 @@ class PatternEditor(QWidget):
     def _select(self, hit, modifiers=None) -> None:
         self.selected_edge = None
         self.selected_seam = None
+        self.selected_fastener = None
         if hit is None:
             self._set_panel(None)
             return
         self._set_panel(hit.get("panel"))
+        if hit["kind"] == "fastener":
+            self.selected_fastener = hit["fastener"]
+            self.message.emit(f"{hit['fastener']} on {hit['panel']}: drag to move it, Delete takes it off")
         if hit["kind"] == "edge":
             self.selected_edge = (hit["panel"], hit["edge"])
             if "seam" in hit:
                 self.selected_seam = hit["seam"]
             p = self._panel(hit["panel"])
             L = PT.edge_lengths(p.outline, p.curves)[hit["edge"]]
-            extra = f", sewn by seam {hit['seam']} (Delete removes it, F flips it)" if "seam" in hit else ""
+            extra = f", sewn by seam {hit['seam']} (Delete removes it, Shift+F flips it)" if "seam" in hit else ""
             self.message.emit(f"{hit['panel']} edge {hit['edge']}: {L * 100:.1f} cm{extra}")
 
     def _new_panel_name(self, base: str) -> str:
@@ -659,6 +709,7 @@ class PatternEditor(QWidget):
             for panel in g.panels:
                 self._draw_panel(p, g, panel)
             self._draw_seams(p, g)
+            self._draw_fasteners(p, g)
             if self.tool in ("points", "curve"):
                 for panel in g.panels:
                     self._draw_handles(p, panel)
@@ -796,6 +847,8 @@ class PatternEditor(QWidget):
             p.setPen(QPen(col, 5.0 if sel else 3.2, Qt.SolidLine, Qt.RoundCap))
             p.drawPolyline(self._qpoly(ea))
             p.drawPolyline(self._qpoly(eb))
+            if s.stitch:
+                self._draw_stitches(p, s, (pa, ea), (pb, eb))
             # where each edge starts: the pairing direction (a's start meets b's end when reversed)
             for poly, start in ((ea, True), (eb, not s.reverse)):
                 q = poly[0] if start else poly[-1]
@@ -821,6 +874,83 @@ class PatternEditor(QWidget):
             r = QRectF(sm.x() - 9, sm.y() - 8, 18, 16)
             p.drawRoundedRect(r, 4, 4)
             p.drawText(r, Qt.AlignCenter, str(i))
+
+    def _draw_stitches(self, p: QPainter, seam, *sides) -> None:
+        """The seam's stitching as it will show: dashes of the style's colour, stitch length and thickness,
+        set in from each edge by its inset (a lacing gap shows as cross-ties between the edges)."""
+        from ..cloth.stitching import resolve_stitch
+
+        try:
+            st = resolve_stitch(seam.stitch)
+        except ValueError:
+            return
+        col = QColor.fromRgbF(*[min(1.0, c ** (1 / 2.2)) for c in st.color])  # linear -> screen
+        width = max(1.3, st.diameter * self.scale)
+        inner = []
+        for panel, poly in sides:
+            L = float(np.linalg.norm(np.diff(poly, axis=0), axis=1).sum())
+            if L <= 0:
+                return
+            n = max(2, int(L / st.spacing))
+            t = (np.arange(n) + 0.5) / n
+            pts, ahead = along(poly, t), along(poly, np.minimum(t + 1e-3, 1.0))
+            tang = ahead - pts
+            tang /= np.maximum(np.linalg.norm(tang, axis=1, keepdims=True), 1e-12)
+            sign = 1.0 if PT.polygon_area(panel.outline) > 0 else -1.0
+            inward = sign * np.stack([-tang[:, 1], tang[:, 0]], 1)
+            mid = pts + inward * st.inset
+            inner.append(mid)
+            half = tang * (0.32 * L / n)
+            if st.pattern in ("zigzag", "cross"):
+                half = half + inward * (0.4 * st.inset) * np.where(np.arange(n) % 2, 1, -1)[:, None]
+            p.setPen(QPen(QColor(0, 0, 0, 140), width + 1.6, Qt.SolidLine, Qt.RoundCap))
+            for a, b in zip(mid - half, mid + half, strict=True):
+                p.drawLine(self.to_screen(*a), self.to_screen(*b))
+            p.setPen(QPen(col, width, Qt.SolidLine, Qt.RoundCap))
+            for a, b in zip(mid - half, mid + half, strict=True):
+                p.drawLine(self.to_screen(*a), self.to_screen(*b))
+
+    def _draw_fasteners(self, p: QPainter, g) -> None:
+        from ..cloth.stitching import fastener_style
+
+        for f in g.fasteners:
+            if f.panel not in self._layouts:
+                continue
+            try:
+                st = fastener_style(f)
+            except ValueError:
+                continue
+            c = self.to_screen(*(np.array([f.u, f.v]) + np.asarray(self._layouts[f.panel], float)))
+            r = max(3.5, st.diameter / 2 * self.scale)
+            col = QColor.fromRgbF(*[min(1.0, x ** (1 / 2.2)) for x in st.color])
+            sel = f.name == self.selected_fastener
+            hov = self.hover is not None and self.hover.get("fastener") == f.name
+            panel = self._panel(f.panel)
+            off = not PT._inside(np.array([[f.u, f.v]]), PT.outline_polygon(panel.outline, panel.curves))[0]
+            edge = QColor(TOKENS["active"]) if sel else (QColor("#ffffff") if hov else QColor(0, 0, 0, 200))
+            if off and not sel:  # off its panel's cloth: it will sit on the nearest edge; show it is astray
+                edge = QColor(TOKENS["state.error"])
+            if st.kind == "grommet":
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(edge, max(1.0, r * 0.55) + 2.0))
+                p.drawEllipse(c, r * 0.72, r * 0.72)
+                p.setPen(QPen(col, max(1.0, r * 0.55)))
+                p.drawEllipse(c, r * 0.72, r * 0.72)
+            else:
+                p.setPen(QPen(edge, 2.0 if sel else 1.2))
+                p.setBrush(col)
+                if st.shape == "pyramid":
+                    p.drawRect(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r))
+                else:
+                    p.drawEllipse(c, r, r)
+                p.setBrush(col.lighter(150))
+                p.setPen(Qt.NoPen)
+                p.drawEllipse(c, r * (0.25 if st.kind == "spike" else 0.4), r * (0.25 if st.kind == "spike" else 0.4))
+            if f.to is not None and f.to[0] in self._layouts:  # a rivet joining a second layer: a tie to there
+                t = self.to_screen(*(np.array(f.to[1:]) + np.asarray(self._layouts[f.to[0]], float)))
+                p.setPen(QPen(col, 1.0, Qt.DotLine))
+                p.drawLine(c, t)
+                p.drawEllipse(t, 2.5, 2.5)
 
     def _draw_arrows(self, p: QPainter, poly) -> None:
         """Small chevrons along an edge, pointing the way it runs."""

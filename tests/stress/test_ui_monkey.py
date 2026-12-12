@@ -560,7 +560,7 @@ def a_pattern(r, w):
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -573,7 +573,7 @@ def a_pattern(r, w):
             QTest.mouseDClick(ed, Qt.LeftButton, Qt.NoModifier, a)
         elif op == "key":
             QTest.keyClick(ed, r.choice([Qt.Key_Delete, Qt.Key_Return, Qt.Key_Escape, Qt.Key_F, Qt.Key_Home,
-                                         Qt.Key_W, Qt.Key_R, Qt.Key_S]))
+                                         Qt.Key_W, Qt.Key_R, Qt.Key_S, Qt.Key_B]))
         elif op == "wheel":
             ed.auto_frame = False
             ed.scale = max(20.0, ed.scale * r.choice([0.5, 2.0]))
@@ -582,6 +582,11 @@ def a_pattern(r, w):
             w._set_pattern_fabric()
         elif op == "mirror":
             w._mirror_pattern_panel()
+        elif op == "trims":  # stitch style of a picked seam, fastener style of a picked fastener or the tool
+            w.pattern_stitch.setCurrentIndex(r.randrange(w.pattern_stitch.count()))
+            w._set_pattern_stitch()
+            w.pattern_fastener.setCurrentIndex(r.randrange(w.pattern_fastener.count()))
+            w._set_pattern_fastener()
         elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
             w.pattern_place.setChecked(r.random() < 0.7)
             w._fill_place_menu()

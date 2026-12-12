@@ -148,7 +148,9 @@ KEYMAP: tuple[Key, ...] = (
     K("graph_editor", "V", "Handle Type…", "=", "", status="planned", owner="Animation"),
     # -- the 2D pattern window (Marvelous Designer artists know these jobs, Blender keys for them) ------------
     K("pattern", "Home", "Frame All", "=", "", shadow=True),
-    K("pattern", "F", "Flip Seam", "", "", owner="Cloth", shadow=True),  # review: F means Frame elsewhere
+    K("pattern", "F", "Frame All", "Home", "", shadow=True),
+    K("pattern", "Shift+F", "Flip Seam", "", "", owner="Cloth"),
+    K("pattern", "B", "Fastener Tool", "", "", owner="Cloth"),
     K("pattern", "X", "Delete", "=", "", owner="Cloth", shadow=True),
     K("pattern", "Del", "Delete", "=", "", owner="Cloth", shadow=True),
     K("pattern", "Backspace", "Delete", "", "", owner="Cloth"),
@@ -163,7 +165,6 @@ KEYMAP: tuple[Key, ...] = (
 
 # Known issues the design review found; each has an owner and is checked off by removing it.
 REVIEW_NOTES = {
-    ("pattern", "F"): "F frames in every other editor; move Flip Seam to Shift+F or the seam's menu (Cloth thread).",
     ("window", "Home"): "Home resets the simulation here but frames all in every editor; move Reset to "
                         "Shift+Home (Blender has no reset key; Houdini uses the Restart button).",
 }

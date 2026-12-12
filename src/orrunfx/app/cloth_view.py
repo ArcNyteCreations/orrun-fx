@@ -7,7 +7,8 @@ every edit in the 2D pattern window shows in 3D at once; once simulated it shows
 Straps show once simulated.
 
 Each entry: {"points": (P, 3) f4, "triangles": (T, 3) i4, "panels": [(panel name, fabric, triangle ids)],
-"kind": "garment" | "strap", "simulated": bool}.
+"kind": "garment" | "strap", "simulated": bool, "seams", "stitches": [(polyline, rgb, diameter)],
+"fasteners": [(points, triangles, rgb)]}.
 """
 
 from __future__ import annotations
@@ -45,7 +46,37 @@ def _rest(key: str):
     from ..scene.scene import garment_from_dict
 
     g = garment_from_dict(json.loads(key))
-    return build_garment(g.panels, g.seams, g.resolution, g.tacks)
+    return build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+
+
+@lru_cache(maxsize=16)
+def _trims(key: str):
+    from ..cloth.stitching import garment_trims
+    from ..scene.scene import garment_from_dict
+
+    return garment_trims(garment_from_dict(json.loads(key)), _rest(key))
+
+
+def _key(g) -> str:
+    return json.dumps(asdict(g), sort_keys=True, default=list)
+
+
+def trims(g, points) -> tuple[list, list]:
+    """A garment's stitches [(polyline (n, 3), linear rgb, diameter m)] and fasteners [(points, triangles,
+    linear rgb)] riding on cloth ``points`` (its mesh, start or simulated). ([], []) when it has none."""
+    from ..cloth.stitching import has_trims
+
+    if not has_trims(g):
+        return [], []
+    try:
+        tr = _trims(_key(g))
+        x = np.asarray(points, float)
+        stitches = [(c.astype(np.float32), r.style.color, r.style.diameter) for c, r in zip(tr.curves(x), tr.runs, strict=True)]
+        fasteners = [(v.astype(np.float32), np.asarray(f, np.int32), fp.style.color)
+                     for (v, f), fp in zip(tr.meshes(x), tr.fasteners, strict=True)]  # fmt: skip
+        return stitches, fasteners
+    except Exception:  # noqa: BLE001 - trims that cannot be placed (mesh out of step) are not drawn
+        return [], []
 
 SEAM_COLOURS = ("#ffb347", "#5fd4b4", "#f59ac8", "#7fb2ff", "#c9e265", "#ff7f6e", "#b78cff", "#4cd2e6",
                 "#ffd94d", "#9be3a7", "#ff9fd0", "#9fb4ff")  # fmt: skip  # seam i, the same in 2D and 3D
@@ -75,7 +106,7 @@ def seam_lines(g, rest) -> list[dict]:
 def garment_mesh(g):
     """A garment's start mesh (cached by its pattern), or None if it does not mesh."""
     try:
-        return _rest(json.dumps(asdict(g), sort_keys=True, default=list))
+        return _rest(_key(g))
     except Exception:  # noqa: BLE001 - a garment that fails to mesh draws nothing (its edit was refused)
         return None
 
@@ -107,8 +138,9 @@ def gather(engine) -> dict[str, dict]:
         else:
             panels.append(("", g.panels[0].material if g.panels else "cotton", np.arange(len(tris))))
         seams = seam_lines(g, rest) if rest is not None and not simulated else []
+        stitches, fasteners = trims(g, pts) if rest is not None and len(pts) == len(rest.positions) else ([], [])
         out[g.name] = {"points": pts, "triangles": tris, "panels": panels, "kind": "garment", "simulated": simulated,
-                       "seams": seams}  # fmt: skip
+                       "seams": seams, "stitches": stitches, "fasteners": fasteners}  # fmt: skip
     if solver is not None:
         for s in scene.straps:
             try:
