@@ -28,6 +28,7 @@ from ..audio.commands import (
     AudioCommands,
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
+from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
 from ..cloth import materials
@@ -255,7 +256,7 @@ def _validate_box(kind: str, values: dict) -> None:
         raise CommandError(f"hi {list(hi)} must be above lo {list(lo)} on every axis")
 
 
-class Engine(SoundCommands, AudioCommands, CharacterCommands, VisionCommands, HealthCommands):
+class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, VisionCommands, HealthCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -1660,6 +1661,9 @@ def _check_materials(obj) -> None:
 for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
               *VISION_COMMANDS, *HEALTH_COMMANDS):
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
+# pattern edits change the scene: all-or-nothing, validated, one undo step each (describe_pattern only reads)
+for _name in PATTERN_COMMANDS:
+    setattr(Engine, _name, _guarded(mutates=_name != "describe_pattern")(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
@@ -1671,6 +1675,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status",
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
+    *PATTERN_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "destruction_sound",
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
