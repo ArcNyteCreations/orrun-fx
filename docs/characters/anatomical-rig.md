@@ -314,6 +314,19 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
     the timeline and on the Dope Sheet and Curves rows (amber = near the limit, red = past it), and the
     ghost of that limb tints the same way. Hovering says it simply: "arm swings 40 % faster than this
     character can"; a one-click fix offers to stretch the timing or ease the key, never forced.
+  - *Speed limits are measured, not guessed (Tora 2026-12-12).* The speed and strength model is
+    calibrated against real motion: open, permissively licensed mocap and sports-science data
+    (sprints, punches, throws, jumps; no AMASS or other non-commercial sets), plus video of real
+    animals for quadrupeds, birds and insects. A held-out test set checks it: real recorded motion
+    must come out clean (no false alarms) and the same motion played faster must be flagged. Each
+    character can be re-calibrated from its own reference motion (mocap or approved shots), so the
+    limits fit that performer, not an average.
+  - *Aliens and invented creatures*: nobody knows how fast they are, so their muscles have a
+    **physiology** setting (fibre speed, strength per size, endurance) with presets (human, big cat,
+    insect, bird, cartoon, "unknown"). "Unknown" turns speed warnings off and keeps only reach
+    (bones and ligaments still exist), or the director picks a preset or sets "twice as fast as a
+    big cat". Approving a shot can teach the creature its limits: marking flagged frames "this is
+    how fast it moves" raises that creature's limits so the warning stops for later shots.
   - *Settings*: warnings on, quiet (marks only) or off per shot, a style slider from realistic to
     cartoon (cartoon widens what counts as allowed, so stylised motion is not nagged), and limits
     scale with the character (a big brute is strong and slow, a small creature quick and light).
@@ -338,6 +351,10 @@ Gate A7:
 | Reach warning while dragging a control (colour plus cone), full human | < 2 ms extra per update |
 | Speed and strength check of a 240-frame shot, 50-joint character, CPU | < 200 ms, re-run on each key edit |
 | Too-fast test: a punch keyed in 2 frames versus 8 frames | 2-frame flagged red with a named muscle group, 8-frame clean |
+| Speed model on held-out real recorded motion (permissive data): false alarms | < 2 % of frames |
+| Same motion played 1.5x faster: flagged | >= 90 % of its fast moves |
+| "Unknown" physiology: speed warnings | none; reach warnings kept |
+| Teach-from-shot: frames marked as allowed, re-check | 0 warnings on those frames, others unchanged |
 | Warnings name the cause in plain words, with no units an animator has to know | 100 % |
 | Dope Sheet edits are single undo steps | 100 % |
 | USD bake opens in Blender 5.3 with the same skin positions | < 0.1 mm |
