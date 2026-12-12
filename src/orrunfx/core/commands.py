@@ -1351,6 +1351,176 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, CharacterCommands, V
             raise CommandError(str(e)) from None
         return out
 
+    # -- assets (packaged networks, like Houdini Digital Assets) ------------------------------------
+    @_guarded(mutates=True)
+    def create_asset(self, nodes: list[str], name: str, label: str | None = None, help: str = "",
+                     promote: list | None = None, save: bool = True) -> dict:
+        """Package nodes as one reusable asset node and put it in their place, wired the same way. Wires
+        coming in become the asset's inputs, wires going out its outputs. ``promote`` lists inner parameters
+        to show on the asset node ("node.param", or {"param", "name", "label"}); left out, every parameter
+        changed from its default is promoted. Using an existing asset name makes its next version (nodes of the
+        older version keep it). ``save`` also writes it to the asset library to use in other scenes."""
+        from . import assets as AS
+
+        g0 = G.Graph(self.scene.graph)
+        try:
+            tname = AS.type_name(name)
+            version = max(G.NODE_VERSIONS.get(tname, {0: None})) + 1
+            defn, wiring = AS.collapse(g0, nodes, name, label, help, promote, version)
+        except (AS.AssetError, G.GraphError) as e:
+            raise CommandError(str(e)) from None
+        made: list[str] = []
+
+        def change(g):
+            AS.register(defn)
+            g.store_asset(defn)
+            anim, expr = {}, {}
+            for p in defn["params"]:  # keys and expressions on promoted parameters move to the asset node
+                node_id, _, param = p["target"].partition(".")
+                for key, into in (("anim", anim), ("expr", expr)):
+                    for chan, val in g.nodes[node_id].get(key, {}).items():
+                        if chan.split(".")[0] == param:
+                            into[p["name"] + chan[len(param):]] = copy.deepcopy(val)
+            display = g.data.get("display") in nodes
+            for k in nodes:
+                g.remove_node(k)
+            nid = g.add_node(tname, g.unique_id(tname.removeprefix(AS.PREFIX)), pos=wiring["pos"])
+            for key, val in (("anim", anim), ("expr", expr)):
+                if val:
+                    g.nodes[nid][key] = val
+            for src, out, inp in wiring["inputs"]:
+                g.connect(src, out, nid, inp)
+            for out, dst, inp in wiring["outputs"]:
+                g.connect(nid, out, dst, inp)
+            if display:
+                g.set_flag(nid, "display")
+            made.append(nid)
+
+        self._edit(f"create asset {defn['label']}", change)
+        path = error = None
+        if save:
+            try:
+                path = str(AS.save_file(defn))
+            except OSError as e:
+                error = f"not saved to the asset library: {e.strerror or e}"
+        return {"save_error": error, "node": made[0], "type": tname, "version": version, "inputs": [i["name"] for i in defn["inputs"]],
+                "outputs": [o["name"] for o in defn["outputs"]], "params": [p["name"] for p in defn["params"]],
+                "saved": path}
+
+    @_guarded(mutates=True)
+    def explode_asset(self, node: str) -> dict:
+        """Unpack an asset node back into its inner nodes, wired in its place, with the asset node's values
+        set on them: to edit the network, then package it again with create_asset under the same name."""
+        from . import assets as AS
+
+        g0 = G.Graph(self.scene.graph)
+        try:
+            t = g0.type_of(node)
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+        if not AS.is_asset(t.name):
+            raise CommandError(f"{node!r} is a {t.label}, not an asset")
+        defn = copy.deepcopy(g0.data.get("assets", {}).get(t.name, {}).get(str(t.version)))
+        if defn is None:
+            raise CommandError(f"the definition of {t.label} v{t.version} is not stored in this scene")
+        made: dict[str, str] = {}
+
+        def change(g):
+            n = g.nodes[node]
+            base = n["pos"]
+            inner = defn["graph"]
+            cx = sum(m["pos"][0] for m in inner["nodes"].values()) / len(inner["nodes"])
+            cy = sum(m["pos"][1] for m in inner["nodes"].values()) / len(inner["nodes"])
+            for k, m in inner["nodes"].items():
+                nid = g.unique_id(k)
+                g.nodes[nid] = {**copy.deepcopy(m), "pos": [base[0] + m["pos"][0] - cx, base[1] + m["pos"][1] - cy]}
+                made[k] = nid
+            for p in defn["params"]:
+                k, _, param = p["target"].partition(".")
+                m = g.nodes[made[k]]
+                m["params"][param] = copy.deepcopy(n["params"][p["name"]])
+                for key in ("anim", "expr"):
+                    for chan in [c for c in m.get(key, {}) if c.split(".")[0] == param]:
+                        del m[key][chan]
+                    for chan, val in n.get(key, {}).items():
+                        if chan.split(".")[0] == p["name"]:
+                            m.setdefault(key, {})[param + chan[len(p["name"]):]] = copy.deepcopy(val)
+            ins = [e for e in g.links if e["to"] == node]
+            outs = [e for e in g.links if e["from"] == node]
+            display = g.data.get("display") == node
+            for e in inner["links"]:
+                g.links.append({**copy.deepcopy(e), "from": made[e["from"]], "to": made[e["to"]]})
+            g.remove_node(node)
+            by_in = {i["name"]: i for i in defn["inputs"]}
+            for e in ins:
+                for k, sock in by_in[e["in"]]["to"]:
+                    g.connect(e["from"], e["out"], made[k], sock)
+            by_out = {o["name"]: o for o in defn["outputs"]}
+            for e in outs:
+                o = by_out[e["out"]]
+                g.connect(made[o["node"]], o["socket"], e["to"], e["in"])
+            if display:
+                g.set_flag(made[defn["outputs"][0]["node"]], "display")
+
+        self._edit(f"unpack {node}", change)
+        return {"nodes": made}
+
+    @_guarded(mutates=False)
+    def list_assets(self) -> dict:
+        """Assets you can add: those in this scene and session (scene) and the files in the asset library
+        (library, with the folder it reads)."""
+        from . import assets as AS
+
+        scene = [{"type": t, "label": G.NODE_TYPES[t].label, "versions": sorted(v)}
+                 for t, v in G.NODE_VERSIONS.items() if AS.is_asset(t)]
+        return {"scene": scene, "library": AS.library(), "folder": str(AS.library_dir())}
+
+    @_guarded(mutates=False)
+    def describe_asset(self, type: str, version: int | None = None) -> dict:
+        """An asset's definition: label, help, version, inputs, outputs, promoted parameters and the inner
+        network (nodes and wires)."""
+        from . import assets as AS
+
+        try:
+            t = G.node_type(type, version)
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+        if not AS.is_asset(t.name):
+            raise CommandError(f"{type!r} is not an asset")
+        stored = self.scene.graph.get("assets", {}).get(t.name, {}).get(str(t.version))
+        return {**(copy.deepcopy(stored) if stored else {}), "node_type": t.to_dict()}
+
+    @_guarded(mutates=True)
+    def install_asset(self, path: str) -> dict:
+        """Load an asset file (.orrunasset) into this scene so it can be added like any node."""
+        from . import assets as AS
+
+        try:
+            defn = AS.load_file(_path(path))
+            AS.register(defn)
+        except AS.AssetError as e:
+            raise CommandError(str(e)) from None
+        self._edit(f"install {defn['label']}", lambda g: g.store_asset(defn))
+        return {"type": defn["type"], "version": defn["version"], "label": defn["label"]}
+
+    @_guarded(mutates=False)
+    def save_asset(self, type: str, path: str | None = None, version: int | None = None) -> dict:
+        """Write an asset of this scene to a file (default: the asset library) to share or reuse."""
+        from . import assets as AS
+
+        try:
+            t = G.node_type(type, version)
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+        defn = self.scene.graph.get("assets", {}).get(t.name, {}).get(str(t.version))
+        if defn is None:
+            raise CommandError(f"{type!r} v{t.version} is not stored in this scene")
+        try:
+            out = AS.save_file(defn, _path(path) if path else None)
+        except OSError as e:
+            raise CommandError(f"could not save the asset: {e}") from None
+        return {"saved": str(out)}
+
     # -- viewport handles ----------------------------------------------------------------------------
     @_guarded(mutates=False)
     def get_handles(self, node: str, frame: float = 0.0) -> dict:
@@ -1749,6 +1919,7 @@ COMMANDS = [
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
+    "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",

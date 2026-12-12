@@ -93,6 +93,7 @@ TOKENS = {
     "node.filter": "#412b51",  # .nodeclass_filter: solvers
     "node.output": "#3e232a",  # .nodeclass_output
     "node.hair": "#6b4a1f",  # hair and fur nodes (warm brown, like a pelt)
+    "node.asset": "#5a4314",  # assets (packaged networks): warm, like a group node
     "node.field": "#3f5468",  # field modeling nodes (hard-surface shapes; steel blue-grey, apart from hair's brown)
     # node sockets and wires, by data type
     "socket.objects": "#00d6a3",

@@ -29,6 +29,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "nodes": ("describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node", "get_node",
               "set_node_param", "connect", "disconnect", "set_node_layout", "set_node_flag", "get_node_status",
               "get_handles", "move_handle", "upgrade_node"),
+    "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset"),
     "geometry": ("describe_geometry", "get_geometry"),
     "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
