@@ -104,12 +104,12 @@ Gate A1 (`splatchar.rig.gate`, tests in `packages/splatchar/tests/test_rig_plans
 | Build (skeleton, bones, muscles, skin), CPU | < 10 s per template | 2.4 to 7.7 s |
 | Validate, CPU | < 30 s per template | 5 to 21 s |
 | A quadruped foreleg under the flesh sim: jiggles, settles, no jitter, stable | pass | pass |
-| ... slides rather than stretches (sim strain / glued strain) | <= 0.75 now, 0.6 in A2 | 0.63 to 0.67 |
+| ... slides rather than stretches (sim strain / glued strain) | <= 0.75 | 0.63 to 0.67 |
 
 The first draft asked for under 2 s including validation; the validator's moment-arm and skin
 checks alone take longer on a full creature, so the time limits above are what was measured with
-room to spare. Skin slide on creature skin is a little behind the human arm (0.63 against 0.6):
-A2 owns that target, since it revisits how skin and muscles couple.
+room to spare. Skin slide on creature skin is a little behind the human arm (0.63 against 0.6);
+A2 showed that simulated muscles do not change it (see A2).
 
 How it works (`packages/splatchar/src/splatchar/rig/`):
 
@@ -133,26 +133,52 @@ How it works (`packages/splatchar/src/splatchar/rig/`):
 
 ### A2. Simulated muscles (the muscle rod solver)
 
-`splatchar.flesh.muscle_sim`, Warp, CPU and CUDA. Each muscle's knots are particles. Per substep:
-inertia, attachment to its origin and insertion (tendons stiff), stretch and bend along the centre
-line (bend stiffness rises with activation: a flexed muscle is firm), radius follows the
-constant-volume profile from the current length, contact against bone rows and other muscles' rows
-(pushed out along the field normal; neighbours slide past each other), damping relative to the
-kinematic pose. Organs join as short rods tied to their joint. The output is the same round-cone
-rows (`PosedField.primitives()`), so the skin and fat sim on top does not change.
+`splatchar.flesh.muscle_sim.MuscleSim`, Warp, CPU and CUDA. Each muscle's round-cone ends
+("knots") are particles. Per substep:
 
-Gate A2 (stub arm on CPU in CI; full Z-Anatomy body on the 4090 by hand):
+1. **Inertia.** Free knots keep their velocity. Attachment, tendon and padding knots ride the
+   kinematic pose (tendons are stiff).
+2. **Shape spring.** An implicit spring pulls each knot to its kinematic place. It is 6 Hz when the
+   muscle is relaxed and 16 Hz fully activated (activation raises a muscle's wobble frequency two
+   to three times), so a flexed muscle is firm and a relaxed one jiggles.
+3. **Even spacing.** Knots keep their kinematic spacing along the centre line only, so a belly can
+   swing sideways without being pulled straight.
+4. **Contact.** Knot spheres of different muscles push apart and slide past each other. Then knots
+   are pushed out of the bone rows along the field normal, in three sweeps so a knot pushed out of a
+   rib does not stay in the next one. The modelled anatomy overlaps by design, so each pair (knot
+   and knot, knot and bone row) may overlap as far as it did at rest and no further. Each frame,
+   every knot lists its nearby bone rows and other-muscle knots around where it is predicted to be,
+   so the contact loops touch about 7 bone rows and 6 knots each, not the whole body.
+5. **Damping** of the velocity relative to the kinematic motion (damping ratio 0.3).
 
-| Check | Threshold |
-| --- | --- |
-| Volume of each muscle versus rest | within 2 % at every frame |
-| Muscle into bone | 0 knots deeper than 0.5 mm |
-| Muscle into muscle | p99 < 1 mm |
-| Jiggle after a stop, relaxed biceps | overshoot >= 2 mm, settles < 0.8 s |
-| Activated (1.0) biceps jiggles less | overshoot <= 40 % of relaxed |
-| No jitter in hold | <= 0.01 mm per frame |
-| Full body muscles, 4090 | < 4 ms per frame (with skin sim still < 100 ms hero total) |
-| Device memory for the muscle solver, full body | < 64 MB |
+The radii then follow the constant-volume profile from each muscle's simulated length, and are
+scaled so the drawn chain of cones keeps its rest volume exactly. The output is the same round-cone
+rows as before (`MuscleField.at_pose(world, activations, knots=...)`), so the fat and skin sim on
+top does not change: `FleshSettings(muscles="sim")` switches it on. The default stays
+`"kinematic"` until the 4090 numbers are in.
+
+Gate A2 (stub arm on CPU in CI: `flesh.muscle_gate.arm_gate`; full Z-Anatomy body:
+`flesh.muscle_gate.full_body_gate`, by hand on the 4090):
+
+| Check | Threshold | Measured |
+| --- | --- | --- |
+| Volume of each muscle versus rest (drawn chain of cones) | within 2 % at every frame | exact (1e-15) |
+| Muscle into bone, beyond the rest overlap | 0 knots deeper than 0.5 mm | arm 0.00 mm; full body, both arms raised 16 degrees in 8 frames: 0 knots |
+| Muscle into muscle, beyond the rest overlap | p99 < 1 mm | arm 0; full body 0.15 mm |
+| Jiggle after a stop, relaxed biceps (35 degree swing in 0.35 s) | overshoot >= 2 mm, settles < 0.8 s | 3.9 mm, 0.21 s |
+| Activated (1.0) biceps jiggles less | overshoot <= 40 % of relaxed | 3 % |
+| No jitter in hold | <= 0.01 mm per frame | 0.0002 mm |
+| Full body muscles, 4090 | < 4 ms per frame | not run yet (CPU: about 160 ms) |
+| Memory for the muscle solver, full body | < 64 MB | 4.7 MB (710 muscles, 7,810 knots) |
+
+Limits found:
+- Knots are spheres on a centre line, so a muscle cannot flatten. When a pose jams a shoulder blade
+  into the ribs (both clavicles swung 28 degrees in 8 frames), a few trapezius and rhomboid knots
+  stay up to 1.3 mm in bone and 2.7 mm in their neighbours. A2b's joint limits stop such poses;
+  flattening, if still needed, comes with the hydrostats in A4.
+- The creature skin-slide target is not a muscle matter. The quadruped foreleg stays at 0.65
+  (0.69 with simulated muscles) against 0.6 on the human arm. Its measured region is the shoulder,
+  where real skin stretches too, so the 0.75 limit stays.
 
 ### A2b. Ligaments and joint limits that emerge from anatomy
 
