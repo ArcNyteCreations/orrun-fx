@@ -91,12 +91,21 @@ class Scheduler:
     def step_frame(self) -> None:
         if not self.graphs or self.frame == 0:
             self._run_frame()
-            return
-        if self.graph is None and not self._record():
-            return
-        wp.capture_launch(self.graph)
-        self._advance_clock()
-        self.graph_frames += 1
+        elif self.graph is None and not self._record():
+            pass  # _record stepped the frame directly
+        else:
+            wp.capture_launch(self.graph)
+            self._advance_clock()
+            self.graph_frames += 1
+        self._end_frame()
+
+    def _end_frame(self) -> None:
+        """Host work between frames, never recorded into a graph: solvers put still parts to sleep here
+        (docs/SPARSE_SOLVERS.md). Waking happens inside the frame, on the device."""
+        for s in self.solvers.values():
+            end = getattr(s, "end_frame", None)
+            if end is not None:
+                end(self.frame_dt)
 
     def _record(self) -> bool:
         """Record one frame as a graph. On failure rewind, redo the frame directly and stop using graphs."""

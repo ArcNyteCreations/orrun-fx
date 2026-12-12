@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 class FormatError(ValueError):
@@ -34,8 +34,20 @@ def _v0_to_v1(d: dict) -> dict:
     return d
 
 
+def _v1_to_v2(d: dict) -> dict:
+    """Version 2 lets still parts sleep (settings.sleep, on for new scenes). Older shots keep every part awake,
+    so they replay exactly as they were saved."""
+    st = d.get("settings")
+    if isinstance(st, dict):
+        st.setdefault("sleep", False)
+    elif st is None:
+        d["settings"] = {"sleep": False}
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
+    1: ("sleeping parts off for older shots", _v1_to_v2),
 }
 
 

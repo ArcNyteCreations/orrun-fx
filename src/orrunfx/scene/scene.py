@@ -42,6 +42,9 @@ class Settings:
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
+    # sleep: still parts stop costing time (rigid islands, cloth, hair, sheets) and wake on contact or force
+    # (docs/SPARSE_SOLVERS.md). Off in files saved before format 2, so old shots replay as they were.
+    sleep: bool = True
 
 
 @dataclass
