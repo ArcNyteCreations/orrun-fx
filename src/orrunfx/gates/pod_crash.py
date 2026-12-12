@@ -258,14 +258,25 @@ def check_hull(shot: Shot, a: dict) -> list[tuple[str, bool, str]]:
     inside = (np.abs(lx[:, 0]) < L) & (np.abs(lx[:, 1]) < W) & (lx[:, 2] > -0.05) & (lx[:, 2] < H)
     out.append(("cryo liquid spills out of the broken pod (> 40 %)", len(x) > 0 and (~inside).mean() > 0.4,
                 f"{(~inside).mean() * 100:.0f} % of {len(x)} particles outside the bed's walls" if len(x) else "no liquid"))  # fmt: skip
-    deep, where = 0, []
+    # The liquid is pushed out of each solid where the solid was when they last exchanged forces, so a piece
+    # that moved since (a shard sliding into a puddle) can overlap a few particles for that instant; a
+    # particle the liquid cannot push out stays inside frame after frame. Stuck: inside the same solid in
+    # each of the last three liquid frames (1/8 s).
+    liq = a["liquid"]
+    last = [len(liq) - 1 - k for k in range(3)]
+    deep, stuck, where = 0, 0, []
     for i in range(len(names)):
-        o = outside(a, i, x, q[-1, i])
-        n = int((o < -0.25 * a["spacing"]).sum())
-        if n:
-            deep += n
-            where.append(f"{names[i]} {n} (deepest {-o.min() * 1000:.0f} mm, lowest at z {x[o < -0.25 * a['spacing'], 2].min():.3f})")
-    out.append(("no liquid inside any solid", deep == 0, f"{deep} particles" + (": " + "; ".join(where) if where else "")))
+        ins = []
+        for k in last:
+            xk = liq[k].astype(float)
+            ins.append(outside(a, i, xk, q[min(2 * k, len(q) - 1), i]) < -0.25 * a["spacing"])
+        n_now, n_stuck = int(ins[0].sum()), int(np.logical_and.reduce(ins).sum())
+        if n_now:
+            deep += n_now
+            stuck += n_stuck
+            where.append(f"{names[i]} {n_now} now, {n_stuck} stuck")
+    out.append(("no liquid stuck inside any solid", stuck == 0,
+                f"{stuck} stuck, {deep} overlapping in the last frame" + (": " + "; ".join(where) if where else "")))  # fmt: skip
     rock0, rock1 = q[0, names.index("rock"), :3], q[-1, names.index("rock"), :3]
     out.append(("the pod reaches the rock and the rock stays put (< 20 cm)", float(np.linalg.norm(rock1 - rock0)) < 0.2
                 and any(np.linalg.norm(q[-1, i, :2] - rock0[:2]) < 2.0 for i in hull),
@@ -542,6 +553,7 @@ def run_pilot(shot: Shot, a: dict, workdir: Path, device: str | None = None, log
     seam_dressed = None
     seam_dressed_p95 = 1.0
     seam_p95 = 0.0
+    seam_p95_at = 0.0
     hold_frame = int(round(hold * FPS))
     worst_stretch: dict[str, float] = {}
     worst_pin = 0.0
@@ -575,7 +587,9 @@ def run_pilot(shot: Shot, a: dict, workdir: Path, device: str | None = None, log
             if k == shot_frame0:
                 seam_at_shot = {g.name: cloth.seam_gap(g.name) for g in scene.garments}
             if k >= hold_frame:
-                seam_p95 = max([seam_p95] + [_seam_p95(cloth, g.name) for g in scene.garments])
+                p95 = max([0.0] + [_seam_p95(cloth, g.name) for g in scene.garments])
+                if p95 > seam_p95:
+                    seam_p95, seam_p95_at = p95, k / FPS - hold - tl.shot0
             if k >= shot_frame0 + first * FPS:
                 frames[k - shot_frame0] = {nm: cloth.positions(nm).astype(np.float32).copy() for nm in names}
                 if k >= shot_frame0:
@@ -588,7 +602,7 @@ def run_pilot(shot: Shot, a: dict, workdir: Path, device: str | None = None, log
         sim.close()
     tri = {nm: np.asarray(cloth.objects[nm].get("triangles", np.zeros((0, 3), int))) for nm in names}
     kinds = {nm: cloth.objects[nm]["kind"] for nm in names}
-    data = {"seam_dressed": seam_dressed or {}, "seam_dressed_p95": seam_dressed_p95, "seam_at_shot": seam_at_shot or {}, "seam_p95": seam_p95, "stretch": worst_stretch, "pin": worst_pin}
+    data = {"seam_dressed": seam_dressed or {}, "seam_dressed_p95": seam_dressed_p95, "seam_at_shot": seam_at_shot or {}, "seam_p95": seam_p95, "seam_p95_at": seam_p95_at, "stretch": worst_stretch, "pin": worst_pin}
     return scene, tl, hold, summary, frames, tri, kinds, data
 
 
@@ -650,7 +664,7 @@ def check_pilot(a: dict, tl: Timeline, frames: dict, kinds: dict, data: dict) ->
     # a seam that tears opens along its length, which the 95th percentile shows
     at_shot = data["seam_at_shot"]
     out.append(("seams hold through set-up and crash (95 % of seam points within 1 cm)", data["seam_p95"] < 0.01,
-                f"95th percentile {data['seam_p95'] * 1000:.1f} mm; widest at the shot's start "
+                f"95th percentile {data['seam_p95'] * 1000:.1f} mm at {data.get('seam_p95_at', 0.0):+.2f} s from the shot's start; widest at the start "
                 + ", ".join(f"{k} {v * 1000:.1f} mm" for k, v in at_shot.items())))  # fmt: skip
     s = max(data["stretch"].values()) if data["stretch"] else 1.0
     # 10 %: crash restraints are meant to give a little at impact (belt webbing stretches up to ~10 % under
