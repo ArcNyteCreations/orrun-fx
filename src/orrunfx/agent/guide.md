@@ -15,6 +15,28 @@ you onto the app's scene. So:
   undo it, but it is a surprise). Say what you changed, so they can find it.
 - If a call is refused because the artist paused agents, stop and tell them; don't retry.
 
+## Look at your work
+
+You can see the scene, not only read numbers. Every picture tool saves a PNG and hands you the picture, plus a
+caption with the frame and what is in it. Look after each meaningful change; it catches what numbers hide (a box
+inside another, cloth through a body, a splash that never happens).
+
+- `capture_view()`: exactly what the artist sees in the app: their camera, their frame, their selection.
+- `scene_image(view="persp")`: the scene now, with every object named next to it; views persp, front, side, top.
+- `contact_sheet(frames=24, shots=6)`: runs the simulation forward and shows evenly spaced frames in one grid.
+  The best way to judge motion: does the light box float, does the cloth settle, does the strap hold?
+- `compare_images(before="...", after="...")`: two pictures side by side and the changed pixels lit up. Take a
+  `scene_image` before and after an edit and compare their paths to check the edit did what you meant.
+- `graph_image()`: the node graph, with problems outlined in red.
+
+After stepping, call `sim_health()`: it gives a verdict (ok, warning, problem), and each issue names the
+object, what is wrong (overstretched cloth, open seams, a body through the floor, leaking or compressing fluid,
+NaN), the measured value, the limit and a hint for the fix. `contact_sheet` includes it. Long `step` and
+`contact_sheet` calls send progress notifications, and in the app the artist sees a progress bar.
+
+Pictures are capped at 1568 pixels on the long edge. A front or side view is easiest for judging heights and
+contact; persp for the overall look.
+
 ## Units and axes
 
 - Metres, kilograms, seconds. **Z is up.** Gravity defaults to (0, 0, -9.81).
@@ -26,7 +48,8 @@ you onto the app's scene. So:
 A scene is **cooked from a node graph**:
 
 ```
-source nodes (Rigid Box, Fluid Block, Tank)  →  modifiers (Array, Transform, Randomize, Merge, Set Density)
+source nodes (Rigid Box, Breakable, Fluid Block, Tank)  →  modifiers (Array, Transform, Randomize, Merge, Set Density,
+    Fracture, Glue)
     →  solver nodes (Rigid Solver, Fluid Solver)  →  Output
 ```
 
@@ -67,6 +90,7 @@ Rigid boxes ring with physically based impact sound (modal synthesis from their 
 - `list_sound_materials` lists the acoustic materials (steel, glass, wood, ceramic...). Give a box one with `set_param(name="crate", param="sound_material", value="wood")` or a Sound Material node in the graph; boxes left on `auto` get the material nearest their density.
 - `object_modes(name="crate", material="steel")` lists a box's pitches (Hz) and ring times, a quick check before a full render.
 - Sheet metal needs no scene. `panel_modes(width=1.2, height=0.8, thickness=0.004, material="steel", edges="clamped")` lists a panel's pitches; `strike_panel(width=1.2, height=0.8, thickness=0.004, strikes=[{"time": 0.0, "at": [0.1, 0.0], "speed": 4.0, "mass": 0.5}], room="hangar")` renders it being hit (debris on a hull plate). `edges` is clamped (welded in a frame), pinned or free (a loose sheet); `radius` curves it. Heavy strikers thump, light ones ping.
+- Hull plating: `create_object(kind="metal_sheet", name="hull", position=[0, 0, 1], size=[1, 1], thickness=0.002, material="sheet_steel", welded="all", weld_strength=0)` is a plate that dents, folds and tears out of its welds (weld_strength in N per metre; 0 never lets go). Rigid boxes and breakable pieces hit it on their own. `get_scene_stats()["metal"]["sheets"]["hull"]` gives the dent (`out_of_plane` m, `max_fold` rad, `bend_energy` J); `destruction_sound` adds its crumple stem. Keep `resolution` at 0.05 m or coarser for quick looks.
 - `crumple_sound(frames_file="sheet.npz", material="steel", thickness=0.001)` renders metal crumpling from a mesh animation (`frames`, `faces`, `fps` in an .npz); with no file it crushes a demo sheet. It writes `crumple.wav` and `crumple_events.json` (every snap).
 - Small chunky objects ring very high (a 6 cm glass cube is above hearing range); thin plates and long bars ring low. That is physics, not a bug.
 
@@ -136,6 +160,24 @@ wired to the Output yet, and on object nodes (one point per object). Copy to Poi
 `density`, `v`, `name` and `sound_material` from the points. Group fields take a name, numbers like `0-9 20 40-60:2`,
 or `!name` for everything else.
 
+### Animate a parameter: keyframes and expressions
+
+Any number parameter can change over time. A vector is keyed one component at a time.
+
+```
+set_keyframe(node="crate", param="position", component="z", frame=0, value=1.0)
+set_keyframe(node="crate", param="position", component="z", frame=24, value=0.2, interpolation="ease")
+set_expression(node="crate", param="density", expression="800 + 200 * sin(F / 8)")
+set_expression(node="crate", param="velocity", component="x", expression='ch("crate.position.z") * 0.1')
+get_animation(node="crate")          # keys and expressions per channel
+evaluate_param(node="crate", param="density", frame=12)
+```
+
+Expressions know F (frame), T (seconds), FPS, value (the keyed value), pi, e, maths and shaping functions
+(clamp, lerp, fit, smoothstep, noise, rand) and ch("node.param[.x]"). Nothing else runs, so ask for a function
+that is missing instead of trying to import one. Simulations start from the values at frame 0; geometry nodes
+(and get_geometry with frame=) follow the frame.
+
 ### Change how two solvers interact
 
 ```
@@ -143,6 +185,47 @@ set_coupling(source="rigid", target="fluid", mode="lagged")   # two-way, one sub
 set_coupling(source="rigid", target="fluid", mode="one_way")  # boxes push water; water never pushes back
 remove_coupling(source="rigid", target="fluid")
 ```
+
+### Destruction: solids that break
+
+A `breakable` is a solid (a box, or a modeled closed mesh) that is cut into pieces before the shot in its
+material's pattern (concrete chunks, glass shards, wood splinters, stone slabs), with touching pieces glued
+together. The glue carries the real loads and breaks where a hit, a fall or the weight above pulls, crushes,
+shears or bends it past the material's strength, so cracks run on their own. Strength is the real material's
+times `strength`; lower it for an easier break. More pieces near the hit (`impact` with `impact_focus`) also
+break more easily. A modeled solid breaks too: `"shape": "mesh"` with `"source"` (an OBJ, USD or glTF file) or
+inline `"points"` and `"triangles"` (a closed surface).
+
+```
+create_object(kind="breakable", name="wall", params={"position": [0, 0, 0.5], "half_extents": [0.6, 0.1, 0.5],
+              "material": "concrete", "pieces": 40, "impact": [0, -0.1, 0.6], "impact_focus": 1.5})
+create_object(kind="rigid_box", name="ram", params={"position": [0, -0.6, 0.6], "half_extents": [0.15, 0.15, 0.15],
+              "density": 7800, "velocity": [0, 10, 0]})
+step(frames=24)
+get_scene_stats()   # rigid.breakables.wall: pieces, bonds, broken
+```
+
+The Fracture node sets piece count, style, impact and rough faces for every breakable on its wire; the Glue
+node sets strength and anchoring. `list_materials()["structural"]` lists the materials. Caches export every
+piece as a mesh, with its broken faces in a GeomSubset named `interior`.
+
+Joints hold parts together and break at their strength: weld seams (`force_per_metre`), bolts and nails that pop
+one by one (`fasteners`, `break_force` each), glue, hinges (`axis`), ball joints, sliders and springs. Without a
+`point` a joint goes where the two parts touch. `import_sim_ready(path=...)` reads a sim-ready USD model: its
+parts, physics materials and UsdPhysics joints with their break forces.
+
+```
+create_object(kind="rigid_box", name="beam", params={"position": [0, 0, 2.0], "half_extents": [0.5, 0.05, 0.05], "density": 7800})
+create_object(kind="rigid_box", name="sign", params={"position": [0, 0, 1.85], "half_extents": [0.5, 0.05, 0.1], "density": 7800})
+add_joint(name="hold", a="beam", b="world", kind="weld", point=[0, 0, 2.05])
+add_joint(name="bolts", a="sign", b="beam", kind="bolt", fasteners=4, break_force=2000)
+step(frames=24)
+list_joints()   # per joint: bonds and broken
+```
+
+Breaks throw out debris chunks and dust (a breakable's `debris` and `dust` scale them; caches write them as
+Points). `destruction_sound(seconds=2)` renders the sound of the shot: every broken piece rings with its own
+shape and material.
 
 ### Garments, straps and hardware
 
@@ -212,6 +295,21 @@ Baking needs Steam Audio (Apache 2.0, downloaded once by `acoustics_fetch_steam_
 ### Film sound assembly: a first mix
 
 An assembly file (JSON) lists a scene's inputs on buses D (dialogue), M (music) and E (effects): `otio` timelines from foley or the voice kit, `lines` + `voices` or `events` (rendered for you), plain `file`s and `music` cues. `assembly_render` mixes it (room reverb, music ducked under dialogue, loudness targets, -2 dBTP limit) and writes D/M/E stems plus `<name>.otio` for DaVinci Resolve. For a change the user asks for, pass their words to `assembly_change` ("make the crash louder"); if it can't place them, look at `assembly_elements` and send an exact `assembly_edit`. Each change is saved in the file; `assembly_undo` takes it back. Check `warnings` in the result.
+
+### Smoke and fire
+
+Smoke, fire, explosions and magic vapour come from the gas solver: one `gas_domain` (the box of air; only busy parts cost memory) and `gas_source` emitters, added to whatever scene is open. `create_pyro` makes a ready-made, tuned setup. Temperatures are kelvin above the air; fuel burns once it is hotter than the domain's `ignition`.
+
+```
+list_pyro_presets()
+create_pyro(preset="smoke_column", name="smoke", scale=0.25)
+create_object(kind="rigid_box", name="lid", params={"position": [0.3, 0.0, 1.2], "half_extents": [0.1, 0.1, 0.1], "density": 300})
+set_coupling(source="rigid", target="gas", mode="lagged")   # boxes push the smoke; the smoke drags the boxes
+step(frames=24)
+get_scene_stats()
+```
+
+Then `export_gas_vdb(path=".../smoke_0024.vdb")` writes the frame as OpenVDB (density, temperature, fuel, flame, velocity) for Blender or any renderer. A source can ride on a moving box (`attach_to`, or `create_pyro(..., attach_to="wreck")`) to trail smoke; `set_coupling(source="gas", target="cloth", mode="field")` lets cloth blow in the gas and the domain's `wind`. Voxel size sets detail and cost: halve it and the work grows about eight times.
 
 ## Good practice
 

@@ -22,6 +22,19 @@ Code: `src/orrunfx/gas/` (engine) and `src/orrunfx/solvers/gas.py` (the adapter 
 Everything runs on the RTX GPU or the CPU from the same kernels. Kernels only gather (no float atomics), so
 a re-run gives the same voxels bit for bit, in fast mode too.
 
+### Coupling
+
+| Rule (`scene.coupling`) | Effect |
+| --- | --- |
+| `{"source": "rigid", "target": "gas", "mode": "one_way"}` (or `"anim"`) | Boxes are solid to the gas; the faces around them move with the box (moving and spinning), so a falling crate pushes smoke aside and leaves a wake. |
+| `{"source": "rigid", "target": "gas", "mode": "lagged"}` | Also the gas pushes back: quadratic air drag, 1/2 rho Cd A v^2, from the gas velocity around each box and the air density at its temperature (hot air is thinner). Capped so a light body never overshoots the gas speed in one handover. A jet lifts a 2 g chip; a 6 kg block falls through it. |
+| `{"source": "gas", "target": "cloth", "mode": "field"}` | Cloth (VBD backend) feels the moving air: per-triangle drag against the sampled gas velocity, wind included. `cloth_backend: auto` picks VBD for such scenes. |
+
+`GasSource.attach_to` names a rigid or animated box: the source rides on it (centre is an offset in the box's
+frame) and pushes gas with the box's velocity and spin, so burning wreckage trails smoke. `GasDomain.wind`
+is a uniform background air velocity: stored velocities are relative to it, so still air far from any smoke
+blows with it, solids hold it back, and VDB velocity includes it.
+
 ### On the shared clock
 
 The gas takes as many steps per frame as its fastest gas needs (CFL, up to `max_steps`), not one per
@@ -40,7 +53,20 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
   smoke weight, vorticity, dissipation, cooling, wind, CFL and the most steps per frame; combustion
   (ignition, burn rate, heat, max temperature, soot, flame lifetime, expansion) and turbulence (strength, size).
 - `GasSource`: shape, centre, size, density, temperature (kelvin above ambient), fuel, velocity, mode,
-  noise, start and end frames.
+  noise, start and end frames, and `attach_to` (a rigid or animated box it rides on).
+
+## Presets, nodes and agent commands
+
+- `gas/presets.py` holds twelve tuned setups: campfire, torch, candle, explosion, smoke column, wreckage fire,
+  smoke trail, thruster, spell burst, spell wisp, dust puff, steam vent. `build(preset, name, position, scale,
+  detail)` scales lengths by `scale`, speeds by its square root (Froude scaling, so a bigger fire looks the
+  same, only slower), and keeps the voxel count unless `detail` changes it.
+- Nodes: **Gas Domain** (sides: ground, open, walls), **Gas Source**, **Pyro Preset** (makes a domain named
+  after the node plus its sources) and **Gas Solver**. One gas domain per scene for now.
+- MCP group `gas`: `list_pyro_presets`, `create_pyro`, `export_gas_vdb`. `create_object` also takes
+  `gas_domain` and `gas_source`, and `set_coupling` takes mode `field` (cloth in the gas).
+- In the app: the command palette lists "Add <preset> (smoke and fire)"; the outliner has a Smoke and Fire
+  group; domains and sources have their own property panels.
 
 ## Survey: published methods and their licences (December 2026)
 
@@ -69,8 +95,18 @@ upres trained on our own sims, NanoVDB quantized caches, and art direction with 
 
 1. **Gas core (PR 77):** sparse grid, advection, buoyancy, vorticity, MGPCG pressure, sources, VDB export.
 2. **Combustion (built):** fuel, burn, flame, heat release, expansion, soot, turbulence.
-3. **Coupling:** rigid bodies and colliders push the gas; gas pushes light debris; sources ride on bodies;
-   debris and cloth sample the gas velocity.
-4. **Preset nodes:** campfire, torch, explosion, smoke trail, thruster, spell bursts, as node-graph presets
-   with MCP commands.
-5. **Look:** Blender/Cycles pyro shading (blackbody flame, soot scattering), look test on the RTX 4090.
+3. **Coupling (built):** rigid and animated boxes push the gas; gas drags debris; sources ride on bodies;
+   domain wind; cloth samples the gas velocity. Mesh colliders (characters) and ZOZO cloth in gas come later.
+4. **Preset nodes (built):** twelve presets, Gas Domain/Source/Pyro Preset/Gas Solver nodes, MCP commands,
+   app panels and palette entries.
+5. **Look (built):** `export_gas_sequence` writes `gas_####.vdb` + `pyro.json`; `orrunfx-blender <folder>` runs
+   `render/blender_pyro.py`: soot as a warm grey forward-scattering volume, fire as Cycles blackbody emission at the
+   simulated temperature (air temperature added back) scaled by `flame`. The `pyro-look` workflow simulates
+   campfire, explosion and smoke column at detail 2 on the RTX 4090 (RunPod fallback) and renders 1080p stills.
+
+### Shading gotcha
+
+Principled Volume's *Density/Temperature Attribute* fields multiply the node's inputs by grids of those names.
+We wire the grids in through Attribute nodes, so those fields are cleared; leaving "temperature" set squares the
+temperature (millions of kelvin) and blows the fire out to white at any intensity. Blackbody intensity 1 is
+physically accurate; `--flame` (default 6) brightens it for the dim key light.

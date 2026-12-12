@@ -37,6 +37,8 @@ from ..cloth import materials as mats
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import build_garment, euler_matrix, lay_strap, place, strap_length, strip_mesh
 from ..coupling.interfaces import BoxColliders, ForceBatch
+from ..gas.grid import GridView
+from ..gas.grid import velocity as gas_velocity
 from ..cloth.hardware import hardware_boxes, mesh_surface
 from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Scene, Strap
 from .statics import add_static_colliders
@@ -124,6 +126,37 @@ def _air_drag(
         return
     n = c / a2
     area = 0.5 * a2
+    vr = (v[i] + v[j] + v[k]) / 3.0 - wind
+    vn = wp.dot(vr, n) * n
+    ft = -(normal_c * vn + tangent_c * (vr - vn)) * (area / 3.0)
+    wp.atomic_add(f, i, ft)
+    wp.atomic_add(f, j, ft)
+    wp.atomic_add(f, k, ft)
+
+
+@wp.kernel
+def _air_drag_gas(
+    tri: wp.array2d[wp.int32],
+    x: wp.array[wp.vec3],
+    v: wp.array[wp.vec3],
+    g: GridView,
+    gu: wp.array[float],
+    gv: wp.array[float],
+    gw: wp.array[float],
+    normal_c: float,
+    tangent_c: float,
+    f: wp.array[wp.vec3],
+):
+    """Air drag against the gas solver's moving air (smoke, blast, wind) sampled at each triangle."""
+    t = wp.tid()
+    i, j, k = tri[t, 0], tri[t, 1], tri[t, 2]
+    c = wp.cross(x[j] - x[i], x[k] - x[i])
+    a2 = wp.length(c)
+    if a2 < 1.0e-12:
+        return
+    n = c / a2
+    area = 0.5 * a2
+    wind = gas_velocity(g, gu, gv, gw, (x[i] + x[j] + x[k]) / 3.0)
     vr = (v[i] + v[j] + v[k]) / 3.0 - wind
     vn = wp.dot(vr, n) * n
     ft = -(normal_c * vn + tangent_c * (vr - vn)) * (area / 3.0)
@@ -238,6 +271,7 @@ class ClothSolver:
                             cfg=newton.ModelBuilder.ShapeConfig(mu=0.5, density=1000.0))  # fmt: skip
             self.mirror_ids.setdefault(o.solver, []).append(body)
             self.body_of[o.name] = body
+        self._mirror_pieces(b, scene, sources)
 
         # mesh bodies: still ones only (a deforming body needs the zozo backend)
         from .cloth_zozo import body_frames
@@ -250,6 +284,15 @@ class ClothSolver:
                 raise ValueError(f"mesh collider {mc.name!r} moves; a moving body needs the zozo cloth backend")
             mesh = newton.Mesh(frames[0].astype(np.float32), tris.astype(np.int32).ravel(), is_solid=False)
             b.add_shape_mesh(-1, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=mu), label=mc.name)
+        if "character" in sources:  # a character that holds still (rule character -> cloth)
+            from .character import character_frames
+
+            for c in scene.characters:
+                if len(c.keys) > 1:
+                    raise ValueError(f"character {c.name!r} moves; cloth on a moving character needs the zozo backend")
+                times, frames, tris, mu = character_frames(c, float(scene.settings.fps), device)
+                mesh = newton.Mesh(frames[-1].astype(np.float32), tris.astype(np.int32).ravel(), is_solid=False)
+                b.add_shape_mesh(-1, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=mu), label=c.name)
 
         # hardware: dynamic rigid pieces solved with the cloth
         self.hardware = [h for h in scene.hardware if h.solver == self.name]
@@ -338,6 +381,23 @@ class ClothSolver:
     def _mirror_names(self) -> list[str]:
         mirrored = {i for ids in self.mirror_ids.values() for i in ids}
         return [n for n, i in self.body_of.items() if i in mirrored]
+
+    def _mirror_pieces(self, b, scene: Scene, sources: set) -> None:
+        """Breakable pieces of a coupled rigid solver, as kinematic mirrors with their real convex shapes, in
+        the rigid solver's body order (its boxes, then each breakable's pieces)."""
+        from ..destruction import build as D
+
+        for br in getattr(scene, "breakables", []):
+            if br.solver not in sources or br.solver == self.name:
+                continue
+            for p in D.break_up(br).pieces:
+                body = b.add_body(xform=wp.transform(tuple(p.centre), wp.quat_identity()), is_kinematic=True,
+                                  label=f"{br.name}/{p.index}")
+                mesh = newton.Mesh(p.hull_vertices.astype(np.float32), p.hull_faces.astype(np.int32).flatten(),
+                                   compute_inertia=False)
+                b.add_shape_convex_hull(body, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=0.5, density=1000.0))
+                self.mirror_ids.setdefault(br.solver, []).append(body)
+                self.body_of[f"{br.name}/{p.index}"] = body
 
     @staticmethod
     def _initial_pose(o):
@@ -589,7 +649,13 @@ class ClothSolver:
                       [self._all_mirrors, self._tau, self._base_q, self._base_qd, self.state_0.body_q, self.state_0.body_qd],
                       device=self.device)  # fmt: skip
         self.state_0.clear_forces()
-        if self.air_drag > 0 and self.model.tri_count:
+        field = getattr(self, "_gas_field", None)
+        if self.air_drag > 0 and self.model.tri_count and field is not None:
+            wp.launch(_air_drag_gas, self.model.tri_count,
+                      [self.model.tri_indices, self.state_0.particle_q, self.state_0.particle_qd, field.view, field.u,
+                       field.v, field.w, self.air_drag, 0.1 * self.air_drag, self.state_0.particle_f],
+                      device=self.device)  # fmt: skip
+        elif self.air_drag > 0 and self.model.tri_count:
             wp.launch(_air_drag, self.model.tri_count,
                       [self.model.tri_indices, self.state_0.particle_q, self.state_0.particle_qd, wp.vec3(0.0, 0.0, 0.0),
                        self.air_drag, 0.1 * self.air_drag, self.state_0.particle_f],
@@ -634,6 +700,10 @@ class ClothSolver:
         return out
 
     # -- coupling ---------------------------------------------------------------------------
+    def set_velocity_field(self, source: str, field) -> None:
+        """Feel a gas solver's moving air (coupling rule mode "field"): drag pulls the cloth along with it."""
+        self._gas_field = field
+
     def set_colliders(self, source: str, colliders: BoxColliders) -> None:
         ids = self._mirror_arr.get(source)
         if ids is None:
