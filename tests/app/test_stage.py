@@ -388,3 +388,14 @@ def test_window_menu_opens_a_drawer_panel_as_its_drawer(stage, app):
     w.spreadsheet_dock.toggleViewAction().trigger()
     app.processEvents()
     assert w.spreadsheet_dock.isVisible()
+
+
+def test_chip_names_a_selected_node(stage, app):
+    """A selected node (a field surface click picks the node that made it) shows on the chip and the Lens."""
+    w = stage
+    w.engine.create_node("box_mesh", "boxy", {})
+    w._refresh_scene()
+    w._on_graph_node("boxy")
+    w._stage_sync()
+    assert w.stage.chip.text() == "boxy"
+    assert w.stage.drawers["Lens"].caption.text().lower().endswith("boxy")

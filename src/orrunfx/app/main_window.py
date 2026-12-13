@@ -4793,12 +4793,13 @@ class MainWindow(QMainWindow):
         saved = bool(self.scene_path) and self._undo_top() is self._saved_top
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached)
-        self.stage.set_selection(self.selected)
+        picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
+        self.stage.set_selection(picked)
         scene = self.engine.scene
         n_obj = len(scene.object_names())
         caps = {"Find": f"find · {n_obj} object{'' if n_obj == 1 else 's'}",
                 "Pattern": "pattern · 2d panels and seams",
-                "Lens": f"lens · {self.selected or 'nothing selected'}",
+                "Lens": f"lens · {picked or 'nothing selected'}",
                 "Timeline": f"frame {self.slider.value()} · {self.end_frame}",
                 "Graph": f"graph · {len((scene.graph or {}).get('nodes', {}))} nodes"}
         for name, text in caps.items():
