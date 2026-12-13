@@ -17,9 +17,13 @@ from .mesh import mesh_field, split_quads
 from .model import FieldError, FieldModel
 
 
+THIN = 0.25  # a metal part thinner than this share of its width bends as a shell
+
+
 @dataclass
 class PhysicalModel:
     breakables: list = field(default_factory=list)
+    metal_sheets: list = field(default_factory=list)
     joints: list = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -32,31 +36,61 @@ def _rotation(deg) -> np.ndarray:
     return Rotation.from_euler("xyz", deg, degrees=True).as_matrix()
 
 
+def _alone(f: FieldModel, part: str) -> tuple[dict, str]:
+    """Recipe nodes and root of the whole model with every union branch that holds none of ``part``'s shapes
+    dropped: the part as it sits in the model, with every transform, mirror, array and cut above it."""
+    nodes = f.nodes
+    owner = dict(zip(f.shapes(), f.shape_parts(), strict=True))
+    memo: dict[str, bool] = {}
+
+    def has_mine(k: str) -> bool:
+        if k not in memo:
+            n = nodes[k]
+            kids = list(n.get("children", ())) + ([n["child"]] if "child" in n else [])
+            memo[k] = owner.get(k) == part if k in owner else any(has_mine(c) for c in kids)
+        return memo[k]
+
+    if not has_mine(f.root):
+        raise FieldError(f"part {part!r} is not in the model")
+    for k, n in nodes.items():
+        if n["kind"] == "union" and has_mine(k):
+            n["children"] = [c for c in n["children"] if has_mine(c)]
+    return nodes, f.root
+
+
 def part_field(f: FieldModel, part: str) -> FieldModel:
-    """The part alone: its own shapes as they are in the whole model (cuts made after it still cut it), minus
-    any stiffer part that overlaps it."""
+    """The part alone, as it sits in the whole model (cuts made after it still cut it), minus any stiffer part
+    that overlaps it."""
     from ..destruction.materials import structural
 
     tags = f.tags
     if part not in tags:
         raise FieldError(f"no part {part!r}; parts are {sorted(tags)}")
-    nodes = f.nodes
     me = tags[part]
     stiff = structural(me["material"]).youngs
-    mine = f.subtree(me["root"])
+    nodes, root = _alone(f, part)
     cutters = []
     for q, t in sorted(tags.items()):
-        if q == part or t["root"] in mine:
+        if q == part:
             continue
-        sq = structural(t["material"]).youngs
-        if (sq, q) > (stiff, part):
-            cutters.append(t["root"])
-    key = f"{part}::part"
-    nodes[key] = {"kind": "intersect", "children": [f.root, me["root"]]} if me["root"] != f.root else {
-        "kind": "union", "children": [f.root]}
-    root = key
+        if (structural(t["material"]).youngs, q) <= (stiff, part):
+            continue
+        try:
+            other, oroot = _alone(f, q)
+        except FieldError:
+            continue
+        # the stiffer part's nodes under a prefix, so they do not clash with this part's pruned copies
+        ren = {k: f"{q}::{k}" for k in other}
+        for k, n in other.items():
+            n = dict(n)
+            if "children" in n:
+                n["children"] = [ren[c] for c in n["children"]]
+            if "child" in n:
+                n["child"] = ren[n["child"]]
+            nodes[ren[k]] = n
+        cutters.append(ren[oroot])
     if cutters:
-        nodes[f"{part}::cut"] = {"kind": "subtract", "children": [key, *cutters]}
+        nodes[f"{part}::cut"] = {"kind": "subtract", "children": [root, *cutters]}
         root = f"{part}::cut"
     return FieldModel(nodes, root)
 
@@ -77,6 +111,56 @@ def _grain_world(f: FieldModel, part: str, V: np.ndarray) -> np.ndarray:
     return g * (1.0 if g[np.argmax(np.abs(g))] > 0 else -1.0)
 
 
+def mid_surface(pf: FieldModel, V: np.ndarray, spacing: float):
+    """The middle surface of a thin part and its thickness: a grid in the plane of the part's two longest axes,
+    each grid point moved to the middle of the solid along the thin axis (the part must be one layer thick
+    along it, as a blade or a plate is). Returns (points world, triangles, thickness median, frame)."""
+    c = V.mean(0)
+    _, _, vt = np.linalg.svd(V - c, full_matrices=False)
+    e1, e2, e3 = vt
+    if np.dot(np.cross(e1, e2), e3) < 0:
+        e3 = -e3
+    loc = (V - c) @ vt.T
+    lo, hi = loc.min(0), loc.max(0)
+    nu = max(2, int(np.ceil((hi[0] - lo[0]) / spacing)) + 1)
+    nv = max(2, int(np.ceil((hi[1] - lo[1]) / spacing)) + 1)
+    us, vs = np.linspace(lo[0], hi[0], nu), np.linspace(lo[1], hi[1], nv)
+    nw = 48
+    ws = np.linspace(lo[2] - spacing, hi[2] + spacing, nw)
+    U, W2 = np.meshgrid(us, vs, indexing="ij")
+    base = c + U[..., None] * e1 + W2[..., None] * e2  # (nu, nv, 3)
+    P = base[:, :, None, :] + ws[None, None, :, None] * e3  # (nu, nv, nw, 3)
+    d = pf.distance(P.reshape(-1, 3)).reshape(nu, nv, nw)
+    inside = d < 0
+    has = inside.any(axis=2)
+    # first entry and last exit along the thin axis, refined linearly between samples
+    first = np.argmax(inside, axis=2)
+    last = nw - 1 - np.argmax(inside[:, :, ::-1], axis=2)
+
+    def cross(i0, i1):
+        i0, i1 = np.clip(i0, 0, nw - 1), np.clip(i1, 0, nw - 1)
+        d0 = np.take_along_axis(d, i0[..., None], 2)[..., 0]
+        d1 = np.take_along_axis(d, i1[..., None], 2)[..., 0]
+        t = np.where(np.abs(d1 - d0) > 1e-30, d0 / np.where(d1 == d0, 1, d0 - d1), 0.5)
+        return ws[i0] + np.clip(t, 0, 1) * (ws[i1] - ws[i0])
+
+    a = cross(first - 1, first)
+    b = cross(last + 1, last)
+    mid = 0.5 * (a + b)
+    thick = b - a
+    vid = -np.ones((nu, nv), np.int64)
+    vid[has] = np.arange(int(has.sum()))
+    pts = (base + mid[..., None] * e3)[has]
+    q = has[:-1, :-1] & has[1:, :-1] & has[1:, 1:] & has[:-1, 1:]
+    i, j = np.nonzero(q)
+    a0, a1, a2, a3 = vid[i, j], vid[i + 1, j], vid[i + 1, j + 1], vid[i, j + 1]
+    tris = np.concatenate([np.stack([a0, a1, a2], 1), np.stack([a0, a2, a3], 1)])
+    used = np.unique(tris)
+    remap = -np.ones(len(pts), np.int64)
+    remap[used] = np.arange(len(used))
+    return pts[used], remap[tris], float(np.median(thick[has])), vt
+
+
 def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces: int = 24,
                 joint: str = "fixed", joint_strength: float = 0.0) -> PhysicalModel:
     """Breakables (one per tagged part) and joints between parts that touch. ``pieces`` is for parts that break
@@ -95,10 +179,6 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
     for part in sorted(tags):
         t = tags[part]
         name = f"{prefix}{part}"
-        if t["form"] == "shell":
-            out.skipped.append(name)
-            out.notes.append(f"{name}: shell parts bend as metal shells in a later phase; skipped for now")
-            continue
         pf = part_field(f, part)
         lo, hi = pf.bounds()
         if not np.all(np.isfinite(hi - lo)) or float(np.max(hi - lo)) > 500:
@@ -113,6 +193,23 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
         T = split_quads(Q, V, normals=N)
         mat = structural(t["material"])
         centre = V.mean(0)
+        ext = np.ptp((V - centre) @ np.linalg.svd(V - centre, full_matrices=False)[2].T, axis=0)
+        thin = ext[2] < THIN * ext[1]
+        if t["form"] == "shell" or (mat.behaviour == "ductile" and thin):
+            sheet = _sheet(name, t, pf, V, cell, ext)
+            if sheet is None and t["form"] == "shell":
+                out.skipped.append(name)
+                out.notes.append(f"{name}: only metals (steel, spring steel, sheet steel, aluminium, titanium) "
+                                 "bend as shells so far; skipped")
+                continue
+            if sheet is not None:
+                out.metal_sheets.append(sheet)
+                out.notes.append(f"{name}: bends as a {sheet.thickness * 1000:.1f} mm metal shell; solid bodies that "
+                                 "hit it can still bounce off too hard (two-way contact comes next)")
+                out.meshes[name] = (V, T)
+                fields[name] = pf
+                cells[name] = cell
+                continue
         breaks = mat.behaviour in ("brittle", "splinter", "crumble")
         b = Breakable(name=name, position=tuple(float(x) for x in centre), material=t["material"], shape="mesh",
                       points=tuple(map(tuple, (V - centre).tolist())), triangles=tuple(map(tuple, T.tolist())),
@@ -127,8 +224,9 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
         out.meshes[name] = (V, T)
         fields[name] = pf
         cells[name] = cell
+    _weld_sheets(out, fields, cells)
     if joint != "none":
-        names = sorted(fields)
+        names = sorted(b.name for b in out.breakables)  # sheets are held instead (see _weld_sheets)
         for i, a in enumerate(names):
             for b in names[i + 1:]:
                 tol = 1.5 * max(cells[a], cells[b])
@@ -138,3 +236,41 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
                 j = Joint(name=f"{a}+{b.removeprefix(prefix)}", a=a, b=b, kind=joint, break_force=joint_strength)
                 out.joints.append(j)
     return out
+
+
+def _sheet(name: str, tag: dict, pf: FieldModel, V: np.ndarray, cell: float, ext: np.ndarray):
+    """A metal shell from a thin part's mid-surface, or None if its material cannot bend as a sheet."""
+    from ..destruction.crumple import SHEETS
+    from ..scene.scene import MetalSheet
+
+    if tag["material"] not in SHEETS:
+        return None
+    # about four points across a narrow part (a blade), up to 8 along a wide one; the solver's passes reach
+    # across fewer rows, which keeps long parts as stiff as they are
+    spacing = float(np.clip(ext[1] / 3.0, 0.005, max(ext[0] / 8.0, 0.005)))
+    pts, tris, thick, _frame = mid_surface(pf, V, spacing)
+    if tag["form"] == "shell" and tag["thickness"] > 0:
+        thick = tag["thickness"]
+    centre = pts.mean(0)
+    return MetalSheet(name=name, position=tuple(float(x) for x in centre), material=tag["material"],
+                      thickness=float(np.clip(thick, 1e-4, 0.05)), resolution=float(max(spacing, 0.005)),
+                      shape="mesh", points=tuple(map(tuple, (pts - centre).tolist())),
+                      triangles=tuple(map(tuple, tris.tolist())), welded="none")
+
+
+def _weld_sheets(out: PhysicalModel, fields: dict, cells: dict) -> None:
+    """Hold a sheet where it runs into another part (a tang inside its grip). Until joints reach across solvers,
+    the held points stay where they are in the world."""
+    from dataclasses import replace
+
+    for k, sh in enumerate(out.metal_sheets):
+        pts = np.asarray(sh.points) + np.asarray(sh.position)
+        held = np.zeros(len(pts), bool)
+        for other, pf in fields.items():
+            if other == sh.name:
+                continue
+            held |= pf.distance(pts) < 1.5 * max(cells[other], cells[sh.name])
+        if held.any():
+            out.metal_sheets[k] = replace(sh, weld_points=tuple(int(i) for i in np.nonzero(held)[0]))
+            out.notes.append(f"{sh.name}: held in place where it meets other parts ({int(held.sum())} points); "
+                             "joints between a shell and solid parts come next")

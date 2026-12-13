@@ -35,6 +35,12 @@ frame) and pushes gas with the box's velocity and spin, so burning wreckage trai
 is a uniform background air velocity: stored velocities are relative to it, so still air far from any smoke
 blows with it, solids hold it back, and VDB velocity includes it.
 
+### Burning solids
+
+Breakables of a material that burns (wood: `char_rate` in destruction/materials.py) catch from hot gas at their
+surface, char inwards at their real rate and give fuel into the air round them while they burn
+(`gas/burning.py`, a reaction run before combustion). See docs/FIELD_MODELING.md, F3c-3.
+
 ### On the shared clock
 
 The gas takes as many steps per frame as its fastest gas needs (CFL, up to `max_steps`), not one per

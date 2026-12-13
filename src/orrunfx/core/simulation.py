@@ -129,6 +129,10 @@ class Simulation:
             for src, mode in (("rigid", "lagged"), ("anim", "one_way")):
                 if src in solvers:
                     rules.append(CouplingRule.from_dict({"source": src, "target": "metal", "mode": mode}))
+        if getattr(solvers.get("gas"), "burner", None) is not None and "rigid" in solvers and not any(
+                r.source == "rigid" and r.target == "gas" for r in rules):
+            # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
+            rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         self.solvers = solvers
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
