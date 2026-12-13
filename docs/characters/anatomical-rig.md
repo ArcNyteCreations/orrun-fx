@@ -595,6 +595,30 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
   mesh cache, surfels as points, muscle rows as a cache for our own tools). Blender and other tools
   read the bake; the rig itself stays here.
 
+**Built in A7 part 1** (app/dope_sheet.py, app/rig_controls.py, app/rig_lens.py, character/commands.py):
+
+- Dope Sheet under the timeline ruler (Timeline drawer): a Pose row plus one row per joint any key turns;
+  diamonds tinted by the room left at that key (steel, amber, red, as the Pose tool); drag retimes, Ctrl+drag
+  copies, Del or X deletes, right-click moves or copies to the playhead. Commands `char_rig_keys`,
+  `char_rig_move_key`, `char_rig_copy_key`, `char_rig_delete_key`, each one undo step.
+- Onion skins: the bones of the keys before (cyan, `rig.onion.before`) and after (magenta) the playhead.
+- Pose library: `char_rig_save_pose` / `char_rig_apply_pose` / `char_rig_poses` / `char_rig_delete_pose`;
+  `poses.json` beside the character package (per body, shared by every shot), written atomically.
+- Live flesh while posing: a one-character `CharacterSolver` at the crowd tier (skinned muscle and fat
+  field) on a background thread; only the newest pose is solved; the viewport's `live_characters`
+  replaces the cooked frame while the Pose tool is on.
+- The Pose tool shows the pose exactly as it plays (`char_rig_pose` blends the keys like the solver).
+- Bake: the crash-safe frame cache (core/framecache.py) records each character's joint matrices
+  (`joints/<name>`); `export_cache` writes a SkelRoot with a UsdSkel Skeleton and SkelAnimation.
+- Stage: the Animate verb opens Find, Lens and Timeline with the Pose tool on (workspace Animate, Ctrl+8).
+
+Part 1 numbers (CPU, this container): live flesh 43-45 ms per pose (biped and Z-Anatomy human, async, the
+UI never waits); drag update (IK plus reach colours, UI thread) about 80 ms human, so the 16 ms gate is not
+met yet (needs the Warp/compiled IK); pose library round trip 1.6e-9 rad; bake skeleton matches USD to 2e-7 m.
+Open: in-between frames blend Euler angles and can leave the limits (blend in DOF space and project,
+as a versioned change since it alters playback); scale/mirror-paste keys, per-control rows, muscle
+channels, settle-after-release, playblast, posed-skin onion ghosts, blend slider and cross-body poses.
+
 Gate A7:
 
 | Check | Threshold |

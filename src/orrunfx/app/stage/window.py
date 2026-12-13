@@ -46,7 +46,8 @@ VERBS: tuple[Verb, ...] = (
     Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern", "Lens")),
     Verb("Groom", None, "Groom is not ready yet: it is being built"),
     Verb("Rig", None, "Rig is not ready yet: it is being built"),
-    Verb("Animate", None, "Animate is not ready yet: it is being built"),
+    Verb("Animate", "Animate", "Pose characters on the body and edit their keys in the Dope Sheet (Timeline)",
+         ("Find", "Lens", "Timeline")),
     Verb("Simulate", "FX", "Solvers and the node network (Graph), with the selected node's settings (Lens)",
          ("Graph", "Lens")),
     Verb("Paint", None, "Paint is not ready yet: it is being built"),
@@ -60,7 +61,7 @@ DRAWERS = {
     "Find": ("left", "Every object in the scene, with filters"),
     "Pattern": ("left", "The 2D pattern window: panels, seams and fabrics"),
     "Lens": ("right", "The selected thing's settings"),
-    "Timeline": ("bottom", "Frames, keys and playback"),
+    "Timeline": ("bottom", "Frames, keys and playback; a selected character's keys in the Dope Sheet"),
     "Graph": ("bottom", "The node network"),
 }
 
@@ -468,7 +469,10 @@ class StageChrome(QObject):
             if (
                 DRAWERS[n][0] == "bottom"
             ):  # the timeline is a strip; the graph needs room
-                bottom_h = 168 if n == "Timeline" else max(200, min(320, int(H * 0.34)))
+                # the Dope Sheet (a posed character's keys) grows the strip by its rows, up to a third
+                extra = int(getattr(self, "timeline_extra", 0))
+                bottom_h = (min(168 + extra, max(168, int(H * 0.34))) if n == "Timeline"
+                            else max(200, min(320, int(H * 0.34))))
                 out[n] = QRect(MARGIN, H - MARGIN - bottom_h, W - 2 * MARGIN, bottom_h)
         floor = (
             H

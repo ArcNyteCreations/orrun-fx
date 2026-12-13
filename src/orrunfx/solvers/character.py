@@ -331,6 +331,14 @@ class CharacterSolver:
         run = self._run(name)
         return run.flesh.points() + run.offset, run.flesh.normals()
 
+    def joints(self, name: str) -> np.ndarray:
+        """This frame's joint world matrices (J, 4, 4) of one character, column vectors, world metres
+        (the character's position included): what the skeleton holds, for caches and the USD bake."""
+        run = self._run(name)
+        w = np.array(run.world, np.float64)
+        w[:, :3, 3] += run.offset
+        return w
+
     def skin_faces(self, name: str) -> tuple[np.ndarray, np.ndarray]:
         """(face_counts, face_indices) of the skin mesh (the body mesh's polygons)."""
         run = self._run(name)

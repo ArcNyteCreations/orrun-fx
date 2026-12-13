@@ -34,7 +34,23 @@ NAMES = {
     "mirror": "Mirror",
     "mirror_tip": "Copy the left side's pose to the right side",
     "room": "room",
+    "onion": "Onion skins",
+    "onion_tip": "Show the poses of the keys before (cyan) and after (magenta) this frame as faint bones",
+    "flesh": "Live flesh",
+    "flesh_tip": "Show the body's muscles, fat and skin following the pose while you drag (no cook needed)",
+    "flesh_wait": "Live flesh is getting ready…",
+    "library": "Pose library",
+    "save_pose": "Save pose",
+    "save_pose_tip": "Save this frame's pose in the body's pose library under the name typed",
+    "apply_pose": "Apply",
+    "apply_pose_tip": "Key the chosen library pose at this frame (inside the body's limits)",
+    "delete_pose": "Remove",
+    "delete_pose_tip": "Remove the chosen pose from the library",
+    "pose_name": "Pose name",
+    "no_poses": "No saved poses yet",
 }
+ONION_ALPHA = 0.55
+FLESH_TIER = "crowd"  # live flesh: the skinned muscle and fat field, no dynamics (one step is settled)
 
 
 def token_for(margin: float) -> str:
@@ -79,6 +95,10 @@ class RigGizmo:
         ctl, out = self.ctl, []
         pos, room = ctl.positions, ctl.room
         f, _, _ = camera.basis()
+        for token, ghost in ctl.ghosts:  # onion skins: the neighbouring keys' poses, faint, under the controls
+            segs = [p for c, par in ctl.bones if c in ghost and par in ghost for p in (ghost[par], ghost[c])]
+            if segs:
+                out.append(HV.Shape("", token, lines=np.array(segs), width=1.5, alpha=ONION_ALPHA))
         for child, parent in ctl.bones:
             if child in pos and parent in pos:
                 m = room.get(parent, 1.0)
@@ -139,11 +159,31 @@ class RigControls:
         self.bones: list[tuple[str, str]] = []
         self.dragging = False
         self._start: dict[str, np.ndarray] = {}
+        self.onion = False
+        self.ghosts: list[tuple[str, dict[str, np.ndarray]]] = []  # (token, joint positions) per neighbour key
+        self.flesh_on = True
+        self.flesh: LiveFlesh | None = None
 
     # ---------------------------------------------------------------- state
     def set_on(self, on: bool) -> None:
         self.on = bool(on)
+        if not self.on:
+            self._clear_flesh()
         self.w._refresh_handles()
+        if self.on:
+            self._show_flesh()
+
+    def set_onion(self, on: bool) -> None:
+        self.onion = bool(on)
+        self.w._refresh_handles()
+        self.w.viewport.update()
+
+    def set_flesh(self, on: bool) -> None:
+        self.flesh_on = bool(on)
+        if self.flesh_on:
+            self._show_flesh()
+        else:
+            self._clear_flesh()
 
     def time(self) -> float:
         return float(self.w.slider.value()) / float(self.w.engine.scene.settings.fps)
@@ -152,12 +192,14 @@ class RigControls:
         """The rig's controls for the selected character, or none (tool off, no character selected)."""
         sel = getattr(self.w, "selected", None)
         if not self.on or not sel:
+            self._clear_flesh()
             return []
         try:
             obj = self.w.engine.get_object(sel)
         except Exception:  # noqa: BLE001 - removed meanwhile
             return []
         if obj.get("kind") != "character":
+            self._clear_flesh()
             return []
         if not self.dragging:
             try:
@@ -193,7 +235,24 @@ class RigControls:
                     self.ends.add(sk.joints[j])
         rest = control.reach(lim, np.zeros(lim.D))  # joints that rest at a range end (knee, jaw) are fine there
         self.rest_room = {j: v["margin"] for j, v in rest.items()}
+        self.ghosts = self._ghosts(obj) if self.onion else []
         self._update()
+
+    def _ghosts(self, obj: dict) -> list[tuple[str, dict[str, np.ndarray]]]:
+        """The poses of the nearest keys before and after the playhead (none on that side: nothing)."""
+        from splatchar.rig import control
+
+        t = self.time()
+        keys = sorted(obj.get("keys", []), key=lambda k: k["time"])
+        before = [k for k in keys if k["time"] < t - 1e-6][-1:]
+        after = [k for k in keys if k["time"] > t + 1e-6][:1]
+        out = []
+        for token, ks in (("rig.onion.before", before), ("rig.onion.after", after)):
+            for k in ks:
+                q = control.dofs_of(self.lim, k["pose"])
+                _, tr = self.lim.world(q[None])
+                out.append((token, {n: tr[0, i] + self.offset for i, n in enumerate(self.lim.sk.joints)}))
+        return out
 
     def _update(self) -> None:
         from splatchar.rig import control
@@ -208,6 +267,47 @@ class RigControls:
         rest = self.rest_room
         self.room = {j: (1.0 if v["margin"] >= rest.get(j, 0.0) - 0.02 else v["margin"]) for j, v in r.items()}
         self.why = {j: v["why"] for j, v in r.items()}
+        self._show_flesh()
+
+    # ---------------------------------------------------------------- live flesh
+    def _show_flesh(self) -> None:
+        """Pose the body's flesh to the controls (a separate, light flesh solver; no cook). Built on a background
+        thread the first time; a slow body is redrawn at most every few frames while dragging."""
+        if not (self.on and self.flesh_on and self.name and self.lim is not None):
+            return
+        sel = getattr(self.w, "selected", None)
+        if sel != self.name:
+            return
+        try:
+            obj = self.w.engine.get_object(self.name)
+        except Exception:  # noqa: BLE001 - removed meanwhile
+            return
+        if self.flesh is None or not self.flesh.serves(self.name, obj):
+            if self.flesh is not None:
+                self.flesh.close()
+            self.flesh = LiveFlesh(self.name, obj, self._flesh_ready)
+            self.w.notice(NAMES["flesh_wait"], 3000)
+        self.flesh.request(control_euler(self.lim, self.q))
+
+    def _flesh_ready(self) -> None:
+        """Called on the UI thread when the live flesh has a new mesh."""
+        if self.flesh is None or not (self.on and self.flesh_on) or getattr(self.w, "selected", None) != self.name:
+            return  # a pose that finished after the tool was turned off or the selection moved on
+        mesh = self.flesh.mesh
+        vp = self.w.viewport
+        if mesh is not None:
+            vp.live_characters = {self.name: {"mesh": mesh, "surfels": None, "source": "pose"}}
+            vp.update()
+
+    def _clear_flesh(self) -> None:
+        """Stop the live flesh (its thread and solver go) and give the viewport back the cooked frame."""
+        if self.flesh is not None:
+            self.flesh.close()
+            self.flesh = None
+        vp = getattr(self.w, "viewport", None)
+        if vp is not None and getattr(vp, "live_characters", None):
+            vp.live_characters = {}
+            vp.update()
 
     # ---------------------------------------------------------------- dragging
     def hint(self, joint: str) -> str:
@@ -271,10 +371,143 @@ class RigControls:
         self._update()
         self.key()
 
+    # ---------------------------------------------------------------- pose library
+    def poses(self) -> list[str]:
+        if not self.name:
+            return []
+        try:
+            return self.w.engine.char_rig_poses(self.name)["poses"]
+        except Exception:  # noqa: BLE001 - a package folder that cannot be read: an empty library
+            return []
+
+    def save_pose(self, label: str) -> None:
+        """Save the pose the controls show (a file beside the package: not a scene edit, not undo)."""
+        if not self.name or self.lim is None or not label.strip():
+            return
+        try:
+            self.w.engine.char_rig_save_pose(self.name, label.strip(), self.time(), self.lim.as_pose(self.q))
+        except Exception as e:  # noqa: BLE001 - a folder that cannot be written: say so
+            self.w.notice(f"Pose not saved: {e}", 5000)
+            return
+        self.w.notice(f"Saved pose {label.strip()!r}", 3000)
+        self.w._fill_props()
+
+    def apply_pose(self, label: str) -> None:
+        if self.name and label:
+            self.w._graph_edit("char_rig_apply_pose", name=self.name, pose_name=label, time=self.time())
+
+    def delete_pose(self, label: str) -> None:
+        if self.name and label:
+            try:
+                self.w.engine.char_rig_delete_pose(self.name, label)
+            except Exception as e:  # noqa: BLE001
+                self.w.notice(f"Pose not removed: {e}", 5000)
+            self.w._fill_props()
+
     def limits_list(self, n: int = 5) -> list[tuple[str, float, str]]:
         """The joints nearest their limits: (joint, margin, why)."""
         rows = sorted(self.room.items(), key=lambda kv: kv[1])[:n]
         return [(nice(j), m, self.why.get(j, "")) for j, m in rows if m < NEAR]
+
+
+def control_euler(lim, q) -> dict:
+    from splatchar.rig import control
+
+    return control.euler_of(lim, np.asarray(q, float))
+
+
+class LiveFlesh:
+    """A light flesh solver for one character, posed straight from the Pose tool's controls.
+
+    It is the scene's own character solver on a one-character scene at the ``crowd`` tier (the skinned
+    muscle and fat field, no dynamics), so the skin it shows is the same body the cook makes, minus slide
+    and jiggle. It is built on a background thread; ``request`` keeps only the newest pose and the thread
+    poses it, then calls ``ready`` on the UI thread. Nothing here touches the scene or undo."""
+
+    def __init__(self, name: str, obj: dict, ready):
+        import threading
+
+        from PySide6.QtCore import QObject, Signal
+
+        class _Bridge(QObject):
+            done = Signal()
+
+        self.name = name
+        self.package = obj["package"]
+        self.position = tuple(obj.get("position", (0.0, 0.0, 0.0)))
+        self.flesh_settings = dict(obj.get("flesh", {}))
+        self.mesh: dict | None = None
+        self.error: str | None = None
+        self.ms = 0.0  # time the last pose took
+        self._bridge = _Bridge()
+        self._bridge.done.connect(ready)
+        self._want = None
+        self._cv = threading.Condition()
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, name=f"live-flesh-{name}", daemon=True)
+        self._thread.start()
+
+    def serves(self, name: str, obj: dict) -> bool:
+        return (name, obj["package"], tuple(obj.get("position", (0.0, 0.0, 0.0))), obj.get("flesh", {})) == (
+            self.name, self.package, self.position, self.flesh_settings)
+
+    def request(self, euler: dict) -> None:
+        with self._cv:
+            self._want = dict(euler)
+            self._cv.notify()
+
+    def close(self) -> None:
+        with self._cv:
+            self._stop = True
+            self._cv.notify()
+        try:
+            self._bridge.done.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+
+    def _build(self):
+        from ..scene.scene import Character, Scene
+        from ..solvers.character import CharacterSolver
+
+        scene = Scene()
+        scene.characters = [Character(self.name, self.package, tier=FLESH_TIER, position=self.position,
+                                      flesh={k: v for k, v in self.flesh_settings.items() if k != "mode"})]  # fmt: skip
+        solver = CharacterSolver()
+        solver.build(scene, "cpu")
+        return solver
+
+    def _run(self) -> None:
+        import time
+
+        try:
+            solver = self._build()
+        except Exception as e:  # noqa: BLE001 - no live flesh for this body; the controls still work
+            self.error = str(e)
+            return
+        run = solver.runs[0]
+        from splatchar.flesh.pose import world_from_spec
+
+        while True:
+            with self._cv:
+                while self._want is None and not self._stop:
+                    self._cv.wait()
+                if self._stop:
+                    return
+                euler, self._want = self._want, None
+            t0 = time.perf_counter()
+            try:
+                run.world = world_from_spec(run.ch, euler)
+                run.flesh.set_pose(run.world)
+                run.flesh.step_frame()
+                pts, tris = solver.skin_mesh(self.name)
+            except Exception as e:  # noqa: BLE001
+                self.error = str(e)
+                return
+            self.ms = 1000.0 * (time.perf_counter() - t0)
+            self.mesh = {"points": np.asarray(pts, np.float32), "triangles": np.asarray(tris, np.int32)}
+            if self._stop:
+                return
+            self._bridge.done.emit()
 
 
 def _is_left(joint: str) -> bool:

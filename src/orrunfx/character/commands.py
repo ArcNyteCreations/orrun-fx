@@ -17,12 +17,15 @@ import functools
 import inspect
 from typing import Any
 
+import numpy as np
+
 from . import available
 
 # splatchar raises these for mistakes an agent can fix; the message goes back to it
 AGENT_ERRORS = (ValueError, KeyError, TypeError, FileNotFoundError, NotImplementedError)
 GROUP_OF_MODULE = {"appearance": "char_look", "paint": "char_look", "model": "char_model"}
-SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key")
+SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key", "char_rig_keys", "char_rig_move_key", "char_rig_delete_key",
+                  "char_rig_copy_key", "char_rig_poses", "char_rig_save_pose", "char_rig_apply_pose", "char_rig_delete_pose")
 
 
 def _splat_commands() -> dict:
@@ -110,26 +113,28 @@ class CharacterCommands:
         return obj
 
     def char_rig_pose(self, name: str, time: float = 0.0) -> dict[str, Any]:
-        """The pose character ``name`` holds at ``time`` (s) as the control rig edits it: the key at that time,
-        else the last key before it (none: rest). Answers it per joint degree of freedom ({joint: {dof:
-        degrees}}), as the keys' XYZ Euler, and whether a key sits exactly at ``time``."""
-        obj = self._rig_character(name)
-        keys = sorted(obj.get("keys", []), key=lambda k: k["time"])
-        at = [k for k in keys if k["time"] <= float(time) + 1e-9]
-        euler = dict(at[-1]["pose"]) if at else {}
-        lim = _rig_limits(obj["package"])
+        """The pose character ``name`` holds at ``time`` (s), exactly as it plays: the keys blended smoothly,
+        held before the first key and after the last (none: rest). Answers it per joint degree of freedom
+        ({joint: {dof: degrees}}), as the keys' XYZ Euler, and whether a key sits exactly at ``time``."""
         from splatchar.rig import control
 
+        from ..solvers.character import pose_at
+
+        obj = self._rig_character(name)
+        c = self._find(name)
+        euler = {j: [float(x) for x in v] for j, v in pose_at(c, float(time)).items()}
+        lim = _rig_limits(obj["package"])
         q = control.dofs_of(lim, euler)
-        return {"name": name, "time": float(time), "keyed": bool(at) and abs(at[-1]["time"] - float(time)) < 1e-6,
-                "pose": lim.as_pose(q), "euler": {j: list(v) for j, v in euler.items()}}  # fmt: skip
+        keyed = any(abs(k.time - float(time)) < 1e-6 for k in c.keys)
+        return {"name": name, "time": float(time), "keyed": keyed, "pose": lim.as_pose(q), "euler": euler}
 
     def char_rig_key(self, name: str, time: float, pose: dict) -> dict[str, Any]:
         """Key character ``name`` at ``time`` (s) with ``pose`` ({joint: {dof: degrees}}, as char_rig_ik answers):
         it replaces a key already at that time. The pose is first brought inside the body's anatomical limits.
         One undo step."""
-        from ..core.commands import CommandError
         from splatchar.rig import control
+
+        from ..core.commands import CommandError
 
         obj = self._rig_character(name)
         lim = _rig_limits(obj["package"])
@@ -139,11 +144,187 @@ class CharacterCommands:
             raise CommandError(f"pose: {e}") from None
         if not lim.allowed(q):
             q = lim.project(q).reshape(-1)
-        euler = {j: [round(v, 4) for v in e] for j, e in control.euler_of(lim, q).items()}
-        keys = [k for k in obj.get("keys", []) if abs(k["time"] - float(time)) > 1e-6]
+        euler = {j: [round(v, 7) for v in e] for j, e in control.euler_of(lim, q).items()}
+        keys = [k for k in obj.get("keys", []) if abs(k["time"] - float(time)) > KEY_SNAP]
         keys = sorted([*keys, {"time": float(time), "pose": euler}], key=lambda k: k["time"])
         self.set_param(name, "keys", keys)
         return {"name": name, "time": float(time), "keys": len(keys), "pose": lim.as_pose(q)}
+
+
+    # ------------------------------------------------------------------ animating (A7)
+    def char_rig_keys(self, name: str) -> dict[str, Any]:
+        """Character ``name``'s pose keys for a Dope Sheet: per key its time (s), the joints it turns and the
+        room left at its tightest joint (0 = at a limit, 1 = plenty), with that joint's name and cause in plain
+        words; and ``joints``, every joint any key turns, in skeleton order."""
+        from splatchar.rig import control
+
+        obj = self._rig_character(name)
+        lim = _rig_limits(obj["package"])
+        rest = {j: v["margin"] for j, v in control.reach(lim, np.zeros(lim.D)).items()}
+        out, turned = [], set()
+        for k in sorted(obj.get("keys", []), key=lambda k: k["time"]):
+            pose = {j: v for j, v in k["pose"].items() if any(abs(float(x)) > 1e-6 for x in v)}
+            turned |= set(pose)
+            r = control.reach(lim, control.dofs_of(lim, k["pose"]))
+            # room the pose used up beyond rest (a knee resting at its range end is fine there)
+            room = {j: (1.0 if v["margin"] >= rest.get(j, 0.0) - 0.02 else v["margin"]) for j, v in r.items()}
+            tight = min(room, key=room.get) if room else None
+            tight = tight if tight and room[tight] < 1.0 else None
+            out.append({"time": float(k["time"]), "joints": sorted(pose), "room": round(room[tight], 4) if tight else 1.0,
+                        "tightest": tight, "why": r[tight]["why"] if tight else "",
+                        "joint_room": {j: round(room.get(j, 1.0), 4) for j in pose}})  # fmt: skip
+        order = [j for j in lim.sk.joints if j in turned]
+        return {"name": name, "keys": out, "joints": order}
+
+    def _rig_keys_edit(self, name: str, keys: list[dict]) -> int:
+        keys = sorted(keys, key=lambda k: k["time"])
+        self.set_param(name, "keys", keys)
+        return len(keys)
+
+    def _rig_key_at(self, name: str, time: float) -> tuple[list[dict], dict]:
+        from ..core.commands import CommandError
+
+        keys = list(self._rig_character(name).get("keys", []))
+        hit = [k for k in keys if abs(k["time"] - float(time)) < KEY_SNAP]
+        if not hit:
+            raise CommandError(f"{name!r} has no key at {float(time):g} s; keys: {[k['time'] for k in keys]}")
+        return keys, min(hit, key=lambda k: abs(k["time"] - float(time)))
+
+    def char_rig_move_key(self, name: str, time: float, to: float) -> dict[str, Any]:
+        """Move character ``name``'s key at ``time`` (s) to ``to`` (s), replacing a key already there. One undo step."""
+        from ..core.commands import CommandError
+
+        if float(to) < 0:
+            raise CommandError("to: a key cannot go before 0 s")
+        keys, key = self._rig_key_at(name, time)
+        keys = [k for k in keys if k is not key and abs(k["time"] - float(to)) > KEY_SNAP]
+        n = self._rig_keys_edit(name, [*keys, {**key, "time": float(to)}])
+        return {"name": name, "time": float(to), "keys": n}
+
+    def char_rig_copy_key(self, name: str, time: float, to: float) -> dict[str, Any]:
+        """Copy character ``name``'s key at ``time`` (s) to ``to`` (s), replacing a key already there. One undo step."""
+        from ..core.commands import CommandError
+
+        if float(to) < 0:
+            raise CommandError("to: a key cannot go before 0 s")
+        keys, key = self._rig_key_at(name, time)
+        keys = [k for k in keys if abs(k["time"] - float(to)) > KEY_SNAP]
+        n = self._rig_keys_edit(name, [*keys, {"time": float(to), "pose": dict(key["pose"])}])
+        return {"name": name, "time": float(to), "keys": n}
+
+    def char_rig_delete_key(self, name: str, time: float) -> dict[str, Any]:
+        """Delete character ``name``'s key at ``time`` (s). One undo step."""
+        keys, key = self._rig_key_at(name, time)
+        n = self._rig_keys_edit(name, [k for k in keys if k is not key])
+        return {"name": name, "time": float(time), "keys": n}
+
+    # pose library: poses kept beside the character package (poses.json), so every shot with that body has them
+    def char_rig_poses(self, name: str) -> dict[str, Any]:
+        """The pose library of character ``name``'s body: the names of the poses saved for it."""
+        obj = self._rig_character(name)
+        return {"name": name, "poses": sorted(_read_library(obj["package"]))}
+
+    def char_rig_save_pose(self, name: str, pose_name: str, time: float = 0.0, pose: dict | None = None) -> dict[str, Any]:
+        """Save the pose character ``name`` holds at ``time`` (s) in its body's pose library as ``pose_name``
+        (replaces a pose of that name); ``pose`` ({joint: {dof: degrees}}, as char_rig_ik answers) saves that
+        pose instead. The library is a file beside the package, so every shot with that body has it; not undo."""
+        from splatchar.rig import control
+
+        from ..core.commands import CommandError
+
+        label = str(pose_name).strip()
+        if not label or len(label) > 64:
+            raise CommandError("pose_name: give a name of 1 to 64 characters")
+        obj = self._rig_character(name)
+        if pose is not None:
+            lim = _rig_limits(obj["package"])
+            try:
+                q = lim.vector(pose)
+            except (KeyError, TypeError, ValueError) as e:
+                raise CommandError(f"pose: {e}") from None
+            euler = control.euler_of(lim, q if lim.allowed(q) else lim.project(q).reshape(-1))
+        else:
+            euler = self.char_rig_pose(name, time)["euler"]
+        lib = _read_library(obj["package"], strict=True)
+        lib[label] = {j: [round(float(x), 7) for x in v] for j, v in euler.items() if any(abs(float(x)) > 1e-6 for x in v)}
+        _write_library(obj["package"], lib)
+        return {"name": name, "pose_name": label, "joints": len(lib[label]), "poses": sorted(lib)}
+
+    def char_rig_apply_pose(self, name: str, pose_name: str, time: float) -> dict[str, Any]:
+        """Key character ``name`` at ``time`` (s) with pose ``pose_name`` from its body's pose library (inside the
+        body's limits, as char_rig_key). One undo step."""
+        from splatchar.rig import control
+
+        from ..core.commands import CommandError
+
+        obj = self._rig_character(name)
+        pose_name = str(pose_name).strip()
+        lib = _read_library(obj["package"])
+        if pose_name not in lib:
+            raise CommandError(f"no pose {pose_name!r} in {name}'s library; poses: {sorted(lib)}")
+        lim = _rig_limits(obj["package"])
+        try:
+            q = control.dofs_of(lim, lib[pose_name])
+        except (KeyError, ValueError) as e:
+            raise CommandError(f"pose {pose_name!r} does not fit this body: {e}") from None
+        return self.char_rig_key(name, time, lim.as_pose(q))
+
+    def char_rig_delete_pose(self, name: str, pose_name: str) -> dict[str, Any]:
+        """Remove pose ``pose_name`` from character ``name``'s body's pose library."""
+        from ..core.commands import CommandError
+
+        obj = self._rig_character(name)
+        pose_name = str(pose_name).strip()
+        lib = _read_library(obj["package"], strict=True)
+        if lib.pop(pose_name, None) is None:
+            raise CommandError(f"no pose {pose_name!r} in {name}'s library; poses: {sorted(lib)}")
+        _write_library(obj["package"], lib)
+        return {"name": name, "poses": sorted(lib)}
+
+
+KEY_SNAP = 1e-4  # s: two keys closer than this are the same key
+LIBRARY_FILE = "poses.json"
+
+
+def _library_path(package: str):
+    """``<package file>.poses.json`` beside the package: one library per body, even when packages share a folder."""
+    from pathlib import Path
+
+    p = Path(package).resolve()
+    return p.parent / f"{p.name}.{LIBRARY_FILE}"
+
+
+def _read_library(package: str, strict: bool = False) -> dict:
+    """The saved poses ({name: {joint: [x, y, z] degrees}}). A damaged file reads as empty, except when about to
+    write it back (``strict``): then it is refused, so a save never wipes the poses in a file it could not read."""
+    import json
+
+    from ..core.commands import CommandError
+
+    p = _library_path(package)
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        poses = data["poses"]
+        if not isinstance(poses, dict) or not all(isinstance(v, dict) for v in poses.values()):
+            raise ValueError("poses is not a table of poses")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        if strict:
+            raise CommandError(f"the pose library {p} cannot be read ({e}); fix or move it, then try again") from None
+        return {}
+    return {str(k): v for k, v in poses.items()}
+
+
+def _write_library(package: str, lib: dict) -> None:
+    """Written whole to a temporary file and renamed over the old one, so a crash never leaves half a library."""
+    import json
+    import os
+
+    p = _library_path(package)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"version": 1, "poses": lib}, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 @functools.lru_cache(maxsize=4)
