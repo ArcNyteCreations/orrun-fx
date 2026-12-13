@@ -3,7 +3,7 @@
 
 The Pose tool toggle (controls on the body), Key pose, Rest pose, Mirror and Flip; Onion skins (how many keys each
 side) and Live flesh; Playblast; the muscles of the joint picked last (key an activation by hand, effort from
-the motion); the body's pose library (save, apply with a blend slider, remove; other bodies' poses cross over); and the joints nearest their limits, each with its cause
+the motion); motion capture (read a BVH file, map its limbs onto this body, import keys); the body's pose library (save, apply with a blend slider, remove; other bodies' poses cross over); and the joints nearest their limits, each with its cause
 in plain words. The section only builds widgets and calls the
 window's RigControls; the work lives there and in the engine's char_rig_* commands.
 """
@@ -92,6 +92,7 @@ def fill(window, name: str, obj: dict) -> None:
     ml.addWidget(blast)
     ml.addStretch(1)
     panel.body_layout.addWidget(more)
+    _motion(panel, rig, name)
     if rig.on and rig.name == name:
         _muscles(panel, rig)
         _library(panel, rig)
@@ -159,6 +160,101 @@ def _muscles(panel: PropPanel, rig) -> None:
     motion.setToolTip(NAMES["from_motion_tip"])
     motion.toggled.connect(rig.set_from_motion)
     panel.body_layout.addWidget(motion)
+
+
+def _limb_label(key: str) -> str:
+    """'leg.L.1' -> 'Leg L 2' (pairs counted from the back, from 1)."""
+    kind, side, k = key.split(".")
+    return f"{kind.capitalize()} {side} {int(k) + 1}"
+
+
+def _motion(panel: PropPanel, rig, name: str) -> None:
+    """Motion capture (A8): read a BVH file, edit which of its limbs each of this body's limbs follows (and how
+    far behind in the step cycle), then Import keys from the playhead."""
+    head = QLabel(NAMES["motion"])
+    head.setObjectName("faint")
+    panel.body_layout.addWidget(head)
+    m = rig.motion_for(name)
+    top = QWidget()
+    tl = QHBoxLayout(top)
+    tl.setContentsMargins(0, 0, 0, 0)
+    pick = QPushButton(NAMES["motion_pick"])
+    pick.setObjectName("rig_motion_pick")
+    pick.setToolTip(NAMES["motion_pick_tip"])
+    pick.clicked.connect(lambda _=False: rig.pick_motion(name))
+    tl.addWidget(pick)
+    auto = QPushButton(NAMES["motion_auto"])
+    auto.setObjectName("rig_motion_auto")
+    auto.setToolTip(NAMES["motion_auto_tip"])
+    auto.setEnabled(m is not None)
+    auto.clicked.connect(lambda _=False: rig.auto_map())
+    tl.addWidget(auto)
+    tl.addStretch(1)
+    panel.body_layout.addWidget(top)
+    if m is None:
+        note = QLabel(NAMES["motion_none"])
+        note.setObjectName("faint")
+        panel.body_layout.addWidget(note)
+        return
+    from pathlib import Path
+
+    about = QLabel(f"{Path(m['path']).name} · {m['seconds']:.2f} s · {m['frames']} frames")
+    about.setObjectName("rig_motion_about")
+    about.setWordWrap(True)
+    panel.body_layout.addWidget(about)
+    sources = {k: [s["key"] for s in m["source"] if s["kind"] == k] for k in ("leg", "arm")}  # a leg follows a leg
+    for t in m["target"]:
+        row = QWidget()
+        rl = QHBoxLayout(row)
+        rl.setContentsMargins(0, 0, 0, 0)
+        label = QLabel(_limb_label(t["key"]))
+        label.setToolTip(" > ".join(t["joints"]))
+        label.setMinimumWidth(48)
+        rl.addWidget(label)
+        combo = QComboBox()
+        combo.setObjectName(f"rig_motion_map_{t['key']}")
+        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(4)
+        combo.setToolTip(f"{_limb_label(t['key'])} {NAMES['motion_follows']} this limb of the file")
+        combo.addItem(NAMES["motion_nothing"], "")
+        for s in sources[t["kind"]]:
+            combo.addItem(_limb_label(s), s)
+        now = m["mapping"].get(t["key"])
+        combo.setCurrentIndex(combo.findData(now[0]) if now else 0)
+        rl.addWidget(combo, 1)
+        phase = QSpinBox()
+        phase.setObjectName(f"rig_motion_phase_{t['key']}")
+        phase.setRange(0, 95)
+        phase.setSingleStep(5)
+        phase.setSuffix("%")
+        phase.setToolTip(NAMES["motion_phase_tip"])
+        phase.setValue(round(100 * now[1]) if now else 0)
+        phase.setMaximumWidth(64)
+        phase.setEnabled(now is not None)
+        combo.currentIndexChanged.connect(
+            lambda _i, c=combo, p=phase, k=t["key"]: (rig.map_limb(k, c.currentData() or None, p.value() / 100.0),
+                                                     p.setEnabled(bool(c.currentData()))))  # fmt: skip
+        phase.valueChanged.connect(
+            lambda v, c=combo, k=t["key"]: rig.map_limb(k, c.currentData() or None, v / 100.0) if c.currentData() else None)
+        rl.addWidget(phase)
+        panel.body_layout.addWidget(row)
+    go = QWidget()
+    gl = QHBoxLayout(go)
+    gl.setContentsMargins(0, 0, 0, 0)
+    every = QSpinBox()
+    every.setObjectName("rig_motion_every")
+    every.setRange(1, 12)
+    every.setValue(1)
+    every.setPrefix(f"{NAMES['motion_every']} ")
+    every.setToolTip(NAMES["motion_every_tip"])
+    gl.addWidget(every)
+    run = QPushButton(NAMES["motion_import"])
+    run.setObjectName("rig_motion_import")
+    run.setToolTip(NAMES["motion_import_tip"])
+    run.clicked.connect(lambda _=False: rig.import_motion(every.value()))
+    gl.addWidget(run)
+    gl.addStretch(1)
+    panel.body_layout.addWidget(go)
 
 
 def _library(panel: PropPanel, rig) -> None:

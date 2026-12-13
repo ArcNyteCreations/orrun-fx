@@ -766,6 +766,20 @@ core) and projections of poses at a limit; the next step is the limit check on t
 and a cheaper slide. Part 2: the app side (import a BVH onto a character as keys in the Dope Sheet, the mapping
 in the Pose Lens, Stage only), USD skeletal animation in, tails and wings as follow-through.
 
+**A8 part 2 (built)**: motion capture in the app. `char_rig_import_bvh(name, path, start, mapping, every, place)`
+retargets a BVH file onto the character and keys it, one key per scene frame (or every n), in one undo step;
+`char_rig_bvh_limbs` answers both skeletons' limbs and the automatic mapping. The keys carry the body's **root
+track** (scene format 5, `keys[].root = [x, y, z, yaw]`, straight lines between keys): the solver turns and moves
+the whole skeleton by it (the flesh feels the walk), the Pose tool's controls, onion skins, live flesh and the
+playblast are placed on it, and a drag is solved back in the body's own frame. `place` starts the clip where the
+character stands, facing its way. Units and up axis are guessed (`unit`/`up` "auto"). The Pose Lens has a
+**Motion capture** section: Import motion… reads a file, one row per limb of the body picks which limb of the
+file it follows (a leg only a leg, an arm only an arm, or nothing) and how far behind in the step (the phase), Auto
+puts the automatic mapping back, Import keys it from the playhead. A key a frame made the Dope Sheet's refresh
+slow (Euler to degrees of freedom per key), so each key's room is kept by its values and worked out on the worker
+during the import. Still open: USD skeletal animation in, tails and wings as follow-through, a mapping saved with
+the character, retarget speed (limit checks on the GPU).
+
 ### A9. One body for every solver
 
 `splatchar.rig.body_query.BodyQuery(...).query(points)` returns, for each point: distance,
