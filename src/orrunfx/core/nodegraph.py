@@ -41,7 +41,9 @@ from .params import ParamSpec
 
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
-ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",), "hair_roots": ("even",),
+_HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
+ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
+                "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time"),
                 "field_melt": ("liquid_until",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
@@ -256,21 +258,33 @@ def _rigid_box(ctx, inputs, p):
     return {"objects": Bundle(rigid_boxes=(box,), makers=((ctx.node_id, ctx.node_id),))}
 
 
+def _heat(p) -> dict:
+    """The heat a liquid carries (FS3): none unless it hardens as a material and starts hot."""
+    m = p.get("material", "none")
+    if m == "none" or float(p.get("temperature", 0.0)) <= 0.0:
+        return {}
+    return {"material": m, "temperature": float(p["temperature"]), "ambient": float(p["ambient"]),
+            "convection": float(p["convection"]), "emissivity": float(p["emissivity"]),
+            "contact": float(p["contact"])}
+
+
 @node("fluid_block", "Fluid Block", "source", "geometry", outputs=[OBJ_OUT], makes="fluid_block",
       params=P.SPECS["fluid_block"],
       defaults={"lo": (0.0, 0.0, 0.0), "hi": (0.5, 0.5, 0.3), "spacing": 0.04, "density": 1000.0,
-                "viscosity": 0.01, "velocity": (0.0, 0.0, 0.0)})  # fmt: skip
+                "viscosity": 0.01, "velocity": (0.0, 0.0, 0.0), **P.HEAT_DEFAULTS})  # fmt: skip
 def _fluid_block(ctx, inputs, p):
-    """A box of fluid particles, named after the node."""
+    """A box of fluid particles, named after the node. With Hardens as and a Temperature it is molten metal (or
+    water) that cools and sets solid where it comes to rest."""
     _check_box(ctx, p["lo"], p["hi"])
     f = FluidBlock(ctx.node_id, p["lo"], p["hi"], p["spacing"], p["density"], p["viscosity"],
-                   p.get("velocity", (0.0, 0.0, 0.0)))
+                   p.get("velocity", (0.0, 0.0, 0.0)), **_heat(p))
     return {"objects": Bundle(fluids=(f,), makers=((ctx.node_id, ctx.node_id),))}
 
 
 @node("fluid_emitter", "Liquid From Points", "source", "geometry", inputs=[Socket("geometry", "geometry")],
       outputs=[OBJ_OUT], makes="fluid_block", params=P.SPECS["fluid_emitter"],
-      defaults={"spacing": 0.004, "density": 7000.0, "viscosity": 0.05, "velocity": (0.0, 0.0, 0.0)})  # fmt: skip
+      defaults={"spacing": 0.004, "density": 7000.0, "viscosity": 0.05, "velocity": (0.0, 0.0, 0.0),
+                **P.HEAT_DEFAULTS})  # fmt: skip
 def _fluid_emitter(ctx, inputs, p):
     """Liquid that pours in over time: each input point (melted metal drops from Field Melt with its Liquid
     until set, or any points with mass and birth) enters the fluid solver at its birth time (s) as particles of
@@ -294,7 +308,8 @@ def _fluid_emitter(ctx, inputs, p):
         lo = tuple(float(v) for v in pts[0])
     # a block smaller than one particle seeds none: every particle comes from the rows
     hi = tuple(v + 0.5 * p["spacing"] for v in lo)
-    f = FluidBlock(ctx.node_id, lo, hi, p["spacing"], p["density"], p["viscosity"], p["velocity"], emit=rows)
+    f = FluidBlock(ctx.node_id, lo, hi, p["spacing"], p["density"], p["viscosity"], p["velocity"], emit=rows,
+                   **_heat(p))
     return {"objects": Bundle(fluids=(f,), makers=((ctx.node_id, ctx.node_id),))}
 
 

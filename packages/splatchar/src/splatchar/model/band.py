@@ -9,19 +9,22 @@ Memory follows the surface that changed, never the volume: one tile is 2 KB.
 
 A recipe uses a store through the ``band`` kind ({child, band: store id}). Stores live in ``STORES`` under a
 content id (a new id whenever the tiles change), so recipes stay plain JSON and two fields with the same
-correction share one key. ``save`` and ``load`` write a store to a small .npz file.
+correction share one key. ``STORES`` holds them weakly: a store lives as long as something that uses it holds
+it (a field model, a melt result), so stores made for frames no longer played go away. ``save`` and ``load``
+write a store to a small .npz file.
 """
 
 from __future__ import annotations
 
 import hashlib
+import weakref
 from pathlib import Path
 
 import numpy as np
 
 TILE = 8  # vertices per tile side
 SPAN = TILE - 1  # cells per tile side (border vertices are shared)
-STORES: dict[str, BandStore] = {}
+STORES: weakref.WeakValueDictionary[str, BandStore] = weakref.WeakValueDictionary()
 
 
 class BandStore:

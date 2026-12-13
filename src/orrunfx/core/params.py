@@ -82,11 +82,29 @@ SOUND_MATERIALS = ("auto", "ceramic", "glass", "wood", "plastic", "iron", "polyc
 
 # destruction/materials.py and destruction/fracture.py (a test keeps these lists equal)
 STRUCTURAL_MATERIALS = ("concrete", "brick", "stone", "sandstone", "glass", "cast_iron", "timber", "oak", "pine", "steel",
-                        "spring_steel", "plasterboard", "sheet_steel", "aluminium", "titanium")  # fmt: skip
+                        "spring_steel", "plasterboard", "sheet_steel", "aluminium", "titanium", "ice")  # fmt: skip
 FRACTURE_STYLES = ("auto", "voronoi", "concrete", "glass", "wood", "stone")
 
 # Positions are limited to +-10 km: past that float32 loses centimetre precision.
 _POS = dict(unit="m", min=-10_000.0, max=10_000.0, soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
+
+_HEAT = {
+    "material": ParamSpec("Hardens as", choices=("none", "aluminium", "steel", "cast_iron", "titanium", "ice"),
+                          help="Molten metal (or water, as ice) that cools and sets solid; none = never freezes"),
+    "temperature": ParamSpec("Temperature", "K", 0.0, 5000.0, 250.0, 2000.0, 1.0, 1,
+                             help="How hot it starts (aluminium melts at 933 K, steel 1,783 K, ice 273 K)"),
+    "ambient": ParamSpec("Air temperature", "K", 1.0, 2000.0, 200.0, 330.0, 1.0, 1,
+                         help="The air and the tank it cools into"),
+    "convection": ParamSpec("Air cooling", "W/m²K", 0.0, 10000.0, 0.0, 100.0, 1.0, 1,
+                            help="Heat the air carries off its free surface per degree (still air ~10, a fan ~50)"),
+    "emissivity": ParamSpec("Emissivity", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
+                            help="How strongly it radiates heat (liquid aluminium ~0.1, oxidised steel ~0.8)"),
+    "contact": ParamSpec("Contact cooling", "W/m²K", 0.0, 100000.0, 0.0, 10000.0, 10.0, 1,
+                         help="Heat the floor and walls draw per degree where it rests on them (a steel mould "
+                              "~2,000, sand ~300)"),
+}
+HEAT_DEFAULTS = {"material": "none", "temperature": 0.0, "ambient": 293.15, "convection": 10.0, "emissivity": 0.3,
+                 "contact": 2000.0}
 
 SPECS: dict[str, dict[str, ParamSpec]] = {
     "rigid_box": {
@@ -110,6 +128,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                help="0 is thin like water; higher is syrupy"),
         "velocity": ParamSpec("Velocity", "m/s", -100.0, 100.0, -10.0, 10.0, 0.05, vector=True,
                               help="Velocity each particle is born with"),
+        **_HEAT,
     },
     "fluid_block": {
         "lo": ParamSpec("Min corner", **_POS, help="Lower corner of the block of fluid"),
@@ -122,6 +141,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                help="0 is thin like water; higher is syrupy"),
         "velocity": ParamSpec("Velocity", "m/s", -100.0, 100.0, -10.0, 10.0, 0.05, vector=True,
                               help="Initial velocity of the whole block (fluid carried in a moving vessel)"),
+        **_HEAT,
     },
     "gas_domain": {
         "lo": ParamSpec("Min corner", **_POS, help="Lower corner of the box of air"),

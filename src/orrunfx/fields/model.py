@@ -26,10 +26,16 @@ def _recipe_mod():
     return recipe
 
 
+def _band_store(sid: str):
+    from splatchar.model.band import STORES
+
+    return STORES.get(sid)
+
+
 class FieldModel:
     """An immutable field: recipe nodes (``{name: node dict}``) and the root's name."""
 
-    __slots__ = ("_cache", "_key", "_nodes", "_recipe", "_root", "_tags")
+    __slots__ = ("_cache", "_key", "_nodes", "_recipe", "_root", "_stores", "_tags")
 
     def __init__(self, nodes: dict, root: str, tags: dict | None = None):
         self._nodes = nodes
@@ -38,6 +44,8 @@ class FieldModel:
         self._recipe = None
         self._key = None
         self._cache: dict = {}
+        # the band stores its band nodes read (splatchar.model.band.STORES holds them only weakly)
+        self._stores = [_band_store(n["band"]) for n in nodes.values() if n.get("kind") == "band"]
 
     @property
     def root(self) -> str:
@@ -85,6 +93,7 @@ class FieldModel:
             out.add(k)
             n = self._nodes[k]
             todo += list(n.get("children", ())) + ([n["child"]] if "child" in n else [])
+            todo += [n["owner"]] if n.get("owner") else []  # a band's own faces (an ice coat)
         return out
 
     def shape_parts(self) -> list[str]:

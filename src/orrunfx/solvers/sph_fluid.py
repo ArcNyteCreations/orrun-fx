@@ -156,9 +156,13 @@ def k_forces(
 @wp.kernel
 def k_integrate(
     x: wp.array[wp.vec3], v: wp.array[wp.vec3], a: wp.array[wp.vec3], dt: float, vmax: float,
-    lo: wp.vec3, hi: wp.vec3, r: float,
+    lo: wp.vec3, hi: wp.vec3, r: float, e: wp.array[float], pin: float, held: wp.array[wp.vec3],
 ):
     i = wp.tid()
+    if e[i] < pin:  # frozen (hardened liquid): it stays where it set, a wall for the liquid still moving
+        x[i] = held[i]
+        v[i] = wp.vec3(0.0)
+        return
     vi = v[i] + a[i] * dt
     sp = wp.length(vi)
     if sp > vmax:
@@ -176,6 +180,68 @@ def k_integrate(
                 vi[k] = 0.0
     x[i] = xi
     v[i] = vi
+    held[i] = xi  # where it stays if it sets
+
+
+@wp.kernel
+def k_hold(x: wp.array[wp.vec3], v: wp.array[wp.vec3], e: wp.array[float], pin: float, held: wp.array[wp.vec3]):
+    # set liquid is not pushed by colliders either
+    i = wp.tid()
+    if e[i] < pin:
+        x[i] = held[i]
+        v[i] = wp.vec3(0.0)
+
+
+@wp.func
+def temp_of(e: float, tm: float, c: float, cl: float, lat: float) -> float:
+    # enthalpy [J/kg, 0 = solid at the melting point, lat = liquid at it] to temperature
+    if e < 0.0:
+        return tm + e / c
+    if e > lat:
+        return tm + (e - lat) / cl
+    return tm
+
+
+@wp.func
+def cond_of(e: float, ks: float, kl: float, lat: float) -> float:
+    # conductivity: the solid's, the liquid's, in between while it freezes
+    f = wp.clamp(e / lat, 0.0, 1.0)
+    return ks * (1.0 - f) + kl * f
+
+
+@wp.kernel
+def k_heat(
+    grid: wp.uint64, x: wp.array[wp.vec3], rho: wp.array[float], e: wp.array[float], mass: float, h: float,
+    spacing: float, rho0: float, deficit: float, lo: wp.vec3, hi: wp.vec3, cond: float, cond_l: float, c: float,
+    c_l: float, lat: float, tm: float, t_air: float, h_air: float, emis: float, h_wall: float, dt: float, out: wp.array[float],
+):
+    i = wp.tid()
+    xi = x[i]
+    ti = temp_of(e[i], tm, c, c_l, lat)
+    ki = cond_of(e[i], cond, cond_l, lat)
+    de = float(0.0)
+    # conduction between particles (Cleary and Monaghan's SPH heat flux, one material)
+    q = wp.hash_grid_query(grid, xi, h)
+    for j in q:
+        if j != i:
+            d = xi - x[j]
+            rl = wp.length(d)
+            tj = temp_of(e[j], tm, c, c_l, lat)
+            kj = cond_of(e[j], cond, cond_l, lat)
+            gw = wp.dot(d, spiky_grad(d, rl, h))
+            de += mass / (rho[i] * rho[j]) * 4.0 * ki * kj / (ki + kj) * (ti - tj) * gw / (rl * rl + 0.01 * h * h)
+    # the free surface: a particle short of neighbours (walls count as full) is open to the air by the share of
+    # a flat surface's shortfall it has; it loses heat by convection and radiation there
+    s2 = spacing * spacing
+    open_area = s2 * wp.max(1.0 - rho[i] / rho0, 0.0) / deficit
+    t4 = ti * ti * ti * ti - t_air * t_air * t_air * t_air
+    loss = open_area * (h_air * (ti - t_air) + emis * 5.670374419e-8 * t4)
+    # walls and floor it rests on take heat by contact
+    wd = wall_dists(xi, lo, hi)
+    for k in range(5):
+        if wd[k] < 0.75 * spacing:
+            loss += s2 * h_wall * (ti - t_air)
+    out[i] = e[i] + dt * (de - loss / mass)
 
 
 @wp.kernel
@@ -584,7 +650,51 @@ class SPHFluidSolver:
         self._a = wp.zeros(cap, dtype=wp.vec3, device=device)
         self._rho = wp.zeros(cap, dtype=float, device=device)
         self._p = wp.zeros(cap, dtype=float, device=device)
+        self._heat_setup(f, cap)
         self.reset()
+
+    def _heat_setup(self, f, cap: int) -> None:
+        """Hot liquid that cools and hardens (FS3): a fluid block with a material and a temperature carries heat
+        per particle (enthalpy, so the latent heat holds it at the melting point while it freezes); a particle
+        that has given up half its latent heat is solid and stays put. Without them the liquid never freezes."""
+        self.heat = getattr(f, "material", "none") not in ("", "none") and float(getattr(f, "temperature", 0.0)) > 0.0
+        self._e = wp.zeros(cap, dtype=float, device=self.device)  # every particle's enthalpy [J/kg]
+        self._e2 = wp.zeros(cap, dtype=float, device=self.device)
+        self._held = wp.zeros(cap, dtype=wp.vec3, device=self.device)  # where a set particle stays
+        self.pin = -1.0e30  # below this enthalpy a particle is frozen (never, without heat)
+        self._tf = np.full(cap, np.inf)  # when each particle froze [s]
+        if not self.heat:
+            self.e_start = 0.0
+            return
+        from ..destruction.materials import structural
+
+        m = structural(f.material)
+        if m.melting_point <= 0 or m.specific_heat <= 0 or m.latent_heat <= 0 or m.conductivity <= 0:
+            raise ValueError(f"{f.material} has no melting point or heat values: it cannot pour and harden")
+        self.mat = m
+        self.t_air = float(getattr(f, "ambient", 293.15))
+        self.h_air = float(getattr(f, "convection", 10.0))
+        self.emis = float(getattr(f, "emissivity", 0.3))
+        self.h_wall = float(getattr(f, "contact", 2000.0))
+        t0 = float(f.temperature)
+        c, lat, tm = m.specific_heat, m.latent_heat, m.melting_point
+        self.c_liq = m.liquid_specific_heat or c
+        self.k_liq = m.liquid_conductivity or m.conductivity
+        self.e_start = lat + self.c_liq * (t0 - tm) if t0 >= tm else c * (t0 - tm)
+        self.pin = 0.5 * lat
+        # a particle on a flat free surface of the lattice misses this share of its neighbours' density
+        k, s, half = int(math.ceil(self.h / self.spacing)), 0.0, 0.0
+        for i in range(-k, k + 1):
+            for j in range(-k, k + 1):
+                for l in range(-k, k + 1):
+                    r2 = (i * i + j * j + l * l) * self.spacing**2
+                    if r2 < self.h**2:
+                        w = (self.h**2 - r2) ** 3
+                        s += w
+                        half += w if l > 0 else 0.0
+        self.deficit = half / s
+
+    e = property(lambda self: self._live(self._e))
 
     # the live particles: views of the first n entries (n grows as emitted liquid is born)
     def _live(self, buf: wp.array) -> wp.array:
@@ -659,6 +769,8 @@ class SPHFluidSolver:
         self.born = 0  # emitted particles born so far (they are the next entries after the block's)
         self.clock = 0.0  # seconds simulated (births are timed by it)
         self.x.assign(self._init_x)
+        self._e.fill_(self.e_start)
+        self._tf[:] = np.inf
         if np.any(self._init_v):
             self.v.assign(np.tile(self._init_v, (self.n, 1)))
         else:
@@ -722,6 +834,9 @@ class SPHFluidSolver:
             if self._policy == "catch_up":
                 self.missed += frame_dt
         self.clock += frame_dt
+        if self.heat and self.n:  # note when each particle froze (host, between frames)
+            new = (self.e.numpy() < self.pin) & ~np.isfinite(self._tf[: self.n])
+            self._tf[: self.n][new] = self.clock
         return self._emit()
 
     def _emit(self) -> bool:
@@ -766,7 +881,15 @@ class SPHFluidSolver:
         self.grid.build(self.x, self.h)
         wp.launch(k_density, self.n, [self.grid.id, self.x, self.mass, self.h, self.rho0, self.stiff, self.lo, self.hi, self.wall_w, self.edge_w, self.rho, self.p], device=d)
         wp.launch(k_forces, self.n, [self.grid.id, self.x, self.v, self.rho, self.p, self.mass, self.h, self.mu, self.g, self.lo, self.hi, self.wall_g, self.edge_g, self.alpha, self.c0, self.a], device=d)
-        wp.launch(k_integrate, self.n, [self.x, self.v, self.a, dt, self.vmax, self.lo, self.hi, self.radius], device=d)
+        if self.heat:
+            m = self.mat
+            wp.launch(k_heat, self.n, [self.grid.id, self.x, self.rho, self.e, self.mass, self.h, self.spacing, self.rho0,
+                                       self.deficit, self.lo, self.hi, m.conductivity, self.k_liq, m.specific_heat,
+                                       self.c_liq, m.latent_heat, m.melting_point, self.t_air, self.h_air, self.emis, self.h_wall, dt, self._e2],
+                      device=d)
+            wp.copy(self._e, self._e2, count=self.n)
+        wp.launch(k_integrate, self.n, [self.x, self.v, self.a, dt, self.vmax, self.lo, self.hi, self.radius, self.e,
+                                        self.pin, self._live(self._held)], device=d)
         for src, cols in self._colliders.items():
             f, t, k = self._reactions[src]
             bvh, use = self._collider_bvh(src, cols)
@@ -788,6 +911,8 @@ class SPHFluidSolver:
             self._reactions[src] = (f, t, k + 1)
         for m in self._meshes.values():
             wp.launch(k_mesh_collide, self.n, [self.x, self.v, m.mesh.id, self.radius, m.friction], device=d)
+        if self.heat and (self._colliders or self._meshes):
+            wp.launch(k_hold, self.n, [self.x, self.v, self.e, self.pin, self._live(self._held)], device=d)
 
     def _collider_bvh(self, src: str, cols: BoxColliders) -> tuple[int, int]:
         """A BVH over the colliders' bounds, refit every substep, so each particle visits only the colliders it
@@ -833,8 +958,30 @@ class SPHFluidSolver:
             "surface_height": float(np.percentile(x[:, 2], 99)),
             "frozen": self.frozen,
             "frozen_frames": self.frozen_frames,
+            **(self._heat_stats() if self.heat else {}),
             "catch_up_steps": self.catch_up_steps,
         }
+
+    def _heat_stats(self) -> dict:
+        if not self.n:
+            return {"mean_temperature": 0.0, "hottest": 0.0, "solid_mass": 0.0}
+        t = self.temperatures()
+        solid = np.isfinite(self._tf[: self.n])
+        return {"mean_temperature": float(t.mean()), "hottest": float(t.max()), "solid_mass": float(solid.sum() * self.mass)}
+
+    def temperatures(self) -> np.ndarray:
+        """Every live particle's temperature [K] (the block's own when it carries no heat)."""
+        if not self.heat:
+            return np.zeros(self.n)
+        m = self.mat
+        e = self.e.numpy().astype(np.float64)
+        return np.where(e < 0, m.melting_point + e / m.specific_heat,
+                        np.where(e > m.latent_heat, m.melting_point + (e - m.latent_heat) / self.c_liq,
+                                 m.melting_point))
+
+    def freeze_times(self) -> np.ndarray:
+        """When each live particle froze [s of the shot], inf if it is still liquid."""
+        return self._tf[: self.n].copy()
 
     # -- coupling ------------------------------------------------------------
     def set_colliders(self, source: str, colliders: BoxColliders | MeshColliders) -> None:
@@ -880,7 +1027,7 @@ class SPHFluidSolver:
 
     # -- data out ---------------------------------------------------------------
     def state_arrays(self) -> list:
-        return [self._x, self._v]
+        return [self._x, self._v, self._e] if self.heat else [self._x, self._v]
 
     def liquid_field(self):
         """The water as a read-only field for other solvers (hair getting wet; coupling rule mode "field")."""

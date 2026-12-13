@@ -310,6 +310,13 @@ LIBRARY: dict[str, Material] = {
             ior=1.333,
             transmission_weight=1.0,
         ),
+        Material(
+            "ice",
+            base_color=(0.92, 0.96, 1.0),
+            roughness=0.12,
+            ior=1.31,
+            transmission_weight=1.0,
+        ),
         _matte("concrete", (0.55, 0.54, 0.52), 0.9),
         _matte("brick", (0.55, 0.30, 0.22), 0.9),
         _matte("stone", (0.50, 0.49, 0.47), 0.8),

@@ -139,6 +139,13 @@ def validate_scene(scene, known: set | None = None) -> None:
             check_choice(o.solver, SOLVERS, "solver")
             if kind == "fluid_block":
                 check_box(o.lo, o.hi, f"fluid {o.name!r}")
+                if getattr(o, "material", "none") not in ("", "none") and o.temperature > 0:
+                    from ..destruction.materials import structural
+
+                    melt = structural(o.material).melting_point
+                    if o.temperature < melt:
+                        raise ValueError(f"fluid {o.name!r} starts at {o.temperature:g} K, below {o.material}'s "
+                                         f"melting point ({melt:g} K): it would be solid, not liquid")
                 # poured liquid: about its mass over one particle's (a particle holds ~ density x spacing^3)
                 poured = sum(r[4] for r in getattr(o, "emit", ())) / (o.density * o.spacing ** 3)
                 n = particle_estimate(o) + math.ceil(poured)
