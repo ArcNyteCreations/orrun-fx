@@ -171,8 +171,7 @@ def _compile_profile(n: dict, prog: Program) -> None:
     for i in range(len(v)):
         a, b = v[i], v[i - 1]
         prog.emit(OP_SEG, 0, int(revolve), (a[0], a[1], b[0], b[1]))
-    prog.emit(OP_PEND, 0, int(revolve), (0.0 if revolve else float(n["depth"]), float(n.get("round", 0.0))),
-              push=-1)
+    prog.emit(OP_PEND, 0, int(revolve), (0.0 if revolve else float(n["depth"]), float(n.get("round", 0.0))), push=-1)
     if x:
         prog.emit(OP_XPOP, xpush=-1)
 
@@ -405,8 +404,11 @@ def field(
                 rr = params[i][1]
                 w0 = d2 + rr
                 w1 = wp.abs(p[2]) - (0.5 * params[i][0] - rr)
-                d2 = wp.min(wp.max(w0, w1), 0.0) + wp.sqrt(wp.max(w0, 0.0) * wp.max(w0, 0.0)
-                                                         + wp.max(w1, 0.0) * wp.max(w1, 0.0)) - rr
+                d2 = (
+                    wp.min(wp.max(w0, w1), 0.0)
+                    + wp.sqrt(wp.max(w0, 0.0) * wp.max(w0, 0.0) + wp.max(w1, 0.0) * wp.max(w1, 0.0))
+                    - rr
+                )
             st[sp - 2] = d2
             sp -= 1
         else:  # mirror

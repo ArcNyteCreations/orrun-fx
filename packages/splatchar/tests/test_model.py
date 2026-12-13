@@ -251,11 +251,25 @@ def test_gpu_field_runs_profiles_and_grooves():
 
     r = Recipe()
     lasso = [[0.0, 0.0], [0.12, 0.0], [0.12, 0.05], [0.05, 0.05], [0.05, 0.1], [0.0, 0.1]]  # an L
-    r.add("ell", {"kind": "profile", "points": lasso, "depth": 0.03, "round": 0.003,
-                  "transform": {"translate": [-0.05, -0.05, 0.0], "rotate": [0, 0, 15]}})
-    r.add("vase", {"kind": "profile", "mode": "revolve", "points": [[0.0, 0.0], [0.04, 0.0], [0.03, 0.06],
-                                                                    [0.0, 0.06]],
-                   "transform": {"translate": [0.1, 0.05, 0.0]}})
+    r.add(
+        "ell",
+        {
+            "kind": "profile",
+            "points": lasso,
+            "depth": 0.03,
+            "round": 0.003,
+            "transform": {"translate": [-0.05, -0.05, 0.0], "rotate": [0, 0, 15]},
+        },
+    )
+    r.add(
+        "vase",
+        {
+            "kind": "profile",
+            "mode": "revolve",
+            "points": [[0.0, 0.0], [0.04, 0.0], [0.03, 0.06], [0.0, 0.06]],
+            "transform": {"translate": [0.1, 0.05, 0.0]},
+        },
+    )
     r.add("u", {"kind": "union", "children": ["ell", "vase"], "blend": "round", "radius": 0.005})
     r.add("guide", {"kind": "halfspace", "normal": [1, 0, 0], "offset": 0.02})
     r.add("g", {"kind": "groove", "children": ["u", "guide"], "depth": 0.004, "width": 0.002}, make_root=True)
