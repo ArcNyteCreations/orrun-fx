@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import itertools
 from typing import Any
 
 import numpy as np
@@ -25,7 +26,7 @@ from . import available
 AGENT_ERRORS = (ValueError, KeyError, TypeError, FileNotFoundError, NotImplementedError)
 GROUP_OF_MODULE = {"appearance": "char_look", "paint": "char_look", "model": "char_model"}
 SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key", "char_rig_keys", "char_rig_move_key", "char_rig_delete_key",
-                  "char_rig_copy_key", "char_rig_poses", "char_rig_save_pose", "char_rig_apply_pose", "char_rig_delete_pose")
+                  "char_rig_copy_key", "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_poses", "char_rig_save_pose", "char_rig_apply_pose", "char_rig_delete_pose")
 
 
 def _splat_commands() -> dict:
@@ -201,22 +202,95 @@ class CharacterCommands:
         n = self._rig_keys_edit(name, [*keys, {**key, "time": float(to)}])
         return {"name": name, "time": float(to), "keys": n}
 
-    def char_rig_copy_key(self, name: str, time: float, to: float) -> dict[str, Any]:
-        """Copy character ``name``'s key at ``time`` (s) to ``to`` (s), replacing a key already there. One undo step."""
+    def char_rig_copy_key(self, name: str, time: float, to: float, mirror: bool = False) -> dict[str, Any]:
+        """Copy character ``name``'s key at ``time`` (s) to ``to`` (s), replacing a key already there; ``mirror``
+        pastes it mirrored (left and right swapped, a lean or twist of the spine turned the other way), kept
+        inside the body's limits. One undo step."""
+        from splatchar.rig import control
+
         from ..core.commands import CommandError
 
         if float(to) < 0:
             raise CommandError("to: a key cannot go before 0 s")
         keys, key = self._rig_key_at(name, time)
+        pose = dict(key["pose"])
+        if mirror:
+            lim = _rig_limits(self._rig_character(name)["package"])
+            q = control.mirror(lim, control.dofs_of(lim, pose))
+            if not lim.allowed(q):
+                q = lim.project(q).reshape(-1)
+            pose = {j: [round(v, 7) for v in e] for j, e in control.euler_of(lim, q).items()}
         keys = [k for k in keys if abs(k["time"] - float(to)) > KEY_SNAP]
-        n = self._rig_keys_edit(name, [*keys, {"time": float(to), "pose": dict(key["pose"])}])
+        n = self._rig_keys_edit(name, [*keys, {"time": float(to), "pose": pose}])
         return {"name": name, "time": float(to), "keys": n}
+
+    def _rig_retime(self, name: str, times: list[float], when, snap: float = 0.0) -> dict[str, Any]:
+        """Move the keys at ``times`` to ``when(t)``; refuses keys that land before 0 s or on top of each other.
+        A key that lands on an unmoved key replaces it (as moving one key does)."""
+        from ..core.commands import CommandError
+
+        keys = list(self._rig_character(name).get("keys", []))
+        picked, rest = [], []
+        for k in keys:
+            (picked if any(abs(k["time"] - float(t)) < KEY_SNAP for t in times) else rest).append(k)
+        if len(picked) != len({round(float(t) / KEY_SNAP) for t in times}) or not picked:
+            have = [k["time"] for k in keys]
+            raise CommandError(f"times: every time must be one of {name!r}'s keys; keys: {have}")
+        moved = [{**k, "time": float(when(float(k["time"])))} for k in picked]
+        if snap > 0:  # whole frames
+            moved = [{**k, "time": round(k["time"] / snap) * snap} for k in moved]
+        if not all(np.isfinite(k["time"]) for k in moved):
+            raise CommandError("the keys' new times must be numbers")
+        if any(k["time"] < -KEY_SNAP for k in moved):
+            raise CommandError("a key cannot go before 0 s")
+        new = sorted(k["time"] for k in moved)
+        if any(b - a < KEY_SNAP for a, b in itertools.pairwise(new)):
+            raise CommandError("two keys would land on the same frame; move or scale less")
+        moved = [{**k, "time": max(0.0, k["time"])} for k in moved]
+        rest = [k for k in rest if all(abs(k["time"] - m["time"]) > KEY_SNAP for m in moved)]
+        n = self._rig_keys_edit(name, [*rest, *moved])
+        return {"name": name, "times": [k["time"] for k in sorted(moved, key=lambda k: k["time"])], "keys": n}
+
+    def char_rig_move_keys(self, name: str, times: list[float], by: float) -> dict[str, Any]:
+        """Move character ``name``'s keys at ``times`` (s) together by ``by`` seconds (negative: earlier); a key
+        they land on is replaced. One undo step."""
+        from ..core.commands import CommandError
+
+        if not np.isfinite(float(by)):
+            raise CommandError("by: a number of seconds")
+        return self._rig_retime(name, list(times), lambda t: t + float(by))
+
+    def char_rig_scale_keys(self, name: str, times: list[float], factor: float, pivot: float = 0.0,
+                            fps: float = 0.0) -> dict[str, Any]:
+        """Stretch (``factor`` > 1) or squeeze (< 1) the timing of character ``name``'s keys at ``times`` (s) around
+        ``pivot`` (s; a key there stays put): each key goes to pivot + factor * (time - pivot), rounded to a
+        whole frame when ``fps`` is given. A key they land on is replaced. One undo step."""
+        from ..core.commands import CommandError
+
+        f = float(factor)
+        if not (np.isfinite(f) and f > 0):
+            raise CommandError("factor: a number above 0 (2 = twice as slow, 0.5 = twice as fast)")
+        if not (np.isfinite(float(pivot)) and np.isfinite(float(fps)) and float(fps) >= 0):
+            raise CommandError("pivot and fps: numbers (fps 0: no rounding to frames)")
+        return self._rig_retime(name, list(times), lambda t: float(pivot) + f * (t - float(pivot)),
+                                1.0 / float(fps) if float(fps) > 0 else 0.0)
 
     def char_rig_delete_key(self, name: str, time: float) -> dict[str, Any]:
         """Delete character ``name``'s key at ``time`` (s). One undo step."""
         keys, key = self._rig_key_at(name, time)
         n = self._rig_keys_edit(name, [k for k in keys if k is not key])
         return {"name": name, "time": float(time), "keys": n}
+
+    def char_rig_delete_keys(self, name: str, times: list[float]) -> dict[str, Any]:
+        """Delete character ``name``'s keys at ``times`` (s), all in one undo step."""
+        from ..core.commands import CommandError
+
+        keys = list(self._rig_character(name).get("keys", []))
+        gone = [k for k in keys if any(abs(k["time"] - float(t)) < KEY_SNAP for t in times)]
+        if not gone or len(gone) != len({round(float(t) / KEY_SNAP) for t in times}):
+            raise CommandError(f"times: every time must be one of {name!r}'s keys; keys: {[k['time'] for k in keys]}")
+        n = self._rig_keys_edit(name, [k for k in keys if k not in gone])
+        return {"name": name, "keys": n}
 
     # pose library: poses kept beside the character package (poses.json), so every shot with that body has them
     def char_rig_poses(self, name: str) -> dict[str, Any]:
@@ -250,24 +324,40 @@ class CharacterCommands:
         _write_library(obj["package"], lib)
         return {"name": name, "pose_name": label, "joints": len(lib[label]), "poses": sorted(lib)}
 
-    def char_rig_apply_pose(self, name: str, pose_name: str, time: float) -> dict[str, Any]:
+    def char_rig_apply_pose(self, name: str, pose_name: str, time: float, amount: float = 1.0,
+                            source: str | None = None) -> dict[str, Any]:
         """Key character ``name`` at ``time`` (s) with pose ``pose_name`` from its body's pose library (inside the
-        body's limits, as char_rig_key). One undo step."""
+        body's limits, as char_rig_key). ``amount`` (0 to 1) blends from the pose ``name`` holds at ``time``
+        toward the library pose (1: the pose itself). ``source``: another character whose body's library to
+        read (a pose made on one body, put on another: joints of the same name take its angles, the rest keep
+        theirs, and the result is kept inside this body's limits). One undo step."""
         from splatchar.rig import control
 
         from ..core.commands import CommandError
 
         obj = self._rig_character(name)
+        a = float(amount)
+        if not (0.0 <= a <= 1.0):
+            raise CommandError("amount: from 0 (keep the current pose) to 1 (the library pose)")
         pose_name = str(pose_name).strip()
-        lib = _read_library(obj["package"])
+        lib_owner = self._rig_character(source) if source not in (None, "", name) else obj
+        lib = _read_library(lib_owner["package"])
         if pose_name not in lib:
-            raise CommandError(f"no pose {pose_name!r} in {name}'s library; poses: {sorted(lib)}")
+            raise CommandError(f"no pose {pose_name!r} in {source or name}'s library; poses: {sorted(lib)}")
         lim = _rig_limits(obj["package"])
         try:
-            q = control.dofs_of(lim, lib[pose_name])
+            q1 = control.dofs_of(lim, lib[pose_name])
         except (KeyError, ValueError) as e:
             raise CommandError(f"pose {pose_name!r} does not fit this body: {e}") from None
-        return self.char_rig_key(name, time, lim.as_pose(q))
+        cross = lib_owner is not obj
+        if a < 1.0 or cross:
+            q0 = control.dofs_of(lim, self.char_rig_pose(name, time)["euler"])
+            if cross:  # joints the other body does not have (or never turned) keep this body's angles
+                have = {lim.sk.index(j) for j in lib[pose_name] if j in lim.sk.joints}
+                keep = np.array([int(j) not in have for j in lim._dof_joint])
+                q1 = np.where(keep, q0, q1)
+            q1 = q0 + a * (q1 - q0)
+        return self.char_rig_key(name, time, lim.as_pose(q1))
 
     def char_rig_delete_pose(self, name: str, pose_name: str) -> dict[str, Any]:
         """Remove pose ``pose_name`` from character ``name``'s body's pose library."""
