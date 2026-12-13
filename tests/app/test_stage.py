@@ -58,7 +58,7 @@ def test_quiet_frame_at_rest(stage):
     assert w.layout_mode == "stage" and w.stage is not None
     assert not w.menuWidget().isVisible() and not w.viewport_area.header.isVisible()
     assert not any(d.isVisible() for d in w.docks()), "no drawer is open at rest"
-    assert not w.timeline.isVisible()
+    assert not w.timeline.isVisible() and not w.shelf.isVisible()
     for part in w.stage.parts:
         assert part.isVisible()
         assert part.parent() is w.viewport  # over the shot, not beside it

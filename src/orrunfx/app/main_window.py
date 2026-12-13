@@ -2361,7 +2361,7 @@ class MainWindow(QMainWindow):
         for dock in [] if stage else self.pinned_docks():  # pinned areas stay open in every workspace
             dock.show()
         if hasattr(self, "shelf"):
-            self.shelf.setVisible(self._shelf_wanted(name))
+            self.shelf.setVisible(self._shelf_wanted(name) and not stage)
             if name in self.SHELF_TAB:
                 self.shelf.set_tab(self.SHELF_TAB[name])
         if name == "Review":  # watching: the film look, looping in real time
@@ -4266,6 +4266,8 @@ class MainWindow(QMainWindow):
             if w is not None:
                 w.hide()
         self.stage.show(True)
+        if hasattr(self, "shelf"):  # quiet at rest: the verb's shelf moves into the left drawer in a later phase
+            self.shelf.hide()
         self._stage_apply()
         self._stage_timer.start()
         self._stage_sync()
@@ -4283,6 +4285,8 @@ class MainWindow(QMainWindow):
                 w.show()
         self.setContentsMargins(getattr(self, "_classic_margins", None) or self.contentsMargins())
         self.stage = None
+        if hasattr(self, "shelf"):
+            self.shelf.setVisible(self._shelf_wanted(self.workspace))
         if self._classic_state is not None:
             self.restoreState(self._classic_state, LAYOUT_VERSION)
         else:
