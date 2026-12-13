@@ -203,6 +203,9 @@ class Seam:
     # orrunfx.cloth.stitching.STITCH_STYLES (thread, twine, leather_cord, wire, ...), plus overrides:
     # color [r, g, b], diameter, spacing, pattern, inset, gap (m), emission}
     stitch: dict | None = None
+    # ripped stretches: (start, end) shares 0..1 of the seam's length along edge a from its start corner,
+    # left unsewn (an unpicked part of the seam); None = sewn all along
+    open: list[tuple[float, float]] | None = None
 
 
 @dataclass
@@ -223,6 +226,21 @@ class Fastener:
     diameter: float = 0.0  # 0 = the style's
     color: tuple[float, float, float] | None = None
     to: tuple[str, float, float] | None = None
+
+
+@dataclass
+class Fray:
+    """Loose threads hanging off part of a panel edge: what is left where a stitched seam was ripped.
+    Edge ``edge`` of ``panel`` frays from share ``start`` to ``end`` of its length; ``stitch`` is the
+    ripped seam's stitch (its style, colour and spacing), None for plain thread; threads hang ``length``
+    m past the edge. Drawn and rendered only (the cloth itself is unchanged)."""
+
+    panel: str
+    edge: int
+    start: float = 0.0
+    end: float = 1.0
+    stitch: dict | None = None
+    length: float = 0.006
 
 
 @dataclass
@@ -262,6 +280,7 @@ class Garment:
     # sit this far apart, as thick wool over a shirt does. 0: the solver's thin default
     contact_offset: float = 0.0
     fasteners: list[Fastener] = field(default_factory=list)  # rivets, grommets, studs, spikes
+    frays: list[Fray] = field(default_factory=list)  # loose threads where seams were ripped (drawn only)
 
 
 @dataclass
@@ -321,6 +340,15 @@ class Hardware:
     points: tuple[Vec3, ...] = ()  # mesh: inline vertices, in the piece's own coordinates
     triangles: tuple[tuple[int, int, int], ...] = ()  # mesh: inline triangles
     scale: float = 1.0  # mesh: file units to metres
+    # How it renders (inline mesh pieces, e.g. from field_to_hardware). The solver reads points/triangles only:
+    # with render_points/render_triangles set, those are a light collision copy and render_* the fine mesh,
+    # in the same frame and origin. looks are look/ LIBRARY names; face_look gives each render triangle (or
+    # each triangle, without render_*) its index into looks. Empty face_look: one look for all; empty looks:
+    # the material's own look.
+    looks: tuple[str, ...] = ()
+    face_look: tuple[int, ...] = ()
+    render_points: tuple[Vec3, ...] = ()
+    render_triangles: tuple[tuple[int, int, int], ...] = ()
 
 
 @dataclass
@@ -814,6 +842,13 @@ def _tup(v):
     return tuple(v) if isinstance(v, list) else v
 
 
+def seam_from_dict(d: dict) -> Seam:
+    s = Seam(**d)
+    if s.open is not None:
+        s.open = [tuple(float(x) for x in r) for r in s.open]
+    return s
+
+
 def attachment_from_dict(d: dict) -> Attachment:
     a = Attachment(**{k: _tup(v) for k, v in d.items() if k != "path"})
     if d.get("path") is not None:
@@ -842,9 +877,10 @@ def fastener_from_dict(d: dict) -> Fastener:
 def garment_from_dict(d: dict) -> Garment:
     d = dict(d)
     d["panels"] = [p if isinstance(p, Panel) else panel_from_dict(p) for p in d.get("panels", [])]
-    d["seams"] = [s if isinstance(s, Seam) else Seam(**s) for s in d.get("seams", [])]
+    d["seams"] = [s if isinstance(s, Seam) else seam_from_dict(s) for s in d.get("seams", [])]
     d["tacks"] = [t if isinstance(t, Tack) else Tack(**t) for t in d.get("tacks", [])]
     d["fasteners"] = [f if isinstance(f, Fastener) else fastener_from_dict(f) for f in d.get("fasteners", [])]
+    d["frays"] = [f if isinstance(f, Fray) else Fray(**f) for f in d.get("frays", [])]
     return Garment(**d)
 
 

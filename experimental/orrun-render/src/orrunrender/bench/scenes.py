@@ -21,7 +21,7 @@ import math
 import numpy as np
 
 from ..principled import Principled
-from ..scene import Camera, Gaussians, Scene, box, quad, quat_from_axis_angle, uv_sphere
+from ..scene import Camera, Gaussians, Scene, box, quad, quat_from_axis_angle, quat_shining, uv_sphere
 
 
 def cornell(width: int = 128, height: int = 128, max_bounces: int = 8) -> Scene:
@@ -383,8 +383,39 @@ def materials(width: int = 192, height: int = 128, max_bounces: int = 8) -> Scen
     return s
 
 
+def lamps(width: int = 192, height: int = 128, max_bounces: int = 8) -> Scene:
+    """Lamps gate: Blender's four lamp kinds (a warm spot, a cool rectangle, a wall-washing ellipse, a
+    point and a low sun) on a floor and wall with a box and two balls. No lamp is in view, so Cycles'
+    per-version camera visibility of lamps does not matter."""
+    s = Scene(camera=Camera(position=(0, -6.5, 1.6), target=(0, 0, 0.55), width=width, height=height, fov_deg=55),
+              environment=(0.02, 0.02, 0.03), max_bounces=max_bounces)
+    s.materials = []
+    floor = s.add_material((0.45, 0.45, 0.45))
+    wall = s.add_material((0.6, 0.55, 0.5))
+    white = s.add_material((0.75, 0.75, 0.75))
+    s.add_mesh("floor", *quad((-6, -7, 0), (12, 0, 0), (0, 10, 0)), floor)
+    s.add_mesh("wall", *quad((-6, 3, 0), (0, 0, 5), (12, 0, 0)), wall)
+    s.add_mesh("box", *box((-2.2, -0.6, 0), (-1.2, 0.4, 1.0)), white)
+    gold = s.add_material((1.0, 0.77, 0.34), bsdf=Principled(metallic=1.0, roughness=0.3), name="gold")
+    plastic = s.add_material((0.15, 0.35, 0.6), bsdf=Principled(roughness=0.35), name="plastic")
+    s.add_mesh("gold", *uv_sphere((0.8, 0.0, 0.55), 0.55, 32, 64), gold)
+    s.add_mesh("plastic", *uv_sphere((2.4, 0.6, 0.45), 0.45, 32, 64), plastic)
+    aim = lambda p, t: quat_shining(np.subtract(t, p))  # noqa: E731
+    s.add_lamp("spot", power=400.0, color=(1.0, 0.85, 0.6), position=(2.5, -1.5, 3.5), radius=0.05,
+               rotation=aim((2.5, -1.5, 3.5), (0.8, 0.0, 0.3)), spot_size=math.radians(40), spot_blend=0.3,
+               name="spot")
+    s.add_lamp("area", power=150.0, color=(0.7, 0.8, 1.0), position=(-2.0, 0.5, 3.8), size=(1.0, 0.6),
+               rotation=aim((-2.0, 0.5, 3.8), (-1.5, 0.0, 0.0)), name="rect")
+    s.add_lamp("area", power=60.0, color=(1.0, 0.9, 0.8), position=(0.0, 2.2, 3.9), size=(0.5, 0.5),
+               shape="ellipse", rotation=aim((0.0, 2.2, 3.9), (0.0, 3.0, 1.5)), name="ellipse")
+    s.add_lamp("point", power=80.0, color=(1.0, 0.6, 0.4), position=(-0.5, -2.0, 3.6), radius=0.1, name="point")
+    s.add_lamp("sun", power=2.0, color=(1.0, 0.95, 0.85), rotation=quat_shining((-0.5, 0.6, -0.6)),
+               angle=math.radians(3.0), name="sun")
+    return s
+
+
 SCENES = {"cornell": cornell, "furnace": furnace, "hybrid": hybrid, "chart": chart, "skin": skin, "groom": groom,
-          "materials": materials}
+          "materials": materials, "lamps": lamps}
 # town (N2b) is registered after its definition below
 
 

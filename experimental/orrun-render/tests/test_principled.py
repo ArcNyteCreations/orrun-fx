@@ -125,7 +125,8 @@ def test_apply_look_reports_what_it_skips():
     idx, notes = apply_look(s, look, ["denim", "wool"])
     assert s.materials[idx["denim"]].albedo == (0.1, 0.2, 0.4)
     assert s.environment == pytest.approx((0.4, 0.4, 0.4))
-    assert any("wool" in n for n in notes) and any("sun" in n for n in notes) and any("exposure" in n for n in notes)
+    assert any("wool" in n for n in notes) and any("exposure" in n for n in notes)
+    assert [la.kind for la in s.lamps] == ["sun"]  # lamps map since the lamps phase
 
 
 def test_apply_look_with_orrunfx_look():
@@ -135,6 +136,7 @@ def test_apply_look_with_orrunfx_look():
     assert s.materials[idx["gold"]].bsdf.metallic == 1.0
     assert s.materials[idx["denim"]].bsdf.sheen_weight > 0
     assert s.materials[idx["nothing_like_this"]].albedo == pytest.approx((0.5, 0.5, 0.5))
+    assert s.lamps and s.lamps[0].kind == "sun"
 
 
 USDA = """#usda 1.0

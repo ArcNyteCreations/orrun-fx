@@ -561,10 +561,13 @@ class MainWindow(QMainWindow):
         self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
                                     tip="Turn the selected field node's material parts into breakables of their "
                                         "real materials, joined where they touch (Field Material tags the parts)")
+        self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
+                                    tip="Turn the selected field node into a hardware piece garments can carry (a "
+                                        "buckle, a clasp): a closed mesh placed at the middle of its back")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
-                                               self.act_field_physical])
+                                               self.act_field_physical, self.act_field_hardware])
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
                                 tip="Save the viewport as it looks now as a PNG")
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
@@ -1402,6 +1405,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "cloth_tool", None):  # leaving a cloth tool: its settings leave Properties
             self.cloth_tool = None
             self._cloth_first = None
+            self.viewport.cloth_mark = None
             self._fill_props()
         self.viewport.tool = tool
         self.tool_buttons[tool].setChecked(True)
@@ -1420,6 +1424,8 @@ class MainWindow(QMainWindow):
             return
         self.cloth_tool = key
         self._cloth_first = None
+        self.viewport.cloth_mark = None
+        self.viewport.cloth_kind = t.kind
         self.viewport.tool = "cloth"
         for b in self.tool_buttons.values():  # the left toolbar's tools give way while a cloth tool is on
             b.setAutoExclusive(False)
@@ -1446,39 +1452,88 @@ class MainWindow(QMainWindow):
         opts = self.cloth_settings.get(key, CT.defaults(key))
         if key == "cloth_pin":
             stiff = float(opts.get("stiffness", 0.0)) or None
-            self.send("attach", object=g.name, where=loc["where"], stiffness=stiff)
-            self.notice(f"Pinned {g.name} at {loc['where']} (was free). Ctrl+Z lets it go", 6000)
+            where = CT.where(loc)
+            self.send("attach", object=g.name, where=where, stiffness=stiff)
+            self.notice(f"Pinned {g.name} at {where} (was free). Ctrl+Z lets it go", 6000)
         elif key == "cloth_rip":
             if "seam" not in loc or loc.get("edge_distance", 1.0) > 0.08:
                 self.notice("Seam rip: click on a seam (a sewn edge)")
                 return
             s = g.seams[loc["seam"]]
-            self.send("remove_seam", garment=g.name, index=loc["seam"])
-            self.notice(f"Ripped seam {loc['seam']}: {s.a}:{s.a_edge} and {s.b}:{s.b_edge} were sewn, now apart. "
-                        "Ctrl+Z sews it again", 6000)  # fmt: skip
+            fray = float(opts.get("fray", 0.6)) / 100.0
+            self.send("rip_seam", garment=g.name, index=loc["seam"], fray=fray > 0, fray_length=fray or 0.006)
+            self.notice(f"Ripped seam {loc['seam']}: {s.a}:{s.a_edge} and {s.b}:{s.b_edge} were sewn, now apart"
+                        f"{' and frayed' if fray > 0 else ''}. Ctrl+Z sews it again", 6000)  # fmt: skip
         elif key in ("cloth_tack", "cloth_fold"):
             first = getattr(self, "_cloth_first", None)
             if first is None or first[0] != g.name:
                 self._cloth_first = (g.name, loc)
-                self.notice(f"{CT.tool(key).label}: now click the second point", 6000)
+                self.viewport.cloth_mark = hit["point"]
+                self.notice(f"{CT.tool(key).label}: now click the second point (Esc cancels)", 6000)
                 self.viewport.update()
                 return
             a = first[1]
             self._cloth_first = None
+            self.viewport.cloth_mark = None
             if key == "cloth_tack":
-                if a["where"] == loc["where"]:
+                wa, wb = CT.where(a), CT.where(loc)
+                if wa == wb:
                     self.notice("Tack: pick a different point")
                     return
-                self.send("add_tack", garment=g.name, a=a["where"], b=loc["where"])
-                self.notice(f"Tacked {a['where']} to {loc['where']}. Ctrl+Z unpicks it", 6000)
+                self.send("add_tack", garment=g.name, a=wa, b=wb)
+                self.notice(f"Tacked {wa} to {wb}. Ctrl+Z unpicks it", 6000)
             else:
                 if a["panel"] != loc["panel"]:
                     self.notice("Fold line: both points must be on the same panel")
                     return
+                ang, end = float(opts.get("angle", 90.0)), float(opts.get("end_angle", opts.get("angle", 90.0)))
                 self.send("add_fold", garment=g.name, panel=loc["panel"], start=[round(x, 5) for x in a["uv"]],
-                          end=[round(x, 5) for x in loc["uv"]], angle=float(opts.get("angle", 180.0)))
-                self.notice(f"Fold line on {loc['panel']} at {opts.get('angle', 180.0):g} deg. Ctrl+Z removes it", 6000)
+                          end=[round(x, 5) for x in loc["uv"]], angle=ang, end_angle=None if end == ang else end)
+                what = f"{ang:g} deg" if end == ang else f"{ang:g} to {end:g} deg"
+                self.notice(f"Fold line on {loc['panel']} at {what}. Ctrl+Z removes it", 6000)
         self.viewport.update()
+
+    def _on_cloth_drag(self, hit: dict, points: list, seconds: list) -> None:
+        """Drag released: the grabbed cloth point follows the mouse's path, one frame per frame of hand time."""
+        from . import cloth_view as CV
+
+        g = self._cloth_garment(hit["garment"])
+        gm = CV.garment_mesh(g) if g is not None else None
+        if gm is None or hit["tri"] >= len(gm.triangles):
+            return
+        loc = CT.locate(g, gm, hit["tri"], hit["bary"])
+        opts = self.cloth_settings.get("cloth_drag", CT.defaults("cloth_drag"))
+        path = CT.drag_points(points, seconds, self.engine.scene.settings.fps)
+        stiff = float(opts.get("stiffness", 0.0)) or None
+        rel = float(opts.get("release", 0.0))
+        release = None
+        if rel > 0:
+            frame = self.engine.sim.frame if self.engine.sim is not None else 0
+            release = (frame + len(path) - 1) / self.engine.scene.settings.fps + rel
+        where = CT.where(loc)
+        self.send("drag", object=g.name, where=where, points=path, stiffness=stiff, release=release)
+        moved = sum((a - b) ** 2 for a, b in zip(path[-1], path[0], strict=True)) ** 0.5
+        self.notice(f"Dragged {g.name} at {where} {moved * 100:.0f} cm over {len(path)} frames; simulating again. "
+                    "Ctrl+Z takes the pull back", 6000)  # fmt: skip
+
+    def _on_cloth_stroke(self, hits: list) -> None:
+        """A Pinch stroke: the cloth under it is caught point to point (tacks before the run, snaps during it)."""
+        from . import cloth_view as CV
+
+        g = self._cloth_garment(hits[0]["garment"])
+        gm = CV.garment_mesh(g) if g is not None else None
+        if gm is None:
+            return
+        locs = [CT.locate(g, gm, h["tri"], h["bary"]) for h in hits if h["tri"] < len(gm.triangles)]
+        opts = self.cloth_settings.get("cloth_pinch", CT.defaults("cloth_pinch"))
+        pts = CT.stroke_points(locs, float(opts.get("spacing", 2.0)) / 100.0)
+        if len(pts) < 2:
+            self.notice("Pinch: brush a longer stroke across the cloth")
+            return
+        stiff = float(opts.get("stiffness", 0.0)) or None
+        self.send("pinch", garment=g.name, points=pts, stiffness=stiff)
+        self.notice(f"Pinched {g.name}: {len(pts) - 1} catch(es) along the stroke. Ctrl+Z lets the whole stroke go",
+                    6000)  # fmt: skip
 
     def _fill_tool_props(self) -> None:
         """The active cloth tool's own settings (never another tool's), at the top of Properties."""
@@ -2281,6 +2336,12 @@ class MainWindow(QMainWindow):
         if self.wedge_run is not None:
             self.wedge_run.cancel()
             return
+        vp = self.viewport
+        if getattr(self, "_cloth_first", None) is not None or vp.cloth_drag is not None or vp.cloth_stroke is not None:
+            self._cloth_first, vp.cloth_mark = None, None  # Esc drops a cloth tool's half-done job
+            vp.cloth_drag = vp.cloth_stroke = None
+            vp.update()
+            return
         if self.start_screen is not None and self.start_screen.isVisible():
             self.start_screen.close_screen()
         elif self.palette.isVisible():
@@ -3062,6 +3123,18 @@ class MainWindow(QMainWindow):
             return
         self.send("field_to_physical", node=node)
 
+    def field_to_hardware(self) -> None:
+        """Simulate > Make Cloth Hardware from Field, on the selected field node."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (it becomes a hardware piece)")
+            return
+        name, k = f"{node}_hw", 2
+        while name in self.engine.scene.object_names() or name in g["nodes"]:
+            name, k = f"{node}_hw{k}", k + 1
+        self.send("field_to_hardware", node=node, name=name)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         if name in ("create_object", "create_pyro"):
@@ -3071,12 +3144,13 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical") or name in PATTERN_COMMANDS:
+                    "field_to_physical", "field_to_hardware") or name in PATTERN_COMMANDS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical") or name in PATTERN_COMMANDS:
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
+                    "field_to_hardware") or name in PATTERN_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo"):
@@ -3096,6 +3170,10 @@ class MainWindow(QMainWindow):
         if name == "field_to_physical" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
+                        + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "field_to_hardware" and isinstance(result, dict) and result.get("name"):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made hardware {result['name']} ({result['material']}, {result['triangles']:,} triangles)"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
         if name == "import_character":
             self.character_info[result["name"]] = result
@@ -3417,6 +3495,8 @@ class MainWindow(QMainWindow):
         self.viewport.on_drop = self._on_tool_drop
         self.viewport.on_groom = self._on_groom
         self.viewport.on_cloth = self._on_cloth
+        self.viewport.on_cloth_drag = self._on_cloth_drag
+        self.viewport.on_cloth_stroke = self._on_cloth_stroke
         self.viewport.on_groom_brush = self._on_groom_brush
         self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:

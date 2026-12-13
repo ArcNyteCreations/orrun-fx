@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "stage"])
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -468,6 +468,14 @@ def a_window(r, w):
             w.selected_node = "monkey_part"
         if "monkey_part_monkey_part" not in w.engine.scene.object_names():  # a second run would clash names
             w.act_field_physical.trigger()
+    elif op == "field_hardware":  # Simulate > Make Cloth Hardware from Field, on whatever is selected
+        g = w.engine.scene.graph or {"nodes": {}}
+        if "monkey_clasp" not in g["nodes"] and r.random() < 0.5:
+            w.send("create_node", type="field_box", name="monkey_clasp",
+                   params={"size": [0.04, 0.005, 0.03], "center": [0, 0, 1]})
+        elif "monkey_clasp" in g["nodes"] and r.random() < 0.5:
+            w.selected_node = "monkey_clasp"
+        w.act_field_hardware.trigger()
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area
@@ -649,7 +657,15 @@ def a_pattern(r, w):
             t = r.choice([t for t in CLOTH_TOOLS if t.kind != "action"])
             w.set_cloth_tool(t.key)
             for _ in range(r.randint(1, 3)):
-                QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, rand_point(r, w.viewport))
+                if t.kind in ("drag", "stroke"):  # Drag and Pinch: press, move, release
+                    a, b = rand_point(r, w.viewport), rand_point(r, w.viewport)
+                    QTest.mousePress(w.viewport, Qt.LeftButton, Qt.NoModifier, a)
+                    QTest.mouseMove(w.viewport, b)
+                    QTest.mouseRelease(w.viewport, Qt.LeftButton, Qt.NoModifier, b)
+                else:
+                    QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, rand_point(r, w.viewport))
+            if r.random() < 0.2:
+                w.escape()
             if r.random() < 0.5:
                 w.set_tool("select")
         elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
@@ -828,7 +844,8 @@ def check_consistent(w):
             owner = owner.parent()
         body = d.widget() if d.widget() is not None else getattr(d, "stage_body", None)  # Stage: in a drawer
         assert owner is w and body is not None, f"panel {d.objectName()} came loose from the window"
-        assert w.stage is None or body.window() is w, f"panel {d.objectName()} left the Stage drawers"
+        in_drawer = getattr(d, "stage_body", None) is not None  # Activity has no drawer: it may float in Stage
+        assert w.stage is None or not in_drawer or body.window() is w, f"panel {d.objectName()} left the Stage drawers"
     # the cooked scene matches a fresh cook of the graph
     fresh = G.Graph(graph).cook()
     assert [b.name for b in fresh.rigid_boxes] == [b.name for b in scene.rigid_boxes]

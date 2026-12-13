@@ -182,10 +182,30 @@ Cycles' Principled Hair (Huang) on the same curves.
 - **Shared look** (`orrunrender.look`): `material_from_look` / `apply_look` read `orrunfx.look` materials
   (objects or their dicts, so nothing imports the app). This covers ACEScg to Rec.709, Radius x Scale, and
   emission x strength. `read_cloth_surfels` reads the cloth writer's USD surfels (`orrun:material` fabric
-  names become Principled materials, and `orrun:shell` marks one-sided shell surfels). Lamps and
-  gradient/HDRI worlds are not mapped yet; `apply_look` lists them.
+  names become Principled materials, and `orrun:shell` marks one-sided shell surfels). Lamps map
+  since the lamps phase; gradient/HDRI worlds are not mapped yet, and `apply_look` lists them.
 - **Kernels per scene:** the path tracer is compiled per feature set (hair, subsurface, light passes,
   Principled), so a scene pays only for what it uses.
+
+## What the lamps phase adds: Blender's four lamp kinds
+
+- **`Scene.add_lamp`** (`orrunrender.scene.Lamp`) takes Blender's lamps in Blender's units: point and spot
+  (watts, radius, spot size and blend), area (watts, rectangle or ellipse) and sun (strength in W/m^2,
+  angular diameter). Rotation is the lamp object's quaternion; spot, area and sun shine along local -Z.
+  Radiance follows Cycles exactly: sphere lamps P / (4 pi r^2 pi), area lamps P / (area pi) from the front
+  only, the sun E / (pi sin^2(angle/2)).
+- **How:** point, spot and area lamps become emissive meshes in a BVH of their own, so a ray picks up their
+  light where it crosses one and goes on. As in Cycles, lamps never block rays or cast shadows, and the
+  scene's own emissive meshes still do. A spot multiplies its light by Cycles' smoothstep cone. The sun is
+  a cone of directions that next-event estimation samples directly (MIS with BSDF rays that reach it).
+- **Gates:** floor irradiance under each lamp matches the closed form (`tests/test_lamps.py`). The `lamps`
+  bench scene has a spot, a rectangle, an ellipse, a point and a sun around metal and plastic balls. On
+  CPU, each lamp alone is within 0.3% of Cycles and all five together within 0.06%.
+- **Bug fixed on the way:** the light tree could be handed negative power for one-sided emitters; it now
+  always gets |power|.
+- **Shared look:** `apply_look` turns `orrunfx.look` lights into lamps (`lamp_from_look`).
+- **Next for lamps:** sample sphere lamps by solid angle, as Cycles does; today they are sampled by
+  triangle, which is noisier. Lamp colour temperature and area-lamp spread are not mapped yet.
 
 ## Compositing in Blender: multilayer EXR with Blender's passes
 

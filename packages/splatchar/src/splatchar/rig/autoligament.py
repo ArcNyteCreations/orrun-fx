@@ -38,6 +38,44 @@ def _mirror_offset(o) -> tuple[float, float, float]:
     return (-float(o[0]), float(o[1]), float(o[2]))
 
 
+def _radius(spec) -> float | None:
+    """A joint's bone radius: its own, or the mean of its real bone shapes (a human's)."""
+    if spec.bone_radius:
+        return float(spec.bone_radius)
+    rads = [float(np.mean(r)) for _, r in (spec.bone_chains or []) if len(r)]
+    return float(np.mean(rads)) if rads else None
+
+
+def main_children(ch) -> dict[str, str]:
+    """Each joint's main child (the one its bone points to), by the body plans' rule: the first
+    child, a centre joint's first centre child, a hand's middle finger; helper joints (twist, ``_proc``, ``_null``) only
+    when there is nothing else."""
+    sk = ch.skeleton
+    x = sk.bind[:, 0, 3]
+
+    def helper(n):
+        return "twist" in n or n.endswith("_proc") or n.endswith("_null")
+
+    out = {}
+    for j, name in enumerate(sk.joints):
+        kids = [c for c, p in enumerate(sk.parents) if p == j]
+        if not kids:
+            continue
+        real = [c for c in kids if not helper(sk.joints[c])] or kids
+        if abs(x[j]) < 1e-9:
+            real = [c for c in real if abs(x[c]) < 1e-9] or real
+        middle = [c for c in real if "middle" in sk.joints[c]]  # a hand points down its middle finger
+        out[name] = sk.joints[(middle or real)[0]]
+    return out
+
+
+def grow_ligaments_for(ch, give: float = GIVE) -> list[Ligament]:
+    """``grow_ligaments`` for any character (a human body, not only a body plan)."""
+    from types import SimpleNamespace
+
+    return grow_ligaments(SimpleNamespace(character=ch, main_child=main_children(ch)), give)
+
+
 def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
     """Capsule bands for every moving joint of a built plan's character (see the module doc)."""
     ch = plan.character
@@ -54,14 +92,21 @@ def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
         if _side(name) == ".R" and mirror_name(name) in specs:
             continue
         pname = sk.joints[p]
-        if specs.get(pname) is None or specs[pname].bone_radius is None:
+        if specs.get(pname) is None or _radius(specs[pname]) is None:
             continue
         J, P = pos[i], pos[p]
         C = pos[sk.index(plan.main_child[name])]
+        # degrees of freedom turn about axes in the joint's bind frame; offsets are stored in
+        # each joint's bind frame (a body plan's frames are world-aligned, a human's are not)
+        Rj, Rp = sk.bind[i][:3, :3], sk.bind[p][:3, :3]
+
+        def wax(dof, Rj=Rj):
+            return Rj @ np.asarray(dof.axis, np.float64)
+
         d_in = _unit(J - P)  # parent bone direction, into the joint
         d_out = _unit(C - J)  # moving bone direction
-        r = float(spec.bone_radius or specs[pname].bone_radius)
-        rp = float(specs[pname].bone_radius)
+        r = float(_radius(spec) or _radius(specs[pname]))
+        rp = float(_radius(specs[pname]))
         # radial directions around the joint, perpendicular to the moving bone
         e1 = _unit(np.cross(d_out, [0.0, 0.0, 1.0] if abs(d_out[2]) < 0.9 else [1.0, 0.0, 0.0]))
         e2 = np.cross(d_out, e1)
@@ -93,7 +138,7 @@ def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
         B_all = np.where(wraps[:, None], B[ib], np.where(is_obl[:, None], Bo[ib], Bc[ib]))
 
         def lengths(dof, deg, V=V, ia=ia, J=J, B_all=B_all, A_all=A_all, wraps=wraps):
-            R = axis_angle(dof.axis, np.radians(deg))  # bind frames are world-aligned
+            R = axis_angle(wax(dof), np.radians(deg))
             v = (V[ia] - J) @ R.T + J
             b = (B_all - J) @ R.T + J
             wrapped = np.linalg.norm(v - A_all, axis=1) + np.linalg.norm(b - v, axis=1)
@@ -122,16 +167,17 @@ def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
                         name=f"{name[:-2] if _side(name) else name}_{dof.name}_{tag}{_side(name)}",
                         joint_a=pname,
                         joint_b=name,
-                        offset_a=tuple(float(x) for x in A_all[k] - P),
-                        offset_b=tuple(float(x) for x in end_b - J),
-                        via=[(name, tuple(float(x) for x in V[ia[k]] - J))] if wraps[k] else [],
-                        slack=float(L_end[k] / (1.0 + give)),
+                        offset_a=tuple(float(x) for x in Rp.T @ (A_all[k] - P)),
+                        offset_b=tuple(float(x) for x in Rj.T @ (end_b - J)),
+                        via=[(name, tuple(float(x) for x in Rj.T @ (V[ia[k]] - J)))] if wraps[k] else [],
+                        # (a hair past the end, so a range that ends at rest holds in round-off)
+                        slack=float(L_end[k] * (1.0 + 1e-5) / (1.0 + give)),
                         give=give,
                         kind="capsule" if wraps[k] or is_obl[k] else "cruciate",
                     )
                 )
         if len(spec.dofs) == 1:  # a hinge: collateral bands on each side of its axis
-            h = _unit(np.asarray(spec.dofs[0].axis))
+            h = _unit(wax(spec.dofs[0]))
             for sgn, tag in ((1, "lateral"), (-1, "medial")):
                 a = J - d_in * REACH[0] * rp + sgn * h * LIFT * rp
                 b = J + d_out * REACH[1] * r + sgn * h * LIFT * r
@@ -144,8 +190,8 @@ def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
                         name=f"{name[:-2] if _side(name) else name}_collateral_{tag}{_side(name)}",
                         joint_a=pname,
                         joint_b=name,
-                        offset_a=tuple(float(x) for x in a - P),
-                        offset_b=tuple(float(x) for x in b - J),
+                        offset_a=tuple(float(x) for x in Rp.T @ (a - P)),
+                        offset_b=tuple(float(x) for x in Rj.T @ (b - J)),
                         slack=float(L),  # taut only past the hinge's own range
                         give=give,
                         kind="collateral",

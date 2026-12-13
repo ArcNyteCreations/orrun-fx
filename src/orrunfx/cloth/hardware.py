@@ -300,6 +300,9 @@ def check(h: Hardware) -> None:
     if h.shape == "mesh":
         if h.prong:
             raise ValueError(f"hardware {h.name!r}: only a frame has a prong")
+        if h.source and (h.render_points or h.render_triangles):
+            raise ValueError(f"hardware {h.name!r}: a render mesh goes with an inline mesh piece (points and "
+                             "triangles), not a source file")
         mesh_surface(h)
     elif h.source or h.points or h.triangles:
         raise ValueError(f"hardware {h.name!r}: a source or points make a mesh piece; set shape 'mesh'")
@@ -318,6 +321,43 @@ def check(h: Hardware) -> None:
         raise ValueError(f"hardware {h.name!r}: only a frame has a prong")
     if h.keys and not h.fixed:
         raise ValueError(f"hardware {h.name!r}: keys move a fixed piece; free pieces move with the cloth")
+    _check_render(h)
+
+
+def _check_render(h: Hardware) -> None:
+    """The render mesh and per-face looks (Hardware.looks, face_look, render_points, render_triangles)."""
+    rp, rt = h.render_points, h.render_triangles
+    if bool(rp) != bool(rt):
+        raise ValueError(f"hardware {h.name!r}: render_points and render_triangles go together")
+    if rp and (h.shape != "mesh" or h.source):
+        raise ValueError(f"hardware {h.name!r}: a render mesh goes with an inline mesh piece (points and triangles), "
+                         "not a source file")
+    n_faces = len(h.triangles) if h.shape == "mesh" and not h.source else 0
+    if rp:
+        v, t = np.asarray(rp, float), np.asarray(rt, np.int64)
+        if v.ndim != 2 or v.shape[1] != 3 or t.ndim != 2 or t.shape[1] != 3 or not np.isfinite(v).all():
+            raise ValueError(f"hardware {h.name!r}: render_points are x y z and render_triangles three indices each")
+        if t.min() < 0 or t.max() >= len(v):
+            raise ValueError(f"hardware {h.name!r}: render_triangles point past render_points")
+        # same frame and origin as the collision copy: their bounds must agree to a quarter of the piece's size
+        c = np.asarray(h.points, float)
+        size = float(np.ptp(c, axis=0).max())
+        if np.abs(v.min(axis=0) - c.min(axis=0)).max() > 0.25 * size or \
+                np.abs(v.max(axis=0) - c.max(axis=0)).max() > 0.25 * size:
+            raise ValueError(f"hardware {h.name!r}: the render mesh is not where the collision mesh is (same origin and "
+                             "frame needed)")
+        n_faces = len(t)
+    if h.face_look:
+        if not h.looks:
+            raise ValueError(f"hardware {h.name!r}: face_look needs looks")
+        if len(h.face_look) != n_faces:
+            raise ValueError(f"hardware {h.name!r}: face_look needs one entry per {'render ' if rp else ''}triangle "
+                             f"({n_faces}), not {len(h.face_look)}")
+        f = np.asarray(h.face_look, np.int64)
+        if f.min() < 0 or f.max() >= len(h.looks):
+            raise ValueError(f"hardware {h.name!r}: face_look points past looks")
+    elif len(h.looks) > 1:
+        raise ValueError(f"hardware {h.name!r}: several looks need face_look to say which face takes which")
 
 
 def opening(h: Hardware) -> list[tuple[tuple[float, float], tuple[float, float]]]:
