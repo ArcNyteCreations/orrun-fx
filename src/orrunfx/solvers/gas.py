@@ -18,6 +18,7 @@ from ..gas.combustion import Combustion, Turbulence, flame_decay
 from ..coupling.interfaces import BoxColliders, ForceBatch
 from ..gas.coupling import GasField, k_box_drag, k_rasterize_boxes
 from ..gas.solver import SIDES, Channel, GasSettings, GasSolver, Source
+from ..gas.burning import BurningSolids
 from ..gas.sources import BOX, SPHERE
 from ..scene.scene import GasDomain, GasSource, Scene
 
@@ -62,9 +63,16 @@ class GasDomainSolver:
         channels = [Channel("density", decay=dom.dissipation), Channel("temperature", decay=dom.cooling, threshold=0.5)]
         self.scene_sources: list[GasSource] = [s for s in scene.gas_sources if s.solver == self.name]
         self.burns = any(s.fuel > 0.0 for s in self.scene_sources)
+        # solids that burn (wood breakables) light from the gas and feed it fuel (gas/burning.py)
+        self.burner = None
+        if _flammable(scene):
+            self.burns = True
+            self.burner = BurningSolids(heat=dom.heat, ambient=dom.ambient)
         if self.burns:
             channels += [Channel("fuel"), Channel("flame", decay=flame_decay(dom.flame_lifetime))]
         self.gas = GasSolver(st, channels, device=device)
+        if self.burner is not None:
+            self.gas.reactions.append(self.burner)  # its fuel burns in the same step
         if self.burns:
             self.gas.reactions.append(Combustion(ignition=dom.ignition, burn_rate=dom.burn_rate, heat=dom.heat,
                                                  max_temperature=dom.max_temperature, soot=dom.soot,
@@ -100,6 +108,8 @@ class GasDomainSolver:
 
     def reset(self) -> None:
         self.gas.reset()
+        if self.burner is not None:
+            self.burner.reset()
         self._calls = 0
         self._acc = 0.0
         self.frame = 0
@@ -154,6 +164,8 @@ class GasDomainSolver:
     # -- coupling ----------------------------------------------------------------
     def set_colliders(self, source: str, colliders: BoxColliders) -> None:
         self._colliders[source] = colliders
+        if self.burner is not None:
+            self.burner.watch(source, colliders)
 
     def _rasterize(self, gas: GasSolver) -> None:
         g = gas.grid
@@ -221,6 +233,7 @@ class GasDomainSolver:
             "smoke": self.gas.total("density"),
             **({"fuel": self.gas.total("fuel"), "flame": self.gas.total("flame"),
                 "max_temperature": self.max_value("temperature")} if self.burns else {}),
+            **({"burning": self.burner.stats()} if self.burner is not None else {}),
         }
 
     def max_value(self, channel: str) -> float:
@@ -257,6 +270,15 @@ class GasDomainSolver:
         for gr in grids:
             gr.metadata["orrunfx_ambient"] = float(self.domain.ambient)
         return write_vdb(path, grids)
+
+
+def _flammable(scene: Scene) -> bool:
+    """Whether the scene holds solids that can burn (breakables of a material with a char rate)."""
+    if not scene.breakables:
+        return False
+    from ..destruction.build import material_of
+
+    return any(material_of(b).char_rate > 0.0 for b in scene.breakables)
 
 
 def _rotate(q, v):

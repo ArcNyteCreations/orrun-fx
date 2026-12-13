@@ -154,6 +154,7 @@ class NewtonRigidSolver:
         self._planes, self._plane_range = (None, None)
         if self.breakables:  # pieces are not boxes: hand coupled solvers their real (convex) shapes
             self._planes, self._plane_range = self._collider_planes(half, device)
+        self._burn = self._burn_table(n, device)
         self._body_idx = wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=device)
         self._wrench = wp.zeros(n, dtype=wp.spatial_vector, device=device)
         self._gravity = wp.vec3(*scene.settings.gravity)
@@ -180,6 +181,19 @@ class NewtonRigidSolver:
         self.reset()
 
     glue_iterations = 8
+
+    def _burn_table(self, n: int, device: str):
+        """Per body: how its material burns (BoxColliders.burn), or None when nothing here can burn."""
+        rows = np.zeros((n, 4), np.float32)
+        for bb in self.breakables:
+            m = bb.material
+            if m.char_rate <= 0.0:
+                continue
+            for p in bb.fracture.pieces:
+                # charred from every side: through once the front reaches the middle of its thinnest side
+                rows[bb.first_body + p.index] = (m.char_rate, m.ignition, m.density * m.heat_of_combustion,
+                                                 0.5 * float(np.ptp(p.hull_vertices, axis=0).min()))
+        return wp.array(rows, dtype=wp.vec4, device=device) if rows[:, 0].any() else None
 
     def _collider_planes(self, half: list, device: str):
         from ..coupling.interfaces import box_planes, hull_planes
@@ -364,7 +378,7 @@ class NewtonRigidSolver:
         if n == 0:
             return None
         return BoxColliders(n, self.state_0.body_q, self._half, self.state_0.body_qd, self._body_idx,
-                            self.model.body_mass, self._planes, self._plane_range)
+                            self.model.body_mass, self._planes, self._plane_range, burn=self._burn)
 
     def apply_forces(self, batch: ForceBatch) -> None:
         n = self.model.body_count

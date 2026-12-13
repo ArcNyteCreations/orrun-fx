@@ -50,6 +50,13 @@ class StructuralMaterial:
     # splinters run (grain stretch of the fracture cells and the fibres on broken faces; 0 = the style's own)
     cross_grain: float = 1.0
     fibre: float = 0.0
+    # burning (solids that feed the gas solver's fire; docs/FIELD_MODELING.md, F3c-3): how fast the char front
+    # eats in once burning [m/s] (0 = does not burn), the surface temperature it catches at [K], and the heat
+    # its gases give burning [J/kg]. Wood: EN 1995-1-2 one-dimensional charring rates (softwood 0.65 mm/min,
+    # hardwood 0.5), piloted ignition near 300 C, effective heat of combustion of its volatiles about 15 MJ/kg.
+    char_rate: float = 0.0
+    ignition: float = 573.0
+    heat_of_combustion: float = 1.5e7
 
 
 STRUCTURAL: dict[str, StructuralMaterial] = {
@@ -66,11 +73,13 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
         StructuralMaterial("cast_iron", 7200.0, 1.0e11, 0.26, 2.0e8, 8.0e8, 2.0e8, "brittle", "voronoi", "iron",
                            friction=0.4, look="cast_iron", interior="cast_iron_broken"),
         StructuralMaterial("timber", 600.0, 1.1e10, 0.30, 4.0e7, 3.0e7, 8.0e6, "splinter", "wood", "wood",
-                           friction=0.5, look="oak", interior="oak_split"),
+                           friction=0.5, look="oak", interior="oak_split", char_rate=0.65e-3 / 60.0),
         StructuralMaterial("oak", 750.0, 1.2e10, 0.30, 9.0e7, 5.0e7, 1.0e7, "splinter", "wood", "wood",
-                           friction=0.5, look="oak", interior="oak_split", cross_grain=0.1, fibre=8.0),
+                           friction=0.5, look="oak", interior="oak_split", cross_grain=0.1, fibre=8.0,
+                           char_rate=0.5e-3 / 60.0),
         StructuralMaterial("pine", 500.0, 9.0e9, 0.30, 6.0e7, 3.5e7, 7.0e6, "splinter", "wood", "wood",
-                           friction=0.5, look="pine", interior="oak_split", cross_grain=0.08, fibre=10.0),
+                           friction=0.5, look="pine", interior="oak_split", cross_grain=0.08, fibre=10.0,
+                           char_rate=0.65e-3 / 60.0),
         StructuralMaterial("steel", 7850.0, 2.0e11, 0.29, 6.0e8, 6.0e8, 3.6e8, "ductile", "voronoi", "steel",
                            yield_stress=3.5e8, friction=0.4, look="brushed_steel", interior="steel_torn"),
         StructuralMaterial("spring_steel", 7850.0, 2.05e11, 0.29, 1.5e9, 1.5e9, 9.0e8, "ductile", "voronoi", "steel",
