@@ -37,7 +37,7 @@ import numpy as np
 import warp as wp
 
 from . import spectral as sp
-from .render import RAY_EPS, Renderer, gaussian_normal, onb_cosine, trace
+from .render import RAY_EPS, Renderer, SplatTree, gaussian_normal, onb_cosine, trace
 from .scene import Camera, Scene
 
 CRYPTO_RANKS = 6  # three layers (00, 01, 02) of two id/coverage pairs, Blender's default depth
@@ -48,7 +48,7 @@ SKY_DEPTH = 1.0e10
 def aov_kernel(
     mesh: wp.uint64, tri_mat: wp.array(dtype=int), tri_obj: wp.array(dtype=int),
     mat_albedo: wp.array(dtype=wp.vec3),
-    gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+    gbvh: SplatTree, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
     g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
     g_obj: wp.array(dtype=int), n_mesh_obj: int, n_mats: int,
     cam_pos: wp.vec3, cam_right: wp.vec3, cam_up: wp.vec3, cam_fwd: wp.vec3, tan_half: float,
@@ -255,7 +255,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
         n = min(chunk, spp - done)
         wp.launch(aov_kernel, dim=npix, device=dev, inputs=[
             r.mesh.id, r.tri_mat, tri_obj_wp, r.mat_albedo,
-            r.gbvh.id, r.g_pos, r.g_rt, r.g_inv_s, r.g_op, r.g_surfel, r.g_albedo,
+            r.gtree, r.g_pos, r.g_rt, r.g_inv_s, r.g_op, r.g_surfel, r.g_albedo,
             g_obj_wp, len(scene.meshes), len(scene.materials),
             wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), tan_half,
             w, h, done, n, int(seed), float(ao_distance),
