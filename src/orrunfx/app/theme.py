@@ -138,8 +138,8 @@ TOKENS = {
     "chamfer.small": 4,  # chips and buttons
     "glass.drawer": "rgba(24, 32, 44, 0.84)",  # docked drawers over the shot: the shot still glows through
     "glass.bed": "rgba(4, 7, 11, 0.55)",  # text beds: rows darken only under the words
-    "frost.chrome": "rgba(16, 24, 34, 0.38)",  # tint over the blurred shot: rail, pill, chips
-    "frost.drawer": "rgba(12, 18, 26, 0.56)",  # tint over the blurred shot: drawers (text sits on beds)
+    "frost.chrome": "rgba(16, 24, 34, 0.26)",  # tint over the blurred shot: rail, pill, chips
+    "frost.drawer": "rgba(12, 18, 26, 0.40)",  # tint over the blurred shot: drawers (text sits on beds)
     "frost.haze": "rgba(190, 215, 240, 0.09)",  # milky scattered light on top of every pane
     "glass.menu": "#161e29",  # menus and the search box in Stage: slate glass plate (pop-ups cannot blur the shot)
     "steel.hi": "#d3dbe4",  # the machined bezel: light from the top left...
@@ -173,7 +173,7 @@ THEMES: dict[str, dict] = {
         "tl.playhead": "#45c4ff", "bg.track": "rgba(4, 7, 11, 0.32)",
         # the shot's empty studio: dark, cool, so lit objects carry the frame
         "vp.top": "#1a222c", "vp.bottom": "#0b1016", "vp.grid": "#222c37", "vp.grid.major": "#2e3a47",
-        "node.back": "#070b10", "node.canvas": "rgba(5, 8, 12, 0.50)", "node.grid": "#151d26", "node.body": "#111821",
+        "node.back": "#070b10", "node.canvas": "rgba(5, 8, 12, 0.24)", "node.grid": "#151d26", "node.body": "#111821",
         # shape: chamfers, no rounded corners
         "radius": 0, "radius.area": 0,
     },

@@ -95,7 +95,7 @@ class Drawer(GlassFrame):
         head.addWidget(self.title)
         head.addStretch(1)
         self.close_btn = StageButton("×", f"Close {name}")
-        self.close_btn.clicked.connect(on_close)
+        self.close_btn.clicked.connect(lambda _=False: on_close())  # clicked sends a bool: never pass it on
         head.addWidget(self.close_btn)
         lay.addLayout(head)
         self.body_lay = QVBoxLayout()
@@ -225,6 +225,19 @@ class StageChrome(QObject):
             b.clicked.connect(lambda _=False, n=v.name: self._verb(n))
             rl.addWidget(b)
             self.verb_buttons[v.name] = b
+        # the verbs still being built fold away behind one quiet row, so the rail shows the tools you can use
+        # today; unfolded they come back in their fixed places (the order never changes)
+        soon = [v.name for v in VERBS if v.workspace is None]
+        self.more_btn = StageButton(f"{len(soon)} more", "Still being built: " + ", ".join(soon)
+                                    + ". Click to show them on the rail", checkable=True)
+        self.more_btn.setObjectName("stageMore")
+        self.more_btn.hint = "soon"
+        self.more_btn.setProperty("lead", True)
+        self.more_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.more_btn.clicked.connect(lambda on: self.show_soon(on))
+        self.more_btn.setVisible(bool(soon))
+        rl.addWidget(self.more_btn)
+        self.show_soon(False)
         # title pill: menus, scene name, saved state, cache, search and the drawers
         self.pill = GlassFrame("chrome", host, trim=True)
         self.pill.setObjectName("stagePill")
@@ -282,7 +295,8 @@ class StageChrome(QObject):
         self.hint.hide()
         self._hint_timer = QTimer(self)
         self._hint_timer.setSingleShot(True)
-        self._hint_timer.timeout.connect(self.hint.hide)
+        self._hint_timer.timeout.connect(self._hint_done)
+        self._note = ""  # a standing line (what the current view is) that passing messages return to
         # status cluster: bottom right, cook state and the frame (numbers in mono)
         self.status = GlassFrame("chrome", host)
         self.status.setObjectName("stageStatus")
@@ -299,6 +313,9 @@ class StageChrome(QObject):
         self.frame_btn.setObjectName("stageFrame")
         self.frame_btn.clicked.connect(lambda: self.on_drawer("Timeline"))
         sl.addWidget(self.frame_btn)
+        self.play_btn = StageButton("Play", "Play or pause the shot  (Space)")
+        self.play_btn.setObjectName("stagePlay")
+        sl.addWidget(self.play_btn)
         self.drawers: dict[str, Drawer] = {
             name: Drawer(name, side, host, lambda n=name: self.on_drawer(n))
             for name, (side, _tip) in DRAWERS.items()
@@ -355,12 +372,44 @@ class StageChrome(QObject):
     def set_hint(self, text: str, ms: int = 4000) -> None:
         """Show a one-line message above the selection chip for ms (empty text hides it)."""
         if not text:
-            self.hint.hide()
+            self._hint_timer.stop()
+            self._hint_done()
             return
         self.hint_label.setText(text)
         self.hint.show()
         self._fit(self.hint)
         self._hint_timer.start(ms)
+
+    def set_note(self, text: str) -> None:
+        """A standing line that stays until cleared (what this view is); passing messages return to it."""
+        self._note = text
+        if not self._hint_timer.isActive():
+            self._hint_done()
+
+    def _hint_done(self) -> None:
+        if self._note:
+            self.hint_label.setText(self._note)
+            self.hint.show()
+            self._fit(self.hint)
+        else:
+            self.hint.hide()
+
+    def show_soon(self, on: bool) -> None:
+        """Unfold (or fold) the verbs that are still being built."""
+        self.more_btn.setChecked(on)
+        self.more_btn.setText("fewer" if on else f"{sum(not b.ready for b in self.verb_buttons.values())} more")
+        for b in self.verb_buttons.values():
+            if not b.ready:
+                b.setVisible(on)
+        self.rail.adjustSize()
+        if hasattr(self, "status"):
+            self.place()
+
+    def set_playing(self, on: bool) -> None:
+        word = "Pause" if on else "Play"
+        if self.play_btn.text() != word:
+            self.play_btn.setText(word)
+            self._fit(self.status)
 
     def set_status(self, state: str, word: str, frame: int, end: int) -> None:
         c, glyph = state_mark(state)
@@ -438,6 +487,7 @@ class StageChrome(QObject):
             w.setVisible(on)
         if not on:
             self.hint.hide()
+            self._note = ""
             for d in self.drawers.values():
                 d.close_(False)
         if on:

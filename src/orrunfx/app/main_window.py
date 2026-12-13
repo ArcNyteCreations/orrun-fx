@@ -293,6 +293,26 @@ def _fmt_value(v) -> str:
     return f"{v:.3g}" if isinstance(v, float) else str(v)
 
 
+def _light_first(menu: QMenu) -> None:
+    """Open a menu with its first item lit, so arrow keys and Return start from a visible place."""
+    if menu.isVisible() and menu.activeAction() is None:
+        first = next((a for a in menu.actions() if a.isEnabled() and not a.isSeparator() and a.isVisible()), None)
+        if first is not None:
+            menu.setActiveAction(first)
+
+
+# What the status says while a command runs: the job by name, never a bare "Working".
+WORK_WORDS = {"create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_node": "Adding {name}",
+              "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
+              "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
+              "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}"}
+
+
+def work_word(command: str, args: dict) -> str:
+    word = WORK_WORDS.get(command, command.replace("_", " ").capitalize())
+    return word.format(name=args.get("name") or args.get("node") or "it")
+
+
 class MainWindow(QMainWindow):
     command = Signal(str, dict)  # to the worker thread
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
@@ -321,6 +341,8 @@ class MainWindow(QMainWindow):
         self.end_frame = end_frame
         self.frames: dict[int, Snapshot] = {}
         self.pending = 0  # commands sent to the worker and not yet answered
+        self._work = ("Working", time.monotonic())  # the running job's name and start, for the status
+        self._frame_after: str | None = None  # an added object to bring into view once it lands
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
@@ -500,8 +522,19 @@ class MainWindow(QMainWindow):
         self.add_node_menu = QMenu("Node")
         self.add_node_menu.setIcon(icon("nodetree"))
         self.add_node_menu.aboutToShow.connect(self._fill_add_node_menu)
-        self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, None, self.add_node_menu, None,
+        self.act_add_sheet = A("Metal Sheet", lambda: self.add_object("metal_sheet"), None, "mesh_plane",
+                               tip="A thin metal sheet that bends and crumples")
+        self.act_add_wall = A("Breakable Wall", lambda: self.add_object("breakable"), None, "mesh_grid",
+                              tip="A wall glued from pieces that break apart when hit")
+        self.add_pyro_menu = QMenu("Smoke and Fire")
+        self.add_pyro_menu.setIcon(icon("force_force"))
+        for key, pre in PYRO_PRESETS.items():
+            a = self.add_pyro_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_pyro(k))
+            a.setToolTip(pre.help)
+        self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, self.act_add_sheet, self.act_add_wall,
+                                     self.add_pyro_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_marker])
+        self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
         self.act_delete = A("Delete", self.delete_selected, None, "trash", tip="Delete the selection  (X)")
         self.act_hide = A("Hide / Show", self.toggle_selected_hidden, "H", "hide_off",
@@ -1544,7 +1577,11 @@ class MainWindow(QMainWindow):
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
-        self.send("create_object", kind="rigid_box", name=name, position=position, half_extents=[0.06, 0.06, 0.06],
+        scene = self.engine.scene
+        half = 0.06 if scene.tank is not None else 0.2  # tank scale in a tank; in open space a box you can see
+        if not scene.object_names():
+            self._frame_after = name  # the first thing in the shot: bring it into view once it lands
+        self.send("create_object", kind="rigid_box", name=name, position=position, half_extents=[half] * 3,
                   density=800.0)
         if self.engine.scene.fluids and not any(r["source"] == "rigid" for r in self.engine.scene.coupling):
             self.send("set_coupling", source="rigid", target="fluid", mode="lagged")
@@ -1897,14 +1934,22 @@ class MainWindow(QMainWindow):
     def busy(self) -> bool:
         return self.pending > 0
 
+    def _work_text(self) -> str:
+        """The running job by name, with its seconds once it takes a while (a first solver use compiles)."""
+        word, t0 = getattr(self, "_work", ("Working", time.monotonic()))
+        s = time.monotonic() - t0
+        return f"{word}… {int(s)} s" if s >= 3 else f"{word}…"
+
     def send(self, command: str, /, *, origin: str = "UI", **args) -> None:
         """Queue a command for the worker. origin labels the Activity log (UI or agent);
         every other keyword is the command's own argument (coupling commands take source=)."""
+        if self.pending == 0:  # a new burst of work: the status names its first job and times it
+            self._work = (work_word(command, args), time.monotonic())
         self.pending += 1
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
-            st.set_status("cooking", "Working…", self.slider.value(), self.end_frame)
+            st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
         self.command.emit(command, args)
 
     # -- agents on the live link -------------------------------------------------------------
@@ -1950,6 +1995,8 @@ class MainWindow(QMainWindow):
             self.stop()
             self.cancel_cook()
             self._clear_cache()
+        if self.pending == 0:
+            self._work = ("Agent: " + work_word(name, args).lower(), time.monotonic())
         self.pending += 1
         self._log("agent", name, args)
         self.agentCommand.emit(name, args, reply)
@@ -2271,6 +2318,18 @@ class MainWindow(QMainWindow):
 
     def frame_all(self) -> None:
         self.viewport.frame_all()
+
+    def _frame_object(self, name: str) -> None:
+        """Bring one object into view with room around it (a new object must never land unseen)."""
+        import numpy as np
+
+        box = next((b for b in self.engine.scene.rigid_boxes if b.name == name), None)
+        if box is None:
+            self.viewport.frame_all()
+            return
+        c, h = np.array(box.position, float), np.array(box.half_extents, float)
+        self.viewport.camera.frame(c - 2.5 * h, c + 2.5 * h)
+        self.viewport.update()
 
     def set_shading(self, mode: str) -> None:
         """Solid, Lit or Debug, for the viewport (kept between sessions)."""
@@ -3249,6 +3308,9 @@ class MainWindow(QMainWindow):
             self._select_after = None
             self.selected = pending
             self.viewport.selected = pending
+            if getattr(self, "_frame_after", None) == pending:
+                self._frame_after = None
+                self._frame_object(pending)
         if self.selected and self.selected not in scene.object_names():
             self.selected = None
             self.viewport.selected = None
@@ -4394,6 +4456,8 @@ class MainWindow(QMainWindow):
             self.stage.add_btn.setMenu(self.add_menu)
             self.stage.undo_btn.clicked.connect(self.undo)
             self.stage.redo_btn.clicked.connect(self.redo)
+            self.stage.play_btn.clicked.connect(self.toggle_play)
+            self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))
         # the panels move into the drawers (docked glass slots over the shot); Classic gets them back on leaving
         self.stage.animate = False
         for name in STAGE_DRAWERS:
@@ -4475,6 +4539,8 @@ class MainWindow(QMainWindow):
         self.stage.animate = True
         verb = next((v.name for v in STAGE_VERBS if v.workspace == self.workspace), None)
         self.stage.set_verb(verb)
+        self.stage.set_note("Render preview: the shot in the film look. Render settings are not ready yet"
+                            if verb == "Render" else "")  # the grey look always says what it is
 
     def _stage_verb(self, name: str) -> None:
         """A verb opens its workspace AND its tools: the drawers it names, docked at their edges."""
@@ -4486,8 +4552,6 @@ class MainWindow(QMainWindow):
             self.set_workspace(verb.workspace)
         self.stage_open = list(verb.drawers)
         self._stage_apply()
-        if verb.name == "Render":
-            self.notice("Render: the film-look preview of the shot. Render settings are not ready yet", 5000)
 
     def _open_selection(self) -> None:
         self.toggle_drawer("Lens", True)
@@ -4525,13 +4589,14 @@ class MainWindow(QMainWindow):
         frame = self.slider.value()
         if self.cooking is not None:
             self.stage.set_status("cooking", f"Cooking to {self.cooking['target']}", frame, self.end_frame)
-        elif self.busy:  # a command is queued or running: say so, so no click looks ignored
-            self.stage.set_status("cooking", "Working…", frame, self.end_frame)
+        elif self.busy:  # a command is queued or running: name it, so no click looks ignored or stuck
+            self.stage.set_status("cooking", self._work_text(), frame, self.end_frame)
         elif self.play_timer.isActive():
             self.stage.set_status("cooking", "Playing", frame, self.end_frame)
         else:
             self.stage.set_status("cooked" if self.frames else "stale", "Ready" if self.frames else "Not cooked",
                                   frame, self.end_frame)
+        self.stage.set_playing(self.play_timer.isActive())
 
     def closeEvent(self, e):
         self.save_settings()

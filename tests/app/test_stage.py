@@ -277,3 +277,73 @@ def test_undo_redo_on_the_title_pill(stage, app):
     w = stage
     assert not w.stage.undo_btn.isEnabled()  # nothing to undo in a new window
     assert w.stage.redo_btn.toolTip()
+
+
+def test_round3_fixes(stage, app):
+    """Judge round 3: soon verbs fold away, the drawer X closes, Render says what the grey look is, the
+    status names the running job, and the Add menu holds every object kind."""
+    w = stage
+    st = w.stage
+    soon = [n for n, b in st.verb_buttons.items() if not b.ready]
+    assert soon and all(not st.verb_buttons[n].isVisible() for n in soon), "unbuilt verbs fold away at rest"
+    assert st.more_btn.isVisible() and st.more_btn.text() == f"{len(soon)} more"
+    st.more_btn.click()
+    assert all(st.verb_buttons[n].isVisible() for n in soon) and st.more_btn.text() == "fewer"
+    st.more_btn.click()
+    assert not st.verb_buttons["Sculpt"].isVisible()
+    st.animate = False
+    w.toggle_drawer("Graph", True)
+    st.drawers["Graph"].close_btn.click()
+    assert "Graph" not in w.stage_open, "the drawer's own close button closes it"
+    w._stage_verb("Render")
+    assert st.hint.isVisible() and "Render settings are not ready" in st._note
+    w.notice("Saved", 50)  # a passing message returns to the standing Render line
+    QTest.qWait(150)
+    assert st.hint.isVisible() and "Render preview" in st.hint_label.text()
+    w._stage_verb("Model")
+    assert not st.hint.isVisible()
+    words = [a.text() for a in w.add_menu.actions()]
+    assert {"Rigid Box", "Fluid Block", "Metal Sheet", "Breakable Wall", "Smoke and Fire"} <= set(words)
+    w.send("create_object", kind="rigid_box", name="boxz", position=[0, 0, 1], half_extents=[0.1] * 3)
+    assert "Adding boxz" in st.cook_label.text(), "the status names the job, never a bare Working"
+    for _ in range(100):
+        if not w.busy:
+            break
+        QTest.qWait(50)
+    assert st.play_btn.text() == "Play"
+
+
+def test_frost_thickens_over_a_bright_shot(app):
+    from PySide6.QtGui import QImage
+
+    from orrunfx.app.stage.glass import TEXT_BED_LUMINANCE, frost_alpha, luminance
+
+    tint = colour(T.THEMES["stage"].get("frost.drawer", "rgba(12, 18, 26, 0.40)"))
+    dark, bright = QImage(32, 32, QImage.Format_ARGB32), QImage(32, 32, QImage.Format_ARGB32)
+    dark.fill(0xFF101418)
+    bright.fill(0xFFF0F0F0)
+    src = QRectF(0, 0, 32, 32)
+    assert frost_alpha(dark, src, tint) == pytest.approx(tint.alphaF())  # thin frost: the shot shows through
+    a = frost_alpha(bright, src, tint)
+    assert a > 0.8
+    mixed = a * luminance(tint) + (1 - a) * luminance(colour("#f0f0f0"))
+    assert mixed <= TEXT_BED_LUMINANCE + 1e-6, "labels on glass keep 4.5:1 over a bright shot"
+
+
+def test_first_box_in_open_space_is_seen(stage, app):
+    w = stage
+    w.send("new_scene")
+    for _ in range(100):
+        if not w.busy:
+            break
+        QTest.qWait(50)
+    assert w.engine.scene.tank is None and not w.engine.scene.object_names()
+    w.add_object("rigid_box")
+    for _ in range(200):
+        if not w.busy and w.selected:
+            break
+        QTest.qWait(50)
+    box = w.engine.scene.rigid_boxes[0]
+    assert box.half_extents[0] >= 0.2, "a box in open space is big enough to see"
+    cam = w.viewport.camera
+    assert cam.distance < 3.0 and abs(cam.target[2] - box.position[2]) < 0.05, "the view comes to the new box"

@@ -212,6 +212,35 @@ class Backdrop(QObject):
         return self.image, QRectF(top.x() * sx, top.y() * sy, panel.width() * sx, panel.height() * sy)
 
 
+def _lin(c: float) -> float:
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def luminance(c: QColor) -> float:
+    """WCAG relative luminance of a colour (alpha ignored)."""
+    return 0.2126 * _lin(c.redF()) + 0.7152 * _lin(c.greenF()) + 0.0722 * _lin(c.blueF())
+
+
+TEXT_BED_LUMINANCE = 0.12  # brightest glass a #e6eaf0 label still reads on at 4.5:1 (WCAG AA)
+
+
+def frost_alpha(img: QImage, src: QRectF, tint: QColor) -> float:
+    """How thick the frost must be over this part of the shot: the token's alpha where the shot is dark, more
+    where its brightest patch would push text under 4.5:1. Blending in sRGB darkens mid tones further than this
+    linear estimate, so the answer errs on the readable side."""
+    base = tint.alphaF()
+    part = img.copy(src.toAlignedRect())
+    if part.isNull() or part.width() < 1 or part.height() < 1:
+        return base
+    cells = part.scaled(4, 4, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    bright = max(luminance(QColor(cells.pixel(x, y))) for x in range(cells.width()) for y in range(cells.height()))
+    if bright <= TEXT_BED_LUMINANCE:
+        return base
+    lt = luminance(tint)
+    need = (bright - TEXT_BED_LUMINANCE) / max(1e-6, bright - lt)
+    return min(0.94, max(base, need))
+
+
 def paint_glass(
     p: QPainter,
     rect: QRectF,
@@ -237,7 +266,9 @@ def paint_glass(
         img, src = behind
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         p.drawImage(QRectF(rect), img, src)
-        p.fillPath(path, colour(TOKENS[FROST[tier]]))
+        tint = colour(TOKENS[FROST[tier]])
+        tint.setAlphaF(frost_alpha(img, src, tint))  # thin over a dark shot, thicker where the shot is bright
+        p.fillPath(path, tint)
     else:
         p.fillPath(path, colour(TOKENS[TINTS[tier]]))
     # milky frost: scattered light, brighter at the top like a lit pane

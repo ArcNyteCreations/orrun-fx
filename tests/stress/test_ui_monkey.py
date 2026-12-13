@@ -445,6 +445,11 @@ def a_window(r, w):
     elif op == "stage":  # Stage layout on/off, its drawers and verbs (design system S0)
         if w.stage is None or r.random() < 0.2:
             w.set_layout("classic" if w.stage is not None else "stage")
+        elif r.random() < 0.15:  # the rail's fold for unbuilt verbs, or the X on an open drawer
+            if w.stage_open and r.random() < 0.5:
+                w.stage.drawers[r.choice(w.stage_open)].close_btn.click()
+            else:
+                w.stage.more_btn.click()
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
         else:
