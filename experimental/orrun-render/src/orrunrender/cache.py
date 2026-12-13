@@ -24,6 +24,8 @@ import warp as wp
 
 CACHE_CELLS = 1 << 18  # target number of triangle cells (both sides counted once)
 MAX_RES = 64
+SPLAT_K = 8  # N8: neighbours per surfel for the splat smooth read
+SPLAT_REACH = 3.0  # ... searched within this many of the surfel's own scale
 CREASE_COS = 0.8  # N7: nodes are shared only between faces within ~37 degrees of each other
 ALPHA_MIN = 0.03  # moving-average weight once an entry has settled (about 30 frames of memory)
 
@@ -50,6 +52,9 @@ class CacheData:
     n_su: wp.array(dtype=float)
     n_ss: wp.array(dtype=float)
     tri_noff: wp.array(dtype=int)
+    # N8 smooth read of splats: each surfel's nearest surfels (g_k per row, -1 = none), glued like the entries
+    g_nbr: wp.array(dtype=int, ndim=2)
+    g_k: int
 
 
 @wp.func
@@ -173,6 +178,87 @@ def cache_entry(cd: CacheData, kind: int, prim: int, x: wp.vec3, d: wp.vec3, ng:
         if wp.dot(wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2]), d) > 0.0:
             side = 1
     return 2 * (cd.g_base + prim) + side
+
+
+@wp.func
+def splat_smooth_e(cd: CacheData, g: int, ce: int, xp: wp.vec3, d: wp.vec3, g_pos: wp.array(dtype=wp.vec3),
+                   g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3)) -> wp.vec3:
+    """N8: the camera's read of surfel g's cache at xp (entry ce): a Gaussian-weighted mean over g and its
+    nearest surfels (Shepard interpolation, width = g's own scale), each on the side d sees, so a splat
+    surface shows smooth light instead of one flat value per splat."""
+    h = 1.0 / wp.max(g_inv_s[g][0], 1.0e-12)
+    inv2h2 = 0.5 / (h * h)
+    w0 = wp.exp(-wp.length_sq(xp - g_pos[g]) * inv2h2)
+    acc = cd.e[ce] * w0
+    wsum = w0
+    for k in range(cd.g_k):
+        j = cd.g_nbr[g, k]
+        if j < 0:
+            break
+        rt = g_rt[j]
+        side = int(0)
+        if wp.dot(wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2]), d) > 0.0:
+            side = 1
+        idx = 2 * (cd.g_base + j) + side
+        if cd.cnt[idx] >= 4.0:
+            w = wp.exp(-wp.length_sq(xp - g_pos[j]) * inv2h2)
+            acc += cd.e[idx] * w
+            wsum += w
+    if wsum < 1.0e-12:
+        return cd.e[ce]
+    return acc / wsum
+
+
+@wp.kernel
+def splat_knn_kernel(grid: wp.uint64, pos: wp.array(dtype=wp.vec3), nrm: wp.array(dtype=wp.vec3),
+                     reach: wp.array(dtype=float), k_max: int, crease: float,
+                     out: wp.array(dtype=int, ndim=2), dist2: wp.array(dtype=float, ndim=2)):
+    """Up to k_max nearest surfels of each surfel within its reach whose plane agrees (|n.n'| > crease);
+    surfels with a zero normal (3D Gaussians, hair) get none and are not picked."""
+    g = wp.tid()
+    n = nrm[g]
+    if wp.length_sq(n) == 0.0:
+        return
+    p = pos[g]
+    r2 = reach[g] * reach[g]
+    q = wp.hash_grid_query(grid, p, reach[g])
+    j = int(0)
+    while wp.hash_grid_query_next(q, j):
+        if j != g:
+            nj = nrm[j]
+            dd = wp.length_sq(pos[j] - p)
+            if dd < r2 and wp.abs(wp.dot(n, nj)) > crease:
+                if dd < dist2[g, k_max - 1]:  # insert, keeping the row sorted by distance
+                    m = k_max - 1
+                    while m > 0 and dist2[g, m - 1] > dd:
+                        dist2[g, m] = dist2[g, m - 1]
+                        out[g, m] = out[g, m - 1]
+                        m -= 1
+                    dist2[g, m] = dd
+                    out[g, m] = j
+
+
+def splat_neighbours(pos: np.ndarray, rot: np.ndarray, scale: np.ndarray, surfel: np.ndarray, device,
+                     k: int = SPLAT_K) -> wp.array:
+    """N8: the nearest surfels of every surfel (rows of k, -1 padded), on the device. rot: (n, 3, 3) with
+    the surfel normal in row 2 (the renderer's g_rt); scale: the surfel's in-plane scale."""
+    n = len(pos)
+    out = wp.full((max(n, 1), k), -1, dtype=int, device=device)
+    if n == 0:
+        return out
+    flat = (surfel == 1) | (surfel == 2)
+    nrm = np.where(flat[:, None], rot[:, 2, :], 0.0).astype(np.float32)
+    reach = (SPLAT_REACH * scale).astype(np.float32)
+    cell = float(max(np.median(reach[flat]) if flat.any() else 1.0, 1.0e-6))
+    dims = int(np.clip(np.cbrt(n), 8, 128))
+    grid = wp.HashGrid(dims, dims, dims, device=device)
+    wpos = wp.array(pos.astype(np.float32), dtype=wp.vec3, device=device)
+    grid.build(wpos, cell)
+    d2 = wp.full((n, k), 1.0e30, dtype=float, device=device)
+    wp.launch(splat_knn_kernel, dim=n, device=device, inputs=[
+        grid.id, wpos, wp.array(nrm, dtype=wp.vec3, device=device), wp.array(reach, dtype=float, device=device),
+        int(k), float(CREASE_COS), out, d2])
+    return out
 
 
 @wp.func
@@ -372,6 +458,8 @@ class GluedCache:
         cd.n_su.fill_(-1.0)  # nothing settled yet: the reader uses the cells
         cd.n_l.fill_(wp.vec3(-1.0))
         cd.tri_noff = wp.array((noff if len(noff) else np.zeros(1, np.int64)).astype(np.int32), dtype=int, device=dev)
+        cd.g_nbr = wp.full((1, 1), -1, dtype=int, device=dev)  # set_splats fills it in
+        cd.g_k = 0
         self.nd_tri = wp.array(nd_tri.astype(np.int32), dtype=int, device=dev)
         self.nd_ij = wp.array(nd_ij.astype(np.int32), dtype=int, device=dev)
         self.nd_mate = wp.array(nd_mate.astype(np.int32), dtype=int, device=dev)
@@ -428,6 +516,13 @@ class GluedCache:
         self.s_prim = wp.array(p[sel].astype(np.int32), dtype=int, device=device)
         self.s_cell = wp.array(self.np_cell[sel].astype(np.int32), dtype=int, device=device)
 
+    def set_splats(self, pos: np.ndarray, rot: np.ndarray, scale: np.ndarray, surfel: np.ndarray, device) -> None:
+        """N8: neighbour lists for the splat smooth read (splat_smooth_e). Built once: like the entries
+        they belong to the surfels, so they follow a deforming splat surface."""
+        if len(pos):
+            self.data.g_nbr = splat_neighbours(pos, rot, scale, surfel, device)
+            self.data.g_k = int(self.data.g_nbr.shape[1])
+
     def reset(self) -> None:
         self.data.e.zero_()
         self.data.cnt.zero_()
@@ -459,10 +554,12 @@ def disabled(device) -> CacheData:
     cd.n_su = wp.zeros(2, dtype=float, device=device)
     cd.n_ss = wp.zeros(2, dtype=float, device=device)
     cd.tri_noff = wp.zeros(1, dtype=int, device=device)
+    cd.g_nbr = wp.full((1, 1), -1, dtype=int, device=device)
+    cd.g_k = 0
     cd.g_base = 0
     cd.on = 0
     return cd
 
 
 __all__ = ["ALPHA_MIN", "CacheData", "GluedCache", "NodeW", "cache_entry", "cache_nodes_kernel", "disabled",
-           "node_weights", "tri_bary", "tri_cell"]
+           "node_weights", "splat_neighbours", "splat_smooth_e", "tri_bary", "tri_cell"]

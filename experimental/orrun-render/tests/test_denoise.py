@@ -108,3 +108,45 @@ def test_measure_with_denoise(device):
     with pytest.raises(ValueError):
         RT.measure(S.cornell(), "cornell", 8, 8, frames=1, device=device, denoise=True)
     assert math.isfinite(rep.median_ms)
+
+
+def test_sky_does_not_take_a_lamps_history(device):
+    """N8: a lamp in view that leaves a pixel hands it to the sky with no history: sky and lamp pixels
+    both have no normal, and the sky used to keep the lamp's light for many frames."""
+    import types
+
+    import warp as wp
+
+    from orrunrender.scene import Camera
+
+    w = h = 4
+    npix = w * h
+    dev = wp.get_device(device)
+    cam = Camera(position=(0.0, -5.0, 0.0), target=(0.0, 0.0, 0.0), width=w, height=h, fov_deg=40)
+    pos0, right, up, fwd = (np.asarray(v, dtype=float) for v in cam.basis())
+    tan = math.tan(math.radians(cam.fov_deg) / 2)
+    dirs = []
+    for py in range(h):
+        for px in range(w):
+            sx, sy = (px + 0.5) / w * 2 - 1, (1 - (py + 0.5) / h * 2) * h / w
+            d = fwd + sx * tan * right + sy * tan * up
+            dirs.append(d / np.linalg.norm(d))
+    dirs = np.array(dirs)
+    gb = types.SimpleNamespace(on=1, pos=wp.zeros(npix, dtype=wp.vec3, device=dev),
+                               nrm=wp.zeros(npix, dtype=wp.vec3, device=dev), alb=wp.zeros(npix, dtype=wp.vec3, device=dev))
+    r = types.SimpleNamespace(device=dev, width=w, height=h, gbuf=gb, samples=1, scene=types.SimpleNamespace(camera=cam),
+                              accum=wp.zeros(npix, dtype=wp.vec3, device=dev))
+    dn = Denoiser(r, passes=0, hot=0.0)
+    lamp = 5  # one pixel: a lamp 5 units away on frame 0, sky after
+    for frame in range(2):
+        pos = pos0 + dirs * 1.0e6
+        light = np.full((npix, 3), 0.1)
+        if frame == 0:
+            pos[lamp] = pos0 + dirs[lamp] * 5.0
+            light[lamp] = 50.0
+        gb.pos.assign(pos.astype(np.float32))
+        gb.alb.assign(np.ones((npix, 3), np.float32))
+        r.accum.assign(light.astype(np.float32))
+        out = dn().reshape(npix, 3)
+    assert np.allclose(out, 0.1, atol=1e-4)  # was ~25 at the lamp's pixel (half the history)
+    assert dn.h_len.numpy()[lamp] == 1.0 and dn.h_len.numpy()[0] == 2.0  # sky elsewhere keeps its history

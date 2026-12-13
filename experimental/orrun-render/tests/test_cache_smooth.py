@@ -6,7 +6,7 @@ import numpy as np
 import warp as wp
 
 from orrunrender.bench import scenes as S
-from orrunrender.cache import CacheData, GluedCache, cache_nodes_kernel, node_weights
+from orrunrender.cache import CacheData, GluedCache, cache_nodes_kernel, node_weights, splat_smooth_e
 from orrunrender.render import Renderer
 from orrunrender.scene import quad
 
@@ -138,3 +138,71 @@ def test_edge_mates_pair_matching_nodes():
             a, b, cc = v2[t2[tt]]
             return a + (b - a) * i / res[tt] + (cc - a) * j / res[tt]
         assert np.allclose(pos(n), pos(m))
+
+
+def _sphere_cache(count=600):
+    """A Renderer-free splat sphere: GluedCache with neighbours, positions/frames as the renderer has them."""
+    g = S.sphere_surfels((0.0, 0.0, 0.0), 1.0, count, (0.5, 0.5, 0.5))
+    rt = np.transpose(g.rotation_matrices(), (0, 2, 1))
+    surfel = g.is_surfel.astype(np.int32)
+    c = GluedCache(np.zeros((3, 3)), np.zeros((0, 3), np.int64), 0, len(g), surfel, wp.get_device(DEV))
+    c.set_splats(g.positions, rt, g.scales[:, 0], surfel, DEV)
+    return g, rt, c
+
+
+def test_splat_neighbours_are_the_nearest_on_the_surface():
+    """N8: every surfel lists its nearest surfels (sorted, within reach), as a brute-force search finds them."""
+    from orrunrender.cache import SPLAT_K, SPLAT_REACH
+
+    g, rt, c = _sphere_cache()
+    nb = c.data.g_nbr.numpy()
+    assert nb.shape == (len(g), SPLAT_K) and c.data.g_k == SPLAT_K
+    p = g.positions
+    for i in range(0, len(g), 37):
+        d = np.linalg.norm(p - p[i], axis=1)
+        d[i] = np.inf
+        reach = SPLAT_REACH * g.scales[i, 0]
+        want = [j for j in np.argsort(d)[:SPLAT_K] if d[j] < reach]
+        got = [j for j in nb[i] if j >= 0]
+        assert got == want
+
+
+@wp.kernel
+def _splat_read(cd: CacheData, gs: wp.array(dtype=int), xs: wp.array(dtype=wp.vec3), g_pos: wp.array(dtype=wp.vec3),
+                g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3), smooth: int,
+                out: wp.array(dtype=wp.vec3)):
+    t = wp.tid()
+    g = gs[t]
+    x = xs[t]
+    ce = 2 * (cd.g_base + g)  # outside, seen from outside: side 0
+    d = -wp.normalize(x)
+    out[t] = cd.e[ce]
+    if smooth != 0:
+        out[t] = splat_smooth_e(cd, g, ce, x, d, g_pos, g_rt, g_inv_s)
+
+
+def test_splat_smooth_read_follows_a_gradient():
+    """N8: light that varies over a splat sphere reads back closer to the truth through the neighbours
+    than one flat value per splat."""
+    g, rt, c = _sphere_cache(2000)
+    p = g.positions
+    f = lambda x: np.column_stack([1.0 + x[:, 2], 1.0 + 0.5 * x[:, 0], np.ones(len(x))])  # noqa: E731
+    e = np.zeros((2 * c.n_entries, 3), np.float32)
+    e[0::2] = f(p)
+    c.data.e = wp.array(e, dtype=wp.vec3, device=DEV)
+    c.data.cnt = wp.full(2 * c.n_entries, 10.0, dtype=float, device=DEV)
+    rng = np.random.default_rng(1)
+    gs = rng.integers(0, len(g), 400)
+    # points on each picked splat, up to one scale off its centre in its plane, back on the sphere
+    off = rt[gs, 0] * rng.normal(size=(400, 1)) + rt[gs, 1] * rng.normal(size=(400, 1))
+    xs = p[gs] + off * g.scales[gs, :1]
+    xs /= np.linalg.norm(xs, axis=1, keepdims=True)
+    args = [wp.array(gs.astype(np.int32), dtype=int, device=DEV), wp.array(xs.astype(np.float32), dtype=wp.vec3, device=DEV),
+            wp.array(p.astype(np.float32), dtype=wp.vec3, device=DEV), wp.array(rt.astype(np.float32), dtype=wp.mat33, device=DEV),
+            wp.array((1.0 / np.maximum(g.scales, 1e-9)).astype(np.float32), dtype=wp.vec3, device=DEV)]
+    err = []
+    for smooth in (0, 1):
+        out = wp.zeros(400, dtype=wp.vec3, device=DEV)
+        wp.launch(_splat_read, dim=400, device=DEV, inputs=[c.data, *args, smooth, out])
+        err.append(np.abs(out.numpy() - f(xs)).mean())
+    assert err[1] < 0.6 * err[0]

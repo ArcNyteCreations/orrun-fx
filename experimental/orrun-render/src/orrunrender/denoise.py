@@ -31,6 +31,7 @@ import numpy as np
 import warp as wp
 
 ALB_EPS = 0.02  # albedo floor when dividing it out (dark surfaces keep their noise rather than blow up)
+UNLIT_TOL = 0.05  # sky/lamp pixels: history must lie within this share of the distance (sky vs lamp differ ~100%)
 
 
 @wp.func
@@ -134,7 +135,11 @@ def temporal_kernel(
                             if wp.dot(hn, n) > 0.9 and wp.abs(wp.dot(h_pos[q] - x, n)) < plane_tol * dist:
                                 ok = 1
                     elif wp.length_sq(hn) == 0.0:
-                        ok = 1  # sky on both frames
+                        # sky or a lamp on both frames, and the same one: sky sits at 1e6 along the ray, a
+                        # lamp at its hit, so the positions must agree (N8: sky used to take a lamp's history
+                        # wherever the lamp had been, and dragged its light across the background)
+                        if wp.length(h_pos[q] - x) < UNLIT_TOL * dist:
+                            ok = 1
                 if ok == 1:
                     w = wx[ki] * wy[kj]
                     s_irr += h_irr[q] * w
@@ -253,11 +258,14 @@ class Denoiser:
     Use: ``r.reset(); r.update_cache(); r.render(1); img = dn(r)`` each frame. ``reset()`` drops the
     history (a cut, or a scene edit that moves objects)."""
 
-    def __init__(self, renderer, max_history: int = 32, passes: int | None = None, sigma_n: float = 64.0,
-                 sigma_p: float = 0.004, sigma_l: float = 0.5, plane_tol: float = 0.01, feedback: bool = True,
+    def __init__(self, renderer, max_history: int = 8, passes: int | None = None, sigma_n: float = 64.0,
+                 sigma_p: float = 0.004, sigma_l: float = 0.5, plane_tol: float = 0.01, feedback: bool = False,
                  spike: float = 0.0, hot: float = 2.0, hot_passes: int = 4):
         """``passes``: a-trous passes; None = by image height (the cache cells and so the structure to
-        smooth grow in pixels with resolution: measured best 2 at 135 lines, 4 at 270). ``hot``: cut light
+        smooth grow in pixels with resolution: measured best 2 at 135 lines, 4 at 270). N8: ``max_history``
+        8 and no ``feedback`` (were 32 and on): the cache under the history keeps changing as the camera
+        moves (view-dependent skin light, young entries), and a long, filtered history lags it (CPU 240x135
+        worst moving FLIP, old -> new: skin .096 -> .082, lamps .099 -> .078, hybrid .140 -> .133). ``hot``: cut light
         above hot x a wide luminance-blind blur (0 = off). ``spike``: the same against the brightest
         neighbour pixel (0 = off; measured no gain)."""
         if passes is None:
