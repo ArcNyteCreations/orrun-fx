@@ -65,6 +65,8 @@ class Coupler:
                 if not hasattr(src, "velocity_field") or not hasattr(dst, "set_velocity_field"):
                     raise TypeError(f"{r.source} -> {r.target}: no velocity field to share")
                 continue
+            if r.mode is CouplingMode.ONE_WAY and hasattr(src, "surface") and hasattr(dst, "set_surface"):
+                continue  # a mesh surface (cloth garments) the target keeps clear of (hair under a hood)
             if not isinstance(src, ColliderProvider) or not isinstance(dst, ColliderConsumer):
                 raise TypeError(f"{r.source} -> {r.target}: solvers do not support collider exchange")
             if r.mode is CouplingMode.LAGGED and not (
@@ -85,6 +87,10 @@ class Coupler:
                 field = self.solvers[r.source].velocity_field()
                 if field is not None:
                     self.solvers[r.target].set_velocity_field(r.source, field)
+                continue
+            src, dst = self.solvers[r.source], self.solvers[r.target]
+            if r.mode is CouplingMode.ONE_WAY and hasattr(src, "surface") and hasattr(dst, "set_surface"):
+                dst.set_surface(r.source, src.surface())
                 continue
             cols = self.solvers[r.source].colliders()
             if cols is not None:

@@ -475,8 +475,10 @@ def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
     body (or for roots on another skin) the root's ribbon normal stands in, so raise angles count from it."""
     from .field import vertex_normals
 
+    if not len(st):
+        return np.zeros((0, 3))
     N0 = st.normal.reshape(len(st), -1, 3)[:, 0].astype(np.float64)
-    if body is None or not len(st):
+    if body is None:
         return N0
     tri, uvw = np.asarray(st.root_tri), np.asarray(st.root_uvw, np.float64)
     ok = np.all((tri >= 0) & (tri < len(body.P)), axis=1)
@@ -654,6 +656,8 @@ def _hair_scales(ctx, inputs, p):
     if fib.count("prim") == 0:
         return {"fibres": fib}
     st = Strands.from_geometry(fib)
+    if not len(st):  # no fibres among the prims (a mesh wired in): nothing to layer
+        return {"fibres": fib}
     skin_n = _root_skin_normals(st, inputs.get("body"), ctx)
     out, rep = layer_scales(st, skin_n, gap=float(p["gap"]) * 1e-3, max_lift=float(p["max_lift"]),
                             min_width=float(p["min_width"]))
