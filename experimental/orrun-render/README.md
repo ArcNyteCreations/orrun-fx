@@ -257,14 +257,17 @@ Cycles' Principled Hair (Huang) on the same curves.
 
 When the view stops, the cache's few-percent bias should not stay on screen. `Renderer.render_unbiased`
 adds full paths that never read the cache, kept apart from the cached frames, and `image()` blends:
-the cached image counts as `STILL_CACHE_WEIGHT` (8) full paths per pixel, so its bias fades as
-8 / (8 + n). The real-time harness shows 8 cached frames (no cache updates while nothing moves),
+the cached image counts as `STILL_CACHE_WEIGHT` (2) full paths per pixel, so its bias fades as
+2 / (2 + n). The real-time harness shows 2 cached frames (no cache updates while nothing moves),
 then full paths.
 
 - **CPU, 64x40, FLIP per still frame (plain / with the hand-over):** skin 0.33 / 0.12 at frame 1,
   0.11 / 0.105 at frame 8, then within 0.002 of plain (0.035 / 0.036 at 128). Cornell 0.38 / 0.19 at
   frame 1, 0.18 / 0.15 at 8, 0.094 / 0.094 at 128. Brightness at 128 frames within 0.3% of the
   reference.
+- **Weight 2, not 8 (4090 bench):** with 8 the still skin view took 9.9 s to reach FLIP 0.05 (plain
+  4.8 s), partly because the full-path kernel compiled inside the timing (now warmed up first). On
+  CPU, weight 2 is at or below plain path tracing at every frame (skin frame 8: 0.091 vs 0.114).
 - **Tried and dropped (measured):** the cache as a control variate on each full path (record what the
   cached kernel would return along the same prefix, add mean(full - cached)) is unbiased but gave
   no less noise: the variance of (full - cached) equalled the full path's own on skin and was larger
