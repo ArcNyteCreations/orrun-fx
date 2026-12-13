@@ -147,8 +147,10 @@ def test_compare_splits_the_view_and_draws_each_output_on_its_side(app):
     skin = QColor.fromRgbF(0.8, 0.5, 0.4).name()
     assert any(near(c, TOKENS["char.clay"], 70) for c in left), sorted(left)[:20]
     h = img.height()
+    labels = [lab.geometry().adjusted(-2, -2, 2, 2) for lab in v._compare_labels]  # UI text, not the render
     where = [(x, y, img.pixelColor(x, y).name()) for x in range(0, 400, 3) for y in range(0, h, 3)
-             if not (x < 80 and y > h - 80) and near(img.pixelColor(x, y).name(), skin, 25)]
+             if not (x < 80 and y > h - 80) and not any(r.contains(x, y) for r in labels)
+             and near(img.pixelColor(x, y).name(), skin, 25)]
     assert not where, (where[:12], len(where), v.shading, v.solid_light, v.size())
     assert any(near(c, skin, 60) for c in right)
     v.character_show = "mesh"
