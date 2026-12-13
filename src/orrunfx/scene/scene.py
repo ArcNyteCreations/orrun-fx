@@ -491,6 +491,7 @@ class HairObject:
     hair_volume: float = 0.0
     hair_squash: float = 0.25
     represents: float = 1.0  # real hairs per simulated guide: scales what the hair pushes on other solvers
+    dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, fluid -> hair "field")
     groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
     solver: str = "hair"
 

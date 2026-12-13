@@ -257,14 +257,17 @@ Cycles' Principled Hair (Huang) on the same curves.
 
 When the view stops, the cache's few-percent bias should not stay on screen. `Renderer.render_unbiased`
 adds full paths that never read the cache, kept apart from the cached frames, and `image()` blends:
-the cached image counts as `STILL_CACHE_WEIGHT` (8) full paths per pixel, so its bias fades as
-8 / (8 + n). The real-time harness shows 8 cached frames (no cache updates while nothing moves),
+the cached image counts as `STILL_CACHE_WEIGHT` (2) full paths per pixel, so its bias fades as
+2 / (2 + n). The real-time harness shows 2 cached frames (no cache updates while nothing moves),
 then full paths.
 
 - **CPU, 64x40, FLIP per still frame (plain / with the hand-over):** skin 0.33 / 0.12 at frame 1,
   0.11 / 0.105 at frame 8, then within 0.002 of plain (0.035 / 0.036 at 128). Cornell 0.38 / 0.19 at
   frame 1, 0.18 / 0.15 at 8, 0.094 / 0.094 at 128. Brightness at 128 frames within 0.3% of the
   reference.
+- **Weight 2, not 8 (4090 bench):** with 8 the still skin view took 9.9 s to reach FLIP 0.05 (plain
+  4.8 s), partly because the full-path kernel compiled inside the timing (now warmed up first). On
+  CPU, weight 2 is at or below plain path tracing at every frame (skin frame 8: 0.091 vs 0.114).
 - **Tried and dropped (measured):** the cache as a control variate on each full path (record what the
   cached kernel would return along the same prefix, add mean(full - cached)) is unbiased but gave
   no less noise: the variance of (full - cached) equalled the full path's own on skin and was larger
@@ -284,6 +287,10 @@ light that gets through (up to `PEEL_LAYERS` = 8). It stops at the first splat t
 - **CPU, hybrid 96x64:** cached 1-spp FLIP 0.294 -> 0.218 (plain path tracing 0.336). The converged
   cached image doesn't move (bias -8.0% before and after: that is N3c's own bias on this scene, and
   a still camera hands over to full paths anyway).
+- **One pass (follow-up):** the 4090 bench showed peeling costing time (hybrid +cache 53 ms vs
+  75 ms plain, it had been 24 ms) because each layer was a fresh BVH query. `peel_splats` now
+  collects the 8 nearest splats in one traversal (insertion into a fixed vector): CPU hybrid
+  192x128 frame 123 -> 79 ms, same FLIP (0.123).
 - **Surfel cache fix (same phase):** the cache updated a two-sided surfel from its centre, which on
   any convex splat surface sits just under its overlapping neighbours, so they shadowed it (the lit
   top of the hybrid splat sphere read 80% dark: the scene's -8%). Updates now start a tenth of the

@@ -25,6 +25,10 @@
   keep committing there. When the first PR merges, merge main into the new branch (this is the "change needs
   something that just landed" case) and open its PR. If CI on the first PR fails, fix it there first and
   merge the fix up. Never open the stacked PR before its base has merged.
+- **One PR per phase; fold follow-ups in.** Each PR costs a full CI round, whatever its size. Small fixes,
+  follow-ups and review changes for a phase go into that phase's open PR (or the stacked next-phase branch),
+  not into PRs of their own. Open a separate PR only for an urgent fix to main (red main, a shared CI break)
+  or for work another thread is waiting on.
 - **Push once per finished step, not every small commit.** Each push starts a full CI run and cancels the last
   one (17% of PR test time was cancelled runs). Batch commits locally, run the tests you touched, push once.
 - On PRs the audio, ZOZO and Blender jobs run only when code they test changes (`where` job in tests.yml).

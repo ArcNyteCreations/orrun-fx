@@ -28,8 +28,8 @@ To keep pull requests to about 10 minutes:
 
 | | Pull request | Merge to main and nightly |
 | --- | --- | --- |
-| Linux tests | full, Python 3.13 | full, Python 3.12 and 3.13 |
-| Windows tests | Python 3.13, `-m "not slow"` | full, Python 3.12 and 3.13 |
+| Linux tests | test files the change can affect (see below), Python 3.13 | full, Python 3.12 and 3.13 |
+| Windows tests | the same files, Python 3.13, `-m "not slow"` | full, Python 3.12 and 3.13 |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | always |
 
 On pull requests the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes,
@@ -39,7 +39,17 @@ required job counts as passed.
 Pull requests that only touch docs or notes (`*.md`, `docs/`, `LICENSE`) skip every test job; the required
 checks still report (as skipped), so they merge in about a minute.
 
-Windows tests run on the PC's spare runner when it is free (see docs/CLOUD_GPU.md). Main's branch
+**Test impact selection** (`src/orrunfx/cloud/impact.py`, `where` job). A pull request runs only the test
+files its change can reach. Main's Linux Python 3.13 job records which test files ran which source files
+(`--cov-context=test`) and saves that map in the Actions cache (`test-impact-map-*`); PRs read the newest
+one. A changed test file always runs. Files the map doesn't know (new modules, test helpers) fall back to the
+static import graph. The whole suite runs instead when a shared file changes (pyproject, tests.yml, the root
+conftest and helpers, `orrunfx/__init__.py`), when a changed module is used by more than half the test files,
+when a module is deleted, or when a changed file can't be mapped (native code, data folders with no module).
+Coverage and its 80% floor are measured only on full runs. Something the selection misses is caught by the
+full run on main right after the merge, where the CI doctor reports it.
+
+Windows tests run on GitHub's runners first, and on the PC's spare runner only when those are full (see docs/CLOUD_GPU.md). Main's branch
 protection requires only the checks every pull request reports; a skipped installer job counts as passed.
 
 ## Running fast

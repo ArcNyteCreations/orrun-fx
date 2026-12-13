@@ -412,6 +412,74 @@ Gate A3:
 | Torque residual (requested minus produced) | < 5 % where muscles can produce it |
 | 2,000 muscles, one frame, CPU | < 3 ms |
 
+**A3 first cut (built): `rig.activation.Activation`.**
+
+- Segment masses come from the anatomy's own volumes (muscles at their home bone, bones, organs),
+  scaled to the body mass (`measurements["mass_kg"]`, else BMI 22 at its height). Joint torques
+  come by virtual work, `tau_k = -sum m (g - a) . dc/dq_k`, with held weights and outside forces
+  as `Load`s and accelerations by finite differences. Moment arms are measured on each muscle's
+  own path (`-dL/dq`).
+- Strength is cross-section (drawn volume over belly length) times 0.6 MPa. A floor applies:
+  every joint must hold 5 times what hangs below it held straight out (a shoulder flexes with about
+  55 N m, five times a straight arm's weight). Where it cannot, only its one-joint muscles are made
+  stronger, and only for what they mainly do (a lever at least half their best one), at most 50
+  times. A stronger two-joint muscle would become the cheap way to turn one joint while its
+  antagonist cancels the other. (The first cut also raised muscles whose lever on a spine joint was
+  zero up to rounding: that made the biped's triceps eleven times too strong and hid its share.)
+- The split solves the whole body per frame: least squares on torque, least effort (`sum a^2`),
+  a pull to the last frame and at most 0.1 change per frame. No joint is asked for more than
+  90 % of what its muscles can give. Projected accelerated gradient, warm-started, matches a
+  reference bounded least-squares solve. `brace` sets a co-contraction floor per joint; `keyed`
+  fixes chosen muscles.
+
+Measured (biped, curl with the arm at the side, 4-core CPU):
+
+| Check | Result | Gate |
+| --- | --- | --- |
+| 10 kg curl: biceps / brachialis | 1.0 / 0.07 | both >= 0.5: biceps yes, brachialis NO |
+| 10 kg curl: triceps (one-joint / long head) | 0.22 / 0.03 | <= 0.15: one-joint NO |
+| Empty slow curl: elbow flexors | 0.08 | <= 0.25: met |
+| Largest change per frame | 0.084 | <= 0.1: met |
+| Torque residual | 0.0 % (10 kg), 0.2 % (empty) | < 5 %: met |
+| One frame, 130 muscles | 10 ms | 2,000 muscles < 3 ms: NOT met |
+
+Why the brachialis stays off: the weight held in front asks the shoulder for about 19 N m of
+flexion. The biped's shoulder muscles each also twist or abduct it, so the cheapest torque comes
+from the biceps, which then covers the elbow on its own; its extra elbow pull is cancelled by the
+one-joint triceps (now at its true, floor-set strength). The least-squares optimum has the same
+answer (checked against a reference solve), so this is how the biped's muscles are laid out, not
+the solver.
+
+**Muscle paths wrap over joints (built): `rig.wrap`.** Straight atlas paths cut through joints: on
+the full human the brachialis read as an elbow extensor past 60 degrees and the triceps lost its
+lever at deep flexion. `wrapped_paths` finds the (path, joint) pairs whose lever changes sign as
+that joint's first degree of freedom sweeps its range, and only there drops the parent-side via
+points beside the joint and wraps the crossing piece round a cylinder on that degree of freedom
+(radius = articular size, at least 6 % of the bone; capped by the rest clearance). The path keeps
+the side the dropped vias were on, turned by half the joint angle, unless that makes its length
+jump (then it takes the short way). Automuscle paths, drawn with their levers, are left as drawn.
+`Activation` uses it by default (`wrap=False` for raw paths) and bounds every lever by 1.2 times
+the farthest path point from the joint.
+
+Measured on the full human (MHR + Z-Anatomy, 710 muscles):
+
+| Check | Raw atlas paths | Wrapped |
+| --- | --- | --- |
+| Brachialis lever, elbow 0 / 74 / 110 deg | +17 / -15 / -18 mm | +19 / +25 / +6 to +16 mm |
+| Triceps (medial, long head) lever over the range | -10 mm to +6 mm (flips) | -3 to -11 mm (never flips) |
+| Iliacus lever, hip -25 / 80 deg | -22 / -10 mm | +26 / +7 mm (flexor) |
+| 10 kg curl, arm hanging: elbow torque missed | 18 % | 0 % |
+| 10 kg curl: brachialis / biceps / brachioradialis | 1.0 / 1.0 / 1.0 (saturated, short) | 0.5 / 0.7-1.0 / 0.86 |
+| 10 kg curl: triceps (medial / long head) | 0.36 / 0.70 | 0.22 / 0.18 |
+| Build (paths, wraps, side check) | 0.3 s | 5 s |
+| One frame | 101 ms | 137 ms |
+
+Left: hamstrings and calf still flip past about 95 degrees of knee flexion (their atlas vias on
+the thigh sit far from the knee, outside the drop zone); the atlas coracobrachialis inserts on the
+forearm; speed (the per-frame levers, 2 x D forward kinematics, move to a Warp kernel with the
+soft-tissue stop). The field contact of A9 can replace the cylinders later: a path then slides over
+the bone's own field.
+
 ### A4. Hydrostats and membranes
 
 Tentacles, trunks and tongues: a rod body whose radius comes from constant volume, with three muscle
@@ -461,6 +529,25 @@ In the app: a **Rig** workspace tab with viewport controls (rings, boxes, arrows
 Pose panel (selection sets, mirror pose, reset, IK/FK switch), and the muscle activation overlay
 (colours muscles by activation). AI can drive it through `char_rig_*` commands, but every action has a
 button: the UI stands alone.
+
+**A6 part 1 (built): `rig.control`.** IK in degree-of-freedom space for any skeleton: a `Goal`
+puts a joint's point at a target or aims a joint's axis at one; `solve` moves the joints above
+each goal (`chain`) by damped least squares (finite-difference Jacobian, one batched forward
+kinematics per step) and takes only steps the anatomy allows: the longest of 1, 1/2, ... 1/256 of
+the step that passes `JointLimits.allowed`, or the nearest allowed pose to the full or half step
+(sliding along a limit). When it stalls short of the target it restarts from up to four other
+poses and keeps the best. `two_bone` (arm, leg, with a light pole goal on the elbow or knee),
+`spline` (spine, neck, tail, tentacle along a curve), `look_at`. `reach` gives each joint its
+margin, a colour (steel grey with room, amber from margin 0.35, red at the limit) and the cause in
+plain words ("hamstring long (left) fully stretched", "bone of the lowerarm (left) meets the
+upperarm (left)"). Commands `rig_ik` and `rig_reach` (Engine `char_rig_ik`, `char_rig_reach`)
+work on a package and return the pose both per degree of freedom and as the scene keys' XYZ Euler.
+Rather than a separate FABRIK solver, multi-bone chains use the same solver with one goal per joint.
+
+Measured (biped, 4-core CPU): reachable hand targets from random allowed poses reached within
+0.1 mm from rest, 0 limit violations (gate 1 mm / 0); 20-90 ms per solve (interactive dragging
+warm-starts from the last frame; a Warp version comes with the levers kernel). Next: the Stage UI
+(controls on the body, Pose panel, reach colours on the controls) and keys.
 
 Gate A6:
 

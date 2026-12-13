@@ -112,8 +112,8 @@ def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: 
 def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
           g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
           g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int) -> Hit:
-    """Nearest accepted hit before ``tmax`` (a splat is accepted with probability = its opacity there;
-    ``leaving`` = 2 accepts any splat above PEEL_EPS instead). With ``leaving`` = 1 (subsurface walks) a surfel only counts
+    """Nearest accepted hit before ``tmax`` (a splat is accepted with probability = its opacity there).
+    With ``leaving`` = 1 (subsurface walks) a surfel only counts
     when the ray crosses it from its back to its front, i.e. leaves the shell: a skin of overlapping
     surfels is several discs deep, and a walk must not stop at the next disc behind the one it entered."""
     h = Hit()
@@ -151,18 +151,70 @@ def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
             continue
         if tm[0] > t_min and tm[0] < h.t and tm[1] < CUTOFF_M2:
             alpha = g_op[gi] * wp.exp(-0.5 * tm[1])
-            if leaving == 2:  # peeling (N3d): the nearest splat that covers anything at all
-                if alpha > PEEL_EPS:
-                    h.t = tm[0]
-                    h.kind = 2
-                    h.prim = gi
-            else:
-                rs = wp.rand_init(seed, gi)
-                if wp.randf(rs) < alpha:
-                    h.t = tm[0]
-                    h.kind = 2
-                    h.prim = gi
+            rs = wp.rand_init(seed, gi)
+            if wp.randf(rs) < alpha:
+                h.t = tm[0]
+                h.kind = 2
+                h.prim = gi
     return h
+
+
+vec8f = wp.types.vector(length=8, dtype=float)
+vec8i = wp.types.vector(length=8, dtype=int)
+
+
+@wp.struct
+class Peel:
+    t: vec8f  # the nearest PEEL_LAYERS splats along the ray (t ascending), their coverage there
+    a: vec8f
+    g: vec8i
+    n: int
+
+
+@wp.func
+def peel_splats(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
+                g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+                g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> Peel:
+    """N3d: the nearest splats (coverage above PEEL_EPS) in front of the first triangle, in one BVH pass."""
+    pk = Peel()
+    pk.t = vec8f(1.0e30)
+    pk.a = vec8f(0.0)
+    pk.g = vec8i(-1)
+    pk.n = 0
+    tmax = float(1.0e30)
+    q = wp.mesh_query_ray(mesh, o, d, tmax)
+    if q.result:
+        tmax = q.t
+    gq = wp.bvh_query_ray(gbvh, o, d)
+    gi = int(0)
+    while wp.bvh_query_next(gq, gi, tmax):
+        if gi == skip_g:
+            continue
+        sf = g_surfel[gi]
+        if sf == 2:
+            rt = g_rt[gi]
+            if wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])) >= 0.0:  # shells are seen from outside only
+                continue
+        tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], sf)
+        if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
+            continue
+        if tm[0] > RAY_EPS and tm[0] < tmax and tm[0] < pk.t[PEEL_LAYERS - 1] and tm[1] < CUTOFF_M2:
+            al = g_op[gi] * wp.exp(-0.5 * tm[1])
+            if al > PEEL_EPS:
+                k = int(PEEL_LAYERS - 1)  # insert, keeping t ascending
+                for _s in range(PEEL_LAYERS - 1):
+                    if k > 0:
+                        if pk.t[k - 1] > tm[0]:
+                            pk.t[k] = pk.t[k - 1]
+                            pk.a[k] = pk.a[k - 1]
+                            pk.g[k] = pk.g[k - 1]
+                            k -= 1
+                pk.t[k] = tm[0]
+                pk.a[k] = wp.min(al, 1.0)
+                pk.g[k] = gi
+                if pk.n < PEEL_LAYERS:
+                    pk.n += 1
+    return pk
 
 
 @wp.func
@@ -642,9 +694,9 @@ SSS_MAX_STEPS = 256
 # render's sRGB over the skin presets (worst error 8% red, 10% green, 18% blue on very dark skin).
 # Spectral renders are the reference: they use the real coefficients at each hero wavelength.
 RATIO_SAMPLES = 4  # N3c: unshadowed light samples per camera hit
-PEEL_LAYERS = 8  # N3d: splats the camera ray composites before it path-traces on
+PEEL_LAYERS = 8  # N3d: splats the camera ray composites before it path-traces on (Peel holds 8)
 PEEL_EPS = 1.0e-3  # ... counting only splats that cover more than this
-STILL_CACHE_WEIGHT = 8  # still camera: the cached image counts as this many full paths per pixel
+STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
 SSS_MIN_ALPHA = 0.2
 SSS_GUIDED_FRACTION = 0.5  # Cycles' heuristic for isotropic scattering: 1 - max(0.5, |g|^(1/8))
@@ -1126,24 +1178,22 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
             # cache can't shade (hair, subsurface, Principled), or once less than 1% gets through
             if wp.static(CACHE):
                 tpk = float(1.0)
-                for _layer in range(PEEL_LAYERS):
-                    hp = trace(mesh, gbvh, o, d, skip, 0, g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 2)
-                    if hp.kind != 2:
-                        break
-                    gp = hp.prim
+                pk = peel_splats(mesh, gbvh, o, d, skip, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+                o0 = o
+                for layer in range(pk.n):
+                    gp = pk.g[layer]
                     if g_surfel[gp] == 3 or g_sss[gp] > 0.0 or g_skb[gp][2] > 0.0:
                         break
                     if wp.static(MAT):
                         if g_mat[gp] >= 0:
                             break
-                    xp = o + hp.t * d
-                    cp = cache_entry(cache, 2, gp, xp, d, hp.normal, verts, tris, g_rt, g_surfel)
+                    xp = o0 + pk.t[layer] * d
+                    cp = cache_entry(cache, 2, gp, xp, d, wp.vec3(0.0, 0.0, 1.0), verts, tris, g_rt, g_surfel)
                     if cp < 0:
                         break
                     if cache.cnt[cp] < 4.0:
                         break
-                    tmp = gaussian_t_m2(o, d, g_pos[gp], g_rt[gp], g_inv_s[gp], g_surfel[gp])
-                    ap = wp.min(g_op[gp] * wp.exp(-0.5 * tmp[1]), 1.0)
+                    ap = pk.a[layer]
                     c = wp.cw_mul(g_albedo[gp], cache.e[cp]) * (tpk * ap / PI)
                     radiance += c
                     if wp.static(PASSES):

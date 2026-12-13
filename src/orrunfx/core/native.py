@@ -68,6 +68,32 @@ def transform_points(p, m, pivot=(0.0, 0.0, 0.0), translate=(0.0, 0.0, 0.0), mas
     return _transform_np(p, m, pivot, offset, mask)
 
 
+def unit_rows(a: np.ndarray, mask=None, use_native: bool | None = None) -> np.ndarray:
+    """Divide each row of a contiguous (n, 3) float64 array (or the rows where ``mask`` is true) by its
+    length, in place; zero rows stay zero. Returns ``a``."""
+    if a.dtype != np.float64 or a.ndim != 2 or a.shape[1:] != (3,) or not a.flags.c_contiguous or not a.flags.writeable:
+        raise ValueError("unit_rows needs a writable contiguous (n, 3) float64 array")
+    if mask is not None:
+        mask = np.ascontiguousarray(mask, dtype=bool)
+        if mask.shape != (len(a),):
+            raise ValueError(f"mask has {mask.size} entries for {len(a)} rows")
+        if mask.all():
+            mask = None
+    if (available() if use_native is None else use_native):
+        _core.unit_rows(a, mask)
+        return a
+    return _unit_rows_np(a, mask)
+
+
+def _unit_rows_np(a, mask):
+    sel = a if mask is None else a[mask]
+    ln = np.linalg.norm(sel, axis=1, keepdims=True)
+    sel = np.divide(sel, ln, out=sel, where=ln > 0)
+    if mask is not None:
+        a[mask] = sel
+    return a
+
+
 # -- primitive checks -----------------------------------------------------------------------------
 def any_out_of_range(verts, n_points: int, use_native: bool | None = None) -> bool:
     """True when any vertex refers to a point outside ``0..n_points``."""

@@ -537,6 +537,9 @@ class FibreSolver:
         self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
         self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
         self.heat = None  # fibre temperature and char in hot gas (hair/heat.Heat), made on the first hot field
+        self.liquid = None  # water the fibres get wet in (coupling.liquid.LiquidField), set by set_liquid_field
+        self.wet = None  # per point wetness (hair/wet.Wet), made when water first comes
+        self.dry_time = 1200.0  # s for wet hair to dry in air
         hc = self.p.hair_contact
         self.grid = HairGrid(hc, self.mass, rad.ravel(), seg, d) if hc is not None and hc.on else None
         if self.grid is not None:
@@ -629,6 +632,16 @@ class FibreSolver:
         on this solver's device, or None for still air (plus ``params.wind``)."""
         self.air_field = field
 
+    def set_liquid_field(self, liquid) -> None:
+        """Get wet in a particle liquid (``coupling.liquid.LiquidField``), or None out of it (wet hair dries)."""
+        self.liquid = liquid
+        if liquid is not None and self.wet is None:
+            from .wet import Wet
+
+            self.wet = Wet(self, self._dens, self._P0[:, 0], self.dry_time)
+        if self.wet is not None:
+            self.wet.dry_time = float(self.dry_time)
+
     def step(self, dt: float) -> None:
         """Advance ``dt`` seconds in ``substeps`` substeps."""
         p = self.p
@@ -640,7 +653,7 @@ class FibreSolver:
         field = self.air_field
         for _ in range(p.substeps):
             sleep_on = (p.sleep and self.heat is None
-                        and getattr(self, "wet", None) is None)
+                        and self.wet is None)
             body_moved = int(b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
                                                 or not np.array_equal(self.body_rot, self._body_old[1])))
             if field is not None:
@@ -653,6 +666,8 @@ class FibreSolver:
 
                         self.heat = Heat(self, self._dens)
                     self.heat.step(field, self, h)
+            if self.wet is not None:  # wet hair (hair/wet.py): soak, buoyancy and drag under water, drying
+                self.wet.soak(self.liquid, self, h)
             wp.launch(_substep, dim=self.S, device=self.device, inputs=[
                 self.x, self.v, self._x_old, self._corr, self._y, self._rhs, *self._bands,
                 self.x_rest, self.rest_len, self.rest_b, self.mass, self.radius, self.bend_k,
@@ -675,11 +690,15 @@ class FibreSolver:
                 self.grid.apply(self.x, self.v, h)
             if self.cloth is not None:  # cloth over hair (hair/cloth_contact.py), after hair touching hair
                 self.cloth.apply(self.x, self._x_old, self.v, self.mass, self.radius, h)
+            if self.wet is not None:  # water bridges pull wet neighbours together
+                self.wet.clump(self, h)
             if sleep_on and (self.grid is not None or self.cloth is not None):
                 wp.launch(_wake_pushed, self.S, [self.v, self.n, float(p.sleep_speed), self.asleep, self.quiet],
                           device=self.device)
         if self.heat is not None:
             self.heat.shrivel(self)
+        if self.wet is not None:
+            self.wet.carry(self)
         self.time += dt
 
     def sleeping(self) -> int:
