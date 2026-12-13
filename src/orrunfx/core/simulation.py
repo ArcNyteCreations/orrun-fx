@@ -113,6 +113,16 @@ class Simulation:
             from ..solvers.metal_shell import MetalSheetSolver
 
             solvers["metal"] = MetalSheetSolver()
+        if getattr(scene, "hair", None):
+            from ..solvers.hair import HairSolver
+
+            hair = HairSolver()
+            want = max(h.substeps for h in scene.hair)
+            # called on every handover of the others (never changing their rate); max_dt adds calls where
+            # the others hand over less often than the hair needs to step
+            hair.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=want)
+            hair.max_dt = 1.0 / (scene.settings.fps * want)
+            solvers["hair"] = hair
         if scene.gas_domains:
             from ..solvers.gas import GasDomainSolver
 

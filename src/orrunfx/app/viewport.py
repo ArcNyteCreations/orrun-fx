@@ -753,6 +753,14 @@ class Viewport(ViewportControls, QWidget):
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._segments(p, pts, w, h, tc, 1.0)
+        snap = self.snapshot
+        for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
+            eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), drawn like groomed hair
+            light = eye + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+            step = max(1, len(seg) // 40_000) * 2
+            for pts, col in O.shade_fibres(seg.reshape(-1, 2, 3)[:: step // 2].reshape(-1, 3), rgb[:: step // 2],
+                                           eye, light):
+                self._segments(p, pts, w, h, QColor.fromRgbF(*col), 1.0)
         m = self.overlay_display
         if m is not None:
             if len(m.fibres):  # hair: the software view draws at most 20k segments, in shade bands

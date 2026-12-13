@@ -337,8 +337,37 @@ Gates (`tests/hair/test_hair_contact.py`):
 Cost: the grid pass adds about 40 to 60% to a CPU step. Volume above about 5,000 overshoots, so the UI's soft
 range stops there.
 
+**H7b, moving air (built).** Hair joins the shot's shared clock as its own solver, so it can feel the other
+solvers. In the graph: a groom goes into a **Hair Object** node (settings: Hold, Stiffness, Damping, **Air drag**,
+Still-air wind, Substeps, the H7a hair-on-hair settings; "body" keeps fibres out of the creature), which goes
+into a **Hair Solver**; a **Gas Solver** coupled into it with a *field* wire (`set_coupling gas hair field`)
+blows on it. The Fibre Solver node stays as it was, for grooming previews.
+
+- *Real air drag.* Each fibre point feels the drag of a thin cylinder of its own thickness and density:
+  1/2 ρ C_d d |u| u per length with White's C_d = 1 + 10 Re^-2/3, taken implicitly (fine hair in a gust is drag
+  dominated). Feather vanes and scales add a flat plate's drag (C_d 1.2) on the air square to the vane; the
+  vane's normal is rebuilt every substep from the fibre's shape in the same carried frame as bending. Air drag
+  1 = real air; the old art-directed `drag` (1/s) stays on the Fibre Solver node.
+- *Gas air.* Every fibre point samples the gas solver's velocity with the gas package's own sampler (staggered
+  faces plus the domain's wind; still air outside busy tiles), read only; the gas code is unchanged. The hair
+  does not push the air back (a groom's drag is far below what a gas voxel resolves).
+- *Clock.* Like the gas, the hair is called on every handover of the other solvers and steps only its own
+  substeps per frame, spread evenly, so adding hair never changes the other solvers' handover rate.
+- *Files.* A Hair Object in a scene file is only its settings and a key; the cooked fibres and the body's
+  distance field stay in memory (`hair/cooked.py`) and are cooked again when the shot opens.
+- *Scale fix.* Each fibre is now solved around its own root, not the world origin, so a creature a kilometre
+  away simulates as at the origin (float32 positions there lose the micrometre steps a substep makes).
+
+Gates (tests/hair/test_hair_air.py): a free fibre falling broadside settles at its real terminal speed within
+1% (human hair 0.45 m/s, fur 0.20, whisker 1.12); a feather falls face-on at the plate's terminal speed (1.35
+m/s, a quarter of its rachis alone) and edge-on at the rachis's; a gas domain's wind and the same still-air wind
+give exactly the same shot; a 6 m/s fan combs the fibres facing it 5 cm or more downstream; a groom 1 km from
+the origin matches the one at the origin to 0.5 mm.
+
+Known limit: a fibre with no root at all (only in tests) drifts slowly in the float32 banded solve, because a
+free rod's bending matrix is near singular; rooted fibres are not affected.
+
 **Still to come in H7**, each after talking to the thread that owns the solver:
-- H7b: wind and gas velocity from the smoke/fire solver;
 - H7c: cloth on top of hair, both ways (a hood over a head, a saddle on a mane);
 - H7d: wet hair from the liquid solver (water clumps fibres and adds weight; drying lets them go), and fire
   from the gas solver singeing and shortening fibres.
