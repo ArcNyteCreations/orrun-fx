@@ -183,18 +183,63 @@ def _limited_blend(lim, a, b, w: float) -> dict[str, np.ndarray]:
     return {name: np.asarray(e[name], float) if name in e else zero.copy() for name in _dof_joint_names(lim)}
 
 
+KEY_DOFS_MEMO = 32768  # keys' degree-of-freedom poses kept per rig (least used go first): an imported clip has a key a frame
+
+
+def _pose_sig(pose: dict) -> tuple:
+    return tuple(sorted((j, tuple(float(x) for x in v)) for j, v in pose.items()))
+
+
 def _key_dofs(lim, key) -> np.ndarray:
     """A key's degree-of-freedom vector, kept on the limits object per key content (keys are re-read often)."""
+    return pose_dofs(lim, key.pose)
+
+
+def pose_dofs(lim, pose: dict) -> np.ndarray:
+    """``control.dofs_of`` of a key pose ({joint: [x, y, z]}), kept on ``lim`` by the pose's values."""
+    from collections import OrderedDict
+
     from splatchar.rig import control
 
-    memo = lim.__dict__.setdefault("_orrun_key_dofs", {})
-    sig = tuple(sorted((j, tuple(float(x) for x in v)) for j, v in key.pose.items()))
+    memo = lim.__dict__.setdefault("_orrun_key_dofs", OrderedDict())
+    sig = _pose_sig(pose)
     q = memo.get(sig)
     if q is None:
-        if len(memo) > 512:
-            memo.clear()
-        q = memo[sig] = control.dofs_of(lim, {j: list(v) for j, v in key.pose.items()})
+        q = memo[sig] = control.dofs_of(lim, {j: list(v) for j, v in pose.items()})
+        while len(memo) > KEY_DOFS_MEMO:
+            memo.popitem(last=False)
+    else:
+        try:
+            memo.move_to_end(sig)
+        except KeyError:  # another thread dropped it meanwhile
+            pass
     return q
+
+
+def warm_pose_dofs(lim, poses: list[dict]) -> np.ndarray:
+    """(N, D) ``pose_dofs`` of many key poses, the ones not kept yet worked out in one batch (an import's keys)."""
+    from collections import OrderedDict
+
+    from splatchar.rig import control
+
+    memo = lim.__dict__.setdefault("_orrun_key_dofs", OrderedDict())
+    sigs = [_pose_sig(p) for p in poses]
+    todo: dict = {}
+    for i, sg in enumerate(sigs):
+        if sg not in memo and sg not in todo:
+            todo[sg] = i
+    todo = list(todo.values())
+    if todo:
+        Q = control.dofs_of_many(lim, [{j: list(v) for j, v in poses[i].items()} for i in todo])
+        for i, q in zip(todo, Q, strict=True):
+            memo[sigs[i]] = q
+        while len(memo) > KEY_DOFS_MEMO:
+            memo.popitem(last=False)
+    out = np.zeros((len(poses), lim.D))
+    for i, s in enumerate(sigs):
+        q = memo.get(s)
+        out[i] = q if q is not None else pose_dofs(lim, poses[i])
+    return out
 
 
 def _dof_joint_names(lim) -> list[str]:
@@ -266,8 +311,8 @@ def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list
         last = max([c.keys[-1].time, *(k[-1][0] for k in (c.muscles or {}).values() if k)])
         n = math.ceil(last * fps) + MOTION_TAIL
         lim = rig_limits(c.package)
-        poses = [control.dofs_of(act.lim, {j: list(v) for j, v in pose_at(c, f / fps, lim).items()})
-                 for f in range(n + 1)]  # fmt: skip
+        poses = control.dofs_of_many(act.lim, [{j: list(v) for j, v in pose_at(c, f / fps, lim).items()}
+                                               for f in range(n + 1)])  # fmt: skip
         keyed = {m: np.array([evaluate_keys(k, f / fps) for f in range(n + 1)]).clip(0.0, 1.0)
                  for m, k in (c.muscles or {}).items() if k and m in act.names}  # fmt: skip
         frames = act.solve(np.array(poses), fps=fps, keyed=keyed or None)
