@@ -123,4 +123,4 @@ def test_old_fibre_solver_keeps_version_one():
     assert np.array_equal(g.normal, g0.normal)  # version 1 never turned normals
     e.upgrade_node("sim")
     node = e.get_node("sim")
-    assert node["version"] == 2 and node["params"]["raise"] == 0.0 and node["params"]["curl"] == 0.0
+    assert node["version"] == 3 and node["params"]["sleep"] is True and node["params"]["raise"] == 0.0 and node["params"]["curl"] == 0.0

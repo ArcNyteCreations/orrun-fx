@@ -1,0 +1,178 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 2,
+    "app": "0.0.0"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "repeatable": false,
+    "sleep": true
+  },
+  "tank": null,
+  "rigid_boxes": [],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "characters": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "markers": [],
+  "node_layout": {},
+  "graph": {
+    "nodes": {
+      "body": {
+        "type": "sphere_mesh",
+        "version": 1,
+        "params": {
+          "radius": 0.1,
+          "rows": 12,
+          "columns": 24,
+          "center": [
+            0,
+            0,
+            1.0
+          ]
+        },
+        "pos": [
+          0.0,
+          0.0
+        ]
+      },
+      "roots": {
+        "type": "hair_roots",
+        "version": 1,
+        "params": {
+          "count": 30,
+          "density": "",
+          "length": "",
+          "group": "",
+          "seed": 1
+        },
+        "pos": [
+          130.0,
+          0.0
+        ]
+      },
+      "groom": {
+        "type": "groom_fibres",
+        "version": 1,
+        "params": {
+          "kind": "feather",
+          "length": 0.0,
+          "length_jitter": 0.1,
+          "segments": 0,
+          "lift": -1.0,
+          "volume": -1.0,
+          "flow": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "flow2": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "gravity": 1.0,
+          "clump_size": 0,
+          "clump": 0.0,
+          "curl_radius": 0.0,
+          "curl_turns": 0.0,
+          "frizz": 0.0,
+          "melanin": 0.5,
+          "redness": 0.2,
+          "seed": 0
+        },
+        "pos": [
+          130.0,
+          62.0
+        ]
+      },
+      "sim": {
+        "type": "hair_sim",
+        "version": 2,
+        "params": {
+          "start": 0,
+          "hold": 1.0,
+          "stiffness": 1.0,
+          "damping": 1.0,
+          "drag": 2.0,
+          "wind": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "gravity": [
+            0.0,
+            0.0,
+            -9.81
+          ],
+          "friction": 0.3,
+          "substeps": 8,
+          "iterations": 4,
+          "voxel": 0.0,
+          "raise": 0.0,
+          "curl": 0.0,
+          "curl_direction": 0.0,
+          "hair_friction": 0.0,
+          "hair_volume": 0.0,
+          "hair_squash": 0.25
+        },
+        "pos": [
+          130.0,
+          124.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "body",
+        "out": "geometry",
+        "to": "roots",
+        "in": "skin"
+      },
+      {
+        "from": "roots",
+        "out": "roots",
+        "to": "groom",
+        "in": "roots"
+      },
+      {
+        "from": "body",
+        "out": "geometry",
+        "to": "groom",
+        "in": "skin"
+      },
+      {
+        "from": "groom",
+        "out": "fibres",
+        "to": "sim",
+        "in": "fibres"
+      },
+      {
+        "from": "body",
+        "out": "geometry",
+        "to": "sim",
+        "in": "body"
+      }
+    ]
+  }
+}

@@ -48,7 +48,7 @@ the 4090 gate runs listed in each PR.
 | Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | done |
 | Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
 | Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Solver sleeps once every sheet is still; wakes when a collider comes near | done |
-| Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | Hair PR |
+| Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | done |
 | Muscle rods (splatchar MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | done |
 | Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
 
@@ -83,6 +83,17 @@ moving hardware of its own keeps a piece awake. Any collider that will reach the
 step returns after driving the mirrors, and `reaction_forces` gives the last result.
 
 Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
+
+## Hair sleeping
+
+`hair/solver.py`, Fibre Solver node version 3 (versions 1 and 2 never sleep, so old scenes replay as saved).
+Sleep is per fibre, inside the one-thread-per-fibre kernel: a fibre whose points have all moved slower
+than 1 mm/s for 0.5 s stops and returns at once on later substeps. It wakes when its root moves or turns,
+when the body moves, or when gravity or the wind changes. With hair-hair contact on, nothing sleeps,
+because a neighbour can push a sleeper through the grid; sleeping clumps are later work.
+
+Gate (CPU, 20k resting guides): 387 ms a frame before, 1.2 ms asleep. Results match exactly until the
+first fibre sleeps.
 
 ## Rigid sleeping
 
