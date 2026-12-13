@@ -195,9 +195,13 @@ def mhr_joint_specs(sk: Skeleton, anatomy: dict | None = None) -> list[JointSpec
 
 
 # ---------------------------------------------------------------- the character
-def zanatomy_body(name: str = "ZAnatomyMHR", fat: float = 0.006, detail: str = "full") -> Character:
+def zanatomy_body(
+    name: str = "ZAnatomyMHR", fat: float = 0.006, detail: str = "full", ligaments: bool = True
+) -> Character:
     """MHR's neutral body with Z-Anatomy's full muscle, bone and organ set (CC BY-SA 4.0 data).
-    ``detail="background"`` gives the reduced body for background characters (see ``reduce_detail``)."""
+    ``detail="background"`` gives the reduced body for background characters (see ``reduce_detail``).
+    ``ligaments``: grow its ligaments and give its two-joint muscles their fibre reach (anatomical
+    rig A2b), so its joint limits come from anatomy; about 2 s."""
     if detail not in ("full", "background"):
         raise ValueError("detail must be 'full' or 'background'")
     sk, body, height = mhr_neutral()
@@ -276,6 +280,12 @@ def zanatomy_body(name: str = "ZAnatomyMHR", fat: float = 0.006, detail: str = "
         organs=organs,
         fat_layer=FatLayer(default=fat, by_owner=by_owner, skin_blend=SKIN_BLEND),
     )
+    if ligaments:
+        from .rig.autoligament import grow_ligaments_for
+        from .rig.biarticular import fit_two_joint_for
+
+        ch.ligaments = grow_ligaments_for(ch)
+        fit_two_joint_for(ch)
     return reduce_detail(ch) if detail == "background" else ch
 
 
