@@ -83,3 +83,27 @@ def test_skin_reads_walked_light_from_the_cache():
     one = r.render(1, seed=9)
     one_plain = Renderer(s, device=DEV).render(1, seed=9)
     assert np.abs(one - ref).mean() < 0.7 * np.abs(one_plain - ref).mean()
+
+
+def test_still_camera_hands_over_to_unbiased_paths():
+    """Still view: cached frames first, then full paths that never read the cache; the blend
+    converges to the uncached image."""
+    from orrunrender.render import STILL_CACHE_WEIGHT
+
+    sc = S.cornell(32, 24)
+    plain = Renderer(sc, device=DEV).render(256, seed=3)
+    r = Renderer(sc, device=DEV, cache=True)
+    for _ in range(32):
+        r.update_cache(1)
+    r.reset()
+    cached = r.render(STILL_CACHE_WEIGHT, seed=5, chunk=1)
+    img = r.render_unbiased(256, seed=7)
+    u = r.u_sum.numpy().reshape(img.shape) / r.u_samples
+    k = STILL_CACHE_WEIGHT
+    assert np.allclose(img, (cached * k + u * 256) / (k + 256), atol=1e-5)
+    assert abs(float(u.mean()) / float(plain.mean()) - 1) < 0.02
+    assert abs(float(img.mean()) / float(plain.mean()) - 1) < 0.02
+    r.reset()
+    assert r.u_samples == 0
+    with pytest.raises(RuntimeError):
+        Renderer(sc, device=DEV).render_unbiased(1)
