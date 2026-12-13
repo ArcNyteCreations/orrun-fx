@@ -110,6 +110,12 @@ def _drive_mirrors(
 
 
 @wp.kernel
+def _add_surface_forces(ids: wp.array(dtype=wp.int32), f: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    wp.atomic_add(out, ids[i], f[i])
+
+
+@wp.kernel
 def _air_drag(
     tri: wp.array2d[wp.int32],
     x: wp.array[wp.vec3],
@@ -814,6 +820,8 @@ class ClothSolver:
         if self._all_asleep():
             return  # every piece sleeps and nothing near moves (checked each frame): nothing to solve
         self.state_0.clear_forces()
+        for f in getattr(self, "_surface_forces", {}).values():  # lagged pushes from other solvers (hair)
+            wp.launch(_add_surface_forces, f.shape[0], [self._surface_ids, f, self.state_0.particle_f], device=self.device)
         field = getattr(self, "_gas_field", None)
         if self.air_drag > 0 and self.model.tri_count and field is not None:
             wp.launch(_air_drag_gas, self.model.tri_count,
@@ -887,6 +895,35 @@ class ClothSolver:
         qd = colliders.velocity if colliders.velocity.device == ids.device else colliders.velocity.to(ids.device)
         wp.launch(_set_mirrors, colliders.count, [ids, q, qd, self._base_q, self._base_qd], device=self.device)
         self._tau = 0.0
+
+    def set_surface_forces(self, source: str, forces) -> None:
+        """Forces [N] from another solver on the cloth surface, one per point of ``surface()`` (garment and strap
+        vertices, same order), applied as a lagged external force at every substep until the next handover
+        (hair pushing a hood out of it). An empty or None ``forces`` clears that source's."""
+        if not hasattr(self, "_surface_forces"):
+            self._surface_forces: dict[str, wp.array] = {}
+        if forces is None or len(forces) == 0:
+            self._surface_forces.pop(source, None)
+            return
+        if getattr(self, "_surface_ids", None) is None:
+            ids = [np.arange(o["start"], o["start"] + o["count"]) for n, o in self.objects.items()
+                   if o.get("kind") in ("garment", "strap") and not n.startswith("__")]  # fmt: skip
+            self._surface_ids = wp.array(np.concatenate(ids).astype(np.int32) if ids else np.zeros(0, np.int32),
+                                         dtype=wp.int32, device=self.device)  # fmt: skip
+        n = self._surface_ids.shape[0]
+        if isinstance(forces, wp.array):
+            f = forces if forces.device == self._surface_ids.device else forces.to(self._surface_ids.device)
+            host = None
+        else:
+            host = np.asarray(forces, np.float32).reshape(-1, 3)
+            f = wp.array(host, dtype=wp.vec3, device=self.device)
+        if f.shape[0] != n:
+            raise ValueError(f"{source}: expected {n} surface forces (one per surface point), got {f.shape[0]}")
+        if self.sleep_on and any(self.asleep.values()):
+            host = f.numpy() if host is None else host
+            if float(np.abs(host).max(initial=0.0)) > 1e-6:
+                self._wake_all()  # pushed: sleeping cloth wakes at this handover
+        self._surface_forces[source] = f
 
     def reaction_forces(self, source: str) -> ForceBatch | None:
         ids = self._mirror_arr.get(source)
