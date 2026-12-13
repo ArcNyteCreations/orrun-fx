@@ -635,7 +635,15 @@ def a_pattern(r, w):
             t = r.choice([t for t in CLOTH_TOOLS if t.kind != "action"])
             w.set_cloth_tool(t.key)
             for _ in range(r.randint(1, 3)):
-                QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, rand_point(r, w.viewport))
+                if t.kind in ("drag", "stroke"):  # Drag and Pinch: press, move, release
+                    a, b = rand_point(r, w.viewport), rand_point(r, w.viewport)
+                    QTest.mousePress(w.viewport, Qt.LeftButton, Qt.NoModifier, a)
+                    QTest.mouseMove(w.viewport, b)
+                    QTest.mouseRelease(w.viewport, Qt.LeftButton, Qt.NoModifier, b)
+                else:
+                    QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, rand_point(r, w.viewport))
+            if r.random() < 0.2:
+                w.escape()
             if r.random() < 0.5:
                 w.set_tool("select")
         elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown

@@ -72,6 +72,8 @@ def trims(g, points) -> tuple[list, list]:
         tr = _trims(_key(g))
         x = np.asarray(points, float)
         stitches = [(c.astype(np.float32), r.style.color, r.style.diameter) for c, r in zip(tr.curves(x), tr.runs, strict=True)]
+        stitches += [(c.astype(np.float32), f.style.color, f.style.diameter)  # loose threads of ripped seams
+                     for th, f in zip(tr.loose(x), tr.frays, strict=True) for c in th]  # fmt: skip
         fasteners = [(v.astype(np.float32), np.asarray(f, np.int32), fp.style.color)
                      for (v, f), fp in zip(tr.meshes(x), tr.fasteners, strict=True)]  # fmt: skip
         return stitches, fasteners

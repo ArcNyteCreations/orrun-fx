@@ -800,16 +800,22 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._checkpoint(f"drag {object} {where}")
         self.scene.attachments.append(a)
         self._invalidate()
-        if frame:  # back to where the run was, now with the drag in it
-            if self.recorder:
-                self.recorder.clear()
-            sim = self._ensure_sim()
-            for _ in range(frame):
-                sim.step()
-                if self.recorder:
-                    self.recorder.record(sim)
-                progress.report(_ + 1, frame, f"frame {sim.frame} (again, with the drag)")
+        self._run_again(frame, "with the drag")  # back to where the run was, now with the drag in it
         return {"attachment": asdict(a), "frame": frame}
+
+    def _run_again(self, frame: int, why: str) -> None:
+        """Simulate the run again from the start up to ``frame``, re-recording it: for something a running
+        solver cannot take mid-run (a drag, a pinch's snaps). Nothing when ``frame`` is 0."""
+        if not frame:
+            return
+        if self.recorder:
+            self.recorder.clear()
+        sim = self._ensure_sim()
+        for i in range(frame):
+            sim.step()
+            if self.recorder:
+                self.recorder.record(sim)
+            progress.report(i + 1, frame, f"frame {sim.frame} (again, {why})")
 
     @_guarded(mutates=True)
     def detach(self, object: str, where: str | None = None) -> list[dict]:

@@ -776,7 +776,7 @@ class PatternEditor(QWidget):
             p.setPen(QPen(QColor("#ffffff"), 1.2))
             p.drawPolyline(self._qpoly([l0, tip, l1]))
         # fold and internal lines
-        for u0, v0, u1, v1, ang in panel.folds or ():
+        for u0, v0, u1, v1, *_ang in panel.folds or ():  # (degrees) or (degrees at start, at end)
             p.setPen(QPen(QColor("#e8e8e8"), 1.0, Qt.DashLine))
             p.drawLine(self.to_screen(u0 + off[0], v0 + off[1]), self.to_screen(u1 + off[0], v1 + off[1]))
         for r in getattr(panel, "inner_darts", None) or ():
@@ -800,6 +800,26 @@ class PatternEditor(QWidget):
             inward = sign * np.array([-tan[1], tan[0]])
             p.setPen(QPen(QColor("#ffffff"), 2.0))
             p.drawLine(self.to_screen(*m), self.to_screen(*(m + inward * 10 / self.scale)))
+        # frayed edges (a ripped seam's loose threads): short ragged ticks out of the edge, in the thread's colour
+        for fr in [f for f in getattr(g, "frays", None) or () if f.panel == panel.name]:
+            if not 0 <= fr.edge < n:
+                continue
+            from ..cloth.stitching import STITCH_STYLES, resolve_stitch
+
+            st = resolve_stitch(fr.stitch) or STITCH_STYLES["thread"]
+            ep = self._edge_poly(panel, fr.edge, pts, curves)
+            seg = np.linalg.norm(np.diff(ep, axis=0), axis=1)
+            arc = np.concatenate([[0], np.cumsum(seg)])
+            p.setPen(QPen(QColor.fromRgbF(*[min(1.0, x ** (1 / 2.2)) for x in st.color]), 1.2))
+            count = max(2, int(arc[-1] * (fr.end - fr.start) * self.scale / 7))
+            for j in range(count):
+                s_ = (fr.start + (fr.end - fr.start) * (j + 0.5) / count) * arc[-1]
+                k = int(np.clip(np.searchsorted(arc, s_) - 1, 0, len(seg) - 1))
+                m = ep[k] + (ep[k + 1] - ep[k]) * ((s_ - arc[k]) / max(seg[k], 1e-12))
+                tan = (ep[k + 1] - ep[k]) / max(seg[k], 1e-12)
+                out = -sign * np.array([-tan[1], tan[0]])
+                ln = (4 + 4 * abs(math.sin(j * 12.9898))) / self.scale
+                p.drawLine(self.to_screen(*m), self.to_screen(*(m + out * ln + tan * 0.3 * ln)))
         # hovered or selected edge
         for target, colour, width in ((self.selected_edge, TOKENS["active"], 3.0),
                                       ((self.hover["panel"], self.hover["edge"]) if self.hover and self.hover.get("kind") == "edge"

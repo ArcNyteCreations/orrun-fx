@@ -977,6 +977,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._thick(m.edges, (r, g, b, 0.9), 1.0)
         r, g, b = _rgb("select")
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
+        self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)  # a cloth drag, pinch or first click
         r, g, b = _rgb("text")
         self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
