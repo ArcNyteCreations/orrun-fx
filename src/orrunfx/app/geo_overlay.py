@@ -7,7 +7,11 @@ as wire boxes.
 
 A point cloud of more than MAX_DRAW_POINTS points (a big Scatter, a result spilled to disk) is never read
 whole here: ``build`` starts a streamed LOD of it in the background (core/stream.py) and ``refresh_stream``
-picks, per camera, at most MAX_CROSSES points or LOD nodes (the nearest chunks finest), paging in only those.
+picks, per camera, at most MAX_CROSSES points or LOD nodes (the nearest chunks finest), paging in only those,
+in their points' colour (``Cd``) when they have one. The same goes for an object cloud of more than MAX_CROSSES
+objects (at most MAX_BOXES boxes; a coarse node is a cube as big as its sphere) and for a mesh of more than
+MAX_DRAW_POINTS points or MAX_DRAW_TRIS triangles (core/meshstream.py: at most MAX_STREAM_TRIS triangles, coarser
+far away, with flat normals worked out off the UI thread). A built LOD is kept in the LOD cache, so the next session draws it at once.
 """
 
 from __future__ import annotations
@@ -20,14 +24,19 @@ from ..core.geometry import Geometry
 
 MAX_DRAW_POINTS = 2_000_000
 MAX_CROSSES = 200_000
+MAX_BOXES = 50_000
+MAX_DRAW_TRIS = 2_000_000
+MAX_STREAM_TRIS = 1_000_000  # a streamed mesh's triangles per camera
 
 
 @dataclass
 class OverlayMesh:
     tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.uint32))
+    normals: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # per point, when known
     points: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     edges: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # pairs of points
     crosses: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # loose point positions
+    cross_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # their Cd (or none)
     boxes: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # box edges, pairs
     # hair and fur (open polylines with a prim "kind"): segments as pairs, one colour per segment (from Cd)
     fibres: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
@@ -41,6 +50,9 @@ class OverlayMesh:
     stream_key: object = None
     stream_pick: object = None  # the camera's selection being gathered off the UI thread (a Future)
     stream_error_px: float = 0.0  # the error bound the last selection needed (above 1 px: budget-limited)
+    stream_kind: str = ""  # "points", "objects" (boxes) or "mesh" (triangles)
+    box: object = None  # (lo, hi) of a streamed geometry once known (what Frame All frames)
+    stream_scale: object = None  # a streamed object cloud's scale (read only for the fallback)
 
 
 def _box_edges() -> np.ndarray:
@@ -61,13 +73,36 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     if geo is None or geo.count("point") == 0:
         return None
     m = OverlayMesh(label=label)
-    objects = geo.has_attrib("point", "scale") and geo.attrib("point", "scale").shape[1:] == (3,)
-    if geo.count("point") > MAX_DRAW_POINTS and not geo.count("prim") and not objects:
+    objects = geo.has_attrib("point", "scale") and geo.read("point", "scale").shape[1:] == (3,)
+    rgb = _cd(geo)
+    npts = geo.count("point")
+    if not geo.count("prim") and npts > (MAX_CROSSES if objects else MAX_DRAW_POINTS):
         from ..core import stream
 
-        m.stream_source = geo.P
-        m.stream = stream.view(m.stream_source)  # built once per cooked array, off the UI thread
+        m.stream_source = geo.P  # built once per cooked array, off the UI thread
+        if objects:
+            scale = geo.read("point", "scale")
+            m.stream_kind, m.stream_scale = "objects", scale
+            m.stream = stream.view(m.stream_source, stream.SCALE_RADIUS, {"scale": scale})  # |scale|, off the UI thread
+        else:
+            m.stream_kind = "points"
+            m.stream = stream.view(m.stream_source, 0.0, {"Cd": rgb} if rgb is not None else None)
         return m
+    if geo.count("prim") and not (geo.has_attrib("prim", "kind") and not geo.prim_closed.any()):
+        tc = tri_count(geo)
+        if tc and (npts > MAX_DRAW_POINTS or tc > MAX_DRAW_TRIS):  # faces to stream (not a set of curves)
+            from ..core import meshstream
+
+            m.stream_source, m.stream_kind = geo, "mesh"
+            m.stream = meshstream.view(geo)
+            return m
+    _draw_first(m, geo, rgb)
+    return m
+
+
+def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
+    """Draw the first MAX_DRAW_POINTS points of ``geo`` and what is among them (faces, wires, fibres, loose
+    points or object boxes): a geometry that isn't streamed, or a streamed one whose build failed."""
     P = np.ascontiguousarray(geo.P[:MAX_DRAW_POINTS], np.float32)
     m.points = P
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
@@ -90,15 +125,94 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
         m.boxes = (BOX_EDGES[None, :, :] * s[:, None, :] + c[:, None, :]).reshape(-1, 3)[:MAX_CROSSES * 24]
     else:
         m.crosses = P[loose][:MAX_CROSSES]
-    return m
+        if rgb is not None:
+            m.cross_rgb = np.asarray(rgb[:len(P)][loose][:MAX_CROSSES], np.float32)
+
+
+def _cd(geo: Geometry):
+    if geo.has_attrib("point", "Cd") and geo.read("point", "Cd").shape[1:] == (3,):
+        return geo.read("point", "Cd")
+    return None
+
+
+def tri_count(geo: Geometry) -> int:
+    """How many triangles ``Geometry.triangles`` would make, without making them (span by span: the polygon
+    arrays may be spilled)."""
+    from ..core import rows
+
+    ps, closed = geo.prim_start, geo.prim_closed
+    n = len(ps) - 1
+    if n <= 0:
+        return 0
+    sp = rows.spans(n)
+    part = np.zeros(len(sp), np.int64)
+    index = {a: i for i, (a, _) in enumerate(sp)}
+
+    def job(a: int, b: int) -> None:
+        sz = np.diff(np.asarray(ps[a:b + 1], np.int64))
+        part[index[a]] = int(np.where(np.asarray(closed[a:b], bool) & (sz >= 3), sz - 2, 0).sum())
+
+    rows.run(job, n)
+    return int(part.sum())
+
+
+def colour_groups(pts: np.ndarray, rgb: np.ndarray, size: int = 6, max_groups: int = 64):
+    """Points split by colour for drawers that take one colour per call: [(points, (r, g, b))], colours
+    rounded to ``size`` steps per channel (coarser until at most ``max_groups``)."""
+    if not len(pts):
+        return []
+    rgb = np.clip(np.nan_to_num(np.asarray(rgb, np.float64)), 0.0, 1.0)
+    for step in (size, 4, 3, 2, 1):
+        q = np.round(rgb * step).astype(np.int64)
+        groups, which = np.unique(q[:, 0] * 10_000 + q[:, 1] * 100 + q[:, 2], return_inverse=True)
+        if len(groups) <= max_groups:
+            break
+    which = which.ravel()
+    o = np.argsort(which, kind="stable")
+    cuts = np.flatnonzero(np.diff(which[o])) + 1
+    out = []
+    for idx in np.split(o, cuts):
+        col = rgb[idx].mean(0)
+        out.append((pts[idx], (float(col[0]), float(col[1]), float(col[2]))))
+    return out
 
 
 _picker = None
 
 
-def _pick(lod, key, eye, fov_y, height_px, budget):
-    sel = lod.select(eye, fov_y, max(1, int(height_px)), max_error_px=1.0, budget=budget)
-    return key, np.ascontiguousarray(sel.gather()[0], np.float32), sel.error_px
+def _pick(lod, key, eye, fov_y, height_px, budget, kind="points", frustum=None):
+    """(key, {field of OverlayMesh: value}, error_px): this camera's selection, gathered. ``frustum`` (forward,
+    right, up, aspect) leaves out chunks the camera can't see, so the budget goes to what it can."""
+    visible = None
+    if frustum is not None:
+        from ..core.lod import frustum_visible
+
+        # objects: a box reaches its node's radius past the centres' chunk box
+        margin = lod.max_error[0] if kind == "objects" else 0.0
+        visible = frustum_visible(lod.lo, lod.hi, eye, *frustum[:3], fov_y, frustum[3], margin=margin)
+    sel = lod.select(eye, fov_y, max(1, int(height_px)), max_error_px=1.0, budget=budget, visible=visible)
+    if kind == "mesh":
+        from ..core.meshstream import MeshLOD
+
+        T = np.ascontiguousarray(MeshLOD.gather(sel), np.float32)
+        t3 = T.reshape(-1, 3, 3)
+        n = np.cross(t3[:, 1] - t3[:, 0], t3[:, 2] - t3[:, 0])
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
+        return key, {"points": T, "tris": np.arange(len(T), dtype=np.uint32).reshape(-1, 3),
+                     "normals": np.ascontiguousarray(np.repeat(n, 3, axis=0), np.float32)}, sel.error_px
+    P, R = sel.gather()
+    P = np.ascontiguousarray(P, np.float32)
+    names = list(lod.levels[0].attrs)
+    if kind == "objects":
+        a = sel.gather_attrs(["scale", "count"])
+        half = np.where((a["count"] == 1)[:, None], np.asarray(a["scale"], np.float32),
+                        (np.asarray(R, np.float32) / np.float32(np.sqrt(3.0)))[:, None])
+        boxes = (BOX_EDGES[None, :, :] * half[:, None, :] + P[:, None, :]).reshape(-1, 3)
+        return key, {"boxes": np.ascontiguousarray(boxes, np.float32)}, sel.error_px
+    out = {"crosses": P}
+    if "Cd" in names:
+        out["cross_rgb"] = np.asarray(sel.gather_attrs(["Cd"])["Cd"], np.float32)
+    return key, out, sel.error_px
 
 
 def _corners(lo, hi) -> np.ndarray:
@@ -111,16 +225,28 @@ def _fall_back(m: OverlayMesh, why: BaseException) -> None:
 
     logging.getLogger(__name__).warning("streamed view of %s failed, drawing its first %d points: %s",
                                         m.label or "the cloud", MAX_DRAW_POINTS, why)
+    m.stream_key, m.stream_pick = "failed", None
+    if m.stream_kind == "mesh":  # the old way: faces, wires and loose points among the first points
+        m.normals = np.zeros((0, 3), np.float32)
+        m.box = None
+        _draw_first(m, m.stream_source, _cd(m.stream_source))
+        return
     P = np.ascontiguousarray(m.stream_source[:MAX_DRAW_POINTS], np.float32)
-    m.points, m.crosses, m.stream_key, m.stream_pick = P, P[:MAX_CROSSES], "failed", None
+    m.points, m.box = P, None
+    if m.stream_kind == "objects":
+        s = np.asarray(m.stream_scale[:MAX_BOXES], np.float32)
+        m.boxes = (BOX_EDGES[None, :, :] * s[:, None, :] + P[:MAX_BOXES, None, :]).reshape(-1, 3)
+    else:
+        m.crosses = P[:MAX_CROSSES]
 
 
-def refresh_stream(m: OverlayMesh | None, eye, fov_y: float, height_px: int, budget: int = MAX_CROSSES,
-                   wait: bool = False) -> str:
+def refresh_stream(m: OverlayMesh | None, eye, fov_y: float, height_px: int, budget: int | None = None,
+                   wait: bool = False, frustum=None) -> str:
     """Choose a streamed cloud's points for this camera: ``none`` (not streamed), ``pending`` (the LOD is
     building, or this camera's points are being gathered off the UI thread: the last ones stay drawn),
     ``same`` (nothing new), ``changed`` (new crosses) or ``failed`` (fell back to the first points).
-    ``wait`` gathers on the calling thread (tests, headless)."""
+    ``wait`` gathers on the calling thread (tests, headless). ``frustum`` (forward, right, up, aspect) draws only
+    the chunks in view (a shown cloud's box still frames whole)."""
     global _picker
     if m is None or m.stream is None:
         return "none"
@@ -131,12 +257,18 @@ def refresh_stream(m: OverlayMesh | None, eye, fov_y: float, height_px: int, bud
         _fall_back(m, v.error)
         return "failed"
     if not v.ready:
-        if v.box is not None and not len(m.points):
-            m.points = _corners(*v.box)
+        if v.box is not None and m.box is None:
+            m.box = _corners(*v.box)
+            if m.stream_kind != "mesh":
+                m.points = m.box
         return "pending"
     lod = v.lod
-    if len(m.points) != 2 or m.stream_key is None:  # exact bounds: every chunk box holds its points
-        m.points = _corners(lod.lo.min(0), lod.hi.max(0))
+    if m.stream_key is None:  # exact bounds: every chunk box holds its points
+        m.box = _corners(lod.lo.min(0), lod.hi.max(0))
+        if m.stream_kind != "mesh":
+            m.points = m.box
+    if budget is None:
+        budget = {"mesh": MAX_STREAM_TRIS, "objects": MAX_BOXES}.get(m.stream_kind, MAX_CROSSES)
     changed = False
     fut = m.stream_pick
     if fut is not None:
@@ -144,17 +276,19 @@ def refresh_stream(m: OverlayMesh | None, eye, fov_y: float, height_px: int, bud
             return "pending"
         m.stream_pick = None
         try:
-            m.stream_key, m.crosses, m.stream_error_px = fut.result()
+            _apply(m, *fut.result())
         except Exception as e:  # noqa: BLE001 - a broken map: fall back, never break the paint
             _fall_back(m, e)
             return "failed"
         changed = True
-    key = (tuple(np.round(np.asarray(eye, float), 6)), round(float(fov_y), 6), int(height_px), int(budget))
+    key = (tuple(np.round(np.asarray(eye, float), 6)), round(float(fov_y), 6), int(height_px), int(budget),
+           None if frustum is None else tuple(np.round(np.concatenate([np.ravel(x) for x in frustum]), 6)))
     if key == m.stream_key:
         return "changed" if changed else "same"
-    args = (lod, key, np.asarray(eye, float), float(fov_y), int(height_px), int(budget))
+    args = (lod, key, np.asarray(eye, float), float(fov_y), int(height_px), int(budget), m.stream_kind or "points",
+            frustum)
     if wait:
-        m.stream_key, m.crosses, m.stream_error_px = _pick(*args)
+        _apply(m, *_pick(*args))
         return "changed"
     if _picker is None:
         from concurrent.futures import ThreadPoolExecutor
@@ -162,6 +296,12 @@ def refresh_stream(m: OverlayMesh | None, eye, fov_y: float, height_px: int, bud
         _picker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orrunfx-stream-pick")
     m.stream_pick = _picker.submit(_pick, *args)
     return "pending"
+
+
+def _apply(m: OverlayMesh, key, fields: dict, error_px: float) -> None:
+    for name, value in fields.items():
+        setattr(m, name, value)
+    m.stream_key, m.stream_error_px = key, error_px
 
 
 HAIR_RGB = (0.35, 0.22, 0.12)  # a fibre with no Cd: mid brown

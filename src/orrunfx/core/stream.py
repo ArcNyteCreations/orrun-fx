@@ -30,6 +30,7 @@ Settings: ``ORRUNFX_STREAM_BUCKET_ROWS`` (default 8,388,608 points per bucket), 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -218,9 +219,11 @@ def _spread(box) -> bool:
 class _Writer:
     """Appends each bucket's levels to raw files, in bucket order."""
 
-    def __init__(self, folder: Path, n: int):
+    def __init__(self, folder: Path, n: int, attrs: dict | None = None):
         self.folder = folder
         self.n = n
+        self.attrs = dict(attrs or {})  # name -> width
+        self.kinds = {k: _attr_kind(k) for k in self.attrs}  # name -> file suffix (f16 or f32)
         self.files: dict[str, object] = {}
         self.lens = np.zeros(LEVELS, np.int64)
         self.max_error: list[np.ndarray] = []
@@ -243,6 +246,8 @@ class _Writer:
             lv = lod.levels[min(lev, top)]
             self._f(f"L{lev}.P.f32").write(np.ascontiguousarray(lv.P, "<f4").tobytes())
             self._f(f"L{lev}.R.f32").write(np.ascontiguousarray(lv.R, "<f4").tobytes())
+            for name, kind in self.kinds.items():
+                self._f(f"L{lev}.{name}.{kind}").write(np.ascontiguousarray(lv.attrs[name], _DTYPES[kind]).tobytes())
             if lev:
                 first = np.arange(len(lv), dtype=np.int64) if lv.first is None else lv.first
                 self._f(f"L{lev}.count.i64").write(np.ascontiguousarray(lv.count, "<i8").tobytes())
@@ -276,26 +281,55 @@ class _Writer:
         np.save(self.folder / "hi.npy", np.concatenate(self.hi).astype(np.float32))
         meta = {"format": FORMAT, "n": int(self.n), "chunk": int(chunk), "levels": LEVELS,
                 "chunks": int(nodes.shape[1]), "level_nodes": [int(x) for x in self.lens],
-                "bounds": [list(map(float, box[0])), list(map(float, box[1]))]}
+                "bounds": [list(map(float, box[0])), list(map(float, box[1]))],
+                "attrs": {k: {"width": int(w), "dtype": _DTYPES[self.kinds[k]]} for k, w in self.attrs.items()}}
         tmp = self.folder / "meta.json.tmp"
         tmp.write_text(json.dumps(meta, indent=1))
         os.replace(tmp, self.folder / "meta.json")  # the commit: a folder without meta.json is unfinished
         return meta
 
 
+def _check_attrs(attrs: dict | None, n: int) -> dict:
+    out = {}
+    for k, v in (attrs or {}).items():
+        if not k.replace("_", "").isalnum():
+            raise ValueError(f"attribute name {k!r}: letters, digits and _ only (it names a file)")
+        if len(v) != n:
+            raise ValueError(f"attribute {k!r} needs one row per point ({n}), got {len(v)}")
+        out[k] = v
+    return out
+
+
+_DTYPES = {"f16": "<f2", "f32": "<f4"}
+_SUFFIX = {v: k for k, v in _DTYPES.items()}
+HALF_ATTRS = {"Cd", "Alpha", "N"}  # colours and directions: float16 is plenty for drawing
+
+
+def _attr_kind(name: str) -> str:
+    """float16 for colours and directions, float32 for the rest (sizes such as ``scale`` span far more)."""
+    return "f16" if name in HALF_ATTRS else "f32"
+
+
+def _width(a) -> int:
+    return int(np.prod(np.shape(a)[1:], dtype=np.int64)) if np.ndim(a) > 1 else 1
+
+
 def build(points, radius=0.0, chunk: int | None = None, folder: str | Path | None = None,
           per_bucket: int | None = None, progress=None, cancel: threading.Event | None = None,
-          on_box=None) -> PointLOD:
+          on_box=None, attrs: dict | None = None, _open: bool = True) -> PointLOD | None:
     """A PointLOD of ``points`` (n, 3), built out of core into ``folder`` (default: a scratch folder under the
-    spill folder, removed when the LOD is freed). ``radius`` is a number or one per point. ``progress(done,
-    total)`` is called after each bucket; setting ``cancel`` stops between buckets (raises ``Cancelled``);
-    ``on_box((lo, hi))`` gets the bounds after the first pass, long before the LOD is ready."""
+    spill folder, removed when the LOD is freed). ``radius`` is a number or one per point. ``attrs`` (name -> one
+    row per point, e.g. ``Cd``) go to every level as the mean over each node's points (float16 for colours and
+    directions, float32 for the rest).
+    ``progress(done, total)`` is called after each bucket; setting ``cancel`` stops between buckets (raises
+    ``Cancelled``); ``on_box((lo, hi))`` gets the bounds after the first pass, long before the LOD is ready."""
     from .chunks import CHUNK
 
     chunk = CHUNK if chunk is None else int(chunk)
     n = len(points)
     if n == 0:
         raise ValueError("no points")
+    attrs = _check_attrs(attrs, n)
     per_bucket = per_bucket or bucket_rows()
     scratch = folder is None
     folder = Path(folder) if folder is not None else _scratch_folder()
@@ -306,9 +340,9 @@ def build(points, radius=0.0, chunk: int | None = None, folder: str | Path | Non
         if cancel is not None and cancel.is_set():
             raise Cancelled("streamed LOD build cancelled")
         per_point_r = bool(np.ndim(radius))
-        w = _Writer(folder, n)
+        w = _Writer(folder, n, {k: _width(v) for k, v in attrs.items()})
         try:
-            _fill(w, points, radius, per_point_r, idx, starts, nb, chunk, progress, cancel)
+            _fill(w, points, radius, per_point_r, idx, starts, nb, chunk, progress, cancel, attrs)
         except BaseException:
             w.abort()
             raise
@@ -317,13 +351,16 @@ def build(points, radius=0.0, chunk: int | None = None, folder: str | Path | Non
         if scratch:
             shutil.rmtree(folder, ignore_errors=True)
         raise
+    if not _open:
+        return None
     lod = open_lod(folder, meta)
     if scratch:
         weakref.finalize(lod, _remove_later, str(folder))
     return lod
 
 
-def _fill(w: _Writer, points, radius, per_point_r: bool, idx, starts, nb: int, chunk: int, progress, cancel):
+def _fill(w: _Writer, points, radius, per_point_r: bool, idx, starts, nb: int, chunk: int, progress, cancel,
+          attrs: dict | None = None):
     """Build each bucket's PointLOD (a few at once) and write them in bucket order."""
 
     def make(j: int):
@@ -331,7 +368,8 @@ def _fill(w: _Writer, points, radius, per_point_r: bool, idx, starts, nb: int, c
         ids = np.asarray(idx[a:b])
         p = np.asarray(points[ids], dtype=np.float32)
         r = np.asarray(radius[ids], dtype=np.float32) if per_point_r else radius
-        return ids, a, PointLOD.build(p, r, chunk)
+        at = {k: np.asarray(v[ids]) for k, v in (attrs or {}).items()}
+        return ids, a, PointLOD.build(p, r, chunk, attrs=at)
 
     todo = [j for j in range(nb) if starts[j + 1] > starts[j]]
     biggest = int(np.diff(starts).max()) if nb else 1
@@ -379,11 +417,13 @@ def open_lod(folder: str | Path, meta: dict | None = None) -> PointLOD:
         cs[1:] = np.cumsum(nodes[lev])
         P = _map(folder / f"L{lev}.P.f32", "<f4", (m, 3))
         R = _map(folder / f"L{lev}.R.f32", "<f4", (m,))
+        A = {k: _map(folder / f"L{lev}.{k}.{_SUFFIX[a['dtype']]}", a["dtype"], (m, a["width"]))
+             for k, a in meta.get("attrs", {}).items()}
         if lev == 0:  # the points themselves: one leaf each, nothing stored
-            levels.append(Level(P, R, np.broadcast_to(np.int64(1), (m,)), cs))
+            levels.append(Level(P, R, np.broadcast_to(np.int64(1), (m,)), cs, attrs=A))
         else:
             levels.append(Level(P, R, _map(folder / f"L{lev}.count.i64", "<i8", (m,)), cs,
-                                _map(folder / f"L{lev}.first.i64", "<i8", (m,))))
+                                _map(folder / f"L{lev}.first.i64", "<i8", (m,)), A))
     order = np.load(folder / "order.npy", mmap_mode="r") if meta["n"] else np.zeros(0, np.int64)
     lod = PointLOD(order, levels, np.load(folder / "lo.npy"), np.load(folder / "hi.npy"), meta["chunk"],
                    max_error=np.load(folder / "max_error.npy"))
@@ -420,13 +460,16 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def sweep(root: Path | None = None) -> int:
-    """Remove scratch folders left by processes that died (or older than a day): how many."""
+def sweep(root: Path | None = None, prefix: str | None = None) -> int:
+    """Remove scratch folders left by processes that died (or older than a day): how many. ``prefix`` limits it
+    to folders named ``<prefix>-<pid>-...`` (the LOD cache's unfinished builds)."""
     root = root or _root()
     gone = 0
     if not root.is_dir():
         return 0
     for d in list(root.iterdir()):
+        if prefix is not None and not d.name.startswith(prefix + "-"):
+            continue
         try:
             pid = int(d.name.split("-")[1])
             old = time.time() - d.stat().st_mtime > STALE_SECONDS
@@ -458,6 +501,182 @@ def _remove_later(folder: str) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+# -- the LOD cache: built LOD kept across restarts --------------------------------------------------------
+# A finished build is moved (one rename, so it is whole or absent) into a folder named by the content key of what
+# it was built from, under the LOD cache folder; the next session finds it there instead of building again. The
+# key hashes the source arrays span by span (on threads), or for an array mapped from the disk node cache uses
+# that file's name, which is already a content key. Least recently used folders go when the cache is over its
+# budget; folders open in this process are kept.
+CACHE_VERSION = 1  # bump when a build would come out different for the same input
+
+
+def cache_enabled() -> bool:
+    return os.environ.get("ORRUNFX_LOD_CACHE", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def cache_dir() -> Path:
+    """``ORRUNFX_LOD_CACHE_DIR``, else ``lod`` beside the disk node cache folder."""
+    env = os.environ.get("ORRUNFX_LOD_CACHE_DIR")
+    if env:
+        return Path(env)
+    from .nodecache import default_dir
+
+    return default_dir().parent / "lod"
+
+
+def cache_budget() -> int:
+    try:
+        return int(float(os.environ.get("ORRUNFX_LOD_CACHE_GB", "") or 20.0) * (1 << 30))
+    except ValueError:
+        return 20 << 30
+
+
+def content_key(*parts, cancel: threading.Event | None = None) -> str:
+    """A hex key of ``parts`` (strings, numbers, arrays), with the format and builder versions. Arrays are
+    hashed span by span on the row pool (hashlib lets go of the GIL), except ones mapped from node cache files."""
+    from .nodecache import array_key
+
+    h = hashlib.blake2b(digest_size=20)
+    h.update(f"{FORMAT}|{CACHE_VERSION}".encode())
+    for x in parts:
+        if isinstance(x, str):
+            h.update(b"s" + x.encode() + b"\0")
+            continue
+        if x is None or not np.ndim(x):
+            h.update(b"n" + repr(None if x is None else float(x)).encode() + b"\0")
+            continue
+        a = np.asarray(x)
+        known = array_key(a)
+        if known is not None:
+            h.update(b"k" + known.encode() + b"\0")
+            continue
+        h.update(f"a{a.dtype.str}{a.shape}".encode())
+        n = len(a)
+        sp = rows.spans(n)
+        digests = [b""] * len(sp)
+        index = {s: i for i, (s, _) in enumerate(sp)}
+
+        def job(s: int, e: int, a=a, digests=digests, index=index) -> None:
+            if cancel is not None and cancel.is_set():
+                return
+            digests[index[s]] = hashlib.blake2b(np.ascontiguousarray(a[s:e]).data, digest_size=16).digest()
+
+        rows.run(job, n)
+        if cancel is not None and cancel.is_set():
+            raise Cancelled("streamed LOD build cancelled")
+        h.update(b"".join(digests))
+    return h.hexdigest()
+
+
+_open_cached: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+_cache_lock = threading.Lock()
+
+
+def cache_get(key: str, opener=None):
+    """The cached LOD of ``key`` (opened with ``opener``, default ``open_lod``), or None. A folder that won't
+    open is removed."""
+    folder = cache_dir() / key
+    meta = folder / "meta.json"
+    if not meta.is_file():
+        return None
+    try:
+        lod = (opener or open_lod)(folder)
+    except Exception:  # noqa: BLE001 - damaged or from another format: build again
+        shutil.rmtree(folder, ignore_errors=True)
+        return None
+    try:
+        os.utime(meta)  # least recently used goes first
+    except OSError:
+        pass
+    _open_cached[str(folder)] = lod
+    return lod
+
+
+def cache_tmp() -> Path:
+    """A new folder to build into, inside the cache folder (so the commit is a rename on one disk)."""
+    root = cache_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    with _cache_lock:
+        global _cache_swept
+        if not _cache_swept:
+            _cache_swept = True
+            sweep(root, prefix="tmp")
+    return Path(tempfile.mkdtemp(prefix=f"tmp-{os.getpid()}-", dir=root))
+
+
+_cache_swept = False
+
+
+def cache_put(key: str, tmp: Path, opener=None):
+    """Move a finished build from ``tmp`` into the cache as ``key`` and open it from there. Another process
+    may have put the same key first: then that copy is used. Trims the cache to its budget afterwards."""
+    folder = cache_dir() / key
+    try:
+        os.replace(tmp, folder)
+    except OSError:
+        if not (folder / "meta.json").is_file():
+            raise
+    lod = (opener or open_lod)(folder)
+    _open_cached[str(folder)] = lod
+    try:
+        trim_cache(keep={str(folder)})
+    except OSError:
+        pass
+    return lod
+
+
+def _folder_bytes(d: Path) -> int:
+    total = 0
+    for f in os.scandir(d):
+        try:
+            total += f.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def trim_cache(budget: int | None = None, keep=()) -> int:
+    """Remove the least recently used cached LODs until the cache fits ``budget`` bytes: how many went."""
+    root = cache_dir()
+    if not root.is_dir():
+        return 0
+    budget = cache_budget() if budget is None else budget
+    entries = []
+    for d in os.scandir(root):
+        if not d.is_dir() or d.name.startswith("tmp-"):
+            continue
+        try:
+            entries.append(((Path(d.path) / "meta.json").stat().st_mtime, d.path, _folder_bytes(Path(d.path))))
+        except OSError:
+            continue
+    total = sum(e[2] for e in entries)
+    gone = 0
+    busy = set(keep) | set(_open_cached.keys())
+    for _, path, size in sorted(entries):
+        if total <= budget:
+            break
+        if path in busy:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        if not Path(path).exists():
+            total -= size
+            gone += 1
+    return gone
+
+
+def cache_info() -> dict:
+    root = cache_dir()
+    items = [Path(d.path) for d in os.scandir(root) if d.is_dir() and not d.name.startswith("tmp-")] \
+        if root.is_dir() else []
+    return {"dir": str(root), "enabled": cache_enabled(), "entries": len(items),
+            "bytes": sum(_folder_bytes(d) for d in items), "budget_bytes": cache_budget()}
+
+
+def clear_cache() -> int:
+    """Remove every cached LOD not open in this process: how many."""
+    return trim_cache(budget=0)
+
+
 # -- background builds for the viewport ------------------------------------------------------------------
 def _root_array(a: np.ndarray) -> np.ndarray:
     while isinstance(a.base, np.ndarray):
@@ -474,8 +693,9 @@ class View:
     after the first pass; ``lod`` is set when ``ready``; ``error`` holds a failure (``Cancelled`` too);
     ``progress`` is 0..1."""
 
-    def __init__(self, points: np.ndarray, radius=0.0):
+    def __init__(self, points: np.ndarray, radius=0.0, attrs: dict | None = None, make=None):
         self.n = len(points)
+        self.from_cache = False  # True when the LOD came from the LOD cache (built in an earlier session)
         self.box: tuple[np.ndarray, np.ndarray] | None = None
         self.lod: PointLOD | None = None
         self.error: BaseException | None = None
@@ -483,11 +703,12 @@ class View:
         self.used = time.monotonic()
         self._done = threading.Event()
         self._cancel = threading.Event()
-        self._thread = threading.Thread(target=self._run, args=(points, radius), name="orrunfx-stream-lod",
+        self._make = make or _make_points
+        self._thread = threading.Thread(target=self._run, args=(points, radius, attrs), name="orrunfx-stream-lod",
                                         daemon=True)
         self._thread.start()
 
-    def _run(self, points, radius) -> None:
+    def _run(self, points, radius, attrs) -> None:
         try:
             while not _one_build.acquire(timeout=0.1):  # queued: give up at once when cancelled
                 if self._cancel.is_set():
@@ -502,7 +723,7 @@ class View:
                 def box(b):
                     self.box = b
 
-                self.lod = build(points, radius, progress=prog, cancel=self._cancel, on_box=box)
+                self.lod, self.from_cache = self._make(points, radius, attrs, prog, self._cancel, box)
             finally:
                 _one_build.release()
         except BaseException as e:  # noqa: BLE001 - reported through .error
@@ -526,27 +747,104 @@ class View:
         self._cancel.set()
 
 
-_views: dict[tuple, tuple[weakref.ref, View]] = {}
+_views: dict[tuple, tuple[list, View]] = {}
 _views_lock = threading.Lock()
 
 
-def view(points: np.ndarray, radius=0.0) -> View:
+SCALE_RADIUS = "|scale|"  # radius = the length of attribute ``scale`` per point (an object cloud's boxes)
+
+
+def _scale_radius(scale) -> np.ndarray:
+    """|scale| per point, span by span (the cloud may be spilled; the result spills when big)."""
+    out = spill.empty(len(scale), np.float32)
+
+    def job(a: int, b: int) -> None:
+        x = np.asarray(scale[a:b], np.float64).reshape(b - a, -1)
+        out[a:b] = np.sqrt((x * x).sum(axis=1))
+
+    rows.run(job, len(scale))
+    return out
+
+
+def cached(key: str | None, est_bytes: int, build_into, opener, on_box=None):
+    """(LOD, came from the cache) for a viewport build: the LOD cache's copy of ``key`` when it has one, else
+    ``build_into(folder)`` there and kept. With the cache off (``key`` None), too small for this build, or
+    failing (no room, read-only folder), it builds into a scratch folder instead (``build_into(None)``)."""
+    if key is not None and est_bytes <= cache_budget():
+        lod = cache_get(key, opener)
+        if lod is not None:
+            if on_box is not None:
+                on_box((lod.lo.min(0), lod.hi.max(0)))
+            return lod, True
+        tmp = None
+        try:
+            tmp = cache_tmp()
+            build_into(tmp)
+            return cache_put(key, tmp, opener), False
+        except OSError as e:
+            import logging
+
+            logging.getLogger(__name__).warning("LOD cache unusable (%s): building in the scratch folder", e)
+        finally:
+            if tmp is not None:
+                shutil.rmtree(tmp, ignore_errors=True)
+    return build_into(None), False
+
+
+def _make_points(points, radius, attrs, progress, cancel, on_box):
+    """(PointLOD, came from the cache): the LOD cache's copy when it has one, else built (and kept there)."""
+    attrs = attrs or {}
+    key = content_key("points", points, radius, *[x for k in sorted(attrs) for x in (k, attrs[k])],
+                      cancel=cancel) if cache_enabled() else None
+    r = _scale_radius(attrs["scale"]) if isinstance(radius, str) and radius == SCALE_RADIUS else radius
+    est = len(points) * (40 + sum(4 * _width(v) for v in attrs.values()))
+
+    def build_into(folder):
+        return build(points, r, folder=folder, progress=progress, cancel=cancel, on_box=on_box, attrs=attrs,
+                     _open=folder is None)
+
+    return cached(key, est, build_into, open_lod, on_box)
+
+
+def _view_key(*parts) -> tuple[tuple, list]:
+    """(key, arrays): arrays by their buffer (pointer, shape, strides, dtype), other parts by value. A hit also
+    needs every array's root to be the very one keyed (a freed buffer's address can come back)."""
+    key, arrays = [], []
+    for x in parts:
+        if x is None or isinstance(x, str):
+            key.append(x)
+        elif not np.ndim(x):
+            key.append(float(x))
+        else:
+            a = np.asarray(x)
+            key.append((a.__array_interface__["data"][0], a.shape, a.strides, a.dtype.str))
+            arrays.append(a)
+    return tuple(key), arrays
+
+
+def view(points: np.ndarray, radius=0.0, attrs: dict | None = None) -> View:
     """The background build for this array, started once per array buffer: the same points ask again (a
     frame change, a re-cook that reused the result) and get the same View. Views of freed arrays are
-    dropped, and only the KEEP_VIEWS most recently asked-for finished views are kept."""
+    dropped, and only the KEEP_VIEWS most recently asked-for finished views are kept. A LOD built before
+    (this session or an earlier one, same content) comes from the LOD cache instead of being built."""
     a = np.asarray(points)
-    root = _root_array(a)
-    key = (a.__array_interface__["data"][0], a.shape, a.strides, a.dtype.str,
-           float(radius) if not np.ndim(radius) else id(radius))
+    attrs = attrs or {}
+    return _view(*_view_key("points", a, radius, *[x for k in sorted(attrs) for x in (k, attrs[k])]),
+                 lambda: View(a, radius, attrs))
+
+
+def _view(key: tuple, arrays: list, start) -> View:
+    roots = [_root_array(a) for a in arrays]
     with _views_lock:
-        for k in [k for k, (ref, v) in _views.items() if ref() is None or isinstance(v.error, Cancelled)]:
+        for k in [k for k, (refs, v) in _views.items()
+                  if any(r() is None for r in refs) or isinstance(v.error, Cancelled)]:
             _views.pop(k)[1].cancel()
         hit = _views.get(key)
-        if hit is not None and hit[0]() is root:
+        if hit is not None and all(r() is root for r, root in zip(hit[0], roots, strict=True)):
             hit[1].used = time.monotonic()
             return hit[1]
-        v = View(a, radius)
-        _views[key] = (weakref.ref(root), v)
+        v = start()
+        _views[key] = ([weakref.ref(r) for r in roots], v)
         done = sorted((v.used, k) for k, (_, v) in _views.items() if v.done)
         for _, k in done[:max(0, len(done) - KEEP_VIEWS)]:
             _views.pop(k)
