@@ -149,9 +149,11 @@ jobs:
             echo "::warning::bpy did not install: no Cycles reference this run"
           fi
       - name: Hero test
+        env:
+          SPLATS: ${{ inputs.splats || '600000' }}  # an input as env, never pasted into the script (SEC-19)
         run: |
           set -o pipefail
-          "$VPY" scripts/hero_e2e.py --out hero-out --device cuda:0 --splats "${{ inputs.splats || '600000' }}" | tee hero-summary.json
+          "$VPY" scripts/hero_e2e.py --out hero-out --device cuda:0 --splats "$SPLATS" | tee hero-summary.json
       - name: GPU state after
         if: always()
         run: nvidia-smi

@@ -67,6 +67,9 @@ OVERDUE_FLOOR = 60.0
 USUAL_MIN_SAMPLE = 5.0  # minutes: shorter successes skipped their steps or ran a small selection
 FLAKY_TITLE = "flaky test"  # annotation title written by tests/conftest.py
 FLAKY_ISSUE = "Flaky test: "
+# Tests the doctor never quarantines: they guard CI itself (who may run what, the job guards, the doctor) and
+# the outside-tools list. A PR that could get them skipped could switch off the checks on its own changes.
+NEVER_QUARANTINE = ("tests/cloud/", "tests/components/")
 BROKEN_ISSUE = "CI broken on main"
 # Main runs that count for "is main green": merges and nightlies (hand-started runs are experiments, except
 # the nightlies the doctor itself starts).
@@ -169,9 +172,14 @@ def flaky_ids(annotations: Iterable[dict]) -> set[str]:
     for a in annotations:
         if (a.get("title") or "").lower() == FLAKY_TITLE:
             m = FLAKY_RE.match((a.get("message") or "").strip().splitlines()[0] if a.get("message") else "")
-            if m:
+            if m and not m.group(1).startswith(NEVER_QUARANTINE):
                 out.add(m.group(1))
     return out
+
+
+def trusted_run(run: dict, repo: str) -> bool:
+    """A run of this repo's own code: a fork's pull request writes its own annotations and must not file issues."""
+    return ((run.get("head_repository") or {}).get("full_name") or "").lower() == repo.lower()
 
 
 def quarantine_from_issues(issues: Iterable[dict]) -> list[str]:
@@ -179,7 +187,9 @@ def quarantine_from_issues(issues: Iterable[dict]) -> list[str]:
     ids = []
     for i in issues:
         if i.get("state", "open") == "open" and i.get("title", "").startswith(FLAKY_ISSUE) and "pull_request" not in i:
-            ids.append(i["title"][len(FLAKY_ISSUE):].strip())
+            test = i["title"][len(FLAKY_ISSUE):].strip()
+            if not test.startswith(NEVER_QUARANTINE):
+                ids.append(test)
     return sorted(set(ids))
 
 
@@ -388,9 +398,11 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
     now = now or _dt.datetime.now(_dt.timezone.utc)
     notes: list[str] = []
     runs = [r for r in gh.runs() if r["name"] in WATCHED]
-    # usual times from recent successful runs (latest 40 successes, any branch)
+    # usual times from recent successful runs on main (latest 40): a pull request decides how long its own run
+    # takes, so PR runs (a fork's own "main" branch included) must not move the limit that cancels other runs
     history = []
-    for r in [r for r in runs if r.get("conclusion") == "success"][:40]:
+    for r in [r for r in runs if r.get("conclusion") == "success" and r.get("head_branch") == "main"
+              and r.get("event") != "pull_request" and trusted_run(r, gh.repo)][:40]:
         for j in gh.jobs(r["id"]):
             m = minutes(j.get("started_at"), j.get("completed_at"))
             if j.get("conclusion") == "success" and m is not None:
@@ -438,7 +450,7 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
     open_flaky = {i["title"]: i for i in gh.issues("flaky")}
     seen_shas = set()
     for r in [r for r in runs if r["name"] in ("tests", "ui-stress") and r["status"] == "completed"
-              and (now - _parse(r["updated_at"])).total_seconds() < 3600]:
+              and trusted_run(r, gh.repo) and (now - _parse(r["updated_at"])).total_seconds() < 3600]:
         if r["head_sha"] in seen_shas:
             continue
         seen_shas.add(r["head_sha"])

@@ -136,17 +136,21 @@ jobs:
         run: '"$VPY" -m splatchar.cloud.gpu_state --label before'
       - name: Full body, posed by the flesh solver (relight check and posed fit)
         if: inputs.task == 'full-body'
+        env:
+          STEPS: ${{ inputs.steps || '3000' }}  # an input as env, never pasted into the script (SEC-19)
         run: |
           set -o pipefail
-          "$VPY" scripts/appearance_full_body.py --out appearance-out --device cuda:0 --steps "${{ inputs.steps || '3000' }}" | tee appearance-summary.json
+          "$VPY" scripts/appearance_full_body.py --out appearance-out --device cuda:0 --steps "$STEPS" | tee appearance-summary.json
       - name: GPU tests (gsplat parity and fit)
         if: inputs.task != 'full-body'
         run: '"$VPY" -m pytest -q tests/gpu/test_gsplat_appearance.py -rs'
       - name: Benchmark
         if: inputs.task != 'full-body'
+        env:
+          STEPS: ${{ inputs.steps || '4000' }}
         run: |
           set -o pipefail
-          "$VPY" scripts/appearance_gpu_bench.py --out appearance-out --steps "${{ inputs.steps || '4000' }}" | tee appearance-summary.json
+          "$VPY" scripts/appearance_gpu_bench.py --out appearance-out --steps "$STEPS" | tee appearance-summary.json
       - name: Results as annotations
         if: always()
         run: |
