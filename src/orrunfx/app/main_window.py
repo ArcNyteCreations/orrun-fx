@@ -4032,6 +4032,8 @@ class MainWindow(QMainWindow):
         param, comp = A.split_channel(chan)
         component = "xyz"[comp] if comp is not None else None
         self.anim_node = node
+        if command == "set_keyframe":
+            args.setdefault("interpolation", getattr(self, "key_interpolation", "smooth"))
         self._graph_edit(command, node=node, param=param, component=component, **args)
 
     def _time_changed(self, frame: int) -> None:
