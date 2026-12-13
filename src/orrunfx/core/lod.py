@@ -34,6 +34,7 @@ class Level:
     R: np.ndarray  # (m,) float32 bounding radius (the node's error)
     count: np.ndarray  # (m,) int64 leaves under each node
     chunk_start: np.ndarray  # (k + 1,) int64: the nodes of chunk c are chunk_start[c]:chunk_start[c + 1]
+    first: np.ndarray | None = None  # (m,) int64: node i holds sorted leaves first[i]:first[i + 1] (None: one each)
 
     def __len__(self) -> int:
         return len(self.R)
@@ -165,4 +166,239 @@ def _cluster(P: np.ndarray, R: np.ndarray, first: np.ndarray, chunk_id: np.ndarr
     that holds every leaf's own sphere (exact over the leaves, not grown level on level)."""
     C, Rn, cnt = native.lod_cluster(P, R, first)
     per_chunk = np.bincount(chunk_id[first], minlength=int(chunk_id[-1]) + 1)
-    return Level(C, Rn, cnt, np.concatenate([[0], np.cumsum(per_chunk)]).astype(np.int64))
+    return Level(C, Rn, cnt, np.concatenate([[0], np.cumsum(per_chunk)]).astype(np.int64), first)
+
+
+# -- splats: what a coarse node looks like ----------------------------------------------------------------
+HAIR_KIND = 3  # surfel kind of hair fibres: they never merge with surface splats
+
+
+def _quat_from_matrix(m: np.ndarray) -> np.ndarray:
+    """(n, 3, 3) rotations (columns = axes) to (n, 4) unit quaternions w, x, y, z."""
+    t = np.trace(m, axis1=1, axis2=2)
+    q = np.empty((len(m), 4))
+    w = np.sqrt(np.maximum(0.0, 1.0 + t)) / 2.0
+    x = np.sqrt(np.maximum(0.0, 1.0 + m[:, 0, 0] - m[:, 1, 1] - m[:, 2, 2])) / 2.0
+    y = np.sqrt(np.maximum(0.0, 1.0 - m[:, 0, 0] + m[:, 1, 1] - m[:, 2, 2])) / 2.0
+    z = np.sqrt(np.maximum(0.0, 1.0 - m[:, 0, 0] - m[:, 1, 1] + m[:, 2, 2])) / 2.0
+    q[:, 0] = w
+    q[:, 1] = np.copysign(x, m[:, 2, 1] - m[:, 1, 2])
+    q[:, 2] = np.copysign(y, m[:, 0, 2] - m[:, 2, 0])
+    q[:, 3] = np.copysign(z, m[:, 1, 0] - m[:, 0, 1])
+    return q / np.linalg.norm(q, axis=1, keepdims=True)
+
+
+def _matrix_from_quat(q: np.ndarray) -> np.ndarray:
+    q = q / np.linalg.norm(q, axis=1, keepdims=True)
+    w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+    return np.stack(
+        [
+            np.stack(
+                [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                axis=1,
+            ),
+            np.stack(
+                [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                axis=1,
+            ),
+            np.stack(
+                [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+                axis=1,
+            ),
+        ],
+        axis=1,
+    )
+
+
+def _area(scale: np.ndarray) -> np.ndarray:
+    s = np.sort(scale, axis=1)
+    return np.pi * s[:, 2] * s[:, 1]  # the splat's footprint: its two largest axes
+
+
+def _majority(
+    values: np.ndarray, weight: np.ndarray, owner: np.ndarray, m: int
+) -> np.ndarray:
+    """Per node, the value with the most weight (ties: the smallest value)."""
+    v = np.asarray(values, dtype=np.int64)
+    pair = np.unique(np.stack([owner, v], axis=1), axis=0, return_inverse=True)
+    keys, inv = pair[0], pair[1].ravel()
+    tot = np.bincount(inv, weights=weight, minlength=len(keys))
+    order = np.lexsort(
+        (keys[:, 1], -tot, keys[:, 0])
+    )  # by node, most weight first, smallest value first
+    best = order[np.r_[True, np.diff(keys[order, 0]) != 0]]
+    out = np.zeros(m, dtype=np.int64)
+    out[keys[best, 0]] = keys[best, 1]
+    return out
+
+
+class SplatLOD:
+    """LOD of a Gaussian splat set: PointLOD levels plus, per node, what the renderer draws in place of the
+    splats under it (renderer thread's spec, Dec 13):
+
+    - ``center``: the opacity x area weighted mean position;
+    - ``color``: the opacity x area weighted mean (band 0 only at coarse levels);
+    - ``scale``/``rot`` (wxyz): moment-matched covariance, the weighted mean of the children's covariances plus
+      the spread of their centres;
+    - ``opacity``: keeps coverage, 1 - prod(1 - a_i A_i / A_node) clamped to [0, 1];
+    - ``material``, ``shell``: the majority by weight.
+
+    Hair fibres (``kind == HAIR_KIND``) are a separate LOD (``hair``) and never merge with surface splats."""
+
+    def __init__(
+        self,
+        points,
+        scale,
+        rot,
+        color,
+        opacity,
+        material=None,
+        shell=None,
+        kind=None,
+        chunk: int = CHUNK,
+    ):
+        p = np.asarray(points, dtype=np.float32)
+        n = len(p)
+        kind = np.zeros(n, np.int64) if kind is None else np.asarray(kind)
+        attrs = {
+            "scale": np.asarray(scale, np.float32),
+            "rot": np.asarray(rot, np.float32),
+            "color": np.asarray(color, np.float32),
+            "opacity": np.asarray(opacity, np.float32),
+            "material": np.zeros(n, np.int64)
+            if material is None
+            else np.asarray(material),
+            "shell": np.zeros(n, np.int64) if shell is None else np.asarray(shell),
+        }
+        hair = kind == HAIR_KIND
+        self.surface = (
+            _SplatSet(p[~hair], {k: v[~hair] for k, v in attrs.items()}, chunk)
+            if (~hair).any()
+            else None
+        )
+        self.hair = (
+            _SplatSet(p[hair], {k: v[hair] for k, v in attrs.items()}, chunk)
+            if hair.any()
+            else None
+        )
+
+
+class _SplatSet:
+    def __init__(self, p: np.ndarray, attrs: dict, chunk: int):
+        scale = attrs["scale"].astype(np.float64)
+        radius = 3.0 * scale.max(axis=1)  # a splat reaches 3 sigma
+        self.lod = PointLOD.build(p, radius.astype(np.float32), chunk)
+        o = self.lod.order
+        P = p[o].astype(np.float64)
+        S = scale[o]
+        Rm = _matrix_from_quat(attrs["rot"][o].astype(np.float64))
+        cov = np.einsum("nij,nj,nkj->nik", Rm, S * S, Rm)
+        col = attrs["color"][o].astype(np.float64)
+        a = np.clip(attrs["opacity"][o].astype(np.float64), 0.0, 1.0)
+        area = _area(S)
+        w = a * area
+        w = np.where(w > 0, w, 1e-30)  # a fully transparent node still gets a shape
+        mat, shell = attrs["material"][o], attrs["shell"][o]
+        self.attrs: list[dict] = []
+        for lv in self.lod.levels:
+            if lv.first is None:
+                self.attrs.append(
+                    {
+                        "center": P.astype(np.float32),
+                        "color": col.astype(np.float32),
+                        "scale": S.astype(np.float32),
+                        "rot": attrs["rot"][o].astype(np.float32),
+                        "opacity": a.astype(np.float32),
+                        "material": mat.astype(np.int32),
+                        "shell": shell.astype(np.int32),
+                    }
+                )
+                continue
+            f, m = lv.first, len(lv)
+            owner = np.repeat(np.arange(m), lv.count)
+            W = np.add.reduceat(w, f)
+            mu = np.add.reduceat(P * w[:, None], f, axis=0) / W[:, None]
+            d = P - mu[owner]
+            C = (
+                np.add.reduceat(
+                    (cov + d[:, :, None] * d[:, None, :]) * w[:, None, None], f, axis=0
+                )
+                / W[:, None, None]
+            )
+            ev, vec = np.linalg.eigh(C)  # ascending; columns are the axes
+            vec[np.linalg.det(vec) < 0, :, 0] *= -1  # a proper rotation
+            s_node = np.sqrt(np.maximum(ev, 0.0))
+            a_node = _area(s_node)
+            cover = np.clip(a * area / np.maximum(a_node[owner], 1e-30), 0.0, 1.0)
+            keep = np.exp(np.add.reduceat(np.log1p(-np.minimum(cover, 1 - 1e-12)), f))
+            self.attrs.append(
+                {
+                    "center": mu.astype(np.float32),
+                    "color": (
+                        np.add.reduceat(col * w[:, None], f, axis=0) / W[:, None]
+                    ).astype(np.float32),
+                    "scale": s_node.astype(np.float32),
+                    "rot": _quat_from_matrix(vec).astype(np.float32),
+                    "opacity": np.clip(1.0 - keep, 0.0, 1.0).astype(np.float32),
+                    "material": _majority(mat, w, owner, m).astype(np.int32),
+                    "shell": _majority(shell, w, owner, m).astype(np.int32),
+                }
+            )
+
+    def gather(self, sel: Selection) -> dict:
+        """Every attribute of the selected nodes, in chunk order."""
+        parts: dict[str, list] = {k: [] for k in self.attrs[0]}
+        for c in np.flatnonzero(sel.level >= 0):
+            lv = self.lod.levels[sel.level[c]]
+            a, b = lv.chunk_start[c], lv.chunk_start[c + 1]
+            for k, v in self.attrs[sel.level[c]].items():
+                parts[k].append(v[a:b])
+        return {
+            k: (np.concatenate(v) if v else self.attrs[0][k][:0])
+            for k, v in parts.items()
+        }
+
+
+# -- 16-bit positions per chunk (renderer thread's encoding) ---------------------------------------------
+Q16 = 65535
+
+
+def quantize(sel: Selection) -> dict:
+    """The selection with positions as uint16 relative to each chunk's box: q = round((p - lo) / max(hi - lo,
+    1e-9) * 65535), decoded as lo + q * (hi - lo) / 65535; radius as uint16 of r / max(hi - lo) (same scale).
+    Returns lo, hi (float32, per drawn chunk), start (per drawn chunk, into the points), chunk ids, q, qr."""
+    L = sel.lod
+    chunks = np.flatnonzero(sel.level >= 0)
+    qs, qrs, start = [], [], [0]
+    for c in chunks:
+        lv = L.levels[sel.level[c]]
+        a, b = lv.chunk_start[c], lv.chunk_start[c + 1]
+        lo, hi = L.lo[c].astype(np.float64), L.hi[c].astype(np.float64)
+        ext = np.maximum(hi - lo, 1e-9)
+        q = np.rint((lv.P[a:b].astype(np.float64) - lo) / ext * Q16)
+        qs.append(np.clip(q, 0, Q16).astype(np.uint16))
+        qrs.append(
+            np.clip(np.rint(lv.R[a:b] / ext.max() * Q16), 0, Q16).astype(np.uint16)
+        )
+        start.append(start[-1] + (b - a))
+    return {
+        "chunks": chunks.astype(np.int32),
+        "lo": L.lo[chunks],
+        "hi": L.hi[chunks],
+        "start": np.asarray(start, np.int64),
+        "q": np.concatenate(qs) if qs else np.zeros((0, 3), np.uint16),
+        "qr": np.concatenate(qrs) if qrs else np.zeros(0, np.uint16),
+    }
+
+
+def dequantize(packed: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Positions and radii back from quantize() (what the renderer's decoder does)."""
+    P, R = [], []
+    for i in range(len(packed["chunks"])):
+        a, b = packed["start"][i], packed["start"][i + 1]
+        lo, hi = packed["lo"][i].astype(np.float64), packed["hi"][i].astype(np.float64)
+        P.append(lo + packed["q"][a:b] * (hi - lo) / Q16)
+        R.append(packed["qr"][a:b] * np.maximum(hi - lo, 1e-9).max() / Q16)
+    if not P:
+        return np.zeros((0, 3)), np.zeros(0)
+    return np.concatenate(P), np.concatenate(R)

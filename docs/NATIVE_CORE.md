@@ -122,6 +122,14 @@ the bound (binary search) until it fits. `select_views` splits one budget over s
 radii to draw. **Simulation never reads LOD**: solvers keep every point. LOD only picks what is drawn and
 streamed, so culling never starves a sim.
 
+`SplatLOD` adds what the renderer draws for a coarse node, weighted by opacity x footprint area: mean colour
+(band 0 only), a moment-matched Gaussian (the children's covariances plus the spread of their centres, stored
+as scale + wxyz rotation), opacity that keeps coverage, `1 - prod(1 - a_i A_i / A_node)`, and material and
+shell by weighted majority. Hair fibres (surfel kind 3) get their own LOD and never merge with surface splats.
+`quantize(selection)` packs positions per chunk as uint16 against the chunk's float32 box
+(`q = round((p - lo) / max(hi - lo, 1e-9) * 65535)`, decoded `lo + q (hi - lo) / 65535`) and radii as uint16
+of `r / max(hi - lo)`; `dequantize` is the reference decoder. 400k splats build in about 3 s.
+
 ## Chunks
 
 `src/orrunfx/core/chunks.py` is the scale core's unit of work, memory and visibility. Per-element arrays are

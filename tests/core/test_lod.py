@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from orrunfx.core import native
-from orrunfx.core.lod import PointLOD
+from orrunfx.core.lod import HAIR_KIND, PointLOD, SplatLOD, dequantize, quantize
 from orrunfx_testing import check_speed
 
 FOV = math.radians(50)
@@ -136,3 +136,109 @@ def test_phase3_gate_lod_kernels_beat_numpy():
             best[u] = min(ts)
         check_speed(best[False] / best[True] >= 1.5,
                     f"{name}: compiled {best[True] * 1e3:.1f} ms vs numpy {best[False] * 1e3:.1f} ms (gate 1.5x)")
+
+
+# -- phase 3b: coarse splats + 16-bit gather -------------------------------------------------------------
+
+
+def _splats(n, seed=3):
+    rng = np.random.default_rng(seed)
+    p = (rng.random((n, 3)) * 4).astype(np.float32)
+    s = (rng.random((n, 3)) * 0.02 + 0.004).astype(np.float32)
+    q = rng.normal(size=(n, 4)).astype(np.float32)
+    q /= np.linalg.norm(q, axis=1, keepdims=True)
+    return (
+        p,
+        s,
+        q,
+        rng.random((n, 3)).astype(np.float32),
+        rng.random(n).astype(np.float32),
+        rng,
+    )
+
+
+def test_coarse_splat_keeps_colour_shape_and_coverage():
+    p, s, q, c, a, _rng = _splats(20000)
+    lod = SplatLOD(p, s, q, c, a, chunk=4096).surface
+    top = lod.attrs[-1]
+    assert np.all((top["opacity"] >= 0) & (top["opacity"] <= 1))
+    # colour = weighted mean, so it stays inside the children's range
+    assert top["color"].min() >= c.min() - 1e-5 and top["color"].max() <= c.max() + 1e-5
+    rot = top["rot"]
+    assert np.allclose(np.linalg.norm(rot, axis=1), 1, atol=1e-5)
+    # moment matching: the coarse Gaussian covers the spread of its leaves (a 4 m box -> sigma near 4/sqrt(12))
+    assert top["scale"].max() > 0.5
+
+
+def test_moment_matching_two_splats_exact():
+    # two identical round splats 2 apart along x: covariance = s^2 I + diag(1, 0, 0)
+    p = np.array([[0, 0, 0], [2, 0, 0]], np.float32)
+    s = np.full((2, 3), 0.1, np.float32)
+    q = np.tile(np.array([1, 0, 0, 0], np.float32), (2, 1))
+    lod = SplatLOD(
+        p,
+        s,
+        q,
+        np.array([[1, 0, 0], [0, 0, 1]], np.float32),
+        np.array([0.5, 0.5], np.float32),
+        chunk=8,
+    ).surface
+    top = lod.attrs[-1]
+    assert len(top["opacity"]) == 1
+    assert np.allclose(top["center"][0], [1, 0, 0], atol=1e-6)
+    assert np.allclose(np.sort(top["scale"][0]), [0.1, 0.1, np.sqrt(1.01)], atol=1e-5)
+    assert np.allclose(top["color"][0], [0.5, 0, 0.5], atol=1e-6)
+    A_node = np.pi * 0.1 * np.sqrt(1.01)
+    cov = 0.5 * np.pi * 0.01 / A_node
+    assert np.isclose(top["opacity"][0], 1 - (1 - cov) ** 2, atol=1e-6)
+
+
+def test_majority_material_and_shell():
+    p = np.array([[0, 0, 0], [0.1, 0, 0], [0.2, 0, 0]], np.float32)
+    s = np.full((3, 3), 0.05, np.float32)
+    q = np.tile(np.array([1, 0, 0, 0], np.float32), (3, 1))
+    a = np.array(
+        [0.9, 0.2, 0.2], np.float32
+    )  # one strong splat outweighs two faint ones
+    lod = SplatLOD(
+        p, s, q, np.ones((3, 3)), a, material=[7, 3, 3], shell=[1, 0, 0], chunk=8
+    ).surface
+    assert lod.attrs[-1]["material"][0] == 7 and lod.attrs[-1]["shell"][0] == 1
+
+
+def test_hair_never_merges_with_surface():
+    p, s, q, c, a, _rng = _splats(6000)
+    kind = np.where(np.arange(6000) % 5 == 0, HAIR_KIND, 0)
+    mat = np.where(kind == HAIR_KIND, 99, 1)
+    lod = SplatLOD(p, s, q, c, a, material=mat, kind=kind, chunk=1024)
+    assert len(lod.hair.lod.order) == 1200 and len(lod.surface.lod.order) == 4800
+    for attrs in lod.surface.attrs:
+        assert not (attrs["material"] == 99).any()
+    for attrs in lod.hair.attrs:
+        assert (attrs["material"] == 99).all()
+
+
+def test_splat_gather_matches_selection():
+    p, s, q, c, a, _rng = _splats(30000)
+    lod = SplatLOD(p, s, q, c, a, chunk=4096).surface
+    sel = lod.lod.select((2, 2, 30), math.radians(50), 1080, 1.0, budget=3000)
+    g = lod.gather(sel)
+    P, _R = sel.gather()
+    assert len(g["center"]) == sel.count == len(P)
+    assert all(len(v) == sel.count for v in g.values())
+
+
+def test_quantize_roundtrip_within_one_step():
+    p = _splats(30000)[0]
+    L = PointLOD.build(p, np.full(len(p), 0.01, np.float32), 4096)
+    sel = L.select((2, 2, 30), math.radians(50), 1080, 1.0, budget=5000)
+    pk = quantize(sel)
+    assert (
+        pk["q"].dtype == np.uint16
+        and pk["qr"].dtype == np.uint16
+        and pk["lo"].dtype == np.float32
+    )
+    P, R = dequantize(pk)
+    P0, R0 = sel.gather()
+    step = (pk["hi"] - pk["lo"]).max() / 65535
+    assert np.abs(P - P0).max() <= step and np.abs(R - R0).max() <= step * 1.01
