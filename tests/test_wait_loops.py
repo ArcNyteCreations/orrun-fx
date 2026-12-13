@@ -21,7 +21,8 @@ def test_ui_tests_use_wait_until():
     for loop in ("assert time.time() < end", "while busy and time.monotonic() < deadline:",
                  "while not done() and deadline > time.monotonic():", "while w.pending and time.time() - t < 60:"):
         assert _LOOP.search(loop) and _TIMEOUT.search(loop), loop
-    assert not _TIMEOUT.search("while time.time() - t0 < 0.1:")
+    pump_for_a_while = "while time.time() - t0 < 0.1:"
+    assert not _TIMEOUT.search(pump_for_a_while)
     hits = []
     for d in ("app", "stress", "gl"):
         for f in sorted((TESTS / d).rglob("test_*.py")) if (TESTS / d).is_dir() else ():

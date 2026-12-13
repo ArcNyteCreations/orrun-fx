@@ -68,9 +68,10 @@ def test_sph_dam_break_keeps_mass_and_never_gains_energy():
     x, v, rho = f.positions(), f.v.numpy(), f.rho.numpy()
     assert f.n == n0 and np.isfinite(x).all(), "particles were lost or blew up"
     assert np.linalg.norm(v, axis=1).max() < 1.0, "the pool never settled"
-    # 0.3 x 0.3 x 0.4 m of water over a 1.0 x 0.3 m floor: 0.12 m deep. The mean particle height of a
-    # uniform pool is half its depth; weak compressibility and the surface layer allow ~15%.
-    assert float(x[:, 2].mean()) == pytest.approx(0.06, rel=0.15), "the settled pool lost or gained volume"
+    # each particle stands for one spacing^3 cell of the block; spread over the 1.0 x 0.3 m floor that is the
+    # pool's depth (about 0.105 m), and a uniform pool's mean particle height is half of it (measured: 2% under)
+    depth = n0 * 0.04**3 / (1.0 * 0.3)
+    assert float(x[:, 2].mean()) == pytest.approx(depth / 2, rel=0.08), "the settled pool lost or gained volume"
     assert float(rho.mean()) / f.rho0 == pytest.approx(1.0, abs=0.06), "density drifted from rest density"
 
 
