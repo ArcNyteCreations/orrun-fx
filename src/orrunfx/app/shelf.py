@@ -72,7 +72,9 @@ def _field_tools() -> tuple[Tool, ...]:
     """The Fields tab: the field modeling tools (fields.tools), shown in Model while a field node is selected."""
     from ..fields.tools import FIELD_TOOLS
 
-    return tuple(Tool("Fields", f"field_{k}", label, ic, tip) for k, (label, tip, ic) in FIELD_TOOLS.items())
+    short = {"edgebevel": "Edge", "panel": "Panel"}  # tile labels fit 8 letters; the tip keeps the full name
+    return tuple(Tool("Fields", f"field_{k}", short.get(k, label), ic, f"{label}: {tip}")
+                 for k, (label, tip, ic) in FIELD_TOOLS.items())
 
 
 TOOLS = TOOLS + _cloth_tools() + _field_tools()
