@@ -6,7 +6,9 @@
 
 ``cook`` writes each node's geometry per frame to ``OUT/<node>/<node>.<frame>.npz`` (``to_npz``) and a line per
 frame to ``OUT/cook.jsonl``. Every file is written to a temporary name and renamed when complete, so a crash or
-a kill never leaves a half file; ``--resume`` skips the frames already in ``cook.jsonl``. Nothing here imports Qt.
+a kill never leaves a half file; ``--resume`` skips the frames already in ``cook.jsonl``. Slow geometry nodes are
+kept in the disk node cache (core/nodecache.py; ``--node-cache DIR``, ``--no-node-cache``), so a second run, or
+a run after a crash, reuses them instead of cooking again. Nothing here imports Qt.
 """
 
 from __future__ import annotations
@@ -89,10 +91,10 @@ def _frame_name(frame: float) -> str:
 
 
 def cook(graph: G.Graph, nodes: list[str], frames: list[float], fps: float = 24.0, workers: int | None = None,
-         out: Path | None = None, resume: bool = False, retain: str = "all", log=None) -> list[dict]:
+         out: Path | None = None, resume: bool = False, retain: str = "all", log=None, disk=None) -> list[dict]:
     """Cook ``nodes`` (default: the Output) at each frame; the cache carries unchanged nodes from frame to frame.
     ``retain="targets"`` keeps only the named nodes' values (least memory; nodes upstream of a changing node then
-    recook every frame).
+    recook every frame). ``disk``: a ``nodecache.NodeCache`` to read slow nodes from and write them to.
     Returns one summary per frame (also appended to ``out/cook.jsonl`` when ``out`` is given)."""
     nodes = nodes or graph.of_type("output")[:1]
     if not nodes:
@@ -116,14 +118,14 @@ def cook(graph: G.Graph, nodes: list[str], frames: list[float], fps: float = 24.
     for f in frames:
         if set(nodes) <= done.get(f, set()):  # every node asked for is on disk for this frame
             continue
-        ev = Evaluator(graph, cache, f, fps, workers=workers, retain=retain)
+        ev = Evaluator(graph, cache, f, fps, workers=workers, retain=retain, disk=disk)
         values = ev.run(nodes)
         live = set(ev.keys.values())
         for k in [k for k in cache if k not in live]:  # what this frame did not use is stale
             del cache[k]
         ev.store()
         row = {"frame": f, "wall_s": round(ev.wall, 6), "cooked": len(ev.res.cooked), "reused": len(ev.res.reused),
-               "nodes": {}}
+               "from_disk": len(ev.from_disk), "nodes": {}}
         for k in nodes:
             info = {}
             for name, v in values[k].items():
@@ -145,6 +147,8 @@ def cook(graph: G.Graph, nodes: list[str], frames: list[float], fps: float = 24.
         if log is not None:
             log(row)
         summaries.append(row)
+    if disk is not None:
+        disk.flush()  # a command line run ends here: what it cooked is on disk for the next one
     return summaries
 
 
@@ -175,6 +179,9 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--resume", action="store_true", help="skip frames already in OUT/cook.jsonl")
             p.add_argument("--low-memory", action="store_true",
                            help="keep only the named nodes' values between frames (huge geometry)")
+            p.add_argument("--node-cache", type=Path, default=None,
+                           help="disk node cache folder (default ORRUNFX_NODE_CACHE_DIR or the user cache folder)")
+            p.add_argument("--no-node-cache", action="store_true", help="neither read nor write the disk node cache")
         else:
             p.add_argument("--frame", type=float, default=0.0)
             p.add_argument("--top", type=int, default=30)
@@ -184,9 +191,14 @@ def main(argv: list[str] | None = None) -> int:
         for k in a.node:
             g._node(k)
         if a.cmd == "cook":
+            from . import nodecache
+
             t = time.perf_counter()
+            disk = None if a.no_node_cache else (nodecache.NodeCache(a.node_cache) if a.node_cache
+                                                 else nodecache.shared())
             rows = cook(g, a.node, frames_of(a.frames), fps, a.workers, a.out, a.resume,
-                        "targets" if a.low_memory else "all", log=lambda r: print(json.dumps(r), flush=True))
+                        "targets" if a.low_memory else "all", log=lambda r: print(json.dumps(r), flush=True),
+                        disk=disk)
             print(json.dumps({"frames": len(rows), "wall_s": round(time.perf_counter() - t, 3)}), flush=True)
         else:
             print(json.dumps(profile(g, a.node, a.frame, fps, a.workers, a.top), indent=1))

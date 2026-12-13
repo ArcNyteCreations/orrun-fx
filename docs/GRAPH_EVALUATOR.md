@@ -50,6 +50,39 @@ from frame to frame (`--low-memory` keeps only the named nodes). Nothing imports
 
 MCP / commands: `profile_graph(node, frame, workers, top)` cooks from scratch and reports where the time goes.
 
+## Disk cache (results that survive a restart)
+
+Code: `orrunfx/core/nodecache.py`. The app (scene cooks, the spreadsheet and display-flag cooks) and
+`orrunfx-graph cook` keep slow geometry nodes on disk, so reopening a scene, restarting after a crash or a second
+command-line run gets them back instead of cooking again.
+
+- **What goes to disk.** Nodes whose outputs are all geometry and whose type is pure: every node in
+  `core/geo_nodes.py`, Field to Mesh, and types added with `nodecache.disk_cacheable(name)` (the cook may read
+  only its parameters and inputs). A node is written when its cook took at least 0.05 s
+  (`ORRUNFX_NODE_CACHE_MIN_S`). Objects, fields, solvers and assets stay in memory only.
+- **Lookup.** The memory cache first; on a miss the evaluator checks disk *while planning*, so a hit also skips
+  everything upstream of it. A disk hit counts as reused.
+- **Names.** File name = SHA-1 of the node's content key plus a fingerprint of the code (orrunfx and splatchar
+  sources, the compiled core, numpy version). Editing or updating the code starts fresh files; old ones age out
+  of the budget.
+- **Crash safe.** Temporary name, fsync, atomic rename: a file is whole or absent. The header has a CRC and every
+  array has one (checked on read for files up to 64 MB); a damaged file is a miss and is deleted. Temporary files
+  a crash left are removed on the next start. A write error or a full disk (2 GB free is kept) never fails a cook.
+- **Out of core.** Arrays of 16 MB or more are memory-mapped read-only rather than read: a huge value costs no RAM
+  until a node reads it. Values come back copy-on-write, so a node that changes one gets its own copy.
+- **Bounded.** 20 GB by default (`ORRUNFX_NODE_CACHE_GB`); least recently used files are deleted first. Several
+  processes can share the folder.
+- **Background writes.** One writer thread; cooks never wait for the disk.
+
+Where: `ORRUNFX_NODE_CACHE_DIR`, else `%LOCALAPPDATA%\orrun-fx\nodes` (Windows), `~/Library/Caches/orrun-fx/nodes`
+(macOS), `$XDG_CACHE_HOME/orrun-fx/nodes` or `~/.cache/orrun-fx/nodes` (Linux). `ORRUNFX_NODE_CACHE=0` turns it
+off. MCP / commands: `node_cache_info`, `clear_node_cache`. Command line: `--node-cache DIR`, `--no-node-cache`.
+Tests run with it off (conftest) unless `ORRUNFX_NODE_CACHE=1`; `tests/core/test_nodecache.py` covers it.
+
+File format (`.onc`, version 1): 8-byte magic, header length (u64), header CRC32 (u32), the JSON header (per
+output, per array: role, class, name, dtype, shape, offset, bytes, CRC32; text attributes as a list of distinct
+strings plus int32 codes), then the arrays, each 64-byte aligned.
+
 ## Numbers (4-core cloud CPU, Dec 13 2026)
 
 | Graph | Before | After |
@@ -57,15 +90,16 @@ MCP / commands: `profile_graph(node, frame, workers, top)` cooks from scratch an
 | 10k rigid boxes, cold cook (`graph_from_scene`) | 450 ms | 160 ms (`Bundle.merge` was quadratic) |
 | same, warm (everything cached) | 500 ms | 85 ms |
 | 4 branches x 1M points (grid, transform, randomize, transform), merged | 760 ms | 410-450 ms, 4 threads |
+| same graph, Merge node alone | 150 ms | 45-50 ms (parallel concatenation in the Rust core) |
+| same graph after a restart (disk cache, values memory-mapped) | 350-470 ms (cooks again) | 3-5 ms; first full read of P 8-40 ms |
 | 3000-node transform chain | RecursionError | 210 ms |
 
-The 4-branch graph is now bound by its critical path: the final merge (about 150 ms, one thread) plus one
-branch. Speeding up `Geometry.merge` (a parallel concatenation in the Rust core) is the next lever there.
+The 4-branch graph is bound by its critical path: one branch plus the final merge. `Geometry.merge` now copies
+through `native.concat` / `native.concat_offset` (blocks of 1 MB over rayon threads from 32 MB on, the same bytes as
+`np.concatenate`): 4M points with P, v and pscale merge in 33-37 ms instead of 66 ms.
 
 ## Not yet (next phases)
 
-- A content-addressed disk cache for node outputs (cook once, reuse after a restart; out-of-core values for
-  10B-element graphs), built on the chunked store (`core/chunks.py`).
 - Chunked evaluation of point-wise nodes (one geometry split by `ChunkTable` chunks across threads).
 - Running the field and hair nodes on the pool once each is checked thread safe.
 - A Rust scheduler only if profiles show scheduling cost; today the cost is in the nodes, not the scheduler

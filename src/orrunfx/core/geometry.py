@@ -492,29 +492,24 @@ class Geometry:
                 if (prev.type, prev.size) != (i.type, i.size):
                     raise GeometryError(f"merge: {i.cls} attribute {i.name!r} is {prev.type}[{prev.size}] on one input "
                                         f"and {i.type}[{i.size}] on another; make them the same first")
-        pt_off = 0
-        vps, starts, closed = [], [np.zeros(1, dtype=np.int64)], []
-        v_off = 0
-        for g in geos:
-            vps.append(g.vertex_point + pt_off)
-            starts.append(g.prim_start[1:] + v_off)
-            closed.append(g.prim_closed)
-            pt_off += g.count("point")
-            v_off += g.count("vertex")
-        out.vertex_point = np.concatenate(vps)
-        out.prim_start = np.concatenate(starts)
-        out.prim_closed = np.concatenate(closed)
+        # numbers shift by the elements of the inputs before; big copies spread over threads (native.concat)
+        pts = np.cumsum([0] + [g.count("point") for g in geos])
+        verts = np.cumsum([0] + [g.count("vertex") for g in geos])
+        out.vertex_point = native.concat_offset([g.vertex_point for g in geos], pts[:-1])
+        out.prim_start = native.concat_offset([np.zeros(1, dtype=np.int64)] + [g.prim_start[1:] for g in geos],
+                                              [0, *verts[:-1]])
+        out.prim_closed = native.concat([g.prim_closed for g in geos])
         for (c, name), i in infos.items():
             if c == "detail":
                 src = next(g for g in geos if name in g.attribs["detail"])  # first input that has it wins
                 out.attribs[c][name] = src.read(c, name).copy()
                 continue
-            out.attribs[c][name] = np.concatenate(
+            out.attribs[c][name] = native.concat(
                 [g.read(c, name) if name in g.attribs[c] else _blank(i.type, i.size, g.count(c)) for g in geos])
         for c in GROUP_CLASSES:
             names = {k for g in geos for k in g.groups[c]}
             for k in names:
-                out.groups[c][k] = np.concatenate(
+                out.groups[c][k] = native.concat(
                     [g._read_group(c, k) if k in g.groups[c] else np.zeros(g.count(c), dtype=bool) for g in geos])
         return out
 
