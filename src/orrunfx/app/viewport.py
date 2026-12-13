@@ -730,7 +730,15 @@ class ViewportControls:
         dx, dy = e.position().x() - x0, e.position().y() - y0
         unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.height())
         fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
-        if fd["kind"] == "draw":
+        if fd["kind"] == "panel":  # a panel line: the stroke's rays, one every few pixels
+            rays = fd.setdefault("rays", [[fd["origin"], fd["direction"]]])
+            last = fd.setdefault("last_px", fd["press"])
+            if math.hypot(e.position().x() - last[0], e.position().y() - last[1]) >= 12:
+                o, d = self._ray(e.position())
+                rays.append([list(map(float, o)), list(map(float, d))])
+                fd["last_px"] = (e.position().x(), e.position().y())
+                fd["end"] = rays[-1]
+        elif fd["kind"] == "draw":
             at, nrm = fd["plane"]
             o, d = self._ray(e.position())
             den = float(np.dot(d, nrm))

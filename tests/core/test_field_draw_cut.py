@@ -162,3 +162,21 @@ def test_bevel_one_edge_of_a_turned_part_uses_the_frozen_form():
     corner = 0.05 * (1 - 1 / np.sqrt(2))
     pt = R @ np.array([0.0, -0.3 + corner * 0.7, 0.7 - corner * 0.7])
     assert e.field(out["node"]).distance(pt[None])[0] > 0
+
+
+def test_panel_lines_follow_a_stroke_or_run_round_the_part():
+    e = engine()
+    rays = [[[x, y, 3.0], DOWN] for x, y in ((-0.3, -0.1), (0.0, 0.1), (0.3, 0.1))]
+    out = e.field_panel_line("plate", rays, width=0.004, depth=0.003)
+    f = e.field(out["groove"])
+    on = np.array([[-0.15, 0.0, 0.699], [0.15, 0.1, 0.699]])
+    off = np.array([[-0.15, 0.1, 0.699], [0.15, -0.1, 0.699]])
+    assert (f.distance(on) > 0).all() and (f.distance(off) < 0).all()
+    assert f.distance(np.array([[-0.15, 0.0, 0.695]]))[0] < 0  # only 3 mm deep
+    e = engine()
+    out = e.field_panel_line("plate", [[[0.2, -0.2, 3.0], DOWN], [[0.2, 0.2, 3.0], DOWN]], loop=True)
+    f = e.field(out["groove"])
+    # a stroke along y at x = 0.2: the line runs round the part in the plane y = -0.2 (square to the stroke)
+    for p in ([0.0, -0.2, 0.699], [0.499, -0.2, 0.5], [0.0, -0.2, 0.301]):
+        assert f.distance(np.array([p]))[0] > 0, p
+    assert f.distance(np.array([[0.0, 0.0, 0.699]]))[0] < 0

@@ -449,3 +449,49 @@ def _subtree(nodes: dict, nid: str) -> set:
         n = nodes[k]
         todo += list(n.get("children") or ()) + ([n["child"]] if "child" in n else [])
     return out
+
+
+# ---------------------------------------------------------------- F4b: panel lines
+
+
+def panel_guides(f: FieldModel, rays: list, loop: bool = False) -> list[tuple[str, dict]]:
+    """The guide shapes of a panel line drawn on the part: for a stroke, one thin wall per segment between the
+    points where the rays meet the surface, standing square to it; for a ``loop``, a plane through the first
+    point square to the stroke, so the line runs right round the part. Returns (node type, params) pairs."""
+    pts = []
+    for o, d in rays:  # points of the stroke that run off the part are skipped
+        try:
+            pts.append(hit(f, o, d)[0])
+        except FieldError:
+            continue
+    if len(pts) < 2:
+        raise FieldError("a panel line needs a stroke: at least two points on the part")
+    G = _gesture()
+    out = []
+    if loop:
+        n = f.gradient(pts[0][None])[0]
+        run = pts[-1] - pts[0]
+        run -= (run @ n) * n
+        if np.linalg.norm(run) < 1e-9:
+            raise FieldError("the stroke is too short: drag across the surface")
+        z = run / np.linalg.norm(run)  # the plane's normal: along the stroke, so the line runs across it
+        x = np.cross(n, z)
+        R = np.stack([x, np.cross(z, x), z], 1)
+        return [("field_half_space", {"center": [float(v) for v in pts[0]], "rotation": G._euler_xyz(R)})]
+    lo, hi = f.bounds()
+    tall = float(np.max(np.asarray(hi) - np.asarray(lo)))
+    for a, b in zip(pts[:-1], pts[1:], strict=True):
+        n = f.gradient(np.stack([a, b])).sum(0)
+        n /= np.linalg.norm(n)
+        run = b - a
+        run -= (run @ n) * n
+        length = float(np.linalg.norm(run))
+        if length < 1e-9:
+            continue
+        x = run / length
+        R = np.stack([x, np.cross(n, x), n], 1)
+        out.append(("field_box", {"size": [length, 1e-4, tall], "center": [float(v) for v in 0.5 * (a + b)],
+                                  "rotation": G._euler_xyz(R)}))
+    if not out:
+        raise FieldError("the stroke is too short: drag across the surface")
+    return out

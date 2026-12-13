@@ -14,7 +14,7 @@ FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "fie
                   "field_damage_remove", "field_damage_from_sim",
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
                   "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
-                  "field_bevel_edge")  # fmt: skip
+                  "field_bevel_edge", "field_panel_line")  # fmt: skip
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -536,6 +536,49 @@ class FieldGestureCommands:
 
         self._edit(f"bevel one edge of {node}", change)
         return {**out, "length": info["length"], "follows_edits": info["follows"]}
+
+
+    def field_panel_line(self, node: str, points: list, width: float = 0.002, depth: float = 0.002,
+                         loop: bool = False, frame: float = 0.0) -> dict:
+        """Cut a panel line into ``node``'s field along a stroke: ``points`` are rays [[origin, direction], ...]
+        aimed at the surface (two or more). The line follows the stroke from point to point, or with ``loop``
+        runs right round the part, square to the stroke. ``width`` and ``depth`` in metres. A Field Groove
+        after ``node`` (wires and display move along) cuts it. One undo step."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((width, "width"), (depth, "depth")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 0.5:
+                raise _err(f"{name} must be from 0 to 0.5 m")
+        if not isinstance(points, list) or len(points) > 1000:
+            raise _err("points must be a list of up to 1,000 rays [[origin], [direction]]")
+        try:
+            rays = [self._ray(o, d) for o, d in points]
+        except (TypeError, ValueError):
+            raise _err("each point is a ray: [[x, y, z] origin, [x, y, z] direction]") from None
+        try:
+            guides = GS.panel_guides(self._gesture_field(node, frame), rays, bool(loop))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        out: dict = {}
+
+        def change(g):
+            gr = g.add_node("field_groove", g.unique_id(f"{node}_panel_line", numbered=True),
+                            {"depth": float(depth), "width": 0.5 * float(width)})
+            _insert_after(g, node, gr, "field")
+            names = [g.add_node(t, g.unique_id(f"{node}_panel_guide", numbered=True), p) for t, p in guides]
+            if len(names) == 1:
+                g.connect(names[0], "field", gr, "guide")
+            else:
+                u = g.add_node("field_boolean", g.unique_id(f"{node}_panel_path", numbered=True), {"mode": "union"})
+                g.connect(names[0], "field", u, "a")
+                for nm in names[1:]:
+                    g.connect(nm, "field", u, "b")
+                g.connect(u, "field", gr, "guide")
+            out.update(groove=gr, guides=names)
+
+        self._edit(f"panel line on {node}", change)
+        return out
 
 
 def _insert_after(g, node: str, new: str, inp: str) -> None:

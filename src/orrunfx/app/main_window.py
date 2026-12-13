@@ -1446,7 +1446,8 @@ class MainWindow(QMainWindow):
         # Slot (width, depth) and Draw Cut (shape, mode, cut_depth, grid, sides, corner_radius, inset_width), metres
         self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
                                     "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015,
-                                    "plug": "bolt", "plug_size": 0.05}
+                                    "plug": "bolt", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
+                                    "panel_loop": False}
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
@@ -3116,6 +3117,8 @@ class MainWindow(QMainWindow):
                     hint=self.FIELD_TOOLS["draw"][1]) for shape in self.DRAW_SHAPES],
             *[Entry(f"Draw cut mode: {mode}", "Tool", lambda m=mode: self.set_draw_cut(mode=m))
               for mode in self.DRAW_MODES],
+            Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]
+                  else "Panel line: follow the stroke", "Tool", self._toggle_panel_loop),
             *[Entry(f"Plug: {name}", "Tool", lambda n=name: self.set_plug_tool(n), hint=hp)
               for name, hp in _plug_help().items()],
             *[Entry(f"{kind.title()} the displayed field", "Action", lambda k=kind: self.repeat_displayed_field(k))
@@ -4234,6 +4237,8 @@ class MainWindow(QMainWindow):
     }
     FIELD_TOOLS["edgebevel"] = ("Bevel Edge", "Drag away from one straight edge to round just that edge (Shift: "
                                               "fine); every other edge stays sharp")
+    FIELD_TOOLS["panel"] = ("Panel Line", "Drag along the surface to cut a panel line that follows the stroke (or "
+                                          "runs right round the part, in Loop mode)")
     FIELD_TOOLS["plug"] = ("Plug", "Click a face to drop the chosen plug there (vent, bolt, rivet, hole, panel, "
                                    "handle), lined up with the face; its parts stay ordinary nodes")
     DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
@@ -4248,6 +4253,11 @@ class MainWindow(QMainWindow):
         if size is not None:
             self.field_tool_settings["plug_size"] = float(size)
         self.set_field_tool("plug")
+
+    def _toggle_panel_loop(self) -> None:
+        st = self.field_tool_settings
+        st["panel_loop"] = not st["panel_loop"]
+        self.set_field_tool("panel")
 
     def repeat_displayed_field(self, kind: str) -> None:
         """Mirror (X), array (4 along X, a part's width apart) or radially repeat (6 round Z) the displayed field."""
@@ -4376,6 +4386,13 @@ class MainWindow(QMainWindow):
                     "depth": st["depth"], "frame": frame}
         elif kind == "edgebevel":
             args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
+        elif kind == "panel":
+            st = self.field_tool_settings
+            rays = fd.get("rays", [])
+            if len(rays) < 2:
+                return
+            args = {"node": fd["node"], "points": rays, "width": st["panel_width"], "depth": st["panel_depth"],
+                    "loop": st["panel_loop"], "frame": frame}
         elif kind == "plug":
             st = self.field_tool_settings
             args = {"node": fd["node"], **ray, "plug": st["plug"], "size": st["plug_size"], "grid": st["grid"],
@@ -4389,7 +4406,8 @@ class MainWindow(QMainWindow):
             args = {"node": fd["node"], **ray, "stroke": np.subtract(fd["end"][1], fd["direction"]).tolist(),
                     "frame": frame}
         self._preview_pending = None
-        cmd = {"draw": "field_draw_cut", "edgebevel": "field_bevel_edge"}.get(kind, f"field_{kind}")
+        cmd = {"draw": "field_draw_cut", "edgebevel": "field_bevel_edge", "panel": "field_panel_line"}.get(
+            kind, f"field_{kind}")
         self.send_args(cmd, args)
         self.notice(f"{self.FIELD_TOOLS[kind][0]}: done (Ctrl+Z undoes it)", 2500)
 

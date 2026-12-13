@@ -203,9 +203,11 @@ live number, so there is nothing to repair. The scope:
   only, held in a new Field Edge Bevel node. An edge between box faces or cylinder caps keeps following them
   when the shapes change (splatchar's edge cutter). Any other edge is frozen in place, as a sliver cut inside
   a box along the edge.
+- **Panel lines** (built): `field_panel_line` and the Panel Line tool cut a groove that follows a stroke
+  from point to point, or that runs right round the part, square to the stroke (Loop). The groove is a Field
+  Groove guided by thin walls or by a plane.
 - Still to build:
-  - panel lines along strokes and face loops;
-  - live dimensions for every tool;
+  - live dimensions for every tool (Draw Cut, Pull, Bevel and Bevel Edge show theirs already);
   - tracing Field Outline n-gons and lassos (profile kind) on the GPU.
 - Gate: model a sci-fi panel and a gun receiver in a timed scripted session, with a step count close to the same
   models made with BoxCutter.

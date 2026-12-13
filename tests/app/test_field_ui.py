@@ -185,3 +185,21 @@ def test_the_plug_tool_drops_a_bolt_where_you_click(app, window):
     wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 3)  # washer, hex head, their union
     window.repeat_displayed_field("mirror")
     wait(app, lambda: any(x["type"] == "field_mirror" for x in window.engine.scene.graph["nodes"].values()))
+
+
+def test_the_panel_line_tool_cuts_along_a_drag(app, window):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    v = window.viewport
+    v.camera.target = [0.0, 0.0, 0.5]
+    v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0
+    window.set_field_tool("panel")
+    c = QPoint(v.width() // 2 + 60, v.height() // 2)
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    for k in range(1, 5):
+        QTest.mouseMove(v, c + QPoint(5 * k, -15 * k))  # up the screen: back across the top face
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(20, -60))
+    wait(app, lambda: any(x["type"] == "field_groove" for x in window.engine.scene.graph["nodes"].values()))
