@@ -229,6 +229,18 @@ Cycles' Principled Hair (Huang) on the same curves.
   frame time includes the cache update). Next (N3b): cache what the camera sees on skin surfels, with
   the walk run per surfel instead of per pixel, plus a denoiser for direct light.
 
+## What N3b adds: skin reads its light from the cache
+
+- Every subsurface entry (skin surfel, skin mesh cell) also caches the light **leaving** it. Each frame
+  a random walk starts at the entry, wanders inside, and where it comes out the irradiance cache says
+  what light falls there; the entry keeps a moving average. A camera ray that hits skin reads this
+  instead of walking, so skin's cost moves from per pixel to per entry, and its noise is averaged over
+  frames in place on the skin.
+- **CPU, skin scene 64 px:** one frame's FLIP falls from 0.25 to 0.12 (gate 0.10); after 96 cache frames the
+  converged colour is within about 2% per channel of full path tracing (entries walk from a head-on
+  view, so view-dependent entry is approximated). The noise left in a frame is direct light on the
+  non-skin surfaces.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes

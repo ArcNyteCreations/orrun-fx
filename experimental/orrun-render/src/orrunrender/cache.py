@@ -33,6 +33,8 @@ class CacheData:
     tri_res square of which the cells with i + j < res cover the triangle; Gaussian g is entry g_base + g."""
     e: wp.array(dtype=wp.vec3)
     cnt: wp.array(dtype=float)
+    l: wp.array(dtype=wp.vec3)  # N3b: light leaving a subsurface entry (walk from it, cache at the exit)
+    lcnt: wp.array(dtype=float)
     tri_off: wp.array(dtype=int)
     tri_res: wp.array(dtype=int)
     g_base: int
@@ -124,6 +126,8 @@ class GluedCache:
         rep = np.repeat(np.arange(len(site_prim)), site_sides)
         side = np.concatenate([np.arange(s) for s in site_sides]) if len(site_sides) else np.zeros(0, int)
         self.n_threads = int(len(rep))
+        self.np_prim, self.np_cell, self.np_side = site_prim[rep], site_cell[rep], side
+        self.sss_threads = 0
         dev = device
         self.u_prim = wp.array(site_prim[rep].astype(np.int32), dtype=int, device=dev)
         self.u_cell = wp.array(site_cell[rep].astype(np.int32), dtype=int, device=dev)
@@ -131,6 +135,8 @@ class GluedCache:
         cd = CacheData()
         cd.e = wp.zeros(max(2 * self.n_entries, 2), dtype=wp.vec3, device=dev)
         cd.cnt = wp.zeros(max(2 * self.n_entries, 2), dtype=float, device=dev)
+        cd.l = wp.zeros(max(2 * self.n_entries, 2), dtype=wp.vec3, device=dev)
+        cd.lcnt = wp.zeros(max(2 * self.n_entries, 2), dtype=float, device=dev)
         cd.tri_off = wp.array((off if len(off) else np.zeros(1, np.int64)).astype(np.int32), dtype=int, device=dev)
         cd.tri_res = wp.array((res if len(res) else np.ones(1, np.int32)).astype(np.int32), dtype=int, device=dev)
         cd.g_base = n_tri_entries
@@ -138,9 +144,25 @@ class GluedCache:
         self.data = cd
         self.frames = 0
 
+    def set_subsurface(self, tri_sss: np.ndarray, g_sss: np.ndarray, device) -> None:
+        """Entries (outside face only) of subsurface surfaces, for the N3b walk update."""
+        p, side = self.np_prim, self.np_side
+        is_s = np.zeros(len(p), dtype=bool)
+        t = p >= 0
+        if len(tri_sss):
+            is_s[t] = tri_sss[p[t]]
+        if len(g_sss):
+            is_s[~t] = g_sss[-1 - p[~t]]
+        sel = np.nonzero(is_s & (side == 0))[0]
+        self.sss_threads = int(len(sel))
+        self.s_prim = wp.array(p[sel].astype(np.int32), dtype=int, device=device)
+        self.s_cell = wp.array(self.np_cell[sel].astype(np.int32), dtype=int, device=device)
+
     def reset(self) -> None:
         self.data.e.zero_()
         self.data.cnt.zero_()
+        self.data.l.zero_()
+        self.data.lcnt.zero_()
         self.frames = 0
 
 
@@ -148,6 +170,8 @@ def disabled(device) -> CacheData:
     cd = CacheData()
     cd.e = wp.zeros(2, dtype=wp.vec3, device=device)
     cd.cnt = wp.zeros(2, dtype=float, device=device)
+    cd.l = wp.zeros(2, dtype=wp.vec3, device=device)
+    cd.lcnt = wp.zeros(2, dtype=float, device=device)
     cd.tri_off = wp.zeros(1, dtype=int, device=device)
     cd.tri_res = wp.ones(1, dtype=int, device=device)
     cd.g_base = 0

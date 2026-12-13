@@ -1320,6 +1320,15 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 if wp.static(SSS):
                     if sss_w > 0.0:
                         if ub[2] < sss_w or force_sss == 1:
+                            # N3b: the cache knows what light leaves this bit of skin; no walk per pixel
+                            if wp.static(CACHE):
+                                cse = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                                if cse >= 0 and cache.lcnt[cse] > 0.0:
+                                    c = wp.cw_mul(beta, cache.l[cse])
+                                    radiance += c
+                                    if wp.static(PASSES):
+                                        deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                                    break
                             wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                             if wp.length_sq(wo) == 0.0:
                                 break
@@ -1916,6 +1925,109 @@ def cache_update_kernel(
     cache.cnt[idx] = cnt
 
 
+@wp.kernel
+def cache_sss_kernel(
+    mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
+    tri_mat: wp.array(dtype=int), mat_albedo: wp.array(dtype=wp.vec3),
+    gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+    g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
+    mat_sss_r: wp.array(dtype=wp.vec3), mat_sss_ior: wp.array(dtype=float), mat_sss_rough: wp.array(dtype=float),
+    g_sss_r: wp.array(dtype=wp.vec3), g_sss_ior: float, g_sss_rough: float,
+    mat_ska: wp.array(dtype=wp.vec4), mat_skb: wp.array(dtype=wp.vec3), g_ska: wp.array(dtype=wp.vec4),
+    g_skb: wp.array(dtype=wp.vec3), skin_ta: wp.array(dtype=wp.vec3), skin_tb: wp.array(dtype=wp.vec3),
+    cache: CacheData, s_prim: wp.array(dtype=int), s_cell: wp.array(dtype=int),
+    seed: int, walks: int, alpha_min: float,
+):
+    """N3b: the light leaving each subsurface entry. A walk starts at the entry (seen head-on), wanders
+    inside, and where it comes out the irradiance cache says what light falls there; the entry keeps a
+    moving average. Camera rays that hit skin then read this instead of walking per pixel."""
+    tid = wp.tid()
+    p = s_prim[tid]
+    x = wp.vec3(0.0)
+    n = wp.vec3(0.0, 0.0, 1.0)
+    kind = int(1)
+    prim = p
+    k = int(0)
+    albedo = wp.vec3(0.0)
+    rad = wp.vec3(1.0)
+    ior = float(1.4)
+    rough = float(1.0)
+    ska = wp.vec4(0.0)
+    skb = wp.vec3(0.0)
+    if p >= 0:
+        a = verts[tris[p, 0]]
+        b = verts[tris[p, 1]]
+        c = verts[tris[p, 2]]
+        res = cache.tri_res[p]
+        cell = s_cell[tid]
+        i = cell // res
+        j = cell - i * res
+        x = a + (b - a) * ((float(i) + 0.3333333) / float(res)) + (c - a) * ((float(j) + 0.3333333) / float(res))
+        n = wp.normalize(wp.cross(b - a, c - a))
+        k = cache.tri_off[p] + cell
+        mi = tri_mat[p]
+        albedo = mat_albedo[mi]
+        rad = mat_sss_r[mi]
+        ior = mat_sss_ior[mi]
+        rough = mat_sss_rough[mi]
+        ska = mat_ska[mi]
+        skb = mat_skb[mi]
+    else:
+        prim = -1 - p
+        kind = 2
+        rt = g_rt[prim]
+        x = g_pos[prim]
+        n = wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])
+        k = cache.g_base + prim
+        albedo = g_albedo[prim]
+        rad = g_sss_r[prim]
+        ior = g_sss_ior
+        rough = g_sss_rough
+        ska = g_ska[prim]
+        skb = g_skb[prim]
+    rng = wp.rand_init(seed, tid)
+    sig = wp.vec4(1.0 / rad[0], 1.0 / rad[1], 1.0 / rad[2], 1.0 / rad[0])
+    a4 = wp.vec4(vdh_alpha(albedo[0]), vdh_alpha(albedo[1]), vdh_alpha(albedo[2]), vdh_alpha(albedo[0]))
+    epi4 = wp.vec4(0.0)
+    if skb[2] > 0.0:  # biophysical skin, RGB preview (as the camera kernel)
+        c0 = skin_coef(SKIN_RGB_NM[0], ska, skb, skin_ta, skin_tb)
+        c1 = skin_coef(SKIN_RGB_NM[1], ska, skb, skin_ta, skin_tb)
+        c2 = skin_coef(SKIN_RGB_NM[2], ska, skb, skin_ta, skin_tb)
+        sig = wp.vec4(c0[1], c1[1], c2[1], c0[1])
+        a4 = wp.vec4(c0[2], c1[2], c2[2], c0[2])
+        epi4 = wp.vec4(c0[0], c1[0], c2[0], c0[0]) * skb[0]
+    lo = wp.vec3(0.0)
+    for _w in range(walks):
+        wo = sss_entry(n, n, ior, rough, wp.randf(rng), wp.randf(rng))
+        if wp.length_sq(wo) == 0.0:
+            continue
+        p_in = x - n * wp.min(RAY_EPS, 0.01 / max4(sig))
+        skip_in = int(-1)
+        if kind == 2:
+            p_in = x
+            skip_in = prim
+        t_in = exp4(-epi4 / wp.max(wp.abs(wp.dot(wo, n)), 0.2))
+        wk = sss_walk(mesh, gbvh, g_pos, g_rt, g_inv_s, g_op, g_surfel, p_in, n, wo, skip_in,
+                      sig, a4, wp.vec4(t_in[0], t_in[1], t_in[2], 0.0), wp.randi(rng))
+        if wk.ok == 0:
+            continue
+        t_out = exp4(-epi4 / wp.max(wp.abs(wp.dot(wk.d, wk.n)), 0.2))
+        ngx = wk.n
+        if wk.kind == 1:
+            ta = verts[tris[wk.prim, 0]]
+            ngx = wp.normalize(wp.cross(verts[tris[wk.prim, 1]] - ta, verts[tris[wk.prim, 2]] - ta))
+        cx = cache_entry(cache, wk.kind, wk.prim, wk.x, -wk.n, ngx, verts, tris, g_rt, g_surfel)
+        if cx >= 0:
+            bw = wp.vec3(wk.beta[0] * t_out[0], wk.beta[1] * t_out[1], wk.beta[2] * t_out[2])
+            lo += wp.cw_mul(bw, cache.e[cx]) * (1.0 / PI)
+    lo = lo / float(walks)
+    idx = 2 * k
+    cnt = cache.lcnt[idx] + 1.0
+    w = wp.max(1.0 / cnt, alpha_min)
+    cache.l[idx] = cache.l[idx] * (1.0 - w) + lo * w
+    cache.lcnt[idx] = cnt
+
+
 def _skin_arrays(skins, unit_scale: float) -> tuple[np.ndarray, np.ndarray]:
     """Per-material or per-Gaussian biophysical skin parameters for the kernels (zeros = not skin)."""
     a = np.zeros((max(len(skins), 1), 4), dtype=np.float32)
@@ -2156,6 +2268,11 @@ class Renderer:
             kw = {} if cache_cells is None else {"cells": int(cache_cells)}
             self.cache = GluedCache(verts, tris, self.lamp_base, self.n_gaussians, surfel, dev, **kw)
             self.cache_data = self.cache.data
+            if self.has_sss:
+                mat_s = (self.mat_sss.numpy() > 0) | (self.mat_skb.numpy()[:, 2] > 0)
+                tri_s = mat_s[mats[:self.lamp_base]] if self.lamp_base else np.zeros(0, bool)
+                g_s = (((g_sss > 0) | (gskb[:, 2] > 0)) & (surfel != 3))[:self.n_gaussians]
+                self.cache.set_subsurface(tri_s, g_s, dev)
         else:
             self.cache = None
             self.cache_data = cache_disabled(dev)
@@ -2288,6 +2405,14 @@ class Renderer:
                 self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
                 self.mat_pidx, self.g_mat, self.pmats, wp.vec3(*self.scene.environment), self.lamps,
                 c.data, c.u_prim, c.u_cell, c.u_side, int(c.frames if seed is None else seed) + 7919, int(rays),
+                float(ALPHA_MIN)])
+        if c.sss_threads:
+            wp.launch(cache_sss_kernel, dim=c.sss_threads, device=self.device, inputs=[
+                self.mesh.id, self.verts, self.tris, self.tri_mat, self.mat_albedo,
+                self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
+                self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
+                c.data, c.s_prim, c.s_cell, int(c.frames if seed is None else seed) + 104729, int(rays),
                 float(ALPHA_MIN)])
         wp.synchronize_device(self.device)
         c.frames += 1
