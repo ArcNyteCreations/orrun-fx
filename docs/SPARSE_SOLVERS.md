@@ -47,7 +47,7 @@ the 4090 gate runs listed in each PR.
 | SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
 | Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | Cloth PR |
 | Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
-| Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Per-sheet sleep, wake on contact | Metal PR |
+| Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Solver sleeps once every sheet is still; wakes when a collider comes near | done |
 | Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | Hair PR |
 | Muscle rods (splatchar MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | done |
 | Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
@@ -62,6 +62,16 @@ sits above that. `MuscleSimSettings(sleep=False)` turns it off.
 
 Gate (CPU, full body, 710 muscles, 7,810 knots, held pose): 181 ms a frame before, 0.008 ms asleep; the knots
 differ from a never-sleeping run by at most 0.45 mm (the jitter it stops).
+## Metal sheet sleeping
+
+`solvers/metal_shell.py`. When every vertex of every sheet has moved slower than 1 mm/s for 0.5 s the
+metal solver sleeps: `step` returns at once and the dents stay as they are. `set_colliders` wakes it when
+any collider moving faster than 1 mm/s will reach the sheets' bounds within two frames
+(`coupling.interfaces.moving_near`), so the sheet is awake before the hit, not after. A block falling from
+4 m leaves a plate asleep until it is close; the landing matches a never-sleeping run (block within 1 cm,
+fold within 20 %).
+
+Gate (CPU, 8 welded plates at 3 cm, still): 4,363 ms a frame before, 0.1 ms asleep.
 
 ## Rigid sleeping
 

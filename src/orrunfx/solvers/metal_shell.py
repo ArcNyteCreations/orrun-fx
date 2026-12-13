@@ -14,7 +14,7 @@ import math
 import numpy as np
 import warp as wp
 
-from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes
+from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, moving_near
 from ..destruction.crumple import SHEETS, CrumpleSheets, plate_mesh, sheet_material
 from ..scene.scene import MetalSheet, Scene
 
@@ -115,14 +115,42 @@ class MetalSheetSolver:
         self.core = CrumpleSheets(specs, device, floor_height(scene), scene.settings.gravity,
                                   iterations=self.iterations)
         self.frame_dt = 1.0 / scene.settings.fps
+        self.sleep_on = bool(getattr(scene.settings, "sleep", False))
+        self.asleep = False
+        self._quiet = 0.0
+        self.frames_asleep = 0
+
+    SLEEP_SPEED = 1.0e-3  # m/s: every vertex slower than this counts as still
+    QUIET_TIME = 0.5  # s
+
+    def end_frame(self, frame_dt: float) -> None:
+        """Once a frame (host): when every sheet has been still for QUIET_TIME the solver sleeps and its steps
+        cost nothing; a moving collider wakes it at the next handover (docs/SPARSE_SOLVERS.md)."""
+        if not self.sleep_on or not self.core.count:
+            return
+        if self.asleep:
+            self.frames_asleep += 1
+            return
+        v = self.core.v.numpy()
+        self._quiet = self._quiet + frame_dt if np.linalg.norm(v, axis=1).max() < self.SLEEP_SPEED else 0.0
+        if self._quiet >= self.QUIET_TIME:
+            self.asleep = True
+            self.core.v.zero_()
+            x = self.core.positions()
+            self._bounds = (x.min(0), x.max(0))
 
     def reset(self) -> None:
+        self.asleep = False
+        self._quiet = 0.0
+        self.frames_asleep = 0
         self.core.reset()
         self._sources.clear()
         self._order.clear()
         self._read_at = -1
 
     def step(self, dt: float) -> None:
+        if self.asleep:
+            return  # nothing moves; the last reactions stand (reaction_forces reads per step count)
         self.core.step(dt)
 
     def graph_safe(self) -> bool:
@@ -134,6 +162,9 @@ class MetalSheetSolver:
         if source not in self._order:
             self._order.append(source)
         self._sources[source] = colliders
+        if self.asleep and moving_near(colliders, self._bounds, self.SLEEP_SPEED, 2.0 * self.frame_dt):
+            self.asleep = False  # something moving is about to reach a sheet: solve again from this handover on
+            self._quiet = 0.0
         cols = [self._sources[s] for s in self._order]
         if len(cols) == 1:
             self.core.set_boxes(cols[0])
@@ -189,8 +220,11 @@ class MetalSheetSolver:
         return self.core.triangles(name)
 
     def stats(self) -> dict:
-        return {"sheets": {m.name: self.core.dent(m.name) for m in self.sheets},
-                "welds_broken": self.core.welds_broken()}
+        out = {"sheets": {m.name: self.core.dent(m.name) for m in self.sheets},
+               "welds_broken": self.core.welds_broken()}
+        if self.sleep_on:
+            out["sleep"] = {"asleep": self.asleep, "frames_asleep": self.frames_asleep}
+        return out
 
     def state_arrays(self) -> list:
         return [self.core.x, self.core.v] if self.core.count else []

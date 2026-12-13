@@ -140,3 +140,20 @@ def hull_planes(points) -> list[tuple[float, float, float, float]]:
             continue
         out.append((float(n0), float(n1), float(n2), float(-off)))
     return out
+
+
+def moving_near(cols: BoxColliders, bounds, speed: float, ahead: float) -> bool:
+    """Whether any collider moving faster than ``speed`` could reach the box ``bounds`` (lo, hi) within ``ahead``
+    seconds: its centre lies within its bounding radius plus that much travel of the box."""
+    import numpy as np
+
+    v = cols.velocity.numpy()
+    sp = np.linalg.norm(v[:, :3], axis=1)
+    fast = sp > speed
+    if not fast.any():
+        return False
+    c = cols.transform.numpy()[fast, :3]
+    reach = np.linalg.norm(cols.half_extents.numpy()[fast], axis=1) * 2.0 + sp[fast] * ahead + 0.05
+    lo, hi = bounds
+    d = np.linalg.norm(np.maximum(0.0, np.maximum(lo - c, c - hi)), axis=1)
+    return bool((d < reach).any())
