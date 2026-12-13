@@ -191,12 +191,15 @@ def _hull_push(p: wp.vec3, xf: wp.transform, planes: wp.array[wp.vec4], pr: wp.v
     return wp.quat_rotate(wp.transform_get_rotation(xf), nl * (-depth))
 
 
+SEPARATE_SPEED = wp.constant(0.5)  # m/s: how fast a sheet point may leave a solid it was found inside
+
+
 @wp.kernel
 def _collide(x: wp.array[wp.vec3], x_prev: wp.array[wp.vec3], inv_m: wp.array[float], origin: wp.vec3, floor: float,
              pad: float,
              mu: float, n_box: int, box_q: wp.array[wp.transform], planes: wp.array[wp.vec4], prange: wp.array[wp.vec2i],
              box_qd: wp.array[wp.spatial_vector], dt: float, acc_f: wp.array[wp.vec3], acc_t: wp.array[wp.vec3],
-             ignore: wp.array[wp.vec2i]):
+             ignore: wp.array[wp.vec2i], j_sub: wp.array[wp.vec3], capped: int):
     i = wp.tid()
     if inv_m[i] == 0.0:
         return
@@ -224,6 +227,13 @@ def _collide(x: wp.array[wp.vec3], x_prev: wp.array[wp.vec3], inv_m: wp.array[fl
             # move with the box's surface (friction) and out of it
             r = p + origin - wp.transform_get_translation(box_q[k])
             vb = wp.spatial_top(box_qd[k]) + wp.cross(wp.spatial_bottom(box_qd[k]), r)
+            # never push faster than the solid comes on, plus a slow separation: a solid handed over a little
+            # deeper than the sheet saw it (its own solver moved it on before feeling the sheet) would otherwise
+            # fire the touching points off at depth / dt, metres per second from a millimetre
+            cap = wp.max(wp.dot(vb, n), 0.0) * dt + SEPARATE_SPEED * dt
+            if capped != 0 and pl > cap:
+                push = n * cap
+                pl = cap
             rel = (p - x_prev[i]) - vb * dt
             rt = rel - wp.dot(rel, n) * n
             rtl = wp.length(rt)
@@ -236,7 +246,49 @@ def _collide(x: wp.array[wp.vec3], x_prev: wp.array[wp.vec3], inv_m: wp.array[fl
             fb = -dp / (inv_m[i] * dt * dt)
             wp.atomic_add(acc_f, k, fb)
             wp.atomic_add(acc_t, k, wp.cross(r, fb))
+            wp.atomic_add(j_sub, k, fb * dt)
     x[i] = p
+
+
+@wp.kernel
+def _advance_boxes(q: wp.array[wp.transform], qd: wp.array[wp.spatial_vector], inv_mass: wp.array[float],
+                   j_sub: wp.array[wp.vec3], dt: float, dv: wp.array[wp.vec3], dx: wp.array[wp.vec3]):
+    """Solids touching a sheet move on inside the sheet's small steps and feel each step's push at once, so
+    momentum is traded every step instead of once per sync step (lagged contact against a stiff sheet fed
+    energy in: a box hitting at 4 m/s left at 8.9 m/s). Their real state comes back from their own solver at
+    every sync step; only the push is handed over."""
+    k = wp.tid()
+    kick = j_sub[k] * inv_mass[k]
+    v = wp.spatial_top(qd[k]) + kick
+    qd[k] = wp.spatial_vector(v, wp.spatial_bottom(qd[k]))
+    t = q[k]
+    q[k] = wp.transform(wp.transform_get_translation(t) + v * dt, wp.transform_get_rotation(t))
+    j_sub[k] = wp.vec3(0.0)
+    # how far the sheets' pushes moved it off the path its own solver will report next sync step
+    dv[k] = dv[k] + kick
+    dx[k] = dx[k] + dv[k] * dt
+
+
+@wp.kernel
+def _catch_up(q: wp.array[wp.transform], qd: wp.array[wp.spatial_vector], dv: wp.array[wp.vec3],
+              dx: wp.array[wp.vec3], dv_last: wp.array[wp.vec3], off: wp.array[wp.vec3], half_dt: float):
+    """The solid's own solver feels the sheets' pushes one sync step late: add back what it has not felt yet,
+    so the sheets don't meet the solid where it would have been without them.
+
+    Its solver spreads each handed-back push over a whole sync step as a steady force, so it ends that step
+    half a step's worth of the push short in position, for good; that shortfall is kept while the contact
+    lasts and dropped once the solid has left the sheets (nothing then sees it)."""
+    k = wp.tid()
+    if wp.length(dv[k]) == 0.0 and wp.length(dv_last[k]) == 0.0:
+        off[k] = wp.vec3(0.0)
+    else:
+        off[k] = off[k] + dv_last[k] * half_dt
+    qd[k] = wp.spatial_vector(wp.spatial_top(qd[k]) + dv[k], wp.spatial_bottom(qd[k]))
+    t = q[k]
+    q[k] = wp.transform(wp.transform_get_translation(t) + dx[k] + off[k], wp.transform_get_rotation(t))
+    dv_last[k] = dv[k]
+    dv[k] = wp.vec3(0.0)
+    dx[k] = wp.vec3(0.0)
 
 
 @wp.kernel
@@ -370,11 +422,12 @@ class CrumpleSheets:
     """All metal sheets of one solver, on the device."""
 
     def __init__(self, sheets: list[dict], device: str, floor_z: float, gravity, stretch_yield: float = 0.0,
-                 iterations: int = 12, friction: float = 0.4, damping: float = 0.0):
+                 iterations: int = 12, friction: float = 0.4, damping: float = 0.0, sub_coupled: bool = False):
         """``sheets``: dicts with name, vertices (world, (n, 3)), faces, thickness, material (SheetMaterial),
         welds (vertex ids held to the world), weld_strength (N/m; 0 = never lets go), velocity."""
         self.device = device
         self.iterations = iterations
+        self.sub_coupled = bool(sub_coupled)  # move touching solids within the small steps (mesh sheets)
         self.floor = float(floor_z)
         self.g = wp.vec3(*[float(v) for v in gravity])
         self.friction = float(friction)
@@ -518,6 +571,26 @@ class CrumpleSheets:
             self.acc_f = wp.zeros(n, dtype=wp.vec3, device=dev)
             self.acc_t = wp.zeros(n, dtype=wp.vec3, device=dev)
             self.acc_steps = 0
+        self.j_sub = wp.zeros(n, dtype=wp.vec3, device=dev)
+        # the boxes as the sheets see them during this sync step (moved on by their pushes; see _advance_boxes)
+        self.box_q = wp.clone(self.box_q)
+        self.box_qd = wp.clone(self.box_qd)
+        if getattr(self, "box_dv", None) is None or self.box_dv.shape[0] != n:
+            self.box_dv = wp.zeros(n, dtype=wp.vec3, device=dev)
+            self.box_dx = wp.zeros(n, dtype=wp.vec3, device=dev)
+            self.box_dv_last = wp.zeros(n, dtype=wp.vec3, device=dev)
+            self.box_off = wp.zeros(n, dtype=wp.vec3, device=dev)
+        elif self.n_box and self.sub_coupled:
+            wp.launch(_catch_up, self.n_box, [self.box_q, self.box_qd, self.box_dv, self.box_dx, self.box_dv_last,
+                                              self.box_off, 0.5 * self._sync_time], device=dev)
+        self._sync_time = 0.0  # length of the sync step the sheets are about to take
+        mass = None if colliders is None or colliders.count == 0 else colliders.mass
+        if mass is not None and self.sub_coupled:
+            m = mass.numpy()[: self.n_box]
+            self.box_inv_mass = wp.array(np.where(m > 0, 1.0 / np.maximum(m, 1e-12), 0.0).astype(np.float32),
+                                         dtype=float, device=dev)
+        else:
+            self.box_inv_mass = wp.zeros(n, dtype=float, device=dev)
 
     def reset(self) -> None:
         self.x.assign(self._x0.astype(np.float32))
@@ -564,8 +637,12 @@ class CrumpleSheets:
         wp.launch(_collide, self.count, [self.x, self.x_prev, self.inv_m, origin,
                                          self.floor_local, pad, self.friction, self.n_box,
                                          self.box_q, self.planes, self.prange, self.box_qd, dt, self.acc_f, self.acc_t,
-                                         self.ignore],
+                                         self.ignore, self.j_sub, int(self.sub_coupled)],
                    device=d)
+        if self.n_box:
+            wp.launch(_advance_boxes, self.n_box, [self.box_q, self.box_qd, self.box_inv_mass, self.j_sub, dt,
+                                                    self.box_dv, self.box_dx],
+                      device=d)
         if len(self.quads):
             wp.launch(_yield_bend, len(self.quads), [self.quad, self.rest_ang, self.theta_y, self.x, self.b_plastic,
                                                      self.b_work, self.moment_y], device=d)
@@ -575,6 +652,7 @@ class CrumpleSheets:
                                           math.exp(-self.damping * dt)], device=d)
         self.step_count += 1
         self.acc_steps += 1
+        self._sync_time = getattr(self, "_sync_time", 0.0) + dt
 
     # -- reading --------------------------------------------------------------------------------------------
     def positions(self, name: str | None = None) -> np.ndarray:

@@ -51,3 +51,29 @@ def test_a_blade_through_its_wooden_grip_stays_put():
     e.step(2)
     moved = np.linalg.norm(e.sim.solvers["metal"].positions("sword_steel") - P, axis=1).max()
     assert moved < 0.002, moved
+
+
+def test_a_solid_bounces_off_a_steel_shell_without_gaining_speed():
+    """A 1.8 kg block hits a 3 mm steel plate (a mesh shell, edges welded) at 4 m/s. The block moves inside
+    the shell's small steps, so it may leave slower than it came, never faster. With the reaction handed
+    over once per sync step it left at 8.9 m/s, then 22 m/s once the shell was stiff enough."""
+    from orrunfx.destruction.crumple import plate_mesh
+    from orrunfx.scene.scene import MetalSheet
+
+    v, f = plate_mesh(0.6, 0.6, 0.04)
+    v = v[:, [0, 2, 1]]  # plate upright, facing y
+    edge = np.nonzero((np.abs(v[:, 0]) > 0.26) | (np.abs(v[:, 2]) > 0.26))[0]
+    e = Engine()
+    e.scene.add(MetalSheet(name="plate", position=(0, 0, 1.0), shape="mesh", points=tuple(map(tuple, v.tolist())),
+                           triangles=tuple(map(tuple, f.tolist())), weld_points=tuple(int(i) for i in edge),
+                           thickness=0.003, material="steel", welded="none"))
+    e.create_object("rigid_box", "block", position=[0, 0.1, 1.0], half_extents=[0.05, 0.03, 0.05], density=3000.0,
+                    velocity=[0, -4.0, 0])
+    ys = []
+    for _ in range(3):
+        e.step(1)
+        ys.append(float(e.sim.solvers["rigid"].body_transforms()[0, 1]))
+    out = (ys[2] - ys[1]) * e.scene.settings.fps
+    assert 0.5 < out < 4.2, ys  # bounced back, and no faster than it came
+    x = e.sim.solvers["metal"].positions("plate")
+    assert np.isfinite(x).all() and x[:, 1].min() > -0.02, x[:, 1].min()

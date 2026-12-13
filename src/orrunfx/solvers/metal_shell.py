@@ -141,7 +141,8 @@ class MetalSheetSolver:
                           "material": sheet_material(m.material), "welds": welds, "weld_strength": m.weld_strength,
                           "weld_spacing": m.resolution, "velocity": m.velocity})
         self.core = CrumpleSheets(specs, device, floor_height(scene), scene.settings.gravity,
-                                  iterations=self.iterations)
+                                  iterations=self.iterations,
+                                  sub_coupled=any(m.shape == "mesh" for m in self.sheets))
         self.frame_dt = 1.0 / scene.settings.fps
 
     def reset(self) -> None:
