@@ -195,8 +195,9 @@ Cycles' Principled Hair (Huang) on the same curves.
   Radiance follows Cycles exactly: sphere lamps P / (4 pi r^2 pi), area lamps P / (area pi) from the front
   only, the sun E / (pi sin^2(angle/2)).
 - **How:** point, spot and area lamps become emissive meshes in a BVH of their own, so a ray picks up their
-  light where it crosses one and goes on. As in Cycles, lamps never block rays or cast shadows, and the
-  scene's own emissive meshes still do. A spot multiplies its light by Cycles' smoothstep cone. The sun is
+  light where it crosses one and goes on. As in Cycles, lamps never block rays or cast shadows and
+  camera rays don't see them (reflections do), while the scene's own emissive meshes still do. Scenes
+  without lamps compile without the lamp code (`wp.static`), so they don't pay for it. A spot multiplies its light by Cycles' smoothstep cone. The sun is
   a cone of directions that next-event estimation samples directly (MIS with BSDF rays that reach it).
 - **Gates:** floor irradiance under each lamp matches the closed form (`tests/test_lamps.py`). The `lamps`
   bench scene has a spot, a rectangle, an ellipse, a point and a sun around metal and plastic balls. On
