@@ -47,10 +47,16 @@ class Skeleton:
         return joint_paths(self.joints, self.parents)
 
     def rest_local(self) -> np.ndarray:
-        """Parent-relative rest transforms (UsdSkel restTransforms)."""
+        """Parent-relative rest transforms (UsdSkel restTransforms). Kept while ``bind`` and ``parents`` stay
+        the same (every posed frame asks for them)."""
+        key = (self.bind.tobytes(), tuple(self.parents))
+        memo = self.__dict__.get("_rest_local_memo")
+        if memo is not None and memo[0] == key:
+            return memo[1].copy()
         out = np.empty_like(self.bind)
         for i, p in enumerate(self.parents):
             out[i] = self.bind[i] if p < 0 else np.linalg.inv(self.bind[p]) @ self.bind[i]
+        self.__dict__["_rest_local_memo"] = (key, out.copy())
         return out
 
 

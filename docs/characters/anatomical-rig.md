@@ -673,6 +673,16 @@ core/liveflesh.py, splatchar/rig/drag_gate.py):
   on the full human; `test_drag_update_gate_on_cuda` runs it on the 4090 pod (warns over 16 ms). CPU here: IK 7 ms,
   reach 1.7 ms, flesh 43 ms (full human, 127 joints). Drawing is the viewport's cost and is not in it.
 
+**Drag speed (after A7 part 4)**: the 4090 run of part 4 took 20.4 ms per update (IK 7.6, reach 2.7, flesh
+10.1). Most of the IK and reach time was the full limit check (about 1,900 structures on the human) done three
+times per update: at the start of the solve, at its end and again for the reach colours. `JointLimits` now keeps
+the values of its last 4 single poses and, for a pose near a kept one, recomputes only the columns whose
+structures span a joint that turned (a drag step turns a few joints, so about 100 of 1,900). The values are
+mathematically the same; the drag's poses are bit for bit the same as before. `margin` (reach) is vectorised and
+the solve reuses each step's goal errors. The flesh's Python share lost the per-frame rest transforms (kept on the
+`Skeleton`) and the 700 muscle states (built only when read). CPU, full human: IK 7.1 -> 3.4 ms, reach 1.8 ->
+0.4 ms, flesh 45 -> 42 ms. Compiled code was not needed: the cost was repeated work, not slow maths.
+
 Still open: drawing time of the posed body during a drag on a real GPU (the 16 ms gate counts the draw too),
 breakdown and hold marks, selection sets, tangent handles and an Euler filter in Curves.
 

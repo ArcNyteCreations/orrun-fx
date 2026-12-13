@@ -304,8 +304,9 @@ class RigControls:
 
         lim = self.lim
         _, t = lim.world(np.asarray(self.q, float)[None])
+        parents = set(self.turns.values())
         self.positions = {n: t[0, i] + self.offset for i, n in enumerate(lim.sk.joints) if n in self.turns or
-                          any(n == p for p in self.turns.values())}  # fmt: skip
+                          n in parents}  # fmt: skip
         r = control.reach(lim, self.q)
         # room left counts only what the pose used up: a joint no tighter than at rest shows full room
         self.margin = {j: v["margin"] for j, v in r.items()}  # the true room left, for the hint line

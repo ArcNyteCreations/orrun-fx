@@ -82,6 +82,58 @@ def test_kernels_match_the_numpy_reference():
         JointLimits(ch, engine="nope")
 
 
+@pytest.mark.parametrize("body", ["centaur", "heavy biped"])
+def test_kept_poses_give_the_same_values_and_margins(body):
+    """One pose's values are kept and a nearby pose recomputes only the columns of the joints that turned
+    (a drag step): the result matches a fresh full evaluation (soft tissue included), and ``margin``
+    (vectorised) matches the plain per-column loop it replaced."""
+    import copy
+    import pickle
+
+    if body == "centaur":
+        ch = _plan("centaur").character
+    else:
+        from splatchar.rig.body_build import apply_build
+
+        ch = apply_build(_plan("biped").character, 1.0, 0.0)
+    lim = JointLimits(ch, soft_tissue=body != "centaur")
+    ref = JointLimits(ch, soft_tissue=body != "centaur")
+    assert (lim.soft is not None) == (body != "centaur")
+
+    def fresh(q):  # every column, never from kept poses
+        base = np.array(ref._kernels.values(q[None])[0])
+        return base if ref.soft is None else np.r_[base, ref.soft.values(q[None])[0]]
+
+    rng = np.random.default_rng(3)
+    q = np.zeros(lim.D)
+    first = lim.values(q)
+    first[:] = 7.0  # callers get copies: changing one never changes what is kept
+    assert np.abs(lim.values(q) - fresh(q)).max() < 1e-12
+    names, spans = lim.names, lim.spans()
+    for step in range(12):
+        k = rng.choice(lim.D, size=1 + step % 3, replace=False)
+        q = q.copy()
+        q[k] = rng.uniform(lim.range_lo[k], lim.range_hi[k])
+        full = fresh(q)
+        assert np.abs(lim.values(q) - full).max() < 1e-9
+        m = lim.margin(q)
+        per: dict = {}
+        for c, (val, sp) in enumerate(zip(full, spans, strict=True)):
+            for j in sp:
+                name = ch.skeleton.joints[j]
+                if name not in per or 1 - val < per[name][0]:
+                    per[name] = (float(1 - val), names[c])
+        assert list(m["joints"]) == list(per)
+        for j, (marg, cause) in per.items():
+            assert abs(m["joints"][j][0] - marg) < 1e-9
+            assert m["joints"][j][1] == cause or abs(marg - (1 - full[names.index(m["joints"][j][1])])) < 1e-9
+    assert bool(lim.allowed(q)) == bool((fresh(q) <= 1 + 1e-6).all())
+    plain = JointLimits(ch, engine="numpy", soft_tissue=body != "centaur")  # (Warp arrays never pickled)
+    plain.values(q)
+    for twin in (copy.deepcopy(plain), pickle.loads(pickle.dumps(plain))):  # kept values and the lock stay home
+        assert np.abs(twin.values(q) - fresh(q)).max() < 1e-9
+
+
 def test_project_always_lands_inside_and_keeps_allowed_poses():
     lim = _limits("centaur")
     rng = np.random.default_rng(2)
