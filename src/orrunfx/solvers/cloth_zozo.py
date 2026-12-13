@@ -45,11 +45,16 @@ import numpy as np
 
 from ..cloth import materials as mats
 from ..cloth.hardware import volume as hardware_volume
+from ..cloth.pattern import check_path
 from ..cloth.stitching import seam_rest
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import build_garment, euler_matrix, folded_rest, lay_strap, place, strap_length, strip_mesh
-from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, MeshCollider, Scene, Strap
+from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, MeshCollider, Scene, Snap, Strap
 
+DRAG_PREFIX = "__drag_"  # drag handles: ghost hardware moved along an attachment's path
+DRAG_HANDLE = 0.003  # half size of a drag handle [m]
+DRAG_PARK = 0.05  # a handle waits this far above its path's first point until the path starts [m]
+DRAG_HARD = 2.0e4  # N/m: how firmly a drag with no stiffness given holds the cloth to its handle
 BEND_SCALE = 1.2e5  # ZOZO "bend" per (N m of rigidity / kg m^-2 of areal density)
 # ZOZO young-mod (per density) for hardware solids. Stiff enough to read as rigid under strap loads
 # (steel: E = 2.4e8 Pa), and not stiffer: from about 1e5 ZOZO's Newton solve under-converges and the
@@ -437,6 +442,21 @@ class ZozoClothSolver:
                 )
             self.colliders[o.name] = o
         self.hardware = [h for h in scene.hardware if h.solver == self.name]
+        # drags: a ghost handle moved along each path and a snap that takes hold of the cloth when it starts
+        self._drags: dict[str, Attachment] = {}
+        drag_snaps = []
+        for i, a in enumerate(x for x in scene.attachments if x.path is not None):
+            path = check_path(a.path, a.release, f"attachment {a.object} {a.where}")
+            if a.target != "world":
+                raise ValueError(f"attachment {a.object} {a.where}: a path pulls to world positions; its target must be 'world'")
+            name = f"{DRAG_PREFIX}{i}"
+            start = path[0, 1:] + np.array([0.0, 0.0, DRAG_PARK])  # parked off the cloth until the path starts
+            keys = [Keyframe(float(t), (float(x), float(y), float(z))) for t, x, y, z in path]
+            self.hardware.append(Hardware(name, tuple(start.tolist()), (DRAG_HANDLE,) * 3, fixed=True, keys=keys,
+                                          material="steel", solver=self.name))  # fmt: skip
+            drag_snaps.append(Snap(name, a.object, a.where, name, engage_time=float(path[0, 0]), release_time=a.release,
+                                   stiffness=float(a.stiffness) if a.stiffness is not None else DRAG_HARD))  # fmt: skip
+            self._drags[name] = a
         # mesh bodies (character proxies): read once, posed at every time code of their shot
         self.bodies = {m.name: body_frames(m) for m in scene.mesh_colliders if m.solver == self.name}
         if "character" in sources:  # characters' simulated skin, the whole shot ahead (rule character -> cloth)
@@ -447,7 +467,7 @@ class ZozoClothSolver:
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order
         self.attachment_records: list[tuple] = []
-        self.snaps = [sn for sn in scene.snaps if sn.solver == self.name]
+        self.snaps = [sn for sn in scene.snaps if sn.solver == self.name] + drag_snaps
         self._snap_events: dict[str, tuple[float, np.ndarray]] = {}  # snap -> (time it engaged, its triangle then)
         self._snap_missed: set[str] = set()  # released before ever engaging
         self._start_session()
@@ -508,6 +528,8 @@ class ZozoClothSolver:
             o = zs.add(h.name)
             o.param.set("density", float(h.density or m.density)).set("young-mod", HARDWARE_STIFFNESS)
             o.param.set("poiss-rat", 0.3).set("friction", float(m.friction))
+            if h.name.startswith(DRAG_PREFIX):  # a drag handle is a point to pull to, not a thing: nothing touches it
+                o.param.set("allow-inter-object-intersection", 1.0)
             if not path:
                 o.mat4x4(mat)
             if any(h.velocity):
@@ -536,7 +558,7 @@ class ZozoClothSolver:
                 n_total += self._add_strap(app, zs, s, n_total)
 
         for a in scene.attachments:
-            if a.object in self.objects and self.objects[a.object]["kind"] in ("garment", "strap"):
+            if a.path is None and a.object in self.objects and self.objects[a.object]["kind"] in ("garment", "strap"):
                 self._attach(zs, a, sew_time)
 
         self._anims: list[tuple[object, str, list[tuple[float, float]]]] = []  # (ZOZO object, key, (time, value) keys)
@@ -884,13 +906,24 @@ class ZozoClothSolver:
         return ClothSolver.select(self, obj, where, length)
 
     def _attach(self, zs, a: Attachment, sew_time: float = 0.0) -> None:
+        if a.release is not None and a.release <= 0:
+            raise ValueError(f"attachment {a.object} {a.where}: release must be after 0 s")
+        pins_before = len(self.attachment_records)
+        self._attach_now(zs, a, sew_time)
+        if a.release is not None:
+            kind = self.attachment_records[pins_before][0] if len(self.attachment_records) > pins_before else ""
+            if kind == "hardware":
+                raise ValueError(f"attachment {a.object} {a.where}: a tie to hardware cannot let go on ZOZO; use a Snap with release_time")
+            self._last_pin.unpin(float(a.release))
+
+    def _attach_now(self, zs, a: Attachment, sew_time: float = 0.0) -> None:
         o = self.objects[a.object]
         ids = self.select(a.object, a.where, a.length)
         local_ids = [i - o["start"] for i in ids]
         zo = self._zobj[a.object]
         x = zo.vertex(True)[local_ids]
         if a.target == "world":
-            pin = zo.pin(local_ids)
+            pin = self._last_pin = zo.pin(local_ids)
             if a.stiffness is not None:
                 pin.pull(float(a.stiffness))
             self.attachment_records.append(("world", ids, x.copy(), a.object, local_ids))
@@ -903,7 +936,7 @@ class ZozoClothSolver:
             w = 1.0 / np.maximum(dist, 1e-6)
             w /= w.sum(axis=1, keepdims=True)
             offset = x - np.einsum("nk,nkd->nd", w, frames[0][ind])
-            pin = zo.pin(local_ids)
+            pin = self._last_pin = zo.pin(local_ids)
             if a.stiffness is not None:
                 pin.pull(float(a.stiffness))
             shift = np.asarray(zo.position, float) - x[0] if len(local_ids) == 1 else 0.0
@@ -914,7 +947,7 @@ class ZozoClothSolver:
             box = self.colliders[a.target]
             m = self._pose_matrix(box, 0.0)
             local = (x - m[:3, 3]) @ m[:3, :3]
-            pin = zo.pin(local_ids)
+            pin = self._last_pin = zo.pin(local_ids)
             if a.stiffness is not None:
                 pin.pull(float(a.stiffness))
             shift = np.asarray(zo.position, float) - x[0] if len(local_ids) == 1 else None
@@ -1277,7 +1310,7 @@ class ZozoClothSolver:
         return a * (1 - s) + b * s
 
     def hardware_names(self) -> list[str]:
-        return [h.name for h in self.hardware]
+        return [h.name for h in self.hardware if not h.name.startswith(DRAG_PREFIX)]
 
     def hardware_transform(self, name: str) -> np.ndarray:
         """(x, y, z, qx, qy, qz, qw) of a hardware piece, best fit to its (nearly rigid) solid."""

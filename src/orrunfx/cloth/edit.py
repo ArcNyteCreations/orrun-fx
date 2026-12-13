@@ -606,7 +606,7 @@ def transform_panel(garment, panel: str, matrix, about=(0.0, 0.0), offset=(0.0, 
     if p.holes:
         p.holes = [(*tr(u, v), d) for u, v, d in p.holes]
     if p.folds:
-        p.folds = [(*tr(u0, v0), *tr(u1, v1), a) for u0, v0, u1, v1, a in p.folds]
+        p.folds = [(*tr(f[0], f[1]), *tr(f[2], f[3]), *f[4:]) for f in p.folds]
     if getattr(p, "inner_darts", None):
         p.inner_darts = [(*tr(r[0], r[1]), *r[2:]) for r in p.inner_darts]
     _set_curves(p, rows)

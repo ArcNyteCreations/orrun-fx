@@ -316,6 +316,27 @@ its own rest length (`stitching.seam_rest`, the contact gap for ordinary seams),
 to the gap. On VBD a seam left at the default stiffness takes its stitch style's (wire sews stiffer); ZOZO has one
 stitch stiffness per garment. Tests: `tests/cloth/test_stitching.py`, `tests/cloth/test_lacing.py`.
 
+### Points inside a panel, pins that let go, drags
+
+Wherever a garment point "panel:edge:k" is accepted (`Attachment.where`, `Tack.a`/`b`, `Snap.a_where`/`b_where`),
+"panel@u,v" names a point inside the panel instead, in pattern metres as cut (e.g. "front@0.12,0.30"). It is the
+panel's mesh vertex nearest that point (within half the resolution); a point off the panel is refused.
+`cloth.pattern.resolve_point(gm, panels, ref)` gives the vertex.
+
+`Attachment.release` lets a pin go at that time (ZOZO unpins it; VBD switches the attachment off). A tie to
+hardware cannot let go on ZOZO: use a `Snap` with `release_time`. `Attachment.path` is a drag: a list of
+`(t, x, y, z)` world positions the pinned point is drawn to, free before the first key, linear between keys,
+held at the last until `release`. With no stiffness it follows firmly. On VBD a kinematic handle moves along the
+path and the attachment switches on when the path starts. On ZOZO, which cannot add a constraint to a running
+simulation, the drag is a ghost handle (keyed hardware nothing collides with) and a timed snap from the cloth to
+it, found and replayed like any snap. The engine command `drag(object, where, points, stiffness, release)` adds
+one from the current frame and simulates the run again up to that frame with it in. Tests:
+`tests/cloth/test_pins_drag.py`.
+
+Fold lines (`Panel.folds`) take an optional sixth value, the angle at the line's end: the fold angle then runs
+from the first to the second along the line. Such a crease is not developable, so the flat parts beside it rest
+slightly bent too.
+
 ## The 2D pattern window
 
 The **Cloth** workspace (Ctrl+7) puts a garment's flat pattern beside the 3D view, the way a pattern maker works.
