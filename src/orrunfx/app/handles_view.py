@@ -101,8 +101,12 @@ class Gizmo:
             lo, hi = np.asarray(d["lo"], float), np.asarray(d["hi"], float)
             from .geo_overlay import BOX_EDGES
 
-            out.append(Shape("", "handle.box", lines=BOX_EDGES * (hi - lo) / 2 + (hi + lo) / 2, width=1.5,
-                             alpha=0.85))
+            if "axes" in d:  # a box turned with its node: edges along the node's own axes
+                R = np.asarray(d["axes"], float).T
+                edges = (BOX_EDGES * np.asarray(d["half"], float)) @ R.T + o
+            else:
+                edges = BOX_EDGES * (hi - lo) / 2 + (hi + lo) / 2
+            out.append(Shape("", "handle.box", lines=edges, width=1.5, alpha=0.85))
             for f, c in d["faces"].items():
                 out.append(Shape(f, AXIS_TOKENS[H.AXES.index(f[1])], dots=np.array([c])))
             out.append(Shape("center", "handle.center", dots=np.array([o]), dot=DOT_W * 1.2))
@@ -123,6 +127,9 @@ class Gizmo:
         elif k == "vector":
             tip = np.asarray(d["tip"], float)
             out.append(Shape("tip", "handle.box", lines=np.array([o, tip]), dots=np.array([tip])))
+        elif k == "length":  # a dot on a line along one of the node's own axes
+            tip = np.asarray(d["tip"], float)
+            out.append(Shape("tip", "handle.box", lines=np.array([o, tip]), dots=np.array([tip]), width=1.5))
         for s in out:
             if s.part and s.part == self.hot:
                 s.token, s.alpha = "handle.hot", 1.0
@@ -235,7 +242,10 @@ class Drag:
         if k == "move" and p in PLANE_AXIS:
             return "plane", o, eye[PLANE_AXIS[p]]
         if k == "box" and p in H.FACES:
-            return "line", np.asarray(d["faces"][p], float), eye[H.AXES.index(p[1])]
+            axis = np.asarray(d["axes"][H.AXES.index(p[1])], float) if "axes" in d else eye[H.AXES.index(p[1])]
+            return "line", np.asarray(d["faces"][p], float), axis
+        if k == "length":
+            return "line", np.asarray(d["tip"], float), np.asarray(d["axis"], float)
         if k == "rotate":
             return "plane", o, np.asarray(d["axes"][p], float)
         if k == "vector":
@@ -292,6 +302,15 @@ class Drag:
             return {"to": hit.tolist()}
         if k == "vector":
             return {"to": snap(hit, SNAP_STEP) if snapping else hit.tolist()}
+        if snapping and k == "length":  # the value lands on whole grid steps
+            ax = np.asarray(d["axis"], float)
+            t = float((hit - o) @ ax)
+            return {"to": (o + ax * snap(t, SNAP_STEP)).tolist()}
+        if snapping and k == "box" and p in H.FACES and "axes" in d:  # a turned box: snap along its own axis
+            ax = np.asarray(d["axes"][H.AXES.index(p[1])], float)
+            c = np.asarray(d["origin"], float)
+            t = float((hit - c) @ ax)
+            return {"to": (c + ax * snap(t, SNAP_STEP)).tolist()}
         if snapping and k == "box" and p in H.FACES:  # the face lands on the grid along its own axis
             i = H.AXES.index(p[1])
             f0 = float(d["faces"][p][i])

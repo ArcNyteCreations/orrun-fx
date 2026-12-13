@@ -1748,7 +1748,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def get_handles(self, node: str, frame: float = 0.0) -> dict:
         """The viewport handles of a node (the gizmos an artist drags): for each, its kind (move, box, radius,
-        scale, rotate, vector), the parameters it drives, where it sits in the world at the frame, and its
+        scale, rotate, vector, length), the parameters it drives, where it sits in the world at the frame, and its
         parts (x, y, z, xy, center, -x ... +z faces, uniform, tip). Drive one with move_handle."""
         from . import handles as H
 

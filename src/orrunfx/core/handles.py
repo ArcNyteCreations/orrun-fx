@@ -18,6 +18,14 @@ Kinds:
 - ``rotate``: three rings, one per Euler angle (degrees, X then Y then Z), each drawn in the frame where its
   angle acts, so dragging a ring changes exactly that angle.
 - ``vector``: an arrow from an origin parameter to ``origin + direction * length``.
+- ``length``: one dot on a line from the origin along an axis of the node's own frame, at ``value * factor``
+  (cylinder and capsule lengths, radii in a turned shape, a torus's tube). ``extra``: ``axis`` (0, 1, 2),
+  ``factor``, ``frame`` (the Euler rotation parameter that turns the axis, if any) and ``shift`` (a list of
+  (parameter, axis, factor): the line starts that far along those axes, e.g. a cone's top radius sits at
+  half its height).
+
+A box can also turn with the node (``extra["frame"]``, the rotation parameter): its faces then sit on the
+node's own axes, and a face drag reads the distance along that axis.
 """
 
 from __future__ import annotations
@@ -56,8 +64,23 @@ def _box_corners(lo="lo", hi="hi", help="Drag a face to move it; drag the centre
     return HandleSpec("box", "box", (lo, hi), help)
 
 
-def _box_centre(centre, size, half=False, help="Drag a face to grow or shrink the box on both sides"):
-    return HandleSpec("size", "box", (centre, size), help, half=half, extra={"centred": True})
+def _box_centre(centre, size, half=False, help="Drag a face to grow or shrink the box on both sides", frame=None):
+    extra = {"centred": True, **({"frame": frame} if frame else {})}
+    return HandleSpec("size", "box", (centre, size), help, half=half, extra=extra)
+
+
+def _length(param, axis, help, factor=1.0, origin=("center",), frame="rotation", shift=(), signed=False):
+    return HandleSpec(param, "length", (param,), help, origin=origin,
+                      extra={"axis": axis, "factor": factor, "frame": frame, "shift": tuple(shift), "signed": signed})
+
+
+def _turn(param="rotation", origin=("center",)):
+    return HandleSpec(param, "rotate", (param,), "Drag a ring to turn the shape about that axis", origin=origin)
+
+
+def _field_shape(*more):
+    """A field shape node: move its centre, turn it, and its own sizes."""
+    return (_move("center", "Drag to move the shape"), _turn(), *more)
 
 
 # node type -> its handles. Add an entry when a node gets a position, size or direction worth dragging.
@@ -73,6 +96,26 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "line": (_move("origin"), HandleSpec("direction", "vector", ("direction", "length"),
                                          "Drag the tip to aim the line and set its length", origin=("origin",))),
     "group_create": (_box_corners(help="The bounding box of the group (bounding box mode)"),),
+    # field modeling (docs/FIELD_MODELING.md, F4): sizes in the shape's own turned frame
+    "field_box": _field_shape(_box_centre("center", "size", frame="rotation",
+                                          help="Drag a face to make the box longer or shorter on both sides")),
+    "field_sphere": (_move("center", "Drag to move the ball"),
+                     HandleSpec("radius", "radius", ("radius",), "Drag a dot to set the radius", origin=("center",))),
+    "field_cylinder": _field_shape(_length("radius", 0, "Drag to set the radius"),
+                                   _length("height", 2, "Drag to set the length (both ends move)", 0.5)),
+    "field_capsule": _field_shape(_length("radius", 0, "Drag to set the radius"),
+                                  _length("length", 2, "Drag to set the length between the round ends", 0.5)),
+    "field_cone": _field_shape(_length("height", 2, "Drag to set the height (both ends move)", 0.5),
+                               _length("bottom_radius", 0, "Drag to set the bottom radius",
+                                       shift=(("height", 2, -0.5),)),
+                               _length("top_radius", 0, "Drag to set the top radius", shift=(("height", 2, 0.5),))),
+    "field_torus": _field_shape(_length("major_radius", 0, "Drag to set the ring's radius"),
+                                _length("minor_radius", 1, "Drag to set the tube's radius",
+                                        shift=(("major_radius", 0, 1.0),))),
+    "field_half_space": _field_shape(_length("offset", 2, "Drag to slide the cutting plane", signed=True)),
+    "field_profile": _field_shape(),
+    "field_lattice": _field_shape(),
+    "field_transform": (_move("translate", "Drag to move the whole field"), _turn("rotate", ("translate",))),
     "transform_geometry": (
         HandleSpec("translate", "move", ("translate",), "Drag to move the geometry", origin=("pivot",)),
         HandleSpec("rotate", "rotate", ("rotate",), "Drag a ring to turn about that axis",
@@ -130,10 +173,20 @@ def describe(s: HandleSpec, p: dict) -> dict:
     if s.kind == "move":
         c = _origin(s, p) + _v(p[s.params[0]])
         d.update(origin=c.tolist(), parts=["x", "y", "z", "xy", "xz", "yz", "center"])
+    elif s.kind == "box" and s.extra.get("frame"):
+        c, half, R = _framed_box(s, p)
+        d.update(origin=c.tolist(), lo=(c - half).tolist(), hi=(c + half).tolist(), half=half.tolist(),
+                 axes=[R[:, i].tolist() for i in range(3)], parts=[*FACES, "center"],
+                 faces={f: (c + R[:, AXES.index(f[1])] * (half[AXES.index(f[1])] * (1 if f[0] == "+" else -1))).tolist()
+                        for f in FACES})
     elif s.kind == "box":
         lo, hi = box_bounds(s, p)
         d.update(origin=((lo + hi) / 2).tolist(), lo=lo.tolist(), hi=hi.tolist(), parts=[*FACES, "center"],
                  faces={f: face_centre(lo, hi, f).tolist() for f in FACES})
+    elif s.kind == "length":
+        base, axis = _length_line(s, p)
+        tip = base + axis * float(p[s.params[0]]) * s.extra["factor"]
+        d.update(origin=base.tolist(), axis=axis.tolist(), tip=tip.tolist(), parts=["tip"])
     elif s.kind == "radius":
         d.update(origin=_origin(s, p).tolist(), radius=float(p[s.params[0]]), parts=["radius"])
     elif s.kind == "scale":
@@ -148,6 +201,33 @@ def describe(s: HandleSpec, p: dict) -> dict:
         tip = o + (dirn / n if n > 0 else np.array([0, 0, 1.0])) * float(p[s.params[1]])
         d.update(origin=o.tolist(), tip=tip.tolist(), parts=["tip"])
     return d
+
+
+def _frame(s: HandleSpec, p: dict) -> np.ndarray:
+    name = s.extra.get("frame")
+    if not name or name not in p:
+        return np.eye(3)
+    deg = _v(p[name])  # R = Rz Ry Rx, as the field shapes and Transform Geometry turn
+    a, b, c = (math.radians(t) for t in deg)
+    rx = np.array([[1, 0, 0], [0, math.cos(a), -math.sin(a)], [0, math.sin(a), math.cos(a)]])
+    ry = np.array([[math.cos(b), 0, math.sin(b)], [0, 1, 0], [-math.sin(b), 0, math.cos(b)]])
+    rz = np.array([[math.cos(c), -math.sin(c), 0], [math.sin(c), math.cos(c), 0], [0, 0, 1]])
+    return rz @ ry @ rx
+
+
+def _framed_box(s: HandleSpec, p: dict):
+    """Centre, half size and frame (columns: the box's own axes in the world) of a turned centred box."""
+    c, size = _v(p[s.params[0]]), np.abs(_v(p[s.params[1]]))
+    return c, (size if s.half else size / 2), _frame(s, p)
+
+
+def _length_line(s: HandleSpec, p: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Where a length handle's line starts and the world direction it runs."""
+    R = _frame(s, p)
+    base = _origin(s, p)
+    for name, ax, fac in s.extra.get("shift", ()):
+        base = base + R[:, ax] * float(p[name]) * fac
+    return base, R[:, s.extra["axis"]]
 
 
 def box_bounds(s: HandleSpec, p: dict) -> tuple[np.ndarray, np.ndarray]:
@@ -170,7 +250,7 @@ def part_position(s: HandleSpec, p: dict, part: str) -> np.ndarray:
     d = describe(s, p)
     if s.kind == "box" and part in FACES:
         return np.asarray(d["faces"][part])
-    if s.kind == "vector":
+    if s.kind in ("vector", "length"):
         return np.asarray(d["tip"])
     if s.kind == "radius":
         return np.asarray(d["origin"]) + np.array([d["radius"], 0, 0])
@@ -204,6 +284,19 @@ def drag(s: HandleSpec, p: dict, part: str, to=None, by=None) -> dict:
             if a in keep:
                 out[i] = new[i]
         return {param: out.tolist()}
+    if s.kind == "box" and s.extra.get("frame"):
+        c, half, R = _framed_box(s, p)
+        if part == "center":
+            c = to
+        else:
+            i = AXES.index(part[1])
+            half = half.copy()
+            half[i] = max(abs(float((to - c) @ R[:, i])), EPS / 2)
+        return {s.params[0]: c.tolist(), s.params[1]: (half if s.half else 2 * half).tolist()}
+    if s.kind == "length":
+        base, axis = _length_line(s, p)
+        v = float((to - base) @ axis) / s.extra["factor"]
+        return {s.params[0]: v if s.extra.get("signed") else float(max(v, EPS))}
     if s.kind == "box":
         lo, hi = box_bounds(s, p)
         if part == "center":
