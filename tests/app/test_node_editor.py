@@ -156,7 +156,18 @@ def test_add_menu_lists_every_node_type(view, engine):
     assert titles.index("Objects") < titles.index("Array") < titles.index("Rigid Solver") < titles.index("Output")
     sub = next(a.menu() for a in menu.actions() if a.menu() is not None and "Array" in browse(a.menu()))
     next(a for a in sub.actions() if a.text() == "Array").trigger()
-    assert asked == [("array", [120, 40])]
+    spot = view.free_spot(QPointF(120, 40))
+    assert asked == [("array", [round(spot.x()), round(spot.y())])]
+
+
+def test_a_new_node_never_lands_on_another(view):
+    """Judges, round 9 (Theo): a Tab-added node sat on top of an old one."""
+    for it in view.items_by_id.values():
+        it.setSelected(False)
+    item = next(iter(view.items_by_id.values()))
+    r = item.sceneBoundingRect()
+    spot = view.free_spot(r.center())
+    assert not any(i.sceneBoundingRect().contains(spot) for i in view.items_by_id.values())
 
 
 def test_tab_menu_finds_a_node_by_typing(view, engine):

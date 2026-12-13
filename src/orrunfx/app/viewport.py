@@ -668,6 +668,26 @@ class ViewportControls:
             self._tool_drag = (name, start, e.position())
             self.ghost = (name, np.zeros(3))
 
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+
+        if self._grabbing and e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            if e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+                if e.type() == QEvent.KeyPress:
+                    self.end_grab(keep=e.key() != Qt.Key_Escape)
+                e.accept()
+                return True
+        return False
+
+    def event(self, e):
+        from PySide6.QtCore import QEvent
+
+        if (e.type() == QEvent.ShortcutOverride and self._grabbing
+                and e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter)):
+            e.accept()  # during G these keys end the move; window shortcuts must not take them
+            return True
+        return super().event(e)
+
     def start_grab(self, name: str) -> bool:
         """G: move an object with the mouse, no button held, until a click (keep) or Esc/right-click (cancel)."""
         from PySide6.QtGui import QCursor
@@ -1210,26 +1230,6 @@ class Viewport(ViewportControls, QWidget):
     # -- interaction -----------------------------------------------------------------------
     def wheelEvent(self, e):
         self.zoom_wheel(e)
-
-    def eventFilter(self, obj, e):
-        from PySide6.QtCore import QEvent
-
-        if self._grabbing and e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
-            if e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
-                if e.type() == QEvent.KeyPress:
-                    self.end_grab(keep=e.key() != Qt.Key_Escape)
-                e.accept()
-                return True
-        return False
-
-    def event(self, e):
-        from PySide6.QtCore import QEvent
-
-        if (e.type() == QEvent.ShortcutOverride and self._grabbing
-                and e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter)):
-            e.accept()  # during G these keys end the move; window shortcuts must not take them
-            return True
-        return super().event(e)
 
     def keyPressEvent(self, e):
         if getattr(self, "_grabbing", False) and e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):

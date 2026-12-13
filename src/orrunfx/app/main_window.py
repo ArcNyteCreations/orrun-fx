@@ -13,7 +13,17 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import (
+    QEvent,
+    QSettings,
+    QSize,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -490,6 +500,10 @@ class MainWindow(QMainWindow):
         self.act_max = A("Toggle Maximize Area", lambda: self.toggle_maximize(self.area_under_cursor() or "viewport"),
                          "Ctrl+Space", "fullscreen_enter")  # fmt: skip
         self.act_about = A("About orrun-fx", self.about)
+        from PySide6.QtGui import QDesktopServices
+
+        self.help_actions = [A(text, lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)), None, None,
+                               tip=f"Open {text.lower()} in the browser") for text, url in SS.LEARN]
         self.act_start_screen = A("Start Screen", lambda: self.show_start_screen(), None, "file_new",
                            tip="New scene, templates, recent scenes and checks of this PC")
         self.act_components = A("Components…", self.show_components, None, "file_refresh",
@@ -705,7 +719,7 @@ class MainWindow(QMainWindow):
             self.presets_menu.addSeparator() if a is None else self.presets_menu.addAction(a)
         self.file_menu.insertMenu(self.file_menu.actions()[1], self.presets_menu)
         self.window_menu = menu("Window", [self.act_max])
-        menu("Help", [self.act_start_screen, self.act_components, None, self.act_about])
+        menu("Help", [*self.help_actions, None, self.act_start_screen, self.act_components, None, self.act_about])
         h.addSpacing(16)
 
         # workspace tabs

@@ -429,3 +429,9 @@ def test_lens_with_nothing_selected_says_how_to_fill_it(stage):
     texts = [w.params_layout.itemAt(i).widget().text() for i in range(w.params_layout.count())
              if w.params_layout.itemAt(i).widget() is not None and hasattr(w.params_layout.itemAt(i).widget(), "text")]
     assert any(t.startswith("Nothing selected") for t in texts)
+
+
+def test_help_menu_has_the_quick_start(stage):
+    """Judges, rounds 7-9 (Sam): Help had no quick start or shortcuts."""
+    texts = [a.text() for a in stage.help_actions]
+    assert "Quick start" in texts and "Interface and shortcuts" in texts

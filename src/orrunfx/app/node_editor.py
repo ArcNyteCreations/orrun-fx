@@ -564,13 +564,30 @@ class NodeView(QGraphicsView):
     def focusNextPrevChild(self, _next: bool) -> bool:
         return False  # Tab opens the add menu instead of moving focus
 
+    def free_spot(self, at: QPointF) -> QPointF:
+        """``at``, moved down past any node it would land on (judges, round 9: new nodes hid old ones)."""
+        boxes = [it.sceneBoundingRect().adjusted(-12, -12, 12, 12) for it in self.items_by_id.values()]
+        size = next(iter(boxes)).size() if boxes else None
+        p = QPointF(at)
+        for _ in range(50):
+            here = QRectF(p, size) if size is not None else QRectF(p, p)
+            hit = next((b for b in boxes if b.intersects(here)), None)
+            if hit is None:
+                return p
+            p = QPointF(p.x(), hit.bottom() + 1)
+        return p
+
     def add_menu(self, at: QPointF | None = None) -> QMenu:
         """Every node type, grouped by what it does. The new node lands at ``at`` (graph coordinates)."""
         if at is None:
             at = self.mapToScene(self.viewport().rect().center())
+        sel = self.selected_nodes()
+        if len(sel) == 1 and sel[0] in self.items_by_id:  # Houdini: the new node goes under the selected one
+            r = self.items_by_id[sel[0]].sceneBoundingRect()
+            at = QPointF(r.left(), r.bottom() + 40)
+        at = self.free_spot(at)
         pos = [round(at.x()), round(at.y())]
         m = QMenu(self)
-        sel = self.selected_nodes()
         if sel:
             m.addSection("Selection")
             a = m.addAction(f"Package {len(sel)} node{'s' if len(sel) > 1 else ''} as an Asset…",
