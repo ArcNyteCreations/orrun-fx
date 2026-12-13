@@ -207,6 +207,27 @@ Cycles' Principled Hair (Huang) on the same curves.
 - **Next for lamps:** sample sphere lamps by solid angle, as Cycles does; today they are sampled by
   triangle, which is noisier. Lamp colour temperature and area-lamp spread are not mapped yet.
 
+## What N3a adds: radiance caches glued to the surfaces
+
+- **`orrunrender.cache`**: irradiance is cached on the surfaces themselves. Every Gaussian owns an
+  entry, and every triangle owns a grid of cells in its own barycentric coordinates, sized by area
+  (about 262k cells per scene), with two sides each. An entry is addressed by the primitive it belongs
+  to, so deforming skin, a draping garment or an animated mesh carries its lighting along. There is no
+  world-space grid to rebuild and no light leaking through thin parts.
+- **`Renderer(cache=True)` + `update_cache()`** once per frame: each entry and side sends next-event
+  estimation plus one cosine ray that reads the cache where it lands (bounces build up over frames), into
+  a moving average. Camera paths shade their first hit fully, then end in the cache at the next diffuse
+  hit, and also right where a subsurface walk comes out of the skin. Glossy, glass, metal and hair keep
+  tracing. RGB only (it is the viewport's).
+- **Measured on CPU (cornell, 32-64 px):** the cached image is within 1.5% of full path tracing (a cell's
+  light is taken at one point). Per-frame FLIP drops a little (cornell 0.39 to 0.35). At 1 sample per
+  pixel, most of the per-frame noise is direct light and the skin walk, which the cache doesn't touch
+  yet. A random point per cell was tried and dropped: cells straddle places no camera sees (the hidden
+  side of a lamp under a ceiling) and that leaked light (+12%).
+- **Real-time harness:** every scene now runs with and without the cache at 1080p on the 4090 (`--realtime`,
+  frame time includes the cache update). Next (N3b): cache what the camera sees on skin surfels, with
+  the walk run per surfel instead of per pixel, plus a denoiser for direct light.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
