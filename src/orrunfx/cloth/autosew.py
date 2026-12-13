@@ -30,6 +30,7 @@ MAX_GAP = 1.5  # a pair whose ends are further apart than this many shorter-edge
 SHORT = 0.08  # gaps are judged against the shorter edge's length, but never less than this (m)
 OVER_MAX = 0.6  # ... except over the body (a shoulder), where the body lies between them: at most this far (m)
 OVER_COST = 0.8  # what a seam over the body costs: surer than a far pair, less sure than one facing across
+UNPLACED_SCORE = 0.09  # top score of a guess by length alone: under the Auto sew button's 0.1, so it never sews them
 MIN_EDGE = 0.01  # edges shorter than this (m) are notches and corners, not seams
 
 
@@ -41,13 +42,13 @@ class Suggestion:
     b_edge: int
     reverse: bool
     score: float  # 0..1, higher is surer
-    gap: float  # mean distance between the edges' matched ends in 3D (m)
+    gap: float | None  # mean distance between the edges' matched ends in 3D (m); None if not placed
     lengths: tuple[float, float]
     why: str
 
     def as_dict(self) -> dict:
         return {"a": self.a, "a_edge": self.a_edge, "b": self.b, "b_edge": self.b_edge, "reverse": self.reverse,
-                "score": round(self.score, 3), "gap": round(self.gap, 4),
+                "score": round(self.score, 3), "gap": None if self.gap is None else round(self.gap, 4),
                 "lengths": [round(self.lengths[0], 4), round(self.lengths[1], 4)], "why": self.why}  # fmt: skip
 
 
@@ -147,7 +148,9 @@ def pair(ea: dict, eb: dict, placed: bool, max_ratio: float = MAX_RATIO) -> dict
     if ratio > max_ratio:
         return None
     if not placed:
-        return {"cost": 4.0 * (ratio - 1.0), "reverse": True, "gap": float("nan"), "ratio": ratio, "face": 0.0}
+        if ea["pi"] == eb["pi"]:
+            return None  # with nothing to go on but lengths, a panel's hem would sew to its own top
+        return {"cost": 4.0 * (ratio - 1.0), "reverse": True, "gap": None, "ratio": ratio, "face": 0.0}
     ends_f = (float(np.linalg.norm(ea["a"] - eb["a"])), float(np.linalg.norm(ea["b"] - eb["b"])))
     ends_r = (float(np.linalg.norm(ea["a"] - eb["b"])), float(np.linalg.norm(ea["b"] - eb["a"])))
     reverse = sum(ends_r) <= sum(ends_f)
@@ -248,7 +251,7 @@ def suggest(garment, max_ratio: float = MAX_RATIO, limit: int | None = None) -> 
     chosen = _match(cands)
     out: list[Suggestion] = []
     for cost, ea, eb, reverse, gap, ratio, face in chosen:
-        score = float(np.exp(-cost)) if placed else 0.5 * float(np.exp(-cost))
+        score = float(np.exp(-cost)) if placed else UNPLACED_SCORE * float(np.exp(-cost))
         bits = []
         if placed:
             bits.append(f"ends {gap * 100:.1f} cm apart")

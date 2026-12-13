@@ -1078,12 +1078,14 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.pattern_layer)
         bl.addWidget(icon_button("mod_mirror", "Mirror the selected panel: a linked left/right copy",
                                  self._mirror_pattern_panel))  # fmt: skip
-        bl.addWidget(icon_button("mod_cloth", "Auto sew: sew each free edge to the edge across from it, from where "
+        self.pattern_autosew = icon_button("mod_cloth", "Auto sew: sew each free edge to the edge across from it, from where "
                                  "the panels sit on the body and their lengths (place them on the body first). "
-                                 "One undo step", self._auto_sew))  # fmt: skip
-        bl.addWidget(icon_button("import", "Trace panels from a picture: a scanned or photographed pattern, or a "
+                                 "One undo step", self._auto_sew)  # fmt: skip
+        self.pattern_trace = icon_button("import", "Trace panels from a picture: a scanned or photographed pattern, or a "
                                  "garment laid flat on a plain background, becomes panels with curved edges",
-                                 self._trace_pattern))  # fmt: skip
+                                 lambda _=False: self._trace_pattern())  # fmt: skip
+        bl.addWidget(self.pattern_autosew)
+        bl.addWidget(self.pattern_trace)
         # place on body: shows the arrangement points in 3D (click one to put the selected panel there);
         # the arrow lists them by body part
         self.pattern_place = icon_button(

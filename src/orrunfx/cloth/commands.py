@@ -622,7 +622,10 @@ class PatternCommands:
         g = self._garment(garment)
         sug = None
         if suggestions:
-            sug = [x.as_dict() for x in _autosew().suggest(g)[0]]
+            try:
+                sug = [x.as_dict() for x in _autosew().suggest(g)[0]]
+            except (ValueError, IndexError) as e:
+                raise _err(f"could not read the pattern: {e}") from None
         out = PI.render(g, width=width, path=path, suggestions=sug)
         if sug is not None:
             out["suggestions"] = sug
@@ -638,8 +641,10 @@ class PatternCommands:
 
         if not isinstance(max_ratio, (int, float)) or not 1.0 <= max_ratio <= 4.0:
             raise _err("max_ratio must be a number from 1 to 4")
-        if limit is not None and (not isinstance(limit, int) or limit < 1):
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
             raise _err("limit must be a whole number, at least 1")
+        if not isinstance(min_score, (int, float)) or isinstance(min_score, bool):
+            raise _err("min_score must be a number (scores run 0 to 1)")
         try:
             sug, notes = autosew.suggest(self._garment(garment), float(max_ratio), limit)
         except (ValueError, IndexError) as e:
@@ -685,6 +690,8 @@ class PatternCommands:
             raise _err("name must be some text without ':'")
         if not isinstance(image, str) or "\0" in image:
             raise _err("image must be the path of a picture file")
+        if not isinstance(max_pieces, int) or isinstance(max_pieces, bool) or not 1 <= max_pieces <= 256:
+            raise _err("max_pieces must be a whole number from 1 to 256")
         try:
             pieces, notes = TR.trace(TR.load_rgb(image), float(width), threshold, float(detail), float(min_area))
         except TR.TraceError as e:
@@ -700,36 +707,33 @@ class PatternCommands:
             existing = None
         if existing is not None and not isinstance(existing, Garment):
             raise _err(f"{garment!r} is not a garment")
-        if existing is None:
-            first = pieces[0]
+        names: list[str] = []
+        if existing is None:  # a new garment with every piece: one step, and nothing made if it is refused
+            names = [f"{name}{k + 1}" for k in range(len(pieces))]
             self.create_object("garment", garment, panels=[{
-                "name": f"{name}1", "outline": [list(q) for q in first.outline], "curves": first.curves or None,
-                "layout": list(first.centre), "position": [0.0, 0.0, 1.0], "rotation": [90.0, 0.0, 0.0],
-                **({"material": material} if material else {})}])  # fmt: skip
-            rest, start = pieces[1:], 2
+                "name": nm, "outline": [list(q) for q in pc.outline], "curves": [list(c) for c in pc.curves] or None,
+                "layout": list(pc.centre), "position": [0.0, 0.0, 1.0], "rotation": [90.0, 0.0, 0.0],
+                **({"material": material} if material else {})} for nm, pc in zip(names, pieces, strict=True)])  # fmt: skip
+            warns = list(notes)
         else:
-            rest, start = pieces, 1
-        names: list[str] = [f"{name}1"] if existing is None else []
 
-        def fn(g, *_):
-            from ..scene.scene import Panel
+            def fn(g, *_):
+                from ..scene.scene import Panel
 
-            taken = {p.name for p in g.panels}
-            k = start
-            mat = material or (g.panels[0].material if g.panels else "cotton")
-            for pc in rest:
-                while f"{name}{k}" in taken:
-                    k += 1
-                nm = f"{name}{k}"
-                taken.add(nm)
-                names.append(nm)
-                g.panels.append(Panel(nm, list(pc.outline), position=(0.0, 0.0, 1.0), rotation=(90.0, 0.0, 0.0),
-                                      material=mat, curves=list(pc.curves) or None, layout=tuple(pc.centre)))  # fmt: skip
-            return []
+                taken = {p.name for p in g.panels}
+                k = 1
+                mat = material or (g.panels[0].material if g.panels else "cotton")
+                for pc in pieces:
+                    while f"{name}{k}" in taken:
+                        k += 1
+                    nm = f"{name}{k}"
+                    taken.add(nm)
+                    names.append(nm)
+                    g.panels.append(Panel(nm, list(pc.outline), position=(0.0, 0.0, 1.0), rotation=(90.0, 0.0, 0.0),
+                                          material=mat, curves=list(pc.curves) or None, layout=tuple(pc.centre)))  # fmt: skip
+                return []
 
-        warns = list(notes)
-        if rest:
-            warns += self._pattern_edit(garment, f"trace {len(rest)} panels from a picture", fn)
+            warns = list(notes) + self._pattern_edit(garment, f"trace {len(pieces)} panels from a picture", fn)
         g = self._garment(garment)
         by = {p.name: p for p in g.panels}
         return {"garment": garment, "warnings": warns,

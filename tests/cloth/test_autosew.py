@@ -71,7 +71,11 @@ def test_unplaced_panels_fall_back_to_lengths_and_say_so():
     e.add_panel("g", "b", shape="rectangle", size=[0.4, 0.6], position=[0.01, 0, 1.0])
     out = e.auto_sew("g")
     assert out["notes"] and "arrange" in out["notes"][0]
-    assert all(s["score"] <= 0.5 for s in out["suggestions"])
+    assert out["suggestions"] and all(s["score"] < 0.1 and s["gap"] is None for s in out["suggestions"])
+    assert all(s["a"] != s["b"] for s in out["suggestions"])  # never a panel's hem to its own top
+    assert e.auto_sew("g", apply=True, min_score=0.1)["added"] == 0  # the button's threshold sews none
+    with pytest.raises(CommandError):
+        e.auto_sew("g", apply=True, min_score="high")
 
 
 def _picture(path, h=300, w=500):
@@ -116,6 +120,8 @@ def test_trace_pattern_makes_panels_with_straight_and_curved_edges(tmp_path):
     assert len(e.scene.garments[0].panels) == 4
     e.undo()
     assert len(e.scene.garments[0].panels) == 2
+    e.undo()  # making the garment with its pieces was one step too
+    assert not e.scene.garments
     with pytest.raises(CommandError):
         e.trace_pattern("sheet", str(tmp_path / "missing.png"))
     with pytest.raises(CommandError):
@@ -133,3 +139,42 @@ def test_pattern_image_draws_edges_seams_and_suggestions(tmp_path):
     assert out["suggestions"][0]["a"] in ("front", "back")
     big = e.pattern_image("tunic", width=4000)
     assert big["width"] == 1568  # the image convention's clamp
+
+
+def test_trace_keeps_real_corners_and_reads_outline_drawings(tmp_path):
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter, QPen
+
+    from orrunfx.cloth import trace as T
+
+    img = QImage(400, 300, QImage.Format_RGB32)
+    img.fill(QColor(255, 255, 255))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QColor(0, 0, 0))
+    p.setBrush(QColor(0, 0, 0))
+    p.drawChord(QRectF(20, 40, 200, 200), 0, 180 * 16)  # a half disc: two sharp corners, one curve
+    p.setBrush(QColor(255, 255, 255))
+    p.setPen(QPen(QColor(0, 0, 0), 1))
+    p.drawRect(250, 60, 120, 180)  # a hairline outline drawing of a piece
+    p.end()
+    img.save(str(tmp_path / "d.png"))
+    pieces, notes = T.trace(T.load_rgb(str(tmp_path / "d.png")), width=0.4)
+    assert len(pieces) == 2 and not any("hole" in n for n in notes)
+    rect = next(pc for pc in pieces if not pc.curves)
+    assert len(rect.outline) == 4 and rect.size == pytest.approx((0.12, 0.18), abs=0.004)
+    half = next(pc for pc in pieces if pc.curves)
+    flat = np.array(half.outline)
+    lo = flat[:, 1].min()
+    assert sum(abs(v - lo) < 0.003 and abs(abs(u) - 0.1) < 0.004 for u, v in flat) == 2  # both diameter ends
+
+
+def test_trace_pattern_refuses_bad_counts(tmp_path):
+    pytest.importorskip("PySide6")
+    path = _picture(tmp_path / "sheet.png")
+    e = Engine()
+    for bad in (0, True, 1.5):
+        with pytest.raises(CommandError):
+            e.trace_pattern("new", str(path), max_pieces=bad)
+    assert not e.scene.garments

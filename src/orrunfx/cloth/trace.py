@@ -143,10 +143,15 @@ def _corners(p: np.ndarray, tol: float) -> list[int]:
     for i in sorted(cand, key=lambda i: -ang[i]):  # strongest first, one per reach
         if all(min(abs(i - j), n - abs(i - j)) > reach for j in out):
             out.append(i)
-    if len(out) < 3:  # a round piece: split it in four
-        first = out[0] if out else 0
-        out = sorted({first, *[(first + k * n // 4) % n for k in range(1, 4)]})
-    return sorted(out)
+    if not out:  # a round piece: split it in four
+        return [k * n // 4 for k in range(4)]
+    out.sort()
+    while len(out) < 4:  # keep every real corner; split the longest smooth run until the piece has four edges
+        runs = [((out[(i + 1) % len(out)] - out[i]) % n or n, i) for i in range(len(out))]
+        length, i = max(runs)
+        out.append((out[i] + length // 2) % n)
+        out.sort()
+    return out
 
 
 def _fit_bezier(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
@@ -209,8 +214,9 @@ def trace(rgb: np.ndarray, width: float, threshold: float | None = None, detail:
     if min(h, w) < 16:
         raise TraceError("the picture is too small to trace (at least 16 pixels each way)")
     mpp = float(width) / w  # metres per pixel
-    mask = mask_of(rgb, threshold)
-    mask = ndimage.binary_opening(mask, iterations=1)
+    ink = mask_of(rgb, threshold)
+    # fill first, so a piece drawn as a thin outline survives the opening that clears specks and stray lines
+    mask = ndimage.binary_opening(ndimage.binary_fill_holes(ink), iterations=1)
     labels, n = ndimage.label(mask)
     notes: list[str] = []
     if n == 0:
@@ -226,9 +232,10 @@ def trace(rgb: np.ndarray, width: float, threshold: float | None = None, detail:
     tol_px = max(detail / mpp, 0.75)
     out = []
     for lab in order:
-        blob = labels == lab
-        filled = ndimage.binary_fill_holes(blob)
-        holes = int(ndimage.label(filled & ~blob)[1])
+        filled = ndimage.binary_fill_holes(labels == lab)
+        inside = ndimage.binary_erosion(filled, iterations=2)
+        gaps = ndimage.binary_opening(inside & ~ink, iterations=2)  # a hole, not the paper inside an outline drawing
+        holes = int(ndimage.label(gaps)[1]) if (inside & ink).sum() > 0.5 * inside.sum() else 0
         bnd = _boundary(filled)
         bnd = _smooth(bnd, max(1, round(min(tol_px, 6))))
         # resample to an even spacing about a pixel apart, then work in metres with v up
