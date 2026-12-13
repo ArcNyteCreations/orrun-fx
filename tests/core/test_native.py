@@ -202,3 +202,49 @@ def test_copy_on_write_gate_big_node_chain():
     up = e.geometry("n17", frame=1.0)  # upstream results in the cook cache are untouched by later nodes
     assert np.allclose(up.P[:, 0].mean(), 0.009) and np.allclose(g.P[:, 0].mean(), 0.01)
     check_speed(seconds < 0.3, f"20-node chain on 250k points took {seconds:.2f} s (gate 0.3 s)")
+
+
+# -- parallel concatenation (Geometry.merge) ----------------------------------------------------------
+@pytest.mark.parametrize("use", [False, pytest.param(True, marks=needs_native)])
+@pytest.mark.parametrize("dtype,cols", [(np.float64, 3), (np.int64, 1), (np.bool_, 1), (np.float64, 4)])
+def test_concat_same_bytes_as_numpy(use, dtype, cols, monkeypatch):
+    monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)  # the compiled path at any size
+    rng = np.random.default_rng(1)
+    sizes = [300_000, 0, 7, 123_457]  # big enough for the compiled path; an empty part; odd block tails
+    parts = [(rng.random((n, cols)) * 1e6).astype(dtype) for n in sizes]
+    if cols == 1:
+        parts = [p.ravel() for p in parts]
+    parts[0] = parts[0][::-1]  # not contiguous: copied first
+    got = native.concat(parts, use_native=use)
+    want = np.concatenate(parts)
+    assert got.dtype == want.dtype and got.shape == want.shape and got.tobytes() == want.tobytes()
+
+
+@pytest.mark.parametrize("use", [False, pytest.param(True, marks=needs_native)])
+def test_concat_offset_matches_numpy(use, monkeypatch):
+    monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)
+    rng = np.random.default_rng(2)
+    parts = [rng.integers(0, 1000, n) for n in (200_000, 0, 99_999)]
+    offs = [0, 5, 2**40]
+    got = native.concat_offset(parts, offs, use_native=use)
+    assert np.array_equal(got, np.concatenate([p + o for p, o in zip(parts, offs)])) and got.dtype == np.int64
+
+
+def test_merge_gives_the_same_geometry_both_ways(monkeypatch):
+    rng = np.random.default_rng(3)
+    geos = []
+    for n in (60_000, 50_000):
+        g = Geometry.from_polys(rng.random((n, 3)), [[i, i + 1, i + 2] for i in range(0, n - 2, 3)])
+        g.set_attrib("point", "v", rng.random((n, 3)))
+        g.set_group("prim", "some", rng.random(g.count("prim")) < 0.5)
+        geos.append(g)
+    geos[1].set_attrib("point", "id", np.arange(50_000), type="int")
+    monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)
+    a = Geometry.merge(geos)
+    monkeypatch.setattr(native, "available", lambda: False)
+    b = Geometry.merge(geos)
+    for t in ("vertex_point", "prim_start", "prim_closed"):
+        assert np.array_equal(getattr(a, t), getattr(b, t))
+    for k in ("P", "v", "id"):
+        assert np.array_equal(a.read("point", k), b.read("point", k))
+    assert np.array_equal(a._read_group("prim", "some"), b._read_group("prim", "some"))

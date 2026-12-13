@@ -173,8 +173,39 @@ the deepest front so far are touched, so a deep pit keeps a thin band. Measured:
 sandstone cuts a groove centred on its path (within 4 mm) and nothing past its ends; grains weigh what the stone
 lost (within 5% on a 1 mm count); sandstone wears over 20 times faster than granite. The live view traces the band
 too: its tiles go to the GPU as two 3D textures (an index box of tile slots and an atlas of 8 x 8 x 8 tiles) and
-the shader samples them trilinearly (one band per traced field). Still to come: drops into the fluid solver (it
-needs a particle emitter), gas-solver heat as a source, acid.
+the shader samples them trilinearly (one band per traced field).
+
+**FS2 follow-ups: liquid, fire, acid.**
+- *Melted metal pours into the fluid solver.* Field Melt's new **Liquid until** (s) makes its drops output hold
+  every drop up to that time on every frame, each with its birth time (its own run, so the field on screen is not
+  reset). The new **Liquid From Points** node (`fluid_emitter`) turns points with mass and birth into a fluid
+  whose particles enter the SPH solver at their birth times: each drop adds its mass to a running total and a
+  particle is born each time the total passes one particle's mass, so the liquid equals the melt within half a
+  particle; a drop worth several particles spreads them a spacing apart; a particle that would be born on a live
+  one moves to the nearest free spot (or waits a frame). The solver keeps buffers for every particle the run will
+  have and launches over the live ones; a frame with births asks the scheduler to record its frame graph again.
+  For that run part-drops wait between frames instead of leaving as one small drop per tile per frame (the
+  drops-so-far output keeps its old behaviour). Command
+  `field_pour(node, seconds)` wires it up. Measured: 20 g of steel melted by a 10 kW torch becomes 20 g of
+  liquid (within 0.2%) that pours in over the burn and lands on the tank floor.
+- *Fire melts parts.* `GasHeat` reads the gas solver's temperature next to the wall (the hottest voxel within one
+  voxel) and heats it by convection plus the flame's radiation, q = h (T_gas - T_wall) + e sigma (T_gas^4 -
+  T_wall^4), h = 25 W/m^2 K and e = 0.1 (a flame tens of cm thick is optically thin; the solver's hottest gas
+  then gives about 0.27 MW/m^2, a jet fire's flux). Sources without a direction (gas, an acid bath) heat every
+  vertex of the band from the surface point over it, one cell out, so a pit keeps going as under a torch.
+  `field_heat_from_sim(node, seconds, every)` simulates a private copy of the scene and writes the gas
+  temperature around the part, averaged over each window, as `gas` heat entries (integer voxels, whole kelvin).
+  Measured: under a 1,200 K layer an aluminium plate goes down at front_speed(q) (within 0.3 mm over 160 s)
+  and the plate outside the gas does not move; a 1 s fire from the gas solver melts an aluminium plate above it.
+- *Acid.* Materials gained `acid_rate` (m/s at strength 1; a look calibration with steel at about a millimetre
+  a minute; aluminium and iron fastest, cement paste next, sandstone and brick slowly, granite and titanium
+  barely, glass and wood not at all). Field Erode takes `acid` sprays (a spot like a jet, with strength 0..1,
+  sweepable) and `acid_bath` entries (everything below a level, optionally inside a box). Dissolved material
+  makes no drops or grains. Command `field_acid`. Measured: a bath eats every wetted face by acid_rate x
+  strength x time and nothing above the level; sprayed for 8 s, aluminium goes deeper than steel, steel
+  goes its acid_rate x time (within 15%), and titanium barely marks.
+- Not yet: the poured metal does not cool or freeze back to solid (FS3), the fluid solver holds one liquid (a
+  melt and a water tank cannot share a scene), and eroded grains stay points (no sediment solver).
 
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field

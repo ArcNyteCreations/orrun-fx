@@ -242,6 +242,16 @@ def _guarded(mutates: bool):
     return wrap
 
 
+def _node_disk():
+    """The disk node cache the app cooks with (None when ORRUNFX_NODE_CACHE=0); see core/nodecache.py."""
+    from . import nodecache
+
+    try:
+        return nodecache.shared()
+    except OSError:  # an unusable cache folder never stops a cook
+        return None
+
+
 def _check(fn, *args):
     """Run a validate.* check, turning its ValueError into CommandError."""
     try:
@@ -362,7 +372,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         try:
             g = G.Graph(scene.graph)
             g.validate()
-            cooked = g.cook(self._cook_cache, fps=scene.settings.fps)
+            cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
         except (G.GraphError, KeyError, TypeError, AttributeError, ValueError) as e:
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
         cooked.apply(scene)
@@ -382,7 +392,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         g = G.Graph(before["graph"])  # to_dict made a fresh copy: the live scene stays untouched
         try:
             result = change(g)
-            cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps)
+            cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
                 verify(cooked)
         except G.GraphError as e:
@@ -1406,6 +1416,22 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         except G.GraphError as e:
             raise CommandError(str(e)) from None
 
+    @_guarded(mutates=False)
+    def node_cache_info(self) -> dict:
+        """The disk node cache (slow geometry nodes kept across restarts): folder, files, bytes used and the
+        budget, hits, misses, writes and the last error. ``enabled`` is false when ORRUNFX_NODE_CACHE=0."""
+        c = _node_disk()
+        return {"enabled": False} if c is None else {"enabled": True, **c.info()}
+
+    @_guarded(mutates=False)
+    def clear_node_cache(self) -> dict:
+        """Delete every file in the disk node cache (files another process has open stay). Changes no scene:
+        the next cook of a slow node writes it again."""
+        c = _node_disk()
+        if c is None:
+            return {"enabled": False, "deleted": 0}
+        return {"enabled": True, "deleted": c.clear(), **c.info()}
+
     @_guarded(mutates=True)
     def create_node(self, type: str, name: str | None = None, params: dict | None = None,
                     pos: list[float] | None = None) -> dict:
@@ -1848,7 +1874,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
             try:
-                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps)[outs[0].name]
+                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps, disk=_node_disk())[outs[0].name]
             except G.GraphError as e:
                 raise CommandError(str(e)) from None
         if isinstance(value, Geometry):
@@ -1878,7 +1904,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             return None
         with self._geo_lock:
             try:
-                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps)[outs[0].name]
+                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps, disk=_node_disk())[outs[0].name]
             except G.GraphError:
                 return None
         return value if isinstance(value, FieldModel) else None
@@ -2342,7 +2368,8 @@ COMMANDS = [
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
-    "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "create_node", "delete_node",
+    "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
+    "clear_node_cache", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
