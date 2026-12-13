@@ -128,6 +128,10 @@ class FluidBlock:
     viscosity: float = 0.01
     velocity: Vec3 = (0.0, 0.0, 0.0)  # initial velocity of every particle (fluid in a moving vessel)
     solver: str = "fluid"
+    # liquid that enters later (melted metal from a Field Melt node): rows (time s, x, y, z, mass kg); each row
+    # becomes as many particles as its mass makes, from that time on (a block smaller than a particle + rows =
+    # an emitter only). Added with a default (no rows), so older files load unchanged.
+    emit: tuple = ()
 
 
 @dataclass

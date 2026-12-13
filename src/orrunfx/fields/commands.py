@@ -14,7 +14,9 @@ FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "fie
                   "field_damage_remove", "field_damage_from_sim",
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
                   "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
-                  "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report", "field_jet")  # fmt: skip
+                  "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report", "field_jet",
+                  "field_acid", "field_pour", "field_heat_from_sim")  # fmt: skip
+HEAT_TEXT_MAX = 1_000_000  # the Field Melt node's Heat text limit
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -248,6 +250,157 @@ class FieldCommands:
         jets = [*jets, j]
         self.set_node_param(node, "jets", json.dumps(jets))
         return {"node": node, "index": len(jets) - 1, "jets": len(jets)}
+
+    def field_acid(self, node: str, at: list | None = None, direction: list | None = None, radius: float = 0.01,
+                   strength: float = 1.0, start: float = 0.0, end: float | None = None, at_end: list | None = None,
+                   level: float | None = None, lo: list | None = None, hi: list | None = None) -> dict:
+        """Put acid on a part on a Field Erode node. Sprayed: from ``at`` along ``direction`` in a spot of
+        ``radius`` (m), sweeping to ``at_end`` by ``end`` if given. A bath: give ``level`` (z, m) instead, and
+        everything below it (inside ``lo``..``hi`` if given) dissolves. ``strength`` 0..1 (1 = strong acid), from
+        ``start`` to ``end`` seconds. The part's material sets the speed (aluminium and steel fast, concrete
+        slower, granite and titanium barely, glass and wood not at all). One undo step."""
+        import json
+
+        from . import melt as M
+        from .model import FieldError
+
+        jets = self._erode_node(node)
+        if level is not None:
+            if at is not None or at_end is not None:
+                raise _err("give either level (a bath) or at and direction (a spray), not both")
+            j = {"kind": "acid_bath", "level": level, "strength": strength, "start": start}
+            if lo is not None:
+                j["lo"] = lo
+            if hi is not None:
+                j["hi"] = hi
+        else:
+            if at is None or direction is None:
+                raise _err("a spray needs at and direction (or give level for a bath)")
+            j = {"kind": "acid", "at": at, "direction": direction, "radius": radius, "strength": strength,
+                 "start": start}
+            if at_end is not None:
+                if end is None:
+                    raise _err("a sweeping spray (at_end) needs an end time")
+                j["at_end"] = at_end
+        if end is not None:
+            j["end"] = end
+        try:
+            M.parse_jets(json.dumps([j]))
+        except (FieldError, TypeError) as e:
+            raise _err(str(e)) from None
+        jets = [*jets, j]
+        self.set_node_param(node, "jets", json.dumps(jets))
+        return {"node": node, "index": len(jets) - 1, "sources": len(jets)}
+
+    def _erode_node(self, node: str) -> list:
+        import json
+
+        g = self.scene.graph or {"nodes": {}}
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        if g["nodes"][node]["type"] != "field_erode":
+            raise _err(f"{node!r} is not a Field Erode node; add one after the part (create_node field_erode) "
+                       "and wire the part's field into it")
+        try:
+            return json.loads(g["nodes"][node]["params"].get("jets", "[]") or "[]")
+        except json.JSONDecodeError as e:
+            raise _err(f"{node!r}: jets is not valid JSON: {e}") from None
+
+    def field_pour(self, node: str, seconds: float = 5.0, spacing: float = 0.004, density: float = 7000.0,
+                   viscosity: float = 0.05, name: str | None = None) -> dict:
+        """Pour what a Field Melt node melts into the fluid solver: its drops up to ``seconds`` become a Liquid
+        From Points node (particles of ``spacing`` m, liquid ``density`` kg/m^3), each entering at the time it
+        melted with the same mass. The scene needs a tank (the liquid's floor and walls) and holds one fluid.
+        One undo step."""
+        from ..core import nodegraph as G
+
+        self._melt_node(node)
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 600:
+            raise _err("seconds must be above 0 and at most 600")
+        if self.scene.tank is None:
+            raise _err("the liquid needs a tank to land in (set_tank first)")
+        if self.scene.fluids:
+            raise _err(f"the scene already has a fluid ({self.scene.fluids[0].name!r}); the fluid solver takes one")
+
+        def change(g: G.Graph):
+            g.set_param(node, "liquid_until", float(seconds))
+            out = name or g.unique_id(f"{node}_liquid")
+            g.add_node("fluid_emitter", out, {"spacing": spacing, "density": density, "viscosity": viscosity})
+            g.connect(node, "drops", out, "geometry")
+            g.connect(out, "objects", self._ensure_solver(g, "fluid"), "objects")
+            return out
+
+        made = self._edit(f"pour {node}", change)
+        f = next((x for x in self.scene.fluids if x.name == made), None)
+        rows = len(f.emit) if f is not None else 0
+        kg = float(sum(r[4] for r in f.emit)) if f is not None else 0.0
+        return {"node": made, "drops": rows, "liquid_kg": kg}
+
+    def field_heat_from_sim(self, node: str, seconds: float = 2.0, every: float = 0.5, write: bool = True) -> dict:
+        """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and use the gas solver's
+        heat (fire, hot smoke) next to a Field Melt node's part as its heat: the gas temperature around the part,
+        averaged over each ``every`` seconds, heats every surface it touches by convection and the flame's
+        radiation, and the part melts where that is enough. ``write`` adds the heat to the node (one undo step);
+        off, it only reports it."""
+        import json
+
+        from ..core import nodegraph as G
+        from ..core.simulation import Simulation
+        from . import melt as M
+
+        heat = self._melt_node(node)
+        for v, what, top in ((seconds, "seconds", 60), (every, "every", 60)):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= top:
+                raise _err(f"{what} must be above 0 and at most {top}")
+        if not self.scene.gas_domains:
+            raise _err("the scene has no gas domain (fire or smoke) to take heat from")
+        try:
+            f = G.Graph(self.scene.graph).evaluate(node, fps=self.scene.settings.fps)["field"]
+        except G.GraphError as e:
+            raise _err(str(e)) from None
+        scene = type(self.scene).from_dict(self.scene.to_dict())
+        sim = Simulation(scene)
+        gas = sim.solvers["gas"]
+        fps = float(scene.settings.fps)
+        frames = max(1, int(round(seconds * fps)))
+        per = max(1, int(round(every * fps)))
+        lo, hi = (np.asarray(b, np.float64) for b in f.bounds())
+        entries, hottest = [], 0.0
+        acc: dict = {}
+        for fr in range(1, frames + 1):
+            sim.step()
+            g = gas.gas.grid
+            if g.n_active and "temperature" in gas.gas.channels:
+                dx = float(g.dx)
+                ijk = g.voxel_coords()
+                c = g.origin + (ijk + 0.5) * dx
+                near = np.all((c > lo - 2 * dx) & (c < hi + 2 * dx), axis=1)
+                t = g.values("temperature")
+                keep = near & (t > 1.0)
+                for key, val in zip(map(tuple, ijk[keep].tolist()), t[keep].tolist(), strict=True):
+                    acc[key] = acc.get(key, 0.0) + val
+                origin = tuple(float(v) for v in g.origin)
+            if fr % per == 0 or fr == frames:
+                n = fr - (len(entries) * per)
+                if acc:
+                    keys = np.asarray(list(acc), np.int64)
+                    temp = np.asarray(list(acc.values())) / n
+                    hottest = max(hottest, float(temp.max()))
+                    amb = float(gas.gas.s.ambient)
+                    gh = M.GasHeat(origin, dx, keys, temp, amb)
+                    entries.append(M.gas_heat_entry(gh, (fr - n) / fps, fr / fps))
+                else:
+                    entries.append(None)
+                acc = {}
+        entries = [e for e in entries if e is not None]
+        size = len(json.dumps([*heat, *entries]))
+        if write and entries and size > HEAT_TEXT_MAX:
+            raise _err(f"the fire's heat is {size:,} characters, over the Heat parameter's {HEAT_TEXT_MAX:,}: use a "
+                       "longer every (fewer windows), fewer seconds or a coarser gas domain")
+        if write and entries:
+            self.set_node_param(node, "heat", json.dumps([*heat, *entries]))
+        return {"node": node, "windows": len(entries), "hottest_k": hottest + float(gas.gas.s.ambient) if entries else 0.0,
+                "voxels": int(sum(len(e["temperature"]) for e in entries)), "written": bool(write and entries)}
 
     def field_melt_report(self, node: str, frame: float = 0.0) -> dict:
         """How much a Field Melt node has melted by ``frame``: liquid mass (kg), drops, band tiles and memory."""

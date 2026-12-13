@@ -68,6 +68,11 @@ class StructuralMaterial:
     # about a millimetre a second and granite fifty times slower: a look calibration, not a table value.
     erodibility: float = 0.0
     critical_pressure: float = 0.0
+    # acid (fields/melt.py acid): how fast strong acid dissolves the surface [m/s at strength 1], 0 = resists.
+    # A look calibration (strong acid on steel at about a millimetre a minute); the order follows real
+    # corrosion resistance: aluminium and iron dissolve fastest, cement paste next, quartz sandstone and fired
+    # brick slowly, granite and titanium barely, glass and wood not at all (no HF, no charring here).
+    acid_rate: float = 0.0
 
 
 STRUCTURAL: dict[str, StructuralMaterial] = {
@@ -75,21 +80,21 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
     for m in [
         StructuralMaterial("concrete", 2400.0, 3.0e10, 0.20, 3.0e6, 3.0e7, 3.0e6, "crumble", "concrete", "concrete",
                            friction=0.7, look="concrete", interior="concrete_broken",
-                           erodibility=1.5e-09, critical_pressure=50000.0),
+                           erodibility=1.5e-09, critical_pressure=50000.0, acid_rate=8e-06),
         StructuralMaterial("brick", 1900.0, 1.5e10, 0.20, 2.0e6, 2.0e7, 2.0e6, "brittle", "concrete", "stone",
                            friction=0.7, look="brick", interior="brick_broken",
-                           erodibility=2.5e-09, critical_pressure=30000.0),
+                           erodibility=2.5e-09, critical_pressure=30000.0, acid_rate=2e-06),
         StructuralMaterial("stone", 2700.0, 5.0e10, 0.25, 8.0e6, 1.0e8, 6.0e6, "brittle", "stone", "stone",
                            friction=0.6, look="granite", interior="granite_broken",
-                           erodibility=1e-10, critical_pressure=200000.0),
+                           erodibility=1e-10, critical_pressure=200000.0, acid_rate=2e-07),
         StructuralMaterial("sandstone", 2300.0, 1.5e10, 0.25, 1.0e6, 4.0e7, 1.0e6, "brittle", "stone", "stone",
                            friction=0.7, look="stone", interior="stone", erodibility=5.5e-9,
-                           critical_pressure=2.0e4),
+                           critical_pressure=2.0e4, acid_rate=1e-06),
         StructuralMaterial("glass", 2500.0, 7.0e10, 0.22, 4.0e7, 1.0e9, 3.0e7, "brittle", "glass", "glass",
                            friction=0.4, restitution=0.2, look="glass", interior="glass"),
         StructuralMaterial("cast_iron", 7200.0, 1.0e11, 0.26, 2.0e8, 8.0e8, 2.0e8, "brittle", "voronoi", "iron",
                            friction=0.4, look="cast_iron", interior="cast_iron_broken",
-                           melting_point=1473.0, specific_heat=460.0, latent_heat=270000.0),
+                           melting_point=1473.0, specific_heat=460.0, latent_heat=270000.0, acid_rate=2e-05),
         StructuralMaterial("timber", 600.0, 1.1e10, 0.30, 4.0e7, 3.0e7, 8.0e6, "splinter", "wood", "wood",
                            friction=0.5, look="oak", interior="oak_split", char_rate=0.65e-3 / 60.0),
         StructuralMaterial("oak", 750.0, 1.2e10, 0.30, 9.0e7, 5.0e7, 1.0e7, "splinter", "wood", "wood",
@@ -100,21 +105,21 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
                            char_rate=0.65e-3 / 60.0),
         StructuralMaterial("steel", 7850.0, 2.0e11, 0.29, 6.0e8, 6.0e8, 3.6e8, "ductile", "voronoi", "steel",
                            yield_stress=3.5e8, friction=0.4, look="brushed_steel", interior="steel_torn",
-                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0),
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05),
         StructuralMaterial("spring_steel", 7850.0, 2.05e11, 0.29, 1.5e9, 1.5e9, 9.0e8, "ductile", "voronoi", "steel",
                            yield_stress=1.2e9, friction=0.4, look="brushed_steel", interior="steel_torn",
-                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0),
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05),
         StructuralMaterial("plasterboard", 700.0, 2.0e9, 0.20, 1.0e6, 3.0e6, 1.0e6, "brittle", "concrete", "plastic",
                            friction=0.6, look="plaster", interior="gypsum"),
         StructuralMaterial("sheet_steel", 7850.0, 2.0e11, 0.29, 4.0e8, 4.0e8, 2.4e8, "ductile", "voronoi", "steel",
                            yield_stress=2.5e8, friction=0.4, look="brushed_steel", interior="steel_torn",
-                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0),
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05),
         StructuralMaterial("aluminium", 2700.0, 6.9e10, 0.33, 2.0e8, 2.0e8, 1.2e8, "ductile", "voronoi", "aluminium",
                            yield_stress=1.5e8, friction=0.4, look="anodized_aluminium", interior="aluminium_torn",
-                           melting_point=933.0, specific_heat=900.0, latent_heat=397000.0),
+                           melting_point=933.0, specific_heat=900.0, latent_heat=397000.0, acid_rate=3e-05),
         StructuralMaterial("titanium", 4500.0, 1.1e11, 0.34, 9.0e8, 9.0e8, 5.5e8, "ductile", "voronoi", "titanium",
                            yield_stress=8.0e8, friction=0.4, look="titanium", interior="titanium_torn",
-                           melting_point=1941.0, specific_heat=523.0, latent_heat=295000.0),
+                           melting_point=1941.0, specific_heat=523.0, latent_heat=295000.0, acid_rate=2e-07),
     ]
 }
 

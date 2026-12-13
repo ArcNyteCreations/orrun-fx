@@ -42,7 +42,8 @@ from .params import ParamSpec
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",), "hair_roots": ("even",),
-                "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time")}  # added with a default that keeps old
+                "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time"),
+                "field_melt": ("liquid_until",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair")
 
@@ -267,6 +268,36 @@ def _fluid_block(ctx, inputs, p):
     return {"objects": Bundle(fluids=(f,), makers=((ctx.node_id, ctx.node_id),))}
 
 
+@node("fluid_emitter", "Liquid From Points", "source", "geometry", inputs=[Socket("geometry", "geometry")],
+      outputs=[OBJ_OUT], makes="fluid_block", params=P.SPECS["fluid_emitter"],
+      defaults={"spacing": 0.004, "density": 7000.0, "viscosity": 0.05, "velocity": (0.0, 0.0, 0.0)})  # fmt: skip
+def _fluid_emitter(ctx, inputs, p):
+    """Liquid that pours in over time: each input point (melted metal drops from Field Melt with its Liquid
+    until set, or any points with mass and birth) enters the fluid solver at its birth time (s) as particles of
+    the same total mass. Named after the node; one fluid per fluid solver."""
+    import numpy as np
+
+    g = inputs.get("geometry")
+    n = g.count("point") if g is not None else 0
+    rows, lo = (), (0.0, 0.0, 0.0)
+    if n:  # no points yet (nothing melted by then) is an emitter with nothing to pour, not an error
+        have = g.attribs["point"]
+        if "mass" not in have:
+            raise GraphError(f"node {ctx.node_id!r}: the points need a mass attribute (kg), such as a Field Melt "
+                             "node's drops with Liquid until set to the shot's length")
+        pts = np.asarray(g.P, np.float64).reshape(-1, 3)
+        mass = np.asarray(have["mass"], np.float64).reshape(-1)
+        birth = np.asarray(have["birth"], np.float64).reshape(-1) if "birth" in have else np.zeros(n)
+        if np.any(mass < 0) or not np.all(np.isfinite(mass)) or not np.all(np.isfinite(birth)):
+            raise GraphError(f"node {ctx.node_id!r}: mass must be 0 or more and birth finite")
+        rows = tuple(tuple(float(v) for v in r) for r in np.column_stack([birth, pts, mass]))
+        lo = tuple(float(v) for v in pts[0])
+    # a block smaller than one particle seeds none: every particle comes from the rows
+    hi = tuple(v + 0.5 * p["spacing"] for v in lo)
+    f = FluidBlock(ctx.node_id, lo, hi, p["spacing"], p["density"], p["viscosity"], p["velocity"], emit=rows)
+    return {"objects": Bundle(fluids=(f,), makers=((ctx.node_id, ctx.node_id),))}
+
+
 _BREAKABLE_DEFAULTS = {
     "position": (0.0, 0.0, 0.5), "half_extents": (0.5, 0.1, 0.5), "rotation": (0.0, 0.0, 0.0),
     "material": "concrete", "density": 0.0, "velocity": (0.0, 0.0, 0.0), "pieces": 40, "style": "auto", "seed": 0,
@@ -350,7 +381,8 @@ def _transform(ctx, inputs, p):
 
     return {"objects": _need(inputs, "objects", ctx).map(
         box=lambda b: replace(b, position=pt(b.position), half_extents=size(b.half_extents)),
-        fluid=lambda f: replace(f, lo=pt(f.lo), hi=pt(f.hi), spacing=f.spacing * s),
+        fluid=lambda f: replace(f, lo=pt(f.lo), hi=pt(f.hi), spacing=f.spacing * s,
+                                emit=tuple((r[0], *pt(r[1:4]), r[4] * s ** 3) for r in f.emit)),
         tank=lambda k: replace(k, lo=pt(k.lo), hi=pt(k.hi)),
         breakable=lambda b: replace(b, position=pt(b.position), half_extents=size(b.half_extents),
                                     scale=b.scale * s, impact=None if b.impact is None else pt(b.impact)),
@@ -388,7 +420,8 @@ def _array(ctx, inputs, p):
     for i in range(p["count"]):
         off = tuple(c * i for c in p["offset"])
         boxes += [replace(b, name=name(b.name, i), position=_add(b.position, off)) for b in src.rigid_boxes]
-        fluids += [replace(f, name=name(f.name, i), lo=_add(f.lo, off), hi=_add(f.hi, off)) for f in src.fluids]
+        fluids += [replace(f, name=name(f.name, i), lo=_add(f.lo, off), hi=_add(f.hi, off),
+                           emit=tuple((r[0], *_add(r[1:4], off), r[4]) for r in f.emit)) for f in src.fluids]
         breakables += [replace(b, name=name(b.name, i), position=_add(b.position, off),
                                impact=None if b.impact is None else _add(b.impact, off)) for b in src.breakables]
         gas += [replace(g, name=name(g.name, i), center=_add(g.center, off)) for g in src.gas_sources]

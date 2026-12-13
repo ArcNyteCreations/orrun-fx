@@ -101,6 +101,16 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                     help="What it sounds like when it hits, slides or rolls. "
                                          "auto picks the material nearest its density"),
     },
+    "fluid_emitter": {
+        "spacing": ParamSpec("Particle spacing", "m", 0.0005, 1.0, 0.002, 0.05, 0.001, 4,
+                             help="Size of one liquid particle; about the drop size keeps one particle per drop"),
+        "density": ParamSpec("Density", "kg/m³", 1.0, 50000.0, 500.0, 10000.0, 10.0, 1,
+                             help="Rest density of the liquid (molten steel ~7000, aluminium ~2400)"),
+        "viscosity": ParamSpec("Viscosity", "", 0.0, 10.0, 0.0, 0.2, 0.001, 4,
+                               help="0 is thin like water; higher is syrupy"),
+        "velocity": ParamSpec("Velocity", "m/s", -100.0, 100.0, -10.0, 10.0, 0.05, vector=True,
+                              help="Velocity each particle is born with"),
+    },
     "fluid_block": {
         "lo": ParamSpec("Min corner", **_POS, help="Lower corner of the block of fluid"),
         "hi": ParamSpec("Max corner", **_POS, help="Upper corner of the block of fluid"),

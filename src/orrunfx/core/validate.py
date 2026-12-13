@@ -134,11 +134,14 @@ def validate_scene(scene, known: set | None = None) -> None:
                 except TypeError:  # unhashable junk inside: check it the slow way
                     key = None
             check_name(o.name)
-            check_object_params(kind, {f.name: getattr(o, f.name) for f in fields(o) if f.name in P.SPECS[kind]})
+            spec = "fluid_emitter" if getattr(o, "emit", ()) else kind  # poured liquid has its own limits
+            check_object_params(spec, {f.name: getattr(o, f.name) for f in fields(o) if f.name in P.SPECS[spec]})
             check_choice(o.solver, SOLVERS, "solver")
             if kind == "fluid_block":
                 check_box(o.lo, o.hi, f"fluid {o.name!r}")
-                n = particle_estimate(o)
+                # poured liquid: about its mass over one particle's (a particle holds ~ density x spacing^3)
+                poured = sum(r[4] for r in getattr(o, "emit", ())) / (o.density * o.spacing ** 3)
+                n = particle_estimate(o) + math.ceil(poured)
                 if n > MAX_PARTICLES:
                     raise ValueError(f"fluid {o.name!r} would have ~{n:,} particles; the limit is {MAX_PARTICLES:,}"
                                      " (raise spacing or shrink the block)")
