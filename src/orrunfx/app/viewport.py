@@ -17,7 +17,7 @@ import time
 import numpy as np
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
@@ -142,6 +142,9 @@ class ViewportControls:
         self.setAcceptDrops(True)
         self.setMouseTracking(True)  # the Groom brush circle follows the mouse
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
+        self._grabbing = False  # G: the selection follows the mouse until a click
+        self.on_grab_move = None  # (name, offset) while G moves an object: the window shows the distance
+        self.on_grab_end = None  # (name, kept) when G ends
         self._tool_drag = None
         self.show_grid = True
         self.show_tank = True
@@ -373,6 +376,10 @@ class ViewportControls:
                 g.offset = np.zeros(3)
                 continue
             g.offset = np.asarray(bodies[i][:3], float) - np.asarray(g.raw["origin"], float)
+        if self.ghost is not None:  # G or the Move tool: the handles ride with the object being moved
+            for g in self.handles:
+                if g.node == self.ghost[0]:
+                    g.offset = np.asarray(g.offset, float) + self.ghost[1]
 
     def _handle_at(self, pos):
         from . import handles_view as HV
@@ -422,6 +429,9 @@ class ViewportControls:
         if (self.cloth_drag is not None or self.cloth_stroke is not None) and e.button() == Qt.RightButton:
             self.cloth_drag = self.cloth_stroke = None  # a right-click cancels a cloth drag or stroke
             self.update()
+            return
+        if getattr(self, "_grabbing", False):  # G: a left click places, any other button puts it back
+            self.end_grab(keep=e.button() == Qt.LeftButton)
             return
         alt = e.modifiers() & Qt.AltModifier and self.nav["alt_orbit"]
         if self._handle_drag is not None:  # any other button during a drag cancels it
@@ -659,6 +669,62 @@ class ViewportControls:
             self._tool_drag = (name, start, e.position())
             self.ghost = (name, np.zeros(3))
 
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+
+        if self._grabbing and e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            if e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+                if e.type() == QEvent.KeyPress:
+                    self.end_grab(keep=e.key() != Qt.Key_Escape)
+                e.accept()
+                return True
+        return False
+
+    def event(self, e):
+        from PySide6.QtCore import QEvent
+
+        if (e.type() == QEvent.ShortcutOverride and self._grabbing
+                and e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter)):
+            e.accept()  # during G these keys end the move; window shortcuts must not take them
+            return True
+        return super().event(e)
+
+    def start_grab(self, name: str) -> bool:
+        """G: move an object with the mouse, no button held, until a click (keep) or Esc/right-click (cancel)."""
+        from PySide6.QtGui import QCursor
+
+        from .picking import object_boxes, ray_plane_z
+
+        if self.scene is None or self._tool_drag is not None:
+            return False
+        centre = next((c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.hidden) if n == name), None)
+        if centre is None:
+            return False
+        at = self.mapFromGlobal(QCursor.pos())
+        pos = QPointF(at) if self.rect().contains(at) else QPointF(self.width() / 2, self.height() / 2)
+        o, d = self._ray(pos)
+        self._tool_drag = (name, ray_plane_z(o, d, centre[2]), pos)
+        self._grabbing = True
+        self.ghost = (name, np.zeros(3))
+        self.setFocus()
+        QApplication.instance().installEventFilter(self)  # Esc and Return end the move wherever focus is
+        self.update()
+        return True
+
+    def end_grab(self, keep: bool) -> None:
+        if not getattr(self, "_grabbing", False):
+            return
+        self._grabbing = False
+        QApplication.instance().removeEventFilter(self)
+        name, _, _ = self._tool_drag
+        offset = self.ghost[1] if self.ghost else None
+        self._tool_drag, self.ghost = None, None
+        self.update()
+        if self.on_grab_end is not None:
+            self.on_grab_end(name, keep)
+        if keep and offset is not None and np.linalg.norm(offset) > 1e-6 and self.on_move:
+            self.on_move(name, [float(v) for v in offset])
+
     def _tool_move(self, e):
         from .picking import ray_plane_z
 
@@ -673,6 +739,8 @@ class ViewportControls:
                 off = hit - start
                 off[2] = 0.0
                 self.ghost = (name, off)
+        if self._grabbing and self.on_grab_move is not None:
+            self.on_grab_move(name, self.ghost[1])
         self.update()
 
     def cloth_pick(self, o, d) -> dict | None:
@@ -899,6 +967,8 @@ class Viewport(ViewportControls, QWidget):
         """Parameter handles, on top of everything (the software viewport draws in logical pixels)."""
         self.follow_handles()
         for g in self.handles:
+            if g.node in self.hidden:  # H hides an object's handles with it
+                continue
             for s in g.shapes(self.camera, h):
                 c = QColor(TOKENS[s.token])
                 c.setAlphaF(s.alpha)
@@ -1165,6 +1235,9 @@ class Viewport(ViewportControls, QWidget):
         self.zoom_wheel(e)
 
     def keyPressEvent(self, e):
+        if getattr(self, "_grabbing", False) and e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+            self.end_grab(keep=e.key() != Qt.Key_Escape)
+            return
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
             return
         if self.groom_key(e) or self.cloth_key(e):

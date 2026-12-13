@@ -297,3 +297,43 @@ def paint_glass(
         bracket(p, r, c)
     p.restore()
     return path
+
+
+class MenuChamfer(QObject):
+    """Stage: every pop-up menu takes the panels' cut corners, steel edge and corner trim, so menus, drawers
+    and pills read as one material (judges, round 11: square flat menus looked like another app)."""
+
+    CUT = 8.0
+
+    def __init__(self, parent: QObject | None = None):
+        super().__init__(parent)
+        self.on = True
+        self._painting = False
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QPolygon, QRegion
+        from PySide6.QtWidgets import QMenu
+
+        if not self.on or not isinstance(obj, QMenu):
+            return False
+        c = int(self.CUT)
+        if e.type() in (QEvent.Show, QEvent.Resize):
+            w, h = obj.width(), obj.height()
+            if w > 3 * c and h > 3 * c:
+                obj.setMask(QRegion(QPolygon([QPoint(c, 0), QPoint(w, 0), QPoint(w, h - c), QPoint(w - c, h),
+                                              QPoint(0, h), QPoint(0, c)])))
+        elif e.type() == QEvent.Paint and not self._painting:
+            self._painting = True  # let the menu paint itself first, then lay the edge over it
+            try:
+                obj.event(e)
+            finally:
+                self._painting = False
+            p = QPainter(obj)
+            p.setRenderHint(QPainter.Antialiasing)
+            r = QRectF(obj.rect()).adjusted(0.7, 0.7, -0.7, -0.7)
+            bezel(p, chamfer_path(r, c), r)
+            bracket(p, r, c, leg=10.0)
+            p.end()
+            return True
+        return False

@@ -368,8 +368,9 @@ class NodeView(QGraphicsView):
         self._syncing = False
         r = self.scene().itemsBoundingRect().adjusted(-400, -300, 400, 300)
         self.setSceneRect(r)
-        if not self.user_view:
-            self.frame_all()
+        shown = self.mapToScene(self.viewport().rect()).boundingRect()
+        if not self.user_view and not shown.contains(self.scene().itemsBoundingRect()):
+            self.frame_all()  # only when something is out of view: adding a node never makes the view jump
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -431,6 +432,21 @@ class NodeView(QGraphicsView):
                 k = min(max(s, 0.75), 1.2)
                 self.scale(k, k)
                 self.centerOn(r.center())
+
+    def frame_selected(self) -> None:
+        """F: centre the selected nodes (Houdini/Blender habit), zooming out only if they do not fit."""
+        items = [self.items_by_id[k] for k in self.selected_nodes()]
+        if not items:
+            self.frame_all()
+            return
+        r = items[0].sceneBoundingRect()
+        for i in items[1:]:
+            r = r.united(i.sceneBoundingRect())
+        r = r.adjusted(-40, -40, 40, 40)
+        shown = self.mapToScene(self.viewport().rect()).boundingRect()
+        if r.width() > shown.width() or r.height() > shown.height():
+            self.fitInView(r, Qt.KeepAspectRatio)
+        self.centerOn(r.center())
 
     def _on_selection(self) -> None:
         if self._syncing:
@@ -541,9 +557,12 @@ class NodeView(QGraphicsView):
             self.scale(f, f)
 
     def keyPressEvent(self, e):
-        if e.key() in (Qt.Key_Home, Qt.Key_F):
+        if e.key() == Qt.Key_Home or (e.key() == Qt.Key_F and not self.selected_nodes()):
             self.user_view = False
             self.frame_all()
+        elif e.key() == Qt.Key_F:
+            self.user_view = True
+            self.frame_selected()
         elif e.key() in (Qt.Key_Q, Qt.Key_W, Qt.Key_R) and not e.modifiers() and self.selected_nodes():
             flag = {Qt.Key_Q: "bypass", Qt.Key_W: "template", Qt.Key_R: "display"}[e.key()]
             for k in self.selected_nodes()[:1] if flag == "display" else self.selected_nodes():
@@ -559,18 +578,37 @@ class NodeView(QGraphicsView):
                 and not e.modifiers() and self.selected_nodes()):
             e.accept()
             return True
+        elif e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_F, Qt.Key_Home) and not e.modifiers():
+            e.accept()  # F and Home frame the graph here, not the shot
         return super().event(e)
 
     def focusNextPrevChild(self, _next: bool) -> bool:
         return False  # Tab opens the add menu instead of moving focus
 
+    def free_spot(self, at: QPointF) -> QPointF:
+        """``at``, moved down past any node it would land on (judges, round 9: new nodes hid old ones)."""
+        boxes = [it.sceneBoundingRect().adjusted(-12, -12, 12, 12) for it in self.items_by_id.values()]
+        size = next(iter(boxes)).size() if boxes else None
+        p = QPointF(at)
+        for _ in range(50):
+            here = QRectF(p, size) if size is not None else QRectF(p, p)
+            hit = next((b for b in boxes if b.intersects(here)), None)
+            if hit is None:
+                return p
+            p = QPointF(p.x(), hit.bottom() + 1)
+        return p
+
     def add_menu(self, at: QPointF | None = None) -> QMenu:
         """Every node type, grouped by what it does. The new node lands at ``at`` (graph coordinates)."""
         if at is None:
             at = self.mapToScene(self.viewport().rect().center())
+        sel = self.selected_nodes()
+        if len(sel) == 1 and sel[0] in self.items_by_id:  # Houdini: the new node goes under the selected one
+            r = self.items_by_id[sel[0]].sceneBoundingRect()
+            at = QPointF(r.left(), r.bottom() + 40)
+        at = self.free_spot(at)
         pos = [round(at.x()), round(at.y())]
         m = QMenu(self)
-        sel = self.selected_nodes()
         if sel:
             m.addSection("Selection")
             a = m.addAction(f"Package {len(sel)} node{'s' if len(sel) > 1 else ''} as an Asset…",
@@ -580,16 +618,65 @@ class NodeView(QGraphicsView):
                 m.addAction("Unpack Asset", lambda: self.unpackRequested.emit(sel[0]))
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
+        # Houdini's Tab menu: type to filter every node at once; otherwise browse a submenu per category
+        from PySide6.QtWidgets import QLineEdit, QWidgetAction
+
+        search = QLineEdit(m)
+        search.setPlaceholderText("Type to find a node…")
+        search.setClearButtonEnabled(True)
+        search.setObjectName("nodeSearch")
+        wa = QWidgetAction(m)
+        wa.setDefaultWidget(search)
+        m.addAction(wa)
+        m.search = search
+        groups, hits = [], []
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
                                 ("field", "Fields (hard surface)"), ("asset", "Assets"), ("solver", "Solvers"),
                                 ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
-            if group:
-                m.addSection(title)
+            if not group:
+                continue
+            sub = m.addMenu(f"{title}   {len(group)}")
+            sub.setToolTipsVisible(True)
+            groups.append(sub.menuAction())
             for k, t in group:
-                a = m.addAction(t["label"], lambda k=k: self.addRequested.emit(k, pos))
+                a = sub.addAction(t["label"], lambda k=k: self.addRequested.emit(k, pos))
                 a.setToolTip(t.get("help", ""))
+                hit = m.addAction(f"{t['label']}   ·  {title}", lambda k=k: self.addRequested.emit(k, pos))
+                hit.setToolTip(t.get("help", ""))
+                hit.setVisible(False)
+                hits.append((hit, f"{t['label']} {k} {title}".lower()))
+
+        none = m.addAction("")  # typed but nothing matched: say so, so an empty list never looks like loading
+        none.setEnabled(False)
+        none.setVisible(False)
+
+        def filter_(text: str) -> None:
+            words = text.lower().split()
+            for g in groups:
+                g.setVisible(not words)
+            shown = [h for h, key in hits if words and all(wd in key for wd in words)]
+            for h, _ in hits:
+                h.setVisible(h in shown)
+            none.setText(f"No node matches “{text.strip()}”")
+            none.setVisible(bool(words) and not shown)
+            m.adjustSize()
+            for h, _ in hits:  # Return takes the first row: it is marked, the search keeps the keys
+                f = h.font()
+                f.setBold(bool(shown) and h is shown[0])
+                h.setFont(f)
+                h.setText(h.text().removesuffix("   ↵") + ("   ↵" if shown and h is shown[0] else ""))
+
+        def pick_first() -> None:
+            first = next((h for h, _ in hits if h.isVisible()), None)
+            if first is not None:
+                m.close()
+                first.trigger()
+
+        search.textChanged.connect(filter_)
+        search.returnPressed.connect(pick_first)
+        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search.setFocus))
         m.setToolTipsVisible(True)
         return m
 

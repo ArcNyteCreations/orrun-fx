@@ -78,6 +78,10 @@ def settle(app, w, timeout=600):
     while w.busy or w.pending:
         if time.time() >= end:
             activity = [w.log.item(i).text() for i in range(max(0, w.log.count() - 15), w.log.count())]
+            import faulthandler
+            import sys
+
+            faulthandler.dump_traceback(file=sys.stderr, all_threads=True)  # where the worker thread is stuck
             pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered; "
                         f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
         app.processEvents()
@@ -376,8 +380,23 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage"])
-    if op == "resize":
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage", "bake",
+                   "grab", "tab_menu"])
+    if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
+        w.grab_selected()
+        if w.viewport._grabbing:
+            w.viewport.end_grab(keep=r.random() < 0.5)
+    elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
+        m = w.node_view.add_menu()
+        m.search.setText(r.choice(["rigid", "box", "sol", "zzz", ""]))
+        if r.random() < 0.3:
+            m.search.returnPressed.emit()
+        m.deleteLater()
+    elif op == "bake":  # Bake (a separate process); short, so the run stays quick; a second press is refused
+        w.bake(end=r.randint(1, 3))
+        if r.random() < 0.3:
+            w.bake_btn.click()
+    elif op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
         w.set_workspace(r.choice(list(WORKSPACE_DOCKS)))
