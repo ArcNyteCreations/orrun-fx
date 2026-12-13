@@ -76,18 +76,22 @@ def describe(w: QWidget) -> str | None:
     return None
 
 
-def _menu_lines(menu: QMenu) -> list[str]:
+def _menu_lines(menu: QMenu, root: QWidget | None = None) -> list[str]:
     out = [f"menu {_clip(menu.title() or menu.objectName())!r} open:"]
     for a in menu.actions():
         if a.isSeparator() or not a.isVisible():
             continue
         flags = "" if a.isEnabled() else " [disabled]"
         sc = a.shortcut().toString()
-        out.append(f"  item {_clip(a.text().replace('&', ''))!r}{' ' + sc if sc else ''}{flags}")
+        at = ""
+        if root is not None:
+            g = menu.mapToGlobal(menu.actionGeometry(a).center()) - root.mapToGlobal(root.rect().topLeft())
+            at = f" @{g.x()},{g.y()}"
+        out.append(f"  item {_clip(a.text().replace('&', ''))!r}{' ' + sc if sc else ''}{flags}{at}")
     return out
 
 
-def dump(root: QWidget, max_lines: int = 400) -> dict:
+def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
     """Visible widgets under root grouped by their panel, plus open popups and the focused widget."""
     lines: list[str] = [f"window {_clip(root.windowTitle())!r} {root.width()}x{root.height()}"]
     seen = 0
@@ -108,6 +112,9 @@ def dump(root: QWidget, max_lines: int = 400) -> dict:
                     lines.pop()
                 continue
             if line is not None:
+                if coords:
+                    g = child.mapToGlobal(child.rect().center()) - root.mapToGlobal(root.rect().topLeft())
+                    line += f" @{g.x()},{g.y()}"
                 lines.append("  " * depth + line)
                 seen += 1
             if not isinstance(child, QAbstractSpinBox | QComboBox):  # their inner editors repeat the value
@@ -117,7 +124,7 @@ def dump(root: QWidget, max_lines: int = 400) -> dict:
     app = QApplication.instance()
     popup = app.activePopupWidget() if app else None
     if isinstance(popup, QMenu):
-        lines += _menu_lines(popup)
+        lines += _menu_lines(popup, root if coords else None)
     elif popup is not None:
         lines.append(f"popup {popup.metaObject().className()} {_clip(popup.objectName())!r}")
     modal = app.activeModalWidget() if app else None
