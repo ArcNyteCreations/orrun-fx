@@ -106,6 +106,10 @@ class Gaussians:
     # part of a name before the first "/", e.g. "hero/hair" -> "hero")
     object_index: np.ndarray | None = None
     object_names: list[str] | None = None
+    # Hair (orrunfx.hair.splats contract): (n, 5) melanin, redness, roughness, radial roughness, cuticle tilt
+    # in degrees; a row of NaN = not a hair. Hair rows are capsules: local x = tangent, scales = (half
+    # length, radius, radius), shaded with the Huang 2022 hair BSDF (orrunrender.hair).
+    hair: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         self.positions = np.asarray(self.positions, dtype=np.float64).reshape(-1, 3)
@@ -129,6 +133,13 @@ class Gaussians:
             k = self.skin[ok]
             if np.any((k[:, :4] < 0) | (k[:, :4] > 1)) or np.any(k[:, 4:] <= 0):
                 raise ValueError("Gaussian skin: fractions must be in [0, 1], thickness and scatter positive")
+        if self.hair is not None:
+            self.hair = np.broadcast_to(np.asarray(self.hair, dtype=np.float64), (n, 5)).copy()
+            k = self.hair[self.is_hair]
+            if np.any((k[:, :2] < 0) | (k[:, :2] > 1)) or np.any(k[:, 2] <= 0):
+                raise ValueError("Gaussian hair: melanin and redness must be in [0, 1], roughness positive")
+            if np.any(self.scales[self.is_hair, 1] <= 0):
+                raise ValueError("Gaussian hair: radius (second scale) must be positive")
         if np.any((self.subsurface < 0) | (self.subsurface > 1)):
             raise ValueError("Gaussian subsurface weights must be in [0, 1]")
         if np.any(self.subsurface_radius <= 0):
@@ -147,7 +158,13 @@ class Gaussians:
 
     @property
     def is_surfel(self) -> np.ndarray:
-        return self.scales[:, 2] == 0.0
+        return (self.scales[:, 2] == 0.0) & ~self.is_hair
+
+    @property
+    def is_hair(self) -> np.ndarray:
+        if self.hair is None:
+            return np.zeros(len(self.positions), dtype=bool)
+        return ~np.isnan(self.hair[:, 0])
 
     def rotation_matrices(self) -> np.ndarray:
         """(n, 3, 3) matrices whose columns are each Gaussian's local axes in world space."""
@@ -157,6 +174,9 @@ class Gaussians:
         """World-space boxes around each Gaussian's 3-sigma ellipsoid (or disc)."""
         r = self.rotation_matrices()
         half = CUTOFF_SIGMA * np.sqrt(np.einsum("nij,nj->ni", r**2, self.scales**2)) + 1e-6
+        hr = self.is_hair
+        if hr.any():  # capsules: the segment's extent along each world axis plus the radius
+            half[hr] = np.abs(r[hr, :, 0]) * self.scales[hr, :1] + self.scales[hr, 1:2] + 1e-6
         return self.positions - half, self.positions + half
 
     @staticmethod
@@ -174,6 +194,8 @@ class Gaussians:
             None if all(p.skin is None for p in parts) else np.concatenate(
                 [p.skin if p.skin is not None else np.full((len(p), 6), np.nan) for p in parts]),
             *Gaussians._merge_objects(parts),
+            hair=None if all(p.hair is None for p in parts) else np.concatenate(
+                [p.hair if p.hair is not None else np.full((len(p), 5), np.nan) for p in parts]),
         )
 
     @staticmethod
@@ -306,6 +328,8 @@ class Scene:
             meta["gaussian_sss"] = [g.subsurface_ior, g.subsurface_roughness]
             if g.skin is not None:
                 arrays["g_skin"] = g.skin
+            if g.hair is not None:
+                arrays["g_hair"] = g.hair
             arrays["g_obj"] = g.object_index
             meta["gaussian_objects"] = g.object_names
         np.savez_compressed(path.with_suffix(".npz"), **arrays)
@@ -338,7 +362,8 @@ class Scene:
                                         arrays["g_sss"] if "g_sss" in arrays else None,
                                         arrays["g_sss_r"] if "g_sss_r" in arrays else None, float(ior), float(rough),
                                         arrays["g_skin"] if "g_skin" in arrays else None,
-                                        arrays["g_obj"] if "g_obj" in arrays else None, meta.get("gaussian_objects"))
+                                        arrays["g_obj"] if "g_obj" in arrays else None, meta.get("gaussian_objects"),
+                                        arrays["g_hair"] if "g_hair" in arrays else None)
         return scene
 
 

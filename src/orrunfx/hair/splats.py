@@ -129,7 +129,7 @@ def _per_fibre_params(st: Strands) -> tuple[np.ndarray, np.ndarray]:
 def fibre_gaussians(st: Strands, params: tuple[np.ndarray, np.ndarray] | None = None) -> HairSplats:
     """One Gaussian per fibre segment (see the module notes). ``params`` reuses ``_per_fibre_params`` across
     frames of a simulation, whose pigment does not change."""
-    from .usd import ribbon_width
+    from .usd import ribbon_scale, ribbon_width
 
     S = len(st)
     off = st.offsets
@@ -157,10 +157,11 @@ def fibre_gaussians(st: Strands, params: tuple[np.ndarray, np.ndarray] | None = 
     radius = 0.5 * (st.width[i0].astype(np.float64) + st.width[i1].astype(np.float64))
     sy = radius.copy()
     flat = np.array([str(k) in KINDS and KINDS[str(k)].section != "round" for k in st.kind], dtype=bool)
+    wscale = ribbon_scale(st)
     for s in np.flatnonzero(flat):
         a, e = off[s] - s, off[s + 1] - s - 1  # this fibre's rows among the segments
         u = (np.arange(e - a) + 0.5) / max(e - a, 1)
-        sy[a:e] = np.maximum(0.5 * ribbon_width(str(st.kind[s]), u), radius[a:e])
+        sy[a:e] = np.maximum(0.5 * wscale[s] * ribbon_width(str(st.kind[s]), u), radius[a:e])
     rows, colour = params if params is not None else _per_fibre_params(st)
     return HairSplats(
         positions=(0.5 * (P[i0] + P[i1])).astype(np.float32),

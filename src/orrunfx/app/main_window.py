@@ -278,9 +278,10 @@ class MainWindow(QMainWindow):
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
 
     def __init__(self, engine: Engine | None = None, end_frame: int = 240, preset_spacing: float = 0.05,
-                 settings: QSettings | None = None):
+                 settings: QSettings | None = None, prefs=None):
         """settings: where workspace layouts are kept between sessions (the app passes the user's;
-        None keeps them for this window only, as tests want)."""
+        None keeps them for this window only, as tests want). prefs: the user's Preferences (app/prefs.py;
+        None = factory defaults kept in memory only)."""
         super().__init__()
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
@@ -293,6 +294,8 @@ class MainWindow(QMainWindow):
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
         self.engine = engine or Engine()
+        self.autosave_path: Path | None = None  # this session's crash-recovery file (start_autosave)
+        self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame
         self.frames: dict[int, Snapshot] = {}
         self.pending = 0  # commands sent to the worker and not yet answered
@@ -371,6 +374,11 @@ class MainWindow(QMainWindow):
         self.show_mouse_hints("viewport")
         self._base_state = self.saveState(LAYOUT_VERSION)  # every workspace's default starts from this
         self._restore_settings()
+        from . import prefs_apply
+        from .prefs import Preferences
+
+        self.prefs = prefs if prefs is not None else Preferences()
+        self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
 
     # -- actions (menus, shortcuts and the palette share them) ------------------------------
     def _act(self, text, slot, shortcut=None, icon_name=None, checkable=False, checked=False, tip="") -> QAction:
@@ -479,9 +487,13 @@ class MainWindow(QMainWindow):
         self.view_menu.aboutToShow.connect(self._fill_view_menu)
         self.act_autocook = A("Auto-cook", lambda on: self.autocook_btn.setChecked(on), None, "file_refresh",
                               checkable=True, checked=True, tip="Re-simulate after each edit")
+        self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
+                                    tip="Turn the selected field node's material parts into breakables of their "
+                                        "real materials, joined where they touch (Field Material tags the parts)")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_cancel,
-                                               None, self.act_autocook, self.loop_btn, self.realtime_btn])
+                                               None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
+                                               self.act_field_physical])
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
                                 tip="Save the viewport as it looks now as a PNG")
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
@@ -944,7 +956,7 @@ class MainWindow(QMainWindow):
         group = QButtonGroup(self)
         group.setExclusive(True)
         for i, (tid, icon_name, label, key, hint) in enumerate(PATTERN_TOOLS):
-            if i in (3, 6):  # draw tools, then sewing and details
+            if i in (3, 6, 11):  # draw tools, then sewing and details, then hardware
                 rule = QFrame()
                 rule.setObjectName("tabGroup")
                 rule.setFixedHeight(1)
@@ -1004,10 +1016,50 @@ class MainWindow(QMainWindow):
             box.valueChanged.connect(lambda _v, k=key: self._pattern_number(k))
             lay.addWidget(box)
             self.pattern_numbers[key] = box
+        from ..cloth.stitching import FASTENER_STYLES, STITCH_STYLES
+
+        # a picked seam's stitching, and the fastener style (of the picked fastener, or for the Fastener tool)
+        self.pattern_stitch = QComboBox()
+        self.pattern_stitch.setToolTip("How the picked seam is stitched: thread, twine, leather cord, wire, chain... "
+                                       "Plain shows no stitches")
+        self.pattern_stitch.addItem("Plain seam", "")
+        for st in STITCH_STYLES.values():
+            self.pattern_stitch.addItem(st.label, st.name)
+        self.pattern_stitch.activated.connect(self._set_pattern_stitch)
+        self.pattern_fastener = QComboBox()
+        self.pattern_fastener.setToolTip("Fastener style: of the picked fastener, or what the Fastener tool (B) puts on")
+        for st in FASTENER_STYLES.values():
+            self.pattern_fastener.addItem(st.label, st.name)
+        self.pattern_fastener.activated.connect(self._set_pattern_fastener)
+        for combo in (self.pattern_stitch, self.pattern_fastener):
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            combo.setVisible(False)
+            lay.addWidget(combo)
         lay.addStretch(1)
         self.pattern_numbers_strip = strip  # always there, so the window never jumps while you pick
         self.pattern.selectionChanged.connect(self._fill_pattern_numbers)
+        self.pattern.toolChanged.connect(lambda _t: self._fill_pattern_numbers())
         return strip
+
+    def _picked_fastener(self):
+        g = self.pattern.current()
+        name = self.pattern.selected_fastener
+        return next((f for f in g.fasteners if f.name == name), None) if g is not None and name else None
+
+    def _set_pattern_stitch(self, _index: int = 0) -> None:
+        g, seam = self.pattern.garment, self.pattern.selected_seam
+        if g and seam is not None:
+            self.send("set_seam_stitch", garment=g, index=seam, style=self.pattern_stitch.currentData() or "none")
+
+    def _set_pattern_fastener(self, _index: int = 0) -> None:
+        from ..cloth.stitching import FASTENER_STYLES
+
+        name = self.pattern_fastener.currentData()
+        self.pattern.fastener_style = name
+        f = self._picked_fastener()
+        if f is not None and self.pattern.garment:
+            self.send("set_fastener", garment=self.pattern.garment, name=f.name, kind=FASTENER_STYLES[name].kind,
+                      style=name)  # fmt: skip
 
     def _picked_pattern(self):
         """(panel object, edge or None, point or None) picked in the pattern window."""
@@ -1026,28 +1078,52 @@ class MainWindow(QMainWindow):
 
     def _fill_pattern_numbers(self) -> None:
         from ..cloth.edit import edge_lengths
+        from ..cloth.stitching import fastener_style
 
         p, edge, point = self._picked_pattern()
-        show = {"u": point is not None, "v": point is not None, "length": edge is not None and point is None}
+        fast = self._picked_fastener()
+        seam = self.pattern.selected_seam
+        g = self.pattern.current()
+        if g is None or seam is None or seam >= len(g.seams):
+            seam = None
+        show = {"u": point is not None or fast is not None, "v": point is not None or fast is not None,
+                "length": edge is not None and point is None and fast is None}  # fmt: skip
         for key, box in self.pattern_numbers.items():
             box.setVisible(show[key])
             box.blockSignals(True)
             if show[key]:
                 if key == "length":
                     box.setValue(edge_lengths(p)[edge] * 100)
+                elif fast is not None:
+                    box.setValue((fast.u if key == "u" else fast.v) * 100)
                 else:
                     box.setValue(p.outline[point][0 if key == "u" else 1] * 100)
             box.blockSignals(False)
-        if point is not None:
+        self.pattern_stitch.setVisible(seam is not None and fast is None)
+        if seam is not None:
+            self.pattern_stitch.setCurrentIndex(max(0, self.pattern_stitch.findData((g.seams[seam].stitch or {}).get("style", ""))))
+        self.pattern_fastener.setVisible(fast is not None or self.pattern.tool == "fastener")
+        style = fastener_style(fast).name if fast is not None else self.pattern.fastener_style
+        self.pattern_fastener.setCurrentIndex(max(0, self.pattern_fastener.findData(style)))
+        if fast is not None:
+            self.pattern_pick_label.setText(f"{fast.name} on {fast.panel}")
+        elif self.pattern.tool == "fastener" and edge is None:
+            self.pattern_pick_label.setText("New fasteners:")
+        elif point is not None:
             self.pattern_pick_label.setText(f"{p.name} point {point}")
         elif edge is not None:
-            self.pattern_pick_label.setText(f"{p.name} edge {edge}")
+            self.pattern_pick_label.setText(f"{p.name} edge {edge}" + (f" · seam {seam}" if seam is not None else ""))
         else:
             self.pattern_pick_label.setText("Pick a point (Edit Points) or an edge for exact numbers")
 
     def _pattern_number(self, key: str) -> None:
         p, edge, point = self._picked_pattern()
         g = self.pattern.garment
+        fast = self._picked_fastener()
+        if fast is not None and g and key in ("u", "v"):
+            at = [self.pattern_numbers["u"].value() / 100, self.pattern_numbers["v"].value() / 100]
+            self.send("set_fastener", garment=g, name=fast.name, at=at)
+            return
         if p is None or not g:
             return
         if key in ("u", "v") and point is not None:
@@ -1769,6 +1845,7 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.preset = preset
         self.scene_path = None
+        self.recovered_from = None
         if preset in self.preset_actions:
             self.preset_actions[preset].setChecked(True)
         self._clear_cache()
@@ -1780,13 +1857,14 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.preset = None
         self.scene_path = None
+        self.recovered_from = None
         for a in self.preset_actions.values():
             a.setChecked(False)
         self._clear_cache()
         self.send("new_scene")
 
     def open_scene(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open Scene", "", SCENE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open Scene", str(self._folder("paths.scenes")), SCENE_FILTER)
         if path:
             self.open_path(path)
 
@@ -1798,8 +1876,15 @@ class MainWindow(QMainWindow):
         self.preset = None
         self._clear_cache()
         self.scene_path = path
+        self.recovered_from = None
         self.send("load_scene", path=path)
         self.send("build")
+
+    def _folder(self, key: str):
+        """A folder from Preferences > File Paths (its default while empty)."""
+        from .prefs_apply import folder
+
+        return folder(self.prefs, key)
 
     def save_scene_quick(self) -> None:
         """Ctrl+S: save over the scene's own file, or ask for one the first time."""
@@ -1815,7 +1900,9 @@ class MainWindow(QMainWindow):
         self.notice(f"Saved {Path(path).name}", 4000)
 
     def save_scene(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As", self.scene_path or "scene.orrun", SCENE_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As",
+                                              self.scene_path or str(self._folder("paths.scenes") / "scene.orrun"),
+                                              SCENE_FILTER)
         if path:
             self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
@@ -1858,7 +1945,7 @@ class MainWindow(QMainWindow):
             self.start_screen.deleteLater()
         s = self.settings
         focus = s.value("start/focus") if s is not None else None
-        show = str(s.value("start/show", "true")).lower() != "false" if s is not None else True
+        show = self.prefs.get("interface.start_screen")
         presets = [(k, p.label, p.description) for k, p in PRESETS.items()]
         scr = SS.StartScreen(self, presets, SS.recent_scenes(s), self.pc_checks() if checks is None else checks,
                              focus, show, __version__, self._backdrop())
@@ -1898,12 +1985,12 @@ class MainWindow(QMainWindow):
 
     def _start_closed(self) -> None:
         scr = self.start_screen
-        if scr is not None and self.settings is not None:
-            self.settings.setValue("start/show", "true" if scr.show_at_start.isChecked() else "false")
+        if scr is not None:
+            self.prefs.set("interface.start_screen", scr.show_at_start.isChecked())
 
     def maybe_show_start_screen(self):
         """At startup: the start screen unless the user turned it off."""
-        if self.settings is None or str(self.settings.value("start/show", "true")).lower() != "false":
+        if self.prefs.get("interface.start_screen"):
             return self.show_start_screen()
         return None
 
@@ -2107,10 +2194,9 @@ class MainWindow(QMainWindow):
         v.set_solid(**kw)
         if v.shading != "solid":
             self.set_shading("solid")
-        if self.settings is not None:
-            for key, val in (("light", v.solid_light), ("matcap", v.matcap), ("tint", v.matcap_tint),
-                             ("cavity", v.cavity), ("outline", v.outline)):
-                self.settings.setValue(f"viewport/solid_{key}", val)
+        for key, val in (("solid_light", v.solid_light), ("matcap", v.matcap), ("matcap_tint", v.matcap_tint),
+                         ("cavity", v.cavity), ("outline", v.outline)):
+            self.prefs.set(f"viewport.{key}", val)  # kept between sessions (Preferences > Lights & MatCaps)
         light = {k: lab for k, lab, _ in self.SOLID_LIGHTS}[v.solid_light]
         extra = [x for x, on in (("cavity", v.cavity), ("outline", v.outline)) if on]
         self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
@@ -2132,17 +2218,6 @@ class MainWindow(QMainWindow):
         else:
             self.notice("Shader Check on: one sphere per library material, in front of the scene" if on
                         else "Shader Check off", 2500)
-
-    def _restore_solid(self, s) -> None:
-        def flag(key, default):
-            val = s.value(f"viewport/solid_{key}", default)
-            return val in (True, "true", "1", 1) if not isinstance(val, bool) else val
-
-        light = s.value("viewport/solid_light", "studio")
-        name = s.value("viewport/solid_matcap", MC.DEFAULT)
-        self.viewport.set_solid(light=light if light in self.viewport.SOLID_LIGHTS else "studio",
-                                matcap=name if name in MC.MATCAPS else MC.DEFAULT, tint=flag("tint", False),
-                                cavity=flag("cavity", False), outline=flag("outline", False))
 
     def shading_menu(self) -> QMenu:
         """Z over the viewport: the shading choice at the mouse, as Blender's pie offers it."""
@@ -2533,8 +2608,6 @@ class MainWindow(QMainWindow):
     def _restore_settings(self) -> None:
         """Workspace layouts and the last workspace, from the previous session."""
         s = self.settings
-        if s is not None:
-            self._restore_solid(s)
         if s is not None and s.value("viewport/shading") in ("solid", "lit", "debug"):
             self.set_shading(s.value("viewport/shading"))
         if s is None or int(s.value("layout_version", 0) or 0) != LAYOUT_VERSION:
@@ -2769,16 +2842,26 @@ class MainWindow(QMainWindow):
         self.slider.update()
 
     # -- worker results -----------------------------------------------------------------------
+    def field_to_physical(self) -> None:
+        """Simulate > Make Physical Parts from Field, on the selected field node."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (its Field Material parts become physical parts)")
+            return
+        self.send("field_to_physical", node=node)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
+                    "field_to_physical") or name in PATTERN_COMMANDS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical") or name in PATTERN_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo"):
@@ -2795,6 +2878,10 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
+        if name == "field_to_physical" and isinstance(result, dict):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
+                        + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
         if name == "import_character":
             self.character_info[result["name"]] = result
             self._refresh_scene()
@@ -2841,6 +2928,7 @@ class MainWindow(QMainWindow):
 
     def _on_frame(self, snap: Snapshot) -> None:
         self.frames[snap.frame] = snap
+        self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
@@ -2915,7 +3003,8 @@ class MainWindow(QMainWindow):
             self._reserved.clear()
         self.viewport.set_scene(scene)
         self.scene_label.setText(Path(self.scene_path).stem if self.scene_path
-                                 else PRESETS[self.preset].label if self.preset in PRESETS else "untitled")
+                                 else PRESETS[self.preset].label if self.preset in PRESETS
+                                 else "recovered (unsaved)" if self.recovered_from else "untitled")
         self.viewport.hidden &= set(scene.object_names())
         self.outliner.blockSignals(True)
         self.outliner.clear()
@@ -3052,7 +3141,8 @@ class MainWindow(QMainWindow):
     # -- render menu: what the viewport shows, saved as pictures --------------------------------------
     def save_viewport_image(self, path: str | None = None) -> str | None:
         if not path:
-            path, _ = QFileDialog.getSaveFileName(self, "Save Viewport Image", "viewport.png", "PNG image (*.png)")
+            path, _ = QFileDialog.getSaveFileName(self, "Save Viewport Image",
+                                                  str(self._folder("paths.renders") / "viewport.png"), "PNG image (*.png)")
         if not path:
             return None
         ok = self.view_thumbnail().save(path)
@@ -3064,7 +3154,8 @@ class MainWindow(QMainWindow):
         from pathlib import Path
 
         if not folder:
-            folder = QFileDialog.getExistingDirectory(self, "Render Flipbook: pick a folder")
+            folder = QFileDialog.getExistingDirectory(self, "Render Flipbook: pick a folder",
+                                                      str(self._folder("paths.renders")))
         if not folder:
             return []
         lo, hi = self.slider.range_in, self.slider.range_out
@@ -4094,11 +4185,77 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.save_settings()
+        self.prefs_link.closing()
         self.stop_agent_link()
         self.stop()
         self.thread.quit()
         self.thread.wait(5000)
+        if self.autosave_path is not None:
+            self.engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+            self.autosave_path = None
         super().closeEvent(e)
+
+    # -- autosave and crash recovery (recovery.py) ---------------------------------------------------
+    def start_autosave(self, folder=None) -> Path | None:
+        """Keep a crash-recovery copy of the scene for this session (after every change, and every few
+        seconds while simulating). Off with ORRUNFX_AUTOSAVE=0. Returns the file, or None."""
+        from . import recovery as R
+
+        if not R.enabled():
+            return None
+        path = R.session_file(Path(folder) if folder else None)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.engine.enable_autosave(path)
+        except OSError as e:  # a read-only profile must not stop the app; say so once
+            self.notice(f"Autosave is off: cannot write {path.parent} ({e.strerror or e})", 8000)
+            return None
+        self.autosave_path = path
+        return path
+
+    def offer_recovery(self, folder=None, ask=None) -> str:
+        """After a crash: offer the newest leftover autosave back. ``ask(text) -> "recover" | "discard" |
+        "later"`` replaces the dialog in tests. Returns what was done ("none" when nothing was left)."""
+        from . import recovery as R
+
+        found = R.leftovers(Path(folder) if folder else None)
+        if not found:
+            return "none"
+        left = found[0]
+        text = (f"Orrun FX closed unexpectedly last time. An autosave of the scene was kept ({left.describe()}).\n\n"
+                "Recover it? It opens as an unsaved scene; the copy stays in the autosave folder.")
+        choice = ask(text) if ask is not None else self._ask_recovery(text)
+        if choice == "recover":
+            try:
+                path = R.write_recovered(left)
+            except (OSError, ValueError, KeyError, TypeError) as err:
+                self.notice(f"Could not recover the autosave: {err}", 8000)
+                return "failed"
+            self.stop()
+            self.cancel_cook()
+            self.preset = None
+            for a in self.preset_actions.values():
+                a.setChecked(False)
+            self._clear_cache()
+            self.scene_path = None  # Ctrl+S asks where to save, never over the recovery copy
+            self.recovered_from = str(path)
+            self.send("load_scene", path=str(path))
+            self.send("build")
+            self.notice(f"Recovered the scene ({left.describe()}). Save it with Ctrl+S.", 8000)
+        elif choice == "discard":
+            R.discard(left)
+        for older in found[1:]:  # only the newest is offered; older crashes are kept as files, not asked about
+            older.path.rename(older.path.with_name(older.path.stem.replace("session-", "old-") + ".json"))
+        return choice
+
+    def _ask_recovery(self, text: str) -> str:
+        box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
+        rec = box.addButton("Recover", QMessageBox.AcceptRole)
+        dis = box.addButton("Discard", QMessageBox.DestructiveRole)
+        box.addButton("Decide Later", QMessageBox.RejectRole)
+        box.setDefaultButton(rec)
+        box.exec()
+        return "recover" if box.clickedButton() is rec else "discard" if box.clickedButton() is dis else "later"
 
 
 def _clear_layout(layout) -> None:

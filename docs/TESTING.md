@@ -32,6 +32,10 @@ To keep pull requests to about 10 minutes:
 | Windows tests | Python 3.13, `-m "not slow"` | full, Python 3.12 and 3.13 |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | always |
 
+On pull requests the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes,
+or shared test setup does (`where` job in tests.yml); merges to main and the nightly run them all. A skipped
+required job counts as passed.
+
 Pull requests that only touch docs or notes (`*.md`, `docs/`, `LICENSE`) skip every test job; the required
 checks still report (as skipped), so they merge in about a minute.
 
@@ -186,6 +190,11 @@ pytest tests/golden --update-goldens
 * Saves are atomic: a crash or a kill mid-save keeps the previous file.
 * With autosave on (`Engine.enable_autosave(path)`), every finished edit
   survives a crash; `Engine.recover(path)` brings the scene and cooked frame back.
+  The app turns autosave on for every session (`app/recovery.py`: one
+  `session-<pid>.json` in `%LOCALAPPDATA%\orrun-fx\autosave`, deleted on a clean
+  exit; `ORRUNFX_AUTOSAVE=0` turns it off) and, after a crash, offers the newest
+  leftover back on launch (`tests/app/test_recovery.py`). The autosave's scene carries
+  the format header, so recovering never re-runs migrations meant for older files.
 * Undo restores exactly the previous scene; save then load is identical.
 
 ### What these tests found and fixed (December 2026)

@@ -12,6 +12,7 @@ Units: pattern coordinates (u, v) in metres. Edge i of a panel runs from outline
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 from typing import Any
 
@@ -22,6 +23,8 @@ PATTERN_COMMANDS = (
     "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
     "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
+    "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
+    "remove_fastener",
 )  # fmt: skip
 
 
@@ -59,8 +62,9 @@ class PatternCommands:
         snaps = copy.deepcopy(self.scene.snaps)
         try:
             warns = fn(g, att, snaps) or []
+            _check_trims(g)
             if g.panels:
-                build_garment(g.panels, g.seams, g.resolution, g.tacks)
+                build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
             _check_materials(g)
         except E.EditError as e:
             raise _err(str(e)) from None
@@ -95,6 +99,7 @@ class PatternCommands:
             "panels": [_describe_panel(g, p) for p in g.panels],
             "seams": E.seam_report(g),
             "tacks": [{"a": t.a, "b": t.b} for t in g.tacks],
+            "fasteners": [_describe_fastener(f) for f in g.fasteners],
         }
 
     # -- panels --------------------------------------------------------------------------
@@ -186,6 +191,8 @@ class PatternCommands:
                 p.layout = None
             p.mirror = panel if mirror != "none" else ""
             g.panels.append(p)
+            for f in [f for f in g.fasteners if f.panel == panel and f.to is None]:  # its rivets come along
+                g.fasteners.append(dataclasses.replace(f, name=_fresh_name(g, f.kind), panel=name))
             if mirror != "none":
                 E.transform_panel(g, name, [[-1, 0], [0, 1]] if mirror == "u" else [[1, 0], [0, -1]])
                 pos = list(p.position)
@@ -403,6 +410,192 @@ class PatternCommands:
         out = self._panel_result(garment, None, self._pattern_edit(garment, f"flip seam {index}", fn))
         out["seams"] = E.seam_report(self._garment(garment))
         return out
+
+    # -- stitches and fasteners ----------------------------------------------------------------
+    def list_stitch_styles(self) -> dict:
+        """The stitch styles a seam can show (thread, heavy thread, twine, leather cord, sinew, wire, chain,
+        glow thread): each with its kind, diameter, colour, stitch length (spacing), pattern and inset in metres."""
+        from .stitching import PATTERNS, list_stitch_styles
+
+        return {"styles": list_stitch_styles(), "patterns": list(PATTERNS)}
+
+    def set_seam_stitch(self, garment: str, index: int, style: str | None = "thread", color: list[float] | None = None,
+                        diameter: float | None = None, spacing: float | None = None, pattern: str | None = None,
+                        inset: float | None = None, gap: float | None = None,
+                        emission: float | None = None) -> dict:  # fmt: skip
+        """Show seam number ``index`` as real stitching: ``style`` from list_stitch_styles, with optional
+        overrides (colour [r, g, b] 0..1 linear, diameter, spacing = stitch length, inset from the edge and the
+        lacing gap in metres, pattern, glow emission). style None or "none" makes it a plain, unseen seam.
+        A lacing gap holds the two edges that far apart when sewn."""
+        over = {k: v for k, v in (("color", color), ("diameter", diameter), ("spacing", spacing),
+                                  ("pattern", pattern), ("inset", inset), ("gap", gap),
+                                  ("emission", emission)) if v is not None}  # fmt: skip
+        plain = style in (None, "", "none")
+        if plain and over:
+            raise _err("a plain seam (style none) takes no stitch settings")
+
+        def fn(g, *_):
+            if not isinstance(index, int) or not 0 <= index < len(g.seams):
+                raise E.EditError(f"the garment has {len(g.seams)} seams; there is no seam {index!r}")
+            g.seams[index].stitch = None if plain else {"style": style, **over}
+            return []
+
+        label = f"stitch seam {index}" if not plain else f"plain seam {index}"
+        out = self._panel_result(garment, None, self._pattern_edit(garment, label, fn))
+        out["seams"] = E.seam_report(self._garment(garment))
+        return out
+
+    def list_fastener_styles(self) -> dict:
+        """The fastener styles (brass/copper/steel rivets, grommets, studs, spikes): kind, diameter, height,
+        colour, metal and shape. A grommet punches a hole a cord can lace through."""
+        from .stitching import DEFAULT_FASTENER, FASTENER_KINDS, list_fastener_styles
+
+        return {"styles": list_fastener_styles(), "kinds": list(FASTENER_KINDS), "defaults": dict(DEFAULT_FASTENER)}
+
+    def add_fastener(self, garment: str, panel: str, at: list[float], kind: str = "rivet", style: str = "",
+                     diameter: float = 0.0, color: list[float] | None = None, to: list | None = None,
+                     name: str | None = None) -> dict:  # fmt: skip
+        """Put a rivet, grommet, stud or spike on ``panel`` at pattern point ``at`` [u, v] (m). ``style`` from
+        list_fastener_styles ("" = the kind's default); diameter (m) and colour override it. A rivet with
+        ``to`` [panel, u, v] joins a second layer there. Returns the fastener's name."""
+        from ..scene.scene import Fastener
+
+        def fn(g, *_):
+            E.panel_index(g, panel)
+            nm = name or _fresh_name(g, kind)
+            if not isinstance(nm, str) or not nm or nm in [f.name for f in g.fasteners]:
+                raise E.EditError(f"{nm!r} cannot name a fastener: it is empty or taken")
+            u, v = E._uv(at, "at")
+            g.fasteners.append(Fastener(nm, kind, panel, u, v, style or "", float(diameter or 0.0),
+                                        _rgb(color), _to(to)))  # fmt: skip
+            fn.name = nm
+            return _outside(g, g.fasteners[-1])
+
+        out = self._panel_result(garment, panel, self._pattern_edit(garment, f"add {kind} on {panel}", fn))
+        out["fastener"] = _describe_fastener(self._fastener(garment, fn.name))
+        return out
+
+    def set_fastener(self, garment: str, name: str, at: list[float] | None = None, panel: str | None = None,
+                     kind: str | None = None, style: str | None = None, diameter: float | None = None,
+                     color: list[float] | None = None, to: list | None = None, new_name: str | None = None) -> dict:  # fmt: skip
+        """Move or change a fastener: ``at`` [u, v] on its panel (or on ``panel``), kind, style, diameter,
+        colour, the second layer ``to`` ([] removes it) or its name."""
+
+        def fn(g, *_):
+            f = _find_fastener(g, name)
+            if panel is not None:
+                E.panel_index(g, panel)
+                f.panel = panel
+            if at is not None:
+                f.u, f.v = E._uv(at, "at")
+            if kind is not None:
+                f.kind = kind
+                if style is None and f.style:
+                    f.style = ""  # the old kind's style would not fit
+            if style is not None:
+                f.style = style
+            if diameter is not None:
+                f.diameter = float(diameter)
+            if color is not None:
+                f.color = _rgb(color)
+            if to is not None:
+                f.to = _to(to) if len(to) else None
+            if new_name is not None:
+                if not new_name or new_name in [q.name for q in g.fasteners if q is not f]:
+                    raise E.EditError(f"{new_name!r} cannot name a fastener: it is empty or taken")
+                f.name = new_name
+            return _outside(g, f)
+
+        warns = self._pattern_edit(garment, f"edit fastener {name}", fn)
+        out = self._panel_result(garment, None, warns)
+        out["fastener"] = _describe_fastener(self._fastener(garment, new_name or name))
+        return out
+
+    def remove_fastener(self, garment: str, name: str) -> dict:
+        """Take fastener ``name`` off the garment."""
+
+        def fn(g, *_):
+            f = _find_fastener(g, name)
+            g.fasteners.remove(f)
+            return []
+
+        out = self._panel_result(garment, None, self._pattern_edit(garment, f"remove fastener {name}", fn))
+        out["fasteners"] = [_describe_fastener(f) for f in self._garment(garment).fasteners]
+        return out
+
+    def _fastener(self, garment: str, name: str):
+        return _find_fastener(self._garment(garment), name)
+
+
+def _find_fastener(g, name: str):
+    for f in g.fasteners:
+        if f.name == name:
+            return f
+    have = ", ".join(f.name for f in g.fasteners) or "none"
+    raise E.EditError(f"garment {g.name!r} has no fastener {name!r} (it has: {have})")
+
+
+def _fresh_name(g, kind: str) -> str:
+    taken = {f.name for f in g.fasteners}
+    i = 1
+    while f"{kind}_{i}" in taken:
+        i += 1
+    return f"{kind}_{i}"
+
+
+def _rgb(c):
+    if c is None:
+        return None
+    try:
+        return tuple(float(x) for x in c)
+    except TypeError:
+        raise E.EditError("color is three numbers 0..1") from None
+
+
+def _to(t):
+    if t is None:
+        return None
+    if not isinstance(t, (list, tuple)) or len(t) != 3:
+        raise E.EditError("to is [panel, u, v]: the point on a second layer a rivet joins")
+    return (str(t[0]), float(t[1]), float(t[2]))
+
+
+def _outside(g, f) -> list[str]:
+    """A warning when a fastener sits off its panel's cloth (it then clamps to the nearest edge)."""
+    import numpy as np
+
+    from .pattern import _inside, outline_polygon
+
+    out = []
+    for pn, u, v in [(f.panel, f.u, f.v)] + ([tuple(f.to)] if f.to is not None else []):
+        p = g.panels[E.panel_index(g, pn)]
+        if not _inside(np.array([[u, v]]), outline_polygon(p.outline, p.curves))[0]:
+            out.append(f"fastener {f.name!r} sits off panel {pn!r} at ({u:.3f}, {v:.3f}): it goes to the nearest edge")
+    return out
+
+
+def _check_trims(g) -> None:
+    from .stitching import check_fastener, resolve_stitch
+
+    for i, s in enumerate(g.seams):
+        try:
+            resolve_stitch(s.stitch)
+        except ValueError as e:
+            raise E.EditError(f"seam {i}: {e}") from None
+    for f in g.fasteners:
+        try:
+            check_fastener(f, g.panels)
+        except ValueError as e:
+            raise E.EditError(str(e)) from None
+
+
+def _describe_fastener(f) -> dict:
+    from .stitching import fastener_style
+
+    st = fastener_style(f)
+    return {"name": f.name, "kind": f.kind, "panel": f.panel, "at": [_r(f.u), _r(f.v)], "style": st.name,
+            "diameter": _r(st.diameter), "color": [_r(c) for c in st.color], "metal": st.metal,
+            "to": None if f.to is None else [f.to[0], _r(f.to[1]), _r(f.to[2])]}  # fmt: skip
 
 
 def _describe_panel(g, p) -> dict:

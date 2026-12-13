@@ -81,8 +81,8 @@ SOUND_MATERIALS = ("auto", "ceramic", "glass", "wood", "plastic", "iron", "polyc
                    "aluminium", "titanium", "concrete", "stone", "leather", "rubber")  # fmt: skip
 
 # destruction/materials.py and destruction/fracture.py (a test keeps these lists equal)
-STRUCTURAL_MATERIALS = ("concrete", "brick", "stone", "glass", "cast_iron", "timber", "plasterboard",
-                        "sheet_steel", "aluminium", "titanium")  # fmt: skip
+STRUCTURAL_MATERIALS = ("concrete", "brick", "stone", "glass", "cast_iron", "timber", "oak", "pine", "steel",
+                        "plasterboard", "sheet_steel", "aluminium", "titanium")  # fmt: skip
 FRACTURE_STYLES = ("auto", "voronoi", "concrete", "glass", "wood", "stone")
 
 # Positions are limited to +-10 km: past that float32 loses centimetre precision.

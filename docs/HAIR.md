@@ -239,13 +239,71 @@ H4 Cycles render (FLIP and colour difference), with Gaussian count and memory re
 
 ### H6: creatures
 
-Feathers (rachis plus vane that stays flat until ruffled, barbs as splats), quills and spines
-(near-rigid with a hinge and piloerection angle from the rig), scales (overlapping plates
-that slide over each other and never pass through), tendrils (thick soft rods with curl
-actuation along their length), manes (long heavy clumps). Gate per kind, for example:
-scales overlap in rest and pose with no plate passing through another; a tendril asked to
-curl reaches its target curvature within 10%; a raised quill angle reaches its target
-within 2°; feather vanes stay within 5° of flat at rest.
+**H6a, fibres that move on their own (built).** Fibre Solver **version 2** (`hair_sim`; old scenes keep
+version 1 until upgraded, `tests/data/scenes/format2-hair-sim-v1.orrun`) adds three animatable parameters.
+Each one changes the fibres' **rest shape** (`hair/actuate.py`, `FibreSolver.set_rest`), so the fibres get
+there by physics and are never placed: a raised quill still swings when the body jolts, and a soft tendril
+still sags in air.
+
+- **Raise** (0..1): piloerection. The fibre turns about its follicle, around a hinge axis that lies in the skin.
+  It turns from its groomed angle toward the kind's `erect` angle (quill 85°, spine 80°, fur 70°, hair and
+  feather 45°, mane and whisker 40°, scale 30°; tendrils curl instead). The skin normal comes from the body at
+  each root's triangle. A rig will drive Raise from `piloerection:<region>` once the rig's channels land (A9).
+- **Curl** (1/m) and **Curl direction** (degrees about the root; 0 = away from the skin, 180 = toward it): a turn
+  of curvature × length at every joint, carried down the fibre with no twist. A straight fibre becomes an exact
+  arc.
+- Ribbon normals now turn with the fibre: the follicle's turn, then the smallest turn from rest tangent to
+  current tangent. So a feather vane stays square to its rachis and does not twist.
+
+Changing Raise or Curl over time keeps one simulation running. Changing a value at a frame that was already
+simulated starts the simulation again from its start frame.
+
+Gates (`tests/hair/test_creatures.py`):
+- a raised quill's hinge is exact, and the whole quill under gravity is within 2° of its raised rest
+  (measured 0.03°; above 75° above the skin);
+- a tendril asked to curl reaches its target curvature within 10% (measured 0.3% by 3 s). This runs without
+  gravity, because a 5×10⁴ Pa tendril cannot hold its own weight in air;
+- feather vanes stay within 5° of square to the rachis, and twist less than 5° between points, in wind;
+- a straight fibre curled to k has a discrete curvature of exactly k (0.1%), with its lengths kept;
+- an animated Raise rises steadily in one simulation.
+
+**H6b, scales that never pass through each other (built).** The **Scale Layering** node (`hair_scales`,
+`hair/scales.py`) goes after the groom, or after posing or the Fibre Solver, and re-layers every frame. Other
+kinds pass through it.
+
+- Every scale is a flat plate hinged at its root. A plate that reaches over the next one lies on top of it. The
+  order comes from one "upstream" potential, solved by least squares over neighbours so that its gradient
+  follows the plates' directions. That makes the order global, with no cycles.
+- Plates are settled downstream first. Each one rises about its hinge to the smallest angle (step, then bisect)
+  at which its outline clears every plate under it by **Gap**, and every plate under it stays below it. Plates
+  only rise; they never sink into the skin and never bend.
+- Scales that sit side by side, where no hinge angle could clear them at the roots, narrow to the room they
+  have. The limit is **Min width** (default 0.5), and the result is written as `width_scale`, which the USD and
+  splat writers read. A scale that would have to pass **Max lift** (60°) stops there and is marked `crowded`.
+- **Even spacing** on Hair Roots (new parameter; old files keep random roots) thins four times as many random
+  candidates down to the count, removing the most crowded first. Real scales and feather tracts grow in rows,
+  not at random.
+
+Gate (`tests/hair/test_scales.py`, a 20 × 20 cm patch of 300 scales):
+- the groom alone has crossing plates;
+- after layering, no plate crosses another (triangle against triangle), with none crowded and no lift above 15°;
+- bent onto a cylinder of radius 10 cm and of 5 cm (concave, which crowds them: 238 and 87 crossings), there
+  are 0 crossings, with lifts at most 14°;
+- roots and lengths are kept.
+
+A 10 cm sphere with 400 scales also comes out with 0 crossings at rest. Squashing it 15% toward its centre
+leaves 4 plates crowded, where the flow converges at a pole, and 3 crossings. That pose is beyond what skin
+does. Speed is about 1 s for 300 scales and 9 s for 600 on the CPU (plain Python loops), so a Warp port is
+needed before film counts.
+
+**Still to do in H6.** Manes as long heavy clumps move to H7, because a clump that holds together needs the
+hair-hair grid. Feather barbs as splats wait for the renderer's ribbon flag.
+
+The original plan for H6 listed: feathers (rachis plus vane that stays flat until ruffled, barbs as splats),
+quills and spines (near-rigid, hinged, piloerection from the rig), scales (overlapping, sliding, never through),
+tendrils (thick soft rods with curl actuation), and manes (long heavy clumps). Its gates were: scales overlap
+in rest and pose with no plate through another; a tendril reaches its curvature within 10%; a raised quill is
+within 2°; vanes are within 5° of flat at rest.
 
 ### H7: the world touches the hair
 

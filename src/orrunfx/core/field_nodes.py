@@ -390,6 +390,46 @@ _shape("field_lattice", "Field Lattice",
        "subtract it for a perforated look. Endless, so mesh it inside a part or with set bounds.")  # fmt: skip
 
 
+# -- physical parts (F3) ----------------------------------------------------------------------------
+FORMS = ("solid", "shell")
+
+
+def _material_choices() -> tuple[str, ...]:
+    from .params import STRUCTURAL_MATERIALS
+
+    return STRUCTURAL_MATERIALS
+
+
+@node("field_material", "Field Material", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"material": ParamSpec("Material", choices=_material_choices(),
+                                    help="The real material this part is made of: weight, strength, how it bends, "
+                                         "breaks and sounds"),
+              "form": ParamSpec("Form", choices=FORMS,
+                                help="solid: breaks into chunks or splinters; shell: a thin wall that bends and dents"),
+              "thickness": _len("Thickness", "Wall thickness of a shell part (solid parts ignore it)", 0.0,
+                                (0.0005, 0.02)),
+              "grain": ParamSpec("Grain", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True,
+                                 help="Wood: the direction the fibres run, in the part's own frame (it turns with the "
+                                      "part); stone: across the bedding. 0 0 0 = along the part's longest side")},
+      defaults={"material": "steel", "form": "solid", "thickness": 0.002, "grain": (0.0, 0.0, 0.0)})  # fmt: skip
+def _material(ctx, inputs, p):
+    """Makes the wired field one physical part: a real material (steel, oak, glass, ...), solid or shell, and the
+    grain direction for wood. Every shape inside it carries the tag through booleans to its mesh faces
+    (``material`` and ``part`` on each face) and into simulation (Field to Physical). A Field Material further
+    upstream keeps its own tag: the innermost wins."""
+    f = _need(ctx, inputs)
+    grain = [float(v) for v in p["grain"]]
+    if any(not np.isfinite(v) for v in grain):
+        raise GraphError(f"node {ctx.node_id!r}: grain must be three numbers")
+    tag = {"material": p["material"], "form": p["form"], "thickness": float(p["thickness"]), "grain": grain}
+    if p["form"] == "shell" and tag["thickness"] <= 0:
+        raise GraphError(f"node {ctx.node_id!r}: a shell part needs a thickness above 0")
+    try:
+        return {"field": f.tagged(ctx.node_id, tag)}
+    except FieldError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+
+
 # -- output ---------------------------------------------------------------------------------------
 @node("field_to_mesh", "Field to Mesh", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
       params={"resolution": ParamSpec("Resolution", "", 8, 600, 16, 400, 1, 0, integer=True,
@@ -451,6 +491,12 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
         names = np.array(f.shape_names(), dtype=object)
         g.set_attrib("prim", "shape_id", owner.astype(np.int64)[:, None], type="int")
         g.set_attrib("prim", "shape", names[owner], type="string")
+        if f.tags:
+            tags = f.tags
+            parts = np.array(f.shape_parts(), dtype=object)
+            mats = np.array([tags[q]["material"] if q else "" for q in parts], dtype=object)
+            g.set_attrib("prim", "part", parts[owner], type="string")
+            g.set_attrib("prim", "material", mats[owner], type="string")
     return g
 
 

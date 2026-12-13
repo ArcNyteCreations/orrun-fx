@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check"])
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -404,6 +404,21 @@ def a_window(r, w):
                           folder=str(Path(tempfile.gettempdir()) / "orrunfx-monkey-wedge"), show=False)
             if r.random() < 0.5:
                 run.cancel()
+    elif op == "prefs":  # Preferences change live (and back)
+        pick = r.choice(["set", "set", "reset"])
+        p = w.prefs
+        if pick == "reset":
+            p.reset_all()
+        else:
+            key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs", "system.device",
+                                                                "theme.colours", "components.home", "save.auto_save")])
+            s = p.setting(key)
+            if s.kind == "bool":
+                p.set(key, not p.get(key))
+            elif s.kind == "choice":
+                p.set(key, r.choice(s.options()))
+            elif s.kind in ("int", "float"):
+                p.set(key, r.uniform(s.lo, min(s.hi, (s.lo or 0) + 10 * (s.step or 1))))
     elif op == "menus":  # Object / Select menu items that act on the scene
         r.choice([w.toggle_selected_hidden, w.show_all, lambda: w.select_step(r.choice([-1, 1])),
                   w.act_select_none.trigger])()
@@ -429,6 +444,16 @@ def a_window(r, w):
                                 {"tint": r.random() < 0.5}]))
     elif op == "shader_check":  # library-material spheres in front of the scene (View > Shading)
         w.act_shader_check.toggle()
+    elif op == "field_physical":  # Simulate > Make Physical Parts from Field, on whatever is selected
+        g = w.engine.scene.graph or {"nodes": {}}
+        if "monkey_part" not in g["nodes"] and r.random() < 0.5:
+            w.send("create_node", type="field_sphere", name="monkey_ball", params={"radius": 0.1, "center": [0, 0, 1]})
+            w.send("create_node", type="field_material", name="monkey_part", params={"material": "oak"})
+            w.send("connect", source="monkey_ball", output="field", target="monkey_part", input="field")
+        elif "monkey_part" in g["nodes"] and r.random() < 0.5:
+            w.selected_node = "monkey_part"
+        if "monkey_part_monkey_part" not in w.engine.scene.object_names():  # a second run would clash names
+            w.act_field_physical.trigger()
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area
@@ -577,7 +602,7 @@ def a_pattern(r, w):
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -590,7 +615,7 @@ def a_pattern(r, w):
             QTest.mouseDClick(ed, Qt.LeftButton, Qt.NoModifier, a)
         elif op == "key":
             QTest.keyClick(ed, r.choice([Qt.Key_Delete, Qt.Key_Return, Qt.Key_Escape, Qt.Key_F, Qt.Key_Home,
-                                         Qt.Key_W, Qt.Key_R, Qt.Key_S]))
+                                         Qt.Key_W, Qt.Key_R, Qt.Key_S, Qt.Key_B]))
         elif op == "wheel":
             ed.auto_frame = False
             ed.scale = max(20.0, ed.scale * r.choice([0.5, 2.0]))
@@ -599,6 +624,11 @@ def a_pattern(r, w):
             w._set_pattern_fabric()
         elif op == "mirror":
             w._mirror_pattern_panel()
+        elif op == "trims":  # stitch style of a picked seam, fastener style of a picked fastener or the tool
+            w.pattern_stitch.setCurrentIndex(r.randrange(w.pattern_stitch.count()))
+            w._set_pattern_stitch()
+            w.pattern_fastener.setCurrentIndex(r.randrange(w.pattern_fastener.count()))
+            w._set_pattern_fastener()
         elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
             w.pattern_place.setChecked(r.random() < 0.7)
             w._fill_place_menu()

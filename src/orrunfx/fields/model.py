@@ -29,11 +29,12 @@ def _recipe_mod():
 class FieldModel:
     """An immutable field: recipe nodes (``{name: node dict}``) and the root's name."""
 
-    __slots__ = ("_cache", "_key", "_nodes", "_recipe", "_root")
+    __slots__ = ("_cache", "_key", "_nodes", "_recipe", "_root", "_tags")
 
-    def __init__(self, nodes: dict, root: str):
+    def __init__(self, nodes: dict, root: str, tags: dict | None = None):
         self._nodes = nodes
         self._root = root
+        self._tags = tags or {}  # part name -> physical tags (material, form, thickness, grain, root)
         self._recipe = None
         self._key = None
         self._cache: dict = {}
@@ -50,7 +51,8 @@ class FieldModel:
     def key(self) -> str:
         """Content key: two fields with the same key are the same shape."""
         if self._key is None:
-            self._key = json.dumps({"root": self._root, "nodes": self._nodes}, sort_keys=True, default=float)
+            self._key = json.dumps({"root": self._root, "nodes": self._nodes, "tags": self._tags}, sort_keys=True,
+                                   default=float)
         return self._key
 
     def recipe(self):
@@ -66,6 +68,41 @@ class FieldModel:
         """What a mesh face shows as ``shape``: the graph node that made it (``hull``), ``bounds`` for a face cut
         by Field to Mesh's box."""
         return [("bounds" if k.endswith(":bounds") else k.split(":")[0]) for k in self.shapes()]
+
+    # -- physical parts (F3) ------------------------------------------------------------------------
+    @property
+    def tags(self) -> dict:
+        """Physical parts: ``{part: {"material", "form", "thickness", "grain", "root"}}`` (a copy)."""
+        return copy.deepcopy(self._tags)
+
+    def subtree(self, nid: str) -> set[str]:
+        """Recipe node names under ``nid``, itself included."""
+        out, todo = set(), [nid]
+        while todo:
+            k = todo.pop()
+            if k in out or k not in self._nodes:
+                continue
+            out.add(k)
+            n = self._nodes[k]
+            todo += list(n.get("children", ())) + ([n["child"]] if "child" in n else [])
+        return out
+
+    def shape_parts(self) -> list[str]:
+        """The physical part each shape (in ``shapes()`` order) belongs to, "" if untagged. A part tagged inside
+        another keeps its own tag (the smaller subtree wins)."""
+        shapes = self.shapes()
+        owner: dict[str, str] = {}
+        subs = {p: self.subtree(t["root"]) for p, t in self._tags.items()}
+        for part in sorted(subs, key=lambda p: (len(subs[p]), p)):
+            for k in subs[part]:
+                owner.setdefault(k, part)
+        return [owner.get(k, "") for k in shapes]
+
+    def tagged(self, part: str, tag: dict) -> FieldModel:
+        """The same field with every shape not yet tagged inside it made part ``part`` with ``tag``."""
+        if part in self._tags:
+            raise FieldError(f"two material nodes are called {part!r}")
+        return FieldModel(self._nodes, self._root, {**self._tags, part: {**tag, "root": self._root}})
 
     def evaluate(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Signed distance (negative inside) and owning shape index per point."""
@@ -101,7 +138,12 @@ class FieldModel:
         after ``name`` (the text before the colon)."""
         rec = _recipe_mod()
         merged: dict = {}
+        tags: dict = {}
         for f in inputs:
+            for k, v in f._tags.items():
+                if k in tags and tags[k] != v:
+                    raise FieldError(f"two different material nodes are called {k!r}")
+                tags[k] = v
             for k, v in f._nodes.items():
                 if k in merged and merged[k] != v:
                     raise FieldError(f"two different field nodes are called {k!r}")
@@ -121,7 +163,7 @@ class FieldModel:
         except rec.RecipeError as e:
             raise FieldError(str(e)) from None
         merged[name] = node
-        f = FieldModel(merged, name)
+        f = FieldModel(merged, name, tags)
         try:
             r = f.recipe()
             r.evaluate(np.zeros((1, 3)))

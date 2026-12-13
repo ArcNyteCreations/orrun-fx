@@ -94,4 +94,4 @@ def test_the_app_installs_it():
     from pathlib import Path
 
     src = (Path(errors.__file__).parent / "__main__.py").read_text(encoding="utf-8")
-    assert "errors.install(w)" in src
+    assert "errors.install(w" in src  # with the log folder from Preferences > File Paths

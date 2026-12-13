@@ -82,7 +82,7 @@ Two ways to build, and you can mix them:
 - `build` makes the simulation at frame 0; `step(frames=N)` advances it and returns stats. Editing the scene resets the simulation; step again afterwards.
 - `get_scene_stats` returns, per rigid body, its `position` and velocity, and for the fluid its particle count and `surface_height`.
 - Particle spacing sets detail and cost: 0.1 m is a fast preview, 0.04 m is the default, 0.02 m is detailed and much slower. Preview coarse, then refine.
-- To keep results: `start_recording`, step, then `export_cache(path)` writes USD (`.usda`): rigid bodies as transforms, fluid as points, characters' skin as animated meshes.
+- To keep results: `start_recording`, step, then `export_cache(path)` writes USD (`.usda`): rigid bodies as transforms, fluid as points, characters' skin as animated meshes, cloth with its stitches and fasteners; `hero=True` adds each garment's thick shell (hems, seam ridges, pattern UVs) and fabric surfels for close-ups.
 - `save_scene(path)` writes a `.orrun` file the app opens; `load_scene(path)` reads one.
 
 ## Sound
@@ -205,6 +205,25 @@ connect(source="pod_detail", output="field", target="pod_mesh", input="field")
 describe_geometry(node="pod_mesh")
 ```
 
+### Real materials on parts, then simulate them
+
+Wire each part of a field model through a Field Material node (steel, oak, glass, concrete, ...). Every face
+then carries `part` and `material`, and `field_to_physical` turns the parts into breakables of their real
+materials (wood splinters along its grain), joined where they touch. A stiffer part keeps any overlap.
+
+```
+create_node(type="field_box", name="sw_blade", params={"size": [0.05, 0.006, 0.8], "center": [0, 0, 0.32]})
+create_node(type="field_material", name="sw_steel", params={"material": "steel"})
+connect(source="sw_blade", output="field", target="sw_steel", input="field")
+create_node(type="field_capsule", name="sw_grip_shape", params={"length": 0.14, "radius": 0.018, "center": [0, 0, -0.07]})
+create_node(type="field_material", name="sw_grip", params={"material": "oak"})
+connect(source="sw_grip_shape", output="field", target="sw_grip", input="field")
+create_node(type="field_boolean", name="sw_sword", params={"mode": "union"})
+connect(source="sw_steel", output="field", target="sw_sword", input="a")
+connect(source="sw_grip", output="field", target="sw_sword", input="b")
+field_to_physical(node="sw_sword", prefix="sw_", resolution=160, pieces=12)
+```
+
 ### Animate a parameter: keyframes and expressions
 
 Any number parameter can change over time. A vector is keyed one component at a time.
@@ -311,7 +330,7 @@ attach(object="belt_tail", where="end", target="buckle")                   # the
 set_settings(params={"cloth_backend": "auto"})   # zozo (stiff leather, full contact) where installed, else vbd
 ```
 
-Edit a garment's flat pattern with the pattern tools, the same commands the app's 2D pattern window sends (each is one undo step, and a refused edit changes nothing). Start with `describe_pattern(garment=...)`: every panel's outline, its numbered edges (edge i runs from point i to point i + 1) with lengths and what each is sewn to, and every seam with a check (matched, gathered, twisted?). Then `add_panel` (an outline, or a shape: rectangle, ellipse, polygon), `insert_pattern_point` / `delete_pattern_point` / `move_pattern_points` (later edges are renumbered and seams, darts, notches and pins follow), `bend_edge` or `set_edge_curve` for curves, `add_dart`, `add_hole`, `add_fold`, `add_notch`, `add_seam` / `remove_seam` / `flip_seam`, `duplicate_panel(mirror="u")` for a left/right pair and `set_panel` for fabric, name, layer or placement. To put panels on the body before sewing, `arrangement_points()` lists named points around the torso, neck, arms and legs, and `arrange_panel(garment, panel, point)` puts a panel's centre there, facing out and wrapped round that part (`wrap=False` keeps it flat, `offset` slides it up or down). Results carry `warnings` worth reading.
+Edit a garment's flat pattern with the pattern tools, the same commands the app's 2D pattern window sends (each is one undo step, and a refused edit changes nothing). Start with `describe_pattern(garment=...)`: every panel's outline, its numbered edges (edge i runs from point i to point i + 1) with lengths and what each is sewn to, and every seam with a check (matched, gathered, twisted?). Then `add_panel` (an outline, or a shape: rectangle, ellipse, polygon), `insert_pattern_point` / `delete_pattern_point` / `move_pattern_points` (later edges are renumbered and seams, darts, notches and pins follow), `bend_edge` or `set_edge_curve` for curves, `add_dart`, `add_hole`, `add_fold`, `add_notch`, `add_seam` / `remove_seam` / `flip_seam`, `duplicate_panel(mirror="u")` for a left/right pair and `set_panel` for fabric, name, layer or placement. To put panels on the body before sewing, `arrangement_points()` lists named points around the torso, neck, arms and legs, and `arrange_panel(garment, panel, point)` puts a panel's centre there, facing out and wrapped round that part (`wrap=False` keeps it flat, `offset` slides it up or down). Seams can show real stitching: `list_stitch_styles()` then `set_seam_stitch(garment, index, style="leather_cord")` (overrides: color, diameter, spacing, pattern, inset, gap; style "none" makes it plain again). `list_fastener_styles()`, `add_fastener(garment, panel, at=[u, v], kind="rivet"|"grommet"|"stud"|"spike")`, `set_fastener` and `remove_fastener` place hardware on a panel; a grommet punches a hole for lacing and a rivet with `to=[panel, u, v]` joins two layers. Results carry `warnings` worth reading.
 
 A real character body comes from InsideOut: `import_character(path=...)` takes the character's folder, a package's root `.usda`, or a shot `.usda` that animates it, adds its collision proxy as a `mesh_collider` (skinned with UsdSkel at every time code), and returns its measurements (height_cm, mass_kg, bmi, age_years) and bounds, so you can place garments on it. A moving body needs the zozo backend.
 

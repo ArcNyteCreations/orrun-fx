@@ -57,8 +57,11 @@ def test_software_viewport_shades_by_matcap(app):
 def test_window_menu_settings_and_search(app, tmp_path):
     from orrunfx.app.main_window import MainWindow
 
+    from orrunfx.app.prefs import Preferences
+
     s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
-    w = MainWindow(settings=s)
+    prefs = Preferences(tmp_path / "prefs.json")
+    w = MainWindow(settings=s, prefs=prefs)
     w.set_shading("lit")
     labels = [a.text() for a in w.solid_menu().actions()]
     assert {"Studio", "MatCap", "Flat", "Cavity", "Outline"} <= set(labels)
@@ -69,8 +72,9 @@ def test_window_menu_settings_and_search(app, tmp_path):
     titles = [e.title for e in w.palette_entries()]
     assert "MatCap: Chrome" in titles and "Turn cavity off" in titles
     w.close()
-    w2 = MainWindow(settings=s)
-    w2._restore_solid(s)
+    again = Preferences(tmp_path / "prefs.json")  # the Solid options are kept in the preferences file
+    again.load()
+    w2 = MainWindow(settings=s, prefs=again)
     assert (w2.viewport.solid_light, w2.viewport.matcap, w2.viewport.cavity, w2.viewport.outline) == \
         ("matcap", "Red Wax", True, False)
     w2.close()
