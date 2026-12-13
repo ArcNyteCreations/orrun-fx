@@ -86,6 +86,10 @@ TOKENS = {
     "rig.room": "#8c9bab",  # steel: plenty of room
     "rig.near": "#f5a82e",  # amber: nearing what the body can do
     "rig.limit": "#f0503f",  # red: at the limit
+    # onion skins (A7): the poses of the keys before and after the playhead, as faint bones
+    "rig.onion.before": "#4cc6e0",  # cyan: where the pose comes from
+    "rig.onion.after": "#d77ad0",  # magenta: where it goes
+    "rig.muscle": "#e8875f",  # muscle channels in the Dope Sheet: a warm flesh orange
     # timeline (space_action)
     "tl.playhead": "#4772b3",  # .playhead
     "tl.marker": "#ffffff",  # .time_marker_selected
@@ -203,6 +207,7 @@ CONTRAST_PAIRS = [
     ("axis.x", "bg.tab.active", 4.5), ("axis.y", "bg.tab.active", 4.5), ("axis.z", "bg.tab.active", 4.5),
     ("rig.room", "bg.app", 3.0), ("rig.near", "bg.app", 3.0), ("rig.limit", "bg.app", 3.0),
     ("rig.room", "bg.panel", 3.0), ("rig.near", "bg.panel", 3.0), ("rig.limit", "bg.panel", 3.0),
+    ("rig.onion.before", "bg.app", 3.0), ("rig.onion.after", "bg.app", 3.0), ("rig.muscle", "bg.app", 3.0),
     ("flag.display", "node.body", 3.0), ("flag.template", "node.body", 3.0), ("state.warning", "node.body", 3.0),
 ]  # fmt: skip
 

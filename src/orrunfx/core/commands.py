@@ -33,13 +33,14 @@ from ..audio.commands import (
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
-from ..fields.commands import FIELD_COMMANDS, FieldCommands
+from ..fields.commands import FIELD_COMMANDS, FieldCommands, FieldGestureCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
 from ..cloth import materials
 from ..cloth.pattern import check_path
 from ..scene.scene import (
+    POSE_BLENDS,
     AnimatedBox,
     Attachment,
     Breakable,
@@ -241,6 +242,16 @@ def _guarded(mutates: bool):
     return wrap
 
 
+def _node_disk():
+    """The disk node cache the app cooks with (None when ORRUNFX_NODE_CACHE=0); see core/nodecache.py."""
+    from . import nodecache
+
+    try:
+        return nodecache.shared()
+    except OSError:  # an unusable cache folder never stops a cook
+        return None
+
+
 def _check(fn, *args):
     """Run a validate.* check, turning its ValueError into CommandError."""
     try:
@@ -287,7 +298,8 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, CharacterCommands, VisionCommands,
+class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+             CharacterCommands, VisionCommands,
              HealthCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -360,7 +372,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         try:
             g = G.Graph(scene.graph)
             g.validate()
-            cooked = g.cook(self._cook_cache, fps=scene.settings.fps)
+            cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
         except (G.GraphError, KeyError, TypeError, AttributeError, ValueError) as e:
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
         cooked.apply(scene)
@@ -380,7 +392,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         g = G.Graph(before["graph"])  # to_dict made a fresh copy: the live scene stays untouched
         try:
             result = change(g)
-            cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps)
+            cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
                 verify(cooked)
         except G.GraphError as e:
@@ -721,6 +733,14 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
                     value = character_from_dict({"name": name, "package": obj.package, "keys": value}).keys
                 except (TypeError, KeyError, ValueError) as e:
                     raise CommandError(f"keys: {e}") from None
+            elif isinstance(obj, Character) and param == "blend":
+                if value not in POSE_BLENDS:
+                    raise CommandError(f"blend must be one of {POSE_BLENDS}, got {value!r}")
+            elif isinstance(obj, Character) and param in ("muscles", "activation"):
+                try:
+                    value = getattr(character_from_dict({"name": name, "package": obj.package, param: value}), param)
+                except (TypeError, KeyError, ValueError, AttributeError) as e:
+                    raise CommandError(f"{param}: {e}") from None
             else:
                 value = _coerce(value)
             if isinstance(obj, MetalSheet):
@@ -1374,6 +1394,44 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         """What the last cook did: nodes that ran, nodes reused from the cache, and warnings."""
         return {k: list(self._report[k]) for k in ("cooked", "reused", "warnings")}
 
+    @_guarded(mutates=False)
+    def profile_graph(self, node: str | None = None, frame: float = 0.0, workers: int | None = None,
+                      top: int = 30) -> dict:
+        """Cook a node (default: the Output) and what feeds it from scratch, on parallel threads, and report where
+        the time goes: wall, busy (all threads) and critical-path seconds, then the slowest nodes. The critical path
+        is the longest input chain: the floor no thread count beats. Changes nothing."""
+        from . import graphcli
+
+        _check(V.check_number, frame, "frame", -1e6, 1e6)
+        if workers is not None and (not isinstance(workers, int) or not 1 <= workers <= 256):
+            raise CommandError("workers must be a whole number from 1 to 256")
+        if not isinstance(top, int) or not 1 <= top <= 1000:
+            raise CommandError("top must be a whole number from 1 to 1000")
+        graph = self.scene.graph or G.graph_from_scene(self.scene)  # an old scene cooks from the graph it implies
+        if node is not None and node not in graph["nodes"]:
+            raise CommandError(f"no node {node!r}; nodes are {sorted(graph['nodes'])}")
+        try:
+            return graphcli.profile(G.Graph(graph), [node] if node else [], frame, self.scene.settings.fps,
+                                    workers, top)
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+
+    @_guarded(mutates=False)
+    def node_cache_info(self) -> dict:
+        """The disk node cache (slow geometry nodes kept across restarts): folder, files, bytes used and the
+        budget, hits, misses, writes and the last error. ``enabled`` is false when ORRUNFX_NODE_CACHE=0."""
+        c = _node_disk()
+        return {"enabled": False} if c is None else {"enabled": True, **c.info()}
+
+    @_guarded(mutates=False)
+    def clear_node_cache(self) -> dict:
+        """Delete every file in the disk node cache (files another process has open stay). Changes no scene:
+        the next cook of a slow node writes it again."""
+        c = _node_disk()
+        if c is None:
+            return {"enabled": False, "deleted": 0}
+        return {"enabled": True, "deleted": c.clear(), **c.info()}
+
     @_guarded(mutates=True)
     def create_node(self, type: str, name: str | None = None, params: dict | None = None,
                     pos: list[float] | None = None) -> dict:
@@ -1753,7 +1811,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def get_handles(self, node: str, frame: float = 0.0) -> dict:
         """The viewport handles of a node (the gizmos an artist drags): for each, its kind (move, box, radius,
-        scale, rotate, vector), the parameters it drives, where it sits in the world at the frame, and its
+        scale, rotate, vector, length), the parameters it drives, where it sits in the world at the frame, and its
         parts (x, y, z, xy, center, -x ... +z faces, uniform, tip). Drive one with move_handle."""
         from . import handles as H
 
@@ -1816,7 +1874,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
             try:
-                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps)[outs[0].name]
+                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps, disk=_node_disk())[outs[0].name]
             except G.GraphError as e:
                 raise CommandError(str(e)) from None
         if isinstance(value, Geometry):
@@ -1831,6 +1889,25 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if value is None:  # a bypassed node with nothing wired in (e.g. a field node): no geometry
             return Geometry()
         return bundle_to_geometry(value)
+
+    def field(self, node: str, frame: float = 0.0, graph: dict | None = None):
+        """The FieldModel a field node outputs (its ``field`` wire), or None for any other node or an error. For
+        the UI's live field view; safe from another thread, like ``geometry``."""
+        from ..fields.model import FieldModel
+
+        graph = self.scene.graph if graph is None else graph
+        if node not in graph["nodes"]:
+            return None
+        g = G.Graph(graph)
+        outs = [s for s in g.type_of(node).outputs if s.type == "field"]
+        if not outs:
+            return None
+        with self._geo_lock:
+            try:
+                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps, disk=_node_disk())[outs[0].name]
+            except G.GraphError:
+                return None
+        return value if isinstance(value, FieldModel) else None
 
     @_guarded(mutates=False)
     def describe_geometry(self, node: str, frame: float = 0.0) -> dict:
@@ -2283,14 +2360,16 @@ for _name in PATTERN_COMMANDS:
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
-    setattr(Engine, _name, _guarded(mutates=_name != "field_damage_list")(getattr(Engine, _name)))
+    setattr(Engine, _name, _guarded(mutates=_name not in ("field_damage_list", "field_shapes", "field_plugs",
+                                                                    "field_melt_report"))(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
-    "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node",
+    "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
+    "clear_node_cache", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",

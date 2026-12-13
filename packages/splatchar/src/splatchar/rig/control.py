@@ -82,9 +82,9 @@ def _moving(lim, goals: list[Goal]) -> np.ndarray:
     return np.array(sorted(dofs), np.int64)
 
 
-def _points(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
+def _points(lim, Q: np.ndarray, goals: list[Goal], W=None) -> np.ndarray:
     """(N, G, 3) the goals' points (for an aim, the point 1 m along the aim from the joint)."""
-    R, t = lim.world(Q)
+    R, t = lim.world(Q) if W is None else W
     out = []
     for g in goals:
         j = lim.sk.index(g.joint)
@@ -95,9 +95,9 @@ def _points(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
     return np.stack(out, 1)
 
 
-def _targets(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
+def _targets(lim, Q: np.ndarray, goals: list[Goal], W=None) -> np.ndarray:
     """(N, G, 3) where each goal's point should be."""
-    _, t = lim.world(Q)
+    _, t = lim.world(Q) if W is None else W
     out = []
     for g in goals:
         tgt = np.broadcast_to(np.asarray(g.target, np.float64), (len(Q), 3))
@@ -111,7 +111,19 @@ def _targets(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
 
 def _error(lim, Q, goals) -> np.ndarray:
     """(N, G) distance of each goal's point from where it should be."""
-    return np.linalg.norm(_points(lim, Q, goals) - _targets(lim, Q, goals), axis=2)
+    W = _world(lim, Q, goals)  # one forward kinematics for both
+    return np.linalg.norm(_points(lim, Q, goals, W) - _targets(lim, Q, goals, W), axis=2)
+
+
+def _world(lim, Q: np.ndarray, goals: list[Goal]):
+    """Forward kinematics of just the goals' chains (the root down to each goal's joint)."""
+    return lim.world(Q, joints=[lim.sk.index(g.joint) for g in goals])
+
+
+def _free_columns(lim, free: np.ndarray):
+    """The limit columns the free degrees of freedom can change (a structure only changes when a joint it
+    spans turns); None with nothing free."""
+    return lim.columns_of({int(j) for j in lim._dof_joint[free]}) if len(free) else None
 
 
 def solve(lim, goals: list[Goal], q0=None, iters: int = ITERS, tol: float = TOL, starts: int = SEEDS) -> Result:
@@ -143,9 +155,12 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
     if not lim.allowed(q):
         q = np.asarray(lim.project(q), np.float64).reshape(-1)
     free = _moving(lim, goals)
-    w = np.repeat(np.sqrt([g.weight for g in goals]), 3)
+    cols = _free_columns(lim, free)  # q is allowed: a step that turns only free dofs can break only these
+    wg = np.array([g.weight for g in goals])
+    w = np.repeat(np.sqrt(wg), 3)
     h = 0.05  # degrees, for the finite-difference Jacobian
     it = 0
+    errs = None  # the goals' errors at q, once known
     while it < iters:
         it += 1
         # residual and Jacobian (per free DOF, by central differences: one batched FK)
@@ -153,9 +168,11 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
         idx = np.arange(len(free))
         Q[1 + 2 * idx, free] += h
         Q[2 + 2 * idx, free] -= h
-        P = _points(lim, Q, goals) - _targets(lim, Q, goals)  # (N, G, 3) error vectors
+        W = _world(lim, Q, goals)
+        P = _points(lim, Q, goals, W) - _targets(lim, Q, goals, W)  # (N, G, 3) error vectors
         e = -P[0].reshape(-1)
-        if np.linalg.norm(P[0], axis=1).max() < tol or not len(free):
+        errs = np.linalg.norm(P[0], axis=1)
+        if errs.max() < tol or not len(free):
             break
         J = ((P[1::2] - P[2::2]) / (2 * h)).reshape(len(free), -1).T  # (3G, F) metres per degree
         Jw, ew = J * w[:, None], e * w
@@ -169,19 +186,31 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
         C[:, free] += fr[:, None] * dq[None]
         C[:, free] = np.clip(C[:, free], lim.range_lo[free], lim.range_hi[free])
         # and, sliding along a limit, the nearest allowed poses to the full and half steps
-        P2 = np.asarray(lim.project(C[:2]), np.float64).reshape(2, -1)
-        C = np.concatenate([C, P2])
-        ok = np.asarray(lim.allowed(C)).reshape(-1)
+        if cols is None:
+            P2 = np.asarray(lim.project(C[:2]), np.float64).reshape(2, -1)
+            C = np.concatenate([C, P2])
+            ok = np.asarray(lim.allowed(C)).reshape(-1)
+        else:
+            ok_c = (lim.values(C, cols) <= 1.0 + 1e-6).all(1)
+            # an allowed step projects onto itself; projected poses may turn other joints too, so they are
+            # checked whole
+            P2, ok_p = C[:2].copy(), ok_c[:2].copy()
+            out = ~ok_c[:2]
+            if out.any():
+                P2[out] = np.asarray(lim.project(C[:2][out]), np.float64).reshape(int(out.sum()), -1)
+                ok_p[out] = np.asarray(lim.allowed(P2[out])).reshape(-1)
+            C = np.concatenate([C, P2])
+            ok = np.concatenate([ok_c, ok_p])
         if not ok.any():
             break
         cand = C[ok]
         err = _error(lim, cand, goals)
-        best = int(np.argmin((err**2 * np.array([g.weight for g in goals])).sum(1)))
-        now = (_error(lim, q[None], goals) ** 2 * np.array([g.weight for g in goals])).sum()
-        if (err[best] ** 2 * np.array([g.weight for g in goals])).sum() >= now - 1e-14:
+        best = int(np.argmin((err**2 * wg).sum(1)))
+        if (err[best] ** 2 * wg).sum() >= (errs**2 * wg).sum() - 1e-14:
             break  # pressed against a limit (or at the closest reach): nothing better is allowed
-        q = cand[best]
-    errs = _error(lim, q[None], goals)[0]
+        q, errs = cand[best], err[best]
+    if errs is None:
+        errs = _error(lim, q[None], goals)[0]
     moved = sorted({lim.dofs[k][0] for k in free})
     return Result(q, [float(x) for x in errs], bool(lim.allowed(q)), it, moved)
 
@@ -291,6 +320,104 @@ def reach(lim, q) -> dict[str, dict]:
             "colour": colour(marg),
             "why": plain_words(cause) if marg < WARN else "",
         }
+    return out
+
+
+# ------------------------------------------------------------------ mirroring (A7)
+MIRROR_PROBE = 20.0  # degrees: the turn each degree of freedom is tried with to find its mirror's sign
+
+
+def other_side(joint: str) -> str | None:
+    """The joint's partner on the body's other side (``.L``/``.R``, ``l_``/``r_``, ``_l``/``_r``,
+    ``Left``/``Right``), or None for a centre joint."""
+    for a, b in ((".L", ".R"), ("_l", "_r"), ("_L", "_R")):
+        if joint.endswith(a):
+            return joint[: -len(a)] + b
+        if joint.endswith(b):
+            return joint[: -len(b)] + a
+    for a, b in (("l_", "r_"), ("L_", "R_"), ("Left", "Right"), ("left", "right")):
+        if joint.startswith(a):
+            return b + joint[len(a) :]
+        if joint.startswith(b):
+            return a + joint[len(b) :]
+    return None
+
+
+def is_left(joint: str) -> bool:
+    return joint.endswith((".L", "_l", "_L")) or joint.startswith(("l_", "L_", "Left", "left"))
+
+
+@dataclass
+class MirrorMap:
+    """How a pose mirrors across the body's midplane: degree of freedom ``k`` becomes ``sign[k]`` times
+    degree of freedom ``to[k]`` (its partner on the other side, or itself on a centre joint). ``error``
+    is the worst mismatch found while probing (0 for a symmetric rig)."""
+
+    to: np.ndarray
+    sign: np.ndarray
+    normal: np.ndarray
+    error: float
+
+
+def mirror_map(lim) -> MirrorMap:
+    """Find, for any skeleton, which degree of freedom mirrors onto which and with what sign: the midplane
+    comes from the rest positions of left and right joints, and each degree of freedom is turned by
+    ``MIRROR_PROBE`` degrees and matched, both signs tried, against its partner's turn reflected in that
+    plane. Built once per limits object."""
+    memo = lim.__dict__.get("_mirror_map")
+    if memo is not None:
+        return memo
+    sk = lim.sk
+    names = list(sk.joints)
+    _, t0 = lim.world(np.zeros((1, lim.D)))
+    pairs = [(i, names.index(o)) for i, n in enumerate(names) if is_left(n) and (o := other_side(n)) in names]
+    if pairs:
+        d = np.sum([t0[0, a] - t0[0, b] for a, b in pairs], axis=0)
+        normal = d / max(np.linalg.norm(d), 1e-12)
+    else:  # no sides: mirror across the x = 0 plane
+        normal = np.array([1.0, 0.0, 0.0])
+    M = np.eye(3) - 2.0 * np.outer(normal, normal)
+    jmap = np.array([names.index(o) if (o := other_side(n)) in names else i for i, n in enumerate(names)])
+    to = np.arange(lim.D)
+    for k, (joint, dof) in enumerate(lim.dofs):
+        o = other_side(joint)
+        if o is not None and (o, dof) in lim._index:
+            to[k] = lim._index[(o, dof)]
+    R0, _ = lim.world(np.zeros((1, lim.D)))
+    R0 = R0[0]
+    sign, worst = np.ones(lim.D), 0.0
+    for k in range(lim.D):
+        Q = np.zeros((3, lim.D))
+        Q[0, k] = MIRROR_PROBE
+        Q[1, to[k]] = MIRROR_PROBE
+        Q[2, to[k]] = -MIRROR_PROBE
+        R, _ = lim.world(Q)
+        dR = R @ np.swapaxes(R0, -1, -2)[None]  # each joint's world turn from rest
+        want = (M @ dR[0] @ M)[jmap]  # the probe's turns, reflected and moved to the other side
+        errs = [float(np.abs(dR[c] - want).max()) for c in (1, 2)]
+        sign[k] = 1.0 if errs[0] <= errs[1] else -1.0
+        worst = max(worst, min(errs))
+    memo = MirrorMap(to, sign, normal, worst)
+    lim.__dict__["_mirror_map"] = memo
+    return memo
+
+
+def mirror(lim, q, side: str = "flip") -> np.ndarray:
+    """The mirrored pose. ``side``: "flip" swaps the two sides (and mirrors the centre: a lean left becomes a
+    lean right); "left" copies the left side onto the right, "right" the right onto the left (a symmetric
+    pose; the centre is kept). The result is not projected; callers keep it inside the limits."""
+    if side not in ("flip", "left", "right"):
+        raise ValueError("side: 'flip', 'left' or 'right'")
+    m = mirror_map(lim)
+    q = np.asarray(q, np.float64)
+    flipped = np.empty_like(q)
+    flipped[m.to] = m.sign * q
+    if side == "flip":
+        return flipped
+    out = q.copy()
+    for k, (joint, _dof) in enumerate(lim.dofs):
+        if m.to[k] != k and is_left(joint) == (side == "right"):  # a side joint with a partner
+            out[k] = flipped[k]  # the target side takes the source side's mirrored values
     return out
 
 

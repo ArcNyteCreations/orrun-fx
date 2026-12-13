@@ -124,3 +124,15 @@ def test_lamps_agree_with_cycles():
     ref = cycles.render(s, spp=1024, device="CPU", seed=1).image
     img = Renderer(s, device=DEV).render(1024, seed=1)
     np.testing.assert_allclose(img.mean((0, 1)), ref.mean((0, 1)), rtol=0.015)
+
+
+def test_renderer_follows_the_callers_camera():
+    """N8: with lamps the Renderer uploads a copy of the scene; moving the caller's camera must still move
+    the view (the real-time harness orbits ``scene.camera``; the lamps scene kept its first view)."""
+    s = S.lamps(24, 16)
+    r = Renderer(s, device=DEV, cache=True)
+    s.camera = Camera(position=(3.0, -6.0, 1.6), target=(0, 0, 0.55), width=24, height=16, fov_deg=55)
+    assert r.scene.camera is s.camera and r.scene is not s
+    moved = r.render(4, seed=1)
+    fresh = Renderer(s, device=DEV, cache=True).render(4, seed=1)
+    assert np.allclose(moved, fresh)

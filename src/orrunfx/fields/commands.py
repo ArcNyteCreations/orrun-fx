@@ -11,7 +11,14 @@ from __future__ import annotations
 import numpy as np
 
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
-                  "field_damage_remove", "field_damage_from_sim")  # fmt: skip
+                  "field_damage_remove", "field_damage_from_sim",
+                  "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
+                  "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
+                  "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report", "field_jet",
+                  "field_acid", "field_pour", "field_heat_from_sim", "field_harden_from_sim")  # fmt: skip
+HARDEN_TEXT_MAX = 5_000_000  # the Field From Liquid node's Frozen liquid text limit
+HEAT_TEXT_MAX = 1_000_000  # the Field Melt node's Heat text limit
+GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
 def _err(msg: str):
@@ -176,6 +183,245 @@ class FieldCommands:
         self.set_node_param(node, "edits", D.dump(keep))
         return {"node": node, "removed": len(edits) - len(keep), "edits": len(keep)}
 
+    def _melt_node(self, node: str) -> list:
+        import json
+
+        g = self.scene.graph or {"nodes": {}}
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        if g["nodes"][node]["type"] != "field_melt":
+            raise _err(f"{node!r} is not a Field Melt node; add one after the part (create_node field_melt) and "
+                       "wire the part's field into it")
+        try:
+            return json.loads(g["nodes"][node]["params"].get("heat", "[]") or "[]")
+        except json.JSONDecodeError as e:
+            raise _err(f"{node!r}: heat is not valid JSON: {e}") from None
+
+    def field_torch(self, node: str, at: list, direction: list, power: float = 3000.0, radius: float = 0.006,
+                    start: float = 0.0, end: float | None = None) -> dict:
+        """Point a torch at a part on a Field Melt node: ``power`` watts reach the surface in a spot of ``radius``
+        (m) along the line from ``at`` along ``direction``, from ``start`` to ``end`` seconds (left out: to the
+        end of the shot). The part melts at the speed its material allows and the metal leaves as liquid drops of
+        the same mass. One undo step."""
+        import json
+
+        from . import melt as M
+        from .model import FieldError
+
+        heat = self._melt_node(node)
+        h = {"kind": "torch", "at": at, "direction": direction, "power": power, "radius": radius, "start": start}
+        if end is not None:
+            h["end"] = end
+        try:
+            M.parse_heat(json.dumps([h]))
+        except (FieldError, TypeError) as e:
+            raise _err(str(e)) from None
+        heat = [*heat, h]
+        self.set_node_param(node, "heat", json.dumps(heat))
+        return {"node": node, "index": len(heat) - 1, "sources": len(heat)}
+
+    def field_jet(self, node: str, at: list, direction: list, speed: float = 20.0, radius: float = 0.006,
+                  start: float = 0.0, end: float | None = None, at_end: list | None = None) -> dict:
+        """Aim a water jet at a part on a Field Erode node: ``speed`` m/s from a nozzle at ``at`` along
+        ``direction``, a spot of ``radius`` (m), from ``start`` to ``end`` seconds; with ``at_end`` the nozzle
+        sweeps in a line from at to at_end over that time and cuts a groove that follows it. One undo step."""
+        import json
+
+        from . import melt as M
+        from .model import FieldError
+
+        g = self.scene.graph or {"nodes": {}}
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        if g["nodes"][node]["type"] != "field_erode":
+            raise _err(f"{node!r} is not a Field Erode node; add one after the part (create_node field_erode) "
+                       "and wire the part's field into it")
+        jets = json.loads(g["nodes"][node]["params"].get("jets", "[]") or "[]")
+        j = {"at": at, "direction": direction, "speed": speed, "radius": radius, "start": start}
+        if end is not None:
+            j["end"] = end
+        if at_end is not None:
+            if end is None:
+                raise _err("a sweeping jet (at_end) needs an end time")
+            j["at_end"] = at_end
+        try:
+            M.parse_jets(json.dumps([j]))
+        except (FieldError, TypeError) as e:
+            raise _err(str(e)) from None
+        jets = [*jets, j]
+        self.set_node_param(node, "jets", json.dumps(jets))
+        return {"node": node, "index": len(jets) - 1, "jets": len(jets)}
+
+    def field_acid(self, node: str, at: list | None = None, direction: list | None = None, radius: float = 0.01,
+                   strength: float = 1.0, start: float = 0.0, end: float | None = None, at_end: list | None = None,
+                   level: float | None = None, lo: list | None = None, hi: list | None = None) -> dict:
+        """Put acid on a part on a Field Erode node. Sprayed: from ``at`` along ``direction`` in a spot of
+        ``radius`` (m), sweeping to ``at_end`` by ``end`` if given. A bath: give ``level`` (z, m) instead, and
+        everything below it (inside ``lo``..``hi`` if given) dissolves. ``strength`` 0..1 (1 = strong acid), from
+        ``start`` to ``end`` seconds. The part's material sets the speed (aluminium and steel fast, concrete
+        slower, granite and titanium barely, glass and wood not at all). One undo step."""
+        import json
+
+        from . import melt as M
+        from .model import FieldError
+
+        jets = self._erode_node(node)
+        if level is not None:
+            if at is not None or at_end is not None:
+                raise _err("give either level (a bath) or at and direction (a spray), not both")
+            j = {"kind": "acid_bath", "level": level, "strength": strength, "start": start}
+            if lo is not None:
+                j["lo"] = lo
+            if hi is not None:
+                j["hi"] = hi
+        else:
+            if at is None or direction is None:
+                raise _err("a spray needs at and direction (or give level for a bath)")
+            j = {"kind": "acid", "at": at, "direction": direction, "radius": radius, "strength": strength,
+                 "start": start}
+            if at_end is not None:
+                if end is None:
+                    raise _err("a sweeping spray (at_end) needs an end time")
+                j["at_end"] = at_end
+        if end is not None:
+            j["end"] = end
+        try:
+            M.parse_jets(json.dumps([j]))
+        except (FieldError, TypeError) as e:
+            raise _err(str(e)) from None
+        jets = [*jets, j]
+        self.set_node_param(node, "jets", json.dumps(jets))
+        return {"node": node, "index": len(jets) - 1, "sources": len(jets)}
+
+    def _erode_node(self, node: str) -> list:
+        import json
+
+        g = self.scene.graph or {"nodes": {}}
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        if g["nodes"][node]["type"] != "field_erode":
+            raise _err(f"{node!r} is not a Field Erode node; add one after the part (create_node field_erode) "
+                       "and wire the part's field into it")
+        try:
+            return json.loads(g["nodes"][node]["params"].get("jets", "[]") or "[]")
+        except json.JSONDecodeError as e:
+            raise _err(f"{node!r}: jets is not valid JSON: {e}") from None
+
+    def field_pour(self, node: str, seconds: float = 5.0, spacing: float = 0.004, density: float = 7000.0,
+                   viscosity: float = 0.05, name: str | None = None) -> dict:
+        """Pour what a Field Melt node melts into the fluid solver: its drops up to ``seconds`` become a Liquid
+        From Points node (particles of ``spacing`` m, liquid ``density`` kg/m^3), each entering at the time it
+        melted with the same mass. The scene needs a tank (the liquid's floor and walls) and holds one fluid.
+        One undo step."""
+        from ..core import nodegraph as G
+
+        self._melt_node(node)
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 600:
+            raise _err("seconds must be above 0 and at most 600")
+        if self.scene.tank is None:
+            raise _err("the liquid needs a tank to land in (set_tank first)")
+        if self.scene.fluids:
+            raise _err(f"the scene already has a fluid ({self.scene.fluids[0].name!r}); the fluid solver takes one")
+
+        def change(g: G.Graph):
+            g.set_param(node, "liquid_until", float(seconds))
+            out = name or g.unique_id(f"{node}_liquid")
+            g.add_node("fluid_emitter", out, {"spacing": spacing, "density": density, "viscosity": viscosity})
+            g.connect(node, "drops", out, "geometry")
+            g.connect(out, "objects", self._ensure_solver(g, "fluid"), "objects")
+            return out
+
+        made = self._edit(f"pour {node}", change)
+        f = next((x for x in self.scene.fluids if x.name == made), None)
+        rows = len(f.emit) if f is not None else 0
+        kg = float(sum(r[4] for r in f.emit)) if f is not None else 0.0
+        return {"node": made, "drops": rows, "liquid_kg": kg}
+
+    def field_heat_from_sim(self, node: str, seconds: float = 2.0, every: float = 0.5, write: bool = True) -> dict:
+        """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and use the gas solver's
+        heat (fire, hot smoke) next to a Field Melt node's part as its heat: the gas temperature around the part,
+        averaged over each ``every`` seconds, heats every surface it touches by convection and the flame's
+        radiation, and the part melts where that is enough. ``write`` adds the heat to the node (one undo step);
+        off, it only reports it."""
+        import json
+
+        from ..core import nodegraph as G
+        from ..core.simulation import Simulation
+        from . import melt as M
+
+        heat = self._melt_node(node)
+        for v, what, top in ((seconds, "seconds", 60), (every, "every", 60)):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= top:
+                raise _err(f"{what} must be above 0 and at most {top}")
+        if not self.scene.gas_domains:
+            raise _err("the scene has no gas domain (fire or smoke) to take heat from")
+        try:
+            f = G.Graph(self.scene.graph).evaluate(node, fps=self.scene.settings.fps)["field"]
+        except G.GraphError as e:
+            raise _err(str(e)) from None
+        scene = type(self.scene).from_dict(self.scene.to_dict())
+        sim = Simulation(scene)
+        gas = sim.solvers["gas"]
+        fps = float(scene.settings.fps)
+        frames = max(1, int(round(seconds * fps)))
+        per = max(1, int(round(every * fps)))
+        lo, hi = (np.asarray(b, np.float64) for b in f.bounds())
+        entries, hottest = [], 0.0
+        acc: dict = {}
+        for fr in range(1, frames + 1):
+            sim.step()
+            g = gas.gas.grid
+            if g.n_active and "temperature" in gas.gas.channels:
+                dx = float(g.dx)
+                ijk = g.voxel_coords()
+                c = g.origin + (ijk + 0.5) * dx
+                near = np.all((c > lo - 2 * dx) & (c < hi + 2 * dx), axis=1)
+                t = g.values("temperature")
+                keep = near & (t > 1.0)
+                for key, val in zip(map(tuple, ijk[keep].tolist()), t[keep].tolist(), strict=True):
+                    acc[key] = acc.get(key, 0.0) + val
+                origin = tuple(float(v) for v in g.origin)
+            if fr % per == 0 or fr == frames:
+                n = fr - (len(entries) * per)
+                if acc:
+                    keys = np.asarray(list(acc), np.int64)
+                    temp = np.asarray(list(acc.values())) / n
+                    hottest = max(hottest, float(temp.max()))
+                    amb = float(gas.gas.s.ambient)
+                    gh = M.GasHeat(origin, dx, keys, temp, amb)
+                    entries.append(M.gas_heat_entry(gh, (fr - n) / fps, fr / fps))
+                else:
+                    entries.append(None)
+                acc = {}
+        entries = [e for e in entries if e is not None]
+        size = len(json.dumps([*heat, *entries]))
+        if write and entries and size > HEAT_TEXT_MAX:
+            raise _err(f"the fire's heat is {size:,} characters, over the Heat parameter's {HEAT_TEXT_MAX:,}: use a "
+                       "longer every (fewer windows), fewer seconds or a coarser gas domain")
+        if write and entries:
+            self.set_node_param(node, "heat", json.dumps([*heat, *entries]))
+        return {"node": node, "windows": len(entries), "hottest_k": hottest + float(gas.gas.s.ambient) if entries else 0.0,
+                "voxels": int(sum(len(e["temperature"]) for e in entries)), "written": bool(write and entries)}
+
+    def field_melt_report(self, node: str, frame: float = 0.0) -> dict:
+        """How much a Field Melt node has melted by ``frame``: liquid mass (kg), drops, band tiles and memory."""
+        from ..core import nodegraph as G
+
+        self._melt_node(node)
+        try:
+            out = G.Graph(self.scene.graph).evaluate(node, frame=float(frame), fps=self.scene.settings.fps)
+        except G.GraphError as e:
+            raise _err(str(e)) from None
+        drops = out["drops"]
+        m = drops.attrib("point", "mass") if drops.count("point") else np.zeros(0)
+        from splatchar.model.band import STORES
+
+        f = out["field"]
+        sid = f.recipe().nodes[f.root].get("band") if f.recipe().nodes[f.root]["kind"] == "band" else None
+        st = STORES.get(sid) if sid else None
+        return {"node": node, "frame": float(frame), "melted_kg": float(m.sum()), "drops": len(m),
+                "band_tiles": len(st.tiles) if st else 0, "band_bytes": st.nbytes() if st else 0}
+
     def field_damage_from_sim(self, node: str, seconds: float = 2.0, write: bool = True) -> dict:
         """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and keep what it did to the
         parts of a Field Damage node's field that went to simulation with field_to_physical (a breakable named
@@ -220,3 +466,426 @@ class FieldCommands:
                 "not_simulated": missing, "hits": got.hits, "dents": kinds["dent"], "holes": kinds["cut"],
                 "scorch": kinds["scorch"], "edits": len(edits) + (len(new) if write else 0),
                 "notes": got.skipped[:20]}
+
+
+    def field_harden_from_sim(self, node: str | None = None, seconds: float = 5.0, write: bool = True) -> dict:
+        """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and keep the liquid that
+        froze: the fluid must harden (a Fluid Block or Liquid From Points with Hardens as set and a Temperature).
+        Every particle that set, with its mass and the time it set, goes into a Field From Liquid node (``node``,
+        made after the fluid when left out), which turns them into a solid part frame by frame. One undo step."""
+        import json
+
+        from ..core import nodegraph as G
+        from ..core.simulation import Simulation
+
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 600:
+            raise _err("seconds must be above 0 and at most 600")
+        hot = [f for f in self.scene.fluids if f.material not in ("", "none") and f.temperature > 0]
+        if not hot:
+            raise _err("no fluid in the scene hardens: set Hardens as and a Temperature on the fluid first")
+        fluid = hot[0]
+        if node is not None:
+            g = self.scene.graph
+            if node not in g["nodes"] or g["nodes"][node]["type"] != "field_harden":
+                raise _err(f"{node!r} is not a Field From Liquid node (create_node field_harden)")
+        scene = type(self.scene).from_dict(self.scene.to_dict())
+        sim = Simulation(scene)
+        sph = next((s for s in sim.solvers.values() if hasattr(s, "freeze_times")), None)
+        if sph is None or not getattr(sph, "heat", False):
+            raise _err("the fluid solver did not take the fluid's heat")
+        fps = float(scene.settings.fps)
+        for _ in range(max(1, int(round(seconds * fps)))):
+            sim.step()
+        tf = sph.freeze_times()
+        done = np.isfinite(tf)
+        x = sph.positions().astype(np.float64)[done]
+        rows = [[*(round(float(v), 6) for v in p), float(sph.mass), round(float(t), 4)]
+                for p, t in zip(x, tf[done], strict=True)]
+        text = json.dumps(rows)
+        stats = {"frozen": int(done.sum()), "liquid": int((~done).sum()), "frozen_kg": float(done.sum() * sph.mass),
+                 "liquid_kg": float((~done).sum() * sph.mass),
+                 "mean_temperature_k": float(sph.temperatures().mean()) if sph.n else 0.0}
+        if not write or not rows:
+            return {"node": node, "written": False, **stats}
+        if len(text) > HARDEN_TEXT_MAX:
+            raise _err(f"the frozen liquid is {len(text):,} characters, over {HARDEN_TEXT_MAX:,}: use a bigger "
+                       "particle spacing or fewer seconds")
+        material = fluid.material
+
+        def change(g: G.Graph):
+            out = node or g.unique_id(f"{fluid.name}_solid")
+            if node is None:
+                g.add_node("field_harden", out, {"material": material})
+            g.set_param(out, "points", text)
+            return out
+
+        made = self._edit(f"harden {fluid.name}", change)
+        return {"node": made, "written": True, **stats}
+
+
+class FieldGestureCommands:
+    """Modeling gestures (F4): the viewport's Pull, Bevel, Slot and Loop Cut tools, and agents, aim a ray at
+    the field ``node`` shows (the displayed node, usually) and change ordinary graph nodes. One undo step each."""
+
+    def _gesture_field(self, node: str, frame: float):
+        f = self.field(node, frame=float(frame))
+        if f is None:
+            raise _err(f"node {node!r} does not output a field (or cannot cook)")
+        return f
+
+    def _ray(self, origin, direction):
+        from . import damage as D
+        from .model import FieldError
+
+        try:
+            o, d = np.asarray(D._vec(origin, "origin")), np.asarray(D._vec(direction, "direction"))
+        except (FieldError, TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        if not np.linalg.norm(d) > 0:
+            raise _err("direction must not be zero")
+        return o, d
+
+    def _set_params(self, label: str, node: str, values: dict) -> None:
+        def change(g):
+            for k, v in values.items():
+                g.set_param(node, k, v)
+
+        self._edit(label, change)
+
+    def field_pull(self, node: str, origin: list, direction: list, distance: float, frame: float = 0.0) -> dict:
+        """Pull the face where the ray from ``origin`` along ``direction`` meets ``node``'s field out by
+        ``distance`` metres (negative pushes it in). The shape node that made that face is resized and its
+        opposite face stays put; on a cutter the cut gets smaller. Answers the shape node, the face and its new
+        parameters."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(distance, bool) or not isinstance(distance, (int, float)) or not abs(distance) <= 100:
+            raise _err("distance must be a number of metres, at most 100 either way")
+        try:
+            shape, values, face = GS.pull(self._gesture_field(node, frame), self.scene.graph,
+                                          *self._ray(origin, direction), float(distance))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        self._set_params(f"pull {shape} {face}", shape, values)
+        return {"node": shape, "face": face, "params": values}
+
+    def field_bevel(self, node: str, origin: list, direction: list, radius: float, mode: str = "round",
+                    frame: float = 0.0) -> dict:
+        """Round (``mode`` round), chamfer or smooth the edge where the ray meets ``node``'s field, ``radius``
+        metres. A seam between two shapes sets the Field Boolean that joins them; an edge of one box or
+        cylinder sets its corner or rim radius. Answers the node changed and what was bevelled."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not 0 < radius <= 1.0:
+            raise _err("radius must be from 0 to 1 m")
+        try:
+            target, values, what = GS.bevel(self._gesture_field(node, frame), self.scene.graph,
+                                            *self._ray(origin, direction), float(radius), mode)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        self._set_params(f"bevel {what}", target, values)
+        return {"node": target, "bevelled": what, "params": values}
+
+    def field_slot(self, node: str, start_origin: list, start_direction: list, end_origin: list,
+                   end_direction: list, width: float = 0.01, depth: float = 0.01, frame: float = 0.0) -> dict:
+        """Cut a slot ``width`` wide and ``depth`` deep along the surface of ``node``'s field, from where the
+        start ray meets it to where the end ray does, round-ended and round-bottomed: a new Field Box cutter, taken away by ``node`` itself
+        if it is a subtracting Field Boolean, otherwise by a new one placed after ``node`` (wires and the
+        display flag move to it). Answers the cutter and the boolean."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((width, "width"), (depth, "depth")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 2.0:
+                raise _err(f"{name} must be from 0 to 2 m")
+        try:
+            cap = GS.slot(self._gesture_field(node, frame), self._ray(start_origin, start_direction),
+                          self._ray(end_origin, end_direction), float(width), float(depth))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        got: dict = {}
+
+        def change(g):
+            cutter = g.add_node("field_box", g.unique_id(f"{node}_slot", numbered=True), cap)
+            n = g.nodes[node]
+            if n["type"] == "field_boolean" and n["params"].get("mode") == "subtract":
+                g.connect(cutter, "field", node, "b")
+                got.update(cutter=cutter, boolean=node)
+                return
+            b = g.add_node("field_boolean", g.unique_id(f"{node}_cut", numbered=True), {"mode": "subtract"})
+            _insert_after(g, node, b, "a")
+            g.connect(cutter, "field", b, "b")
+            got.update(cutter=cutter, boolean=b)
+
+        self._edit(f"slot in {node}", change)
+        return {**got, "params": cap}
+
+    def field_loopcut(self, node: str, origin: list, direction: list, stroke: list, frame: float = 0.0) -> dict:
+        """Split the Field Box under the ray in two where the ray meets it, square to the box along
+        ``stroke`` (the direction [x, y, z] the cut line is drawn along the face), so each half can be pulled on its own: the box
+        keeps one half, a new box beside it takes the other, joined by a new union. Needs a sharp box."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        try:
+            sd = self._ray(origin, stroke)[1]
+            shape, one, two = GS.loopcut(self._gesture_field(node, frame), self.scene.graph,
+                                         *self._ray(origin, direction), sd)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        got: dict = {}
+
+        def change(g):
+            other = g.add_node("field_box", g.unique_id(f"{shape}_part", numbered=True), two)
+            for k, v in one.items():
+                g.set_param(shape, k, v)
+            u = g.add_node("field_boolean", g.unique_id(f"{shape}_join", numbered=True), {"mode": "union"})
+            _insert_after(g, shape, u, "a")
+            g.connect(other, "field", u, "b")
+            got.update(node=shape, new=other, union=u)
+
+        self._edit(f"loop cut {shape}", change)
+        return got
+
+
+    def field_shapes(self, node: str, frame: float = 0.0) -> dict:
+        """The Shapes list of a field node: every shape node that went into it, in order, each with its node
+        type, whether it adds material or cuts it, and the Field Boolean (and input) it is wired into."""
+        from . import shapes as SH
+
+        return {"node": node, "shapes": SH.rows(self._gesture_field(node, frame), self.scene.graph)}
+
+    def field_reorder(self, boolean: str, order: list) -> dict:
+        """Put the fields wired into a Field Boolean's B input in ``order`` (their node names, each once): each
+        is combined in turn, so the order decides which cutter owns a face where two overlap. One undo step."""
+        from . import shapes as SH
+        from .model import FieldError
+
+        try:
+            SH.reorder(self.scene.graph, boolean, list(order))
+        except FieldError as e:
+            raise _err(str(e)) from None
+
+        def change(g):
+            g.data["links"][:] = SH.reorder(g.data, boolean, list(order))
+
+        self._edit(f"reorder {boolean}", change)
+        return {"boolean": boolean, "order": list(order)}
+
+
+    def field_draw_cut(self, node: str, origin: list, direction: list, shape: str, points: list, depth: float,
+                       mode: str = "cut", sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0,
+                       inset_width: float = 0.0015, frame: float = 0.0) -> dict:
+        """Draw a shape on a face of ``node``'s field and use it, as BoxCutter does. The ray from ``origin``
+        along ``direction`` picks the face (the drawing plane, lined up with the shape that made it); ``points``
+        are world points on it (box: two corners; circle, ngon: centre then rim; lasso: the path), snapped to
+        ``grid`` metres. ``mode``: cut (a pocket ``depth`` deep), join (a boss ``depth`` high), slice (cut, and
+        keep the cut piece as its own node), inset (a panel line ``inset_width`` wide along the outline),
+        make (a new part standing ``depth`` on the face, wired to nothing). One undo step. Answers the new
+        nodes and the outline's size on the face."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name, zero_ok, hi in ((depth, "depth", False, 100.0), (grid, "grid", True, 10.0),
+                                     (corner_radius, "corner_radius", True, 1.0),
+                                     (inset_width, "inset_width", False, 1.0)):
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and (0 <= v if zero_ok else 0 < v) and v <= hi
+            if not ok:
+                raise _err(f"{name} must be a number of metres, {'0' if zero_ok else 'above 0'} to {hi}")
+        if not isinstance(points, list):
+            raise _err("points must be a list of [x, y, z] world points")
+        try:
+            got = GS.draw_cut(self._gesture_field(node, frame), self.scene.graph, *self._ray(origin, direction),
+                              shape, points, float(depth), mode, int(sides), float(grid), float(corner_radius))
+        except (FieldError, TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        out: dict = {}
+
+        def change(g):
+            o = g.add_node("field_outline", g.unique_id(f"{node}_{mode}", numbered=True), got["params"])
+            out["outline"] = o
+            n = g.nodes[node]
+            if mode == "make":
+                return
+            if mode == "inset":
+                gr = g.add_node("field_groove", g.unique_id(f"{node}_inset_line", numbered=True),
+                                {"depth": float(depth), "width": 0.5 * float(inset_width)})
+                _insert_after(g, node, gr, "field")
+                g.connect(o, "field", gr, "guide")
+                out["groove"] = gr
+                return
+            want = "union" if mode == "join" else "subtract"
+            if n["type"] == "field_boolean" and n["params"].get("mode") == want and mode != "slice":
+                g.connect(o, "field", node, "b")
+                out["boolean"] = node
+                return
+            b = g.add_node("field_boolean", g.unique_id(f"{node}_{'join' if want == 'union' else 'cut'}",
+                                                        numbered=True), {"mode": want})
+            _insert_after(g, node, b, "a")
+            g.connect(o, "field", b, "b")
+            out["boolean"] = b
+            if mode == "slice":  # the cut piece: what of the part lay inside the outline, as its own node
+                piece = g.add_node("field_boolean", g.unique_id(f"{node}_piece", numbered=True), {"mode": "intersect"})
+                g.connect(node, "field", piece, "a")
+                g.connect(o, "field", piece, "b")
+                out["piece"] = piece
+
+        self._edit(f"{mode} {got['params']['shape']} on {node}", change)
+        return {**out, "face": got["face"], "width": got["width"], "height": got["height"], "depth": got["depth"]}
+
+
+    def field_plugs(self) -> dict:
+        """The plug library: detail parts (vents, bolts, rivets, holes, panels, handles) for field_plug."""
+        from .gestures import PLUGS
+
+        return {"plugs": {k: v["help"] for k, v in PLUGS.items()}}
+
+    def field_plug(self, node: str, origin: list, direction: list, plug: str, size: float = 0.05, spin: float = 0.0,
+                   grid: float = 0.0, frame: float = 0.0) -> dict:
+        """Drop a plug (see field_plugs) on the face of ``node``'s field under the ray: ``size`` metres across,
+        turned ``spin`` degrees about the face normal, snapped to ``grid``. Its parts become ordinary field nodes
+        joined to or cut from the part after ``node`` (wires and display move along). One undo step."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((size, "size"), (spin, "spin"), (grid, "grid")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v):
+                raise _err(f"{name} must be a number")
+        try:
+            got = GS.plug_parts(self._gesture_field(node, frame), self.scene.graph, *self._ray(origin, direction),
+                                plug, float(size), float(spin), float(max(grid, 0.0)))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        out: dict = {"parts": []}
+
+        def change(g):
+            adds = [(t, p) for t, op, p in got["parts"] if op == "add"]
+            cuts = [(t, p) for t, op, p in got["parts"] if op == "cut"]
+            last = node
+            for ops, mode in ((adds, "union"), (cuts, "subtract")):
+                if not ops:
+                    continue
+                b = g.add_node("field_boolean", g.unique_id(f"{node}_{plug}", numbered=True), {"mode": mode})
+                _insert_after(g, last, b, "a")
+                for t, p in ops:
+                    part = g.add_node(t, g.unique_id(f"{node}_{plug}_part", numbered=True), p)
+                    g.connect(part, "field", b, "b")
+                    out["parts"].append(part)
+                out.setdefault("booleans", []).append(b)
+                last = b
+
+        self._edit(f"plug {plug} on {node}", change)
+        return {**out, "face": got["face"], "at": [float(v) for v in got["at"]]}
+
+    def field_repeat(self, node: str, kind: str, axis: str = "x", count: int = 4, step: list | None = None) -> dict:
+        """Mirror, array or radially repeat what ``node`` makes, as the viewport tools do: inserts a Field
+        Mirror (``axis``), Field Array (``count`` copies ``step`` apart) or Field Radial Array (``count`` round
+        ``axis``) right after it; wires and display move along. One undo step."""
+        types = {"mirror": "field_mirror", "array": "field_array", "radial": "field_radial"}
+        if kind not in types:
+            raise _err("kind must be mirror, array or radial")
+        params = {"mirror": {"axis": axis}, "radial": {"axis": axis, "count": count},
+                  "array": {"count": count, **({"step": step} if step is not None else {})}}[kind]
+        out = {}
+
+        def change(g):
+            n = g.add_node(types[kind], g.unique_id(f"{node}_{kind}", numbered=True), params)
+            _insert_after(g, node, n, "field")
+            out["node"] = n
+
+        self._edit(f"{kind} {node}", change)
+        return {**out, "kind": kind}
+
+
+    def field_bevel_edge(self, node: str, origin: list, direction: list, radius: float, mode: str = "round",
+                         frame: float = 0.0) -> dict:
+        """Round or chamfer just the one straight edge where the ray meets ``node``'s field (every other edge
+        stays sharp), ``radius`` metres. Added to ``node`` if it is a Field Edge Bevel node, otherwise to a new
+        one placed after ``node`` (wires and display move along). An edge between box faces or cylinder caps
+        follows them when the shapes change later. One undo step."""
+        import json
+
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(radius, bool) or not isinstance(radius, (int, float)):
+            raise _err("radius must be a number of metres")
+        try:
+            ed = GS.edge_bevel(self._gesture_field(node, frame), *self._ray(origin, direction), float(radius), mode)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        info = {"length": ed.pop("length"), "follows": ed.pop("follows")}
+        out = {}
+
+        def change(g):
+            n = g.nodes[node]
+            if n["type"] == "field_edge_bevel":
+                target = node
+            else:
+                target = g.add_node("field_edge_bevel", g.unique_id(f"{node}_bevels", numbered=True), {})
+                _insert_after(g, node, target, "field")
+            edits = json.loads(g.nodes[target]["params"].get("edits") or "[]")
+            edits.append(ed)
+            g.set_param(target, "edits", json.dumps(edits))
+            out.update(node=target, index=len(edits) - 1)
+
+        self._edit(f"bevel one edge of {node}", change)
+        return {**out, "length": info["length"], "follows_edits": info["follows"]}
+
+
+    def field_panel_line(self, node: str, points: list, width: float = 0.002, depth: float = 0.002,
+                         loop: bool = False, frame: float = 0.0) -> dict:
+        """Cut a panel line into ``node``'s field along a stroke: ``points`` are rays [[origin, direction], ...]
+        aimed at the surface (two or more). The line follows the stroke from point to point, or with ``loop``
+        runs right round the part, square to the stroke. ``width`` and ``depth`` in metres. A Field Groove
+        after ``node`` (wires and display move along) cuts it. One undo step."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((width, "width"), (depth, "depth")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 0.5:
+                raise _err(f"{name} must be from 0 to 0.5 m")
+        if not isinstance(points, list) or len(points) > 1000:
+            raise _err("points must be a list of up to 1,000 rays [[origin], [direction]]")
+        try:
+            rays = [self._ray(o, d) for o, d in points]
+        except (TypeError, ValueError):
+            raise _err("each point is a ray: [[x, y, z] origin, [x, y, z] direction]") from None
+        try:
+            guides = GS.panel_guides(self._gesture_field(node, frame), rays, bool(loop))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        out: dict = {}
+
+        def change(g):
+            gr = g.add_node("field_groove", g.unique_id(f"{node}_panel_line", numbered=True),
+                            {"depth": float(depth), "width": 0.5 * float(width)})
+            _insert_after(g, node, gr, "field")
+            names = [g.add_node(t, g.unique_id(f"{node}_panel_guide", numbered=True), p) for t, p in guides]
+            if len(names) == 1:
+                g.connect(names[0], "field", gr, "guide")
+            else:
+                u = g.add_node("field_boolean", g.unique_id(f"{node}_panel_path", numbered=True), {"mode": "union"})
+                g.connect(names[0], "field", u, "a")
+                for nm in names[1:]:
+                    g.connect(nm, "field", u, "b")
+                g.connect(u, "field", gr, "guide")
+            out.update(groove=gr, guides=names)
+
+        self._edit(f"panel line on {node}", change)
+        return out
+
+
+def _insert_after(g, node: str, new: str, inp: str) -> None:
+    """Put ``new`` after ``node``: every wire out of node's field now leaves ``new``, node feeds ``new``'s
+    ``inp``, and the display flag moves with it."""
+    outs = [lk for lk in g.links if lk["from"] == node and lk["out"] == "field"]
+    for lk in outs:
+        g.disconnect(node, "field", lk["to"], lk["in"])
+    g.connect(node, "field", new, inp)
+    for lk in outs:
+        g.connect(new, "field", lk["to"], lk["in"])
+    if g.data.get("display") == node:
+        g.data["display"] = new

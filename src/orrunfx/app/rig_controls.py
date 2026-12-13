@@ -27,6 +27,11 @@ BOX_PX = 12.0
 NEAR = 0.35  # margin below which a control turns amber (splatchar.rig.control.WARN)
 LIMIT = 0.05  # and red
 
+ONION_ALPHA = 0.55
+FLESH_TRIES = 2  # live flesh failures in a row before it gives up on a body
+GHOST_CACHE = 32  # onion-skin meshes kept per body
+ONION_MAX = 3  # keys each side the onion skins can show
+
 
 def token_for(margin: float) -> str:
     if margin <= LIMIT:
@@ -38,6 +43,10 @@ def nice(joint: str) -> str:
     from splatchar.rig.control import _nice
 
     return _nice(joint)
+
+
+DRAG_ITERS = 6  # IK steps per mouse move while dragging
+RELEASE_ITERS = 20  # and on release, before the key is set
 
 
 class RigGizmo:
@@ -70,11 +79,17 @@ class RigGizmo:
         ctl, out = self.ctl, []
         pos, room = ctl.positions, ctl.room
         f, _, _ = camera.basis()
+        for token, ghost in ctl.ghosts:  # onion skins: the neighbouring keys' poses, faint, under the controls
+            segs = [p for c, par in ctl.bones if c in ghost and par in ghost for p in (ghost[par], ghost[c])]
+            if segs:
+                out.append(HV.Shape("", token, lines=np.array(segs), width=1.5, alpha=ONION_ALPHA))
+        bones: dict[tuple[str, float], list] = {}  # one shape per look: the viewport draws each shape in one call
         for child, parent in ctl.bones:
             if child in pos and parent in pos:
                 m = room.get(parent, 1.0)
-                out.append(HV.Shape("", token_for(m), lines=np.array([pos[parent], pos[child]]),
-                                    width=1.5 if m > LIMIT else 3.0, alpha=0.75))  # fmt: skip
+                bones.setdefault((token_for(m), 1.5 if m > LIMIT else 3.0), []).extend((pos[parent], pos[child]))
+        for (tok, width), segs in bones.items():
+            out.append(HV.Shape("", tok, lines=np.array(segs), width=width, alpha=0.75))
         for j in ctl.controls:
             if j not in pos:
                 continue
@@ -122,17 +137,50 @@ class RigControls:
         self.positions: dict[str, np.ndarray] = {}
         self.room: dict[str, float] = {}
         self.why: dict[str, str] = {}
+        self.rest_room: dict[str, float] = {}
+        self.margin: dict[str, float] = {}
         self.controls: list[str] = []
         self.ends: set[str] = set()
         self.turns: dict[str, str] = {}  # control -> the joint above it that turns for it
         self.bones: list[tuple[str, str]] = []
         self.dragging = False
         self._start: dict[str, np.ndarray] = {}
+        self.onion = False
+        self.onion_count = 1  # keys each side
+        self.ghosts: list[tuple[str, dict[str, np.ndarray]]] = []  # (token, joint positions) per neighbour key
+        self.ghost_poses: list[tuple[str, dict, float]] = []  # (token, euler, key time) for the skin ghosts
+        self.joint: str | None = None  # the control picked last (the Muscles section lists its muscles)
+        self.flesh_on = True
+        self.flesh: LiveFlesh | None = None
+        self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
 
     # ---------------------------------------------------------------- state
     def set_on(self, on: bool) -> None:
         self.on = bool(on)
+        if not self.on:
+            self._clear_flesh()
         self.w._refresh_handles()
+        if self.on:
+            self._show_flesh()
+
+    def set_onion(self, on: bool) -> None:
+        self.onion = bool(on)
+        if not self.onion:
+            self._set_ghost_meshes([])
+        self.w._refresh_handles()
+        self._show_flesh()
+        self.w.viewport.update()
+
+    def set_onion_count(self, n: int) -> None:
+        self.onion_count = max(1, min(ONION_MAX, int(n)))
+        self.set_onion(self.onion)
+
+    def set_flesh(self, on: bool) -> None:
+        self.flesh_on = bool(on)
+        if self.flesh_on:
+            self._show_flesh()
+        else:
+            self._clear_flesh()
 
     def time(self) -> float:
         return float(self.w.slider.value()) / float(self.w.engine.scene.settings.fps)
@@ -141,12 +189,14 @@ class RigControls:
         """The rig's controls for the selected character, or none (tool off, no character selected)."""
         sel = getattr(self.w, "selected", None)
         if not self.on or not sel:
+            self._clear_flesh()
             return []
         try:
             obj = self.w.engine.get_object(sel)
         except Exception:  # noqa: BLE001 - removed meanwhile
             return []
         if obj.get("kind") != "character":
+            self._clear_flesh()
             return []
         if not self.dragging:
             try:
@@ -180,24 +230,109 @@ class RigControls:
                 below = [c for c in range(lim.J) if lim.parents[c] == j and c in has]
                 if j not in has or not below:
                     self.ends.add(sk.joints[j])
+        rest = control.reach(lim, np.zeros(lim.D))  # joints that rest at a range end (knee, jaw) are fine there
+        self.rest_room = {j: v["margin"] for j, v in rest.items()}
+        self.ghosts = self._ghosts(obj) if self.onion else []
         self._update()
+
+    def _ghosts(self, obj: dict) -> list[tuple[str, dict[str, np.ndarray]]]:
+        """The poses of the nearest keys before and after the playhead (none on that side: nothing)."""
+        from splatchar.rig import control
+
+        from ..solvers.character import pose_at
+
+        t = self.time()
+        n = self.onion_count
+        times = sorted({round(float(k["time"]), 6) for k in obj.get("keys", [])})
+        before = [x for x in times if x < t - 1e-6][-n:]
+        after = [x for x in times if x > t + 1e-6][:n]
+        c = self.w.engine.scene.find(self.name)
+        out, self.ghost_poses = [], []
+        for token, ks in (("rig.onion.before", before), ("rig.onion.after", after)):
+            for x in ks:
+                # the pose as it plays at that key (per-joint keys: other joints between their own keys)
+                euler = {j: list(v) for j, v in pose_at(c, x, self.lim).items()}
+                q = control.dofs_of(self.lim, euler)
+                _, tr = self.lim.world(q[None])
+                out.append((token, {n: tr[0, i] + self.offset for i, n in enumerate(self.lim.sk.joints)}))
+                self.ghost_poses.append((token, control.euler_of(self.lim, q), x))
+        return out
 
     def _update(self) -> None:
         from splatchar.rig import control
 
         lim = self.lim
         _, t = lim.world(np.asarray(self.q, float)[None])
+        parents = set(self.turns.values())
         self.positions = {n: t[0, i] + self.offset for i, n in enumerate(lim.sk.joints) if n in self.turns or
-                          any(n == p for p in self.turns.values())}  # fmt: skip
+                          n in parents}  # fmt: skip
         r = control.reach(lim, self.q)
-        self.room = {j: v["margin"] for j, v in r.items()}
+        # room left counts only what the pose used up: a joint no tighter than at rest shows full room
+        self.margin = {j: v["margin"] for j, v in r.items()}  # the true room left, for the hint line
+        rest = self.rest_room
+        self.room = {j: (1.0 if v["margin"] >= rest.get(j, 0.0) - 0.02 else v["margin"]) for j, v in r.items()}
         self.why = {j: v["why"] for j, v in r.items()}
+        self._show_flesh()
+
+    # ---------------------------------------------------------------- live flesh
+    def _show_flesh(self) -> None:
+        """Pose the body's flesh to the controls (a separate, light flesh solver; no cook). Built on a background
+        thread the first time; a slow body is redrawn at most every few frames while dragging."""
+        if not (self.on and self.flesh_on and self.name and self.lim is not None):
+            return
+        sel = getattr(self.w, "selected", None)
+        if sel != self.name:
+            return
+        try:
+            obj = self.w.engine.get_object(self.name)
+        except Exception:  # noqa: BLE001 - removed meanwhile
+            return
+        if self.flesh is None or not self.flesh.serves(self.name, obj):
+            if self.flesh is not None:
+                self.flesh.close()
+            self.flesh = LiveFlesh(self.name, obj, self._flesh_ready)
+            self.w.notice(NAMES["flesh_wait"], 3000)
+        import dataclasses
+
+        c = self.w.engine.scene.find(self.name)
+        snap = dataclasses.replace(c) if c is not None else None  # the thread reads a copy, never the scene
+        fps = float(self.w.engine.scene.settings.fps)
+        self.flesh.request(control_euler(self.lim, self.q), snap, self.time(), fps)
+        if self.onion:  # no neighbouring keys: an empty request clears the last ghosts
+            self.flesh.request_ghosts(self.ghost_poses, snap, fps)
+
+    def _flesh_ready(self) -> None:
+        """Called on the UI thread when the live flesh has a new mesh."""
+        if self.flesh is None or not (self.on and self.flesh_on) or getattr(self.w, "selected", None) != self.name:
+            return  # a pose that finished after the tool was turned off or the selection moved on
+        mesh = self.flesh.mesh
+        vp = self.w.viewport
+        if mesh is not None:
+            vp.live_characters = {self.name: {"mesh": mesh, "surfels": None, "source": "pose"}}
+        self._set_ghost_meshes(self.flesh.ghosts if self.onion else [])
+        vp.update()
+
+    def _set_ghost_meshes(self, ghosts: list) -> None:
+        vp = getattr(self.w, "viewport", None)
+        if vp is not None:
+            vp.live_ghosts = list(ghosts)
+
+    def _clear_flesh(self) -> None:
+        """Stop the live flesh (its thread and solver go) and give the viewport back the cooked frame."""
+        if self.flesh is not None:
+            self.flesh.close()
+            self.flesh = None
+        vp = getattr(self.w, "viewport", None)
+        if vp is not None and (getattr(vp, "live_characters", None) or getattr(vp, "live_ghosts", None)):
+            vp.live_characters = {}
+            vp.live_ghosts = []
+            vp.update()
 
     # ---------------------------------------------------------------- dragging
     def hint(self, joint: str) -> str:
         up = self.turns.get(joint, joint)
-        m = self.room.get(up, 1.0)
-        why = self.why.get(up, "")
+        m = self.margin.get(up, 1.0)
+        why = self.why.get(up, "") if m < NEAR else ""
         text = f"{nice(joint)} · {max(0, round(100 * m))}% {NAMES['room']}"
         return f"{text} · {why}" if why else text
 
@@ -206,6 +341,7 @@ class RigControls:
 
         if part not in self.positions or self.lim is None:
             return
+        self.joint = self.turns.get(part, part)
         if not self.dragging:
             self.dragging = True
             self._start = {k: np.asarray(v, float).copy() for k, v in self.positions.items()}
@@ -214,7 +350,10 @@ class RigControls:
         if "to" in args:
             target = np.asarray(args["to"], float) - self.offset
         chain = 2 if part in self.ends else 1
-        r = control.solve(self.lim, [control.Goal(part, tuple(target), chain=chain)], self.q, iters=20, starts=0)
+        # mid-drag a few warm-started steps per mouse move keep the redraw quick (each move starts where the
+        # last ended, so the hand keeps up); the release solves fully before it keys
+        iters = RELEASE_ITERS if final else DRAG_ITERS
+        r = control.solve(self.lim, [control.Goal(part, tuple(target), chain=chain)], self.q, iters=iters, starts=0)
         self.q = r.q
         self._update()
         self.w.notice(self.hint(part), 4000)
@@ -241,19 +380,123 @@ class RigControls:
             self.key()
 
     def mirror(self) -> None:
-        """The left side's pose onto the right (joint names ending .L / .R, or l_ / r_)."""
+        """The left side's pose onto the right, mirrored (any skeleton: sides by name, signs found by probing)."""
+        self._mirrored("left")
+
+    def flip(self) -> None:
+        """Swap the two sides of the pose."""
+        self._mirrored("flip")
+
+    def _mirrored(self, side: str) -> None:
+        from splatchar.rig import control
+
         if not self.name or self.lim is None:
             return
-        lim, q = self.lim, np.asarray(self.q, float).copy()
-        for k, (joint, dof) in enumerate(lim.dofs):
-            other = _other_side(joint)
-            if other and (other, dof) in lim._index and _is_left(joint):
-                q[lim._index[(other, dof)]] = q[k]
+        lim = self.lim
+        q = control.mirror(lim, self.q, side)
         if not lim.allowed(q):
             q = np.asarray(lim.project(q)).reshape(-1)
         self.q = q
         self._update()
         self.key()
+
+    # ---------------------------------------------------------------- pose library
+    def poses(self) -> list[str]:
+        if not self.name:
+            return []
+        try:
+            return self.w.engine.char_rig_poses(self.name)["poses"]
+        except Exception:  # noqa: BLE001 - a package folder that cannot be read: an empty library
+            return []
+
+    def other_poses(self) -> list[tuple[str, str]]:
+        """(pose, character) for the libraries of the scene's other bodies (a pose crosses to this one)."""
+        if not self.name:
+            return []
+        eng, out, seen = self.w.engine, [], set()
+        try:
+            mine = eng.get_object(self.name).get("package")
+        except Exception:  # noqa: BLE001 - removed meanwhile
+            return []
+        for n in eng.scene.object_names():
+            try:
+                obj = eng.get_object(n)
+            except Exception:  # noqa: BLE001, S112 - removed meanwhile
+                continue
+            if obj.get("kind") != "character" or n == self.name or obj.get("package") in (mine, *seen):
+                continue
+            seen.add(obj.get("package"))
+            try:
+                out += [(p, n) for p in eng.char_rig_poses(n)["poses"]]
+            except Exception:  # noqa: BLE001, S112 - a library that cannot be read: none from that body
+                continue
+        return out
+
+    def save_pose(self, label: str) -> None:
+        """Save the pose the controls show (a file beside the package: not a scene edit, not undo)."""
+        if not self.name or self.lim is None or not label.strip():
+            return
+        try:
+            self.w.engine.char_rig_save_pose(self.name, label.strip(), self.time(), self.lim.as_pose(self.q))
+        except Exception as e:  # noqa: BLE001 - a folder that cannot be written: say so
+            self.w.notice(f"Pose not saved: {e}", 5000)
+            return
+        self.w.notice(f"Saved pose {label.strip()!r}", 3000)
+        self.w._fill_props()
+
+    def apply_pose(self, label: str, amount: float = 1.0, source: str | None = None) -> None:
+        if self.name and label:
+            args = {"amount": float(amount)} if amount < 1.0 else {}
+            if source and source != self.name:
+                args["source"] = source
+            self.w._graph_edit("char_rig_apply_pose", name=self.name, pose_name=label, time=self.time(), **args)
+
+    def delete_pose(self, label: str) -> None:
+        if self.name and label:
+            try:
+                self.w.engine.char_rig_delete_pose(self.name, label)
+            except Exception as e:  # noqa: BLE001
+                self.w.notice(f"Pose not removed: {e}", 5000)
+            self.w._fill_props()
+
+    # ---------------------------------------------------------------- muscle channels
+    def muscles(self) -> list[str]:
+        """The muscles of the joint picked last (all of them when none is), keyed ones first."""
+        if not self.name:
+            return []
+        try:
+            info = self.w.engine.char_rig_muscles(self.name, self.joint)
+            if not info["muscles"] and self.joint:
+                info = self.w.engine.char_rig_muscles(self.name)
+        except Exception:  # noqa: BLE001 - a package without muscles: nothing to key
+            return []
+        keyed = [m for m in info["keyed"] if m in info["muscles"]]
+        return keyed + [m for m in info["muscles"] if m not in keyed]
+
+    def muscle_value(self, muscle: str) -> float:
+        from ..solvers.character import activation_at
+
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        if c is None or not muscle:
+            return 0.0
+        try:
+            fps = float(self.w.engine.scene.settings.fps)
+            return float(activation_at(c, self.time(), fps, wait=False).get(muscle, 0.0))  # never solves here
+        except Exception:  # noqa: BLE001 - A3 could not work this body out: show relaxed
+            return 0.0
+
+    def key_muscle(self, muscle: str, value: float) -> None:
+        if self.name and muscle:
+            self.w._graph_edit("char_rig_muscle_key", name=self.name, muscle=muscle, time=self.time(),
+                               value=max(0.0, min(1.0, float(value))))
+
+    def set_from_motion(self, on: bool) -> None:
+        if self.name:
+            self.w._graph_edit("set_param", name=self.name, param="activation", value="motion" if on else "keys")
+
+    def from_motion(self) -> bool:
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        return c is not None and c.activation == "motion"
 
     def limits_list(self, n: int = 5) -> list[tuple[str, float, str]]:
         """The joints nearest their limits: (joint, margin, why)."""
@@ -261,16 +504,179 @@ class RigControls:
         return [(nice(j), m, self.why.get(j, "")) for j, m in rows if m < NEAR]
 
 
-def _is_left(joint: str) -> bool:
-    return joint.endswith(".L") or joint.startswith("l_")
+def control_euler(lim, q) -> dict:
+    from splatchar.rig import control
+
+    return control.euler_of(lim, np.asarray(q, float))
 
 
-def _other_side(joint: str) -> str | None:
-    if joint.endswith(".L"):
-        return joint[:-2] + ".R"
-    if joint.startswith("l_"):
-        return "r_" + joint[2:]
-    return None
+class LiveFlesh:
+    """A light flesh solver for one character, posed straight from the Pose tool's controls.
+
+    It is the scene's own character solver on a one-character scene at the ``crowd`` tier (the skinned
+    muscle and fat field, no dynamics), so the skin it shows is the same body the cook makes, minus slide
+    and jiggle. It runs in the app's live flesh process (``core.liveflesh``), so it never waits on the
+    window and a crash there never closes the app; a thread here talks to it. ``request`` keeps only the
+    newest pose; when its mesh comes back ``ready`` is called on the UI thread. ``ghosts`` asks for the onion
+    skins' posed skins too (after the live pose, each kept by its pose so scrubbing does not pose it again).
+    Muscle activation (keyed channels, or the motion's effort) is worked out here, off the UI thread, from a
+    copy of the scene character. Nothing here touches the scene or undo."""
+
+    def __init__(self, name: str, obj: dict, ready):
+        import threading
+
+        from PySide6.QtCore import QObject, Signal
+
+        class _Bridge(QObject):
+            done = Signal()
+
+        self.name = name
+        self.package = obj["package"]
+        self.position = tuple(obj.get("position", (0.0, 0.0, 0.0)))
+        self.flesh_settings = dict(obj.get("flesh", {}))
+        self.mesh: dict | None = None
+        self.error: str | None = None
+        self.ms = 0.0  # time the last pose took in the flesh process
+        self.asked = 0  # poses asked for so far
+        self.done = 0  # the newest of them the mesh shows
+        self.done_at = 0.0  # perf_counter time that mesh came back
+        self.device = _flesh_device()
+        self._bridge = _Bridge()
+        self._bridge.done.connect(ready)
+        self._want = None
+        self._ghost_want: list | None = None
+        self.ghosts: list[tuple[str, dict]] = []  # (token, mesh) of the onion skins asked for last
+        self._ghost_cache: dict = {}
+        self._cv = threading.Condition()
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, name=f"live-flesh-{name}", daemon=True)
+        self._thread.start()
+
+    def serves(self, name: str, obj: dict) -> bool:
+        return (name, obj["package"], tuple(obj.get("position", (0.0, 0.0, 0.0))), obj.get("flesh", {})) == (
+            self.name, self.package, self.position, self.flesh_settings)
+
+    def request(self, euler: dict, character=None, time: float = 0.0, fps: float = 24.0) -> None:
+        """Pose to ``euler``; ``character`` (a copy of the scene Character) and ``time`` give the muscles'
+        activation at that time."""
+        with self._cv:
+            self.asked += 1
+            self._want = (self.asked, dict(euler), (character, float(time), float(fps)))
+            self._cv.notify()
+
+    def request_ghosts(self, ghosts: list[tuple[str, dict, float]], character=None, fps: float = 24.0) -> None:
+        """Onion skins: (token, euler, time) each; posed after the live pose."""
+        with self._cv:
+            self._ghost_want = [(tok, dict(e), (character, float(t), float(fps))) for tok, e, t in ghosts]
+            self._cv.notify()
+
+    def close(self) -> None:
+        with self._cv:
+            self._stop = True
+            self._cv.notify()
+        try:
+            self._bridge.done.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+
+    def _pose_ghosts(self, proc, build, ghosts) -> None:
+        out = []
+        for token, euler, act_at in ghosts:
+            sig = _ghost_sig(euler, act_at)
+            mesh = self._ghost_cache.get(sig)
+            if mesh is None:
+                pts, tris, _ms = proc.pose(build, euler, _activation(*act_at))
+                mesh = {"points": pts, "triangles": tris}
+                if len(self._ghost_cache) >= GHOST_CACHE:
+                    self._ghost_cache.pop(next(iter(self._ghost_cache)))
+                self._ghost_cache[sig] = mesh
+            out.append((token, mesh))
+        self.ghosts = out
+
+    def _run(self) -> None:
+        import time
+
+        from ..core.liveflesh import FleshError, shared
+
+        proc = shared()
+        build = (self.name, self.package, self.position, self.flesh_settings, self.device)
+        failures = 0
+        while True:
+            with self._cv:
+                while self._want is None and self._ghost_want is None and not self._stop:
+                    self._cv.wait()
+                if self._stop:
+                    return
+                if self._want is None:
+                    ghosts, self._ghost_want = self._ghost_want, None
+                    want = None
+                else:
+                    want, self._want = self._want, None
+            if want is None:
+                try:
+                    self._pose_ghosts(proc, build, ghosts)
+                except FleshError as e:
+                    self.error = str(e)
+                    continue
+                if self._stop:
+                    return
+                self._bridge.done.emit()
+                continue
+            n, euler, act_at = want
+            try:
+                pts, tris, ms = proc.pose(build, euler, _activation(*act_at))
+            except FleshError as e:
+                self.error = str(e)
+                failures += 1
+                if failures >= FLESH_TRIES:  # this body keeps failing: stop until it changes
+                    return
+                continue
+            failures = 0
+            self.error, self.device = None, proc.device
+            self.ms = ms
+            self.mesh = {"points": pts, "triangles": tris}
+            self.done, self.done_at = n, time.perf_counter()
+            if self._stop:
+                return
+            self._bridge.done.emit()
+
+
+def _activation(character, time: float, fps: float) -> dict | None:
+    if character is None:
+        return None
+    from ..solvers.character import activation_at
+
+    try:
+        return activation_at(character, time, fps) or None
+    except Exception:  # noqa: BLE001 - a body A3 cannot work out: pose with relaxed muscles
+        return None
+
+
+def _ghost_sig(euler: dict, act_at) -> tuple:
+    character, t, fps = act_at
+    pose = tuple(sorted((j, tuple(round(float(x), 6) for x in v)) for j, v in euler.items()))
+    muscles = repr(sorted((character.muscles or {}).items())) if character is not None else ""
+    mode = getattr(character, "activation", "keys")
+    motion = ()
+    if mode == "motion" and character is not None:  # the effort at a key depends on every key (accelerations)
+        from ..solvers.character import motion_signature
+
+        try:
+            motion = motion_signature(character, fps)
+        except OSError:
+            motion = ("?",)
+    return pose, muscles, mode, round(t, 6) if mode == "motion" or muscles else 0.0, motion
+
+
+def _flesh_device() -> str:
+    """The live flesh runs where the scene's simulation does (Preferences > System > Compute Device, else the
+    GPU when there is one)."""
+    try:
+        from ..core.simulation import default_device
+
+        return default_device()
+    except Exception:  # noqa: BLE001 - no Warp device answer: the CPU always works
+        return "cpu"
 
 
 __all__ = ["NAMES", "RigControls", "RigGizmo"]

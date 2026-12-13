@@ -24,6 +24,25 @@ def test_perspective_maps_near_and_far_to_clip_range():
         assert c[2] / c[3] == pytest.approx(ndc)
 
 
+def _quat_z_to(n):
+    """wxyz rotations whose local z is each unit normal n (shortest arc from +z)."""
+    n = np.asarray(n, np.float64)
+    q = np.concatenate([1.0 + n[:, 2:3], -n[:, 1:2], n[:, 0:1], np.zeros((len(n), 1))], axis=1)
+    flip = q[:, 0] < 1e-6  # n = -z: half a turn about x
+    q[flip] = (0.0, 1.0, 0.0, 0.0)
+    return q / np.linalg.norm(q, axis=1, keepdims=True)
+
+
+def _store(centres, normals, radius, rgb, positions="f32", rot=None, scale=None):
+    """Surfels as the compact SplatStore the character solver hands the viewport."""
+    from orrunfx.core.splatstore import SplatStore
+
+    k = len(centres)
+    scale = np.tile(np.float32([radius, radius, 0.0]), (k, 1)) if scale is None else scale
+    return SplatStore.pack(centres, scale, _quat_z_to(normals) if rot is None else rot,
+                           np.tile(np.float32(rgb), (k, 1)), np.ones(k, np.float32), positions=positions)
+
+
 @pytest.fixture(scope="module")
 def gl_app():
     app = QApplication.instance() or QApplication([])
@@ -68,8 +87,7 @@ def test_renders_character_mesh_and_surfels_side_by_side(gl_app):
     rng = np.random.default_rng(0)
     n = rng.normal(size=(3000, 3)).astype(np.float32)
     n /= np.linalg.norm(n, axis=1, keepdims=True)
-    sf = {"centres": n * 0.2 + np.float32([0, 0, 1.0]), "normals": n, "radii": np.full(3000, 0.03, np.float32),
-          "albedo": np.tile(np.float32([0.9, 0.3, 0.2]), (3000, 1))}
+    sf = _store(n * 0.2 + np.float32([0, 0, 1.0]), n, 0.03, (0.9, 0.3, 0.2))
     vp = GLViewport()
     vp.resize(600, 300)
     vp.show()
@@ -87,6 +105,63 @@ def test_renders_character_mesh_and_surfels_side_by_side(gl_app):
     assert abs(left.red() - left.blue()) < 40 and left.red() > 60
     assert right.red() > right.green() + 40
     vp.close()
+
+
+def _splat_image(gl_app, store):
+    from types import SimpleNamespace
+
+    from orrunfx.app.gl_viewport import GLViewport
+    from orrunfx.app.worker import Snapshot
+
+    vp = GLViewport()
+    vp.resize(300, 300)
+    vp.show()
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.character_show = "surfels"
+    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": None, "surfels": store, "source": "core"}}))
+    vp.set_view("front")
+    vp.camera.target = np.array([0.0, 0.0, 1.0])
+    vp.camera.distance = 3.0
+    gl_app.processEvents()
+    img = vp.grabFramebuffer()
+    assert vp.ready and vp.error is None
+    a = np.array([[img.pixelColor(x, y).red() - img.pixelColor(x, y).blue() for x in range(0, img.width(), 2)]
+                  for y in range(0, img.height(), 2)])
+    vp.close()
+    return a > 60  # the splat's red against the grey backdrop
+
+
+@pytest.mark.parametrize("positions", ["f32", "q16"])
+def test_splat_records_decode_on_the_gpu(gl_app, positions):
+    """The shader decodes the 20-byte records: a long thin splat whose long axis is turned 90 degrees in its
+    plane stands upright (rotation, both scales), in its own red (albedo), at its place (f32 or 16-bit)."""
+    # facing the front camera (-y), long axis local x turned to world z: a tall, thin red ellipse
+    q_face = _quat_z_to(np.array([[0.0, -1.0, 0.0]]))[0]
+    turn = np.array([np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4)])  # 90 degrees about local z
+
+    def mul(a, b):
+        w1, x1, y1, z1 = a
+        w2, x2, y2, z2 = b
+        return np.array([w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+                         w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2])
+
+    rot = np.array([mul(q_face, turn)])
+    from orrunfx.app import character_view as CV
+
+    n_world = CV.surfel_arrays(_store(np.float32([[0, 0, 1.0]]), None, 0, (0.9, 0.1, 0.1), rot=rot,
+                                      scale=np.float32([[0.3, 0.05, 0.0]])))["normals"][0]
+    assert abs(abs(n_world[1]) - 1.0) < 1e-3  # facing the camera
+    extra = np.float32([[5.0, 5.0, 5.0], [-5.0, -5.0, -5.0]])  # far off screen: a big chunk box for q16
+    centres = np.concatenate([np.float32([[0.0, 0.0, 1.0]]), extra])
+    rots = np.concatenate([rot, np.tile(rot, (2, 1))])
+    scales = np.float32([[0.3, 0.05, 0.0], [0.01, 0.01, 0.0], [0.01, 0.01, 0.0]])
+    mask = _splat_image(gl_app, _store(centres, None, 0, (0.9, 0.1, 0.1), positions, rot=rots, scale=scales))
+    ys, xs = np.nonzero(mask)
+    assert len(ys) > 20
+    tall, wide = np.ptp(ys), np.ptp(xs)
+    assert tall > 3 * wide  # sigma 0.3 up, 0.05 across: 6 to 1
+    h, w = mask.shape
+    assert abs(ys.mean() - h / 2) < 0.05 * h and abs(xs.mean() - w / 2) < 0.05 * w  # at its place
 
 
 @pytest.mark.parametrize("shading", ["solid", "lit"])
@@ -188,3 +263,31 @@ def test_light_fits_the_tank():
     assert r == 3.0
     m = ortho(-1, 1, -1, 1, 0.1, 10)
     assert np.allclose(m @ np.array([1, 1, -10, 1.0]), (1, 1, 1, 1))
+
+
+def test_streams_a_huge_displayed_cloud(gl_app, monkeypatch):
+    """The GPU viewport picks a huge cloud's points from its streamed LOD per camera, like the software one."""
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.app.gl_viewport import GLViewport
+    from orrunfx.core import stream
+    from orrunfx.core.geometry import Geometry
+
+    stream.forget()
+    monkeypatch.setattr(O, "MAX_DRAW_POINTS", 10_000)
+    vp = GLViewport()
+    vp.resize(400, 300)
+    vp.show()
+    vp.overlay_display = O.build(Geometry.from_points(np.random.default_rng(3).random((40_000, 3))), "scatter")
+    vp.grabFramebuffer()
+    assert vp.overlay_display.stream.wait(60)
+    for _ in range(3000):  # the poll timer repaints until the camera's points land, then stops
+        gl_app.processEvents()
+        if vp._stream_poll is None and vp.overlay_display.stream_key is not None:
+            break
+        if vp.overlay_display.stream_pick is not None:
+            vp.overlay_display.stream_pick.result(30)
+    img = vp.grabFramebuffer()
+    assert vp.ready and vp.error is None and not img.isNull()
+    assert 0 < len(vp.overlay_display.crosses) <= O.MAX_CROSSES
+    vp.close()
+    stream.forget()

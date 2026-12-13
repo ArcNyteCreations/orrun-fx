@@ -12,6 +12,8 @@ Shapes (leaves), each with an optional ``transform`` {translate, rotate (degrees
     lattice {pattern: gyroid|schwarz_p|cubic, cell, thickness}: an endless lattice; intersect it with a part
 Operations:
     union / intersect {children, blend: sharp|smooth|round|chamfer, radius}
+    morph {children: [a, b], amount, shift}: in-between of two fields, (1 - amount) a + amount b - shift; shift
+            grows or shrinks the result (the volume-keeping morph sets it so the volume stays as asked)
     subtract {children: [base, cutter, ...], blend, radius}
     groove {children: [base, guide], depth, width}
     shell {child, thickness}  offset {child, amount}
@@ -23,6 +25,10 @@ Operations:
             (bullet holes, gouges, blade and chisel strokes), found through a sparse grid so thousands stay
             cheap; dents push the surface in along (dx, dy, dz) by depth with a small raised lip; marks
             (scorch, soot) change no shape and are read with ``marks()``
+
+    band {child, band: store id, reach, owner}: a free-form correction in thin sparse tiles (``band.BandStore``,
+            melting, erosion, growth) added to the child's distance; reach is the most it moves the surface (bounds);
+            owner (optional): a shape node, not in the tree, that the band's faces belong to (a coat of ice)
 
 Evaluating returns the distance and, per point, the index of the shape that owns the
 surface there, which is how "click the result" finds the cage or cutter behind a pixel.
@@ -56,13 +62,14 @@ SHAPES = {
     "lattice",
 }
 BOOLEANS = {"union", "intersect", "subtract"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage"}
+BLENDS = {"morph"}
+MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band"}
 MAX_INSTANCES = 100_000
 MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
 DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
 DENT_REACH = 1.6  # a dent (its lip included) reaches this many radii
 LATTICES = ("gyroid", "schwarz_p", "cubic")
-KINDS = SHAPES | BOOLEANS | MODIFIERS
+KINDS = SHAPES | BOOLEANS | BLENDS | MODIFIERS
 FORMAT = "splatchar.model/0.1"
 
 
@@ -332,6 +339,13 @@ class Recipe:
                 cur = pick(take, cur, nxt)
                 cur[0] = nd
             return tuple(cur)
+        if kind == "morph":
+            A = list(self._eval(n["children"][0], p, ids, track))
+            B = list(self._eval(n["children"][1], p, ids, track))
+            t = float(n.get("amount", 0.5))
+            cur = pick(np.full(N, t > 0.5), A, B)  # faces belong to the side the morph is nearer
+            cur[0] = (1.0 - t) * A[0] + t * B[0] - float(n.get("shift", 0.0))
+            return tuple(cur)
         if kind == "groove":
             A = list(self._eval(n["children"][0], p, ids, track))
             B = list(self._eval(n["children"][1], p, ids, track))
@@ -342,6 +356,18 @@ class Recipe:
         child = n["child"]
         if kind == "damage":
             return self._damage(n, p, ids, track)
+        if kind == "band":
+            from . import band as B
+
+            cur = list(self._eval(child, p, ids, track))
+            cur[0] = cur[0] + B.get(n["band"]).sample(p)
+            if n.get("owner"):  # a layer of its own (an ice coat): its faces belong to the owner shape
+                cur[1] = np.full(N, ids[n["owner"]], np.int64)
+                if track:  # in the owner's frame (a speck at its centre, unturned)
+                    o = self.nodes[n["owner"]]
+                    cur[2] = _to_local(p, o.get("transform"))[0]
+                    cur[3] = np.broadcast_to(np.eye(3), (N, 3, 3)).copy()
+            return tuple(cur)
         if kind in ("shell", "offset", "displace"):
             cur = list(self._eval(child, p, ids, track))
             if kind == "shell":
@@ -732,6 +758,10 @@ class Recipe:
                 L = max(L, 1.25)
             elif k == "displace":
                 L = max(L, 1.0 + 2 * np.pi * 2 * abs(float(n["amplitude"])) / float(n["scale"]))
+            elif k == "band":
+                from . import band as B
+
+                L = max(L, 1.0 + B.get(n["band"]).slope())
         warp = max(
             (
                 _dent_lipschitz(np.asarray(n["dents"], np.float64))
@@ -819,6 +849,10 @@ class Recipe:
             return np.max([b[0] for b in bs], 0), np.min([b[1] for b in bs], 0)
         if k in ("subtract", "groove"):
             return self._node_bounds(n["children"][0])
+        if k == "morph":  # outside both parts' boxes both are positive, so the in-between is too
+            bs = [self._node_bounds(c) for c in n["children"]]
+            a = max(float(n.get("shift", 0.0)), 0.0)
+            return np.min([b[0] for b in bs], 0) - a, np.max([b[1] for b in bs], 0) + a
         lo, hi = self._node_bounds(n["child"])
         if k == "shell":
             t = 0.5 * float(n["thickness"])
@@ -828,6 +862,9 @@ class Recipe:
             return lo - a, hi + a
         if k == "displace":
             a = abs(float(n["amplitude"]))
+            return lo - a, hi + a
+        if k == "band":  # a correction can move the surface out by at most its reach
+            a = max(float(n.get("reach", 0.0)), 0.0)
             return lo - a, hi + a
         if k == "damage":
             # cuts only take away; a dent's lip can rise by DENT_LIP of its depth (and a thin wall dented
@@ -860,8 +897,8 @@ class Recipe:
 def children_of(n: dict) -> list[str]:
     if "children" in n:
         return list(n["children"])
-    if "child" in n:
-        return [n["child"]]
+    if "child" in n:  # a band's owner shape is used by it too (it must not be removed under it)
+        return [n["child"], *([n["owner"]] if n.get("owner") else [])]
     return []
 
 
@@ -882,7 +919,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "mirror": ["child"], "array": ["child", "count", "step"], "radial": ["child", "count"],
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
-        "damage": ["child"],
+        "damage": ["child"], "band": ["child", "band"], "morph": ["children"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -891,6 +928,13 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         raise RecipeError(f"{node_id}: extruded profile needs depth")
     if kind in BOOLEANS and n.get("blend", "sharp") not in ("sharp", "smooth", "round", "chamfer"):
         raise RecipeError(f"{node_id}: blend must be sharp, smooth, round or chamfer")
+    if kind == "band" and n.get("owner") and (existing.get(n["owner"]) or {}).get("kind") not in SHAPES:
+        raise RecipeError(f"{node_id}: owner must be a shape node")
+    if kind == "morph":
+        if len(n["children"]) != 2:
+            raise RecipeError(f"{node_id}: a morph goes between exactly two fields")
+        if not 0.0 <= float(n.get("amount", 0.5)) <= 1.0:
+            raise RecipeError(f"{node_id}: amount must be 0 to 1")
     _check_params(node_id, n)
     if kind == "edge":
         fs = n["faces"]

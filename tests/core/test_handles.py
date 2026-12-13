@@ -15,7 +15,7 @@ def test_every_handle_names_real_parameters():
         for s in hs:
             for p in (*s.params, *s.origin):
                 assert p in G.NODE_TYPES[t].params, (t, s.name, p)
-            assert s.kind in ("move", "box", "radius", "scale", "rotate", "vector")
+            assert s.kind in ("move", "box", "radius", "scale", "rotate", "vector", "length")
             H.describe(s, dict(G.NODE_TYPES[t].defaults))  # every handle draws from defaults
 
 

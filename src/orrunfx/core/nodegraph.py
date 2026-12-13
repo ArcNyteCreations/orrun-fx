@@ -30,7 +30,7 @@ import json
 import math
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from ..scene.scene import Breakable, FluidBlock, GasDomain, GasSource, HairObject, RigidBox, Scene, Tank
@@ -41,8 +41,11 @@ from .params import ParamSpec
 
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
-ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",), "hair_roots": ("even",),
-                "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time")}  # added with a default that keeps old
+_HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
+ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
+                "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
+                "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time"),
+                "field_melt": ("liquid_until",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair")
 
@@ -90,12 +93,12 @@ class Bundle:
 
     @staticmethod
     def merge(bundles) -> Bundle:
-        out = Bundle()
-        for b in bundles:
-            out = Bundle(out.rigid_boxes + b.rigid_boxes, out.fluids + b.fluids, out.tanks + b.tanks,
-                         out.makers + b.makers, out.breakables + b.breakables, out.gas_domains + b.gas_domains,
-                         out.gas_sources + b.gas_sources, out.hair + b.hair)
-        return out
+        bundles = list(bundles)  # one concatenation per field: adding tuples pairwise was quadratic (10k objects)
+        return Bundle(*(tuple(x for b in bundles for x in getattr(b, f)) for f in _BUNDLE_FIELDS))
+
+
+_BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair")
+assert _BUNDLE_FIELDS == tuple(f.name for f in fields(Bundle))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -255,15 +258,58 @@ def _rigid_box(ctx, inputs, p):
     return {"objects": Bundle(rigid_boxes=(box,), makers=((ctx.node_id, ctx.node_id),))}
 
 
+def _heat(p) -> dict:
+    """The heat a liquid carries (FS3): none unless it hardens as a material and starts hot."""
+    m = p.get("material", "none")
+    if m == "none" or float(p.get("temperature", 0.0)) <= 0.0:
+        return {}
+    return {"material": m, "temperature": float(p["temperature"]), "ambient": float(p["ambient"]),
+            "convection": float(p["convection"]), "emissivity": float(p["emissivity"]),
+            "contact": float(p["contact"])}
+
+
 @node("fluid_block", "Fluid Block", "source", "geometry", outputs=[OBJ_OUT], makes="fluid_block",
       params=P.SPECS["fluid_block"],
       defaults={"lo": (0.0, 0.0, 0.0), "hi": (0.5, 0.5, 0.3), "spacing": 0.04, "density": 1000.0,
-                "viscosity": 0.01, "velocity": (0.0, 0.0, 0.0)})  # fmt: skip
+                "viscosity": 0.01, "velocity": (0.0, 0.0, 0.0), **P.HEAT_DEFAULTS})  # fmt: skip
 def _fluid_block(ctx, inputs, p):
-    """A box of fluid particles, named after the node."""
+    """A box of fluid particles, named after the node. With Hardens as and a Temperature it is molten metal (or
+    water) that cools and sets solid where it comes to rest."""
     _check_box(ctx, p["lo"], p["hi"])
     f = FluidBlock(ctx.node_id, p["lo"], p["hi"], p["spacing"], p["density"], p["viscosity"],
-                   p.get("velocity", (0.0, 0.0, 0.0)))
+                   p.get("velocity", (0.0, 0.0, 0.0)), **_heat(p))
+    return {"objects": Bundle(fluids=(f,), makers=((ctx.node_id, ctx.node_id),))}
+
+
+@node("fluid_emitter", "Liquid From Points", "source", "geometry", inputs=[Socket("geometry", "geometry")],
+      outputs=[OBJ_OUT], makes="fluid_block", params=P.SPECS["fluid_emitter"],
+      defaults={"spacing": 0.004, "density": 7000.0, "viscosity": 0.05, "velocity": (0.0, 0.0, 0.0),
+                **P.HEAT_DEFAULTS})  # fmt: skip
+def _fluid_emitter(ctx, inputs, p):
+    """Liquid that pours in over time: each input point (melted metal drops from Field Melt with its Liquid
+    until set, or any points with mass and birth) enters the fluid solver at its birth time (s) as particles of
+    the same total mass. Named after the node; one fluid per fluid solver."""
+    import numpy as np
+
+    g = inputs.get("geometry")
+    n = g.count("point") if g is not None else 0
+    rows, lo = (), (0.0, 0.0, 0.0)
+    if n:  # no points yet (nothing melted by then) is an emitter with nothing to pour, not an error
+        have = g.attribs["point"]
+        if "mass" not in have:
+            raise GraphError(f"node {ctx.node_id!r}: the points need a mass attribute (kg), such as a Field Melt "
+                             "node's drops with Liquid until set to the shot's length")
+        pts = np.asarray(g.P, np.float64).reshape(-1, 3)
+        mass = np.asarray(have["mass"], np.float64).reshape(-1)
+        birth = np.asarray(have["birth"], np.float64).reshape(-1) if "birth" in have else np.zeros(n)
+        if np.any(mass < 0) or not np.all(np.isfinite(mass)) or not np.all(np.isfinite(birth)):
+            raise GraphError(f"node {ctx.node_id!r}: mass must be 0 or more and birth finite")
+        rows = tuple(tuple(float(v) for v in r) for r in np.column_stack([birth, pts, mass]))
+        lo = tuple(float(v) for v in pts[0])
+    # a block smaller than one particle seeds none: every particle comes from the rows
+    hi = tuple(v + 0.5 * p["spacing"] for v in lo)
+    f = FluidBlock(ctx.node_id, lo, hi, p["spacing"], p["density"], p["viscosity"], p["velocity"], emit=rows,
+                   **_heat(p))
     return {"objects": Bundle(fluids=(f,), makers=((ctx.node_id, ctx.node_id),))}
 
 
@@ -350,7 +396,8 @@ def _transform(ctx, inputs, p):
 
     return {"objects": _need(inputs, "objects", ctx).map(
         box=lambda b: replace(b, position=pt(b.position), half_extents=size(b.half_extents)),
-        fluid=lambda f: replace(f, lo=pt(f.lo), hi=pt(f.hi), spacing=f.spacing * s),
+        fluid=lambda f: replace(f, lo=pt(f.lo), hi=pt(f.hi), spacing=f.spacing * s,
+                                emit=tuple((r[0], *pt(r[1:4]), r[4] * s ** 3) for r in f.emit)),
         tank=lambda k: replace(k, lo=pt(k.lo), hi=pt(k.hi)),
         breakable=lambda b: replace(b, position=pt(b.position), half_extents=size(b.half_extents),
                                     scale=b.scale * s, impact=None if b.impact is None else pt(b.impact)),
@@ -388,7 +435,8 @@ def _array(ctx, inputs, p):
     for i in range(p["count"]):
         off = tuple(c * i for c in p["offset"])
         boxes += [replace(b, name=name(b.name, i), position=_add(b.position, off)) for b in src.rigid_boxes]
-        fluids += [replace(f, name=name(f.name, i), lo=_add(f.lo, off), hi=_add(f.hi, off)) for f in src.fluids]
+        fluids += [replace(f, name=name(f.name, i), lo=_add(f.lo, off), hi=_add(f.hi, off),
+                           emit=tuple((r[0], *_add(r[1:4], off), r[4]) for r in f.emit)) for f in src.fluids]
         breakables += [replace(b, name=name(b.name, i), position=_add(b.position, off),
                                impact=None if b.impact is None else _add(b.impact, off)) for b in src.breakables]
         gas += [replace(g, name=name(g.name, i), center=_add(g.center, off)) for g in src.gas_sources]
@@ -1109,31 +1157,37 @@ class Graph:
         return None
 
     # -- cooking ---------------------------------------------------------------------------------
-    def cook(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0) -> Cooked:
+    def cook(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
+             workers: int | None = None, disk=None) -> Cooked:
         """Cook the Output node at ``frame`` and assemble the scene. ``cache`` (key -> outputs) is reused and
-        pruned. Simulations start from the scene cooked at their start frame."""
+        pruned. Simulations start from the scene cooked at their start frame. Independent branches cook in
+        parallel (``workers``, default ``ORRUNFX_GRAPH_WORKERS`` or up to 8; core/evaluator.py). ``disk``, a
+        ``nodecache.NodeCache``, keeps slow geometry nodes' results across restarts (core/nodecache.py)."""
+        from .evaluator import Evaluator
+
         cache = cache if cache is not None else {}
         res = Cooked()
-        run = _Run(self, cache, res, frame, fps)
+        ev = Evaluator(self, cache, frame, fps, workers=workers, res=res, disk=disk)
         outputs = self.of_type("output")
         if outputs:
-            self._assemble(run.value(outputs[0])["solvers"], res)
+            self._assemble(ev.run(outputs[:1])[outputs[0]]["solvers"], res)
+        live = set(ev.keys.values())
         for k in list(cache):  # keep only what this cook used; everything else is stale
-            if k not in run.keys.values():
+            if k not in live:
                 del cache[k]
-        for node_id, v in run.values.items():
-            cache[run.keys[node_id]] = v
+        ev.store()
         return res
 
-    def evaluate(self, node_id: str, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0) -> dict:
+    def evaluate(self, node_id: str, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
+                 workers: int | None = None, disk=None) -> dict:
         """Cook one node (and what feeds it) whether or not it reaches the Output: ``{output name: value}``.
         For inspecting any node (the spreadsheet, the viewport's display flag). ``cache`` is added to, not pruned."""
+        from .evaluator import Evaluator
+
         self._node(node_id)
-        cache = cache if cache is not None else {}
-        run = _Run(self, cache, Cooked(), frame, fps)
-        out = run.value(node_id)
-        for k, v in run.values.items():
-            cache[run.keys[k]] = v
+        ev = Evaluator(self, cache, frame, fps, workers=workers, disk=disk)
+        out = ev.run([node_id])[node_id]
+        ev.store()
         return out
 
     def status(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
@@ -1304,24 +1358,29 @@ class _Run:
                 for e in self.incoming(node_id, s.name):
                     self.key(e["from"])
         else:
-            inputs: dict[str, Any] = {}
-            for s in t.inputs:
-                if s.type in RELATION_TYPES:
-                    continue
-                got = [self.value(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
-                got += self.given.get((node_id, s.name), [])
-                inputs[s.name] = got if s.multi else (got[0] if got else None)
-            p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
-            try:
-                if self.g.nodes[node_id].get("flags", {}).get("bypass"):
-                    out = _bypassed(t, inputs)
-                else:
-                    out = t.cook(Ctx(node_id, self.frame, self.fps), inputs, p)
-            except GeometryError as e:  # an attribute or group a node needs is missing, etc.
-                raise GraphError(f"node {node_id!r}: {e}") from None
+            out = self.cook_one(node_id, self.value)
             self.res.cooked.append(node_id)
         self.values[node_id] = out
         return out
+
+    def cook_one(self, node_id: str, value_of: Callable[[str], dict]) -> dict:
+        """Run one node's cook on its inputs, read from upstream with ``value_of(node)``. Shared by this serial
+        walk and the parallel evaluator (core/evaluator.py), so both cook a node the same way."""
+        t = self.g.type_of(node_id)
+        inputs: dict[str, Any] = {}
+        for s in t.inputs:
+            if s.type in RELATION_TYPES:
+                continue
+            got = [value_of(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
+            got += self.given.get((node_id, s.name), [])
+            inputs[s.name] = got if s.multi else (got[0] if got else None)
+        p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
+        try:
+            if self.g.nodes[node_id].get("flags", {}).get("bypass"):
+                return _bypassed(t, inputs)
+            return t.cook(Ctx(node_id, self.frame, self.fps), inputs, p)
+        except GeometryError as e:  # an attribute or group a node needs is missing, etc.
+            raise GraphError(f"node {node_id!r}: {e}") from None
 
 
 def _bypassed(t: NodeType, inputs: dict) -> dict:

@@ -43,13 +43,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import native
+from . import native, rows, spill
 
 CLASSES = ("point", "vertex", "prim", "detail")
 GROUP_CLASSES = ("point", "vertex", "prim")
 TYPES = ("float", "int", "string")
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 MAX_ELEMENTS = 50_000_000  # a guard against a typo asking for a billion points
+# nodes that write their output span by span into spill (core/spill.py), e.g. Scatter v2, may go up to Warp's
+# per-array cap: past RAM their arrays live on disk, and too much for RAM and disk fails cleanly there
+MAX_SPILL_ELEMENTS = 2**31 - 1
 CLASS_LABELS = {"point": "Points", "vertex": "Vertices", "prim": "Primitives", "detail": "Detail"}
 
 
@@ -110,7 +113,7 @@ class _CowDict(dict):
     def __getitem__(self, k):
         v = dict.__getitem__(self, k)
         if k in self._shared:  # taken, maybe to change it: this geometry's own copy from now on
-            v = v.copy()
+            v = spill.copy(v)  # on disk when RAM is short (core/spill.py); same bytes
             dict.__setitem__(self, k, v)
             self._shared.discard(k)
         return v
@@ -162,7 +165,7 @@ def _blank(type_: str, size: int, n: int, default=None) -> np.ndarray:
         a[:] = "" if default is None else str(default)
         return a
     shape = (n,) if size == 1 else (n, size)
-    a = np.zeros(shape, dtype=_dtype(type_))
+    a = spill.zeros(shape, dtype=_dtype(type_))
     if default is not None:
         a[...] = default
     return a
@@ -363,6 +366,15 @@ class Geometry:
             raise GeometryError(f"no {cls} group {name!r}; {cls} groups are: {have}")
         return self.groups[cls][name]
 
+    def _read_group(self, cls: str, name: str) -> np.ndarray:
+        """A group mask to read, never copied (``group`` takes it for writing, copying a shared mask). Reading
+        an input's groups must not change the input: other nodes may read it at the same time."""
+        check_class(cls, GROUP_CLASSES)
+        if name not in self.groups[cls]:
+            self.group(cls, name)  # raises with the groups there are
+        d = self.groups[cls]
+        return d.read(name) if isinstance(d, _CowDict) else d[name]
+
     def set_group(self, cls: str, name: str, mask) -> np.ndarray:
         check_class(cls, GROUP_CLASSES)
         check_name(name, "group")
@@ -388,7 +400,7 @@ class Geometry:
         for word in group.split():
             neg = word.startswith("!")
             m = _pattern(word[1:] if neg else word, n) if (word.lstrip("!")[:1].isdigit()) else \
-                self.group(cls, word[1:] if neg else word)  # fmt: skip
+                self._read_group(cls, word[1:] if neg else word)  # fmt: skip
             out |= ~m if neg else m
         return out
 
@@ -454,16 +466,19 @@ class Geometry:
         g = Geometry()
         remap = np.cumsum(keep_pt) - 1
         keep_v = keep_prim[self.vertex_prim()] if len(self.vertex_point) else np.zeros(0, dtype=bool)
-        g.attribs["point"] = {k: v[keep_pt] for k, v in self.attribs["point"].items()}
-        g.attribs["vertex"] = {k: v[keep_v] for k, v in self.attribs["vertex"].items()}
-        g.attribs["prim"] = {k: v[keep_prim] for k, v in self.attribs["prim"].items()}
+        # huge geometry is compressed span by span across threads (core/rows.py), same rows as v[keep]
+        offs = {c: rows.keep_offsets(k) if rows.parallel(len(k)) else None
+                for c, k in (("point", keep_pt), ("vertex", keep_v), ("prim", keep_prim))}
+        g.attribs["point"] = {k: rows.compress(v, keep_pt, offs["point"]) for k, v in self.attribs["point"].items()}
+        g.attribs["vertex"] = {k: rows.compress(v, keep_v, offs["vertex"]) for k, v in self.attribs["vertex"].items()}
+        g.attribs["prim"] = {k: rows.compress(v, keep_prim, offs["prim"]) for k, v in self.attribs["prim"].items()}
         g.attribs["detail"] = {k: v.copy() for k, v in self.attribs["detail"].items()}
         g.vertex_point = remap[self.vertex_point[keep_v]]
         sizes = np.diff(self.prim_start)[keep_prim]
         g.prim_start = np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64)
         g.prim_closed = self.prim_closed[keep_prim]
         for c, keep in (("point", keep_pt), ("vertex", keep_v), ("prim", keep_prim)):
-            g.groups[c] = {k: m[keep] for k, m in self.groups[c].items()}
+            g.groups[c] = {k: rows.compress(m, keep, offs[c]) for k, m in self.groups[c].items()}
         return g
 
     @staticmethod
@@ -483,30 +498,25 @@ class Geometry:
                 if (prev.type, prev.size) != (i.type, i.size):
                     raise GeometryError(f"merge: {i.cls} attribute {i.name!r} is {prev.type}[{prev.size}] on one input "
                                         f"and {i.type}[{i.size}] on another; make them the same first")
-        pt_off = 0
-        vps, starts, closed = [], [np.zeros(1, dtype=np.int64)], []
-        v_off = 0
-        for g in geos:
-            vps.append(g.vertex_point + pt_off)
-            starts.append(g.prim_start[1:] + v_off)
-            closed.append(g.prim_closed)
-            pt_off += g.count("point")
-            v_off += g.count("vertex")
-        out.vertex_point = np.concatenate(vps)
-        out.prim_start = np.concatenate(starts)
-        out.prim_closed = np.concatenate(closed)
+        # numbers shift by the elements of the inputs before; big copies spread over threads (native.concat)
+        pts = np.cumsum([0] + [g.count("point") for g in geos])
+        verts = np.cumsum([0] + [g.count("vertex") for g in geos])
+        out.vertex_point = native.concat_offset([g.vertex_point for g in geos], pts[:-1])
+        out.prim_start = native.concat_offset([np.zeros(1, dtype=np.int64)] + [g.prim_start[1:] for g in geos],
+                                              [0, *verts[:-1]])
+        out.prim_closed = native.concat([g.prim_closed for g in geos])
         for (c, name), i in infos.items():
             if c == "detail":
                 src = next(g for g in geos if name in g.attribs["detail"])  # first input that has it wins
-                out.attribs[c][name] = src.attribs[c][name].copy()
+                out.attribs[c][name] = src.read(c, name).copy()
                 continue
-            out.attribs[c][name] = np.concatenate(
-                [g.attribs[c][name] if name in g.attribs[c] else _blank(i.type, i.size, g.count(c)) for g in geos])
+            out.attribs[c][name] = native.concat(
+                [g.read(c, name) if name in g.attribs[c] else _blank(i.type, i.size, g.count(c)) for g in geos])
         for c in GROUP_CLASSES:
             names = {k for g in geos for k in g.groups[c]}
             for k in names:
-                out.groups[c][k] = np.concatenate(
-                    [g.groups[c][k] if k in g.groups[c] else np.zeros(g.count(c), dtype=bool) for g in geos])
+                out.groups[c][k] = native.concat(
+                    [g._read_group(c, k) if k in g.groups[c] else np.zeros(g.count(c), dtype=bool) for g in geos])
         return out
 
     # -- reading out ------------------------------------------------------------------------------------
@@ -586,9 +596,10 @@ def _is_text(values) -> bool:
     return False
 
 
-def _check_size(n: int) -> None:
-    if n > MAX_ELEMENTS:
-        raise GeometryError(f"{n:,} elements is past the {MAX_ELEMENTS:,} limit")
+def _check_size(n: int, limit: int | None = None) -> None:
+    limit = MAX_ELEMENTS if limit is None else limit
+    if n > limit:
+        raise GeometryError(f"{n:,} elements is past the {limit:,} limit")
 
 
 _RANGE = re.compile(r"^(\d+)(?:-(\d+))?(?::(\d+))?$")

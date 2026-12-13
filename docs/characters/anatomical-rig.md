@@ -595,6 +595,97 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
   mesh cache, surfels as points, muscle rows as a cache for our own tools). Blender and other tools
   read the bake; the rig itself stays here.
 
+**Built in A7 part 1** (app/dope_sheet.py, app/rig_controls.py, app/rig_lens.py, character/commands.py):
+
+- Dope Sheet under the timeline ruler (Timeline drawer): a Pose row plus one row per joint any key turns;
+  diamonds tinted by the room left at that key (steel, amber, red, as the Pose tool); drag retimes, Ctrl+drag
+  copies, Del or X deletes, right-click moves or copies to the playhead. Commands `char_rig_keys`,
+  `char_rig_move_key`, `char_rig_copy_key`, `char_rig_delete_key`, each one undo step.
+- Onion skins: the bones of the keys before (cyan, `rig.onion.before`) and after (magenta) the playhead.
+- Pose library: `char_rig_save_pose` / `char_rig_apply_pose` / `char_rig_poses` / `char_rig_delete_pose`;
+  `poses.json` beside the character package (per body, shared by every shot), written atomically.
+- Live flesh while posing: a one-character `CharacterSolver` at the crowd tier (skinned muscle and fat
+  field) on a background thread; only the newest pose is solved; the viewport's `live_characters`
+  replaces the cooked frame while the Pose tool is on.
+- The Pose tool shows the pose exactly as it plays (`char_rig_pose` blends the keys like the solver).
+- Bake: the crash-safe frame cache (core/framecache.py) records each character's joint matrices
+  (`joints/<name>`); `export_cache` writes a SkelRoot with a UsdSkel Skeleton and SkelAnimation.
+- Stage: the Animate verb opens Find, Lens and Timeline with the Pose tool on (workspace Animate, Ctrl+8).
+
+Part 1 numbers (CPU, this container): live flesh 43-45 ms per pose (biped and Z-Anatomy human, async, the
+UI never waits); drag update (IK plus reach colours, UI thread) about 80 ms human, so the 16 ms gate is not
+met yet (needs the Warp/compiled IK); pose library round trip 1.6e-9 rad; bake skeleton matches USD to 2e-7 m.
+Open: in-between frames blend Euler angles and can leave the limits (blend in DOF space and project,
+as a versioned change since it alters playback); scale/mirror-paste keys, per-control rows, muscle
+channels, settle-after-release, playblast, posed-skin onion ghosts, blend slider and cross-body poses.
+
+**Built in A7 part 2** (PR 261): in-betweens blend in degree-of-freedom space and are projected inside the
+limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23 ms CPU).
+
+**Built in A7 part 3** (splatchar/rig/control.py, core/liveflesh.py, app/dope_sheet.py, app/rig_lens.py):
+
+- True mirror for any skeleton: `control.mirror_map` finds the midplane from the left/right joints
+  (`.L/.R`, `l_/r_`, `_l/_r`, `Left/Right`) and, for each degree of freedom, its partner and sign by turning
+  it 20 degrees and matching the reflected turn. Biped, quadruped, centaur exact (0 error); Z-Anatomy human
+  2e-6 (MHR is not quite symmetric). `control.mirror(lim, q, "flip" | "left" | "right")`. Mirror (left onto
+  right) and a new Flip (swap sides; a spine lean or twist turns the other way) in the Pose section.
+- Keys: `char_rig_copy_key(..., mirror=True)` pastes a key mirrored (Dope Sheet menu "Paste mirrored at the
+  playhead"); `char_rig_move_keys`, `char_rig_scale_keys` (around a pivot, rounded to whole frames with `fps`) and `char_rig_delete_keys`, each
+  one undo step. Dope Sheet: Shift+click selects several keys, drag moves them, Alt+drag stretches their
+  timing around the playhead, Delete removes them, "Select all keys" in the menu.
+- Pose library: `char_rig_apply_pose(..., amount=, source=)`: a Blend slider (0-100 %) blends in DOF space
+  from the frame's pose toward the library pose; `source` reads another character's library (cross-body:
+  joints of the same name take its angles, the rest keep theirs, result projected inside this body's limits;
+  gate: six random poses from a big quadruped onto a small, long one, 0 violations).
+- Live flesh moved to its own process (`--liveflesh` / `python -m orrunfx.core.liveflesh`, one per app,
+  rebuilt per body, crash-isolated). On a thread it waited for Python's lock at each of about 70 small Warp
+  kernels while the window drew: 45 ms poses took 130-440 ms and a released pose up to 2 s. In its own
+  process: 44 ms per pose on the CPU (biped), released pose settled in 63-77 ms (gate 0.5 s). It runs on the scene's
+  device (`ORRUNFX_DEVICE`, else the GPU).
+
+**Built in A7 part 4** (solvers/character.py, character/commands.py, app/dope_sheet.py, app/playblast.py,
+core/liveflesh.py, splatchar/rig/drag_gate.py):
+
+- Per-control rows: the Dope Sheet groups the joints into controls (limbs: chains of turning joints that do not
+  branch, found on any skeleton by `rig_limbs`, such as "clavicle (left) to hand (left)"); click a limb's name to
+  open its joints' rows. A drag, copy or delete in a limb's row moves only that limb's part of the keys
+  (`joints=` on `char_rig_move_key(s)`, `char_rig_copy_key`, `char_rig_scale_keys`, `char_rig_delete_key(s)`).
+  That needs per-joint keys, new in scene format 4 (`blend: "channels"`: each joint goes between the keys that
+  name it). Characters start with whole-pose keys ("limits": a joint a key leaves out is at rest, which hand-
+  and agent-written keys rely on); the first limb edit turns them into per-joint keys in the same undo step, every
+  key naming every joint, so playback does not change (tested on random keys, 1e-9 degrees). After that the Pose
+  tool keys whole poses (every turning joint, at rest too).
+- Muscle channels: `Character.muscles` holds hand-keyed activations (core/animation.py keys in seconds);
+  `char_rig_muscle_key`, `char_rig_muscle_keys`, `char_rig_muscle_delete_key`, `char_rig_muscles(joint=)`,
+  `char_rig_activation(start, end)`. `activation: "motion"` adds A3's effort worked out from the keyed motion
+  (once per edit, frames 0 to the last key plus 12; the biped takes 1 s for 40 frames on a CPU), keyed muscles
+  held. The character solver and the live flesh pass each frame's activations to the flesh. The Lens has a
+  Muscles section (the muscles of the joint dragged last, an Activation slider, Key muscle, Effort from
+  motion); a keyed muscle gets a Dope Sheet row (its curve and a dot per key) and a channel in Curves.
+- Posed-skin onion ghosts: with Live flesh on, the onion skins of 1 to 3 keys each side are the posed skin
+  (from the live flesh process, which now holds up to 4 bodies, each ghost kept by its pose so scrubbing does
+  not pose it again), drawn see-through and tinted in the GL viewport; bones stay drawn. The software viewport
+  draws the bones only.
+- Playblast (Lens button, `MainWindow.playblast`): the shot frame by frame, each character posed by the live
+  flesh process at the crowd tier with its activations (or the cooked frames, `source="cache"`), saved as
+  numbered PNGs with `playblast.json` under Preferences > File Paths > Renders.
+- Drag gate: `splatchar.rig.drag_gate` times one drag update part by part (IK, reach colours, crowd-tier flesh)
+  on the full human; `test_drag_update_gate_on_cuda` runs it on the 4090 pod (warns over 16 ms). CPU here: IK 7 ms,
+  reach 1.7 ms, flesh 43 ms (full human, 127 joints). Drawing is the viewport's cost and is not in it.
+
+**Drag speed (after A7 part 4)**: the 4090 run of part 4 took 20.4 ms per update (IK 7.6, reach 2.7, flesh
+10.1). Most of the IK and reach time was the full limit check (about 1,900 structures on the human) done three
+times per update: at the start of the solve, at its end and again for the reach colours. `JointLimits` now keeps
+the values of its last 4 single poses and, for a pose near a kept one, recomputes only the columns whose
+structures span a joint that turned (a drag step turns a few joints, so about 100 of 1,900). The values are
+mathematically the same; the drag's poses are bit for bit the same as before. `margin` (reach) is vectorised and
+the solve reuses each step's goal errors. The flesh's Python share lost the per-frame rest transforms (kept on the
+`Skeleton`) and the 700 muscle states (built only when read). CPU, full human: IK 7.1 -> 3.4 ms, reach 1.8 ->
+0.4 ms, flesh 45 -> 42 ms. Compiled code was not needed: the cost was repeated work, not slow maths.
+
+Still open: drawing time of the posed body during a drag on a real GPU (the 16 ms gate counts the draw too),
+breakdown and hold marks, selection sets, tangent handles and an Euler filter in Curves.
+
 Gate A7:
 
 | Check | Threshold |

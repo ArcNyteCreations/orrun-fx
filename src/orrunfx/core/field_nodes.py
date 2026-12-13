@@ -296,6 +296,115 @@ def _profile(ctx, inputs, p):
     return _build(ctx, rn)
 
 
+OUTLINE_MAX_POINTS = 4096
+
+
+def outline_points(text: str) -> np.ndarray:
+    """A lasso outline's [[u, v], ...] points (JSON) as an (N, 2) array; raises ValueError when malformed."""
+    import json
+
+    pts = np.asarray(json.loads(text or "[]"), np.float64)
+    if pts.ndim != 2 or pts.shape[1] != 2 or not 3 <= len(pts) <= OUTLINE_MAX_POINTS or not np.isfinite(pts).all():
+        raise ValueError(f"a lasso outline is 3 to {OUTLINE_MAX_POINTS} points [[u, v], ...] in metres")
+    return pts
+
+
+@node("field_outline", "Field Outline", "field", "field", outputs=[FIELD_OUT],
+      params={"shape": ParamSpec("Shape", choices=("box", "circle", "ngon", "lasso"),
+                                 help="box: a rectangle; circle; ngon: a regular polygon; lasso: any drawn outline"),
+              "size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.005, 2.0, 0.001, 4, vector=True,
+                                help="Width (local X) and height (local Y) of the box; the circle's and n-gon's "
+                                     "diameter is the width. Z is the thickness, centred on the drawing plane"),
+              "sides": ParamSpec("Sides", "", 3, 256, 3, 16, 1, 0, integer=True, help="Corners of the n-gon"),
+              "points": ParamSpec("Outline", text=True, max_len=200_000,
+                                  help="Lasso only: the drawn outline as [[u, v], ...] in metres, in local X and Y"),
+              "corner_radius": _len("Corner radius", "Rounds the slab's edges", 0.0, (0.0, 0.05)),
+              "center": _CENTER, "rotation": _ROT},
+      defaults={"shape": "box", "size": (0.1, 0.1, 0.02), "sides": 6, "points": "", "corner_radius": 0.0,
+                "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)})  # fmt: skip
+def _outline(ctx, inputs, p):
+    """A slab from an outline drawn on a plane (the draw-cut tool's shape, F4b): a box, circle, n-gon or any
+    lasso, drawn in local X and Y and as thick as Z, centred on its plane. Cut, join or inset it with the
+    usual field nodes."""
+    w, h, t = (float(v) for v in p["size"])
+    rr = float(p["corner_radius"])
+    shape = p["shape"]
+    if shape == "box":
+        rn = {"kind": "box", "size": [w, h, t], "round": rr}
+    elif shape == "circle":
+        rn = {"kind": "cylinder", "radius": 0.5 * w, "height": t, "round": rr}
+    else:
+        if shape == "ngon":
+            n = int(round(p["sides"]))
+            a = 2 * np.pi * np.arange(n) / n + np.pi / 2
+            pts = 0.5 * w * np.stack([np.cos(a), np.sin(a)], 1)
+        else:
+            try:
+                pts = outline_points(p["points"])
+            except (ValueError, TypeError) as e:
+                raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        rn = {"kind": "profile", "mode": "extrude", "points": pts.tolist(), "depth": t, "round": rr}
+    t_ = _xf(p)
+    if t_:
+        rn["transform"] = t_
+    return _build(ctx, rn)
+
+
+@node("field_edge_bevel", "Field Edge Bevel", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"edits": ParamSpec("Bevels", text=True, max_len=2_000_000,
+                                 help="The single-edge bevels as data (the Bevel Edge tool and field_bevel_edge "
+                                      "write it): each rounds or chamfers one edge only")},
+      defaults={"edits": "[]"})
+def _edge_bevel(ctx, inputs, p):
+    """Rounds or chamfers single edges of the field, each on its own, every other edge kept sharp (F4b). An edge
+    between box faces or cylinder caps follows them when the shapes change."""
+    import json
+
+    f = _need(ctx, inputs)
+    try:
+        edits = json.loads(p["edits"] or "[]")
+        assert isinstance(edits, list)
+    except (ValueError, AssertionError):
+        raise GraphError(f"node {ctx.node_id!r}: edits must be a JSON list") from None
+    if not edits:
+        return {"field": f}
+    parts, cuts, adds = {}, [], []
+    for i, ed in enumerate(edits):
+        try:
+            names = {k: f"{ctx.node_id}:{i}.{j}" for j, k in enumerate(sorted(ed["nodes"]))}
+            for k, n in ed["nodes"].items():
+                n = dict(n)
+                if "children" in n:
+                    n["children"] = [names.get(c, c) for c in n["children"]]
+                if "child" in n:
+                    n["child"] = names.get(n["child"], n["child"])
+                parts[names[k]] = n
+            (cuts if ed["convex"] else adds).append(names[ed["part"]])
+        except (KeyError, TypeError, AttributeError):
+            raise GraphError(f"node {ctx.node_id!r}: bevel {i} is malformed") from None
+    order: list[str] = []  # children before the nodes that use them (each part is checked as it is added)
+
+    def visit(k):
+        if k in order or k not in parts:
+            return
+        n = parts[k]
+        for c in [*(n.get("children") or ()), *([n["child"]] if "child" in n else [])]:
+            visit(c)
+        order.append(k)
+
+    for k in list(parts):
+        visit(k)
+    parts = {k: parts[k] for k in order}
+    # fillets (inside corners) join first, then the bevel slivers are cut away
+    root = f.root
+    if adds:
+        parts[f"{ctx.node_id}:fillets"] = {"kind": "union", "children": [root, *adds]}
+        root = f"{ctx.node_id}:fillets"
+    if cuts:
+        return _build(ctx, {"kind": "subtract", "children": [root, *cuts]}, [f], parts)
+    return _build(ctx, {"kind": "union", "children": [root]}, [f], parts)
+
+
 @node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
       params={"radius": _len("Radius", "Radius of the tube along each line", 1e-5, (0.0005, 0.1)),
               "closed": ParamSpec("Closed", toggle=True, help="Join each line's last point back to its first")},
@@ -461,6 +570,273 @@ def _damage(ctx, inputs, p):
         if len(_DAMAGE_MEMO) >= 8:
             _DAMAGE_MEMO.pop(next(iter(_DAMAGE_MEMO)))
         _DAMAGE_MEMO[key] = hit
+    return {"field": hit}
+
+
+@node("field_melt", "Field Melt", "field", "field", inputs=[FIELD_IN],
+      outputs=[FIELD_OUT, Socket("drops", "geometry")],
+      params={"heat": ParamSpec("Heat", text=True, max_len=1_000_000,
+                                help="Heat sources (JSON list): torches with at, direction, power (W reaching the "
+                                     "surface), radius (m) and start / end (s)"),
+              "cell": _len("Band cell", "Size of the thin band's cells: the smallest melted detail", 1e-4,
+                           (0.0005, 0.02)),
+              "material": ParamSpec("Material", text=True, max_len=64,
+                                    help="What melts (a structural material name); empty = the part's own "
+                                         "material from its Field Material node, else steel"),
+              "start_temperature": ParamSpec("Start temperature", "K", 1.0, 5000.0, 200.0, 1500.0, 1.0, 1,
+                                             help="The part's temperature before the heat"),
+              "liquid_until": ParamSpec("Liquid until", "s", 0.0, 600.0, 0.0, 20.0, 0.1, 2,
+                                        help="0: the drops output holds the drops melted so far. Above 0: it holds "
+                                             "every drop up to this time on every frame, each with its birth time, "
+                                             "so a Liquid From Points node can pour them into the fluid solver")},
+      defaults={"heat": "[]", "cell": 0.002, "material": "", "start_temperature": 293.15, "liquid_until": 0.0},
+      time_dependent=True)  # fmt: skip
+def _melt(ctx, inputs, p):
+    """Melting (FS2): heat takes material off the part through a thin band of correction tiles over the exact
+    shape (memory follows the melted surface only), at the speed the heat can melt the part's material. The
+    metal taken away leaves as liquid drops of the same mass (the drops output: points with mass, time and
+    temperature) for the fluid solver."""
+    from ..destruction.materials import structural
+    from ..fields import melt as M
+
+    f = _need(ctx, inputs)
+    try:
+        heat = M.parse_heat(p["heat"])
+        name = p["material"].strip() or next((t["material"] for t in f.tags.values()), "steel")
+        mat = structural(name)
+        store, drops, masses, times = M.melt_at(f, heat, mat, ctx.frame, ctx.fps, float(p["cell"]),
+                                                float(p["start_temperature"]))
+        until = float(p.get("liquid_until", 0.0))
+        if until > 0.0:  # every drop of the shot (its own run, so playing the field is not reset)
+            _, drops, masses, times = M.melt_at(f, heat, mat, until * ctx.fps, ctx.fps, float(p["cell"]),
+                                                float(p["start_temperature"]), tag="liquid", gather=True)
+    except (FieldError, KeyError) as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    g = Geometry.from_points(drops)
+    g.set_attrib("point", "mass", masses)
+    g.set_attrib("point", "birth", times)
+    g.set_attrib("point", "temperature", np.full(len(drops), mat.melting_point))
+    if not store.tiles:
+        return {"field": f, "drops": g}
+    sid = store.register()
+    reach = float(max(np.abs(t).max() for t in store.tiles.values()))
+    return {"field": f.cached(("melt", sid), lambda: M.banded(f, sid, reach, ctx.node_id)), "drops": g}
+
+
+@node("field_erode", "Field Erode", "field", "field", inputs=[FIELD_IN],
+      outputs=[FIELD_OUT, Socket("grains", "geometry")],
+      params={"jets": ParamSpec("Jets", text=True, max_len=1_000_000,
+                                help="Water jets (JSON list): at, direction, speed (m/s), radius (m), start / end "
+                                     "(s) and at_end to sweep the nozzle in a line"),
+              "cell": _len("Band cell", "Size of the thin band's cells: the smallest worn detail", 1e-4,
+                           (0.0005, 0.02)),
+              "material": ParamSpec("Material", text=True, max_len=64,
+                                    help="What wears (a structural material name); empty = the part's own "
+                                         "material from its Field Material node, else sandstone")},
+      defaults={"jets": "[]", "cell": 0.002, "material": ""}, time_dependent=True)  # fmt: skip
+def _erode(ctx, inputs, p):
+    """Erosion (FS2): a water jet wears the part where it hits, through the same thin band of tiles as melting,
+    at a rate set by the jet's pressure and the material (sandstone wears, granite barely does); a moving
+    nozzle cuts a groove that follows it. The worn stone leaves as sediment grains of the same mass (the grains
+    output: points with mass and time)."""
+    from ..destruction.materials import structural
+    from ..fields import melt as M
+
+    f = _need(ctx, inputs)
+    try:
+        jets = M.parse_jets(p["jets"])
+        name = p["material"].strip() or next((t["material"] for t in f.tags.values()), "sandstone")
+        store, grains, masses, times = M.erode_at(f, jets, structural(name), ctx.frame, ctx.fps, float(p["cell"]))
+    except (FieldError, KeyError) as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    g = Geometry.from_points(grains)
+    g.set_attrib("point", "mass", masses)
+    g.set_attrib("point", "birth", times)
+    if not store.tiles:
+        return {"field": f, "grains": g}
+    sid = store.register()
+    reach = float(max(np.abs(t).max() for t in store.tiles.values()))
+    return {"field": f.cached(("erode", sid), lambda: M.banded(f, sid, reach, ctx.node_id)), "grains": g}
+
+
+# -- morphing and fusing (FS3) -----------------------------------------------------------------------
+_METALS = ("aluminium", "steel", "cast_iron", "titanium", "sheet_steel", "spring_steel")
+
+
+def _part_material(f: FieldModel, name: str, fallback: str):
+    from ..destruction.materials import structural
+
+    return structural(name.strip() or next((t["material"] for t in f.tags.values()), fallback))
+
+
+def _temp(label, default_help, soft=(250.0, 2000.0)):
+    return ParamSpec(label, "K", 1.0, 5000.0, soft[0], soft[1], 1.0, 1, help=default_help)
+
+
+@node("field_weld", "Field Weld", "field", "field", inputs=[Socket("a", "field"), Socket("b", "field")],
+      outputs=[FIELD_OUT],
+      params={"temperature_a": _temp("Temperature A", "How hot part A is while they touch"),
+              "temperature_b": _temp("Temperature B", "How hot part B is while they touch"),
+              "start": ParamSpec("Touch at", "s", 0.0, 3600.0, 0.0, 10.0, 0.04, 2,
+                                 help="When the parts start touching; the seam grows from then"),
+              "material_a": ParamSpec("Material A", text=True, max_len=64,
+                                      help="Empty = A's own material from its Field Material node, else steel"),
+              "material_b": ParamSpec("Material B", text=True, max_len=64,
+                                      help="Empty = B's own material from its Field Material node, else steel"),
+              "max_radius": _len("Most seam", "Largest seam radius; 0 = half the thinner part's thickness", 0.0,
+                                 (0.0, 0.05))},
+      defaults={"temperature_a": 1500.0, "temperature_b": 1500.0, "start": 0.0, "material_a": "",
+                "material_b": "", "max_radius": 0.0}, time_dependent=True)  # fmt: skip
+def _weld(ctx, inputs, p):
+    """Two hot parts that touch fuse into one part (FS3): a round seam joins them, growing with time as far as
+    the heat soaks from the contact into the metal (2 sqrt(diffusivity x time)), scaled by how close the
+    contact is to melting (nothing below 0.6 of the melting point). Small gaps the seam spans close."""
+    from ..fields import fuse as U
+
+    a, b = _need(ctx, inputs, "a"), _need(ctx, inputs, "b")
+    try:
+        ma = _part_material(a, p["material_a"], "steel")
+        mb = _part_material(b, p["material_b"], "steel")
+        cap = float(p["max_radius"]) or min(a.cached(("half",), lambda: U.half_thickness(a)),
+                                            b.cached(("half",), lambda: U.half_thickness(b)))
+        t = ctx.frame / ctx.fps - float(p["start"])
+        r = U.weld_radius(float(p["temperature_a"]), ma, float(p["temperature_b"]), mb, t, cap)
+    except (FieldError, KeyError) as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    rn = {"kind": "union", "children": [a.root, b.root], "blend": "sharp"}
+    if r > 0:
+        rn.update(blend="round", radius=float(np.float32(r)))  # rounded so playback reuses the same field
+    return _build(ctx, rn, [a, b])
+
+
+@node("field_morph", "Field Morph", "field", "field", inputs=[Socket("a", "field"), Socket("b", "field")],
+      outputs=[FIELD_OUT],
+      params={"amount": ParamSpec("Amount", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3,
+                                  help="0 = A, 1 = B, in between = the shape between them (key it to animate)"),
+              "keep_volume": ParamSpec("Keep volume", toggle=True,
+                                       help="On: the in-between holds the volume between A's and B's (the same as "
+                                            "both when they match), so mass is kept"),
+              "detail": ParamSpec("Volume detail", "", 24, 160, 32, 128, 1, 0, integer=True,
+                                  help="Grid cells across used to measure the volume")},
+      defaults={"amount": 0.5, "keep_volume": True, "detail": 72})  # fmt: skip
+def _morph(ctx, inputs, p):
+    """Any two fields morph over time (FS3): the shape in between is (1 - amount) A + amount B, smooth all the
+    way, moved out or in so its volume stays as A's and B's say (within 1%)."""
+    from ..fields import fuse as U
+
+    a, b = _need(ctx, inputs, "a"), _need(ctx, inputs, "b")
+    try:
+        return {"field": U.morph(a, b, float(p["amount"]), ctx.node_id, bool(p["keep_volume"]), int(p["detail"]))}
+    except FieldError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+
+
+_ICE_MEMO: dict = {}
+
+
+@node("field_ice", "Field Ice", "field", "field", inputs=[FIELD_IN, Socket("water", "geometry")],
+      outputs=[FIELD_OUT],
+      params={"surface_temperature": _temp("Part temperature", "How cold the part is (below 273 K ice grows)",
+                                           (200.0, 273.0)),
+              "start": ParamSpec("Wet at", "s", 0.0, 3600.0, 0.0, 60.0, 0.04, 2,
+                                 help="When water starts freezing on it; the ice grows from then"),
+              "thickness": _len("Thickness", "0 = grows with time from the part's coldness; above 0 = this much "
+                                "ice from the start", 0.0, (0.0, 0.05)),
+              "cell": _len("Band cell", "Size of the ice band's cells: the smallest detail the ice follows", 1e-4,
+                           (0.0005, 0.02)),
+              "spread": _len("Water spread", "How far each bit of water (the water input) wets around where it "
+                             "landed", 1e-4, (0.001, 0.05))},
+      defaults={"surface_temperature": 253.15, "start": 0.0, "thickness": 0.0, "cell": 0.002, "spread": 0.004},
+      time_dependent=True)  # fmt: skip
+def _ice(ctx, inputs, p):
+    """Freezing water coats a cold part in ice (FS3) that follows its surface into every hollow: as thick as
+    water at 0 C freezes on a part that cold in the time since it got wet (Stefan's solution), or less where
+    only a little water landed (wire points with mass, such as liquid particles, into water). The ice is a part
+    of its own, tagged ice, for Field to Physical and the look."""
+    from ..fields import fuse as U
+
+    f = _need(ctx, inputs)
+    try:
+        h = float(p["thickness"]) or U.ice_thickness(float(p["surface_temperature"]),
+                                                     ctx.frame / ctx.fps - float(p["start"]))
+        cell = float(p["cell"])
+        h = round(h / (0.05 * cell)) * 0.05 * cell  # a twentieth of a cell: playback reuses coats
+        water, wkey = None, None
+        g = inputs.get("water")
+        if g is not None and g.count("point"):
+            if "mass" not in g.attribs["point"]:
+                raise FieldError("the water points need a mass attribute (kg)")
+            pts = np.asarray(g.P, np.float64).reshape(-1, 3)
+            ms = np.asarray(g.attribs["point"]["mass"], np.float64).reshape(-1)
+            water, wkey = (pts, ms), hash((pts.tobytes(), ms.tobytes()))
+        key = (f.key(), h, cell, float(p["spread"]), wkey, ctx.node_id)
+        hit = _ICE_MEMO.get(key)
+        if hit is None:
+            hit = U.ice_coat(f, ctx.node_id, h, cell, water, float(p["spread"]))[0]
+            if len(_ICE_MEMO) >= 8:
+                _ICE_MEMO.pop(next(iter(_ICE_MEMO)))
+            _ICE_MEMO[key] = hit
+    except FieldError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    return {"field": hit}
+
+
+_HARD_MEMO: dict = {}
+
+
+@node("field_harden", "Field From Liquid", "field", "field", inputs=[Socket("geometry", "geometry")],
+      outputs=[FIELD_OUT],
+      params={"points": ParamSpec("Frozen liquid", text=True, max_len=5_000_000,
+                                  help="Frozen particles (JSON rows x, y, z, mass kg, time s), written by "
+                                       "field_harden_from_sim; used when no points are wired in"),
+              "material": ParamSpec("Material", choices=(*_METALS, "ice"),
+                                    help="What the liquid hardens into: its solid density sets the volume"),
+              "cell": _len("Band cell", "Size of the solid's cells: the smallest detail it keeps", 1e-4,
+                           (0.0005, 0.02))},
+      defaults={"points": "[]", "material": "aluminium", "cell": 0.002}, time_dependent=True)  # fmt: skip
+def _harden(ctx, inputs, p):
+    """Liquid that cooled and set becomes a solid part (FS3): poured metal that froze in the fluid solver (a
+    fluid with Hardens as set) keeps the shape it set in, with its mass at the solid's density (metal shrinks
+    as it sets). Points come from the wire (mass, and frozen = the time each set) or from the Frozen liquid
+    rows; only those frozen by this frame count. Tagged with the material for Field to Physical."""
+    import json
+
+    from ..destruction.materials import structural
+    from ..fields import fuse as U
+
+    g = inputs.get("geometry")
+    try:
+        if g is not None and g.count("point"):
+            have = g.attribs["point"]
+            if "mass" not in have:
+                raise FieldError("the points need a mass attribute (kg)")
+            pts = np.asarray(g.P, np.float64).reshape(-1, 3)
+            rows = np.column_stack([pts, np.asarray(have["mass"], np.float64).reshape(-1),
+                                    np.asarray(have["frozen"], np.float64).reshape(-1) if "frozen" in have
+                                    else np.zeros(len(pts))])
+        else:
+            try:
+                rows = np.asarray(json.loads(p["points"] or "[]"), np.float64).reshape(-1, 5)
+            except ValueError:
+                raise FieldError("Frozen liquid must be a JSON list of [x, y, z, mass, time] rows") from None
+        if not np.all(np.isfinite(rows[:, :4])) or np.any(rows[:, 3] < 0):
+            raise FieldError("frozen liquid rows need finite positions and a mass of 0 or more")
+        now = rows[rows[:, 4] <= ctx.frame / ctx.fps + 1e-9]
+        if not len(now) or now[:, 3].sum() <= 0:  # nothing set yet: a speck too small to mesh, not an error
+            at = rows[:, :3].mean(0) if len(rows) else np.zeros(3)
+            return _build(ctx, {"kind": "sphere", "radius": 1e-9, "transform": {"translate": [float(v) for v in at]}})
+        mat = structural(p["material"])
+        key = (now.tobytes(), p["material"], float(p["cell"]), ctx.node_id)
+        hit = _HARD_MEMO.get(key)
+        if hit is None:
+            f, _ = U.solid_from_points(now[:, :3], now[:, 3], mat.density, ctx.node_id, float(p["cell"]))
+            hit = f.tagged(ctx.node_id, {"material": p["material"], "form": "solid", "thickness": 0.0,
+                                         "grain": [0.0, 0.0, 0.0]})
+            if len(_HARD_MEMO) >= 8:
+                _HARD_MEMO.pop(next(iter(_HARD_MEMO)))
+            _HARD_MEMO[key] = hit
+    except (FieldError, KeyError) as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     return {"field": hit}
 
 

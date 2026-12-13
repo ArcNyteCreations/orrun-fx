@@ -45,7 +45,9 @@ def test_key_a_solved_pose_and_read_it_back(package):
     assert back["keyed"]
     got, want = lim.vector(back["pose"]), lim.vector(ik["pose"])
     assert np.abs(got - want).max() < 1e-2
-    assert e.char_rig_pose("arm", 0.2)["pose"] == {}  # before the key: rest
+    # before the first key the character holds it, exactly as it plays (A7: the Pose tool shows what plays)
+    early = e.char_rig_pose("arm", 0.2)
+    assert not early["keyed"] and np.abs(lim.vector(early["pose"]) - want).max() < 1e-2
     e.undo()
     assert e.get_object("arm")["keys"] == []
     assert joint in reach

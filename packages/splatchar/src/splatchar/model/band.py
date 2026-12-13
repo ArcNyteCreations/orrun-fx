@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Thin-band corrections (FS2): free-form surface change stored as sparse tiles on top of an exact field.
+
+Melting, erosion and growth change a surface in ways no formula describes. A ``BandStore`` holds that change
+as a correction added to the base field's distance (positive takes material away), only in 8 x 8 x 8 vertex
+tiles near the surface, the same tile layout as the smoke solver and OpenVDB leaves. A tile spans 7 cells, so
+neighbouring tiles share their border vertices and the correction is continuous; outside every tile it is 0.
+Memory follows the surface that changed, never the volume: one tile is 2 KB.
+
+A recipe uses a store through the ``band`` kind ({child, band: store id}). Stores live in ``STORES`` under a
+content id (a new id whenever the tiles change), so recipes stay plain JSON and two fields with the same
+correction share one key. ``STORES`` holds them weakly: a store lives as long as something that uses it holds
+it (a field model, a melt result), so stores made for frames no longer played go away. ``save`` and ``load``
+write a store to a small .npz file.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import weakref
+from pathlib import Path
+
+import numpy as np
+
+TILE = 8  # vertices per tile side
+SPAN = TILE - 1  # cells per tile side (border vertices are shared)
+STORES: weakref.WeakValueDictionary[str, BandStore] = weakref.WeakValueDictionary()
+
+
+class BandStore:
+    """Sparse tiles of a distance correction on a grid of ``cell`` metres."""
+
+    def __init__(self, cell: float, tiles: dict | None = None):
+        if not cell > 0:
+            raise ValueError("band cell must be positive")
+        self.cell = float(cell)
+        self.tiles: dict[tuple[int, int, int], np.ndarray] = dict(tiles or {})
+
+    # -- lookups ---------------------------------------------------------------------------------------------
+    def nbytes(self) -> int:
+        return sum(t.nbytes for t in self.tiles.values())
+
+    def sample(self, p: np.ndarray) -> np.ndarray:
+        """The correction at points p (N, 3), trilinear inside tiles, 0 elsewhere."""
+        p = np.asarray(p, np.float64)
+        out = np.zeros(len(p))
+        if not self.tiles or not len(p):
+            return out
+        g = p / self.cell
+        t = np.floor(g / SPAN).astype(np.int64)
+        local = g - t * SPAN  # 0 .. 7
+        i0 = np.clip(np.floor(local).astype(np.int64), 0, SPAN - 1)
+        f = local - i0
+        uniq, inv = np.unique(t, axis=0, return_inverse=True)
+        inv = inv.reshape(-1)
+        for u, key in enumerate(uniq):
+            tile = self.tiles.get(tuple(int(v) for v in key))
+            if tile is None:
+                continue
+            sel = np.flatnonzero(inv == u)
+            a, b = i0[sel], f[sel]
+            x, y, z = a[:, 0], a[:, 1], a[:, 2]
+            fx, fy, fz = b[:, 0], b[:, 1], b[:, 2]
+            c00 = tile[x, y, z] * (1 - fx) + tile[x + 1, y, z] * fx
+            c10 = tile[x, y + 1, z] * (1 - fx) + tile[x + 1, y + 1, z] * fx
+            c01 = tile[x, y, z + 1] * (1 - fx) + tile[x + 1, y, z + 1] * fx
+            c11 = tile[x, y + 1, z + 1] * (1 - fx) + tile[x + 1, y + 1, z + 1] * fx
+            out[sel] = (c00 * (1 - fy) + c10 * fy) * (1 - fz) + (c01 * (1 - fy) + c11 * fy) * fz
+        return out
+
+    def slope(self) -> float:
+        """An upper bound on the correction's gradient (adds to the field's Lipschitz bound)."""
+        m = 0.0
+        for t in self.tiles.values():
+            for ax in range(3):
+                m = max(m, float(np.abs(np.diff(t, axis=ax)).max(initial=0.0)))
+        return m / self.cell * np.sqrt(3.0)
+
+    def vertices(self, key) -> np.ndarray:
+        """World positions of a tile's 8 x 8 x 8 vertices, (8, 8, 8, 3)."""
+        i = np.arange(TILE)
+        g = np.stack(np.meshgrid(i, i, i, indexing="ij"), -1) + np.asarray(key) * SPAN
+        return g * self.cell
+
+    def tiles_near(self, lo, hi) -> list[tuple[int, int, int]]:
+        """Keys of every tile touching the box [lo, hi] (made or not)."""
+        a = np.floor(np.asarray(lo, np.float64) / self.cell / SPAN).astype(int)
+        b = np.floor(np.asarray(hi, np.float64) / self.cell / SPAN).astype(int)
+        return [(x, y, z) for x in range(a[0], b[0] + 1) for y in range(a[1], b[1] + 1) for z in range(a[2], b[2] + 1)]
+
+    # -- changes ---------------------------------------------------------------------------------------------
+    def tile(self, key) -> np.ndarray:
+        """The tile at key, made (all zero) if missing. Write border vertices through ``add_at`` so the tiles
+        sharing them stay equal."""
+        t = self.tiles.get(tuple(key))
+        if t is None:
+            t = np.zeros((TILE, TILE, TILE), np.float32)
+            self.tiles[tuple(key)] = t
+        return t
+
+    def set_vertices(self, key, values: np.ndarray) -> None:
+        """Set a whole tile from values that are a function of world position (so shared borders agree)."""
+        self.tile(key)[...] = np.asarray(values, np.float32)
+
+    def sync(self, keys=None) -> None:
+        """Make shared border vertices equal: a tile's far faces (index 7) take the values of the next tile's
+        near faces (index 0), which own them. Call after changing tiles independently."""
+        for k in list(self.tiles) if keys is None else keys:
+            t = self.tiles.get(tuple(k))
+            if t is None:
+                continue
+            for ax in range(3):
+                nk = list(k)
+                nk[ax] += 1
+                n = self.tiles.get(tuple(nk))
+                src = [slice(None)] * 3
+                dst = [slice(None)] * 3
+                src[ax], dst[ax] = 0, SPAN
+                if n is not None:
+                    t[tuple(dst)] = n[tuple(src)]
+
+    def copy(self) -> BandStore:
+        return BandStore(self.cell, {k: v.copy() for k, v in self.tiles.items()})
+
+    # -- identity and files ----------------------------------------------------------------------------------
+    def digest(self) -> str:
+        h = hashlib.sha1(np.float64(self.cell).tobytes())
+        for k in sorted(self.tiles):
+            h.update(np.asarray(k, np.int64).tobytes())
+            h.update(np.ascontiguousarray(self.tiles[k]).tobytes())
+        return "band-" + h.hexdigest()[:20]
+
+    def register(self) -> str:
+        """Put the store in STORES under its content id and return the id."""
+        sid = self.digest()
+        STORES[sid] = self
+        return sid
+
+    def save(self, path) -> Path:
+        path = Path(path)
+        keys = np.asarray(sorted(self.tiles), np.int32).reshape(-1, 3)
+        vals = np.stack([self.tiles[tuple(k)] for k in keys]) if len(keys) else np.zeros((0, TILE, TILE, TILE))
+        np.savez_compressed(path, cell=self.cell, keys=keys, tiles=vals.astype(np.float32))
+        return path
+
+    @staticmethod
+    def load(path) -> BandStore:
+        with np.load(Path(path)) as z:
+            return BandStore(
+                float(z["cell"]),
+                {tuple(int(v) for v in k): t.astype(np.float32) for k, t in zip(z["keys"], z["tiles"], strict=True)},
+            )
+
+
+def get(sid: str) -> BandStore:
+    try:
+        return STORES[sid]
+    except KeyError:
+        raise KeyError(f"band store {sid!r} is not loaded") from None
+
+
+__all__ = ["SPAN", "STORES", "TILE", "BandStore", "get"]

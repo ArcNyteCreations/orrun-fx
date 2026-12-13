@@ -304,6 +304,70 @@ light that gets through (up to `PEEL_LAYERS` = 8). It stops at the first splat t
   between the two-sided mesh light and the ceiling, whose light is ~6% of the image. Clamping those
   rays biased the image by 4-6%, so nothing was changed; real lamps (one-sided, hidden) have no gap.
 
+## What N6 adds: a denoiser for the moving viewport
+
+`orrunrender.denoise.Denoiser` runs on the GPU after each 1-spp cached frame (`Renderer(cache=True)`, which now also
+writes a G-buffer: first-hit position, normal facing the camera, albedo; translucent splats mix their albedo by
+coverage and give the median-depth layer's position). Per frame: radiance and albedo are kept in a history,
+reprojected by each pixel's surface point (Catmull-Rom over the 4x4 texels, texels whose surface disagrees dropped,
+pixel centre moved by the point's motion so a still view never blurs); the light (radiance / albedo) is cut where
+it is more than 2x a wide luminance-blind blur (hot cache cells several pixels wide); then an edge-aware a-trous
+wavelet (normal, plane distance, relative luminance; the luminance stop widens where history is short) smooths it,
+its first pass feeding back into the history. Passes grow with image height (2 at 135 lines, 6 at 1080).
+
+No outside denoiser: OIDN (Apache-2.0) is still single-frame in its 2.x releases (temporal denoising was announced
+for OIDN 3 in January 2026), and a Warp-side filter needs no copy out of the renderer's buffers.
+
+Measured on CPU (moving orbit, 1-spp cached frames, worst of 3 scored frames vs a 1024/512-spp reference):
+
+| Scene, size | Raw cached | Denoised |
+| --- | --- | --- |
+| cornell 480x270 | 0.173 | 0.122 |
+| hybrid 480x270 | 0.128 | 0.127 |
+| cornell 240x135 | 0.166 | 0.131 |
+| lamps 240x135 | 0.184 | 0.098 |
+| skin 240x135 | 0.121 | 0.114 |
+
+What limits it (CPU, cornell 240x135): two independent 512-spp references differ by FLIP 0.062, and 256 cached
+frames of a still view (no noise left) are FLIP 0.131 from the reference, with the error even after blurring both
+(0.121 at sigma 3 px): the cache's own bias, mostly hot cells next to the lamp gap. A denoiser can't take that out;
+the bench now reports it per scene ("Cache floor") beside the reference's own noise. Cutting hot spots costs
+cornell about 6% of its light (the gap light is real). Tried with no gain: a 3x3 lone-pixel clamp, more than 4
+passes at 270 lines, no history feedback. The first frame after a cut has no history (reported, not gated); the
+moving gate starts the orbit 8 frames early at the same speed. Moving objects need motion vectors: until then the
+viewport calls `Denoiser.reset()` when anything but the camera moves.
+
+## What N7 adds: a more accurate cache where the camera reads it
+
+The N6 bench showed the cache's own bias ("cache floor": 64 cached frames of a still view vs the reference) sitting
+above the 0.10 gate (skin 0.107, hybrid 0.105, cornell 0.134 at 1080p). Measured on CPU (240x135, 2048/512-spp
+references), the floor came from what the camera reads straight off the cache:
+
+- **Skin's cached light ignored the view angle.** Each skin entry learned the light leaving it from a head-on walk;
+  a thin, backlit ear lets more through head-on than at a grazing view, so ear rims glowed and the head's
+  terminator was too dark. Entries now walk in from the camera's direction (head-on where the camera can't see
+  them). The viewport only shows each entry from the camera, so this is exact for what is seen; the
+  cache follows a moving camera over its ~30-frame memory. Skin floor 0.097 -> 0.061 (1-spp frame 0.112 -> 0.078).
+  Walking per pixel instead gives 0.066, with 1-spp noise of 0.29.
+- **Flat cells.** The camera's hit now reads a triangle's cache linearly through lattice nodes at the cell corners
+  (`cache.node_weights`). A node on a mesh vertex averages the corner cells of every triangle around it within
+  37 degrees, and a node inside an edge also averages the cells across that edge, so smooth surfaces have no
+  cell steps and no seams, and creases stay sharp. Skin and hybrid improve a little (0.0972 -> 0.0956,
+  0.0953 -> 0.0926).
+- **Cornell: rare hot samples kept in the cache.** Its speckles move from run to run and are the same ones whatever the
+  read: single update rays that find the bright gap above the two-sided lamp. More update rays per entry fix it
+  (1 / 4 / 8 rays: 0.131 / 0.099 / 0.097, image mean +3.5% / -0.9% / -0.2%); the smooth read only helps once
+  they are gone (4 rays: 0.099 smooth vs 0.103 per cell). Pooling each frame's samples over neighbouring cells
+  made it worse (0.158, +6.6%: it spreads the gap's light out of the gap) and was dropped. The bench's
+  denoised sweep now runs 2 and 4 rays per entry (each with its cache floor), so the 4090 shows what they cost
+  per frame; it replaces N6's passes / hot-cut / feedback rows (N6 settled them: 6 passes at 1080p, the others
+  changed little), keeping only a 5-pass row.
+
+Tried, no gain or worse (measured): pooling update samples over neighbouring cells; a view-angle slope per skin
+entry (linear in cos, learned from random views: too noisy, 0.0975). Tracing one more bounce from the camera's
+hit instead of reading the cache there cuts the cornell floor too (0.126 -> 0.097) but raises 1-spp noise
+0.17 -> 0.28.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes

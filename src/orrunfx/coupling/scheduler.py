@@ -105,8 +105,8 @@ class Scheduler:
         (docs/SPARSE_SOLVERS.md). Waking happens inside the frame, on the device."""
         for s in self.solvers.values():
             end = getattr(s, "end_frame", None)
-            if end is not None:
-                end(self.frame_dt)
+            if end is not None and end(self.frame_dt):
+                self.graph = None  # the solver's frame changed (particles born): record it again
         if self.activity is not None and self.activity.update(self.frame_dt):
             # off-screen regions froze or thawed (core/activity.py; a no-op without views): a solver's frame now
             # runs other kernels, so record the frame again
@@ -125,6 +125,8 @@ class Scheduler:
             self.reset()
             while self.frame < target:
                 self._run_frame()
+                if self.frame < target:  # host work between frames (births, sleep); step_frame ends the last
+                    self._end_frame()
             return False
         # recording ran the Python side of the frame but no kernels: put the clock back, replay does both
         self.frame, self.time = frame, t

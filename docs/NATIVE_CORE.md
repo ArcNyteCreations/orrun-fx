@@ -52,12 +52,14 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `any_out_of_range` | `Geometry.add_prims` | 1.1 vs 3.1 ms |
 | `segment_first` | Attribute Promote "first" | 3.5 vs 15.4 ms |
 | `segment_reduce` sum / min / max | Attribute Promote | sum 21.9 vs 63.6 ms, min 106 vs 343 ms |
+| `segment_reduce_into` | Attribute Promote on huge geometry (span after span, same bits) | folds into an existing output |
 | `chunk_bounds` (4M points, 64K chunks) | `ChunkTable.update_bounds` from host data | 6.8 vs 30.4 ms |
 | `morton_order` (4M points) | sorting particles so index chunks are compact in space | 344 vs 1147 ms |
 | `morton_codes` (4M points) | LOD octree cells | 273 vs 672 ms |
 | `lod_cluster` (4M points, one level) | LOD nodes: mean and bounding sphere per cell | 108 vs 383 ms |
 | `pack_splats` / `unpack_splats` (1M splats) | compact splat records (`core/splatstore.py`) | 33 vs 223 ms / 11 vs 119 ms |
 | `quantize_chunks` / `dequantize_chunks` (1M points) | 16-bit positions per chunk box | 3.9 vs 50 ms / 2.0 vs 28 ms |
+| `concat_bytes` / `concat_offset_i64` (4 x 1M x 3 float64; used from 32 MB, below it numpy is as quick) | `Geometry.merge` | 6 vs 25 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
 owners (sum) or shuffled owners (min).
@@ -148,6 +150,50 @@ shell by weighted majority. Hair fibres (surfel kind 3) get their own LOD and ne
 (`q = round((p - lo) / max(hi - lo, 1e-9) * 65535)`, decoded `lo + q (hi - lo) / 65535`) and radii as uint16
 of `r / max(hi - lo)`; `dequantize` is the reference decoder. 400k splats build in about 3 s.
 
+### Streamed results (out of core)
+
+`src/orrunfx/core/stream.py` builds the same `PointLOD` for a point set bigger than RAM, such as a node result
+spilled to disk (docs/GRAPH_EVALUATOR.md "Bigger than RAM"), and keeps its levels on disk:
+
+1. Bounds of the finite points, span by span on the row pool.
+2. A histogram of the top 21 Morton bits (2^21 octree cells); runs of cells in Z-order become buckets of about
+   8M points (`ORRUNFX_STREAM_BUCKET_ROWS`). A bucket is a compact region. A bucket over twice that (points
+   crowded into one cell, e.g. a dense site far from a stray point) is grouped again inside its own bounds, up
+   to 3 times (63 bits); identical points are cut by index.
+3. A counting sort of the point indices by bucket (a spilled int64 array; indices rise inside a bucket, so the
+   next step reads the source front to back).
+4. One `PointLOD.build` per bucket, a few at once (`ORRUNFX_STREAM_WORKERS`, default up to 4, fewer when free
+   RAM is short), appended in bucket order to raw files. Each bucket is padded to 22 levels by repeating its top
+   level (one node per chunk), so every chunk has every level and the files stay in chunk order.
+
+The result is an ordinary `PointLOD` whose levels are memory maps: `select` reads only the per-chunk tables
+(`max_error`, `nodes`), and `Selection.gather` pages in only the chunks it draws. Peak RAM is a few buckets
+whatever the point count; the per-chunk tables are 22 x 8 bytes x 2 per 65,536 points (10 billion points:
+about 50 MB). A set that fits one bucket gives exactly `PointLOD.build`'s nodes (tests/core/test_stream.py).
+
+**Folder format `orrunfx.stream/1`** (numpy alone can read it; `meta.json` is written last, so a folder without
+it is an unfinished build): `meta.json` (`n`, `chunk`, `levels`, `chunks`, `level_nodes`, `bounds`), `order.npy`
+(n int64: sorted row -> source row, for attributes), `lo.npy`/`hi.npy` (chunks x 3 float32 boxes),
+`max_error.npy` (levels x chunks float64), `nodes.npy` (levels x chunks int64: nodes of each chunk per level;
+their running sum is where a chunk starts in a level file), and per level `L{l}.P.f32` (nodes x 3 float32
+little-endian), `L{l}.R.f32` (radius), and from level 1 `L{l}.count.i64` and `L{l}.first.i64` (the node's
+first sorted leaf). `stream.open_lod(folder)` maps one; `stream.save(lod, folder)` copies one. Scratch builds
+live in `<spill folder>/lod/lod-<pid>-...`, are removed when the LOD is freed, and folders of dead processes
+(or older than a day) are swept at the next build.
+
+**The viewport.** A displayed point cloud over 2M points is no longer drawn as its first 2M points:
+`geo_overlay.build` starts `stream.view(P)` in the background (once per cooked array; copy-on-write means a
+cooked array never changes; one build at a time, and builds of clouds no longer shown are cancelled). Both
+viewports call `stream_overlay()` each paint for the display and template clouds: it picks at most 200,000
+points or LOD nodes for the camera (nearest chunks finest), gathered on a worker thread while the last points
+stay drawn, and repaints on a timer until they land. Frame All uses the exact box. If a build fails (full
+disk), the cloud falls back to its first 2M points with a warning in the log. Object clouds (a 3-vector
+`scale`, drawn as boxes) and meshes are not streamed yet.
+
+Measured (4-CPU cloud container, uniform points, spill forced): 20M points 6.9 s streamed vs 9.9 s for the in-RAM
+`PointLOD.build`; 50M points 18.3 s with peak extra RAM 3.6 GB (four 8M buckets in flight) for a 1.2 GB
+float64 source on disk; select + gather of a 200k-point view 4 ms.
+
 ## Chunks
 
 `src/orrunfx/core/chunks.py` is the scale core's unit of work, memory and visibility. Per-element arrays are
@@ -202,6 +248,26 @@ decoding a log scale reads a table of exp for all 65536 half values that numpy b
 same bits without comparing two `exp` implementations. Packing still takes a `log` on each side; the two can
 differ in the last bit of a float64, which changes the float16 only when it lands within that bit of a halfway
 point (about one scale in 2^40).
+
+### Who reads the store
+
+- **Character solver:** `CharacterSolver.splat_store(name)` packs the posed skin splats (float32 positions).
+  The Z-order is found once, at the first pose, and kept: a skin hardly reorders as it moves, and sorting every
+  frame would cost more than packing. Each block's `order` maps a stored splat back to its SplatSet row.
+  `surfels(name)` (float arrays) stays for scripts and MCP.
+- **Viewport:** `character_view.gather` hands the store on in `Snapshot.characters[name]["surfels"]`. The GL
+  viewport uploads each block's 20-byte records and positions as they are, and the surfel shader decodes them:
+  smallest-three rotation, float16 log scales and albedo (GL reads half floats), 16-bit positions through a
+  buffer texture of chunk boxes. A splat is drawn as an ellipse on its two axes, one sigma across. The
+  QPainter fallback decodes on the CPU (`character_view.surfel_arrays`). A live sim in another process sends
+  the store over shared memory like any other array.
+- **Frame cache:** `CacheRecorder.record` writes each character's store as `splats/<name>/<block>.<array>`
+  (records as (n, 20) uint8). `cache.read_splats(path, frame, name)` reads one back as a SplatStore, without
+  the character core.
+- **Orrun Render:** `splatstore.save(store, path)` writes an uncompressed `.npz` (format `orrunfx.splats/1`,
+  the same arrays). `orrunrender.splatfile.load_splats(path)` decodes it with numpy into Gaussians, so the
+  renderer still imports nothing from Orrun FX; its test checks the decode against a file this package wrote.
+  Reading the records straight inside the renderer's kernels is the renderer's own later step.
 
 ## Copy-on-write geometry
 

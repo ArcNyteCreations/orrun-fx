@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 4
 
 
 class FormatError(ValueError):
@@ -45,9 +45,33 @@ def _v1_to_v2(d: dict) -> dict:
     return d
 
 
+def _v2_to_v3(d: dict) -> dict:
+    """Version 3 blends character in-betweens in the joints' degrees of freedom, kept inside the body's
+    limits (``blend: "limits"``). Older characters keep blending each Euler angle on its own, so they play
+    exactly as they were saved."""
+    for c in d.get("characters") or []:
+        if isinstance(c, dict):
+            c.setdefault("blend", "euler")
+    return d
+
+
+def _v3_to_v4(d: dict) -> dict:
+    """Version 4 lets each joint go between its own keys (``blend: "channels"``, so a limb can be retimed on its
+    own) and adds hand-keyed muscle channels (``muscles``) and where activation comes from (``activation``).
+    Older characters keep their blend, no muscle keys and no effort from motion, so they play as they were saved."""
+    for c in d.get("characters") or []:
+        if isinstance(c, dict):
+            c.setdefault("blend", "limits")
+            c.setdefault("muscles", {})
+            c.setdefault("activation", "keys")
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
+    2: ("character in-betweens keep Euler blending for older shots", _v2_to_v3),
+    3: ("characters keep whole-pose keys for older shots", _v3_to_v4),
 }
 
 

@@ -76,6 +76,9 @@ class TimelineWidget(QWidget):
         self.setValue(self._value)
         self.update()
 
+    def minimum(self) -> int:
+        return self._min
+
     def maximum(self) -> int:
         return self._max
 

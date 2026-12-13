@@ -16,6 +16,7 @@ import random
 import sys
 import tempfile
 import time
+import numpy as np
 import traceback
 from pathlib import Path
 
@@ -380,8 +381,8 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage", "bake",
-                   "grab", "tab_menu"])
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_pick",
+                   "stage", "bake", "grab", "tab_menu"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
@@ -510,6 +511,30 @@ def a_window(r, w):
         elif "monkey_clasp" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_clasp"
         w.act_field_hardware.trigger()
+    elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
+        g = w.engine.scene.graph or {"nodes": {}}
+        w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
+        if r.random() < 0.2:  # View > Shading > Live Field View
+            w.set_live_fields(r.random() < 0.7)
+        if r.random() < 0.3:  # a field modeling tool (Pull, Bevel, Slot, Loop Cut), then a gesture at the centre
+            kind = r.choice(list(w.FIELD_TOOLS))
+            if kind == "draw":
+                w.set_draw_cut(shape=r.choice(w.DRAW_SHAPES), mode=r.choice(w.DRAW_MODES),
+                               depth=r.uniform(0.005, 0.1), grid=r.choice([0.0, 0.01]))
+            else:
+                w.set_field_tool(kind)
+            live = w.viewport.overlay_field
+            if live is not None:
+                c = (np.asarray(live.lo) + np.asarray(live.hi)) / 2
+                fd = {"node": live.node, "origin": [float(c[0]), float(c[1]), 5.0], "direction": [0.0, 0.0, -1.0],
+                      "amount": r.uniform(-0.05, 0.05),
+                      "end": ([float(c[0]) + 0.1, float(c[1]), 5.0], [0.0, 0.0, -1.0])}
+                if kind == "draw":  # points on the top of the field's box (a miss is refused, never a crash)
+                    top = float(live.hi[2])
+                    fd["points"] = [[float(c[0]) + dx, float(c[1]) + dy, top]
+                                    for dx, dy in ((0, 0), (0.05, 0.03), (0.0, 0.06))[: r.choice([2, 3])]]
+                w._field_gesture(kind, fd)  # a miss or a refused gesture lands in the log, never a crash
+            w.set_tool("select")
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area
@@ -819,7 +844,7 @@ def a_pose(r, w):
     g = next((g for g in w.viewport.handles if getattr(g, "rig", False)), None)
     if g is None:
         return
-    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "cancel"])
+    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -831,7 +856,97 @@ def a_pose(r, w):
     elif op == "cancel":
         w._cancel_handle(g)
     else:
-        {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror}[op]()
+        {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror, "flip": w.rig.flip}[op]()
+
+
+def a_dope(r, w):
+    """Animate a character (A7): Dope Sheet key moves, copies, mirrored pastes and deletes, several keys moved,
+    stretched and deleted at once, onion skins, live flesh, the pose library (blended, and other bodies'); a limb's
+    keys on their own, muscle channels (Lens, Dope Sheet, effort from motion), skin ghosts and playblasts."""
+    chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
+    if not chars:
+        return
+    w.selected = w.viewport.selected = r.choice(chars)
+    w._fill_props()
+    d = w.dope
+    op = r.choice(["move", "copy", "mirror", "delete", "many", "seek", "onion", "flesh", "save", "apply", "remove",
+                   "limb", "muscle", "motion", "ghosts", "playblast"])
+    if op == "limb" and d.limbs:  # a limb's row: open it, and move or delete that limb's part of a key
+        i = r.randrange(len(d.limbs))
+        if len(d.limbs[i]["joints"]) > 1:
+            d.toggle(i)
+        row = ("joint", d.limbs[i]["joints"][0]) if len(d.limbs[i]["joints"]) == 1 else ("limb", d.limbs[i]["name"])
+        ks = d.row_keys(row)
+        if ks:
+            d._pick(r.choice(ks), row, False)
+            if r.random() < 0.3:
+                d.delete_selected()
+            else:
+                w.slider.setValue(r.randint(0, w.slider.maximum()))
+                d.to_playhead(d.row_keys(row)[0] if d.row_keys(row) else ks[0], copy=r.random() < 0.5)
+        return
+    if op == "muscle":  # key a muscle by hand (Lens), or edit its Dope Sheet row
+        w.rig.joint = r.choice([*w.rig.controls, None]) if w.rig.controls else None
+        ms = w.rig.muscles()[:8]
+        if ms and (r.random() < 0.6 or not d.muscles):
+            w.rig.key_muscle(r.choice(ms), r.random())
+        elif d.muscles:
+            m = r.choice(list(d.muscles))
+            ks = d.row_keys(("muscle", m))
+            if ks:
+                d._pick(r.choice(ks), ("muscle", m), False)
+                d.delete_selected() if r.random() < 0.5 else d.to_playhead(ks[0], copy=True)
+        return
+    if op == "motion":
+        w.rig.set_from_motion(not w.rig.from_motion())
+        return
+    if op == "ghosts":
+        w.rig.set_onion_count(r.randint(1, 3))
+        return
+    if op == "playblast":  # a short one, sometimes stopped part way
+        import tempfile
+
+        from orrunfx.app.playblast import Playblast
+
+        f = r.randint(0, max(0, w.slider.maximum() - 2))
+        pb = Playblast(w, f, f + 2, tempfile.mkdtemp(prefix="orrun-pb-"), r.choice(["pose", "cache"]))
+        pb.run()
+        if r.random() < 0.3:
+            pb.cancel()
+        return
+    if op in ("move", "copy", "mirror", "delete") and d.keys:
+        k = r.choice(d.keys)
+        d.selected, d.extra = k["time"], []
+        if op == "delete":
+            d.delete_selected()
+        else:
+            w.slider.setValue(r.randint(0, w.slider.maximum()))
+            d.to_playhead(k, copy=op != "move", mirror=op == "mirror")
+    elif op == "many" and d.keys:
+        d.select_all()
+        times = d.selection()
+        if r.random() < 0.2:
+            d.delete_selected()
+        elif r.random() < 0.5:
+            w._graph_edit("char_rig_move_keys", name=d.name, times=times, by=r.choice([-1, 1]) * r.randint(1, 12) / d.fps)
+        else:
+            w._graph_edit("char_rig_scale_keys", name=d.name, times=times, factor=r.uniform(0.3, 2.5),
+                          pivot=w.slider.value() / d.fps)
+    elif op == "seek":
+        d.on_seek(r.randint(0, w.slider.maximum()))
+    elif op == "onion":
+        w.rig.set_onion(not w.rig.onion)
+    elif op == "flesh":
+        w.rig.set_flesh(not w.rig.flesh_on)
+    elif w.rig.on and w.rig.name and "tests/data" not in str(w.rig.package).replace("\\", "/"):
+        names = w.rig.poses()  # (a package in the repo's test data never gets a library file)
+        if op == "save":
+            w.rig.save_pose(r.choice(["a", "b", "reach"]))
+        elif op == "apply" and (names or w.rig.other_poses()):
+            label, source = r.choice([(n, None) for n in names] + w.rig.other_poses())
+            w.rig.apply_pose(label, r.choice([1.0, r.random()]), source)
+        elif names:
+            w.rig.delete_pose(r.choice(names))
 
 
 def a_metal_sheet(r, w):
@@ -890,7 +1005,7 @@ ACTIONS = [
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1),
 ]  # fmt: skip
 

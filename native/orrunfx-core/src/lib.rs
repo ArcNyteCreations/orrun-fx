@@ -18,6 +18,7 @@ use rayon::prelude::*;
 
 mod cache;
 mod chunks;
+mod concat;
 mod splats;
 
 /// Below this many points a parallel loop costs more than it saves.
@@ -215,6 +216,56 @@ fn segment_first<'py>(
     Ok(Array1::from_vec(first).into_pyarray(py))
 }
 
+fn reduce_kind(op: &str) -> PyResult<(f64, u8)> {
+    match op {
+        "sum" => Ok((0.0, 0u8)),
+        "min" => Ok((f64::INFINITY, 1u8)),
+        "max" => Ok((f64::NEG_INFINITY, 2u8)),
+        _ => Err(PyValueError::new_err(format!(
+            "op must be sum, min or max, not {op:?}"
+        ))),
+    }
+}
+
+/// Fold rows of `vals` (m x k) into `out` (n_out x k) by owner, in element order. Err(owner) on a bad owner.
+fn reduce_rows(
+    out: &mut [f64],
+    vals: &[f64],
+    o: &[i64],
+    k: usize,
+    n_out: usize,
+    kind: u8,
+) -> Result<(), i64> {
+    for (i, &w) in o.iter().enumerate() {
+        if w < 0 || w as usize >= n_out {
+            return Err(w);
+        }
+        let dst = &mut out[w as usize * k..w as usize * k + k];
+        let src = &vals[i * k..i * k + k];
+        for c in 0..k {
+            dst[c] = match kind {
+                0 => dst[c] + src[c],
+                // np.minimum / np.maximum: a NaN wins
+                1 => {
+                    if src[c].is_nan() || src[c] < dst[c] {
+                        src[c]
+                    } else {
+                        dst[c]
+                    }
+                }
+                _ => {
+                    if src[c].is_nan() || src[c] > dst[c] {
+                        src[c]
+                    } else {
+                        dst[c]
+                    }
+                }
+            };
+        }
+    }
+    Ok(())
+}
+
 /// Reduce rows of `values` (m, k) into n_out rows by owner: "sum", "min" or "max", in element order
 /// (the same order np.add.at / np.minimum.at use, so sums give the same bits).
 /// Rows no element reaches stay 0 for sum and +inf / -inf for min / max, as the numpy twin leaves them.
@@ -236,55 +287,55 @@ fn segment_reduce<'py>(
         )));
     }
     let k = v.ncols();
-    let (init, kind) = match op {
-        "sum" => (0.0, 0u8),
-        "min" => (f64::INFINITY, 1u8),
-        "max" => (f64::NEG_INFINITY, 2u8),
-        _ => {
-            return Err(PyValueError::new_err(format!(
-                "op must be sum, min or max, not {op:?}"
-            )))
-        }
-    };
+    let (init, kind) = reduce_kind(op)?;
     let vals = v
         .as_slice()
         .ok_or_else(|| PyValueError::new_err("values must be C-contiguous"))?;
     let out = py
         .detach(|| {
             let mut out = vec![init; n_out * k];
-            for (i, &w) in o.iter().enumerate() {
-                if w < 0 || w as usize >= n_out {
-                    return Err(w);
-                }
-                let dst = &mut out[w as usize * k..w as usize * k + k];
-                let src = &vals[i * k..i * k + k];
-                for c in 0..k {
-                    dst[c] = match kind {
-                        0 => dst[c] + src[c],
-                        // np.minimum / np.maximum: a NaN wins
-                        1 => {
-                            if src[c].is_nan() || src[c] < dst[c] {
-                                src[c]
-                            } else {
-                                dst[c]
-                            }
-                        }
-                        _ => {
-                            if src[c].is_nan() || src[c] > dst[c] {
-                                src[c]
-                            } else {
-                                dst[c]
-                            }
-                        }
-                    };
-                }
-            }
-            Ok(out)
+            reduce_rows(&mut out, vals, o, k, n_out, kind).map(|_| out)
         })
         .map_err(|w| bad_owner(w, n_out))?;
     Ok(Array2::from_shape_vec((n_out, k), out)
         .expect("n x k")
         .into_pyarray(py))
+}
+
+/// `segment_reduce` that folds into an existing `out` (n_out, k) instead of a fresh one, so a long input
+/// can be reduced span after span with the same bits as one call (the order of every owner's elements is
+/// kept). `out` must start at 0 (sum) or +inf / -inf (min / max) for the first span.
+#[pyfunction]
+fn segment_reduce_into(
+    py: Python<'_>,
+    mut out: PyReadwriteArray2<'_, f64>,
+    values: PyReadonlyArray2<'_, f64>,
+    owner: PyReadonlyArray1<'_, i64>,
+    op: &str,
+) -> PyResult<()> {
+    let v = values.as_array();
+    let o = owner_slice(&owner)?;
+    if v.nrows() != o.len() {
+        return Err(PyValueError::new_err(format!(
+            "{} values for {} owners",
+            v.nrows(),
+            o.len()
+        )));
+    }
+    let k = v.ncols();
+    let (_, kind) = reduce_kind(op)?;
+    let n_out = out.as_array().nrows();
+    if out.as_array().ncols() != k {
+        return Err(PyValueError::new_err("out and values differ in columns"));
+    }
+    let vals = v
+        .as_slice()
+        .ok_or_else(|| PyValueError::new_err("values must be C-contiguous"))?;
+    let dst = out
+        .as_slice_mut()
+        .map_err(|_| PyValueError::new_err("out must be C-contiguous"))?;
+    py.detach(|| reduce_rows(dst, vals, o, k, n_out, kind))
+        .map_err(|w| bad_owner(w, n_out))
 }
 
 #[pymodule]
@@ -295,6 +346,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unit_rows, m)?)?;
     m.add_function(wrap_pyfunction!(segment_first, m)?)?;
     m.add_function(wrap_pyfunction!(segment_reduce, m)?)?;
+    m.add_function(wrap_pyfunction!(segment_reduce_into, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::chunk_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::morton_order, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::morton_codes, m)?)?;
@@ -303,6 +355,8 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(splats::unpack_splats, m)?)?;
     m.add_function(wrap_pyfunction!(splats::quantize_chunks, m)?)?;
     m.add_function(wrap_pyfunction!(splats::dequantize_chunks, m)?)?;
+    m.add_function(wrap_pyfunction!(concat::concat_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())

@@ -25,7 +25,7 @@ Attribute types: `float` and `int` with 1 to 4 values (`P`, `v`, `N` are float w
 | --- | --- |
 | Geometry on a wire is never changed in place; a node copies, then edits. | The cook cache shares upstream results; in-place edits would leak between nodes. |
 | Random values are keyed by seed and element number (splitmix64), not drawn in sequence. | Adding points never changes the values of points already there, and results match on every machine. |
-| Scatter uses NumPy's PCG64 with the seed. | Same seed, same points everywhere. |
+| Scatter uses NumPy's PCG64 with the seed. Version 2 gives each block of 65,536 points its own stream (seed, block number). | Same seed, same points everywhere; version 2 also makes billions of points across threads with the same answer on any thread count. |
 | Objects are shown as points (name, kind, density, v, scale) in the spreadsheet and by `get_geometry`. | One inspector for every node; agents read objects and geometry the same way. |
 | Any node can be inspected, wired to the Output or not. | Look at a branch while building it, like Houdini's display flag. The inspect cook uses its own cache, so it never disturbs the scene's. |
 | A broken geometry node is reported with its name and the reason (missing attribute, bad group). | The same rule as every other edit: say what to fix. |

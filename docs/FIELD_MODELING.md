@@ -149,6 +149,170 @@ Fields can change during a shot in ways polygons cannot. Two rules keep memory s
   changed, never the volume.
 
 Order: FS1 and FS2 come right after F3 (they need its materials), the rest after F4.
+Tora chose (Dec 13) to build the F4 viewport tools before FS2.
+
+**FS2 (built so far): melting.** The thin band is `splatchar.model.band.BandStore`: a distance correction in
+8 x 8 x 8 vertex tiles (7 cells each, border vertices shared and kept equal), 0 outside every tile, read through a
+`band` recipe node over the exact formula. `fields/melt.py` moves the surface in at the speed the heat can melt
+the part, v = q / (rho (c (T_melt - T_start) + L)), as a level set (d_t = v |grad d|, the jet heating each face by
+its projected area, the whole heated column carrying the recession so a pit keeps going). Each band vertex owns
+one cell; the volume it gives up leaves as liquid drops of the same mass. Materials gained melting point, specific
+heat and latent heat (steel, cast iron, aluminium, titanium; wood burns instead). The **Field Melt** node holds
+torches (at, direction, power, radius, start, end), runs them one frame at a time (jumping to a frame gives what
+playing does) and outputs the banded field plus a drops point cloud (mass, birth, temperature); commands
+`field_torch` and `field_melt_report`. Measured (tests/core/test_field_melt.py): melted mass = energy / energy
+per kg within 0.3%; solid lost (1 mm grid count) = liquid made within 0.6%; a 1 m bar at 2 mm cells under a
+minute of torch keeps a band of a few hundred KB.
+
+**FS2 erosion.** The same band, driven by a water jet's stagnation pressure: wear speed = erodibility x
+(pressure - critical pressure), new on the structural materials (sandstone added; brick, concrete, stone; a look
+calibration: a 20 m/s jet cuts sandstone at about a millimetre a second, granite fifty times slower). The
+**Field Erode** node holds jets (at, direction, speed, radius, start, end, and at_end to sweep the nozzle) and
+outputs the worn field plus sediment grains of the same mass; command `field_jet`. Only vertices within reach of
+the deepest front so far are touched, so a deep pit keeps a thin band. Measured: a jet swept diagonally across
+sandstone cuts a groove centred on its path (within 4 mm) and nothing past its ends; grains weigh what the stone
+lost (within 5% on a 1 mm count); sandstone wears over 20 times faster than granite. The live view traces the band
+too: its tiles go to the GPU as two 3D textures (an index box of tile slots and an atlas of 8 x 8 x 8 tiles) and
+the shader samples them trilinearly (one band per traced field).
+
+**FS2 follow-ups: liquid, fire, acid.**
+- *Melted metal pours into the fluid solver.* Field Melt's new **Liquid until** (s) makes its drops output hold
+  every drop up to that time on every frame, each with its birth time (its own run, so the field on screen is not
+  reset). The new **Liquid From Points** node (`fluid_emitter`) turns points with mass and birth into a fluid
+  whose particles enter the SPH solver at their birth times: each drop adds its mass to a running total and a
+  particle is born each time the total passes one particle's mass, so the liquid equals the melt within half a
+  particle; a drop worth several particles spreads them a spacing apart; a particle that would be born on a live
+  one moves to the nearest free spot (or waits a frame). The solver keeps buffers for every particle the run will
+  have and launches over the live ones; a frame with births asks the scheduler to record its frame graph again.
+  For that run part-drops wait between frames instead of leaving as one small drop per tile per frame (the
+  drops-so-far output keeps its old behaviour). Command
+  `field_pour(node, seconds)` wires it up. Measured: 20 g of steel melted by a 10 kW torch becomes 20 g of
+  liquid (within 0.2%) that pours in over the burn and lands on the tank floor.
+- *Fire melts parts.* `GasHeat` reads the gas solver's temperature next to the wall (the hottest voxel within one
+  voxel) and heats it by convection plus the flame's radiation, q = h (T_gas - T_wall) + e sigma (T_gas^4 -
+  T_wall^4), h = 25 W/m^2 K and e = 0.1 (a flame tens of cm thick is optically thin; the solver's hottest gas
+  then gives about 0.27 MW/m^2, a jet fire's flux). Sources without a direction (gas, an acid bath) heat every
+  vertex of the band from the surface point over it, one cell out, so a pit keeps going as under a torch.
+  `field_heat_from_sim(node, seconds, every)` simulates a private copy of the scene and writes the gas
+  temperature around the part, averaged over each window, as `gas` heat entries (integer voxels, whole kelvin).
+  Measured: under a 1,200 K layer an aluminium plate goes down at front_speed(q) (within 0.3 mm over 160 s)
+  and the plate outside the gas does not move; a 1 s fire from the gas solver melts an aluminium plate above it.
+- *Acid.* Materials gained `acid_rate` (m/s at strength 1; a look calibration with steel at about a millimetre
+  a minute; aluminium and iron fastest, cement paste next, sandstone and brick slowly, granite and titanium
+  barely, glass and wood not at all). Field Erode takes `acid` sprays (a spot like a jet, with strength 0..1,
+  sweepable) and `acid_bath` entries (everything below a level, optionally inside a box). Dissolved material
+  makes no drops or grains. Command `field_acid`. Measured: a bath eats every wetted face by acid_rate x
+  strength x time and nothing above the level; sprayed for 8 s, aluminium goes deeper than steel, steel
+  goes its acid_rate x time (within 15%), and titanium barely marks.
+- Not yet: the fluid solver holds one liquid (a melt and a water tank cannot share a scene), and eroded grains
+  stay points (no sediment solver). Cooling and freezing came with FS3.
+
+**FS3 (built): welds, hardening, ice, morphs** (`fields/fuse.py`, tests/core/test_field_fuse.py).
+- *Welds.* **Field Weld** (`field_weld`, inputs A and B, time-dependent) joins two parts by a round seam (exact
+  circular fillet) of radius s x min(2 sqrt(alpha t), half the thinner part's thickness): alpha = k / (rho c) of
+  the softer metal, t the time since they touched, s a smoothstep of the contact temperature from 0.6 of the
+  melting point (forge welding starts) to the melting point. The contact temperature is the effusivity-weighted
+  mean of the two parts' temperatures (e = sqrt(k rho c)). The parts are taken to stay at their temperatures
+  while they touch (no weld pool). Materials gained `conductivity` [W/(m K)]. Measured: two 2 cm steel plates in
+  a T, 0.5 mm apart, at 1,500 K for 2 s mesh as one closed piece whose seam lies on its circle within one cell;
+  at 600 K the gap stays open.
+- *Hot liquid cools and sets.* A Fluid Block or Liquid From Points with **Hardens as** (a metal, or ice for
+  water) and a **Temperature** carries enthalpy per particle in the SPH solver (latent heat holds it at the
+  melting point while it freezes). Heat moves between particles by Cleary and Monaghan's SPH conduction; a
+  particle short of neighbours (walls count as full) is open to the air by its share of a flat surface's
+  shortfall and loses heat by convection and radiation there; particles on the floor and walls lose it by
+  contact (W/(m^2 K), walls at the air temperature). A particle that has given up half its latent heat is solid
+  and stays where it set, a wall for the liquid still moving. Measured: a 12 mm aluminium pool on a 600 W/(m^2 K)
+  floor (Biot 0.04) is half set at the lumped energy balance's time within 10%, and its latent heat is gone at
+  t1 + t2 within 10% of L.
+- *Set liquid becomes a part.* **Field From Liquid** (`field_harden`) turns frozen particles (wired points with
+  mass and `frozen` time, or the rows `field_harden_from_sim(node, seconds)` writes after simulating a private
+  copy of the shot) into a solid part frame by frame: the particles are spread on a grid (cubic spline, two
+  spacings) and the surface is placed where the solid holds exactly the mass at the solid's density, so metal
+  shrinks as it sets (liquid aluminium 2,375 kg/m^3 to 2,700). Stored in the same band tiles. Measured: volume
+  within 1% of mass / density, one closed piece.
+- *Ice.* **Field Ice** (`field_ice`, optional water input) coats a part colder than 0 C in ice as thick as the
+  one-phase Stefan solution gives (s = 2 lambda sqrt(alpha_ice t), lambda e^lambda^2 erf lambda = Ste / sqrt(pi)),
+  or a set thickness; wired water points cap it at their mass over the area they wet (Gaussian spread). The coat
+  is the part's distance moved out by the local thickness, kept in band tiles over an offset of the part; its
+  faces belong to a shape of its own (recipe `band` gained `owner`) tagged with the new material `ice` (look
+  `ice`). Measured: a 12.9 mm coat (10 min at -20 C) on a statue of a rounded plinth, a ball and a ring follows
+  the statue's surface within 0.12 mm at 2 mm band cells.
+- *Morphs.* **Field Morph** (`field_morph`, key Amount to animate) is the new recipe kind `morph`:
+  (1 - t) a + t b - shift, with shift found by bisection on a grid so the volume is (1 - t) V_a + t V_b.
+  Measured: ball to bar and ball to cube within 0.05% of the volume at t = 0.25, 0.5, 0.75 (up to 15% off
+  without keeping it). The live field view falls back to the mesh for morphs (no GPU op yet).
+- Not yet: welds from the simulation's own contacts and temperatures (today the node is told when and how hot),
+  the liquid setting against field parts as moulds (FS4 colliders), and frozen particles giving their shape to
+  the field while the shot plays (the command bakes it).
+
+**F4 (built so far, in Solid shading):**
+- **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
+  node's recipe compiles to the flat stack program of `splatchar.model.gpu` (push a shape, combine the top two,
+  shell or offset the top, push or pop a frame). The program is packed into a float texture, six RGBA texels
+  per instruction, and one GLSL fragment shader runs it for every pixel of the field's bounding box. Each ray is
+  sphere-traced by distance / Lipschitz bound, the crossing is bisected, the normal comes from four more
+  samples, and the shader writes the true depth, so the field sits in the same depth buffer as meshes, grid
+  and handles. Editing never compiles a shader: a new recipe is just a new texture, so a handle drag or a Pull
+  redraws the exact surface each frame with no re-meshing. Not traced yet (these show the 64-cell mesh, as
+  before): damage, profile, polyline, lattice and scatter kinds, and Lit shading, which needs the mesh for
+  shadows. Test: the traced image covers the same pixels as the mesh (IoU > 0.95), and the packed program
+  gives the recipe's distances near the surface to 1e-5.
+- **Handles** for every field shape, in the shape's own turned frame: sizes, lengths, radii, the
+  half-space offset, and the fillets (a box's corner radius, a cylinder's rim radius: drag the dot down
+  the side).
+- **Click to select:** a Select click on the field names the shape node that made that surface (traced
+  exactly on the CPU) and shows its handles.
+- **Gestures** (`fields/gestures.py`). Each is a viewport tool (Ctrl K: Field pull / bevel / slot /
+  loop cut tool), an agent command (`field_pull`, `field_bevel`, `field_slot`, `field_loopcut`) and one undo
+  step, and each changes ordinary graph nodes:
+  - Pull resizes the shape that owns the face, and its opposite face stays put. On a cutter, the cut
+    shrinks.
+  - Bevel sets the seam of the Field Boolean that joins two shapes, or a box's or cylinder's own corner
+    radius.
+  - Slot adds a cutter shaped like a ball end mill's cut (a box with round ends and a round bottom) to the
+    subtract, or a new subtract after the node.
+  - Loop Cut splits a sharp box into two joined boxes.
+
+**F4b BoxCutter / MESHmachine parity (Tora, Dec 13; right after F4).** Only the real tools are built. Anything
+fields give for free is left out: fuse, unfuse, refuse, change width, unchamfer, unbevel, boolean cleanup,
+stashes, normal transfer, symmetrize (the Mirror node is exact) and edge flow. Every fillet and seam stays a
+live number, so there is nothing to repair. The scope:
+- **Draw Cut** (built): `field_draw_cut` and the Draw Cut tool. Drag a box (corner to corner), a circle or
+  n-gon (centre to rim), or a lasso on a face. The drawing plane lines up with the axes of the shape that made
+  the face, and the outline snaps to a grid on the face. On release the outline is used in one of these modes:
+  - cut: a pocket, exactly the depth deep;
+  - join: a boss;
+  - slice: cut, and keep the piece as its own node;
+  - inset: a panel line along the outline (Field Groove);
+  - make: a new part, wired to nothing.
+
+  The outline is a new Field Outline node, so it stays editable, and its size shows while you drag. BoxCutter's
+  knife mode is left out: it only adds topology, and fields have none.
+- **Plugs** (built): `field_plug`, `field_plugs` and the Plug tool. Click a face to drop a detail part from
+  the library (vent, bolt, rivet, hole, panel, handle). It is sized in metres, lined up with the face and
+  snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
+- **Mirror, array, radial** (built): `field_repeat` inserts the existing Field Mirror, Array or Radial node
+  after the shown part (Ctrl K).
+- **Single-edge bevels** (built): `field_bevel_edge` and the Bevel Edge tool round or chamfer one straight edge
+  only, held in a new Field Edge Bevel node. An edge between box faces or cylinder caps keeps following them
+  when the shapes change (splatchar's edge cutter). Any other edge is frozen in place, as a sliver cut inside
+  a box along the edge.
+- **Panel lines** (built): `field_panel_line` and the Panel Line tool cut a groove that follows a stroke
+  from point to point, or that runs right round the part, square to the stroke (Loop). The groove is a Field
+  Groove guided by thin walls or by a plane.
+- **Live dimensions** (built): every tool drag shows a small tag beside the cursor (and the status bar): the
+  cut's size and depth, pull distance, bevel radius, and slot, loop cut and panel line length measured on the
+  surface.
+- **GPU tracing of drawn outlines and panel lines** (built): the GPU program spells a 2D profile out edge by
+  edge (no vertex buffer; up to 2,000 points), extruded or revolved, and runs grooves, so Draw Cut n-gons,
+  lassos and panel lines stay in the live traced view instead of the preview mesh.
+- Gate (passes, tests/core/test_f4b_gate.py): a sci-fi panel in 12 steps and a gun receiver in 9, each meshed
+  closed, in a timed scripted session, close to the step count of the same models made with BoxCutter.
+
+  Pull and Bevel preview live while you drag. Still to come in F4: the Shapes list on Stage, and a home
+  for the tools in Stage's Model verb (this is UI thread work).
+
 
 **FS1a (built):** the Field Damage node keeps a list of timed edits (JSON on the node, a few numbers each):
 `cut` (a round-ended tube along points: bullet holes, gouges, blade, chisel and carving strokes), `dent` (the

@@ -4,6 +4,10 @@
 Pure NumPy, shared by the GPU and the software viewport: polygon faces as triangles, edges as line
 segments, loose points as small crosses, and objects (points with a ``scale`` attribute and no faces)
 as wire boxes.
+
+A point cloud of more than MAX_DRAW_POINTS points (a big Scatter, a result spilled to disk) is never read
+whole here: ``build`` starts a streamed LOD of it in the background (core/stream.py) and ``refresh_stream``
+picks, per camera, at most MAX_CROSSES points or LOD nodes (the nearest chunks finest), paging in only those.
 """
 
 from __future__ import annotations
@@ -29,6 +33,14 @@ class OverlayMesh:
     fibres: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     fibre_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     label: str = ""
+    # the node that made each triangle (a field mesh's ``shape`` face attribute), for click-to-select
+    tri_shape: np.ndarray = field(default_factory=lambda: np.zeros(0, object))
+    # a huge point cloud: its streamed LOD build (core/stream.View); crosses then come from refresh_stream
+    stream: object = None
+    stream_source: object = None  # the cloud's points (read only for the fallback when the build fails)
+    stream_key: object = None
+    stream_pick: object = None  # the camera's selection being gathered off the UI thread (a Future)
+    stream_error_px: float = 0.0  # the error bound the last selection needed (above 1 px: budget-limited)
 
 
 def _box_edges() -> np.ndarray:
@@ -49,14 +61,24 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     if geo is None or geo.count("point") == 0:
         return None
     m = OverlayMesh(label=label)
+    objects = geo.has_attrib("point", "scale") and geo.attrib("point", "scale").shape[1:] == (3,)
+    if geo.count("point") > MAX_DRAW_POINTS and not geo.count("prim") and not objects:
+        from ..core import stream
+
+        m.stream_source = geo.P
+        m.stream = stream.view(m.stream_source)  # built once per cooked array, off the UI thread
+        return m
     P = np.ascontiguousarray(geo.P[:MAX_DRAW_POINTS], np.float32)
     m.points = P
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
         m.fibres, m.fibre_rgb = fibre_segments(geo, len(P))
     elif geo.count("prim"):
-        tris, _ = geo.triangles()
-        tris = tris[(tris < len(P)).all(axis=1)] if len(tris) else tris
+        tris, prim = geo.triangles()
+        keep = (tris < len(P)).all(axis=1) if len(tris) else np.zeros(0, bool)
+        tris, prim = (tris[keep], prim[keep]) if len(tris) else (tris, prim)
         m.tris = np.ascontiguousarray(tris, np.uint32)
+        if len(prim) and geo.has_attrib("prim", "shape"):
+            m.tri_shape = np.asarray(geo.attrib("prim", "shape"), object).reshape(-1)[prim]
         m.edges = prim_edges(geo, len(P))
     used = np.zeros(geo.count("point"), dtype=bool)
     if len(geo.vertex_point):
@@ -69,6 +91,77 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     else:
         m.crosses = P[loose][:MAX_CROSSES]
     return m
+
+
+_picker = None
+
+
+def _pick(lod, key, eye, fov_y, height_px, budget):
+    sel = lod.select(eye, fov_y, max(1, int(height_px)), max_error_px=1.0, budget=budget)
+    return key, np.ascontiguousarray(sel.gather()[0], np.float32), sel.error_px
+
+
+def _corners(lo, hi) -> np.ndarray:
+    return np.asarray([lo, hi], np.float32)  # what Frame All needs of a cloud: its box
+
+
+def _fall_back(m: OverlayMesh, why: BaseException) -> None:
+    """The build failed (disk full, cancelled...): draw the first points, as before streaming, and say why."""
+    import logging
+
+    logging.getLogger(__name__).warning("streamed view of %s failed, drawing its first %d points: %s",
+                                        m.label or "the cloud", MAX_DRAW_POINTS, why)
+    P = np.ascontiguousarray(m.stream_source[:MAX_DRAW_POINTS], np.float32)
+    m.points, m.crosses, m.stream_key, m.stream_pick = P, P[:MAX_CROSSES], "failed", None
+
+
+def refresh_stream(m: OverlayMesh | None, eye, fov_y: float, height_px: int, budget: int = MAX_CROSSES,
+                   wait: bool = False) -> str:
+    """Choose a streamed cloud's points for this camera: ``none`` (not streamed), ``pending`` (the LOD is
+    building, or this camera's points are being gathered off the UI thread: the last ones stay drawn),
+    ``same`` (nothing new), ``changed`` (new crosses) or ``failed`` (fell back to the first points).
+    ``wait`` gathers on the calling thread (tests, headless)."""
+    global _picker
+    if m is None or m.stream is None:
+        return "none"
+    if m.stream_key == "failed":
+        return "same"
+    v = m.stream
+    if v.error is not None:
+        _fall_back(m, v.error)
+        return "failed"
+    if not v.ready:
+        if v.box is not None and not len(m.points):
+            m.points = _corners(*v.box)
+        return "pending"
+    lod = v.lod
+    if len(m.points) != 2 or m.stream_key is None:  # exact bounds: every chunk box holds its points
+        m.points = _corners(lod.lo.min(0), lod.hi.max(0))
+    changed = False
+    fut = m.stream_pick
+    if fut is not None:
+        if not fut.done() and not wait:
+            return "pending"
+        m.stream_pick = None
+        try:
+            m.stream_key, m.crosses, m.stream_error_px = fut.result()
+        except Exception as e:  # noqa: BLE001 - a broken map: fall back, never break the paint
+            _fall_back(m, e)
+            return "failed"
+        changed = True
+    key = (tuple(np.round(np.asarray(eye, float), 6)), round(float(fov_y), 6), int(height_px), int(budget))
+    if key == m.stream_key:
+        return "changed" if changed else "same"
+    args = (lod, key, np.asarray(eye, float), float(fov_y), int(height_px), int(budget))
+    if wait:
+        m.stream_key, m.crosses, m.stream_error_px = _pick(*args)
+        return "changed"
+    if _picker is None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        _picker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orrunfx-stream-pick")
+    m.stream_pick = _picker.submit(_pick, *args)
+    return "pending"
 
 
 HAIR_RGB = (0.35, 0.22, 0.12)  # a fibre with no Cd: mid brown

@@ -238,3 +238,5 @@ def test_rig_tab_only_where_posing_belongs(stage):
     assert not w.shelf.tabs.isTabVisible(i)
     w.set_workspace("Character")
     assert w.shelf.tabs.isTabVisible(i) == bool(w.characters())
+    w.set_workspace("Animate")  # the posing workspace always has it
+    assert w.shelf.tabs.isTabVisible(i)

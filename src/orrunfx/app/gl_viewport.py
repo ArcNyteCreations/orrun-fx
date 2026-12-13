@@ -116,7 +116,7 @@ SHEET_METAL = (0.62, 0.64, 0.68)  # bare sheet metal, a cool grey
 
 _MESH_FS = """#version 330 core
 in vec3 n; in vec3 wpos; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
-uniform vec3 base; uniform vec3 eye; uniform vec3 light;
+uniform vec3 base; uniform vec3 eye; uniform vec3 light; uniform float veil;  // veil: see-through share (onion skins)
 """ + _SOLID_COMMON + """
 void main() {
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
@@ -127,31 +127,56 @@ void main() {
     N = normalize(N - 2.0 * min(dot(N, Ng), 0.0) * Ng + 1e-6 * Ng);
     vec3 Nv = normalize(viewRot * N);
     gnormal = vec4(Nv, 1.0);
-    if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0); return; }
+    if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0 - veil); return; }
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 48.0) * 0.35;
     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.25;
     vec3 c = base * (0.18 + 0.32 * hemi + 0.65 * diff) + spec + rim * vec3(0.6, 0.7, 1.0);
-    color = vec4(c, 1.0);
+    color = vec4(c, 1.0 - veil);
 }"""
 
+SPLAT_BOX_UNIT = 7  # texture unit of the 16-bit positions' chunk boxes (clear of the matcap and film units)
+
+# Surfels straight from the compact splat store (core/splatstore.py): one instance per 20-byte record, decoded
+# here, so the GPU holds 32 bytes a splat (26 with 16-bit positions) instead of float arrays. The record:
+# rotation as smallest three (2 + 3 x 10 bits), log scale and albedo as float16 (GL decodes those), then
+# material, opacity and flags. 16-bit positions are steps of their chunk's box (boxes: lo, hi per chunk).
 _SURFEL_VS = """#version 330 core
-layout(location = 0) in vec3 centre;
-layout(location = 1) in vec3 normal;
-layout(location = 2) in float radius;
+layout(location = 0) in vec3 position;  // float32, or uint16 / 65535 of the chunk box when quantized
+layout(location = 1) in uint rot;
+layout(location = 2) in vec3 log_scale;
 layout(location = 3) in vec3 albedo;
 uniform mat4 viewProj;
+uniform int quantized;
+uniform int chunk;
+uniform samplerBuffer boxes;
 out vec2 uv; out vec3 n; out vec3 wpos; out vec3 col;
+vec4 unpack_rot(uint bits) {  // wxyz, as native.unpack_splats
+    int big = int(bits >> 30u);
+    vec3 c = vec3(float((bits >> 20u) & 1023u), float((bits >> 10u) & 1023u), float(bits & 1023u));
+    c = (c / 511.5 - 1.0) * 0.70710678118654752;
+    float w = sqrt(max(1.0 - dot(c, c), 0.0));
+    vec4 q = big == 0 ? vec4(w, c) : big == 1 ? vec4(c.x, w, c.yz) : big == 2 ? vec4(c.xy, w, c.z) : vec4(c, w);
+    return normalize(q);
+}
 void main() {
-    vec2 c[4] = vec2[](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
-    uv = c[gl_VertexID];
-    n = normalize(normal);
-    vec3 a = abs(n.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-    vec3 t = normalize(cross(n, a));
-    vec3 b = cross(n, t);
-    wpos = centre + (uv.x * t + uv.y * b) * radius;
+    vec2 k[4] = vec2[](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
+    uv = k[gl_VertexID];
+    vec3 centre = position;
+    if (quantized != 0) {
+        int b = 2 * (gl_InstanceID / chunk);
+        vec3 lo = texelFetch(boxes, b).xyz, hi = texelFetch(boxes, b + 1).xyz;
+        centre = lo + position * (hi - lo);
+    }
+    vec4 q = unpack_rot(rot);
+    float w = q.x, x = q.y, y = q.z, z = q.w;
+    vec3 ax = vec3(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y));
+    vec3 ay = vec3(2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x));
+    n = vec3(2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y));
+    vec2 s = exp(log_scale.xy);  // a disc in the splat's own xy plane, one standard deviation across
+    wpos = centre + uv.x * s.x * ax + uv.y * s.y * ay;
     col = albedo;
     gl_Position = viewProj * vec4(wpos, 1.0);
 }"""
@@ -210,6 +235,7 @@ void main() {
 
 
 LIGHT = (0.35, -0.5, 0.8)  # Solid and Debug: a fixed studio light
+GHOST_VEIL = 0.78  # onion-skin skins: how much of the scene shows through
 
 
 def _compile(vs: str, fs: str) -> int:
@@ -360,6 +386,12 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self.solid_fx = SolidTargets(_compile, samples=8)  # capped by the GPU
         except Exception as e:  # noqa: BLE001
             self.solid_fx, self.solid_fx_error = None, str(e)
+        try:  # the live field view (F4): field nodes traced exactly on the GPU; without it they show as meshes
+            from .gl_field import FieldPass
+
+            self.field_pass, self.field_pass_error = FieldPass(_compile, _SOLID_COMMON), None
+        except Exception as e:  # noqa: BLE001
+            self.field_pass, self.field_pass_error = None, str(e)
         self.tex_matcap, self._matcap_loaded = GL.glGenTextures(1), None
         self.vao_empty = GL.glGenVertexArrays(1)
         # cube mesh
@@ -413,16 +445,22 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glVertexAttribPointer(loc, 3, GL.GL_FLOAT, False, 0, None)
         self.buf_char_idx = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
-        # surfels: one instance each (centre, normal, radius, albedo)
+        # surfels: one instance per compact splat record (positions buffer + records buffer, pointers set per block)
         self.vao_surf = GL.glGenVertexArrays(1)
         GL.glBindVertexArray(self.vao_surf)
-        self.buf_surf = GL.glGenBuffers(4)
-        for loc, size in ((0, 3), (1, 3), (2, 1), (3, 3)):
-            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[loc])
+        self.buf_surf = GL.glGenBuffers(2)  # positions (float32 or uint16), records (20 bytes)
+        for loc in range(4):
             GL.glEnableVertexAttribArray(loc)
-            GL.glVertexAttribPointer(loc, size, GL.GL_FLOAT, False, 0, None)
             GL.glVertexAttribDivisor(loc, 1)
         GL.glBindVertexArray(0)
+        # 16-bit positions' chunk boxes, a buffer texture on its own unit (always bound, so the sampler is valid)
+        self.buf_boxes, self.tex_boxes = GL.glGenBuffers(1), GL.glGenTextures(1)
+        GL.glBindBuffer(GL.GL_TEXTURE_BUFFER, self.buf_boxes)
+        GL.glBufferData(GL.GL_TEXTURE_BUFFER, 32, np.zeros(8, np.float32), GL.GL_STREAM_DRAW)
+        GL.glActiveTexture(GL.GL_TEXTURE0 + SPLAT_BOX_UNIT)
+        GL.glBindTexture(GL.GL_TEXTURE_BUFFER, self.tex_boxes)
+        GL.glTexBuffer(GL.GL_TEXTURE_BUFFER, GL.GL_RGBA32F, self.buf_boxes)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
         self._normals_cache: dict[str, tuple[int, np.ndarray]] = {}
         self.ready = True
 
@@ -478,6 +516,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._grab_backdrop(ratio)
         if self.shader_check:
             self._label_shader_check(h)
+        if self.field_label and self.field_drag is not None:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.TextAntialiasing)
+            self.paint_field_label(painter)
+            painter.end()
 
     def _grab_backdrop(self, ratio: float) -> None:
         """Hand the Stage glass a small copy of this frame (1/16 size), made on the GPU from the frame just
@@ -677,7 +720,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex_matcap)
         rot = np.ascontiguousarray(np.asarray(view, np.float32)[:3, :3])
-        for p in (self.p_mesh, self.p_surfel):
+        fp = getattr(self, "field_pass", None)
+        for p in (self.p_mesh, self.p_surfel, *((fp.prog,) if fp is not None else ())):
             GL.glUseProgram(p)
             GL.glUniform1i(self._u(p, "lighting"), mode)
             GL.glUniform1i(self._u(p, "matcap"), 0)
@@ -747,6 +791,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._draw_tank(vp)
         if self.show_bodies:
             self._draw_selection(vp)
+        self._draw_ghosts(vp, eye)
         self._draw_overlay_lines(vp)
         self._draw_seam_lines()
         self._draw_arrange_points()
@@ -865,14 +910,79 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glUniform3f(self._u(self.p_surfel, "light"), *light)
             GL.glBindVertexArray(self.vao_surf)
             for c in chars.values():
-                sf = c.get("surfels")
-                if not sf or not len(sf["centres"]):
-                    continue
-                for loc, key in enumerate(("centres", "normals", "radii", "albedo")):
-                    data = np.ascontiguousarray(sf[key], np.float32)
-                    GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[loc])
+                store = c.get("surfels")
+                for block in store.blocks() if store else ():
+                    self._draw_splat_block(block)
+
+    def _draw_ghosts(self, vp, eye) -> None:
+        """Onion skins of the posed skin (the Pose tool's neighbouring keys): see-through, tinted, front faces
+        only, and never written to the depth or normal buffers (so outlines and handles ignore them)."""
+        ghosts = getattr(self, "live_ghosts", None)
+        if not ghosts:
+            return
+        p = self.p_mesh
+        GL.glUseProgram(p)
+        self._mat(p, "viewProj", vp)
+        self._mat(p, "model", np.eye(4))
+        GL.glUniform3f(self._u(p, "eye"), *eye)
+        GL.glUniform3f(self._u(p, "light"), *LIGHT)
+        GL.glUniform1f(self._u(p, "veil"), GHOST_VEIL)
+        GL.glBindVertexArray(self.vao_char)
+        GL.glDepthMask(GL.GL_FALSE)
+        GL.glColorMaski(1, GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE)
+        GL.glEnable(GL.GL_CULL_FACE)
+        GL.glCullFace(GL.GL_BACK)
+        try:
+            for i, (token, m) in enumerate(ghosts):
+                pts = np.ascontiguousarray(m["points"], np.float32)
+                key = ("ghost", i)
+                cached = self._normals_cache.get(key)
+                if cached is None or cached[0] is not m["points"]:
+                    cached = (m["points"], CV.vertex_normals(pts, m["triangles"]))
+                    self._normals_cache[key] = cached
+                tris = np.ascontiguousarray(m["triangles"], np.uint32)
+                for loc, data in ((0, pts), (1, np.ascontiguousarray(cached[1], np.float32))):
+                    GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
                     GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
-                GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, len(sf["centres"]))
+                GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
+                GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, tris.nbytes, tris, GL.GL_STREAM_DRAW)
+                GL.glUniform3f(self._u(p, "base"), *_rgb(token))
+                GL.glDrawElements(GL.GL_TRIANGLES, tris.size, GL.GL_UNSIGNED_INT, None)
+        finally:
+            GL.glDisable(GL.GL_CULL_FACE)
+            GL.glColorMaski(1, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE)
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glUniform1f(self._u(p, "veil"), 0.0)
+
+    def _draw_splat_block(self, block) -> None:
+        """One SplatBlock of the compact store, its records uploaded as they are (the shader decodes them)."""
+        n = len(block)
+        if not n:
+            return
+        quantized = block.positions is None
+        pos = np.ascontiguousarray(block.q if quantized else block.positions)
+        rec = np.ascontiguousarray(block.records).view(np.uint8)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[0])
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, pos.nbytes, pos, GL.GL_STREAM_DRAW)
+        GL.glVertexAttribPointer(0, 3, GL.GL_UNSIGNED_SHORT if quantized else GL.GL_FLOAT, quantized, 0, None)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[1])
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, rec.nbytes, rec, GL.GL_STREAM_DRAW)
+        stride = rec.nbytes // n
+        GL.glVertexAttribIPointer(1, 1, GL.GL_UNSIGNED_INT, stride, ctypes.c_void_p(0))
+        GL.glVertexAttribPointer(2, 3, GL.GL_HALF_FLOAT, False, stride, ctypes.c_void_p(4))
+        GL.glVertexAttribPointer(3, 3, GL.GL_HALF_FLOAT, False, stride, ctypes.c_void_p(10))
+        GL.glUniform1i(self._u(self.p_surfel, "quantized"), int(quantized))
+        GL.glUniform1i(self._u(self.p_surfel, "chunk"), int(block.chunk))
+        if quantized:  # chunk boxes as a buffer texture: lo, hi (RGBA32F, w unused) per chunk
+            boxes = np.zeros((len(block.lo), 2, 4), np.float32)
+            boxes[:, 0, :3], boxes[:, 1, :3] = block.lo, block.hi
+            GL.glBindBuffer(GL.GL_TEXTURE_BUFFER, self.buf_boxes)
+            GL.glBufferData(GL.GL_TEXTURE_BUFFER, boxes.nbytes, boxes, GL.GL_STREAM_DRAW)
+            GL.glActiveTexture(GL.GL_TEXTURE0 + SPLAT_BOX_UNIT)  # bound again: something may have used the unit
+            GL.glBindTexture(GL.GL_TEXTURE_BUFFER, self.tex_boxes)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glUniform1i(self._u(self.p_surfel, "boxes"), SPLAT_BOX_UNIT)
+        GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, n)
 
     def _draw_sheets(self, vp, eye, light, prog=None):
         """Metal sheets (the "metal" solver), as lit two-sided meshes."""
@@ -979,6 +1089,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _draw_overlay_faces(self, vp, eye, light, prog=None):
         """The displayed node's faces: solid shading, or a film program (shadow depth or lit HDR) in Lit."""
+        if prog is None and self.traced_field() is not None:
+            live = self.overlay_field
+            pixel = 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
+            self.field_pass.draw(live, vp, eye, light, _rgb("geo.display"), pixel, self.vao_cube, self._u)
+            return
         m = self.overlay_display
         if m is None or not len(m.tris):
             return
@@ -1002,7 +1117,16 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glDrawElements(GL.GL_TRIANGLES, m.tris.size, GL.GL_UNSIGNED_INT, None)
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
+    def traced_field(self):
+        """The LiveField drawn by tracing right now (Solid and Debug shading), or None."""
+        if self.overlay_field is None or getattr(self, "field_pass", None) is None or not self.live_fields:
+            return None
+        if self.shading == "lit" and self.film is not None:
+            return None  # Lit still draws the field's mesh (shadows and the film's materials need it)
+        return self.overlay_field
+
     def _draw_overlay_lines(self, vp):
+        self.stream_overlay()  # huge clouds: this camera's points from their streamed LOD
         cross = max(self.camera.distance * 0.012, 1e-4)
         r, g, b = _rgb("geo.template")
         for t in self.overlay_templates:
@@ -1023,8 +1147,14 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             for pts, col in O.shade_fibres(m.fibres, m.fibre_rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("geo.wire")
-        self._thick(m.edges, (r, g, b, 0.9), 1.0)
+        if self.traced_field() is None:  # a traced field has no mesh wires (its preview mesh is coarser)
+            self._thick(m.edges, (r, g, b, 0.9), 1.0)
         r, g, b = _rgb("select")
+        fp = getattr(self, "field_preview", None)
+        if fp is not None and len(fp) >= 2:  # the draw-cut outline being dragged out on a face
+            loop = np.asarray(fp, np.float32)
+            self._thick(np.stack([loop, np.roll(loop, -1, axis=0)], 1).reshape(-1, 3), (r, g, b, 1.0), 2.0,
+                        depth=False)
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
         self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)  # a cloth drag, pinch or first click
         r, g, b = _rgb("text")

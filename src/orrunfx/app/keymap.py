@@ -86,6 +86,7 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Ctrl+5", "FX Workspace"),
     K("window", "Ctrl+6", "Review Workspace"),
     K("window", "Ctrl+7", "Cloth Workspace", owner="Cloth"),
+    K("window", "Ctrl+8", "Animate Workspace", owner="Animate"),
     K("window", "Ctrl+,", "Preferences…", "Ctrl+,", status="planned"),
     K("window", "F1", "Help for This", "=", "F1", status="planned"),
     # -- the 3D viewport --------------------------------------------------------------------------------------
@@ -163,6 +164,9 @@ KEYMAP: tuple[Key, ...] = (
     K("graph_editor", "N", "Normalise", "Ctrl+N (normalize toggle)", "", shadow=True),
     K("graph_editor", "X", "Delete Key", "=", "Del", shadow=True),
     K("graph_editor", "Del", "Delete Key", "=", "Del", shadow=True),
+    # the Dope Sheet under the timeline ruler (A7): a selected pose key
+    K("timeline", "X", "Delete Pose Key", "=", "Del", shadow=True),
+    K("timeline", "Del", "Delete Pose Key", "=", "Del", shadow=True),
     K("graph_editor", "T", "Interpolation…", "=", "", status="planned", owner="Animation"),
     K("graph_editor", "V", "Handle Type…", "=", "", status="planned", owner="Animation"),
     # -- the 2D pattern window (Marvelous Designer artists know these jobs, Blender keys for them) ------------

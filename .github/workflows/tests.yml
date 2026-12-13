@@ -67,7 +67,9 @@ jobs:
           # packages/splatchar has its own char-* workflows, and nothing in src/orrunfx imports it yet
           # (drop that pattern once the app depends on the package, phase M2). experimental/ (Orrun Render)
           # likewise has its own renderer-* workflows and nothing imports it.
-          if [ -n "$files" ] && ! echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE|^packages/splatchar/|^\.github/workflows/char-|^experimental/|^\.github/workflows/renderer-)'; then
+          # Exception: the character solver and the Pose tool play keys through splatchar.rig (in-betweens kept
+          # inside the body's limits), so a rig change runs the app's tests too.
+          if [ -n "$files" ] && ! echo "$files" | grep -qE '^packages/splatchar/src/splatchar/rig/' && ! echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE|^packages/splatchar/|^\.github/workflows/char-|^experimental/|^\.github/workflows/renderer-)'; then
             echo "code=false" >> "$GITHUB_OUTPUT"; echo "::notice::Docs-only, character-only or experimental-only change: Orrun FX tests skipped."
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
@@ -78,7 +80,7 @@ jobs:
           shared='^pyproject\.toml$|^\.github/workflows/tests\.yml$|^tests/conftest\.py$|^tests/orrunfx_testing\.py$|^src/orrunfx/__init__\.py$'
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth)/' audio
-          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent)/|zozo' zozo
+          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent)/|zozo|^packages/splatchar/src/splatchar/rig/' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core)/|blender' blender
           grep -E '^(audio|zozo|blender)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@v4

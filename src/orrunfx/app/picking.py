@@ -77,6 +77,12 @@ def pick(scene, snapshot, o, d, hidden=()) -> str | None:
 
 def ray_triangles(o, d, points, tris) -> float | None:
     """Distance along a ray to the nearest triangle it meets (Moller-Trumbore, all triangles at once), or None."""
+    hit = ray_triangle_hit(o, d, points, tris)
+    return None if hit is None else hit[0]
+
+
+def ray_triangle_hit(o, d, points, tris) -> tuple[float, int] | None:
+    """(distance, triangle index) of the nearest triangle a ray meets, or None."""
     pts = np.asarray(points, np.float64)
     t = np.asarray(tris, np.int64).reshape(-1, 3)
     if not len(t):
@@ -97,4 +103,18 @@ def ray_triangles(o, d, points, tris) -> float | None:
     hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (dist > 1e-6)
     if not hit.any():
         return None
-    return float(dist[hit].min())
+    i = int(np.flatnonzero(hit)[np.argmin(dist[hit])])
+    return float(dist[i]), i
+
+
+def pick_shape(mesh, o, d, scene_hit: float | None = None) -> str | None:
+    """The node that made the displayed mesh where the ray first meets it (a field mesh's ``shape`` per
+    face), or None when the ray misses it, or meets a scene object (``scene_hit``, its distance) first."""
+    names = getattr(mesh, "tri_shape", None)
+    if mesh is None or names is None or not len(names) or len(names) != len(mesh.tris):
+        return None
+    hit = ray_triangle_hit(o, d, mesh.points, mesh.tris)
+    if hit is None or (scene_hit is not None and scene_hit < hit[0]):
+        return None
+    name = str(names[hit[1]])
+    return name if name and name != "bounds" else None

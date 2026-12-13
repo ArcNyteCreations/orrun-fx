@@ -56,18 +56,33 @@ class OrbitCamera:
         self.distance = 2.5
         self.fov = math.radians(40.0)
 
+    def _key(self) -> tuple:
+        return (self.yaw, self.pitch, self.distance, *np.asarray(self.target, float).tolist())
+
     def eye(self) -> np.ndarray:
+        key = self._key()
+        memo = self.__dict__.get("_eye")
+        if memo is not None and memo[0] == key:
+            return memo[1].copy()
         cp = math.cos(self.pitch)
         # view direction: positive pitch looks down at the scene from above
         d = np.array([cp * math.cos(self.yaw), cp * math.sin(self.yaw), -math.sin(self.pitch)])
-        return self.target - d * self.distance
+        e = self.target - d * self.distance
+        self._eye = (key, e.copy())
+        return e
 
     def basis(self):
+        # kept until the camera moves: drawing asks for it once per handle shape (hundreds on a posed body)
+        key = self._key()
+        memo = self.__dict__.get("_basis")
+        if memo is not None and memo[0] == key:
+            return tuple(v.copy() for v in memo[1])
         f = self.target - self.eye()
         f /= np.linalg.norm(f)
         r = np.cross(f, [0.0, 0.0, 1.0])
         r /= np.linalg.norm(r)
         u = np.cross(r, f)
+        self._basis = (key, (f.copy(), r.copy(), u.copy()))
         return f, r, u
 
     def project(self, p: np.ndarray, w: int, h: int):
@@ -113,12 +128,23 @@ class OrbitCamera:
 class ViewportControls:
     """Display toggles and camera views shared by the software and GPU viewports."""
 
-    TOOLS = ("select", "move", "add", "groom")
+    TOOLS = ("select", "move", "add", "groom", "field")
 
     def _init_controls(self) -> None:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
+        # on_pick_node(node): a click on the displayed mesh where a field node made it (its ``shape`` faces)
+        self.on_pick_node = None
+        # field modeling tools (F4): tool "field" with field_kind pull | bevel | slot | loopcut; the window gets
+        # on_field_drag(kind, data) while dragging (a live preview) and on_field_gesture(kind, data) on release
+        self.field_kind = "pull"
+        self.field_draw_shape = "box"  # the draw-cut tool's shape: box | circle | ngon | lasso
+        self.field_preview = None  # world points of the outline being drawn (a closed loop), or None
+        self.field_drag = None
+        # live dimensions: (text, (x, y) widget pixels) drawn beside the cursor while a field tool drags, or None
+        self.field_label = None
+        self.on_field_drag = self.on_field_gesture = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
@@ -173,12 +199,45 @@ class ViewportControls:
         self.shader_check = False  # a rack of library-material spheres in front of the scene (shader_check.py)
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
+        # the displayed field node traced live on the GPU (gl_field.LiveField), when it can be; picking uses it
+        self.overlay_field = None
+        self.live_fields = True  # View > Live Field View: off shows every field as its mesh
         self.overlay_templates: list = []
+        self._stream_poll = None  # QTimer while a huge cloud's streamed LOD builds (repaint when it is ready)
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
         self.on_handle = None  # set by the window: on_handle(gizmo, part, args, final)
         self.on_handle_cancel = None  # set by the window: the drag was cancelled (Esc / right-click)
         self._handle_drag = None  # (handles_view.Drag, last args, virtual mouse, last real mouse)
         self.setMouseTracking(True)  # hover lights up handle parts
+
+    def stream_overlay(self) -> str:
+        """Pick huge displayed or template clouds' points for the current camera (geo_overlay.refresh_stream,
+        gathered off the UI thread). While a build or a pick is pending, repaint on a timer until it lands;
+        builds of clouds no longer shown are cancelled. Returns ``pending`` or ``done``."""
+        from ..core import stream
+        from . import geo_overlay as O
+
+        shown = [m for m in (self.overlay_display, *self.overlay_templates) if m is not None]
+        streamed = [m for m in shown if m.stream is not None]
+        stream.keep_only([m.stream for m in streamed])
+        if not streamed and self._stream_poll is None:
+            return "done"
+        h = max(1, int(self.height() * self.devicePixelRatioF()))
+        eye = self.camera.eye()
+        states = [O.refresh_stream(m, eye, self.camera.fov, h) for m in streamed]
+        pending = "pending" in states
+        if pending and self._stream_poll is None:
+            from PySide6.QtCore import QTimer
+
+            self._stream_poll = QTimer(self)
+            self._stream_poll.setInterval(100)
+            self._stream_poll.timeout.connect(self.update)
+            self._stream_poll.start()
+        elif not pending and self._stream_poll is not None:
+            self._stream_poll.stop()
+            self._stream_poll.deleteLater()
+            self._stream_poll = None
+        return "pending" if pending else "done"
 
     SHADINGS = ("solid", "lit", "debug")
 
@@ -250,6 +309,10 @@ class ViewportControls:
     def characters(self) -> dict:
         snap = self.snapshot
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
+        live = getattr(self, "live_characters", None)  # the Pose tool's live flesh replaces the cooked frame
+        if live:  # only the mesh: a cooked entry keeps its surfels
+            chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
+                                 for n, c in live.items()}}
         return {n: c for n, c in chars.items() if n not in self.hidden}
 
     def update_compare_labels(self) -> None:
@@ -278,7 +341,7 @@ class ViewportControls:
                 n = sum(len(c["mesh"]["triangles"]) for c in chars.values() if c.get("mesh"))
                 texts.append(("pipe.poly", "POLY  ·  posed mesh", f"{n:,} triangles" if n else "no mesh yet"))
             else:
-                n = sum(len(c["surfels"]["centres"]) for c in chars.values() if c.get("surfels"))
+                n = sum(len(c["surfels"]) for c in chars.values() if c.get("surfels"))
                 texts.append(("pipe.splat", "SPLAT  ·  posed surfels",
                               f"{n:,} surfels" if n else "no surfels yet: a dim mesh stands in until the character core makes them"))
         for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
@@ -430,6 +493,12 @@ class ViewportControls:
             self.cloth_drag = self.cloth_stroke = None  # a right-click cancels a cloth drag or stroke
             self.update()
             return
+        if self.field_drag is not None and e.button() == Qt.RightButton:  # a right-click cancels a field tool
+            self.field_drag = None
+            if self.on_field_drag:
+                self.on_field_drag(None, None)
+            self.update()
+            return
         if getattr(self, "_grabbing", False):  # G: a left click places, any other button puts it back
             self.end_grab(keep=e.button() == Qt.LeftButton)
             return
@@ -473,6 +542,14 @@ class ViewportControls:
                 self.on_cloth_drag(hit, [[float(v) for v in q] for q in pts], [t - times[0] for t in times])
             if stroke is not None and len(stroke) >= 2 and self.on_cloth_stroke:
                 self.on_cloth_stroke(stroke)
+            return
+        if self.field_drag is not None:
+            if e.button() != Qt.LeftButton:
+                return
+            fd, self.field_drag = self.field_drag, None
+            self.update()
+            if self.on_field_gesture and (fd["kind"] == "plug" or fd["end"] is not None or abs(fd["amount"]) > 0):
+                self.on_field_gesture(fd["kind"], fd)
             return
         if self.groom_stroke is not None:
             if e.button() != Qt.LeftButton:
@@ -529,6 +606,9 @@ class ViewportControls:
                     and np.linalg.norm(hit["point"] - self.cloth_stroke[-1]["point"]) > self.camera.distance * 0.004):
                 self.cloth_stroke.append(hit)
                 self.update()
+            return
+        if self.field_drag is not None:
+            self._field_move(e)
             return
         if self.groom_stroke is not None:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
@@ -653,12 +733,46 @@ class ViewportControls:
                 self.on_cloth(hit)
             self.update()
             return
+        if self.tool == "field":  # a field modeling tool: start on the traced field's surface
+            from .gl_field import pick as pick_field
+
+            live = self.overlay_field
+            if live is None:
+                return
+            node, dist = pick_field(live, o, d)
+            if node is None:
+                return
+            self.field_drag = {"kind": self.field_kind, "node": live.node, "shape": node, "origin": list(map(float, o)),
+                               "direction": list(map(float, d)), "dist": dist, "press": (e.position().x(),
+                               e.position().y()), "end": None, "amount": 0.0}
+            if self.field_kind == "draw":  # draw on the face's plane: where the ray met it, square to it
+                at = np.asarray(o, float) + dist * np.asarray(d, float)
+                nrm = live.field.gradient(at[None])[0]
+                self.field_drag.update(plane=(at, nrm / max(np.linalg.norm(nrm), 1e-12)), points=[at.tolist()])
+            self.setFocus()
+            return
         if self.tool == "add":
             at = self.floor_point(e.position())
             if at is not None and self.on_add:
                 self.on_add(at)
             return
         name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        if self.tool == "select" and self.on_pick_node is not None:
+            from .picking import object_boxes, pick_shape, ray_obb
+
+            near = None
+            if name is not None:
+                near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
+                                                                                    self.hidden) if n == name), None)
+            if self.overlay_field is not None and self.live_fields:  # exact: the field itself, not its mesh
+                from .gl_field import pick as pick_field
+
+                node = pick_field(self.overlay_field, o, d, near)[0]
+            else:
+                node = pick_shape(self.overlay_display, o, d, near)
+            if node is not None:  # the field node that made the surface under the cursor
+                self.on_pick_node(node)
+                return
         if self.on_pick:
             self.on_pick(name)
         if self.tool == "move" and name is not None:
@@ -668,6 +782,75 @@ class ViewportControls:
             start = ray_plane_z(o, d, centre[2])
             self._tool_drag = (name, start, e.position())
             self.ghost = (name, np.zeros(3))
+
+    def paint_field_label(self, p) -> None:
+        """The live dimensions of a field tool drag (BoxCutter-style): a small glass tag beside the cursor."""
+        lab = self.field_label
+        if not lab or self.field_drag is None:
+            return
+        text, (x, y) = lab
+        from PySide6.QtGui import QFont, QFontMetricsF
+
+        f = QFont(self.font())
+        f.setFamilies([n.strip().strip("'\"") for n in TOKENS["font.mono"].split(",")])
+        f.setStyleHint(QFont.Monospace)
+        f.setPointSizeF(max(8.0, f.pointSizeF()))
+        p.setFont(f)
+        fm = QFontMetricsF(f)
+        lines = text.split("\n")
+        tw = max(fm.horizontalAdvance(t) for t in lines) + 12
+        th = fm.height() * len(lines) + 6
+        bx = min(max(4.0, x + 18), self.width() - tw - 4)
+        by = min(max(4.0, y + 14), self.height() - th - 4)
+        bg = QColor(TOKENS["bg.panel"])
+        bg.setAlpha(215)
+        p.setPen(QPen(QColor(TOKENS["border.strong"]), 1))
+        p.setBrush(QBrush(bg))
+        p.drawRect(QRectF(bx, by, tw, th))
+        p.setPen(QColor(TOKENS["text"]))
+        for i, t in enumerate(lines):
+            p.drawText(QRectF(bx + 6, by + 3 + i * fm.height(), tw, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, t)
+
+    def _field_move(self, e):
+        """A field tool drag: pull and bevel read how far the mouse went (metres at the surface's depth; up
+        pulls out, Shift for a tenth), slot and loop cut follow the ray to where the stroke ends."""
+        fd = self.field_drag
+        x0, y0 = fd["press"]
+        dx, dy = e.position().x() - x0, e.position().y() - y0
+        unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.height())
+        fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
+        fd["cursor"] = (e.position().x(), e.position().y())
+        if fd["kind"] == "panel":  # a panel line: the stroke's rays, one every few pixels
+            rays = fd.setdefault("rays", [[fd["origin"], fd["direction"]]])
+            last = fd.setdefault("last_px", fd["press"])
+            if math.hypot(e.position().x() - last[0], e.position().y() - last[1]) >= 12:
+                o, d = self._ray(e.position())
+                rays.append([list(map(float, o)), list(map(float, d))])
+                fd["last_px"] = (e.position().x(), e.position().y())
+                fd["end"] = rays[-1]
+        elif fd["kind"] == "draw":
+            at, nrm = fd["plane"]
+            o, d = self._ray(e.position())
+            den = float(np.dot(d, nrm))
+            if abs(den) < 1e-9:
+                return
+            p = np.asarray(o, float) + float(np.dot(at - o, nrm)) / den * np.asarray(d, float)
+            if self.field_draw_shape == "lasso":
+                if np.linalg.norm(p - fd["points"][-1]) > unit * 4:
+                    fd["points"].append(p.tolist())
+            else:
+                fd["points"] = [fd["points"][0], p.tolist()]
+            fd["end"] = fd["points"][-1]
+        elif fd["kind"] == "pull":
+            fd["amount"] = -dy * unit * fine
+        elif fd["kind"] in ("bevel", "edgebevel"):
+            fd["amount"] = math.hypot(dx, dy) * unit * 0.5 * fine
+        else:
+            o, d = self._ray(e.position())
+            fd["end"] = (list(map(float, o)), list(map(float, d)))
+        if self.on_field_drag:
+            self.on_field_drag(fd["kind"], fd)
+        self.update()
 
     def eventFilter(self, obj, e):
         from PySide6.QtCore import QEvent
@@ -946,6 +1129,7 @@ class Viewport(ViewportControls, QWidget):
             self._draw_overlay(p, w, h)
             self._draw_axes(p, h)
             p.restore()
+        self.paint_field_label(p)
         p.end()
 
     def _segments(self, p, pts: np.ndarray, w, h, colour: QColor, width: float) -> None:
@@ -963,6 +1147,7 @@ class Viewport(ViewportControls, QWidget):
     def _draw_overlay(self, p, w, h) -> None:
         from . import geo_overlay as O
 
+        self.stream_overlay()  # huge clouds: this camera's points from their streamed LOD
         cross = max(self.camera.distance * 0.012, 1e-4)
         tc = QColor(TOKENS["geo.template"])
         tc.setAlphaF(0.45)
@@ -1090,7 +1275,7 @@ class Viewport(ViewportControls, QWidget):
                 for t, s_, d in zip(tris[front], shade, depth, strict=True):
                     items.append((d, 2, (xy[t], s_, name == self.selected)))
             if "surfels" in what and c.get("surfels"):
-                sf = c["surfels"]
+                sf = CV.surfel_arrays(c["surfels"])
                 xy, z = self.camera.project(sf["centres"], w, h)
                 lit = self.solid_shade(sf["normals"], 0.45, 1.0)
                 for i in range(len(xy)):

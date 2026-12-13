@@ -13,16 +13,17 @@ import math
 import numpy as np
 
 from ..scene.scene import RigidBox
-from . import native
+from . import native, rows, spill
 from . import params as P
-from .geometry import CLASSES, Geometry, GeometryError, pattern_mask
+from .geometry import CLASSES, MAX_SPILL_ELEMENTS, Geometry, GeometryError, _check_size, pattern_mask
 from .nodegraph import Bundle, GraphError, Socket, node
 from .params import ParamSpec
 
 GEO_IN = Socket("geometry", "geometry")
 GEO_OUT = Socket("geometry", "geometry")
 MAX_COPIES = 20_000  # rigid boxes one Copy to Points may make
-MAX_SCATTER = 5_000_000
+MAX_SCATTER = 5_000_000  # Scatter version 1
+SCATTER_BLOCK = 1 << 16  # Scatter version 2: points per random stream (seed, block number); never change it
 
 _V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
 _ELEM = ParamSpec("Element", choices=("point", "prim"), help="Points or primitives (faces and lines)")
@@ -205,7 +206,7 @@ def _attribute_create(ctx, inputs, p):
         a[...] = value
     else:
         mask = g.select(cls, p["group"])
-        a[mask] = value
+        rows.fill(a, mask, value)
         if not existed and typ == "float" and name in ("pscale", "density") and not mask.all():
             a[~mask] = 1.0 if name == "pscale" else 1000.0  # sensible values outside the group
     return {"geometry": g}
@@ -228,18 +229,30 @@ def _attribute_randomize(ctx, inputs, p):
     mask = g.select(cls, p["group"])
     idx = np.nonzero(mask)[0]
     lo, hi = np.asarray(p["min"])[:size], np.asarray(p["max"])[:size]
-    u = _hash_uniform(idx, p["seed"], size)
     a = g.add_attrib(cls, name, "float", size) if not g.has_attrib(cls, name) else g.attrib(cls, name)
     info = next(i for i in g.attrib_info(cls) if i.name == name)
     if (info.type, info.size) != ("float", size):
         raise GraphError(f"node {ctx.node_id!r}: {name!r} is {info.type}[{info.size}], not {p['type']}")
-    vals = lo + u * (hi - lo)
-    a[idx if len(idx) < len(mask) else slice(None)] = vals[:, 0] if size == 1 else vals
+    full = len(idx) == len(mask)
+
+    def part(s: int, e: int) -> None:  # span by span across threads (core/rows.py); same numbers as one piece
+        vals = lo + _hash_rows(idx[s:e], p["seed"], size) * (hi - lo)
+        a[slice(s, e) if full else idx[s:e]] = vals[:, 0] if size == 1 else vals
+
+    rows.run(part, len(idx))
     return {"geometry": g}
 
 
 def _hash_uniform(idx: np.ndarray, seed: int, size: int) -> np.ndarray:
-    """Uniform [0, 1) numbers keyed by (seed, element number, component): stable and machine independent."""
+    """Uniform [0, 1) numbers keyed by (seed, element number, component): stable and machine independent.
+    Huge inputs are hashed span by span across threads (core/rows.py)."""
+    idx = np.asarray(idx)
+    out = spill.empty((len(idx), size))
+    rows.run(lambda s, e: out.__setitem__(slice(s, e), _hash_rows(idx[s:e], seed, size)), len(idx))
+    return out
+
+
+def _hash_rows(idx: np.ndarray, seed: int, size: int) -> np.ndarray:
     with np.errstate(over="ignore"):  # wrapping uint64 arithmetic is the point (splitmix64)
         x = (idx.astype(np.uint64)[:, None] * np.uint64(size) + np.arange(size, dtype=np.uint64)[None, :])
         x = x ^ np.uint64((int(seed) * 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF)
@@ -286,8 +299,18 @@ def _attribute_promote(ctx, inputs, p):
     a = g.attrib(src, name)
     if a.dtype == object and p["method"] not in ("first",):
         raise GraphError(f"node {ctx.node_id!r}: a string attribute can only be promoted with method 'first'")
+    n_dst, big = g.count(dst), max(len(a), len(g.vertex_point)) >= rows.MIN_ROWS
     if src == "detail":
-        out = np.repeat(a[:1], g.count(dst), axis=0)
+        if n_dst >= rows.MIN_ROWS and a.dtype != object:  # span by span into a (maybe spilled) output
+            out = spill.empty((n_dst, *a.shape[1:]), a.dtype)
+            rows.run(lambda s, e: out.__setitem__(slice(s, e), a[0]), n_dst)
+        else:
+            out = np.repeat(a[:1], n_dst, axis=0)
+    elif big and (src, dst) == ("point", "prim"):  # each prim reduces its own vertices: prims split into spans across threads
+        out = _promote_to_prims(g, a, p["method"])
+    elif big:  # to a point or to detail: one pass over the elements, span after span (same order, same bits)
+        out = _reduce_spans(a, p["method"], g.vertex_point if dst == "point" else None, n_dst,
+                            g.vertex_prim if dst == "point" else None)
     elif dst == "detail":
         out = _reduce(a, p["method"], np.zeros(len(a), dtype=np.int64), 1)
     else:
@@ -300,6 +323,73 @@ def _attribute_promote(ctx, inputs, p):
     if not p["keep"] and (src, name) != ("point", "P"):
         g.remove_attrib(src, name)
     return {"geometry": g}
+
+
+def _promoted_dtype(dtype: np.dtype, method: str) -> np.dtype:
+    """The dtype _reduce gives for values of ``dtype``."""
+    if dtype == object:
+        return np.dtype(object)
+    return dtype if np.issubdtype(dtype, np.integer) and method != "average" else np.dtype(np.float64)
+
+
+def _promote_to_prims(g: Geometry, a: np.ndarray, method: str) -> np.ndarray:
+    """Point values reduced to prims (huge geometry): a span of prims owns a contiguous run of vertices, so each
+    span is one _reduce of its own; spans run across threads into a (maybe spilled) output. Same bits."""
+    n, start, vpt = g.count("prim"), g.prim_start, g.vertex_point
+    out = spill.empty((n, *a.shape[1:]), _promoted_dtype(a.dtype, method))
+    if a.dtype == object:
+        out[:] = ""
+
+    def part(s: int, e: int) -> None:
+        vs, ve = int(start[s]), int(start[e])
+        owner = np.repeat(np.arange(e - s, dtype=np.int64), np.diff(start[s:e + 1]))
+        out[s:e] = _reduce(a[vpt[vs:ve]], method, owner, e - s)
+
+    rows.run(part, n)
+    return out
+
+
+def _reduce_spans(a: np.ndarray, method: str, owner: np.ndarray | None, n: int, src_of=None) -> np.ndarray:
+    """_reduce of ``a`` (or of ``a[src_of()]``, element by element) for huge geometry, without the gathered
+    values or a whole-length owner array in RAM. ``owner`` None means every element goes to row 0 (detail).
+    Elements are folded span after span in element order, so sums give the same bits as _reduce."""
+    src = None if src_of is None else src_of()  # element -> row of a (vertex -> prim)
+    m = len(a) if src is None else len(src)
+    shape, dt = (n, *a.shape[1:]), _promoted_dtype(a.dtype, method)
+    if a.dtype == object or method not in ("average", "sum", "min", "max"):  # "first"
+        first = native.segment_first(owner, n) if owner is not None else np.array([0 if m else -1])
+        ok = first >= 0
+        rows_ = first[ok] if src is None else src[first[ok]]
+        if a.dtype == object:
+            out = np.empty(n, dtype=object)
+            out[:] = ""
+            out[ok] = a[rows_]
+            return out
+        out = spill.zeros(shape)
+        out[ok] = a[rows_].astype(np.float64)
+        return _cast(out, dt)
+    out = spill.empty(shape)
+    out[...] = 0.0 if method in ("average", "sum") else (np.inf if method == "min" else -np.inf)
+    op = "sum" if method == "average" else method
+    for s, e in rows.spans(m):  # in order, on this thread: the fold order is the element order
+        vals = a[s:e] if src is None else a[src[s:e]]
+        own = np.zeros(e - s, dtype=np.int64) if owner is None else owner[s:e]
+        native.segment_reduce_into(out, vals, own, op)
+    if method == "average":
+        cnt = np.array([m], dtype=float) if owner is None else np.bincount(owner, minlength=n).astype(float)
+        out /= np.maximum(cnt, 1).reshape(-1, *([1] * (a.ndim - 1)))
+    elif method in ("min", "max"):
+        rows.run(lambda s, e: out[s:e].__setitem__(~np.isfinite(out[s:e]), 0.0), n)
+    return _cast(out, dt)
+
+
+def _cast(a: np.ndarray, dt: np.dtype) -> np.ndarray:
+    """``a.astype(dt)``, span by span into a (maybe spilled) output."""
+    if a.dtype == dt:
+        return a
+    out = spill.empty(a.shape, dt)
+    rows.run(lambda s, e: out.__setitem__(slice(s, e), a[s:e].astype(dt)), len(a))
+    return out
 
 
 def _reduce(values: np.ndarray, method: str, owner: np.ndarray, n: int) -> np.ndarray:
@@ -356,12 +446,25 @@ def _group_create(ctx, inputs, p):
     if mode == "all":
         m = np.ones(n, dtype=bool)
     elif mode == "bounding box":
-        pts = _element_positions(g, cls)
-        m = np.all((pts >= np.asarray(p["lo"])) & (pts <= np.asarray(p["hi"])), axis=1)
+        lo, hi = np.asarray(p["lo"]), np.asarray(p["hi"])
+        if cls == "prim":
+            pts = _element_positions(g, cls)
+            m = np.all((pts >= lo) & (pts <= hi), axis=1)
+        else:  # points and vertices span by span across threads (core/rows.py): small temporaries
+            P, vp = g.P, (g.vertex_point if cls == "vertex" else None)
+            m = np.empty(n, dtype=bool)
+
+            def part(s: int, e: int) -> None:
+                q = P[s:e] if vp is None else P[vp[s:e]]
+                m[s:e] = np.all((q >= lo) & (q <= hi), axis=1)
+
+            rows.run(part, n)
     elif mode == "numbers":
         m = pattern_mask(p["numbers"], n)
     elif mode == "random":
-        m = _hash_uniform(np.arange(n), p["seed"], 1)[:, 0] < p["fraction"]
+        m = np.empty(n, dtype=bool)
+        rows.run(lambda s, e: m.__setitem__(slice(s, e), _hash_rows(np.arange(s, e), p["seed"], 1)[:, 0]
+                                            < p["fraction"]), n)
     else:
         a = g.attrib(cls, p["attribute"])
         if a.dtype == object:
@@ -381,10 +484,38 @@ def _element_positions(g: Geometry, cls: str) -> np.ndarray:
         return g.P
     if cls == "vertex":
         return g.P[g.vertex_point]
-    sizes = np.diff(g.prim_start)
-    out = np.zeros((g.count("prim"), 3))
-    np.add.at(out, g.vertex_prim(), g.P[g.vertex_point])
-    return out / np.maximum(sizes, 1)[:, None]
+    n = g.count("prim")
+    if n < rows.MIN_ROWS:
+        sizes = np.diff(g.prim_start)
+        out = np.zeros((n, 3))
+        np.add.at(out, g.vertex_prim(), g.P[g.vertex_point])
+        return out / np.maximum(sizes, 1)[:, None]
+    return prim_centres(g)
+
+
+def prim_centres(g: Geometry) -> np.ndarray:
+    """The average corner position of every prim (0 for a prim with no corners), prims split into spans
+    across threads. Corner k of every prim is added in turn, from 0, so the sums are the same bits as
+    np.add.at over the vertices in order, and the division is the same."""
+    n, start, P, vpt = g.count("prim"), g.prim_start, g.P, g.vertex_point
+    out = spill.empty((n, 3))
+
+    def part(s: int, e: int) -> None:
+        st = start[s:e]
+        sizes = start[s + 1:e + 1] - st
+        acc = np.zeros((e - s, 3))
+        if e > s and sizes.max() > 64:  # long prims (curves): np.add.at over the span's vertices, same order
+            vs, ve = int(start[s]), int(start[e])
+            np.add.at(acc, np.repeat(np.arange(e - s), sizes), P[vpt[vs:ve]])
+            out[s:e] = acc / np.maximum(sizes, 1)[:, None]
+            return
+        for k in range(int(sizes.max()) if e > s else 0):
+            sel = np.flatnonzero(sizes > k)
+            acc[sel] += P[vpt[st[sel] + k]]
+        out[s:e] = acc / np.maximum(sizes, 1)[:, None]
+
+    rows.run(part, n)
+    return out
 
 
 @node("blast", "Blast", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
@@ -482,6 +613,72 @@ def _scatter(ctx, inputs, p):
     return {"geometry": out}
 
 
+def _upgrade_scatter_v1(p: dict) -> dict:
+    return dict(p)  # same parameters; version 2 draws different (but as evenly spread) random points
+
+
+@node("scatter", "Scatter", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT], version=2,
+      upgrade=_upgrade_scatter_v1,
+      params={"count": ParamSpec("Count", "", 0, MAX_SPILL_ELEMENTS, 0, 10_000, 1, 0, integer=True, help="Points to make"),
+              "seed": _SEED, "group": ParamSpec("Prim group", text=True, max_len=512,
+                                                help="Only scatter on these faces; empty for all")},
+      defaults={"count": 100, "seed": 0, "group": ""})
+def _scatter_v2(ctx, inputs, p):
+    """Random points on the faces, evenly spread by area. Each point records the face it came from
+    (sourceprim) and the face's normal (N). Makes billions of points across threads; an output bigger than
+    RAM goes to disk. The points depend only on the seed and the faces, never on the thread count."""
+    g = _need(inputs, ctx)
+    tris, owner = g.triangles()
+    keep = g.select("prim", p["group"])[owner] if len(owner) else np.zeros(0, dtype=bool)
+    if not keep.all():
+        tris, owner = tris[keep], owner[keep]
+    n, t = _int(p["count"]), len(tris)
+    if not t:
+        if n:
+            raise GraphError(f"node {ctx.node_id!r}: nothing to scatter on (no closed faces in the input)")
+        return {"geometry": Geometry()}
+    P = g.P
+
+    def corners(ix):
+        return P[tris[ix, 0]], P[tris[ix, 1]], P[tris[ix, 2]]
+
+    area = spill.empty(t)
+
+    def part_area(s: int, e: int) -> None:
+        a, b, c = corners(slice(s, e))
+        area[s:e] = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
+
+    rows.run(part_area, t)
+    cdf = np.cumsum(area, out=area)  # in place: running area, in triangle order
+    total = float(cdf[-1])
+    if not total > 0:
+        raise GraphError(f"node {ctx.node_id!r}: the faces have no area")
+    _check_size(n, MAX_SPILL_ELEMENTS)
+    pts, nrm, src = spill.empty((n, 3)), spill.empty((n, 3)), spill.empty(n, np.int64)
+
+    def part(s: int, e: int) -> None:  # s is a multiple of SCATTER_BLOCK: blocks never straddle spans
+        for b0 in range(s, e, SCATTER_BLOCK):
+            b1 = min(b0 + SCATTER_BLOCK, e)
+            rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([int(p["seed"]), b0 // SCATTER_BLOCK])))
+            m = b1 - b0
+            pick = np.minimum(np.searchsorted(cdf, rng.random(m) * total, side="right"), t - 1)
+            r1, r2 = rng.random(m), rng.random(m)
+            a, b, c = corners(pick)
+            sq = np.sqrt(r1)
+            pts[b0:b1] = (1 - sq)[:, None] * a + (sq * (1 - r2))[:, None] * b + (sq * r2)[:, None] * c
+            cross = np.cross(b - a, c - a)
+            ln = np.linalg.norm(cross, axis=1, keepdims=True)
+            nrm[b0:b1] = cross / np.where(ln > 0, ln, 1)
+            src[b0:b1] = owner[pick]
+
+    rows.run(part, n, span=max(1, rows.SPAN // SCATTER_BLOCK) * SCATTER_BLOCK)
+    out = Geometry()
+    out.attribs["point"]["P"] = pts
+    out.attribs["point"]["N"] = nrm
+    out.attribs["point"]["sourceprim"] = src
+    return {"geometry": out}
+
+
 # -- back to objects ------------------------------------------------------------------------------------
 @node("copy_to_points", "Copy to Points", "attribute", "geometry", inputs=[GEO_IN], outputs=[Socket("objects", "objects")],
       params={"half_extents": ParamSpec("Half size", "m", 0.005, 50.0, 0.01, 0.5, 0.005, vector=True,
@@ -504,7 +701,7 @@ def _copy_to_points(ctx, inputs, p):
     def attr(name, size):
         if not g.has_attrib("point", name):
             return None
-        a = g.attrib("point", name)
+        a = g.read("point", name)  # read, not take: the input is shared with other nodes
         if a.dtype == object or (a.ndim == 1) != (size == 1) or (size > 1 and a.shape[1] != size):
             raise GraphError(f"node {ctx.node_id!r}: point attribute {name!r} should be a "
                              f"{'number' if size == 1 else 'vector'}")
@@ -516,8 +713,8 @@ def _copy_to_points(ctx, inputs, p):
             he *= a[:, None] if size == 1 else a
     dens = attr("density", 1)
     vel = attr("v", 3)
-    names = g.attrib("point", "name")[idx] if g.has_attrib("point", "name") else None
-    sounds = g.attrib("point", "sound_material")[idx] if g.has_attrib("point", "sound_material") else None
+    names = g.read("point", "name")[idx] if g.has_attrib("point", "name") else None
+    sounds = g.read("point", "sound_material")[idx] if g.has_attrib("point", "sound_material") else None
     he = np.clip(np.abs(he), 0.005, 50.0)
     boxes, seen, makers = [], set(), []
     spec = P.SPECS["rigid_box"]

@@ -128,6 +128,20 @@ class FluidBlock:
     viscosity: float = 0.01
     velocity: Vec3 = (0.0, 0.0, 0.0)  # initial velocity of every particle (fluid in a moving vessel)
     solver: str = "fluid"
+    # liquid that enters later (melted metal from a Field Melt node): rows (time s, x, y, z, mass kg); each row
+    # becomes as many particles as its mass makes, from that time on (a block smaller than a particle + rows =
+    # an emitter only). Added with a default (no rows), so older files load unchanged.
+    emit: tuple = ()
+    # hot liquid that cools and hardens (FS3, solvers/sph_fluid.py): a structural material that melts ("none" = the
+    # liquid never freezes) and its start temperature [K] (0 = no heat); heat leaves through the free surface to
+    # air at ambient [K] by convection [W/(m^2 K)] and radiation (emissivity), and by contact [W/(m^2 K)] into
+    # the tank walls and floor (at ambient). Added with defaults (no heat), so older files load unchanged.
+    material: str = "none"
+    temperature: float = 0.0
+    ambient: float = 293.15
+    convection: float = 10.0
+    emissivity: float = 0.3
+    contact: float = 2000.0
 
 
 @dataclass
@@ -507,6 +521,16 @@ class Character:
     "background" fewer substeps, "crowd" the skinned field without dynamics, "far" plain skinning. ``flesh`` overrides single solver settings (see
     char_flesh_settings). ``position`` moves the whole character. ``output`` picks the final look,
     the posed mesh or the posed surfels; both stay available. One way: other objects do not push it.
+    ``blend`` is how poses go between keys: "limits" (format 3 on: every key is a whole pose, a joint a key
+    leaves out is at rest; in the joints' degrees of freedom, kept inside the body's limits), "channels"
+    (format 4 on: each joint goes between the keys that name it, so one limb's keys can be retimed on their
+    own; a "limits" character turns into one losslessly, every key naming every joint, the first time a
+    limb's keys are edited alone), or "euler" (each Euler angle on its own, scenes before format 3; an
+    in-between can leave the limits).
+    ``muscles`` are hand-keyed muscle channels: ``{muscle: [[time s, activation 0..1, interpolation], ...]}``
+    (core/animation.py keys, in seconds). ``activation`` is where the muscles' effort comes from: "keys"
+    (only the keyed channels, the rest relaxed) or "motion" (anatomical rig A3 works it out from the motion,
+    the keyed channels hold their values and the rest make up the difference).
     """
 
     name: str
@@ -516,8 +540,16 @@ class Character:
     flesh: dict[str, Any] = field(default_factory=dict)
     position: Vec3 = (0.0, 0.0, 0.0)
     output: str = "mesh"  # the final look: "mesh" (Cycles, Substance, cloth) or "surfels" (splat renderer)
+    # in-betweens: "limits" (whole poses: a joint a key leaves out is at rest), "channels" (per joint, format 4: a
+    # character turns to it, losslessly, the first time one limb's keys are edited on their own) or "euler"
+    blend: str = "limits"
+    muscles: dict[str, list[list]] = field(default_factory=dict)  # hand-keyed activation channels (seconds)
+    activation: str = "keys"  # "keys" (only the keyed channels) or "motion" (A3 from the motion, keys kept)
     solver: str = "character"
 
+
+POSE_BLENDS = ("channels", "limits", "euler")
+ACTIVATION_SOURCES = ("keys", "motion")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
 
@@ -943,4 +975,12 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         keys.append(k)
     d["keys"] = keys
     d["flesh"] = dict(d.get("flesh", {}))
+    if d.get("blend", "limits") not in POSE_BLENDS:
+        raise ValueError(f"character blend must be one of {POSE_BLENDS}, got {d['blend']!r}")
+    if d.get("activation", "keys") not in ACTIVATION_SOURCES:
+        raise ValueError(f"character activation must be one of {ACTIVATION_SOURCES}, got {d['activation']!r}")
+    if "muscles" in d:
+        from ..core.animation import check_keys
+
+        d["muscles"] = {str(m): check_keys(k) for m, k in dict(d["muscles"]).items()}
     return Character(**d)
