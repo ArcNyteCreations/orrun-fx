@@ -245,6 +245,25 @@ def test_gpu_field_matches_cpu_field():
     assert np.mean(np.abs(a - b) > 0.05) < 0.01  # same picture up to float32 edge pixels
 
 
+def test_gpu_field_runs_profiles_and_grooves():
+    """Extruded (concave) and revolved profiles and a groove compile to the GPU program and match the CPU."""
+    from splatchar.model.gpu import GpuField
+
+    r = Recipe()
+    lasso = [[0.0, 0.0], [0.12, 0.0], [0.12, 0.05], [0.05, 0.05], [0.05, 0.1], [0.0, 0.1]]  # an L
+    r.add("ell", {"kind": "profile", "points": lasso, "depth": 0.03, "round": 0.003,
+                  "transform": {"translate": [-0.05, -0.05, 0.0], "rotate": [0, 0, 15]}})
+    r.add("vase", {"kind": "profile", "mode": "revolve", "points": [[0.0, 0.0], [0.04, 0.0], [0.03, 0.06],
+                                                                    [0.0, 0.06]],
+                   "transform": {"translate": [0.1, 0.05, 0.0]}})
+    r.add("u", {"kind": "union", "children": ["ell", "vase"], "blend": "round", "radius": 0.005})
+    r.add("guide", {"kind": "halfspace", "normal": [1, 0, 0], "offset": 0.02})
+    r.add("g", {"kind": "groove", "children": ["u", "guide"], "depth": 0.004, "width": 0.002}, make_root=True)
+    p = np.random.default_rng(1).uniform(-0.15, 0.2, (3000, 3)) * [1, 1, 0.5]
+    cpu = np.concatenate([r.distance(p[i : i + 200]) for i in range(0, len(p), 200)])
+    assert np.abs(GpuField(r, "cpu").distance(p) - cpu).max() < 1e-5
+
+
 def _top_px(r, x, y, size=256):
     from splatchar.model import view
 

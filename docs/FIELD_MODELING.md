@@ -209,7 +209,9 @@ live number, so there is nothing to repair. The scope:
 - **Live dimensions** (built): every tool drag shows a small tag beside the cursor (and the status bar): the
   cut's size and depth, pull distance, bevel radius, and slot, loop cut and panel line length measured on the
   surface.
-- Still to build: tracing Field Outline n-gons and lassos (profile kind) and grooves on the GPU.
+- **GPU tracing of drawn outlines and panel lines** (built): the GPU program spells a 2D profile out edge by
+  edge (no vertex buffer; up to 2,000 points), extruded or revolved, and runs grooves, so Draw Cut n-gons,
+  lassos and panel lines stay in the live traced view instead of the preview mesh.
 - Gate (passes, tests/core/test_f4b_gate.py): a sci-fi panel in 12 steps and a gun receiver in 9, each meshed
   closed, in a timed scripted session, close to the step count of the same models made with BoxCutter.
 

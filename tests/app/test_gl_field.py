@@ -40,6 +40,38 @@ def test_the_packed_program_gives_the_recipes_distances_near_the_surface():
     assert GF.live_field("x", None) is None
 
 
+def drawn_engine() -> Engine:
+    """A lasso cut and an n-gon boss (Field Outline: the profile kind) and a panel line (Field Groove)."""
+    e = engine()
+    e.create_node("field_outline", "lasso", {"shape": "lasso", "size": [0.3, 0.2, 0.2], "center": [0.3, 0, 0.7],
+                                             "points": "[[-0.1, -0.08], [0.12, -0.05], [0.02, 0.0], [0.1, 0.09], "
+                                                       "[-0.08, 0.07]]"})
+    e.create_node("field_outline", "boss", {"shape": "ngon", "sides": 6, "size": [0.16, 0.16, 0.08],
+                                            "center": [-0.35, 0, 0.7], "corner_radius": 0.01})
+    e.create_node("field_boolean", "drawn", {"mode": "subtract"})
+    e.connect("cut", "field", "drawn", "a")
+    e.connect("lasso", "field", "drawn", "b")
+    e.create_node("field_boolean", "bossed", {"mode": "union"})
+    e.connect("drawn", "field", "bossed", "a")
+    e.connect("boss", "field", "bossed", "b")
+    e.create_node("field_box", "wall", {"size": [0.004, 2.0, 2.0], "center": [-0.1, 0, 0.5]})
+    e.create_node("field_groove", "panel", {"depth": 0.01, "width": 0.004})
+    e.connect("bossed", "field", "panel", "field")
+    e.connect("wall", "field", "panel", "guide")
+    return e
+
+
+def test_drawn_outlines_and_panel_lines_trace_on_the_gpu_too():
+    e = drawn_engine()
+    f = e.field("panel")
+    live = GF.live_field("panel", f)
+    assert live is not None
+    p = np.random.default_rng(2).uniform(live.lo, live.hi, (3000, 3))
+    r = f.recipe()  # in chunks of 200 points the recipe skips value culling: exact everywhere
+    d = np.concatenate([r.distance(p[i : i + 200]) for i in range(0, len(p), 200)])
+    np.testing.assert_allclose(GF.interpret(live.table, p), d, atol=1e-5)
+
+
 def test_recipes_the_gpu_cant_trace_yet_fall_back_to_the_mesh():
     e = engine()
     e.create_node("field_damage", "hits", {"edits": '[{"kind": "dent", "at": [0, 0, 0.7], "radius": 0.05, '
@@ -89,10 +121,11 @@ def _mask(img, bg) -> np.ndarray:
     return np.abs(_rgb(img) - bg).sum(axis=2) > 25
 
 
-def test_the_traced_field_covers_the_same_pixels_as_its_mesh(gl_app):
+@pytest.mark.parametrize("make,node", [(engine, "cut"), (drawn_engine, "panel")])
+def test_the_traced_field_covers_the_same_pixels_as_its_mesh(gl_app, make, node):
     from orrunfx.app.main_window import MainWindow
 
-    e = engine()
+    e = make()
     w = MainWindow(engine=e, end_frame=24)
     w.resize(1000, 700)
     w.show()
@@ -103,7 +136,7 @@ def test_the_traced_field_covers_the_same_pixels_as_its_mesh(gl_app):
         v.camera.frame(np.array([-0.7, -0.5, 0.2]), np.array([0.7, 0.5, 0.8]))
         gl_app.processEvents()
         bg = _rgb(v.grabFramebuffer())
-        w.toggle_flag("cut", "display")
+        w.toggle_flag(node, "display")
         end = time.time() + 60
         while w.viewport.overlay_field is None:
             assert time.time() < end

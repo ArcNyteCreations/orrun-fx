@@ -7,7 +7,7 @@ top, push or pop a point transform (transforms on operations, mirror, unrolled a
 Distances match ``Recipe.distance`` (float32 on the GPU); owner tracking and picking stay on the CPU.
 
 Supported: box, sphere, cylinder, torus, capsule, cone, union / intersect / subtract with every
-blend, shell, offset, mirror, array, radial, and transforms anywhere. Cages, profiles, groove and
+blend, shell, offset, mirror, array, radial, profiles, groove, and transforms anywhere. Cages and
 displace raise ``NotImplementedError`` so callers fall back to the CPU.
 """
 
@@ -26,10 +26,14 @@ STACK = 32
 vecS = wp.types.vector(length=STACK, dtype=wp.float32)
 vecP = wp.types.vector(length=8, dtype=wp.float32)
 
-OP_SHAPE, OP_BOOL, OP_SHELL, OP_OFFSET, OP_XPUSH, OP_XPOP, OP_MIRROR = range(7)
+OP_SHAPE, OP_BOOL, OP_SHELL, OP_OFFSET, OP_XPUSH, OP_XPOP, OP_MIRROR, OP_PSTART, OP_SEG, OP_PEND = range(10)
+# A 2D profile is spelled out edge by edge, so no vertex buffer is needed: PSTART pushes (squared distance, sign),
+# each SEG folds one polygon edge into them (b = 1: revolve, the 2D point is (|xy|, z)), PEND turns them into
+# the signed distance (extruded along z by depth p0 with rounding p1, or as is for a revolve).
 SHAPE_IDS = {"box": 0, "sphere": 1, "cylinder": 2, "torus": 3, "capsule": 4, "cone": 5, "halfspace": 6, "edge": 7}
 SHAPE_RIM = 8  # an edge node on a cylinder's rim
 BOOL_IDS = {"union": 0, "intersect": 1, "subtract": 2}
+BOOL_GROOVE = 3  # OP_BOOL kind: a channel of depth p0, half-width p1 cut into a along b's surface
 BLEND_IDS = {"sharp": 0, "smooth": 1, "round": 2, "chamfer": 3}
 
 
@@ -90,6 +94,9 @@ def _compile(r: Recipe, nid: str, prog: Program) -> None:
     n = r.nodes[nid]
     k = n["kind"]
     if k in SHAPES:
+        if k == "profile":
+            _compile_profile(n, prog)
+            return
         if k not in SHAPE_IDS:
             raise NotImplementedError(f"{k} is not on the GPU yet")
         if k == "edge":
@@ -103,7 +110,12 @@ def _compile(r: Recipe, nid: str, prog: Program) -> None:
     x = _xform(n.get("transform"))
     if x:
         prog.emit(OP_XPUSH, 0, 0, (), x[0], x[1], x[2], xpush=1)
-    if k in BOOLEANS:
+    if k == "groove":
+        base, guide = n["children"]
+        _compile(r, base, prog)
+        _compile(r, guide, prog)
+        prog.emit(OP_BOOL, BOOL_GROOVE, 0, (float(n["depth"]), float(n["width"])), push=-1)
+    elif k in BOOLEANS:
         ch = n["children"]
         blend = BLEND_IDS[n.get("blend", "sharp")]
         r_ = float(n.get("radius", 0.0))
@@ -139,6 +151,28 @@ def _compile(r: Recipe, nid: str, prog: Program) -> None:
                 prog.emit(OP_BOOL, 0, 0, (0.0,), push=-1)
     else:
         raise NotImplementedError(f"{k} is not on the GPU yet")
+    if x:
+        prog.emit(OP_XPOP, xpush=-1)
+
+
+MAX_PROFILE = 2000  # polygon points spelled out as instructions; longer outlines stay on the CPU
+
+
+def _compile_profile(n: dict, prog: Program) -> None:
+    v = np.asarray(n["points"], np.float64)
+    if len(v) > MAX_PROFILE:
+        raise NotImplementedError("profile too long for the GPU program")
+    revolve = n.get("mode", "extrude") == "revolve"
+    x = _xform(n.get("transform"))
+    if x:
+        prog.emit(OP_XPUSH, 0, 0, (), x[0], x[1], x[2], xpush=1)
+    d0 = float(np.ptp(v, axis=0).max()) * 4.0 + 1.0  # farther than any edge: the first SEG replaces it
+    prog.emit(OP_PSTART, 0, int(revolve), (d0 * d0,), push=2)
+    for i in range(len(v)):
+        a, b = v[i], v[i - 1]
+        prog.emit(OP_SEG, 0, int(revolve), (a[0], a[1], b[0], b[1]))
+    prog.emit(OP_PEND, 0, int(revolve), (0.0 if revolve else float(n["depth"]), float(n.get("round", 0.0))),
+              push=-1)
     if x:
         prog.emit(OP_XPOP, xpush=-1)
 
@@ -320,7 +354,10 @@ def field(
             st[sp] = _shape(c[1], q, params[i]) * scale[i]
             sp += 1
         elif op == 1:  # boolean of the top two
-            st[sp - 2] = _bool(c[1], c[2], st[sp - 2], st[sp - 1], params[i][0])
+            if c[1] == 3:  # groove
+                st[sp - 2] = wp.max(st[sp - 2], wp.min(st[sp - 2] + params[i][0], params[i][1] - wp.abs(st[sp - 1])))
+            else:
+                st[sp - 2] = _bool(c[1], c[2], st[sp - 2], st[sp - 1], params[i][0])
             sp -= 1
         elif op == 2:  # shell
             st[sp - 1] = wp.abs(st[sp - 1]) - params[i][0]
@@ -337,6 +374,41 @@ def field(
             fp -= 1
             p = wp.vec3(px[fp], py[fp], pz[fp])
             st[sp - 1] = st[sp - 1] * ps[fp]
+        elif op == 7:  # profile start: (squared distance, sign)
+            st[sp] = params[i][0]
+            st[sp + 1] = 1.0
+            sp += 2
+        elif op == 8:  # one profile edge a -> b
+            qx = p[0]
+            qy = p[1]
+            if c[2] == 1:
+                qx = wp.sqrt(p[0] * p[0] + p[1] * p[1])
+                qy = p[2]
+            ax = params[i][0]
+            ay = params[i][1]
+            ex = params[i][2] - ax
+            ey = params[i][3] - ay
+            wx = qx - ax
+            wy = qy - ay
+            tt = wp.clamp((wx * ex + wy * ey) / wp.max(ex * ex + ey * ey, 1.0e-30), 0.0, 1.0)
+            bx = wx - tt * ex
+            by = wy - tt * ey
+            st[sp - 2] = wp.min(st[sp - 2], bx * bx + by * by)
+            c1 = qy >= ay
+            c2 = qy < params[i][3]
+            c3 = ex * wy > ey * wx
+            if (c1 and c2 and c3) or ((not c1) and (not c2) and (not c3)):
+                st[sp - 1] = -st[sp - 1]
+        elif op == 9:  # profile end
+            d2 = st[sp - 1] * wp.sqrt(st[sp - 2])
+            if c[2] == 0:
+                rr = params[i][1]
+                w0 = d2 + rr
+                w1 = wp.abs(p[2]) - (0.5 * params[i][0] - rr)
+                d2 = wp.min(wp.max(w0, w1), 0.0) + wp.sqrt(wp.max(w0, 0.0) * wp.max(w0, 0.0)
+                                                         + wp.max(w1, 0.0) * wp.max(w1, 0.0)) - rr
+            st[sp - 2] = d2
+            sp -= 1
         else:  # mirror
             px[fp] = p[0]
             py[fp] = p[1]

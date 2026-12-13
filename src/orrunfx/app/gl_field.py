@@ -10,7 +10,7 @@ depth buffer as every mesh, grid line and handle.
 
 Editing a field never compiles a shader: a new recipe is a new texture (a few kilobytes), so dragging a handle
 redraws the exact surface every frame instead of re-meshing. Recipes the stack program can't express yet
-(cages, profiles, damage, displacement) return None from ``pack`` and the window shows the mesh as before.
+(cages, damage, displacement) return None from ``pack`` and the window shows the mesh as before.
 """
 
 from __future__ import annotations
@@ -63,7 +63,8 @@ def interpret(table: np.ndarray, p: np.ndarray) -> np.ndarray:
                 st.append(_shape_np(a, R.T @ (q - t) / s, prm) * s)
             elif op == 1:
                 bb = st.pop()
-                st[-1] = _bool_np(a, b, st[-1], bb, prm[0])
+                st[-1] = (max(st[-1], min(st[-1] + prm[0], prm[1] - abs(bb))) if a == 3
+                          else _bool_np(a, b, st[-1], bb, prm[0]))
             elif op == 2:
                 st[-1] = abs(st[-1]) - prm[0]
             elif op == 3:
@@ -74,6 +75,23 @@ def interpret(table: np.ndarray, p: np.ndarray) -> np.ndarray:
             elif op == 5:
                 q, s0 = frames.pop()
                 st[-1] *= s0
+            elif op == 7:
+                st += [prm[0], 1.0]
+            elif op == 8:
+                qq = np.array([np.hypot(q[0], q[1]), q[2]]) if b == 1 else q[:2]
+                e, w = prm[2:4] - prm[0:2], qq - prm[0:2]
+                bb = w - np.clip(w @ e / max(e @ e, 1e-30), 0.0, 1.0) * e
+                st[-2] = min(st[-2], bb @ bb)
+                c1, c2, c3 = qq[1] >= prm[1], qq[1] < prm[3], e[0] * w[1] > e[1] * w[0]
+                if (c1 and c2 and c3) or (not c1 and not c2 and not c3):
+                    st[-1] = -st[-1]
+            elif op == 9:
+                sg = st.pop()
+                d2 = sg * np.sqrt(st[-1])
+                if b == 0:
+                    w = np.array([d2 + prm[1], abs(q[2]) - (0.5 * prm[0] - prm[1])])
+                    d2 = min(w.max(), 0.0) + np.linalg.norm(np.maximum(w, 0.0)) - prm[1]
+                st[-1] = d2
             else:
                 frames.append((q, 1.0))
                 q = q.copy()
@@ -249,13 +267,34 @@ float field(vec3 x) {
             if (op == 0) { st[sp] = shape(int(c.y), q, T(i, 1), T(i, 2)) * c.w; sp += 1; }
             else { fp[fi] = p; fs[fi] = c.w; fi += 1; p = q; }
         } else if (op == 1) {
-            st[sp - 2] = boolop(int(c.y), int(c.z), st[sp - 2], st[sp - 1], T(i, 1).x); sp -= 1;
+            vec4 b0 = T(i, 1);
+            if (int(c.y) == 3) st[sp - 2] = max(st[sp - 2], min(st[sp - 2] + b0.x, b0.y - abs(st[sp - 1])));  // groove
+            else st[sp - 2] = boolop(int(c.y), int(c.z), st[sp - 2], st[sp - 1], b0.x);
+            sp -= 1;
         } else if (op == 2) {
             st[sp - 1] = abs(st[sp - 1]) - T(i, 1).x;
         } else if (op == 3) {
             st[sp - 1] = st[sp - 1] - T(i, 1).x;
         } else if (op == 5) {
             fi -= 1; p = fp[fi]; st[sp - 1] *= fs[fi];
+        } else if (op == 7) {  // profile start: (squared distance, sign)
+            st[sp] = T(i, 1).x; st[sp + 1] = 1.0; sp += 2;
+        } else if (op == 8) {  // one profile edge a -> b, in (x, y) or, revolved, (|xy|, z)
+            vec2 q = int(c.z) == 1 ? vec2(length(p.xy), p.z) : p.xy;
+            vec4 ab = T(i, 1);
+            vec2 e = ab.zw - ab.xy, w = q - ab.xy;
+            vec2 bb = w - clamp(dot(w, e) / max(dot(e, e), 1e-30), 0.0, 1.0) * e;
+            st[sp - 2] = min(st[sp - 2], dot(bb, bb));
+            bool c1 = q.y >= ab.y, c2 = q.y < ab.w, c3 = e.x * w.y > e.y * w.x;
+            if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) st[sp - 1] = -st[sp - 1];
+        } else if (op == 9) {  // profile end: extruded along z (depth, round) or revolved as is
+            float d2 = st[sp - 1] * sqrt(st[sp - 2]);
+            if (int(c.z) == 0) {
+                vec4 e0 = T(i, 1);
+                vec2 w = vec2(d2 + e0.y, abs(p.z) - (0.5 * e0.x - e0.y));
+                d2 = min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - e0.y;
+            }
+            st[sp - 2] = d2; sp -= 1;
         } else {  // mirror
             fp[fi] = p; fs[fi] = 1.0; fi += 1;
             int a = int(c.y);
