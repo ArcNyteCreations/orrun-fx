@@ -118,7 +118,7 @@ class VisionCommands:
         out["source"] = "offscreen"
         return out
 
-    def dump_ui(self, max_lines: int = 400) -> dict:
+    def dump_ui(self, max_lines: int = 400, at: bool = False) -> dict:
         """Read the app's screen as text, far cheaper than a picture: every visible panel, button (with
         on/disabled/FOCUS), label, field, choice, slider and tab, plus any open menu or dialog and the focused
         widget. Use it every step; take capture_view only when the look itself matters. Needs the running app

@@ -2207,7 +2207,7 @@ class MainWindow(QMainWindow):
             self.agent_link.start(port=port, path=path, extra={
                 "capture_view": lambda width=1024, path=None: self.agent_link.on_ui(
                     lambda: self.capture_view(width, path)),
-                "dump_ui": lambda max_lines=400: self.agent_link.on_ui(lambda: self.dump_ui(max_lines))})
+                "dump_ui": lambda max_lines=400, at=False: self.agent_link.on_ui(lambda: self.dump_ui(max_lines, at))})
             self.agent_link.server.progress = lambda: self.worker.agent_progress
             self.agent_panel.refresh()
         return self.agent_link.server
@@ -2237,11 +2237,12 @@ class MainWindow(QMainWindow):
         return preview.save(img, preview.out_path(path, "view"), " · ".join(parts), frame=shown,
                             source="app viewport", selected=self.selected, workspace=self.workspace)
 
-    def dump_ui(self, max_lines: int = 400) -> dict:
-        """The visible UI as text for an agent (see ui_dump): cheaper and more exact than a screenshot."""
+    def dump_ui(self, max_lines: int = 400, at: bool = False) -> dict:
+        """The visible UI as text for an agent (see ui_dump): cheaper and more exact than a screenshot.
+        ``at`` adds each widget's centre (" @x,y" in window pixels), so a driver can click without a picture."""
         from .ui_dump import dump
 
-        return dump(self, max_lines)
+        return dump(self, max_lines, at)
 
     @Slot(str, object, object)
     def _agent_request(self, name: str, args: dict, reply) -> None:
