@@ -144,6 +144,7 @@ class ViewportControls:
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
         self._grabbing = False  # G: the selection follows the mouse until a click
         self.on_grab_move = None  # (name, offset) while G moves an object: the window shows the distance
+        self.on_grab_end = None  # (name, kept) when G ends
         self._tool_drag = None
         self.show_grid = True
         self.show_tank = True
@@ -719,6 +720,8 @@ class ViewportControls:
         offset = self.ghost[1] if self.ghost else None
         self._tool_drag, self.ghost = None, None
         self.update()
+        if self.on_grab_end is not None:
+            self.on_grab_end(name, keep)
         if keep and offset is not None and np.linalg.norm(offset) > 1e-6 and self.on_move:
             self.on_move(name, [float(v) for v in offset])
 

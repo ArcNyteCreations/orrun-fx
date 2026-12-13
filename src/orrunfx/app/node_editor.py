@@ -635,6 +635,11 @@ class NodeView(QGraphicsView):
             for h, _ in hits:
                 h.setVisible(h in shown)
             m.adjustSize()
+            for h, _ in hits:  # Return takes the first row: it is marked, the search keeps the keys
+                f = h.font()
+                f.setBold(bool(shown) and h is shown[0])
+                h.setFont(f)
+                h.setText(h.text().removesuffix("   ↵") + ("   ↵" if shown and h is shown[0] else ""))
 
         def pick_first() -> None:
             first = next((h for h, _ in hits if h.isVisible()), None)

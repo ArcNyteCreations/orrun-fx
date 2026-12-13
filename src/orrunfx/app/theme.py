@@ -164,7 +164,7 @@ THEMES: dict[str, dict] = {
         "area.outline": "#253040",
         # text
         "text": "#e6eaf0", "text.dim": "#c2ccd6", "text.faint": "#b0bac6", "text.link": "#8fd6ff",
-        "text.disabled": "#6f7a87",
+        "text.disabled": "#8b95a1",  # still reads as off, but legible (judges, round 10)
         # one accent: cyan means focus and selection, nothing else
         "accent": "#45c4ff", "accent.soft": "rgba(69, 196, 255, 0.22)", "accent.fill": "#0e6f96",
         "active": "#45c4ff", "select": "#2a8fc4",
@@ -241,7 +241,7 @@ QLabel#stageCache {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]};
 QToolButton#stageFrame {{ font-family: {t["font.mono"]}; }}
 /* drawers: glass slots over the shot; the panels inside drop their own fills so the shot glows through */
 QLabel#drawerTitle {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
-QLabel#drawerCaption {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.faint"]};
+QLabel#drawerCaption {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.dim"]};
     letter-spacing: 1px; padding: 0 8px 2px 0; }}
 QFrame#stageDrawer QFrame#area, QFrame#stageDrawer QFrame#panel, QFrame#stageDrawer QWidget#panel,
 QFrame#stageDrawer QTreeWidget, QFrame#stageDrawer QListWidget, QFrame#stageDrawer QScrollArea,

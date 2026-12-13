@@ -1452,9 +1452,12 @@ class MainWindow(QMainWindow):
         self.viewport_hint = self._build_viewport_hint(self.viewport)
         self.viewport.on_pick = self._on_pick
         self.viewport.on_move = self._on_move
+        # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
         self.viewport.on_grab_move = lambda n, off: self.notice(
-            f"Moving {n}   Δ {off[0]:+.3f}  {off[1]:+.3f}  {off[2]:+.3f} m   ·   click to place, Esc cancels, "
-            "Shift up and down", 3000)
+            f"Moving {n}   Δ {off[0]:+.3f}  {off[1]:+.3f}  {off[2]:+.3f} m   ·   click or Return places, "
+            "Esc or right-click cancels, Shift up and down", 600000)
+        self.viewport.on_grab_end = lambda n, kept: self.notice(
+            f"Moved {n}" if kept else f"Move cancelled: {n} is back where it was", 2500)
         self.viewport.on_add = self._on_add
         self.viewport.on_arrange = self._place_panel
         self.viewport.on_handle = self._on_handle
@@ -1490,7 +1493,8 @@ class MainWindow(QMainWindow):
         """G: with an object selected, it follows the mouse until a click places it (Esc or a right-click
         puts it back; Shift moves it up and down). With nothing selected, G arms the Move tool."""
         if self.selected and self.viewport.start_grab(self.selected):
-            self.notice(f"Moving {self.selected}: click to place, Esc cancels, Shift moves up and down", 5000)
+            self.notice(f"Moving {self.selected}   Δ +0.000  +0.000  +0.000 m   ·   click or Return places, "
+                        "Esc or right-click cancels, Shift up and down", 600000)
         else:
             self.set_tool("move")
 
@@ -1833,8 +1837,27 @@ class MainWindow(QMainWindow):
         """Objects arrive wired to their solver and ready to simulate; other nodes arrive loose."""
         if node_type in OBJECT_NODES:
             self.add_object(node_type)
-        else:
+            return
+        wire = self._wire_from_selected(node_type)
+        if wire is None:
             self._graph_edit("create_node", type=node_type, pos=pos)
+            return
+        from ..core import nodegraph as NG
+
+        name = NG.Graph(self.engine.scene.graph).unique_id(node_type, numbered=True)
+        self._graph_edit("create_node", type=node_type, name=name, pos=pos)
+        self.add_link(wire[0], wire[1], name, wire[2])  # Houdini: a node added with one selected follows it
+
+    def _wire_from_selected(self, node_type: str):
+        """(source, output, input) to wire a new node of node_type under the one selected node, or None."""
+        sel = self.node_view.selected_nodes()
+        nodes = self.engine.scene.graph["nodes"]
+        types = self.node_view.node_types or {}
+        if len(sel) != 1 or sel[0] not in nodes or node_type not in types:
+            return None
+        outs = types.get(nodes[sel[0]]["type"], {}).get("outputs", [])
+        ins = types[node_type].get("inputs", [])
+        return next(((sel[0], o["name"], i["name"]) for i in ins for o in outs if o["type"] == i["type"]), None)
 
     def _on_graph_node(self, node_id) -> None:
         self.spreadsheet.show_node(node_id)
@@ -3625,13 +3648,19 @@ class MainWindow(QMainWindow):
 
     def toggle_selected_hidden(self) -> None:
         if self.selected:
-            self.set_hidden(self.selected, self.selected not in self.viewport.hidden)
+            name, hide = self.selected, self.selected not in self.viewport.hidden
+            self.set_hidden(name, hide)
+            n = len(self.viewport.hidden)
+            self.notice(f"Hid {name} ({n} hidden). Alt+H shows everything" if hide else f"Showing {name}", 4000)
         else:
             self.notice("Select an object to hide it", 3000)
 
     def show_all(self) -> None:
-        for name in list(self.viewport.hidden):
+        names = list(self.viewport.hidden)
+        for name in names:
             self.set_hidden(name, False)
+        self.notice(f"Showing {len(names)} hidden object{'' if len(names) == 1 else 's'}" if names
+                    else "Nothing is hidden", 3000)
 
     def select_step(self, step: int) -> None:
         """Select the next (or previous) object in outliner order, wrapping around."""
@@ -3785,6 +3814,8 @@ class MainWindow(QMainWindow):
     def set_hidden(self, name: str, hidden: bool) -> None:
         (self.viewport.hidden.add if hidden else self.viewport.hidden.discard)(name)
         self.viewport.update()
+        self._refresh_handles()
+        self._stage_sync()
         for i in range(self.outliner.topLevelItemCount()):
             g = self.outliner.topLevelItem(i)
             for k in range(g.childCount()):
@@ -4232,7 +4263,8 @@ class MainWindow(QMainWindow):
                 self.handle_buttons.append(b)
         for b, n in zip(self.handle_buttons, names, strict=True):
             b.setChecked(n == active)
-        self.handle_bar.setVisible(len(names) > 1)
+        hidden = bool(gizmos) and gizmos[0].node in self.viewport.hidden
+        self.handle_bar.setVisible(len(names) > 1 and not hidden)  # H hides the handles' bar too
         self._place_handle_bar()
         self.viewport.update()
 
@@ -4829,8 +4861,6 @@ class MainWindow(QMainWindow):
             self.stage_open.append(name)
         elif not on and is_open:
             self.stage_open.remove(name)
-        if name == "Lens" and on and self.params_layout.count() == 0:
-            self._fill_props()  # never an empty slab: with nothing picked it says how to fill it
         self._stage_apply()
 
     def close_last_drawer(self) -> bool:
@@ -4844,6 +4874,8 @@ class MainWindow(QMainWindow):
         beside the shot when their workspace asks for them or from the Window menu."""
         if self.stage is None:
             return
+        if "Lens" in self.stage_open and self.params_layout.count() == 0:
+            self._fill_props()  # never an empty slab: with nothing picked it says how to fill it
         for name in STAGE_DRAWERS:
             dock = self._stage_dock(name)
             if dock is not None:
@@ -4894,7 +4926,8 @@ class MainWindow(QMainWindow):
         self.stage.set_scene(self.scene_label.text(), saved, cached)
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
         adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
-        self.stage.set_selection(picked or (f"Adding {adding}…" if adding else None))
+        label = f"{picked} · hidden (Alt+H)" if picked and picked in self.viewport.hidden else picked
+        self.stage.set_selection(label or (f"Adding {adding}…" if adding else None))
         scene = self.engine.scene
         n_obj = len(scene.object_names())
         caps = {"Find": f"find · {n_obj} object{'' if n_obj == 1 else 's'}",

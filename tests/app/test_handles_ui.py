@@ -400,3 +400,25 @@ def test_shift_a_opens_the_add_menu_at_the_mouse(app, window):
     app.processEvents()
     assert w.add_menu.isVisible()
     w.add_menu.close()
+
+
+def test_a_node_added_with_one_selected_is_wired_under_it(app, window):
+    """Judges, round 10 (Theo): Tab-add with a node selected arrived loose; Houdini wires it."""
+    w = window
+    w.node_view.select_node("ball")
+    w.add_node("transform_geometry", [0, 0])
+    wait(app, lambda: not w.busy)
+    links = w.engine.scene.graph["links"]
+    new = [k for k in w.engine.scene.graph["nodes"] if k.startswith("transform_geometry")]
+    assert new and any(lk["from"] == "ball" and lk["to"] == new[0] for lk in links), links
+
+
+def test_hide_says_so_and_the_chip_shows_it(app, window):
+    w = window
+    w.add_object("rigid_box")
+    wait(app, lambda: w.selected is not None and not w.busy)
+    w.toggle_selected_hidden()
+    assert w.selected in w.viewport.hidden
+    assert not w.handle_bar.isVisible()
+    w.show_all()
+    assert not w.viewport.hidden
