@@ -380,8 +380,19 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage", "bake"])
-    if op == "bake":  # Bake (a separate process); short, so the run stays quick; a second press is refused
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage", "bake",
+                   "grab", "tab_menu"])
+    if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
+        w.grab_selected()
+        if w.viewport._grabbing:
+            w.viewport.end_grab(keep=r.random() < 0.5)
+    elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
+        m = w.node_view.add_menu()
+        m.search.setText(r.choice(["rigid", "box", "sol", "zzz", ""]))
+        if r.random() < 0.3:
+            m.search.returnPressed.emit()
+        m.deleteLater()
+    elif op == "bake":  # Bake (a separate process); short, so the run stays quick; a second press is refused
         w.bake(end=r.randint(1, 3))
         if r.random() < 0.3:
             w.bake_btn.click()

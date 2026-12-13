@@ -580,16 +580,54 @@ class NodeView(QGraphicsView):
                 m.addAction("Unpack Asset", lambda: self.unpackRequested.emit(sel[0]))
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
+        # Houdini's Tab menu: type to filter every node at once; otherwise browse a submenu per category
+        from PySide6.QtWidgets import QLineEdit, QWidgetAction
+
+        search = QLineEdit(m)
+        search.setPlaceholderText("Type to find a node…")
+        search.setClearButtonEnabled(True)
+        search.setObjectName("nodeSearch")
+        wa = QWidgetAction(m)
+        wa.setDefaultWidget(search)
+        m.addAction(wa)
+        m.search = search
+        groups, hits = [], []
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
                                 ("field", "Fields (hard surface)"), ("asset", "Assets"), ("solver", "Solvers"),
                                 ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
-            if group:
-                m.addSection(title)
+            if not group:
+                continue
+            sub = m.addMenu(f"{title}   {len(group)}")
+            sub.setToolTipsVisible(True)
+            groups.append(sub.menuAction())
             for k, t in group:
-                a = m.addAction(t["label"], lambda k=k: self.addRequested.emit(k, pos))
+                a = sub.addAction(t["label"], lambda k=k: self.addRequested.emit(k, pos))
                 a.setToolTip(t.get("help", ""))
+                hit = m.addAction(f"{t['label']}   ·  {title}", lambda k=k: self.addRequested.emit(k, pos))
+                hit.setToolTip(t.get("help", ""))
+                hit.setVisible(False)
+                hits.append((hit, f"{t['label']} {k} {title}".lower()))
+
+        def filter_(text: str) -> None:
+            words = text.lower().split()
+            for g in groups:
+                g.setVisible(not words)
+            shown = [h for h, key in hits if words and all(wd in key for wd in words)]
+            for h, _ in hits:
+                h.setVisible(h in shown)
+            m.adjustSize()
+
+        def pick_first() -> None:
+            first = next((h for h, _ in hits if h.isVisible()), None)
+            if first is not None:
+                m.close()
+                first.trigger()
+
+        search.textChanged.connect(filter_)
+        search.returnPressed.connect(pick_first)
+        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search.setFocus))
         m.setToolTipsVisible(True)
         return m
 

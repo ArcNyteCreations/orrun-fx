@@ -1037,6 +1037,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         """Parameter handles on top of everything: thick lines, and dots as zero-length square-capped lines."""
         self.follow_handles()
         for g in self.handles:
+            if g.node in self.hidden:  # H hides an object's handles with it
+                continue
             for sh in g.shapes(self.camera, max(1, self.height())):
                 rgba = (*_rgb(sh.token), sh.alpha)
                 if len(sh.lines):

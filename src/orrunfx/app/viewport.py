@@ -17,7 +17,7 @@ import time
 import numpy as np
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
@@ -143,6 +143,7 @@ class ViewportControls:
         self.setMouseTracking(True)  # the Groom brush circle follows the mouse
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
         self._grabbing = False  # G: the selection follows the mouse until a click
+        self.on_grab_move = None  # (name, offset) while G moves an object: the window shows the distance
         self._tool_drag = None
         self.show_grid = True
         self.show_tank = True
@@ -374,6 +375,10 @@ class ViewportControls:
                 g.offset = np.zeros(3)
                 continue
             g.offset = np.asarray(bodies[i][:3], float) - np.asarray(g.raw["origin"], float)
+        if self.ghost is not None:  # G or the Move tool: the handles ride with the object being moved
+            for g in self.handles:
+                if g.node == self.ghost[0]:
+                    g.offset = np.asarray(g.offset, float) + self.ghost[1]
 
     def _handle_at(self, pos):
         from . import handles_view as HV
@@ -680,7 +685,8 @@ class ViewportControls:
         self._tool_drag = (name, ray_plane_z(o, d, centre[2]), pos)
         self._grabbing = True
         self.ghost = (name, np.zeros(3))
-        self.setFocus()  # Esc and Return reach us
+        self.setFocus()
+        QApplication.instance().installEventFilter(self)  # Esc and Return end the move wherever focus is
         self.update()
         return True
 
@@ -688,6 +694,7 @@ class ViewportControls:
         if not getattr(self, "_grabbing", False):
             return
         self._grabbing = False
+        QApplication.instance().removeEventFilter(self)
         name, _, _ = self._tool_drag
         offset = self.ghost[1] if self.ghost else None
         self._tool_drag, self.ghost = None, None
@@ -709,6 +716,8 @@ class ViewportControls:
                 off = hit - start
                 off[2] = 0.0
                 self.ghost = (name, off)
+        if self._grabbing and self.on_grab_move is not None:
+            self.on_grab_move(name, self.ghost[1])
         self.update()
 
     def cloth_pick(self, o, d) -> dict | None:
@@ -935,6 +944,8 @@ class Viewport(ViewportControls, QWidget):
         """Parameter handles, on top of everything (the software viewport draws in logical pixels)."""
         self.follow_handles()
         for g in self.handles:
+            if g.node in self.hidden:  # H hides an object's handles with it
+                continue
             for s in g.shapes(self.camera, h):
                 c = QColor(TOKENS[s.token])
                 c.setAlphaF(s.alpha)
@@ -1199,6 +1210,17 @@ class Viewport(ViewportControls, QWidget):
     # -- interaction -----------------------------------------------------------------------
     def wheelEvent(self, e):
         self.zoom_wheel(e)
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+
+        if self._grabbing and e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            if e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+                if e.type() == QEvent.KeyPress:
+                    self.end_grab(keep=e.key() != Qt.Key_Escape)
+                e.accept()
+                return True
+        return False
 
     def event(self, e):
         from PySide6.QtCore import QEvent

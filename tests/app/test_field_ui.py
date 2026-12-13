@@ -51,7 +51,8 @@ def window(app):
 
 def test_add_menu_has_a_fields_section(app, window):
     m = window.node_view.add_menu()
-    labels = [a.text() for a in m.actions()]
+    labels = [a.text().split("   ")[0] for a in m.actions()]
+    labels += [b.text() for a in m.actions() if a.menu() is not None for b in a.menu().actions()]
     assert "Fields (hard surface)" in labels
     assert {"Field Box", "Field Boolean", "Field to Mesh"} <= set(labels)
     assert "field" in SOCKET_COLOUR

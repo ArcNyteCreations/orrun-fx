@@ -1438,6 +1438,9 @@ class MainWindow(QMainWindow):
         self.viewport_hint = self._build_viewport_hint(self.viewport)
         self.viewport.on_pick = self._on_pick
         self.viewport.on_move = self._on_move
+        self.viewport.on_grab_move = lambda n, off: self.notice(
+            f"Moving {n}   Δ {off[0]:+.3f}  {off[1]:+.3f}  {off[2]:+.3f} m   ·   click to place, Esc cancels, "
+            "Shift up and down", 3000)
         self.viewport.on_add = self._on_add
         self.viewport.on_arrange = self._place_panel
         self.viewport.on_handle = self._on_handle
@@ -2233,7 +2236,7 @@ class MainWindow(QMainWindow):
             return
         st, n, ck = result.get("status"), result.get("frames", 0), result.get("checkpoint")
         again = f" Bake again to carry on from frame {ck}." if ck is not None else " Bake again to start over."
-        text = {"done": f"Baked {n} frames to {result.get('path', 'the cache')}. File > Export Cache writes them",
+        text = {"done": f"Baked {n} frames into the scene's cache. File > Export Cache saves them as a file",
                 "stopped": f"Bake stopped: {result.get('reason', 'memory is low')}. {n} frames are safe.{again}",
                 "crashed": f"The bake crashed (the app is fine). {n} frames are safe.{again}",
                 "failed": f"The bake could not run: {result.get('error', 'the sim refused')}"}.get(st, f"Bake: {st}")
@@ -3833,7 +3836,8 @@ class MainWindow(QMainWindow):
         elif self.selected_node and self.selected_node in self.engine.scene.graph["nodes"]:
             self._fill_node_params(self.selected_node)
         else:
-            hint = QLabel("Select an object or a node to see its properties.")
+            hint = QLabel("Nothing selected. Click an object in the shot, a node in the Graph or a row in Find "
+                          "to see its settings here. Add puts a new object in.")
             hint.setObjectName("faint")
             hint.setWordWrap(True)
             self.params_layout.addWidget(hint)
@@ -4811,6 +4815,8 @@ class MainWindow(QMainWindow):
             self.stage_open.append(name)
         elif not on and is_open:
             self.stage_open.remove(name)
+        if name == "Lens" and on and self.params_layout.count() == 0:
+            self._fill_props()  # never an empty slab: with nothing picked it says how to fill it
         self._stage_apply()
 
     def close_last_drawer(self) -> bool:

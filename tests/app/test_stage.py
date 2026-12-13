@@ -419,3 +419,13 @@ def test_render_verb_film_look_stays_with_render(stage):
     lit = w.viewport.shading  # Lit, or Solid where the GPU can't
     w.set_workspace("FX")
     assert w.viewport.shading == "solid", f"left Render in {w.viewport.shading} (Render showed {lit})"
+
+
+def test_lens_with_nothing_selected_says_how_to_fill_it(stage):
+    """Judges, rounds 7-8: the Lens opened as an empty slab."""
+    w = stage
+    w.selected = w.selected_node = None
+    w.toggle_drawer("Lens", True)
+    texts = [w.params_layout.itemAt(i).widget().text() for i in range(w.params_layout.count())
+             if w.params_layout.itemAt(i).widget() is not None and hasattr(w.params_layout.itemAt(i).widget(), "text")]
+    assert any(t.startswith("Nothing selected") for t in texts)
