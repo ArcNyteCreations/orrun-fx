@@ -341,11 +341,26 @@ def resolve(c: Component) -> tuple[list[FileSpec], str]:
             except (RuntimeError, ValueError):
                 continue
             a = assets[name]
-            digest = (a.get("digest") or "").removeprefix("sha256:") or None
-            spec = FileSpec(url=a["browser_download_url"], sha256=digest or "", size=int(a["size"]), path=name,
+            digest = release_sha256(c, name, a)
+            spec = FileSpec(url=a["browser_download_url"], sha256=digest, size=int(a["size"]), path=name,
                             extract=c.extract or {"strip": "", "keep": ["*"]})
             return [spec], rel["tag_name"]
     raise fetch.DownloadError(f"{c.id}: no release of {c.repo} has a file for this machine")
+
+
+def release_sha256(c: Component, name: str, asset: dict) -> str:
+    """The sha256 a release file must have: the list's own pin, else the one GitHub publishes. A file with
+    neither is refused (it used to download unchecked; review 2026-12-13, SEC-5), and so is a GitHub digest that
+    disagrees with the pin."""
+    pinned = (c.asset_sha256 or {}).get(name, "")
+    published = (asset.get("digest") or "").removeprefix("sha256:")
+    if pinned and published and pinned != published:
+        raise fetch.DownloadError(f"{c.id}: GitHub's sha256 for {name} is not the one components.toml pins")
+    if c.asset_sha256 and not pinned:
+        raise fetch.DownloadError(f"{c.id}: components.toml pins no sha256 for {name}")
+    if not (pinned or published):
+        raise fetch.DownloadError(f"{c.id}: no sha256 for {name} (none pinned, none published): not downloaded")
+    return pinned or published
 
 
 def pinned_version(c: Component) -> str | None:
