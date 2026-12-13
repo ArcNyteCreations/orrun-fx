@@ -83,7 +83,7 @@ jobs:
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields)/' audio
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|zozo|^packages/splatchar/src/splatchar/rig/' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core|coupling)/|blender' blender
-          want '^native/' native
+          want '^native/|^\.github/workflows/tests\.yml$' native
           grep -E '^(audio|zozo|blender|native)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Test impact map from main
@@ -384,8 +384,8 @@ jobs:
         run: cargo +stable test --locked
       - name: Tools (pinned)
         run: |
-          command -v cargo-deny >/dev/null && cargo deny --version | grep -q "0.22.3" || cargo +stable install cargo-deny --version 0.22.3 --locked
-          command -v cargo-fuzz >/dev/null && cargo fuzz --version | grep -q "0.13.2" || cargo +stable install cargo-fuzz --version 0.13.2 --locked
+          command -v cargo-deny >/dev/null && cargo deny --version | grep -qx "cargo-deny 0.22.3" || cargo +stable install cargo-deny --version 0.22.3 --locked
+          command -v cargo-fuzz >/dev/null && cargo fuzz --version | grep -qx "cargo-fuzz 0.13.2" || cargo +stable install cargo-fuzz --version 0.13.2 --locked
       - name: cargo-deny (advisories, licences, sources)
         run: cargo deny --locked check
       - name: Fuzz the file readers

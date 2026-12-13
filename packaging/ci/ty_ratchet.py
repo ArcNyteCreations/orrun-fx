@@ -54,6 +54,9 @@ def main(argv: list[str] | None = None) -> int:
     diags = run_ty(a.python)
     now = counts(diags)
     if a.update:
+        # only ever lowers a file's count (new files start at their current count); raising it is a hand edit
+        old = json.loads(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else {}
+        now = {f: min(n, old.get(f, n)) for f, n in now.items()}
         BASELINE.write_text(json.dumps(now, indent=1) + "\n", encoding="utf-8")
         print(f"baseline: {sum(now.values())} diagnostics in {len(now)} files")
         return 0

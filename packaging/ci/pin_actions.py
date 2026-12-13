@@ -29,7 +29,8 @@ def _files() -> list[Path]:
 # `- uses: owner/repo/path@ref  # comment`; local actions (./...) and docker:// images are left alone
 USES = re.compile(r"^(?P<lead>\s*(?:-\s+)?uses:\s+)(?P<action>[\w.-]+/[\w./-]+)@(?P<ref>[\w./-]+)(?P<rest>.*)$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
-COMMENT_TAG = re.compile(r"#\s*(?P<tag>[\w./-]+)")
+# a trailing `# v4.2.2` (or `# stable`) written by this script; any other comment after it is kept
+COMMENT_TAG = re.compile(r"^\s*#\s*(?P<tag>v?\d[\w.-]*|stable|main|master)\b")
 
 
 def unpinned(path: Path) -> list[tuple[int, str]]:
@@ -63,7 +64,7 @@ def _resolve(repo: str, ref: str, refs: dict[str, str]) -> tuple[str, str]:
         raise SystemExit(f"{repo}@{ref}: no such tag or branch")
     sha = refs[ref]
     # name the pin by its most specific tag (v4 -> v4.2.2) so a reader knows the exact version
-    same = [n for n, s in refs.items() if s == sha and n.startswith(ref)]
+    same = [n for n, s in refs.items() if s == sha and (n == ref or n.startswith(ref + "."))]
     return sha, max(same, key=len, default=ref)
 
 
@@ -79,18 +80,20 @@ def pin(update: bool = False) -> int:
                 continue
             ref, rest = m["ref"], m["rest"]
             if SHA.match(ref):
-                c = COMMENT_TAG.search(rest)
+                c = COMMENT_TAG.match(rest)
                 if not (update and c):
                     continue
-                ref, rest = c["tag"], rest[: c.start()].rstrip()
+                # --update follows the major series (v4.2.2 -> newest v4.x), keeping any further comment
+                ref, rest = c["tag"].split(".")[0], rest[c.end():]
             repo = "/".join(m["action"].split("/")[:2])
             if (repo, ref) not in cache:
                 if repo not in remote:
                     remote[repo] = _remote_refs(repo)
                 cache[(repo, ref)] = _resolve(repo, ref, remote[repo])
             sha, tag = cache[(repo, ref)]
-            rest = COMMENT_TAG.sub("", rest, count=1).rstrip() if COMMENT_TAG.match(rest.strip()) else rest
-            new = f"{m['lead']}{m['action']}@{sha}  # {tag}{rest}\n"
+            c = COMMENT_TAG.match(rest)
+            rest = rest[c.end():] if c else rest  # an old version comment is replaced, any other text kept
+            new = f"{m['lead']}{m['action']}@{sha}  # {tag}{rest.rstrip()}\n"
             if new != line:
                 lines[i] = new
                 changed += 1
