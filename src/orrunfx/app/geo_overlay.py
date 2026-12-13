@@ -44,6 +44,11 @@ class OverlayMesh:
     label: str = ""
     # the node that made each triangle (a field mesh's ``shape`` face attribute), for click-to-select
     tri_shape: np.ndarray = field(default_factory=lambda: np.zeros(0, object))
+    # a field mesh's physical materials (prim ``material``): triangles sorted by material, one (first, count,
+    # display rgb) run per tagged material, drawn in its look's colour; untagged runs use the display colour
+    material_runs: list = field(default_factory=list)
+    # ring or layer number per point (Field Inside's ``inside`` attribute), drawn as stripes on cut faces
+    inside: np.ndarray | None = None
     # a huge point cloud: its streamed LOD build (core/stream.View); crosses then come from refresh_stream
     stream: object = None
     stream_source: object = None  # the cloud's points (read only for the fallback when the build fails)
@@ -114,6 +119,10 @@ def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
         m.tris = np.ascontiguousarray(tris, np.uint32)
         if len(prim) and geo.has_attrib("prim", "shape"):
             m.tri_shape = np.asarray(geo.attrib("prim", "shape"), object).reshape(-1)[prim]
+        if len(prim) and geo.has_attrib("prim", "material"):
+            _material_runs(m, np.asarray(geo.attrib("prim", "material"), object).reshape(-1)[prim])
+        if geo.has_attrib("point", "inside") and np.any(geo.attrib("point", "inside")):
+            m.inside = np.ascontiguousarray(np.asarray(geo.attrib("point", "inside"), np.float32)[:len(P)])
         m.edges = prim_edges(geo, len(P))
     used = np.zeros(geo.count("point"), dtype=bool)
     if len(geo.vertex_point):
@@ -175,6 +184,31 @@ def colour_groups(pts: np.ndarray, rgb: np.ndarray, size: int = 6, max_groups: i
         col = rgb[idx].mean(0)
         out.append((pts[idx], (float(col[0]), float(col[1]), float(col[2]))))
     return out
+
+
+def material_rgb(name: str) -> tuple | None:
+    """The display colour of a physical material (its look's base colour), None if it has none."""
+    from ..destruction.materials import STRUCTURAL
+    from ..look import LIBRARY
+
+    m = STRUCTURAL.get(str(name))
+    look = LIBRARY.get(m.look) if m is not None else None
+    return tuple(float(c) for c in look.display_rgb()) if look is not None else None
+
+
+def _material_runs(m: OverlayMesh, mats: np.ndarray) -> None:
+    """Sort the triangles by material (stable, so the tri_shape lookup moves with them) into runs."""
+    names = np.asarray([str(x) for x in mats])
+    if not any(names):
+        return
+    order = np.argsort(names, kind="stable")
+    m.tris = np.ascontiguousarray(m.tris[order])
+    if len(m.tri_shape) == len(order):
+        m.tri_shape = m.tri_shape[order]
+    names = names[order]
+    cut = np.flatnonzero(names[1:] != names[:-1]) + 1
+    for a, b in zip(np.r_[0, cut], np.r_[cut, len(names)], strict=True):
+        m.material_runs.append((int(a), int(b - a), material_rgb(names[a]) if names[a] else None))
 
 
 _picker = None
