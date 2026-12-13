@@ -33,7 +33,7 @@ from ..audio.commands import (
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
-from ..fields.commands import FIELD_COMMANDS, FieldCommands
+from ..fields.commands import FIELD_COMMANDS, FieldCommands, FieldGestureCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
@@ -287,7 +287,8 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, CharacterCommands, VisionCommands,
+class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+             CharacterCommands, VisionCommands,
              HealthCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -1753,7 +1754,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def get_handles(self, node: str, frame: float = 0.0) -> dict:
         """The viewport handles of a node (the gizmos an artist drags): for each, its kind (move, box, radius,
-        scale, rotate, vector), the parameters it drives, where it sits in the world at the frame, and its
+        scale, rotate, vector, length), the parameters it drives, where it sits in the world at the frame, and its
         parts (x, y, z, xy, center, -x ... +z faces, uniform, tip). Drive one with move_handle."""
         from . import handles as H
 
@@ -1831,6 +1832,25 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if value is None:  # a bypassed node with nothing wired in (e.g. a field node): no geometry
             return Geometry()
         return bundle_to_geometry(value)
+
+    def field(self, node: str, frame: float = 0.0, graph: dict | None = None):
+        """The FieldModel a field node outputs (its ``field`` wire), or None for any other node or an error. For
+        the UI's live field view; safe from another thread, like ``geometry``."""
+        from ..fields.model import FieldModel
+
+        graph = self.scene.graph if graph is None else graph
+        if node not in graph["nodes"]:
+            return None
+        g = G.Graph(graph)
+        outs = [s for s in g.type_of(node).outputs if s.type == "field"]
+        if not outs:
+            return None
+        with self._geo_lock:
+            try:
+                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps)[outs[0].name]
+            except G.GraphError:
+                return None
+        return value if isinstance(value, FieldModel) else None
 
     @_guarded(mutates=False)
     def describe_geometry(self, node: str, frame: float = 0.0) -> dict:
@@ -2283,7 +2303,7 @@ for _name in PATTERN_COMMANDS:
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
-    setattr(Engine, _name, _guarded(mutates=_name != "field_damage_list")(getattr(Engine, _name)))
+    setattr(Engine, _name, _guarded(mutates=_name not in ("field_damage_list", "field_shapes", "field_plugs"))(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",

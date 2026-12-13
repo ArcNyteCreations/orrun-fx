@@ -63,6 +63,7 @@ from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
+from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from . import matcap as MC
 from . import rig_lens
@@ -147,6 +148,12 @@ SHADINGS = (("solid", "shading_solid", "Solid", "Fast studio light: for working 
             ("lit", "shading_rendered", "Lit",
              "Film look: soft shadows, liquid surfaces, glass and AgX colour, as a shot would be lit"),
             ("debug", "shading_wire", "Debug", "Solver view: fluid as particles coloured by speed"))  # fmt: skip
+def _plug_help() -> dict[str, str]:
+    from ..fields.gestures import PLUGS
+
+    return {k: v["help"] for k, v in PLUGS.items()}
+
+
 TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("move", "empty_arrows", "Move  (G): drag an object's start position; Shift moves up and down"),
          ("add", "add", "Add box  (Shift+A): click the floor to drop a box"),
@@ -610,6 +617,10 @@ class MainWindow(QMainWindow):
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
                                   tip="Spheres of each library material in front of the scene, in Lit: check that "
                                       "materials shade as they should")
+        self.act_live_fields = A("Live Field View", lambda on: self.set_live_fields(on), None, "shading_solid",
+                                 checkable=True, checked=True,
+                                 tip="Draw the displayed field node exactly on the GPU (sphere tracing), so handle "
+                                     "drags show the true surface at once; off shows its preview mesh")
         self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
                              checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
         self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
@@ -650,6 +661,7 @@ class MainWindow(QMainWindow):
         sh.addSeparator()
         self._fill_solid_menu(sh.addMenu(icon("shading_solid"), "Solid Options"))
         sh.addAction(self.act_shader_check)
+        sh.addAction(self.act_live_fields)
         ov = m.addMenu(icon("overlay"), "Overlays")
         for key, icon_name, label in DISPLAY:
             a = ov.addAction(icon(icon_name), label)
@@ -1471,6 +1483,15 @@ class MainWindow(QMainWindow):
         area.body_layout.addWidget(body, 1)
         self.viewport_hint = self._build_viewport_hint(self.viewport)
         self.viewport.on_pick = self._on_pick
+        self.viewport.on_pick_node = self.pick_node
+        self.viewport.on_field_drag = self._field_gesture_preview
+        self.viewport.on_field_gesture = self._field_gesture
+        # Slot (width, depth) and Draw Cut (shape, mode, cut_depth, grid, sides, corner_radius, inset_width), metres
+        self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
+                                    "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015,
+                                    "plug": "bolt", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
+                                    "panel_loop": False}
+        self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
         self.viewport.on_grab_move = lambda n, off: self.notice(
@@ -1720,6 +1741,17 @@ class MainWindow(QMainWindow):
                           if str(d.get("type", "")).startswith("field_") and d.get("type") != "field_to_mesh")
         return source.split("|")
 
+    def pick_node(self, node: str) -> None:
+        """Select the graph node that made the surface clicked in the viewport (a field shape, or the cutter that
+        made a cut face): its parameters show and its handles appear on the shape."""
+        if node not in self.engine.scene.graph["nodes"]:
+            return
+        self.node_view.select_node(node)  # quiet: the view only shows it
+        self._on_graph_node(node)
+        if hasattr(self, "_stage_sync"):
+            self._stage_sync()
+        self.notice(f"{node}: picked from its surface", 2500)
+
     def _on_pick(self, name: str | None) -> None:
         if name:
             self.select(name)
@@ -1879,6 +1911,34 @@ class MainWindow(QMainWindow):
         ins = types[node_type].get("inputs", [])
         return next(((sel[0], o["name"], i["name"]) for i in ins for o in outs if o["type"] == i["type"]), None)
 
+    FIELD_SHELF_IN = ("Layout",)  # Model: the shelf's Fields tab appears while a field node is selected or shown
+
+    def _field_node_in_focus(self) -> str | None:
+        """The selected graph node if it is a field node, else the displayed one if that is a field node."""
+        nodes = self.engine.scene.graph["nodes"]
+        for nid in (getattr(self, "selected_node", None), self.engine.scene.graph.get("display")):
+            if nid in nodes and G.type_for(nodes[nid]).category == "field":
+                return nid
+        return None
+
+    def _sync_field_shelf(self) -> None:
+        """Show the shelf on its Fields tab while a field node is selected or displayed in Model, and give the
+        shelf back to the workspace's own setting once none is (never saved as the workspace's choice)."""
+        if not hasattr(self, "shelf"):
+            return
+        ws = getattr(self, "workspace", "Layout")
+        want = ws in self.FIELD_SHELF_IN and self._field_node_in_focus() is not None
+        if want and not getattr(self, "_field_shelf", False):
+            self._field_shelf = True
+            self.shelf.set_tab("Fields")
+            self.shelf.show()
+            self.shelf.raise_()
+        elif not want and getattr(self, "_field_shelf", False):
+            self._field_shelf = False
+            self.shelf.setVisible(self._shelf_wanted(ws))
+            if ws in self.SHELF_TAB:
+                self.shelf.set_tab(self.SHELF_TAB[ws])
+
     def _on_graph_node(self, node_id) -> None:
         self.spreadsheet.show_node(node_id)
         self.anim_node = node_id if node_id in self.engine.scene.graph["nodes"] else None
@@ -1887,6 +1947,7 @@ class MainWindow(QMainWindow):
         is_object = node_id in nodes and nodes[node_id]["type"] in OBJECT_NODES
         had = self.selected_node
         self.selected_node = node_id if node_id in nodes and not is_object else None
+        self._sync_field_shelf()
         if had and not self.selected_node and not is_object:
             self._fill_props()
         if self.selected_node:
@@ -2206,6 +2267,17 @@ class MainWindow(QMainWindow):
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
+            st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
+        self.command.emit(command, args)
+
+    def send_args(self, command: str, args: dict, origin: str = "UI") -> None:
+        """``send`` for commands with an argument that clashes with send's own keywords (``origin``)."""
+        if self.pending == 0:
+            self._work = (work_word(command, args), time.monotonic())
+        self.pending += 1
+        self._log(origin, command, args)
+        st = getattr(self, "stage", None)
+        if st is not None:
             st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
         self.command.emit(command, args)
 
@@ -2723,6 +2795,32 @@ class MainWindow(QMainWindow):
         self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
                     + (f", {' and '.join(extra)}" if extra else ""), 2000)
 
+    def set_shape_view(self, node: str, hidden=None, solo: str | None = "") -> None:
+        """The Shapes list's view-only state for a field node: ``hidden`` shape names, ``solo`` one shape (None
+        ends solo; "" leaves it). The scene and its outputs keep every shape."""
+        h, so = self.shape_view.get(node, (set(), None))
+        h = set(h if hidden is None else hidden)
+        so = so if solo == "" else solo
+        if h or so:
+            self.shape_view[node] = (h, so)
+        else:
+            self.shape_view.pop(node, None)
+        self._refresh_flags()
+
+    def reorder_shapes(self, boolean: str, order: list) -> None:
+        """The Shapes list's drag: the cutters wired into ``boolean``'s B input in this order (one undo step)."""
+        self.send_args("field_reorder", {"boolean": boolean, "order": list(order)})
+
+    def set_live_fields(self, on: bool | None = None) -> None:
+        """Live Field View (F4): trace the displayed field node on the GPU instead of showing its mesh (None
+        flips it). Lit keeps the mesh for shadows and materials."""
+        v = self.viewport
+        v.live_fields = (not v.live_fields) if on is None else bool(on)
+        self.act_live_fields.setChecked(v.live_fields)
+        self._refresh_flags()
+        self.notice("Live field view on: field nodes traced exactly" if v.live_fields
+                    else "Live field view off: field nodes shown as their mesh", 2500)
+
     def set_shader_check(self, on: bool | None = None) -> None:
         """Shader Check: library-material spheres in front of the scene, shown in Lit, to see whether
         materials shade as they should (None flips it)."""
@@ -2874,6 +2972,8 @@ class MainWindow(QMainWindow):
             self.shelf.setVisible(self._shelf_wanted(name))
             if name in self.SHELF_TAB:
                 self.shelf.set_tab(self.SHELF_TAB[name])
+            self._field_shelf = False
+            self._sync_field_shelf()
         if name == "Animate" and not self.rig.on:  # animating starts with the Pose tool's controls on the body
             self.rig.set_on(True)
         if name == "Review":  # watching: the film look, looping in real time
@@ -3218,6 +3318,20 @@ class MainWindow(QMainWindow):
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
+            *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
+              for k, (label, tip) in self.FIELD_TOOLS.items() if k != "draw"],
+            *[Entry(f"Draw cut: {shape}", "Tool", lambda s_=shape: self.set_draw_cut(shape=s_),
+                    hint=self.FIELD_TOOLS["draw"][1]) for shape in self.DRAW_SHAPES],
+            *[Entry(f"Draw cut mode: {mode}", "Tool", lambda m=mode: self.set_draw_cut(mode=m))
+              for mode in self.DRAW_MODES],
+            Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]
+                  else "Panel line: follow the stroke", "Tool", self._toggle_panel_loop),
+            *[Entry(f"Plug: {name}", "Tool", lambda n=name: self.set_plug_tool(n), hint=hp)
+              for name, hp in _plug_help().items()],
+            *[Entry(f"{kind.title()} the displayed field", "Action", lambda k=kind: self.repeat_displayed_field(k))
+              for kind in ("mirror", "array", "radial")],
+            Entry(f"Live field view {'off' if self.viewport.live_fields else 'on'}", "View",
+                  lambda: self.set_live_fields(None)),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
@@ -3781,6 +3895,7 @@ class MainWindow(QMainWindow):
             "pose": lambda: self.rig.set_on(not self.rig.on), "key_pose": self.rig.key,
             "rest_pose": self.rig.reset, "mirror_pose": self.rig.mirror,
             **{k: (lambda k=k: self.set_cloth_tool(k)) for k in CT.TOOL_KEYS},
+            **{f"field_{k}": (lambda k=k: self.set_field_tool(k)) for k in FIELD_TOOL_ROWS},
         })  # fmt: skip
         self.shelf.hideRequested.connect(lambda: self.set_shelf_visible(False))
         self.shelf.floatToggled.connect(self.set_shelf_floating)
@@ -4062,6 +4177,12 @@ class MainWindow(QMainWindow):
             values = self._values_now(node_id, node["params"])
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
             self.params_layout.addWidget(panel)
+        if t.category == "field":  # F4: the shapes that went into it (view-only hide/solo, drag to reorder)
+            from . import shapes_panel
+
+            shapes = shapes_panel.build(self, node_id)
+            if shapes is not None:
+                self.params_layout.addWidget(shapes)
         self.params_layout.addStretch(1)
 
     def package_asset(self, nodes: list, name: str | None = None) -> None:
@@ -4223,9 +4344,11 @@ class MainWindow(QMainWindow):
 
         disp = status["display"]
         self.viewport.overlay_display = mesh(disp) if disp else None
+        self.viewport.overlay_field = self._live_field(disp, frame) if self.viewport.overlay_display else None
         self.viewport.overlay_templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
                                                        if n.get("flags", {}).get("template") and k != disp) if m]
         self._refresh_handles()
+        self._sync_field_shelf()
         self.viewport.update()
 
     # -- viewport handles ------------------------------------------------------------------------------------
@@ -4363,7 +4486,231 @@ class MainWindow(QMainWindow):
         self.viewport.update()
 
     def _handle_dragging(self) -> bool:
-        return getattr(self.viewport, "_handle_drag", None) is not None
+        v = self.viewport
+        return getattr(v, "_handle_drag", None) is not None or getattr(v, "field_drag", None) is not None
+
+    # -- field modeling tools (F4): Pull, Bevel, Slot, Loop Cut on the displayed field ---------------------
+    # the tools' (label, tip) rows; defined once in fields.tools (the shelf's Fields tab reads the same rows)
+    FIELD_TOOLS = {k: (label, tip) for k, (label, tip, _icon) in FIELD_TOOL_ROWS.items()}
+    DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
+
+    def set_plug_tool(self, plug: str, size: float | None = None) -> None:
+        """The Plug tool with a plug from the library and its size in metres."""
+        from ..fields.gestures import PLUGS
+
+        if plug not in PLUGS:
+            raise ValueError(f"unknown plug {plug!r}")
+        self.field_tool_settings["plug"] = plug
+        if size is not None:
+            self.field_tool_settings["plug_size"] = float(size)
+        self.set_field_tool("plug")
+
+    def _toggle_panel_loop(self) -> None:
+        st = self.field_tool_settings
+        st["panel_loop"] = not st["panel_loop"]
+        self.set_field_tool("panel")
+
+    def repeat_displayed_field(self, kind: str) -> None:
+        """Mirror (X), array (4 along X, a part's width apart) or radially repeat (6 round Z) the displayed field."""
+        disp = self.engine.scene.graph.get("display")
+        if not disp or self.engine.field(disp) is None:
+            self.notice("Show a field node first (its display flag), then repeat it", 4000)
+            return
+        args = {"node": disp, "kind": kind}
+        if kind == "array":
+            lo, hi = self.engine.field(disp).bounds()
+            args.update(count=4, step=[float(hi[0] - lo[0]) * 1.1, 0.0, 0.0])
+        elif kind == "radial":
+            args.update(axis="z", count=6)
+        self.send("field_repeat", **args)
+    DRAW_MODES = ("cut", "join", "slice", "inset", "make")
+
+    def set_draw_cut(self, shape: str | None = None, mode: str | None = None, **settings) -> None:
+        """The Draw Cut tool with a shape (box, circle, ngon, lasso) and mode (cut, join, slice, inset, make);
+        other settings: depth, grid, sides, corner_radius, inset_width (metres; sides a count)."""
+        st = self.field_tool_settings
+        if shape is not None:
+            if shape not in self.DRAW_SHAPES:
+                raise ValueError(f"unknown shape {shape!r}")
+            st["shape"] = shape
+        if mode is not None:
+            if mode not in self.DRAW_MODES:
+                raise ValueError(f"unknown mode {mode!r}")
+            st["mode"] = mode
+        for k, v in settings.items():
+            if k not in ("depth", "grid", "sides", "corner_radius", "inset_width"):
+                raise ValueError(f"unknown setting {k!r}")
+            st["cut_depth" if k == "depth" else k] = v
+        self.viewport.field_draw_shape = st["shape"]
+        self.set_field_tool("draw")
+
+    def set_field_tool(self, kind: str) -> None:
+        """Make a field modeling tool the left mouse button's job on the displayed field node."""
+        if kind not in self.FIELD_TOOLS:
+            raise ValueError(f"unknown field tool {kind!r}")
+        self.set_tool("select")  # leaves cloth tools and resets the toolbar
+        self.viewport.tool, self.viewport.field_kind = "field", kind
+        for b in self.tool_buttons.values():
+            b.setAutoExclusive(False)
+            b.setChecked(False)
+            b.setAutoExclusive(True)
+        label, tip = self.FIELD_TOOLS[kind]
+        if self.viewport.overlay_field is None:
+            tip = "Show a field node first (its display flag), with Live Field View on. " + tip
+        self.notice(f"{label}: {tip}", 6000)
+
+    def _field_gesture_preview(self, kind, fd) -> None:
+        """While a Pull or Bevel drag moves: the changed parameters cooked on a copy and traced live."""
+        from ..fields import gestures as GS
+        from ..fields.model import FieldError
+
+        if kind == "draw":
+            self._draw_cut_preview(fd)
+            return
+        if kind is None:  # cancelled
+            self.viewport.field_preview = None
+            self.viewport.field_label = None
+            self._preview_pending = None
+            self.status_left.setText("Field tool cancelled")
+            self._refresh_flags()
+            return
+        live = self.viewport.overlay_field
+        if kind == "edgebevel":  # the bevel itself appears on release; the radius shows while dragging
+            self._field_dims(fd, f"Bevel edge\nR {fd['amount'] * 1000:.1f} mm")
+            return
+        if live is not None and kind in ("slot", "loopcut", "panel"):
+            self._stroke_dims(kind, fd, live.field)
+            return
+        if live is None or kind not in ("pull", "bevel") or not fd["amount"]:
+            return
+        try:
+            if kind == "pull":
+                node, values, what = GS.pull(live.field, self.engine.scene.graph, fd["origin"], fd["direction"],
+                                             fd["amount"])
+            else:
+                node, values, what = GS.bevel(live.field, self.engine.scene.graph, fd["origin"], fd["direction"],
+                                              fd["amount"])
+        except FieldError as e:
+            self.status_left.setText(str(e))
+            return
+        self._field_dims(fd, f"{self.FIELD_TOOLS[kind][0]} {what}\n{fd['amount'] * 1000:+.1f} mm"
+                         if kind == "pull" else f"{self.FIELD_TOOLS[kind][0]} {what}\nR {fd['amount'] * 1000:.1f} mm")
+        self._preview_handle(node, values, float(self.slider.value()))
+
+    def _field_dims(self, fd: dict, text: str) -> None:
+        """Live dimensions of a field tool drag: a tag beside the cursor, and the same words in the status bar."""
+        self.viewport.field_label = (text, fd.get("cursor", fd.get("press", (0, 0))))
+        self.status_left.setText(text.replace("\n", ": ", 1).replace("\n", ", "))
+        self.viewport.update()
+
+    def _stroke_dims(self, kind: str, fd: dict, field) -> None:
+        """Slot, loop cut and panel line: how long the stroke is on the surface (metres along the part)."""
+        import numpy as np
+
+        from ..fields import gestures as GS
+        from ..fields.model import FieldError
+
+        st = self.field_tool_settings
+        try:
+            if "start_hit" not in fd:
+                fd["start_hit"] = GS.hit(field, fd["origin"], fd["direction"])[0]
+                fd["stroke_len"], fd["last_hit"], fd["rays_seen"] = 0.0, fd["start_hit"], 1
+            if kind == "panel":  # add only the rays new since last time
+                for o, d in fd.get("rays", [])[fd["rays_seen"]:]:
+                    try:
+                        q = GS.hit(field, o, d)[0]
+                    except FieldError:
+                        continue
+                    fd["stroke_len"] += float(np.linalg.norm(q - fd["last_hit"]))
+                    fd["last_hit"] = q
+                fd["rays_seen"] = len(fd.get("rays", []))
+                length = fd["stroke_len"]
+            elif fd.get("end") is not None:
+                length = float(np.linalg.norm(GS.hit(field, *fd["end"])[0] - fd["start_hit"]))
+            else:
+                return
+        except FieldError:
+            return
+        mm = lambda v: f"{v * 1000:.1f}"
+        if kind == "slot":
+            text = f"Slot\nL {mm(length)} mm\nW {mm(st['width'])}  D {mm(st['depth'])} mm"
+        elif kind == "panel":
+            text = (f"Panel {'loop' if st['panel_loop'] else 'line'}\nL {mm(length)} mm\n"
+                    f"W {mm(st['panel_width'])}  D {mm(st['panel_depth'])} mm")
+        else:
+            text = f"Loop cut\nstroke {mm(length)} mm"
+        self._field_dims(fd, text)
+
+    def _draw_args(self, fd: dict) -> dict:
+        st = self.field_tool_settings
+        return {"node": fd["node"], "origin": fd["origin"], "direction": fd["direction"], "shape": st["shape"],
+                "points": fd["points"], "depth": st["cut_depth"], "mode": st["mode"], "sides": int(st["sides"]),
+                "grid": st["grid"], "corner_radius": st["corner_radius"], "inset_width": st["inset_width"],
+                "frame": float(self.slider.value())}
+
+    def _draw_cut_preview(self, fd: dict) -> None:
+        """While a Draw Cut drag moves: the outline on the face and its live dimensions."""
+        from ..fields import gestures as GS
+        from ..fields.model import FieldError
+
+        live = self.viewport.overlay_field
+        if live is None:
+            return
+        a = self._draw_args(fd)
+        try:
+            got = GS.draw_cut(live.field, self.engine.scene.graph, a["origin"], a["direction"], a["shape"],
+                              a["points"], a["depth"], a["mode"], a["sides"], a["grid"], a["corner_radius"])
+        except FieldError as e:
+            self.viewport.field_preview = None
+            self.status_left.setText(str(e))
+            return
+        self.viewport.field_preview = got["outline"]
+        mm = lambda v: f"{v * 1000:.1f}"  # noqa: E731
+        size = (f"⌀ {mm(got['width'])}" if a["shape"] in ("circle", "ngon")
+                else f"{mm(got['width'])} × {mm(got['height'])}")
+        self._field_dims(fd, f"{a['mode'].title()} {a['shape']}\n{size} mm\n{mm(a['depth'])} mm "
+                             f"{'high' if a['mode'] in ('join', 'make') else 'deep'}")
+
+    def _field_gesture(self, kind: str, fd: dict) -> None:
+        """A field tool released: one undoable engine command (the scene refresh follows its answer)."""
+        self.viewport.field_label = None
+        frame = float(self.slider.value())
+        ray = {"origin": fd["origin"], "direction": fd["direction"]}
+        if kind == "pull":
+            args = {"node": fd["node"], **ray, "distance": fd["amount"], "frame": frame}
+        elif kind == "bevel":
+            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
+        elif kind == "slot":
+            st = self.field_tool_settings
+            args = {"node": fd["node"], "start_origin": fd["origin"], "start_direction": fd["direction"],
+                    "end_origin": fd["end"][0], "end_direction": fd["end"][1], "width": st["width"],
+                    "depth": st["depth"], "frame": frame}
+        elif kind == "edgebevel":
+            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
+        elif kind == "panel":
+            st = self.field_tool_settings
+            rays = fd.get("rays", [])
+            if len(rays) < 2:
+                return
+            args = {"node": fd["node"], "points": rays, "width": st["panel_width"], "depth": st["panel_depth"],
+                    "loop": st["panel_loop"], "frame": frame}
+        elif kind == "plug":
+            st = self.field_tool_settings
+            args = {"node": fd["node"], **ray, "plug": st["plug"], "size": st["plug_size"], "grid": st["grid"],
+                    "frame": frame}
+        elif kind == "draw":
+            self.viewport.field_preview = None
+            if len(fd.get("points", ())) < (3 if self.field_tool_settings["shape"] == "lasso" else 2):
+                return
+            args = self._draw_args(fd)
+        else:
+            args = {"node": fd["node"], **ray, "stroke": np.subtract(fd["end"][1], fd["direction"]).tolist(),
+                    "frame": frame}
+        self._preview_pending = None
+        cmd = {"draw": "field_draw_cut", "edgebevel": "field_bevel_edge", "panel": "field_panel_line"}.get(
+            kind, f"field_{kind}")
+        self.send_args(cmd, args)
+        self.notice(f"{self.FIELD_TOOLS[kind][0]}: done (Ctrl+Z undoes it)", 2500)
 
     def _on_handle(self, gizmo, part: str, args: dict, final: bool) -> None:
         """A handle drag: preview the new values while the mouse moves, one undoable edit on release."""
@@ -4445,11 +4792,38 @@ class MainWindow(QMainWindow):
         data = copy.deepcopy(self.engine.scene.graph)
         try:
             G.Graph(data).set_values_at(node, values, frame, self.engine.scene.settings.fps)
+        except (G.GraphError, ValueError):
+            return
+        live = self._live_field(disp, frame, data)
+        self.viewport.overlay_field = live
+        if live is not None and getattr(self.viewport, "traced_field", lambda: None)() is not None:
+            self.viewport.update()  # traced exactly on the GPU: no mesh to make while dragging
+            return
+        try:
             geo = self.engine.geometry(disp, frame=frame, graph=data)
         except (G.GraphError, CommandError, ValueError):
             return
         self.viewport.overlay_display = O.build(geo, disp)
         self.viewport.update()
+
+    def _live_field(self, node: str | None, frame: float, graph: dict | None = None):
+        """The displayed field node, packed for the GPU trace (F4 live field view), or None: not a field node,
+        or a recipe the GPU program can't express yet (then its mesh is shown)."""
+        if not node or not getattr(self.viewport, "live_fields", False):
+            return None
+        from .gl_field import live_field
+
+        try:
+            f = self.engine.field(node, frame=frame, graph=graph)
+            hidden, solo = self.shape_view.get(node, (set(), None))
+            if f is not None and (hidden or solo):  # the Shapes list's solo and hide: the view only
+                from ..fields.shapes import view
+
+                f = view(f, hidden, solo)
+            return live_field(node, f)
+        except Exception as e:  # noqa: BLE001 - the mesh is still shown
+            self._log("error", f"live field view: {e}", {})
+            return None
 
     # -- keyframes and expressions in the properties pane --------------------------------------------------
     def _anim_node_of(self, owner: str) -> str | None:

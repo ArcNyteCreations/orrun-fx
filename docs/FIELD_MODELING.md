@@ -149,6 +149,75 @@ Fields can change during a shot in ways polygons cannot. Two rules keep memory s
   changed, never the volume.
 
 Order: FS1 and FS2 come right after F3 (they need its materials), the rest after F4.
+Tora chose (Dec 13) to build the F4 viewport tools before FS2.
+
+**F4 (built so far, in Solid shading):**
+- **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
+  node's recipe compiles to the flat stack program of `splatchar.model.gpu` (push a shape, combine the top two,
+  shell or offset the top, push or pop a frame). The program is packed into a float texture, six RGBA texels
+  per instruction, and one GLSL fragment shader runs it for every pixel of the field's bounding box. Each ray is
+  sphere-traced by distance / Lipschitz bound, the crossing is bisected, the normal comes from four more
+  samples, and the shader writes the true depth, so the field sits in the same depth buffer as meshes, grid
+  and handles. Editing never compiles a shader: a new recipe is just a new texture, so a handle drag or a Pull
+  redraws the exact surface each frame with no re-meshing. Not traced yet (these show the 64-cell mesh, as
+  before): damage, profile, polyline, lattice and scatter kinds, and Lit shading, which needs the mesh for
+  shadows. Test: the traced image covers the same pixels as the mesh (IoU > 0.95), and the packed program
+  gives the recipe's distances near the surface to 1e-5.
+- **Handles** for every field shape, in the shape's own turned frame: sizes, lengths, radii, the
+  half-space offset, and the fillets (a box's corner radius, a cylinder's rim radius: drag the dot down
+  the side).
+- **Click to select:** a Select click on the field names the shape node that made that surface (traced
+  exactly on the CPU) and shows its handles.
+- **Gestures** (`fields/gestures.py`). Each is a viewport tool (Ctrl K: Field pull / bevel / slot /
+  loop cut tool), an agent command (`field_pull`, `field_bevel`, `field_slot`, `field_loopcut`) and one undo
+  step, and each changes ordinary graph nodes:
+  - Pull resizes the shape that owns the face, and its opposite face stays put. On a cutter, the cut
+    shrinks.
+  - Bevel sets the seam of the Field Boolean that joins two shapes, or a box's or cylinder's own corner
+    radius.
+  - Slot adds a cutter shaped like a ball end mill's cut (a box with round ends and a round bottom) to the
+    subtract, or a new subtract after the node.
+  - Loop Cut splits a sharp box into two joined boxes.
+
+**F4b BoxCutter / MESHmachine parity (Tora, Dec 13; right after F4).** Only the real tools are built. Anything
+fields give for free is left out: fuse, unfuse, refuse, change width, unchamfer, unbevel, boolean cleanup,
+stashes, normal transfer, symmetrize (the Mirror node is exact) and edge flow. Every fillet and seam stays a
+live number, so there is nothing to repair. The scope:
+- **Draw Cut** (built): `field_draw_cut` and the Draw Cut tool. Drag a box (corner to corner), a circle or
+  n-gon (centre to rim), or a lasso on a face. The drawing plane lines up with the axes of the shape that made
+  the face, and the outline snaps to a grid on the face. On release the outline is used in one of these modes:
+  - cut: a pocket, exactly the depth deep;
+  - join: a boss;
+  - slice: cut, and keep the piece as its own node;
+  - inset: a panel line along the outline (Field Groove);
+  - make: a new part, wired to nothing.
+
+  The outline is a new Field Outline node, so it stays editable, and its size shows while you drag. BoxCutter's
+  knife mode is left out: it only adds topology, and fields have none.
+- **Plugs** (built): `field_plug`, `field_plugs` and the Plug tool. Click a face to drop a detail part from
+  the library (vent, bolt, rivet, hole, panel, handle). It is sized in metres, lined up with the face and
+  snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
+- **Mirror, array, radial** (built): `field_repeat` inserts the existing Field Mirror, Array or Radial node
+  after the shown part (Ctrl K).
+- **Single-edge bevels** (built): `field_bevel_edge` and the Bevel Edge tool round or chamfer one straight edge
+  only, held in a new Field Edge Bevel node. An edge between box faces or cylinder caps keeps following them
+  when the shapes change (splatchar's edge cutter). Any other edge is frozen in place, as a sliver cut inside
+  a box along the edge.
+- **Panel lines** (built): `field_panel_line` and the Panel Line tool cut a groove that follows a stroke
+  from point to point, or that runs right round the part, square to the stroke (Loop). The groove is a Field
+  Groove guided by thin walls or by a plane.
+- **Live dimensions** (built): every tool drag shows a small tag beside the cursor (and the status bar): the
+  cut's size and depth, pull distance, bevel radius, and slot, loop cut and panel line length measured on the
+  surface.
+- **GPU tracing of drawn outlines and panel lines** (built): the GPU program spells a 2D profile out edge by
+  edge (no vertex buffer; up to 2,000 points), extruded or revolved, and runs grooves, so Draw Cut n-gons,
+  lassos and panel lines stay in the live traced view instead of the preview mesh.
+- Gate (passes, tests/core/test_f4b_gate.py): a sci-fi panel in 12 steps and a gun receiver in 9, each meshed
+  closed, in a timed scripted session, close to the step count of the same models made with BoxCutter.
+
+  Pull and Bevel preview live while you drag. Still to come in F4: the Shapes list on Stage, and a home
+  for the tools in Stage's Model verb (this is UI thread work).
+
 
 **FS1a (built):** the Field Damage node keeps a list of timed edits (JSON on the node, a few numbers each):
 `cut` (a round-ended tube along points: bullet holes, gouges, blade, chisel and carving strokes), `dent` (the

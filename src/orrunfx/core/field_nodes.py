@@ -296,6 +296,115 @@ def _profile(ctx, inputs, p):
     return _build(ctx, rn)
 
 
+OUTLINE_MAX_POINTS = 4096
+
+
+def outline_points(text: str) -> np.ndarray:
+    """A lasso outline's [[u, v], ...] points (JSON) as an (N, 2) array; raises ValueError when malformed."""
+    import json
+
+    pts = np.asarray(json.loads(text or "[]"), np.float64)
+    if pts.ndim != 2 or pts.shape[1] != 2 or not 3 <= len(pts) <= OUTLINE_MAX_POINTS or not np.isfinite(pts).all():
+        raise ValueError(f"a lasso outline is 3 to {OUTLINE_MAX_POINTS} points [[u, v], ...] in metres")
+    return pts
+
+
+@node("field_outline", "Field Outline", "field", "field", outputs=[FIELD_OUT],
+      params={"shape": ParamSpec("Shape", choices=("box", "circle", "ngon", "lasso"),
+                                 help="box: a rectangle; circle; ngon: a regular polygon; lasso: any drawn outline"),
+              "size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.005, 2.0, 0.001, 4, vector=True,
+                                help="Width (local X) and height (local Y) of the box; the circle's and n-gon's "
+                                     "diameter is the width. Z is the thickness, centred on the drawing plane"),
+              "sides": ParamSpec("Sides", "", 3, 256, 3, 16, 1, 0, integer=True, help="Corners of the n-gon"),
+              "points": ParamSpec("Outline", text=True, max_len=200_000,
+                                  help="Lasso only: the drawn outline as [[u, v], ...] in metres, in local X and Y"),
+              "corner_radius": _len("Corner radius", "Rounds the slab's edges", 0.0, (0.0, 0.05)),
+              "center": _CENTER, "rotation": _ROT},
+      defaults={"shape": "box", "size": (0.1, 0.1, 0.02), "sides": 6, "points": "", "corner_radius": 0.0,
+                "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)})  # fmt: skip
+def _outline(ctx, inputs, p):
+    """A slab from an outline drawn on a plane (the draw-cut tool's shape, F4b): a box, circle, n-gon or any
+    lasso, drawn in local X and Y and as thick as Z, centred on its plane. Cut, join or inset it with the
+    usual field nodes."""
+    w, h, t = (float(v) for v in p["size"])
+    rr = float(p["corner_radius"])
+    shape = p["shape"]
+    if shape == "box":
+        rn = {"kind": "box", "size": [w, h, t], "round": rr}
+    elif shape == "circle":
+        rn = {"kind": "cylinder", "radius": 0.5 * w, "height": t, "round": rr}
+    else:
+        if shape == "ngon":
+            n = int(round(p["sides"]))
+            a = 2 * np.pi * np.arange(n) / n + np.pi / 2
+            pts = 0.5 * w * np.stack([np.cos(a), np.sin(a)], 1)
+        else:
+            try:
+                pts = outline_points(p["points"])
+            except (ValueError, TypeError) as e:
+                raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        rn = {"kind": "profile", "mode": "extrude", "points": pts.tolist(), "depth": t, "round": rr}
+    t_ = _xf(p)
+    if t_:
+        rn["transform"] = t_
+    return _build(ctx, rn)
+
+
+@node("field_edge_bevel", "Field Edge Bevel", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"edits": ParamSpec("Bevels", text=True, max_len=2_000_000,
+                                 help="The single-edge bevels as data (the Bevel Edge tool and field_bevel_edge "
+                                      "write it): each rounds or chamfers one edge only")},
+      defaults={"edits": "[]"})
+def _edge_bevel(ctx, inputs, p):
+    """Rounds or chamfers single edges of the field, each on its own, every other edge kept sharp (F4b). An edge
+    between box faces or cylinder caps follows them when the shapes change."""
+    import json
+
+    f = _need(ctx, inputs)
+    try:
+        edits = json.loads(p["edits"] or "[]")
+        assert isinstance(edits, list)
+    except (ValueError, AssertionError):
+        raise GraphError(f"node {ctx.node_id!r}: edits must be a JSON list") from None
+    if not edits:
+        return {"field": f}
+    parts, cuts, adds = {}, [], []
+    for i, ed in enumerate(edits):
+        try:
+            names = {k: f"{ctx.node_id}:{i}.{j}" for j, k in enumerate(sorted(ed["nodes"]))}
+            for k, n in ed["nodes"].items():
+                n = dict(n)
+                if "children" in n:
+                    n["children"] = [names.get(c, c) for c in n["children"]]
+                if "child" in n:
+                    n["child"] = names.get(n["child"], n["child"])
+                parts[names[k]] = n
+            (cuts if ed["convex"] else adds).append(names[ed["part"]])
+        except (KeyError, TypeError, AttributeError):
+            raise GraphError(f"node {ctx.node_id!r}: bevel {i} is malformed") from None
+    order: list[str] = []  # children before the nodes that use them (each part is checked as it is added)
+
+    def visit(k):
+        if k in order or k not in parts:
+            return
+        n = parts[k]
+        for c in [*(n.get("children") or ()), *([n["child"]] if "child" in n else [])]:
+            visit(c)
+        order.append(k)
+
+    for k in list(parts):
+        visit(k)
+    parts = {k: parts[k] for k in order}
+    # fillets (inside corners) join first, then the bevel slivers are cut away
+    root = f.root
+    if adds:
+        parts[f"{ctx.node_id}:fillets"] = {"kind": "union", "children": [root, *adds]}
+        root = f"{ctx.node_id}:fillets"
+    if cuts:
+        return _build(ctx, {"kind": "subtract", "children": [root, *cuts]}, [f], parts)
+    return _build(ctx, {"kind": "union", "children": [root]}, [f], parts)
+
+
 @node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
       params={"radius": _len("Radius", "Radius of the tube along each line", 1e-5, (0.0005, 0.1)),
               "closed": ParamSpec("Closed", toggle=True, help="Join each line's last point back to its first")},

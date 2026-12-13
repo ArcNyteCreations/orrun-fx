@@ -16,6 +16,7 @@ import random
 import sys
 import tempfile
 import time
+import numpy as np
 import traceback
 from pathlib import Path
 
@@ -380,8 +381,8 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage", "bake",
-                   "grab", "tab_menu"])
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_pick",
+                   "stage", "bake", "grab", "tab_menu"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
@@ -495,6 +496,30 @@ def a_window(r, w):
         elif "monkey_clasp" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_clasp"
         w.act_field_hardware.trigger()
+    elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
+        g = w.engine.scene.graph or {"nodes": {}}
+        w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
+        if r.random() < 0.2:  # View > Shading > Live Field View
+            w.set_live_fields(r.random() < 0.7)
+        if r.random() < 0.3:  # a field modeling tool (Pull, Bevel, Slot, Loop Cut), then a gesture at the centre
+            kind = r.choice(list(w.FIELD_TOOLS))
+            if kind == "draw":
+                w.set_draw_cut(shape=r.choice(w.DRAW_SHAPES), mode=r.choice(w.DRAW_MODES),
+                               depth=r.uniform(0.005, 0.1), grid=r.choice([0.0, 0.01]))
+            else:
+                w.set_field_tool(kind)
+            live = w.viewport.overlay_field
+            if live is not None:
+                c = (np.asarray(live.lo) + np.asarray(live.hi)) / 2
+                fd = {"node": live.node, "origin": [float(c[0]), float(c[1]), 5.0], "direction": [0.0, 0.0, -1.0],
+                      "amount": r.uniform(-0.05, 0.05),
+                      "end": ([float(c[0]) + 0.1, float(c[1]), 5.0], [0.0, 0.0, -1.0])}
+                if kind == "draw":  # points on the top of the field's box (a miss is refused, never a crash)
+                    top = float(live.hi[2])
+                    fd["points"] = [[float(c[0]) + dx, float(c[1]) + dy, top]
+                                    for dx, dy in ((0, 0), (0.05, 0.03), (0.0, 0.06))[: r.choice([2, 3])]]
+                w._field_gesture(kind, fd)  # a miss or a refused gesture lands in the log, never a crash
+            w.set_tool("select")
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area

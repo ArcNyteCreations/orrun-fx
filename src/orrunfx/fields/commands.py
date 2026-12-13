@@ -11,7 +11,11 @@ from __future__ import annotations
 import numpy as np
 
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
-                  "field_damage_remove", "field_damage_from_sim")  # fmt: skip
+                  "field_damage_remove", "field_damage_from_sim",
+                  "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
+                  "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
+                  "field_bevel_edge", "field_panel_line")  # fmt: skip
+GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
 def _err(msg: str):
@@ -220,3 +224,371 @@ class FieldCommands:
                 "not_simulated": missing, "hits": got.hits, "dents": kinds["dent"], "holes": kinds["cut"],
                 "scorch": kinds["scorch"], "edits": len(edits) + (len(new) if write else 0),
                 "notes": got.skipped[:20]}
+
+
+class FieldGestureCommands:
+    """Modeling gestures (F4): the viewport's Pull, Bevel, Slot and Loop Cut tools, and agents, aim a ray at
+    the field ``node`` shows (the displayed node, usually) and change ordinary graph nodes. One undo step each."""
+
+    def _gesture_field(self, node: str, frame: float):
+        f = self.field(node, frame=float(frame))
+        if f is None:
+            raise _err(f"node {node!r} does not output a field (or cannot cook)")
+        return f
+
+    def _ray(self, origin, direction):
+        from . import damage as D
+        from .model import FieldError
+
+        try:
+            o, d = np.asarray(D._vec(origin, "origin")), np.asarray(D._vec(direction, "direction"))
+        except (FieldError, TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        if not np.linalg.norm(d) > 0:
+            raise _err("direction must not be zero")
+        return o, d
+
+    def _set_params(self, label: str, node: str, values: dict) -> None:
+        def change(g):
+            for k, v in values.items():
+                g.set_param(node, k, v)
+
+        self._edit(label, change)
+
+    def field_pull(self, node: str, origin: list, direction: list, distance: float, frame: float = 0.0) -> dict:
+        """Pull the face where the ray from ``origin`` along ``direction`` meets ``node``'s field out by
+        ``distance`` metres (negative pushes it in). The shape node that made that face is resized and its
+        opposite face stays put; on a cutter the cut gets smaller. Answers the shape node, the face and its new
+        parameters."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(distance, bool) or not isinstance(distance, (int, float)) or not abs(distance) <= 100:
+            raise _err("distance must be a number of metres, at most 100 either way")
+        try:
+            shape, values, face = GS.pull(self._gesture_field(node, frame), self.scene.graph,
+                                          *self._ray(origin, direction), float(distance))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        self._set_params(f"pull {shape} {face}", shape, values)
+        return {"node": shape, "face": face, "params": values}
+
+    def field_bevel(self, node: str, origin: list, direction: list, radius: float, mode: str = "round",
+                    frame: float = 0.0) -> dict:
+        """Round (``mode`` round), chamfer or smooth the edge where the ray meets ``node``'s field, ``radius``
+        metres. A seam between two shapes sets the Field Boolean that joins them; an edge of one box or
+        cylinder sets its corner or rim radius. Answers the node changed and what was bevelled."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not 0 < radius <= 1.0:
+            raise _err("radius must be from 0 to 1 m")
+        try:
+            target, values, what = GS.bevel(self._gesture_field(node, frame), self.scene.graph,
+                                            *self._ray(origin, direction), float(radius), mode)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        self._set_params(f"bevel {what}", target, values)
+        return {"node": target, "bevelled": what, "params": values}
+
+    def field_slot(self, node: str, start_origin: list, start_direction: list, end_origin: list,
+                   end_direction: list, width: float = 0.01, depth: float = 0.01, frame: float = 0.0) -> dict:
+        """Cut a slot ``width`` wide and ``depth`` deep along the surface of ``node``'s field, from where the
+        start ray meets it to where the end ray does, round-ended and round-bottomed: a new Field Box cutter, taken away by ``node`` itself
+        if it is a subtracting Field Boolean, otherwise by a new one placed after ``node`` (wires and the
+        display flag move to it). Answers the cutter and the boolean."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((width, "width"), (depth, "depth")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 2.0:
+                raise _err(f"{name} must be from 0 to 2 m")
+        try:
+            cap = GS.slot(self._gesture_field(node, frame), self._ray(start_origin, start_direction),
+                          self._ray(end_origin, end_direction), float(width), float(depth))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        got: dict = {}
+
+        def change(g):
+            cutter = g.add_node("field_box", g.unique_id(f"{node}_slot", numbered=True), cap)
+            n = g.nodes[node]
+            if n["type"] == "field_boolean" and n["params"].get("mode") == "subtract":
+                g.connect(cutter, "field", node, "b")
+                got.update(cutter=cutter, boolean=node)
+                return
+            b = g.add_node("field_boolean", g.unique_id(f"{node}_cut", numbered=True), {"mode": "subtract"})
+            _insert_after(g, node, b, "a")
+            g.connect(cutter, "field", b, "b")
+            got.update(cutter=cutter, boolean=b)
+
+        self._edit(f"slot in {node}", change)
+        return {**got, "params": cap}
+
+    def field_loopcut(self, node: str, origin: list, direction: list, stroke: list, frame: float = 0.0) -> dict:
+        """Split the Field Box under the ray in two where the ray meets it, square to the box along
+        ``stroke`` (the direction [x, y, z] the cut line is drawn along the face), so each half can be pulled on its own: the box
+        keeps one half, a new box beside it takes the other, joined by a new union. Needs a sharp box."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        try:
+            sd = self._ray(origin, stroke)[1]
+            shape, one, two = GS.loopcut(self._gesture_field(node, frame), self.scene.graph,
+                                         *self._ray(origin, direction), sd)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        got: dict = {}
+
+        def change(g):
+            other = g.add_node("field_box", g.unique_id(f"{shape}_part", numbered=True), two)
+            for k, v in one.items():
+                g.set_param(shape, k, v)
+            u = g.add_node("field_boolean", g.unique_id(f"{shape}_join", numbered=True), {"mode": "union"})
+            _insert_after(g, shape, u, "a")
+            g.connect(other, "field", u, "b")
+            got.update(node=shape, new=other, union=u)
+
+        self._edit(f"loop cut {shape}", change)
+        return got
+
+
+    def field_shapes(self, node: str, frame: float = 0.0) -> dict:
+        """The Shapes list of a field node: every shape node that went into it, in order, each with its node
+        type, whether it adds material or cuts it, and the Field Boolean (and input) it is wired into."""
+        from . import shapes as SH
+
+        return {"node": node, "shapes": SH.rows(self._gesture_field(node, frame), self.scene.graph)}
+
+    def field_reorder(self, boolean: str, order: list) -> dict:
+        """Put the fields wired into a Field Boolean's B input in ``order`` (their node names, each once): each
+        is combined in turn, so the order decides which cutter owns a face where two overlap. One undo step."""
+        from . import shapes as SH
+        from .model import FieldError
+
+        try:
+            SH.reorder(self.scene.graph, boolean, list(order))
+        except FieldError as e:
+            raise _err(str(e)) from None
+
+        def change(g):
+            g.data["links"][:] = SH.reorder(g.data, boolean, list(order))
+
+        self._edit(f"reorder {boolean}", change)
+        return {"boolean": boolean, "order": list(order)}
+
+
+    def field_draw_cut(self, node: str, origin: list, direction: list, shape: str, points: list, depth: float,
+                       mode: str = "cut", sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0,
+                       inset_width: float = 0.0015, frame: float = 0.0) -> dict:
+        """Draw a shape on a face of ``node``'s field and use it, as BoxCutter does. The ray from ``origin``
+        along ``direction`` picks the face (the drawing plane, lined up with the shape that made it); ``points``
+        are world points on it (box: two corners; circle, ngon: centre then rim; lasso: the path), snapped to
+        ``grid`` metres. ``mode``: cut (a pocket ``depth`` deep), join (a boss ``depth`` high), slice (cut, and
+        keep the cut piece as its own node), inset (a panel line ``inset_width`` wide along the outline),
+        make (a new part standing ``depth`` on the face, wired to nothing). One undo step. Answers the new
+        nodes and the outline's size on the face."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name, zero_ok, hi in ((depth, "depth", False, 100.0), (grid, "grid", True, 10.0),
+                                     (corner_radius, "corner_radius", True, 1.0),
+                                     (inset_width, "inset_width", False, 1.0)):
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and (0 <= v if zero_ok else 0 < v) and v <= hi
+            if not ok:
+                raise _err(f"{name} must be a number of metres, {'0' if zero_ok else 'above 0'} to {hi}")
+        if not isinstance(points, list):
+            raise _err("points must be a list of [x, y, z] world points")
+        try:
+            got = GS.draw_cut(self._gesture_field(node, frame), self.scene.graph, *self._ray(origin, direction),
+                              shape, points, float(depth), mode, int(sides), float(grid), float(corner_radius))
+        except (FieldError, TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        out: dict = {}
+
+        def change(g):
+            o = g.add_node("field_outline", g.unique_id(f"{node}_{mode}", numbered=True), got["params"])
+            out["outline"] = o
+            n = g.nodes[node]
+            if mode == "make":
+                return
+            if mode == "inset":
+                gr = g.add_node("field_groove", g.unique_id(f"{node}_inset_line", numbered=True),
+                                {"depth": float(depth), "width": 0.5 * float(inset_width)})
+                _insert_after(g, node, gr, "field")
+                g.connect(o, "field", gr, "guide")
+                out["groove"] = gr
+                return
+            want = "union" if mode == "join" else "subtract"
+            if n["type"] == "field_boolean" and n["params"].get("mode") == want and mode != "slice":
+                g.connect(o, "field", node, "b")
+                out["boolean"] = node
+                return
+            b = g.add_node("field_boolean", g.unique_id(f"{node}_{'join' if want == 'union' else 'cut'}",
+                                                        numbered=True), {"mode": want})
+            _insert_after(g, node, b, "a")
+            g.connect(o, "field", b, "b")
+            out["boolean"] = b
+            if mode == "slice":  # the cut piece: what of the part lay inside the outline, as its own node
+                piece = g.add_node("field_boolean", g.unique_id(f"{node}_piece", numbered=True), {"mode": "intersect"})
+                g.connect(node, "field", piece, "a")
+                g.connect(o, "field", piece, "b")
+                out["piece"] = piece
+
+        self._edit(f"{mode} {got['params']['shape']} on {node}", change)
+        return {**out, "face": got["face"], "width": got["width"], "height": got["height"], "depth": got["depth"]}
+
+
+    def field_plugs(self) -> dict:
+        """The plug library: detail parts (vents, bolts, rivets, holes, panels, handles) for field_plug."""
+        from .gestures import PLUGS
+
+        return {"plugs": {k: v["help"] for k, v in PLUGS.items()}}
+
+    def field_plug(self, node: str, origin: list, direction: list, plug: str, size: float = 0.05, spin: float = 0.0,
+                   grid: float = 0.0, frame: float = 0.0) -> dict:
+        """Drop a plug (see field_plugs) on the face of ``node``'s field under the ray: ``size`` metres across,
+        turned ``spin`` degrees about the face normal, snapped to ``grid``. Its parts become ordinary field nodes
+        joined to or cut from the part after ``node`` (wires and display move along). One undo step."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((size, "size"), (spin, "spin"), (grid, "grid")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v):
+                raise _err(f"{name} must be a number")
+        try:
+            got = GS.plug_parts(self._gesture_field(node, frame), self.scene.graph, *self._ray(origin, direction),
+                                plug, float(size), float(spin), float(max(grid, 0.0)))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        out: dict = {"parts": []}
+
+        def change(g):
+            adds = [(t, p) for t, op, p in got["parts"] if op == "add"]
+            cuts = [(t, p) for t, op, p in got["parts"] if op == "cut"]
+            last = node
+            for ops, mode in ((adds, "union"), (cuts, "subtract")):
+                if not ops:
+                    continue
+                b = g.add_node("field_boolean", g.unique_id(f"{node}_{plug}", numbered=True), {"mode": mode})
+                _insert_after(g, last, b, "a")
+                for t, p in ops:
+                    part = g.add_node(t, g.unique_id(f"{node}_{plug}_part", numbered=True), p)
+                    g.connect(part, "field", b, "b")
+                    out["parts"].append(part)
+                out.setdefault("booleans", []).append(b)
+                last = b
+
+        self._edit(f"plug {plug} on {node}", change)
+        return {**out, "face": got["face"], "at": [float(v) for v in got["at"]]}
+
+    def field_repeat(self, node: str, kind: str, axis: str = "x", count: int = 4, step: list | None = None) -> dict:
+        """Mirror, array or radially repeat what ``node`` makes, as the viewport tools do: inserts a Field
+        Mirror (``axis``), Field Array (``count`` copies ``step`` apart) or Field Radial Array (``count`` round
+        ``axis``) right after it; wires and display move along. One undo step."""
+        types = {"mirror": "field_mirror", "array": "field_array", "radial": "field_radial"}
+        if kind not in types:
+            raise _err("kind must be mirror, array or radial")
+        params = {"mirror": {"axis": axis}, "radial": {"axis": axis, "count": count},
+                  "array": {"count": count, **({"step": step} if step is not None else {})}}[kind]
+        out = {}
+
+        def change(g):
+            n = g.add_node(types[kind], g.unique_id(f"{node}_{kind}", numbered=True), params)
+            _insert_after(g, node, n, "field")
+            out["node"] = n
+
+        self._edit(f"{kind} {node}", change)
+        return {**out, "kind": kind}
+
+
+    def field_bevel_edge(self, node: str, origin: list, direction: list, radius: float, mode: str = "round",
+                         frame: float = 0.0) -> dict:
+        """Round or chamfer just the one straight edge where the ray meets ``node``'s field (every other edge
+        stays sharp), ``radius`` metres. Added to ``node`` if it is a Field Edge Bevel node, otherwise to a new
+        one placed after ``node`` (wires and display move along). An edge between box faces or cylinder caps
+        follows them when the shapes change later. One undo step."""
+        import json
+
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(radius, bool) or not isinstance(radius, (int, float)):
+            raise _err("radius must be a number of metres")
+        try:
+            ed = GS.edge_bevel(self._gesture_field(node, frame), *self._ray(origin, direction), float(radius), mode)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        info = {"length": ed.pop("length"), "follows": ed.pop("follows")}
+        out = {}
+
+        def change(g):
+            n = g.nodes[node]
+            if n["type"] == "field_edge_bevel":
+                target = node
+            else:
+                target = g.add_node("field_edge_bevel", g.unique_id(f"{node}_bevels", numbered=True), {})
+                _insert_after(g, node, target, "field")
+            edits = json.loads(g.nodes[target]["params"].get("edits") or "[]")
+            edits.append(ed)
+            g.set_param(target, "edits", json.dumps(edits))
+            out.update(node=target, index=len(edits) - 1)
+
+        self._edit(f"bevel one edge of {node}", change)
+        return {**out, "length": info["length"], "follows_edits": info["follows"]}
+
+
+    def field_panel_line(self, node: str, points: list, width: float = 0.002, depth: float = 0.002,
+                         loop: bool = False, frame: float = 0.0) -> dict:
+        """Cut a panel line into ``node``'s field along a stroke: ``points`` are rays [[origin, direction], ...]
+        aimed at the surface (two or more). The line follows the stroke from point to point, or with ``loop``
+        runs right round the part, square to the stroke. ``width`` and ``depth`` in metres. A Field Groove
+        after ``node`` (wires and display move along) cuts it. One undo step."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((width, "width"), (depth, "depth")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 0.5:
+                raise _err(f"{name} must be from 0 to 0.5 m")
+        if not isinstance(points, list) or len(points) > 1000:
+            raise _err("points must be a list of up to 1,000 rays [[origin], [direction]]")
+        try:
+            rays = [self._ray(o, d) for o, d in points]
+        except (TypeError, ValueError):
+            raise _err("each point is a ray: [[x, y, z] origin, [x, y, z] direction]") from None
+        try:
+            guides = GS.panel_guides(self._gesture_field(node, frame), rays, bool(loop))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        out: dict = {}
+
+        def change(g):
+            gr = g.add_node("field_groove", g.unique_id(f"{node}_panel_line", numbered=True),
+                            {"depth": float(depth), "width": 0.5 * float(width)})
+            _insert_after(g, node, gr, "field")
+            names = [g.add_node(t, g.unique_id(f"{node}_panel_guide", numbered=True), p) for t, p in guides]
+            if len(names) == 1:
+                g.connect(names[0], "field", gr, "guide")
+            else:
+                u = g.add_node("field_boolean", g.unique_id(f"{node}_panel_path", numbered=True), {"mode": "union"})
+                g.connect(names[0], "field", u, "a")
+                for nm in names[1:]:
+                    g.connect(nm, "field", u, "b")
+                g.connect(u, "field", gr, "guide")
+            out.update(groove=gr, guides=names)
+
+        self._edit(f"panel line on {node}", change)
+        return out
+
+
+def _insert_after(g, node: str, new: str, inp: str) -> None:
+    """Put ``new`` after ``node``: every wire out of node's field now leaves ``new``, node feeds ``new``'s
+    ``inp``, and the display flag moves with it."""
+    outs = [lk for lk in g.links if lk["from"] == node and lk["out"] == "field"]
+    for lk in outs:
+        g.disconnect(node, "field", lk["to"], lk["in"])
+    g.connect(node, "field", new, inp)
+    for lk in outs:
+        g.connect(new, "field", lk["to"], lk["in"])
+    if g.data.get("display") == node:
+        g.data["display"] = new

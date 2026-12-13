@@ -72,3 +72,182 @@ def test_field_nodes_show_in_the_viewport(app, window):
     w.toggle_flag("port", "template")
     wait(app, lambda: not w.busy)
     wait(app, lambda: len(w.viewport.overlay_templates) == 1)
+
+
+def test_clicking_a_field_surface_picks_the_node_that_made_it(app, window):
+    """F4 click-to-select: a ray onto the displayed field mesh names the field node that made that face."""
+    import numpy as np
+
+    from orrunfx.app import geo_overlay
+    from orrunfx.app.picking import pick_shape
+
+    geo = window.engine.geometry("hull_mesh")
+    mesh = geo_overlay.build(geo, "hull_mesh")
+    assert len(mesh.tri_shape) == len(mesh.tris)
+    down = np.array([0.0, 0.0, -1.0])
+    # straight down onto the top of the box, away from the port: the box made it
+    assert pick_shape(mesh, np.array([0.45, 0.0, 3.0]), down) == "hull"
+    # from inside the port's bore (it runs along y), down onto its floor: the cylinder carved that face
+    assert pick_shape(mesh, np.array([0.0, 0.0, 0.55]), down) == "port"
+    assert pick_shape(mesh, np.array([5.0, 5.0, 3.0]), down) is None  # misses
+    assert pick_shape(mesh, np.array([0.45, 0.0, 3.0]), down, scene_hit=0.5) is None  # an object is nearer
+    window.pick_node("hull")
+    app.processEvents()
+    assert window.selected_node == "hull"
+    assert window.node_view.selected_nodes() == ["hull"]
+    window.pick_node("no_such_node")  # ignored
+    assert window.selected_node == "hull"
+
+
+def test_the_pull_tool_drags_a_face_out_in_the_viewport(app, window):
+    """F4 gestures: with the Pull tool, a drag up from a face of the displayed field pulls that face out (one
+    command on release); the Slot tool cuts along a stroke."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    v = window.viewport
+    v.camera.target = [0.0, 0.0, 0.5]
+    v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0  # looking down onto the top
+    window.set_field_tool("pull")
+    assert v.tool == "field" and v.field_kind == "pull"
+    before = list(window.engine.get_node("hull")["params"]["size"])
+    c = QPoint(v.width() // 2 + 40, v.height() // 2)
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    assert v.field_drag is not None and v.field_drag["shape"] == "hull"
+    QTest.mouseMove(v, c + QPoint(0, -60))
+    assert v.field_label is not None and "mm" in v.field_label[0]  # live dimensions beside the cursor
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(0, -60))
+    assert v.field_label is None
+    wait(app, lambda: window.engine.get_node("hull")["params"]["size"] != before)
+    after = window.engine.get_node("hull")["params"]["size"]
+    assert sum(after) > sum(before)  # one side grew outward
+    n = len(window.engine.scene.graph["nodes"])
+    window.set_field_tool("slot")
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    QTest.mouseMove(v, c + QPoint(-80, 0))
+    assert v.field_label is not None and v.field_label[0].startswith("Slot\nL ")
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(-80, 0))
+    wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the capsule cutter, added to "cut"
+    window.set_tool("select")
+    assert v.tool == "select"
+
+
+def test_hiding_and_soloing_shapes_changes_only_the_view(app, window):
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    window.set_shape_view("cut", hidden={"port"})
+    assert window.viewport.overlay_field.field.shapes() == ["hull"]
+    window.set_shape_view("cut", solo="port")
+    assert window.viewport.overlay_field.field.shapes() == ["port"]
+    window.set_shape_view("cut", hidden=set(), solo=None)
+    assert sorted(window.viewport.overlay_field.field.shapes()) == ["hull", "port"]
+    assert window.engine.field("cut").shapes() == ["hull", "port"]  # the scene never changed
+
+
+def test_the_shelf_shows_the_fields_tab_while_a_field_node_is_in_focus(app, window):
+    """Model: the shelf opens on its Fields tab while a field node is selected or displayed, each tile picks
+    that field tool, and the shelf goes back to the workspace's own setting once no field node is in focus."""
+    from orrunfx.app import shelf as SH
+
+    assert "Fields" in SH.TABS
+    window.set_workspace("Layout")
+    before = window.shelf_visible()
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    assert window.shelf_visible() and window.shelf.current_tab() == "Fields"
+    window.shelf.buttons["field_draw"].click()
+    assert window.viewport.tool == "field" and window.viewport.field_kind == "draw"
+    window.toggle_flag("cut", "display")  # nothing displayed now
+    wait(app, lambda: window.viewport.overlay_field is None)
+    assert window.shelf_visible() == before
+
+
+def test_the_lens_lists_a_field_nodes_shapes_with_hide_solo_and_reorder(app, window):
+    """The Lens's Shapes section: rows named by node, Hide/Solo toggles that change only the view, and a drag
+    that reorders the cutters wired into a Field Boolean's B input (one undo step)."""
+    from PySide6.QtWidgets import QToolButton
+
+    window.engine.create_node("field_sphere", "dimple", {"radius": 0.1, "center": [0.4, 0, 0.7]})
+    window.engine.connect("dimple", "field", "cut", "b")
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    window.pick_node("cut")
+    wait(app, lambda: getattr(window, "shape_list", None) is not None and window.shape_list.node == "cut")
+    sl = window.shape_list
+    assert sl.order() == ["hull", "port", "dimple"]
+    assert [sl.rows[n]["adds"] for n in sl.order()] == [True, False, False]
+    hide = sl.itemWidget(sl.item(1)).findChild(QToolButton, "shapeHide")
+    hide.setChecked(True)
+    wait(app, lambda: "port" not in window.viewport.overlay_field.field.shapes())
+    assert "port" in window.engine.field("cut").shapes()  # view only
+    window.set_shape_view("cut", hidden=set())
+    window.reorder_shapes("cut", ["dimple", "port"])
+    wait(app, lambda: [x["name"] for x in window.engine.field_shapes("cut")["shapes"]] == ["hull", "dimple", "port"])
+
+
+def test_the_draw_cut_tool_drags_a_box_out_and_cuts_it(app, window):
+    """F4b: Draw Cut, box mode cut: drag corner to corner on the top face; the outline and its size show while
+    dragging, and release cuts the pocket (one command)."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    v = window.viewport
+    v.camera.target = [0.0, 0.0, 0.5]
+    v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0
+    window.set_draw_cut(shape="box", mode="cut", depth=0.03, grid=0.01)
+    assert v.tool == "field" and v.field_kind == "draw"
+    n = len(window.engine.scene.graph["nodes"])
+    c = QPoint(v.width() // 2 + 60, v.height() // 2)
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    QTest.mouseMove(v, c + QPoint(40, 30))
+    assert v.field_preview is not None and len(v.field_preview) == 4
+    assert "Cut box" in window.status_left.text() and "30.0 mm deep" in window.status_left.text()
+    assert v.field_label[0].startswith("Cut box\n")
+    v.grab()  # the tag paints without error
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(40, 30))
+    assert v.field_preview is None
+    wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the outline, cut by "cut" itself
+    new = (set(window.engine.scene.graph["nodes"]) - {"hull", "port", "cut", "hull_mesh"}).pop()
+    assert window.engine.get_node(new)["type"] == "field_outline"
+
+
+def test_the_plug_tool_drops_a_bolt_where_you_click(app, window):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    v = window.viewport
+    v.camera.target = [0.0, 0.0, 0.5]
+    v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0
+    window.set_plug_tool("bolt", size=0.08)
+    n = len(window.engine.scene.graph["nodes"])
+    c = QPoint(v.width() // 2 + 60, v.height() // 2)
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c)
+    wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 3)  # washer, hex head, their union
+    window.repeat_displayed_field("mirror")
+    wait(app, lambda: any(x["type"] == "field_mirror" for x in window.engine.scene.graph["nodes"].values()))
+
+
+def test_the_panel_line_tool_cuts_along_a_drag(app, window):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    v = window.viewport
+    v.camera.target = [0.0, 0.0, 0.5]
+    v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0
+    window.set_field_tool("panel")
+    c = QPoint(v.width() // 2 + 60, v.height() // 2)
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    for k in range(1, 5):
+        QTest.mouseMove(v, c + QPoint(5 * k, -15 * k))  # up the screen: back across the top face
+    assert v.field_label[0].startswith("Panel line\nL ") and not v.field_label[0].startswith("Panel line\nL 0.0")
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(20, -60))
+    wait(app, lambda: any(x["type"] == "field_groove" for x in window.engine.scene.graph["nodes"].values()))

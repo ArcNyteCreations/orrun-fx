@@ -72,7 +72,16 @@ def _cloth_tools() -> tuple[Tool, ...]:
                       pinned=t.pinned) for t in rows)  # fmt: skip
 
 
-TOOLS = TOOLS + _cloth_tools()
+def _field_tools() -> tuple[Tool, ...]:
+    """The Fields tab: the field modeling tools (fields.tools), shown in Model while a field node is selected."""
+    from ..fields.tools import FIELD_TOOLS
+
+    short = {"edgebevel": "Edge", "panel": "Panel"}  # tile labels fit 8 letters; the tip keeps the full name
+    return tuple(Tool("Fields", f"field_{k}", short.get(k, label), ic, f"{label}: {tip}")
+                 for k, (label, tip, ic) in FIELD_TOOLS.items())
+
+
+TOOLS = TOOLS + _cloth_tools() + _field_tools()
 TABS = tuple(dict.fromkeys(t.tab for t in TOOLS))
 
 
@@ -241,6 +250,9 @@ class Shelf(QFrame):
 
     def set_tab(self, name: str) -> None:
         self.tabs.setCurrentIndex(TABS.index(name))
+
+    def current_tab(self) -> str:
+        return TABS[self.tabs.currentIndex()]
 
     # moving by the grip (inside the viewport; a torn-off shelf is moved by its window frame)
     def eventFilter(self, obj, e):

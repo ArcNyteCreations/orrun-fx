@@ -385,6 +385,12 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self.solid_fx = SolidTargets(_compile, samples=8)  # capped by the GPU
         except Exception as e:  # noqa: BLE001
             self.solid_fx, self.solid_fx_error = None, str(e)
+        try:  # the live field view (F4): field nodes traced exactly on the GPU; without it they show as meshes
+            from .gl_field import FieldPass
+
+            self.field_pass, self.field_pass_error = FieldPass(_compile, _SOLID_COMMON), None
+        except Exception as e:  # noqa: BLE001
+            self.field_pass, self.field_pass_error = None, str(e)
         self.tex_matcap, self._matcap_loaded = GL.glGenTextures(1), None
         self.vao_empty = GL.glGenVertexArrays(1)
         # cube mesh
@@ -509,6 +515,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._grab_backdrop(ratio)
         if self.shader_check:
             self._label_shader_check(h)
+        if self.field_label and self.field_drag is not None:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.TextAntialiasing)
+            self.paint_field_label(painter)
+            painter.end()
 
     def _grab_backdrop(self, ratio: float) -> None:
         """Hand the Stage glass a small copy of this frame (1/16 size), made on the GPU from the frame just
@@ -708,7 +719,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex_matcap)
         rot = np.ascontiguousarray(np.asarray(view, np.float32)[:3, :3])
-        for p in (self.p_mesh, self.p_surfel):
+        fp = getattr(self, "field_pass", None)
+        for p in (self.p_mesh, self.p_surfel, *((fp.prog,) if fp is not None else ())):
             GL.glUseProgram(p)
             GL.glUniform1i(self._u(p, "lighting"), mode)
             GL.glUniform1i(self._u(p, "matcap"), 0)
@@ -1035,6 +1047,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _draw_overlay_faces(self, vp, eye, light, prog=None):
         """The displayed node's faces: solid shading, or a film program (shadow depth or lit HDR) in Lit."""
+        if prog is None and self.traced_field() is not None:
+            live = self.overlay_field
+            pixel = 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
+            self.field_pass.draw(live, vp, eye, light, _rgb("geo.display"), pixel, self.vao_cube, self._u)
+            return
         m = self.overlay_display
         if m is None or not len(m.tris):
             return
@@ -1058,6 +1075,14 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glDrawElements(GL.GL_TRIANGLES, m.tris.size, GL.GL_UNSIGNED_INT, None)
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
+    def traced_field(self):
+        """The LiveField drawn by tracing right now (Solid and Debug shading), or None."""
+        if self.overlay_field is None or getattr(self, "field_pass", None) is None or not self.live_fields:
+            return None
+        if self.shading == "lit" and self.film is not None:
+            return None  # Lit still draws the field's mesh (shadows and the film's materials need it)
+        return self.overlay_field
+
     def _draw_overlay_lines(self, vp):
         cross = max(self.camera.distance * 0.012, 1e-4)
         r, g, b = _rgb("geo.template")
@@ -1079,8 +1104,14 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             for pts, col in O.shade_fibres(m.fibres, m.fibre_rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("geo.wire")
-        self._thick(m.edges, (r, g, b, 0.9), 1.0)
+        if self.traced_field() is None:  # a traced field has no mesh wires (its preview mesh is coarser)
+            self._thick(m.edges, (r, g, b, 0.9), 1.0)
         r, g, b = _rgb("select")
+        fp = getattr(self, "field_preview", None)
+        if fp is not None and len(fp) >= 2:  # the draw-cut outline being dragged out on a face
+            loop = np.asarray(fp, np.float32)
+            self._thick(np.stack([loop, np.roll(loop, -1, axis=0)], 1).reshape(-1, 3), (r, g, b, 1.0), 2.0,
+                        depth=False)
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
         self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)  # a cloth drag, pinch or first click
         r, g, b = _rgb("text")
