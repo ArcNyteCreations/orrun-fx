@@ -242,9 +242,8 @@ class Evaluator:
             timings[k] = sec
             if ok:
                 values[k] = out
-                if self._disk_ok(k):
-                    if self.disk.put(self.keys[k], out, sec, slot=f"{k}@{self.run_.frame}"):
-                        self.to_disk.append(k)
+                if self._disk_ok(k) and self.disk.put(self.keys[k], out, sec, slot=f"{k}@{self.run_.frame}"):
+                    self.to_disk.append(k)
                 if self.on_node is not None:
                     self.on_node(k, sec, False)
                 finish(k)
