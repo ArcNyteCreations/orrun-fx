@@ -226,9 +226,28 @@ class Shelf(QFrame):
         for tab in self.pages:
             self._lay_out(tab, self.order(tab))
             self.pages[tab].layout().activate()
+        self._fit_tabs(px)
         self.setMaximumWidth(16777215 if px is None else max(px, self.minimumSizeHint().width()))
         self.layout().activate()
         self.adjustSize()
+
+    def _fit_tabs(self, px: int | None) -> None:
+        """Narrow tabs (less padding, a point smaller) when the tab row would not fit ``px``: wider system fonts
+        (Windows) otherwise push "Fields" behind scroll arrows."""
+        tabs = self.tabs
+        if tabs.property("compact"):
+            tabs.setProperty("compact", False)
+            tabs.style().unpolish(tabs)
+            tabs.style().polish(tabs)
+        if px is None:
+            return
+        others = self.grip.sizeHint().width() + self.float_btn.sizeHint().width() + \
+            self.close_btn.sizeHint().width() + 6 + 3 * 2 + 12  # margins, spacing, the plate's edge
+        if tabs.sizeHint().width() + others > px:
+            tabs.setProperty("compact", True)
+            tabs.style().unpolish(tabs)
+            tabs.style().polish(tabs)
+            tabs.updateGeometry()
 
     def _lay_out(self, tab: str, keys: list[str]) -> None:
         g = self.pages[tab].layout()
@@ -339,6 +358,7 @@ QLabel#shelfGrip {{ color: {faint}; padding: 0 4px; font-size: 14px; }}
 QTabBar#shelfTabs {{ background: transparent; }}
 QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 5px; border: none;
     border-bottom: 2px solid transparent; font-size: 11px; }}
+QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 10px; }}
 QTabBar#shelfTabs::tab:selected {{ color: {hi}; border-bottom: 2px solid {accent}; }}
 QTabBar#shelfTabs::tab:hover {{ color: {text}; }}
 QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 10px; padding: 4px 1px 0 1px; }}

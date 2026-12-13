@@ -43,7 +43,8 @@ def test_cloth_shelf_fits_between_the_drawers(app, size):
         if b.tool.tab == "Cloth":
             assert box.contains(b.geometry().translated(sh.pages["Cloth"].pos())), key  # every tool whole
     tabs = sh.tabs
-    assert all(tabs.tabRect(i).right() <= tabs.width() for i in range(tabs.count()) if tabs.isTabVisible(i))
+    assert all(tabs.tabRect(i).right() <= tabs.width() for i in range(tabs.count()) if tabs.isTabVisible(i)), \
+        ([tabs.tabRect(i).right() for i in range(tabs.count())], tabs.width(), sh.width())
     rows = {b.y() for b in sh.buttons.values() if b.tool.tab == "Cloth"}
     assert len(rows) == (2 if size[0] == 1366 else 1)
     w.close()
