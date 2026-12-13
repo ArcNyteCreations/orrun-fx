@@ -2,17 +2,19 @@
 """Sparse tiled grid: the storage every gas solver works on.
 
 Space is cut into tiles of 8 x 8 x 8 voxels. Only tiles where something happens (smoke, heat, fuel, a
-source) hold memory. The tile index is sparse too, two levels like OpenVDB's: blocks of 16 x 16 x 16 tiles
-(128 voxels a side) hold a slot per tile only where some tile of the block is active, and a coarse map holds
-one int per block. Empty air costs 4 bytes per 2 million voxels, so a 1 km domain at 10 cm needs a 2 MB map,
-not 7.8 GB (docs/SPARSE_SOLVERS.md). A tile is exactly an
+source) hold memory. The tile index follows the smoke too (docs/SPARSE_SOLVERS.md): kernels look tiles up in
+one flat map that covers only the box round the active tiles (plus a margin, so it is rebuilt rarely), not
+the whole domain, so a 1 km domain at 10 cm with a campfire in it needs kilobytes, not 7.8 GB. On the host
+the tiles' slots sit in two levels like OpenVDB's (blocks of 16 x 16 x 16 tiles, and one int per block).
+A lookup in kernels is a single read on purpose: a second, dependent read (a two-level lookup on the device)
+made every gas step 29 % slower. A tile is exactly an
 OpenVDB / NanoVDB leaf node (same size, same voxel order inside it), so writing a VDB is a copy, not a
 conversion.
 
 The layout is plain Warp arrays, so the same kernels run on an RTX GPU and on the CPU:
 
-* ``top[tx >> 4, ty >> 4, tz >> 4]`` is the block of that tile, or -1 when no tile of its block is active;
-  ``leaf[block * 4096 + (tx & 15) * 256 + (ty & 15) * 16 + (tz & 15)]`` is the tile's slot, or -1;
+* ``tile_map[tx - map_lo.x, ty - map_lo.y, tz - map_lo.z]`` is the slot of tile (tx, ty, tz), or -1 when it
+  is inactive; tiles outside the map's box are inactive;
 * ``slot_coord[slot]`` is the tile coordinate held in a slot;
 * ``active[0:n_active]`` lists the slots in use, in a fixed order (so runs are repeatable);
 * a field is one float array of ``capacity * 512`` values; voxel ``(i, j, k)`` of slot ``s`` sits at
@@ -46,8 +48,8 @@ LO_X, HI_X, LO_Y, HI_Y, LO_Z, HI_Z = 1, 2, 4, 8, 16, 32
 class GridView:
     """What a kernel needs to find voxels: pass ``grid.view`` to a launch."""
 
-    top: wp.array3d(dtype=wp.int32)
-    leaf: wp.array(dtype=wp.int32)
+    tile_map: wp.array3d(dtype=wp.int32)  # slot per tile over the box round the active tiles, or -1
+    map_lo: wp.vec3i  # tile coordinate of tile_map[0, 0, 0]
     slot_coord: wp.array(dtype=wp.vec3i)
     active: wp.array(dtype=wp.int32)
     origin: wp.vec3  # world position of the corner of voxel (0, 0, 0)
@@ -77,13 +79,12 @@ def index(g: GridView, i: int, j: int, k: int) -> int:
     """Linear index of voxel (i, j, k), or -1 when it is outside the domain or in an inactive tile."""
     if i < 0 or j < 0 or k < 0 or i >= g.nx or j >= g.ny or k >= g.nz:
         return -1
-    tx = i >> 3
-    ty = j >> 3
-    tz = k >> 3
-    b = g.top[tx >> 4, ty >> 4, tz >> 4]
-    if b < 0:
+    tx = (i >> 3) - g.map_lo[0]
+    ty = (j >> 3) - g.map_lo[1]
+    tz = (k >> 3) - g.map_lo[2]
+    if tx < 0 or ty < 0 or tz < 0 or tx >= g.tile_map.shape[0] or ty >= g.tile_map.shape[1] or tz >= g.tile_map.shape[2]:
         return -1
-    s = g.leaf[b * 4096 + ((tx & 15) << 8) + ((ty & 15) << 4) + (tz & 15)]
+    s = g.tile_map[tx, ty, tz]
     if s < 0:
         return -1
     return s * 512 + ((i & 7) << 6) + ((j & 7) << 3) + (k & 7)
@@ -232,6 +233,8 @@ class TileGrid:
         self.wind = tuple(float(x) for x in wind)
         self.blocks_shape = tuple((n + BLOCK - 1) // BLOCK for n in self.tiles_shape)
         self._top = np.full(self.blocks_shape, -1, dtype=np.int32)
+        self._box_lo = np.zeros(3, np.int64)  # the device map's box, in tiles
+        self._box = np.full((1, 1, 1), -1, dtype=np.int32)
         self._leaf = np.zeros((0, BLOCK_TILES), dtype=np.int32)  # per block: slot of each tile, or -1
         self._block_free: list[int] = []
         self._lin = np.zeros(0, dtype=np.int64)  # active tiles as linear indices, sorted (C order)
@@ -295,7 +298,7 @@ class TileGrid:
 
     def index_bytes(self) -> int:
         """Host memory of the tile index (map, blocks, coordinates)."""
-        return int(self._top.nbytes + self._leaf.nbytes + self._lin.nbytes + self._coord.nbytes)
+        return int(self._top.nbytes + self._leaf.nbytes + self._lin.nbytes + self._coord.nbytes + self._box.nbytes)
 
     # -- fields ------------------------------------------------------------
     def add_field(self, name: str, dtype=float) -> wp.array:
@@ -367,6 +370,7 @@ class TileGrid:
         self._lin = lin
         wc = np.stack(np.unravel_index(lin, self.tiles_shape), 1) if len(lin) else np.zeros((0, 3), np.int64)
         self._active = self._leaf_get(wc).astype(np.int32)  # C order over the domain: repeatable
+        self._update_box(wc, rc, ac if len(added) else None, slots if len(added) else None)
         self._upload(True)
         return {"added": int(len(added)), "removed": int(len(removed)), "active": self.n_active}
 
@@ -402,6 +406,31 @@ class TileGrid:
             self._block_free.sort(reverse=True)
         return old
 
+    def _update_box(self, active, removed, added, slots) -> None:
+        """Keep the device map's box round the active tiles: write the changed tiles in place while they fit,
+        else make a new box with a margin of a quarter of its size (so a growing plume rebuilds it rarely)."""
+        if not len(active):
+            self._box_lo = np.zeros(3, np.int64)
+            self._box = np.full((1, 1, 1), -1, dtype=np.int32)
+            return
+        lo, hi = active.min(0), active.max(0) + 1
+        blo, bhi = self._box_lo, self._box_lo + np.array(self._box.shape)
+        if np.all(lo >= blo) and np.all(hi <= bhi) and self._box.size > 1:
+            if len(removed):
+                r = removed - blo
+                self._box[r[:, 0], r[:, 1], r[:, 2]] = -1
+            if added is not None:
+                a = added - blo
+                self._box[a[:, 0], a[:, 1], a[:, 2]] = slots
+            return
+        m = (hi - lo) // 4 + 2
+        lo = np.maximum(lo - m, 0)
+        hi = np.minimum(hi + m, np.array(self.tiles_shape))
+        self._box_lo = lo.astype(np.int64)
+        self._box = np.full(tuple(int(x) for x in hi - lo), -1, dtype=np.int32)
+        c = active - lo
+        self._box[c[:, 0], c[:, 1], c[:, 2]] = self._active
+
     def _zero(self, slots: np.ndarray) -> None:
         s = wp.array(slots, dtype=wp.int32, device=self.device)
         for name, f in self.fields.items():
@@ -411,15 +440,13 @@ class TileGrid:
     def _upload(self, changed: bool = True) -> None:
         if not changed:
             return
-        self.top = wp.array(self._top, dtype=wp.int32, device=self.device)
-        self.leaf = wp.array(self._leaf.reshape(-1) if self._leaf.size else np.full(1, -1, np.int32), dtype=wp.int32,
-                             device=self.device)
+        self.tile_map = wp.array(self._box, dtype=wp.int32, device=self.device)
         self.slot_coord = wp.array(self._coord, dtype=wp.vec3i, device=self.device)
         self.active = wp.array(self._active if len(self._active) else np.zeros(1, np.int32), dtype=wp.int32,
                                device=self.device)
         v = GridView()
-        v.top = self.top
-        v.leaf = self.leaf
+        v.tile_map = self.tile_map
+        v.map_lo = wp.vec3i(*(int(x) for x in self._box_lo))
         v.slot_coord = self.slot_coord
         v.active = self.active
         v.origin = wp.vec3(*self.origin.astype(np.float32))
