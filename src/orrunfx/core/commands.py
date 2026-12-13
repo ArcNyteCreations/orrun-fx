@@ -33,6 +33,7 @@ from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
 from ..cloth import materials
+from ..cloth.pattern import check_path
 from ..scene.scene import (
     AnimatedBox,
     Attachment,
@@ -717,10 +718,12 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
 
     @_guarded(mutates=True)
     def attach(
-        self, object: str, where: str, target: str = "world", stiffness: float | None = None, length: float = 0.0
+        self, object: str, where: str, target: str = "world", stiffness: float | None = None, length: float = 0.0,
+        release: float | None = None,
     ) -> list[dict]:
-        """Pin part of a strap ("start" / "end") or garment ("panel:edge" or "panel:edge:k") to
-        "world", a hardware piece, or a collider (rigid_box / animated_box). stiffness in N/m; omit for a hard pin.
+        """Pin part of a strap ("start" / "end") or garment ("panel:edge", "panel:edge:k" or a point inside a
+        panel "panel@u,v" in metres) to "world", a hardware piece, or a collider (rigid_box / animated_box).
+        stiffness in N/m; omit for a hard pin. release: the time [s] it lets go (omit: never).
         length (straps): also pin the strap within this distance of the end (a riveted patch, not a hinge)."""
         obj = self._find(object)
         if not isinstance(obj, Garment | Strap):
@@ -728,9 +731,51 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         if target != "world":
             self._find(target)
         self._checkpoint(f"attach {object} {where} to {target}")
-        self.scene.attachments.append(Attachment(object, where, target, stiffness, length))
+        if release is not None and release <= 0:
+            raise CommandError("release must be after 0 s")
+        self.scene.attachments.append(Attachment(object, where, target, stiffness, length, release=release))
         self._invalidate()
         return [asdict(a) for a in self.scene.attachments]
+
+    @_guarded(mutates=True)
+    def drag(self, object: str, where: str, points: list, stiffness: float | None = None,
+             release: float | None = None) -> dict:  # fmt: skip
+        """Drag a point of cloth: pull ``where`` ("panel@u,v", "panel:edge:k", a strap's "start"/"end") of
+        a garment or strap through ``points``, world positions [x, y, z] one frame apart from the current
+        frame (or [t, x, y, z] at times in seconds). stiffness in N/m (omit: it follows the path firmly);
+        release: when it lets go (omit: it holds at the last point). The run is simulated again up to the
+        current frame with the drag in it (on ZOZO a pin cannot be added to a running simulation)."""
+        obj = self._find(object)
+        if not isinstance(obj, Garment | Strap):
+            raise CommandError(f"{object!r} is not a garment or strap")
+        frame = self.sim.frame if self.sim is not None else 0
+        fps = self.scene.settings.fps
+        try:
+            rows = [[float(c) for c in p] for p in points]
+        except (TypeError, ValueError):
+            raise CommandError("points is a list of [x, y, z] (or [t, x, y, z]) positions") from None
+        if not rows or any(len(r) not in (3, 4) for r in rows) or len({len(r) for r in rows}) > 1:
+            raise CommandError("points is a list of [x, y, z] (or [t, x, y, z]) positions, all the same kind")
+        if len(rows[0]) == 3:
+            rows = [[(frame + k) / fps, *r] for k, r in enumerate(rows)]
+        a = Attachment(object, where, "world", stiffness, release=release, path=[tuple(r) for r in rows])
+        try:
+            check_path(a.path, release, f"drag {object} {where}")
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+        self._checkpoint(f"drag {object} {where}")
+        self.scene.attachments.append(a)
+        self._invalidate()
+        if frame:  # back to where the run was, now with the drag in it
+            if self.recorder:
+                self.recorder.clear()
+            sim = self._ensure_sim()
+            for _ in range(frame):
+                sim.step()
+                if self.recorder:
+                    self.recorder.record(sim)
+                progress.report(_ + 1, frame, f"frame {sim.frame} (again, with the drag)")
+        return {"attachment": asdict(a), "frame": frame}
 
     @_guarded(mutates=True)
     def detach(self, object: str, where: str | None = None) -> list[dict]:
@@ -1921,7 +1966,7 @@ for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
-    "get_object", "set_param", "translate_object", "get_param", "attach", "detach", "list_materials", "import_character", "plan_outfit",
+    "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "export_cache",
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node",

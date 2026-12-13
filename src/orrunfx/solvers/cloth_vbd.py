@@ -36,6 +36,7 @@ import warp as wp
 from ..cloth import materials as mats
 from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
+from ..cloth.pattern import check_path, nearest_in_panel, parse_point, path_at
 from ..cloth.pattern import build_garment, euler_matrix, lay_strap, place, strap_length, strip_mesh
 from ..coupling.interfaces import BoxColliders, ForceBatch
 from ..gas.grid import GridView
@@ -318,6 +319,7 @@ class ClothSolver:
         self.objects: dict[str, dict] = {}
         self.attachment_records: list[tuple[int, int, tuple]] = []  # (particle, body, body-local point)
         self._springs: list[tuple[int, int]] = []
+        self._timed: list[dict] = []  # pins that let go, or follow a path (drags)
         self._spring_rest: list[float] = []  # where each seam spring ends up (a laced seam keeps its gap)
         if any(sn.solver == self.name for sn in scene.snaps):
             raise ValueError("snaps need the zozo cloth backend")
@@ -492,6 +494,7 @@ class ClothSolver:
         if g.pressure:
             raise ValueError(f"garment {g.name!r}: inflation pressure needs the zozo cloth backend")
         gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+        cut_uv = gm.rest.copy()  # pattern metres as cut, for "panel@u,v" points
         if g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
             # VBD's rest shape is fixed at build: the garment starts already shrunk (ZOZO shrinks it while sewing)
             gm.rest = gm.rest * np.array([g.shrink_weft, g.shrink_warp])
@@ -520,6 +523,7 @@ class ClothSolver:
             self._springs.append((int(a) + start, int(c) + start))
             self._spring_rest.append(0.0 if rest is None else float(rest[i]))
         self.objects[g.name]["seam_pairs"] = gm.seam_pairs + start
+        self.objects[g.name]["cut_uv"] = cut_uv
 
     def _add_strap(self, b, s: Strap) -> None:
         m = strip_mesh(s.width, strap_length(s), s.resolution, s.holes)
@@ -541,6 +545,15 @@ class ClothSolver:
                 near = v <= v.min() + length + 1e-9 if where == "start" else v >= v.max() - length - 1e-9
                 ids |= set(np.nonzero(near)[0].tolist())
             return [o["start"] + i for i in sorted(ids)]
+        pt = parse_point(where)
+        if pt is not None:  # a point inside a panel: its nearest vertex
+            if pt[0] not in o.get("panel_ranges", {}):
+                raise ValueError(f"garment {obj!r} has no panel {pt[0]!r}")
+            lo, hi = o["panel_ranges"][pt[0]]
+            uv = o.get("cut_uv", o["rest_uv"])
+            tris = np.asarray(o["triangles"])
+            tris = tris[np.all((tris >= lo) & (tris < hi), axis=1)]
+            return [o["start"] + nearest_in_panel(uv, tris, np.arange(lo, hi), pt[1:], f"garment {obj!r}: {where!r}")]
         parts = where.split(":")
         if len(parts) == 2 and parts[1].startswith("@") and parts[0] in o.get("panel_ranges", {}):
             # a line across the panel at this share of the way along its u (0 = its left end, 1 = its right)
@@ -555,7 +568,7 @@ class ClothSolver:
             d = np.abs(u - (u.min() + share * (u.max() - u.min())))
             return [o["start"] + lo + int(i) for i in np.nonzero(d <= d.min() + 0.006)[0]]
         if len(parts) not in (2, 3) or parts[0] not in o["edges"]:
-            raise ValueError(f"garment {obj!r}: where must be 'panel:edge', 'panel:edge:k' or 'panel:@share', got {where!r}")
+            raise ValueError(f"garment {obj!r}: where must be 'panel:edge', 'panel:edge:k', 'panel:@share' or 'panel@u,v', got {where!r}")
         edge_list = o["edges"][parts[0]]
         e = int(parts[1])
         if not 0 <= e < len(edge_list):
@@ -568,8 +581,25 @@ class ClothSolver:
     def _attach(self, b, a: Attachment) -> None:
         ids = self.select(a.object, a.where, a.length)
         still_body = any(m.name == a.target and m.solver == self.name for m in self.scene.mesh_colliders)
+        path = check_path(a.path, a.release, f"attachment {a.object} {a.where}")
+        if path is not None:
+            if a.target != "world":
+                raise ValueError(f"attachment {a.object} {a.where}: a path pulls to world positions; its target must be 'world'")
+            # a drag: a kinematic handle per attachment, moved along the path; the pin is off until the path starts
+            body = b.add_body(xform=wp.transform(wp.vec3(*path_at(path, 0.0)), wp.quat_identity()), is_kinematic=True,
+                              label=f"__drag_{len(self._timed)}")  # fmt: skip
+            k = math.inf if a.stiffness is None else float(a.stiffness)
+            first = b.attachment_particle_body_count
+            for i in ids:
+                b.add_attachment_particle_body(i, body, body_point=(0.0, 0.0, 0.0), stiffness=k, enabled=False)
+            self._timed.append({"att": list(range(first, first + len(ids))), "ids": ids, "body": body, "path": path,
+                                "release": a.release, "on": None})  # fmt: skip
+            return
+        if a.release is not None and a.release <= 0:
+            raise ValueError(f"attachment {a.object} {a.where}: release must be after 0 s")
+        timed = a.release is not None
         if a.target == "world" or still_body:  # VBD's mesh bodies never move (a moving one needs zozo)
-            if a.stiffness is None:
+            if a.stiffness is None and not timed:
                 for i in ids:
                     b.particle_mass[i] = 0.0
                     b.particle_flags[i] = int(b.particle_flags[i]) & ~int(newton.ParticleFlags.ACTIVE)
@@ -588,11 +618,49 @@ class ClothSolver:
                 f"attachment target {a.target!r} is not 'world', hardware of this solver, or a collider coupled into it"
             )
         k = math.inf if a.stiffness is None else float(a.stiffness)
+        first = b.attachment_particle_body_count
         for i in ids:
             p = np.array(b.particle_q[i], float)
             local = xf[1].T @ (p - xf[0])
             b.add_attachment_particle_body(i, body, body_point=tuple(local.tolist()), stiffness=k)
             self.attachment_records.append((i, body, tuple(local.tolist())))
+        if timed:  # lets go at its release time
+            self._timed.append({"att": list(range(first, first + len(ids))), "ids": ids, "body": None, "path": None,
+                                "release": a.release, "on": True})  # fmt: skip
+
+    def _drive_timed(self, dt: float) -> None:
+        """Pins that let go at their release time, and drag handles moved along their paths: a drag's pin
+        switches on when its path starts, holding the points where they are then around the handle."""
+        t = self.time
+        m = self.model
+        enabled = m.attachment_particle_body_enabled.numpy()
+        changed = False
+        q = qd = None
+        for tp in self._timed:
+            path = tp["path"]
+            on = (path is None or t >= path[0, 0]) and (tp["release"] is None or t < tp["release"])
+            if path is not None and on:
+                if q is None:
+                    q, qd = self.state_0.body_q.numpy(), self.state_0.body_qd.numpy()
+                if not tp["on"]:  # starts now: the points keep their spread around the handle
+                    x = self.state_0.particle_q.numpy()[tp["ids"]]
+                    pts = m.attachment_particle_body_body_point.numpy()
+                    pts[tp["att"]] = x - x.mean(axis=0)
+                    m.attachment_particle_body_body_point.assign(pts)
+                pos = path_at(path, t)
+                q[tp["body"], :3] = pos
+                q[tp["body"], 3:] = (0.0, 0.0, 0.0, 1.0)
+                qd[tp["body"]] = 0.0
+                qd[tp["body"], :3] = (pos - path_at(path, t - dt)) / dt
+            if bool(on) != bool(tp["on"]):
+                enabled[tp["att"]] = on
+                tp["on"] = on
+                changed = True
+        if changed:
+            m.attachment_particle_body_enabled.assign(enabled)
+        if q is not None:
+            self.state_0.body_q.assign(q)
+            self.state_0.body_qd.assign(qd)
 
     def _recolor_with_springs(self, b) -> None:
         """VBD colors only triangles and bending edges; seam springs must not join two same-color particles."""
@@ -624,6 +692,12 @@ class ClothSolver:
         self._acc_f.zero_()
         self._acc_t.zero_()
         self._acc_steps = {k: 0 for k in self.mirror_ids}
+        if self._timed:  # pins back to how they start: drags off, timed pins on
+            en = self.model.attachment_particle_body_enabled.numpy()
+            for tp in self._timed:
+                tp["on"] = None if tp["path"] is not None else True
+                en[tp["att"]] = tp["path"] is None
+            self.model.attachment_particle_body_enabled.assign(en)
         self.solver.reset(self.state_0)
 
     @property
@@ -651,6 +725,8 @@ class ClothSolver:
             self.model.set_gravity((0.0, 0.0, 0.0) if self._sewing else self.gravity)
         self._sew()
         self.time += dt
+        if self._timed:
+            self._drive_timed(dt)
         self._tau += dt
         if self._all_mirrors.shape[0]:
             wp.launch(_drive_mirrors, self._all_mirrors.shape[0],
