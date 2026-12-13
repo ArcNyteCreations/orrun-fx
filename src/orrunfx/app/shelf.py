@@ -388,7 +388,7 @@ QLabel#shelfGrip {{ color: {faint}; padding: 0 4px; font-size: 14px; }}
 QTabBar#shelfTabs {{ background: transparent; }}
 QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 5px; border: none;
     border-bottom: 2px solid transparent; font-size: 11px; }}
-QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 10px; }}
+QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 11px; }}
 QTabBar#shelfTabs::tab:selected {{ color: {hi}; border-bottom: 2px solid {accent}; }}
 QTabBar#shelfTabs::tab:hover {{ color: {text}; }}
 QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 10px; padding: 4px 1px 0 1px; }}
