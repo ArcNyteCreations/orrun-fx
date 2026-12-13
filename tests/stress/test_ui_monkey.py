@@ -496,7 +496,7 @@ def a_window(r, w):
         elif "monkey_clasp" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_clasp"
         w.act_field_hardware.trigger()
-    elif op == "field_collider":  # Simulate > Use Field as Collider (FS4), on whatever is selected
+    elif op == "field_collider":  # Simulate > Use Field As Collider (FS4), on whatever is selected
         g = w.engine.scene.graph or {"nodes": {}}
         if "monkey_mould" not in g["nodes"] and r.random() < 0.5:
             w.send("create_node", type="field_box", name="monkey_mould",

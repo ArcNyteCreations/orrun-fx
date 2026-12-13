@@ -605,7 +605,7 @@ class MainWindow(QMainWindow):
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
-        self.act_field_collider = A("Use Field as Collider", self.field_to_collider, None, "mod_physics",
+        self.act_field_collider = A("Use Field As Collider", self.field_to_collider, None, "mod_physics",
                                     tip="Liquid, smoke and cloth collide with the selected field node's shape "
                                         "directly (no mesh), and see its damage and melting as the shot plays")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
@@ -3535,7 +3535,7 @@ class MainWindow(QMainWindow):
         self.send("field_to_hardware", node=node, name=name)
 
     def field_to_collider(self) -> None:
-        """Simulate > Use Field as Collider, on the selected field node (FS4)."""
+        """Simulate > Use Field As Collider, on the selected field node (FS4)."""
         node = self.selected_node or self.selected
         g = self.engine.scene.graph or {"nodes": {}}
         if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):

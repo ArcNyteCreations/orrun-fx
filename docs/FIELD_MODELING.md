@@ -248,7 +248,7 @@ the shader samples them trilinearly (one band per traced field).
 
 **FS4 (built): fields as colliders** (`fields/collider.py`, `solvers/field_collider.py`, `coupling/field_sdf.py`,
 tests/core/test_field_collider.py).
-- A **Field Collider** scene object (Simulate > Use Field as Collider on the selected field node, or the command
+- A **Field Collider** scene object (Simulate > Use Field As Collider on the selected field node, or the command
   `field_collider(node, part, cell, thickness, friction, temperature, position)`) names a graph node (and
   optionally one Field Material part). Liquid, smoke and cloth collide with it by default (rules field -> fluid,
   gas, cloth, one way, unless the scene sets its own); cloth then uses the VBD backend (ZOZO does not read
