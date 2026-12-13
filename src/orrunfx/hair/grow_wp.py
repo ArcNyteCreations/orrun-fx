@@ -56,14 +56,17 @@ def _kernel():
 
     @wp.func
     def query(mesh: wp.uint64, vn: wp.array(dtype=wp.vec3), tri: wp.array(dtype=wp.int32), x: wp.vec3):
-        # (signed distance, normal): exact closest point, smooth vertex normal there
-        q = wp.mesh_query_point_sign_normal(mesh, x, 1.0e6)
+        # (signed distance, normal): exact closest point, smooth vertex normal there. The distance is measured
+        # along that normal, as the numpy path (MeshSurface.query) does: past an open edge of the skin (a patch, a
+        # cut-off sleeve) the Euclidean distance to the edge would count sideways offset as depth and the push
+        # would lift the point far off the skin.
+        q = wp.mesh_query_point_no_sign(mesh, x, 1.0e6)
         c = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
         a = tri[q.face * 3]
         b = tri[q.face * 3 + 1]
         cc = tri[q.face * 3 + 2]
         n = unit(q.u * vn[a] + q.v * vn[b] + (1.0 - q.u - q.v) * vn[cc])
-        d = q.sign * wp.length(x - c)
+        d = wp.dot(x - c, n)
         return wp.vec4(d, n[0], n[1], n[2])
 
     @wp.func

@@ -328,6 +328,46 @@ def grow(
     return finish(P, roots, field, kind, clump_size, clump, clump_profile, curl_radius, curl_turns, frizz, seed)
 
 
+SQUARE = 0.1  # below this |skin normal across the fibre| the fibre stands square off the skin
+
+
+def _transport(n: np.ndarray, t0: np.ndarray, t1: np.ndarray) -> np.ndarray:
+    """Vectors n (square to tangents t0) turned by the smallest rotation taking t0 to t1 (parallel transport,
+    whole even through a sharp bend)."""
+    a = np.cross(t0, t1)
+    c = np.einsum("sd,sd->s", t0, t1)[:, None]
+    k = 1.0 / np.maximum(1.0 + c, 1e-9)
+    out = n * c + np.cross(a, n) + a * np.einsum("sd,sd->s", a, n)[:, None] * k
+    back = c[:, 0] < -0.999999  # turned right back: any half turn about n keeps it
+    out[back] = n[back]
+    return out - np.einsum("sd,sd->s", out, t1)[:, None] * t1
+
+
+def _ribbon_normals(T: np.ndarray, skin_n: np.ndarray) -> np.ndarray:
+    """Each point's ribbon normal: the skin normal made square to the fibre, so a ribbon faces off the skin.
+    Where the fibre stands square off the skin (a raised feather, a quill) that projection shrinks to nothing and
+    its direction is noise, so the normal carried from the point before takes over smoothly; elsewhere it is
+    the plain projection, unchanged."""
+    n = T.shape[1]
+    proj = skin_n - np.einsum("snd,snd->sn", skin_n, T)[..., None] * T
+    L = np.linalg.norm(proj, axis=2)
+    if not (L < SQUARE).any():
+        return _unit(proj)
+    N = np.zeros_like(T)
+    b = proj[:, 0]
+    bad = L[:, 0] < 1e-6
+    if bad.any():  # a root square off the skin: any normal square to the fibre
+        t0 = T[bad, 0]
+        alt = np.where(np.abs(t0[:, :1]) < 0.9, [[1.0, 0.0, 0.0]], [[0.0, 1.0, 0.0]])
+        b[bad] = np.cross(t0, alt)
+    N[:, 0] = _unit(b)
+    for i in range(1, n):
+        c = _transport(N[:, i - 1], T[:, i - 1], T[:, i])
+        w = np.clip(1.0 - L[:, i] / SQUARE, 0.0, 1.0)[:, None]
+        N[:, i] = _unit(proj[:, i] + w * SQUARE * _unit(c))
+    return N
+
+
 def _pack(P, roots, kind, u, skin_n, seed, prim_extra) -> Strands:
     S, npts = P.shape[:2]
     if S:
@@ -335,7 +375,7 @@ def _pack(P, roots, kind, u, skin_n, seed, prim_extra) -> Strands:
         T[:, :-1] = P[:, 1:] - P[:, :-1]
         T[:, -1] = T[:, -2]
         T = _unit(T)
-        N = _unit(skin_n - np.einsum("snd,snd->sn", skin_n, T)[..., None] * T)  # ribbon faces off the skin
+        N = _ribbon_normals(T, skin_n)
     else:
         N = np.zeros_like(P)
     width = np.tile(kind.radius_at(u), S)
