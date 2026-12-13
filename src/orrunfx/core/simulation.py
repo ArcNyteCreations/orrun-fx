@@ -113,6 +113,16 @@ class Simulation:
             from ..solvers.metal_shell import MetalSheetSolver
 
             solvers["metal"] = MetalSheetSolver()
+        if getattr(scene, "hair", None):
+            from ..solvers.hair import HairSolver
+
+            hair = HairSolver()
+            want = max(h.substeps for h in scene.hair)
+            # called on every handover of the others (never changing their rate); max_dt adds calls where
+            # the others hand over less often than the hair needs to step
+            hair.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=want)
+            hair.max_dt = 1.0 / (scene.settings.fps * want)
+            solvers["hair"] = hair
         if scene.gas_domains:
             from ..solvers.gas import GasDomainSolver
 
@@ -129,6 +139,10 @@ class Simulation:
             for src, mode in (("rigid", "lagged"), ("anim", "one_way")):
                 if src in solvers:
                     rules.append(CouplingRule.from_dict({"source": src, "target": "metal", "mode": mode}))
+        if getattr(solvers.get("gas"), "burner", None) is not None and "rigid" in solvers and not any(
+                r.source == "rigid" and r.target == "gas" for r in rules):
+            # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
+            rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         self.solvers = solvers
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the

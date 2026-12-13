@@ -289,6 +289,7 @@ LIBRARY: dict[str, Material] = {
         ),
         _metal("steel", (0.56, 0.57, 0.58), 0.3),
         _metal("sheet_steel", (0.62, 0.64, 0.68), 0.3),
+        _metal("spring_steel", (0.55, 0.56, 0.58), 0.18),  # ground and polished, as a blade
         _metal("aluminium", (0.91, 0.92, 0.92), 0.25),
         _metal("titanium", (0.54, 0.50, 0.45), 0.3),
         _metal("cast_iron", (0.38, 0.37, 0.36), 0.6),

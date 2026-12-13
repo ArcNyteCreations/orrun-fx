@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Frame caches written as plain-text USD (.usda).
+"""Frame caches: recorded while a sim runs, exported as plain-text USD (.usda).
+
+With a path, CacheRecorder writes every frame to a crash-safe frame cache file as it is cooked
+(core/framecache.py), so RAM holds no frames and a crash or kill keeps every frame already cooked; without
+one it keeps frames in memory, as before.
 
 Phase 1 writes USDA directly so there is no dependency on the USD libraries;
 Blender, Houdini and usdview all open it. Rigid bodies become animated Cube
@@ -15,15 +19,71 @@ import numpy as np
 
 
 class CacheRecorder:
-    def __init__(self):
-        self.frames: list[dict] = []
+    def __init__(self, path: str | Path | None = None, codec: str = "zstd", resume: bool = False):
+        """``path``: stream frames to this frame cache file (``resume`` keeps the frames already committed in
+        it, as after a crash; otherwise it starts empty). ``error`` is set, and recording stops, if the disk
+        fills or fails: the frames committed before that stay readable."""
         self.fps = 24.0
+        self.error: str | None = None
         self.faces: dict = {}  # character name -> (face_counts, face_indices) or None
+        self.path = Path(path) if path is not None else None
+        self._writer = None
+        self._ckpt = None  # what the last checkpoint wrote (unchanged arrays are not written again)
+        self._frames: list[dict] = []
+        if self.path is not None:
+            from .framecache import open_writer
+
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if not resume:
+                self.path.unlink(missing_ok=True)
+            self._codec = codec
+            self._writer = open_writer(self.path, codec=codec)
+            self._load_statics()
+
+    # -- frames: a list in memory, or read back from the cache file -------------------------------------
+    @property
+    def frames(self):
+        return self._frames if self._writer is None else _DiskFrames(self.path)
+
+    @frames.setter
+    def frames(self, value) -> None:
+        if self._writer is not None:
+            raise AttributeError("a recorder on a file cannot take a list of frames; use clear()")
+        self._frames = value
 
     def clear(self) -> None:
-        self.frames = []
+        if self._writer is None:
+            self._frames = []
+            return
+        self._writer.close()
+        self.path.unlink(missing_ok=True)
+        from .framecache import open_writer
 
-    def record(self, sim) -> None:
+        self._writer = open_writer(self.path, codec=self._codec)
+        self._statics_written = None
+        self._ckpt = None
+        self.error = None
+
+    def close(self) -> None:
+        if self._writer is not None:
+            self._writer.close()
+
+    def last_checkpoint(self):
+        """(frame, arrays, scalars) of the newest checkpoint in the file, or None."""
+        if self.path is None or not self.path.exists():
+            return None
+        from .checkpoint import checkpoints, load
+        from .framecache import open_reader
+
+        r = open_reader(self.path)
+        frames = checkpoints(r)
+        if not frames:
+            return None
+        return (frames[-1], *load(r, frames[-1]))
+
+    def record(self, sim, checkpoint: bool = False) -> None:
+        """Keep this frame. ``checkpoint`` (file recordings only) also saves the whole sim state with it, so a
+        crash can carry on from here (core/checkpoint.py)."""
         self.fps = sim.scene.settings.fps
         f = {"frame": sim.frame}
         if "rigid" in sim.solvers:
@@ -49,10 +109,49 @@ class CacheRecorder:
             names += [s.name for s in getattr(sim.scene, "straps", []) if getattr(s, "solver", "cloth") == "cloth"]
             f["cloth"] = {n: c.positions(n).astype(np.float32).copy() for n in names if n in c.objects}
             self.cloth_faces = {n: c.triangles(n) for n in f["cloth"]}
-        if self.frames and self.frames[-1]["frame"] == f["frame"]:
-            self.frames[-1] = f
+        if self._writer is not None:
+            if self.error is None:
+                try:
+                    self._write_disk(f, sim if checkpoint else None)
+                except OSError as e:  # disk full or gone: keep what is committed, never stop the sim
+                    self.error = f"recording stopped at frame {f['frame']}: {e.strerror or e}"
+        elif self._frames and self._frames[-1]["frame"] == f["frame"]:
+            self._frames[-1] = f
         else:
-            self.frames.append(f)
+            self._frames.append(f)
+
+    # -- the file -------------------------------------------------------------------------------------
+    def _write_disk(self, f: dict, sim=None) -> None:
+        w = self._writer
+        statics = _flatten_statics(self.faces, getattr(self, "sheet_faces", {}), getattr(self, "cloth_faces", {}))
+        if not _same(statics, getattr(self, "_statics_written", None)):
+            for name, a in statics.items():  # topology: frame -1, rewritten only when it changes
+                w.write_array(STATIC_FRAME, name, a)
+            w.meta({"fps": self.fps})
+            w.commit(STATIC_FRAME)
+            self._statics_written = statics
+        for name, a in _flatten(f).items():
+            w.write_array(f["frame"], name, a)
+        if sim is not None:
+            if self._ckpt is None:
+                from .checkpoint import CheckpointWriter
+
+                self._ckpt = CheckpointWriter()
+            self._ckpt.write(w, f["frame"], sim)
+        w.commit(f["frame"])
+
+    def _load_statics(self) -> None:
+        from .framecache import open_reader
+
+        if not self.path.exists() or not self.path.stat().st_size:
+            return
+        r = open_reader(self.path)
+        for m in r.metas():
+            self.fps = float(m.get("fps", self.fps))
+        if STATIC_FRAME in r.frames():
+            st = {n: r.read_array(STATIC_FRAME, n) for n in r.names(STATIC_FRAME)}
+            self.faces, self.sheet_faces, self.cloth_faces = _unflatten_statics(st)
+            self._statics_written = st
 
     def write_usda(self, path: str, scene, hero: bool = False) -> dict:
         """Write the recorded frames as USD. ``hero`` adds, for each garment, its thick shell ("hero": rolled
@@ -425,3 +524,103 @@ def _unique_idents(names: list[str]) -> list[str]:
 
 
 __all__ = ["CacheRecorder", "np"]
+
+
+# -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
+STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
+_GROUPS = ("skins", "sheets", "cloth")
+
+
+def _flatten(f: dict) -> dict[str, np.ndarray]:
+    out = {}
+    for k, v in f.items():
+        if k == "frame":
+            continue
+        if k == "debris":
+            out["debris/x"], out["debris/r"] = v
+        elif k in _GROUPS:
+            out.update({f"{k}/{n}": a for n, a in v.items()})
+            out[f"{k}/"] = np.zeros(0, np.uint8)  # keeps an empty group (no objects) as present
+        else:
+            out[k] = v
+    return out
+
+
+def _unflatten(frame: int, arrays: dict[str, np.ndarray]) -> dict:
+    f: dict = {"frame": frame}
+    for name, a in arrays.items():
+        head, _, rest = name.partition("/")
+        if head == "debris":
+            continue
+        if head in _GROUPS:
+            group = f.setdefault(head, {})
+            if rest:
+                group[rest] = a
+        else:
+            f[name] = a
+    if "debris/x" in arrays:
+        f["debris"] = (arrays["debris/x"], arrays["debris/r"])
+    return f
+
+
+def _flatten_statics(faces: dict, sheet_faces: dict, cloth_faces: dict) -> dict[str, np.ndarray]:
+    out = {}
+    for n, fc in faces.items():
+        if fc is None:
+            out[f"faces_none/{n}"] = np.zeros(0, np.uint8)
+        else:
+            out[f"faces/{n}/counts"], out[f"faces/{n}/indices"] = (np.asarray(x) for x in fc)
+    out.update({f"sheet_faces/{n}": np.asarray(t) for n, t in sheet_faces.items()})
+    out.update({f"cloth_faces/{n}": np.asarray(t) for n, t in cloth_faces.items()})
+    return out
+
+
+def _unflatten_statics(st: dict[str, np.ndarray]) -> tuple[dict, dict, dict]:
+    faces, sheet, cloth = {}, {}, {}
+    for name, a in st.items():
+        head, _, rest = name.partition("/")
+        if head == "faces_none":
+            faces[rest] = None
+        elif head == "faces":
+            n, _, part = rest.rpartition("/")
+            pair = faces.setdefault(n, [None, None])
+            pair[0 if part == "counts" else 1] = a
+        elif head == "sheet_faces":
+            sheet[rest] = a
+        elif head == "cloth_faces":
+            cloth[rest] = a
+    faces = {n: (tuple(v) if v is not None else None) for n, v in faces.items()}
+    return faces, sheet, cloth
+
+
+def _same(a: dict | None, b: dict | None) -> bool:
+    if a is None or b is None or a.keys() != b.keys():
+        return False
+    return all(x.shape == b[k].shape and x.dtype == b[k].dtype and np.array_equal(x, b[k]) for k, x in a.items())
+
+
+class _DiskFrames:
+    """The committed frames of a cache file as a read-only sequence of frame dicts, loaded on demand
+    (one frame at a time, so a long recording never has to fit in RAM)."""
+
+    def __init__(self, path: Path):
+        from .framecache import open_reader
+
+        self._r = open_reader(path)
+        self._ids = [f for f in self._r.frames() if f != STATIC_FRAME]
+
+    def __len__(self) -> int:
+        return len(self._ids)
+
+    def __bool__(self) -> bool:
+        return bool(self._ids)
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[k] for k in range(*i.indices(len(self)))]
+        f = self._ids[i]
+        return _unflatten(f, {n: self._r.read_array(f, n) for n in self._r.names(f) if not n.startswith("ckpt/")})
+
+    def __iter__(self):
+        for k in range(len(self)):
+            yield self[k]

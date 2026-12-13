@@ -161,11 +161,15 @@ SETTINGS: tuple[Setting, ...] = (
     S("edit.snap_step", "editing", "float", 0.1, 0.001, 10.0, 0.01, "m", group="snapping"),
     S("edit.snap_angle", "editing", "float", 5.0, 0.1, 90.0, 0.5, "°", group="snapping"),
     S("edit.snap_scale", "editing", "float", 0.1, 0.01, 1.0, 0.01, "×", group="snapping"),
+    S("edit.node_snap", "editing", "bool", False, group="nodes"),
+    S("edit.node_wires", "editing", "choice", "curved", choices=("curved", "straight", "angled"), group="nodes"),
     # -- animation ---------------------------------------------------------------------------------------------
     S("anim.end_frame", "animation", "int", 240, 1, 1_000_000, 1, group="timeline"),
     S("anim.loop", "animation", "bool", True, group="playback"),
     S("anim.realtime", "animation", "bool", False, group="playback"),
     S("anim.auto_cook", "animation", "bool", True, group="playback"),
+    S("anim.interpolation", "animation", "choice", "smooth", choices=("constant", "linear", "smooth", "ease"),
+      group="keys"),
     # -- keymap: "context|action|factory keys" -> keys ("" = unbound), over app/keymap.py ------------------------
     S("keymap.overrides", "keymap", "map", {}),
     # -- navigation --------------------------------------------------------------------------------------------

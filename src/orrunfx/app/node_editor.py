@@ -285,8 +285,27 @@ class EdgeItem(QGraphicsPathItem):
         p.drawPath(self.path())
 
 
+GRID = 24  # node editor dot grid, scene units
+WIRE_STYLES = ("curved", "straight", "angled")
+WIRE_STYLE = "curved"  # Preferences > Editing > Node Editor > Wire Style
+
+
 def wire(a: QPointF, b: QPointF) -> QPainterPath:
     path = QPainterPath(a)
+    if WIRE_STYLE == "straight":
+        path.lineTo(b)
+        return path
+    if WIRE_STYLE == "angled":
+        if b.x() > a.x() + 24:  # forward: across, down, across
+            mx = (a.x() + b.x()) * 0.5
+            pts = [(mx, a.y()), (mx, b.y())]
+        else:  # backward: out, round the middle, and back in
+            my = (a.y() + b.y()) * 0.5
+            pts = [(a.x() + 12, a.y()), (a.x() + 12, my), (b.x() - 12, my), (b.x() - 12, b.y())]
+        for x, y in pts:
+            path.lineTo(x, y)
+        path.lineTo(b)
+        return path
     dx = max(40.0, abs(b.x() - a.x()) * 0.5)
     path.cubicTo(a + QPointF(dx, 0), b - QPointF(dx, 0), b)
     return path
@@ -317,6 +336,7 @@ class NodeView(QGraphicsView):
         self.edges: list[EdgeItem] = []
         self._pan = None
         self._wire = None  # (node, socket name, temp path item) while drawing a wire
+        self.grid_snap = False  # Preferences > Editing > Snap Nodes to Grid
         self.node_types: dict = {}  # from describe_node_types; fills the add menu
         self._menu_pos = [0.0, 0.0]
         self._press_pos: dict[str, QPointF] = {}
@@ -420,10 +440,17 @@ class NodeView(QGraphicsView):
         self.nodeSelected.emit(picked[0]["id"] if picked else None)
         self.objectSelected.emit(objs[0] if objs else None)
 
+    def set_wire_style(self, style: str) -> None:
+        """Curved, straight or angled wires (a Preferences setting shared by every node editor)."""
+        global WIRE_STYLE
+        WIRE_STYLE = style if style in WIRE_STYLES else "curved"
+        for e in self.edges:
+            e.update_path()
+
     # -- drawing ---------------------------------------------------------------------------------
     def drawBackground(self, p: QPainter, rect: QRectF) -> None:
         p.fillRect(rect, _canvas_colour())
-        step = 24
+        step = GRID
         p.setPen(QPen(QColor(TOKENS["node.grid"]), 2))
         x0, y0 = int(rect.left()) - int(rect.left()) % step, int(rect.top()) - int(rect.top()) % step
         pts = [QPointF(x, y) for x in range(x0, int(rect.right()) + 1, step) for y in range(y0, int(rect.bottom()) + 1, step)]
@@ -496,6 +523,10 @@ class NodeView(QGraphicsView):
             self.message.emit(f"Drop the wire on an input of the same colour ({WIRE_HELP.get(kind, kind)})")
             return
         super().mouseReleaseEvent(e)
+        if self.grid_snap:
+            for k, i in self.items_by_id.items():
+                if k in self._press_pos:
+                    i.setPos(round(i.pos().x() / GRID) * GRID, round(i.pos().y() / GRID) * GRID)
         moved = {k: [i.pos().x(), i.pos().y()] for k, i in self.items_by_id.items()
                  if k in self._press_pos and (i.pos() - self._press_pos[k]).manhattanLength() > 0.5}
         self._press_pos = {}

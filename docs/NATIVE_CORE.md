@@ -51,22 +51,78 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `any_out_of_range` | `Geometry.add_prims` | 1.1 vs 3.1 ms |
 | `segment_first` | Attribute Promote "first" | 3.5 vs 15.4 ms |
 | `segment_reduce` sum / min / max | Attribute Promote | sum 21.9 vs 63.6 ms, min 106 vs 343 ms |
+| `chunk_bounds` (4M points, 64K chunks) | `ChunkTable.update_bounds` from host data | 6.8 vs 30.4 ms |
+| `morton_order` (4M points) | sorting particles so index chunks are compact in space | 344 vs 1147 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
 owners (sum) or shuffled owners (min).
 
+## Frame cache (`.orc`)
+
+Recording a sim used to keep every frame in RAM and write USD text only at the end, so a crash lost the
+whole run and a long run could not fit in memory. `CacheRecorder(path)` now streams each cooked frame to a
+frame cache file (`src/orrunfx/core/framecache.py`, Rust side `native/orrunfx-core/src/cache.rs`):
+
+- **Append-only records with a CRC32 each**, and a commit record after every frame. Opening a file keeps
+  everything up to the last good commit and cuts off the rest, so a kill, a power cut or a full disk loses at
+  most the frame that was being written. `tests/core/test_framecache.py` cuts files at every byte and kills
+  a recording process (SIGKILL); `tests/crash` kills a recording engine and recovers it.
+- **Arrays in parts of 64K rows**, byte-shuffled and compressed with zstd level 1 in parallel (about 2x
+  smaller for float positions). Native speed on 4M points: writes 1.4 GB/s, reads 2.2 GB/s. Reading one
+  frame reads only that frame, so a recording never has to fit in RAM.
+- **Same format from Python.** The numpy twin reads and writes the same files (zstd from the standard
+  library on Python 3.14 and up; before that it writes raw parts and can't read zstd parts).
+- **Where it goes:** `start_recording(path)`, or with autosave on, next to the autosave as `<name>.orc`.
+  `Engine.recover` reattaches it, so `export_cache` works after a crash and recording continues.
+- **Full disk:** recording stops with `recording_error` in the scene stats; the sim keeps running and every
+  committed frame stays readable.
+
+**Solver checkpoints** (`src/orrunfx/core/checkpoint.py`) go into the same file: while recording to a file,
+the whole sim state is saved with a frame at most every `CHECKPOINT_SECONDS` (30 s). A checkpoint walks the
+scheduler, coupler and every solver (and the Orrun FX, Newton and splatchar objects they hold) and keeps every
+Warp array, numpy array and plain number by its attribute path, so solvers need no checkpoint code. Arrays
+that did not change since the last checkpoint are not written again. `Engine.recover` builds the sim, cooks
+one frame and writes the last checkpoint back: the run carries on **bit for bit** as if it never stopped
+(tested on rigid bodies with sleeping islands, SPH, VBD cloth, metal sheets, gas with growing tiles, and
+characters). A solver that keeps its state in another process (ZOZO) sets `checkpointable = False`; such a
+sim records frames but restarts from frame 0 after a crash. An object can define `after_restore()` for state
+it derives from its arrays.
+
+## Chunks
+
+`src/orrunfx/core/chunks.py` is the scale core's unit of work, memory and visibility. Per-element arrays are
+cut into chunks of 65,536 elements (`CHUNK`), so no Warp array nears its 2^31 limit:
+
+- **`ChunkTable`**: per chunk, on the device, vec3 bounds (a Warp kernel from device points, or the compiled
+  `chunk_bounds` from host points), a state byte (`ASLEEP`, `AWAKE`, `DIRTY`, with a version counter bumped by
+  `mark_dirty`) and a relevance byte (`DORMANT`, `INFLUENCING`, `IN_VIEW`) set from camera frustums plus an
+  influence margin. Solvers launch over `awake_ids()`. Gas uses one 16^3 block per chunk (`from_bounds`).
+- **`ChunkedArray` + `MemoryBudget`**: host data chunk by chunk under a RAM budget (default half the free
+  RAM). Least recently used chunks go to a scratch spill file and come back when read; `pin` keeps the ones in
+  view. A full disk keeps chunks in RAM and sets `warning`; nothing is lost.
+- **`plan_memory`**: before a big job, says whether it fits in RAM, VRAM and free disk, with a plain reason when
+  it doesn't (lower the detail, simulate a smaller region, free disk).
+- **`native.morton_order`**: Z-order sort, so chunks of sorted particles are compact boxes (SPH collider
+  BVH and view relevance per chunk).
+
+The sparse-solver work (docs/SPARSE_SOLVERS.md) maps its sleep flags onto chunk state and its view-driven
+activation onto chunk relevance.
+
 ## Phases
 
-Each phase has to show its speed-up, measured, before the next one starts.
+Each phase has to show its speed-up, measured, before the next one starts. The target is the "living town":
+a whole town of models and live sims, with a character being rigged that interacts with it, up to about
+10 billion splats or polygons, on one GPU first, without losing work to a crash.
 
 | Phase | What | Gate |
 | --- | --- | --- |
 | 0 | Python fixes: numpy fast paths (Transform, `add_prims`, promote) | 20 nodes on 1M points: 9.25 s before, 1.5 s after. The CI version (250k points) went from 1.09 s to 0.41 s |
 | 1 | This crate, its fallback, parity tests, and CI on Linux and Windows | each kernel at least 1.5x its numpy twin; same bits; wheel under 2 MB |
-| 2 | Geometry store in Rust: copy-on-write attribute columns (a node stops copying whole meshes: copies are now 40% of a big cook), topology (half-edge, connectivity, fuse, triangulate), BVH | the 1M chain in 0.5 s or less; the UI never stalls over 16 ms while it cooks |
-| 3 | CPU algorithms picked by profiling: field mesher, pattern triangulation, fracture preparation, splat sorting | each at least 3x on its own benchmark |
-| 4 | Gas host loop: a Warp graph per tile layout, fewer and fused kernels (Python and Warp, not Rust) | host time per gas step on a 4090 pod down by half |
-| 5 | Viewport data path, only if a 4090 profile shows Python above 2 ms a frame | 60 fps on the gate scene |
+| 2 | Scale core: crash-safe frame cache (done above), solver checkpoints and resume, data in 64K-element chunks (no array near Warp's 2^31 limit), copy-on-write attribute columns, streaming disk to RAM to VRAM under a memory budget | kill anywhere loses at most one frame; cache write at least 1 GB/s; the 1M chain in 0.5 s or less |
+| 3 | Level of detail and the viewport: chunk bounds and a cluster hierarchy, per-view LOD budgets, render culling that never touches sim data, then the wgpu/Vulkan viewport after a 4090 spike (ported pass by pass from `gl_film.py`, see the UI and renderer threads) | per-view frame time on the town scene; FLIP gate against the GL viewport |
+| 4 | Solvers in their own processes with a memory budget guard, so one solver crash or out-of-memory never takes down the app | kill a solver mid-step, the app and the scene survive |
+| 5 | Big sims on one GPU: simulate coarse and carry fine detail (splats bound to coarse sim cells, moved only where seen), sleeping by activity not visibility, out-of-core chunks | town scene sims on one 4090 within its VRAM |
+| 6 | CPU algorithms picked by profiling (field mesher, pattern triangulation, fracture preparation, splat sorting) and the gas host loop as Warp graphs | each at least 3x on its own benchmark |
 
 North star: the core and the node-graph evaluator run headless with no Qt, as a small CLI and MCP engine
 for pods, render farms and agents.
