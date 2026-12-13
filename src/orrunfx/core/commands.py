@@ -40,6 +40,7 @@ from ..scene import presets
 from ..cloth import materials
 from ..cloth.pattern import check_path
 from ..scene.scene import (
+    POSE_BLENDS,
     AnimatedBox,
     Attachment,
     Breakable,
@@ -721,6 +722,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
                     value = character_from_dict({"name": name, "package": obj.package, "keys": value}).keys
                 except (TypeError, KeyError, ValueError) as e:
                     raise CommandError(f"keys: {e}") from None
+            elif isinstance(obj, Character) and param == "blend":
+                if value not in POSE_BLENDS:
+                    raise CommandError(f"blend must be one of {POSE_BLENDS}, got {value!r}")
             else:
                 value = _coerce(value)
             if isinstance(obj, MetalSheet):

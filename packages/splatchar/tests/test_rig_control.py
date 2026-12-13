@@ -143,3 +143,22 @@ def test_scene_key_euler_round_trip(biped):
         q[k] = rng.uniform(lim.range_lo[k], lim.range_hi[k]) * 0.8
     back = C.dofs_of(lim, C.euler_of(lim, q))
     assert np.abs(back - q).max() < 1e-4
+
+
+def test_ik_shortcuts_match_the_full_checks():
+    """The IK step's speed-ups give the same answers: forward kinematics of only the goal's chain, and limit
+    checks of only the structures the moving joints span (others cannot change)."""
+    lim = JointLimits(build_plan("biped").character)
+    rng = np.random.default_rng(5)
+    Q = rng.normal(0.0, 30.0, (8, lim.D))
+    hand = lim.sk.index("hand.L")
+    R, t = lim.world(Q)
+    Rc, tc = lim.world(Q, joints=[hand])
+    assert np.allclose(Rc[:, hand], R[:, hand]) and np.allclose(tc[:, hand], t[:, hand])
+    arm = {lim.sk.index("upperarm.L"), lim.sk.index("lowerarm.L")}
+    cols = lim.columns_of(arm)
+    free = np.flatnonzero(np.isin(lim._dof_joint, list(arm)))
+    Q2 = Q.copy()
+    Q2[:, free] += rng.normal(0.0, 20.0, (len(Q), len(free)))
+    others = np.setdiff1d(np.arange(len(lim.names)), cols)
+    assert np.allclose(lim.values(Q)[:, others], lim.values(Q2)[:, others])

@@ -507,6 +507,9 @@ class Character:
     "background" fewer substeps, "crowd" the skinned field without dynamics, "far" plain skinning. ``flesh`` overrides single solver settings (see
     char_flesh_settings). ``position`` moves the whole character. ``output`` picks the final look,
     the posed mesh or the posed surfels; both stay available. One way: other objects do not push it.
+    ``blend`` is how poses go between keys: "limits" (in the joints' own degrees of freedom, brought back
+    inside the body's anatomical limits) or "euler" (each Euler angle on its own, scenes before format 3;
+    an in-between can leave the limits).
     """
 
     name: str
@@ -516,8 +519,11 @@ class Character:
     flesh: dict[str, Any] = field(default_factory=dict)
     position: Vec3 = (0.0, 0.0, 0.0)
     output: str = "mesh"  # the final look: "mesh" (Cycles, Substance, cloth) or "surfels" (splat renderer)
+    blend: str = "limits"  # in-betweens: "limits" (DOF space, kept inside the body's limits) or "euler" (format < 3)
     solver: str = "character"
 
+
+POSE_BLENDS = ("limits", "euler")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
 
@@ -943,4 +949,6 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         keys.append(k)
     d["keys"] = keys
     d["flesh"] = dict(d.get("flesh", {}))
+    if d.get("blend", "limits") not in POSE_BLENDS:
+        raise ValueError(f"character blend must be one of {POSE_BLENDS}, got {d['blend']!r}")
     return Character(**d)

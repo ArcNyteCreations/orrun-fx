@@ -65,6 +65,10 @@ def nice(joint: str) -> str:
     return _nice(joint)
 
 
+DRAG_ITERS = 6  # IK steps per mouse move while dragging
+RELEASE_ITERS = 20  # and on release, before the key is set
+
+
 class RigGizmo:
     """The character's controls, as the viewport's handle layer draws and picks them (duck-types
     handles_view.Gizmo)."""
@@ -99,11 +103,13 @@ class RigGizmo:
             segs = [p for c, par in ctl.bones if c in ghost and par in ghost for p in (ghost[par], ghost[c])]
             if segs:
                 out.append(HV.Shape("", token, lines=np.array(segs), width=1.5, alpha=ONION_ALPHA))
+        bones: dict[tuple[str, float], list] = {}  # one shape per look: the viewport draws each shape in one call
         for child, parent in ctl.bones:
             if child in pos and parent in pos:
                 m = room.get(parent, 1.0)
-                out.append(HV.Shape("", token_for(m), lines=np.array([pos[parent], pos[child]]),
-                                    width=1.5 if m > LIMIT else 3.0, alpha=0.75))  # fmt: skip
+                bones.setdefault((token_for(m), 1.5 if m > LIMIT else 3.0), []).extend((pos[parent], pos[child]))
+        for (tok, width), segs in bones.items():
+            out.append(HV.Shape("", tok, lines=np.array(segs), width=width, alpha=0.75))
         for j in ctl.controls:
             if j not in pos:
                 continue
@@ -330,7 +336,10 @@ class RigControls:
         if "to" in args:
             target = np.asarray(args["to"], float) - self.offset
         chain = 2 if part in self.ends else 1
-        r = control.solve(self.lim, [control.Goal(part, tuple(target), chain=chain)], self.q, iters=20, starts=0)
+        # mid-drag a few warm-started steps per mouse move keep the redraw quick (each move starts where the
+        # last ended, so the hand keeps up); the release solves fully before it keys
+        iters = RELEASE_ITERS if final else DRAG_ITERS
+        r = control.solve(self.lim, [control.Goal(part, tuple(target), chain=chain)], self.q, iters=iters, starts=0)
         self.q = r.q
         self._update()
         self.w.notice(self.hint(part), 4000)

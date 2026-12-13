@@ -296,19 +296,25 @@ class JointLimits:
         q = np.asarray(pose, np.float64)
         return (q[None], True) if q.ndim == 1 else (q, False)
 
-    def world(self, Q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Batched forward kinematics: rotations (N, J, 3, 3) and positions (N, J, 3)."""
+    def world(self, Q: np.ndarray, joints=None) -> tuple[np.ndarray, np.ndarray]:
+        """Batched forward kinematics: rotations (N, J, 3, 3) and positions (N, J, 3). With ``joints``
+        (indices) only those and their ancestors are filled in (the rest stay zero): an IK step needs
+        just the chain from the root to its goals."""
         N = len(Q)
+        if joints is None:
+            order, dofs = range(self.J), range(self.D)
+        else:
+            order, dofs = self._chain(joints)
         R_loc = np.broadcast_to(self.rest_local[:, :3, :3], (N, self.J, 3, 3)).copy()
         rad = np.radians(Q)
-        for k in range(self.D):
+        for k in dofs:
             j = self._dof_joint[k]
             if np.any(rad[:, k]):
                 R_loc[:, j] = R_loc[:, j] @ _rodrigues(self._dof_axis[k], rad[:, k])
         t_loc = self.rest_local[:, :3, 3]
-        R = np.empty_like(R_loc)
-        t = np.empty((N, self.J, 3))
-        for j in range(self.J):
+        R = np.empty_like(R_loc) if joints is None else np.zeros_like(R_loc)
+        t = np.empty((N, self.J, 3)) if joints is None else np.zeros((N, self.J, 3))
+        for j in order:
             p = self.parents[j]
             if p < 0:
                 R[:, j], t[:, j] = R_loc[:, j], t_loc[j]
@@ -316,6 +322,23 @@ class JointLimits:
                 R[:, j] = R[:, p] @ R_loc[:, j]
                 t[:, j] = t[:, p] + np.einsum("nab,b->na", R[:, p], t_loc[j])
         return R, t
+
+    def _chain(self, joints) -> tuple[list[int], list[int]]:
+        """The joints from the root down to ``joints`` (parents first) and their degrees of freedom."""
+        key = frozenset(int(j) for j in joints)
+        memo = self.__dict__.setdefault("_chains", {})
+        out = memo.get(key)
+        if out is None:
+            need: set[int] = set()
+            for j in key:
+                while j >= 0 and j not in need:
+                    need.add(j)
+                    j = int(self.parents[j])
+            order = sorted(need)  # parents come before children
+            if len(memo) > 64:
+                memo.clear()
+            out = memo[key] = (order, [k for k in range(self.D) if int(self._dof_joint[k]) in need])
+        return out
 
     def _lengths(self, P: _Paths, Q: np.ndarray, W=None) -> np.ndarray:
         if not len(P.names):
@@ -367,6 +390,18 @@ class JointLimits:
         out += [{int(j)} for j in self._dof_joint]
         if self.soft is not None:
             out += [set(sp) for sp in self.soft.spans]
+        return out
+
+    def columns_of(self, joints) -> np.ndarray:
+        """The columns whose structures span any of ``joints`` (indices): only these change when just those
+        joints turn. Kept per joint set (an interactive drag asks for the same set every step)."""
+        key = frozenset(int(j) for j in joints)
+        memo = self.__dict__.setdefault("_cols_of", {})
+        out = memo.get(key)
+        if out is None:
+            if len(memo) > 64:
+                memo.clear()
+            out = memo[key] = np.array([c for c, sp in enumerate(self.spans()) if not key.isdisjoint(sp)], np.int64)
         return out
 
     def values(self, pose, cols=None) -> np.ndarray:
