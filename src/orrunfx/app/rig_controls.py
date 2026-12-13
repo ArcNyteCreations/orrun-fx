@@ -15,6 +15,8 @@ words, and a faint cone of reach is drawn around the joint above.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from . import handles_view as HV
@@ -134,6 +136,7 @@ class RigControls:
         self.lim = None
         self.q = None
         self.offset = np.zeros(3)
+        self.root = np.eye(4)  # where the keys' root track has the body at the current frame (an imported walk)
         self.positions: dict[str, np.ndarray] = {}
         self.room: dict[str, float] = {}
         self.why: dict[str, str] = {}
@@ -214,6 +217,7 @@ class RigControls:
         obj = obj or self.w.engine.get_object(name)
         self.name, self.package = name, obj["package"]
         self.offset = np.asarray(obj.get("position", (0.0, 0.0, 0.0)), float)
+        self.root = self._root_at(self.time())
         self.lim = lim = _rig_limits(self.package)
         pose = self.w.engine.char_rig_pose(name, self.time())
         self.q = control.dofs_of(lim, pose["euler"])
@@ -235,6 +239,21 @@ class RigControls:
         self.ghosts = self._ghosts(obj) if self.onion else []
         self._update()
 
+    def _root_at(self, t: float) -> np.ndarray:
+        from ..solvers.character import root_at, root_matrix
+
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        return root_matrix(root_at(c, t) if c is not None else None)
+
+    def _place(self, t: np.ndarray, root: np.ndarray | None = None) -> np.ndarray:
+        """Skeleton-frame points (..., 3) where the scene shows them: the root track, then the position."""
+        m = self.root if root is None else root
+        return np.asarray(t, float) @ m[:3, :3].T + m[:3, 3] + self.offset
+
+    def _unplace(self, p: np.ndarray) -> np.ndarray:
+        m = self.root
+        return (np.asarray(p, float) - self.offset - m[:3, 3]) @ m[:3, :3]
+
     def _ghosts(self, obj: dict) -> list[tuple[str, dict[str, np.ndarray]]]:
         """The poses of the nearest keys before and after the playhead (none on that side: nothing)."""
         from splatchar.rig import control
@@ -254,7 +273,8 @@ class RigControls:
                 euler = {j: list(v) for j, v in pose_at(c, x, self.lim).items()}
                 q = control.dofs_of(self.lim, euler)
                 _, tr = self.lim.world(q[None])
-                out.append((token, {n: tr[0, i] + self.offset for i, n in enumerate(self.lim.sk.joints)}))
+                tr = self._place(tr[0], self._root_at(x))
+                out.append((token, {n: tr[i] for i, n in enumerate(self.lim.sk.joints)}))
                 self.ghost_poses.append((token, control.euler_of(self.lim, q), x))
         return out
 
@@ -264,7 +284,8 @@ class RigControls:
         lim = self.lim
         _, t = lim.world(np.asarray(self.q, float)[None])
         parents = set(self.turns.values())
-        self.positions = {n: t[0, i] + self.offset for i, n in enumerate(lim.sk.joints) if n in self.turns or
+        t = self._place(t[0])
+        self.positions = {n: t[i] for i, n in enumerate(lim.sk.joints) if n in self.turns or
                           n in parents}  # fmt: skip
         r = control.reach(lim, self.q)
         # room left counts only what the pose used up: a joint no tighter than at rest shows full room
@@ -346,9 +367,9 @@ class RigControls:
             self.dragging = True
             self._start = {k: np.asarray(v, float).copy() for k, v in self.positions.items()}
             self._q0 = np.asarray(self.q, float).copy()
-        target = self._start[part] + np.asarray(args.get("by", (0.0, 0.0, 0.0)), float) - self.offset
+        target = self._unplace(self._start[part] + np.asarray(args.get("by", (0.0, 0.0, 0.0)), float))
         if "to" in args:
-            target = np.asarray(args["to"], float) - self.offset
+            target = self._unplace(np.asarray(args["to"], float))
         chain = 2 if part in self.ends else 1
         # mid-drag a few warm-started steps per mouse move keep the redraw quick (each move starts where the
         # last ended, so the hand keeps up); the release solves fully before it keys
@@ -458,6 +479,63 @@ class RigControls:
             except Exception as e:  # noqa: BLE001
                 self.w.notice(f"Pose not removed: {e}", 5000)
             self.w._fill_props()
+
+    # ---------------------------------------------------------------- motion capture (A8)
+    def pick_motion(self, character: str, path: str | None = None) -> None:
+        """Read a BVH file for ``character`` (asks for it when ``path`` is None): its limbs and the automatic
+        mapping go to the Lens's Motion rows, ready to edit before Import."""
+        if not path:
+            from PySide6.QtWidgets import QFileDialog
+
+            path, _ = QFileDialog.getOpenFileName(self.w, "Import Motion: pick a BVH file", "",
+                                                  "Motion capture (*.bvh);;All files (*)")  # fmt: skip
+            if not path:
+                return
+        self.w.notice(f"Reading {Path(path).name}…", 3000)
+        self.w.send("char_rig_bvh_limbs", name=character, path=str(path))  # on the worker: a long file reads there
+
+    def motion_read(self, info: dict) -> None:
+        """The worker's answer to char_rig_bvh_limbs: show the file's limbs and the automatic mapping."""
+        if not isinstance(info, dict) or "mapping" not in info:
+            return
+        info = dict(info, auto={k: list(v) for k, v in info["mapping"].items()},
+                    mapping={k: list(v) for k, v in info["mapping"].items()})  # fmt: skip
+        self.motion = info
+        self.w.notice(f"{Path(info['path']).name}: {info['seconds']:.2f} s, {len(info['source'])} limbs; check the "
+                      "mapping, then Import", 5000)  # fmt: skip
+        self.w._fill_props()
+
+    def motion_for(self, character: str) -> dict | None:
+        m = getattr(self, "motion", None)
+        return m if m and m.get("name") == character else None
+
+    def map_limb(self, target: str, source: str | None, phase: float | None = None) -> None:
+        """Point a target limb at a source limb (None: it follows nothing), optionally with a gait phase (0..1)."""
+        m = getattr(self, "motion", None)
+        if not m:
+            return
+        if not source:
+            m["mapping"].pop(target, None)
+            return
+        old = m["mapping"].get(target, [source, 0.0])
+        m["mapping"][target] = [source, float(old[1] if phase is None else phase)]
+
+    def auto_map(self) -> None:
+        m = getattr(self, "motion", None)
+        if m:
+            m["mapping"] = {k: list(v) for k, v in m["auto"].items()}
+            self.w._fill_props()
+
+    def import_motion(self, every: int = 1) -> None:
+        """Key the motion onto its character from the playhead (on the worker: one undo step)."""
+        m = getattr(self, "motion", None)
+        if not m:
+            return
+        targets = {t["key"] for t in m["target"]}
+        mapping = {k: (m["mapping"].get(k)) for k in sorted(targets)}  # a limb left out follows nothing
+        self.w.notice(f"Importing {Path(m['path']).name} onto {m['name']}…", 4000)
+        self.w._graph_edit("char_rig_import_bvh", name=m["name"], path=m["path"], start=self.time(), mapping=mapping,
+                           every=max(1, int(every)))  # fmt: skip
 
     # ---------------------------------------------------------------- muscle channels
     def muscles(self) -> list[str]:
@@ -584,13 +662,13 @@ class LiveFlesh:
         for token, euler, act_at in ghosts:
             sig = _ghost_sig(euler, act_at)
             mesh = self._ghost_cache.get(sig)
-            if mesh is None:
+            if mesh is None:  # kept unplaced: two keys with one pose share it wherever the walk has them
                 pts, tris, _ms = proc.pose(build, euler, _activation(*act_at))
                 mesh = {"points": pts, "triangles": tris}
                 if len(self._ghost_cache) >= GHOST_CACHE:
                     self._ghost_cache.pop(next(iter(self._ghost_cache)))
                 self._ghost_cache[sig] = mesh
-            out.append((token, mesh))
+            out.append((token, {**mesh, "points": _placed(mesh["points"], self.position, act_at)}))
         self.ghosts = out
 
     def _run(self) -> None:
@@ -634,11 +712,21 @@ class LiveFlesh:
             failures = 0
             self.error, self.device = None, proc.device
             self.ms = ms
-            self.mesh = {"points": pts, "triangles": tris}
+            self.mesh = {"points": _placed(pts, self.position, act_at), "triangles": tris}
             self.done, self.done_at = n, time.perf_counter()
             if self._stop:
                 return
             self._bridge.done.emit()
+
+
+def _placed(points, position, act_at):
+    """The posed skin moved by the keys' root track at that time (an imported walk); unchanged without one."""
+    character, t, _fps = act_at
+    if character is None:
+        return points
+    from ..solvers.character import place_points, root_at
+
+    return place_points(points, position, root_at(character, t))
 
 
 def _activation(character, time: float, fps: float) -> dict | None:

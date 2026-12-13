@@ -44,7 +44,7 @@ COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
 ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
-                "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time"),
+                "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair")

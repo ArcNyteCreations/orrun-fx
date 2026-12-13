@@ -22,7 +22,7 @@ import json
 import os
 import tempfile
 import time
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -500,10 +500,15 @@ class Snap:
 @dataclass
 class PoseKey:
     """A character pose at ``time`` [s]: ``{joint: [x, y, z] degrees}``, joint-local XYZ Euler on top of
-    the rest (A) pose. Joints left out stay at rest. Between keys the angles blend smoothly."""
+    the rest (A) pose. Joints left out stay at rest. Between keys the angles blend smoothly.
+
+    ``root`` (scene format 5 on; None: the key does not move the body) is where the whole skeleton is at that
+    time, ``[x, y, z, yaw]``: metres and a turn about Z in degrees, on top of the character's ``position`` (an
+    imported walk travels and turns). Between keys that have one it goes in a straight line."""
 
     time: float
     pose: dict[str, tuple[float, float, float]] = field(default_factory=dict)
+    root: tuple[float, float, float, float] | None = None
 
 
 @dataclass
@@ -518,6 +523,7 @@ class HairObject:
     barely moves); ``wind`` is still air's uniform velocity on top of any gas. ``hold`` 0..1 keeps the groom,
     ``stiffness`` scales Young's modulus, ``substeps`` per frame. ``hair_friction``/``hair_volume``/
     ``hair_squash`` are hair touching hair (H7a). ``represents``: real hairs per guide (H7c-2).
+    ``fur``: film-density fibres made from the simulated guides every frame (H8), shown in the viewport.
     """
 
     name: str
@@ -532,6 +538,7 @@ class HairObject:
     hair_squash: float = 0.25
     represents: float = 1.0  # real hairs per simulated guide: scales what the hair pushes on other solvers
     dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, fluid -> hair "field")
+    fur: int = 0  # render fibres made from the guides each frame for the viewport and renders (H8); 0 = guides only
     groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
     solver: str = "hair"
 
@@ -1006,6 +1013,11 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         if not isinstance(k, PoseKey):
             k = dict(k)
             k["pose"] = {j: tuple(v) for j, v in dict(k.get("pose", {})).items()}
+            if k.get("root") is not None:
+                root = tuple(float(x) for x in k["root"])
+                if len(root) != 4:
+                    raise ValueError(f"a key's root is [x, y, z, yaw degrees], got {k['root']!r}")
+                k["root"] = root
             k = PoseKey(**k)
         keys.append(k)
     d["keys"] = keys

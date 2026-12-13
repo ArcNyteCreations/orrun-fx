@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core import native
 from ..core.geometry import Geometry
 
 MAX_DRAW_POINTS = 2_000_000
@@ -403,7 +404,7 @@ def prim_edges(geo: Geometry, npts: int) -> np.ndarray:
     if not a_list:
         return np.zeros((0, 3), np.float32)
     a, b = np.concatenate(a_list), np.concatenate(b_list)
-    pairs = np.unique(np.sort(np.stack([a, b], axis=1), axis=1), axis=0)
+    pairs = native.unique_pairs(a, b)
     pairs = pairs[(pairs < npts).all(axis=1)]
     return np.ascontiguousarray(geo.P[pairs.ravel()], np.float32)
 

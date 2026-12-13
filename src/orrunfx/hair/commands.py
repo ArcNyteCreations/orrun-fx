@@ -90,15 +90,38 @@ class HairCommands:
         if len(frames) > 10_000:
             raise _err("at most 10,000 frames per export")
         out = []
+        fur = g["nodes"][node]["type"] == "hair_fur"  # fur: make every fibre, not only the shown ones
         for f in frames:
             try:
-                st = Strands.from_geometry(self.geometry(node, frame=float(f)))
+                st = self._all_fur(node, float(f)) if fur else Strands.from_geometry(self.geometry(node, frame=float(f)))
             except (KeyError, ValueError) as e:
                 raise _err(f"node {node!r} does not output fibres ({e})") from None
             if not len(st):
                 raise _err(f"node {node!r} has no fibres at frame {f}")
             out.append((float(f), st))
         return out
+
+    def _all_fur(self, node: str, frame: float):
+        """Every fibre of a Fur node at a frame (the wire carries only the shown ones)."""
+        from ..core.nodegraph import Graph
+        from .nodes import _FUR_CACHE, fur_maker
+        from .strands import Strands
+
+        graph = self.scene.graph
+        src = {e["in"]: e for e in graph["links"] if e["to"] == node}
+        if "guides" not in src or "skin" not in src:
+            raise _err(f"Fur node {node!r} needs its guides and skin wired")
+        self.geometry(node, frame=frame)  # cooks it: checks the inputs and binds the fur
+        gd = self.geometry(src["guides"]["from"], output=src["guides"]["out"], frame=frame)
+        skin = self.geometry(src["skin"]["from"], output=src["skin"]["out"], frame=frame)
+        st = Strands.from_geometry(gd)
+        gr = Graph(graph)
+        p = {**gr.type_of(node).defaults, **gr.params_at(node, frame, float(self.scene.settings.fps))}
+        if node not in _FUR_CACHE:
+            raise _err(f"Fur node {node!r} made no fur")
+        maker = fur_maker(node, skin, skin.triangles()[0], st, p)
+        fr = maker.make(skin.P, st.grid())
+        return fr.to_strands(maker.b, st)
 
     def export_hair_splats(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
         """Write a node's fibres as strand-aligned Gaussians for Orrun Render: one Gaussian per segment (x axis =

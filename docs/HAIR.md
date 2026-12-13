@@ -461,6 +461,59 @@ Render fibres made on the GPU each frame from guides and the groom fields (never
 with screen-size level of detail. Gate: 2 million fur fibres on a creature in ≤ 2 GB of GPU
 memory and ≤ 50 ms per frame to make; matching H5's look at the same density.
 
+**H8 (built).** `hair/fur.py`. Only guides are groomed, stored and simulated; the coat is made from them every
+frame and never stored.
+
+- **Binding, once.** `bind_fur` spreads the render follicles over the rest skin (triangle + barycentric, like
+  guides and skin splats) and ties each one to its 4 nearest guides. The weights fall smoothly to zero at the
+  fifth guide, so the blend never jumps when the neighbours change. Length jitter, frizz phase and a
+  level-of-detail rank are hashed from the fibre id. 76 bytes per fibre. The Fur node binds on the first
+  frame it cooks (like the Fibre Solver's rest body); a pose changes the follicle spread only slightly.
+- **Each frame.** Each render fibre blends its guides' shapes. Each shape is first turned by the smallest rotation
+  that takes the guide's skin normal to the fibre's own, so the blend holds on curved skin and moves exactly
+  with the body. The fibre then gathers toward its nearest guide's strand (clump, rising from root to tip), adds
+  frizz in a plane taken from its skin triangle, and keeps off the skin's tangent plane. The inputs are the
+  posed skin and the guides now, from the groom or the Fibre Solver. A neighbour guide that points more than
+  60 degrees away from the nearest one right now (across a parting, even a freshly combed one) gets no weight.
+- **Level of detail by screen size** (stochastic pruning). With a camera, a fibre is kept when its fixed
+  hashed rank is under `f = min(1, (projected root spacing / 0.7 px)^2)`, and a kept fibre widens by `1/f`
+  (up to 64x), so the coat covers the same area. A fibre kept far away is also kept close up. A fibre
+  budget scales `f` down evenly. Follicles off screen (a view-projection matrix with a margin) are dropped.
+- **Two engines, one result.** One Warp kernel runs on CUDA. It uploads the binding once and reuses its frame
+  buffers, so a frame allocates nothing, and only the made count comes back to the host. numpy works in chunks
+  on CPUs. The two agree to 1e-5 m, and the test runs the kernel on Warp's CPU device.
+  `ORRUNFX_HAIR_WARP` picks the engine as it does for growth.
+- **In the app.** The **Fur** node (`hair_fur`) takes guides (a groom or a Fibre Solver) and the skin they grew
+  on, posed or not. Its settings are Fibres, Shown fibres, Clump, Frizz, Length jitter, Density map and Seed.
+  The wire carries only the shown fibres: an even pick that widens to cover the same skin. The binding is cached
+  per node (the last four Fur nodes) and made again only when the skin topology, the guides' follicles or the spread settings change.
+  `export_hair_splats` on a Fur node makes every fibre, not just the shown ones, for Orrun Render. The
+  **Hair Object** has **Fur fibres** (`fur`, an added parameter). With it set, the hair solver makes the coat
+  from the simulated guides every frame. The viewport shows up to 60,000 of those fibres, coloured, wetted and
+  singed by their nearest guide. `HairSolver.fur(name, shown=None)` gives all of them.
+
+Gate `python -m orrunfx.hair.fur_gate` runs on the H1 creature. It uses 2 million fibres on CUDA and 200,000 on
+a CPU. Numbers measured on a CPU with numpy:
+
+| Measure | Result | Limit |
+|---|---|---|
+| Look: fur made from 2,000 guides vs 20,000 fibres grown through the groom field at the same roots, mean / p95 angle | 4.8 / 18 degrees | 6 / 25 |
+| Covered area (length x width) vs grown | 0.9% | 5% |
+| Lowest point vs the body | +0.13 mm | -0.5 mm |
+| Rigid motion (skin and guides moved and turned) | 1e-4 mm | 0.01 mm |
+| Level of detail at 40 m: fibres kept, area kept | 31%, within 0.2% | under 50%, 12% |
+| Budget overshoot | 2.5% | 5% |
+| 200k fibres from 20k guides, numpy (4 cores) | 0.69 s per frame, 130 MB | 6 s and 1 GB per million |
+
+The look error shrinks as guides get denser: the mean is 8 degrees at 1 guide per 20 fibres and 2 degrees at
+1 per 2. The 2-million-fibre GPU limits (50 ms, 2 GB) are checked by `test_fur_gate_two_million_on_gpu` (gpu
+marker) on the GPU runner. The device memory budget is about 76 B binding + n x 16 B output per fibre: about
+400 MB for 2M seven-point fur fibres.
+
+Known limits: the skin keep-out uses each fibre's tangent plane, not the body field, so deep creases can catch
+tips. Points per fibre are not reduced with distance yet. Shading the made fur in Orrun Render uses H5's
+splats (`fibre_gaussians`); a GPU path straight into the renderer's buffers, which skips the host, is next.
+
 ## Coordination
 
 - **Anatomical rig thread**: owns the body field, skin sliding and follicle motion. Hair
