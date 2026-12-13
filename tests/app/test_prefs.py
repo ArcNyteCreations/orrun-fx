@@ -291,6 +291,37 @@ def test_navigation_preferences(app):
         w.close()
 
 
+def test_key_interpolation_and_node_editor_preferences(app):
+    from orrunfx.app import node_editor as NE
+
+    w = window(app)
+    p = w.prefs
+    sent = []
+    w.send, keep = (lambda cmd, **a: sent.append((cmd, a))), w.send
+    try:
+        p.set("anim.interpolation", "linear")
+        w._anim_edit("set_keyframe", "n1", "radius", frame=3.0, value=1.0)
+        keys = [a for c, a in sent if c == "set_keyframe"]
+        assert keys[-1] == {"node": "n1", "param": "radius", "component": None, "frame": 3.0, "value": 1.0,
+                             "interpolation": "linear"}
+        w._anim_edit("set_keyframe", "n1", "radius", frame=4.0, value=1.0, interpolation="constant")
+        assert [a for c, a in sent if c == "set_keyframe"][-1]["interpolation"] == "constant"  # an explicit choice wins
+        a, b = QPointF(0, 0), QPointF(200, 80)
+        for style, n in (("straight", 2), ("angled", 4)):
+            p.set("edit.node_wires", style)
+            path = NE.wire(a, b)
+            assert path.elementCount() == n and path.currentPosition() == b
+        p.set("edit.node_wires", "curved")
+        assert NE.wire(a, b).elementCount() == 4 and NE.wire(a, b).elementAt(1).isCurveTo()
+        assert NE.WIRE_STYLE == "curved"
+        p.set("edit.node_snap", True)
+        assert w.node_view.grid_snap is True
+    finally:
+        w.send = keep
+        p.reset_all()
+        w.close()
+
+
 def test_frame_cache_limit_drops_far_frames(app):
     from orrunfx.app.worker import Snapshot
     import numpy as np

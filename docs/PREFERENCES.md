@@ -81,10 +81,13 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Editing | Snap Distance (Ctrl) | `edit.snap_step` | 0.1 | 0.001–10 m | live |
 | Editing | Snap Angle (Ctrl) | `edit.snap_angle` | 5.0 | 0.1–90 ° | live |
 | Editing | Snap Scale Step (Ctrl) | `edit.snap_scale` | 0.1 | 0.01–1 × | live |
+| Editing | Snap Nodes to Grid | `edit.node_snap` | False |  | live |
+| Editing | Wire Style | `edit.node_wires` | curved | curved, straight, angled | live |
 | Animation | End Frame | `anim.end_frame` | 240 | 1–1e+06 | live |
 | Animation | Loop Playback | `anim.loop` | True |  | live |
 | Animation | Real-time Playback | `anim.realtime` | False |  | live |
 | Animation | Auto-cook After Edits | `anim.auto_cook` | True |  | live |
+| Animation | Key Interpolation | `anim.interpolation` | smooth | constant, linear, smooth, ease | live |
 | Keymap | Changed Keys | `keymap.overrides` | {} |  | live |
 | Navigation | Orbit Speed | `nav.orbit_speed` | 1.0 | 0.1–5 × | live |
 | Navigation | Pan Speed | `nav.pan_speed` | 1.0 | 0.1–5 × | live |

@@ -33,6 +33,9 @@ from .kinds import KINDS
 from .strands import Strands
 
 GRAVITY = (0.0, 0.0, -9.81)
+AIR_DENSITY = 1.2  # kg/m^3
+AIR_VISCOSITY = 1.5e-5  # m^2/s, kinematic, at room temperature
+PLATE_CD = 1.2  # drag coefficient of a flat plate face-on (feather vanes, scales)
 
 
 @wp.func
@@ -108,6 +111,8 @@ def _substep(
     sdf: wp.array3d(dtype=wp.float32), sdf_origin: wp.vec3, sdf_voxel: float, has_body: int,
     body_pos: wp.vec3, body_rot: wp.quat, body_pos_old: wp.vec3, body_rot_old: wp.quat,
     gap: float, friction: float,
+    wind_pt: wp.array(dtype=wp.vec3), has_wind_pt: int, air_k0: wp.array(dtype=float), air: float, nu: float,
+    vane: wp.array(dtype=float), rest_vn: wp.array(dtype=wp.vec3),
     sleep_on: int, asleep: wp.array(dtype=wp.int32), quiet: wp.array(dtype=float), slept_pos: wp.array(dtype=wp.vec3),
     slept_rot: wp.array(dtype=wp.quat), sleep_speed: float, quiet_time: float, wake_all: int,
 ):
@@ -125,16 +130,62 @@ def _substep(
     rrp = root_rest_pos[s]
     inv_body = wp.quat_inverse(body_rot)
     idt2 = 1.0 / (dt * dt)
+    # The solve works around the fibre's own root (o), not the world origin: float32 positions of hair far from
+    # the origin (a creature across a town) would otherwise lose the sub-micrometre steps a substep makes.
+    o = x[base]
+    rpl = rp - o
+    bpl = body_pos - o
+    if air > 0.0 and vane[base + n - 1] > 0.0:
+        # a feather's vane (or a scale) faces the air: its normal now, carried down the fibre in the same frame
+        # as bending, kept in rhs until the solve needs it
+        nprev = wp.quat_rotate(R, root_rest_n[s])
+        for i in range(n):
+            p = base + i
+            c = wp.vec3(0.0)
+            if i == 0:
+                c = x[p + 1] - x[p]
+            elif i == n - 1:
+                c = x[p] - x[p - 1]
+            else:
+                c = x[p + 1] - x[p - 1]
+            c = wp.normalize(c)
+            nn = _frame_n(nprev, c)
+            r = rest_vn[p]
+            rhs[p] = wp.normalize(r[0] * c + r[1] * nn + r[2] * wp.cross(c, nn))
+            nprev = nn
     for i in range(n):
         p = base + i
         x_old[p] = x[p]
         corr[p] = wp.vec3(0.0)
         if mass[p] == 0.0:  # clamped root points follow the follicle
-            x[p] = rp + wp.quat_rotate(R, x_rest[p] - rrp)
+            x[p] = rpl + wp.quat_rotate(R, x_rest[p] - rrp)
             y[p] = x[p]
         else:
-            vi = v[p] + dt * (gravity + drag * (wind - v[p]))
-            y[p] = x[p] + dt * vi
+            wa = wind
+            if has_wind_pt != 0:  # moving air sampled from a gas solver (hair/air.py)
+                wa = wind + wind_pt[p]
+            vi = v[p] + dt * (gravity + drag * (wa - v[p]))
+            if air > 0.0:
+                # real air drag on a thin cylinder: force per length 1/2 rho Cd d |u| u, Cd(Re) from White's fit
+                # 1 + 10 Re^(-2/3); taken implicitly, since thin hair in a gust is drag dominated (k dt >> 1)
+                # (the drag is taken at the speed after it, by two fixed-point passes, so a falling hair settles
+                # at exactly its terminal speed)
+                vr = vi - wa
+                sp = wp.length(vr)
+                for _pass in range(2):
+                    re = wp.max(sp * 2.0 * radius[p] / nu, 0.1)
+                    ka = air * air_k0[p] * (1.0 + 10.0 * wp.pow(re, -2.0 / 3.0)) * sp
+                    sp = wp.length(vr) / (1.0 + dt * ka)
+                vi = wa + vr / (1.0 + dt * ka)
+                if vane[p] > 0.0:
+                    # flat-plate drag on the vane, square to it: 1/2 rho Cd W |u_n| u_n, solved exactly
+                    # (the quadratic q |u'|^2 + |u'| = |u_n|)
+                    nv = rhs[p]
+                    un = wp.dot(vi - wa, nv)
+                    q = dt * air * vane[p]
+                    au = (wp.sqrt(1.0 + 4.0 * q * wp.abs(un)) - 1.0) / (2.0 * q)
+                    vi = vi - (un - wp.sign(un) * au) * nv
+            y[p] = (x[p] - o) + dt * vi
             x[p] = y[p]
     for it in range(iters):
         # -- assemble one fibre's banded system (the same matrix for x, y and z)
@@ -148,7 +199,7 @@ def _substep(
             kh = hold_k[p]
             if kh > 0.0:  # style hold toward the groomed place carried by the root
                 a0[p] = a0[p] + kh
-                rhs[p] = rhs[p] + kh * (rp + wp.quat_rotate(R, x_rest[p] - rrp))
+                rhs[p] = rhs[p] + kh * (rpl + wp.quat_rotate(R, x_rest[p] - rrp))
         nprev = wp.quat_rotate(R, root_rest_n[s])
         for i in range(1, n - 1):  # bending: stencil (1, -2, 1) toward the groomed second difference
             p = base + i
@@ -185,7 +236,7 @@ def _substep(
             for i in range(n):
                 p = base + i
                 if mass[p] > 0.0:
-                    lp = wp.quat_rotate(inv_body, x[p] - body_pos)
+                    lp = wp.quat_rotate(inv_body, x[p] - bpl)
                     dist, gr = _sdf_sample(sdf, sdf_origin, sdf_voxel, lp)
                     m = radius[p] + gap
                     gl = wp.length(gr)
@@ -251,7 +302,7 @@ def _substep(
         for i in range(n):
             p = base + i
             if mass[p] > 0.0:
-                lp = wp.quat_rotate(inv_body, x[p] - body_pos)
+                lp = wp.quat_rotate(inv_body, x[p] - bpl)
                 dist, gr = _sdf_sample(sdf, sdf_origin, sdf_voxel, lp)
                 m = radius[p] + gap
                 gl = wp.length(gr)
@@ -270,18 +321,18 @@ def _substep(
     for i in range(n):
         p = base + i
         if mass[p] > 0.0:
-            vi = (x[p] - x_old[p]) / dt
+            vi = (x[p] - (x_old[p] - o)) / dt
             if i + 1 < n:
                 vi = vi - dftl * corr[p + 1] / dt
             vi = vi * wp.max(0.0, 1.0 - damping * dt)
             if has_body != 0 and friction > 0.0:
-                lp = wp.quat_rotate(inv_body, x[p] - body_pos)
+                lp = wp.quat_rotate(inv_body, x[p] - bpl)
                 dist, gr = _sdf_sample(sdf, sdf_origin, sdf_voxel, lp)
                 if dist < radius[p] + 2.0 * gap:
                     gl = wp.length(gr)
                     if gl > 1.0e-6:
                         nw = wp.quat_rotate(body_rot, gr / gl)
-                        prev = body_pos_old + wp.quat_rotate(body_rot_old, lp)  # the body point's last place
+                        prev = (body_pos_old - o) + wp.quat_rotate(body_rot_old, lp)  # the body point's last place
                         vb = (x[p] - prev) / dt
                         rel = vi - vb
                         vn = wp.dot(rel, nw)
@@ -289,7 +340,8 @@ def _substep(
                         vi = vb + wp.max(vn, 0.0) * nw + vt * (1.0 - friction)
             v[p] = vi
         else:
-            v[p] = (x[p] - x_old[p]) / dt
+            v[p] = (x[p] - (x_old[p] - o)) / dt
+        x[p] = x[p] + o
     if sleep_on != 0:  # still for quiet_time (root included): fall asleep (docs/SPARSE_SOLVERS.md)
         fastest = float(0.0)
         for i in range(n):
@@ -360,6 +412,8 @@ class FibreParams:
     dftl: float = 0.0  # Mueller's follow-the-leader velocity correction; it biases resting fibres (jitter), so off
     youngs_scale: float = 1.0  # multiply every kind's Young's modulus (art direction)
     hair_contact: ContactParams | None = None  # hair touching hair (grid volume and friction); None = off
+    air: float = 0.0  # real air drag from each fibre's thickness and density (1 = real air, 0 = off; ``drag``
+    # is the older art-directed pull, used by the Fibre Solver node)
     # still fibres sleep (skip their solve) until their root, the body, gravity or wind moves
     # (docs/SPARSE_SOLVERS.md). Off here so older Fibre Solver nodes (version 1) stay exactly as they were.
     sleep: bool = False
@@ -443,6 +497,20 @@ class FibreSolver:
         self.body_rot = np.array([0.0, 0.0, 0.0, 1.0])
         self._body_old = (self.body_pos.copy(), self.body_rot.copy())
         self.time = 0.0
+        # real air drag: acceleration per unit relative speed and Cd is 2 rho_air / (pi rho_fibre d)
+        k0 = 2.0 * AIR_DENSITY / (np.pi * dens[:, None] * np.maximum(2.0 * rad, 1e-7))
+        self._air_k0 = wp.array(np.broadcast_to(k0, (self.S, n)).ravel(), dtype=f, device=d)
+        self._wind_pt = wp.zeros(self.S * n, dtype=wp.vec3, device=d)
+        # flat fibres (feather vanes, scales): plate drag per unit face-on speed squared, 1/2 rho Cd W len / mass
+        from .usd import ribbon_scale
+
+        W = np.array([KINDS[k].width if k in KINDS and KINDS[k].section != "round" else 0.0
+                      for k in strands.kind]) * ribbon_scale(strands)
+        vane = np.where(mass > 0, 0.5 * AIR_DENSITY * PLATE_CD * W[:, None] * vor / np.maximum(mass, 1e-30), 0.0)
+        self._flat = W > 0
+        self._vane = wp.array(vane.ravel(), dtype=f, device=d)
+        self._rest_vn = wp.array(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), dtype=wp.vec3, device=d)
+        self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
         hc = self.p.hair_contact
         self.grid = HairGrid(hc, self.mass, rad.ravel(), seg, d) if hc is not None and hc.on else None
         if self.grid is not None:
@@ -473,6 +541,26 @@ class FibreSolver:
             nprev = nn
         return out
 
+    @staticmethod
+    def _vane_frame(P: np.ndarray, N: np.ndarray, n0: np.ndarray) -> np.ndarray:
+        """Each point's ribbon normal in the frame the kernel carries down the fibre (tangent, carried normal,
+        binormal), so the vane's normal can be rebuilt from the fibre's current shape."""
+        S, n, _ = P.shape
+        out = np.zeros((S, n, 3))
+        nprev = n0.copy()
+        for i in range(n):
+            c = P[:, min(i + 1, n - 1)] - P[:, max(i - 1, 0)]
+            c /= np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-12)
+            nn = nprev - np.einsum("sd,sd->s", nprev, c)[:, None] * c
+            ln = np.linalg.norm(nn, axis=1, keepdims=True)
+            nn = np.where(ln > 1e-8, nn / np.maximum(ln, 1e-12), np.cross(c, [1.0, 0.0, 0.0]))
+            nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-12)
+            b = np.cross(c, nn)
+            out[:, i] = np.stack([np.einsum("sd,sd->s", N[:, i], c), np.einsum("sd,sd->s", N[:, i], nn),
+                                  np.einsum("sd,sd->s", N[:, i], b)], 1)
+            nprev = nn
+        return out
+
     # -- driving --------------------------------------------------------------------------------------
     def set_rest(self, points: np.ndarray, normals: np.ndarray | None = None) -> None:
         """A new rest ("ghost") shape in groom space, (S, n, 3): bending and hold pull toward it and the two root
@@ -484,6 +572,8 @@ class FibreSolver:
         self._rest_P = P
         if normals is not None:
             self._rest_N = np.asarray(normals, np.float64).reshape(self.S, self.n, 3)
+        if self._flat.any():
+            self._rest_vn.assign(self._vane_frame(P, self._rest_N, self._n0).reshape(-1, 3).astype(np.float32))
 
     def set_roots(self, positions: np.ndarray, rotations: np.ndarray | None = None) -> None:
         """Where each follicle is now, and how its frame has turned since the groom (quaternions x, y, z, w
@@ -508,17 +598,27 @@ class FibreSolver:
         self.body_pos = np.asarray(pos, float)
         self.body_rot = np.asarray(rot_xyzw, float)
 
+    def set_air_field(self, field) -> None:
+        """Feel a gas solver's moving air (smoke, a blast, wind in a gas domain): a ``gas.coupling.GasField``
+        on this solver's device, or None for still air (plus ``params.wind``)."""
+        self.air_field = field
+
     def step(self, dt: float) -> None:
         """Advance ``dt`` seconds in ``substeps`` substeps."""
         p = self.p
         h = dt / p.substeps
         b = self.body
-        world = (tuple(p.gravity), tuple(p.wind))
+        world = (tuple(p.gravity), tuple(p.wind), float(p.air))
         wake_world = int(self._world is not None and world != self._world)
         self._world = world
+        field = self.air_field
         for _ in range(p.substeps):
             body_moved = int(b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
                                                 or not np.array_equal(self.body_rot, self._body_old[1])))
+            if field is not None:
+                from .air import sample_wind
+
+                sample_wind(field, self.x, self._wind_pt)
             wp.launch(_substep, dim=self.S, device=self.device, inputs=[
                 self.x, self.v, self._x_old, self._corr, self._y, self._rhs, *self._bands,
                 self.x_rest, self.rest_len, self.rest_b, self.mass, self.radius, self.bend_k,
@@ -528,8 +628,12 @@ class FibreSolver:
                 wp.vec3(*(b.origin if b is not None else (0.0, 0.0, 0.0))), float(b.voxel if b is not None else 1.0),
                 int(b is not None), wp.vec3(*self.body_pos), wp.quat(*self.body_rot),
                 wp.vec3(*self._body_old[0]), wp.quat(*self._body_old[1]), float(p.gap), float(p.friction),
-                int(p.sleep and self.grid is None), self.asleep, self.quiet, self._slept_pos, self._slept_rot, float(p.sleep_speed),
-                float(p.quiet_time), int(wake_world or body_moved)])
+                self._wind_pt, int(field is not None), self._air_k0, float(p.air), AIR_VISCOSITY, self._vane,
+                self._rest_vn,
+                # no sleep with hair contact (a neighbour can push a sleeper) or a gas wind field (it changes per
+                # point; waking on it is later work)
+                int(p.sleep and self.grid is None and field is None), self.asleep, self.quiet, self._slept_pos,
+                self._slept_rot, float(p.sleep_speed), float(p.quiet_time), int(wake_world or body_moved)])
             wake_world = 0
             self._body_old = (self.body_pos.copy(), self.body_rot.copy())
             if self.grid is not None:

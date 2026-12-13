@@ -66,6 +66,7 @@ from . import nodegraph as G
 from . import params as P
 from . import progress
 from . import validate as V
+from . import checkpoint as sim_checkpoint
 from .cache import CacheRecorder
 from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
@@ -101,6 +102,7 @@ UNDO_LIMIT = 200
 
 MAX_SCENE_BYTES = 64 * 1024 * 1024
 AUTOSAVE_SIM_SECONDS = 5.0
+CHECKPOINT_SECONDS = 30.0  # while recording to a file: save the whole sim state at most this often (core/checkpoint.py)
 
 
 def _rotate_versions(p: Path, keep: int) -> None:
@@ -283,6 +285,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._adopt(self.scene)
         self.sim: Simulation | None = None
         self.recorder: CacheRecorder | None = None
+        self._resume_recording = False
+        self._checkpointed_at = time.monotonic()
+        self.resumed_from: int | None = None  # the checkpoint frame a recovered sim carried on from
         self._undo: list[tuple[str, bytes]] = []  # (label, frozen scene before the change)
         self._redo: list[tuple[str, bytes]] = []
         self._before: bytes | None = None  # frozen scene at the start of the running command
@@ -1028,17 +1033,19 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         except FieldError as e:
             raise CommandError(str(e)) from None
         taken = set(self.scene.object_names()) | set(graph["nodes"])
-        clash = [b.name for b in model.breakables if b.name in taken]
+        clash = [b.name for b in (*model.breakables, *model.metal_sheets) if b.name in taken]
         clash += [j.name for j in model.joints if any(x.name == j.name for x in self.scene.joints)]
         if clash:
             raise CommandError(f"names already in the scene: {clash}; give a prefix")
         self._checkpoint(f"physical parts from {node}")
-        for b in model.breakables:
+        for b in (*model.breakables, *model.metal_sheets):
             self.scene.add(b)
         self.scene.joints += model.joints
         self._invalidate()
         return {"parts": [{"name": b.name, "material": b.material, "pieces": b.pieces, "triangles": len(b.triangles),
                            "grain": b.grain} for b in model.breakables],
+                "sheets": [{"name": m.name, "material": m.material, "thickness": m.thickness,
+                            "vertices": len(m.points), "held": len(m.weld_points)} for m in model.metal_sheets],
                 "joints": [j.name for j in model.joints], "skipped": model.skipped, "notes": model.notes}
 
     @_guarded(mutates=False)
@@ -1844,7 +1851,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
                 raise CommandError(f"the {' and '.join(bad)} simulation became unstable (NaN) at frame {frame}; "
                                    "check for overlapping objects or extreme settings")
             if self.recorder:
-                self.recorder.record(sim)
+                ckpt = (self.recorder.path is not None and time.monotonic() - self._checkpointed_at > CHECKPOINT_SECONDS
+                        and not sim_checkpoint.supports(sim))
+                self.recorder.record(sim, checkpoint=ckpt)
+                if ckpt:
+                    self._checkpointed_at = time.monotonic()
             progress.report(_ + 1, frames, f"frame {sim.frame}")
             if self.autosave_path is not None and time.monotonic() - self._autosaved_at > self.autosave_seconds:
                 self._write_autosave()
@@ -1862,16 +1873,29 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
     def get_scene_stats(self) -> dict:
         if self.sim is None:
             return {"built": False, "objects": self.scene.object_names()}
-        return {"built": True, **self.sim.stats()}
+        out = {"built": True, **self.sim.stats()}
+        if self.recorder is not None and self.recorder.error:
+            out["recording_error"] = self.recorder.error
+        return out
 
     # -- caches --------------------------------------------------------------------
     @_guarded(mutates=False)
-    def start_recording(self) -> dict:
-        """Record every following frame so it can be exported with export_cache."""
-        self.recorder = CacheRecorder()
+    def start_recording(self, path: str = "") -> dict:
+        """Record every following frame so it can be exported with export_cache.
+
+        With ``path`` (or, when autosave is on, next to the autosave as ``<autosave>.orc``) frames stream to a
+        crash-safe frame cache file as they cook, so a long recording does not have to fit in RAM and a crash
+        keeps every frame already cooked; without either, frames are kept in memory."""
+        p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else None)
+        if self.recorder is not None:
+            self.recorder.close()
+        try:
+            self.recorder = CacheRecorder(p)
+        except OSError as e:
+            raise CommandError(f"could not record to {p}: {e.strerror or e}") from None
         if self.sim:
             self.recorder.record(self.sim)
-        return {"recording": True}
+        return {"recording": True, **({"path": str(p)} if p else {})}
 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
@@ -1917,8 +1941,30 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         engine = cls(_check(scene_from_data, data.get("scene")))
         frame = data.get("frame")
         engine.recovered_frame = frame if isinstance(frame, int) and not isinstance(frame, bool) and frame >= 0 else 0
+        orc = p.with_suffix(".orc")
+        if orc.exists():  # the frames recorded before the crash: export_cache works, and recording goes on
+            try:
+                engine.recorder = CacheRecorder(orc, resume=True)
+                engine._resume_recording = True
+            except (OSError, ValueError):
+                engine.recorder = None
         engine.enable_autosave(p)
         return engine
+
+    def _resume_from_checkpoint(self) -> bool:
+        try:
+            last = self.recorder.last_checkpoint()
+            if last is None:
+                return False
+            frame, arrays, scalars = last
+            sim_checkpoint.resume(self.sim, arrays, scalars)
+        except (sim_checkpoint.CheckpointError, OSError, ValueError, KeyError):
+            # a checkpoint from another scene or version: start the sim over (the recorded frames stay)
+            self._invalidate()
+            self.sim = Simulation(self.scene)
+            return False
+        self.resumed_from = frame
+        return True
 
     def _after_change(self) -> None:
         if self.autosave_path is not None:
@@ -1961,15 +2007,21 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             except (ValueError, TypeError, NotImplementedError) as e:  # solver refused this scene
                 raise CommandError(f"cannot build the simulation: {e}") from None
             if self.recorder:
-                self.recorder.clear()
-                self.recorder.record(self.sim)
+                resumed = False
+                if self._resume_recording:  # a recovered cache keeps its frames; carry on from its last checkpoint
+                    resumed = self._resume_from_checkpoint()
+                else:
+                    self.recorder.clear()
+                self._resume_recording = False
+                if not resumed:
+                    self.recorder.record(self.sim)
         return self.sim
 
 
 def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
     keys = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps", "hardware", "animated_boxes",
-            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources")  # fmt: skip
+            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources", "hair")  # fmt: skip
     return {k: d.get(k) for k in keys}
 
 

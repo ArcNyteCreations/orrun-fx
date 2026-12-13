@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Hair solver adapter: a scene's HairObjects on the shared clock with the other solvers (docs/HAIR.md, H7b).
+
+Each HairObject is one ``hair.solver.FibreSolver``. A gas solver coupled in with a "field" rule hands over its
+moving air at every sync step; every fibre point samples it, and real air drag (thin hair follows a gust, a
+quill barely moves) pulls the fibres along. The hair does not push the air back: a groom's drag on a gas
+domain's voxels is far below what the gas resolves.
+
+Like the gas, the hair is called on every handover but takes only the steps it asked for (``substeps`` per
+frame), spread evenly through the frame, so it never changes the other solvers' handover rate.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ..scene.scene import HairObject, Scene
+
+
+def _divisor_at_least(n: int, total: int) -> int:
+    for d in range(max(1, n), total + 1):
+        if total % d == 0:
+            return d
+    return total
+
+
+class HairSolver:
+    def __init__(self, name: str = "hair"):
+        self.name = name
+        self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
+        self.max_dt = None
+        self.objects: list[HairObject] = []
+        self.solvers: dict = {}
+        self._field = None
+
+    # -- build ---------------------------------------------------------------
+    def build(self, scene: Scene, device: str) -> None:
+        from ..hair.contact import ContactParams
+        from ..hair.solver import FibreParams, FibreSolver
+
+        self.device = device
+        self.fps = scene.settings.fps
+        self.gravity = tuple(scene.settings.gravity)
+        self.objects = [h for h in scene.hair if h.solver == self.name]
+        self.solvers = {}
+        from ..hair import cooked
+
+        self._grooms = {}
+        for h in self.objects:
+            got = cooked.get(h.groom)
+            if got is None:
+                raise ValueError(f"hair {h.name!r} has no groom: cook the graph (its Hair Object node) first")
+            self._grooms[h.name] = got
+            hc = ContactParams(friction=h.hair_friction, volume=h.hair_volume, squash=h.hair_squash)
+            p = FibreParams(gravity=self.gravity, wind=tuple(h.wind), drag=0.0, air=float(h.air),
+                            damping=float(h.damping), hold=float(h.hold), youngs_scale=float(h.stiffness),
+                            substeps=1, hair_contact=hc if hc.on else None)
+            self.solvers[h.name] = FibreSolver(got[0], p, body=got[1], device=device)
+        self._calls = 0
+        self._acc = 0.0
+
+    def want(self) -> int:
+        """Steps per frame the hair asks for (its most demanding object)."""
+        return max((h.substeps for h in self.objects), default=1)
+
+    def _every(self, dt: float) -> int:
+        """Calls between two hair steps: the most that still gives every object its substeps."""
+        calls = max(1, round(1.0 / (self.fps * dt)))  # calls per frame at this call's length
+        return max(1, calls // _divisor_at_least(self.want(), calls))
+
+    # -- stepping --------------------------------------------------------------
+    def step(self, dt: float) -> None:
+        self._acc += dt
+        self._calls += 1
+        if self._calls % self._every(dt):
+            return
+        h, self._acc = self._acc, 0.0
+        for s in self.solvers.values():
+            s.set_air_field(self._field)
+            s.step(h)
+
+    def reset(self) -> None:
+        for h in self.objects:
+            s = self.solvers[h.name]
+            fibres, body = self._grooms[h.name]
+            self.solvers[h.name] = type(s)(fibres, s.p, body=body, device=self.device)
+        self._calls = 0
+        self._acc = 0.0
+
+    # -- coupling ----------------------------------------------------------------
+    def set_velocity_field(self, source: str, field) -> None:
+        """Feel a gas solver's moving air (coupling rule mode "field")."""
+        self._field = field
+
+    def graph_safe(self) -> bool:
+        return False  # steps on some handovers only (host-side counting)
+
+    # -- read-out ------------------------------------------------------------------
+    def points(self, name: str) -> np.ndarray:
+        """Fibre points now, (fibres, points per fibre, 3)."""
+        return self.solvers[name].points()
+
+    def segments(self, name: str) -> tuple[np.ndarray, np.ndarray]:
+        """The fibres now as line segments (pairs of points, float32) and a colour per segment (the groom's Cd,
+        else mid brown), for the viewport."""
+        P = self.points(name).astype(np.float32)
+        seg = np.stack([P[:, :-1], P[:, 1:]], 2).reshape(-1, 3)
+        cd = self._grooms[name][0].point_extra.get("Cd")
+        if cd is not None and np.shape(cd)[1:] == (3,):
+            rgb = np.asarray(cd, np.float32).reshape(P.shape[0], P.shape[1], 3)[:, :-1].reshape(-1, 3)
+        else:
+            rgb = np.tile(np.float32([0.35, 0.22, 0.12]), (len(seg) // 2, 1))
+        return np.ascontiguousarray(seg), rgb
+
+    def state_arrays(self) -> list:
+        return [a for s in self.solvers.values() for a in (s.x, s.v)]
+
+    def stats(self) -> dict:
+        out = {}
+        for name, s in self.solvers.items():
+            P = s.points()
+            tip = P[:, -1] - P[:, 0]
+            out[name] = {"fibres": int(s.S), "points": int(s.S * s.n), "air": self._field is not None,
+                         "tip_offset": np.round(tip.mean(0), 5).tolist(),
+                         "max_speed": float(np.linalg.norm(s.velocities(), axis=2).max(initial=0.0))}
+        return {"objects": out}

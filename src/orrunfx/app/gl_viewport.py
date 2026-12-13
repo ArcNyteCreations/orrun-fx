@@ -965,6 +965,12 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._thick(pts, (r, g, b, 0.45), 1.0, depth=False)
+        snap = self.snapshot
+        for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
+            eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), shaded like groomed hair
+            light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+            for pts, col in O.shade_fibres(seg, rgb, eye, light):
+                self._thick(pts, (*col, 1.0), 1.0)
         m = self.overlay_display
         if m is None:
             return

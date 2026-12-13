@@ -36,6 +36,10 @@ class BoxColliders:
     # Consumers that understand them collide with the true shape (fracture pieces, not their bounding boxes).
     planes: wp.array | None = None  # wp.vec4
     plane_range: wp.array | None = None  # wp.vec2i (start, count)
+    # Optional: what each collider does in a fire, wp.vec4 (char rate [m/s], ignition [K], heat its burning
+    # gases give per volume charred [J/m^3], char depth at which it is burned through [m]); char rate 0 =
+    # does not burn. A gas solver lights the ones its hot gas reaches and burns their gases (F3c-3).
+    burn: wp.array | None = None
 
 
 @dataclass

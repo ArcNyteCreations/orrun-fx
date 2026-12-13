@@ -15,6 +15,9 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
+mod cache;
+mod chunks;
+
 /// Below this many points a parallel loop costs more than it saves.
 const PAR_MIN: usize = 16_384;
 
@@ -226,5 +229,9 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(any_out_of_range, m)?)?;
     m.add_function(wrap_pyfunction!(segment_first, m)?)?;
     m.add_function(wrap_pyfunction!(segment_reduce, m)?)?;
+    m.add_function(wrap_pyfunction!(chunks::chunk_bounds, m)?)?;
+    m.add_function(wrap_pyfunction!(chunks::morton_order, m)?)?;
+    m.add_class::<cache::CacheWriter>()?;
+    m.add_class::<cache::CacheReader>()?;
     Ok(())
 }

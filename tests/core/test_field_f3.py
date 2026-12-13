@@ -111,17 +111,21 @@ def test_sword_becomes_breakables_joined_where_they_touch():
     _sword(e)
     pm = to_physical(_field(e, "sword"), resolution=256, pieces=12)
     by = {b.name: b for b in pm.breakables}
-    assert set(by) == {"steel", "grip", "guard"}
-    assert (
-        by["steel"].pieces == 1 and by["steel"].grain is None
-    )  # metal stays whole until it can bend
+    assert set(by) == {"grip", "guard"}
     assert by["grip"].pieces == 12
     assert abs(by["grip"].grain[2]) > 0.99  # auto grain: the grip's long axis
     assert np.allclose(np.abs(by["guard"].grain), [1, 0, 0], atol=1e-6)
-    pairs = {frozenset((j.a, j.b)) for j in pm.joints}
-    assert (
-        frozenset(("steel", "grip")) in pairs and frozenset(("steel", "guard")) in pairs
-    )
+    assert {frozenset((j.a, j.b)) for j in pm.joints} == {frozenset(("grip", "guard"))}
+    # the thin steel blade and tang bend: a shell on their mid-surface, held where they meet the wood
+    (sheet,) = pm.metal_sheets
+    assert sheet.name == "steel" and sheet.shape == "mesh" and sheet.material == "steel"
+    assert sheet.thickness == pytest.approx(0.006, rel=0.1)
+    P = np.asarray(sheet.points) + np.asarray(sheet.position)
+    assert np.abs(P[:, 1]).max() < 1e-3  # on the middle plane of the 6 mm blade
+    assert P[:, 2].max() == pytest.approx(0.72, abs=0.025)  # grid rows about 17 mm apart
+    assert P[:, 2].min() == pytest.approx(-0.13, abs=0.025)
+    held = P[list(sheet.weld_points)]
+    assert len(held) and held[:, 2].max() < 0.05  # only the tang and the guard's slot hold it
     # mass is right: oak grip volume minus the tang slot
     m = by["grip"]
     V, T = np.asarray(m.points), np.asarray(m.triangles)
@@ -134,7 +138,7 @@ def test_field_to_physical_command_adds_parts_and_joints():
     e = Engine()
     _sword(e)
     out = e.field_to_physical("sword", prefix="sw_", resolution=200, pieces=8)
-    names = {p["name"] for p in out["parts"]}
+    names = {p["name"] for p in out["parts"]} | {m["name"] for m in out["sheets"]}
     assert names == {"sw_steel", "sw_grip", "sw_guard"}
     assert names <= set(e.scene.object_names())
     assert {j.name for j in e.scene.joints} == set(out["joints"])
@@ -151,17 +155,33 @@ def test_untagged_field_is_refused_with_the_reason():
         e.field_to_physical("s")
 
 
-def test_shell_parts_are_listed_as_skipped():
+def test_shell_parts_become_sheets_and_non_metal_shells_are_skipped():
     e = Engine()
     e.create_node("field_box", "plate", {"size": [0.5, 0.5, 0.004]})
     e.create_node(
-        "field_material",
-        "skin",
-        {"material": "aluminium", "form": "shell", "thickness": 0.004},
+        "field_material", "skin", {"material": "aluminium", "form": "shell", "thickness": 0.003}
     )
     e.connect("plate", "field", "skin", "field")
     out = e.field_to_physical("skin")
-    assert out["parts"] == [] and out["skipped"] == ["skin_skin"]
+    assert out["parts"] == [] and [m["name"] for m in out["sheets"]] == ["skin_skin"]
+    assert out["sheets"][0]["thickness"] == 0.003  # a shell's own thickness wins
+    e.create_node("field_box", "pane", {"size": [0.5, 0.5, 0.004], "center": [2, 0, 0]})
+    e.create_node(
+        "field_material", "glass_skin", {"material": "glass", "form": "shell", "thickness": 0.004}
+    )
+    e.connect("pane", "field", "glass_skin", "field")
+    out = e.field_to_physical("glass_skin")
+    assert out["skipped"] == ["glass_skin_glass_skin"]
+
+
+def test_parts_under_a_transform_are_meshed_where_they_sit():
+    e = Engine()
+    _sword(e)
+    e.create_node("field_transform", "lifted", {"translate": [0, 0, 1.0]})
+    e.connect("sword", "field", "lifted", "field")
+    pm = to_physical(_field(e, "lifted"), resolution=160, pieces=4)
+    grip = next(b for b in pm.breakables if b.name == "grip")
+    assert grip.position[2] == pytest.approx(1 - 0.07, abs=0.01)
 
 
 def test_default_names_do_not_clash_with_the_material_nodes():

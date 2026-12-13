@@ -20,6 +20,13 @@ from ..scene.scene import MetalSheet, Scene
 
 SUBSTEPS = 192
 ITERATIONS = 16
+# Modeled (mesh) sheets are often long and thin, like a blade: Gauss-Seidel passes carry a bend along them too
+# slowly, and a 0.7 m spring-steel blade came out 16 to 75 times too soft at 192 x 16. Many small steps of one
+# pass each converge instead ("small steps", Macklin et al. 2019): at 6144 x 1 the blade rings at 9.6 Hz
+# against 9.5 Hz from beam theory. Plates keep their old settings.
+ADDED_MASS = True  # holders carry the sheets they hold (CrumpleSheets.reaction)
+MESH_SUBSTEPS = 6144
+MESH_ITERATIONS = 1
 EDGES = ("left", "right", "top", "bottom")
 MAX_VERTICES = 40_000
 
@@ -42,6 +49,22 @@ def welded_edges(spec: str) -> set[str]:
 def check_sheet(m: MetalSheet) -> None:
     if m.material not in SHEETS:
         raise ValueError(f"metal sheet {m.name!r}: material must be one of {sorted(SHEETS)}")
+    if m.shape not in ("plate", "mesh"):
+        raise ValueError(f"metal sheet {m.name!r}: shape must be plate or mesh")
+    if m.shape == "mesh":
+        v = np.asarray(m.points, float).reshape(-1, 3)
+        f = np.asarray(m.triangles, np.int64).reshape(-1, 3)
+        if len(v) < 3 or len(f) < 1 or f.min() < 0 or f.max() >= len(v) or not np.isfinite(v).all():
+            raise ValueError(f"metal sheet {m.name!r}: a mesh sheet needs points and triangles that name them")
+        if len(v) > MAX_VERTICES:
+            raise ValueError(f"metal sheet {m.name!r} has {len(v):,} vertices; the limit is {MAX_VERTICES:,}")
+        if any(not 0 <= int(i) < len(v) for i in m.weld_points):
+            raise ValueError(f"metal sheet {m.name!r}: a weld point names a vertex that does not exist")
+        if not 1e-4 <= m.thickness <= 0.05:
+            raise ValueError(f"metal sheet {m.name!r}: thickness must be 0.1 mm to 5 cm")
+        if m.weld_strength < 0:
+            raise ValueError(f"metal sheet {m.name!r}: weld_strength can't be negative")
+        return
     w, h = m.size
     if not (w > 0 and h > 0):
         raise ValueError(f"metal sheet {m.name!r}: size must be positive")
@@ -71,6 +94,10 @@ def _rotation(deg) -> np.ndarray:
 def sheet_mesh(m: MetalSheet) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """World vertices, triangles and welded vertex ids. A welded edge clamps its two outer rows of vertices:
     one row alone only pins the edge and it bends like a hinge there."""
+    if m.shape == "mesh":
+        v = np.asarray(m.points, float).reshape(-1, 3)
+        world = v @ _rotation(m.rotation).T + np.asarray(m.position, float)
+        return world, np.asarray(m.triangles, np.int64).reshape(-1, 3), np.asarray(m.weld_points, np.int64)
     w, h = m.size
     v, f = plate_mesh(w, h, m.resolution)
     edges = welded_edges(m.welded)
@@ -105,6 +132,8 @@ class MetalSheetSolver:
 
         self.device = device
         self.sheets = [m for m in scene.metal_sheets if m.solver == self.name]
+        if any(m.shape == "mesh" for m in self.sheets) and (self.substeps, self.iterations) == (SUBSTEPS, ITERATIONS):
+            self.substeps, self.iterations = MESH_SUBSTEPS, MESH_ITERATIONS
         specs = []
         for m in self.sheets:
             check_sheet(m)
@@ -113,7 +142,8 @@ class MetalSheetSolver:
                           "material": sheet_material(m.material), "welds": welds, "weld_strength": m.weld_strength,
                           "weld_spacing": m.resolution, "velocity": m.velocity})
         self.core = CrumpleSheets(specs, device, floor_height(scene), scene.settings.gravity,
-                                  iterations=self.iterations)
+                                  iterations=self.iterations,
+                                  sub_coupled=any(m.shape == "mesh" for m in self.sheets))
         self.frame_dt = 1.0 / scene.settings.fps
         self.sleep_on = bool(getattr(scene.settings, "sleep", False))
         self.asleep = False
@@ -210,7 +240,17 @@ class MetalSheetSolver:
         got = f[start:start + cols.count]
         fs[: len(got)], ts[: len(got)] = got, t[start:start + len(got)]
         # indexed like the colliders, which is the source's body index (as the fluid's reactions are)
-        return ForceBatch(wp.array(fs, dtype=wp.vec3, device=self.device), wp.array(ts, dtype=wp.vec3, device=self.device))
+        added = None
+        carried = self.core.carried
+        if ADDED_MASS and carried is not None and carried[start:start + cols.count].any():
+            # a solid holding a sheet (a grip holding its blade) moves it along: give it that mass, or the
+            # sheet's pull handed over a sync step late rocks a light holder harder each step
+            am = np.zeros(cols.count, np.float32)
+            got_m = carried[start:start + cols.count]
+            am[: len(got_m)] = got_m
+            added = wp.array(am, dtype=float, device=self.device)
+        return ForceBatch(wp.array(fs, dtype=wp.vec3, device=self.device), wp.array(ts, dtype=wp.vec3, device=self.device),
+                          added_mass=added)
 
     # -- read-out -------------------------------------------------------------------------------------
     def positions(self, name: str | None = None) -> np.ndarray:

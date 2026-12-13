@@ -35,6 +35,7 @@ class Snapshot:
     step_ms: float = 0.0
     characters: dict = field(default_factory=dict)  # name -> posed mesh and surfels (character_view.gather)
     cloth: dict = field(default_factory=dict)  # name -> cloth mesh by panel (cloth_view.gather)
+    hair: dict = field(default_factory=dict)  # name -> simulated fibres as (segments (2K, 3), rgb (K, 3))
     joints: np.ndarray | None = None  # world points of joint bonds that still hold (M, 3)
     debris: np.ndarray | None = None  # debris chunk positions (K, 3)
     debris_size: float = 0.0  # their mean radius (m)
@@ -64,6 +65,9 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}
     s.characters = character_view.gather(engine)
     s.cloth = cloth_view.gather(engine)
+    if "hair" in sim.solvers:
+        h = sim.solvers["hair"]
+        s.hair = {name: h.segments(name) for name in h.solvers}
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()

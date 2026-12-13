@@ -89,8 +89,9 @@ Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
 `hair/solver.py`, Fibre Solver node version 3 (versions 1 and 2 never sleep, so old scenes replay as saved).
 Sleep is per fibre, inside the one-thread-per-fibre kernel: a fibre whose points have all moved slower
 than 1 mm/s for 0.5 s stops and returns at once on later substeps. It wakes when its root moves or turns,
-when the body moves, or when gravity or the wind changes. With hair-hair contact on, nothing sleeps,
-because a neighbour can push a sleeper through the grid; sleeping clumps are later work.
+when the body moves, or when gravity, the wind or the air drag changes. Nothing sleeps with hair-hair contact on (a
+neighbour can push a sleeper through the grid) or with a gas wind field driving the fibres (it changes per
+point; waking on it is later work, as are sleeping clumps).
 
 Gate (CPU, 20k resting guides): 387 ms a frame before, 1.2 ms asleep. Results match exactly until the
 first fibre sleeps.

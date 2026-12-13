@@ -177,6 +177,9 @@ stays elastic; a 62 kg steel block at 6 m/s leaves a dent that stays, and the st
 Rigid boxes and breakable pieces hit the sheets through the coupler (rule `rigid -> metal`, lagged two-way,
 added on its own when a scene has sheets): the sheet is pushed out of the boxes with friction, and the force
 it took goes back to the rigid bodies next sync step, so a plate slows a ram. Animated boxes push one way.
+Mesh sheets (thin metal parts from fields, `shape="mesh"`) are stiff enough that this hand-off fed energy in,
+so there the touching solids also move inside the sheet's small steps and feel each push at once; the sheet
+adds back to each solid what its own solver has not felt yet (docs/FIELD_MODELING.md, F3c-2).
 `destruction_sound` adds a crumple stem per dented sheet (`sheet_<name>/crumple.wav`): the sound engine's
 crumple synthesis (`audio/modal/crumple.py`) turns the fold history into snaps that ring the plate's own modes.
 Caches write each sheet as an animated, double-sided `Mesh` (`customData orrunfx = "metal_sheet"`, with
