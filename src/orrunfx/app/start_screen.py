@@ -48,7 +48,7 @@ FOCUS = (("fx", "Effects", "Layout", None),
          ("all", "All of it", "Layout", None))  # fmt: skip
 MAX_RECENT = 6
 DOCS = "https://github.com/ToraEch/orrun-fx/blob/main/docs/"
-LEARN = (("Quick start", DOCS + "../README.md"), ("Using it from an AI agent (optional)", DOCS + "AGENTS.md"),
+LEARN = (("Quick start", DOCS + "../README.md"), ("AI agents (optional)", DOCS + "AGENTS.md"),
          ("Interface and shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
 
 

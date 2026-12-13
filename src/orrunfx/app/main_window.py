@@ -3315,6 +3315,8 @@ class MainWindow(QMainWindow):
             self._select_after = None
             self.selected = pending
             self.viewport.selected = pending
+            if self.stage is not None and "Lens" not in self.stage_open:  # an add is intent: show its settings
+                QTimer.singleShot(0, lambda: self.toggle_drawer("Lens", True))
             if getattr(self, "_frame_after", None) == pending:
                 self._frame_after = None
                 self._frame_object(pending)
@@ -4553,7 +4555,10 @@ class MainWindow(QMainWindow):
         verb = next((v.name for v in STAGE_VERBS if v.workspace == self.workspace), None)
         self.stage.set_verb(verb)
         self.stage.set_note("Render preview: the shot in the film look. Render settings are not ready yet"
-                            if verb == "Render" else "")  # the grey look always says what it is
+                            if verb == "Render" else
+                            "Model: Add puts objects in. Find lists them, Lens shows the selected one's settings"
+                            if verb == "Model" and not self.stage_open and not self.engine.scene.object_names()
+                            else "")  # a view always says what it is, and an empty Model says where to start
 
     def _stage_verb(self, name: str) -> None:
         """A verb opens its workspace AND its tools: the drawers it names, docked at their edges."""

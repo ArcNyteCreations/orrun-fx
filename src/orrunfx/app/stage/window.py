@@ -67,6 +67,15 @@ DRAWERS = {
 MARGIN = 8  # px between a frame part and the window edge (4 px grid)
 
 
+def _divider() -> QWidget:
+    """A 1 px steel tick between groups in a bar (file and edit | scene | history | search | drawers)."""
+    d = QWidget()
+    d.setObjectName("stageDivider")
+    d.setFixedSize(1, TOKENS["size.row"] - 8)
+    d.setStyleSheet(f"background: {TOKENS['border.glass']};")
+    return d
+
+
 class Drawer(GlassFrame):
     """A docked drawer: frosted glass in a fixed slot on one edge of the stage (design system, "Drawer").
 
@@ -251,7 +260,9 @@ class StageChrome(QObject):
         pl.addWidget(self.menu_btn)
         self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A arms the box tool)")
         self.add_btn.setPopupMode(StageButton.InstantPopup)
+        self.add_btn.setProperty("primary", True)  # the bar's one filled action
         pl.addWidget(self.add_btn)
+        pl.addWidget(_divider())
         self.scene_label = QLabel("")
         self.scene_label.setObjectName("stageScene")
         self.scene_label.setFont(ui_font("size.md", bold=True))
@@ -264,14 +275,17 @@ class StageChrome(QObject):
         self.cache_label.setObjectName("stageCache")
         self.cache_label.setFont(ui_font("size.xs", mono=True))
         pl.addWidget(self.cache_label)
+        pl.addWidget(_divider())
         self.undo_btn = StageButton("Undo", "Undo  (Ctrl+Z)")
         self.redo_btn = StageButton("Redo", "Redo  (Ctrl+Shift+Z)")
         pl.addWidget(self.undo_btn)
         pl.addWidget(self.redo_btn)
+        pl.addWidget(_divider())
         self.search_btn = StageButton("Search", "Search objects and commands  (Ctrl+K)")
         self.search_btn.hint = "Ctrl K"
         self.search_btn.clicked.connect(on_search)
         pl.addWidget(self.search_btn)
+        pl.addWidget(_divider())
         self.drawer_buttons: dict[str, StageButton] = {}
         for name, (_side, tip) in DRAWERS.items():
             b = StageButton(name, tip, checkable=True)

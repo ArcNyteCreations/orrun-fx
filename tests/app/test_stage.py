@@ -365,3 +365,26 @@ def test_round4_fixes(stage, app):
     assert st.drawers["Graph"].adapt is False and st.drawers["Lens"].adapt is True
     w.set_layout("classic")
     assert w.palette.backdrop is None
+
+
+def test_round5_fixes(stage, app):
+    """Judge round 5: Add is the bar's one filled action, groups are divided, an empty Model says where to
+    start, and an add opens the Lens on the new object."""
+    w = stage
+    st = w.stage
+    assert st.add_btn.property("primary") is True
+    assert len(st.pill.findChildren(type(st.pill), "stageDivider")) == 0  # dividers are plain widgets
+    from PySide6.QtWidgets import QWidget
+
+    assert len([c for c in st.pill.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 4
+    w._stage_verb("Model")
+    w.toggle_drawer("Find", False)
+    w.toggle_drawer("Lens", False)
+    assert "Add puts objects in" in st._note
+    w.add_object("rigid_box")
+    for _ in range(200):
+        if not w.busy and w.selected and "Lens" in w.stage_open:
+            break
+        QTest.qWait(50)
+    assert "Lens" in w.stage_open, "an add shows the new object's settings"
+    assert st._note == ""

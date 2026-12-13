@@ -173,6 +173,8 @@ class StageButton(QToolButton):
         path = chamfer_path(r, TOKENS["chamfer.small"])
         on = self.isChecked()
         hover = self.underMouse() and self.isEnabled()
+        if self.property("primary") and not down:  # the one filled action in a bar (Add)
+            p.fillPath(path, colour(TOKENS["accent.fill"]))
         if down:
             p.fillPath(path, colour(TOKENS["accent.soft"] if self._flash else TOKENS["edge.dark"]))
         elif on:
@@ -180,10 +182,10 @@ class StageButton(QToolButton):
         elif hover:
             p.fillPath(path, colour(TOKENS["bg.hover"]))
         if on or hover or down or self.hasFocus():  # a metal rim; lit while pressed and when focused
-            rim = (
-                TOKENS["accent"]
-                if self.hasFocus() or self._flash
-                else (TOKENS["steel.lo"] if down else TOKENS["border.glass"])
+            rim = (  # focus is a white ring everywhere (as on the start screen); cyan stays selection and press
+                TOKENS["text.hi"]
+                if self.hasFocus()
+                else TOKENS["accent"] if self._flash else (TOKENS["steel.lo"] if down else TOKENS["border.glass"])
             )
             p.setPen(QPen(colour(rim), 2 if self.hasFocus() else 1))
             p.drawPath(path)
