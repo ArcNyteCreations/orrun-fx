@@ -131,6 +131,8 @@ class RigControls:
         self.positions: dict[str, np.ndarray] = {}
         self.room: dict[str, float] = {}
         self.why: dict[str, str] = {}
+        self.rest_room: dict[str, float] = {}
+        self.margin: dict[str, float] = {}
         self.controls: list[str] = []
         self.ends: set[str] = set()
         self.turns: dict[str, str] = {}  # control -> the joint above it that turns for it
@@ -189,6 +191,8 @@ class RigControls:
                 below = [c for c in range(lim.J) if lim.parents[c] == j and c in has]
                 if j not in has or not below:
                     self.ends.add(sk.joints[j])
+        rest = control.reach(lim, np.zeros(lim.D))  # joints that rest at a range end (knee, jaw) are fine there
+        self.rest_room = {j: v["margin"] for j, v in rest.items()}
         self._update()
 
     def _update(self) -> None:
@@ -199,14 +203,17 @@ class RigControls:
         self.positions = {n: t[0, i] + self.offset for i, n in enumerate(lim.sk.joints) if n in self.turns or
                           any(n == p for p in self.turns.values())}  # fmt: skip
         r = control.reach(lim, self.q)
-        self.room = {j: v["margin"] for j, v in r.items()}
+        # room left counts only what the pose used up: a joint no tighter than at rest shows full room
+        self.margin = {j: v["margin"] for j, v in r.items()}  # the true room left, for the hint line
+        rest = self.rest_room
+        self.room = {j: (1.0 if v["margin"] >= rest.get(j, 0.0) - 0.02 else v["margin"]) for j, v in r.items()}
         self.why = {j: v["why"] for j, v in r.items()}
 
     # ---------------------------------------------------------------- dragging
     def hint(self, joint: str) -> str:
         up = self.turns.get(joint, joint)
-        m = self.room.get(up, 1.0)
-        why = self.why.get(up, "")
+        m = self.margin.get(up, 1.0)
+        why = self.why.get(up, "") if m < NEAR else ""
         text = f"{nice(joint)} · {max(0, round(100 * m))}% {NAMES['room']}"
         return f"{text} · {why}" if why else text
 
