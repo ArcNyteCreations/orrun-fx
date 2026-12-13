@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The Pose section of the Lens (A6, A7): shown while a character is selected.
 
-The Pose tool toggle (controls on the body), Key pose, Rest pose, Mirror and Flip; Onion skins and Live flesh;
-the body's pose library (save, apply with a blend slider, remove; other bodies' poses cross over); and the joints nearest their limits, each with its cause
+The Pose tool toggle (controls on the body), Key pose, Rest pose, Mirror and Flip; Onion skins (how many keys each
+side) and Live flesh; Playblast; the muscles of the joint picked last (key an activation by hand, effort from
+the motion); the body's pose library (save, apply with a blend slider, remove; other bodies' poses cross over); and the joints nearest their limits, each with its cause
 in plain words. The section only builds widgets and calls the
 window's RigControls; the work lives there and in the engine's char_rig_* commands.
 """
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSlider,
+    QSpinBox,
     QWidget,
 )
 
@@ -70,7 +72,28 @@ def fill(window, name: str, obj: dict) -> None:
         vl.addWidget(b)
     vl.addStretch(1)
     panel.body_layout.addWidget(views)
+    more = QWidget()  # how many onion keys, and the playblast (a row of its own: the Lens is narrow)
+    ml = QHBoxLayout(more)
+    ml.setContentsMargins(0, 0, 0, 0)
+    count = QSpinBox()
+    count.setObjectName("rig_onion_count")
+    count.setRange(1, 3)
+    count.setValue(rig.onion_count)
+    count.setToolTip(NAMES["onion_count_tip"])
+    count.setPrefix(f"{NAMES['onion_count']} ")
+    count.setEnabled(rig.on)
+    count.valueChanged.connect(rig.set_onion_count)
+    tool.toggled.connect(count.setEnabled)
+    ml.addWidget(count)
+    blast = QPushButton(NAMES["playblast"])
+    blast.setObjectName("rig_playblast")
+    blast.setToolTip(NAMES["playblast_tip"])
+    blast.clicked.connect(lambda _=False: window.playblast())
+    ml.addWidget(blast)
+    ml.addStretch(1)
+    panel.body_layout.addWidget(more)
     if rig.on and rig.name == name:
+        _muscles(panel, rig)
         _library(panel, rig)
     if rig.on and rig.name == name:
         rows = rig.limits_list()
@@ -82,6 +105,60 @@ def fill(window, name: str, obj: dict) -> None:
     note.setWordWrap(True)
     panel.body_layout.addWidget(note)
     window.params_layout.addWidget(panel)
+
+
+def _muscles(panel: PropPanel, rig) -> None:
+    """Muscle channels: pick a muscle of the joint picked last, set its activation and Key muscle; or let the
+    motion work every muscle's effort out."""
+    head = QLabel(NAMES["muscles"])
+    head.setObjectName("faint")
+    panel.body_layout.addWidget(head)
+    row = QWidget()
+    rl = QHBoxLayout(row)
+    rl.setContentsMargins(0, 0, 0, 0)
+    pick = QComboBox()
+    pick.setObjectName("rig_muscle_pick")
+    pick.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    pick.setMinimumContentsLength(6)
+    pick.setToolTip(NAMES["muscle_pick_tip"])
+    for m in rig.muscles():
+        pick.addItem(m.replace("_", " "), m)
+    rl.addWidget(pick, 1)
+    key = QPushButton(NAMES["muscle_key"])
+    key.setObjectName("rig_muscle_key")
+    key.setToolTip(NAMES["muscle_key_tip"])
+    key.setEnabled(pick.count() > 0)
+    rl.addWidget(key)
+    panel.body_layout.addWidget(row)
+    vrow = QWidget()
+    vl = QHBoxLayout(vrow)
+    vl.setContentsMargins(0, 0, 0, 0)
+    vl.addWidget(QLabel(NAMES["muscle_value"]))
+    slider = QSlider(Qt.Horizontal)
+    slider.setObjectName("rig_muscle_value")
+    slider.setRange(0, 100)
+    slider.setToolTip(NAMES["muscle_value_tip"])
+    value = QLabel()
+    value.setMinimumWidth(36)
+    slider.valueChanged.connect(lambda v: value.setText(f"{v}%"))
+
+    def show(_i: int = 0) -> None:
+        slider.setValue(round(100 * rig.muscle_value(pick.currentData() or "")))
+        value.setText(f"{slider.value()}%")
+
+    pick.currentIndexChanged.connect(show)
+    show()
+    vl.addWidget(slider, 1)
+    vl.addWidget(value)
+    panel.body_layout.addWidget(vrow)
+    key.clicked.connect(lambda _=False: rig.key_muscle(pick.currentData() or "", slider.value() / 100.0))
+    motion = QPushButton(NAMES["from_motion"])
+    motion.setObjectName("rig_from_motion")
+    motion.setCheckable(True)
+    motion.setChecked(rig.from_motion())
+    motion.setToolTip(NAMES["from_motion_tip"])
+    motion.toggled.connect(rig.set_from_motion)
+    panel.body_layout.addWidget(motion)
 
 
 def _library(panel: PropPanel, rig) -> None:

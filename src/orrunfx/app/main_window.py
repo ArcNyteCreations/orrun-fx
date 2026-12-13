@@ -77,7 +77,9 @@ from .dope_sheet import DopeSheet
 
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
 RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
-             "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys")
+             "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
+             "char_rig_muscle_keys", "char_rig_muscle_delete_key")
+MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
 from .palette import CommandPalette, Entry
@@ -2201,6 +2203,7 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.slider)
         # the Dope Sheet: a selected character's pose keys, on the ruler's frames (A7)
         self.dope = DopeSheet(self.slider, self._graph_edit, self.slider.setValue)
+        self.dope.resized = self._dope_resized
         self.slider.valueChanged.connect(lambda _v: self.dope.update())
         self._dope_seen = None
         bl.addWidget(self.dope)
@@ -2663,6 +2666,10 @@ class MainWindow(QMainWindow):
 
     def escape(self) -> None:
         if self.viewport.cancel_handle_drag():  # Esc during a handle drag drops it, as in Blender
+            return
+        pb = getattr(self, "_playblast", None)
+        if pb is not None and not pb.done:  # Esc stops a playblast (the frames written so far stay)
+            pb.cancel()
             return
         if self.wedge_run is not None:
             self.wedge_run.cancel()
@@ -3504,6 +3511,39 @@ class MainWindow(QMainWindow):
         self.stop()
         self.slider.setValue(frame)
 
+    def playblast(self, source: str = "pose", start: int | None = None, end: int | None = None):
+        """Play the shot frame by frame into numbered pictures (app/playblast.py); a second call while one runs
+        stops it. Returns the Playblast (or None when it was stopped)."""
+        from pathlib import Path
+
+        from .playblast import Playblast, new_folder
+
+        running = getattr(self, "_playblast", None)
+        if running is not None and not running.done:
+            running.cancel()
+            return None
+        self.stop()
+        stem = Path(self.scene_path).stem if self.scene_path else "untitled"
+        a = self.slider._min if start is None else int(start)
+        b = self.slider.maximum() if end is None else int(end)
+        self._playblast_rig = self.rig.on
+        if self.rig.on:  # a clean picture: no controls on the body, no Pose tool flesh fighting over the skin
+            self.rig.set_on(False)
+        pb = Playblast(self, a, b, new_folder(self._folder("paths.renders"), stem), source, stem)
+        self._playblast = pb
+        self.notice(f"Playblast: frames {a} to {b}…", 3000)
+        pb.run()
+        return pb
+
+    def playblast_done(self, pb) -> None:
+        if getattr(self, "_playblast_rig", False):
+            self.rig.set_on(True)
+            self._playblast_rig = False
+        if pb.error and pb.error != "stopped":
+            self.notice(f"Playblast stopped: {pb.error}", 8000)
+            return
+        self.notice(f"Playblast: {len(pb.written)} frames in {pb.folder} ({pb.fps:.1f} frames a second)", 8000)
+
     def _refresh_markers(self) -> None:
         self.slider.markers = self.engine.list_markers()
         self.slider.update()
@@ -4078,7 +4118,8 @@ class MainWindow(QMainWindow):
             obj = None
         if obj is not None and obj.get("kind") == "character":
             name = self.selected
-            seen = (name, obj["package"], repr(obj.get("keys", [])), float(self.engine.scene.settings.fps))
+            seen = (name, obj["package"], repr(obj.get("keys", [])), repr(obj.get("muscles", {})), obj.get("blend"),
+                    obj.get("activation"), float(self.engine.scene.settings.fps))
             if seen == getattr(self, "_dope_seen", None) and dope.name == name:
                 return
             try:
@@ -4093,6 +4134,13 @@ class MainWindow(QMainWindow):
         extra = dope.height() if name else 0
         if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
             self.stage.timeline_extra = extra  # the Timeline strip grows by the Dope Sheet's rows
+            self.stage.place()
+
+    def _dope_resized(self) -> None:
+        """A limb's rows opened or closed: the Timeline strip follows the Dope Sheet's height."""
+        extra = self.dope.height() if self.dope.name else 0
+        if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
+            self.stage.timeline_extra = extra
             self.stage.place()
 
     def _title_row(self, icon_name, colour, title, kind_text) -> None:
@@ -4996,12 +5044,48 @@ class MainWindow(QMainWindow):
         dlg.open()
 
     def _anim_edit(self, command: str, node: str, chan: str, **args) -> None:
+        if chan.startswith(MUSCLE_CHANNEL):  # a character's muscle channel (keys in seconds, values 0..1)
+            self._muscle_edit(command, node, chan[len(MUSCLE_CHANNEL):], **args)
+            return
         param, comp = A.split_channel(chan)
         component = "xyz"[comp] if comp is not None else None
         self.anim_node = node
         if command == "set_keyframe":
             args.setdefault("interpolation", getattr(self, "key_interpolation", "smooth"))
         self._graph_edit(command, node=node, param=param, component=component, **args)
+
+    def _muscle_edit(self, command: str, name: str, muscle: str, **args) -> None:
+        fps = float(self.engine.scene.settings.fps)
+        if command == "set_keyframes":
+            keys = [[float(k[0]) / fps, min(1.0, max(0.0, float(k[1]))), k[2]] for k in args["keys"]]
+            self._graph_edit("char_rig_muscle_keys", name=name, muscle=muscle, keys=keys)
+        elif command == "set_keyframe":
+            self._graph_edit("char_rig_muscle_key", name=name, muscle=muscle, time=float(args["frame"]) / fps,
+                             value=min(1.0, max(0.0, float(args.get("value") or 0.0))),
+                             interpolation=args.get("interpolation", getattr(self, "key_interpolation", "smooth")))
+        elif command == "delete_keyframe":
+            self._graph_edit("char_rig_muscle_delete_key", name=name, muscle=muscle, time=float(args["frame"]) / fps)
+        else:
+            self.notice("A muscle channel takes keys only (no expressions)", 5000)
+
+    def _muscle_channels(self, name: str, lo: float, hi: float) -> tuple[dict, set]:
+        """A selected character's keyed muscle channels for the Curves editor (frames on x, activation on y)."""
+        try:
+            c = self.engine.scene.find(name)
+        except Exception:  # noqa: BLE001 - removed meanwhile
+            return {}, set()
+        if c is None or not getattr(c, "muscles", None):
+            return {}, set()
+        fps = float(self.engine.scene.settings.fps)
+        channels, frames = {}, set()
+        for m, keys in c.muscles.items():
+            fk = [[k[0] * fps, k[1], k[2]] for k in keys]
+            frames |= {round(k[0]) for k in fk}
+            a, b = min([lo, *(k[0] for k in fk)]), max([hi, *(k[0] for k in fk)])
+            step = max(0.25, (b - a) / 300.0)
+            samples = [(a + i * step, A.evaluate_keys(fk, a + i * step)) for i in range(int((b - a) / step) + 1)]
+            channels[MUSCLE_CHANNEL + m] = {"keys": fk, "expression": None, "samples": samples}
+        return channels, frames
 
     def _time_changed(self, frame: int) -> None:
         """The playhead moved: animated values in Properties, the Spreadsheet and Curves follow it."""
@@ -5063,6 +5147,9 @@ class MainWindow(QMainWindow):
                 except G.GraphError:
                     pass
                 channels[chan] = {"keys": keys, "expression": n.get("expr", {}).get(chan), "samples": samples}
+        elif self.selected and self.selected not in g.nodes:  # a character: its muscle channels
+            channels, frames = self._muscle_channels(self.selected, lo, hi)
+            node = self.selected if channels else None
         self.curves.set_channels(node, channels, (lo, hi))
         self.slider.keyframes = sorted(frames)
         self.slider.update()

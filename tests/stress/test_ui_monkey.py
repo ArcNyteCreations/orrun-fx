@@ -846,14 +846,59 @@ def a_pose(r, w):
 
 def a_dope(r, w):
     """Animate a character (A7): Dope Sheet key moves, copies, mirrored pastes and deletes, several keys moved,
-    stretched and deleted at once, onion skins, live flesh, the pose library (blended, and other bodies')."""
+    stretched and deleted at once, onion skins, live flesh, the pose library (blended, and other bodies'); a limb's
+    keys on their own, muscle channels (Lens, Dope Sheet, effort from motion), skin ghosts and playblasts."""
     chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
     if not chars:
         return
     w.selected = w.viewport.selected = r.choice(chars)
     w._fill_props()
     d = w.dope
-    op = r.choice(["move", "copy", "mirror", "delete", "many", "seek", "onion", "flesh", "save", "apply", "remove"])
+    op = r.choice(["move", "copy", "mirror", "delete", "many", "seek", "onion", "flesh", "save", "apply", "remove",
+                   "limb", "muscle", "motion", "ghosts", "playblast"])
+    if op == "limb" and d.limbs:  # a limb's row: open it, and move or delete that limb's part of a key
+        i = r.randrange(len(d.limbs))
+        if len(d.limbs[i]["joints"]) > 1:
+            d.toggle(i)
+        row = ("joint", d.limbs[i]["joints"][0]) if len(d.limbs[i]["joints"]) == 1 else ("limb", d.limbs[i]["name"])
+        ks = d.row_keys(row)
+        if ks:
+            d._pick(r.choice(ks), row, False)
+            if r.random() < 0.3:
+                d.delete_selected()
+            else:
+                w.slider.setValue(r.randint(0, w.slider.maximum()))
+                d.to_playhead(d.row_keys(row)[0] if d.row_keys(row) else ks[0], copy=r.random() < 0.5)
+        return
+    if op == "muscle":  # key a muscle by hand (Lens), or edit its Dope Sheet row
+        w.rig.joint = r.choice([*w.rig.controls, None]) if w.rig.controls else None
+        ms = w.rig.muscles()[:8]
+        if ms and (r.random() < 0.6 or not d.muscles):
+            w.rig.key_muscle(r.choice(ms), r.random())
+        elif d.muscles:
+            m = r.choice(list(d.muscles))
+            ks = d.row_keys(("muscle", m))
+            if ks:
+                d._pick(r.choice(ks), ("muscle", m), False)
+                d.delete_selected() if r.random() < 0.5 else d.to_playhead(ks[0], copy=True)
+        return
+    if op == "motion":
+        w.rig.set_from_motion(not w.rig.from_motion())
+        return
+    if op == "ghosts":
+        w.rig.set_onion_count(r.randint(1, 3))
+        return
+    if op == "playblast":  # a short one, sometimes stopped part way
+        import tempfile
+
+        from orrunfx.app.playblast import Playblast
+
+        f = r.randint(0, max(0, w.slider.maximum() - 2))
+        pb = Playblast(w, f, f + 2, tempfile.mkdtemp(prefix="orrun-pb-"), r.choice(["pose", "cache"]))
+        pb.run()
+        if r.random() < 0.3:
+            pb.cancel()
+        return
     if op in ("move", "copy", "mirror", "delete") and d.keys:
         k = r.choice(d.keys)
         d.selected, d.extra = k["time"], []

@@ -89,7 +89,10 @@ def test_dope_sheet_shows_keys_and_drags_one(app, window):
     assert not d.isVisible() or d.name is None
     select(w, "hero")
     assert d.name == "hero" and [k["time"] for k in d.keys] == [0.5, 1.0]
-    assert d.rows()[0] is None and d.rows()[1:] == ["upperarm.L", "lowerarm.L"]
+    assert d.rows() == [("pose", None), ("limb", d.limbs[0]["name"])]  # one control (the left arm), closed
+    d.toggle(0)
+    assert d.rows()[2:] == [("joint", "upperarm.L"), ("joint", "lowerarm.L")]
+    d.toggle(0)
     d.grab()  # paints without error
     x12 = round(w.slider.x_of(12))
     assert d.key_at(x12, 2 + 9)[0]["time"] == 0.5
@@ -271,3 +274,93 @@ def test_flesh_settles_after_release(app, window):
     assert_fast(flesh.done_at - t0, 0.5, "the flesh settling after a release")
     assert flesh.error is None and flesh.ms > 0
 
+
+
+def test_limb_row_retimes_one_limb(app, window):
+    """A7 part 4: in a limb's row a drag moves only that limb's part of the keys (per-joint keys)."""
+    w = window
+    d = w.dope
+    select(w, "hero")
+    d.toggle(0)  # open the arm: its joints' rows
+    rows = d.rows()
+    i = rows.index(("joint", "lowerarm.L"))
+    y = 2 + i * 18 + 9
+    x24, x36 = round(w.slider.x_of(24)), round(w.slider.x_of(36))
+    QTest.mousePress(d, Qt.LeftButton, Qt.NoModifier, QPoint(x24, y))
+    assert d.scope == ("joint", "lowerarm.L")
+    QTest.mouseMove(d, QPoint(x36, y))
+    QTest.mouseRelease(d, Qt.LeftButton, Qt.NoModifier, QPoint(x36, y))
+    f36 = w.slider.frame_at(x36)
+    wait(app, lambda: len(key_times(w)) == 3)
+    keys = {k["time"]: set(k["pose"]) for k in w.engine.get_object("hero")["keys"]}
+    assert "lowerarm.L" not in keys[1.0] and "upperarm.L" in keys[1.0]
+    assert keys[f36 / 24] == {"lowerarm.L"}
+    d.toggle(0)
+
+
+def test_muscle_channel_from_the_lens_shows_in_dope_sheet_and_curves(app, window):
+    from PySide6.QtWidgets import QSlider
+
+    w = window
+    select(w, "hero")
+    w.rig.set_on(True)
+    w.slider.setValue(12)
+    w.rig.joint = "lowerarm.L"
+    w._fill_props()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    pick = w.findChild(QComboBox, "rig_muscle_pick")
+    assert pick is not None and pick.count() > 0
+    muscle = pick.currentData()
+    w.findChild(QSlider, "rig_muscle_value").setValue(80)
+    w.findChild(QPushButton, "rig_muscle_key").click()
+    wait(app, lambda: muscle in w.engine.char_rig_muscles("hero")["keyed"])
+    assert w.engine.char_rig_muscles("hero")["keyed"][muscle] == [[0.5, 0.8, "smooth"]]
+    wait(app, lambda: ("muscle", muscle) in w.dope.all_rows())
+    w.dope.grab()  # the channel's curve and dot paint
+    # Curves: the character's muscle channel, and an edit there keys the muscle
+    w._refresh_anim()
+    chan = "muscle:" + muscle
+    assert w.curves.node == "hero" and chan in w.curves.channels
+    w._anim_edit("set_keyframe", "hero", chan, frame=24.0, value=0.25)
+    wait(app, lambda: len(w.engine.char_rig_muscles("hero")["keyed"][muscle]) == 2)
+    # the Dope Sheet's muscle row: Delete removes its selected key
+    d = w.dope
+    wait(app, lambda: len(d.muscles.get(muscle, [])) == 2)
+    d.scope, d.selected, d.extra = ("muscle", muscle), 1.0, []
+    d.delete_selected()
+    wait(app, lambda: w.engine.char_rig_muscles("hero")["keyed"][muscle] == [[0.5, 0.8, "smooth"]])
+    w.findChild(QPushButton, "rig_from_motion").click()
+    wait(app, lambda: w.engine.scene.find("hero").activation == "motion")
+
+
+def test_posed_skin_ghosts_and_playblast(app, window, tmp_path):
+    w = window
+    select(w, "hero")
+    w.slider.setValue(18)
+    w.rig.set_on(True)
+    w.rig.set_onion_count(2)
+    w.rig.set_onion(True)
+    # posed-skin onion skins: the keys before and after, from the flesh process (cached per pose)
+    wait(app, lambda: len(getattr(w.viewport, "live_ghosts", None) or []) == 2)
+    tokens = [t for t, _m in w.viewport.live_ghosts]
+    assert tokens == ["rig.onion.before", "rig.onion.after"]
+    a, b = (m["points"] for _t, m in w.viewport.live_ghosts)
+    assert len(a) > 1000 and np.abs(a - b).max() > 0.05
+    w.viewport.grab()  # draws them
+    w.rig.set_onion(False)
+    assert not w.viewport.live_ghosts
+    # playblast: frames 10..13 as pictures, posed with no cook; the Pose tool comes back on after
+    w.prefs.set("paths.renders", str(tmp_path)) if hasattr(w.prefs, "set") else None
+    from orrunfx.app.playblast import Playblast
+
+    pb = Playblast(w, 10, 13, tmp_path / "pb", "pose", "shot")
+    w._playblast_rig = False
+    pb.run()
+    wait(app, lambda: pb.done)
+    assert pb.error is None and pb.written == [f"shot_{f:04d}.png" for f in range(10, 14)]
+    assert (tmp_path / "pb" / "playblast.json").exists() and pb.posed == ["hero"]
+    from PySide6.QtGui import QImage
+
+    img = QImage(str(tmp_path / "pb" / "shot_0010.png"))
+    assert img.width() > 100
+    assert w.slider.value() == 18  # the playhead is back where it was

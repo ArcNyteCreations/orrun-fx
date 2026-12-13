@@ -736,6 +736,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             elif isinstance(obj, Character) and param == "blend":
                 if value not in POSE_BLENDS:
                     raise CommandError(f"blend must be one of {POSE_BLENDS}, got {value!r}")
+            elif isinstance(obj, Character) and param in ("muscles", "activation"):
+                try:
+                    value = getattr(character_from_dict({"name": name, "package": obj.package, param: value}), param)
+                except (TypeError, KeyError, ValueError, AttributeError) as e:
+                    raise CommandError(f"{param}: {e}") from None
             else:
                 value = _coerce(value)
             if isinstance(obj, MetalSheet):

@@ -26,7 +26,9 @@ from . import available
 AGENT_ERRORS = (ValueError, KeyError, TypeError, FileNotFoundError, NotImplementedError)
 GROUP_OF_MODULE = {"appearance": "char_look", "paint": "char_look", "model": "char_model"}
 SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key", "char_rig_keys", "char_rig_move_key", "char_rig_delete_key",
-                  "char_rig_copy_key", "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_poses", "char_rig_save_pose", "char_rig_apply_pose", "char_rig_delete_pose")
+                  "char_rig_copy_key", "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_poses", "char_rig_save_pose", "char_rig_apply_pose", "char_rig_delete_pose",
+                  "char_rig_muscles", "char_rig_muscle_key", "char_rig_muscle_keys", "char_rig_muscle_delete_key",
+                  "char_rig_activation")
 
 
 def _splat_commands() -> dict:
@@ -133,8 +135,6 @@ class CharacterCommands:
         """Key character ``name`` at ``time`` (s) with ``pose`` ({joint: {dof: degrees}}, as char_rig_ik answers):
         it replaces a key already at that time. The pose is first brought inside the body's anatomical limits.
         One undo step."""
-        from splatchar.rig import control
-
         from ..core.commands import CommandError
 
         obj = self._rig_character(name)
@@ -145,7 +145,7 @@ class CharacterCommands:
             raise CommandError(f"pose: {e}") from None
         if not lim.allowed(q):
             q = lim.project(q).reshape(-1)
-        euler = {j: [round(v, 7) for v in e] for j, e in control.euler_of(lim, q).items()}
+        euler = _key_pose(lim, q, self._find(name).blend == "channels")
         keys = [k for k in obj.get("keys", []) if abs(k["time"] - float(time)) > KEY_SNAP]
         keys = sorted([*keys, {"time": float(time), "pose": euler}], key=lambda k: k["time"])
         self.set_param(name, "keys", keys)
@@ -160,12 +160,17 @@ class CharacterCommands:
         from splatchar.rig import control
 
         obj = self._rig_character(name)
+        c = self._find(name)
         lim = _rig_limits(obj["package"])
         rest = {j: v["margin"] for j, v in control.reach(lim, np.zeros(lim.D)).items()}
         out, turned = [], set()
-        for k in sorted(obj.get("keys", []), key=lambda k: k["time"]):
-            pose = {j: v for j, v in k["pose"].items() if any(abs(float(x)) > 1e-6 for x in v)}
-            turned |= set(pose)
+        ordered = sorted(obj.get("keys", []), key=lambda k: k["time"])
+        for k in ordered:
+            turned |= {j for j, v in k["pose"].items() if any(abs(float(x)) > 1e-6 for x in v)}
+        channels = c.blend == "channels"
+        for k in ordered:
+            # per-joint keys: a key holds every joint it names (a joint keyed back to rest too)
+            pose = {j: v for j, v in k["pose"].items() if (j in turned if channels else any(abs(float(x)) > 1e-6 for x in v))}
             r = control.reach(lim, control.dofs_of(lim, k["pose"]))
             # room the pose used up beyond rest (a knee resting at its range end is fine there)
             room = {j: (1.0 if v["margin"] >= rest.get(j, 0.0) - 0.02 else v["margin"]) for j, v in r.items()}
@@ -175,11 +180,29 @@ class CharacterCommands:
                         "tightest": tight, "why": r[tight]["why"] if tight else "",
                         "joint_room": {j: round(room.get(j, 1.0), 4) for j in pose}})  # fmt: skip
         order = [j for j in lim.sk.joints if j in turned]
-        return {"name": name, "keys": out, "joints": order}
+        limbs = [{"name": n, "joints": [j for j in js if j in turned]} for n, js in rig_limbs(lim)]
+        return {"name": name, "keys": out, "joints": order, "limbs": [g for g in limbs if g["joints"]],
+                "blend": c.blend, "muscles": {m: [list(x) for x in v] for m, v in c.muscles.items()},
+                "activation": c.activation}
 
-    def _rig_keys_edit(self, name: str, keys: list[dict]) -> int:
+    def _rig_keys_edit(self, name: str, keys: list[dict], blend: str | None = None) -> int:
+        """Set the keys (and the blend, in the same undo step)."""
+        from ..scene.scene import character_from_dict
+
         keys = sorted(keys, key=lambda k: k["time"])
-        self.set_param(name, "keys", keys)
+        if blend is None:
+            self.set_param(name, "keys", keys)
+            return len(keys)
+        from ..core.commands import CommandError
+
+        obj = self._find(name)
+        try:
+            fresh = character_from_dict({"name": name, "package": obj.package, "keys": keys, "blend": blend})
+        except (TypeError, KeyError, ValueError) as e:
+            raise CommandError(f"keys: {e}") from None
+        self._checkpoint(f"set {name}.keys (per joint)")
+        obj.keys, obj.blend = fresh.keys, fresh.blend
+        self._invalidate()
         return len(keys)
 
     def _rig_key_at(self, name: str, time: float) -> tuple[list[dict], dict]:
@@ -191,27 +214,36 @@ class CharacterCommands:
             raise CommandError(f"{name!r} has no key at {float(time):g} s; keys: {[k['time'] for k in keys]}")
         return keys, min(hit, key=lambda k: abs(k["time"] - float(time)))
 
-    def char_rig_move_key(self, name: str, time: float, to: float) -> dict[str, Any]:
-        """Move character ``name``'s key at ``time`` (s) to ``to`` (s), replacing a key already there. One undo step."""
+    def char_rig_move_key(self, name: str, time: float, to: float, joints: list[str] | None = None) -> dict[str, Any]:
+        """Move character ``name``'s key at ``time`` (s) to ``to`` (s), replacing a key already there. ``joints``
+        moves only those joints' part of the key (a limb retimed on its own; per-joint keys, blend "channels"),
+        merged into a key already at ``to``. One undo step."""
         from ..core.commands import CommandError
 
         if float(to) < 0:
             raise CommandError("to: a key cannot go before 0 s")
+        if joints is not None:
+            return self._rig_joint_edit(name, [time], joints, lambda t: float(to))
         keys, key = self._rig_key_at(name, time)
         keys = [k for k in keys if k is not key and abs(k["time"] - float(to)) > KEY_SNAP]
         n = self._rig_keys_edit(name, [*keys, {**key, "time": float(to)}])
         return {"name": name, "time": float(to), "keys": n}
 
-    def char_rig_copy_key(self, name: str, time: float, to: float, mirror: bool = False) -> dict[str, Any]:
+    def char_rig_copy_key(self, name: str, time: float, to: float, mirror: bool = False,
+                          joints: list[str] | None = None) -> dict[str, Any]:
         """Copy character ``name``'s key at ``time`` (s) to ``to`` (s), replacing a key already there; ``mirror``
         pastes it mirrored (left and right swapped, a lean or twist of the spine turned the other way), kept
-        inside the body's limits. One undo step."""
+        inside the body's limits. ``joints`` copies only those joints' part (blend "channels"). One undo step."""
         from splatchar.rig import control
 
         from ..core.commands import CommandError
 
         if float(to) < 0:
             raise CommandError("to: a key cannot go before 0 s")
+        if joints is not None:
+            if mirror:
+                raise CommandError("mirror pastes whole keys: leave joints out")
+            return self._rig_joint_edit(name, [time], joints, lambda t: float(to), copy=True)
         keys, key = self._rig_key_at(name, time)
         pose = dict(key["pose"])
         if mirror:
@@ -219,7 +251,12 @@ class CharacterCommands:
             q = control.mirror(lim, control.dofs_of(lim, pose))
             if not lim.allowed(q):
                 q = lim.project(q).reshape(-1)
-            pose = {j: [round(v, 7) for v in e] for j, e in control.euler_of(lim, q).items()}
+            channels = self._find(name).blend == "channels"
+            pose = _key_pose(lim, q, channels)
+            if channels:  # per-joint keys: the mirror images of the joints the key named, no others
+                names = set(lim.sk.joints)
+                keep = {o if (o := control.other_side(j)) in names else j for j in key["pose"]}
+                pose = {j: v for j, v in pose.items() if j in keep}
         keys = [k for k in keys if abs(k["time"] - float(to)) > KEY_SNAP]
         n = self._rig_keys_edit(name, [*keys, {"time": float(to), "pose": pose}])
         return {"name": name, "time": float(to), "keys": n}
@@ -251,17 +288,20 @@ class CharacterCommands:
         n = self._rig_keys_edit(name, [*rest, *moved])
         return {"name": name, "times": [k["time"] for k in sorted(moved, key=lambda k: k["time"])], "keys": n}
 
-    def char_rig_move_keys(self, name: str, times: list[float], by: float) -> dict[str, Any]:
+    def char_rig_move_keys(self, name: str, times: list[float], by: float,
+                           joints: list[str] | None = None) -> dict[str, Any]:
         """Move character ``name``'s keys at ``times`` (s) together by ``by`` seconds (negative: earlier); a key
-        they land on is replaced. One undo step."""
+        they land on is replaced. ``joints``: only those joints' part of the keys (blend "channels"). One undo step."""
         from ..core.commands import CommandError
 
         if not np.isfinite(float(by)):
             raise CommandError("by: a number of seconds")
+        if joints is not None:
+            return self._rig_joint_edit(name, list(times), joints, lambda t: t + float(by))
         return self._rig_retime(name, list(times), lambda t: t + float(by))
 
     def char_rig_scale_keys(self, name: str, times: list[float], factor: float, pivot: float = 0.0,
-                            fps: float = 0.0) -> dict[str, Any]:
+                            fps: float = 0.0, joints: list[str] | None = None) -> dict[str, Any]:
         """Stretch (``factor`` > 1) or squeeze (< 1) the timing of character ``name``'s keys at ``times`` (s) around
         ``pivot`` (s; a key there stays put): each key goes to pivot + factor * (time - pivot), rounded to a
         whole frame when ``fps`` is given. A key they land on is replaced. One undo step."""
@@ -272,18 +312,28 @@ class CharacterCommands:
             raise CommandError("factor: a number above 0 (2 = twice as slow, 0.5 = twice as fast)")
         if not (np.isfinite(float(pivot)) and np.isfinite(float(fps)) and float(fps) >= 0):
             raise CommandError("pivot and fps: numbers (fps 0: no rounding to frames)")
+        if joints is not None:
+            return self._rig_joint_edit(name, list(times), joints, lambda t: float(pivot) + f * (t - float(pivot)),
+                                        snap=1.0 / float(fps) if float(fps) > 0 else 0.0)
         return self._rig_retime(name, list(times), lambda t: float(pivot) + f * (t - float(pivot)),
                                 1.0 / float(fps) if float(fps) > 0 else 0.0)
 
-    def char_rig_delete_key(self, name: str, time: float) -> dict[str, Any]:
-        """Delete character ``name``'s key at ``time`` (s). One undo step."""
+    def char_rig_delete_key(self, name: str, time: float, joints: list[str] | None = None) -> dict[str, Any]:
+        """Delete character ``name``'s key at ``time`` (s); ``joints``: only those joints' part of it (blend
+        "channels"). One undo step."""
+        if joints is not None:
+            return self._rig_joint_edit(name, [time], joints, None)
         keys, key = self._rig_key_at(name, time)
         n = self._rig_keys_edit(name, [k for k in keys if k is not key])
         return {"name": name, "time": float(time), "keys": n}
 
-    def char_rig_delete_keys(self, name: str, times: list[float]) -> dict[str, Any]:
-        """Delete character ``name``'s keys at ``times`` (s), all in one undo step."""
+    def char_rig_delete_keys(self, name: str, times: list[float], joints: list[str] | None = None) -> dict[str, Any]:
+        """Delete character ``name``'s keys at ``times`` (s), all in one undo step; ``joints``: only those joints'
+        part of them (blend "channels")."""
         from ..core.commands import CommandError
+
+        if joints is not None:
+            return self._rig_joint_edit(name, list(times), joints, None)
 
         keys = list(self._rig_character(name).get("keys", []))
         gone = [k for k in keys if any(abs(k["time"] - float(t)) < KEY_SNAP for t in times)]
@@ -291,6 +341,173 @@ class CharacterCommands:
             raise CommandError(f"times: every time must be one of {name!r}'s keys; keys: {[k['time'] for k in keys]}")
         n = self._rig_keys_edit(name, [k for k in keys if k not in gone])
         return {"name": name, "keys": n}
+
+    def _rig_joint_edit(self, name: str, times: list[float], joints: list[str], when, copy: bool = False,
+                        snap: float = 0.0) -> dict[str, Any]:
+        """Per-joint key edit (blend "channels"): the ``joints`` part of the keys at ``times`` goes to ``when(t)``
+        (None: deleted), merged into a key already there (its values for those joints replaced); the rest of
+        each key stays. ``copy`` leaves the originals. One undo step."""
+        from ..core.commands import CommandError
+
+        blend = self._find(name).blend
+        if blend == "euler":
+            raise CommandError(f"{name!r} blends Euler angles (an older shot): set its blend to 'limits' first")
+        js = {str(j) for j in joints}
+        if not js:
+            raise CommandError("joints: name at least one joint")
+        keys = [dict(k, pose=dict(k["pose"])) for k in self._rig_character(name).get("keys", [])]
+        if blend == "limits":  # whole-pose keys become per-joint keys with the same playback: each names every joint
+            from ..solvers.character import _dof_joint_names
+
+            # every joint any key names too: a joint without degrees of freedom left out of a key was at rest there
+            every = {*_dof_joint_names(_rig_limits(self._find(name).package)), *(j for k in keys for j in k["pose"])}
+            for k in keys:
+                k["pose"] = {**{j: [0.0, 0.0, 0.0] for j in sorted(every)}, **k["pose"]}
+        picked = [k for k in keys if any(abs(k["time"] - float(t)) < KEY_SNAP for t in times)]
+        if not picked or len(picked) != len({round(float(t) / KEY_SNAP) for t in times}):
+            raise CommandError(f"times: every time must be one of {name!r}'s keys; keys: {[k['time'] for k in keys]}")
+        pieces = []
+        for k in picked:
+            part = {j: v for j, v in k["pose"].items() if j in js}
+            if part:
+                pieces.append((k["time"], part))
+            if not copy:
+                k["pose"] = {j: v for j, v in k["pose"].items() if j not in js}
+        if not pieces:
+            raise CommandError(f"no key at those times names {sorted(js)}")
+        keys = [k for k in keys if k["pose"]]
+        landed = []
+        if when is not None:
+            for t, part in pieces:
+                to = float(when(float(t)))
+                if snap > 0:
+                    to = round(to / snap) * snap
+                if not np.isfinite(to) or to < -KEY_SNAP:
+                    raise CommandError("a key cannot go before 0 s")
+                to = max(0.0, to)
+                if any(abs(to - x) < KEY_SNAP for x in landed):
+                    raise CommandError("two keys would land on the same frame; move or scale less")
+                landed.append(to)
+            for (_t, part), to in zip(pieces, landed, strict=True):
+                there = next((k for k in keys if abs(k["time"] - to) < KEY_SNAP), None)
+                if there is None:
+                    keys.append({"time": to, "pose": dict(part)})
+                else:
+                    there["pose"] = {**{j: v for j, v in there["pose"].items() if j not in js}, **part}
+        if blend == "limits":
+            n = self._rig_keys_edit(name, keys, blend="channels")
+        else:
+            n = self._rig_keys_edit(name, keys)
+        return {"name": name, "times": sorted(landed), "keys": n, "blend": "channels"}
+
+    # muscle channels (A7): hand-keyed activations, and the effort the motion asks for (A3)
+    def char_rig_muscles(self, name: str, joint: str | None = None) -> dict[str, Any]:
+        """Character ``name``'s muscles (``joint``: only those that cross or hold on to it), its keyed muscle
+        channels ({muscle: [[time s, activation, interpolation], ...]}) and where activation comes from
+        ("keys" or "motion")."""
+        from ..solvers.character import load_character
+
+        c = self._find(name)
+        self._rig_character(name)
+        ch = load_character(c)
+        out = []
+        for m in ch.muscles:
+            if joint is None or joint in (m.origin_joint, m.insertion_joint, *(v[0] for v in m.via)):
+                out.append(m.name)
+        return {"name": name, "muscles": out, "keyed": {m: [list(k) for k in v] for m, v in c.muscles.items()},
+                "activation": c.activation}
+
+    def _muscle_channel(self, name: str, muscle: str) -> list[list]:
+        from ..core.commands import CommandError
+        from ..solvers.character import load_character
+
+        c = self._find(name)
+        self._rig_character(name)
+        if muscle not in {m.name for m in load_character(c).muscles}:
+            raise CommandError(f"{name!r} has no muscle {muscle!r}; char_rig_muscles lists them")
+        return [list(k) for k in c.muscles.get(muscle, [])]
+
+    def _set_muscles(self, name: str, muscle: str, keys: list[list]) -> None:
+        chans = {m: [list(k) for k in v] for m, v in self._find(name).muscles.items()}
+        if keys:
+            chans[muscle] = keys
+        else:
+            chans.pop(muscle, None)
+        self.set_param(name, "muscles", chans)
+
+    def char_rig_muscle_key(self, name: str, muscle: str, time: float, value: float,
+                            interpolation: str = "smooth") -> dict[str, Any]:
+        """Key muscle ``muscle`` of character ``name`` at ``time`` (s) to activation ``value`` (0 relaxed .. 1
+        fully on; a clench by hand), replacing a key there. With activation "motion" the keyed value holds and
+        the other muscles make up the difference. One undo step."""
+        from ..core import animation as A
+        from ..core.commands import CommandError
+
+        v = float(value)
+        if not (np.isfinite(v) and 0.0 <= v <= 1.0) or float(time) < 0:
+            raise CommandError("value: an activation from 0 to 1; time: 0 s or later")
+        keys = [k for k in self._muscle_channel(name, muscle) if abs(k[0] - float(time)) > KEY_SNAP]
+        try:
+            keys = A.check_keys([*keys, [float(time), v, interpolation]])
+        except A.AnimationError as e:
+            raise CommandError(str(e)) from None
+        self._set_muscles(name, muscle, keys)
+        return {"name": name, "muscle": muscle, "keys": len(keys)}
+
+    def char_rig_muscle_keys(self, name: str, muscle: str, keys: list) -> dict[str, Any]:
+        """Replace muscle ``muscle``'s whole channel with ``keys`` ([[time s, activation 0..1, interpolation]];
+        empty: the channel goes). One undo step."""
+        from ..core import animation as A
+        from ..core.commands import CommandError
+
+        self._muscle_channel(name, muscle)
+        try:
+            keys = A.check_keys([[float(k[0]), float(k[1]), k[2]] for k in keys])
+        except (A.AnimationError, TypeError, IndexError, ValueError) as e:
+            raise CommandError(f"keys: {e}") from None
+        if any(not 0.0 <= k[1] <= 1.0 or k[0] < 0 for k in keys):
+            raise CommandError("keys: activations from 0 to 1, times 0 s or later")
+        self._set_muscles(name, muscle, keys)
+        return {"name": name, "muscle": muscle, "keys": len(keys)}
+
+    def char_rig_muscle_delete_key(self, name: str, muscle: str, time: float) -> dict[str, Any]:
+        """Delete muscle ``muscle``'s key at ``time`` (s). One undo step."""
+        from ..core.commands import CommandError
+
+        keys = self._muscle_channel(name, muscle)
+        left = [k for k in keys if abs(k[0] - float(time)) > KEY_SNAP]
+        if len(left) == len(keys):
+            raise CommandError(f"{muscle!r} has no key at {float(time):g} s; keys: {[k[0] for k in keys]}")
+        self._set_muscles(name, muscle, left)
+        return {"name": name, "muscle": muscle, "keys": len(left)}
+
+    def char_rig_activation(self, name: str, start: int = 0, end: int = 48,
+                            muscles: list[str] | None = None) -> dict[str, Any]:
+        """Activation of character ``name``'s muscles per frame from ``start`` to ``end`` (as it plays: keyed
+        channels, plus the motion's effort with activation "motion"): ``{"frames": [...], "values": {muscle:
+        [...]}}``; ``muscles`` picks which (default: the keyed ones, or with "motion" the 12 that work hardest)."""
+        from ..core.commands import CommandError
+        from ..solvers.character import activation_at
+
+        a, b = int(start), int(end)
+        if b < a or b - a > 100_000:
+            raise CommandError("start..end: up to 100000 frames, end not before start")
+        c = self._find(name)
+        self._rig_character(name)
+        fps = float(self.scene.settings.fps)
+        rows = [activation_at(c, f / fps, fps) for f in range(a, b + 1)]
+        if muscles is None:
+            if c.activation == "motion":
+                peak: dict[str, float] = {}
+                for r in rows:
+                    for m, v in r.items():
+                        peak[m] = max(peak.get(m, 0.0), v)
+                muscles = [*c.muscles, *[m for m in sorted(peak, key=peak.get, reverse=True) if m not in c.muscles][:12]]
+            else:
+                muscles = list(c.muscles)
+        values = {m: [round(float(r.get(m, 0.0)), 5) for r in rows] for m in muscles}
+        return {"name": name, "fps": fps, "frames": list(range(a, b + 1)), "values": values,
+                "activation": c.activation}
 
     # pose library: poses kept beside the character package (poses.json), so every shot with that body has them
     def char_rig_poses(self, name: str) -> dict[str, Any]:
@@ -373,6 +590,61 @@ class CharacterCommands:
 
 
 KEY_SNAP = 1e-4  # s: two keys closer than this are the same key
+
+
+def _key_pose(lim, q, whole: bool) -> dict[str, list[float]]:
+    """A key's pose from a DOF vector: the turned joints' Euler; ``whole`` (per-joint keys, blend "channels")
+    names every joint that turns, at rest too, so the key is a whole pose as with whole-pose keys."""
+    from splatchar.rig import control
+
+    from ..solvers.character import _dof_joint_names
+
+    e = control.euler_of(lim, q)
+    out = {j: [round(v, 7) for v in x] for j, x in e.items()}
+    if whole:
+        out = {j: out.get(j, [0.0, 0.0, 0.0]) for j in _dof_joint_names(lim)}
+    return out
+
+
+def rig_limbs(lim) -> list[tuple[str, list[str]]]:
+    """The skeleton's controls as limbs, for Dope Sheet rows: (name, joints top to end) per chain of turning
+    joints that does not branch (a branch point such as the chest ends the chain below it: arm, leg, neck,
+    each finger). Any skeleton; named after the chain's top and end joints. Kept on ``lim``."""
+    memo = lim.__dict__.get("_orrun_limbs")
+    if memo is not None:
+        return memo
+    sk, par = lim.sk, [int(p) for p in lim.parents]
+    has = {int(j) for j in lim._dof_joint}
+    J = len(sk.joints)
+    kids: dict[int, list[int]] = {j: [] for j in range(J)}
+    for j in range(J):
+        if par[j] >= 0:
+            kids[par[j]].append(j)
+    turns_below: dict[int, bool] = {}
+
+    def below(j: int) -> bool:  # this joint or one under it turns
+        if j not in turns_below:
+            turns_below[j] = j in has or any(below(c) for c in kids[j])
+        return turns_below[j]
+
+    def top(j: int) -> int:
+        while par[j] >= 0 and par[j] in has and sum(below(c) for c in kids[par[j]]) == 1:
+            j = par[j]
+        return j
+
+    groups: dict[int, list[int]] = {}
+    for j in range(J):  # skeleton order: parents first
+        if j in has:
+            groups.setdefault(top(j), []).append(j)
+    from splatchar.rig.control import _nice
+
+    out = []
+    for js in groups.values():
+        a, b = _nice(sk.joints[js[0]]), _nice(sk.joints[js[-1]])
+        out.append((a if len(js) == 1 else f"{a} to {b}", [sk.joints[j] for j in js]))
+    lim._orrun_limbs = out
+    return out
+
 LIBRARY_FILE = "poses.json"
 
 

@@ -38,7 +38,10 @@ def _smooth(t: float) -> float:
 def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     """The character's pose at time ``t``: ``{joint: [x, y, z] degrees}`` blended smoothly between keys.
 
-    ``blend == "limits"`` (scene format 3 on) blends the joints' own degrees of freedom and brings an
+    ``blend == "channels"`` (scene format 4 on) is the same but per joint: each joint goes between the keys
+    that name it (before its first key it holds that key, after its last the last), so one limb's keys move
+    on their own; the joints' degrees of freedom blended this way are projected inside the limits together.
+    ``blend == "limits"`` (scene format 3) blends the joints' own degrees of freedom and brings an
     in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
     the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
     Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
@@ -46,6 +49,8 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     if not c.keys:
         return {}
     keys = c.keys
+    if getattr(c, "blend", "euler") == "channels":
+        return _channels_at(c, t, lim)
     if t <= keys[0].time:
         return _blend(c, keys[0], keys[0], 0.0, lim)
     if t >= keys[-1].time:
@@ -71,6 +76,59 @@ def _blend(c: Character, a, b, w: float, lim) -> dict[str, np.ndarray]:
     limited = _limited_blend(lim, a, b, w)
     # joints the rig turns come from the limited blend; one at rest is listed only if a key names it
     return {**out, **{j: v for j, v in limited.items() if j in out or v.any()}}
+
+
+def _joint_spans(keys, t: float) -> dict[str, tuple[tuple, tuple, float]]:
+    """Per joint named by any key: (value before, value after, smooth weight) at time ``t``."""
+    out: dict[str, tuple[tuple, tuple, float]] = {}
+    track: dict[str, list] = {}
+    for k in keys:  # keys are kept in time order
+        for j, v in k.pose.items():
+            track.setdefault(j, []).append((k.time, v))
+    for j, tv in track.items():
+        if t <= tv[0][0]:
+            out[j] = (tv[0][1], tv[0][1], 0.0)
+        elif t >= tv[-1][0]:
+            out[j] = (tv[-1][1], tv[-1][1], 0.0)
+        else:
+            i = next(i for i in range(1, len(tv)) if tv[i][0] >= t)
+            (ta, va), (tb, vb) = tv[i - 1], tv[i]
+            out[j] = (va, vb, _smooth((t - ta) / (tb - ta)))
+    return out
+
+
+def _channels_at(c: Character, t: float, lim) -> dict[str, np.ndarray]:
+    """Per-joint keys (``blend == "channels"``): each joint between its own neighbouring keys, in DOF space,
+    the whole pose then projected inside the limits. When every key names every joint (as the Pose tool keys)
+    this is exactly the "limits" blend."""
+    spans = _joint_spans(c.keys, t)
+    out = {j: (1.0 - w) * np.asarray(a, float) + w * np.asarray(b, float) for j, (a, b, w) in spans.items()}
+    if lim is None:
+        lim = rig_limits(c.package)
+        if lim is None:
+            return out
+    from splatchar.rig import control
+
+    q = _key_dofs(lim, _Pose({j: a for j, (a, _b, _w) in spans.items()}))
+    qb = _key_dofs(lim, _Pose({j: b for j, (_a, b, _w) in spans.items()}))
+    # each DOF takes its own joint's weight
+    wd = np.zeros(lim.D)
+    names = lim.sk.joints
+    for d in range(lim.D):
+        span = spans.get(names[int(lim._dof_joint[d])])
+        wd[d] = span[2] if span else 0.0
+    q = (1.0 - wd) * q + wd * qb
+    if not lim.allowed(q):
+        q = lim.project(q)
+    e = control.euler_of(lim, q)
+    zero = np.zeros(3)
+    limited = {name: np.asarray(e[name], float) if name in e else zero.copy() for name in _dof_joint_names(lim)}
+    return {**out, **{j: v for j, v in limited.items() if j in out or v.any()}}
+
+
+@dataclass
+class _Pose:
+    pose: dict
 
 
 def _limited_blend(lim, a, b, w: float) -> dict[str, np.ndarray]:
@@ -106,6 +164,79 @@ def _dof_joint_names(lim) -> list[str]:
     if names is None:
         names = lim._orrun_dof_names = [lim.sk.joints[j] for j in sorted({int(x) for x in lim._dof_joint})]
     return names
+
+
+MOTION_TAIL = 12  # frames worked out past the last key (the body settles); later frames hold the last
+_MOTION: dict = {}  # (package, file time, keys, muscle keys, fps) -> (names, (T, M) activations)
+_ACTIVATION: dict = {}  # (package, file time) -> splatchar Activation
+_MOTION_LOCK = threading.Lock()
+
+
+def activation_at(c: Character, t: float, fps: float = 24.0, wait: bool = True) -> dict[str, float]:
+    """Muscle activations of character ``c`` at time ``t`` (s): ``{muscle: 0..1}``.
+
+    ``activation == "keys"``: only the hand-keyed channels (``c.muscles``), the rest relaxed (an empty dict
+    with no channels, so a scene without muscle keys plays exactly as before). ``"motion"``: anatomical rig
+    A3 works every muscle's effort out of the keyed motion (gravity and the motion's accelerations, least
+    effort, smooth in time); keyed channels hold their values and the others make up the difference.
+    ``wait=False`` (the UI thread) never starts that work: until it is done only the keyed channels come back."""
+    from ..core.animation import evaluate_keys
+
+    keyed = {m: min(1.0, max(0.0, evaluate_keys(k, t))) for m, k in (c.muscles or {}).items() if k}
+    if getattr(c, "activation", "keys") != "motion" or not c.keys:
+        return keyed
+    got = motion_activation(c, fps, wait)
+    if got is None:
+        return keyed
+    names, act = got
+    f = min(max(0, round(t * fps)), len(act) - 1)
+    return {**dict(zip(names, (float(x) for x in act[f]), strict=True)), **keyed}
+
+
+def motion_signature(c: Character, fps: float) -> tuple:
+    """What the motion's effort depends on: the package file, every key, the muscle keys, fps and blend."""
+    import os
+
+    path = os.path.abspath(c.package)
+    return ((path, os.path.getmtime(path)),
+            tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
+            repr(sorted((c.muscles or {}).items())), float(fps), getattr(c, "blend", "euler"))  # fmt: skip
+
+
+def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list[str], np.ndarray] | None:
+    """A3 activations of every muscle for frames 0 .. the last key + MOTION_TAIL, kept per keys and package
+    (worked out once per edit; a human takes about 0.14 s a frame on a CPU). ``wait=False``: None unless it is
+    already worked out."""
+    from ..core.animation import evaluate_keys
+
+    sig = motion_signature(c, fps)
+    pkg = sig[0]
+    if not wait:
+        return _MOTION.get(sig)
+    with _MOTION_LOCK:
+        hit = _MOTION.get(sig)
+        if hit is not None:
+            return hit
+        from splatchar.rig import control
+        from splatchar.rig.activation import Activation
+
+        act = _ACTIVATION.get(pkg)
+        if act is None:
+            if len(_ACTIVATION) > 4:
+                _ACTIVATION.clear()
+            act = _ACTIVATION[pkg] = Activation(load_character(c))
+        last = max([c.keys[-1].time, *(k[-1][0] for k in (c.muscles or {}).values() if k)])
+        n = math.ceil(last * fps) + MOTION_TAIL
+        lim = rig_limits(c.package)
+        poses = [control.dofs_of(act.lim, {j: list(v) for j, v in pose_at(c, f / fps, lim).items()})
+                 for f in range(n + 1)]  # fmt: skip
+        keyed = {m: np.array([evaluate_keys(k, f / fps) for f in range(n + 1)]).clip(0.0, 1.0)
+                 for m, k in (c.muscles or {}).items() if k and m in act.names}  # fmt: skip
+        frames = act.solve(np.array(poses), fps=fps, keyed=keyed or None)
+        if len(_MOTION) > 16:
+            _MOTION.clear()
+        out = _MOTION[sig] = (list(frames.names), frames.activation)
+        return out
 
 
 def rig_limits(package: str):
@@ -392,7 +523,7 @@ class CharacterSolver:
         from splatchar.flesh.pose import world_from_spec
 
         run.world = world_from_spec(run.ch, pose_at(run.obj, t))
-        run.flesh.set_pose(run.world)
+        run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
 
     def advance_to(self, t: float) -> None:
         """Run flesh frames until each character has reached time ``t`` (whole frames, at the scene's fps)."""
