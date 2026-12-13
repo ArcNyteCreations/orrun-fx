@@ -7,72 +7,19 @@ snapshots (plain numpy arrays) that the viewport draws.
 
 from __future__ import annotations
 
+import os
+import tempfile
 import time
-from dataclasses import dataclass, field
+from pathlib import Path
 
-import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
 
 from ..cloth.commands import PATTERN_COMMANDS
 from ..core import progress
 from ..core.commands import Engine
+from ..core.livesim import SimCrashed, SimError, SimProcess
 from ..core.validate import MAX_STEP_FRAMES
-from . import character_view, cloth_view
-
-
-@dataclass
-class Snapshot:
-    frame: int
-    time: float
-    points: np.ndarray | None = None  # fluid particle positions (N, 3)
-    speeds: np.ndarray | None = None  # particle speeds (N,)
-    bodies: np.ndarray | None = None  # rigid transforms (B, 7): position + quaternion (x, y, z, w)
-    gas_points: np.ndarray | None = None  # smoky or hot voxel centres (G, 3)
-    gas_density: np.ndarray | None = None  # their smoke density (G,)
-    gas_heat: np.ndarray | None = None  # their flame or heat, 0..1 (G,)
-    gas_voxel: float = 0.05
-    stats: dict = field(default_factory=dict)
-    step_ms: float = 0.0
-    characters: dict = field(default_factory=dict)  # name -> posed mesh and surfels (character_view.gather)
-    cloth: dict = field(default_factory=dict)  # name -> cloth mesh by panel (cloth_view.gather)
-    hair: dict = field(default_factory=dict)  # name -> simulated fibres as (segments (2K, 3), rgb (K, 3))
-    joints: np.ndarray | None = None  # world points of joint bonds that still hold (M, 3)
-    debris: np.ndarray | None = None  # debris chunk positions (K, 3)
-    debris_size: float = 0.0  # their mean radius (m)
-    dust: np.ndarray | None = None  # live dust points (D, 3)
-    sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
-
-
-def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
-    sim = engine.sim
-    if sim is None:
-        return Snapshot(0, 0.0, characters=character_view.gather(engine), cloth=cloth_view.gather(engine))
-    s = Snapshot(sim.frame, sim.time, stats=sim.stats(), step_ms=step_ms)
-    if "fluid" in sim.solvers:
-        f = sim.solvers["fluid"]
-        s.points = f.positions().copy()
-        s.speeds = np.linalg.norm(f.v.numpy(), axis=1)
-    if "rigid" in sim.solvers:
-        s.bodies = sim.solvers["rigid"].body_transforms().copy()
-        s.joints = sim.solvers["rigid"].joint_points()
-        deb = getattr(sim.solvers["rigid"], "debris", None)
-        if deb is not None:
-            x, r, _ = deb.chunks()
-            s.debris, s.debris_size = x, float(r.mean()) if len(r) else 0.0
-            s.dust = deb.dust()[0]
-    if "metal" in sim.solvers:
-        m = sim.solvers["metal"]
-        s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}
-    s.characters = character_view.gather(engine)
-    s.cloth = cloth_view.gather(engine)
-    if "hair" in sim.solvers:
-        h = sim.solvers["hair"]
-        s.hair = {name: h.segments(name) for name in h.solvers}
-    if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
-        gas = sim.solvers["gas"]
-        s.gas_points, s.gas_density, s.gas_heat = gas.preview()
-        s.gas_voxel = float(gas.gas.grid.dx)
-    return s
+from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
 
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
@@ -89,10 +36,19 @@ class SimWorker(QObject):
     failed = Signal(str)
     agentDone = Signal(str, object, str)  # command name, result, error ("" when it worked)
     agentProgress = Signal(int, int, str)  # done, total, message of the agent's running command
+    # the sim process died at frame (first) and play carries on from frame (second, -1 when it could not
+    # restart); the third is a file with the process's last log lines. The app itself is fine.
+    simCrashed = Signal(int, int, str)
 
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, sim_process: bool | None = None):
         super().__init__()
         self.engine = engine
+        # Play the sim in its own process (core/livesim.py), so a solver crash never closes the app.
+        # Off unless asked for (ORRUNFX_SIM_PROCESS=1) until the Stage side of it lands.
+        self.sim_process = os.environ.get("ORRUNFX_SIM_PROCESS") == "1" if sim_process is None else sim_process
+        self.live: SimProcess | None = None
+        self._live_scene: dict | None = None
+        self._live_dir: Path | None = None
         # Steps sent with a cook id at or below this are abandoned between frames.
         # Written from the UI thread; a plain int write is atomic in CPython.
         self.cancelled_through = 0
@@ -138,7 +94,73 @@ class SimWorker(QObject):
         self.agent_progress = {**(self.agent_progress or {}), "done": done, "total": total, "message": message}
         self.agentProgress.emit(done, total, message)
 
+    # -- the sim in its own process ----------------------------------------------------------------------
+    def _live(self) -> SimProcess:
+        """The sim process for the scene as it is now: any edit since it started restarts it from frame 0."""
+        scene = self.engine.scene.to_dict()
+        if self.live is not None and self.live.alive and scene == self._live_scene:
+            return self.live
+        self.shutdown()
+        if self._live_dir is None:
+            self._live_dir = Path(tempfile.mkdtemp(prefix="orrunfx-play-"))
+        cache = self._live_dir / "play.orc"
+        cache.unlink(missing_ok=True)  # another scene's frames must not be carried on
+        self.live = SimProcess(self.engine.scene, cache=cache)
+        self._live_scene = scene
+        return self.live
+
+    def shutdown(self) -> None:
+        """Stop the sim process (on quit, and before a new one starts)."""
+        if self.live is not None:
+            self.live.close()
+            self.live = None
+
+    def _crashed(self, crash: SimCrashed) -> dict:
+        log = (self._live_dir or Path(tempfile.gettempdir())) / "sim-crash.log"
+        try:
+            log.write_text(crash.log, encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            snap = self.live.restart()  # carries on from the frame cache's last checkpoint
+            resumed = snap.frame
+            self.frameReady.emit(snap)
+        except (SimCrashed, SimError):
+            self.live = None
+            resumed = -1
+        self.simCrashed.emit(crash.frame, resumed, str(log))
+        return {"crashed": True, "frame": crash.frame, "resumed_from": resumed, "log": str(log)}
+
+    def _run_live(self, name: str, args: dict):
+        try:
+            live = self._live()
+            if name == "build":
+                self.frameReady.emit(live.snapshot)
+                return live.call("get_scene_stats")
+            if name == "reset":
+                self.frameReady.emit(live.reset())
+                return live.call("get_scene_stats")
+            cook, frames = args.get("cook", 0), args.get("frames", 1)
+            if not isinstance(frames, int) or isinstance(frames, bool) or frames < 1 or frames > MAX_STEP_FRAMES:
+                return self.engine.step(frames)  # the engine explains what it takes
+            tell = progress.current()
+            for k in range(frames):
+                if cook and cook <= self.cancelled_through:
+                    return {"cancelled": True, **live.call("get_scene_stats")}
+                live.step(1, on_frame=self.frameReady.emit)
+                if live.stopped:
+                    return {"stopped": live.stopped, **live.call("get_scene_stats")}
+                if tell is not None:
+                    tell(k + 1, frames, f"frame {live.frame}")
+            return live.call("get_scene_stats")
+        except SimCrashed as crash:
+            return self._crashed(crash)
+        except SimError as e:
+            raise RuntimeError(str(e)) from None
+
     def _run(self, name: str, args: dict):
+        if self.sim_process and name in ("step", "build", "reset"):
+            return self._run_live(name, args)
         if name == "step":
             # one snapshot per frame, so every frame is cached for scrubbing (and the viewport moves live)
             cook, frames = args.get("cook", 0), args.get("frames", 1)

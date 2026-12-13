@@ -88,3 +88,34 @@ def test_memory_guard_readings_and_limits():
     assert MemoryGuard(reserve=0).check() is None
     assert "RAM" in MemoryGuard(reserve=total * 2).check()
     assert "limit" in MemoryGuard(reserve=0, rss_limit=1).check()
+
+
+def test_cancel_stops_the_bake_and_baking_again_carries_on(tmp_path, monkeypatch, reference):
+    import threading
+    import time
+
+    from orrunfx.core import progress
+
+    monkeypatch.setenv("ORRUNFX_CHECKPOINT_SECONDS", "0")
+    e = _engine()
+    assert e.cancel_bake() is False  # nothing running
+    started = threading.Event()
+    result = {}
+
+    def report(done, total, message):
+        if done >= 2:
+            started.set()
+
+    def run():
+        with progress.reporting(report):
+            result.update(e.bake(10_000, path=str(tmp_path / "b.orc")))
+
+    t = threading.Thread(target=run)
+    t.start()
+    assert started.wait(300)
+    assert e.cancel_bake() is True
+    t.join(60)
+    assert result["status"] == "cancelled" and result["checkpoint"] is not None and result["checkpoint"] >= 1
+    out = e.bake(END, path=str(tmp_path / "b.orc"))  # carries on from the checkpoint, same frames
+    assert out["status"] == "done"
+    _same(_points(e)[: END + 1], reference)
