@@ -389,13 +389,40 @@ and scalp leave no room, a few fibres slip out. H7c-2 makes it two-way: on the V
 force from the hair (the cloth thread adds the hook); on ZOZO, which runs whole frames, a second pass against the
 hair's volume as an animated collision mesh.
 
-**Still to come in H7**, each after talking to the thread that owns the solver:
-- H7c-2: cloth resting on hair, both ways (a hood over a head, a saddle on a mane);
-- H7d: wet hair from the liquid solver (water clumps fibres and adds weight; drying lets them go), and fire
-  from the gas solver singeing and shortening fibres.
+**H7c-2, cloth resting on the hair, two way (built, VBD cloth).** Make the rule lagged
+(`set_coupling cloth hair lagged`). Every push also records the momentum the fibre point lost against the cloth,
+counting only the speed it came in with (relative to the cloth, before the push) and the friction, never the
+position fix, so an overlap found late is not fired back into the cloth as a kick. It is spread on the triangle's
+corners, and the mean over the handover goes back to the cloth (`HairSolver.surface_forces` ->
+`ClothSolver.set_surface_forces("hair", forces)`), which adds it as an outside force until the next handover.
+Resting hair hands the cloth its weight, m g. A guide stands for many real hairs, so the Hair Object's
+"Hairs per guide" (`represents`, default 1) scales what it pushes: 150 guides for a head's ~90k hairs is 600. ZOZO cannot take forces mid-frame: the Coupler catches its
+`NotImplementedError`, keeps the rule one way and warns once (the two-pass ZOZO route is still to come).
+Gates: fibres lying on a still sheet press on it with the weight of their free points, within 10%
+(tests/hair/test_hair_cloth_two_way.py); the hood over 150 guides x 600 hairs leaves under 1% of the fibre
+points beside it through it (0.4% measured, 1.75% one way; tests/hair/test_hair_cloth.py, slow).
 
-The gates planned for those are: a hood pressed on hair leaves no fibre through the cloth; wet clumping raises
-mean clump tightness by at least 3× and dries back; fibres in a 600 °C gas region lose length.
+**H7d, singeing (built).** Couple the gas solver into the hair solver (`field`, as for wind). When the gas carries
+temperature (`GasField.temperature`, K above ambient), every fibre point is a thin keratin cylinder heated by
+forced convection (`hair/heat.py`, lumped: Biot ~1e-3):
+dT/dt = (T_gas - T)/tau, tau = rho c d / (4 h), h = Nu k_air / d, with Nu from Hilpert's cylinder correlation,
+floored at the still-air value. In still air a hair has tau of about 0.2 s, so a hair in a flame reaches the
+flame's temperature in a fraction of a second and cools as fast once it leaves.
+Damage is a rate. Nothing happens below about 200 C, where keratin starts to denature. At about 350 C and
+above, a point chars fully in 0.25 s. A charred stretch keeps 40% of its length, kinks (each point its own
+fixed direction), darkens toward char in the viewport and stays that way when it cools. The rest shape is
+remade only when the char has grown by 0.02 somewhere.
+Gates (tests/hair/test_hair_singe.py, slow): hair over a 600 K torch singes and shrivels (median singed fibre
+under 70% of its length) and is drawn dark; fibres the heat never reached keep their exact rest length; 140 C
+air warms hair but singes nothing.
+Known limits: burning hair does not feed fuel or heat back to the gas yet. Char does not make fibres brittle, and
+singed tips do not break off.
+
+**Still to come in H7**, each after talking to the thread that owns the solver:
+- H7d wet hair from the liquid solver (water clumps fibres and adds weight; drying lets them go);
+- ZOZO two-way: a second pass against the hair's volume as an animated collision mesh.
+
+The gate planned for wet hair: wet clumping raises mean clump tightness by at least 3x and dries back.
 
 ### H8: fur at film density
 
