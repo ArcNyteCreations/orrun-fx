@@ -309,6 +309,14 @@ cloth's thickness plus its own radius. `garment_trims(g)` gives `curves(x)` and 
 positions. The USD cache writes each garment as an Xform with its cloth Mesh (`geo`), one `BasisCurves` per thread
 (widths = the thread's diameter, displayColor, and kind, style, pattern and emission in customData, for Blender's
 curve bevel or a renderer's hair/curve primitive) and one Mesh per fastener (metal name in customData).
+Hardware pieces are written as Xforms whose translate and orient follow the solver frame by frame, each holding
+a Mesh `geo`: the piece's `render_points`/`render_triangles` when set (the fine surface from Field to Hardware),
+else the solver's surface. A piece with `looks` gets one GeomSubset per look (familyName `materialBind`) bound to a
+placeholder Material under `/World/Looks/<look>` (customData `look`), which the renderer fills from its look list.
+
+Another solver can push on the cloth: `ClothSolver.set_surface_forces(source, forces)` (VBD) adds one force per
+cloth vertex (newtons, in the order of the garment and strap surfaces) every step until cleared with `None`; forces
+from several sources add up. Hair uses it for two-way contact. ZOZO cannot take outside forces mid-run and refuses.
 
 The stitch also sets how the seam behaves. A style with a `gap` (leather cord and chain lace by default, or
 any style given `gap`) holds the two edges that far apart instead of closing them: on ZOZO each seam pair gets

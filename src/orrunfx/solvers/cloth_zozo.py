@@ -1169,6 +1169,16 @@ class ZozoClothSolver:
         self._x = self._full(np.asarray(got[0], np.float64))
         self._frame, self._t = frame, t
 
+    def set_surface_forces(self, source: str, forces) -> None:
+        """ZOZO runs whole frames and takes no outside forces while it runs: pushes from another solver (hair)
+        are refused. Run that solver first and bring it in as a moving MeshCollider instead (two passes)."""
+        if forces is None or len(forces) == 0:
+            return
+        raise NotImplementedError(
+            f"{source} -> cloth: the zozo cloth backend cannot take forces from another solver while it runs; "
+            "use backend 'vbd' for a two-way rule, or bake that solver first and collide with it as a mesh body"
+        )
+
     def snap_gap(self, name: str) -> float:
         """How far apart a snap's two halves are now [m]."""
         s = self._snap[name]
