@@ -9,13 +9,13 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QSettings  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
 
-from orrunfx.app import workspaces as WS  # noqa: E402
-from orrunfx.app.character_panel import CharacterPanel  # noqa: E402
-from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
-from orrunfx.app.theme import TOKENS  # noqa: E402
+from orrunfx.app import workspaces as WS
+from orrunfx.app.character_panel import CharacterPanel
+from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow
+from orrunfx.app.theme import TOKENS
 
 TEST_BODY = Path(__file__).parents[1] / "data" / "insideout" / "TestBody"  # a real InsideOut package
 
@@ -178,24 +178,6 @@ def test_imported_character_shows_in_outliner_and_panel(window, app):
     window.undo()  # importing is one undo step
     wait(app, lambda: not window.busy)
     assert window.characters() == [] and window.character_panel.empty.isVisible()
-
-
-def test_layouts_are_kept_between_sessions(app, tmp_path):
-    settings = QSettings(str(tmp_path / "orrunfx.ini"), QSettings.IniFormat)
-    w = make(app, settings)
-    w.set_workspace("Poly")
-    w.outliner_dock.hide()  # the user closes the outliner in Poly
-    w.close()
-    app.processEvents()
-    assert settings.value("workspace") == "Poly"
-    w2 = make(app, QSettings(str(tmp_path / "orrunfx.ini"), QSettings.IniFormat))
-    try:
-        assert w2.workspace == "Poly" and w2.pipeline == "poly"
-        assert w2.outliner_dock.isHidden() and w2.character_dock.isVisible()
-        w2.set_workspace("Layout")
-        assert w2.outliner_dock.isVisible()
-    finally:
-        w2.close()
 
 
 def test_old_layouts_are_ignored(app, tmp_path):

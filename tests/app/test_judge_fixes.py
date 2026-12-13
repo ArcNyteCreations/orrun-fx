@@ -46,7 +46,7 @@ def test_the_whole_app_wears_the_dark_palette(window, app):
                    (QPalette.Button, QPalette.ButtonText), (QPalette.ToolTipBase, QPalette.ToolTipText)):  # fmt: skip
         assert _contrast(p.color(bg), p.color(fg)) >= 4.5, (bg, fg)
     assert app.property("orrunfx_theme")
-    assert palette().color(QPalette.Highlight) == QColor(TOKENS["accent"])
+    assert palette().color(QPalette.Highlight) == QColor(TOKENS["accent.fill"])
 
 
 def test_ctrl_s_asks_once_then_saves_in_place(window, tmp_path, monkeypatch):

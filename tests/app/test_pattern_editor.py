@@ -63,7 +63,8 @@ def garment(w):
 
 def test_cloth_workspace_shows_the_pattern(window):
     assert window.workspace_buttons["Cloth"].isEnabled()
-    assert window.pattern_dock.isVisible() and window.pattern.garment == "tunic"
+    assert window.stage.drawers["Pattern"].isVisible() and window.pattern.isVisible()
+    assert window.pattern.garment == "tunic"
     assert window.pattern_garment.currentText() == "tunic"
     assert set(window.pattern_tools) == {t[0] for t in TOOLS}
     assert window.pattern.width() > 300

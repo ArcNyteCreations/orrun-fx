@@ -7,13 +7,13 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QEvent, QSettings, Qt  # noqa: E402
-from PySide6.QtGui import QPixmap  # noqa: E402
-from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+from PySide6.QtCore import QEvent, QSettings, Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
 
-from orrunfx.app import start_screen as SS  # noqa: E402
-from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.app import start_screen as SS
+from orrunfx.app.main_window import MainWindow
 
 CHECKS = [SS.Check("ok", "GPU: test"), SS.Check("warn", "1 required tool not downloaded yet", "Set up…", None)]
 
@@ -156,70 +156,6 @@ def _overlaps(parent: QWidget) -> list[tuple[str, str]]:
     return out
 
 
-@pytest.mark.parametrize("width", [1024, 1280, 1366, 1600, 1920])
-def test_top_bar_never_overlaps_or_elides(app, width):
-    w = make(app, width=width, height=760)
-    need_width(app, w, width)
-    try:
-        bar = w.header
-        assert bar.width() <= w.width()
-        assert _overlaps(bar) == []
-        for c in bar.findChildren(QWidget):
-            if c.isVisible() and c.parent() is bar and c.objectName() in ("menu", "tab", "palette"):
-                assert c.width() >= c.minimumSizeHint().width() - 1, (width, c.text())
-        assert w.palette_button.isVisible() and w.undo_btn.isVisible()
-        tabs_shown = all(b.isVisible() for b in w.workspace_buttons.values())
-        if not tabs_shown:  # tabs fold last: the search text and the scene name went first
-            assert w.palette_button.text() == w.TOPBAR_SEARCH[2] and not w.scene_label.isVisible()
-            assert w.menus_btn.isVisible()  # menus fold before the tabs
-        if width >= 1920:  # wide enough with any platform font (Windows CI's is wider)
-            assert tabs_shown
-    finally:
-        w.close()
-
-
-def test_narrow_window_folds_menus_then_workspace_tabs(app):
-    w = make(app, width=1100, height=700)
-    try:
-        app.processEvents()
-        assert w.menus_btn.isVisible() and not any(b.isVisible() for b in w.top_menus)
-        w._fill_menus_btn()
-        assert [a.text() for a in w.menus_btn.menu().actions()][:3] == ["File", "Edit", "Add"]
-        w.resize(400, 700)  # as narrow as the window goes: tabs show, or fold into one workspace button
-        app.processEvents()
-        assert w.ws_menu_btn.isVisible() != w.workspace_buttons["Layout"].isVisible()
-        w.set_workspace("FX")
-        assert w.ws_menu_btn.text() == "FX"
-        need_width(app, w, 3000, 900)  # room for every menu with any font (skips where the desktop is smaller)
-        assert not w.ws_menu_btn.isVisible() and w.workspace_buttons["FX"].isVisible()
-        assert not w.menus_btn.isVisible() and all(b.isVisible() for b in w.top_menus)
-    finally:
-        w.close()
-
-
-def test_headers_fold_into_a_more_menu_instead_of_forcing_width(app):
-    w = make(app, width=1000, height=700)
-    try:
-        assert w.centralWidget().minimumSizeHint().width() < 500  # the Cloth pattern column can have room
-        w.viewport_area.setMaximumWidth(420)  # a narrow centre whatever the platform font
-        app.processEvents()
-        w._fit_headers()
-        assert w.view_more.isVisible() and w.display_row.isHidden()
-        m = w.view_more.menu()
-        m.aboutToShow.emit()
-        texts = [a.text() for a in m.actions()]
-        assert "Show grid" in texts
-        hd = w.viewport_area.header
-        assert hd.lay.minimumSize().width() <= hd.width()
-        w.viewport_area.setMaximumWidth(16777215)
-        need_width(app, w, 1920, 1000)
-        w._fit_headers()
-        assert not w.view_more.isVisible() and w.display_row.isVisible()
-    finally:
-        w.close()
-
-
-# -- mouse hints -------------------------------------------------------------------------------------------
 def test_status_bar_says_what_the_mouse_does_in_each_area(app):
     w = make(app)
     try:
@@ -232,18 +168,3 @@ def test_status_bar_says_what_the_mouse_does_in_each_area(app):
         w.close()
 
 
-def test_top_bar_fits_at_every_width_in_between(app):
-    """Sweep widths: the fold must happen before anything is squeezed (the window's side margins count)."""
-    w = make(app, width=960, height=760)
-    try:
-        squeezed = []
-        for width in range(960, 1800, 5):
-            w.resize(width, 760)
-            app.processEvents()
-            for c in w.header.findChildren(QWidget):
-                if c.isVisible() and c.parent() is w.header and c.objectName() in ("menu", "tab", "palette"):
-                    if c.width() < c.minimumSizeHint().width() - 1:
-                        squeezed.append((w.width(), c.objectName(), c.width(), c.minimumSizeHint().width()))
-        assert not squeezed, squeezed[:5]
-    finally:
-        w.close()

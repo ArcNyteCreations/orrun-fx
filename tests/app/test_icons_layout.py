@@ -10,11 +10,11 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication
 
-from orrunfx.app import icons  # noqa: E402
-from orrunfx.app.main_window import MainWindow  # noqa: E402
-from orrunfx.app.widgets import PropPanel  # noqa: E402
+from orrunfx.app import icons
+from orrunfx.app.main_window import MainWindow
+from orrunfx.app.widgets import PropPanel
 
 APP = Path(icons.__file__).parent
 
@@ -82,26 +82,11 @@ def test_prop_panel_collapses(app):
     assert not p.is_open and not p.body.isVisible()
 
 
-def test_layout_matches_blender_defaults(window):
-    # outliner above properties in the right column, activity tabbed with the outliner
-    assert window.outliner_dock.geometry().bottom() < window.params_dock.geometry().top()
-    assert window.outliner_dock.geometry().left() > window.viewport.mapTo(window, window.viewport.rect().topRight()).x()
-    assert window.log_dock in window.tabifiedDockWidgets(window.outliner_dock)
-    assert window.menuWidget() is window.header
-
-
 def test_outliner_eye_hides_objects(window):
     window.set_hidden("heavy", True)
     assert "heavy" in window.viewport.hidden
     window.set_hidden("heavy", False)
     assert "heavy" not in window.viewport.hidden
-
-
-def test_maximize_viewport_and_back(window):
-    window.toggle_maximize()
-    assert not window.params_dock.isVisible() and not window.timeline.isVisible()
-    window.toggle_maximize()
-    assert window.params_dock.isVisible() and window.timeline.isVisible()
 
 
 def test_scene_properties_edit_frame_rate(app, window):
@@ -125,15 +110,6 @@ def test_object_properties_use_panels(app, window):
     assert titles[:2] == ["Transform", "Rigid Body"] and "Live" in titles
 
 
-def test_maximize_a_dock_and_back(window):
-    window.toggle_maximize(window.node_dock)
-    assert window.maximized is window.node_dock
-    assert window.node_dock.isVisible() and not window.centralWidget().isVisible()
-    assert not window.params_dock.isVisible() and not window.timeline.isVisible()
-    window.node_dock.max_btn.click()  # the same button restores
-    assert window.maximized is None and window.centralWidget().isVisible() and window.params_dock.isVisible()
-
-
 def test_ctrl_space_maximizes_the_area_under_the_mouse(window, monkeypatch):
     monkeypatch.setattr(window, "area_under_cursor", lambda: window.params_dock)
     window.act_max.trigger()
@@ -144,27 +120,6 @@ def test_ctrl_space_maximizes_the_area_under_the_mouse(window, monkeypatch):
     window.act_max.trigger()
     assert window.maximized == "viewport" and window.centralWidget().isVisible()
     window.act_max.trigger()
-
-
-def test_area_under_cursor_finds_the_dock(window, monkeypatch):
-    from orrunfx.app import main_window as mw
-
-    inner = window.outliner
-    monkeypatch.setattr(mw.QApplication, "widgetAt", staticmethod(lambda pos: inner))
-    assert window.area_under_cursor() is window.outliner_dock
-    monkeypatch.setattr(mw.QApplication, "widgetAt", staticmethod(lambda pos: window.viewport))
-    assert window.area_under_cursor() is None
-
-
-def test_pinned_area_stays_open_in_every_workspace(window):
-    window.log_dock.pin_btn.setChecked(True)
-    window.set_workspace("Review")  # Review shows no docks
-    assert window.log_dock.isVisible() and not window.params_dock.isVisible()
-    window.set_workspace("FX")
-    assert window.log_dock.isVisible()
-    window.log_dock.pin_btn.setChecked(False)  # unpinned: each workspace keeps the layout it was left with
-    assert window.pinned_docks() == [] and not getattr(window.log_dock, "pinned")
-    window.set_workspace("Layout")
 
 
 def test_switching_workspace_leaves_maximize(window):

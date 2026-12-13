@@ -135,19 +135,21 @@ def test_screenshot(window, tmp_path):
 
 
 def test_workspaces_switch_panels(app, window):
-    assert window.workspace_buttons["Cloth"].isEnabled()
-    window.set_workspace("Review")
-    assert not window.params_dock.isVisible() and not window.outliner_dock.isVisible()
-    window.set_workspace("FX")
-    assert window.params_dock.isVisible() and not window.log_dock.isVisible()
-    window.set_workspace("Layout")  # back to its saved layout
-    assert window.log_dock.isVisible() and window.outliner_dock.isVisible()
-    window.set_workspace("Cloth")  # the pattern window beside the 3D view
-    assert window.pattern_dock.isVisible() and not window.node_dock.isVisible()
-    window.set_workspace("Bogus")  # not a workspace: ignored
-    assert window.workspace == "Cloth"
-    window.set_workspace("Layout")
-    assert not window.pattern_dock.isVisible()
+    """Stage: a workspace opens its verb's drawers; Review shows only the shot."""
+    w = window
+    w.set_workspace("Review")
+    assert w.stage_open == ["Timeline"] and not w.stage.drawers["Lens"].isVisible()  # watching: shot + time
+    w.set_workspace("FX")
+    assert set(w.stage_open) >= {"Graph", "Lens"} and w.stage.drawers["Graph"].isVisible()
+    w.set_workspace("Cloth")  # the pattern window beside the 3D view
+    assert "Pattern" in w.stage_open and w.stage.drawers["Pattern"].isVisible()
+    assert "Graph" not in w.stage.open  # slides away
+    w.set_workspace("Bogus")  # not a workspace: ignored
+    assert w.workspace == "Cloth"
+    w.set_workspace("Character")  # its own panels open beside the shot
+    assert w.character_dock.isVisible() and w.create_dock.isVisible()
+    w.set_workspace("Layout")
+    assert "Pattern" not in w.stage.open and not w.character_dock.isVisible()
 
 
 def test_view_rails(window):
@@ -204,10 +206,13 @@ def test_auto_cook_off_only_rebuilds(app, window):
 
 def test_cook_can_be_cancelled(app, window):
     window.cook_to(40)
-    assert window.cooking is not None and window.cancel_btn.isVisibleTo(window)
+    window._stage_sync()
+    assert window.cooking is not None and window.stage.cancel_btn.isVisibleTo(window)
     wait(app, lambda: len(window.frames) >= 2)
-    window.escape()
+    window.stage.cancel_btn.click()
     assert window.cooking is None and "cancelled" in window.notice_label.text()
+    window._stage_sync()
+    assert not window.stage.cancel_btn.isVisibleTo(window)
     wait(app, lambda: not window.busy)
     assert window.engine.sim.frame < 40
 

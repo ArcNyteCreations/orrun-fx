@@ -237,7 +237,7 @@ def test_settings_apply_live(app):
         p.set("interface.error_seconds", 30)
         assert errors.TOAST_MS == 30000
         p.set("interface.scale", 1.5)
-        assert T.TOKENS["size.sm"] == round(T.FACTORY["size.sm"] * 1.5)
+        assert T.TOKENS["size.sm"] == round(T.build_tokens(T.THEME["name"])["size.sm"] * 1.5)
         assert f"font-size: {T.TOKENS['size.sm']}px" in w.styleSheet()
         p.set("theme.preset", "high_contrast")
         assert T.TOKENS["bg.app"] == "#000000" and "#000000" in w.styleSheet()

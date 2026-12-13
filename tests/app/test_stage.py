@@ -40,17 +40,11 @@ def stage(app):
     T.use_theme("classic")
 
 
-def test_layout_choice(monkeypatch, tmp_path):
-    monkeypatch.delenv("ORRUNFX_LAYOUT", raising=False)
-    assert layout_from(None) == "stage"  # the app: Stage for a new install
+def test_stage_is_the_only_layout(tmp_path):
+    """Tora, Dec 13: Classic is gone. A "classic" saved by an older build opens Stage."""
     s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
-    assert (
-        layout_from(s, default="classic") == "classic"
-    )  # a window built without a layout (tests)
     s.setValue("ui/layout", "classic")
-    assert layout_from(s) == "classic"
-    monkeypatch.setenv("ORRUNFX_LAYOUT", "stage")
-    assert layout_from(s) == "stage"
+    assert layout_from(s) == "stage" and layout_from(None) == "stage"
 
 
 def test_quiet_frame_at_rest(stage):
@@ -206,23 +200,6 @@ def test_saved_state_comes_from_the_scene(stage, app, tmp_path):
     )
 
 
-def test_switch_back_to_classic_restores_everything(stage, app):
-    w = stage
-    w.toggle_drawer("Lens")
-    w.set_layout("classic")
-    app.processEvents()
-    assert w.stage is None and w.layout_mode == "classic"
-    assert (
-        w.menuWidget().isVisible()
-        and w.viewport_area.header.isVisible()
-        and w.timeline.isVisible()
-    )
-    assert T.TOKENS == T.CLASSIC
-    assert w.params_dock.header.title.text() == "Properties"
-    w.set_layout("stage")
-    assert w.stage is not None and T.TOKENS["accent"] == "#45c4ff"
-
-
 def test_stage_button_and_chamfer():
     path = chamfer_path(QRectF(0, 0, 100, 40), 10)
     assert not path.contains(QRectF(0, 0, 3, 3).center())  # top-left cut
@@ -363,8 +340,6 @@ def test_round4_fixes(stage, app):
     assert st.more_btn.hint == "soon"
     assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 13
     assert st.drawers["Graph"].adapt is False and st.drawers["Lens"].adapt is True
-    w.set_layout("classic")
-    assert w.palette.backdrop is None
 
 
 def test_round5_fixes(stage, app):
@@ -400,3 +375,16 @@ def test_folded_soon_verbs_are_named(stage, app):
     assert chrome.soon_label.isHidden()
     chrome.show_soon(False)
     assert not chrome.soon_label.isHidden()
+
+
+def test_window_menu_opens_a_drawer_panel_as_its_drawer(stage, app):
+    """Stage only: Window > Outliner (a panel that lives in the Find drawer) opens the drawer, never an
+    empty dock; panels with no drawer still open beside the shot."""
+    w = stage
+    w.outliner_dock.toggleViewAction().trigger()
+    app.processEvents()
+    app.processEvents()
+    assert "Find" in w.stage_open and not w.outliner_dock.isVisible()
+    w.spreadsheet_dock.toggleViewAction().trigger()
+    app.processEvents()
+    assert w.spreadsheet_dock.isVisible()

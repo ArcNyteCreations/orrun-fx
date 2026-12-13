@@ -41,8 +41,6 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--then-start", action="store_true", help="with --components: open the app too, setup on top")
     p.add_argument("--install-components", metavar="IDS", help='"required", "all" or ids joined by commas')
     p.add_argument("--report", metavar="PATH", help="where --install-components writes its JSON report")
-    p.add_argument("--layout", choices=("stage", "classic"),
-                   help="open in this layout (Stage: the shot fills the window; Classic: Blender-style areas)")
     p.add_argument("--shading", metavar="MODE",
                    help='start in this viewport shading: solid, lit, debug or "matcap[:NAME]" (Solid with a matcap, '
                         'cavity and outline: what the AI judges and test captures use)')
@@ -341,12 +339,11 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import QSettings
 
     # layouts, shading, recent scenes and the start screen choice are kept between sessions
-    from .main_window import layout_from
 
     qs = QSettings("orrun-fx", "orrun-fx")
     if not prefs.path.exists():
         prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
-    w = MainWindow(settings=qs, prefs=prefs, layout=args.layout or layout_from(qs))  # Stage for a new install
+    w = MainWindow(settings=qs, prefs=prefs)  # Stage: the only layout
     from . import errors
     from .prefs_apply import folder
 

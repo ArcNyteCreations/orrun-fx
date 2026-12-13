@@ -337,6 +337,10 @@ class StageChrome(QObject):
         self.play_btn = StageButton("Play", "Play or pause the shot  (Space)")
         self.play_btn.setObjectName("stagePlay")
         sl.addWidget(self.play_btn)
+        self.cancel_btn = StageButton("Cancel", "Stop cooking; the frames done so far are kept  (Esc)")
+        self.cancel_btn.setObjectName("stageCancel")
+        self.cancel_btn.setVisible(False)  # only while a cook runs
+        sl.addWidget(self.cancel_btn)
         self.drawers: dict[str, Drawer] = {
             name: Drawer(name, side, host, lambda n=name: self.on_drawer(n))
             for name, (side, _tip) in DRAWERS.items()
@@ -434,6 +438,11 @@ class StageChrome(QObject):
         word = "Pause" if on else "Play"
         if self.play_btn.text() != word:
             self.play_btn.setText(word)
+            self._fit(self.status)
+
+    def set_cancel(self, on: bool) -> None:
+        if self.cancel_btn.isHidden() == on:
+            self.cancel_btn.setVisible(on)
             self._fit(self.status)
 
     def set_status(self, state: str, word: str, frame: int, end: int) -> None:
