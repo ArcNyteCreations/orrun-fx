@@ -68,17 +68,24 @@ def ribbon_width(kind_name: str, u: np.ndarray) -> np.ndarray:
     return k.width * np.sqrt(np.clip(np.sin(np.pi * vane), 0.0, 1.0))
 
 
+def ribbon_scale(st: Strands) -> np.ndarray:
+    """Per fibre multiplier on a flat fibre's width (``width_scale``; scales narrow where they crowd)."""
+    w = st.prim_extra.get("width_scale")
+    return np.ones(len(st)) if w is None else np.asarray(w, np.float64)
+
+
 def _ribbon_points(st: Strands, sel: np.ndarray) -> np.ndarray:
     """Two points per fibre point (left and right edge) for the flat fibres ``sel``."""
     off = st.offsets
     T = st.tangents()
+    scale = ribbon_scale(st)
     out = []
     for s in sel:
         a, b = off[s], off[s + 1]
         p = st.points[a:b].astype(np.float64)
         side = np.cross(T[a:b], st.normal[a:b].astype(np.float64))
         side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-12)
-        w = 0.5 * ribbon_width(str(st.kind[s]), np.linspace(0.0, 1.0, b - a))[:, None]
+        w = 0.5 * scale[s] * ribbon_width(str(st.kind[s]), np.linspace(0.0, 1.0, b - a))[:, None]
         out.append(np.stack([p - w * side, p + w * side], 1).reshape(-1, 3))
     return np.concatenate(out) if out else np.zeros((0, 3))
 

@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check"])
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -429,6 +429,16 @@ def a_window(r, w):
                                 {"tint": r.random() < 0.5}]))
     elif op == "shader_check":  # library-material spheres in front of the scene (View > Shading)
         w.act_shader_check.toggle()
+    elif op == "field_physical":  # Simulate > Make Physical Parts from Field, on whatever is selected
+        g = w.engine.scene.graph or {"nodes": {}}
+        if "monkey_part" not in g["nodes"] and r.random() < 0.5:
+            w.send("create_node", type="field_sphere", name="monkey_ball", params={"radius": 0.1, "center": [0, 0, 1]})
+            w.send("create_node", type="field_material", name="monkey_part", params={"material": "oak"})
+            w.send("connect", source="monkey_ball", output="field", target="monkey_part", input="field")
+        elif "monkey_part" in g["nodes"] and r.random() < 0.5:
+            w.selected_node = "monkey_part"
+        if "monkey_part_monkey_part" not in w.engine.scene.object_names():  # a second run would clash names
+            w.act_field_physical.trigger()
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area

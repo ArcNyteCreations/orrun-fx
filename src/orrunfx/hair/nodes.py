@@ -50,8 +50,10 @@ def _skin(ctx, g: Geometry):
               "group": ParamSpec("Prim group", text=True, max_len=512,
                                  help="Only grow on these faces (a scalp, a mane line); empty for all"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
-                                help="Same seed, same follicles, on every machine")},
-      defaults={"count": 20_000, "density": "", "length": "", "group": "", "seed": 0})
+                                help="Same seed, same follicles, on every machine"),
+              "even": ParamSpec("Even spacing", toggle=True,
+                                help="Space follicles evenly instead of at random: scales in rows, feather tracts")},
+      defaults={"count": 20_000, "density": "", "length": "", "group": "", "seed": 0, "even": False})
 def _hair_roots(ctx, inputs, p):
     """Follicles spread over the skin by area (and a density map). Each point records its skin triangle
     (root_tri), where in it (root_uvw), the skin normal (N), a stable id and a length scale."""
@@ -72,7 +74,7 @@ def _hair_roots(ctx, inputs, p):
                 raise GraphError(f"node {ctx.node_id!r}: the skin has no number point attribute {name!r}")
             maps[key] = a
     r = scatter_roots(g.P, tris, int(p["count"]), seed=int(p["seed"]), density=maps.get("density"),
-                      length=maps.get("length"))
+                      length=maps.get("length"), even=bool(p["even"]))
     out = Geometry.from_points(r.positions)
     out.set_attrib("point", "N", r.normals)
     out.set_attrib("point", "root_tri", r.tri, type="int")
@@ -591,3 +593,33 @@ def _hair_sim_v2(ctx, inputs, p):
     which change the fibres' rest shape so they move there by physics, and turns ribbon normals with the fibres
     (a feather vane stays flat on its rachis)."""
     return _sim_cook(ctx, inputs, p, v2=True)
+
+
+@node("hair_scales", "Scale Layering", "hair", "hair",
+      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[Socket("fibres", "geometry")],
+      params={"gap": ParamSpec("Gap", "mm", 0.0, 10.0, 0.0, 2.0, 0.05, 2,
+                               help="Room left between a scale and the one it lies on"),
+              "max_lift": ParamSpec("Max lift", "°", 0.0, 89.0, 0.0, 89.0, 1.0, 1,
+                                    help="A scale never rises past this; one that would have to is counted crowded"),
+              "min_width": ParamSpec("Min width", "", 0.1, 1.0, 0.1, 1.0, 0.05, 2,
+                                     help="How far a scale may narrow where its neighbour sits right beside it")},
+      defaults={"gap": 0.2, "max_lift": 60.0, "min_width": 0.5})
+def _hair_scales(ctx, inputs, p):
+    """Overlapping scales that never pass through each other: each scale whose plate reaches over the next one
+    lies on top of it and rises about its hinge just enough to clear it, and scales that sit side by side narrow
+    to fit. Put it after the groom, or after posing or the Fibre Solver, so it re-layers every frame. Other
+    fibre kinds pass through. Writes width_scale and crowded (1 where a scale hit Max lift) per fibre."""
+    from .scales import layer_scales
+
+    fib = _need(inputs, ctx, "fibres")
+    if fib.count("prim") == 0:
+        return {"fibres": fib}
+    st = Strands.from_geometry(fib)
+    skin_n = _root_skin_normals(st, inputs.get("body"), ctx)
+    out, rep = layer_scales(st, skin_n, gap=float(p["gap"]) * 1e-3, max_lift=float(p["max_lift"]),
+                            min_width=float(p["min_width"]))
+    crowded = np.zeros(len(st), np.float32)
+    crowded[rep["crowded_fibres"]] = 1.0
+    out.prim_extra["crowded"] = crowded
+    return {"fibres": out.to_geometry()}

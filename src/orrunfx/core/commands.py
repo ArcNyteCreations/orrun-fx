@@ -959,6 +959,54 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         return {"parts": [b.name for b in model.breakables], "joints": [j.name for j in model.joints],
                 "skipped": model.skipped, "notes": model.notes}
 
+    @_guarded(mutates=True)
+    def field_to_physical(self, node: str, prefix: str | None = None, resolution: int = 128, pieces: int = 24,
+                          joint: str = "fixed", joint_strength: float = 0.0) -> dict:
+        """Turn a field model into simulation objects (docs/FIELD_MODELING.md, F3): each part tagged by a Field
+        Material node becomes a breakable of its real material (wood splinters along its grain, glass shatters,
+        steel stays whole for now), meshed at ``resolution`` cells along the part's longest side. Where parts
+        overlap the stiffer material keeps the overlap. Parts that touch are joined by a ``joint`` joint ("none"
+        for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name (unset: the node's
+        name and an underscore, so parts never clash with the material nodes they are named after)."""
+        from ..fields.model import FieldError, FieldModel
+        from ..fields.physical import to_physical
+
+        graph = self.scene.graph
+        if not graph or node not in graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        prefix = f"{node}_" if prefix is None else str(prefix)
+        if not isinstance(resolution, int) or not 16 <= resolution <= 600:
+            raise CommandError("resolution must be a whole number from 16 to 600")
+        if not isinstance(pieces, int) or not 1 <= pieces <= 5000:
+            raise CommandError("pieces must be from 1 to 5000")
+        if joint not in ("none", "fixed", "weld", "glue", "bolt", "nail", "ball", "hinge"):
+            raise CommandError("joint must be none, fixed, weld, glue, bolt, nail, ball or hinge")
+        try:
+            out = G.Graph(graph).evaluate(node)
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+        f = out.get("field")
+        if not isinstance(f, FieldModel):
+            raise CommandError(f"node {node!r} does not output a field")
+        try:
+            model = to_physical(f, prefix=prefix, resolution=resolution, pieces=pieces, joint=joint,
+                                joint_strength=float(joint_strength))
+        except FieldError as e:
+            raise CommandError(str(e)) from None
+        taken = set(self.scene.object_names()) | set(graph["nodes"])
+        clash = [b.name for b in model.breakables if b.name in taken]
+        clash += [j.name for j in model.joints if any(x.name == j.name for x in self.scene.joints)]
+        if clash:
+            raise CommandError(f"names already in the scene: {clash}; give a prefix")
+        self._checkpoint(f"physical parts from {node}")
+        for b in model.breakables:
+            self.scene.add(b)
+        self.scene.joints += model.joints
+        self._invalidate()
+        return {"parts": [{"name": b.name, "material": b.material, "pieces": b.pieces, "triangles": len(b.triangles),
+                           "grain": b.grain} for b in model.breakables],
+                "joints": [j.name for j in model.joints], "skipped": model.skipped, "notes": model.notes}
+
     @_guarded(mutates=False)
     def destruction_sound(self, seconds: float, out_dir: str = "", room: str = "", max_modes: int = 24,
                           floor: bool = True, floor_material: str = "concrete") -> dict:
@@ -1841,10 +1889,14 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             self._write_autosave()
 
     def _write_autosave(self) -> None:
+        from .. import __version__
+        from ..scene import fileformat
         from ..scene.scene import atomic_write_text
 
+        # the scene carries its format header like a saved file, so recovering it never re-runs migrations
+        # meant for older files (a headerless scene reads as format 0)
         doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.sim.frame if self.sim else 0,
-               "scene": self.scene.to_dict()}
+               "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
         try:
             atomic_write_text(self.autosave_path, json.dumps(doc, separators=(",", ":"), allow_nan=False))
         except OSError:
@@ -1977,7 +2029,7 @@ COMMANDS = [
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
-    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "destruction_sound",
+    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "destruction_sound",
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip

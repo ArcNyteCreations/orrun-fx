@@ -117,6 +117,16 @@ def self_test(report_path: str) -> int:
         return {"warp": wp.__version__, "cuda": bool(wp.is_cuda_available()),
                 "gpu": str(wp.get_cuda_device()) if wp.is_cuda_available() else None}
 
+    def native_core():
+        """Which geometry kernels run: the compiled core (native/orrunfx-core) or its numpy twins."""
+        import numpy as np
+
+        from ..core import native
+
+        out = native.transform_points(np.ones((4, 3)), np.eye(3), translate=(1.0, 0.0, 0.0))
+        assert float(out[0, 0]) == 2.0
+        return {"compiled": native.available(), "version": native.version()}
+
     def simulate():
         from ..core.commands import Engine
 
@@ -192,6 +202,7 @@ def self_test(report_path: str) -> int:
 
     check("components", components)
     check("warp", warp)
+    check("native_core", native_core)
     check("simulate", simulate)
     check("simulate_gpu", simulate_gpu)
     check("character", character)
@@ -328,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     from . import errors
 
     errors.install(w)  # every uncaught error: a toast with Details, and the rotating log
+    w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change
     if args.scene:
         w.open_path(args.scene)
     else:
@@ -340,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.shading:
         apply_shading(w, args.shading)
     w.show()
+    from PySide6.QtCore import QTimer
+
+    QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
     start = None
     if not args.scene and not args.components:
         start = w.maybe_show_start_screen()

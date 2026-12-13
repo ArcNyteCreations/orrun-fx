@@ -29,8 +29,10 @@ from dataclasses import dataclass
 import numpy as np
 import warp as wp
 
+from . import hair as hair_mod
 from . import skin as skin_mod
 from . import spectral as sp
+from .hair import capsule_hit, capsule_inside, capsule_normal, hair_eval, hair_frame, hair_sample
 from .scene import CUTOFF_SIGMA, Scene
 
 CUTOFF_M2 = CUTOFF_SIGMA * CUTOFF_SIGMA
@@ -49,7 +51,11 @@ class Hit:
 @wp.func
 def gaussian_t_m2(o: wp.vec3, d: wp.vec3, pos: wp.vec3, rt: wp.mat33, inv_s: wp.vec3, surfel: int) -> wp.vec2:
     """Distance along the ray to the Gaussian's response peak, and the squared Mahalanobis distance there.
-    Returns t < 0 for a miss."""
+    Returns t < 0 for a miss. A hair capsule (surfel 3, inv_s = half length, radius, radius) reports
+    Mahalanobis 0, so it stops a ray with probability equal to its opacity."""
+    if surfel == 3:
+        t = capsule_hit(o, d, pos, wp.vec3(rt[0, 0], rt[0, 1], rt[0, 2]), inv_s[0], inv_s[1])
+        return wp.vec2(t, 0.0)
     if surfel >= 1:
         n = wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])
         denom = wp.dot(d, n)
@@ -70,6 +76,8 @@ def gaussian_t_m2(o: wp.vec3, d: wp.vec3, pos: wp.vec3, rt: wp.mat33, inv_s: wp.
 
 @wp.func
 def gaussian_normal(x: wp.vec3, pos: wp.vec3, rt: wp.mat33, inv_s: wp.vec3, surfel: int, d: wp.vec3) -> wp.vec3:
+    if surfel == 3:
+        return capsule_normal(x, pos, wp.vec3(rt[0, 0], rt[0, 1], rt[0, 2]), inv_s[0])
     if surfel >= 1:
         return wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])
     # gradient of the Mahalanobis distance: Sigma^-1 (x - mu); falls back to facing the ray at the centre
@@ -78,6 +86,20 @@ def gaussian_normal(x: wp.vec3, pos: wp.vec3, rt: wp.mat33, inv_s: wp.vec3, surf
     if wp.length_sq(g) < 1.0e-20:
         return -d
     return wp.normalize(g)
+
+
+@wp.func
+def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33),
+                 g_inv_s: wp.array(dtype=wp.vec3), g_surfel: wp.array(dtype=int)) -> int:
+    """Is x inside the hair capsule the ray left from? The hair BSDF already carried light through the whole
+    fibre, so the inside of the next segment's cap (which overlaps this one at a joint) must not catch it."""
+    if skip_g < 0:
+        return 0
+    if g_surfel[skip_g] != 3:
+        return 0
+    rt = g_rt[skip_g]
+    s = g_inv_s[skip_g]
+    return capsule_inside(x, g_pos[skip_g], wp.vec3(rt[0, 0], rt[0, 1], rt[0, 2]), s[0], s[1])
 
 
 @wp.func
@@ -108,7 +130,9 @@ def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
         if gi == skip_g:
             continue
         sf = g_surfel[gi]
-        if sf >= 1 and (leaving == 1 or sf == 2):
+        if sf == 3 and leaving == 1:  # subsurface walks don't see hair
+            continue
+        if sf >= 1 and sf <= 2 and (leaving == 1 or sf == 2):
             rt = g_rt[gi]
             facing = wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2]))
             if leaving == 1 and facing <= 0.0:
@@ -116,6 +140,8 @@ def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
             if leaving == 0 and facing >= 0.0:  # shell surfels are seen from outside only
                 continue
         tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], g_surfel[gi])
+        if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
+            continue
         if tm[0] > t_min and tm[0] < h.t and tm[1] < CUTOFF_M2:
             alpha = g_op[gi] * wp.exp(-0.5 * tm[1])
             rs = wp.rand_init(seed, gi)
@@ -144,6 +170,8 @@ def transmittance(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, dist
             if wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])) >= 0.0:
                 continue
         tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], g_surfel[gi])
+        if g_surfel[gi] == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
+            continue
         if tm[0] > RAY_EPS and tm[0] < dist and tm[1] < CUTOFF_M2:
             tr = tr * (1.0 - g_op[gi] * wp.exp(-0.5 * tm[1]))
     return tr
@@ -507,7 +535,7 @@ def sss_walk(mesh: wp.uint64, gbvh: wp.uint64,
     seen, backward)."""
     res = Walk()
     res.ok = 0
-    rng = wp.rand_init(seed)
+    rng = wp.rand_init(seed, 3079)  # off the caller's chain (see orrunrender.hair.hair_sample)
     thr = beta_in
     alpha = ss_albedo
     for i in range(4):
@@ -731,14 +759,56 @@ def u32_to_unit(x: wp.uint32) -> float:
     return wp.min(float(x >> wp.uint32(8)) * (1.0 / 16777216.0), 0.99999994)
 
 
+SOBOL_BLOCK = 16  # sample indices are shuffled within aligned blocks of this many points, per use
+
+
+@wp.func
+def permute_block(i: wp.uint32, mask: wp.uint32, p: wp.uint32) -> wp.uint32:
+    """Kensler's hashed permutation of 0..mask (mask = 2^k - 1): a different shuffle for every p."""
+    i = i ^ p
+    i = i * wp.uint32(0xE170893D)
+    i = i ^ (p >> wp.uint32(16))
+    i = i ^ ((i & mask) >> wp.uint32(4))
+    i = i ^ (p >> wp.uint32(8))
+    i = i * wp.uint32(0x0929EB3F)
+    i = i ^ (p >> wp.uint32(23))
+    i = i ^ ((i & mask) >> wp.uint32(1))
+    i = i * (wp.uint32(1) | (p >> wp.uint32(27)))
+    i = i * wp.uint32(0x6935FA69)
+    i = i ^ ((i & mask) >> wp.uint32(11))
+    i = i * wp.uint32(0x74DCB303)
+    i = i ^ ((i & mask) >> wp.uint32(2))
+    i = i * wp.uint32(0x9E501CC3)
+    i = i ^ ((i & mask) >> wp.uint32(2))
+    i = i * wp.uint32(0xC860A3DF)
+    i = i & mask
+    i = i ^ (i >> wp.uint32(5))
+    return (i + p) & mask
+
+
 @wp.func
 def sample4(index: int, seed: wp.uint32, dirs: wp.array(dtype=wp.uint32)) -> wp.vec4:
-    """Four stratified numbers in [0, 1) for sample ``index`` of the sequence named ``seed``."""
-    i = nested_uniform_scramble(wp.uint32(index), seed)
-    return wp.vec4(u32_to_unit(nested_uniform_scramble(sobol_u32(i, 0, dirs), hash_combine(seed, wp.uint32(0x9E3779B9)))),
-                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 1, dirs), hash_combine(seed, wp.uint32(0x3C6EF372)))),
-                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 2, dirs), hash_combine(seed, wp.uint32(0xDAA66D2B)))),
-                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 3, dirs), hash_combine(seed, wp.uint32(0x78DDE6E4)))))
+    """Four stratified numbers in [0, 1) for sample ``index`` of the sequence named ``seed`` (one pixel, one
+    use): Sobol dimensions 0-3, Owen-scrambled per dimension, with the sample index shuffled by a random
+    permutation inside each aligned block of SOBOL_BLOCK points (PBRT's padded Sobol, made progressive).
+
+    N2a shuffled the index with a nested (Owen) scramble instead, as Burley 2020 and Cycles do. Two uses of
+    one pixel then see the same Sobol point under two nested scrambles, so their first numbers are tied by
+    a fixed bijection per pixel (always in the same half, or always in opposite halves, ...): estimators
+    whose weight depends on the random numbers (hair) picked up a bias across bounces (+0.7% in a white
+    furnace of 25 fibres). A plain permutation within a block keeps every block of 16 a (0, 4, 2)-net in
+    dimensions 0 and 1, and pairs the uses at random."""
+    ui = wp.uint32(index)
+    blk = wp.uint32(SOBOL_BLOCK)
+    b = ui / blk
+    i = (b ^ (hash_u32(seed + wp.uint32(0x2545F491)) >> wp.uint32(8))) * blk + permute_block(ui % blk, blk - wp.uint32(1), hash_u32(seed ^ (b * wp.uint32(0x9E3779B9))))
+    # each dimension's scramble seed is hashed on its own: N2a combined one seed with four constants
+    # without hashing, so the lowest seed bits (which flip the top output bit) were shared, and every point
+    # had u0 and u2 in the same half and u1 in the other one
+    return wp.vec4(u32_to_unit(nested_uniform_scramble(sobol_u32(i, 0, dirs), hash_u32(seed ^ wp.uint32(0x9E3779B9)))),
+                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 1, dirs), hash_u32(seed ^ wp.uint32(0x3C6EF372)))),
+                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 2, dirs), hash_u32(seed ^ wp.uint32(0xDAA66D2B)))),
+                   u32_to_unit(nested_uniform_scramble(sobol_u32(i, 3, dirs), hash_u32(seed ^ wp.uint32(0x78DDE6E4)))))
 
 
 @wp.func
@@ -791,6 +861,7 @@ def render_kernel(
     tan_half: float, width: int, height: int, max_bounces: int, sample0: int, n_samples: int, seed: int,
     accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
     mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int, dirs: wp.array(dtype=wp.uint32),
+    g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3), hair_e: wp.array(dtype=float, ndim=3),
 ):
     pix = wp.tid()
     px = pix % width
@@ -848,6 +919,61 @@ def render_kernel(
             if h.kind == 2:
                 cur_skip = h.prim
                 origin = x
+            # hair capsule: Huang 2022 near-field microfacet hair (orrunrender.hair), pdf 1 for MIS as Cycles
+            is_hair = int(0)
+            if h.kind == 2:
+                if g_surfel[h.prim] == 3:
+                    is_hair = 1
+            if is_hair == 1:
+                rtm = g_rt[h.prim]
+                cov = float(1.0e9)
+                if bounce == 0:  # camera rays see a pixel's width of the fibre; later bounces use far field
+                    cov = h.t * tan_half / float(width) / g_inv_s[h.prim][1]
+                hp = g_hair[h.prim]
+                hq = g_hair2[h.prim]
+                sig_h = wp.vec4(hp[0], hp[1], hp[2], hp[0])
+                fr = hair_frame(wp.vec3(rtm[0, 0], rtm[0, 1], rtm[0, 2]), n, -d, cov, sig_h, hp[3], hq[2])
+                if n_lights > 0:
+                    lpick = pick_light(ul[2], origin, wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
+                                       tri_area, tri_light_pmf)
+                    li = lpick.tri
+                    a = verts[tris[li, 0]]
+                    b = verts[tris[li, 1]]
+                    c = verts[tris[li, 2]]
+                    r1 = wp.sqrt(ul[0])
+                    r2 = ul[1]
+                    y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
+                    wi = y - origin
+                    dist = wp.length(wi)
+                    wi = wi / dist
+                    nl = wp.normalize(wp.cross(b - a, c - a))
+                    cos_l = wp.abs(wp.dot(nl, wi))
+                    if cos_l > 1.0e-8:
+                        pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
+                        tr = transmittance(mesh, gbvh, origin, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                                           g_pos, g_rt, g_inv_s, g_op, g_surfel)
+                        if tr > 0.0:
+                            fv = hair_eval(fr, wi, hair_e, wp.randi(rng))
+                            w = pdf_l * pdf_l / (pdf_l * pdf_l + 1.0)
+                            le = mat_emit[tri_mat[li]]
+                            c = wp.cw_mul(wp.cw_mul(beta, wp.vec3(fv[0], fv[1], fv[2])), le) * (tr * w / pdf_l)
+                            radiance += c
+                            deposit(c, bounce + 1, PASS_EMIT, mat_lg[tri_mat[li]], pix, npix, passes, lg)
+                hs = hair_sample(fr, ub, hair_e, wp.randi(rng))
+                if hs.ok == 0:
+                    break
+                beta = wp.cw_mul(beta, wp.vec3(hs.w[0], hs.w[1], hs.w[2]))
+                pdf_bsdf = 1.0
+                if bounce >= 3:
+                    p = wp.min(wp.max(beta[0], wp.max(beta[1], beta[2])), 0.95)
+                    if wp.randf(rng) >= p:
+                        break
+                    beta = beta / p
+                o = origin
+                d = hs.wo
+                skip = cur_skip
+                n_prev = wp.vec3(0.0)
+                continue
             # subsurface: walk inside, then leave through a diffuse exit (weight 1; colour comes from the walk)
             sss_w = float(0.0)
             rad = wp.vec3(1.0)
@@ -1020,6 +1146,17 @@ def xyz_of(c: wp.vec4, lam: wp.vec4, cmf: wp.array(dtype=wp.vec3)) -> wp.vec3:
     return xyz * (470.0 / 4.0)
 
 
+EU_A, EU_K = hair_mod.EU_LAW
+PH_A, PH_K = hair_mod.PHEO_LAW
+
+
+@wp.func
+def hair_pigment4(lam: wp.vec4, a: float, k: float) -> wp.vec4:
+    """A melanin's absorption per unit fibre radius at four wavelengths (power law through Cycles' RGB)."""
+    return wp.vec4(a * wp.pow(lam[0] / 560.0, -k), a * wp.pow(lam[1] / 560.0, -k), a * wp.pow(lam[2] / 560.0, -k),
+                   a * wp.pow(lam[3] / 560.0, -k))
+
+
 @wp.kernel
 def render_spectral_kernel(
     mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
@@ -1040,6 +1177,7 @@ def render_spectral_kernel(
     tan_half: float, width: int, height: int, max_bounces: int, sample0: int, n_samples: int, seed: int,
     accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
     mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int, dirs: wp.array(dtype=wp.uint32),
+    g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3), hair_e: wp.array(dtype=float, ndim=3),
 ):
     """Like render_kernel, but every path carries four wavelengths (hero-wavelength sampling) and the
     result is CIE XYZ."""
@@ -1102,6 +1240,62 @@ def render_spectral_kernel(
             if h.kind == 2:
                 cur_skip = h.prim
                 origin = x
+            # hair capsule: Huang 2022 near-field microfacet hair (orrunrender.hair), pdf 1 for MIS as Cycles
+            is_hair = int(0)
+            if h.kind == 2:
+                if g_surfel[h.prim] == 3:
+                    is_hair = 1
+            if is_hair == 1:
+                rtm = g_rt[h.prim]
+                cov = float(1.0e9)
+                if bounce == 0:  # camera rays see a pixel's width of the fibre; later bounces use far field
+                    cov = h.t * tan_half / float(width) / g_inv_s[h.prim][1]
+                hp = g_hair[h.prim]
+                hq = g_hair2[h.prim]
+                sig_h = hq[0] * hair_pigment4(lam, EU_A, EU_K) + hq[1] * hair_pigment4(lam, PH_A, PH_K)
+                fr = hair_frame(wp.vec3(rtm[0, 0], rtm[0, 1], rtm[0, 2]), n, -d, cov, sig_h, hp[3], hq[2])
+                if n_lights > 0:
+                    lpick = pick_light(ul[2], origin, wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
+                                       tri_area, tri_light_pmf)
+                    li = lpick.tri
+                    a = verts[tris[li, 0]]
+                    b = verts[tris[li, 1]]
+                    c = verts[tris[li, 2]]
+                    r1 = wp.sqrt(ul[0])
+                    r2 = ul[1]
+                    y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
+                    wi = y - origin
+                    dist = wp.length(wi)
+                    wi = wi / dist
+                    nl = wp.normalize(wp.cross(b - a, c - a))
+                    cos_l = wp.abs(wp.dot(nl, wi))
+                    if cos_l > 1.0e-8:
+                        pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
+                        tr = transmittance(mesh, gbvh, origin, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                                           g_pos, g_rt, g_inv_s, g_op, g_surfel)
+                        if tr > 0.0:
+                            fv = hair_eval(fr, wi, hair_e, wp.randi(rng))
+                            w = pdf_l * pdf_l / (pdf_l * pdf_l + 1.0)
+                            lm = tri_mat[li]
+                            le = emit4(mat_ekind[lm], mat_ec[lm], mat_ek[lm], mat_et[lm], lam, d65)
+                            c4 = wp.cw_mul(wp.cw_mul(beta, fv), le) * (tr * w / pdf_l)
+                            radiance += c4
+                            deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
+                hs = hair_sample(fr, ub, hair_e, wp.randi(rng))
+                if hs.ok == 0:
+                    break
+                beta = wp.cw_mul(beta, hs.w)
+                pdf_bsdf = 1.0
+                if bounce >= 3:
+                    p = wp.min(wp.max(wp.max(beta[0], beta[1]), wp.max(beta[2], beta[3])), 0.95)
+                    if wp.randf(rng) >= p:
+                        break
+                    beta = beta / p
+                o = origin
+                d = hs.wo
+                skip = cur_skip
+                n_prev = wp.vec3(0.0)
+                continue
             # subsurface: walk inside, then leave through a diffuse exit (weight 1; colour comes from the walk)
             sss_w = float(0.0)
             rc = wp.vec3(0.0)
@@ -1330,6 +1524,9 @@ class Renderer:
             inv_s[surfel == 1, 2] = 0.0
             # surfels with subsurface form a closed, outward-facing shell (the skin): mark them one-sided
             surfel[(surfel == 1) & (g.subsurface > 0)] = 2
+            hr = g.is_hair
+            surfel[hr] = 3  # capsules: inv_s carries (half length, radius, radius)
+            inv_s[hr] = g.scales[hr]
             op, alb = g.opacities, g.albedos
             g_sss, g_sss_r = g.subsurface, g.subsurface_radius
             self.g_sss_ior, self.g_sss_rough = float(g.subsurface_ior), float(g.subsurface_roughness)
@@ -1344,6 +1541,20 @@ class Renderer:
         self.g_lo = wp.array(lo.astype(np.float32), dtype=wp.vec3, device=dev)
         self.g_hi = wp.array(hi.astype(np.float32), dtype=wp.vec3, device=dev)
         self.gbvh = wp.Bvh(self.g_lo, self.g_hi)
+        n_g = len(pos)
+        hp = np.zeros((n_g, 4))
+        hq = np.zeros((n_g, 3))
+        if g is not None and len(g) and g.hair is not None:
+            hr = g.is_hair
+            rows = g.hair[hr]
+            hp[hr, :3] = hair_mod.sigma_rgb(rows)
+            hp[hr, 3] = rows[:, 2]
+            hq[hr, :2] = hair_mod.pigments(rows)
+            hq[hr, 2] = rows[:, 4]
+        self.n_hair = int(surfel.__eq__(3).sum())
+        self.g_hair = wp.array(hp.astype(np.float32), dtype=wp.vec4, device=dev)
+        self.g_hair2 = wp.array(hq.astype(np.float32), dtype=wp.vec3, device=dev)
+        self.hair_e = wp.array(hair_mod.energy_table(), dtype=float, device=dev)
         g_skin = None if g is None or len(g) == 0 else g.skin
         if g_skin is None:
             g_skin_list = [None] * len(g_sss)
@@ -1433,7 +1644,8 @@ class Renderer:
             n = min(chunk, spp - done)
             cam_args = [wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), tan_half, self.width,
                         self.height, int(self.scene.max_bounces), self.samples + done, n, int(seed), self.accum,
-                        self.passes, self.lg, self.mat_lg, self.env_lg, self.use_passes, self.sobol_dirs]
+                        self.passes, self.lg, self.mat_lg, self.env_lg, self.use_passes, self.sobol_dirs,
+                        self.g_hair, self.g_hair2, self.hair_e]
             if self.spectral:
                 wp.launch(render_spectral_kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,

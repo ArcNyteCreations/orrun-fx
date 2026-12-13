@@ -13,6 +13,9 @@ Starting points from engineering tables (rounded, SI), as listed in docs/SIM_REA
 * ``behaviour``   rigid, brittle (shatters), ductile (bends, dents, tears), splinter (wood), crumble (concrete)
 * ``style``       the fracture pattern the material breaks into by default (see fracture.py)
 * ``sound``       acoustic material name in the sound engine (audio/modal/materials.py)
+* ``cross_grain`` wood: glue strength across the grain as a share of along it (oak about 0.1: it splits
+                  along the fibres long before it snaps across them)
+* ``fibre``       wood: how much longer than wide its splinters run, and fibres on broken faces
 
 Strengths are those of the bulk material. A glued piece holds with ``strength x facet area``, so a
 wall of fist-sized concrete chunks takes the force a real wall would. Shots that want an easier break
@@ -43,6 +46,10 @@ class StructuralMaterial:
     restitution: float = 0.1
     look: str = ""
     interior: str = ""  # look of freshly broken faces
+    # wood: glue across the grain as a share of along it (1 = the same both ways), and how long and thin its
+    # splinters run (grain stretch of the fracture cells and the fibres on broken faces; 0 = the style's own)
+    cross_grain: float = 1.0
+    fibre: float = 0.0
 
 
 STRUCTURAL: dict[str, StructuralMaterial] = {
@@ -60,6 +67,12 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
                            friction=0.4, look="cast_iron", interior="cast_iron_broken"),
         StructuralMaterial("timber", 600.0, 1.1e10, 0.30, 4.0e7, 3.0e7, 8.0e6, "splinter", "wood", "wood",
                            friction=0.5, look="oak", interior="oak_split"),
+        StructuralMaterial("oak", 750.0, 1.2e10, 0.30, 9.0e7, 5.0e7, 1.0e7, "splinter", "wood", "wood",
+                           friction=0.5, look="oak", interior="oak_split", cross_grain=0.1, fibre=8.0),
+        StructuralMaterial("pine", 500.0, 9.0e9, 0.30, 6.0e7, 3.5e7, 7.0e6, "splinter", "wood", "wood",
+                           friction=0.5, look="pine", interior="oak_split", cross_grain=0.08, fibre=10.0),
+        StructuralMaterial("steel", 7850.0, 2.0e11, 0.29, 6.0e8, 6.0e8, 3.6e8, "ductile", "voronoi", "steel",
+                           yield_stress=3.5e8, friction=0.4, look="brushed_steel", interior="steel_torn"),
         StructuralMaterial("plasterboard", 700.0, 2.0e9, 0.20, 1.0e6, 3.0e6, 1.0e6, "brittle", "concrete", "plastic",
                            friction=0.6, look="plaster", interior="gypsum"),
         StructuralMaterial("sheet_steel", 7850.0, 2.0e11, 0.29, 4.0e8, 4.0e8, 2.4e8, "ductile", "voronoi", "steel",

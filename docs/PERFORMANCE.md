@@ -72,6 +72,21 @@ rigid solver was most of a frame's kernel launches. The gate's box heights after
 
 On the CPU it changes nothing (fluid kernels are 90% of the time); the gain is on the GPU.
 
+## Geometry cooks and the compiled core
+
+Big geometry cooks were slow because of Python habits, not because of Python itself. Transform Geometry
+re-indexed every attribute through a boolean mask, even when the group was "everything", and
+`Geometry.add_prims` checked each polygon in a Python loop. With those fixed, plus the compiled core
+([NATIVE_CORE.md](NATIVE_CORE.md)) for the inner loops:
+
+| 20 Transform / Randomize nodes (4-core CPU) | Before | After |
+| --- | ---: | ---: |
+| 1,000 x 1,000 grid (1M points) | 9.25 s | 1.5 s |
+| 500 x 500 grid (CI gate, 0.7 s limit) | 1.09 s | 0.41 s |
+
+What is left is mostly whole-geometry copies in every node (40% of the 1M cook). Phase 2 of the core adds
+copy-on-write attributes for that.
+
 ## Next
 
 - Cloth: VBD steps read the clock on the host (sewing, keyframed bodies), so cloth scenes step directly.

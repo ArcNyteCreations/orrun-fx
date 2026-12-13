@@ -293,6 +293,8 @@ class MainWindow(QMainWindow):
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
         self.engine = engine or Engine()
+        self.autosave_path: Path | None = None  # this session's crash-recovery file (start_autosave)
+        self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame
         self.frames: dict[int, Snapshot] = {}
         self.pending = 0  # commands sent to the worker and not yet answered
@@ -479,9 +481,13 @@ class MainWindow(QMainWindow):
         self.view_menu.aboutToShow.connect(self._fill_view_menu)
         self.act_autocook = A("Auto-cook", lambda on: self.autocook_btn.setChecked(on), None, "file_refresh",
                               checkable=True, checked=True, tip="Re-simulate after each edit")
+        self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
+                                    tip="Turn the selected field node's material parts into breakables of their "
+                                        "real materials, joined where they touch (Field Material tags the parts)")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_cancel,
-                                               None, self.act_autocook, self.loop_btn, self.realtime_btn])
+                                               None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
+                                               self.act_field_physical])
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
                                 tip="Save the viewport as it looks now as a PNG")
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
@@ -1833,6 +1839,7 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.preset = preset
         self.scene_path = None
+        self.recovered_from = None
         if preset in self.preset_actions:
             self.preset_actions[preset].setChecked(True)
         self._clear_cache()
@@ -1844,6 +1851,7 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.preset = None
         self.scene_path = None
+        self.recovered_from = None
         for a in self.preset_actions.values():
             a.setChecked(False)
         self._clear_cache()
@@ -1862,6 +1870,7 @@ class MainWindow(QMainWindow):
         self.preset = None
         self._clear_cache()
         self.scene_path = path
+        self.recovered_from = None
         self.send("load_scene", path=path)
         self.send("build")
 
@@ -2833,16 +2842,26 @@ class MainWindow(QMainWindow):
         self.slider.update()
 
     # -- worker results -----------------------------------------------------------------------
+    def field_to_physical(self) -> None:
+        """Simulate > Make Physical Parts from Field, on the selected field node."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (its Field Material parts become physical parts)")
+            return
+        self.send("field_to_physical", node=node)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
+                    "field_to_physical") or name in PATTERN_COMMANDS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical") or name in PATTERN_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo"):
@@ -2859,6 +2878,10 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
+        if name == "field_to_physical" and isinstance(result, dict):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
+                        + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
         if name == "import_character":
             self.character_info[result["name"]] = result
             self._refresh_scene()
@@ -2979,7 +3002,8 @@ class MainWindow(QMainWindow):
             self._reserved.clear()
         self.viewport.set_scene(scene)
         self.scene_label.setText(Path(self.scene_path).stem if self.scene_path
-                                 else PRESETS[self.preset].label if self.preset in PRESETS else "untitled")
+                                 else PRESETS[self.preset].label if self.preset in PRESETS
+                                 else "recovered (unsaved)" if self.recovered_from else "untitled")
         self.viewport.hidden &= set(scene.object_names())
         self.outliner.blockSignals(True)
         self.outliner.clear()
@@ -4162,7 +4186,72 @@ class MainWindow(QMainWindow):
         self.stop()
         self.thread.quit()
         self.thread.wait(5000)
+        if self.autosave_path is not None:
+            self.engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+            self.autosave_path = None
         super().closeEvent(e)
+
+    # -- autosave and crash recovery (recovery.py) ---------------------------------------------------
+    def start_autosave(self, folder=None) -> Path | None:
+        """Keep a crash-recovery copy of the scene for this session (after every change, and every few
+        seconds while simulating). Off with ORRUNFX_AUTOSAVE=0. Returns the file, or None."""
+        from . import recovery as R
+
+        if not R.enabled():
+            return None
+        path = R.session_file(Path(folder) if folder else None)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.engine.enable_autosave(path)
+        except OSError as e:  # a read-only profile must not stop the app; say so once
+            self.notice(f"Autosave is off: cannot write {path.parent} ({e.strerror or e})", 8000)
+            return None
+        self.autosave_path = path
+        return path
+
+    def offer_recovery(self, folder=None, ask=None) -> str:
+        """After a crash: offer the newest leftover autosave back. ``ask(text) -> "recover" | "discard" |
+        "later"`` replaces the dialog in tests. Returns what was done ("none" when nothing was left)."""
+        from . import recovery as R
+
+        found = R.leftovers(Path(folder) if folder else None)
+        if not found:
+            return "none"
+        left = found[0]
+        text = (f"Orrun FX closed unexpectedly last time. An autosave of the scene was kept ({left.describe()}).\n\n"
+                "Recover it? It opens as an unsaved scene; the copy stays in the autosave folder.")
+        choice = ask(text) if ask is not None else self._ask_recovery(text)
+        if choice == "recover":
+            try:
+                path = R.write_recovered(left)
+            except (OSError, ValueError, KeyError, TypeError) as err:
+                self.notice(f"Could not recover the autosave: {err}", 8000)
+                return "failed"
+            self.stop()
+            self.cancel_cook()
+            self.preset = None
+            for a in self.preset_actions.values():
+                a.setChecked(False)
+            self._clear_cache()
+            self.scene_path = None  # Ctrl+S asks where to save, never over the recovery copy
+            self.recovered_from = str(path)
+            self.send("load_scene", path=str(path))
+            self.send("build")
+            self.notice(f"Recovered the scene ({left.describe()}). Save it with Ctrl+S.", 8000)
+        elif choice == "discard":
+            R.discard(left)
+        for older in found[1:]:  # only the newest is offered; older crashes are kept as files, not asked about
+            older.path.rename(older.path.with_name(older.path.stem.replace("session-", "old-") + ".json"))
+        return choice
+
+    def _ask_recovery(self, text: str) -> str:
+        box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
+        rec = box.addButton("Recover", QMessageBox.AcceptRole)
+        dis = box.addButton("Discard", QMessageBox.DestructiveRole)
+        box.addButton("Decide Later", QMessageBox.RejectRole)
+        box.setDefaultButton(rec)
+        box.exec()
+        return "recover" if box.clickedButton() is rec else "discard" if box.clickedButton() is dis else "later"
 
 
 def _clear_layout(layout) -> None:
