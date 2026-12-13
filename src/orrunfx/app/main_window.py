@@ -53,6 +53,7 @@ from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
+from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from . import matcap as MC
 from . import start_screen as SS
@@ -1830,6 +1831,34 @@ class MainWindow(QMainWindow):
         else:
             self._graph_edit("create_node", type=node_type, pos=pos)
 
+    FIELD_SHELF_IN = ("Layout",)  # Model: the shelf's Fields tab appears while a field node is selected or shown
+
+    def _field_node_in_focus(self) -> str | None:
+        """The selected graph node if it is a field node, else the displayed one if that is a field node."""
+        nodes = self.engine.scene.graph["nodes"]
+        for nid in (getattr(self, "selected_node", None), self.engine.scene.graph.get("display")):
+            if nid in nodes and G.type_for(nodes[nid]).category == "field":
+                return nid
+        return None
+
+    def _sync_field_shelf(self) -> None:
+        """Show the shelf on its Fields tab while a field node is selected or displayed in Model, and give the
+        shelf back to the workspace's own setting once none is (never saved as the workspace's choice)."""
+        if not hasattr(self, "shelf"):
+            return
+        ws = getattr(self, "workspace", "Layout")
+        want = ws in self.FIELD_SHELF_IN and self._field_node_in_focus() is not None
+        if want and not getattr(self, "_field_shelf", False):
+            self._field_shelf = True
+            self.shelf.set_tab("Fields")
+            self.shelf.show()
+            self.shelf.raise_()
+        elif not want and getattr(self, "_field_shelf", False):
+            self._field_shelf = False
+            self.shelf.setVisible(self._shelf_wanted(ws))
+            if ws in self.SHELF_TAB:
+                self.shelf.set_tab(self.SHELF_TAB[ws])
+
     def _on_graph_node(self, node_id) -> None:
         self.spreadsheet.show_node(node_id)
         self.anim_node = node_id if node_id in self.engine.scene.graph["nodes"] else None
@@ -1838,6 +1867,7 @@ class MainWindow(QMainWindow):
         is_object = node_id in nodes and nodes[node_id]["type"] in OBJECT_NODES
         had = self.selected_node
         self.selected_node = node_id if node_id in nodes and not is_object else None
+        self._sync_field_shelf()
         if had and not self.selected_node and not is_object:
             self._fill_props()
         if self.selected_node:
@@ -2628,6 +2658,10 @@ class MainWindow(QMainWindow):
             self.shape_view.pop(node, None)
         self._refresh_flags()
 
+    def reorder_shapes(self, boolean: str, order: list) -> None:
+        """The Shapes list's drag: the cutters wired into ``boolean``'s B input in this order (one undo step)."""
+        self.send_args("field_reorder", {"boolean": boolean, "order": list(order)})
+
     def set_live_fields(self, on: bool | None = None) -> None:
         """Live Field View (F4): trace the displayed field node on the GPU instead of showing its mesh (None
         flips it). Lit keeps the mesh for shadows and materials."""
@@ -2772,6 +2806,8 @@ class MainWindow(QMainWindow):
             self.shelf.setVisible(self._shelf_wanted(name))
             if name in self.SHELF_TAB:
                 self.shelf.set_tab(self.SHELF_TAB[name])
+            self._field_shelf = False
+            self._sync_field_shelf()
         if name == "Review":  # watching: the film look, looping in real time
             self.set_shading("lit")
             self.loop_btn.setChecked(True)
@@ -3674,6 +3710,7 @@ class MainWindow(QMainWindow):
             "lit": lambda: self.set_shading("lit"), "debug": lambda: self.set_shading("debug"),
             "frame": self.frame_all,
             **{k: (lambda k=k: self.set_cloth_tool(k)) for k in CT.TOOL_KEYS},
+            **{f"field_{k}": (lambda k=k: self.set_field_tool(k)) for k in FIELD_TOOL_ROWS},
         })  # fmt: skip
         self.shelf.hideRequested.connect(lambda: self.set_shelf_visible(False))
         self.shelf.floatToggled.connect(self.set_shelf_floating)
@@ -3921,6 +3958,12 @@ class MainWindow(QMainWindow):
             values = self._values_now(node_id, node["params"])
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
             self.params_layout.addWidget(panel)
+        if t.category == "field":  # F4: the shapes that went into it (view-only hide/solo, drag to reorder)
+            from . import shapes_panel
+
+            shapes = shapes_panel.build(self, node_id)
+            if shapes is not None:
+                self.params_layout.addWidget(shapes)
         self.params_layout.addStretch(1)
 
     def package_asset(self, nodes: list, name: str | None = None) -> None:
@@ -4085,6 +4128,7 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
                                                        if n.get("flags", {}).get("template") and k != disp) if m]
         self._refresh_handles()
+        self._sync_field_shelf()
         self.viewport.update()
 
     # -- viewport handles ------------------------------------------------------------------------------------
@@ -4223,24 +4267,8 @@ class MainWindow(QMainWindow):
         return getattr(v, "_handle_drag", None) is not None or getattr(v, "field_drag", None) is not None
 
     # -- field modeling tools (F4): Pull, Bevel, Slot, Loop Cut on the displayed field ---------------------
-    FIELD_TOOLS = {
-        "pull": ("Pull", "Drag up or down on a face to pull it out or push it in (Shift: fine). The shape that "
-                         "made it grows; its other side stays"),
-        "bevel": ("Bevel", "Drag away from an edge to round it (Shift: fine): a seam between two shapes, or a "
-                           "box's or cylinder's own edges"),
-        "slot": ("Slot", "Drag across a face to cut a slot along the stroke (width and depth in the Lens)"),
-        "loopcut": ("Loop Cut", "Drag along a box's face: it splits in two along the stroke, so each half "
-                                "pulls on its own"),
-        "draw": ("Draw Cut", "Drag a shape out on a face (box: corner to corner; circle and n-gon: centre to rim; "
-                             "lasso: draw round it). On release it cuts, joins, slices, insets or makes a part, as "
-                             "set in the tool's settings"),
-    }
-    FIELD_TOOLS["edgebevel"] = ("Bevel Edge", "Drag away from one straight edge to round just that edge (Shift: "
-                                              "fine); every other edge stays sharp")
-    FIELD_TOOLS["panel"] = ("Panel Line", "Drag along the surface to cut a panel line that follows the stroke (or "
-                                          "runs right round the part, in Loop mode)")
-    FIELD_TOOLS["plug"] = ("Plug", "Click a face to drop the chosen plug there (vent, bolt, rivet, hole, panel, "
-                                   "handle), lined up with the face; its parts stay ordinary nodes")
+    # the tools' (label, tip) rows; defined once in fields.tools (the shelf's Fields tab reads the same rows)
+    FIELD_TOOLS = {k: (label, tip) for k, (label, tip, _icon) in FIELD_TOOL_ROWS.items()}
     DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
 
     def set_plug_tool(self, plug: str, size: float | None = None) -> None:

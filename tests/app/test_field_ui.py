@@ -145,6 +145,47 @@ def test_hiding_and_soloing_shapes_changes_only_the_view(app, window):
     assert window.engine.field("cut").shapes() == ["hull", "port"]  # the scene never changed
 
 
+def test_the_shelf_shows_the_fields_tab_while_a_field_node_is_in_focus(app, window):
+    """Model: the shelf opens on its Fields tab while a field node is selected or displayed, each tile picks
+    that field tool, and the shelf goes back to the workspace's own setting once no field node is in focus."""
+    from orrunfx.app import shelf as SH
+
+    assert "Fields" in SH.TABS
+    window.set_workspace("Layout")
+    before = window.shelf_visible()
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    assert window.shelf_visible() and window.shelf.current_tab() == "Fields"
+    window.shelf.buttons["field_draw"].click()
+    assert window.viewport.tool == "field" and window.viewport.field_kind == "draw"
+    window.toggle_flag("cut", "display")  # nothing displayed now
+    wait(app, lambda: window.viewport.overlay_field is None)
+    assert window.shelf_visible() == before
+
+
+def test_the_lens_lists_a_field_nodes_shapes_with_hide_solo_and_reorder(app, window):
+    """The Lens's Shapes section: rows named by node, Hide/Solo toggles that change only the view, and a drag
+    that reorders the cutters wired into a Field Boolean's B input (one undo step)."""
+    from PySide6.QtWidgets import QToolButton
+
+    window.engine.create_node("field_sphere", "dimple", {"radius": 0.1, "center": [0.4, 0, 0.7]})
+    window.engine.connect("dimple", "field", "cut", "b")
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    window.pick_node("cut")
+    wait(app, lambda: getattr(window, "shape_list", None) is not None and window.shape_list.node == "cut")
+    sl = window.shape_list
+    assert sl.order() == ["hull", "port", "dimple"]
+    assert [sl.rows[n]["adds"] for n in sl.order()] == [True, False, False]
+    hide = sl.itemWidget(sl.item(1)).findChild(QToolButton, "shapeHide")
+    hide.setChecked(True)
+    wait(app, lambda: "port" not in window.viewport.overlay_field.field.shapes())
+    assert "port" in window.engine.field("cut").shapes()  # view only
+    window.set_shape_view("cut", hidden=set())
+    window.reorder_shapes("cut", ["dimple", "port"])
+    wait(app, lambda: [x["name"] for x in window.engine.field_shapes("cut")["shapes"]] == ["hull", "dimple", "port"])
+
+
 def test_the_draw_cut_tool_drags_a_box_out_and_cuts_it(app, window):
     """F4b: Draw Cut, box mode cut: drag corner to corner on the top face; the outline and its size show while
     dragging, and release cuts the pocket (one command)."""
