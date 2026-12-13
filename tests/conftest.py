@@ -154,4 +154,6 @@ def _private_asset_library(tmp_path_factory):
     if not os.environ.get("ORRUNFX_NODE_CACHE_DIR"):
         os.environ["ORRUNFX_NODE_CACHE_DIR"] = str(tmp_path_factory.mktemp("node-cache"))
     os.environ.setdefault("ORRUNFX_NODE_CACHE", "0")
+    if not os.environ.get("ORRUNFX_SPILL_DIR"):  # spill files are nameless, but keep them off the user's disk
+        os.environ["ORRUNFX_SPILL_DIR"] = str(tmp_path_factory.mktemp("spill"))
     yield

@@ -13,7 +13,7 @@ import os
 
 import numpy as np
 
-from . import rows
+from . import rows, spill
 
 try:
     if os.environ.get("ORRUNFX_NATIVE", "1") == "0":
@@ -65,7 +65,15 @@ def transform_points(p, m, pivot=(0.0, 0.0, 0.0), translate=(0.0, 0.0, 0.0), mas
             raise ValueError(f"mask has {mask.size} entries for {len(p)} points")
         if mask.all():
             mask = None
-    if (available() if use_native is None else use_native):
+    native_ = available() if use_native is None else use_native
+    if spill.would_spill(p.nbytes):  # the output goes to disk (core/spill.py): fill it span by span
+        out = spill.empty(p.shape, np.float64)
+        for s, e in rows.spans(len(p)):  # the Rust core is parallel inside a span; the twin per span
+            pm = None if mask is None else mask[s:e]
+            out[s:e] = (_core.transform_points(p[s:e], m.tolist(), pivot.tolist(), offset.tolist(), pm) if native_
+                        else _transform_np(p[s:e], m, pivot, offset, pm))
+        return out
+    if native_:
         return _core.transform_points(p, m.tolist(), pivot.tolist(), offset.tolist(), mask)
     if not rows.parallel(len(p)):
         return _transform_np(p, m, pivot, offset, mask)
@@ -156,6 +164,31 @@ def segment_reduce(values, owner, n_out: int, op: str, use_native: bool | None =
             out = np.full((n_out, v2.shape[1]), np.inf if op == "min" else -np.inf)
             (np.minimum if op == "min" else np.maximum).at(out, o, v2)
     return out.reshape(shape)
+
+
+def segment_reduce_into(out: np.ndarray, values, owner, op: str, use_native: bool | None = None) -> np.ndarray:
+    """Fold ``values`` into ``out`` (float64, (n_out,) or (n_out, k), contiguous) by owner with "sum", "min" or
+    "max", in element order. Calling it span after span gives the same bits as one ``segment_reduce`` over
+    everything when ``out`` starts at 0 (sum) or +inf / -inf (min / max). Returns ``out``."""
+    if op not in ("sum", "min", "max"):
+        raise ValueError(f"op must be sum, min or max, not {op!r}")
+    if out.dtype != np.float64 or not out.flags.c_contiguous or not out.flags.writeable:
+        raise ValueError("out must be a writable contiguous float64 array")
+    n_out = len(out)
+    o2 = out.reshape(n_out, -1)
+    vals = np.asarray(values, dtype=np.float64)
+    v2 = np.ascontiguousarray(vals.reshape(len(vals), -1))
+    if v2.shape[1] != o2.shape[1]:
+        raise ValueError("out and values differ in columns")
+    use = available() if use_native is None else use_native
+    o = _owners(owner, n_out, check=not use)
+    if len(v2) != len(o):
+        raise ValueError(f"{len(v2)} values for {len(o)} owners")
+    if use and hasattr(_core, "segment_reduce_into"):  # an older wheel lacks it: the twin gives the same bits
+        _core.segment_reduce_into(o2, v2, o, op)
+    else:  # ufunc.at adds / compares in element order, like the kernel (and bincount for sums)
+        {"sum": np.add, "min": np.minimum, "max": np.maximum}[op].at(o2, o, v2)
+    return out
 
 
 # -- chunks (the scale core: docs/NATIVE_CORE.md "Chunks") ------------------------------------------
@@ -403,8 +436,11 @@ def concat(arrays, use_native: bool | None = None) -> np.ndarray:
     use = available() if use_native is None else use_native
     if not use or not arrays or len({(a.dtype, a.shape[1:]) for a in arrays}) != 1 or arrays[0].dtype == object \
             or arrays[0].ndim == 0 or sum(a.nbytes for a in arrays) < CONCAT_MIN_BYTES:
+        if arrays and arrays[0].ndim and spill.would_spill(sum(a.nbytes for a in arrays)):
+            return np.concatenate(arrays, out=spill.empty((sum(len(a) for a in arrays),) + arrays[0].shape[1:],
+                                                          np.result_type(*arrays)))
         return np.concatenate(arrays)
-    out = np.empty((sum(len(a) for a in arrays),) + arrays[0].shape[1:], dtype=arrays[0].dtype)
+    out = spill.empty((sum(len(a) for a in arrays),) + arrays[0].shape[1:], dtype=arrays[0].dtype)
     _core.concat_bytes(_bytes_of(out), [_bytes_of(np.ascontiguousarray(a)) for a in arrays])
     return out
 
@@ -418,6 +454,6 @@ def concat_offset(arrays, offsets, use_native: bool | None = None) -> np.ndarray
     if not use or sum(a.nbytes for a in arrays) < CONCAT_MIN_BYTES:
         return np.concatenate([a + np.int64(o) for a, o in zip(arrays, offsets)]) if arrays \
             else np.zeros(0, dtype=np.int64)
-    out = np.empty(sum(len(a) for a in arrays), dtype=np.int64)
+    out = spill.empty(sum(len(a) for a in arrays), dtype=np.int64)
     _core.concat_offset_i64(out, arrays, offsets)
     return out

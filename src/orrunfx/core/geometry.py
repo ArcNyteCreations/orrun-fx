@@ -43,13 +43,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import native, rows
+from . import native, rows, spill
 
 CLASSES = ("point", "vertex", "prim", "detail")
 GROUP_CLASSES = ("point", "vertex", "prim")
 TYPES = ("float", "int", "string")
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 MAX_ELEMENTS = 50_000_000  # a guard against a typo asking for a billion points
+# nodes that write their output span by span into spill (core/spill.py), e.g. Scatter v2, may go up to Warp's
+# per-array cap: past RAM their arrays live on disk, and too much for RAM and disk fails cleanly there
+MAX_SPILL_ELEMENTS = 2**31 - 1
 CLASS_LABELS = {"point": "Points", "vertex": "Vertices", "prim": "Primitives", "detail": "Detail"}
 
 
@@ -110,7 +113,7 @@ class _CowDict(dict):
     def __getitem__(self, k):
         v = dict.__getitem__(self, k)
         if k in self._shared:  # taken, maybe to change it: this geometry's own copy from now on
-            v = v.copy()
+            v = spill.copy(v)  # on disk when RAM is short (core/spill.py); same bytes
             dict.__setitem__(self, k, v)
             self._shared.discard(k)
         return v
@@ -162,7 +165,7 @@ def _blank(type_: str, size: int, n: int, default=None) -> np.ndarray:
         a[:] = "" if default is None else str(default)
         return a
     shape = (n,) if size == 1 else (n, size)
-    a = np.zeros(shape, dtype=_dtype(type_))
+    a = spill.zeros(shape, dtype=_dtype(type_))
     if default is not None:
         a[...] = default
     return a
@@ -593,9 +596,10 @@ def _is_text(values) -> bool:
     return False
 
 
-def _check_size(n: int) -> None:
-    if n > MAX_ELEMENTS:
-        raise GeometryError(f"{n:,} elements is past the {MAX_ELEMENTS:,} limit")
+def _check_size(n: int, limit: int | None = None) -> None:
+    limit = MAX_ELEMENTS if limit is None else limit
+    if n > limit:
+        raise GeometryError(f"{n:,} elements is past the {limit:,} limit")
 
 
 _RANGE = re.compile(r"^(\d+)(?:-(\d+))?(?::(\d+))?$")

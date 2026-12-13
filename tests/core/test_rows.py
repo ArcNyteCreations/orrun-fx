@@ -13,6 +13,7 @@ from orrunfx.core import (
     geo_nodes,  # noqa: F401 - registers the geometry nodes
     native,
     rows,
+    spill,
 )
 from orrunfx.core import nodegraph as G
 from orrunfx.core.geometry import Geometry
@@ -89,6 +90,9 @@ def _big_geo(n: int = 10_007) -> Geometry:
     g.add_attrib("prim", "id", "int", 1)[:] = np.arange(g.count("prim"))
     g.set_group("point", "half", rng.random(n) < 0.5)
     g.set_group("prim", "some", rng.random(g.count("prim")) < 0.4)
+    g.add_attrib("detail", "d", "float", 3)[:] = (1.5, -2.0, 3.25)
+    g.attribs["point"]["k"] = rng.integers(-50, 50, n)
+    g.attribs["point"]["N"][5] = np.nan  # min / max: a NaN wins, then becomes 0
     return g
 
 
@@ -108,6 +112,14 @@ _CASES = [
     ("attribute_create", {"name": "pscale", "group": "half"}),
     ("blast", {"group": "half"}),
     ("blast", {"element": "prim", "group": "some", "keep": True}),
+    *[("attribute_promote", {"name": nm, "from": a, "to": b, "method": m, "keep": True})
+      for nm, a, b in (("N", "point", "prim"), ("k", "point", "prim"), ("id", "prim", "point"),
+                       ("N", "point", "detail"), ("id", "prim", "detail"))
+      for m in ("average", "sum", "min", "max", "first")],
+    ("attribute_promote", {"name": "name", "from": "point", "to": "prim", "method": "first"}),
+    ("attribute_promote", {"name": "name", "from": "point", "to": "detail", "method": "first"}),
+    ("attribute_promote", {"name": "d", "from": "detail", "to": "point"}),
+    ("attribute_promote", {"name": "d", "from": "detail", "to": "prim", "keep": True}),
 ]
 
 
@@ -149,6 +161,69 @@ def test_nodes_same_bits_with_threads(small_spans, case, use_native):
     threaded = _cook(*case, g)
     _same(one, serial_spans)
     _same(one, threaded)
+
+
+@pytest.mark.parametrize("case", _CASES[::3] + [c for c in _CASES if c[0] == "attribute_promote"][::4],
+                         ids=lambda c: f"{c[0]}-{'-'.join(map(str, c[1].values()))}")
+def test_nodes_same_bits_spilled_to_disk(small_spans, case):
+    """Every big array on disk (core/spill.py) holds the same bits as the one-piece RAM cook."""
+    g = _big_geo()
+    small_spans.setattr(rows, "MIN_ROWS", 10**9)
+    one = _cook(*case, g)
+    small_spans.setattr(rows, "MIN_ROWS", 2000)
+    small_spans.setenv("ORRUNFX_SPILL", "force")
+    small_spans.setenv("ORRUNFX_SPILL_MIN_MB", "0.001")
+    got = _cook(*case, g)
+    _same(one, got)
+    assert any(spill.is_spilled(got.read(c, k)) for c in ("point", "vertex", "prim") for k in got.attribs[c]) \
+        or case[0] in ("group_create", "blast")  # masks and subsets of small arrays may stay in RAM
+
+
+def test_prim_centres_same_bits(small_spans):
+    g = _big_geo()
+    g.add_prims([[0, 1, 2, 3, 4, 5, 6], [7], [8, 9]])  # mixed corner counts
+    ref_short = geo_nodes.prim_centres(g)
+    g.add_prims([list(range(100, 300))])  # one long curve: the span holding it takes the np.add.at path
+    vp = g.vertex_prim()
+    ref = np.zeros((g.count("prim"), 3))
+    np.add.at(ref, vp, g.P[g.vertex_point])
+    ref /= np.maximum(np.diff(g.prim_start), 1)[:, None]
+    got = geo_nodes.prim_centres(g)
+    assert got.tobytes() == ref.tobytes() and got[:-1].tobytes() == ref_short.tobytes()
+
+
+@pytest.mark.parametrize("use_native", [True, False])
+def test_segment_reduce_into_spans_same_bits(use_native):
+    if use_native and not native.available():
+        pytest.skip("compiled core not installed")
+    rng = np.random.default_rng(5)
+    v = rng.standard_normal((5000, 3)) * 1e6
+    o = rng.integers(0, 40, 5000)
+    for op in ("sum", "min", "max"):
+        ref = native.segment_reduce(v, o, 40, op, use_native=use_native)
+        out = np.full((40, 3), {"sum": 0.0, "min": np.inf, "max": -np.inf}[op])
+        for s, e in rows.spans(5000, 700):
+            native.segment_reduce_into(out, v[s:e], o[s:e], op, use_native=use_native)
+        assert out.tobytes() == ref.tobytes()
+
+
+def test_scatter_v2_does_not_depend_on_threads_or_spans(small_spans):
+    g = _big_geo()
+    nt = G.node_type("scatter", 2)
+    p = dict(nt.defaults, count=200_000, seed=4, group="some")
+    small_spans.setenv("ORRUNFX_ROW_WORKERS", "1")
+    small_spans.setattr(rows, "MIN_ROWS", 10**9)
+    ref = nt.cook(G.Ctx("s"), {"geometry": g}, p)["geometry"]
+    small_spans.setenv("ORRUNFX_ROW_WORKERS", "4")
+    small_spans.setattr(rows, "MIN_ROWS", 2000)
+    small_spans.setattr(rows, "SPAN", 3 * geo_nodes.SCATTER_BLOCK)
+    _same(ref, nt.cook(G.Ctx("s"), {"geometry": g}, p)["geometry"])
+    src = ref.read("point", "sourceprim")
+    assert ref.count("point") == 200_000 and g.select("prim", "some")[src].all()
+    assert np.allclose(np.linalg.norm(ref.read("point", "N"), axis=1), 1)
+    # every point lies on the plane of its source triangle's prim (prims here are triangles)
+    a, b, c = (g.P[g.vertex_point[g.prim_start[src] + k]] for k in range(3))
+    assert np.allclose(np.einsum("ij,ij->i", ref.P - a, np.cross(b - a, c - a)), 0, atol=1e-9)
 
 
 def test_twins_same_bits_with_threads(small_spans):
