@@ -123,3 +123,61 @@ def test_a_pinch_during_a_vbd_run_is_refused_plainly():
     with pytest.raises(CommandError, match="ZOZO only"):
         e.pinch("tunic", ["front@0.2,0.3", "front@0.3,0.3"])
     assert not e.scene.snaps
+
+
+def test_a_partial_rip_opens_only_its_stretch_and_frays_just_there():
+    e, g = gate()
+    n = len(g.seams)
+    gm0 = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+    out = e.rip_seam("tunic", 2, start=0.25, end=0.5)
+    g = e.scene.garments[0]
+    assert len(g.seams) == n and g.seams[2].open == [(0.25, 0.5)]
+    assert out["seams"][2]["open"] == [[0.25, 0.5]]
+    s = g.seams[2]
+    fa, fb = g.frays
+    assert (fa.start, fa.end) == (0.25, 0.5)
+    assert (fb.start, fb.end) == ((0.5, 0.75) if s.reverse else (0.25, 0.5))  # the same stretch, from b's side
+    gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+    assert len(gm.seam_pairs) < len(gm0.seam_pairs)  # some points unsewn
+    e.rip_seam("tunic", 2, start=0.4, end=0.7)  # overlapping stretches merge
+    assert e.scene.garments[0].seams[2].open == [(0.25, 0.7)]
+    e.rip_seam("tunic", 2, start=0.0, end=0.3)
+    e.rip_seam("tunic", 2, start=0.6, end=1.0)
+    assert len(e.scene.garments[0].seams) == n - 1  # open all along: the seam is gone
+    with pytest.raises(CommandError):
+        e.rip_seam("tunic", 0, start=0.6, end=0.2)
+
+
+def test_rip_range_centres_on_the_click():
+    e, g = gate()
+    gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+    s = g.seams[2]
+    pi = [p.name for p in g.panels].index(s.a)
+    ids = gm.panel_edges[pi][s.a_edge]
+    loc = {"panel": s.a, "edge": s.a_edge, "k": len(ids) // 2, "seam": 2}
+    lo, hi = CT.rip_range(g, gm, loc, 0.1)
+    assert 0.3 < (lo + hi) / 2 < 0.7 and hi > lo
+    assert CT.rip_range(g, gm, loc, 0.0) is None
+
+
+def test_place_hardware_from_a_field_rides_on_the_cloth_in_one_undo_step():
+    e, g = gate()
+    e.create_node("field_box", "plate", {"size": [0.05, 0.004, 0.04], "center": [0, 0, 1.0], "corner_radius": 0.002})
+    e.create_node("field_material", "badge", {"material": "aluminium"})
+    e.connect("plate", "field", "badge", "field")
+    n_att, n_obj = len(e.scene.attachments), len(e.scene.object_names())
+    out = e.place_hardware("tunic", "front@0.3,0.3", "badge", resolution=48)
+    assert out["name"] == "badge_1" and out["material"] == "aluminium"
+    hw = e.scene.find("badge_1")
+    gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+    from orrunfx.cloth.pattern import resolve_point
+
+    assert np.allclose(hw.position, gm.positions[resolve_point(gm, g.panels, "front@0.3,0.3")])
+    att = e.scene.attachments[-1]
+    assert (att.object, att.where, att.target) == ("tunic", "front@0.3,0.3", "badge_1")
+    e.undo()
+    assert len(e.scene.attachments) == n_att and len(e.scene.object_names()) == n_obj
+    with pytest.raises(CommandError):
+        e.place_hardware("tunic", "front@9,9", "badge")
+    with pytest.raises(CommandError):
+        e.place_hardware("tunic", "front@0.3,0.3", "nope")

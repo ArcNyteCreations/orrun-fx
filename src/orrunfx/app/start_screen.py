@@ -11,13 +11,20 @@ back). See docs/UI_DESIGN.md, phase U2.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
-import hashlib
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QRadialGradient
+from PySide6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -41,7 +48,7 @@ FOCUS = (("fx", "Effects", "Layout", None),
          ("all", "All of it", "Layout", None))  # fmt: skip
 MAX_RECENT = 6
 DOCS = "https://github.com/ToraEch/orrun-fx/blob/main/docs/"
-LEARN = (("Quick start", DOCS + "../README.md"), ("Using it from an AI agent (optional)", DOCS + "AGENTS.md"),
+LEARN = (("Quick start", DOCS + "../README.md"), ("AI agents (optional)", DOCS + "AGENTS.md"),
          ("Interface and shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
 
 
@@ -220,6 +227,7 @@ class StartScreen(QWidget):
         b.clicked.connect(lambda: self._pick(self.newScene.emit))
         col.addWidget(b)
         self.new_buttons["empty"] = b
+        self.first = b
         for key, label, desc in presets:
             b = self._item(label, "preset", "")
             b.setToolTip(desc)
@@ -377,10 +385,22 @@ class StartScreen(QWidget):
             super().mousePressEvent(e)
 
     def keyPressEvent(self, e):
+        from PySide6.QtWidgets import QAbstractButton
+
+        f = self.focusWidget()
         if e.key() == Qt.Key_Escape:
             self.close_screen()
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and isinstance(f, QAbstractButton):
+            f.click()  # Return acts on the focused item (Qt buttons only take Space by default)
+        elif e.key() in (Qt.Key_Down, Qt.Key_Up):
+            self.focusNextPrevChild(e.key() == Qt.Key_Down)
         else:
             super().keyPressEvent(e)
+
+    def focus_first(self) -> None:
+        """Keyboard users start on the first choice (Empty scene): Return opens it, Tab and arrows move on."""
+        if getattr(self, "first", None) is not None:
+            self.first.setFocus(Qt.TabFocusReason)
 
 
 STYLE = """
@@ -392,6 +412,7 @@ QPushButton#startItem, QPushButton#startPrimary {{
 QPushButton#startItem:hover {{ background: {hover}; }}
 QPushButton#startPrimary {{ background: {accent}; color: {hi}; }}
 QPushButton#startPrimary:hover {{ background: {accent_hover}; }}
+QPushButton#startPrimary:!focus {{ background: transparent; border: 1px solid {accent}; }}
 QToolButton#recentTile {{ border: 1px solid {border}; border-radius: 6px; padding: 4px; background: {panel}; }}
 QToolButton#recentTile:hover {{ border-color: {accent}; }}
 QPushButton#chip {{ padding: 6px 12px; border-radius: 14px; background: {raised}; border: none; }}
@@ -400,6 +421,8 @@ QPushButton#chip[pipeline="poly"] {{ color: {poly}; }}
 QPushButton#chip[pipeline="splat"] {{ color: {splat}; }}
 QPushButton#chip[pipeline="poly"]:checked, QPushButton#chip[pipeline="splat"]:checked {{ color: {hi}; }}
 QPushButton#link {{ border: none; background: transparent; color: {link}; padding: 0 2px; }}
+QPushButton#startItem:focus, QPushButton#startPrimary:focus, QPushButton#chip:focus, QPushButton#link:focus,
+QToolButton#recentTile:focus, QPushButton:focus {{ outline: none; border: 2px solid {focus}; }}
 """
 
 
@@ -407,7 +430,7 @@ def stylesheet(t: dict = TOKENS) -> str:
     return STYLE.format(bg=t["bg.card"], border=t["border.strong"], line=t["border"], faint=t["text.faint"],
                         hover=t["bg.hover"], accent=t["accent"], accent_hover="#5582c4", hi=t["text.hi"],
                         panel=t["bg.panel"], raised=t["bg.raised"], poly=t["pipe.poly"], splat=t["pipe.splat"],
-                        link=t["text.link"])  # fmt: skip
+                        link=t["text.link"], focus=t["text.hi"])  # fmt: skip
 
 
 __all__ = ["FOCUS", "Check", "StartScreen", "add_recent", "recent_scenes", "stylesheet"]

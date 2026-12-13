@@ -704,7 +704,7 @@ class PatternEditor(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor(TOKENS["node.back"]))
+        p.fillRect(self.rect(), _canvas_colour())
         self._draw_grid(p)
         g = self.current()
         if g is None:
@@ -717,6 +717,7 @@ class PatternEditor(QWidget):
                 self._draw_panel(p, g, panel)
             self._draw_seams(p, g)
             self._draw_fasteners(p, g)
+            self._draw_pins_and_tacks(p, g)
             if self.tool in ("points", "curve"):
                 for panel in g.panels:
                     self._draw_handles(p, panel)
@@ -937,6 +938,65 @@ class PatternEditor(QWidget):
             for a, b in zip(mid - half, mid + half, strict=True):
                 p.drawLine(self.to_screen(*a), self.to_screen(*b))
 
+    def pattern_points(self, g) -> dict:
+        """Where the garment's tacks and pins sit in the 2D window: {"tacks": [(a, b)], "pins": [(xy, path?)]},
+        pattern points plus each panel's window offset (refs that do not resolve are left out)."""
+        from ..cloth.pattern import resolve_point
+        from . import cloth_view as CV
+
+        out = {"tacks": [], "pins": []}
+        gm = CV.garment_mesh(g)
+        if gm is None:
+            return out
+        names = [q.name for q in g.panels]
+
+        def at(ref: str):
+            try:
+                v = resolve_point(gm, g.panels, ref)
+            except (ValueError, KeyError, IndexError):
+                return None
+            name = names[int(gm.vertex_panel[v])]
+            if name not in self._layouts:
+                return None
+            return np.asarray(gm.rest[v], float) + np.asarray(self._layouts[name], float)
+
+        for t in g.tacks:
+            a, b = at(t.a), at(t.b)
+            if a is not None and b is not None:
+                out["tacks"].append((a, b))
+        for a in getattr(self.scene, "attachments", None) or ():
+            if a.object == g.name and a.where not in ("start", "end"):
+                xy = at(a.where) if a.where.count(":") != 1 else None  # "panel:edge" (a whole edge) is drawn by its seam
+                if xy is not None:
+                    out["pins"].append((xy, bool(getattr(a, "path", None))))
+        return out
+
+    def _draw_pins_and_tacks(self, p: QPainter, g) -> None:
+        """Tacks as a dashed thread between their two points, pins as a ring with a dot (a drag: a ring with an
+        arrow notch), so what the 3D tools did shows on the flat pattern too."""
+        pts = self.pattern_points(g)
+        col = QColor(TOKENS["select"])
+        p.setBrush(Qt.NoBrush)
+        for a, b in pts["tacks"]:
+            qa, qb = self.to_screen(*a), self.to_screen(*b)
+            p.setPen(QPen(col, 1.4, Qt.DashLine))
+            p.drawLine(qa, qb)
+            p.setPen(QPen(col, 1.6))
+            for q in (qa, qb):
+                p.drawLine(QPointF(q.x() - 3, q.y() - 3), QPointF(q.x() + 3, q.y() + 3))
+                p.drawLine(QPointF(q.x() - 3, q.y() + 3), QPointF(q.x() + 3, q.y() - 3))
+        for xy, dragged in pts["pins"]:
+            q = self.to_screen(*xy)
+            p.setPen(QPen(token_colour("vp.outline", 220), 3.0))
+            p.drawEllipse(q, 5.0, 5.0)
+            p.setPen(QPen(col, 1.6))
+            p.drawEllipse(q, 5.0, 5.0)
+            p.setBrush(col)
+            p.drawEllipse(q, 1.6, 1.6)
+            p.setBrush(Qt.NoBrush)
+            if dragged:  # a drag: a short arrow out of the ring
+                p.drawLine(QPointF(q.x() + 5, q.y() - 5), QPointF(q.x() + 10, q.y() - 10))
+
     def _draw_fasteners(self, p: QPainter, g) -> None:
         from ..cloth.stitching import fastener_style
 
@@ -1074,3 +1134,10 @@ class PatternEditor(QWidget):
         p.drawLine(QPointF(x0 + px, y - 4), QPointF(x0 + px, y + 4))
         label = f"{metres * 100:g} cm" if metres < 1 else f"{metres:g} m"
         p.drawText(QPointF(x0 + px + 8, y + 4), label)
+
+
+def _canvas_colour():
+    """node.canvas as a QColor (it may carry alpha: the Stage drawers frost the shot behind it)."""
+    from .stage.glass import colour
+
+    return colour(TOKENS["node.canvas"])

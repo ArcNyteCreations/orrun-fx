@@ -271,6 +271,19 @@ def _validate_box(kind: str, values: dict) -> None:
         raise CommandError(f"hi {list(hi)} must be above lo {list(lo)} on every axis")
 
 
+def hardware_piece(hw, name: str, position=None):
+    """A scene Hardware piece from a field's ``fields.hardware`` result: the solver collides with the light copy,
+    renders take the fine mesh and its looks. ``position`` (world) puts its attach point there (default: where
+    the field model has it)."""
+    at = hw.attach if position is None else position
+    return Hardware(name=name, position=tuple(float(x) for x in at), shape="mesh",
+                    material=hw.material, points=tuple(map(tuple, hw.collision_points.tolist())),
+                    triangles=tuple(map(tuple, hw.collision_triangles.tolist())),
+                    looks=tuple(hw.looks), face_look=tuple(int(i) for i in hw.material_index),
+                    render_points=tuple(map(tuple, hw.points.tolist())),
+                    render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
+
+
 class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, CharacterCommands, VisionCommands,
              HealthCommands):
     """Holds one scene and, once built, its running simulation.
@@ -306,6 +319,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self._geo_lock = threading.Lock()
 
     # -- undo -----------------------------------------------------------------------
+    def undo_top(self):
+        """The newest undo step (an opaque token), or None: equal tokens mean the scene has not changed."""
+        return self._undo[-1] if self._undo else None
+
     def _checkpoint(self, label: str) -> None:
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
                            self._before if self._before is not None else _freeze(self.scene)))
@@ -1097,13 +1114,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             if name in set(self.scene.object_names()) | set(graph["nodes"]):
                 raise CommandError(f"{name!r} is already taken; give a name")
             self._checkpoint(f"hardware from {node}")
-            # the solver collides with the light copy; renders take the fine mesh and its looks
-            piece = Hardware(name=name, position=tuple(float(x) for x in hw.attach), shape="mesh",
-                                    material=hw.material, points=tuple(map(tuple, hw.collision_points.tolist())),
-                                    triangles=tuple(map(tuple, hw.collision_triangles.tolist())),
-                                    looks=tuple(hw.looks), face_look=tuple(int(i) for i in hw.material_index),
-                                    render_points=tuple(map(tuple, hw.points.tolist())),
-                                    render_triangles=tuple(map(tuple, hw.triangles.tolist())))
+            piece = hardware_piece(hw, name)
             try:
                 _check_materials(piece)
             except ValueError as e:

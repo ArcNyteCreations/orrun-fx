@@ -449,7 +449,7 @@ class NodeView(QGraphicsView):
 
     # -- drawing ---------------------------------------------------------------------------------
     def drawBackground(self, p: QPainter, rect: QRectF) -> None:
-        p.fillRect(rect, QColor(TOKENS["node.back"]))
+        p.fillRect(rect, _canvas_colour())
         step = GRID
         p.setPen(QPen(QColor(TOKENS["node.grid"]), 2))
         x0, y0 = int(rect.left()) - int(rect.left()) % step, int(rect.top()) - int(rect.top()) % step
@@ -592,3 +592,10 @@ class NodeView(QGraphicsView):
                 a.setToolTip(t.get("help", ""))
         m.setToolTipsVisible(True)
         return m
+
+
+def _canvas_colour():
+    """node.canvas as a QColor (it may carry alpha: the Stage drawers frost the shot behind it)."""
+    from .stage.glass import colour
+
+    return colour(TOKENS["node.canvas"])

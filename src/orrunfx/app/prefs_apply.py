@@ -153,6 +153,7 @@ class Link:
         from . import theme as T
 
         T.set_tokens(T.FACTORY)  # the theme is per window here; the next window applies its own preferences
+        T.THEME["name"] = "classic"
         if self._tooltip_filter is not None:
             from PySide6.QtWidgets import QApplication
 
@@ -165,8 +166,11 @@ class Link:
     def _theme(self, _v=None) -> None:
         from . import theme as T
 
-        t = T.build_tokens(self.prefs.get("theme.preset"), self.prefs.get("theme.colours"),
-                           self.prefs.get("interface.scale"))
+        preset = self.prefs.get("theme.preset")
+        if preset == "classic" and getattr(self.w, "layout_mode", "classic") == "stage":
+            preset = "stage"  # the Stage layout wears its own token set unless another preset is picked
+        t = T.build_tokens(preset, self.prefs.get("theme.colours"), self.prefs.get("interface.scale"))
+        T.THEME["name"] = preset
         if T.set_tokens(t) or not self._starting:
             T.refresh_app_theme()
             self.w.setStyleSheet(T.stylesheet())

@@ -84,6 +84,7 @@ class HairSolver:
             s = self.solvers[h.name]
             fibres, body = self._grooms[h.name]
             self.solvers[h.name] = type(s)(fibres, s.p, body=body, device=self.device)
+            self.solvers[h.name].cloth = s.cloth
         self._calls = 0
         self._acc = 0.0
 
@@ -91,6 +92,16 @@ class HairSolver:
     def set_velocity_field(self, source: str, field) -> None:
         """Feel a gas solver's moving air (coupling rule mode "field")."""
         self._field = field
+
+    def set_surface(self, source: str, surface) -> None:
+        """A cloth solver's garments as one mesh (``surface()``: points, velocities, triangles, thickness): the
+        fibres stay on their side of it and slide under it (coupling rule cloth -> hair, one_way)."""
+        from ..hair.cloth_contact import ClothContact
+
+        for s in self.solvers.values():
+            if s.cloth is None:
+                s.cloth = ClothContact(self.device)
+            s.cloth.set_surface(*surface)
 
     def graph_safe(self) -> bool:
         return False  # steps on some handovers only (host-side counting)
@@ -121,6 +132,7 @@ class HairSolver:
             P = s.points()
             tip = P[:, -1] - P[:, 0]
             out[name] = {"fibres": int(s.S), "points": int(s.S * s.n), "air": self._field is not None,
+                         "cloth_pushes": s.cloth.hits if s.cloth is not None else 0,
                          "tip_offset": np.round(tip.mean(0), 5).tolist(),
                          "max_speed": float(np.linalg.norm(s.velocities(), axis=2).max(initial=0.0))}
         return {"objects": out}

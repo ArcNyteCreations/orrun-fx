@@ -6,8 +6,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .theme import TOKENS
 
@@ -68,6 +78,7 @@ class CommandPalette(QFrame):
     def __init__(self, parent: QWidget, entries: Callable[[], list[Entry]]):
         super().__init__(parent)
         self.setObjectName("palettePopup")
+        self.backdrop = None  # Stage: the blurred shot this box is frosted over (glass.Backdrop)
         self.entries = entries
         self._shown: list[Entry] = []
         lay = QVBoxLayout(self)
@@ -88,6 +99,22 @@ class CommandPalette(QFrame):
         self.empty.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.empty)
         self.hide()
+
+    def set_glass(self, backdrop) -> None:
+        """Stage: paint as frosted glass over the shot (None: the plain Classic box)."""
+        self.backdrop = backdrop
+        self.setAttribute(Qt.WA_TranslucentBackground, backdrop is not None)
+        self.update()
+
+    def paintEvent(self, e) -> None:
+        if self.backdrop is None:
+            super().paintEvent(e)
+            return
+        from .stage.glass import paint_glass
+
+        p = QPainter(self)
+        paint_glass(p, QRectF(self.rect()), "drawer", True, None, True, self.backdrop.region(self))
+        p.end()
 
     def open(self) -> None:
         p = self.parentWidget()
