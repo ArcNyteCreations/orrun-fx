@@ -466,7 +466,8 @@ ACT_PARAMS = ("raise", "curl", "curl_direction")  # hair_sim v2: may change over
 
 
 def _upgrade_sim_v1(p: dict) -> dict:
-    return {**p, "raise": 0.0, "curl": 0.0, "curl_direction": 0.0}
+    return {**p, "raise": 0.0, "curl": 0.0, "curl_direction": 0.0, "hair_friction": 0.0, "hair_volume": 0.0,
+            "hair_squash": 0.25}
 
 
 def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
@@ -504,6 +505,11 @@ def _sim_cook(ctx, inputs, p, v2: bool):
                          damping=float(p["damping"]), hold=float(p["hold"]), substeps=int(p["substeps"]),
                          iterations=int(p["iterations"]), friction=float(p["friction"]),
                          youngs_scale=float(p["stiffness"]))
+    if v2 and "hair_friction" in p:
+        from .contact import ContactParams
+
+        params.hair_contact = ContactParams(friction=float(p["hair_friction"]), volume=float(p["hair_volume"]),
+                                            squash=float(p["hair_squash"]))
     act = tuple(float(p[k]) for k in ACT_PARAMS) if v2 else ()
     key = (tuple(sorted((k, str(v)) for k, v in p.items() if not (v2 and k in ACT_PARAMS))), _fingerprint(fib),
            _fingerprint(body))
@@ -581,10 +587,18 @@ def _sim_cook(ctx, inputs, p, v2: bool):
               "curl": ParamSpec("Curl", "1/m", -1000.0, 1000.0, 0.0, 50.0, 0.5,
                                 help="Curvature the fibres curl to along their length (tendrils); 10 = a 10 cm circle"),
               "curl_direction": ParamSpec("Curl direction", "°", -360.0, 360.0, -180.0, 180.0, 5.0,
-                                          help="Which way to curl, about the root: 0 away from the skin, 180 toward it")},
+                                          help="Which way to curl, about the root: 0 away from the skin, 180 toward it"),
+              "hair_friction": ParamSpec("Hair friction", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+                                         help="Fibres touching fibres drag each other along: clumps and manes move "
+                                              "as a mass (0 = off)"),
+              "hair_volume": ParamSpec("Hair volume", "1/s²", 0.0, 1e6, 0.0, 5000.0, 50.0, 0,
+                                       help="How hard packed fibres push apart, so hair keeps its body (0 = off)"),
+              "hair_squash": ParamSpec("Hair squash", "", 0.0, 10.0, 0.0, 1.0, 0.05, 2,
+                                       help="How much denser than groomed hair may pack before it pushes back")},
       defaults={"start": 0, "hold": 1.0, "stiffness": 1.0, "damping": 1.0, "drag": 2.0, "wind": (0.0, 0.0, 0.0),
                 "gravity": (0.0, 0.0, -9.81), "friction": 0.3, "substeps": 8, "iterations": 4, "voxel": 0.0,
-                "raise": 0.0, "curl": 0.0, "curl_direction": 0.0})
+                "raise": 0.0, "curl": 0.0, "curl_direction": 0.0, "hair_friction": 0.0, "hair_volume": 0.0,
+                "hair_squash": 0.25})
 def _hair_sim_v2(ctx, inputs, p):
     """Simulates guide fibres from the start frame on: they bend like their material, hold their groom,
     never stretch, and rest on and slide over the body (wired into "body"; it may move, and its rigid
