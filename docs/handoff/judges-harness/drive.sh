@@ -8,13 +8,13 @@ DIR=/tmp/judges/d$N; mkdir -p $DIR/shots
 case $CMD in
   start)
     Xvfb :$N -screen 0 1920x1080x24 >/dev/null 2>&1 & sleep 1.5
-    cd /home/user/orrun-fx
+    cd /home/user/orrun-fx; [ -f /home/user/venv-fx/bin/activate ] && . /home/user/venv-fx/bin/activate
     # judges look at form in Solid MatCap Clay with cavity and outline (Tora, Dec 12), where the build has it
     SHADE=""; grep -q -- '"--shading"' src/orrunfx/app/__main__.py && SHADE="--shading ${JUDGE_SHADING:-matcap:Clay}"
     # Stage vs Classic (S7 gate): `start stage|classic` or JUDGE_LAYOUT, where the build has --layout
     LAYOUT=""; L="${1:-$JUDGE_LAYOUT}"; [ -n "$L" ] && grep -q -- '"--layout"' src/orrunfx/app/__main__.py && LAYOUT="--layout $L"
-    XDG_CONFIG_HOME=$DIR/config HOME=$DIR/home WARP_CACHE_PATH=/tmp/judges/warp-cache QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ORRUNFX_MSAA=0 ORRUNFX_SUPERSAMPLE=0 \
-      AG="--no-agents"; [ -n "$JUDGE_TEXT" ] && AG=""  # text-first judges read the screen through the live link (dump_ui)
+    export XDG_CONFIG_HOME=$DIR/config HOME=$DIR/home WARP_CACHE_PATH=/tmp/judges/warp-cache QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 ORRUNFX_MSAA=0 ORRUNFX_SUPERSAMPLE=0
+    AG="--no-agents"; [ -n "$JUDGE_TEXT" ] && AG=""  # text-first judges read the screen through the live link (dump_ui)
     nohup python -m orrunfx.app $AG $SHADE $LAYOUT > $DIR/app.log 2>&1 &
     echo $! > $DIR/app.pid
     for i in $(seq 1 60); do sleep 1; xdotool search --onlyvisible --name "orrun" >/dev/null 2>&1 && break; done
