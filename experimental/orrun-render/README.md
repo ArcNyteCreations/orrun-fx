@@ -265,6 +265,10 @@ then full paths.
   0.11 / 0.105 at frame 8, then within 0.002 of plain (0.035 / 0.036 at 128). Cornell 0.38 / 0.19 at
   frame 1, 0.18 / 0.15 at 8, 0.094 / 0.094 at 128. Brightness at 128 frames within 0.3% of the
   reference.
+- **Blend on the GPU (4090 bench of PR 243):** with the cache the still view was still 3.5x slower to
+  FLIP 0.05 than plain (skin 21 s vs 6 s). The frames were not slower: each one read back two 1080p
+  buffers (once more inside render_unbiased) and blended them in numpy. Now one kernel blends on the
+  device and the frame reads back one image, like plain rendering.
 - **Weight 2, not 8 (4090 bench):** with 8 the still skin view took 9.9 s to reach FLIP 0.05 (plain
   4.8 s), partly because the full-path kernel compiled inside the timing (now warmed up first). On
   CPU, weight 2 is at or below plain path tracing at every frame (skin frame 8: 0.091 vs 0.114).

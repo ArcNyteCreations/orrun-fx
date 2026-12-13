@@ -22,6 +22,9 @@ from ..core.validate import MAX_STEP_FRAMES
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
 
 
+REPORTS = ("bake",)  # commands whose progress the window shows (progress.report from the engine)
+
+
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
 PREVIEW_AFTER = {"new_scene", "load_scene", "create_object", "delete_object", "set_param", "undo", "redo",
                  "translate_object", *PATTERN_COMMANDS}
@@ -39,6 +42,7 @@ class SimWorker(QObject):
     # the sim process died at frame (first) and play carries on from frame (second, -1 when it could not
     # restart); the third is a file with the process's last log lines. The app itself is fine.
     simCrashed = Signal(int, int, str)
+    progressed = Signal(str, int, int, str)  # the artist's long command (bake): name, done, total, message
 
     def __init__(self, engine: Engine, sim_process: bool | None = None):
         super().__init__()
@@ -180,8 +184,15 @@ class SimWorker(QObject):
             return result
         # frames a command steps on its own (contact_sheet) play in the viewport like a cook
         self.engine.frame_hook = lambda: self.frameReady.emit(snapshot(self.engine))
+        report = None
+        if name in REPORTS and progress.current() is None:  # the artist's long command says how far it is
+            report = progress.reporting(lambda d, t, m: self.progressed.emit(name, d, t, m))
         try:
-            result = getattr(self.engine, name)(**args)
+            if report is not None:
+                with report:
+                    result = getattr(self.engine, name)(**args)
+            else:
+                result = getattr(self.engine, name)(**args)
         finally:
             self.engine.frame_hook = None
         if self.engine.sim is not None and (name in ("build", "reset") or LIVE.get(name, lambda a: False)(args)):

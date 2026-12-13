@@ -89,9 +89,10 @@ Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
 `hair/solver.py`, Fibre Solver node version 3 (versions 1 and 2 never sleep, so old scenes replay as saved).
 Sleep is per fibre, inside the one-thread-per-fibre kernel: a fibre whose points have all moved slower
 than 1 mm/s for 0.5 s stops and returns at once on later substeps. It wakes when its root moves or turns,
-when the body moves, or when gravity, the wind or the air drag changes. Nothing sleeps with hair-hair contact on (a
-neighbour can push a sleeper through the grid), with cloth over the hair, or with a gas wind field driving the fibres (it changes per
-point; waking on it is later work, as are sleeping clumps).
+when the body moves, or when gravity, the wind or the air drag changes. Sleepers also wake when the gas wind at any of their points changes by more than 5 cm/s (checked in the
+kernel against the wind they fell asleep in), and when hair touching hair or cloth over the hair sets any of
+their points moving (a small kernel after those passes). Nothing sleeps while fibres singe (heat changes
+their rest shape).
 
 Gate (CPU, 20k resting guides): 387 ms a frame before, 1.2 ms asleep. Results match exactly until the
 first fibre sleeps.
@@ -233,9 +234,43 @@ before. In view, a region runs as it would alone (village A matches a run withou
 Gate (CPU, `tests/solvers/test_activity.py`): two villages 100 m apart, falling boxes in each and a fire in
 village B; the camera on village A. **466 ms a frame with every region running, 36 ms with B frozen.**
 
-Next: `proxy` and `catch_up` (gas at 2x voxels off screen; settling caught up in big steps), SPH chunks,
-cloth/hair/characters as regions, the viewport feeding its views (Stage UI), and dormant chunks leaving VRAM
-with the compiled core's streaming store.
+### Policies and more regions (Dec 13, second step)
+
+`Simulation.set_views(views, policies={"gas": "proxy", "fluid": "catch_up"})` picks a policy per solver
+(`Activity.policies`; they stay until changed, `always=` is per call). A solver lists what it can do in
+`offscreen_policies`; anything else falls back to `freeze`, which stays the default everywhere until the
+proxies are judged against full runs on real shots.
+
+| Solver | Regions | Policies |
+| --- | --- | --- |
+| rigid | busy islands | freeze |
+| gas | one per domain | freeze, catch_up, proxy |
+| SPH liquid | one per tank (particle chunks come with the compiled core's store) | freeze, catch_up |
+| VBD cloth | one per garment or strap (none while sewing) | freeze |
+| hair | one per hair object | freeze, catch_up |
+| characters | one per character | freeze, catch_up |
+
+- **catch_up**: frozen the same way, the missed time is counted between frames (a replayed frame graph runs
+  no Python), and once relevant the solver runs it at its own stable step, at most `catch_up_frames` (4)
+  missed frames per shown frame, between frames, with colliders and sources as they are now. The liquid
+  drops the reaction pushes of caught-up time (the bodies did not step through it). `stats()["activity"]`
+  shows `catching_up` seconds. Not "big steps", as first planned: every solver here has a stability limit.
+- **proxy (gas)**: the same grid with few big steps: up to 4 voxels a step (`PROXY_CFL`; the tile margin is a
+  whole tile, so nothing leaves the active tiles), and a slow plume steps only every 2 to 4 frames with their
+  time added up (`PROXY_STRIDE`). The fire keeps its clock and roughly its heat; on CPU a proxy frame costs
+  well under a full one. A coarse grid with upres on return (less memory) waits for the streaming store.
+- **characters, freeze**: the flesh stops; once relevant it jumps to the pose of now and settles in one frame
+  (as at frame 0), a look-ahead before it is seen. catch_up runs the missed flesh frames instead.
+- **cloth**: a frozen piece's vertices are inactive (like sleep) with its velocity kept aside; frozen pieces
+  never count as still, so they never fall asleep while frozen.
+- A solver whose frame changes (the liquid freezes or thaws) makes the scheduler record its frame graph again.
+
+Tests: `tests/solvers/test_activity_policies.py` (each policy and region kind, fall-back, no views = no
+change).
+
+Next: the viewport feeding its views (Stage UI, off-by-default "Simulate only what's in view (preview)"),
+ZOZO frame skip, SPH particle chunks and a liquid proxy, and dormant chunks leaving VRAM with the compiled
+core's streaming store.
 
 ## Order of work
 

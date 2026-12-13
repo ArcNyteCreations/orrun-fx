@@ -236,3 +236,145 @@ def lod_cluster(points, radius, first, use_native: bool | None = None):
     reach = np.sqrt(d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2]) + r.astype(np.float64)
     rad = np.nextafter(np.maximum.reduceat(reach, f).astype(np.float32), np.float32(np.inf))
     return c, rad, cnt.astype(np.int64)
+
+
+# -- compact splats (docs/NATIVE_CORE.md "Compact splats") -------------------------------------------------
+# One 20-byte record per splat; positions are stored beside it (float32, or uint16 steps of the chunk's box).
+SPLAT_RECORD = np.dtype([("rot", "<u4"), ("log_scale", "<f2", (3,)), ("albedo", "<f2", (3,)),
+                         ("material", "<u2"), ("opacity", "u1"), ("flags", "u1")])
+_SQRT2 = float(np.sqrt(2.0))
+_ROT_HALF = 511.5  # 10 bits per component: (c * sqrt2 + 1) * 511.5 in 0..1023
+_EXP_TABLE: np.ndarray | None = None
+
+
+def _exp_table() -> np.ndarray:
+    """exp of every float16 value, indexed by its bits (float32): decoding a log scale is a lookup."""
+    global _EXP_TABLE
+    if _EXP_TABLE is None:
+        h = np.arange(65536, dtype=np.uint16).view(np.float16).astype(np.float64)
+        with np.errstate(over="ignore", invalid="ignore"):
+            _EXP_TABLE = np.exp(h).astype(np.float32)
+    return _EXP_TABLE
+
+
+def _rows(a, cols: int, n: int, what: str, dtype) -> np.ndarray:
+    a = np.ascontiguousarray(a, dtype=dtype)
+    if a.shape != (n, cols):
+        raise ValueError(f"{what} must be ({n}, {cols}), not {a.shape}")
+    return a
+
+
+def _pack_rot_np(r: np.ndarray) -> np.ndarray:
+    q = r.astype(np.float64)
+    norm = np.sqrt(((q[:, 0] * q[:, 0] + q[:, 1] * q[:, 1]) + q[:, 2] * q[:, 2]) + q[:, 3] * q[:, 3])
+    u = q / norm[:, None]
+    big = np.argmax(np.abs(u), axis=1)  # first largest, like the kernel
+    rows = np.arange(len(u))
+    u = np.where((u[rows, big] < 0)[:, None], -u, u)
+    others = np.array([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]])[big]
+    c = np.take_along_axis(u, others, axis=1)
+    v = np.clip(np.rint((c * _SQRT2 + 1.0) * _ROT_HALF), 0.0, 1023.0).astype(np.uint32)
+    return (big.astype(np.uint32) << np.uint32(30)) | (v[:, 0] << np.uint32(20)) | (v[:, 1] << np.uint32(10)) | v[:, 2]
+
+
+def _unpack_rot_np(bits: np.ndarray) -> np.ndarray:
+    big = (bits >> np.uint32(30)).astype(np.int64)
+    c = np.stack([((bits >> np.uint32(s)) & np.uint32(0x3FF)).astype(np.float64) for s in (20, 10, 0)], axis=1)
+    c = (c / _ROT_HALF - 1.0) / _SQRT2
+    rest = 1.0 - ((c[:, 0] * c[:, 0] + c[:, 1] * c[:, 1]) + c[:, 2] * c[:, 2])
+    u = np.empty((len(bits), 4))
+    others = np.array([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]])[big]
+    rows = np.arange(len(bits))
+    u[rows, big] = np.sqrt(np.maximum(rest, 0.0))
+    np.put_along_axis(u, others, c, axis=1)
+    norm = np.sqrt(((u[:, 0] * u[:, 0] + u[:, 1] * u[:, 1]) + u[:, 2] * u[:, 2]) + u[:, 3] * u[:, 3])
+    return (u / norm[:, None]).astype(np.float32)
+
+
+def pack_splats(scale, rot, albedo, opacity, material=None, flags=None, use_native: bool | None = None) -> np.ndarray:
+    """(n,) SPLAT_RECORD array: rotation (wxyz, any length) as smallest-three 32 bits, scales (standard
+    deviations, >= 0) as float16 log (0 stays exactly 0), albedo float16, opacity uint8 of 0..1 (clamped),
+    material uint16 and a flags byte as given."""
+    o = np.ascontiguousarray(opacity, dtype=np.float32).ravel()
+    n = len(o)
+    s = _rows(scale, 3, n, "scale", np.float32)
+    r = _rows(rot, 4, n, "rot", np.float32)
+    a = _rows(albedo, 3, n, "albedo", np.float32)
+    m = np.zeros(n, np.uint16) if material is None else np.asarray(material)
+    if m.shape != (n,) or m.dtype.kind not in "iub" or (len(m) and (m.min() < 0 or m.max() > 65535)):
+        raise ValueError("material must be one index 0..65535 per splat")
+    m = np.ascontiguousarray(m, dtype=np.uint16)
+    f = np.zeros(n, np.uint8) if flags is None else np.ascontiguousarray(flags, dtype=np.uint8)
+    if f.shape != (n,):
+        raise ValueError("one flags byte per splat")
+    if (available() if use_native is None else use_native):
+        return _core.pack_splats(s, r, a, o, m, f).view(SPLAT_RECORD)
+    bad = ((~np.isfinite(s)) | (s < 0)).any(axis=1) | (~np.isfinite(r)).any(axis=1) | (r == 0).all(axis=1) \
+        | (~np.isfinite(a)).any(axis=1) | ~np.isfinite(o)
+    if bad.any():
+        raise ValueError(f"splat {int(np.argmax(bad))}: scales must be finite and >= 0, rotations finite and not "
+                         "zero, albedo and opacity finite")
+    out = np.empty(n, SPLAT_RECORD)
+    out["rot"] = _pack_rot_np(r)
+    with np.errstate(divide="ignore"):
+        out["log_scale"] = np.log(s.astype(np.float64)).astype(np.float16)
+    with np.errstate(over="ignore"):  # beyond 65504 is inf, as in the kernel
+        out["albedo"] = a.astype(np.float64).astype(np.float16)
+    out["material"] = m
+    out["opacity"] = np.rint(np.clip(o.astype(np.float64), 0.0, 1.0) * 255.0).astype(np.uint8)
+    out["flags"] = f
+    return out
+
+
+def unpack_splats(records, use_native: bool | None = None) -> dict:
+    """pack_splats() back: scale, rot (unit wxyz), albedo, opacity (float32), material (uint16), flags."""
+    rec = np.ascontiguousarray(records)
+    if rec.dtype != SPLAT_RECORD:
+        raise ValueError("records must be SPLAT_RECORD")
+    if (available() if use_native is None else use_native):
+        s, r, a, o, m, f = _core.unpack_splats(rec.view(np.uint8).ravel(), _exp_table())
+        return {"scale": s, "rot": r, "albedo": a, "opacity": o, "material": m, "flags": f}
+    return {
+        "scale": _exp_table()[rec["log_scale"].view(np.uint16)],
+        "rot": _unpack_rot_np(rec["rot"]),
+        "albedo": rec["albedo"].astype(np.float32),
+        "opacity": rec["opacity"].astype(np.float32) / np.float32(255),
+        "material": rec["material"].copy(),
+        "flags": rec["flags"].copy(),
+    }
+
+
+def _chunk_boxes(n: int, lo, hi, chunk: int):
+    if chunk < 1:
+        raise ValueError("chunk must be at least 1")
+    k = -(-n // chunk)
+    return _rows(lo, 3, k, "lo", np.float32), _rows(hi, 3, k, "hi", np.float32), k
+
+
+def quantize_chunks(points, lo, hi, chunk: int, use_native: bool | None = None) -> np.ndarray:
+    """(n, 3) uint16: each position in steps of its chunk's box (rows c*chunk.. are chunk c), the encoding of
+    lod.quantize: rint((p - lo) / max(hi - lo, 1e-9) * 65535), clamped."""
+    p = _points3(points)
+    lo, hi, _ = _chunk_boxes(len(p), lo, hi, chunk)
+    if (available() if use_native is None else use_native):
+        return _core.quantize_chunks(p, lo, hi, int(chunk))
+    if not np.isfinite(p).all():
+        raise ValueError("positions must be finite")
+    c = np.arange(len(p)) // chunk
+    lo64 = lo.astype(np.float64)[c]
+    ext = np.maximum(hi.astype(np.float64)[c] - lo64, 1e-9)
+    return np.clip(np.rint((p.astype(np.float64) - lo64) / ext * 65535.0), 0, 65535).astype(np.uint16)
+
+
+def dequantize_chunks(q, lo, hi, chunk: int, use_native: bool | None = None) -> np.ndarray:
+    """quantize_chunks() back to (n, 3) float32: lo + q * (hi - lo) / 65535."""
+    q = np.asarray(q)
+    if q.dtype != np.uint16 or q.ndim != 2 or q.shape[1] != 3:
+        raise ValueError("q must be (n, 3) uint16")
+    q = np.ascontiguousarray(q)
+    lo, hi, _ = _chunk_boxes(len(q), lo, hi, chunk)
+    if (available() if use_native is None else use_native):
+        return _core.dequantize_chunks(q, lo, hi, int(chunk))
+    c = np.arange(len(q)) // chunk
+    lo64 = lo.astype(np.float64)[c]
+    return (lo64 + q * (hi.astype(np.float64)[c] - lo64) / 65535.0).astype(np.float32)

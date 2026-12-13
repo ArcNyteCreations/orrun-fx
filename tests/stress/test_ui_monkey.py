@@ -79,6 +79,10 @@ def settle(app, w, timeout=600):
     while w.busy or w.pending:
         if time.time() >= end:
             activity = [w.log.item(i).text() for i in range(max(0, w.log.count() - 15), w.log.count())]
+            import faulthandler
+            import sys
+
+            faulthandler.dump_traceback(file=sys.stderr, all_threads=True)  # where the worker thread is stuck
             pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered; "
                         f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
         app.processEvents()
@@ -378,8 +382,22 @@ def a_window(r, w):
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_pick",
-                   "stage"])
-    if op == "resize":
+                   "stage", "bake", "grab", "tab_menu"])
+    if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
+        w.grab_selected()
+        if w.viewport._grabbing:
+            w.viewport.end_grab(keep=r.random() < 0.5)
+    elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
+        m = w.node_view.add_menu()
+        m.search.setText(r.choice(["rigid", "box", "sol", "zzz", ""]))
+        if r.random() < 0.3:
+            m.search.returnPressed.emit()
+        m.deleteLater()
+    elif op == "bake":  # Bake (a separate process); short, so the run stays quick; a second press is refused
+        w.bake(end=r.randint(1, 3))
+        if r.random() < 0.3:
+            w.bake_btn.click()
+    elif op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
         w.set_workspace(r.choice(list(WORKSPACE_DOCKS)))
@@ -800,6 +818,32 @@ def a_handles(r, w):
                          else {"by": r.uniform(-90, 90)}, r.random() < 0.5)
 
 
+def a_pose(r, w):
+    """Pose a character on its body: Pose tool, drag a joint, key, rest, mirror (the A6 control rig)."""
+    chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
+    if not chars:
+        return
+    w.selected = w.viewport.selected = r.choice(chars)
+    w._fill_props()
+    w.rig.set_on(r.random() < 0.85)
+    g = next((g for g in w.viewport.handles if getattr(g, "rig", False)), None)
+    if g is None:
+        return
+    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "cancel"])
+    parts = [p for p in w.rig.controls if p in w.rig.positions]
+    if op in ("drag", "look") and parts:
+        part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
+        g.hot = part
+        for i in range(r.randint(1, 4)):
+            w._on_handle(g, part, {"by": [r.uniform(-0.4, 0.4) for _ in range(3)]}, i == 3)
+        if w.rig.dragging:
+            w._on_handle(g, part, {"by": [0.0, 0.0, 0.0]}, r.random() < 0.7) if r.random() < 0.5 else w._cancel_handle(g)
+    elif op == "cancel":
+        w._cancel_handle(g)
+    else:
+        {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror}[op]()
+
+
 def a_metal_sheet(r, w):
     """Add a metal sheet (the "metal" solver), or select and delete one."""
     sheets = [m.name for m in w.engine.scene.metal_sheets]
@@ -856,7 +900,7 @@ ACTIONS = [
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1),
 ]  # fmt: skip
 

@@ -470,6 +470,8 @@ def padded_radius(cols: BoxColliders, r: float) -> np.ndarray:
 
 
 class SPHFluidSolver:
+    offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
+
     def __init__(self, name: str = "fluid", substeps: int = 48, stiffness_c: float = 5.0, alpha: float = 0.1):
         self.name = name
         self.alpha = alpha
@@ -605,8 +607,63 @@ class SPHFluidSolver:
         self._reactions = {k: (f, t, 0) for k, (f, t, _) in self._reactions.items()}
         for h in self._hits.values():
             h.zero_()
+        self.frozen = False  # dormant off screen (core/activity.py): not stepped, state kept
+        self.missed = 0.0  # seconds frozen under policy catch_up, still to simulate
+        self.frozen_frames = 0
+        self.catch_up_steps = 0
+        self._policy = "freeze"
+
+    # -- activity regions (core/activity.py) ------------------------------------------------------------
+    def regions(self):
+        """The whole liquid as one region (one neighbour grid; chunks come with the compiled core's particle
+        store): the particles' box and their fastest speed."""
+        from ..core.activity import Regions
+
+        if not self.n:
+            return Regions.empty()
+        x, v = self.x.numpy(), self.v.numpy()
+        sp = float(np.sqrt((v.astype(np.float64) ** 2).sum(1).max()))
+        return Regions(x.min(0)[None].astype(float) - self.h, x.max(0)[None].astype(float) + self.h, np.array([sp]))
+
+    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+        """Dormant: not stepped (freeze, catch_up). Returns whether the frame now runs other kernels."""
+        was = self.frozen
+        self.frozen = levels is not None and len(levels) > 0 and int(levels[0]) == 0
+        self._policy = policy
+        if policy != "catch_up":
+            self.missed = 0.0
+        return was != self.frozen
+
+    def catch_up(self, budget: float) -> float:
+        """Relevant again after catch_up: simulate up to ``budget`` seconds of the missed time at the stable step
+        (``max_dt``), with the colliders where they are now. Returns the time still missed."""
+        t = min(self.missed, budget)
+        if t <= 0.0 or self.frozen:
+            return self.missed
+        n = max(1, math.ceil(t / self.max_dt - 1e-9))
+        for _ in range(n):
+            self._step(t / n)
+        for src, (f, tq, _) in self._reactions.items():  # pushes over time the bodies did not step: dropped
+            f.zero_()
+            tq.zero_()
+            self._hits[src].zero_()
+            self._reactions[src] = (f, tq, 0)
+        self.catch_up_steps += n
+        self.missed = max(0.0, self.missed - t)
+        return self.missed
+
+    def end_frame(self, frame_dt: float) -> None:
+        """Between frames (host; a replayed frame graph runs no Python): count the time frozen."""
+        if self.frozen:
+            self.frozen_frames += 1
+            if self._policy == "catch_up":
+                self.missed += frame_dt
 
     def step(self, dt: float) -> None:
+        if not self.frozen:  # frozen: nothing to launch (a frame graph is recorded again on every change)
+            self._step(dt)
+
+    def _step(self, dt: float) -> None:
         d = self.device
         self.grid.build(self.x, self.h)
         wp.launch(k_density, self.n, [self.grid.id, self.x, self.mass, self.h, self.rho0, self.stiff, self.lo, self.hi, self.wall_w, self.edge_w, self.rho, self.p], device=d)
@@ -672,6 +729,9 @@ class SPHFluidSolver:
             "particles": int(self.n),
             "mean_density": float(rho.mean()),
             "surface_height": float(np.percentile(x[:, 2], 99)),
+            "frozen": self.frozen,
+            "frozen_frames": self.frozen_frames,
+            "catch_up_steps": self.catch_up_steps,
         }
 
     # -- coupling ------------------------------------------------------------

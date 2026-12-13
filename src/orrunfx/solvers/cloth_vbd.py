@@ -714,6 +714,8 @@ class ClothSolver:
     QUIET_TIME = 0.5  # s still before a piece sleeps
 
     def _sleep_reset(self) -> None:
+        self.frozen: dict[str, np.ndarray] = {}  # pieces dormant off screen (core/activity.py): saved velocities
+        self.frozen_frames = 0
         self.asleep = {n: False for n in self.objects}
         self._quiet = {n: 0.0 for n in self.objects}
         self._last_reaction = {}
@@ -723,7 +725,7 @@ class ClothSolver:
 
     def _wake_all(self) -> None:
         if self._flags0 is not None:
-            self.model.particle_flags.assign(self._flags0)
+            self.model.particle_flags.assign(self._hold_frozen(self._flags0.copy()))
         for n in self.asleep:
             self.asleep[n] = False
             self._quiet[n] = 0.0
@@ -754,7 +756,7 @@ class ClothSolver:
             moving_world |= bool((np.linalg.norm(qd[own, :3], axis=1) > self.SLEEP_SPEED).any()
                                  or (np.linalg.norm(qd[own, 3:], axis=1) > 10 * self.SLEEP_SPEED).any())
         for i, n in enumerate(names):
-            if not self.asleep[n]:
+            if not self.asleep[n] and n not in self.frozen:  # frozen is held, not still
                 self._quiet[n] = self._quiet[n] + frame_dt if speed[i] < self.SLEEP_SPEED else 0.0
         # pieces whose bounds touch share an island; it sleeps (or wakes) as one
         k = len(names)
@@ -770,7 +772,7 @@ class ClothSolver:
             else:
                 want = True
             for m in members:
-                if self.asleep[m] == want:
+                if self.asleep[m] == want or m in self.frozen:
                     continue
                 flags = self.model.particle_flags.numpy() if flags is None else flags
                 a, b = self.objects[m]["start"], self.objects[m]["start"] + self.objects[m]["count"]
@@ -784,6 +786,65 @@ class ClothSolver:
         if flags is not None:
             self.model.particle_flags.assign(flags)
             self.state_0.particle_qd.assign(v)
+
+    # -- activity regions (core/activity.py) ------------------------------------------------------------
+    def _pieces(self) -> list[str]:
+        return [n for n, o in self.objects.items() if o.get("kind") in ("garment", "strap") and not n.startswith("__")]
+
+    def _hold_frozen(self, flags: np.ndarray) -> np.ndarray:
+        """``flags`` with frozen pieces' vertices inactive (VBD keeps them where they are)."""
+        for n in self.frozen:
+            a, b = self.objects[n]["start"], self.objects[n]["start"] + self.objects[n]["count"]
+            flags[a:b] &= ~int(newton.ParticleFlags.ACTIVE)
+        return flags
+
+    def _all_held(self) -> bool:
+        return bool(self.frozen and not self.hardware and not self.model.body_count
+                    and all(n in self.frozen or self.asleep.get(n) for n in self.objects))
+
+    def regions(self):
+        """One region per garment or strap: its box and fastest vertex. None while sewing (the seams draw every
+        panel on one clock)."""
+        from ..core.activity import Regions
+
+        names = self._pieces()
+        if not names or self.sewing or self._flags0 is None:
+            return Regions.empty()
+        x, v = self.state_0.particle_q.numpy(), self.state_0.particle_qd.numpy()
+        lo, hi, sp = [], [], []
+        for n in names:
+            a, b = self.objects[n]["start"], self.objects[n]["start"] + self.objects[n]["count"]
+            vel = self.frozen.get(n, v[a:b])
+            lo.append(x[a:b].min(0))
+            hi.append(x[a:b].max(0))
+            sp.append(float(np.linalg.norm(vel, axis=1).max(initial=0.0)))
+        self._region_names = names
+        return Regions(np.array(lo, float), np.array(hi, float), np.array(sp))
+
+    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+        """Freeze dormant pieces (vertices inactive, velocity kept aside) and thaw relevant ones. None thaws all."""
+        if self._flags0 is None:
+            return False
+        names = getattr(self, "_region_names", [])
+        want = set() if levels is None else {n for n, lv in zip(names, levels, strict=True) if int(lv) == 0}
+        want |= {n for n in self.frozen if n not in names and levels is not None}  # not listed: stays as it was
+        self.frozen_frames += len(want)
+        if want == set(self.frozen):
+            return False
+        v = self.state_0.particle_qd.numpy()
+        flags = self.model.particle_flags.numpy()
+        for n in want - set(self.frozen):
+            a, b = self.objects[n]["start"], self.objects[n]["start"] + self.objects[n]["count"]
+            self.frozen[n] = v[a:b].copy()
+            v[a:b] = 0.0
+        for n in set(self.frozen) - want:
+            a, b = self.objects[n]["start"], self.objects[n]["start"] + self.objects[n]["count"]
+            v[a:b] = self.frozen.pop(n)
+            flags[a:b] = self._flags0[a:b] if not self.asleep.get(n) else flags[a:b]
+            self._quiet[n] = 0.0
+        self.model.particle_flags.assign(self._hold_frozen(flags))
+        self.state_0.particle_qd.assign(v)
+        return True
 
     @property
     def sewing(self) -> bool:
@@ -817,8 +878,8 @@ class ClothSolver:
             wp.launch(_drive_mirrors, self._all_mirrors.shape[0],
                       [self._all_mirrors, self._tau, self._base_q, self._base_qd, self.state_0.body_q, self.state_0.body_qd],
                       device=self.device)  # fmt: skip
-        if self._all_asleep():
-            return  # every piece sleeps and nothing near moves (checked each frame): nothing to solve
+        if self._all_asleep() or self._all_held():
+            return  # every piece sleeps (or is frozen) and nothing near moves (checked each frame): nothing to solve
         self.state_0.clear_forces()
         for f in getattr(self, "_surface_forces", {}).values():  # lagged pushes from other solvers (hair)
             wp.launch(_add_surface_forces, f.shape[0], [self._surface_ids, f, self.state_0.particle_f], device=self.device)
@@ -853,6 +914,8 @@ class ClothSolver:
         out = {"backend": self.backend, "sewing": self.sewing, "objects": {}, "hardware": {}}
         if self.sleep_on:
             out["sleep"] = {"asleep": sorted(n for n, a in self.asleep.items() if a), "frames_asleep": self.frames_asleep}
+        if self.frozen or self.frozen_frames:
+            out["frozen"] = {"pieces": sorted(self.frozen), "frames": self.frozen_frames}
         for name, o in self.objects.items():
             p = x[o["start"] : o["start"] + o["count"]]
             out["objects"][name] = {

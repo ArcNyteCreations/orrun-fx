@@ -18,6 +18,7 @@ use rayon::prelude::*;
 
 mod cache;
 mod chunks;
+mod splats;
 
 /// Below this many points a parallel loop costs more than it saves.
 const PAR_MIN: usize = 16_384;
@@ -298,6 +299,10 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(chunks::morton_order, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::morton_codes, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::lod_cluster, m)?)?;
+    m.add_function(wrap_pyfunction!(splats::pack_splats, m)?)?;
+    m.add_function(wrap_pyfunction!(splats::unpack_splats, m)?)?;
+    m.add_function(wrap_pyfunction!(splats::quantize_chunks, m)?)?;
+    m.add_function(wrap_pyfunction!(splats::dequantize_chunks, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())

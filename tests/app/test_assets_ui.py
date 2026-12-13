@@ -52,7 +52,8 @@ def test_package_add_and_unpack(app, tmp_path, monkeypatch):
     nodes = e.scene.graph["nodes"]
     asset = next(k for k, n in nodes.items() if n["type"] == "asset.lift_up")
     assert "asset.lift_up" in w.node_view.node_types
-    assert "Lift up" in [a.text() for a in w.node_view.add_menu().actions()]
+    m = w.node_view.add_menu()
+    assert "Lift up" in [b.text() for a in m.actions() if a.menu() is not None for b in a.menu().actions()]
     assert (tmp_path / "lift_up-v1.orrunasset").is_file()
     w.node_view.select_node(asset)
     assert "Unpack Asset" in [a.text() for a in w.node_view.add_menu().actions()]

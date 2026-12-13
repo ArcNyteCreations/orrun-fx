@@ -82,6 +82,10 @@ TOKENS = {
     "handle.box": "#ffbe33",
     "handle.center": "#e6e6e6",
     "handle.hot": "#ffffff",
+    # control rig (A6): how much room a joint has left; shape says it too (thick ring, solid box at the limit)
+    "rig.room": "#8c9bab",  # steel: plenty of room
+    "rig.near": "#f5a82e",  # amber: nearing what the body can do
+    "rig.limit": "#f0503f",  # red: at the limit
     # timeline (space_action)
     "tl.playhead": "#4772b3",  # .playhead
     "tl.marker": "#ffffff",  # .time_marker_selected
@@ -164,7 +168,7 @@ THEMES: dict[str, dict] = {
         "area.outline": "#253040",
         # text
         "text": "#e6eaf0", "text.dim": "#c2ccd6", "text.faint": "#b0bac6", "text.link": "#8fd6ff",
-        "text.disabled": "#6f7a87",
+        "text.disabled": "#8b95a1",  # still reads as off, but legible (judges, round 10)
         # one accent: cyan means focus and selection, nothing else
         "accent": "#45c4ff", "accent.soft": "rgba(69, 196, 255, 0.22)", "accent.fill": "#0e6f96",
         "active": "#45c4ff", "select": "#2a8fc4",
@@ -197,6 +201,8 @@ CONTRAST_PAIRS = [
     ("border.focus", "bg.input", 3.0), ("accent", "bg.app", 3.0),
     ("text.link", "bg.card", 4.5), ("text.link", "bg.panel", 4.5), ("text", "bg.hover", 4.5),
     ("axis.x", "bg.tab.active", 4.5), ("axis.y", "bg.tab.active", 4.5), ("axis.z", "bg.tab.active", 4.5),
+    ("rig.room", "bg.app", 3.0), ("rig.near", "bg.app", 3.0), ("rig.limit", "bg.app", 3.0),
+    ("rig.room", "bg.panel", 3.0), ("rig.near", "bg.panel", 3.0), ("rig.limit", "bg.panel", 3.0),
     ("flag.display", "node.body", 3.0), ("flag.template", "node.body", 3.0), ("state.warning", "node.body", 3.0),
 ]  # fmt: skip
 
@@ -241,7 +247,7 @@ QLabel#stageCache {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]};
 QToolButton#stageFrame {{ font-family: {t["font.mono"]}; }}
 /* drawers: glass slots over the shot; the panels inside drop their own fills so the shot glows through */
 QLabel#drawerTitle {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
-QLabel#drawerCaption {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.faint"]};
+QLabel#drawerCaption {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.dim"]};
     letter-spacing: 1px; padding: 0 8px 2px 0; }}
 QFrame#stageDrawer QFrame#area, QFrame#stageDrawer QFrame#panel, QFrame#stageDrawer QWidget#panel,
 QFrame#stageDrawer QTreeWidget, QFrame#stageDrawer QListWidget, QFrame#stageDrawer QScrollArea,
@@ -253,7 +259,9 @@ QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}
 QFrame#stageDrawer QFrame#propTabs {{ background: rgba(4, 7, 11, 0.28); border-right: 1px solid {t["border"]}; }}
 QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["accent"]}; }}
 QFrame#stageDrawer QDoubleSpinBox, QFrame#stageDrawer QSpinBox, QFrame#stageDrawer QLineEdit,
-QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border"]}; }}
+QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border.strong"]}; }}
+QFrame#stageDrawer QDoubleSpinBox:focus, QFrame#stageDrawer QSpinBox:focus, QFrame#stageDrawer QLineEdit:focus,
+QFrame#stageDrawer QComboBox:focus {{ background: {t["accent.soft"]}; border: 1px solid {t["border.focus"]}; }}
 """
 
 

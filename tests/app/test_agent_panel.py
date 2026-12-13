@@ -162,3 +162,12 @@ def test_agent_progress_shows_in_the_panel_and_clears(app, window):
     w.agent_panel.set_progress(0, 0, "")
     h = agent(app, lambda: c.call("sim_health", {}))
     assert h["verdict"] == "ok" and h["frame"] == 3
+
+
+def test_agent_reads_the_screen_as_text(app, window):
+    w, c = window
+    w.select("heavy")
+    out = agent(app, lambda: c.call("dump_ui", {"max_lines": 300}))
+    assert out["source"] == "app" and out["widgets"] > 5
+    assert out["text"].startswith("window ") and "button " in out["text"]
+    assert len(out["text"]) < 40_000  # text, not pixels: a few thousand tokens at most

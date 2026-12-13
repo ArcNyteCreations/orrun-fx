@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-VISION_COMMANDS = ("scene_image", "contact_sheet", "compare_images", "graph_image", "capture_view")
+VISION_COMMANDS = ("scene_image", "contact_sheet", "compare_images", "graph_image", "capture_view", "dump_ui")
 
 
 class VisionCommands:
@@ -117,3 +117,11 @@ class VisionCommands:
         out["caption"] = "no app open, drawn off-screen: " + out["caption"]
         out["source"] = "offscreen"
         return out
+
+    def dump_ui(self, max_lines: int = 400) -> dict:
+        """Read the app's screen as text, far cheaper than a picture: every visible panel, button (with
+        on/disabled/FOCUS), label, field, choice, slider and tab, plus any open menu or dialog and the focused
+        widget. Use it every step; take capture_view only when the look itself matters. Needs the running app
+        (live link); with no app open it says so. Returns {text, widgets, truncated, source}."""
+        return {"text": "no app open: dump_ui reads the running app's screen (start the app and its live link)",
+                "widgets": 0, "truncated": False, "source": "offscreen"}

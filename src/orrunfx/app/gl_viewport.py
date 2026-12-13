@@ -1068,6 +1068,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         """Parameter handles on top of everything: thick lines, and dots as zero-length square-capped lines."""
         self.follow_handles()
         for g in self.handles:
+            if g.node in self.hidden:  # H hides an object's handles with it
+                continue
             for sh in g.shapes(self.camera, max(1, self.height())):
                 rgba = (*_rgb(sh.token), sh.alpha)
                 if len(sh.lines):
@@ -1109,7 +1111,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glUniform3f(self._u(p, "eye"), *eye)
         if light is not None:
             GL.glUniform3f(self._u(p, "light"), *light)
-        GL.glUniform3f(self._u(p, "base"), *_rgb("solver.rigid"))
+        film = self.film is not None and p == self.film.p_lit  # Lit is the film look: neutral clay, not a UI colour
+        GL.glUniform3f(self._u(p, "base"), *_rgb("char.clay" if film else "solver.rigid"))
         GL.glBindVertexArray(self.vao_cube)
         for _, m in self._boxes():
             self._mat(p, "model", m)

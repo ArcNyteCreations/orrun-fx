@@ -717,6 +717,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             if isinstance(obj, Garment | AnimatedBox) and param in ("panels", "seams", "keys"):
                 fresh = (garment_from_dict if isinstance(obj, Garment) else animated_box_from_dict)({"name": name, param: value})
                 value = getattr(fresh, param)
+            elif isinstance(obj, Character) and param == "keys":  # pose keys arrive as JSON dicts
+                try:
+                    value = character_from_dict({"name": name, "package": obj.package, "keys": value}).keys
+                except (TypeError, KeyError, ValueError) as e:
+                    raise CommandError(f"keys: {e}") from None
             else:
                 value = _coerce(value)
             if isinstance(obj, MetalSheet):

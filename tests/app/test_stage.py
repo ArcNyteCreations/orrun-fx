@@ -399,3 +399,84 @@ def test_chip_names_a_selected_node(stage, app):
     w._stage_sync()
     assert w.stage.chip.text() == "boxy"
     assert w.stage.drawers["Lens"].caption.text().lower().endswith("boxy")
+
+
+def test_chip_says_adding_while_an_add_is_on_its_way(stage):
+    """Judges, round 7: under load the chip said "Nothing selected" while the new box was arriving."""
+    w = stage
+    w._select_after = "box9"
+    w._stage_sync()
+    assert w.stage.chip.text() == "Adding box9…"
+    w._select_after = None
+    w._stage_sync()
+
+
+def test_render_verb_film_look_stays_with_render(stage):
+    """Judges, round 7: the Render verb's Lit look carried over into Simulate."""
+    w = stage
+    w.set_shading("solid")
+    w.set_workspace("Review")
+    lit = w.viewport.shading  # Lit, or Solid where the GPU can't
+    w.set_workspace("FX")
+    assert w.viewport.shading == "solid", f"left Render in {w.viewport.shading} (Render showed {lit})"
+
+
+def test_lens_with_nothing_selected_says_how_to_fill_it(stage):
+    """Judges, rounds 7-8: the Lens opened as an empty slab."""
+    w = stage
+    w.selected = w.selected_node = None
+    w.toggle_drawer("Lens", True)
+    texts = [w.params_layout.itemAt(i).widget().text() for i in range(w.params_layout.count())
+             if w.params_layout.itemAt(i).widget() is not None and hasattr(w.params_layout.itemAt(i).widget(), "text")]
+    assert any(t.startswith("Nothing selected") for t in texts)
+
+
+def test_help_menu_has_the_quick_start(stage):
+    """Judges, rounds 7-9 (Sam): Help had no quick start or shortcuts."""
+    texts = [a.text() for a in stage.help_actions]
+    assert "Quick start" in texts and "Interface and shortcuts" in texts
+
+
+def test_window_menu_names_drawers_and_checks_the_open_ones(stage):
+    """Judges, r11: Window > Outliner opened a drawer called Find, and nothing showed which were open."""
+    w = stage
+    acts = w.drawer_actions
+    assert acts["Find"].text() == "Find  (Outliner)" and acts["Lens"].text() == "Lens  (Properties)"
+    acts["Lens"].trigger()
+    assert "Lens" in w.stage_open and acts["Lens"].isChecked()
+    acts["Lens"].trigger()
+    assert "Lens" not in w.stage_open and not acts["Lens"].isChecked()
+
+
+def test_ctrl_space_folds_the_drawers_and_back(stage):
+    w = stage
+    w.stage_open = ["Lens", "Timeline"]
+    w._stage_apply()
+    w.toggle_maximize()
+    assert w.stage_open == []
+    w.toggle_maximize()
+    assert w.stage_open == ["Lens", "Timeline"]
+
+
+def test_past_the_cache_the_status_says_not_cooked(stage):
+    w = stage
+    w.frames = {0: None, 1: None, 2: None}
+    w.slider.setValue(40)
+    w._stage_sync()
+    assert "Not cooked yet" in w.stage.cook_label.text() and "frame 2" in w.stage.cook_label.text()
+    w.frames = {}
+
+
+def test_the_title_pill_keeps_its_width_while_frames_cook(stage):
+    w = stage
+    w.stage.set_scene("untitled", False, None)
+    a = w.stage.pill.width()
+    w.stage.set_scene("untitled", False, 120)
+    assert w.stage.pill.width() == a
+
+
+def test_lens_fields_show_focus(stage):
+    from orrunfx.app.theme import TOKENS
+
+    assert "QFrame#stageDrawer QDoubleSpinBox:focus" in stage.styleSheet() + QApplication.instance().styleSheet()
+    assert TOKENS["border.focus"]

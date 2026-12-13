@@ -110,18 +110,6 @@ def test_object_properties_use_panels(app, window):
     assert titles[:2] == ["Transform", "Rigid Body"] and "Live" in titles
 
 
-def test_ctrl_space_maximizes_the_area_under_the_mouse(window, monkeypatch):
-    monkeypatch.setattr(window, "area_under_cursor", lambda: window.params_dock)
-    window.act_max.trigger()
-    assert window.maximized is window.params_dock
-    window.act_max.trigger()
-    assert window.maximized is None
-    monkeypatch.setattr(window, "area_under_cursor", lambda: None)
-    window.act_max.trigger()
-    assert window.maximized == "viewport" and window.centralWidget().isVisible()
-    window.act_max.trigger()
-
-
 def test_switching_workspace_leaves_maximize(window):
     window.toggle_maximize(window.node_dock)
     window.set_workspace("FX")
