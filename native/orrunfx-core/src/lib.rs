@@ -9,7 +9,8 @@
 
 use numpy::ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use numpy::{
-    IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
+    IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyReadwriteArray2,
+    PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -98,6 +99,60 @@ fn transform_points<'py>(
     Ok(Array2::from_shape_vec((n, 3), out)
         .expect("n x 3")
         .into_pyarray(py))
+}
+
+/// Divide each row (or each row where mask is true) by its length, in place; zero rows stay zero.
+/// numpy twin: native._unit_rows_np (np.linalg.norm sums ((x*x + y*y) + z*z), then np.divide).
+#[pyfunction]
+#[pyo3(signature = (a, mask=None))]
+fn unit_rows(
+    py: Python<'_>,
+    mut a: PyReadwriteArray2<'_, f64>,
+    mask: Option<PyReadonlyArray1<'_, bool>>,
+) -> PyResult<()> {
+    let n = rows3(&a.as_array(), "rows")?;
+    let msk: Option<&[bool]> = match &mask {
+        Some(k) => {
+            if k.len() != n {
+                return Err(PyValueError::new_err(format!(
+                    "mask has {} entries for {n} rows",
+                    k.len()
+                )));
+            }
+            Some(
+                k.as_slice()
+                    .map_err(|_| PyValueError::new_err("mask must be contiguous"))?,
+            )
+        }
+        None => None,
+    };
+    let s = a
+        .as_slice_mut()
+        .map_err(|_| PyValueError::new_err("rows must be contiguous"))?;
+    py.detach(|| {
+        let f = |(i, q): (usize, &mut [f64])| {
+            if let Some(k) = msk {
+                if !k[i] {
+                    return;
+                }
+            }
+            let l = ((q[0] * q[0] + q[1] * q[1]) + q[2] * q[2]).sqrt();
+            if l > 0.0 {
+                q[0] /= l;
+                q[1] /= l;
+                q[2] /= l;
+            }
+        };
+        if n >= PAR_MIN {
+            s.par_chunks_mut(3)
+                .with_min_len(PAR_MIN / 4)
+                .enumerate()
+                .for_each(f);
+        } else {
+            s.chunks_mut(3).enumerate().for_each(f);
+        }
+    });
+    Ok(())
 }
 
 /// True when any vertex refers to a point outside 0..n_points.
@@ -236,6 +291,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(transform_points, m)?)?;
     m.add_function(wrap_pyfunction!(any_out_of_range, m)?)?;
+    m.add_function(wrap_pyfunction!(unit_rows, m)?)?;
     m.add_function(wrap_pyfunction!(segment_first, m)?)?;
     m.add_function(wrap_pyfunction!(segment_reduce, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::chunk_bounds, m)?)?;
