@@ -635,6 +635,7 @@ SSS_MAX_STEPS = 256
 # render's sRGB over the skin presets (worst error 8% red, 10% green, 18% blue on very dark skin).
 # Spectral renders are the reference: they use the real coefficients at each hero wavelength.
 RATIO_SAMPLES = 4  # N3c: unshadowed light samples per camera hit
+STILL_CACHE_WEIGHT = 8  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
 SSS_MIN_ALPHA = 0.2
 SSS_GUIDED_FRACTION = 0.5  # Cycles' heuristic for isotropic scattering: 1 - max(0.5, |g|^(1/8))
@@ -2326,6 +2327,10 @@ class Renderer:
         self.kernel = kernel_for(self.spectral, self.n_hair > 0, self.has_sss, bool(self.use_passes),
                                  self.n_principled > 0, self.use_cache,
                                  bool(lamp_geo.one_sided or lamp_geo.sun is not None))
+        self.lamps_on = bool(lamp_geo.one_sided or lamp_geo.sun is not None)
+        # still camera with the cache: full (uncached) paths, kept apart (render_unbiased)
+        self.u_sum = wp.zeros(npix if self.use_cache else 1, dtype=wp.vec3, device=dev)
+        self.u_samples = 0
         self.samples = 0
         self.seconds = 0.0
 
@@ -2392,6 +2397,8 @@ class Renderer:
         self.cmf = wp.array(cmf.astype(np.float32), dtype=wp.vec3, device=dev)
 
     def reset(self) -> None:
+        self.u_sum.zero_()
+        self.u_samples = 0
         self.accum.zero_()
         self.passes.zero_()
         self.lg.zero_()
@@ -2438,6 +2445,36 @@ class Renderer:
         self.samples += spp
         return self.image()
 
+    def render_unbiased(self, spp: int = 1, seed: int = 0, chunk: int = 16) -> np.ndarray:
+        """Still camera with the cache: adds ``spp`` full paths per pixel that never read the cache
+        (as cache=False), kept apart from the cached samples; ``image()`` hands over from the cached
+        image to them (_still_blend), so a still view converges to the unbiased image instead of
+        stopping at the cache's bias. The cache needs no updates while the view is still."""
+        if self.cache is None:
+            raise RuntimeError("render_unbiased needs a Renderer made with cache=True")
+        kern, accum, n0 = self.kernel, self.accum, self.samples
+        self.kernel = kernel_for(False, self.n_hair > 0, self.has_sss, False, self.n_principled > 0, False,
+                                 self.lamps_on)
+        self.accum, self.samples = self.u_sum, self.u_samples
+        try:
+            self.render(spp, seed=seed, chunk=chunk)
+            self.u_samples = self.samples
+        finally:
+            self.kernel, self.accum, self.samples = kern, accum, n0
+        return self.image()
+
+    def _still_blend(self, cached: np.ndarray) -> np.ndarray:
+        """The still frame: the cached image counts as STILL_CACHE_WEIGHT full paths per pixel, so it
+        hides the noise of the first full paths and its bias fades as K / (K + n). Measured on CPU
+        (README, "Still camera"): a control variate on the cache gave no less noise, and weights
+        estimated from the image itself were biased or never let go of the cache."""
+        n = self.u_samples
+        u = self.u_sum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / n
+        if self.samples == 0:
+            return u
+        k = float(STILL_CACHE_WEIGHT)
+        return (cached * k + u * n) / (k + n)
+
     def update_cache(self, rays: int = 1, seed: int | None = None) -> float:
         """One frame of N3 cache updates (``rays`` NEE + cosine rays per entry and side); returns seconds.
         Call it once per viewport frame; the cache follows moving and deforming surfaces by itself."""
@@ -2476,6 +2513,8 @@ class Renderer:
         """The running mean, (h, w, 3) float32, row 0 at the top, in linear ``srgb`` (Rec.709),
         ``acescg`` or ``xyz``."""
         img = self.accum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / max(self.samples, 1)
+        if self.u_samples:
+            img = self._still_blend(img)
         xyz = img if self.spectral else img @ sp.SRGB_TO_XYZ.T
         if not self.spectral and space == "srgb":
             return img.astype(np.float32)
