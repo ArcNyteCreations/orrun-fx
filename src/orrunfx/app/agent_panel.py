@@ -36,7 +36,7 @@ PAUSED = "the artist has paused agents in the orrun-fx app (Agent panel); ask th
 READ_PREFIXES = ("get_", "describe_", "list_")
 READS = {"graph_status", "save_scene", "export_cache", "start_recording", "add_marker", "remove_marker",
          "list_markers", "set_node_layout", "step", "build", "reset", "capture_view", "scene_image", "contact_sheet",
-         "compare_images", "graph_image"}
+         "compare_images", "graph_image", "dump_ui"}
 
 
 def changes_scene(name: str) -> bool:

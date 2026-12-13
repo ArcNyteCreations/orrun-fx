@@ -21,6 +21,9 @@ You can see the scene, not only read numbers. Every picture tool saves a PNG and
 caption with the frame and what is in it. Look after each meaningful change; it catches what numbers hide (a box
 inside another, cloth through a body, a splash that never happens).
 
+- `dump_ui()`: the app's screen as text (panels, buttons with on/disabled/focus, fields, sliders, open menus and
+  dialogs). About a thousand tokens, exact, and much cheaper than a picture: read it to find and check controls,
+  and take a picture only when the look itself matters.
 - `capture_view()`: exactly what the artist sees in the app: their camera, their frame, their selection.
 - `scene_image(view="persp")`: the scene now, with every object named next to it; views persp, front, side, top.
 - `contact_sheet(frames=24, shots=6)`: runs the simulation forward and shows evenly spaced frames in one grid.

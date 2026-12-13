@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/trim_bash.py\"", "timeout": 5}
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/ledger.py\"", "timeout": 15}
+        ]
+      }
+    ]
+  }
+}

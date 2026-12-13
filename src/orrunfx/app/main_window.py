@@ -2131,7 +2131,8 @@ class MainWindow(QMainWindow):
         if self.agent_link.server is None:
             self.agent_link.start(port=port, path=path, extra={
                 "capture_view": lambda width=1024, path=None: self.agent_link.on_ui(
-                    lambda: self.capture_view(width, path))})
+                    lambda: self.capture_view(width, path)),
+                "dump_ui": lambda max_lines=400: self.agent_link.on_ui(lambda: self.dump_ui(max_lines))})
             self.agent_link.server.progress = lambda: self.worker.agent_progress
             self.agent_panel.refresh()
         return self.agent_link.server
@@ -2160,6 +2161,12 @@ class MainWindow(QMainWindow):
             parts.append("hidden: " + ", ".join(hidden))
         return preview.save(img, preview.out_path(path, "view"), " · ".join(parts), frame=shown,
                             source="app viewport", selected=self.selected, workspace=self.workspace)
+
+    def dump_ui(self, max_lines: int = 400) -> dict:
+        """The visible UI as text for an agent (see ui_dump): cheaper and more exact than a screenshot."""
+        from .ui_dump import dump
+
+        return dump(self, max_lines)
 
     @Slot(str, object, object)
     def _agent_request(self, name: str, args: dict, reply) -> None:
