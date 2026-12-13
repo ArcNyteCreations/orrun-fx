@@ -374,6 +374,26 @@ two-joint muscle; the shoulder needs the scapula to turn with the arm (scapulohu
 before 180 degrees of elevation; `zanatomy_body` does not yet grow ligaments and fit two-joint
 muscles itself (call `grow_ligaments_for` and `fit_two_joint_for`).
 
+**Part 4 (built): the human sets its own limits; the ankle; the shoulder blade.**
+
+- `zanatomy_body(ligaments=True)` (the default) grows the ligaments and fits the two-joint muscles
+  itself (about 2 s), so every full human, saved package included, carries its limits.
+- `fit_two_joint_for` now changes only `fibre_fraction` (range of motion), never the drawn tendon
+  share, so a drawn muscle keeps its shape; fitting twice changes nothing.
+- **Ankle.** Two joints with no bone between them (closer than 5 cm: the ankle's talocrural and
+  subtalar joints) are one joint complex: the soleus, which crosses only those, is no longer fitted as
+  a two-joint muscle. The calf and plantaris over the knee now set dorsiflexion with the knee
+  straight (13.5 degrees, published 10 to 15); with the knee bent it reaches the template's 18
+  (published about 20), so the knee frees 4.5 degrees here (the biped's 12.5 met the 10 degree gate;
+  the human's template end caps it).
+- **Shoulder blade (measured, not built).** A 2:1 scapulohumeral rhythm driving MHR's girdle
+  elevation was tried and dropped: MHR's shoulder ranges already include the blade's share (arm
+  abduction alone reaches 169 degrees, published 170 to 180), and its girdle joint is a shrug, not
+  the blade's upward rotation, so driving it tilts a raised arm off its plane and lowers it (flexion
+  from the side 151 alone, 104 to 125 with the rhythm). A real blade needs its own joint gliding on
+  the ribs, with the socket's ranges cut to the socket's own share: that belongs with the control
+  rig (A6). Flexion from the side tops out at 151 (published 165 to 180) for the same reason.
+
 ### A3. Activation from motion
 
 `splatchar.rig.activation`: inverse dynamics on the skeleton (segment masses from the field volumes,

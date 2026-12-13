@@ -176,11 +176,19 @@ def test_retry_only_outside_causes_once_on_the_newest_run():
 
 
 def test_overdue_is_relative_to_the_usual_time():
-    job = {"status": "in_progress", "started_at": _iso(40)}
-    assert d.is_overdue(job, 12.0, NOW)  # usual 12 min -> limit 32
+    job = {"status": "in_progress", "started_at": _iso(65)}
+    assert d.is_overdue(job, 12.0, NOW)  # usual 12 min -> limit 60 (the floor)
     assert not d.is_overdue(job, 27.0, NOW)  # usual 27 min -> limit 67.5
     assert not d.is_overdue({**job, "status": "queued"}, 1.0, NOW)
     assert d.overdue_limit(None) == d.OVERDUE_DEFAULT
+    # PR 225 (December 2026): a healthy 24-minute full run was cancelled next to a usual time of 3.6 min
+    assert not d.is_overdue({"status": "in_progress", "started_at": _iso(24)}, 3.6, NOW)
+
+
+def test_usual_time_ignores_skipped_and_selected_runs():
+    history = [("t :: j", 1.0)] * 30 + [("t :: j", m) for m in (25.0, 30.0, 40.0)]
+    assert d.usual_minutes(history) == {"t :: j": 40.0}  # p90 of the runs that did real work
+    assert d.usual_minutes([("t :: k", 1.0)]) == {}  # only skipped runs: no history (default limit)
 
 
 def test_flaky_annotations_and_quarantine_issues():
@@ -197,7 +205,7 @@ def test_health_report_counts():
         {"id": 1, "name": "tests", "status": "completed", "conclusion": "success", "run_attempt": 1, "event": "pull_request",
          "created_at": _iso(100), "run_started_at": _iso(100), "updated_at": _iso(80)},
         {"id": 2, "name": "tests", "status": "completed", "conclusion": "success", "run_attempt": 2, "event": "push",
-         "created_at": _iso(90), "run_started_at": _iso(60), "updated_at": _iso(40)},
+         "created_at": _iso(120), "run_started_at": _iso(60), "updated_at": _iso(40)},
         {"id": 3, "name": "tests", "status": "completed", "conclusion": "failure", "run_attempt": 1, "event": "pull_request",
          "created_at": _iso(50), "run_started_at": _iso(50), "updated_at": _iso(30)},
         {"id": 4, "name": "tests", "status": "completed", "conclusion": "success", "run_attempt": 1, "event": "push",
@@ -207,7 +215,7 @@ def test_health_report_counts():
         {"id": 10, "run_id": 1, "name": "j", "conclusion": "success", "created_at": _iso(100), "started_at": _iso(99), "completed_at": _iso(89), "runner_name": "r"},
         {"id": 11, "run_id": 3, "name": "j", "conclusion": "failure", "created_at": _iso(50), "started_at": _iso(45), "completed_at": _iso(35),
          "runner_name": "r", "steps": [{"name": "Tests", "conclusion": "failure"}]},
-        {"id": 12, "run_id": 2, "name": "j", "conclusion": "cancelled", "created_at": _iso(90), "started_at": _iso(89), "completed_at": _iso(40), "runner_name": "r"},
+        {"id": 12, "run_id": 2, "name": "j", "conclusion": "cancelled", "created_at": _iso(120), "started_at": _iso(119), "completed_at": _iso(40), "runner_name": "r"},
     ]
     h = d.health(runs, jobs, 24, NOW)
     assert (h["runs"], h["green_first_try"], h["green_after_retry"], h["failed"]) == (3, 1, 1, 1)

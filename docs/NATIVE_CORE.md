@@ -107,6 +107,21 @@ frame and checkpoint to the crash-safe frame cache, so:
 
 `export_cache` writes the baked frames, and `step` in the app carries on from the bake's last checkpoint.
 
+## Playing a sim in a separate process
+
+`core/livesim.py` runs an interactive sim in a child process (`python -m orrunfx.core.livesim`, the installed
+app `--livesim`). `SimProcess(scene, cache=...)` builds it there and `step(n, on_frame)` returns one viewport
+`Snapshot` (app/snapshot.py, plain numpy, no Qt) per frame, bit for bit the frames of the same run in the app's
+own process. When a solver crashes the process, `step` raises `SimCrashed` with the last frame reached and the
+app keeps running; `restart()` carries on from the frame cache's last checkpoint. The memory guard stops play
+after a checkpoint (`stopped` says why). A frame's big arrays skip the pipe: they go through a ring of four
+shared-memory slots (regrown when a frame outgrows them), and the worker never overwrites a slot the app has not
+read. A 1M-point frame takes about 5 ms (19 ms as a pickle through the pipe). In the app, `SimWorker(engine,
+sim_process=True)` (or `ORRUNFX_SIM_PROCESS=1`) plays through it: any scene edit starts a fresh process from
+frame 0, and a crash emits `simCrashed(frame, resumed_from, log_path)` and carries on from the last checkpoint.
+It is off by default until Stage shows the crash notice. `Engine.cancel_bake()` stops a running bake from any
+thread; baking again carries on from its last checkpoint.
+
 ## Level of detail
 
 `src/orrunfx/core/lod.py` builds LOD for point and splat sets (4M points in 1.8 s). Points are sorted in
@@ -162,7 +177,7 @@ a whole town of models and live sims, with a character being rigged that interac
 | 1 | This crate, its fallback, parity tests, and CI on Linux and Windows | each kernel at least 1.5x its numpy twin; same bits; wheel under 2 MB |
 | 2 | Scale core: crash-safe frame cache (done above), solver checkpoints and resume, data in 64K-element chunks (no array near Warp's 2^31 limit), copy-on-write attribute columns, streaming disk to RAM to VRAM under a memory budget | kill anywhere loses at most one frame; cache write at least 1 GB/s; the 1M chain in 0.5 s or less |
 | 3 | Level of detail (data side done: `core/lod.py`) and the viewport: chunk bounds and a cluster hierarchy, per-view LOD budgets, render culling that never touches sim data, then the wgpu/Vulkan viewport after a 4090 spike (ported pass by pass from `gl_film.py`, see the UI and renderer threads) | per-view frame time on the town scene; FLIP gate against the GL viewport |
-| 4 | Solvers in their own processes with a memory budget guard, so one solver crash or out-of-memory never takes down the app. First part done: `bake` in a worker process with the memory guard (above) | kill a solver mid-step, the app and the scene survive (tests/crash/test_bake.py) |
+| 4 | Solvers in their own processes with a memory budget guard, so one solver crash or out-of-memory never takes down the app. Done: `bake` in a worker process with the memory guard, and interactive play in its own process (`livesim`, not yet wired into the viewport) | kill a solver mid-step, the app and the scene survive (tests/crash/test_bake.py) |
 | 5 | Big sims on one GPU: simulate coarse and carry fine detail (splats bound to coarse sim cells, moved only where seen), sleeping by activity not visibility, out-of-core chunks | town scene sims on one 4090 within its VRAM |
 | 6 | CPU algorithms picked by profiling (field mesher, pattern triangulation, fracture preparation, splat sorting) and the gas host loop as Warp graphs | each at least 3x on its own benchmark |
 

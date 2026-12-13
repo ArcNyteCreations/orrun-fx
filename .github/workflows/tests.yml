@@ -96,7 +96,7 @@ jobs:
     # Matrix jobs must run (not be skipped) to report their check names; on docs-only PRs every step skips.
     needs: where
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45  # usually 12-20 minutes
+    timeout-minutes: 60  # full suite 25-45 min on free runners (Dec 2026); PRs usually far less (test impact)
     strategy:
       fail-fast: false
       matrix:
