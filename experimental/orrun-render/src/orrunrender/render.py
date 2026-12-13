@@ -1960,6 +1960,13 @@ def kernel_for(spectral: bool, hair: bool, sss: bool, passes: bool, mat: bool = 
     return _make_render_kernel(bool(hair), bool(sss), bool(passes), bool(mat), bool(cache), bool(lamps))
 
 
+@wp.kernel
+def _blend_kernel(a: wp.array(dtype=wp.vec3), b: wp.array(dtype=wp.vec3), wa: float, wb: float,
+                  out: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    out[i] = a[i] * wa + b[i] * wb
+
+
 @wp.func
 def surface_diffuse(kind: int, prim: int, tri_mat: wp.array(dtype=int), mat_albedo: wp.array(dtype=wp.vec3),
                     g_albedo: wp.array(dtype=wp.vec3), mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int),
@@ -2508,7 +2515,7 @@ class Renderer:
         self.samples = 0
         self.seconds = 0.0
 
-    def render(self, spp: int, seed: int = 0, chunk: int = 16) -> np.ndarray:
+    def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True) -> np.ndarray | None:
         """Adds ``spp`` samples per pixel and returns the running mean as an (h, w, 3) float32 image,
         row 0 at the top."""
         cam = self.scene.camera
@@ -2546,7 +2553,7 @@ class Renderer:
         wp.synchronize_device(self.device)
         self.seconds += time.perf_counter() - t0
         self.samples += spp
-        return self.image()
+        return self.image() if _image else None
 
     def render_unbiased(self, spp: int = 1, seed: int = 0, chunk: int = 16) -> np.ndarray:
         """Still camera with the cache: adds ``spp`` full paths per pixel that never read the cache
@@ -2560,23 +2567,25 @@ class Renderer:
                                  self.lamps_on)
         self.accum, self.samples = self.u_sum, self.u_samples
         try:
-            self.render(spp, seed=seed, chunk=chunk)
+            self.render(spp, seed=seed, chunk=chunk, _image=False)
             self.u_samples = self.samples
         finally:
             self.kernel, self.accum, self.samples = kern, accum, n0
         return self.image()
 
-    def _still_blend(self, cached: np.ndarray) -> np.ndarray:
+    def _still_blend(self) -> np.ndarray:
         """The still frame: the cached image counts as STILL_CACHE_WEIGHT full paths per pixel, so it
         hides the noise of the first full paths and its bias fades as K / (K + n). Measured on CPU
         (README, "Still camera"): a control variate on the cache gave no less noise, and weights
         estimated from the image itself were biased or never let go of the cache."""
         n = self.u_samples
-        u = self.u_sum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / n
-        if self.samples == 0:
-            return u
-        k = float(STILL_CACHE_WEIGHT)
-        return (cached * k + u * n) / (k + n)
+        k = float(STILL_CACHE_WEIGHT) if self.samples else 0.0
+        # blended on the device, one read back (two read backs at 1080p cost more than the frame)
+        if getattr(self, "_blend_buf", None) is None:
+            self._blend_buf = wp.zeros(self.width * self.height, dtype=wp.vec3, device=self.device)
+        wp.launch(_blend_kernel, dim=self.width * self.height, device=self.device,
+                  inputs=[self.accum, self.u_sum, k / ((k + n) * max(self.samples, 1)), 1.0 / (k + n), self._blend_buf])
+        return self._blend_buf.numpy().reshape(self.height, self.width, 3).astype(np.float64)
 
     def update_cache(self, rays: int = 1, seed: int | None = None) -> float:
         """One frame of N3 cache updates (``rays`` NEE + cosine rays per entry and side); returns seconds.
@@ -2615,9 +2624,10 @@ class Renderer:
     def image(self, space: str = "srgb") -> np.ndarray:
         """The running mean, (h, w, 3) float32, row 0 at the top, in linear ``srgb`` (Rec.709),
         ``acescg`` or ``xyz``."""
-        img = self.accum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / max(self.samples, 1)
         if self.u_samples:
-            img = self._still_blend(img)
+            img = self._still_blend()
+        else:
+            img = self.accum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / max(self.samples, 1)
         xyz = img if self.spectral else img @ sp.SRGB_TO_XYZ.T
         if not self.spectral and space == "srgb":
             return img.astype(np.float32)
