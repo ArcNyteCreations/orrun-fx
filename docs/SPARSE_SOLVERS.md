@@ -43,7 +43,7 @@ the 4090 gate runs listed in each PR.
 | --- | --- | --- | --- | --- |
 | Rigid (Newton XPBD), incl. fracture pieces, glue, joints, debris | Solves and collides every body every substep, settled or not | 128 boxes, settled pile: 34.8 ms a frame, the same as while they fall (37.6 ms) | Sleeping islands: still bodies become kinematic, the broad phase drops sleeper pairs, glue skips sleeper bonds | done |
 | Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Two-level index (VDB-style 16³-tile blocks), dilation over active coordinates only, upload only when the tile set changes | done |
-| SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical). Hash grid sized by particles, not by tank | SPH PR |
+| SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical) | done |
 | SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
 | Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | Cloth PR |
 | Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
@@ -96,6 +96,25 @@ domain (C) order, so results are bit-identical to the dense index (same hash of 
 Left for later: the pressure solve's sealed-pocket check labels the active tiles' bounding box (fine for one
 fire, wasteful for two far apart), and the coarse map itself is dense (2 MB per km³ at 10 cm; a 10 km world
 needs a third level).
+
+## SPH colliders
+
+`solvers/sph_fluid.py`. With 8 or more colliders, their bounds go into a `wp.Bvh` refit every substep, and each
+particle walks only the colliders whose bounds hold it, lowest index first (`_next_collider`), which is the
+order of the old loop over all of them, so results are bit-identical (tests compare both paths on boxes and on
+glass shards). The bounds must hold every point a particle counts as touching: for a fracture piece that is
+its hull with every face moved out by the particle radius, whose sharp corners reach much further than the
+radius (`padded_radius`; a plain radius pad was not exact).
+
+| 3,240 particles, CPU, fluid steps per frame | Before | After |
+| --- | ---: | ---: |
+| 1 box | 148 ms | 148 ms |
+| 100 boxes away from the water | 246 ms | 154 ms |
+| 400 boxes away from the water | 450 ms | 163 ms |
+
+Left for later: the hash grid's table is sized by the tank (one cell per smoothing length per axis), which only
+matters for town-sized tanks; it waits for the compiled core's particle chunks (sorted by cell) so the neighbour
+search and the collider walk can both use chunk bounds.
 
 ## View- and influence-driven activation (living town)
 

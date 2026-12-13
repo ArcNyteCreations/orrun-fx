@@ -12,6 +12,7 @@ velocity; the momentum change is summed per body as the reaction force
 
 from __future__ import annotations
 
+import itertools
 import math
 
 import numpy as np
@@ -209,56 +210,178 @@ def k_mesh_collide(x: wp.array[wp.vec3], v: wp.array[wp.vec3], mesh: wp.uint64, 
         v[i] = vs + vt
 
 
+@wp.func
+def _box_hit(
+    i: int, b: int, x: wp.array[wp.vec3], v: wp.array[wp.vec3], mass: float, inv_dt: float, r: float,
+    xf: wp.array[wp.transform], he: wp.array[wp.vec3], bv: wp.array[wp.spatial_vector],
+    bmass: wp.array[float], body: wp.array[wp.int32], force: wp.array[wp.vec3], torque: wp.array[wp.vec3], hits: wp.array[float],
+):
+    T = xf[b]
+    c = wp.transform_get_translation(T)
+    R = wp.transform_get_rotation(T)
+    lp = wp.quat_rotate_inv(R, x[i] - c)
+    e = he[b] + wp.vec3(r)
+    if wp.abs(lp[0]) < e[0] and wp.abs(lp[1]) < e[1] and wp.abs(lp[2]) < e[2]:
+        # push out through the nearest face
+        ax = int(0)
+        best = e[0] - wp.abs(lp[0])
+        for k in range(1, 3):
+            dk = e[k] - wp.abs(lp[k])
+            if dk < best:
+                best = dk
+                ax = k
+        n_l = wp.vec3(0.0)
+        n_l[ax] = wp.sign(lp[ax])
+        lp[ax] = wp.sign(lp[ax]) * e[ax]
+        xn = c + wp.quat_rotate(R, lp)
+        n = wp.quat_rotate(R, n_l)
+        # body velocity at this point
+        w = wp.spatial_bottom(bv[b])
+        vb = wp.spatial_top(bv[b]) + wp.cross(w, xn - c)
+        vrel = v[i] - vb
+        vn = wp.dot(vrel, n)
+        vnew = v[i]
+        if vn < 0.0:
+            # inelastic hit shared by particle and body: a body much lighter than a
+            # particle hardly slows it (and gets pushed aside) instead of stopping it dead
+            share = 1.0
+            mb = bmass[b]
+            if mb > 0.0:
+                share = mb / (mb + mass)
+            vnew = v[i] - share * vn * n
+        dv = vnew - v[i]
+        # particle momentum gained = body momentum lost
+        f = -mass * dv * inv_dt
+        bi = body[b]
+        wp.atomic_add(force, bi, f)
+        wp.atomic_add(torque, bi, wp.cross(xn - c, f))
+        wp.atomic_add(hits, bi, 1.0)
+        x[i] = xn
+        v[i] = vnew
+
+
+@wp.func
+def _next_collider(bvh: wp.uint64, p: wp.vec3, after: int, count: int) -> int:
+    """The lowest collider index above ``after`` whose bounds hold ``p``, or ``count``. Visiting colliders this
+    way keeps the order of a plain loop over all of them, so results are bit-identical to it."""
+    best = count
+    q = wp.bvh_query_aabb(bvh, p, p)
+    k = int(0)
+    while wp.bvh_query_next(q, k):
+        if k > after and k < best:
+            best = k
+    return best
+
+
 @wp.kernel
 def k_box_collide(
     x: wp.array[wp.vec3], v: wp.array[wp.vec3], mass: float, inv_dt: float, r: float,
     count: int, xf: wp.array[wp.transform], he: wp.array[wp.vec3], bv: wp.array[wp.spatial_vector],
     bmass: wp.array[float], body: wp.array[wp.int32], force: wp.array[wp.vec3], torque: wp.array[wp.vec3], hits: wp.array[float],
+    bvh: wp.uint64, use_bvh: int,
 ):
     i = wp.tid()
-    for b in range(count):
-        T = xf[b]
-        c = wp.transform_get_translation(T)
-        R = wp.transform_get_rotation(T)
-        lp = wp.quat_rotate_inv(R, x[i] - c)
-        e = he[b] + wp.vec3(r)
-        if wp.abs(lp[0]) < e[0] and wp.abs(lp[1]) < e[1] and wp.abs(lp[2]) < e[2]:
-            # push out through the nearest face
-            ax = int(0)
-            best = e[0] - wp.abs(lp[0])
-            for k in range(1, 3):
-                dk = e[k] - wp.abs(lp[k])
-                if dk < best:
+    if use_bvh == 0:
+        for b in range(count):
+            _box_hit(i, b, x, v, mass, inv_dt, r, xf, he, bv, bmass, body, force, torque, hits)
+        return
+    b = _next_collider(bvh, x[i], -1, count)
+    while b < count:
+        _box_hit(i, b, x, v, mass, inv_dt, r, xf, he, bv, bmass, body, force, torque, hits)
+        b = _next_collider(bvh, x[i], b, count)
+
+
+@wp.func
+def _inside_hull(p: wp.vec3, T2: wp.transform, planes: wp.array[wp.vec4], pr2: wp.vec2i) -> bool:
+    lq = wp.quat_rotate_inv(wp.transform_get_rotation(T2), p - wp.transform_get_translation(T2))
+    d2 = float(-1.0e30)
+    for k2 in range(pr2[1]):
+        q2 = planes[pr2[0] + k2]
+        d2 = wp.max(d2, wp.dot(wp.vec3(q2[0], q2[1], q2[2]), lq) - q2[3])
+    return d2 < 0.0
+
+
+@wp.func
+def _hull_hit(
+    i: int, b: int, x: wp.array[wp.vec3], v: wp.array[wp.vec3], mass: float, inv_dt: float, r: float,
+    count: int, xf: wp.array[wp.transform], planes: wp.array[wp.vec4], prange: wp.array[wp.vec2i],
+    bv: wp.array[wp.spatial_vector], bmass: wp.array[float], body: wp.array[wp.int32], force: wp.array[wp.vec3],
+    torque: wp.array[wp.vec3], hits: wp.array[float], lo: wp.vec3, hi: wp.vec3, bvh: wp.uint64, use_bvh: int,
+):
+    T = xf[b]
+    c = wp.transform_get_translation(T)
+    R = wp.transform_get_rotation(T)
+    lp = wp.quat_rotate_inv(R, x[i] - c)
+    pr = prange[b]
+    depth = float(-1.0e30)
+    n_l = wp.vec3(0.0, 0.0, 1.0)
+    for k in range(pr[1]):
+        pl = planes[pr[0] + k]
+        nk = wp.vec3(pl[0], pl[1], pl[2])
+        dk = wp.dot(nk, lp) - pl[3] - r  # < 0 inside the padded face
+        if dk > depth:
+            depth = dk
+            n_l = nk
+    if depth < 0.0:
+        best = float(-1.0e30)  # least deep of the faces that open into the tank, clear of other solids
+        n_b = n_l
+        tank = float(-1.0e30)  # least deep of the faces that open into the tank
+        n_t = n_l
+        for k in range(pr[1]):
+            pl = planes[pr[0] + k]
+            nk = wp.vec3(pl[0], pl[1], pl[2])
+            dk = wp.dot(nk, lp) - pl[3] - r
+            xk = c + wp.quat_rotate(R, lp - dk * nk)
+            ok = xk[2] >= lo[2] + 0.5 * r
+            for a in range(2):
+                ok = ok and xk[a] >= lo[a] + 0.5 * r and xk[a] <= hi[a] - 0.5 * r
+            if ok and dk > tank:
+                tank = dk
+                n_t = nk
+            if ok and dk > best:
+                free = int(1)
+                if use_bvh == 0:
+                    for b2 in range(count):
+                        if b2 != b and free == 1 and _inside_hull(xk, xf[b2], planes, prange[b2]):
+                            free = int(0)
+                else:
+                    q = wp.bvh_query_aabb(bvh, xk, xk)
+                    b2 = int(0)
+                    while wp.bvh_query_next(q, b2):
+                        if b2 != b and free == 1 and _inside_hull(xk, xf[b2], planes, prange[b2]):
+                            free = int(0)
+                if free == 1:
                     best = dk
-                    ax = k
-            n_l = wp.vec3(0.0)
-            n_l[ax] = wp.sign(lp[ax])
-            lp[ax] = wp.sign(lp[ax]) * e[ax]
-            xn = c + wp.quat_rotate(R, lp)
-            n = wp.quat_rotate(R, n_l)
-            # body velocity at this point
-            w = wp.spatial_bottom(bv[b])
-            vb = wp.spatial_top(bv[b]) + wp.cross(w, xn - c)
-            vrel = v[i] - vb
-            vn = wp.dot(vrel, n)
-            vnew = v[i]
-            if vn < 0.0:
-                # inelastic hit shared by particle and body: a body much lighter than a
-                # particle hardly slows it (and gets pushed aside) instead of stopping it dead
-                share = 1.0
-                mb = bmass[b]
-                if mb > 0.0:
-                    share = mb / (mb + mass)
-                vnew = v[i] - share * vn * n
-            dv = vnew - v[i]
-            # particle momentum gained = body momentum lost
-            f = -mass * dv * inv_dt
-            bi = body[b]
-            wp.atomic_add(force, bi, f)
-            wp.atomic_add(torque, bi, wp.cross(xn - c, f))
-            wp.atomic_add(hits, bi, 1.0)
-            x[i] = xn
-            v[i] = vnew
+                    n_b = nk
+        if best > -1.0e29:
+            depth = best
+            n_l = n_b
+        elif tank > -1.0e29:
+            depth = tank
+            n_l = n_t
+        # else no face opens into the tank: the nearest, as before
+        lp = lp - depth * n_l
+        xn = c + wp.quat_rotate(R, lp)
+        n = wp.quat_rotate(R, n_l)
+        w = wp.spatial_bottom(bv[b])
+        vb = wp.spatial_top(bv[b]) + wp.cross(w, xn - c)
+        vrel = v[i] - vb
+        vn = wp.dot(vrel, n)
+        vnew = v[i]
+        if vn < 0.0:
+            share = 1.0
+            mb = bmass[b]
+            if mb > 0.0:
+                share = mb / (mb + mass)
+            vnew = v[i] - share * vn * n
+        dv = vnew - v[i]
+        f = -mass * dv * inv_dt
+        bi = body[b]
+        wp.atomic_add(force, bi, f)
+        wp.atomic_add(torque, bi, wp.cross(xn - c, f))
+        wp.atomic_add(hits, bi, 1.0)
+        x[i] = xn
+        v[i] = vnew
 
 
 @wp.kernel
@@ -266,7 +389,7 @@ def k_hull_collide(
     x: wp.array[wp.vec3], v: wp.array[wp.vec3], mass: float, inv_dt: float, r: float,
     count: int, xf: wp.array[wp.transform], planes: wp.array[wp.vec4], prange: wp.array[wp.vec2i],
     bv: wp.array[wp.spatial_vector], bmass: wp.array[float], body: wp.array[wp.int32], force: wp.array[wp.vec3],
-    torque: wp.array[wp.vec3], hits: wp.array[float], lo: wp.vec3, hi: wp.vec3,
+    torque: wp.array[wp.vec3], hits: wp.array[float], lo: wp.vec3, hi: wp.vec3, bvh: wp.uint64, use_bvh: int,
 ):
     """As k_box_collide, for convex solids given by their face planes: a particle closer than its radius to
     every face is inside; it leaves through the face it is least deep behind, of the faces that let it out
@@ -274,82 +397,28 @@ def k_hull_collide(
     leaving through the bottom face puts the particle under the floor, the tank puts it back inside the
     shard, and it is trapped there; the same between two shards lying one on the other.)"""
     i = wp.tid()
-    for b in range(count):
-        T = xf[b]
-        c = wp.transform_get_translation(T)
-        R = wp.transform_get_rotation(T)
-        lp = wp.quat_rotate_inv(R, x[i] - c)
-        pr = prange[b]
-        depth = float(-1.0e30)
-        n_l = wp.vec3(0.0, 0.0, 1.0)
-        for k in range(pr[1]):
-            pl = planes[pr[0] + k]
-            nk = wp.vec3(pl[0], pl[1], pl[2])
-            dk = wp.dot(nk, lp) - pl[3] - r  # < 0 inside the padded face
-            if dk > depth:
-                depth = dk
-                n_l = nk
-        if depth < 0.0:
-            best = float(-1.0e30)  # least deep of the faces that open into the tank, clear of other solids
-            n_b = n_l
-            tank = float(-1.0e30)  # least deep of the faces that open into the tank
-            n_t = n_l
-            for k in range(pr[1]):
-                pl = planes[pr[0] + k]
-                nk = wp.vec3(pl[0], pl[1], pl[2])
-                dk = wp.dot(nk, lp) - pl[3] - r
-                xk = c + wp.quat_rotate(R, lp - dk * nk)
-                ok = xk[2] >= lo[2] + 0.5 * r
-                for a in range(2):
-                    ok = ok and xk[a] >= lo[a] + 0.5 * r and xk[a] <= hi[a] - 0.5 * r
-                if ok and dk > tank:
-                    tank = dk
-                    n_t = nk
-                if ok and dk > best:
-                    free = int(1)
-                    for b2 in range(count):
-                        if b2 != b and free == 1:
-                            T2 = xf[b2]
-                            lq = wp.quat_rotate_inv(wp.transform_get_rotation(T2), xk - wp.transform_get_translation(T2))
-                            pr2 = prange[b2]
-                            d2 = float(-1.0e30)
-                            for k2 in range(pr2[1]):
-                                q2 = planes[pr2[0] + k2]
-                                d2 = wp.max(d2, wp.dot(wp.vec3(q2[0], q2[1], q2[2]), lq) - q2[3])
-                            if d2 < 0.0:
-                                free = int(0)
-                    if free == 1:
-                        best = dk
-                        n_b = nk
-            if best > -1.0e29:
-                depth = best
-                n_l = n_b
-            elif tank > -1.0e29:
-                depth = tank
-                n_l = n_t
-            # else no face opens into the tank: the nearest, as before
-            lp = lp - depth * n_l
-            xn = c + wp.quat_rotate(R, lp)
-            n = wp.quat_rotate(R, n_l)
-            w = wp.spatial_bottom(bv[b])
-            vb = wp.spatial_top(bv[b]) + wp.cross(w, xn - c)
-            vrel = v[i] - vb
-            vn = wp.dot(vrel, n)
-            vnew = v[i]
-            if vn < 0.0:
-                share = 1.0
-                mb = bmass[b]
-                if mb > 0.0:
-                    share = mb / (mb + mass)
-                vnew = v[i] - share * vn * n
-            dv = vnew - v[i]
-            f = -mass * dv * inv_dt
-            bi = body[b]
-            wp.atomic_add(force, bi, f)
-            wp.atomic_add(torque, bi, wp.cross(xn - c, f))
-            wp.atomic_add(hits, bi, 1.0)
-            x[i] = xn
-            v[i] = vnew
+    if use_bvh == 0:
+        for b in range(count):
+            _hull_hit(i, b, x, v, mass, inv_dt, r, count, xf, planes, prange, bv, bmass, body, force, torque, hits, lo,
+                      hi, bvh, use_bvh)
+        return
+    b = _next_collider(bvh, x[i], -1, count)
+    while b < count:
+        _hull_hit(i, b, x, v, mass, inv_dt, r, count, xf, planes, prange, bv, bmass, body, force, torque, hits, lo, hi,
+                  bvh, use_bvh)
+        b = _next_collider(bvh, x[i], b, count)
+
+
+@wp.kernel
+def k_collider_bounds(xf: wp.array[wp.transform], radius: wp.array[float], lowers: wp.array[wp.vec3],
+                      uppers: wp.array[wp.vec3]):
+    """A box round each collider holding every point the collide kernels act on: the sphere about the
+    collider's origin that holds its shape grown by the particle radius (``padded_radius``)."""
+    b = wp.tid()
+    c = wp.transform_get_translation(xf[b])
+    e = wp.vec3(radius[b])
+    lowers[b] = c - e
+    uppers[b] = c + e
 
 
 @wp.kernel
@@ -374,6 +443,32 @@ def k_added_mass(
     out[body[b]] = rho0 * 8.0 * e[0] * e[1] * e[2] * wet
 
 
+BVH_MIN_COLLIDERS = 8  # below this a plain loop over the colliders is as fast
+
+
+def padded_radius(cols: BoxColliders, r: float) -> np.ndarray:
+    """Per collider, the distance from its origin to the farthest point a particle of radius ``r`` counts as
+    touching it: a box's corner grown by r on each axis, or the farthest vertex of a convex piece whose faces
+    are all moved out by r (sharp corners reach far past r). Slightly enlarged, so float rounding never drops
+    a contact the plain loop would make."""
+    he = cols.half_extents.numpy().astype(np.float64)
+    if cols.planes is None:
+        return np.linalg.norm(he + r, axis=1) * 1.001 + 1e-6
+    planes = cols.planes.numpy().astype(np.float64)
+    rng = cols.plane_range.numpy()
+    out = np.zeros(cols.count)
+    for b in range(cols.count):
+        pl = planes[rng[b, 0]:rng[b, 0] + rng[b, 1]]
+        n, d = pl[:, :3], pl[:, 3] + r
+        i, j, k = np.array(list(itertools.combinations(range(len(pl)), 3))).T
+        A = np.stack([n[i], n[j], n[k]], 1)
+        ok = np.abs(np.linalg.det(A)) > 1e-9
+        v = np.linalg.solve(A[ok], np.stack([d[i], d[j], d[k]], 1)[ok][..., None])[..., 0]
+        v = v[(v @ n.T <= d + 1e-7 * (1 + np.abs(d))).all(1)]  # vertices of the grown solid
+        out[b] = np.linalg.norm(v, axis=1).max() if len(v) else np.linalg.norm(he[b]) * 2 + r
+    return out * 1.001 + 1e-6
+
+
 class SPHFluidSolver:
     def __init__(self, name: str = "fluid", substeps: int = 48, stiffness_c: float = 5.0, alpha: float = 0.1):
         self.name = name
@@ -386,6 +481,8 @@ class SPHFluidSolver:
         self._inf_mass: dict[str, wp.array] = {}
         self._out: dict[str, ForceBatch] = {}
         self._meshes: dict[str, MeshColliders] = {}  # deforming bodies (characters), one way
+        self._bvh: dict[str, tuple] = {}  # per collider source: bounds and their BVH
+        self._radius: dict[int, tuple] = {}
 
     def build(self, scene: Scene, device: str) -> None:
         self.device = device
@@ -517,24 +614,50 @@ class SPHFluidSolver:
         wp.launch(k_integrate, self.n, [self.x, self.v, self.a, dt, self.vmax, self.lo, self.hi, self.radius], device=d)
         for src, cols in self._colliders.items():
             f, t, k = self._reactions[src]
+            bvh, use = self._collider_bvh(src, cols)
             if cols.planes is not None:  # real convex shapes (fracture pieces)
                 wp.launch(
                     k_hull_collide, self.n,
                     [self.x, self.v, self.mass, 1.0 / dt, self.radius, cols.count, cols.transform, cols.planes,
                      cols.plane_range, cols.velocity, self._collider_mass(src, cols), cols.body, f, t, self._hits[src],
-                     self.lo, self.hi],
+                     self.lo, self.hi, bvh, use],
                     device=d,
                 )
             else:
                 wp.launch(
                     k_box_collide, self.n,
                     [self.x, self.v, self.mass, 1.0 / dt, self.radius, cols.count, cols.transform, cols.half_extents,
-                     cols.velocity, self._collider_mass(src, cols), cols.body, f, t, self._hits[src]],
+                     cols.velocity, self._collider_mass(src, cols), cols.body, f, t, self._hits[src], bvh, use],
                     device=d,
                 )
             self._reactions[src] = (f, t, k + 1)
         for m in self._meshes.values():
             wp.launch(k_mesh_collide, self.n, [self.x, self.v, m.mesh.id, self.radius, m.friction], device=d)
+
+    def _collider_bvh(self, src: str, cols: BoxColliders) -> tuple[int, int]:
+        """A BVH over the colliders' bounds, refit every substep, so each particle visits only the colliders it
+        could touch (docs/SPARSE_SOLVERS.md). Few colliders keep the plain loop. Either way the results are
+        bit-identical: a skipped collider is one the particle is not inside."""
+        if cols.count < BVH_MIN_COLLIDERS:
+            return 0, 0
+        b = self._bvh.get(src)
+        if b is None or b[0].shape[0] != cols.count:
+            lo = wp.zeros(cols.count, dtype=wp.vec3, device=self.device)
+            hi = wp.zeros(cols.count, dtype=wp.vec3, device=self.device)
+            self._bounds(cols, lo, hi)
+            b = (lo, hi, wp.Bvh(lo, hi))
+            self._bvh[src] = b
+        else:
+            self._bounds(cols, b[0], b[1])
+            b[2].refit()
+        return b[2].id, 1
+
+    def _bounds(self, cols: BoxColliders, lo: wp.array, hi: wp.array) -> None:
+        key = id(cols.half_extents), id(cols.planes)
+        if self._radius.get(id(lo), (None,))[0] != key:  # shapes never change; work their radii out once
+            rad = wp.array(padded_radius(cols, self.radius).astype(np.float32), dtype=float, device=self.device)
+            self._radius[id(lo)] = (key, rad)
+        wp.launch(k_collider_bounds, cols.count, [cols.transform, self._radius[id(lo)][1], lo, hi], device=self.device)
 
     def graph_safe(self) -> bool:
         """A frame of this solver can be captured and replayed: no host reads, fixed buffers."""

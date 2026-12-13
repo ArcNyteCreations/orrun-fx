@@ -29,7 +29,8 @@ def _push(points, planes, r=0.01, lo=(-100.0, -100.0, -100.0), hi=(100.0, 100.0,
               [x, v, 1e-3, 100.0, r, 1, wp.array([wp.transform_identity()], dtype=wp.transform),
                wp.array(np.asarray(planes, np.float32), dtype=wp.vec4),
                wp.array([wp.vec2i(0, len(planes))], dtype=wp.vec2i), one(wp.spatial_vector), one(float),
-               wp.array([0], dtype=wp.int32), one(wp.vec3), one(wp.vec3), one(float), wp.vec3(*lo), wp.vec3(*hi)])
+               wp.array([0], dtype=wp.int32), one(wp.vec3), one(wp.vec3), one(float), wp.vec3(*lo), wp.vec3(*hi),
+               wp.uint64(0), 0])
     return x.numpy()
 
 
@@ -97,6 +98,6 @@ def test_a_particle_between_two_stacked_pieces_leaves_where_it_is_free():
     rng = wp.array([wp.vec2i(0, len(lower)), wp.vec2i(len(lower), len(upper))], dtype=wp.vec2i)
     wp.launch(k_hull_collide, 1, [x, v, 1e-3, 100.0, 0.01, 2, xf, pl, rng, one(wp.spatial_vector), one(float),
                                   wp.array([0, 1], dtype=wp.int32), one(wp.vec3), one(wp.vec3), one(float),
-                                  wp.vec3(-5.0, -5.0, -0.025), wp.vec3(5.0, 5.0, 5.0)])  # fmt: skip
+                                  wp.vec3(-5.0, -5.0, -0.025), wp.vec3(5.0, 5.0, 5.0), wp.uint64(0), 0])  # fmt: skip
     out = x.numpy()[0]
     assert out[0] == pytest.approx(0.3 + 0.01, abs=1e-5) and out[2] == pytest.approx(-0.015, abs=1e-5)
