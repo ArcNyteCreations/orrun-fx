@@ -216,7 +216,8 @@ class GasDomainSolver:
 
     def velocity_field(self) -> GasField | None:
         g = self.gas.grid
-        return GasField(g.view, g["u"], g["v"], g["w"])
+        temp = g["temperature"] if "temperature" in self.gas.channels else None
+        return GasField(g.view, g["u"], g["v"], g["w"], temp)
 
     def graph_safe(self) -> bool:
         return False  # tiles wake and sleep between steps (host bookkeeping)

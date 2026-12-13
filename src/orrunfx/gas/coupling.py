@@ -30,6 +30,7 @@ class GasField:
     u: wp.array
     v: wp.array
     w: wp.array
+    temperature: wp.array | None = None  # K above ambient at cell centres, when the gas carries it (singeing)
 
 
 @wp.func
