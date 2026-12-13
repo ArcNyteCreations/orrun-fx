@@ -107,6 +107,7 @@ def test_disk_recording_matches_memory(tmp_path):
     assert len(again.frames) == 3 and set(again.faces) == {"kid"}
     again.write_usda(tmp_path / "r.usda", s)
     assert (tmp_path / "r.usda").read_text() == (tmp_path / "m.usda").read_text()
+    again.close()  # Windows cannot delete a file that is still open
     fresh = CacheRecorder(tmp_path / "rec.orc")  # a new recording starts empty
     assert len(fresh.frames) == 0
 
