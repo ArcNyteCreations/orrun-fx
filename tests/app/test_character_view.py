@@ -141,7 +141,9 @@ def test_compare_splits_the_view_and_draws_each_output_on_its_side(app):
     img = v.grab().toImage()
     left, right = colours(img, 0, 400), colours(img, 400, 800)
     skin = QColor.fromRgbF(0.8, 0.5, 0.4).name()
-    assert any(near(c, TOKENS["char.clay"], 70) for c in left) and not any(near(c, skin, 25) for c in left)
+    assert any(near(c, TOKENS["char.clay"], 70) for c in left), sorted(left)[:20]
+    assert not any(near(c, skin, 25) for c in left), (
+        [c for c in left if near(c, skin, 25)], v.character_show, v.shading, v.solid_light, TOKENS["char.clay"])
     assert any(near(c, skin, 60) for c in right)
     v.character_show = "mesh"
     v.update_compare_labels()
