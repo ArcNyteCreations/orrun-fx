@@ -279,6 +279,73 @@ def lod_cluster(points, radius, first, use_native: bool | None = None):
     return c, rad, cnt.astype(np.int64)
 
 
+# -- LOD selection and mesh levels (docs/NATIVE_CORE.md "Streamed results") ------------------------------
+def lod_select(max_error, nodes, lo, hi, eye, ppu: float, max_error_px: float, budget: int | None = None,
+               visible=None, use_native: bool | None = None) -> tuple[np.ndarray, float]:
+    """(level per chunk, error bound used): ``PointLOD.select``'s choice for one view. ``max_error``/``nodes``
+    (levels, k), ``lo``/``hi`` (k, 3) float64 chunk boxes, ``ppu`` pixels per unit at distance 1. Level -1 =
+    not drawn (``visible`` False). Over ``budget`` nodes, the bound rises (binary search) until it fits."""
+    if (available() if use_native is None else use_native):
+        vis = None if visible is None else np.ascontiguousarray(visible, dtype=bool)
+        lvl, tau = _core.lod_select(np.ascontiguousarray(max_error, np.float64), np.ascontiguousarray(nodes, np.int64),
+                                    np.ascontiguousarray(lo, np.float64), np.ascontiguousarray(hi, np.float64),
+                                    [float(x) for x in eye], float(ppu), float(max_error_px),
+                                    -1 if budget is None else int(budget), vis)
+        return lvl, tau
+    import math
+
+    e = np.asarray(eye, dtype=np.float64)
+    d = np.maximum(np.maximum(lo - e, e - hi), 0.0)
+    dist = np.maximum(np.sqrt((d * d).sum(axis=1)), 1e-6)
+    k = max_error.shape[1]
+    vis = np.ones(k, bool) if visible is None else np.asarray(visible, bool)
+    n_levels = max_error.shape[0]
+
+    def pick(tau: float) -> np.ndarray:
+        ok = max_error * ppu / dist[None, :] <= tau  # (levels, k): fine enough
+        # coarsest fine-enough level; level 0 (the points themselves) is always fine enough
+        lvl = np.where(ok.any(axis=0), n_levels - 1 - np.argmax(ok[::-1], axis=0), 0)
+        return np.where(vis, lvl, -1)
+
+    def total(lvl: np.ndarray) -> int:
+        on = lvl >= 0
+        return int(nodes[lvl[on], np.flatnonzero(on)].sum())
+
+    lvl, tau = pick(max_error_px), float(max_error_px)
+    if budget is not None and total(lvl) > budget:
+        lo_t, hi_t = tau, tau
+        while total(pick(hi_t)) > budget and hi_t < 1e12:
+            hi_t *= 4.0
+        for _ in range(40):  # the smallest error bound that fits the budget
+            mid = math.sqrt(lo_t * hi_t)
+            if total(pick(mid)) > budget:
+                lo_t = mid
+            else:
+                hi_t = mid
+            if hi_t / lo_t < 1.01:
+                break
+        tau, lvl = hi_t, pick(hi_t)
+    return lvl.astype(np.int64), tau
+
+
+def mesh_levels(sc, so, inv, pu, chunk: int, depth: int):
+    """The coarse levels of one mesh bucket (compiled; the numpy twin is ``meshstream._levels_np``)."""
+    return _core.mesh_levels(np.ascontiguousarray(sc, np.uint64), np.ascontiguousarray(so, np.int64),
+                             np.ascontiguousarray(inv, np.int64).reshape(-1, 3), np.ascontiguousarray(pu, np.float64),
+                             int(chunk), int(depth))
+
+
+def unique_pairs(a, b, use_native: bool | None = None) -> np.ndarray:
+    """Each pair (a[i], b[i]) once as (min, max), sorted: np.unique(np.sort(pairs, axis=1), axis=0)."""
+    a = np.ascontiguousarray(a, dtype=np.int64).ravel()
+    b = np.ascontiguousarray(b, dtype=np.int64).ravel()
+    if len(a) != len(b):
+        raise ValueError("a and b need the same length")
+    if (available() if use_native is None else use_native):
+        return _core.unique_pairs(a, b)
+    return np.unique(np.sort(np.stack([a, b], axis=1), axis=1), axis=0).reshape(-1, 2)
+
+
 # -- compact splats (docs/NATIVE_CORE.md "Compact splats") -------------------------------------------------
 # One 20-byte record per splat; positions are stored beside it (float32, or uint16 steps of the chunk's box).
 SPLAT_RECORD = np.dtype([("rot", "<u4"), ("log_scale", "<f2", (3,)), ("albedo", "<f2", (3,)),

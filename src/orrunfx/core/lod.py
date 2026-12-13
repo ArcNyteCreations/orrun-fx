@@ -105,33 +105,11 @@ class PointLOD:
         if max_error_px <= 0:
             raise ValueError("max_error_px must be above 0")
         px_per_unit = height_px / (2.0 * math.tan(fov_y / 2.0))
-        dist = np.maximum(self.chunk_distance(eye), 1e-6)
-        vis = np.ones(self.k, bool) if visible is None else np.asarray(visible, bool)
-
-        def pick(tau: float) -> np.ndarray:
-            ok = self.max_error * px_per_unit / dist[None, :] <= tau  # (levels, k): fine enough
-            # coarsest fine-enough level; level 0 (the points themselves) is always fine enough
-            lvl = np.where(ok.any(axis=0), len(self.levels) - 1 - np.argmax(ok[::-1], axis=0), 0)
-            return np.where(vis, lvl, -1)
-
-        def total(lvl: np.ndarray) -> int:
-            on = lvl >= 0
-            return int(self.nodes[lvl[on], np.flatnonzero(on)].sum())
-
-        lvl, tau = pick(max_error_px), float(max_error_px)
-        if budget is not None and total(lvl) > budget:
-            lo_t, hi_t = tau, tau
-            while total(pick(hi_t)) > budget and hi_t < 1e12:
-                hi_t *= 4.0
-            for _ in range(40):  # the smallest error bound that fits the budget
-                mid = math.sqrt(lo_t * hi_t)
-                if total(pick(mid)) > budget:
-                    lo_t = mid
-                else:
-                    hi_t = mid
-                if hi_t / lo_t < 1.01:
-                    break
-            tau, lvl = hi_t, pick(hi_t)
+        box = getattr(self, "_box64", None)
+        if box is None or box[0].shape[0] != self.k:
+            box = self._box64 = (np.asarray(self.lo, np.float64), np.asarray(self.hi, np.float64))
+        lvl, tau = native.lod_select(self.max_error, self.nodes, box[0], box[1], eye, px_per_unit, max_error_px,
+                                     budget, visible)
         return Selection(self, lvl, tau)
 
     def select_views(self, views: list[dict], budget: int) -> list[Selection]:
