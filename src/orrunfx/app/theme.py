@@ -40,6 +40,7 @@ TOKENS = {
     # selection
     "accent": "#4772b3",  # wcol_*.inner_sel: selection, focus, toggled buttons, playhead
     "accent.soft": "rgba(71, 114, 179, 0.45)",  # outliner selected row
+    "accent.fill": "#4772b3",  # orrun-fx: backgrounds of pressed, checked and selected items (white text sits on it)
     "active": "#ffa028",  # space_view3d.active: the active object
     "select": "#ed5700",  # space_view3d.select: other selected objects
     # semantic state colours only
@@ -52,6 +53,10 @@ TOKENS = {
     "solver.fluid": "#4cc2ff",
     "solver.cloth": "#f2b36b",
     "solver.anim": "#b8c4d6",
+    "state.stale": "#a8a8a8",  # orrun-fx (Stage): stale or frozen, drawn as a hollow diamond
+    "state.asleep": "#a8a8a8",  # a sleeping sim, drawn as a hollow circle
+    "state.live": "#ff5a36",  # the red dot: only the Rendered view and a live render
+    "state.agent": "#9fb8ff",  # an AI agent is acting
     # character pipelines (orrun-fx): the Poly and Splat workspaces, their tabs, output cards and outliner rows
     "pipe.poly": "#5fd4b4",
     "pipe.splat": "#f59ac8",
@@ -119,7 +124,59 @@ TOKENS = {
     # motion
     "motion.fast": 120,
     "motion.normal": 180,
+    # Stage materials (docs: "Orrun FX design system: Stage"); Classic keeps them for the overlays it shares
+    "bg.stage": "#05080c",  # behind the shot
+    "glass.chrome": "rgba(10, 15, 22, 0.42)",  # frost tier 1: rail, title pill, chips, status
+    "glass.plate": "rgba(10, 15, 22, 0.90)",  # frost tier 2: anything holding text you read
+    "glass.blur": 8,  # px, blur of the shot behind tier 1
+    "border.glass": "#6b7686",  # the thin metal edge on every glass surface
+    "edge.light": "rgba(255, 255, 255, 0.10)",  # top edge of a raised surface
+    "edge.dark": "rgba(0, 0, 0, 0.45)",  # bottom edge
+    "size.row": 24,  # rows, buttons and top bars
+    "chamfer": 10,  # the one corner cut (top left and bottom right)
+    "chamfer.small": 4,  # chips and buttons
 }
+
+# Themes are sets of token values. use_theme() rewrites TOKENS in place, so code that reads TOKENS at paint
+# time follows the switch; stylesheet() must be applied again after a switch.
+CLASSIC = dict(TOKENS)
+THEMES: dict[str, dict] = {
+    "classic": {},
+    "stage": {
+        # surfaces: near-black blue plates under a cool steel edge; the shot is the brightest thing on screen
+        "bg.app": "#05080c", "bg.header": "#0d131b", "bg.panel": "#0a0e15", "bg.raised": "#111821",
+        "bg.input": "#070b10", "bg.button": "#18212c", "bg.button.hover": "#212d3a", "bg.tool": "#0d131b",
+        "bg.tab": "#070b10", "bg.tab.active": "#111821", "bg.hover": "#16202b", "bg.card": "#0d131b",
+        "border": "#253040", "border.strong": "#6b7686", "border.focus": "#45c4ff",
+        "area.outline": "#253040",
+        # text
+        "text": "#e6eaf0", "text.dim": "#c2ccd6", "text.faint": "#b0bac6", "text.link": "#8fd6ff",
+        "text.disabled": "#6f7a87",
+        # one accent: cyan means focus and selection, nothing else
+        "accent": "#45c4ff", "accent.soft": "rgba(69, 196, 255, 0.22)", "accent.fill": "#0e6f96",
+        "active": "#45c4ff", "select": "#2a8fc4",
+        # states: each has its own colour and shape
+        "state.cooking": "#ffb347", "state.stale": "#b0bac6", "state.asleep": "#b0bac6",
+        "tl.playhead": "#45c4ff",
+        # the shot's empty studio: dark, cool, so lit objects carry the frame
+        "vp.top": "#1a222c", "vp.bottom": "#0b1016", "vp.grid": "#222c37", "vp.grid.major": "#2e3a47",
+        "node.back": "#070b10", "node.grid": "#151d26", "node.body": "#111821",
+        # shape: chamfers, no rounded corners
+        "radius": 0, "radius.area": 0,
+    },
+}
+THEME = {"name": "classic"}
+
+
+def use_theme(name: str) -> dict:
+    """Switch TOKENS to a theme ("classic" or "stage") in place and return them."""
+    if name not in THEMES:
+        raise ValueError(f"unknown theme {name!r}; choose from {', '.join(THEMES)}")
+    TOKENS.clear()
+    TOKENS.update(CLASSIC)
+    TOKENS.update(THEMES[name])
+    THEME["name"] = name
+    return TOKENS
 
 
 # Text roles and the backgrounds they may sit on. tests/app/test_design_system.py
@@ -132,7 +189,7 @@ CONTRAST_PAIRS = [
     for bg in ("bg.app", "bg.panel", "bg.raised", "bg.input", "bg.tool", "bg.card")
 ] + [
     ("text", "bg.hover", 4.5), ("text.dim", "bg.hover", 4.5), ("text", "bg.button", 4.5),
-    ("text.hi", "accent", 4.5), ("text", "bg.tab", 4.5), ("text.dim", "bg.tab", 4.5),
+    ("text.hi", "accent.fill", 4.5), ("text", "bg.tab", 4.5), ("text.dim", "bg.tab", 4.5),
     ("border.focus", "bg.input", 3.0), ("accent", "bg.app", 3.0),
     ("text.link", "bg.card", 4.5), ("text.link", "bg.panel", 4.5), ("text", "bg.hover", 4.5),
     ("axis.x", "bg.tab.active", 4.5), ("axis.y", "bg.tab.active", 4.5), ("axis.z", "bg.tab.active", 4.5),
@@ -148,6 +205,32 @@ MIN_TARGET = 24
 
 
 def stylesheet(t: dict = TOKENS) -> str:
+    extra = stage_stylesheet(t) if THEME["name"] == "stage" else ""
+    return _base_stylesheet(t) + extra
+
+
+def stage_stylesheet(t: dict = TOKENS) -> str:
+    """What Stage adds over the shared rules: 24 px rows, steel edges, tabular numbers."""
+    row = t["size.row"]
+    return f"""
+QMainWindow, QWidget#central {{ background: {t["bg.stage"]}; }}
+QFrame#area {{ border: 1px solid {t["border.glass"]}; }}
+QFrame#areaHeader {{ min-height: {row}px; max-height: {row}px; border-bottom: 1px solid {t["border"]}; }}
+QLabel#areaTitle {{ font-weight: 600; }}
+QDoubleSpinBox, QSpinBox {{ font-family: {t["font.mono"]}; }}
+QPushButton, QToolButton {{ min-height: 20px; }}
+QToolButton#icon, QToolButton#ghost {{ min-height: 0; }}
+QTreeWidget::item, QListWidget::item {{ min-height: {row - 4}px; }}
+QMenu {{ border: 1px solid {t["border.glass"]}; }}
+QToolTip {{ border: 1px solid {t["border.glass"]}; }}
+QLabel#stageScene {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
+QLabel#stageSaved, QLabel#stageCook {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}
+QLabel#stageCache {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.dim"]}; }}
+QToolButton#stageFrame {{ font-family: {t["font.mono"]}; }}
+"""
+
+
+def _base_stylesheet(t: dict) -> str:
     r, ra = t["radius"], t["radius.area"]
     return f"""
 * {{ font-family: {t["font.ui"]}; font-size: {t["size.sm"]}px; color: {t["text"]}; }}
@@ -202,7 +285,7 @@ QFrame#viewportHint {{ background: rgba(22, 22, 22, 0.82); border: 1px solid {t[
 /* menus and tooltips (wcol_menu_back, wcol_menu_item, wcol_tooltip) */
 QMenu {{ background: {t["bg.input"]}; border: 1px solid {t["border"]}; border-radius: {r}px; padding: 4px; }}
 QMenu::item {{ padding: 4px 24px 4px 10px; border-radius: 3px; }}
-QMenu::item:selected {{ background: {t["accent"]}; color: {t["text.hi"]}; }}
+QMenu::item:selected {{ background: {t["accent.fill"]}; color: {t["text.hi"]}; }}
 QMenu::item:disabled {{ color: {t["text.disabled"]}; }}
 QMenu::separator {{ height: 1px; background: {t["border"]}; margin: 4px 6px; }}
 QMenu::icon {{ padding-left: 6px; }}
@@ -234,37 +317,37 @@ QToolButton#panelHeader {{ background: transparent; border: none; color: {t["tex
     padding: 4px 2px; text-align: left; }}
 QToolButton#propTab {{ background: transparent; border: none; border-radius: {r}px; padding: 4px; }}
 QToolButton#propTab:hover {{ background: {t["bg.button"]}; }}
-QToolButton#propTab:checked {{ background: {t["accent"]}; }}
+QToolButton#propTab:checked {{ background: {t["accent.fill"]}; }}
 
 /* fields (wcol_num, wcol_text): numbers sit on button grey, text on dark */
 QDoubleSpinBox, QSpinBox {{
     background: {t["bg.button"]}; border: 1px solid {t["border"]}; border-radius: {r}px;
-    padding: 2px 6px; min-height: 18px; selection-background-color: {t["accent"]};
+    padding: 2px 6px; min-height: 18px; selection-background-color: {t["accent.fill"]};
 }}
 QDoubleSpinBox:hover, QSpinBox:hover {{ background: {t["bg.button.hover"]}; }}
 QDoubleSpinBox:focus, QSpinBox:focus {{ background: {t["bg.input"]}; border-color: {t["border.focus"]}; }}
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button, QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 QLineEdit, QComboBox {{ background: {t["bg.input"]}; border: 1px solid {t["border"]}; border-radius: {r}px;
-    padding: 3px 6px; selection-background-color: {t["accent"]}; }}
+    padding: 3px 6px; selection-background-color: {t["accent.fill"]}; }}
 QLineEdit:focus, QComboBox:focus {{ border-color: {t["border.focus"]}; }}
 
 /* buttons (wcol_regular, wcol_toggle, wcol_toolbar_item) */
 QPushButton, QToolButton {{ background: {t["bg.button"]}; border: 1px solid {t["border"]}; border-radius: {r}px;
     padding: 3px 10px; min-height: 18px; }}
 QPushButton:hover, QToolButton:hover {{ background: {t["bg.button.hover"]}; }}
-QPushButton:pressed, QToolButton:pressed, QToolButton:checked {{ background: {t["accent"]}; color: {t["text.hi"]}; }}
+QPushButton:pressed, QToolButton:pressed, QToolButton:checked {{ background: {t["accent.fill"]}; color: {t["text.hi"]}; }}
 QToolButton:disabled {{ color: {t["text.disabled"]}; }}
-QToolButton#primary {{ background: {t["accent"]}; color: {t["text.hi"]}; font-weight: 600; }}
+QToolButton#primary {{ background: {t["accent.fill"]}; color: {t["text.hi"]}; font-weight: 600; }}
 QToolButton#icon {{ background: transparent; border: none; padding: 3px; min-height: 0; }}
 QToolButton#icon:hover {{ background: {t["bg.button"]}; }}
-QToolButton#icon:checked {{ background: {t["accent"]}; }}
+QToolButton#icon:checked {{ background: {t["accent.fill"]}; }}
 QToolButton#ghost {{ background: transparent; border: none; color: {t["text.dim"]}; padding: 3px 8px; }}
 QToolButton#ghost:hover {{ background: {t["bg.button"]}; color: {t["text"]}; }}
 QToolButton#toggle {{ background: {t["bg.button"]}; }}
-QToolButton#toggle:checked {{ background: {t["accent"]}; color: {t["text.hi"]}; }}
+QToolButton#toggle:checked {{ background: {t["accent.fill"]}; color: {t["text.hi"]}; }}
 QToolButton#tool {{ background: {t["bg.tool"]}; border: none; border-radius: {r}px; padding: 4px; }}
 QToolButton#tool:hover {{ background: {t["bg.button"]}; }}
-QToolButton#tool:checked {{ background: {t["accent"]}; }}
+QToolButton#tool:checked {{ background: {t["accent.fill"]}; }}
 /* joined button rows, like Blender's aligned buttons */
 QToolButton[seg="first"] {{ border-top-right-radius: 0; border-bottom-right-radius: 0; }}
 QToolButton[seg="mid"] {{ border-radius: 0; border-left: none; }}
@@ -277,7 +360,7 @@ QToolButton#palette:hover {{ border-color: {t["border.strong"]}; color: {t["text
 QFrame#palettePopup {{ background: {t["bg.input"]}; border: 1px solid {t["border.strong"]}; border-radius: {ra}px; }}
 QFrame#palettePopup QListWidget {{ background: transparent; border: none; }}
 QFrame#palettePopup QListWidget::item {{ padding: 2px 4px; border-radius: 3px; }}
-QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent"]}; color: {t["text.hi"]}; }}
+QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent.fill"]}; color: {t["text.hi"]}; }}
 
 /* progress (wcol_progress) and status bar */
 QProgressBar#cook {{ background: {t["bg.input"]}; border: none; border-radius: 3px; max-height: 6px; }}
@@ -306,7 +389,7 @@ def palette(t: dict = TOKENS):
     roles = {
         QPalette.Window: "bg.panel", QPalette.WindowText: "text", QPalette.Base: "bg.input",
         QPalette.AlternateBase: "bg.raised", QPalette.Text: "text", QPalette.Button: "bg.button",
-        QPalette.ButtonText: "text", QPalette.BrightText: "text.hi", QPalette.Highlight: "accent",
+        QPalette.ButtonText: "text", QPalette.BrightText: "text.hi", QPalette.Highlight: "accent.fill",
         QPalette.HighlightedText: "text.hi", QPalette.ToolTipBase: "bg.raised", QPalette.ToolTipText: "text",
         QPalette.PlaceholderText: "text.faint", QPalette.Link: "text.link", QPalette.LinkVisited: "text.link",
         QPalette.Light: "border.strong", QPalette.Midlight: "bg.button", QPalette.Mid: "border",
@@ -325,10 +408,10 @@ def apply_app_theme(app=None) -> None:
     from PySide6.QtWidgets import QApplication
 
     app = app or QApplication.instance()
-    if app is None or app.property("orrunfx_theme"):
+    if app is None or app.property("orrunfx_theme") == THEME["name"]:
         return
     app.setStyle("Fusion")
     app.setPalette(palette())
     # Fusion puts stock icons on OK/Cancel; Blender-style dialogs have plain text buttons
     app.setStyleSheet(stylesheet() + "\nQDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }\n")
-    app.setProperty("orrunfx_theme", True)
+    app.setProperty("orrunfx_theme", THEME["name"])

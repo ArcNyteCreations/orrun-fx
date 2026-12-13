@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Stage layout, phase S0: the frame over the shot, the drawers and the Stage tokens (design system doc)."""
+
+import pytest
+from PySide6.QtCore import QRectF, QSettings, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from orrunfx.app import theme as T
+from orrunfx.app.main_window import MainWindow, layout_from
+from orrunfx.app.stage.components import STATES, StageButton
+from orrunfx.app.stage.glass import chamfer_path, colour
+from orrunfx.app.stage.window import DRAWERS, VERBS
+
+
+def _lum(c: str) -> float:
+    r, g, b = (int(c.lstrip("#")[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    f = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in (r, g, b)]
+    return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def stage(app):
+    w = MainWindow(layout="stage")
+    w.resize(1366, 768)
+    w.show()
+    app.processEvents()
+    yield w
+    w.close()
+    T.use_theme("classic")
+
+
+def test_layout_choice(monkeypatch, tmp_path):
+    monkeypatch.delenv("ORRUNFX_LAYOUT", raising=False)
+    assert (
+        layout_from(None) == "classic"
+    )  # tests and scripts keep the old window unless they ask
+    s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    assert layout_from(s) == "stage"  # the app: Stage for a new install
+    s.setValue("ui/layout", "classic")
+    assert layout_from(s) == "classic"
+    monkeypatch.setenv("ORRUNFX_LAYOUT", "stage")
+    assert layout_from(s) == "stage"
+
+
+def test_quiet_frame_at_rest(stage):
+    w = stage
+    assert w.layout_mode == "stage" and w.stage is not None
+    assert not w.menuWidget().isVisible() and not w.viewport_area.header.isVisible()
+    assert not any(d.isVisible() for d in w.docks()), "no drawer is open at rest"
+    assert not w.timeline.isVisible()
+    for part in w.stage.parts:
+        assert part.isVisible()
+        assert part.parent() is w.viewport  # over the shot, not beside it
+    assert (
+        w.stage.pill.geometry().top() >= 0
+        and w.stage.chip.geometry().bottom() <= w.viewport.height()
+    )
+
+
+def test_rail_has_ten_verbs_in_fixed_order_and_tells_the_truth(stage):
+    names = list(stage.stage.verb_buttons)
+    assert names == [
+        "Model",
+        "Sculpt",
+        "Dress",
+        "Groom",
+        "Rig",
+        "Animate",
+        "Simulate",
+        "Paint",
+        "Light",
+        "Render",
+    ]
+    assert [v.name for v in VERBS] == names
+    for v in VERBS:
+        b = stage.stage.verb_buttons[v.name]
+        assert b.isEnabled() == (v.workspace is not None)
+        assert b.toolTip(), "every verb says what it opens, or that it is not built yet"
+    assert stage.stage.verb_buttons["Model"].isChecked()  # Layout workspace = Model
+
+
+def test_verb_acts_on_press_and_keeps_drawers(stage, app):
+    w = stage
+    w.toggle_drawer("Find", True)
+    sim = w.stage.verb_buttons["Simulate"]
+    QTest.mousePress(sim, Qt.LeftButton)  # acts on press, before release
+    assert w.workspace == "FX"
+    QTest.mouseRelease(sim, Qt.LeftButton)
+    app.processEvents()
+    assert sim.isChecked() and not w.stage.verb_buttons["Model"].isChecked()
+    assert w.stage_open == ["Find"]
+    assert [d for d in w.docks() if d.isVisible()] == [w.outliner_dock], (
+        "a workspace never reopens Classic areas"
+    )
+
+
+def test_drawers_dock_on_fixed_sides_one_per_side(stage):
+    w = stage
+    w.toggle_drawer("Find")
+    w.toggle_drawer("Lens")
+    assert (
+        w.dockWidgetArea(w.outliner_dock) == Qt.LeftDockWidgetArea
+        and w.outliner_dock.isVisible()
+    )
+    assert (
+        w.dockWidgetArea(w.params_dock) == Qt.RightDockWidgetArea
+        and w.params_dock.isVisible()
+    )
+    assert (
+        w.outliner_dock.header.title.text() == "Find"
+        and w.params_dock.header.title.text() == "Lens"
+    )
+    w.toggle_drawer("Timeline")
+    w.toggle_drawer("Graph")  # same side as Timeline: replaces it
+    assert w.node_dock.isVisible() and not w.timeline.isVisible()
+    assert set(w.stage_open) == {"Find", "Lens", "Graph"}
+    assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(
+        w.stage_open
+    )
+    assert w.close_last_drawer() and "Graph" not in w.stage_open
+    assert set(DRAWERS) == {"Find", "Lens", "Timeline", "Graph"}
+
+
+def test_frame_parts_never_move_when_the_selection_changes(stage, app):
+    w = stage
+    w.load_preset("destruction_gate")
+    for _ in range(40):
+        app.processEvents()
+    QTest.qWait(300)
+    before = [p.geometry() for p in (w.stage.rail, w.stage.pill, w.stage.status)]
+    name = w.engine.scene.object_names()[0]
+    w.select(name)
+    w._stage_sync()
+    assert w.stage.chip.text() == name
+    w.deselect()
+    w._stage_sync()
+    assert w.stage.chip.text() == "Nothing selected"
+    assert [
+        p.geometry() for p in (w.stage.rail, w.stage.pill, w.stage.status)
+    ] == before
+    assert w.stage.scene_label.text() == w.scene_label.text()  # one name, everywhere
+
+
+def test_saved_state_comes_from_the_scene(stage, app, tmp_path):
+    w = stage
+    w._stage_sync()
+    assert "not saved" in w.stage.saved_label.text()
+    w._save_to(str(tmp_path / "shot.orrun"))
+    QTest.qWait(500)
+    app.processEvents()
+    w._stage_sync()
+    assert (
+        "not saved" not in w.stage.saved_label.text()
+        and "saved" in w.stage.saved_label.text()
+    )
+
+
+def test_switch_back_to_classic_restores_everything(stage, app):
+    w = stage
+    w.toggle_drawer("Lens")
+    w.set_layout("classic")
+    app.processEvents()
+    assert w.stage is None and w.layout_mode == "classic"
+    assert (
+        w.menuWidget().isVisible()
+        and w.viewport_area.header.isVisible()
+        and w.timeline.isVisible()
+    )
+    assert T.TOKENS == T.CLASSIC
+    assert w.params_dock.header.title.text() == "Properties"
+    w.set_layout("stage")
+    assert w.stage is not None and T.TOKENS["accent"] == "#45c4ff"
+
+
+def test_stage_button_and_chamfer():
+    path = chamfer_path(QRectF(0, 0, 100, 40), 10)
+    assert not path.contains(QRectF(0, 0, 3, 3).center())  # top-left cut
+    assert not path.contains(QRectF(97, 37, 3, 3).center())  # bottom-right cut
+    assert path.contains(QRectF(97, 0, 3, 3).center()) and path.contains(
+        QRectF(0, 37, 3, 3).center()
+    )
+    assert colour("rgba(10, 15, 22, 0.42)").alphaF() == pytest.approx(0.42, abs=0.01)
+    assert StageButton("Model").sizeHint().height() == T.TOKENS["size.row"]
+
+
+def test_states_have_colour_and_shape():
+    glyphs = [g for _c, g in STATES.values()]
+    assert len(set(glyphs)) == len(glyphs), "no two states share a shape"
+
+
+def test_stage_tokens_pass_contrast():
+    try:
+        T.use_theme("stage")
+        for fg, bg, minimum in T.CONTRAST_PAIRS:
+            ratio = contrast(T.TOKENS[fg], T.TOKENS[bg])
+            assert ratio >= minimum, (
+                f"Stage: {fg} on {bg}: {ratio:.2f}:1, needs {minimum}:1"
+            )
+        # the spec's stricter bar: 12 px body text 7:1 on the panels it sits on
+        for bg in ("bg.panel", "bg.raised", "bg.app"):
+            assert contrast(T.TOKENS["text"], T.TOKENS[bg]) >= 7.0
+        assert T.TOKENS["radius"] == 0, "Stage has chamfers, not rounded corners"
+        assert "QLabel#stageScene" in T.stylesheet()
+    finally:
+        T.use_theme("classic")
+    assert T.TOKENS == T.CLASSIC and T.THEME["name"] == "classic"

@@ -285,6 +285,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._geo_lock = threading.Lock()
 
     # -- undo -----------------------------------------------------------------------
+    def undo_top(self):
+        """The newest undo step (an opaque token), or None: equal tokens mean the scene has not changed."""
+        return self._undo[-1] if self._undo else None
+
     def _checkpoint(self, label: str) -> None:
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
                            self._before if self._before is not None else _freeze(self.scene)))

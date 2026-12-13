@@ -41,6 +41,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--then-start", action="store_true", help="with --components: open the app too, setup on top")
     p.add_argument("--install-components", metavar="IDS", help='"required", "all" or ids joined by commas')
     p.add_argument("--report", metavar="PATH", help="where --install-components writes its JSON report")
+    p.add_argument("--layout", choices=("stage", "classic"),
+                   help="open in this layout (Stage: the shot fills the window; Classic: Blender-style areas)")
     p.add_argument("--shading", metavar="MODE",
                    help='start in this viewport shading: solid, lit, debug or "matcap[:NAME]" (Solid with a matcap, '
                         'cavity and outline: what the AI judges and test captures use)')
@@ -324,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import QSettings
 
     # layouts, shading, recent scenes and the start screen choice are kept between sessions
-    w = MainWindow(settings=QSettings("orrun-fx", "orrun-fx"))
+    w = MainWindow(settings=QSettings("orrun-fx", "orrun-fx"), layout=args.layout)
     from . import errors
 
     errors.install(w)  # every uncaught error: a toast with Details, and the rotating log

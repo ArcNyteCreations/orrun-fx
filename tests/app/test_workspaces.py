@@ -182,6 +182,7 @@ def test_imported_character_shows_in_outliner_and_panel(window, app):
 
 def test_layouts_are_kept_between_sessions(app, tmp_path):
     settings = QSettings(str(tmp_path / "orrunfx.ini"), QSettings.IniFormat)
+    settings.setValue("ui/layout", "classic")  # Classic keeps a layout per workspace; Stage has drawers instead
     w = make(app, settings)
     w.set_workspace("Poly")
     w.outliner_dock.hide()  # the user closes the outliner in Poly
