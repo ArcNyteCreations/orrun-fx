@@ -4799,6 +4799,7 @@ class MainWindow(QMainWindow):
         self.stop()
         self.thread.quit()
         self.thread.wait(5000)
+        self.worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
         if self.autosave_path is not None:
             self.engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
             self.autosave_path = None
