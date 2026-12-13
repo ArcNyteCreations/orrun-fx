@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import sys
+from pathlib import Path
 
 NOISY = re.compile(
     r"(^|[\s;&|(])("
@@ -54,7 +55,8 @@ def main() -> int:
     command = tool_input.get("command")
     if not isinstance(command, str) or tool_input.get("run_in_background"):
         return 0
-    trimmer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trim_output.py")
+    # forward slashes: the command runs in bash (Git Bash on Windows), where backslashes are escapes
+    trimmer = Path(__file__).resolve().with_name("trim_output.py").as_posix()
     new = wrap(command, trimmer)
     if new is None:
         return 0

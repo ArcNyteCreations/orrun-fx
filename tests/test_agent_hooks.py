@@ -39,7 +39,8 @@ def test_long_output_keeps_failures_head_and_tail(tmp_path):
     assert trim(short) == (short, 0)
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+# On Windows runners "bash" on PATH is WSL's launcher with no distro (not Git Bash), so it can't run the check.
+@pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="needs a real bash")
 def test_wrapped_command_keeps_its_exit_code():
     trimmer = HOOKS / "trim_output.py"
     cmd = load("trim_bash").wrap("make 2>/dev/null; seq 1 400; exit 3", str(trimmer))
