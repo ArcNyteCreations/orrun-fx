@@ -16,6 +16,9 @@ concurrency:
   # PRs: a newer commit cancels the older run. Main: a running check finishes; a newer merge replaces only a waiting one.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

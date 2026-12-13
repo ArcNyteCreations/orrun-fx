@@ -231,9 +231,12 @@ class FakeGitHub:
     def __init__(self, answers):
         self.answers = answers
         self.writes = []
+        self.reads = []
 
     def __call__(self, method, url, headers, body):
         path = url.split("/repos/o/r/", 1)[1]
+        if method == "GET":
+            self.reads.append(path)
         if method != "GET":
             self.writes.append((method, path, json.loads(body) if body else None))
             return 201, b"{}"
@@ -250,7 +253,8 @@ def test_tick_cancels_stuck_retries_infra_and_quarantines_flaky():
         {"id": 2, "name": "tests", "status": "completed", "conclusion": "failure", "run_attempt": 1, "head_branch": "b",
          "event": "pull_request", "created_at": _iso(40), "updated_at": _iso(20), "html_url": "u2", "head_sha": "s2"},
         {"id": 3, "name": "tests", "status": "completed", "conclusion": "success", "run_attempt": 1, "head_branch": "main",
-         "event": "push", "created_at": _iso(50), "updated_at": _iso(30), "html_url": "u3", "head_sha": "s3"},
+         "event": "push", "created_at": _iso(50), "updated_at": _iso(30), "html_url": "u3", "head_sha": "s3",
+         "head_repository": {"full_name": "o/r"}},
     ]
     stuck = {"id": 11, "name": "windows-latest / Python 3.13", "status": "in_progress", "started_at": _iso(65)}
     ok = {"id": 31, "name": "windows-latest / Python 3.13", "conclusion": "success", "started_at": _iso(50), "completed_at": _iso(35)}
@@ -275,6 +279,44 @@ def test_tick_cancels_stuck_retries_infra_and_quarantines_flaky():
     issue = next(b for m, p, b in fake.writes if p == "issues")
     assert issue["title"] == "Flaky test: tests/x.py::test_y" and issue["labels"] == ["flaky"]
     assert any(n.startswith("watchdog") for n in notes) and any(n.startswith("retry") for n in notes)
+
+
+def test_fork_runs_and_guard_tests_never_quarantine_anything():
+    """SEC-1 (review 2026-12-13): a fork PR prints its own `::warning title=flaky test::` lines; a test that guards
+    CI itself must never be skipped, whoever files the issue."""
+    def run(id, sha, repo, branch="x"):
+        return {"id": id, "name": "tests", "status": "completed", "conclusion": "success", "run_attempt": 1,
+                "head_branch": branch, "event": "pull_request", "created_at": _iso(30), "updated_at": _iso(10),
+                "html_url": f"u{id}", "head_sha": sha, "head_repository": {"full_name": repo}}
+    fake = FakeGitHub({
+        "actions/runs?": {"workflow_runs": [run(1, "f1", "evil/r"), run(2, "s2", "o/r")]},
+        "commits/f1/check-runs": {"check_runs": [{"id": 71, "name": "linux", "output": {"annotations_count": 1}}]},
+        "commits/s2/check-runs": {"check_runs": [{"id": 72, "name": "linux", "output": {"annotations_count": 2}}]},
+        "check-runs/71/annotations": [{"title": "flaky test", "message": "tests/physics/test_a.py::test_b"}],
+        "check-runs/72/annotations": [{"title": "flaky test", "message": "tests/cloud/test_runner_security.py::test_x"},
+                                      {"title": "flaky test", "message": "tests/core/test_c.py::test_d"}],
+        "issues?": [],
+    })
+    d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+    filed = [b["title"] for m, p, b in fake.writes if p == "issues"]
+    assert filed == ["Flaky test: tests/core/test_c.py::test_d"]
+    issues = [{"title": "Flaky test: tests/components/test_drift.py::test_x"}, {"title": "Flaky test: tests/y.py::t"}]
+    assert d.quarantine_from_issues(issues) == ["tests/y.py::t"]
+
+
+def test_usual_time_comes_from_main_only():
+    """SEC-25: a pull request decides how fast its own run is; it must not lower the limit for everyone."""
+    runs = [_run(1, "tests", "success", 30, event="pull_request", branch="fast"),
+            _run(2, "tests", "success", 40, head_repository={"full_name": "o/r"}),
+            _run(4, "tests", "success", 35, event="pull_request", head_repository={"full_name": "evil/r"})]
+    fast = {"id": 11, "name": "j", "conclusion": "success", "started_at": _iso(31), "completed_at": _iso(30)}
+    fake = FakeGitHub({"actions/runs?": {"workflow_runs": runs}, "actions/runs/1/jobs": {"jobs": [fast]},
+                       "actions/runs/2/jobs": {"jobs": []}, "actions/runs/4/jobs": {"jobs": [fast]}, "issues?": [],
+                       "commits/": {"check_runs": []}})
+    d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+    read = [p.split("?")[0] for p in fake.reads]
+    assert "actions/runs/2/jobs" in read  # main's own run counts
+    assert "actions/runs/1/jobs" not in read and "actions/runs/4/jobs" not in read  # a fork's "main" PR does not
 
 
 # ------------------------------------------------------------------------------------- red main, any workflow

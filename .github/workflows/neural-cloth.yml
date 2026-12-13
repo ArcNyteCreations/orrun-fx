@@ -169,14 +169,23 @@ jobs:
           ORRUNFX_ZOZO_ROOT="$ZROOT" "$VPY" -m orrunfx.solvers.cloth_zozo check
       - name: Simulate training samples with ZOZO
         if: inputs.count != '0'
+        env:  # inputs as env, never pasted into the script (review 2026-12-13, SEC-19)
+          START: ${{ inputs.start }}
+          COUNT: ${{ inputs.count }}
+          SECONDS_EACH: ${{ inputs.seconds }}
+          STEPS: ${{ inputs.steps }}
         run: |
-          "$VPY" -m orrunfx.cloth.neural.cli gen "$DATA" --start "${{ inputs.start }}" --count "${{ inputs.count }}" \
-            --backend zozo --seconds "${{ inputs.seconds }}" --steps "${{ inputs.steps }}" --device cuda:0
+          "$VPY" -m orrunfx.cloth.neural.cli gen "$DATA" --start "$START" --count "$COUNT" \
+            --backend zozo --seconds "$SECONDS_EACH" --steps "$STEPS" --device cuda:0
       - name: Train
         if: inputs.iterations != '0'
+        env:
+          ITERATIONS: ${{ inputs.iterations }}
+          LATENT: ${{ inputs.latent }}
+          PASSES: ${{ inputs.passes }}
         run: |
-          "$VPY" -m orrunfx.cloth.neural.cli train "$DATA" "$OUT" --iterations "${{ inputs.iterations }}" \
-            --latent "${{ inputs.latent }}" --hidden "${{ inputs.latent }}" --passes "${{ inputs.passes }}" --device cuda
+          "$VPY" -m orrunfx.cloth.neural.cli train "$DATA" "$OUT" --iterations "$ITERATIONS" \
+            --latent "$LATENT" --hidden "$LATENT" --passes "$PASSES" --device cuda
           "$VPY" -m orrunfx.cloth.neural.cli info "$OUT" > drape-report.json
           "$VPY" -m orrunfx.cloth.neural.cli eval "$OUT" "$DATA" --limit 100 > drape-eval.json
           mkdir -p drape-out && cp "$OUT" drape-out/drape.npz && cp drape-report.json drape-eval.json drape-out/

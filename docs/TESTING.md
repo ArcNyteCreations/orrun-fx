@@ -78,7 +78,9 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
 - **Flaky tests are quarantined, not retried forever.** The CI doctor turns each `flaky test` warning into an
   issue titled `Flaky test: <test id>` (label `flaky`). While it is open, the `tests` workflow skips that test
   on pull requests and pushes (`ORRUNFX_QUARANTINE`); the nightly run still runs it. Fix the cause, close the
-  issue, and the test is back.
+  issue, and the test is back. Only warnings from runs of this repository's own branches count (a fork's PR
+  writes its own annotations), and the tests that guard CI itself (`tests/cloud/`, `tests/components/`) are
+  never quarantined. The watchdog's usual job times come from main's runs only.
 - **No wall-clock asserts in PR tests.** Shared runners slow a job 2-5x at random. Speed limits go through
   `check_speed` / `assert_fast` (`tests/orrunfx_testing.py`): they fail on the nightly run
   (`ORRUNFX_STRICT_TIMING=1`, or `--nightly`) and only warn on pull requests. `tests/cloud/test_ci_health.py`

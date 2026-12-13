@@ -1,3 +1,5 @@
+import shutil
+import sys
 # SPDX-License-Identifier: GPL-3.0-or-later
 import datetime as dt
 import json
@@ -442,3 +444,25 @@ def test_pod_alive_reads_exit_and_404():
     t = FakeTransport((200, {"desiredStatus": "RUNNING"}), (200, {"desiredStatus": "EXITED"}), (404, None))
     c = RunPodClient("K", transport=t)
     assert runpod.pod_alive(c, "a") and not runpod.pod_alive(c, "b") and not runpod.pod_alive(c, "c")
+
+
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="the pod's guard is bash on Linux")
+def test_pod_runs_only_jobs_of_the_run_that_started_it(tmp_path):
+    """SEC-2 (review 2026-12-13): the pod's label comes from the public run id, so a fork's job could ask for it.
+    The job-started hook fails every job of another run (or repository) before any step."""
+    import subprocess
+
+    b = runpod.RUNNER_BOOTSTRAP
+    assert b.index("job-guard.sh") < b.index("ACTIONS_RUNNER_HOOK_JOB_STARTED") < b.index("./config.sh")
+    part = b[b.index("run_id="):b.index("export ACTIONS_RUNNER_HOOK")].replace("/actions-runner/", f"{tmp_path}/")
+    env = {"PATH": "/usr/bin:/bin", "GH_RUNNER_LABEL": "runpod-12345-2", "GH_REPO": "ToraEch/orrun-fx"}
+    subprocess.run(["bash", "-c", part], env=env, check=True)
+
+    def guard(repo, run):
+        e = {"PATH": "/usr/bin:/bin", "GITHUB_REPOSITORY": repo, "GITHUB_RUN_ID": run}
+        return subprocess.run(["bash", str(tmp_path / "job-guard.sh")], env=e, capture_output=True).returncode
+
+    assert guard("ToraEch/orrun-fx", "12345") == 0
+    assert guard("ToraEch/orrun-fx", "12346") != 0  # a fork PR's run: same base repository, another run id
+    assert guard("someone/orrun-fx", "12345") != 0
+    assert guard("", "") != 0

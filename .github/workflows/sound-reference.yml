@@ -65,8 +65,10 @@ jobs:
         env:
           PYTHONPATH: src
           DATASETS: ${{ inputs.datasets || 'C:\Datasets' }}
+          PER_MATERIAL: ${{ inputs.per_material || '2' }}  # inputs as env, never pasted into the script (SEC-19)
+          MAX_GB: ${{ inputs.max_gb || '60' }}
         run: |
-          "$VPY" -m orrunfx.audio.modal.realimpact run --keep "$DATASETS/RealImpact" --per-material ${{ inputs.per_material || '2' }} --max-gb ${{ inputs.max_gb || '60' }} --out rows_realimpact.json --notices | tee fit.txt
+          "$VPY" -m orrunfx.audio.modal.realimpact run --keep "$DATASETS/RealImpact" --per-material "$PER_MATERIAL" --max-gb "$MAX_GB" --out rows_realimpact.json --notices | tee fit.txt
           echo "ROWS rows_realimpact.json $(tr -d '\n' < rows_realimpact.json)"  # measured numbers only, no audio
 
   batches:
