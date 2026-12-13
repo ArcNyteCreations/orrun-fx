@@ -25,6 +25,7 @@ class CacheRecorder:
         fills or fails: the frames committed before that stay readable."""
         self.fps = 24.0
         self.error: str | None = None
+        self.splat_errors: dict[str, str] = {}  # character -> why its splats were left out of a frame
         self.faces: dict = {}  # character name -> (face_counts, face_indices) or None
         self.path = Path(path) if path is not None else None
         self._writer = None
@@ -98,7 +99,21 @@ class CacheRecorder:
         if "character" in sim.solvers:
             ch = sim.solvers["character"]
             f["skins"] = {r.obj.name: ch.skin_mesh(r.obj.name)[0].astype(np.float32) for r in ch.runs}
+            if hasattr(ch, "joints"):  # the skeleton, for the USD bake's UsdSkel animation
+                f["joints"] = {r.obj.name: ch.joints(r.obj.name).astype(np.float32) for r in ch.runs}
             self.faces = {r.obj.name: ch.skin_faces(r.obj.name) for r in ch.runs}
+            if hasattr(ch, "splat_store"):  # the posed splats, compact (32 bytes a splat), for the renderer
+                stores = {}
+                for r in ch.runs:
+                    try:
+                        st = ch.splat_store(r.obj.name)
+                    except (ValueError, FloatingPointError) as e:  # a splat that won't pose never stops a recording
+                        self.splat_errors[r.obj.name] = f"frame {sim.frame}: {e}"
+                        continue
+                    if st is not None:
+                        stores[r.obj.name] = st
+                if stores:
+                    f["splats"] = stores
         if "metal" in sim.solvers:
             m = sim.solvers["metal"]
             f["sheets"] = {sh.name: m.positions(sh.name).astype(np.float32) for sh in m.sheets}
@@ -235,6 +250,7 @@ class CacheRecorder:
         names = list(dict.fromkeys(n for f in self.frames for n in f.get("skins", {})))
         for name, ident in zip(names, _unique_idents([f"{n}_skin" for n in names]), strict=True):
             out += _skin_prim(name, ident, [f for f in self.frames if name in f.get("skins", {})], self.faces.get(name))
+        out += _skeletons_usda(scene, self.frames, out)
         out.append("}")
         p.write_text("\n".join(out) + "\n", encoding="utf-8")
         return {"path": str(p), "frames": len(self.frames), "start": start, "end": end}
@@ -575,6 +591,104 @@ def _skin_prim(name: str, ident: str, frames: list[dict], faces) -> list[str]:
     return [*head, "        point3f[] points.timeSamples = {", *pts, "        }", "    }"]
 
 
+def _skeletons_usda(scene, frames, written: list[str] = ()) -> list[str]:
+    """Each character's skeleton, baked: a SkelRoot holding a UsdSkel Skeleton and its SkelAnimation (joint
+    translations and rotations per frame, parent-relative), so Blender and other USD readers get an
+    armature that moves with the baked skin. Written only for frames that recorded joints (A7)."""
+    out = []
+    import re
+
+    names = list(dict.fromkeys(n for f in frames for n in f.get("joints", {})))
+    chars = {c.name: c for c in getattr(scene, "characters", [])}
+    taken = {m.group(1) for line in written if (m := re.match(r'    def \w+ "([^"]+)"', line))}
+    idents = []
+    for ident in _unique_idents([f"{n}_rig" for n in names]):  # never the name of a prim already written
+        base, k = ident, 2
+        while ident in taken:
+            ident, k = f"{base}_{k}", k + 1
+        taken.add(ident)
+        idents.append(ident)
+    for name, ident in zip(names, idents, strict=True):
+        c = chars.get(name)
+        if c is None:
+            continue
+        try:
+            from ..solvers.character import load_character
+
+            sk = load_character(c).skeleton
+        except Exception:  # noqa: BLE001 - a package that cannot be read now: the skin is still baked
+            continue
+        mine = [f for f in frames if name in f.get("joints", {}) and len(f["joints"][name]) == len(sk.joints)]
+        if not mine:
+            continue
+        paths = sk.paths()
+        par = np.asarray(sk.parents)
+        rest = sk.rest_local()
+        toks = ", ".join(_str(p) for p in paths)
+
+        def mats(m):  # USD matrices are row vectors: the transpose of ours
+            return ", ".join("(" + ", ".join("(" + ", ".join(f"{float(x):.9g}" for x in row) + ")" for row in a.T) + ")"
+                             for a in m)
+
+        trans, rots = [], []
+        for f in mine:
+            w = np.asarray(f["joints"][name], np.float64)
+            local = w.copy()
+            child = par >= 0
+            local[child] = np.linalg.inv(w[par[child]]) @ w[child]
+            trans.append(f"                    {f['frame']}: [{', '.join(f'({_p(t)})' for t in local[:, :3, 3])}],")
+            rots.append(f"                    {f['frame']}: [{', '.join(f'({_qwxyz(r)})' for r in local[:, :3, :3])}],")
+        anim = f"/World/{ident}/skeleton/anim"
+        out += [
+            f'    def SkelRoot "{ident}" (',
+            f'        customData = {{string orrunfx = "character_rig"; string character = {_str(name)}}}',
+            "    )",
+            "    {",
+            '        def Skeleton "skeleton" (',
+            '            prepend apiSchemas = ["SkelBindingAPI"]',
+            "        )",
+            "        {",
+            f"            uniform token[] joints = [{toks}]",
+            f"            uniform matrix4d[] bindTransforms = [{mats(sk.bind)}]",
+            f"            uniform matrix4d[] restTransforms = [{mats(rest)}]",
+            f"            rel skel:animationSource = <{anim}>",
+            '            def SkelAnimation "anim"',
+            "            {",
+            f"                uniform token[] joints = [{toks}]",
+            "                float3[] translations.timeSamples = {",
+            *trans,
+            "                }",
+            "                quatf[] rotations.timeSamples = {",
+            *rots,
+            "                }",
+            f"                half3[] scales = [{', '.join(['(1, 1, 1)'] * len(paths))}]",
+            "            }",
+            "        }",
+            "    }",
+        ]
+    return out
+
+
+def _qwxyz(r: np.ndarray) -> str:
+    """A rotation matrix as a USD quaternion (w, x, y, z), unit length."""
+    m = np.asarray(r, np.float64)
+    t = np.trace(m)
+    if t > 0:
+        s = 2.0 * np.sqrt(1.0 + t)
+        q = (0.25 * s, (m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s)
+    else:
+        i = int(np.argmax(np.diag(m)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2.0 * np.sqrt(max(1.0 + m[i, i] - m[j, j] - m[k, k], 1e-300))
+        v = [0.0, 0.0, 0.0]
+        v[i] = 0.25 * s
+        v[j] = (m[j, i] + m[i, j]) / s
+        v[k] = (m[k, i] + m[i, k]) / s
+        q = ((m[k, j] - m[j, k]) / s, *v)
+    q = np.asarray(q) / np.linalg.norm(q)
+    return ", ".join(f"{float(x):.7g}" for x in q)
+
+
 def _str(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
 
@@ -619,7 +733,7 @@ __all__ = ["CacheRecorder", "np"]
 
 # -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
 STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
-_GROUPS = ("skins", "sheets", "cloth", "hardware")
+_GROUPS = ("skins", "joints", "sheets", "cloth", "hardware")
 
 
 def _flatten(f: dict) -> dict[str, np.ndarray]:
@@ -629,6 +743,11 @@ def _flatten(f: dict) -> dict[str, np.ndarray]:
             continue
         if k == "debris":
             out["debris/x"], out["debris/r"] = v
+        elif k == "splats":  # name -> SplatStore: its plain arrays (core/splatstore.py to_arrays)
+            from .splatstore import to_arrays
+
+            for n, store in v.items():
+                out.update({f"splats/{n}/{key}": a for key, a in to_arrays(store).items()})
         elif k in _GROUPS:
             out.update({f"{k}/{n}": a for n, a in v.items()})
             out[f"{k}/"] = np.zeros(0, np.uint8)  # keeps an empty group (no objects) as present
@@ -641,7 +760,7 @@ def _unflatten(frame: int, arrays: dict[str, np.ndarray]) -> dict:
     f: dict = {"frame": frame}
     for name, a in arrays.items():
         head, _, rest = name.partition("/")
-        if head == "debris":
+        if head in ("debris", "splats"):
             continue
         if head in _GROUPS:
             group = f.setdefault(head, {})
@@ -651,7 +770,30 @@ def _unflatten(frame: int, arrays: dict[str, np.ndarray]) -> dict:
             f[name] = a
     if "debris/x" in arrays:
         f["debris"] = (arrays["debris/x"], arrays["debris/r"])
+    splats: dict[str, dict] = {}
+    for name, a in arrays.items():
+        if name.startswith("splats/"):
+            n, _, key = name[len("splats/"):].rpartition("/")
+            splats.setdefault(n, {})[key] = a
+    if splats:
+        from .splatstore import from_arrays
+
+        f["splats"] = {n: from_arrays(d) for n, d in splats.items()}
     return f
+
+
+def read_splats(path, frame: int, name: str):
+    """One character's posed splats at ``frame`` of a frame cache file, as a SplatStore (None when that frame
+    has none): what a renderer reads, without the character core or the sim."""
+    from .framecache import open_reader
+    from .splatstore import from_arrays
+
+    r = open_reader(path)
+    if frame not in r.frames():
+        return None
+    head = f"splats/{name}/"
+    arrays = {n[len(head):]: r.read_array(frame, n) for n in r.names(frame) if n.startswith(head)}
+    return from_arrays(arrays) if arrays else None
 
 
 def _flatten_statics(faces: dict, sheet_faces: dict, cloth_faces: dict) -> dict[str, np.ndarray]:
@@ -710,7 +852,9 @@ class _DiskFrames:
         if isinstance(i, slice):
             return [self[k] for k in range(*i.indices(len(self)))]
         f = self._ids[i]
-        return _unflatten(f, {n: self._r.read_array(f, n) for n in self._r.names(f) if not n.startswith("ckpt/")})
+        # splats are left out: USD export reads every frame several times and never draws them (read_splats does)
+        return _unflatten(f, {n: self._r.read_array(f, n) for n in self._r.names(f)
+                              if not n.startswith(("ckpt/", "splats/"))})
 
     def __iter__(self):
         for k in range(len(self)):

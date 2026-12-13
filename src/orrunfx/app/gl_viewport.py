@@ -137,21 +137,46 @@ void main() {
     color = vec4(c, 1.0);
 }"""
 
+SPLAT_BOX_UNIT = 7  # texture unit of the 16-bit positions' chunk boxes (clear of the matcap and film units)
+
+# Surfels straight from the compact splat store (core/splatstore.py): one instance per 20-byte record, decoded
+# here, so the GPU holds 32 bytes a splat (26 with 16-bit positions) instead of float arrays. The record:
+# rotation as smallest three (2 + 3 x 10 bits), log scale and albedo as float16 (GL decodes those), then
+# material, opacity and flags. 16-bit positions are steps of their chunk's box (boxes: lo, hi per chunk).
 _SURFEL_VS = """#version 330 core
-layout(location = 0) in vec3 centre;
-layout(location = 1) in vec3 normal;
-layout(location = 2) in float radius;
+layout(location = 0) in vec3 position;  // float32, or uint16 / 65535 of the chunk box when quantized
+layout(location = 1) in uint rot;
+layout(location = 2) in vec3 log_scale;
 layout(location = 3) in vec3 albedo;
 uniform mat4 viewProj;
+uniform int quantized;
+uniform int chunk;
+uniform samplerBuffer boxes;
 out vec2 uv; out vec3 n; out vec3 wpos; out vec3 col;
+vec4 unpack_rot(uint bits) {  // wxyz, as native.unpack_splats
+    int big = int(bits >> 30u);
+    vec3 c = vec3(float((bits >> 20u) & 1023u), float((bits >> 10u) & 1023u), float(bits & 1023u));
+    c = (c / 511.5 - 1.0) * 0.70710678118654752;
+    float w = sqrt(max(1.0 - dot(c, c), 0.0));
+    vec4 q = big == 0 ? vec4(w, c) : big == 1 ? vec4(c.x, w, c.yz) : big == 2 ? vec4(c.xy, w, c.z) : vec4(c, w);
+    return normalize(q);
+}
 void main() {
-    vec2 c[4] = vec2[](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
-    uv = c[gl_VertexID];
-    n = normalize(normal);
-    vec3 a = abs(n.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-    vec3 t = normalize(cross(n, a));
-    vec3 b = cross(n, t);
-    wpos = centre + (uv.x * t + uv.y * b) * radius;
+    vec2 k[4] = vec2[](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
+    uv = k[gl_VertexID];
+    vec3 centre = position;
+    if (quantized != 0) {
+        int b = 2 * (gl_InstanceID / chunk);
+        vec3 lo = texelFetch(boxes, b).xyz, hi = texelFetch(boxes, b + 1).xyz;
+        centre = lo + position * (hi - lo);
+    }
+    vec4 q = unpack_rot(rot);
+    float w = q.x, x = q.y, y = q.z, z = q.w;
+    vec3 ax = vec3(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y));
+    vec3 ay = vec3(2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x));
+    n = vec3(2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y));
+    vec2 s = exp(log_scale.xy);  // a disc in the splat's own xy plane, one standard deviation across
+    wpos = centre + uv.x * s.x * ax + uv.y * s.y * ay;
     col = albedo;
     gl_Position = viewProj * vec4(wpos, 1.0);
 }"""
@@ -419,16 +444,22 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glVertexAttribPointer(loc, 3, GL.GL_FLOAT, False, 0, None)
         self.buf_char_idx = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
-        # surfels: one instance each (centre, normal, radius, albedo)
+        # surfels: one instance per compact splat record (positions buffer + records buffer, pointers set per block)
         self.vao_surf = GL.glGenVertexArrays(1)
         GL.glBindVertexArray(self.vao_surf)
-        self.buf_surf = GL.glGenBuffers(4)
-        for loc, size in ((0, 3), (1, 3), (2, 1), (3, 3)):
-            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[loc])
+        self.buf_surf = GL.glGenBuffers(2)  # positions (float32 or uint16), records (20 bytes)
+        for loc in range(4):
             GL.glEnableVertexAttribArray(loc)
-            GL.glVertexAttribPointer(loc, size, GL.GL_FLOAT, False, 0, None)
             GL.glVertexAttribDivisor(loc, 1)
         GL.glBindVertexArray(0)
+        # 16-bit positions' chunk boxes, a buffer texture on its own unit (always bound, so the sampler is valid)
+        self.buf_boxes, self.tex_boxes = GL.glGenBuffers(1), GL.glGenTextures(1)
+        GL.glBindBuffer(GL.GL_TEXTURE_BUFFER, self.buf_boxes)
+        GL.glBufferData(GL.GL_TEXTURE_BUFFER, 32, np.zeros(8, np.float32), GL.GL_STREAM_DRAW)
+        GL.glActiveTexture(GL.GL_TEXTURE0 + SPLAT_BOX_UNIT)
+        GL.glBindTexture(GL.GL_TEXTURE_BUFFER, self.tex_boxes)
+        GL.glTexBuffer(GL.GL_TEXTURE_BUFFER, GL.GL_RGBA32F, self.buf_boxes)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
         self._normals_cache: dict[str, tuple[int, np.ndarray]] = {}
         self.ready = True
 
@@ -877,14 +908,39 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glUniform3f(self._u(self.p_surfel, "light"), *light)
             GL.glBindVertexArray(self.vao_surf)
             for c in chars.values():
-                sf = c.get("surfels")
-                if not sf or not len(sf["centres"]):
-                    continue
-                for loc, key in enumerate(("centres", "normals", "radii", "albedo")):
-                    data = np.ascontiguousarray(sf[key], np.float32)
-                    GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[loc])
-                    GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
-                GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, len(sf["centres"]))
+                store = c.get("surfels")
+                for block in store.blocks() if store else ():
+                    self._draw_splat_block(block)
+
+    def _draw_splat_block(self, block) -> None:
+        """One SplatBlock of the compact store, its records uploaded as they are (the shader decodes them)."""
+        n = len(block)
+        if not n:
+            return
+        quantized = block.positions is None
+        pos = np.ascontiguousarray(block.q if quantized else block.positions)
+        rec = np.ascontiguousarray(block.records).view(np.uint8)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[0])
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, pos.nbytes, pos, GL.GL_STREAM_DRAW)
+        GL.glVertexAttribPointer(0, 3, GL.GL_UNSIGNED_SHORT if quantized else GL.GL_FLOAT, quantized, 0, None)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_surf[1])
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, rec.nbytes, rec, GL.GL_STREAM_DRAW)
+        stride = rec.nbytes // n
+        GL.glVertexAttribIPointer(1, 1, GL.GL_UNSIGNED_INT, stride, ctypes.c_void_p(0))
+        GL.glVertexAttribPointer(2, 3, GL.GL_HALF_FLOAT, False, stride, ctypes.c_void_p(4))
+        GL.glVertexAttribPointer(3, 3, GL.GL_HALF_FLOAT, False, stride, ctypes.c_void_p(10))
+        GL.glUniform1i(self._u(self.p_surfel, "quantized"), int(quantized))
+        GL.glUniform1i(self._u(self.p_surfel, "chunk"), int(block.chunk))
+        if quantized:  # chunk boxes as a buffer texture: lo, hi (RGBA32F, w unused) per chunk
+            boxes = np.zeros((len(block.lo), 2, 4), np.float32)
+            boxes[:, 0, :3], boxes[:, 1, :3] = block.lo, block.hi
+            GL.glBindBuffer(GL.GL_TEXTURE_BUFFER, self.buf_boxes)
+            GL.glBufferData(GL.GL_TEXTURE_BUFFER, boxes.nbytes, boxes, GL.GL_STREAM_DRAW)
+            GL.glActiveTexture(GL.GL_TEXTURE0 + SPLAT_BOX_UNIT)  # bound again: something may have used the unit
+            GL.glBindTexture(GL.GL_TEXTURE_BUFFER, self.tex_boxes)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glUniform1i(self._u(self.p_surfel, "boxes"), SPLAT_BOX_UNIT)
+        GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, n)
 
     def _draw_sheets(self, vp, eye, light, prog=None):
         """Metal sheets (the "metal" solver), as lit two-sided meshes."""

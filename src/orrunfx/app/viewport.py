@@ -264,6 +264,10 @@ class ViewportControls:
     def characters(self) -> dict:
         snap = self.snapshot
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
+        live = getattr(self, "live_characters", None)  # the Pose tool's live flesh replaces the cooked frame
+        if live:  # only the mesh: a cooked entry keeps its surfels
+            chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
+                                 for n, c in live.items()}}
         return {n: c for n, c in chars.items() if n not in self.hidden}
 
     def update_compare_labels(self) -> None:
@@ -292,7 +296,7 @@ class ViewportControls:
                 n = sum(len(c["mesh"]["triangles"]) for c in chars.values() if c.get("mesh"))
                 texts.append(("pipe.poly", "POLY  ·  posed mesh", f"{n:,} triangles" if n else "no mesh yet"))
             else:
-                n = sum(len(c["surfels"]["centres"]) for c in chars.values() if c.get("surfels"))
+                n = sum(len(c["surfels"]) for c in chars.values() if c.get("surfels"))
                 texts.append(("pipe.splat", "SPLAT  ·  posed surfels",
                               f"{n:,} surfels" if n else "no surfels yet: a dim mesh stands in until the character core makes them"))
         for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
@@ -1194,7 +1198,7 @@ class Viewport(ViewportControls, QWidget):
                 for t, s_, d in zip(tris[front], shade, depth, strict=True):
                     items.append((d, 2, (xy[t], s_, name == self.selected)))
             if "surfels" in what and c.get("surfels"):
-                sf = c["surfels"]
+                sf = CV.surfel_arrays(c["surfels"])
                 xy, z = self.camera.project(sf["centres"], w, h)
                 lit = self.solid_shade(sf["normals"], 0.45, 1.0)
                 for i in range(len(xy)):

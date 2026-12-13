@@ -203,6 +203,26 @@ same bits without comparing two `exp` implementations. Packing still takes a `lo
 differ in the last bit of a float64, which changes the float16 only when it lands within that bit of a halfway
 point (about one scale in 2^40).
 
+### Who reads the store
+
+- **Character solver:** `CharacterSolver.splat_store(name)` packs the posed skin splats (float32 positions).
+  The Z-order is found once, at the first pose, and kept: a skin hardly reorders as it moves, and sorting every
+  frame would cost more than packing. Each block's `order` maps a stored splat back to its SplatSet row.
+  `surfels(name)` (float arrays) stays for scripts and MCP.
+- **Viewport:** `character_view.gather` hands the store on in `Snapshot.characters[name]["surfels"]`. The GL
+  viewport uploads each block's 20-byte records and positions as they are, and the surfel shader decodes them:
+  smallest-three rotation, float16 log scales and albedo (GL reads half floats), 16-bit positions through a
+  buffer texture of chunk boxes. A splat is drawn as an ellipse on its two axes, one sigma across. The
+  QPainter fallback decodes on the CPU (`character_view.surfel_arrays`). A live sim in another process sends
+  the store over shared memory like any other array.
+- **Frame cache:** `CacheRecorder.record` writes each character's store as `splats/<name>/<block>.<array>`
+  (records as (n, 20) uint8). `cache.read_splats(path, frame, name)` reads one back as a SplatStore, without
+  the character core.
+- **Orrun Render:** `splatstore.save(store, path)` writes an uncompressed `.npz` (format `orrunfx.splats/1`,
+  the same arrays). `orrunrender.splatfile.load_splats(path)` decodes it with numpy into Gaussians, so the
+  renderer still imports nothing from Orrun FX; its test checks the decode against a file this package wrote.
+  Reading the records straight inside the renderer's kernels is the renderer's own later step.
+
 ## Copy-on-write geometry
 
 `Geometry.copy()` shares every array with the original. A node takes its own copy of an array only when it

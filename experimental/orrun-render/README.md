@@ -304,6 +304,39 @@ light that gets through (up to `PEEL_LAYERS` = 8). It stops at the first splat t
   between the two-sided mesh light and the ceiling, whose light is ~6% of the image. Clamping those
   rays biased the image by 4-6%, so nothing was changed; real lamps (one-sided, hidden) have no gap.
 
+## What N6 adds: a denoiser for the moving viewport
+
+`orrunrender.denoise.Denoiser` runs on the GPU after each 1-spp cached frame (`Renderer(cache=True)`, which now also
+writes a G-buffer: first-hit position, normal facing the camera, albedo; translucent splats mix their albedo by
+coverage and give the median-depth layer's position). Per frame: radiance and albedo are kept in a history,
+reprojected by each pixel's surface point (Catmull-Rom over the 4x4 texels, texels whose surface disagrees dropped,
+pixel centre moved by the point's motion so a still view never blurs); the light (radiance / albedo) is cut where
+it is more than 2x a wide luminance-blind blur (hot cache cells several pixels wide); then an edge-aware a-trous
+wavelet (normal, plane distance, relative luminance; the luminance stop widens where history is short) smooths it,
+its first pass feeding back into the history. Passes grow with image height (2 at 135 lines, 6 at 1080).
+
+No outside denoiser: OIDN (Apache-2.0) is still single-frame in its 2.x releases (temporal denoising was announced
+for OIDN 3 in January 2026), and a Warp-side filter needs no copy out of the renderer's buffers.
+
+Measured on CPU (moving orbit, 1-spp cached frames, worst of 3 scored frames vs a 1024/512-spp reference):
+
+| Scene, size | Raw cached | Denoised |
+| --- | --- | --- |
+| cornell 480x270 | 0.173 | 0.122 |
+| hybrid 480x270 | 0.128 | 0.127 |
+| cornell 240x135 | 0.166 | 0.131 |
+| lamps 240x135 | 0.184 | 0.098 |
+| skin 240x135 | 0.121 | 0.114 |
+
+What limits it (CPU, cornell 240x135): two independent 512-spp references differ by FLIP 0.062, and 256 cached
+frames of a still view (no noise left) are FLIP 0.131 from the reference, with the error even after blurring both
+(0.121 at sigma 3 px): the cache's own bias, mostly hot cells next to the lamp gap. A denoiser can't take that out;
+the bench now reports it per scene ("Cache floor") beside the reference's own noise. Cutting hot spots costs
+cornell about 6% of its light (the gap light is real). Tried with no gain: a 3x3 lone-pixel clamp, more than 4
+passes at 270 lines, no history feedback. The first frame after a cut has no history (reported, not gated); the
+moving gate starts the orbit 8 frames early at the same speed. Moving objects need motion vectors: until then the
+viewport calls `Denoiser.reset()` when anything but the camera moves.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
