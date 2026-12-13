@@ -77,3 +77,29 @@ def test_a_solid_bounces_off_a_steel_shell_without_gaining_speed():
     assert 0.5 < out < 4.2, ys  # bounced back, and no faster than it came
     x = e.sim.solvers["metal"].positions("plate")
     assert np.isfinite(x).all() and x[:, 1].min() > -0.02, x[:, 1].min()
+
+
+def test_a_dropped_sword_falls_as_one_piece():
+    """No vise: the wooden grip and guard fall and the blade, held by its tang in the grip, falls with them
+    (before, its held points stayed put in the air, and the grip and guard pieces, modeled a few millimetres
+    inside each other's hulls, flew apart at tens of metres a second)."""
+    e = Engine()
+    _lifted_sword(e)
+    sh = e.scene.metal_sheets[0]
+    P = np.asarray(sh.points) + np.asarray(sh.position)
+    q0 = None
+    for f in range(3):
+        e.step(1)
+        if q0 is None:
+            q0 = e.sim.solvers["rigid"].body_transforms()[:, :3].copy()
+            x0 = e.sim.solvers["metal"].positions("sword_steel")
+    t = 2.0 / e.scene.settings.fps
+    x = e.sim.solvers["metal"].positions("sword_steel")
+    q = e.sim.solvers["rigid"].body_transforms()[:, :3]
+    fall_wood = q0[:, 2].mean() - q[:, 2].mean()
+    fall_blade = (x0 - x)[:, 2].mean()
+    t0, t1 = 1.0 / e.scene.settings.fps, 3.0 / e.scene.settings.fps
+    free = 0.5 * 9.81 * (t1 ** 2 - t0 ** 2)
+    assert abs(fall_wood - free) < 0.003 and abs(fall_blade - free) < 0.003, (fall_wood, fall_blade, free, t)
+    assert np.ptp(x - P, axis=0).max() < 0.003  # it falls straight, it doesn't flap
+    assert np.abs(q[:, :2] - q0[:, :2]).max() < 0.003  # and the wood stays together

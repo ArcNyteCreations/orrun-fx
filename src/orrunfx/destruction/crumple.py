@@ -170,6 +170,54 @@ def _welds(vid: wp.array[wp.int32], target: wp.array[wp.vec3], limit: wp.array[f
         events[k] = step
         return
     x[i] = target[k]
+    # A held point held by a solid (weld_body) is held where that solid is (_follow): within the sheet's small
+    # steps the solid leads. The solid does not get this pull back; it carries the sheet's mass and takes the
+    # sheet's weight and pushes instead (CrumpleSheets.reaction): the pull, handed over a sync step late,
+    # rocked a light grip under a long blade harder every step.
+
+@wp.kernel
+def _follow(body: wp.array[wp.int32], local: wp.array[wp.vec3], box_q: wp.array[wp.transform], origin: wp.vec3,
+            target: wp.array[wp.vec3]):
+    """Held points of a sheet held by a solid (a blade's tang in its grip) go where the solid has moved them."""
+    k = wp.tid()
+    b = body[k]
+    if b >= 0:
+        target[k] = wp.transform_point(box_q[b], local[k]) - origin
+
+
+@wp.kernel
+def _holders(vid: wp.array[wp.int32], x0: wp.array[wp.vec3], origin: wp.vec3, pad: float, reach: float, n_box: int,
+             box_q: wp.array[wp.transform], planes: wp.array[wp.vec4], prange: wp.array[wp.vec2i],
+             inv_mass: wp.array[float], body: wp.array[wp.int32], local: wp.array[wp.vec3]):
+    """Each held point is held by the heaviest solid it starts inside (a solid that cannot move counts as
+    heaviest), else by the nearest solid within ``reach``: points held where a part meets another (the blade
+    just above its guard) must follow it too, or the world and the solid would pull one stiff sheet apart.
+    Held by the world when no solid is near."""
+    k = wp.tid()
+    i = vid[k]
+    p = x0[i] + origin
+    b = int(-1)
+    best = float(1.0e30)
+    near = int(-1)
+    near_d = float(reach)
+    for c in range(n_box):
+        q = wp.transform_point(wp.transform_inverse(box_q[c]), p)
+        sd = float(-1.0e30)
+        pr = prange[c]
+        for m in range(pr[1]):
+            pl = planes[pr[0] + m]
+            sd = wp.max(sd, wp.dot(wp.vec3(pl[0], pl[1], pl[2]), q) - pl[3])
+        if sd < pad and inv_mass[c] < best:
+            best = inv_mass[c]
+            b = c
+        elif sd < near_d:
+            near_d = sd
+            near = c
+    if b < 0:
+        b = near
+    body[k] = b
+    if b >= 0:
+        local[k] = wp.transform_point(wp.transform_inverse(box_q[b]), x0[i] + origin)
 
 
 @wp.func
@@ -252,7 +300,8 @@ def _collide(x: wp.array[wp.vec3], x_prev: wp.array[wp.vec3], inv_m: wp.array[fl
 
 @wp.kernel
 def _advance_boxes(q: wp.array[wp.transform], qd: wp.array[wp.spatial_vector], inv_mass: wp.array[float],
-                   j_sub: wp.array[wp.vec3], dt: float, dv: wp.array[wp.vec3], dx: wp.array[wp.vec3]):
+                   j_sub: wp.array[wp.vec3], dt: float, dv: wp.array[wp.vec3], dx: wp.array[wp.vec3],
+                   ease_v: wp.array[wp.vec3], ease_w: wp.array[wp.vec3]):
     """Solids touching a sheet move on inside the sheet's small steps and feel each step's push at once, so
     momentum is traded every step instead of once per sync step (lagged contact against a stiff sheet fed
     energy in: a box hitting at 4 m/s left at 8.9 m/s). Their real state comes back from their own solver at
@@ -262,11 +311,34 @@ def _advance_boxes(q: wp.array[wp.transform], qd: wp.array[wp.spatial_vector], i
     v = wp.spatial_top(qd[k]) + kick
     qd[k] = wp.spatial_vector(v, wp.spatial_bottom(qd[k]))
     t = q[k]
-    q[k] = wp.transform(wp.transform_get_translation(t) + v * dt, wp.transform_get_rotation(t))
+    w = wp.spatial_bottom(qd[k]) + ease_w[k]
+    r = wp.transform_get_rotation(t)
+    r = wp.normalize(r + wp.quat(w[0], w[1], w[2], 0.0) * r * (0.5 * dt))
+    q[k] = wp.transform(wp.transform_get_translation(t) + (v + ease_v[k]) * dt, r)
     j_sub[k] = wp.vec3(0.0)
     # how far the sheets' pushes moved it off the path its own solver will report next sync step
     dv[k] = dv[k] + kick
     dx[k] = dx[k] + dv[k] * dt
+
+
+@wp.kernel
+def _ease(prev: wp.array[wp.transform], q: wp.array[wp.transform], inv_t: float, ease_v: wp.array[wp.vec3],
+          ease_w: wp.array[wp.vec3]):
+    """Start the sync step where the sheets last saw each solid and drift to where its own solver says it is
+    over the step, instead of jumping there: a sheet held by a solid (a blade in its grip) is stiff enough
+    that a millimetre's jump in one small step pulls kilonewtons and blows up."""
+    k = wp.tid()
+    a = prev[k]
+    b = q[k]
+    ease_v[k] = (wp.transform_get_translation(b) - wp.transform_get_translation(a)) * inv_t
+    d = wp.transform_get_rotation(b) * wp.quat_inverse(wp.transform_get_rotation(a))
+    if d[3] < 0.0:
+        d = -d  # the short way round
+    axis = wp.vec3()
+    angle = float(0.0)
+    wp.quat_to_axis_angle(d, axis, angle)
+    ease_w[k] = axis * (angle * inv_t)
+    q[k] = a
 
 
 @wp.kernel
@@ -532,10 +604,15 @@ class CrumpleSheets:
         self.weld_broken = wp.zeros(len(weld_v), dtype=wp.int32, device=device)
         self.weld_force = wp.zeros(len(weld_v), dtype=float, device=device)
         self.weld_event = wp.full(len(weld_v), -1, dtype=wp.int32, device=device)
+        # held points held by a solid rather than the world (mesh sheets: found when the colliders first come)
+        self.weld_body = wp.full(len(weld_v), -1, dtype=wp.int32, device=device)
+        self.weld_local = wp.zeros(len(weld_v), dtype=wp.vec3, device=device)
+        self._weld_home = wp.clone(self.weld_target)
         self.step_count = 0
         self.ignore = wp.full(max(n0, 1), wp.vec2i(-1, -1), dtype=wp.vec2i, device=device)
         self._x_start = wp.array(x.astype(np.float32), dtype=wp.vec3, device=device)
         self._embed_pending = True
+        self._followed = False
         self.set_boxes(None)
 
     # -- colliders --------------------------------------------------------------------------------------
@@ -573,8 +650,15 @@ class CrumpleSheets:
             self.acc_steps = 0
         self.j_sub = wp.zeros(n, dtype=wp.vec3, device=dev)
         # the boxes as the sheets see them during this sync step (moved on by their pushes; see _advance_boxes)
+        prev = getattr(self, "box_q_local", None)
         self.box_q = wp.clone(self.box_q)
         self.box_qd = wp.clone(self.box_qd)
+        if getattr(self, "ease_v", None) is None or self.ease_v.shape[0] != n:
+            self.ease_v = wp.zeros(n, dtype=wp.vec3, device=dev)
+            self.ease_w = wp.zeros(n, dtype=wp.vec3, device=dev)
+            prev = None
+        self.ease_v.zero_()
+        self.ease_w.zero_()
         if getattr(self, "box_dv", None) is None or self.box_dv.shape[0] != n:
             self.box_dv = wp.zeros(n, dtype=wp.vec3, device=dev)
             self.box_dx = wp.zeros(n, dtype=wp.vec3, device=dev)
@@ -583,6 +667,10 @@ class CrumpleSheets:
         elif self.n_box and self.sub_coupled:
             wp.launch(_catch_up, self.n_box, [self.box_q, self.box_qd, self.box_dv, self.box_dx, self.box_dv_last,
                                               self.box_off, 0.5 * self._sync_time], device=dev)
+            if prev is not None and prev.shape[0] == self.box_q.shape[0] and self._sync_time > 0.0:
+                wp.launch(_ease, self.n_box, [prev, self.box_q, 1.0 / self._sync_time, self.ease_v, self.ease_w],
+                          device=dev)
+        self.box_q_local = self.box_q if self.sub_coupled and self.n_box else None
         self._sync_time = 0.0  # length of the sync step the sheets are about to take
         mass = None if colliders is None or colliders.count == 0 else colliders.mass
         if mass is not None and self.sub_coupled:
@@ -591,6 +679,41 @@ class CrumpleSheets:
                                          dtype=float, device=dev)
         else:
             self.box_inv_mass = wp.zeros(n, dtype=float, device=dev)
+
+    def _one_holder_per_sheet(self, origin) -> None:
+        """A sheet held by several pieces of one part (a tang through a grip broken into glued pieces) is held
+        by the heaviest of them alone: the pieces shift against each other by fractions of a millimetre as
+        their glue settles, and stiff steel pinned to two of them pulls kilonewtons from that."""
+        body = self.weld_body.numpy()
+        if not (body >= 0).any():
+            return
+        vid = self.weld_v.numpy()
+        inv = self.box_inv_mass.numpy()
+        q = self.box_q.numpy()
+        x0 = self._x_start.numpy()[vid] + np.asarray(self.origin, np.float32)
+        local = self.weld_local.numpy()
+        for a, n, _, _ in self.ranges.values():
+            mine = (vid >= a) & (vid < a + n) & (body >= 0)
+            if not mine.any():
+                continue
+            cand = np.unique(body[mine])
+            b = int(cand[np.argmin(inv[cand])])
+            body[mine] = b
+            t = wp.transform(wp.vec3(*q[b, :3]), wp.quat(*q[b, 3:]))
+            inv_t = wp.transform_inverse(t)
+            for k in np.flatnonzero(mine):
+                local[k] = wp.transform_point(inv_t, wp.vec3(*x0[k]))
+        self.weld_body.assign(body)
+        self.weld_local.assign(local)
+        # what each solid carries: the sheets it holds have to move with it (ForceBatch.added_mass)
+        im = self.inv_m.numpy()
+        carried = np.zeros(self.n_box, np.float64)
+        for a, n, _, _ in self.ranges.values():
+            mine = (vid >= a) & (vid < a + n) & (body >= 0)
+            if mine.any():
+                m = im[a:a + n]
+                carried[body[mine][0]] += float((1.0 / m[m > 0]).sum())
+        self.carried = carried
 
     def reset(self) -> None:
         self.x.assign(self._x0.astype(np.float32))
@@ -605,6 +728,10 @@ class CrumpleSheets:
         self.acc_steps = 0
         self.ignore.fill_(wp.vec2i(-1, -1))
         self._embed_pending = True
+        self.weld_target.assign(self._weld_home)
+        self.weld_body.fill_(-1)
+        self._followed = False
+        self.carried = None
 
     # -- stepping ---------------------------------------------------------------------------------------
     def step(self, dt: float) -> None:
@@ -613,6 +740,10 @@ class CrumpleSheets:
         d = self.device
         wp.launch(_predict, self.count, [self.x, self.v, self.x_prev, self.inv_m, self.g, dt], device=d)
         pad = 0.5 * min(self.thickness.values()) + 1e-4
+        origin = wp.vec3(*[float(c) for c in self.origin])
+        if self._followed and self.n_box:
+            wp.launch(_follow, self.weld_v.shape[0], [self.weld_body, self.weld_local, self.box_q, origin,
+                                                      self.weld_target], device=d)
         self.weld_force.zero_()
         self.e_lam.zero_()
         self.b_lam.zero_()
@@ -627,13 +758,19 @@ class CrumpleSheets:
                 wp.launch(_welds, self.weld_v.shape[0], [self.weld_v, self.weld_target, self.weld_limit,
                                                          self.weld_broken, self.x, self.inv_m, dt, self.weld_force,
                                                          self.weld_event, self.step_count], device=d)
-        origin = wp.vec3(*[float(c) for c in self.origin])
         if self._embed_pending and self.n_box:  # once the colliders are known: who starts inside what
             # a margin of a few millimetres more: points right beside a solid they are joined to (the blade just
             # above its guard) would otherwise push it away for good
             wp.launch(_embedded, self.count, [self._x_start, origin, 3.0 * pad + 0.002, self.n_box, self.box_q, self.planes,
                                               self.prange, self.ignore], device=d)
             self._embed_pending = False
+            if self.sub_coupled and self.weld_v.shape[0]:
+                wp.launch(_holders, self.weld_v.shape[0], [self.weld_v, self._x_start, origin, 3.0 * pad + 0.002, 0.03,
+                                                           self.n_box, self.box_q, self.planes, self.prange,
+                                                           self.box_inv_mass, self.weld_body, self.weld_local],
+                          device=d)
+                self._one_holder_per_sheet(origin)
+                self._followed = bool((self.weld_body.numpy() >= 0).any())
         wp.launch(_collide, self.count, [self.x, self.x_prev, self.inv_m, origin,
                                          self.floor_local, pad, self.friction, self.n_box,
                                          self.box_q, self.planes, self.prange, self.box_qd, dt, self.acc_f, self.acc_t,
@@ -641,7 +778,7 @@ class CrumpleSheets:
                    device=d)
         if self.n_box:
             wp.launch(_advance_boxes, self.n_box, [self.box_q, self.box_qd, self.box_inv_mass, self.j_sub, dt,
-                                                    self.box_dv, self.box_dx],
+                                                    self.box_dv, self.box_dx, self.ease_v, self.ease_w],
                       device=d)
         if len(self.quads):
             wp.launch(_yield_bend, len(self.quads), [self.quad, self.rest_ang, self.theta_y, self.x, self.b_plastic,
@@ -685,10 +822,21 @@ class CrumpleSheets:
     def welds_broken(self) -> int:
         return int(self.weld_broken.numpy().sum())
 
+    carried: np.ndarray | None = None  # per collider: mass of sheet it holds [kg] (None: holds none)
+
     def reaction(self) -> tuple[np.ndarray, np.ndarray]:
         """Mean force and torque the sheets pushed on each collider since the last call, then cleared."""
         s = max(self.acc_steps, 1)
         f, t = self.acc_f.numpy()[: self.n_box] / s, self.acc_t.numpy()[: self.n_box] / s
+        if self.carried is not None and len(self.carried) == self.n_box:
+            # a holder moves with the sheet it holds (its mass goes in as ForceBatch.added_mass), so it takes
+            # the sheet's outside forces: its weight, and the opposite of every push it gave other solids
+            held = np.flatnonzero(self.carried > 0)
+            pushes = f.sum(axis=0) - f[held].sum(axis=0)
+            g = np.array([self.g[0], self.g[1], self.g[2]], np.float32)
+            for b in held:
+                share = self.carried[b] / self.carried[held].sum()
+                f[b] = f[b] + self.carried[b] * g - share * pushes
         self.acc_f.zero_()
         self.acc_t.zero_()
         self.acc_steps = 0

@@ -98,6 +98,33 @@ class _GluedXPBD(newton.solvers.SolverXPBD):
         return q, qd
 
 
+def _filter_overlapping_hulls(b, hulls: list, min_volume: float = 1.0e-9) -> None:
+    """Pieces of different solids whose collision hulls overlap from the start never collide with each other.
+
+    A piece is collided by its convex hull, which also covers any hollow in it: a grip's socket round the
+    guard fills in, and the guard's pieces start millimetres deep in the grip's. Contact then threw both apart
+    at tens of metres a second before anything happened (a sword dropped from rest). Such parts are modeled
+    touching, so they are joined or resting where they were built; pieces that only touch still collide."""
+    if len(hulls) < 2:
+        return
+    lo = np.array([h[2].min(axis=0) for h in hulls])
+    hi = np.array([h[2].max(axis=0) for h in hulls])
+    names = [h[0] for h in hulls]
+    cand = [(i, j) for i in range(len(hulls)) for j in range(i + 1, len(hulls))
+            if names[i] != names[j] and (lo[i] < hi[j]).all() and (lo[j] < hi[i]).all()]
+    if not cand:
+        return
+    import manifold3d as m3
+
+    solid = {}
+    for i, j in cand:
+        for k in (i, j):
+            if k not in solid:
+                solid[k] = m3.Manifold.hull_points(hulls[k][2].astype(float))
+        if (solid[i] ^ solid[j]).volume() > min_volume:
+            b.add_shape_collision_filter_pair(hulls[i][1], hulls[j][1])
+
+
 class NewtonRigidSolver:
     def __init__(self, name: str = "rigid", substeps: int = 48, iterations: int = 8):
         self.name = name
@@ -214,6 +241,7 @@ class NewtonRigidSolver:
         self.breakables: list = []
         bonds: list = []
         floor = D.floor_height(scene)
+        hulls: list = []  # (breakable, shape, world hull points) for the overlap filter below
         for br in [x for x in scene.breakables if x.solver == self.name]:
             fr = D.break_up(br)
             mat = D.material_of(br)
@@ -223,12 +251,14 @@ class NewtonRigidSolver:
                 body = b.add_body(xform=wp.transform(tuple(p.centre), wp.quat_identity()), label=f"{br.name}/{p.index}")
                 mesh = newton.Mesh(p.hull_vertices.astype(np.float32), p.hull_faces.astype(np.int32).flatten(),
                                    compute_inertia=True)
-                b.add_shape_convex_hull(body, mesh=mesh, cfg=cfg)
+                shape = b.add_shape_convex_hull(body, mesh=mesh, cfg=cfg)
+                hulls.append((br.name, shape, p.hull_vertices + p.centre))
                 half.append(list(0.5 * np.ptp(p.hull_vertices, axis=0)))
                 init_vel.append(tuple(br.velocity))
             new = D.bonds_for(br, fr, first, floor)
             self.breakables.append(D.BuiltBreakable(br.name, first, fr, mat, range(len(bonds), len(bonds) + len(new))))
             bonds += new
+        _filter_overlapping_hulls(b, hulls)
         return bonds
 
     def _add_joints(self, scene: Scene, boxes: list, first_bond: int) -> list:

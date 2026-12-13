@@ -24,6 +24,7 @@ ITERATIONS = 16
 # slowly, and a 0.7 m spring-steel blade came out 16 to 75 times too soft at 192 x 16. Many small steps of one
 # pass each converge instead ("small steps", Macklin et al. 2019): at 6144 x 1 the blade rings at 9.6 Hz
 # against 9.5 Hz from beam theory. Plates keep their old settings.
+ADDED_MASS = True  # holders carry the sheets they hold (CrumpleSheets.reaction)
 MESH_SUBSTEPS = 6144
 MESH_ITERATIONS = 1
 EDGES = ("left", "right", "top", "bottom")
@@ -208,7 +209,17 @@ class MetalSheetSolver:
         got = f[start:start + cols.count]
         fs[: len(got)], ts[: len(got)] = got, t[start:start + len(got)]
         # indexed like the colliders, which is the source's body index (as the fluid's reactions are)
-        return ForceBatch(wp.array(fs, dtype=wp.vec3, device=self.device), wp.array(ts, dtype=wp.vec3, device=self.device))
+        added = None
+        carried = self.core.carried
+        if ADDED_MASS and carried is not None and carried[start:start + cols.count].any():
+            # a solid holding a sheet (a grip holding its blade) moves it along: give it that mass, or the
+            # sheet's pull handed over a sync step late rocks a light holder harder each step
+            am = np.zeros(cols.count, np.float32)
+            got_m = carried[start:start + cols.count]
+            am[: len(got_m)] = got_m
+            added = wp.array(am, dtype=float, device=self.device)
+        return ForceBatch(wp.array(fs, dtype=wp.vec3, device=self.device), wp.array(ts, dtype=wp.vec3, device=self.device),
+                          added_mass=added)
 
     # -- read-out -------------------------------------------------------------------------------------
     def positions(self, name: str | None = None) -> np.ndarray:
