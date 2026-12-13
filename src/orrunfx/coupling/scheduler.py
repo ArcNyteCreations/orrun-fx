@@ -59,6 +59,7 @@ class Scheduler:
         self.frame = 0
         self.time = 0.0
         self.graphs = bool(graphs) and self.can_graph()
+        self.activity = None
         self.graph = None  # the recorded frame, once there is one
         self.graph_frames = 0  # frames run by replaying it (for stats and tests)
 
@@ -106,6 +107,8 @@ class Scheduler:
             end = getattr(s, "end_frame", None)
             if end is not None:
                 end(self.frame_dt)
+        if self.activity is not None:  # off-screen regions freeze (core/activity.py); a no-op without views
+            self.activity.update()
 
     def _record(self) -> bool:
         """Record one frame as a graph. On failure rewind, redo the frame directly and stop using graphs."""
