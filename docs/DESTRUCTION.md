@@ -76,8 +76,14 @@ for an easier, more local break.
 | glass | 2500 | 70 GPa | 40 MPa | brittle | glass | glass |
 | cast_iron | 7200 | 100 GPa | 200 MPa | brittle | voronoi | iron |
 | timber | 600 | 11 GPa | 40 MPa | splinter | wood | wood |
+| oak | 750 | 12 GPa | 90 MPa (9 across the grain) | splinter | wood, 8:1 splinters | wood |
+| pine | 500 | 9 GPa | 60 MPa (4.8 across the grain) | splinter | wood, 10:1 splinters | wood |
+| steel (solid) | 7850 | 200 GPa | 600 MPa | ductile | voronoi | steel |
 | plasterboard | 700 | 2 GPa | 1 MPa | brittle | concrete | plastic |
 | sheet_steel, aluminium, titanium | | | | ductile | (crumple, phase D4) | |
+
+Oak and pine glue by the grain (`cross_grain`): a facet whose face runs along the fibres splits at a tenth of the
+strength of one that cuts across them, so wood cracks open along the grain first (docs/FIELD_MODELING.md, F3b).
 
 A bond never pushes harder than it can hold: inside the solve its impulse is capped at its strength, and a bond
 that reaches the cap breaks. Without the cap the substep in which a bond fails would still apply the full,

@@ -53,7 +53,9 @@ def material_of(br: Breakable) -> StructuralMaterial:
 
 
 def settings_of(br: Breakable) -> F.FractureSettings:
+    m = material_of(br)
     return F.FractureSettings(pieces=int(br.pieces), style=br.style, seed=int(br.seed),
+                              anisotropy=m.fibre, fibre=m.fibre,
                               impact=None if br.impact is None else tuple(float(x) for x in br.impact),
                               impact_focus=float(br.impact_focus),
                               grain=None if br.grain is None else tuple(float(x) for x in br.grain),
@@ -101,12 +103,23 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
     k = float(br.strength)
     out = []
     size = (fr.volume / max(len(fr.pieces), 1)) ** (1 / 3)  # bond length: about a piece across
+    grain = None
+    if br.grain is not None and m.cross_grain < 1.0 and np.linalg.norm(br.grain) > 0:
+        grain = np.asarray(br.grain, float) / np.linalg.norm(br.grain)
     for fc in fr.facets:
         a = fc.area
+        pull, slide = 1.0, 1.0
+        if grain is not None:
+            # wood: a crack whose face runs along the fibres (normal across the grain) splits them apart at
+            # cross_grain of the strength; one across the fibres snaps them, at full strength, and its faces
+            # slide past each other only by tearing fibres (2.5 times the along-grain shear)
+            c = float(np.dot(fc.normal, grain)) ** 2
+            pull = m.cross_grain + (1.0 - m.cross_grain) * c
+            slide = 1.0 + 1.5 * c
         out.append(Bond(first_body + fc.a, first_body + fc.b, fc.centre, fc.normal,
-                        tension=m.tensile * a * k, compression=m.compressive * a * k, shear=m.shear * a * k,
-                        torque=m.tensile * a ** 1.5 / 6.0 * k, kind=KIND_GLUE, group=br.name,
-                        material_stiffness=m.youngs * a / size, area=a))
+                        tension=m.tensile * a * k * pull, compression=m.compressive * a * k,
+                        shear=m.shear * a * k * slide, torque=m.tensile * a ** 1.5 / 6.0 * k * pull,
+                        kind=KIND_GLUE, group=br.name, material_stiffness=m.youngs * a / size, area=a))
     if br.anchored and floor_z is not None:
         tol = 1e-3 + 1e-4 * fr.volume ** (1 / 3)
         for p in fr.pieces:
