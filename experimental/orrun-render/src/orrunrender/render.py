@@ -200,17 +200,80 @@ def light_weight(x: wp.vec3, n: wp.vec3, li: int, verts: wp.array(dtype=wp.vec3)
     return tri_light_pmf[li] * hemi / d2
 
 
+@wp.struct
+class LightTree:
+    """N2b light tree over the emissive triangles (Conty Estevez and Kulla 2018, as Cycles): a binary
+    BVH whose nodes carry bounds and summed power. Node k's children are child_a[k], child_b[k]; a leaf
+    stores -1 - light index in child_a. parent[k] = -1 at the root; leaf_of[light] = its leaf node;
+    light_of_tri[tri] = light index or -1."""
+    lo: wp.array(dtype=wp.vec3)
+    hi: wp.array(dtype=wp.vec3)
+    power: wp.array(dtype=float)
+    child_a: wp.array(dtype=int)
+    child_b: wp.array(dtype=int)
+    parent: wp.array(dtype=int)
+    leaf_of: wp.array(dtype=int)
+    light_of_tri: wp.array(dtype=int)
+
+
 @wp.func
-def pick_light(u: float, x: wp.vec3, n: wp.vec3, light_tri: wp.array(dtype=int), light_cdf: wp.array(dtype=float),
+def node_importance(lt: LightTree, k: int, x: wp.vec3, n: wp.vec3, light_tri: wp.array(dtype=int),
+                    verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
+                    tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float)) -> float:
+    """How much light node k may send to (x, n): power over squared distance, times the best cosine the
+    receiver can see over the node's bounding sphere (floored like ``light_weight``). A leaf uses the
+    exact per-triangle ``light_weight``."""
+    a = lt.child_a[k]
+    if a < 0:
+        return light_weight(x, n, light_tri[-1 - a], verts, tris, tri_area, tri_light_pmf)
+    lo = lt.lo[k]
+    hi = lt.hi[k]
+    c = (lo + hi) * 0.5
+    r = wp.length(hi - lo) * 0.5
+    v = c - x
+    d2 = wp.dot(v, v)
+    if d2 <= r * r:
+        return lt.power[k] / wp.max(r * r, 1.0e-12)
+    dist = wp.sqrt(d2)
+    cos_t = wp.clamp(wp.dot(n, v) / dist, -1.0, 1.0)
+    theta = wp.acos(cos_t) - wp.asin(wp.min(r / dist, 1.0))
+    cos_b = float(1.0)
+    if theta > 0.0:
+        cos_b = wp.cos(wp.min(theta, PI))
+    return lt.power[k] * wp.max(cos_b, 0.1) / d2
+
+
+@wp.func
+def pick_light(u: float, x: wp.vec3, n: wp.vec3, light_tri: wp.array(dtype=int), lt: LightTree,
                n_lights: int, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
                tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float)) -> LightPick:
-    """Choose an emissive triangle for next-event estimation. Up to LOCAL_LIGHTS_MAX lights, by
-    ``light_weight`` at the shading point (near lights win, like Cycles' light tree does); beyond that,
-    by power alone (a real light tree is phase R6)."""
+    """Choose an emissive triangle for next-event estimation. Up to LOCAL_LIGHTS_MAX lights, exactly by
+    ``light_weight`` at the shading point; beyond that, down the light tree (each step picks a child by
+    its importance and reuses the rest of ``u``)."""
     lp = LightPick()
     if n_lights > LOCAL_LIGHTS_MAX:
-        lp.tri = light_tri[sample_light(u, light_cdf, n_lights)]
-        lp.pmf = tri_light_pmf[lp.tri]
+        k = int(0)
+        pmf = float(1.0)
+        uu = u
+        while lt.child_a[k] >= 0:
+            a = lt.child_a[k]
+            b = lt.child_b[k]
+            wa = node_importance(lt, a, x, n, light_tri, verts, tris, tri_area, tri_light_pmf)
+            wb = node_importance(lt, b, x, n, light_tri, verts, tris, tri_area, tri_light_pmf)
+            pa = float(0.5)
+            if wa + wb > 0.0:
+                pa = wa / (wa + wb)
+            if uu < pa:
+                uu = uu / pa
+                pmf = pmf * pa
+                k = a
+            else:
+                uu = (uu - pa) / wp.max(1.0 - pa, 1.0e-12)
+                pmf = pmf * (1.0 - pa)
+                k = b
+            uu = wp.min(uu, 0.99999994)
+        lp.tri = light_tri[-1 - lt.child_a[k]]
+        lp.pmf = pmf
         return lp
     total = float(0.0)
     for k in range(n_lights):
@@ -230,16 +293,83 @@ def pick_light(u: float, x: wp.vec3, n: wp.vec3, light_tri: wp.array(dtype=int),
 
 
 @wp.func
-def light_pmf(x: wp.vec3, n: wp.vec3, li: int, light_tri: wp.array(dtype=int), n_lights: int,
+def light_pmf(x: wp.vec3, n: wp.vec3, li: int, light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int,
               verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
               tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float)) -> float:
     """The probability that ``pick_light`` at (x, n) chooses triangle ``li`` (for MIS on BSDF hits)."""
     if n_lights > LOCAL_LIGHTS_MAX:
-        return tri_light_pmf[li]
+        k = lt.leaf_of[lt.light_of_tri[li]]
+        pmf = float(1.0)
+        while lt.parent[k] >= 0:
+            q = lt.parent[k]
+            a = lt.child_a[q]
+            b = lt.child_b[q]
+            wa = node_importance(lt, a, x, n, light_tri, verts, tris, tri_area, tri_light_pmf)
+            wb = node_importance(lt, b, x, n, light_tri, verts, tris, tri_area, tri_light_pmf)
+            pa = float(0.5)
+            if wa + wb > 0.0:
+                pa = wa / (wa + wb)
+            if k == a:
+                pmf = pmf * pa
+            else:
+                pmf = pmf * (1.0 - pa)
+            k = q
+        return pmf
     total = float(0.0)
     for k in range(n_lights):
         total += light_weight(x, n, light_tri[k], verts, tris, tri_area, tri_light_pmf)
     return light_weight(x, n, li, verts, tris, tri_area, tri_light_pmf) / total
+
+
+def build_light_tree(centroids: np.ndarray, lo: np.ndarray, hi: np.ndarray, power: np.ndarray, n_tris: int,
+                     light_tris: np.ndarray, device) -> LightTree:
+    """Binary tree over lights (rows of the arrays), split at the power-weighted median of the longest
+    axis of the centroids' box. Returns the device struct."""
+    n = len(power)
+    nodes_lo, nodes_hi, nodes_p, ca, cb, par = [], [], [], [], [], []
+    leaf_of = np.zeros(max(n, 1), dtype=np.int32)
+
+    def new_node(parent: int) -> int:
+        nodes_lo.append(np.zeros(3))
+        nodes_hi.append(np.zeros(3))
+        nodes_p.append(0.0)
+        ca.append(0)
+        cb.append(0)
+        par.append(parent)
+        return len(ca) - 1
+
+    stack = [(np.arange(n), new_node(-1))]
+    while stack:
+        idx, k = stack.pop()
+        nodes_lo[k] = lo[idx].min(0)
+        nodes_hi[k] = hi[idx].max(0)
+        nodes_p[k] = float(power[idx].sum())
+        if len(idx) == 1:
+            ca[k], cb[k] = -1 - int(idx[0]), -1
+            leaf_of[idx[0]] = k
+            continue
+        cen = centroids[idx]
+        axis = int(np.argmax(cen.max(0) - cen.min(0)))
+        order = idx[np.argsort(cen[:, axis], kind="stable")]
+        cum = np.cumsum(power[order])
+        half = int(np.searchsorted(cum, cum[-1] * 0.5)) + 1 if cum[-1] > 0 else len(order) // 2
+        half = min(max(half, 1), len(order) - 1)
+        a, b = new_node(k), new_node(k)
+        ca[k], cb[k] = a, b
+        stack.append((order[:half], a))
+        stack.append((order[half:], b))
+    lt = LightTree()
+    lt.lo = wp.array(np.array(nodes_lo, dtype=np.float32), dtype=wp.vec3, device=device)
+    lt.hi = wp.array(np.array(nodes_hi, dtype=np.float32), dtype=wp.vec3, device=device)
+    lt.power = wp.array(np.array(nodes_p, dtype=np.float32), dtype=float, device=device)
+    lt.child_a = wp.array(np.array(ca, dtype=np.int32), dtype=int, device=device)
+    lt.child_b = wp.array(np.array(cb, dtype=np.int32), dtype=int, device=device)
+    lt.parent = wp.array(np.array(par, dtype=np.int32), dtype=int, device=device)
+    lt.leaf_of = wp.array(leaf_of, dtype=int, device=device)
+    lot = np.full(max(n_tris, 1), -1, dtype=np.int32)
+    lot[light_tris[:n]] = np.arange(n, dtype=np.int32)
+    lt.light_of_tri = wp.array(lot, dtype=int, device=device)
+    return lt
 
 
 # ------------------------------------------------------------------ subsurface scattering (R3)
@@ -649,7 +779,7 @@ def render_kernel(
     mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
     tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
     mat_albedo: wp.array(dtype=wp.vec3), mat_emit: wp.array(dtype=wp.vec3),
-    light_tri: wp.array(dtype=int), light_cdf: wp.array(dtype=float), n_lights: int,
+    light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int,
     gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
     g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
     mat_sss: wp.array(dtype=float), mat_sss_r: wp.array(dtype=wp.vec3), mat_sss_ior: wp.array(dtype=float),
@@ -699,7 +829,7 @@ def render_kernel(
                     c = wp.cw_mul(beta, le)
                     if bounce > 0:
                         cos_l = wp.abs(wp.dot(h.normal, d))
-                        pdf_l = light_pmf(o, n_prev, h.prim, light_tri, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
+                        pdf_l = light_pmf(o, n_prev, h.prim, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
                         c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
                     radiance += c
                     deposit(c, bounce, PASS_EMIT, mat_lg[m], pix, npix, passes, lg)
@@ -782,7 +912,7 @@ def render_kernel(
                         cur_skip = wk.prim
             # next-event estimation on an emissive triangle
             if n_lights > 0:
-                lpick = pick_light(ul[2], origin, n, light_tri, light_cdf, n_lights, verts, tris,
+                lpick = pick_light(ul[2], origin, n, light_tri, lt, n_lights, verts, tris,
                                    tri_area, tri_light_pmf)
                 li = lpick.tri
                 a = verts[tris[li, 0]]
@@ -896,7 +1026,7 @@ def render_spectral_kernel(
     tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
     mat_refl: wp.array(dtype=wp.vec3), mat_ekind: wp.array(dtype=int), mat_ec: wp.array(dtype=wp.vec3),
     mat_ek: wp.array(dtype=float), mat_et: wp.array(dtype=float),
-    light_tri: wp.array(dtype=int), light_cdf: wp.array(dtype=float), n_lights: int,
+    light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int,
     gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
     g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_refl: wp.array(dtype=wp.vec3),
     mat_sss: wp.array(dtype=float), mat_sss_rc: wp.array(dtype=wp.vec3), mat_sss_rk: wp.array(dtype=float),
@@ -953,7 +1083,7 @@ def render_spectral_kernel(
                     c4 = wp.cw_mul(beta, le)
                     if bounce > 0:
                         cos_l = wp.abs(wp.dot(h.normal, d))
-                        pdf_l = light_pmf(o, n_prev, h.prim, light_tri, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
+                        pdf_l = light_pmf(o, n_prev, h.prim, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
                         c4 = c4 * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
                     radiance += c4
                     deposit(xyz_of(c4, lam, cmf), bounce, PASS_EMIT, mat_lg[m], pix, npix, passes, lg)
@@ -1039,7 +1169,7 @@ def render_spectral_kernel(
                         origin = x
                         cur_skip = wk.prim
             if n_lights > 0:
-                lpick = pick_light(ul[2], origin, n, light_tri, light_cdf, n_lights, verts, tris,
+                lpick = pick_light(ul[2], origin, n, light_tri, lt, n_lights, verts, tris,
                                    tri_area, tri_light_pmf)
                 li = lpick.tri
                 a = verts[tris[li, 0]]
@@ -1156,6 +1286,11 @@ class Renderer:
         self.mat_emit = wp.array(emit, dtype=wp.vec3, device=dev)
         self.light_tri = wp.array(light_idx.astype(np.int32), dtype=int, device=dev)
         self.light_cdf = wp.array(cdf, dtype=float, device=dev)
+        # N2b light tree (used above LOCAL_LIGHTS_MAX lights)
+        lv = verts[tris[light_idx]] if len(light_idx) else np.zeros((1, 3, 3))
+        self.light_tree = build_light_tree(lv.mean(1), lv.min(1), lv.max(1), pmf[light_idx].astype(np.float64)
+                                           if self.n_lights else np.ones(1), len(tris),
+                                           light_idx.astype(np.int64), dev)
         ms = scene.materials
         self.mat_sss = wp.array(np.array([m.subsurface for m in ms], dtype=np.float32), dtype=float, device=dev)
         sss_r = np.array([m.subsurface_radius for m in ms], dtype=np.float64)
@@ -1303,7 +1438,7 @@ class Renderer:
                 wp.launch(render_spectral_kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
                     self.mat_refl, self.mat_ekind, self.mat_ec, self.mat_ek, self.mat_et,
-                    self.light_tri, self.light_cdf, self.n_lights,
+                    self.light_tri, self.light_tree, self.n_lights,
                     self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_refl,
                     self.mat_sss, self.mat_sss_rc, self.mat_sss_rk, self.mat_sss_ior, self.mat_sss_rough,
                     self.g_sss, self.g_sss_rc, self.g_sss_rk, self.g_sss_ior, self.g_sss_rough,
@@ -1312,7 +1447,7 @@ class Renderer:
             else:
                 wp.launch(render_kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
-                    self.mat_albedo, self.mat_emit, self.light_tri, self.light_cdf, self.n_lights,
+                    self.mat_albedo, self.mat_emit, self.light_tri, self.light_tree, self.n_lights,
                     self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
                     self.mat_sss, self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough,
                     self.g_sss, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,

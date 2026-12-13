@@ -113,7 +113,16 @@ Scrambling", JCGT 2020), each pixel and each use hashed to its own sequence, lik
 sampler. Subsurface walks and Russian roulette stay on the plain random stream. CPU, 64x64, error
 against a 4096-sample reference: the Cornell box has 3.1x less error at 4 samples and 1.35x at 64; the
 splat-and-mesh room 1.3x at 4 and 1.9x at 64; the skin scene is unchanged, because its noise lives in
-the subsurface walk. A light tree for scenes with many lights is the next part of N2.
+the subsurface walk.
+
+N2b adds a light tree for scenes with more than 64 emitters (Conty Estevez and Kulla 2018, as in Cycles):
+a binary tree over the emissive triangles, split at the power-weighted median, whose nodes carry bounds
+and power. Next-event estimation walks it, picking each child by power over squared distance times the
+best cosine the shading point can see over the child's bounding sphere; MIS gets the same probability by
+walking back up from the light's leaf. Up to 64 emitters, every light is still weighed exactly. New bench
+scene `town` (B8): a night street with 400 lamps among houses and a splat bush. CPU, 80x48: 2.7x less
+error than picking by power at 4 samples, 3.4x at 16, 3.6x at 64 (about 20% more time per sample),
+unbiased to 0.1%.
 
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
