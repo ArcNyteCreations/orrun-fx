@@ -140,3 +140,29 @@ def test_hiding_and_soloing_shapes_changes_only_the_view(app, window):
     window.set_shape_view("cut", hidden=set(), solo=None)
     assert sorted(window.viewport.overlay_field.field.shapes()) == ["hull", "port"]
     assert window.engine.field("cut").shapes() == ["hull", "port"]  # the scene never changed
+
+
+def test_the_draw_cut_tool_drags_a_box_out_and_cuts_it(app, window):
+    """F4b: Draw Cut, box mode cut: drag corner to corner on the top face; the outline and its size show while
+    dragging, and release cuts the pocket (one command)."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    v = window.viewport
+    v.camera.target = [0.0, 0.0, 0.5]
+    v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0
+    window.set_draw_cut(shape="box", mode="cut", depth=0.03, grid=0.01)
+    assert v.tool == "field" and v.field_kind == "draw"
+    n = len(window.engine.scene.graph["nodes"])
+    c = QPoint(v.width() // 2 + 60, v.height() // 2)
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    QTest.mouseMove(v, c + QPoint(40, 30))
+    assert v.field_preview is not None and len(v.field_preview) == 4
+    assert "Cut box" in window.status_left.text() and "30.0 mm deep" in window.status_left.text()
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(40, 30))
+    assert v.field_preview is None
+    wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the outline, cut by "cut" itself
+    new = (set(window.engine.scene.graph["nodes"]) - {"hull", "port", "cut", "hull_mesh"}).pop()
+    assert window.engine.get_node(new)["type"] == "field_outline"

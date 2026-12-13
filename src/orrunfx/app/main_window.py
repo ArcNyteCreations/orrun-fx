@@ -1437,7 +1437,9 @@ class MainWindow(QMainWindow):
         self.viewport.on_pick_node = self.pick_node
         self.viewport.on_field_drag = self._field_gesture_preview
         self.viewport.on_field_gesture = self._field_gesture
-        self.field_tool_settings = {"width": 0.01, "depth": 0.01}  # Slot: metres
+        # Slot (width, depth) and Draw Cut (shape, mode, cut_depth, grid, sides, corner_radius, inset_width), metres
+        self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
+                                    "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015}
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
@@ -3102,7 +3104,11 @@ class MainWindow(QMainWindow):
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
-              for k, (label, tip) in self.FIELD_TOOLS.items()],
+              for k, (label, tip) in self.FIELD_TOOLS.items() if k != "draw"],
+            *[Entry(f"Draw cut: {shape}", "Tool", lambda s_=shape: self.set_draw_cut(shape=s_),
+                    hint=self.FIELD_TOOLS["draw"][1]) for shape in self.DRAW_SHAPES],
+            *[Entry(f"Draw cut mode: {mode}", "Tool", lambda m=mode: self.set_draw_cut(mode=m))
+              for mode in self.DRAW_MODES],
             Entry(f"Live field view {'off' if self.viewport.live_fields else 'on'}", "View",
                   lambda: self.set_live_fields(None)),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
@@ -4209,9 +4215,33 @@ class MainWindow(QMainWindow):
         "bevel": ("Bevel", "Drag away from an edge to round it (Shift: fine): a seam between two shapes, or a "
                            "box's or cylinder's own edges"),
         "slot": ("Slot", "Drag across a face to cut a slot along the stroke (width and depth in the Lens)"),
-        "loopcut": ("Loop Cut", "Drag along a box's face: it splits in two across the stroke, so each half "
+        "loopcut": ("Loop Cut", "Drag along a box's face: it splits in two along the stroke, so each half "
                                 "pulls on its own"),
+        "draw": ("Draw Cut", "Drag a shape out on a face (box: corner to corner; circle and n-gon: centre to rim; "
+                             "lasso: draw round it). On release it cuts, joins, slices, insets or makes a part, as "
+                             "set in the tool's settings"),
     }
+    DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
+    DRAW_MODES = ("cut", "join", "slice", "inset", "make")
+
+    def set_draw_cut(self, shape: str | None = None, mode: str | None = None, **settings) -> None:
+        """The Draw Cut tool with a shape (box, circle, ngon, lasso) and mode (cut, join, slice, inset, make);
+        other settings: depth, grid, sides, corner_radius, inset_width (metres; sides a count)."""
+        st = self.field_tool_settings
+        if shape is not None:
+            if shape not in self.DRAW_SHAPES:
+                raise ValueError(f"unknown shape {shape!r}")
+            st["shape"] = shape
+        if mode is not None:
+            if mode not in self.DRAW_MODES:
+                raise ValueError(f"unknown mode {mode!r}")
+            st["mode"] = mode
+        for k, v in settings.items():
+            if k not in ("depth", "grid", "sides", "corner_radius", "inset_width"):
+                raise ValueError(f"unknown setting {k!r}")
+            st["cut_depth" if k == "depth" else k] = v
+        self.viewport.field_draw_shape = st["shape"]
+        self.set_field_tool("draw")
 
     def set_field_tool(self, kind: str) -> None:
         """Make a field modeling tool the left mouse button's job on the displayed field node."""
@@ -4233,7 +4263,11 @@ class MainWindow(QMainWindow):
         from ..fields import gestures as GS
         from ..fields.model import FieldError
 
+        if kind == "draw":
+            self._draw_cut_preview(fd)
+            return
         if kind is None:  # cancelled
+            self.viewport.field_preview = None
             self._preview_pending = None
             self.status_left.setText("Field tool cancelled")
             self._refresh_flags()
@@ -4254,6 +4288,36 @@ class MainWindow(QMainWindow):
         self.status_left.setText(f"{self.FIELD_TOOLS[kind][0]} {what}: {fd['amount'] * 1000:.1f} mm")
         self._preview_handle(node, values, float(self.slider.value()))
 
+    def _draw_args(self, fd: dict) -> dict:
+        st = self.field_tool_settings
+        return {"node": fd["node"], "origin": fd["origin"], "direction": fd["direction"], "shape": st["shape"],
+                "points": fd["points"], "depth": st["cut_depth"], "mode": st["mode"], "sides": int(st["sides"]),
+                "grid": st["grid"], "corner_radius": st["corner_radius"], "inset_width": st["inset_width"],
+                "frame": float(self.slider.value())}
+
+    def _draw_cut_preview(self, fd: dict) -> None:
+        """While a Draw Cut drag moves: the outline on the face and its live dimensions."""
+        from ..fields import gestures as GS
+        from ..fields.model import FieldError
+
+        live = self.viewport.overlay_field
+        if live is None:
+            return
+        a = self._draw_args(fd)
+        try:
+            got = GS.draw_cut(live.field, self.engine.scene.graph, a["origin"], a["direction"], a["shape"],
+                              a["points"], a["depth"], a["mode"], a["sides"], a["grid"], a["corner_radius"])
+        except FieldError as e:
+            self.viewport.field_preview = None
+            self.status_left.setText(str(e))
+            return
+        self.viewport.field_preview = got["outline"]
+        mm = lambda v: f"{v * 1000:.1f}"  # noqa: E731
+        size = (f"⌀ {mm(got['width'])}" if a["shape"] in ("circle", "ngon")
+                else f"{mm(got['width'])} × {mm(got['height'])}")
+        self.status_left.setText(f"{a['mode'].title()} {a['shape']}: {size} mm, {mm(a['depth'])} mm "
+                                 f"{'high' if a['mode'] in ('join', 'make') else 'deep'}")
+
     def _field_gesture(self, kind: str, fd: dict) -> None:
         """A field tool released: one undoable engine command (the scene refresh follows its answer)."""
         frame = float(self.slider.value())
@@ -4267,11 +4331,16 @@ class MainWindow(QMainWindow):
             args = {"node": fd["node"], "start_origin": fd["origin"], "start_direction": fd["direction"],
                     "end_origin": fd["end"][0], "end_direction": fd["end"][1], "width": st["width"],
                     "depth": st["depth"], "frame": frame}
+        elif kind == "draw":
+            self.viewport.field_preview = None
+            if len(fd.get("points", ())) < (3 if self.field_tool_settings["shape"] == "lasso" else 2):
+                return
+            args = self._draw_args(fd)
         else:
             args = {"node": fd["node"], **ray, "stroke": np.subtract(fd["end"][1], fd["direction"]).tolist(),
                     "frame": frame}
         self._preview_pending = None
-        self.send_args(f"field_{kind}", args)
+        self.send_args("field_draw_cut" if kind == "draw" else f"field_{kind}", args)
         self.notice(f"{self.FIELD_TOOLS[kind][0]}: done (Ctrl+Z undoes it)", 2500)
 
     def _on_handle(self, gizmo, part: str, args: dict, final: bool) -> None:

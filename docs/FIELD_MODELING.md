@@ -179,6 +179,31 @@ Tora chose (Dec 13) to build the F4 viewport tools before FS2.
     subtract, or a new subtract after the node.
   - Loop Cut splits a sharp box into two joined boxes.
 
+**F4b BoxCutter / MESHmachine parity (Tora, Dec 13; right after F4).** Only the real tools are built. Anything
+fields give for free is left out: fuse, unfuse, refuse, change width, unchamfer, unbevel, boolean cleanup,
+stashes, normal transfer, symmetrize (the Mirror node is exact) and edge flow. Every fillet and seam stays a
+live number, so there is nothing to repair. The scope:
+- **Draw Cut** (built): `field_draw_cut` and the Draw Cut tool. Drag a box (corner to corner), a circle or
+  n-gon (centre to rim), or a lasso on a face. The drawing plane lines up with the axes of the shape that made
+  the face, and the outline snaps to a grid on the face. On release the outline is used in one of these modes:
+  - cut: a pocket, exactly the depth deep;
+  - join: a boss;
+  - slice: cut, and keep the piece as its own node;
+  - inset: a panel line along the outline (Field Groove);
+  - make: a new part, wired to nothing.
+
+  The outline is a new Field Outline node, so it stays editable, and its size shows while you drag. BoxCutter's
+  knife mode is left out: it only adds topology, and fields have none.
+- Still to build:
+  - plugs: a library of detail parts (vents, bolts, panels) dropped on a surface and blended in;
+  - single-edge bevels (splatchar's edge cutter);
+  - panel lines along strokes and face loops;
+  - mirror, array and radial as viewport tools on the existing nodes;
+  - live dimensions for every tool;
+  - tracing Field Outline n-gons and lassos (profile kind) on the GPU.
+- Gate: model a sci-fi panel and a gun receiver in a timed scripted session, with a step count close to the same
+  models made with BoxCutter.
+
   Pull and Bevel preview live while you drag. Still to come in F4: the Shapes list on Stage, and a home
   for the tools in Stage's Model verb (this is UI thread work).
 

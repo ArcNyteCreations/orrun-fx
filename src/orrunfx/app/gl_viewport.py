@@ -1046,6 +1046,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if self.traced_field() is None:  # a traced field has no mesh wires (its preview mesh is coarser)
             self._thick(m.edges, (r, g, b, 0.9), 1.0)
         r, g, b = _rgb("select")
+        fp = getattr(self, "field_preview", None)
+        if fp is not None and len(fp) >= 2:  # the draw-cut outline being dragged out on a face
+            loop = np.asarray(fp, np.float32)
+            self._thick(np.stack([loop, np.roll(loop, -1, axis=0)], 1).reshape(-1, 3), (r, g, b, 1.0), 2.0,
+                        depth=False)
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
         self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)  # a cloth drag, pinch or first click
         r, g, b = _rgb("text")

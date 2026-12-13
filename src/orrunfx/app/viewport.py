@@ -124,6 +124,8 @@ class ViewportControls:
         # field modeling tools (F4): tool "field" with field_kind pull | bevel | slot | loopcut; the window gets
         # on_field_drag(kind, data) while dragging (a live preview) and on_field_gesture(kind, data) on release
         self.field_kind = "pull"
+        self.field_draw_shape = "box"  # the draw-cut tool's shape: box | circle | ngon | lasso
+        self.field_preview = None  # world points of the outline being drawn (a closed loop), or None
         self.field_drag = None
         self.on_field_drag = self.on_field_gesture = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
@@ -682,6 +684,10 @@ class ViewportControls:
             self.field_drag = {"kind": self.field_kind, "node": live.node, "shape": node, "origin": list(map(float, o)),
                                "direction": list(map(float, d)), "dist": dist, "press": (e.position().x(),
                                e.position().y()), "end": None, "amount": 0.0}
+            if self.field_kind == "draw":  # draw on the face's plane: where the ray met it, square to it
+                at = np.asarray(o, float) + dist * np.asarray(d, float)
+                nrm = live.field.gradient(at[None])[0]
+                self.field_drag.update(plane=(at, nrm / max(np.linalg.norm(nrm), 1e-12)), points=[at.tolist()])
             self.setFocus()
             return
         if self.tool == "add":
@@ -724,7 +730,20 @@ class ViewportControls:
         dx, dy = e.position().x() - x0, e.position().y() - y0
         unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.height())
         fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
-        if fd["kind"] == "pull":
+        if fd["kind"] == "draw":
+            at, nrm = fd["plane"]
+            o, d = self._ray(e.position())
+            den = float(np.dot(d, nrm))
+            if abs(den) < 1e-9:
+                return
+            p = np.asarray(o, float) + float(np.dot(at - o, nrm)) / den * np.asarray(d, float)
+            if self.field_draw_shape == "lasso":
+                if np.linalg.norm(p - fd["points"][-1]) > unit * 4:
+                    fd["points"].append(p.tolist())
+            else:
+                fd["points"] = [fd["points"][0], p.tolist()]
+            fd["end"] = fd["points"][-1]
+        elif fd["kind"] == "pull":
             fd["amount"] = -dy * unit * fine
         elif fd["kind"] == "bevel":
             fd["amount"] = math.hypot(dx, dy) * unit * 0.5 * fine

@@ -14,6 +14,8 @@ analysis (``edge_at``) and the polarity walk are shared with it.
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
 from .model import FieldError, FieldModel
@@ -232,3 +234,107 @@ def loopcut(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> tuple[
     one = {"size": first.tolist(), "center": (c + R @ c1).tolist()}
     two = {**{k: v for k, v in p.items()}, "size": second.tolist(), "center": (c + R @ c2).tolist()}
     return shape, one, two
+
+
+# ---------------------------------------------------------------- F4b: draw-cut
+
+DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
+DRAW_MODES = ("cut", "join", "slice", "inset", "make")
+
+
+def face_frame(f: FieldModel, graph: dict, origin, direction) -> dict:
+    """The drawing plane where the ray meets the part: the hit point, the face normal, and in-plane axes
+    lined up with the shape that made the face (its own axes, as BoxCutter lines up with face edges)."""
+    p0, shape = hit(f, origin, direction)
+    n = f.gradient(p0[None])[0]
+    n /= np.linalg.norm(n)
+    node = graph["nodes"].get(shape)
+    R = _frame(node["params"]) if node is not None and "rotation" in node["params"] else np.eye(3)
+    ax = min(range(3), key=lambda i: abs(R[:, i] @ n))  # the shape axis lying most in the face
+    x = R[:, ax] - (R[:, ax] @ n) * n
+    if np.linalg.norm(x) < 1e-9:
+        x = np.cross(n, [0.0, 0.0, 1.0] if abs(n[2]) < 0.9 else [1.0, 0.0, 0.0])
+    x /= np.linalg.norm(x)
+    centre = np.asarray(node["params"].get("center", p0), np.float64) if node is not None else p0
+    origin_ = centre - ((centre - p0) @ n) * n  # grid origin: the shape's centre, on the face
+    return {"point": p0, "normal": n, "x": x, "y": np.cross(n, x), "shape": shape, "grid_origin": origin_}
+
+
+def _uv(fr: dict, pts, grid: float) -> np.ndarray:
+    P = np.asarray(pts, np.float64).reshape(-1, 3) - fr["grid_origin"]
+    uv = np.stack([P @ fr["x"], P @ fr["y"]], 1)
+    if grid > 0:
+        uv = np.round(uv / grid) * grid
+    return uv
+
+
+def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, depth: float, mode: str = "cut",
+             sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0) -> dict:
+    """The Field Outline that a draw-cut makes: the drawing plane from the ray, the outline from ``points``
+    (world points on that face: box = two corners, circle and n-gon = centre and a point on the rim, lasso =
+    the drawn path), snapped to ``grid`` metres on the face, as thick as the mode needs. Returns the outline's
+    parameters, its size on the face and the mode's placement."""
+    if shape not in DRAW_SHAPES:
+        raise FieldError(f"shape must be one of {', '.join(DRAW_SHAPES)}")
+    if mode not in DRAW_MODES:
+        raise FieldError(f"mode must be one of {', '.join(DRAW_MODES)}")
+    if not 0 < depth <= 100:
+        raise FieldError("depth must be from 0 to 100 m")
+    fr = face_frame(f, graph, origin, direction)
+    uv = _uv(fr, points, grid)
+    spin = 0.0
+    if shape == "box":
+        if len(uv) != 2:
+            raise FieldError("a box is drawn from one corner to the other: two points")
+        w, h = np.abs(uv[1] - uv[0])
+        mid = uv.mean(0)
+        extra = {}
+    elif shape in ("circle", "ngon"):
+        if len(uv) != 2:
+            raise FieldError(f"a {shape} is drawn from its centre to its rim: two points")
+        r = float(np.linalg.norm(uv[1] - uv[0]))
+        w = h = 2 * r
+        mid = uv[0]
+        d = uv[1] - uv[0]
+        spin = float(np.degrees(np.arctan2(d[1], d[0]))) - 90.0 if shape == "ngon" else 0.0
+        extra = {"sides": int(sides)} if shape == "ngon" else {}
+    else:
+        if len(uv) < 3:
+            raise FieldError("a lasso needs at least three points")
+        mid = uv.mean(0)
+        loop = uv - mid
+        keep = np.r_[True, np.linalg.norm(np.diff(loop, axis=0), axis=1) > 1e-9]  # snapping can stack points
+        loop = loop[keep]
+        if len(loop) < 3:
+            raise FieldError("the lasso is too small for the grid")
+        w, h = np.ptp(loop, axis=0)
+        extra = {"points": json.dumps([[round(float(a), 9), round(float(b), 9)] for a, b in loop])}
+    if min(w, h) < 1e-6:
+        raise FieldError("the outline is too thin: drag further")
+    lo, hi = f.bounds()
+    lift = 0.01 * float(np.max(np.asarray(hi) - np.asarray(lo)))  # how far past the surface a cutter reaches
+    z0, z1 = {"cut": (-depth, lift), "slice": (-depth, lift), "join": (-lift, depth), "make": (0.0, depth),
+              "inset": (-2.0 * depth, lift)}[mode]
+    n, x, y = fr["normal"], fr["x"], fr["y"]
+    c = fr["grid_origin"] + mid[0] * x + mid[1] * y + 0.5 * (z0 + z1) * n
+    R = np.stack([x, y, n], 1)
+    if spin:
+        a = np.radians(spin)
+        R = R @ np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    params = {"shape": shape, "size": [float(w), float(h), float(z1 - z0)], "corner_radius": float(corner_radius),
+              "center": [float(v) for v in c], "rotation": _gesture()._euler_xyz(R), **extra}
+    # the outline on the face, in world space, for the viewport to draw while the shape is dragged out
+    if shape == "box":
+        loop = np.array([[-w, -h], [w, -h], [w, h], [-w, h]]) * 0.5
+    elif shape == "circle":
+        a = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+        loop = 0.5 * w * np.stack([np.cos(a), np.sin(a)], 1)
+    elif shape == "ngon":
+        a = 2 * np.pi * np.arange(int(sides)) / int(sides) + np.pi / 2
+        loop = 0.5 * w * np.stack([np.cos(a), np.sin(a)], 1)
+    else:
+        loop = np.asarray(json.loads(extra["points"]))
+    at = fr["grid_origin"] + mid[0] * x + mid[1] * y
+    world = at + loop[:, :1] * R[:, 0] + loop[:, 1:] * R[:, 1]
+    return {"params": params, "face": fr["shape"], "width": float(w), "height": float(h), "depth": float(depth),
+            "outline": world}

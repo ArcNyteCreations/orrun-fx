@@ -13,7 +13,7 @@ import numpy as np
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
                   "field_damage_remove", "field_damage_from_sim",
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
-                  "field_reorder")  # fmt: skip
+                  "field_reorder", "field_draw_cut")  # fmt: skip
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -375,6 +375,67 @@ class FieldGestureCommands:
 
         self._edit(f"reorder {boolean}", change)
         return {"boolean": boolean, "order": list(order)}
+
+
+    def field_draw_cut(self, node: str, origin: list, direction: list, shape: str, points: list, depth: float,
+                       mode: str = "cut", sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0,
+                       inset_width: float = 0.0015, frame: float = 0.0) -> dict:
+        """Draw a shape on a face of ``node``'s field and use it, as BoxCutter does. The ray from ``origin``
+        along ``direction`` picks the face (the drawing plane, lined up with the shape that made it); ``points``
+        are world points on it (box: two corners; circle, ngon: centre then rim; lasso: the path), snapped to
+        ``grid`` metres. ``mode``: cut (a pocket ``depth`` deep), join (a boss ``depth`` high), slice (cut, and
+        keep the cut piece as its own node), inset (a panel line ``inset_width`` wide along the outline),
+        make (a new part standing ``depth`` on the face, wired to nothing). One undo step. Answers the new
+        nodes and the outline's size on the face."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name, zero_ok, hi in ((depth, "depth", False, 100.0), (grid, "grid", True, 10.0),
+                                     (corner_radius, "corner_radius", True, 1.0),
+                                     (inset_width, "inset_width", False, 1.0)):
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and (0 <= v if zero_ok else 0 < v) and v <= hi
+            if not ok:
+                raise _err(f"{name} must be a number of metres, {'0' if zero_ok else 'above 0'} to {hi}")
+        if not isinstance(points, list):
+            raise _err("points must be a list of [x, y, z] world points")
+        try:
+            got = GS.draw_cut(self._gesture_field(node, frame), self.scene.graph, *self._ray(origin, direction),
+                              shape, points, float(depth), mode, int(sides), float(grid), float(corner_radius))
+        except (FieldError, TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        out: dict = {}
+
+        def change(g):
+            o = g.add_node("field_outline", g.unique_id(f"{node}_{mode}", numbered=True), got["params"])
+            out["outline"] = o
+            n = g.nodes[node]
+            if mode == "make":
+                return
+            if mode == "inset":
+                gr = g.add_node("field_groove", g.unique_id(f"{node}_inset_line", numbered=True),
+                                {"depth": float(depth), "width": 0.5 * float(inset_width)})
+                _insert_after(g, node, gr, "field")
+                g.connect(o, "field", gr, "guide")
+                out["groove"] = gr
+                return
+            want = "union" if mode == "join" else "subtract"
+            if n["type"] == "field_boolean" and n["params"].get("mode") == want and mode != "slice":
+                g.connect(o, "field", node, "b")
+                out["boolean"] = node
+                return
+            b = g.add_node("field_boolean", g.unique_id(f"{node}_{'join' if want == 'union' else 'cut'}",
+                                                        numbered=True), {"mode": want})
+            _insert_after(g, node, b, "a")
+            g.connect(o, "field", b, "b")
+            out["boolean"] = b
+            if mode == "slice":  # the cut piece: what of the part lay inside the outline, as its own node
+                piece = g.add_node("field_boolean", g.unique_id(f"{node}_piece", numbered=True), {"mode": "intersect"})
+                g.connect(node, "field", piece, "a")
+                g.connect(o, "field", piece, "b")
+                out["piece"] = piece
+
+        self._edit(f"{mode} {got['params']['shape']} on {node}", change)
+        return {**out, "face": got["face"], "width": got["width"], "height": got["height"], "depth": got["depth"]}
 
 
 def _insert_after(g, node: str, new: str, inp: str) -> None:
