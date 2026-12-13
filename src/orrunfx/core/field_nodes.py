@@ -584,8 +584,12 @@ def _damage(ctx, inputs, p):
                                     help="What melts (a structural material name); empty = the part's own "
                                          "material from its Field Material node, else steel"),
               "start_temperature": ParamSpec("Start temperature", "K", 1.0, 5000.0, 200.0, 1500.0, 1.0, 1,
-                                             help="The part's temperature before the heat")},
-      defaults={"heat": "[]", "cell": 0.002, "material": "", "start_temperature": 293.15},
+                                             help="The part's temperature before the heat"),
+              "liquid_until": ParamSpec("Liquid until", "s", 0.0, 600.0, 0.0, 20.0, 0.1, 2,
+                                        help="0: the drops output holds the drops melted so far. Above 0: it holds "
+                                             "every drop up to this time on every frame, each with its birth time, "
+                                             "so a Liquid From Points node can pour them into the fluid solver")},
+      defaults={"heat": "[]", "cell": 0.002, "material": "", "start_temperature": 293.15, "liquid_until": 0.0},
       time_dependent=True)  # fmt: skip
 def _melt(ctx, inputs, p):
     """Melting (FS2): heat takes material off the part through a thin band of correction tiles over the exact
@@ -602,6 +606,10 @@ def _melt(ctx, inputs, p):
         mat = structural(name)
         store, drops, masses, times = M.melt_at(f, heat, mat, ctx.frame, ctx.fps, float(p["cell"]),
                                                 float(p["start_temperature"]))
+        until = float(p.get("liquid_until", 0.0))
+        if until > 0.0:  # every drop of the shot (its own run, so playing the field is not reset)
+            _, drops, masses, times = M.melt_at(f, heat, mat, until * ctx.fps, ctx.fps, float(p["cell"]),
+                                                float(p["start_temperature"]), tag="liquid", gather=True)
     except (FieldError, KeyError) as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     g = Geometry.from_points(drops)

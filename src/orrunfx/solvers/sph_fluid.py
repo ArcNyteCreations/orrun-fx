@@ -469,6 +469,49 @@ def padded_radius(cols: BoxColliders, r: float) -> np.ndarray:
     return out * 1.001 + 1e-6
 
 
+def plan_births(emit, mass: float, spacing: float, tank) -> tuple[np.ndarray, np.ndarray]:
+    """Turn timed liquid (rows of time, x, y, z, mass) into particles of the solver's ``mass``: each row adds its
+    mass to a running total and a particle is born each time the total passes another particle's mass, so the
+    liquid made equals the mass emitted to within half a particle over the whole run. A row worth several
+    particles spreads them on a small lattice of the particle spacing around its point (inside the tank).
+    Returns birth times (sorted) and positions."""
+    rows = np.asarray(emit, np.float64).reshape(-1, 5)
+    if not len(rows):
+        return np.zeros(0), np.zeros((0, 3))
+    rows = rows[np.argsort(rows[:, 0], kind="stable")]
+    times, pos = [], []
+    total, made = 0.0, 0
+    for t, x, y, z, m in rows:
+        total += m
+        k = int(np.floor(total / mass + 0.5)) - made  # round the running total, not each row
+        if k <= 0:
+            continue
+        side = int(np.ceil(k ** (1.0 / 3.0) - 1e-9))
+        g = (np.stack(np.meshgrid(*[np.arange(side)] * 3, indexing="ij"), -1).reshape(-1, 3)[:k]
+             - 0.5 * (side - 1)) * spacing
+        p = np.asarray([x, y, z]) + g
+        if tank is not None:
+            p = np.clip(p, np.asarray(tank.lo) + 0.5 * spacing, np.asarray(tank.hi) - 0.5 * spacing)
+        times.extend([t] * k)
+        pos.extend(p.tolist())
+        made += k
+    return np.asarray(times), np.asarray(pos, np.float64).reshape(-1, 3)
+
+
+def _free_spot(p: np.ndarray, live: np.ndarray, spacing: float, lo: np.ndarray, hi: np.ndarray):
+    """``p`` if no live particle is within 0.6 spacing of it, else the first free spot one spacing away (up
+    first, then sideways, then down), else None."""
+    p = np.clip(p, lo, hi)
+    near = live[np.all(np.abs(live - p) < 2.0 * spacing, axis=1)] if len(live) else live
+    if not len(near) or np.min(np.linalg.norm(near - p, axis=1)) >= 0.6 * spacing:
+        return p
+    for d in ((0, 0, 1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (1, 1, 1), (-1, -1, 1), (0, 0, -1)):
+        q = np.clip(p + spacing * np.asarray(d, np.float64) / np.linalg.norm(d), lo, hi)
+        if np.min(np.linalg.norm(near - q, axis=1)) >= 0.6 * spacing:
+            return q
+    return None
+
+
 class SPHFluidSolver:
     offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
 
@@ -507,9 +550,11 @@ class SPHFluidSolver:
         pts = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
         pts += rng.uniform(-0.01, 0.01, pts.shape) * f.spacing  # break lattice symmetry, seeded
         self._init_x = pts.astype(np.float32)
-        self.n = len(pts)
+        self.n0 = len(pts)
         # mass so that an interior particle on the lattice has density rho0
         self.mass = self.rho0 / self._lattice_kernel_sum()
+        self._births = plan_births(getattr(f, "emit", ()), self.mass, f.spacing, scene.tank)
+        cap = self.n0 + len(self._births[0])
         w, gr = self._wall_tables()
         self.wall_w = wp.array(w, dtype=float, device=device)
         self.wall_g = wp.array(gr, dtype=float, device=device)
@@ -519,6 +564,8 @@ class SPHFluidSolver:
         # speed of sound from the deepest possible column: any gravity direction, and never
         # zero (without gravity the fluid still needs pressure to keep its volume)
         depth = max(max(b - a for a, b in zip(f.lo, f.hi, strict=True)), 4.0 * f.spacing)
+        if len(self._births[0]):  # emitted liquid falls from where it is born to the tank floor
+            depth = max(depth, float(self._births[1][:, 2].max()) - float(scene.tank.lo[2]))
         g = max(float(np.linalg.norm(scene.settings.gravity)), 9.81)
         # a block that starts moving (fluid carried in a falling vessel) hits at least that fast
         v0 = np.asarray(getattr(f, "velocity", (0.0, 0.0, 0.0)), float)
@@ -531,12 +578,20 @@ class SPHFluidSolver:
         self.max_dt = 0.25 * self.h / c
         dim = max(8, int(round(max(np.array(scene.tank.hi) - np.array(scene.tank.lo)) / self.h)))
         self.grid = wp.HashGrid(dim, dim, dim, device=device)
-        self.x = wp.empty(self.n, dtype=wp.vec3, device=device)
-        self.v = wp.empty(self.n, dtype=wp.vec3, device=device)
-        self.a = wp.zeros(self.n, dtype=wp.vec3, device=device)
-        self.rho = wp.zeros(self.n, dtype=float, device=device)
-        self.p = wp.zeros(self.n, dtype=float, device=device)
+        # buffers hold every particle the run will ever have; kernels see the first n (the live ones)
+        self._x = wp.zeros(cap, dtype=wp.vec3, device=device)  # zeros: unborn entries stay finite
+        self._v = wp.zeros(cap, dtype=wp.vec3, device=device)
+        self._a = wp.zeros(cap, dtype=wp.vec3, device=device)
+        self._rho = wp.zeros(cap, dtype=float, device=device)
+        self._p = wp.zeros(cap, dtype=float, device=device)
         self.reset()
+
+    # the live particles: views of the first n entries (n grows as emitted liquid is born)
+    x = property(lambda self: self._x[: self.n])
+    v = property(lambda self: self._v[: self.n])
+    a = property(lambda self: self._a[: self.n])
+    rho = property(lambda self: self._rho[: self.n])
+    p = property(lambda self: self._p[: self.n])
 
     def _lattice_kernel_sum(self) -> float:
         s, k = 0.0, int(math.ceil(self.h / self.spacing))
@@ -596,6 +651,9 @@ class SPHFluidSolver:
         return w.astype(np.float32), g.astype(np.float32)
 
     def reset(self) -> None:
+        self.n = self.n0
+        self.born = 0  # emitted particles born so far (they are the next entries after the block's)
+        self.clock = 0.0  # seconds simulated (births are timed by it)
         self.x.assign(self._init_x)
         if np.any(self._init_v):
             self.v.assign(np.tile(self._init_v, (self.n, 1)))
@@ -652,12 +710,46 @@ class SPHFluidSolver:
         self.missed = max(0.0, self.missed - t)
         return self.missed
 
-    def end_frame(self, frame_dt: float) -> None:
-        """Between frames (host; a replayed frame graph runs no Python): count the time frozen."""
+    def end_frame(self, frame_dt: float) -> bool:
+        """Between frames (host; a replayed frame graph runs no Python): count the time frozen and let emitted
+        liquid in. Returns True when particles were born (the frame now launches over more of them)."""
         if self.frozen:
             self.frozen_frames += 1
             if self._policy == "catch_up":
                 self.missed += frame_dt
+        self.clock += frame_dt
+        return self._emit()
+
+    def _emit(self) -> bool:
+        """Birth every planned particle whose time has come. One that would land on a live particle (a drop
+        melted where the last one has not fallen from yet) is moved to the nearest free spot around it, or waits
+        a frame: two particles on one spot would blow the pressure up."""
+        times, pos = self._births
+        if self.born >= len(times) or times[self.born] > self.clock + 1e-9:
+            return False
+        live = self.x.numpy().astype(np.float64)
+        new = []
+        sp = self.spacing
+        lo = np.array(list(self.lo), np.float64) + self.radius
+        hi = np.array(list(self.hi), np.float64) - self.radius
+        while self.born + len(new) < len(times) and times[self.born + len(new)] <= self.clock + 1e-9:
+            p = pos[self.born + len(new)]
+            spot = _free_spot(p, np.concatenate([live, np.asarray(new).reshape(-1, 3)]), sp, lo, hi)
+            if spot is None:
+                break  # keeps its place in the queue: the next frame tries again
+            new.append(spot)
+        if not new:
+            return False
+        k = len(new)
+        x = self._x.numpy()
+        v = self._v.numpy()
+        x[self.n:self.n + k] = np.asarray(new, np.float32)
+        v[self.n:self.n + k] = self._init_v
+        self._x.assign(x)
+        self._v.assign(v)
+        self.n += k
+        self.born += k
+        return True
 
     def step(self, dt: float) -> None:
         if not self.frozen:  # frozen: nothing to launch (a frame graph is recorded again on every change)
@@ -665,6 +757,8 @@ class SPHFluidSolver:
 
     def _step(self, dt: float) -> None:
         d = self.device
+        if self.n == 0:  # an emitter whose liquid is not born yet
+            return
         self.grid.build(self.x, self.h)
         wp.launch(k_density, self.n, [self.grid.id, self.x, self.mass, self.h, self.rho0, self.stiff, self.lo, self.hi, self.wall_w, self.edge_w, self.rho, self.p], device=d)
         wp.launch(k_forces, self.n, [self.grid.id, self.x, self.v, self.rho, self.p, self.mass, self.h, self.mu, self.g, self.lo, self.hi, self.wall_g, self.edge_g, self.alpha, self.c0, self.a], device=d)
@@ -722,11 +816,15 @@ class SPHFluidSolver:
 
     def stats(self) -> dict:
         if self.n == 0:  # a block that seeds no particles (e.g. it sits entirely outside the tank)
-            return {"particles": 0, "mean_density": 0.0, "surface_height": 0.0}
+            return {"particles": 0, "mean_density": 0.0, "surface_height": 0.0, "emitted": 0,
+                    "to_emit": int(len(self._births[0])), "liquid_mass": 0.0}
         x = self.x.numpy()
         rho = self.rho.numpy()
         return {
             "particles": int(self.n),
+            "emitted": int(self.born),
+            "to_emit": int(len(self._births[0]) - self.born),
+            "liquid_mass": float(self.n * self.mass),
             "mean_density": float(rho.mean()),
             "surface_height": float(np.percentile(x[:, 2], 99)),
             "frozen": self.frozen,
@@ -778,7 +876,7 @@ class SPHFluidSolver:
 
     # -- data out ---------------------------------------------------------------
     def state_arrays(self) -> list:
-        return [self.x, self.v]
+        return [self._x, self._v]
 
     def liquid_field(self):
         """The water as a read-only field for other solvers (hair getting wet; coupling rule mode "field")."""
