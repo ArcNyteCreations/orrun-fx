@@ -483,6 +483,7 @@ class FibreSolver:
         self._vane = wp.array(vane.ravel(), dtype=f, device=d)
         self._rest_vn = wp.array(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), dtype=wp.vec3, device=d)
         self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
+        self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
         hc = self.p.hair_contact
         self.grid = HairGrid(hc, self.mass, rad.ravel(), seg, d) if hc is not None and hc.on else None
         if self.grid is not None:
@@ -595,6 +596,8 @@ class FibreSolver:
             self._body_old = (self.body_pos.copy(), self.body_rot.copy())
             if self.grid is not None:
                 self.grid.apply(self.x, self.v, h)
+            if self.cloth is not None:  # cloth over hair (hair/cloth_contact.py), after hair touching hair
+                self.cloth.apply(self.x, self._x_old, self.v, self.mass, self.radius, h)
         self.time += dt
 
     def points(self) -> np.ndarray:
