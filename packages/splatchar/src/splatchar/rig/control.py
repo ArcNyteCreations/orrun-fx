@@ -320,6 +320,104 @@ def reach(lim, q) -> dict[str, dict]:
     return out
 
 
+# ------------------------------------------------------------------ mirroring (A7)
+MIRROR_PROBE = 20.0  # degrees: the turn each degree of freedom is tried with to find its mirror's sign
+
+
+def other_side(joint: str) -> str | None:
+    """The joint's partner on the body's other side (``.L``/``.R``, ``l_``/``r_``, ``_l``/``_r``,
+    ``Left``/``Right``), or None for a centre joint."""
+    for a, b in ((".L", ".R"), ("_l", "_r"), ("_L", "_R")):
+        if joint.endswith(a):
+            return joint[: -len(a)] + b
+        if joint.endswith(b):
+            return joint[: -len(b)] + a
+    for a, b in (("l_", "r_"), ("L_", "R_"), ("Left", "Right"), ("left", "right")):
+        if joint.startswith(a):
+            return b + joint[len(a) :]
+        if joint.startswith(b):
+            return a + joint[len(b) :]
+    return None
+
+
+def is_left(joint: str) -> bool:
+    return joint.endswith((".L", "_l", "_L")) or joint.startswith(("l_", "L_", "Left", "left"))
+
+
+@dataclass
+class MirrorMap:
+    """How a pose mirrors across the body's midplane: degree of freedom ``k`` becomes ``sign[k]`` times
+    degree of freedom ``to[k]`` (its partner on the other side, or itself on a centre joint). ``error``
+    is the worst mismatch found while probing (0 for a symmetric rig)."""
+
+    to: np.ndarray
+    sign: np.ndarray
+    normal: np.ndarray
+    error: float
+
+
+def mirror_map(lim) -> MirrorMap:
+    """Find, for any skeleton, which degree of freedom mirrors onto which and with what sign: the midplane
+    comes from the rest positions of left and right joints, and each degree of freedom is turned by
+    ``MIRROR_PROBE`` degrees and matched, both signs tried, against its partner's turn reflected in that
+    plane. Built once per limits object."""
+    memo = lim.__dict__.get("_mirror_map")
+    if memo is not None:
+        return memo
+    sk = lim.sk
+    names = list(sk.joints)
+    _, t0 = lim.world(np.zeros((1, lim.D)))
+    pairs = [(i, names.index(o)) for i, n in enumerate(names) if is_left(n) and (o := other_side(n)) in names]
+    if pairs:
+        d = np.sum([t0[0, a] - t0[0, b] for a, b in pairs], axis=0)
+        normal = d / max(np.linalg.norm(d), 1e-12)
+    else:  # no sides: mirror across the x = 0 plane
+        normal = np.array([1.0, 0.0, 0.0])
+    M = np.eye(3) - 2.0 * np.outer(normal, normal)
+    jmap = np.array([names.index(o) if (o := other_side(n)) in names else i for i, n in enumerate(names)])
+    to = np.arange(lim.D)
+    for k, (joint, dof) in enumerate(lim.dofs):
+        o = other_side(joint)
+        if o is not None and (o, dof) in lim._index:
+            to[k] = lim._index[(o, dof)]
+    R0, _ = lim.world(np.zeros((1, lim.D)))
+    R0 = R0[0]
+    sign, worst = np.ones(lim.D), 0.0
+    for k in range(lim.D):
+        Q = np.zeros((3, lim.D))
+        Q[0, k] = MIRROR_PROBE
+        Q[1, to[k]] = MIRROR_PROBE
+        Q[2, to[k]] = -MIRROR_PROBE
+        R, _ = lim.world(Q)
+        dR = R @ np.swapaxes(R0, -1, -2)[None]  # each joint's world turn from rest
+        want = (M @ dR[0] @ M)[jmap]  # the probe's turns, reflected and moved to the other side
+        errs = [float(np.abs(dR[c] - want).max()) for c in (1, 2)]
+        sign[k] = 1.0 if errs[0] <= errs[1] else -1.0
+        worst = max(worst, min(errs))
+    memo = MirrorMap(to, sign, normal, worst)
+    lim.__dict__["_mirror_map"] = memo
+    return memo
+
+
+def mirror(lim, q, side: str = "flip") -> np.ndarray:
+    """The mirrored pose. ``side``: "flip" swaps the two sides (and mirrors the centre: a lean left becomes a
+    lean right); "left" copies the left side onto the right, "right" the right onto the left (a symmetric
+    pose; the centre is kept). The result is not projected; callers keep it inside the limits."""
+    if side not in ("flip", "left", "right"):
+        raise ValueError("side: 'flip', 'left' or 'right'")
+    m = mirror_map(lim)
+    q = np.asarray(q, np.float64)
+    flipped = np.empty_like(q)
+    flipped[m.to] = m.sign * q
+    if side == "flip":
+        return flipped
+    out = q.copy()
+    for k, (joint, _dof) in enumerate(lim.dofs):
+        if m.to[k] != k and is_left(joint) == (side == "right"):  # a side joint with a partner
+            out[k] = flipped[k]  # the target side takes the source side's mirrored values
+    return out
+
+
 # ------------------------------------------------------------------ scene keys (joint-local XYZ Euler)
 def _dof_rotation(lim, ks, angles) -> np.ndarray:
     from .limits import _rodrigues

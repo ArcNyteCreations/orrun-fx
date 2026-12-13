@@ -162,3 +162,38 @@ def test_ik_shortcuts_match_the_full_checks():
     Q2[:, free] += rng.normal(0.0, 20.0, (len(Q), len(free)))
     others = np.setdiff1d(np.arange(len(lim.names)), cols)
     assert np.allclose(lim.values(Q)[:, others], lim.values(Q2)[:, others])
+
+
+@pytest.mark.parametrize("plan", ["biped", "quadruped", "centaur"])
+def test_mirror_is_exact_on_any_symmetric_skeleton(plan):
+    """A7: a mirrored pose is the pose reflected in the body's midplane (found from the skeleton, any plan)."""
+    ch = build_plan(plan).character
+    lim = JointLimits(ch)
+    m = C.mirror_map(lim)
+    assert m.error < 1e-9
+    rng = np.random.default_rng(3)
+    q = np.asarray(lim.project(rng.uniform(-30, 30, lim.D))).reshape(-1)
+    f = C.mirror(lim, q)
+    assert np.array_equal(C.mirror(lim, f), q)  # flipping twice is the pose itself
+    _, t = lim.world(np.stack([q, f]))
+    M = np.eye(3) - 2.0 * np.outer(m.normal, m.normal)
+    names = list(lim.sk.joints)
+    other = [names.index(o) if (o := C.other_side(n)) in names else i for i, n in enumerate(names)]
+    root = t[0, 0]
+    assert np.abs(((t[0] - root) @ M.T + root)[other] - t[1]).max() < 1e-9
+    # left onto right: a symmetric pose (its flip is itself), the left side and the centre untouched
+    s = C.mirror(lim, q, "left")
+    assert np.allclose(
+        C.mirror(lim, s)[[k for k, (j, _) in enumerate(lim.dofs) if C.other_side(j)]],
+        s[[k for k, (j, _) in enumerate(lim.dofs) if C.other_side(j)]],
+    )
+    keep = [k for k, (j, _) in enumerate(lim.dofs) if C.other_side(j) is None or C.is_left(j)]
+    assert np.array_equal(s[keep], q[keep])
+    with pytest.raises(ValueError):
+        C.mirror(lim, q, "up")
+
+
+def test_side_names():
+    for a, b in (("hand.L", "hand.R"), ("l_wrist", "r_wrist"), ("foot_l", "foot_r"), ("LeftArm", "RightArm")):
+        assert C.other_side(a) == b and C.other_side(b) == a and C.is_left(a) and not C.is_left(b)
+    assert C.other_side("spine01") is None

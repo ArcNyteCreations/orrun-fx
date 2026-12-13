@@ -311,6 +311,12 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return livesim.serve()
+    if raw[:1] == ["--liveflesh"]:  # ... and the Pose tool's live flesh, so it never waits on the window
+        from ..components import activate
+        from ..core import liveflesh
+
+        activate()
+        return liveflesh.serve()
     args = parse(argv)
     if args.version:
         print(f"orrun-fx {__version__}")
