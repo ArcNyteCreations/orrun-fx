@@ -2,13 +2,17 @@
 """Sparse tiled grid: the storage every gas solver works on.
 
 Space is cut into tiles of 8 x 8 x 8 voxels. Only tiles where something happens (smoke, heat, fuel, a
-source) hold memory; the rest of the domain costs one int each in the tile map. A tile is exactly an
+source) hold memory. The tile index is sparse too, two levels like OpenVDB's: blocks of 16 x 16 x 16 tiles
+(128 voxels a side) hold a slot per tile only where some tile of the block is active, and a coarse map holds
+one int per block. Empty air costs 4 bytes per 2 million voxels, so a 1 km domain at 10 cm needs a 2 MB map,
+not 7.8 GB (docs/SPARSE_SOLVERS.md). A tile is exactly an
 OpenVDB / NanoVDB leaf node (same size, same voxel order inside it), so writing a VDB is a copy, not a
 conversion.
 
 The layout is plain Warp arrays, so the same kernels run on an RTX GPU and on the CPU:
 
-* ``tile_map[tx, ty, tz]`` is the slot of that tile, or -1 when it is not active;
+* ``top[tx >> 4, ty >> 4, tz >> 4]`` is the block of that tile, or -1 when no tile of its block is active;
+  ``leaf[block * 4096 + (tx & 15) * 256 + (ty & 15) * 16 + (tz & 15)]`` is the tile's slot, or -1;
 * ``slot_coord[slot]`` is the tile coordinate held in a slot;
 * ``active[0:n_active]`` lists the slots in use, in a fixed order (so runs are repeatable);
 * a field is one float array of ``capacity * 512`` values; voxel ``(i, j, k)`` of slot ``s`` sits at
@@ -26,6 +30,8 @@ import warp as wp
 
 TILE = 8
 TILE_VOXELS = TILE**3
+BLOCK = 16  # tiles per block side (an OpenVDB lower internal node)
+BLOCK_TILES = BLOCK**3
 
 # Voxel kinds for the pressure solve
 AIR = 0  # outside the active region or open domain side: pressure 0 (smoke leaves freely)
@@ -40,7 +46,8 @@ LO_X, HI_X, LO_Y, HI_Y, LO_Z, HI_Z = 1, 2, 4, 8, 16, 32
 class GridView:
     """What a kernel needs to find voxels: pass ``grid.view`` to a launch."""
 
-    tile_map: wp.array3d(dtype=wp.int32)
+    top: wp.array3d(dtype=wp.int32)
+    leaf: wp.array(dtype=wp.int32)
     slot_coord: wp.array(dtype=wp.vec3i)
     active: wp.array(dtype=wp.int32)
     origin: wp.vec3  # world position of the corner of voxel (0, 0, 0)
@@ -70,7 +77,13 @@ def index(g: GridView, i: int, j: int, k: int) -> int:
     """Linear index of voxel (i, j, k), or -1 when it is outside the domain or in an inactive tile."""
     if i < 0 or j < 0 or k < 0 or i >= g.nx or j >= g.ny or k >= g.nz:
         return -1
-    s = g.tile_map[i >> 3, j >> 3, k >> 3]
+    tx = i >> 3
+    ty = j >> 3
+    tz = k >> 3
+    b = g.top[tx >> 4, ty >> 4, tz >> 4]
+    if b < 0:
+        return -1
+    s = g.leaf[b * 4096 + ((tx & 15) << 8) + ((ty & 15) << 4) + (tz & 15)]
     if s < 0:
         return -1
     return s * 512 + ((i & 7) << 6) + ((j & 7) << 3) + (k & 7)
@@ -217,16 +230,19 @@ class TileGrid:
         self.tiles_shape = tuple((n + TILE - 1) // TILE for n in self.shape)
         self.closed = int(closed)
         self.wind = tuple(float(x) for x in wind)
-        self._map = np.full(self.tiles_shape, -1, dtype=np.int32)
+        self.blocks_shape = tuple((n + BLOCK - 1) // BLOCK for n in self.tiles_shape)
+        self._top = np.full(self.blocks_shape, -1, dtype=np.int32)
+        self._leaf = np.zeros((0, BLOCK_TILES), dtype=np.int32)  # per block: slot of each tile, or -1
+        self._block_free: list[int] = []
+        self._lin = np.zeros(0, dtype=np.int64)  # active tiles as linear indices, sorted (C order)
         self._coord = np.zeros((0, 3), dtype=np.int32)
         self._free: list[int] = []
         self._active = np.zeros(0, dtype=np.int32)
         self.capacity = 0
         self.fields: dict[str, wp.array] = {}
         self._int_fields: set[str] = set()
-        self.tile_map = wp.array(self._map, dtype=wp.int32, device=device)
         self._grow(max(1, int(capacity)))
-        self._upload()
+        self._upload(True)
 
     # -- sizes -------------------------------------------------------------
     @property
@@ -261,7 +277,25 @@ class TileGrid:
         return self._coord[self._active].copy()
 
     def active_mask(self) -> np.ndarray:
-        return self._map >= 0
+        """Dense bool mask over every tile of the domain (tests and small grids only)."""
+        m = np.zeros(self.tiles_shape, dtype=bool)
+        if len(self._lin):
+            m[np.unravel_index(self._lin, self.tiles_shape)] = True
+        return m
+
+    def _lin_of(self, coords: np.ndarray) -> np.ndarray:
+        return np.ravel_multi_index(tuple(np.asarray(coords, np.int64).T), self.tiles_shape)
+
+    def slot_at(self, tx: int, ty: int, tz: int) -> int:
+        """Slot of tile (tx, ty, tz), or -1 when it is not active."""
+        b = self._top[tx // BLOCK, ty // BLOCK, tz // BLOCK]
+        if b < 0:
+            return -1
+        return int(self._leaf[b, (tx % BLOCK) * 256 + (ty % BLOCK) * 16 + tz % BLOCK])
+
+    def index_bytes(self) -> int:
+        """Host memory of the tile index (map, blocks, coordinates)."""
+        return int(self._top.nbytes + self._leaf.nbytes + self._lin.nbytes + self._coord.nbytes)
 
     # -- fields ------------------------------------------------------------
     def add_field(self, name: str, dtype=float) -> wp.array:
@@ -297,32 +331,76 @@ class TileGrid:
         self.slot_coord = wp.array(self._coord, dtype=wp.vec3i, device=self.device)
 
     def set_tiles(self, wanted: np.ndarray) -> dict:
-        """Make exactly the tiles marked in ``wanted`` (bool, ``tiles_shape``) active.
+        """Make exactly the wanted tiles active: a bool mask over ``tiles_shape`` (small grids, tests) or tile
+        coordinates ``(n, 3)`` (any size; what the solver passes).
 
         Tiles that stay keep their values; new tiles start at zero. Returns counts of added and removed
-        tiles. Slot order is the tiles' order in the domain, so a run is repeatable."""
-        wanted = np.asarray(wanted, dtype=bool)
-        if wanted.shape != self.tiles_shape:
-            raise ValueError(f"wanted mask is {wanted.shape}, grid has {self.tiles_shape} tiles")
-        current = self._map >= 0
-        removed = np.argwhere(current & ~wanted)
-        added = np.argwhere(wanted & ~current)
-        freed = [int(self._map[tuple(t)]) for t in removed]
-        for t in removed:
-            self._map[tuple(t)] = -1
-        if freed:
-            self._zero(np.array(freed, dtype=np.int32))
-        self._free = sorted(set(self._free) | set(freed), reverse=True)
-        need = int(wanted.sum())
+        tiles. Slot order is the tiles' order in the domain (C order), so a run is repeatable."""
+        wanted = np.asarray(wanted)
+        if wanted.dtype == bool:
+            if wanted.shape != self.tiles_shape:
+                raise ValueError(f"wanted mask is {wanted.shape}, grid has {self.tiles_shape} tiles")
+            lin = np.flatnonzero(wanted.ravel()).astype(np.int64)
+        else:
+            c = wanted.reshape(-1, 3).astype(np.int64)
+            if len(c) and (c.min() < 0 or np.any(c.max(0) >= np.array(self.tiles_shape))):
+                raise ValueError("wanted tile outside the grid")
+            lin = np.unique(self._lin_of(c)) if len(c) else np.zeros(0, np.int64)
+        cur = self._lin
+        removed = np.setdiff1d(cur, lin, assume_unique=True)
+        added = np.setdiff1d(lin, cur, assume_unique=True)
+        if not len(removed) and not len(added):
+            return {"added": 0, "removed": 0, "active": self.n_active}
+        rc = np.stack(np.unravel_index(removed, self.tiles_shape), 1) if len(removed) else np.zeros((0, 3), np.int64)
+        freed = self._leaf_put(rc, -1)
+        if len(freed):
+            self._zero(freed.astype(np.int32))
+        self._free = sorted(set(self._free) | set(freed.tolist()), reverse=True)
+        need = len(lin)
         if need > self.capacity:
             self._grow(max(need, int(self.capacity * 1.5) + 8))
-        for t in added:
-            s = self._free.pop()
-            self._map[tuple(t)] = s
-            self._coord[s] = t
-        self._active = self._map[wanted].astype(np.int32)  # C order over the domain: repeatable
-        self._upload()
+        if len(added):
+            slots = np.array([self._free.pop() for _ in range(len(added))], dtype=np.int32)  # lowest first
+            ac = np.stack(np.unravel_index(added, self.tiles_shape), 1)
+            self._coord[slots] = ac
+            self._leaf_put(ac, slots)
+        self._lin = lin
+        wc = np.stack(np.unravel_index(lin, self.tiles_shape), 1) if len(lin) else np.zeros((0, 3), np.int64)
+        self._active = self._leaf_get(wc).astype(np.int32)  # C order over the domain: repeatable
+        self._upload(True)
         return {"added": int(len(added)), "removed": int(len(removed)), "active": self.n_active}
+
+    def _leaf_get(self, c: np.ndarray) -> np.ndarray:
+        if not len(c):
+            return np.zeros(0, np.int32)
+        b = self._top[c[:, 0] // BLOCK, c[:, 1] // BLOCK, c[:, 2] // BLOCK]
+        return self._leaf[b, (c[:, 0] % BLOCK) * 256 + (c[:, 1] % BLOCK) * 16 + c[:, 2] % BLOCK]
+
+    def _leaf_put(self, c: np.ndarray, slots) -> np.ndarray:
+        """Write slots (or -1, freeing) for tiles ``c``; blocks are made and dropped as needed. Returns the
+        slots that were there before."""
+        if not len(c):
+            return np.zeros(0, np.int32)
+        bc = c // BLOCK
+        b = self._top[bc[:, 0], bc[:, 1], bc[:, 2]]
+        new = np.unique(bc[b < 0], axis=0)
+        for blk in new:  # one per newly touched block (128 voxels a side), not per tile
+            k = self._block_free.pop() if self._block_free else len(self._leaf)
+            if k == len(self._leaf):
+                self._leaf = np.concatenate([self._leaf, np.full((max(4, len(self._leaf)), BLOCK_TILES), -1, np.int32)])
+                self._block_free = sorted(range(k + 1, len(self._leaf)), reverse=True)
+            self._top[tuple(blk)] = k
+        b = self._top[bc[:, 0], bc[:, 1], bc[:, 2]]
+        loc = (c[:, 0] % BLOCK) * 256 + (c[:, 1] % BLOCK) * 16 + c[:, 2] % BLOCK
+        old = self._leaf[b, loc].copy()
+        self._leaf[b, loc] = slots
+        if np.isscalar(slots) and slots < 0:  # drop blocks left empty
+            for k in np.unique(b):
+                if (self._leaf[k] < 0).all():
+                    self._top[tuple(bc[b == k][0])] = -1
+                    self._block_free.append(int(k))
+            self._block_free.sort(reverse=True)
+        return old
 
     def _zero(self, slots: np.ndarray) -> None:
         s = wp.array(slots, dtype=wp.int32, device=self.device)
@@ -330,13 +408,18 @@ class TileGrid:
             k = _zero_slots_int if name in self._int_fields else _zero_slots
             wp.launch(k, len(slots) * TILE_VOXELS, [s, f], device=self.device)
 
-    def _upload(self) -> None:
-        self.tile_map = wp.array(self._map, dtype=wp.int32, device=self.device)
+    def _upload(self, changed: bool = True) -> None:
+        if not changed:
+            return
+        self.top = wp.array(self._top, dtype=wp.int32, device=self.device)
+        self.leaf = wp.array(self._leaf.reshape(-1) if self._leaf.size else np.full(1, -1, np.int32), dtype=wp.int32,
+                             device=self.device)
         self.slot_coord = wp.array(self._coord, dtype=wp.vec3i, device=self.device)
         self.active = wp.array(self._active if len(self._active) else np.zeros(1, np.int32), dtype=wp.int32,
                                device=self.device)
         v = GridView()
-        v.tile_map = self.tile_map
+        v.top = self.top
+        v.leaf = self.leaf
         v.slot_coord = self.slot_coord
         v.active = self.active
         v.origin = wp.vec3(*self.origin.astype(np.float32))

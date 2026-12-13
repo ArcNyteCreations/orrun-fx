@@ -201,3 +201,24 @@ def test_a_fully_closed_box_is_pinned_and_open_gas_is_not():
     g = _kind_and_rhs(s, lambda ijk: np.ones(len(ijk), int))
     s.pressure.solve(g["kind"], g["rhs"], g["pressure"])
     assert s.pressure.pinned == 0
+
+
+@pytest.mark.serial
+def test_a_small_plume_in_a_town_sized_domain_stays_small():
+    """Tile bookkeeping works on active tiles only: a campfire in a 1 km domain costs what it costs in a 4 m
+    one (docs/SPARSE_SOLVERS.md). Before the sparse index this domain needed a 7.8 GB tile map."""
+    import time
+
+    from orrunfx.gas.solver import GasSettings, GasSolver, Source
+
+    s = GasSolver(GasSettings(lo=(-500.0, -500.0, 0.0), hi=(500.0, 500.0, 250.0), dx=0.1), device="cpu")
+    s.sources.append(Source(transform=(0, 0, 0.3, 0, 0, 0, 1), size=(0.3, 0.3, 0.3),
+                            values={"density": 1.0, "temperature": 300.0}))
+    s.step(1 / 48)
+    t = time.perf_counter()
+    s.update_tiles()
+    took = time.perf_counter() - t
+    assert 0 < s.grid.n_active < 200 and s.grid.index_bytes() < 8e6
+    from orrunfx_testing import assert_fast
+
+    assert_fast(took, 0.05, "tile bookkeeping in a 1 km domain")

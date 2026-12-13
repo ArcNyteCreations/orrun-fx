@@ -42,7 +42,7 @@ the 4090 gate runs listed in each PR.
 | Solver | What it wastes today | Measured | Fix | PR |
 | --- | --- | --- | --- | --- |
 | Rigid (Newton XPBD), incl. fracture pieces, glue, joints, debris | Solves and collides every body every substep, settled or not | 128 boxes, settled pile: 34.8 ms a frame, the same as while they fall (37.6 ms) | Sleeping islands: still bodies become kinematic, the broad phase drops sleeper pairs, glue skips sleeper bonds | done |
-| Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Two-level index (VDB-style 16³-tile blocks), dilation over active coordinates only, upload only when the tile set changes | Gas PR |
+| Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Two-level index (VDB-style 16³-tile blocks), dilation over active coordinates only, upload only when the tile set changes | done |
 | SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical). Hash grid sized by particles, not by tank | SPH PR |
 | SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
 | Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | Cloth PR |
@@ -78,6 +78,24 @@ Tests (`tests/solvers/test_rigid_sleep.py`): identical while nothing sleeps; a p
 it would awake (2 mm); a dropped box wakes the pile and lands on it (5 mm of the awake run); a coupled force
 wakes a sleeper; a glued wall sleeps whole and still breaks when a slug lands on it; frame graphs replay
 sleeping exactly; reset wakes everything; old files load with sleep off.
+
+## Gas tile index
+
+`gas/grid.py`. The tiles were always sparse; the index was not. Now it has two levels like OpenVDB: a coarse map
+with one int per block of 16 x 16 x 16 tiles (128 voxels a side), and for each block that holds an active tile a
+4,096-entry slot table. Tile bookkeeping (`wanted_tiles`, the one-tile pad, `set_tiles`) works on the active
+tiles' coordinates only; the dense `binary_dilation` over the whole domain is gone. Slots are still handed out in
+domain (C) order, so results are bit-identical to the dense index (same hash of every field after 30 steps).
+
+| Same plume (CPU, dx 0.1 m) | Index before | Index after | Bookkeeping before | Bookkeeping after |
+| --- | ---: | ---: | ---: | ---: |
+| 4 m domain | 0.0 MB | 0.1 MB | 0.9 ms | 0.9 ms |
+| 100 m domain | 7.8 MB | 0.1 MB | 55 ms | 0.9 ms |
+| 1 km domain | 7.8 GB (could not run) | 2.0 MB | n/a | 1.0 ms |
+
+Left for later: the pressure solve's sealed-pocket check labels the active tiles' bounding box (fine for one
+fire, wasteful for two far apart), and the coarse map itself is dense (2 MB per km³ at 10 cm; a 10 km world
+needs a third level).
 
 ## View- and influence-driven activation (living town)
 

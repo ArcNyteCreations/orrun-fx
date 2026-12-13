@@ -68,3 +68,49 @@ def test_rejects_bad_boxes():
         TileGrid((0, 0, 0), (1, 1, 0), 0.1)
     with pytest.raises(ValueError):
         TileGrid((0, 0, 0), (1, 1, 1), 0.0)
+
+
+def test_tile_index_is_sparse_for_a_town_sized_domain():
+    """A 1 km x 1 km x 200 m domain at 10 cm: the index is a few MB, not one int per tile (3.9 GB dense)."""
+    g = TileGrid((0, 0, 0), (1000.0, 1000.0, 200.0), 0.1, device="cpu")
+    g.add_field("a")
+    far = np.array([[0, 0, 0], [1249, 1249, 249], [600, 3, 100]])
+    g.set_tiles(far)
+    assert g.n_active == 3 and g.index_bytes() < 8e6
+    assert [tuple(t) for t in g.active_tiles()] == [(0, 0, 0), (600, 3, 100), (1249, 1249, 249)]
+    assert g.slot_at(600, 3, 100) >= 0 and g.slot_at(600, 3, 101) == -1
+
+
+def test_coordinates_and_masks_choose_the_same_tiles_and_slots():
+    a, b = grid(), grid()
+    m = np.zeros(a.tiles_shape, bool)
+    m[3, 1, 2] = m[0, 1, 0] = m[2, 0, 1] = True
+    a.set_tiles(m)
+    b.set_tiles(np.argwhere(m)[::-1])  # any order, repeats allowed
+    np.testing.assert_array_equal(a.active_tiles(), b.active_tiles())
+    np.testing.assert_array_equal(a._active, b._active)
+    np.testing.assert_array_equal(a.active_mask(), m)
+
+
+def test_empty_blocks_are_released_and_reused():
+    g = TileGrid((0, 0, 0), (100.0, 100.0, 100.0), 0.1, device="cpu")
+    g.set_tiles(np.array([[0, 0, 0], [100, 100, 100]]))
+    blocks = len(g._leaf)
+    g.set_tiles(np.array([[0, 0, 0]]))
+    assert g.slot_at(100, 100, 100) == -1 and (g._top >= 0).sum() == 1
+    g.set_tiles(np.array([[0, 0, 0], [50, 50, 50]]))
+    assert len(g._leaf) == blocks and (g._top >= 0).sum() == 2
+
+
+def test_kernel_lookup_matches_host_lookup():
+    from orrunfx.gas import ops
+
+    g = TileGrid((0, 0, 0), (40.0, 40.0, 40.0), 0.1, device="cpu")
+    g.add_field("a")
+    g.set_tiles(np.array([[1, 2, 3], [20, 30, 40], [49, 0, 17]]))
+    g.set_dense("a", np.zeros(g.shape, np.float32))  # touch dense helpers on a mid-size grid
+    out = wp.zeros(g.n_active, dtype=float, device="cpu")
+    f = g["a"]
+    f.fill_(1.0)
+    wp.launch(ops.k_tile_activity, g.n_active, [g.view, 1, f, f, f, f, out], device="cpu")
+    assert (out.numpy() > 0).all()
