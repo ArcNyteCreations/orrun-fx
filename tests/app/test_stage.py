@@ -333,7 +333,8 @@ def test_round4_fixes(stage, app):
     st = w.stage
     assert w.palette.backdrop is st.backdrop and w.palette in st.backdrop.panels
     w.stage_menu.aboutToShow.emit()
-    assert w.stage_menu.actions()[0].menu() is w.presets_menu
+    texts = [a.text() for a in w.stage_menu.actions()]
+    assert texts[0] == "New from template" and "Floating boxes" in texts[1:7], texts[:7]
     st.more_btn.click()
     assert st.more_btn.text() == "fewer" and st.more_btn.hint == ""
     st.more_btn.click()
@@ -480,3 +481,15 @@ def test_lens_fields_show_focus(stage):
 
     assert "QFrame#stageDrawer QDoubleSpinBox:focus" in stage.styleSheet() + QApplication.instance().styleSheet()
     assert TOKENS["border.focus"]
+
+
+def test_the_menu_button_lists_templates_at_the_top(stage):
+    w = stage
+    w._fill_stage_menu()
+    texts = [a.text() for a in w.stage.menu_btn.menu().actions()]
+    assert "Floating boxes" in texts[:8], texts[:8]
+
+
+def test_dump_ui_gives_click_points(stage):
+    out = stage.dump_ui(400, True)["text"]
+    assert "button 'Add'" in out and "@" in out.split("button 'Add'")[1].splitlines()[0]

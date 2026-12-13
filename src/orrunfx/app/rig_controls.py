@@ -18,56 +18,15 @@ from __future__ import annotations
 import numpy as np
 
 from . import handles_view as HV
+from .names import (
+    RIG as NAMES,  # the words live in names.py (one list for every surface)
+)
 
 RING_PX = 7.0  # ring radius on screen, logical pixels
 BOX_PX = 12.0
 NEAR = 0.35  # margin below which a control turns amber (splatchar.rig.control.WARN)
 LIMIT = 0.05  # and red
 
-NAMES = {
-    "tool": "Pose",
-    "tool_tip": "Pose the selected character: drag a joint or a hand or foot; it never bends past what the body allows",
-    "key": "Key pose",
-    "key_tip": "Key the character's pose at this frame (replaces a key already there)",
-    "reset": "Rest pose",
-    "reset_tip": "Put the character back in its rest pose at this frame",
-    "mirror": "Mirror",
-    "mirror_tip": "Copy the left side's pose to the right side, mirrored",
-    "flip": "Flip",
-    "flip_tip": "Swap the left and right sides of the pose (a lean or twist turns the other way)",
-    "blend": "Blend",
-    "blend_tip": "How far Apply moves from this frame's pose toward the library pose",
-    "room": "room",
-    "onion": "Onion skins",
-    "onion_tip": "Show the poses of the keys before (cyan) and after (magenta) this frame: faint bones, and the "
-                 "posed skin when Live flesh is on",
-    "onion_count": "Keys each side",
-    "onion_count_tip": "How many keys before and after this frame the onion skins show",
-    "muscles": "Muscles",
-    "muscle_pick_tip": "A muscle of the joint picked last (or of the whole body): key its activation by hand",
-    "muscle_value": "Activation",
-    "muscle_value_tip": "How hard the muscle works at this frame: 0 relaxed, 100 % fully on (a clench)",
-    "muscle_key": "Key muscle",
-    "muscle_key_tip": "Key this muscle's activation at this frame (a row in the Dope Sheet, a curve in Curves)",
-    "from_motion": "Effort from motion",
-    "from_motion_tip": "Work every muscle's effort out of the motion (gravity, speed, held weight); keyed muscles "
-                       "hold their values and the others make up the difference",
-    "playblast": "Playblast",
-    "playblast_tip": "Play the shot frame by frame with the posed skin (no sim) and save it as numbered pictures",
-    "flesh": "Live flesh",
-    "flesh_tip": "Show the body's muscles, fat and skin following the pose while you drag (no cook needed)",
-    "flesh_wait": "Live flesh is getting ready…",
-    "library": "Pose library",
-    "save_pose": "Save pose",
-    "save_pose_tip": "Save this frame's pose in the body's pose library under the name typed",
-    "apply_pose": "Apply",
-    "apply_pose_tip": "Key the chosen library pose at this frame, blended by the slider (inside the body's limits)",
-    "from_body": "from",
-    "delete_pose": "Remove",
-    "delete_pose_tip": "Remove the chosen pose from the library",
-    "pose_name": "Pose name",
-    "no_poses": "No saved poses yet",
-}
 ONION_ALPHA = 0.55
 FLESH_TRIES = 2  # live flesh failures in a row before it gives up on a body
 GHOST_CACHE = 32  # onion-skin meshes kept per body

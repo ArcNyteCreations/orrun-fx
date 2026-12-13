@@ -861,7 +861,38 @@ class ViewportControls:
                     self.end_grab(keep=e.key() != Qt.Key_Escape)
                 e.accept()
                 return True
+            if e.key() in self.NUDGE:
+                if e.type() == QEvent.KeyPress:
+                    self.nudge_grab(e.key(), bool(e.modifiers() & Qt.ShiftModifier))
+                e.accept()
+                return True
         return False
+
+    # G: arrow keys nudge the moving object along the ground (Shift: fine), like Blender's and Maya's nudge
+    NUDGE = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, 1), Qt.Key_Down: (0, -1)}
+    NUDGE_STEP = 0.1  # metres; Shift = a tenth
+
+    def nudge_grab(self, key, fine: bool = False) -> None:
+        if not getattr(self, "_grabbing", False) or self.ghost is None:
+            return
+        sx, sy = self.NUDGE[key]
+        # screen-relative, snapped to the nearest ground axis: Up moves away from the viewer, Right to the right
+        f = np.array([math.cos(self.camera.yaw), math.sin(self.camera.yaw)])  # ground forward
+        r = np.array([f[1], -f[0]])  # ground right
+        d = sx * r + sy * f
+        d = np.array([np.sign(d[0]), 0.0]) if abs(d[0]) >= abs(d[1]) else np.array([0.0, np.sign(d[1])])
+        dx, dy = d
+        step = self.NUDGE_STEP * (0.1 if fine else 1.0)
+        name, off = self.ghost
+        off = np.array(off, float) + np.array([dx * step, dy * step, 0.0])
+        self.ghost = (name, off)
+        if self._tool_drag is not None:  # later mouse moves carry on from the nudged place
+            n, start, press = self._tool_drag
+            if start is not None:
+                self._tool_drag = (n, np.asarray(start, float) - np.array([dx * step, dy * step, 0.0]), press)
+        if self.on_grab_move is not None:
+            self.on_grab_move(name, off)
+        self.update()
 
     def event(self, e):
         from PySide6.QtCore import QEvent
