@@ -25,6 +25,7 @@ PATTERN_COMMANDS = (
     "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
     "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
     "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware",
+    "pattern_image", "auto_sew", "trace_pattern",
 )  # fmt: skip
 
 
@@ -33,6 +34,12 @@ WRAP_MAX = 0.9 * math.pi  # the widest angle a panel wraps around the body when 
 
 def _r(x: float) -> float:
     return round(float(x), 5)
+
+
+def _autosew():
+    from . import autosew
+
+    return autosew
 
 
 def _err(msg: str):
@@ -602,6 +609,131 @@ class PatternCommands:
             garment, f"remove size {name}", lambda g, *_: _grading().remove_size(g, name)))
         out["grading"] = _grading().describe(self._garment(garment))
         return out
+
+    # -- C4: see the pattern, sew it, trace it from a picture ----------------------------------
+    def pattern_image(self, garment: str, width: int = 1024, path: str | None = None,
+                      suggestions: bool = False) -> dict:  # fmt: skip
+        """Look at a garment's flat pattern: a picture of its panels as the 2D pattern window lays them out,
+        every edge numbered, seams in one colour on both edges (S0, S1, ...), a 10 cm grid. suggestions:
+        also draw auto_sew's proposed seams dashed (?0, ?1, ...). width: pixels (at most 1568).
+        Returns {image, width, height, caption, garment}."""
+        from . import pattern_image as PI
+
+        g = self._garment(garment)
+        sug = None
+        if suggestions:
+            sug = [x.as_dict() for x in _autosew().suggest(g)[0]]
+        out = PI.render(g, width=width, path=path, suggestions=sug)
+        if sug is not None:
+            out["suggestions"] = sug
+        return out
+
+    def auto_sew(self, garment: str, apply: bool = False, min_score: float = 0.0, limit: int | None = None,
+                 max_ratio: float = 1.6) -> dict:  # fmt: skip
+        """Find which edges to sew: every free edge is paired with the one across from it where the panels sit
+        around the body (arrange them first), facing it, with a matching length (a longer one gathers, up to
+        max_ratio). Returns {suggestions: [{a, a_edge, b, b_edge, reverse, score 0..1, gap, lengths, why}],
+        notes}, best first. apply: also sew those with score >= min_score, as one undo step."""
+        from . import autosew
+
+        if not isinstance(max_ratio, (int, float)) or not 1.0 <= max_ratio <= 4.0:
+            raise _err("max_ratio must be a number from 1 to 4")
+        if limit is not None and (not isinstance(limit, int) or limit < 1):
+            raise _err("limit must be a whole number, at least 1")
+        try:
+            sug, notes = autosew.suggest(self._garment(garment), float(max_ratio), limit)
+        except (ValueError, IndexError) as e:
+            raise _err(f"could not read the pattern: {e}") from None
+        out: dict[str, Any] = {"garment": garment, "suggestions": [x.as_dict() for x in sug], "notes": notes}
+        if apply:
+            pick = [x for x in sug if x.score >= float(min_score)]
+            if not pick:
+                out["added"] = 0
+                out["warnings"] = ["no suggestion reached min_score: nothing sewn"]
+                return out
+
+            def fn(g, *_):
+                warns = []
+                for x in pick:
+                    warns += E.add_seam(g, x.a, x.a_edge, x.b, x.b_edge, x.reverse)
+                return warns
+
+            out["warnings"] = self._pattern_edit(garment, f"auto sew {len(pick)} seams", fn)
+            out["added"] = len(pick)
+            out["seams"] = E.seam_report(self._garment(garment))
+        return out
+
+    def trace_pattern(self, garment: str, image: str, width: float = 1.0, name: str = "traced",
+                      threshold: float | None = None, detail: float = 0.003, min_area: float = 0.002,
+                      material: str | None = None, max_pieces: int = 32) -> dict:  # fmt: skip
+        """Image to pattern: trace every piece in a picture (a scanned or photographed pattern sheet, a garment
+        laid flat, a drawing) into panels, with straight and curved edges cut at the corners. width: the
+        picture's real width in metres (sets the scale). The background is the colour round the border.
+        threshold: 0..1 colour difference that counts as a piece (default: picked from the picture). detail:
+        how closely edges follow the outline (m). Panels are named name1, name2, ... (largest first) and laid
+        out as in the picture; the garment is made if it does not exist. No AI: an agent can then rename them,
+        auto_sew and arrange_panel. Returns {garment, panels, warnings}."""
+        from . import trace as TR
+
+        for v, what, lo_, hi_ in ((width, "width", 1e-3, 20.0), (detail, "detail", 1e-4, 0.1),
+                                  (min_area, "min_area", 0.0, 10.0)):  # fmt: skip
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo_ <= v <= hi_:
+                raise _err(f"{what} must be a number from {lo_} to {hi_}")
+        if threshold is not None and not (isinstance(threshold, (int, float)) and 0.0 < threshold < 1.8):
+            raise _err("threshold must be a colour difference between 0 and 1.8, or left out")
+        if not isinstance(name, str) or not name or ":" in name:
+            raise _err("name must be some text without ':'")
+        if not isinstance(image, str) or "\0" in image:
+            raise _err("image must be the path of a picture file")
+        try:
+            pieces, notes = TR.trace(TR.load_rgb(image), float(width), threshold, float(detail), float(min_area))
+        except TR.TraceError as e:
+            raise _err(str(e)) from None
+        if len(pieces) > max_pieces:
+            notes.append(f"kept the {max_pieces} largest of {len(pieces)} pieces")
+            pieces = pieces[:max_pieces]
+        from ..scene.scene import Garment
+
+        try:
+            existing = self.scene.find(garment)
+        except KeyError:
+            existing = None
+        if existing is not None and not isinstance(existing, Garment):
+            raise _err(f"{garment!r} is not a garment")
+        if existing is None:
+            first = pieces[0]
+            self.create_object("garment", garment, panels=[{
+                "name": f"{name}1", "outline": [list(q) for q in first.outline], "curves": first.curves or None,
+                "layout": list(first.centre), "position": [0.0, 0.0, 1.0], "rotation": [90.0, 0.0, 0.0],
+                **({"material": material} if material else {})}])  # fmt: skip
+            rest, start = pieces[1:], 2
+        else:
+            rest, start = pieces, 1
+        names: list[str] = [f"{name}1"] if existing is None else []
+
+        def fn(g, *_):
+            from ..scene.scene import Panel
+
+            taken = {p.name for p in g.panels}
+            k = start
+            mat = material or (g.panels[0].material if g.panels else "cotton")
+            for pc in rest:
+                while f"{name}{k}" in taken:
+                    k += 1
+                nm = f"{name}{k}"
+                taken.add(nm)
+                names.append(nm)
+                g.panels.append(Panel(nm, list(pc.outline), position=(0.0, 0.0, 1.0), rotation=(90.0, 0.0, 0.0),
+                                      material=mat, curves=list(pc.curves) or None, layout=tuple(pc.centre)))  # fmt: skip
+            return []
+
+        warns = list(notes)
+        if rest:
+            warns += self._pattern_edit(garment, f"trace {len(rest)} panels from a picture", fn)
+        g = self._garment(garment)
+        by = {p.name: p for p in g.panels}
+        return {"garment": garment, "warnings": warns,
+                "panels": [_describe_panel(g, by[n]) for n in names if n in by]}  # fmt: skip
 
     def flip_seam(self, garment: str, index: int) -> dict:
         """Turn a seam's direction around (fixes a twisted seam: describe_pattern marks those "twisted?")."""
