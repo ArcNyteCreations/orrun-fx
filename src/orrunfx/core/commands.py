@@ -1090,9 +1090,18 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             if name in set(self.scene.object_names()) | set(graph["nodes"]):
                 raise CommandError(f"{name!r} is already taken; give a name")
             self._checkpoint(f"hardware from {node}")
-            self.scene.add(Hardware(name=name, position=tuple(float(x) for x in hw.attach), shape="mesh",
-                                    material=hw.material, points=tuple(map(tuple, hw.points.tolist())),
-                                    triangles=tuple(map(tuple, hw.triangles.tolist()))))
+            # the solver collides with the light copy; renders take the fine mesh and its looks
+            piece = Hardware(name=name, position=tuple(float(x) for x in hw.attach), shape="mesh",
+                                    material=hw.material, points=tuple(map(tuple, hw.collision_points.tolist())),
+                                    triangles=tuple(map(tuple, hw.collision_triangles.tolist())),
+                                    looks=tuple(hw.looks), face_look=tuple(int(i) for i in hw.material_index),
+                                    render_points=tuple(map(tuple, hw.points.tolist())),
+                                    render_triangles=tuple(map(tuple, hw.triangles.tolist())))
+            try:
+                _check_materials(piece)
+            except ValueError as e:
+                raise CommandError(str(e)) from None
+            self.scene.add(piece)
             self._invalidate()
         counts = np.bincount(hw.material_index, minlength=len(hw.looks))
         out = {"name": name if add else "", "material": hw.material, "attach": hw.attach.tolist(),

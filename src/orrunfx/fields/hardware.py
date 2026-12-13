@@ -85,14 +85,8 @@ def to_hardware(f: FieldModel, *, resolution: int = 128, attach="back", collisio
     owner = np.repeat(owner, 2)
     tags = f.tags
     parts = f.shape_parts()
-    looks: list[str] = []
-    per_shape = np.zeros(len(parts), np.int64)
-    for s, part in enumerate(parts):
-        name = (structural(tags[part]["material"]).look or tags[part]["material"]) if part else "default"
-        if name not in looks:
-            looks.append(name)
-        per_shape[s] = looks.index(name)
-    mat_index = per_shape[owner]
+    shape_look = [(structural(tags[part]["material"]).look or tags[part]["material"]) if part else ""
+                  for part in parts]
     cell = float(np.max(hi - lo)) / resolution
     for part in sorted(tags):
         pf = part_field(f, part)
@@ -117,6 +111,12 @@ def to_hardware(f: FieldModel, *, resolution: int = 128, attach="back", collisio
     material = max(share, key=share.get) if share else "steel"
     if not share:
         notes.append("no Field Material on the piece: steel assumed")
+    from ..cloth.materials import RIGIDS
+
+    own = RIGIDS[material].look  # untagged shapes wear the piece's own material's look
+    names = [n or own for n in shape_look]
+    looks = list(dict.fromkeys(names[k] for k in np.unique(owner)))
+    mat_index = np.array([looks.index(n) if n in looks else 0 for n in names], np.int64)[owner]
     # collision copy: coarser until it fits the budget
     cV, cT = V, T
     res = resolution

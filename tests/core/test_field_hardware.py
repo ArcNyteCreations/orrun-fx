@@ -46,8 +46,11 @@ def test_a_plate_becomes_closed_hardware_at_its_back():
     cT = np.array(out["collision_triangles_list"])
     assert out["collision_triangles"] <= 480 and _closed(cT)
     hw = e.scene.find("buckle")
-    assert hw.shape == "mesh" and hw.material == "aluminium" and len(hw.triangles) == out["triangles"]
-    assert out["looks"] == ["anodized_aluminium"] or len(out["looks"]) == 1
+    # the solver gets the light closed copy, renders the fine mesh with a look per face
+    assert hw.shape == "mesh" and hw.material == "aluminium"
+    assert len(hw.triangles) == out["collision_triangles"] and len(hw.render_triangles) == out["triangles"]
+    assert len(hw.face_look) == len(hw.render_triangles) and set(hw.face_look) == {0}
+    assert hw.looks == tuple(out["looks"]) and len(hw.looks) == 1
 
 
 def test_each_triangle_keeps_its_parts_look():
@@ -72,3 +75,27 @@ def test_bad_hardware_requests_say_why():
     e.field_to_hardware("brass_ish", name="b1")
     with pytest.raises(CommandError, match="taken"):
         e.field_to_hardware("brass_ish", name="b1")
+
+
+def test_hardware_render_mesh_and_looks_are_checked():
+    from dataclasses import replace
+
+    from orrunfx.cloth.hardware import check
+
+    e = Engine()
+    _plate(e)
+    e.field_to_hardware("brass_ish", name="buckle", resolution=48)
+    hw = e.scene.find("buckle")
+    check(hw)
+    bad = [
+        (replace(hw, render_triangles=()), "go together"),
+        (replace(hw, face_look=hw.face_look[:-1]), "one entry per render triangle"),
+        (replace(hw, face_look=(5,) * len(hw.face_look)), "past looks"),
+        (replace(hw, looks=("a", "b"), face_look=()), "several looks"),
+        (replace(hw, render_points=tuple((x + 1.0, y, z) for x, y, z in hw.render_points)), "not where"),
+        (replace(hw, render_triangles=((0, 1, 10 ** 6),) + hw.render_triangles[1:]), "past render_points"),
+        (replace(hw, source="clasp.obj"), "not a source file"),
+    ]
+    for h, msg in bad:
+        with pytest.raises(ValueError, match=msg):
+            check(h)
