@@ -63,3 +63,22 @@ def test_cache_needs_cache_flag_and_rgb():
         Renderer(s, device=DEV).update_cache()
     with pytest.raises(NotImplementedError):
         Renderer(s, device=DEV, spectral=True, cache=True)
+
+
+def test_skin_reads_walked_light_from_the_cache():
+    """N3b: skin entries hold the light leaving them (a walk per entry, the irradiance cache at its exit);
+    camera rays that hit skin read it instead of walking. Within 4% of full path tracing, and a single
+    frame is far less noisy."""
+    s = S.skin(width=24, height=24, kind="mesh")
+    ref = Renderer(s, device=DEV).render(512, seed=3)
+    r = Renderer(s, device=DEV, cache=True)
+    assert r.cache.sss_threads > 0
+    for _ in range(48):
+        r.update_cache(rays=2)
+    assert (r.cache.data.lcnt.numpy() > 0).sum() == r.cache.sss_threads
+    img = r.render(128, seed=4)
+    np.testing.assert_allclose(img.mean((0, 1)), ref.mean((0, 1)), rtol=0.04)
+    r.reset()
+    one = r.render(1, seed=9)
+    one_plain = Renderer(s, device=DEV).render(1, seed=9)
+    assert np.abs(one - ref).mean() < 0.7 * np.abs(one_plain - ref).mean()
