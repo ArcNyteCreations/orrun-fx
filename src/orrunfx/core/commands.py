@@ -915,19 +915,21 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
                 "skipped": model.skipped, "notes": model.notes}
 
     @_guarded(mutates=True)
-    def field_to_physical(self, node: str, prefix: str = "", resolution: int = 128, pieces: int = 24,
+    def field_to_physical(self, node: str, prefix: str | None = None, resolution: int = 128, pieces: int = 24,
                           joint: str = "fixed", joint_strength: float = 0.0) -> dict:
         """Turn a field model into simulation objects (docs/FIELD_MODELING.md, F3): each part tagged by a Field
         Material node becomes a breakable of its real material (wood splinters along its grain, glass shatters,
         steel stays whole for now), meshed at ``resolution`` cells along the part's longest side. Where parts
         overlap the stiffer material keeps the overlap. Parts that touch are joined by a ``joint`` joint ("none"
-        for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name."""
+        for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name (unset: the node's
+        name and an underscore, so parts never clash with the material nodes they are named after)."""
         from ..fields.model import FieldError, FieldModel
         from ..fields.physical import to_physical
 
         graph = self.scene.graph
         if not graph or node not in graph["nodes"]:
             raise CommandError(f"no node {node!r}")
+        prefix = f"{node}_" if prefix is None else str(prefix)
         if not isinstance(resolution, int) or not 16 <= resolution <= 600:
             raise CommandError("resolution must be a whole number from 16 to 600")
         if not isinstance(pieces, int) or not 1 <= pieces <= 5000:

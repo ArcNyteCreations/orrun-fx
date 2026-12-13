@@ -2780,7 +2780,7 @@ class MainWindow(QMainWindow):
         if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
             self.notice("Select a field node first (its Field Material parts become physical parts)")
             return
-        self.send("field_to_physical", node=node, prefix=f"{node}_")
+        self.send("field_to_physical", node=node)
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)

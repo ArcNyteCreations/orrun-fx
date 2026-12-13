@@ -161,4 +161,13 @@ def test_shell_parts_are_listed_as_skipped():
     )
     e.connect("plate", "field", "skin", "field")
     out = e.field_to_physical("skin")
-    assert out["parts"] == [] and out["skipped"] == ["skin"]
+    assert out["parts"] == [] and out["skipped"] == ["skin_skin"]
+
+
+def test_default_names_do_not_clash_with_the_material_nodes():
+    e = Engine()
+    e.create_node("field_box", "post_shape", {"size": [0.08, 0.08, 0.4]})
+    e.create_node("field_material", "post", {"material": "oak"})
+    e.connect("post_shape", "field", "post", "field")
+    out = e.field_to_physical("post", resolution=48, pieces=4)
+    assert [p["name"] for p in out["parts"]] == ["post_post"]
