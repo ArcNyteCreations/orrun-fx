@@ -203,6 +203,9 @@ class Seam:
     # orrunfx.cloth.stitching.STITCH_STYLES (thread, twine, leather_cord, wire, ...), plus overrides:
     # color [r, g, b], diameter, spacing, pattern, inset, gap (m), emission}
     stitch: dict | None = None
+    # ripped stretches: (start, end) shares 0..1 of the seam's length along edge a from its start corner,
+    # left unsewn (an unpicked part of the seam); None = sewn all along
+    open: list[tuple[float, float]] | None = None
 
 
 @dataclass
@@ -830,6 +833,13 @@ def _tup(v):
     return tuple(v) if isinstance(v, list) else v
 
 
+def seam_from_dict(d: dict) -> Seam:
+    s = Seam(**d)
+    if s.open is not None:
+        s.open = [tuple(float(x) for x in r) for r in s.open]
+    return s
+
+
 def attachment_from_dict(d: dict) -> Attachment:
     a = Attachment(**{k: _tup(v) for k, v in d.items() if k != "path"})
     if d.get("path") is not None:
@@ -858,7 +868,7 @@ def fastener_from_dict(d: dict) -> Fastener:
 def garment_from_dict(d: dict) -> Garment:
     d = dict(d)
     d["panels"] = [p if isinstance(p, Panel) else panel_from_dict(p) for p in d.get("panels", [])]
-    d["seams"] = [s if isinstance(s, Seam) else Seam(**s) for s in d.get("seams", [])]
+    d["seams"] = [s if isinstance(s, Seam) else seam_from_dict(s) for s in d.get("seams", [])]
     d["tacks"] = [t if isinstance(t, Tack) else Tack(**t) for t in d.get("tacks", [])]
     d["fasteners"] = [f if isinstance(f, Fastener) else fastener_from_dict(f) for f in d.get("fasteners", [])]
     d["frays"] = [f if isinstance(f, Fray) else Fray(**f) for f in d.get("frays", [])]

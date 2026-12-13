@@ -955,7 +955,9 @@ def build_garment(panels, seams, h: float, tacks=(), fasteners=()) -> GarmentMes
         ea = pedges[index[s.a]][s.a_edge]
         eb = pedges[index[s.b]][s.b_edge]
         eb = eb[::-1] if s.reverse else eb
-        pairs += [(a, b, si) for a, b in zip(ea, eb, strict=True)]
+        keep = sewn_points(rest[index[s.a]][np.asarray(ea) - offsets[index[s.a]]], getattr(s, "open", None),
+                           f"seam {si} ({s.a}:{s.a_edge} - {s.b}:{s.b_edge})")  # fmt: skip
+        pairs += [(a, b, si) for a, b, k in zip(ea, eb, keep, strict=True) if k]
     flat = None
     if any(parse_point(t.a) or parse_point(t.b) for t in tacks):
         flat = GarmentMesh(rest=np.concatenate(rest), positions=np.concatenate(pos), triangles=np.concatenate(tris),
@@ -998,6 +1000,39 @@ def build_garment(panels, seams, h: float, tacks=(), fasteners=()) -> GarmentMes
         seam_of_pair=np.array(owner, np.int32),
         panel_folds=pfolds,
     )
+
+
+def edge_shares(pts: np.ndarray) -> np.ndarray:
+    """Each point's share 0..1 of the way along a polyline, by arc length."""
+    seg = np.linalg.norm(np.diff(np.asarray(pts, float), axis=0), axis=1)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    return cum / max(cum[-1], 1e-12)
+
+
+def check_open(ranges, what: str = "seam") -> list[tuple[float, float]]:
+    out = []
+    for r in ranges or ():
+        if len(r) != 2:
+            raise ValueError(f"{what}: an open stretch is (start, end), shares 0..1 of the seam")
+        a, b = float(r[0]), float(r[1])
+        if not 0.0 <= a < b <= 1.0:
+            raise ValueError(f"{what}: open stretch ({a:g}, {b:g}) must have 0 <= start < end <= 1")
+        out.append((a, b))
+    return out
+
+
+def in_open(shares: np.ndarray, ranges) -> np.ndarray:
+    """Which shares fall inside any open stretch (ends included)."""
+    shares = np.asarray(shares, float)
+    hit = np.zeros(len(shares), bool)
+    for a, b in ranges:
+        hit |= (shares >= a - 1e-9) & (shares <= b + 1e-9)
+    return hit
+
+
+def sewn_points(edge_uv: np.ndarray, ranges, what: str = "seam") -> np.ndarray:
+    """Which points of a seam's edge a are sewn (not inside one of its open stretches)."""
+    return ~in_open(edge_shares(edge_uv), check_open(ranges, what))
 
 
 def check_path(path, release=None, what: str = "attachment") -> np.ndarray | None:
