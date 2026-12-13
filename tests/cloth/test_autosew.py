@@ -117,7 +117,14 @@ def test_trace_pattern_makes_panels_with_straight_and_curved_edges(tmp_path):
     assert area == pytest.approx(np.pi * 0.15**2, rel=0.03)
     assert np.allclose(sq.layout, (0.3, 0.3), atol=0.01)  # laid out where it was in the picture (v up)
     e.trace_pattern("sheet", str(path), width=1.0)  # into the same garment: new names, one more undo step
-    assert len(e.scene.garments[0].panels) == 4
+    g = e.scene.garments[0]
+    assert len(g.panels) == 4
+    from orrunfx.cloth.edit import layouts
+
+    lay = layouts(g)
+    old_right = max(outline_polygon(p.outline, p.curves)[:, 0].max() + lay[p.name][0] for p in g.panels[:2])
+    new_left = min(outline_polygon(p.outline, p.curves)[:, 0].min() + lay[p.name][0] for p in g.panels[2:])
+    assert new_left > old_right  # laid out beside the panels already there, not on top of them
     e.undo()
     assert len(e.scene.garments[0].panels) == 2
     e.undo()  # making the garment with its pieces was one step too
