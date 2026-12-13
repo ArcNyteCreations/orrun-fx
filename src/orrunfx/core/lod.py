@@ -362,9 +362,36 @@ class _SplatSet:
         }
 
 
-def splat_levels(lod: PointLOD, p: np.ndarray, attrs: dict) -> list[dict]:
+_SPLAT_KEYS = ("center", "color", "scale", "rot", "opacity", "material", "shell")
+_LOW_FLOATS = (np.float16, np.float32)
+
+
+def native_splat_levels(p, attrs: dict) -> bool:
+    """True when ``splat_levels`` runs compiled for these inputs: the wheel has it, every float input is
+    float32/float16 and the albedo is (n, 3). Otherwise the numpy twin runs (and needs ~3x the RAM)."""
+    if not native.has("splat_levels"):
+        return False
+    floats = [p] + [attrs[k] for k in ("scale", "rot", "color", "opacity")]
+    if not all(np.asarray(a).dtype in _LOW_FLOATS for a in floats):
+        return False
+    c = np.asarray(attrs["color"])
+    return c.ndim == 2 and c.shape[1] == 3
+
+
+def splat_levels(lod: PointLOD, p: np.ndarray, attrs: dict, use_native: bool | None = None) -> list[dict]:
     """Per level of ``lod`` (built on ``p``), what each node draws as (SplatLOD's rules): center, color, scale,
-    rot, opacity, material, shell. Exact over each node's leaves (core/stream.py writes these out of core)."""
+    rot, opacity, material, shell. Exact over each node's leaves (core/stream.py writes these out of core).
+
+    The compiled core does it when ``native_splat_levels`` (float32/float16 inputs, (n, 3) albedo: what SplatLOD
+    and the stream pass): one read of the splats, coarser levels from their children, ~24 bytes a splat. It agrees with this numpy
+    twin within rounding, not bit for bit (docs/NATIVE_CORE.md "Splat levels")."""
+    if use_native is None:
+        use_native = native_splat_levels(p, attrs)
+    coarse = [lv.first for lv in lod.levels[1:]]
+    if use_native and lod.levels[0].first is None and all(f is not None for f in coarse):  # leaves, then nodes
+        rows = native.splat_levels(p, attrs["scale"], attrs["rot"], attrs["color"], attrs["opacity"],
+                                   attrs["material"], attrs["shell"], lod.order, coarse)
+        return [dict(zip(_SPLAT_KEYS, r)) for r in rows]  # the leaves first, then each coarse level
     scale = np.asarray(attrs["scale"], np.float64)
     o = lod.order
     P = p[o].astype(np.float64)
