@@ -119,6 +119,8 @@ class ViewportControls:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
+        # on_pick_node(node): a click on the displayed mesh where a field node made it (its ``shape`` faces)
+        self.on_pick_node = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
@@ -649,6 +651,17 @@ class ViewportControls:
                 self.on_add(at)
             return
         name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        if self.tool == "select" and self.on_pick_node is not None:
+            from .picking import object_boxes, pick_shape, ray_obb
+
+            near = None
+            if name is not None:
+                near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
+                                                                                    self.hidden) if n == name), None)
+            node = pick_shape(self.overlay_display, o, d, near)
+            if node is not None:  # the field node that made the surface under the cursor
+                self.on_pick_node(node)
+                return
         if self.on_pick:
             self.on_pick(name)
         if self.tool == "move" and name is not None:

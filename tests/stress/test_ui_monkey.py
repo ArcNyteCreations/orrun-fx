@@ -376,7 +376,8 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage"])
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_pick",
+                   "stage"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -476,6 +477,9 @@ def a_window(r, w):
         elif "monkey_clasp" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_clasp"
         w.act_field_hardware.trigger()
+    elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
+        g = w.engine.scene.graph or {"nodes": {}}
+        w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area

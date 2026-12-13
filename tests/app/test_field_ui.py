@@ -71,3 +71,28 @@ def test_field_nodes_show_in_the_viewport(app, window):
     w.toggle_flag("port", "template")
     wait(app, lambda: not w.busy)
     wait(app, lambda: len(w.viewport.overlay_templates) == 1)
+
+
+def test_clicking_a_field_surface_picks_the_node_that_made_it(app, window):
+    """F4 click-to-select: a ray onto the displayed field mesh names the field node that made that face."""
+    import numpy as np
+
+    from orrunfx.app import geo_overlay
+    from orrunfx.app.picking import pick_shape
+
+    geo = window.engine.geometry("hull_mesh")
+    mesh = geo_overlay.build(geo, "hull_mesh")
+    assert len(mesh.tri_shape) == len(mesh.tris)
+    down = np.array([0.0, 0.0, -1.0])
+    # straight down onto the top of the box, away from the port: the box made it
+    assert pick_shape(mesh, np.array([0.45, 0.0, 3.0]), down) == "hull"
+    # from inside the port's bore (it runs along y), down onto its floor: the cylinder carved that face
+    assert pick_shape(mesh, np.array([0.0, 0.0, 0.55]), down) == "port"
+    assert pick_shape(mesh, np.array([5.0, 5.0, 3.0]), down) is None  # misses
+    assert pick_shape(mesh, np.array([0.45, 0.0, 3.0]), down, scene_hit=0.5) is None  # an object is nearer
+    window.pick_node("hull")
+    app.processEvents()
+    assert window.selected_node == "hull"
+    assert window.node_view.selected_nodes() == ["hull"]
+    window.pick_node("no_such_node")  # ignored
+    assert window.selected_node == "hull"

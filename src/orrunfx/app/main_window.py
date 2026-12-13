@@ -1429,6 +1429,7 @@ class MainWindow(QMainWindow):
         area.body_layout.addWidget(body, 1)
         self.viewport_hint = self._build_viewport_hint(self.viewport)
         self.viewport.on_pick = self._on_pick
+        self.viewport.on_pick_node = self.pick_node
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
         self.viewport.on_arrange = self._place_panel
@@ -1658,6 +1659,17 @@ class MainWindow(QMainWindow):
             return sorted(n for n, d in nodes.items()
                           if str(d.get("type", "")).startswith("field_") and d.get("type") != "field_to_mesh")
         return source.split("|")
+
+    def pick_node(self, node: str) -> None:
+        """Select the graph node that made the surface clicked in the viewport (a field shape, or the cutter that
+        made a cut face): its parameters show and its handles appear on the shape."""
+        if node not in self.engine.scene.graph["nodes"]:
+            return
+        self.node_view.select_node(node)  # quiet: the view only shows it
+        self._on_graph_node(node)
+        if hasattr(self, "_stage_sync"):
+            self._stage_sync()
+        self.notice(f"{node}: picked from its surface", 2500)
 
     def _on_pick(self, name: str | None) -> None:
         if name:

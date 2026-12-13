@@ -29,6 +29,8 @@ class OverlayMesh:
     fibres: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     fibre_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     label: str = ""
+    # the node that made each triangle (a field mesh's ``shape`` face attribute), for click-to-select
+    tri_shape: np.ndarray = field(default_factory=lambda: np.zeros(0, object))
 
 
 def _box_edges() -> np.ndarray:
@@ -54,9 +56,12 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
         m.fibres, m.fibre_rgb = fibre_segments(geo, len(P))
     elif geo.count("prim"):
-        tris, _ = geo.triangles()
-        tris = tris[(tris < len(P)).all(axis=1)] if len(tris) else tris
+        tris, prim = geo.triangles()
+        keep = (tris < len(P)).all(axis=1) if len(tris) else np.zeros(0, bool)
+        tris, prim = (tris[keep], prim[keep]) if len(tris) else (tris, prim)
         m.tris = np.ascontiguousarray(tris, np.uint32)
+        if len(prim) and geo.has_attrib("prim", "shape"):
+            m.tri_shape = np.asarray(geo.attrib("prim", "shape"), object).reshape(-1)[prim]
         m.edges = prim_edges(geo, len(P))
     used = np.zeros(geo.count("point"), dtype=bool)
     if len(geo.vertex_point):
