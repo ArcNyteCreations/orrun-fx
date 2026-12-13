@@ -766,6 +766,32 @@ def a_handles(r, w):
                          else {"by": r.uniform(-90, 90)}, r.random() < 0.5)
 
 
+def a_pose(r, w):
+    """Pose a character on its body: Pose tool, drag a joint, key, rest, mirror (the A6 control rig)."""
+    chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
+    if not chars:
+        return
+    w.selected = w.viewport.selected = r.choice(chars)
+    w._fill_props()
+    w.rig.set_on(r.random() < 0.85)
+    g = next((g for g in w.viewport.handles if getattr(g, "rig", False)), None)
+    if g is None:
+        return
+    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "cancel"])
+    parts = [p for p in w.rig.controls if p in w.rig.positions]
+    if op in ("drag", "look") and parts:
+        part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
+        g.hot = part
+        for i in range(r.randint(1, 4)):
+            w._on_handle(g, part, {"by": [r.uniform(-0.4, 0.4) for _ in range(3)]}, i == 3)
+        if w.rig.dragging:
+            w._on_handle(g, part, {"by": [0.0, 0.0, 0.0]}, r.random() < 0.7) if r.random() < 0.5 else w._cancel_handle(g)
+    elif op == "cancel":
+        w._cancel_handle(g)
+    else:
+        {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror}[op]()
+
+
 def a_metal_sheet(r, w):
     """Add a metal sheet (the "metal" solver), or select and delete one."""
     sheets = [m.name for m in w.engine.scene.metal_sheets]
@@ -822,7 +848,7 @@ ACTIONS = [
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1),
 ]  # fmt: skip
 

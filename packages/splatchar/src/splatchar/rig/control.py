@@ -292,3 +292,57 @@ def reach(lim, q) -> dict[str, dict]:
             "why": plain_words(cause) if marg < WARN else "",
         }
     return out
+
+
+# ------------------------------------------------------------------ scene keys (joint-local XYZ Euler)
+def _dof_rotation(lim, ks, angles) -> np.ndarray:
+    from .limits import _rodrigues
+
+    R = np.eye(3)
+    for k, a in zip(ks, angles, strict=True):
+        R = R @ _rodrigues(lim._dof_axis[k], np.radians([a]))[0]
+    return R
+
+
+def euler_of(lim, q) -> dict[str, list[float]]:
+    """Each joint that is turned, as the scene keys' joint-local XYZ Euler degrees (R = Rz Ry Rx)."""
+    q = np.asarray(q, np.float64)
+    out: dict[str, list[float]] = {}
+    for j in sorted({int(x) for x in lim._dof_joint}):
+        ks = np.flatnonzero(lim._dof_joint == j)
+        if not np.any(q[ks]):
+            continue
+        R = _dof_rotation(lim, ks, q[ks])
+        ay = -np.arcsin(np.clip(R[2, 0], -1.0, 1.0))
+        ax = np.arctan2(R[2, 1], R[2, 2])
+        az = np.arctan2(R[1, 0], R[0, 0])
+        out[lim.sk.joints[j]] = [float(np.degrees(a)) for a in (ax, ay, az)]
+    return out
+
+
+def dofs_of(lim, euler: dict) -> np.ndarray:
+    """The degree-of-freedom pose closest to scene-key Euler rotations ({joint: [x, y, z] degrees}); a
+    rotation a joint's degrees of freedom cannot make is matched as closely as they allow."""
+    from ..skinning import euler_xyz
+
+    q = np.zeros(lim.D)
+    for name, e in euler.items():
+        if name not in lim.sk.joints:
+            continue
+        ks = np.flatnonzero(lim._dof_joint == lim.sk.index(name))
+        if not len(ks):
+            continue
+        want = euler_xyz(e)
+        a = np.zeros(len(ks))
+        for _ in range(30):  # Gauss-Newton on the rotation's entries
+            r = (_dof_rotation(lim, ks, a) - want).reshape(-1)
+            if np.abs(r).max() < 1e-10:
+                break
+            J = np.empty((9, len(ks)))
+            for i in range(len(ks)):
+                d = np.zeros(len(ks))
+                d[i] = 1e-4
+                J[:, i] = ((_dof_rotation(lim, ks, a + d) - _dof_rotation(lim, ks, a - d)) / 2e-4).reshape(-1)
+            a = a - np.linalg.lstsq(J, r, rcond=None)[0]
+        q[ks] = a
+    return q

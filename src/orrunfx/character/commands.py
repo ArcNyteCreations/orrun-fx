@@ -22,7 +22,7 @@ from . import available
 # splatchar raises these for mistakes an agent can fix; the message goes back to it
 AGENT_ERRORS = (ValueError, KeyError, TypeError, FileNotFoundError, NotImplementedError)
 GROUP_OF_MODULE = {"appearance": "char_look", "paint": "char_look", "model": "char_model"}
-SCENE_COMMANDS = ("char_skin",)
+SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key")
 
 
 def _splat_commands() -> dict:
@@ -99,6 +99,60 @@ class CharacterCommands:
         if points:
             out["points"] = pts.round(6).tolist()
         return out
+
+    # ------------------------------------------------------------------ control rig (A6)
+    def _rig_character(self, name: str):
+        from ..core.commands import CommandError
+
+        obj = self.get_object(name)
+        if obj.get("kind") != "character":
+            raise CommandError(f"{name!r} is not a character")
+        return obj
+
+    def char_rig_pose(self, name: str, time: float = 0.0) -> dict[str, Any]:
+        """The pose character ``name`` holds at ``time`` (s) as the control rig edits it: the key at that time,
+        else the last key before it (none: rest). Answers it per joint degree of freedom ({joint: {dof:
+        degrees}}), as the keys' XYZ Euler, and whether a key sits exactly at ``time``."""
+        obj = self._rig_character(name)
+        keys = sorted(obj.get("keys", []), key=lambda k: k["time"])
+        at = [k for k in keys if k["time"] <= float(time) + 1e-9]
+        euler = dict(at[-1]["pose"]) if at else {}
+        lim = _rig_limits(obj["package"])
+        from splatchar.rig import control
+
+        q = control.dofs_of(lim, euler)
+        return {"name": name, "time": float(time), "keyed": bool(at) and abs(at[-1]["time"] - float(time)) < 1e-6,
+                "pose": lim.as_pose(q), "euler": {j: list(v) for j, v in euler.items()}}  # fmt: skip
+
+    def char_rig_key(self, name: str, time: float, pose: dict) -> dict[str, Any]:
+        """Key character ``name`` at ``time`` (s) with ``pose`` ({joint: {dof: degrees}}, as char_rig_ik answers):
+        it replaces a key already at that time. The pose is first brought inside the body's anatomical limits.
+        One undo step."""
+        from ..core.commands import CommandError
+        from splatchar.rig import control
+
+        obj = self._rig_character(name)
+        lim = _rig_limits(obj["package"])
+        try:
+            q = lim.vector(pose)
+        except (KeyError, TypeError, ValueError) as e:
+            raise CommandError(f"pose: {e}") from None
+        if not lim.allowed(q):
+            q = lim.project(q).reshape(-1)
+        euler = {j: [round(v, 4) for v in e] for j, e in control.euler_of(lim, q).items()}
+        keys = [k for k in obj.get("keys", []) if abs(k["time"] - float(time)) > 1e-6]
+        keys = sorted([*keys, {"time": float(time), "pose": euler}], key=lambda k: k["time"])
+        self.set_param(name, "keys", keys)
+        return {"name": name, "time": float(time), "keys": len(keys), "pose": lim.as_pose(q)}
+
+
+@functools.lru_cache(maxsize=4)
+def _rig_limits(package: str):
+    """The joint limits of a character package (built once per package and kept: a full human takes seconds)."""
+    from splatchar.package import read_character
+    from splatchar.rig.limits import JointLimits
+
+    return JointLimits(read_character(package))
 
 
 for _name, _fn in _SPLAT.items():

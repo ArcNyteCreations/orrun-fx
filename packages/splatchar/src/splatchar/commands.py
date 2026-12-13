@@ -690,26 +690,6 @@ from .paint import commands as _paint_commands  # noqa: E402,F401  registers pai
 
 
 # ------------------------------------------------------------------ control rig (A6)
-def _dof_euler(lim, q) -> dict[str, list[float]]:
-    """Per joint that moved: its degrees of freedom as joint-local XYZ Euler degrees (the scene's
-    PoseKey form, rotation = Rz Ry Rx)."""
-    from .rig.limits import _rodrigues
-
-    out: dict[str, list[float]] = {}
-    for j in sorted({int(x) for x in lim._dof_joint}):
-        ks = np.flatnonzero(lim._dof_joint == j)
-        if not np.any(q[ks]):
-            continue
-        R = np.eye(3)
-        for k in ks:
-            R = R @ _rodrigues(lim._dof_axis[k], np.radians([q[k]]))[0]
-        ay = -np.arcsin(np.clip(R[2, 0], -1.0, 1.0))
-        ax = np.arctan2(R[2, 1], R[2, 2])
-        az = np.arctan2(R[1, 0], R[0, 0])
-        out[lim.sk.joints[j]] = [round(float(np.degrees(a)), 4) for a in (ax, ay, az)]
-    return out
-
-
 @command
 def rig_ik(path: str, goals: str, pose: str = "") -> dict:
     """Solve the control rig: goals as JSON [{"joint", "target": [x, y, z], "offset"?, "aim"?, "weight"?,
@@ -740,7 +720,7 @@ def rig_ik(path: str, goals: str, pose: str = "") -> dict:
     r = control.solve_controls(lim, gs, lim.vector(_json(pose, {})))
     return {
         "pose": lim.as_pose(r.q),
-        "euler": _dof_euler(lim, r.q),
+        "euler": {j: [round(v, 4) for v in e] for j, e in control.euler_of(lim, r.q).items()},
         "error_m": [round(e, 6) for e in r.error],
         "allowed": r.allowed,
         "moved": r.moved,
