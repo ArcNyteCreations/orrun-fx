@@ -301,12 +301,13 @@ def _light_first(menu: QMenu) -> None:
 WORK_WORDS = {"create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
-              "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}"}
+              "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
+              "bake": "Baking to frame {end}"}
 
 
 def work_word(command: str, args: dict) -> str:
     word = WORK_WORDS.get(command, command.replace("_", " ").capitalize())
-    return word.format(name=args.get("name") or args.get("node") or "it")
+    return word.format(name=args.get("name") or args.get("node") or "it", end=args.get("end", "the end"))
 
 
 class MainWindow(QMainWindow):
@@ -340,6 +341,7 @@ class MainWindow(QMainWindow):
         self._work = ("Working", time.monotonic())  # the running job's name and start, for the status
         self._frame_after: str | None = None  # an added object to bring into view once it lands
         self._warm = False  # no solver built yet this session (the first one compiles its kernels)
+        self._baking = None  # {"end", "done"} while a bake runs
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
@@ -383,6 +385,7 @@ class MainWindow(QMainWindow):
         self.worker.agentDone.connect(self._on_agent_done)
         # a MainWindow slot, so Qt queues it onto the UI thread (a bare lambda would run in the worker)
         self.worker.agentProgress.connect(self._on_agent_progress)
+        self.worker.progressed.connect(self._on_progress)
         self.thread.start()
         # agents (Claude, Hermes) share this scene over the live link; start_agent_link opens it
         self.agent_link = AgentLink(self)
@@ -470,6 +473,9 @@ class MainWindow(QMainWindow):
         self.act_end = A("Jump to Last Cooked Frame", self.jump_end, "Shift+Right", "ff")
         self.act_reset = A("Reset Simulation", self.reset, "Home", "file_refresh")
         self.act_cook = A("Cook to End", lambda: self.cook_to(self.slider.range_out), None, "render_animation")
+        self.act_bake = A("Bake to End", lambda: self.bake(), None, "file_refresh",
+                          tip="Simulate to the end of the play range in a separate process, saving every frame to a "
+                              "crash-safe cache. A crash or low memory stops only the bake; Bake again carries on")
         self.act_cancel = A("Cancel Cook", self.cancel_cook, None, "cancel")
         A("Escape", self.escape, Qt.Key_Escape)
         self.act_marker = A("Add Marker", lambda: self.add_marker(), "M", "marker_hlt")
@@ -557,7 +563,8 @@ class MainWindow(QMainWindow):
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
-                                               self.act_end, None, self.act_reset, self.act_cook, self.act_cancel,
+                                               self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
+                                               self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware])
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
@@ -1987,8 +1994,8 @@ class MainWindow(QMainWindow):
             return m
 
         self.timeline_menus: list[QToolButton] = []
-        menu_button("Playback", [self.loop_btn, self.realtime_btn, None, self.act_cook, self.act_cancel,
-                                 self.act_reset])
+        menu_button("Playback", [self.loop_btn, self.realtime_btn, None, self.act_cook, self.act_bake,
+                                 self.act_cancel, self.act_reset])
         self.marker_menu = menu_button("Marker", [self.act_marker, self.act_rename_marker, self.act_remove_marker])
         hd.lay.addSpacing(6)
         self.autocook_btn = icon_button(
@@ -1998,6 +2005,9 @@ class MainWindow(QMainWindow):
         self.autocook_btn.setChecked(True)
         self.autocook_btn.toggled.connect(lambda on: self.act_autocook.setChecked(on))
         hd.add(self.autocook_btn)
+        self.bake_btn = icon_button("file_refresh", self.act_bake.toolTip(), lambda _=False: self.bake(),
+                                    object_name="toggle", text="Bake")
+        hd.add(self.bake_btn)
         hd.stretch()
         self.play_btn = icon_button("play", "Play / pause  (Space)", self.toggle_play)
         transport = [
@@ -2172,6 +2182,50 @@ class MainWindow(QMainWindow):
 
     @Slot(str, object, str)
     @Slot(int, int, str)
+    def bake(self, end: int | None = None, fresh: bool = False) -> None:
+        """Bake the shot to ``end`` (the play range's end) in a separate process (Engine.bake): the app stays
+        safe if the solver crashes or memory runs low, and baking again carries on from the last checkpoint."""
+        if getattr(self, "_baking", None) is not None:
+            self.notice("A bake is already running")
+            return
+        if not self.engine.scene.object_names():
+            self.notice("Nothing to bake: add an object first")
+            return
+        end = int(end if end is not None else self.slider.range_out)
+        self.stop()
+        self.cancel_cook()
+        self._baking = {"end": end, "done": 0}
+        self.bake_btn.setEnabled(False)
+        self.send("bake", end=end, fresh=fresh)
+
+    def _on_progress(self, name: str, done: int, total: int, message: str) -> None:
+        """A long command's progress (bake): the status names the frame, the timeline bar fills."""
+        if name != "bake" or getattr(self, "_baking", None) is None:
+            return
+        self._baking["done"] = done
+        t0 = getattr(self, "_work", ("", time.monotonic()))[1]
+        self._work = (f"Baking frame {done} of {total}", t0)
+        self.cook_bar.setRange(0, max(1, total))
+        self.cook_bar.setValue(done)
+        self.cook_label.setText(f"Baking frame {done} / {total}")
+        for w in (self.cook_label, self.cook_bar):
+            w.setVisible(True)
+
+    def _bake_finished(self, result) -> None:
+        self._baking = None
+        self.bake_btn.setEnabled(True)
+        for w in (self.cook_label, self.cook_bar):
+            w.setVisible(False)
+        if not isinstance(result, dict):
+            return
+        st, n, ck = result.get("status"), result.get("frames", 0), result.get("checkpoint")
+        again = f" Bake again to carry on from frame {ck}." if ck is not None else " Bake again to start over."
+        text = {"done": f"Baked {n} frames to {result.get('path', 'the cache')}. File > Export Cache writes them",
+                "stopped": f"Bake stopped: {result.get('reason', 'memory is low')}. {n} frames are safe.{again}",
+                "crashed": f"The bake crashed (the app is fine). {n} frames are safe.{again}",
+                "failed": f"The bake could not run: {result.get('error', 'the sim refused')}"}.get(st, f"Bake: {st}")
+        self.notice(text, 12000)
+
     def _on_agent_progress(self, done: int, total: int, message: str) -> None:
         self.agent_panel.set_progress(done, total, message)
 
@@ -3023,6 +3077,7 @@ class MainWindow(QMainWindow):
         playing = self.play_timer.isActive()
         e = [
             Entry("Pause" if playing else "Play", "Action", self.toggle_play, "Space"),
+            Entry("Bake to end", "Action", lambda: self.bake()),
             Entry("Step one frame", "Action", lambda: self.step(1), "."),
             Entry("Previous frame", "Action", self.prev_frame, ","),
             Entry("Jump to start", "Action", self.jump_start, "Shift ←"),
@@ -3246,6 +3301,8 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if name == "bake":
+            self._bake_finished(result)
         if name in ("create_object", "create_pyro"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
@@ -3321,6 +3378,9 @@ class MainWindow(QMainWindow):
         self.pending = max(0, self.pending - 1)
         if message.startswith("set_character_sliders:") and self._slider_sends:
             self._slider_sends.pop(0)
+        if message.startswith("bake:"):
+            self._bake_finished(None)
+            self.notice(f"The bake could not run: {message[5:].strip()}", 12000)
         self.stop()
         if self.cooking is not None:
             self._end_cook()
