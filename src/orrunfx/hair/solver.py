@@ -498,6 +498,7 @@ class FibreSolver:
         self._body_old = (self.body_pos.copy(), self.body_rot.copy())
         self.time = 0.0
         # real air drag: acceleration per unit relative speed and Cd is 2 rho_air / (pi rho_fibre d)
+        self._dens = dens
         k0 = 2.0 * AIR_DENSITY / (np.pi * dens[:, None] * np.maximum(2.0 * rad, 1e-7))
         self._air_k0 = wp.array(np.broadcast_to(k0, (self.S, n)).ravel(), dtype=f, device=d)
         self._wind_pt = wp.zeros(self.S * n, dtype=wp.vec3, device=d)
@@ -512,6 +513,7 @@ class FibreSolver:
         self._rest_vn = wp.array(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), dtype=wp.vec3, device=d)
         self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
         self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
+        self.heat = None  # fibre temperature and char in hot gas (hair/heat.Heat), made on the first hot field
         hc = self.p.hair_contact
         self.grid = HairGrid(hc, self.mass, rad.ravel(), seg, d) if hc is not None and hc.on else None
         if self.grid is not None:
@@ -620,6 +622,12 @@ class FibreSolver:
                 from .air import sample_wind
 
                 sample_wind(field, self.x, self._wind_pt)
+                if getattr(field, "temperature", None) is not None:  # singeing (hair/heat.py)
+                    if self.heat is None:
+                        from .heat import Heat
+
+                        self.heat = Heat(self, self._dens)
+                    self.heat.step(field, self, h)
             wp.launch(_substep, dim=self.S, device=self.device, inputs=[
                 self.x, self.v, self._x_old, self._corr, self._y, self._rhs, *self._bands,
                 self.x_rest, self.rest_len, self.rest_b, self.mass, self.radius, self.bend_k,
@@ -642,6 +650,8 @@ class FibreSolver:
                 self.grid.apply(self.x, self.v, h)
             if self.cloth is not None:  # cloth over hair (hair/cloth_contact.py), after hair touching hair
                 self.cloth.apply(self.x, self._x_old, self.v, self.mass, self.radius, h)
+        if self.heat is not None:
+            self.heat.shrivel(self)
         self.time += dt
 
     def sleeping(self) -> int:

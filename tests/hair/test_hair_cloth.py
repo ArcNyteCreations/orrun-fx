@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hair H7c: cloth over hair. Fibres stay on their side of a garment and are swept and pressed by it (one way:
-the cloth does not feel the hair yet)."""
+"""Hair H7c: cloth over hair. Fibres stay on their side of a garment and are swept and pressed by it (one way),
+and with a lagged rule hold it up (two way, VBD cloth)."""
 
 import numpy as np
 import pytest
@@ -87,7 +87,7 @@ def _side(mesh: wp.uint64, pts: wp.array(dtype=wp.vec3), tri: wp.array(dtype=wp.
                 out[i] = 2
 
 
-def _hood(contact: bool) -> Engine:
+def _hood(contact: bool, mode: str = "one_way", represents: float = 1.0) -> Engine:
     e = Engine()
     e.create_node("sphere_mesh", "body", {"radius": 0.1, "rows": 24, "columns": 48, "center": [0, 0, 1.0]})
     e.create_node("hair_roots", "roots", {"count": 150, "seed": 1})
@@ -95,7 +95,7 @@ def _hood(contact: bool) -> Engine:
     for a in [("body", "geometry", "roots", "skin"), ("roots", "roots", "groom", "roots"),
               ("body", "geometry", "groom", "skin")]:
         e.connect(*a)
-    e.create_node("hair_object", "mane", {})
+    e.create_node("hair_object", "mane", {"represents": represents})
     e.connect("groom", "fibres", "mane", "fibres")
     e.connect("body", "geometry", "mane", "body")
     e._edit("hair solver", lambda g: e._ensure_solver(g, "hair"))
@@ -107,7 +107,7 @@ def _hood(contact: bool) -> Engine:
     e.scene.garments.append(Garment("hood", [Panel("p", [(-0.3, -0.3), (0.3, -0.3), (0.3, 0.3), (-0.3, 0.3)],
                                                    position=(0, 0, 1.16))], [], resolution=0.015))
     if contact:
-        e.set_coupling("cloth", "hair", "one_way")
+        e.set_coupling("cloth", "hair", mode)
     e._invalidate()
     return e
 
@@ -140,6 +140,17 @@ def test_a_hood_falls_over_long_hair_and_the_hair_stays_under_it():
     e.step(20)
     assert _through(e) < 0.05
     assert e.get_scene_stats()["hair"]["objects"]["mane"]["cloth_pushes"] > 0
+
+
+@pytest.mark.slow
+def test_a_hood_rests_on_the_hair_when_the_hair_pushes_back():
+    """Gate (H7c-2): the same hood, two way, over 150 guides standing for 600 hairs each (a head's ~90k): the
+    hair holds the cloth up instead of being squeezed out under it, so under 1% of the fibre points beside it end
+    up through it (about 2% one way)."""
+    e = _hood(True, "lagged", 600.0)
+    e.step(20)
+    assert _through(e) < 0.01
+    assert np.abs(e.sim.solvers["cloth"].surface()[1]).max() < 5.0  # the cloth settles; nothing is kicked
 
 
 def test_cloth_hands_its_mesh_to_the_hair():

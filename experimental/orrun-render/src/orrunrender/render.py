@@ -112,7 +112,8 @@ def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: 
 def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
           g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
           g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int) -> Hit:
-    """Nearest accepted hit before ``tmax``. With ``leaving`` = 1 (subsurface walks) a surfel only counts
+    """Nearest accepted hit before ``tmax`` (a splat is accepted with probability = its opacity there;
+    ``leaving`` = 2 accepts any splat above PEEL_EPS instead). With ``leaving`` = 1 (subsurface walks) a surfel only counts
     when the ray crosses it from its back to its front, i.e. leaves the shell: a skin of overlapping
     surfels is several discs deep, and a walk must not stop at the next disc behind the one it entered."""
     h = Hit()
@@ -150,11 +151,17 @@ def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
             continue
         if tm[0] > t_min and tm[0] < h.t and tm[1] < CUTOFF_M2:
             alpha = g_op[gi] * wp.exp(-0.5 * tm[1])
-            rs = wp.rand_init(seed, gi)
-            if wp.randf(rs) < alpha:
-                h.t = tm[0]
-                h.kind = 2
-                h.prim = gi
+            if leaving == 2:  # peeling (N3d): the nearest splat that covers anything at all
+                if alpha > PEEL_EPS:
+                    h.t = tm[0]
+                    h.kind = 2
+                    h.prim = gi
+            else:
+                rs = wp.rand_init(seed, gi)
+                if wp.randf(rs) < alpha:
+                    h.t = tm[0]
+                    h.kind = 2
+                    h.prim = gi
     return h
 
 
@@ -635,6 +642,8 @@ SSS_MAX_STEPS = 256
 # render's sRGB over the skin presets (worst error 8% red, 10% green, 18% blue on very dark skin).
 # Spectral renders are the reference: they use the real coefficients at each hero wavelength.
 RATIO_SAMPLES = 4  # N3c: unshadowed light samples per camera hit
+PEEL_LAYERS = 8  # N3d: splats the camera ray composites before it path-traces on
+PEEL_EPS = 1.0e-3  # ... counting only splats that cover more than this
 STILL_CACHE_WEIGHT = 8  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
 SSS_MIN_ALPHA = 0.2
@@ -1110,7 +1119,45 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
             skip = int(-1)
             pdf_bsdf = float(0.0)
             n_prev = wp.vec3(0.0, 0.0, 1.0)
+            peeled = int(0)
+            # N3d splat peeling: the camera ray composites the splats in front, nearest first, each with
+            # its own coverage x its cached light, instead of picking one at random by opacity (the
+            # coverage noise of translucent and soft-edged splats); it stops at the first splat the
+            # cache can't shade (hair, subsurface, Principled), or once less than 1% gets through
+            if wp.static(CACHE):
+                tpk = float(1.0)
+                for _layer in range(PEEL_LAYERS):
+                    hp = trace(mesh, gbvh, o, d, skip, 0, g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 2)
+                    if hp.kind != 2:
+                        break
+                    gp = hp.prim
+                    if g_surfel[gp] == 3 or g_sss[gp] > 0.0 or g_skb[gp][2] > 0.0:
+                        break
+                    if wp.static(MAT):
+                        if g_mat[gp] >= 0:
+                            break
+                    xp = o + hp.t * d
+                    cp = cache_entry(cache, 2, gp, xp, d, hp.normal, verts, tris, g_rt, g_surfel)
+                    if cp < 0:
+                        break
+                    if cache.cnt[cp] < 4.0:
+                        break
+                    tmp = gaussian_t_m2(o, d, g_pos[gp], g_rt[gp], g_inv_s[gp], g_surfel[gp])
+                    ap = wp.min(g_op[gp] * wp.exp(-0.5 * tmp[1]), 1.0)
+                    c = wp.cw_mul(g_albedo[gp], cache.e[cp]) * (tpk * ap / PI)
+                    radiance += c
+                    if wp.static(PASSES):
+                        deposit(c, 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                    tpk = tpk * (1.0 - ap)
+                    o = xp
+                    skip = gp
+                    if tpk < 0.01:
+                        peeled = 1
+                        break
+                beta = beta * tpk
             for bounce in range(max_bounces + 2):
+                if peeled == 1:
+                    break
                 h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
                 ul = sample4(si, stream_seed(pix, seed, 1 + 2 * bounce), dirs)  # light point (dims 0-1, the stratified pair), light pick
                 ub = sample4(si, stream_seed(pix, seed, 2 + 2 * bounce), dirs)  # BSDF direction (2), subsurface choice

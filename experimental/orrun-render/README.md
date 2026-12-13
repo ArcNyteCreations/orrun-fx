@@ -273,6 +273,21 @@ then full paths.
   by 3% (they pick the cache where the paths are noisy, which is also where it is wrong) or never
   let go of the cache.
 
+## What N3d adds: splat peeling at the camera
+
+A camera ray used to pick one splat at random by its opacity, so translucent sheets and the soft edges
+of every splat came out as coverage noise. With the cache, the camera ray now composites the splats in
+front of it, nearest first: each adds its coverage x its cached light, and the ray goes on with the
+light that gets through (up to `PEEL_LAYERS` = 8). It stops at the first splat the cache can't shade
+(hair, subsurface, Principled) and path-traces on from there.
+
+- **CPU, hybrid 96x64:** cached 1-spp FLIP 0.294 -> 0.218 (plain path tracing 0.336). The converged
+  cached image doesn't move (bias -8.0% before and after: that is N3c's own bias on this scene, and
+  a still camera hands over to full paths anyway).
+- **Cornell speckles (measured, not fixed):** they are rare cache-update rays into the 5 mm gap
+  between the two-sided mesh light and the ceiling, whose light is ~6% of the image. Clamping those
+  rays biased the image by 4-6%, so nothing was changed; real lamps (one-sided, hidden) have no gap.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
