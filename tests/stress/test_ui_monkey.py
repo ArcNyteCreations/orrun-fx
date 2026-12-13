@@ -404,6 +404,21 @@ def a_window(r, w):
                           folder=str(Path(tempfile.gettempdir()) / "orrunfx-monkey-wedge"), show=False)
             if r.random() < 0.5:
                 run.cancel()
+    elif op == "prefs":  # Preferences change live (and back)
+        pick = r.choice(["set", "set", "reset"])
+        p = w.prefs
+        if pick == "reset":
+            p.reset_all()
+        else:
+            key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs", "system.device",
+                                                                "theme.colours", "components.home", "save.auto_save")])
+            s = p.setting(key)
+            if s.kind == "bool":
+                p.set(key, not p.get(key))
+            elif s.kind == "choice":
+                p.set(key, r.choice(s.options()))
+            elif s.kind in ("int", "float"):
+                p.set(key, r.uniform(s.lo, min(s.hi, (s.lo or 0) + 10 * (s.step or 1))))
     elif op == "menus":  # Object / Select menu items that act on the scene
         r.choice([w.toggle_selected_hidden, w.show_all, lambda: w.select_step(r.choice([-1, 1])),
                   w.act_select_none.trigger])()

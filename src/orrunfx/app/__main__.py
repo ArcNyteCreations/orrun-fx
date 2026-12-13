@@ -302,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.version:
         print(f"orrun-fx {__version__}")
         return 0
+    prefs = load_prefs()
     from ..components import activate
 
     activate()  # point the solvers at installed and bundled components (ZOZO, Steam Audio...)
@@ -316,10 +317,6 @@ def main(argv: list[str] | None = None) -> int:
 
     from .main_window import MainWindow
 
-    if QApplication.instance() is None:
-        from .gl_viewport import install_default_format
-
-        install_default_format()  # before the app exists: vsync and a depth buffer for every GL window
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("orrun-fx")
     preload_native_libraries()
@@ -335,11 +332,15 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import QSettings
 
     # layouts, shading, recent scenes and the start screen choice are kept between sessions
-    w = MainWindow(settings=QSettings("orrun-fx", "orrun-fx"))
+    qs = QSettings("orrun-fx", "orrun-fx")
+    if not prefs.path.exists():
+        prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
+    w = MainWindow(settings=qs, prefs=prefs)
     from . import errors
+    from .prefs_apply import folder
 
-    errors.install(w)  # every uncaught error: a toast with Details, and the rotating log
-    w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change
+    errors.install(w, folder(prefs, "paths.logs"))  # every uncaught error: a toast with Details, and the rotating log
+    w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change (Preferences > Save & Load)
     if args.scene:
         w.open_path(args.scene)
     else:
@@ -354,7 +355,8 @@ def main(argv: list[str] | None = None) -> int:
     w.show()
     from PySide6.QtCore import QTimer
 
-    QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
+    if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash
+        QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
     start = None
     if not args.scene and not args.components:
         start = w.maybe_show_start_screen()
@@ -363,6 +365,19 @@ def main(argv: list[str] | None = None) -> int:
     elif start is None:
         offer_first_run(w)  # with the start screen up, its "This PC" card offers setup instead of a second window
     return app.exec()
+
+
+def load_prefs():
+    """The user's preferences (app/prefs.py), with what must be set before Qt and numpy start applied."""
+    from .prefs import Preferences, default_path
+    from .prefs_apply import before_app
+
+    prefs = Preferences(default_path())
+    report = prefs.load()
+    for why in report.skipped:
+        print(f"preferences: {why}", file=sys.stderr)
+    before_app(prefs)
+    return prefs
 
 
 def apply_shading(w, spec: str) -> None:

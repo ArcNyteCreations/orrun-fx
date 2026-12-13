@@ -13,6 +13,7 @@ import functools
 import inspect
 import json
 import os
+import shutil
 import threading
 import time
 import zlib
@@ -99,6 +100,15 @@ UNDO_LIMIT = 200
 
 MAX_SCENE_BYTES = 64 * 1024 * 1024
 AUTOSAVE_SIM_SECONDS = 5.0
+
+
+def _rotate_versions(p: Path, keep: int) -> None:
+    """scene.orrun -> scene.orrun1 -> scene.orrun2 ... (Blender's Save Versions), keeping ``keep`` copies."""
+    for i in range(keep, 1, -1):
+        older = p.with_name(f"{p.name}{i - 1}")
+        if older.exists():
+            os.replace(older, p.with_name(f"{p.name}{i}"))
+    shutil.copy2(p, p.with_name(f"{p.name}1"))
 
 
 class CommandError(ValueError):
@@ -278,6 +288,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._valid: set = set()  # objects already validated (see validate.validate_scene)
         self.autosave_path: Path | None = None
         self._autosaved_at = 0.0
+        self.autosave_seconds = AUTOSAVE_SIM_SECONDS  # while simulating, at most this often (Preferences)
+        self.undo_limit = UNDO_LIMIT  # steps Undo keeps (Preferences > System)
+        self.undo_memory = 0  # bytes the undo history may use, 0 = no limit
+        self.save_versions = 0  # older copies save_scene keeps (scene.orrun1, .orrun2...), Preferences
         # who is changing the scene: "" for the artist, "Agent" while the app runs an agent's command, so
         # the shared undo history says which steps an agent made ("Agent: set density")
         self.actor = ""
@@ -288,8 +302,28 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
     def _checkpoint(self, label: str) -> None:
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
                            self._before if self._before is not None else _freeze(self.scene)))
-        del self._undo[:-UNDO_LIMIT]
+        self._trim_undo()
         self._redo.clear()
+
+    def _trim_undo(self) -> None:
+        """Keep the newest undo_limit steps, and no more than undo_memory bytes of them (the newest step always
+        stays, however big)."""
+        del self._undo[:-max(1, self.undo_limit)]
+        if self.undo_memory > 0:
+            total = sum(len(d) for _, d in self._undo)
+            while len(self._undo) > 1 and total > self.undo_memory:
+                total -= len(self._undo.pop(0)[1])
+
+    def set_undo_limits(self, steps: int | None = None, memory_mb: float | None = None) -> dict:
+        """How far Undo reaches: ``steps`` (1..10000) and ``memory_mb`` (0 = no limit). Trims at once."""
+        if steps is not None:
+            self.undo_limit = _check(V.check_int, steps, "steps", 1, 10_000)
+        if memory_mb is not None:
+            if isinstance(memory_mb, bool) or not isinstance(memory_mb, (int, float)) or not 0 <= memory_mb <= 2**20:
+                raise CommandError("memory_mb must be a number from 0 to 1048576")
+            self.undo_memory = int(memory_mb * 2**20)
+        self._trim_undo()
+        return {"undo_steps": self.undo_limit, "undo_memory_mb": self.undo_memory / 2**20, "held": len(self._undo)}
 
     # -- the node graph ---------------------------------------------------------------
     def _adopt(self, scene: Scene) -> None:
@@ -326,7 +360,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             raise CommandError(str(e)) from None
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
                            self._before if self._before is not None else _freeze(self.scene)))
-        del self._undo[:-UNDO_LIMIT]
+        self._trim_undo()
         self._redo.clear()
         # Publish a new scene object instead of changing the old one in place: the UI thread may be
         # drawing the old one right now, and must never see it half changed.
@@ -1712,6 +1746,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         """Save the scene as JSON. The write is atomic: a crash mid-save keeps the old file."""
         p = _path(path)
         try:
+            if self.save_versions > 0 and p.exists():
+                _rotate_versions(p, self.save_versions)
             self.scene.save(p)
         except OSError as e:
             raise CommandError(f"could not save {p}: {e.strerror or e}") from None
@@ -1765,7 +1801,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             if self.recorder:
                 self.recorder.record(sim)
             progress.report(_ + 1, frames, f"frame {sim.frame}")
-            if self.autosave_path is not None and time.monotonic() - self._autosaved_at > AUTOSAVE_SIM_SECONDS:
+            if self.autosave_path is not None and time.monotonic() - self._autosaved_at > self.autosave_seconds:
                 self._write_autosave()
         return self.get_scene_stats()
 

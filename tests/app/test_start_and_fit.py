@@ -105,7 +105,7 @@ def test_show_at_startup_can_be_turned_off(app, tmp_path):
         assert w.maybe_show_start_screen() is not None
         w.start_screen.show_at_start.setChecked(False)
         w.start_screen.close_screen()
-        assert s.value("start/show") == "false"
+        assert w.prefs.get("interface.start_screen") is False  # Preferences > Interface > Show Start Screen
         assert w.maybe_show_start_screen() is None
         assert w.act_start_screen.text() == "Start Screen"  # Help menu still opens it
     finally:
