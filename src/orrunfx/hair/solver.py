@@ -630,9 +630,10 @@ class FibreSolver:
                 wp.vec3(*self._body_old[0]), wp.quat(*self._body_old[1]), float(p.gap), float(p.friction),
                 self._wind_pt, int(field is not None), self._air_k0, float(p.air), AIR_VISCOSITY, self._vane,
                 self._rest_vn,
-                # no sleep with hair contact (a neighbour can push a sleeper) or a gas wind field (it changes per
-                # point; waking on it is later work)
-                int(p.sleep and self.grid is None and field is None), self.asleep, self.quiet, self._slept_pos,
+                # no sleep with hair contact (a neighbour can push a sleeper), cloth over the hair (a moving
+                # garment must wake what it touches) or a gas wind field (it changes per point; waking on it later)
+                int(p.sleep and self.grid is None and field is None and getattr(self, "cloth", None) is None),
+                self.asleep, self.quiet, self._slept_pos,
                 self._slept_rot, float(p.sleep_speed), float(p.quiet_time), int(wake_world or body_moved)])
             wake_world = 0
             self._body_old = (self.body_pos.copy(), self.body_rot.copy())

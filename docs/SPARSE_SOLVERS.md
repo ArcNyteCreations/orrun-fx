@@ -90,7 +90,7 @@ Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
 Sleep is per fibre, inside the one-thread-per-fibre kernel: a fibre whose points have all moved slower
 than 1 mm/s for 0.5 s stops and returns at once on later substeps. It wakes when its root moves or turns,
 when the body moves, or when gravity, the wind or the air drag changes. Nothing sleeps with hair-hair contact on (a
-neighbour can push a sleeper through the grid) or with a gas wind field driving the fibres (it changes per
+neighbour can push a sleeper through the grid), with cloth over the hair, or with a gas wind field driving the fibres (it changes per
 point; waking on it is later work, as are sleeping clumps).
 
 Gate (CPU, 20k resting guides): 387 ms a frame before, 1.2 ms asleep. Results match exactly until the
