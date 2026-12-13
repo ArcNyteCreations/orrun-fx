@@ -45,7 +45,7 @@ the 4090 gate runs listed in each PR.
 | Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Two-level index (VDB-style 16³-tile blocks), dilation over active coordinates only, upload only when the tile set changes | done |
 | SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical) | done |
 | SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
-| Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | Cloth PR |
+| Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | done |
 | Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
 | Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Solver sleeps once every sheet is still; wakes when a collider comes near | done |
 | Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | Hair PR |
@@ -72,6 +72,17 @@ any collider moving faster than 1 mm/s will reach the sheets' bounds within two 
 fold within 20 %).
 
 Gate (CPU, 8 welded plates at 3 cm, still): 4,363 ms a frame before, 0.1 ms asleep.
+
+## Cloth (VBD) sleeping
+
+`solvers/cloth_vbd.py`. Each garment, strap or curtain whose particles have all moved slower than 2 mm/s for
+0.5 s sleeps together with every piece whose bounds touch it (one island): its particles lose
+`ParticleFlags.ACTIVE`, which VBD treats as fixed, and their velocity is zeroed. A gas field in the scene or
+moving hardware of its own keeps a piece awake. Any collider that will reach the cloth within two frames
+(`moving_near`) wakes everything before the contact. When every piece sleeps and there is no hardware, the
+step returns after driving the mirrors, and `reaction_forces` gives the last result.
+
+Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
 
 ## Rigid sleeping
 
