@@ -343,6 +343,7 @@ class MainWindow(QMainWindow):
         self.pending = 0  # commands sent to the worker and not yet answered
         self._work = ("Working", time.monotonic())  # the running job's name and start, for the status
         self._frame_after: str | None = None  # an added object to bring into view once it lands
+        self._warm = False  # no solver built yet this session (the first one compiles its kernels)
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
@@ -1938,7 +1939,11 @@ class MainWindow(QMainWindow):
         """The running job by name, with its seconds once it takes a while (a first solver use compiles)."""
         word, t0 = getattr(self, "_work", ("Working", time.monotonic()))
         s = time.monotonic() - t0
-        return f"{word}… {int(s)} s" if s >= 3 else f"{word}…"
+        if s < 3:
+            return f"{word}…"
+        if s >= 5 and not self._warm:  # nothing has finished yet: the solvers are compiling
+            return f"{word}… {int(s)} s · first use compiles the solver, once"
+        return f"{word}… {int(s)} s"
 
     def send(self, command: str, /, *, origin: str = "UI", **args) -> None:
         """Queue a command for the worker. origin labels the Activity log (UI or agent);
@@ -3057,6 +3062,8 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if name in ("create_object", "create_pyro"):
+            self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
@@ -4476,6 +4483,9 @@ class MainWindow(QMainWindow):
             if w is not None:
                 w.hide()
         self.stage.show(True)
+        self.palette.set_glass(self.stage.backdrop)  # Ctrl+K: the same frosted glass as every Stage pane
+        if self.palette not in self.stage.backdrop.panels:
+            self.stage.backdrop.panels.append(self.palette)
         if hasattr(self, "shelf"):  # quiet at rest: the verb's shelf moves into the left drawer in a later phase
             self.shelf.hide()
         self._stage_apply()
@@ -4484,6 +4494,7 @@ class MainWindow(QMainWindow):
         self._update_undo_buttons()
 
     def _leave_stage(self) -> None:
+        self.palette.set_glass(None)
         if self.stage is not None:
             self.stage.show(False)
         self._stage_timer.stop()
@@ -4561,6 +4572,8 @@ class MainWindow(QMainWindow):
     def _fill_stage_menu(self) -> None:
         m = self.stage_menu
         m.clear()
+        m.addMenu(self.presets_menu)  # templates one level up: the first thing a new shot needs
+        m.addSeparator()
         for b in self.top_menus:
             m.addMenu(b.menu())
         ws = m.addMenu("Workspace")

@@ -347,3 +347,21 @@ def test_first_box_in_open_space_is_seen(stage, app):
     assert box.half_extents[0] >= 0.2, "a box in open space is big enough to see"
     cam = w.viewport.camera
     assert cam.distance < 3.0 and abs(cam.target[2] - box.position[2]) < 0.05, "the view comes to the new box"
+
+
+def test_round4_fixes(stage, app):
+    """Judge round 4: Ctrl+K is Stage glass, templates sit at the top of the ☰ menu, the unfolded rail says
+    "fewer" without "soon", Stage type is a step up, and the graph drawer lets the shot through."""
+    w = stage
+    st = w.stage
+    assert w.palette.backdrop is st.backdrop and w.palette in st.backdrop.panels
+    w.stage_menu.aboutToShow.emit()
+    assert w.stage_menu.actions()[0].menu() is w.presets_menu
+    st.more_btn.click()
+    assert st.more_btn.text() == "fewer" and st.more_btn.hint == ""
+    st.more_btn.click()
+    assert st.more_btn.hint == "soon"
+    assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 13
+    assert st.drawers["Graph"].adapt is False and st.drawers["Lens"].adapt is True
+    w.set_layout("classic")
+    assert w.palette.backdrop is None

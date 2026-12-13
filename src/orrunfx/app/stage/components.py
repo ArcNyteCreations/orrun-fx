@@ -61,6 +61,7 @@ class GlassFrame(QFrame):
         self.trim = trim  # the cyan bracket on the cut corner
         self.focused = False
         self.backdrop = None  # glass.Backdrop: the blurred shot behind this panel
+        self.adapt = True  # thicken the frost where the shot is bright, so labels on the glass stay readable
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
 
@@ -73,7 +74,7 @@ class GlassFrame(QFrame):
         p = QPainter(self)
         behind = self.backdrop.region(self) if self.backdrop is not None else None
         paint_glass(
-            p, QRectF(self.rect()), self.tier, self.focused, self.cut, self.trim, behind
+            p, QRectF(self.rect()), self.tier, self.focused, self.cut, self.trim, behind, self.adapt
         )
         p.end()
 

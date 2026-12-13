@@ -206,7 +206,7 @@ class Backdrop(QObject):
             QTimer.singleShot(0, self.source.update)
         if self.image is None or not self.enabled:
             return None
-        top = panel.mapTo(self.source, QPoint(0, 0)) if self.source.isAncestorOf(panel) else panel.pos()
+        top = self.source.mapFromGlobal(panel.mapToGlobal(QPoint(0, 0)))  # any panel, child of the shot or not
         sx = self.image.width() / max(1, self.source.width())
         sy = self.image.height() / max(1, self.source.height())
         return self.image, QRectF(top.x() * sx, top.y() * sy, panel.width() * sx, panel.height() * sy)
@@ -249,6 +249,7 @@ def paint_glass(
     cut: float | None = None,
     trim: bool = False,
     behind: tuple[QImage, QRectF] | None = None,
+    adapt: bool = True,
 ) -> QPainterPath:
     """Paint one frost panel into rect and return its outline (for clipping its contents).
 
@@ -267,7 +268,8 @@ def paint_glass(
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         p.drawImage(QRectF(rect), img, src)
         tint = colour(TOKENS[FROST[tier]])
-        tint.setAlphaF(frost_alpha(img, src, tint))  # thin over a dark shot, thicker where the shot is bright
+        if adapt:  # thin over a dark shot, thicker where the shot is bright (labels keep 4.5:1)
+            tint.setAlphaF(frost_alpha(img, src, tint))
         p.fillPath(path, tint)
     else:
         p.fillPath(path, colour(TOKENS[TINTS[tier]]))

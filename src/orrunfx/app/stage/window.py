@@ -320,6 +320,7 @@ class StageChrome(QObject):
             name: Drawer(name, side, host, lambda n=name: self.on_drawer(n))
             for name, (side, _tip) in DRAWERS.items()
         }
+        self.drawers["Graph"].adapt = False  # nodes carry their own solid bodies: the shot shows through fully
         self.animate = True  # drawers slide on open and close (off: Reduce motion, tests that need geometry now)
         self.parts = (self.rail, self.pill, self.chip, self.status)
         # real frost: every pane shows the blurred shot behind it (refreshed when the viewport draws)
@@ -398,6 +399,8 @@ class StageChrome(QObject):
         """Unfold (or fold) the verbs that are still being built."""
         self.more_btn.setChecked(on)
         self.more_btn.setText("fewer" if on else f"{sum(not b.ready for b in self.verb_buttons.values())} more")
+        self.more_btn.hint = "" if on else "soon"
+        self.more_btn.update()
         for b in self.verb_buttons.values():
             if not b.ready:
                 b.setVisible(on)

@@ -176,6 +176,8 @@ THEMES: dict[str, dict] = {
         "node.back": "#070b10", "node.canvas": "rgba(5, 8, 12, 0.24)", "node.grid": "#151d26", "node.body": "#111821",
         # shape: chamfers, no rounded corners
         "radius": 0, "radius.area": 0,
+        # type: one step up from Classic; glass and small caps need it (judges, round 4)
+        "size.xs": 12, "size.sm": 13,
     },
 }
 THEME = {"name": "classic"}
@@ -228,8 +230,8 @@ QMenu {{ background: {t["glass.menu"]}; border: 1px solid {t["border.glass"]}; b
 QMenu::item {{ padding: 5px 24px 5px 10px; border-radius: 0; border-left: 2px solid transparent; }}
 QMenu::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]}; border-left: 2px solid {t["accent"]}; }}
 QMenu::tearoff {{ height: 5px; margin: 0 8px 3px 8px; border-top: 1px dashed {t["border.glass"]}; }}
-QFrame#palettePopup {{ background: {t["glass.menu"]}; border: 1px solid {t["border.glass"]};
-    border-top: 1px solid {t["steel.hi"]}; border-radius: 0; }}
+QFrame#palettePopup {{ background: transparent; border: none; }}
+QFrame#palettePopup QLineEdit {{ background: {t["bg.input"]}; }}
 QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]};
     border-left: 2px solid {t["accent"]}; }}
 QToolTip {{ border: 1px solid {t["border.glass"]}; }}

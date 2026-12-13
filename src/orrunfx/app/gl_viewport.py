@@ -485,8 +485,13 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         import time
 
         now = time.monotonic()
-        if now - getattr(self, "_backdrop_t", 0.0) < 0.12:
-            self._backdrop_missed = True
+        wait = 0.12 - (now - getattr(self, "_backdrop_t", 0.0))
+        if wait > 0:  # too soon after the last copy: come back once, so the glass never keeps a stale frame
+            if not getattr(self, "_backdrop_missed", False):
+                self._backdrop_missed = True
+                from PySide6.QtCore import QTimer
+
+                QTimer.singleShot(int(wait * 1000) + 10, self.update)
             return
         self._backdrop_t, self._backdrop_missed = now, False
         try:
@@ -504,6 +509,9 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbo.handle())
                 GL.glBlitFramebuffer(0, 0, *src_size, 0, 0, *size, GL.GL_COLOR_BUFFER_BIT, filt)
                 src, src_size = fbo.handle(), size
+            # toImage reads through GL_READ_FRAMEBUFFER: bind the small target for both, or it reads a corner
+            # of the middle one (a magnified, stale-looking crop: why the frost showed almost nothing)
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbos[-1].handle())
             img = fbos[-1].toImage()
         except Exception:  # noqa: BLE001 - no blits on this GL: the glass keeps its static frost
             self.backdrop_sink = None

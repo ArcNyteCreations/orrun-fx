@@ -412,6 +412,7 @@ QPushButton#startItem, QPushButton#startPrimary {{
 QPushButton#startItem:hover {{ background: {hover}; }}
 QPushButton#startPrimary {{ background: {accent}; color: {hi}; }}
 QPushButton#startPrimary:hover {{ background: {accent_hover}; }}
+QPushButton#startPrimary:!focus {{ background: transparent; border: 1px solid {accent}; }}
 QToolButton#recentTile {{ border: 1px solid {border}; border-radius: 6px; padding: 4px; background: {panel}; }}
 QToolButton#recentTile:hover {{ border-color: {accent}; }}
 QPushButton#chip {{ padding: 6px 12px; border-radius: 14px; background: {raised}; border: none; }}
