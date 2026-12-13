@@ -149,6 +149,11 @@ class Simulation:
         # host after every atomic launch, which a graph cannot hold, so those step directly.
         graphs = not (self.device.startswith("cuda") and scene.settings.repeatable)
         self.scheduler = Scheduler(solvers, self.coupler, scene.settings.fps, sync_steps, graphs=graphs)
+        from .activity import Activity
+
+        # repeatable runs (film frames) never depend on where someone looked: views are ignored there
+        self.activity = Activity(solvers, enabled=not scene.settings.repeatable)
+        self.scheduler.activity = self.activity
 
     @property
     def frame(self) -> int:
@@ -162,6 +167,13 @@ class Simulation:
         with wp.ScopedDevice(self.device):
             for _ in range(frames):
                 self.scheduler.step_frame()
+
+    def set_views(self, view_projs, lookahead: float | None = None, always=()) -> bool:
+        """Simulate only where it matters to these views (4x4 view-projection matrices, OpenGL clip space):
+        busy regions that are out of view and cannot reach the view within ``lookahead`` seconds freeze until
+        they can (docs/SPARSE_SOLVERS.md). ``always`` names solvers never frozen. An empty list runs
+        everything again. Ignored in repeatable runs; returns whether the views take effect."""
+        return self.activity.set_views(view_projs, lookahead, always)
 
     def close(self) -> None:
         """Release solver resources held outside Python (e.g. a ZOZO solver process)."""
@@ -182,7 +194,8 @@ class Simulation:
         return out
 
     def stats(self) -> dict:
-        out = {"frame": self.frame, "time": self.time, "device": self.device, "frame_graph": self.scheduler.graphs}
+        out = {"frame": self.frame, "time": self.time, "device": self.device, "frame_graph": self.scheduler.graphs,
+               "activity": self.activity.stats()}
         for name, s in self.solvers.items():
             out[name] = s.stats()
         return out

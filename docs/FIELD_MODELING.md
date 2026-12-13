@@ -150,9 +150,28 @@ Fields can change during a shot in ways polygons cannot. Two rules keep memory s
 
 Order: FS1 and FS2 come right after F3 (they need its materials), the rest after F4.
 
+**FS1a (built):** the Field Damage node keeps a list of timed edits (JSON on the node, a few numbers each):
+`cut` (a round-ended tube along points: bullet holes, gouges, blade, chisel and carving strokes), `dent` (the
+surface pushed in along a direction by a depth over a radius, exactly that deep at its centre, with a 15%
+raised lip that tapers to nothing at 1.6 radii) and `scorch` (a mark of strength 0 to 1; meshes carry it as
+the `scorch` face attribute). Each edit appears from its frame on, so a shot plays it back; meshes are made
+once per damage state. Tools: `field_shoot` (sphere traces to the surface: straight through the first wall, or
+a blind hole with a round bottom), `field_cut`, `field_dent` (snaps onto the surface), `field_scorch`,
+`field_damage_list`, `field_damage_remove`; each is one undo step. In the character core's recipe these are a
+`damage` node: cuts are split into pieces four radii long on a sparse grid (sorted cell keys, memory follows the
+number of cuts) and are exact within the thickest cut's radius of a cut (a lower bound beyond, which keeps the
+sign right and never claims more room than there is); dents move the points read from the child, and the
+field's Lipschitz bound is measured from the dents' stretch. A hole's wall keeps the part's own material.
+Gate (tests/core/test_field_damage.py, run alone as a speed test): 1,000 9 mm holes and 50 dents on a 1 m
+plate 2 cm thick re-mesh at 256 cells in 2.7 s on a 4-core container, the damage costs under 1 MB, and holes
+clear of other holes and dents are within 0.31 cell of the bullet's size (9 mm holes are 2.2 cells across;
+under two cells dual contouring cannot hold a hole). Still to come in FS1b: the rigid, destruction and metal
+solvers writing dents, holes and scorch from their impacts and fire; splats (F5) and field colliders (FS4) see
+damage when they land, since both read the same field.
+
 | Phase | What | Gate |
 | --- | --- | --- |
-| **FS1 Lasting damage** | Impacts from the rigid, destruction and metal solvers, and tools (bullet, blade, chisel, torch), write timed edits into the part's field: holes and gouges subtract, dents push in with a raised lip, scorch and soot go on a surface layer, carving follows a stroke. Every later frame, mesh, splat and collider sees the damage; edits are listed per part and can be removed. | 1,000 bullet holes and 50 dents on a hull plate: under 50 MB extra; re-meshing a damaged hull at 256 cells under 3 s; holes are exactly the bullet's size within 0.5 cell; mesh, splats and collider agree on every hole. |
+| **FS1 Lasting damage** (FS1a built) | Impacts from the rigid, destruction and metal solvers, and tools (bullet, blade, chisel, torch), write timed edits into the part's field: holes and gouges subtract, dents push in with a raised lip, scorch and soot go on a surface layer, carving follows a stroke. Every later frame, mesh, splat and collider sees the damage; edits are listed per part and can be removed. | 1,000 bullet holes and 50 dents on a hull plate: under 50 MB extra; re-meshing a damaged hull at 256 cells under 3 s; holes are exactly the bullet's size within 0.5 cell; mesh, splats and collider agree on every hole. |
 | **FS2 Melting and erosion** | Heat from the smoke and fire solver (or a torch), acid or flowing water removes material through the thin correction band at a rate set by the part's material (melting point, latent heat, hardness). Melted metal becomes liquid particles in the fluid solver with the same mass; eroded stone becomes sediment or dust. | A steel bar under a torch melts and drips: solid mass lost equals liquid mass made within 2%; the band stays under 300 MB at 2 mm cells for a 1 m bar; a sandstone cliff under a water jet wears into a groove that follows the jet, under the same memory limit. |
 | **FS3 Morphing and fusing** | Two hot parts that touch weld into one by a smooth union whose radius grows with temperature and time; a melted part re-solidifies where it cools; freezing liquid becomes an ice field that follows the surface it coats; any two fields can morph over time with volume kept. | Two hot plates weld into one closed solid (one piece, no gap) with a fillet matching the weld temperature; ice coating a statue follows its surface within one cell; a morph keeps volume within 1%. |
 | **FS4 Fields as colliders** | Liquid, smoke, cloth and rigid solvers ask the field for distance and normal directly, on the GPU, with no mesh in between; colliders update instantly when the field changes (damage, melting). | Liquid, smoke and cloth against a 200-cutter part with no mesh: no particle or cloth vertex inside the part by more than half its collision thickness; at least as fast as the mesh collider it replaces; a hole cut mid-shot lets liquid through on the next frame. |

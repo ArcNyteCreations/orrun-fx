@@ -92,6 +92,34 @@ def _clear(a: wp.array[wp.int32]):
     a[wp.tid()] = 0
 
 
+def island_labels(solver, extra=()) -> np.ndarray:
+    """Island of every body (connected components): bodies touching now, unbroken glue bonds, plus the
+    ``extra`` (m, 2) body pairs given. Host side, once a frame."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    s = solver
+    n = s.model.body_count
+    pairs = [np.asarray(e, np.int64).reshape(-1, 2) for e in extra]
+    c = s.contacts
+    k = int(c.rigid_contact_count.numpy()[0])
+    if k:
+        sb = s.model.shape_body.numpy()
+        s0, s1 = c.rigid_contact_shape0.numpy()[:k], c.rigid_contact_shape1.numpy()[:k]
+        ok = (s0 >= 0) & (s1 >= 0)
+        a, b = sb[s0[ok]], sb[s1[ok]]
+        ok = (a >= 0) & (b >= 0)
+        pairs.append(np.stack([a[ok], b[ok]], 1))
+    if s.glue is not None:
+        ga, gb = s.glue.body_a.numpy(), s.glue.body_b.numpy()
+        ok = (ga >= 0) & (gb >= 0) & ~s.glue.broken_mask()
+        pairs.append(np.stack([ga[ok], gb[ok]], 1))
+    pairs.append(np.stack([np.arange(n), np.arange(n)], 1))
+    e = np.concatenate(pairs).astype(np.int64)
+    graph = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n))
+    return connected_components(graph, directed=False)[1]
+
+
 class RigidSleep:
     """Island sleeping for one ``NewtonRigidSolver``; see the module notes."""
 
@@ -171,33 +199,16 @@ class RigidSleep:
             still &= np.linalg.norm(x - self._last_x, axis=1) < self.linear * frame_dt
         self._last_x = x
         quiet = np.where(asleep, quiet, np.where(still, quiet + frame_dt, 0.0))
+        frozen = s.frozen_mask()  # held off screen (core/activity.py): not still, just not stepped
+        quiet[frozen] = 0.0
         # islands: touching bodies, unbroken bonds, joints, and what already sleeps together
-        pairs = [self._joint_pairs, np.stack([np.arange(n), island], 1)]
-        c = s.contacts
-        k = int(c.rigid_contact_count.numpy()[0])
-        if k:
-            sb = s.model.shape_body.numpy()
-            s0, s1 = c.rigid_contact_shape0.numpy()[:k], c.rigid_contact_shape1.numpy()[:k]
-            ok = (s0 >= 0) & (s1 >= 0)
-            a, b = sb[s0[ok]], sb[s1[ok]]
-            ok = (a >= 0) & (b >= 0)
-            pairs.append(np.stack([a[ok], b[ok]], 1))
-        if s.glue is not None:
-            ga, gb = s.glue.body_a.numpy(), s.glue.body_b.numpy()
-            ok = (ga >= 0) & (gb >= 0) & ~s.glue.broken_mask()
-            pairs.append(np.stack([ga[ok], gb[ok]], 1))
-        from scipy.sparse import coo_matrix
-        from scipy.sparse.csgraph import connected_components
-
-        e = np.concatenate(pairs).astype(np.int64)
-        graph = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n))
-        _, label = connected_components(graph, directed=False)
+        label = island_labels(s, [self._joint_pairs, np.stack([np.arange(n), island], 1)])
         ready = quiet >= self.quiet_time
         ready_island = np.ones(label.max() + 1, bool)
         np.logical_and.at(ready_island, label, ready | asleep)
         any_awake = np.zeros(label.max() + 1, bool)
         np.logical_or.at(any_awake, label, ~asleep)
-        sleep_now = ready_island[label] & any_awake[label]
+        sleep_now = ready_island[label] & any_awake[label] & ~frozen
         # one representative per island: its lowest body index
         rep = np.full(label.max() + 1, n, np.int64)
         np.minimum.at(rep, label, np.arange(n))

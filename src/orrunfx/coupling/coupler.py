@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from enum import Enum
 
 import warp as wp
 
 from .interfaces import ColliderConsumer, ColliderProvider, ForceBatch, ForceEmitter, ForceReceiver
+
+log = logging.getLogger(__name__)
 
 
 @wp.kernel
@@ -52,20 +55,29 @@ class CouplingRule:
         return cls(d["source"], d["target"], CouplingMode(d.get("mode", "lagged")))
 
 
+def _surface_rule(r: CouplingRule, src, dst) -> bool:
+    """A cloth-like source handing its mesh surface to a target that keeps clear of it (hair under a hood):
+    one_way, or lagged when the target's pushes go back to the cloth as forces."""
+    return r.mode in (CouplingMode.ONE_WAY, CouplingMode.LAGGED) and hasattr(src, "surface") and hasattr(dst, "set_surface")
+
+
 class Coupler:
     def __init__(self, solvers: dict, rules: list[CouplingRule]):
         self.solvers = solvers
         self.rules = list(rules)
         self._sums: dict[str, ForceBatch] = {}  # per-source sum buffers, reused every sync step
+        self._one_way: set[CouplingRule] = set()  # two-way surface rules the source could not take forces for
         for r in self.rules:
             if r.mode is CouplingMode.STRONG:
                 raise NotImplementedError("strong two-way coupling is planned for a later phase")
             src, dst = self._get(r.source), self._get(r.target)
             if r.mode is CouplingMode.FIELD:
-                if not hasattr(src, "velocity_field") or not hasattr(dst, "set_velocity_field"):
+                gas = hasattr(src, "velocity_field") and hasattr(dst, "set_velocity_field")
+                liquid = hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field")
+                if not (gas or liquid):
                     raise TypeError(f"{r.source} -> {r.target}: no velocity field to share")
                 continue
-            if r.mode is CouplingMode.ONE_WAY and hasattr(src, "surface") and hasattr(dst, "set_surface"):
+            if _surface_rule(r, src, dst):
                 continue  # a mesh surface (cloth garments) the target keeps clear of (hair under a hood)
             if not isinstance(src, ColliderProvider) or not isinstance(dst, ColliderConsumer):
                 raise TypeError(f"{r.source} -> {r.target}: solvers do not support collider exchange")
@@ -73,6 +85,19 @@ class Coupler:
                 isinstance(dst, ForceEmitter) and isinstance(src, ForceReceiver)
             ):
                 raise TypeError(f"{r.source} <-> {r.target}: solvers do not support force exchange")
+
+    def _push_back(self, r: CouplingRule, src, dst) -> None:
+        """A surface rule made two-way: what the target pressed on the surface goes back to the source as forces
+        on its points, felt from the next sync step on. A source that cannot take them (ZOZO cloth) keeps the
+        rule one way, with a warning once."""
+        if r in self._one_way or not hasattr(dst, "surface_forces") or not hasattr(src, "set_surface_forces"):
+            return
+        forces = dst.surface_forces(r.source)
+        try:
+            src.set_surface_forces(r.target, forces)
+        except NotImplementedError as e:
+            self._one_way.add(r)
+            log.warning("%s <-> %s stays one way: %s", r.source, r.target, e)
 
     def _get(self, name: str):
         try:
@@ -84,12 +109,18 @@ class Coupler:
         """Before the substeps: each target gets the latest colliders of its sources."""
         for r in self.rules:
             if r.mode is CouplingMode.FIELD:
-                field = self.solvers[r.source].velocity_field()
+                src, dst = self.solvers[r.source], self.solvers[r.target]
+                if hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field"):
+                    liquid = src.liquid_field()  # water the target gets wet in (hair)
+                    if liquid is not None:
+                        dst.set_liquid_field(r.source, liquid)
+                    continue
+                field = src.velocity_field()
                 if field is not None:
-                    self.solvers[r.target].set_velocity_field(r.source, field)
+                    dst.set_velocity_field(r.source, field)
                 continue
             src, dst = self.solvers[r.source], self.solvers[r.target]
-            if r.mode is CouplingMode.ONE_WAY and hasattr(src, "surface") and hasattr(dst, "set_surface"):
+            if _surface_rule(r, src, dst):
                 dst.set_surface(r.source, src.surface())
                 continue
             cols = self.solvers[r.source].colliders()
@@ -104,6 +135,10 @@ class Coupler:
         """
         per_source: dict[str, list] = {}
         for r in self.rules:
+            src, dst = self.solvers[r.source], self.solvers[r.target]
+            if r.mode is CouplingMode.LAGGED and _surface_rule(r, src, dst):
+                self._push_back(r, src, dst)
+                continue
             if r.mode is CouplingMode.LAGGED:
                 batch = self.solvers[r.target].reaction_forces(r.source)
                 if batch is not None:

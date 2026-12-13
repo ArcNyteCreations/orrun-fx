@@ -115,6 +115,8 @@ class GasDomainSolver:
         self.frame = 0
         self.steps_last_frame = 0
         self._steps_this_frame = 0
+        self.frozen = False  # dormant off screen (core/activity.py): steps are skipped, state kept
+        self.frozen_steps = 0
         self.gas.sources = self._sources(0)
         self._plan_frame()
 
@@ -147,7 +149,10 @@ class GasDomainSolver:
         self._calls += 1
         self._acc += dt
         self._dt = dt
-        if self._calls % self._every == 0:
+        if self._calls % self._every == 0 and self.frozen:
+            self._acc = 0.0
+            self.frozen_steps += 1
+        elif self._calls % self._every == 0:
             self._ride()
             self.gas.step(self._acc)
             self._acc = 0.0
@@ -160,6 +165,30 @@ class GasDomainSolver:
             self._steps_this_frame = 0
             self.gas.sources = self._sources(self.frame)
             self._plan_frame()
+
+    # -- activity regions (core/activity.py) ------------------------------------------------------------
+    def regions(self):
+        """The smoke's box and its fastest flow, plus active sources (fire about to start). One region: a
+        domain is one pressure solve, so it runs or freezes whole."""
+        from ..core.activity import Regions
+
+        g = self.gas.grid
+        boxes = []
+        if g.n_active:
+            t = g.active_tiles()
+            boxes.append((g.origin + t.min(0) * 8 * g.dx, g.origin + (t.max(0) + 1) * 8 * g.dx))
+        for src in self.gas.sources:
+            if src.active:
+                boxes.append(src.bounds())
+        if not boxes:
+            return Regions.empty()
+        lo = np.min([np.asarray(b[0], float) for b in boxes], axis=0)
+        hi = np.max([np.asarray(b[1], float) for b in boxes], axis=0)
+        speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
+        return Regions(lo[None], hi[None], np.array([speed]))
+
+    def set_relevance(self, levels) -> None:
+        self.frozen = levels is not None and len(levels) > 0 and int(levels[0]) == 0
 
     # -- coupling ----------------------------------------------------------------
     def set_colliders(self, source: str, colliders: BoxColliders) -> None:
@@ -216,7 +245,8 @@ class GasDomainSolver:
 
     def velocity_field(self) -> GasField | None:
         g = self.gas.grid
-        return GasField(g.view, g["u"], g["v"], g["w"])
+        temp = g["temperature"] if "temperature" in self.gas.channels else None
+        return GasField(g.view, g["u"], g["v"], g["w"], temp)
 
     def graph_safe(self) -> bool:
         return False  # tiles wake and sleep between steps (host bookkeeping)
@@ -229,6 +259,8 @@ class GasDomainSolver:
             "active_tiles": g.n_active,
             "active_voxels": g.voxels,
             "steps_last_frame": self.steps_last_frame,
+            "frozen": self.frozen,
+            "frozen_steps": self.frozen_steps,
             "pressure_iterations": last.get("pressure_iterations", 0),
             "smoke": self.gas.total("density"),
             **({"fuel": self.gas.total("fuel"), "flame": self.gas.total("flame"),

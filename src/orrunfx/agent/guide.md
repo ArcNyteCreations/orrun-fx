@@ -409,6 +409,23 @@ instead: `field_to_hardware(node="clasp", name="clasp_hw", attach="back")` place
 its cloth material and returns each triangle's look and a light collision copy; `field_to_hardware()` lists
 the field nodes. Give it enough `resolution` that thin parts span two cells (it warns when they don't).
 
+Damage that lasts (bullet holes, blade cuts, dents, scorch) goes on a Field Damage node wired after the part,
+from a frame on, so the shot plays it back and every mesh made later shows it:
+
+```
+create_node(type="field_box", name="plate", params={"size": [1.0, 0.02, 1.0]})
+create_node(type="field_damage", name="hits")
+connect(source="plate", output="field", target="hits", input="field")
+field_shoot(node="hits", origin=[0.1, 1.0, 0.2], direction=[0, -1, 0], calibre=0.009, frame=12)
+field_dent(node="hits", at=[-0.2, 1.0, 0.0], direction=[0, -1, 0], radius=0.08, depth=0.015, frame=20)
+field_cut(node="hits", points=[[-0.4, 0.01, -0.4], [0.4, 0.01, -0.3]], width=0.006, tool="blade")
+field_scorch(node="hits", at=[0.1, 0.01, 0.2], radius=0.05)
+field_damage_list(node="hits")
+```
+
+`field_damage_remove(node="hits", index=0)` takes one back (no index: all of it). Keep holes at least two
+cells wide at the meshing resolution.
+
 ## Good practice
 
 - Keep objects inside the tank and above its floor at frame 0; overlapping starts explode.

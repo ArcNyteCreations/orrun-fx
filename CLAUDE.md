@@ -20,6 +20,15 @@
 - **Don't merge main into your branch just to catch up.** Main doesn't require branches to be up to date, so a
   catch-up merge only re-runs the whole suite on main's changes (2026-12-12 audit: 29% of PR test time).
   Merge main only to fix a real conflict, or when your change needs something that just landed on main.
+- **Don't wait for CI: stack the next phase.** Coding takes minutes, CI takes longer. While a PR's checks
+  run (auto-merge on), start the next phase on a new branch made from that PR's branch, not from main, and
+  keep committing there. When the first PR merges, merge main into the new branch (this is the "change needs
+  something that just landed" case) and open its PR. If CI on the first PR fails, fix it there first and
+  merge the fix up. Never open the stacked PR before its base has merged.
+- **One PR per phase; fold follow-ups in.** Each PR costs a full CI round, whatever its size. Small fixes,
+  follow-ups and review changes for a phase go into that phase's open PR (or the stacked next-phase branch),
+  not into PRs of their own. Open a separate PR only for an urgent fix to main (red main, a shared CI break)
+  or for work another thread is waiting on.
 - **Push once per finished step, not every small commit.** Each push starts a full CI run and cancels the last
   one (17% of PR test time was cancelled runs). Batch commits locally, run the tests you touched, push once.
 - On PRs the audio, ZOZO and Blender jobs run only when code they test changes (`where` job in tests.yml).

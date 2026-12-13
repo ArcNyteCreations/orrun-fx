@@ -18,6 +18,11 @@ Operations:
     mirror {child, axis}  array {child, count, step}  radial {child, count, axis}
     displace {child, pattern: knurl|bumps|ripples, amplitude, scale}
     scatter {child, instances: [[x, y, z, scale, rx, ry, rz], ...]}: copies of the child (greebles, rivets)
+    damage {child, cuts: [[ax, ay, az, bx, by, bz, radius], ...], dents: [[x, y, z, dx, dy, dz, radius, depth], ...],
+            marks: [[x, y, z, radius, strength], ...]}: lasting damage. Cuts are round-ended tubes taken away
+            (bullet holes, gouges, blade and chisel strokes), found through a sparse grid so thousands stay
+            cheap; dents push the surface in along (dx, dy, dz) by depth with a small raised lip; marks
+            (scorch, soot) change no shape and are read with ``marks()``
 
 Evaluating returns the distance and, per point, the index of the shape that owns the
 surface there, which is how "click the result" finds the cage or cutter behind a pixel.
@@ -51,8 +56,11 @@ SHAPES = {
     "lattice",
 }
 BOOLEANS = {"union", "intersect", "subtract"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter"}
+MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage"}
 MAX_INSTANCES = 100_000
+MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
+DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
+DENT_REACH = 1.6  # a dent (its lip included) reaches this many radii
 LATTICES = ("gyroid", "schwarz_p", "cubic")
 KINDS = SHAPES | BOOLEANS | MODIFIERS
 FORMAT = "splatchar.model/0.1"
@@ -332,6 +340,8 @@ class Recipe:
             cur[0] = d
             return tuple(cur)
         child = n["child"]
+        if kind == "damage":
+            return self._damage(n, p, ids, track)
         if kind in ("shell", "offset", "displace"):
             cur = list(self._eval(child, p, ids, track))
             if kind == "shell":
@@ -371,6 +381,70 @@ class Recipe:
                 best = cur if best is None else pick(cur[0] < best[0], best, cur)
             return tuple(best)
         raise RecipeError(f"unknown kind {kind!r}")
+
+    def _damage(self, n: dict, p: np.ndarray, ids: dict[str, int], track: bool):
+        """The child with dents pressed in (the points are moved, so the child is read where the surface came
+        from) and cuts taken away (a sharp subtraction of the nearest cut). A cut face keeps the child's owner,
+        so a bullet hole in an oak part is oak."""
+        dents = n.get("dents") or ()
+        q = p
+        if len(dents) and len(p):
+            ck = ("dents", id(dents))
+            if ck not in self._cache:
+                self._cache[ck] = _dent_grid(np.asarray(dents, np.float64))
+            q = p - _dent_offset(self._cache[ck], p)
+        cur = list(self._eval(n["child"], q, ids, track))
+        cuts = n.get("cuts") or ()
+        if len(cuts) and len(p):
+            ix = self._cut_index(n)
+            # only points less than the thickest cut's radius outside can be changed by a cut
+            live = np.flatnonzero(cur[0] < ix["rmax"])
+            if len(live):
+                dc = _cut_distance(ix, p[live])
+                d = cur[0].copy()  # the child's arrays may be shared
+                d[live] = np.maximum(d[live], -dc)
+                cur[0] = d
+        return tuple(cur)
+
+    def _cut_index(self, n: dict) -> dict:
+        """Per damage node, made once: a sparse grid of cells one reach wide listing the cuts that reach each."""
+        ck = ("cuts", id(n["cuts"]))
+        g = self._cache.get(ck)
+        if g is None:
+            g = _cut_grid(np.asarray(n["cuts"], np.float64))
+            self._cache[ck] = g
+        return g
+
+    def marks(self, p: np.ndarray, node_id: str | None = None) -> np.ndarray:
+        """Scorch and soot strength (0 to 1) of the damage marks at each point. Moves and mirrors above a damage
+        node are followed; arrays and copies are not (a mark is on one part)."""
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        out = np.zeros(len(p))
+        self._marks(node_id or self.root, p, out, set())
+        return np.clip(out, 0.0, 1.0)
+
+    def _marks(self, nid: str, p: np.ndarray, out: np.ndarray, seen: set) -> None:
+        n = self.nodes[nid]
+        if n["kind"] in SHAPES or not len(p):
+            return
+        t = n.get("transform")
+        if t:
+            p, _ = _to_local(p, t)
+        if n["kind"] == "mirror":
+            p = p.copy()
+            ax = int(n.get("axis", 0))
+            p[:, ax] = np.abs(p[:, ax])
+        if n["kind"] == "damage" and n.get("marks") and nid not in seen:
+            seen.add(nid)
+            m = np.asarray(n["marks"], np.float64)
+            for s in range(0, len(m), 256):
+                mm = m[s : s + 256]
+                r2 = ((p[:, None, :] - mm[None, :, :3]) ** 2).sum(-1) / mm[None, :, 3] ** 2
+                out += (mm[None, :, 4] * np.exp(-3.0 * r2) * (r2 < 4.0)).sum(1)
+        if n["kind"] in ("array", "radial", "scatter"):
+            return
+        for c in children_of(n):
+            self._marks(c, p, out, seen)
 
     def _scatter(self, n: dict, p: np.ndarray, ids: dict[str, int], track: bool):
         """Copies of the child at each instance (position, uniform scale, rotation).
@@ -658,7 +732,15 @@ class Recipe:
                 L = max(L, 1.25)
             elif k == "displace":
                 L = max(L, 1.0 + 2 * np.pi * 2 * abs(float(n["amplitude"])) / float(n["scale"]))
-        return float(L)
+        warp = max(
+            (
+                _dent_lipschitz(np.asarray(n["dents"], np.float64))
+                for n in self.nodes.values()
+                if n["kind"] == "damage" and n.get("dents")
+            ),
+            default=1.0,
+        )
+        return float(L * warp)
 
     def _culler(self, kids: list[str], p: np.ndarray, margin: float, kind: str):
         """Bin points into a grid once; return (near(child) -> bool mask, bound). Cutters only see points
@@ -747,6 +829,11 @@ class Recipe:
         if k == "displace":
             a = abs(float(n["amplitude"]))
             return lo - a, hi + a
+        if k == "damage":
+            # cuts only take away; a dent's lip can rise by DENT_LIP of its depth (and a thin wall dented
+            # through bulges out the far side by the depth)
+            a = max((float(d[7]) for d in n.get("dents") or ()), default=0.0)
+            return lo - a, hi + a
         if k == "mirror":
             ax = int(n.get("axis", 0))
             lo2, hi2 = lo.copy(), hi.copy()
@@ -795,6 +882,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "mirror": ["child"], "array": ["child", "count", "step"], "radial": ["child", "count"],
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
+        "damage": ["child"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -853,6 +941,9 @@ def _check_params(node_id: str, n: dict) -> None:
             "axis",
             "instances",
             "closed",
+            "cuts",
+            "dents",
+            "marks",
         ):
             continue
         if k == "scale" and kind != "displace":
@@ -899,6 +990,8 @@ def _check_params(node_id: str, n: dict) -> None:
             raise RecipeError(f"{node_id}: each instance is [x, y, z, scale, rx, ry, rz] numbers")
         if np.any(a[:, 3] <= 0):
             raise RecipeError(f"{node_id}: instance scales must be positive")
+    if kind == "damage":
+        _check_damage(node_id, n)
     if kind == "displace" and n.get("pattern", "bumps") not in ("knurl", "ripples", "bumps"):
         raise RecipeError(f"{node_id}: pattern must be knurl, ripples or bumps")
     if kind == "profile":
@@ -1012,3 +1105,156 @@ def _first_shape(r: Recipe, nid: str) -> str:
     if n["kind"] in SHAPES:
         return nid
     return _first_shape(r, children_of(n)[0])
+
+
+# -- lasting damage ----------------------------------------------------------------------------------------------
+def _check_damage(node_id: str, n: dict) -> None:
+    for key, width, what in (("cuts", 7, "[ax, ay, az, bx, by, bz, radius]"),
+                             ("dents", 8, "[x, y, z, dx, dy, dz, radius, depth]"),
+                             ("marks", 5, "[x, y, z, radius, strength]")):  # fmt: skip
+        v = n.get(key)
+        if v is None or (isinstance(v, list) and not v):
+            continue
+        if not isinstance(v, list) or len(v) > MAX_DAMAGE:
+            raise RecipeError(f"{node_id}: {key} must be a list of at most {MAX_DAMAGE} entries")
+        try:
+            a = np.asarray(v, np.float64)
+        except (TypeError, ValueError):
+            a = None
+        if a is None or a.ndim != 2 or a.shape[1] != width or not np.all(np.isfinite(a)):
+            raise RecipeError(f"{node_id}: each of {key} is {what} numbers")
+        if key == "cuts" and np.any(a[:, 6] <= 0):
+            raise RecipeError(f"{node_id}: a cut's radius must be positive")
+        if key == "dents":
+            if np.any(a[:, 6] <= 0) or np.any(a[:, 7] < 0):
+                raise RecipeError(f"{node_id}: a dent needs a positive radius and a depth of 0 or more")
+            if np.any(np.linalg.norm(a[:, 3:6], axis=1) <= 0):
+                raise RecipeError(f"{node_id}: a dent's direction must not be zero")
+            if np.any(a[:, 7] > 0.5 * a[:, 6]):
+                raise RecipeError(f"{node_id}: a dent can be at most half as deep as its radius (go wider)")
+        if key == "marks" and (np.any(a[:, 3] <= 0) or np.any((a[:, 4] < 0) | (a[:, 4] > 1))):
+            raise RecipeError(f"{node_id}: a mark needs a positive radius and a strength from 0 to 1")
+
+
+def _dent_profile(s: np.ndarray) -> np.ndarray:
+    """How far a dent pushes at s = distance / radius: 1 at the centre, 0 at the rim, then a small raised lip."""
+    cap = np.where(s < 1.0, (1.0 - s * s) ** 2, 0.0)
+    # the lip: a bump around s = 1.15, tapered smoothly to exactly 0 at s = 0.7 and s = DENT_REACH
+    taper = np.clip(1.0 - ((s - 1.15) / (DENT_REACH - 1.15)) ** 2, 0.0, 1.0) ** 2
+    return cap - DENT_LIP * np.exp(-(((s - 1.15) / 0.2) ** 2)) * taper
+
+
+def _dent_grid(dents: np.ndarray) -> dict:
+    d = dents[:, 3:6] / np.linalg.norm(dents[:, 3:6], axis=1, keepdims=True)
+    # centred on where the dent's bottom ends up, so the point there is read exactly at the old surface: the
+    # dent is exactly ``depth`` deep
+    g = _sphere_grid(dents[:, :3] + d * dents[:, 7:8], DENT_REACH * dents[:, 6])
+    g.update(push=d * dents[:, 7:8], R=dents[:, 6])
+    return g
+
+
+def _dent_offset(g: dict, p: np.ndarray) -> np.ndarray:
+    """Sum of every dent's push at each point."""
+    off = np.zeros_like(p)
+    pi, ci, dd = _sphere_pairs(g, p)
+    if len(pi):
+        s = np.sqrt(dd) / g["R"][ci]
+        np.add.at(off, pi, _dent_profile(s)[:, None] * g["push"][ci])
+    return off
+
+
+def _dent_lipschitz(dents: np.ndarray) -> float:
+    """Bound on how much dents stretch the field: 1 + the largest stretch of the push (its Jacobian's norm),
+    measured on a grid around every dent where overlapping dents add up, plus 10% for what the grid misses."""
+    if not len(dents):
+        return 1.0
+    g = _dent_grid(dents)
+    u = np.linspace(-DENT_REACH, DENT_REACH, 13)
+    grid = np.stack(np.meshgrid(u, u, u, indexing="ij"), -1).reshape(-1, 3)
+    grid = grid[np.linalg.norm(grid, axis=1) < DENT_REACH]
+    h = 1e-4 * float(dents[:, 6].min())
+    worst = 0.0
+    for s in range(0, len(dents), 64):
+        part = dents[s : s + 64]
+        p = (g["cen"][s : s + 64, None] + part[:, None, 6:7] * grid[None]).reshape(-1, 3)
+        J = np.stack([(_dent_offset(g, p + h * e) - _dent_offset(g, p - h * e)) / (2 * h) for e in np.eye(3)], axis=2)
+        worst = max(worst, float(np.linalg.norm(J, ord=2, axis=(1, 2)).max()))
+    return 1.0 + 1.1 * worst
+
+
+def _sphere_grid(cen: np.ndarray, reach: np.ndarray) -> dict:
+    """A sparse grid over spheres: cells half the largest reach wide (a point's cell lists fewer spheres that the
+    exact reach test then rejects), keys sorted so a point finds its cell with one binary search. Memory follows
+    the number of spheres, not the space they spread over."""
+    size = 0.5 * float(reach.max())
+    origin = cen.min(0) - 2.0 * size
+    lo_c = np.floor((cen - reach[:, None] - origin) / size).astype(np.int64)
+    hi_c = np.floor((cen + reach[:, None] - origin) / size).astype(np.int64)
+    k = int(np.max(hi_c - lo_c)) + 1
+    rng = np.arange(k)
+    offs = np.stack(np.meshgrid(rng, rng, rng, indexing="ij"), -1).reshape(-1, 3)
+    cells = lo_c[:, None, :] + offs[None]
+    valid = np.all(cells <= hi_c[:, None, :], axis=2)
+    span = hi_c.max(0) + 2
+    c = cells[valid]
+    ckey = (c[:, 0] * span[1] + c[:, 1]) * span[2] + c[:, 2]
+    cinst = np.broadcast_to(np.arange(len(cen))[:, None], valid.shape)[valid]
+    order = np.argsort(ckey, kind="stable")
+    keys, start, count = np.unique(ckey[order], return_index=True, return_counts=True)
+    return dict(cen=cen, reach=reach, size=size, origin=origin, span=span, keys=keys, start=start, count=count,
+                order=cinst[order])  # fmt: skip
+
+
+def _sphere_pairs(g: dict, p: np.ndarray):
+    """(point index, sphere index, squared distance to the centre) for every point inside a sphere's reach,
+    grouped by point."""
+    N = len(p)
+    c = np.floor((p - g["origin"]) / g["size"]).astype(np.int64)
+    span = g["span"]
+    np.clip(c, 0, span - 1, out=c)  # a point off the grid reads an edge cell; the reach test rejects its spheres
+    key = (c[:, 0] * span[1] + c[:, 1]) * span[2] + c[:, 2]
+    pos = np.minimum(np.searchsorted(g["keys"], key), len(g["keys"]) - 1)
+    hit = g["keys"][pos] == key
+    cnt = np.where(hit, g["count"][pos], 0)
+    pi = np.repeat(np.arange(N), cnt)
+    if not len(pi):
+        return pi, pi, np.zeros(0)
+    start = np.repeat(g["start"][pos] - np.concatenate([[0], np.cumsum(cnt)[:-1]]), cnt)
+    ci = g["order"][start + np.arange(len(pi))]
+    d = p[pi] - g["cen"][ci]
+    dd = np.einsum("ij,ij->i", d, d)
+    near = dd <= g["reach"][ci] ** 2
+    return pi[near], ci[near], dd[near]
+
+
+def _cut_grid(cuts: np.ndarray) -> dict:
+    """The cuts split into pieces at most four radii long (so their bounding spheres stay tight) on a sparse
+    grid. Distances are exact within ``margin`` (the thickest radius) of a cut: enough for meshing and
+    sphere tracing, which only need exact values near the surface."""
+    a, b, r = cuts[:, :3], cuts[:, 3:6], cuts[:, 6]
+    n = np.maximum(np.ceil(np.linalg.norm(b - a, axis=1) / (4.0 * r)).astype(np.int64), 1)
+    idx = np.repeat(np.arange(len(cuts)), n)
+    k = np.arange(len(idx)) - np.repeat(np.cumsum(n) - n, n)
+    t0, t1 = (k / n[idx])[:, None], ((k + 1) / n[idx])[:, None]
+    A, B, r = a[idx] + (b - a)[idx] * t0, a[idx] + (b - a)[idx] * t1, r[idx]
+    cen = 0.5 * (A + B)
+    rad = 0.5 * np.linalg.norm(B - A, axis=1) + r
+    margin = float(r.max()) + 1e-6
+    g = _sphere_grid(cen, rad + margin)
+    g.update(a=A, ba=B - A, bb=np.maximum(((B - A) ** 2).sum(1), 1e-30), r=r, margin=margin, rmax=float(r.max()))
+    return g
+
+
+def _cut_distance(g: dict, p: np.ndarray) -> np.ndarray:
+    """Distance to the nearest cut: exact under ``margin``, ``margin`` (a lower bound) elsewhere."""
+    out = np.full(len(p), g["margin"])
+    pi, ci, _ = _sphere_pairs(g, p)
+    if not len(pi):
+        return out
+    pa = p[pi] - g["a"][ci]
+    ba = g["ba"][ci]
+    h = np.clip(np.einsum("ij,ij->i", pa, ba) / g["bb"][ci], 0.0, 1.0)
+    dist = np.linalg.norm(pa - ba * h[:, None], axis=1) - g["r"][ci]
+    np.minimum.at(out, pi, dist)
+    np.minimum(out, g["margin"], out=out)
+    return out

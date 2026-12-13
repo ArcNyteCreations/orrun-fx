@@ -33,6 +33,7 @@ from ..audio.commands import (
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
+from ..fields.commands import FIELD_COMMANDS, FieldCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
@@ -286,7 +287,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, CharacterCommands, VisionCommands,
+class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, CharacterCommands, VisionCommands,
              HealthCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -1991,8 +1992,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         frame and checkpoint written so far, and baking again carries on from the last checkpoint (``fresh``
         starts over). The bake process stops itself, after a checkpoint, before RAM or GPU memory runs out, or
         when it uses more than ``memory_limit_gb``. Afterwards export_cache writes the baked frames.
-        Returns status "done", "stopped" (memory, with the reason), "failed" (the sim refused, with the error)
-        or "crashed" (the process died), plus the frames in the cache."""
+        Returns status "done", "stopped" (memory, with the reason), "failed" (the sim refused, with the error),
+        "cancelled" (cancel_bake) or "crashed" (the process died), plus the frames in the cache."""
         _check(V.check_int, end, "end", 1, V.MAX_STEP_FRAMES)
         if not self.scene.object_names():
             raise CommandError("scene is empty")
@@ -2011,6 +2012,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             cmd += ["--rss-limit", str(int(memory_limit_gb * (1 << 30)))]
         last: dict = {}
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_worker_env())
+        self._bake_proc, self._bake_cancelled = proc, False
         err_tail: list[str] = []
         threading.Thread(target=lambda: err_tail.extend(proc.stderr), daemon=True).start()
         for line in proc.stdout:
@@ -2022,6 +2024,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             if "frame" in msg and "end" in msg:
                 progress.report(msg["frame"], msg["end"], f"baking frame {msg['frame']}")
         code = proc.wait()
+        self._bake_proc = None
         self.recorder = CacheRecorder(p, resume=True) if p.exists() else None
         self._resume_recording = self.recorder is not None
         self._invalidate()  # the next step in this process carries on from the baked cache's checkpoint
@@ -2030,12 +2033,27 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None}
         if code == 0 and "done" in last:
             return {"status": "done", **out}
+        if self._bake_cancelled:
+            return {"status": "cancelled", **out}
         if "stopped" in last:
             return {"status": "stopped", "reason": last["stopped"], **out}
         if "error" in last:
             return {"status": "failed", "error": last["error"], **out}
         tail = "".join(err_tail[-20:]).strip()
         return {"status": "crashed", "exit_code": code, "log": tail[-2000:], **out}
+
+    _bake_proc: subprocess.Popen | None = None
+    _bake_cancelled = False
+
+    def cancel_bake(self) -> bool:
+        """Stop a running bake now (safe from any thread). The cache keeps every frame and checkpoint written so
+        far, so baking again carries on from there. False when no bake is running."""
+        proc = self._bake_proc
+        if proc is None or proc.poll() is not None:
+            return False
+        self._bake_cancelled = True
+        proc.kill()
+        return True
 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
@@ -2259,6 +2277,8 @@ for _name in PATTERN_COMMANDS:
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
+for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
+    setattr(Engine, _name, _guarded(mutates=_name != "field_damage_list")(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
@@ -2274,6 +2294,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
+    *FIELD_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip

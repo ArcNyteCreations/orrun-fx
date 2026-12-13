@@ -305,6 +305,12 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return simworker.run(raw[1:])
+    if raw[:1] == ["--livesim"]:  # ... and plays them in one too, so a solver crash never closes the app
+        from ..components import activate
+        from ..core import livesim
+
+        activate()
+        return livesim.serve()
     args = parse(argv)
     if args.version:
         print(f"orrun-fx {__version__}")
