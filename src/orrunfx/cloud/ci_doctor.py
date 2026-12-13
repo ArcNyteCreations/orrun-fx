@@ -41,7 +41,6 @@ import datetime as _dt
 import json
 import os
 import re
-import statistics
 import sys
 import time
 import urllib.error
@@ -61,6 +60,11 @@ RERUN_WHOLE = ("gpu-tests", "look-test", "pyro-look", "pod-crash-gate", "rendere
 OVERDUE_FACTOR = 2.5
 OVERDUE_MIN_EXTRA = 20.0  # minutes over the median before a job counts as stuck
 OVERDUE_DEFAULT = 90.0  # minutes, for a job with no successful history yet
+# Never call a job stuck before this: every job has its own timeout-minutes (up to 60 for the test suites),
+# which is the first line of defence. December 2026: docs-only and test-impact PR runs finish in 1-5 min, which
+# dragged the "usual" time down until the watchdog cancelled healthy 24-minute full runs.
+OVERDUE_FLOOR = 60.0
+USUAL_MIN_SAMPLE = 5.0  # minutes: shorter successes skipped their steps or ran a small selection
 FLAKY_TITLE = "flaky test"  # annotation title written by tests/conftest.py
 FLAKY_ISSUE = "Flaky test: "
 BROKEN_ISSUE = "CI broken on main"
@@ -106,17 +110,19 @@ def job_key(workflow: str, job_name: str) -> str:
 
 
 def usual_minutes(history: Iterable[tuple[str, float]]) -> dict[str, float]:
-    """Median successful duration per job key."""
+    """Usual successful duration per job key: the 90th percentile of runs that did real work (a full run must
+    not look overdue next to many short, selected or skipped ones)."""
     by: dict[str, list[float]] = defaultdict(list)
     for key, m in history:
-        by[key].append(m)
-    return {k: statistics.median(v) for k, v in by.items() if v}
+        if m >= USUAL_MIN_SAMPLE:
+            by[key].append(m)
+    return {k: sorted(v)[min(len(v) - 1, int(len(v) * 0.9))] for k, v in by.items() if v}
 
 
 def overdue_limit(usual: float | None) -> float:
     if usual is None:
         return OVERDUE_DEFAULT
-    return max(usual * OVERDUE_FACTOR, usual + OVERDUE_MIN_EXTRA)
+    return max(usual * OVERDUE_FACTOR, usual + OVERDUE_MIN_EXTRA, OVERDUE_FLOOR)
 
 
 def is_overdue(job: dict, usual: float | None, now: _dt.datetime) -> bool:
@@ -407,7 +413,10 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
                     end = time.time() + wait_cancel_s
                     while time.time() < end and gh.call("GET", f"actions/runs/{r['id']}")["status"] != "completed":
                         time.sleep(10)
-                gh.call("POST", rerun_path(r))
+                try:
+                    gh.call("POST", rerun_path(r))
+                except RuntimeError as exc:  # still cancelling: say so instead of crashing the whole tick
+                    notes[-1] = notes[-1].replace("cancelled and re-run", f"cancelled; re-run FAILED ({exc})")
                 break
 
     # retry outside failures, once
