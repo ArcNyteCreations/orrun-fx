@@ -93,11 +93,67 @@ def test_fibre_solver_node_versions(version):
         assert t.defaults["sleep"] is True and t.upgrade({"start": 0})["sleep"] is True
 
 
-def test_fibres_with_hair_contact_never_sleep():
-    """A neighbour can push a sleeping fibre through the hair-hair grid, so with contact on nothing sleeps."""
+def _settle(s, frames=36):
+    for _ in range(frames):
+        s.step(1 / 24)
+
+
+def test_with_hair_contact_a_moving_neighbour_wakes_sleepers():
+    """Fibres sleep with hair-hair contact on too; one shaken fibre pushes its neighbours through the grid,
+    and those wake instead of hanging still in the way."""
     from orrunfx.hair.contact import ContactParams
 
-    s = FibreSolver(tuft(), FibreParams(sleep=True, hair_contact=ContactParams(friction=0.3)), device="cpu")
-    for _ in range(36):
+    s = FibreSolver(tuft(), FibreParams(sleep=True, hair_contact=ContactParams(friction=0.5)), device="cpu")
+    _settle(s, 48)
+    before = s.sleeping()
+    assert before > 0
+    roots = s.points()[:, 0].copy()
+    for f in range(4):  # shake the middle fibres' roots sideways
+        r = roots.copy()
+        r[28:36, 1] += 0.004 * (f + 1)
+        s.set_roots(r, None)
         s.step(1 / 24)
+    assert before - s.sleeping() > 8  # more than the eight that were shaken woke
+
+
+def test_cloth_sweeping_through_wakes_sleeping_hair():
+    from orrunfx.hair.cloth_contact import ClothContact
+
+    s = FibreSolver(tuft(), FibreParams(sleep=True), device="cpu")
+    s.cloth = ClothContact("cpu")
+    g = np.linspace(-0.1, 0.3, 9)
+    X, Y = np.meshgrid(g, np.linspace(-0.1, 0.1, 5))
+    tri = []
+    for i in range(4):
+        for j in range(8):
+            a = i * 9 + j
+            tri += [[a, a + 1, a + 10], [a, a + 10, a + 9]]
+    tri = np.array(tri)
+
+    def sheet(z, vz):
+        pts = np.stack([X.ravel(), Y.ravel(), np.full(X.size, z)], 1)
+        s.cloth.set_surface(pts, np.tile([0.0, 0.0, vz], (len(pts), 1)), tri, np.full(len(tri), 1e-3))
+
+    sheet(-0.3, 0.0)  # far below: nothing touches the hair
+    _settle(s)
+    assert s.sleeping() == s.S
+    for f in range(4):  # rises at 0.5 m/s into the hanging tips
+        sheet(-0.07 + 0.5 * f / 24, 0.5)
+        s.step(1 / 24)
+    assert s.sleeping() < s.S and s.cloth.hits > 0
+
+
+def test_a_gust_in_the_gas_wakes_sleeping_hair():
+    from orrunfx.gas.coupling import GasField
+    from orrunfx.gas.solver import GasSettings, GasSolver
+
+    gas = GasSolver(GasSettings(lo=(-0.2, -0.2, -0.2), hi=(0.4, 0.2, 0.1), dx=0.05), device="cpu")
+    gas.grid.set_tiles(gas.grid.tiles_in_box((-0.2, -0.2, -0.2), (0.4, 0.2, 0.1)))
+    g = gas.grid
+    s = FibreSolver(tuft(), FibreParams(sleep=True, air=1.0), device="cpu")
+    s.set_air_field(GasField(g.view, g["u"], g["v"], g["w"]))
+    _settle(s)
+    assert s.sleeping() == s.S  # still air: every fibre sleeps
+    g["v"].fill_(2.0)  # a 2 m/s gust across the fibres
+    s.step(1 / 24)
     assert s.sleeping() == 0
