@@ -587,11 +587,15 @@ class SPHFluidSolver:
         self.reset()
 
     # the live particles: views of the first n entries (n grows as emitted liquid is born)
-    x = property(lambda self: self._x[: self.n])
-    v = property(lambda self: self._v[: self.n])
-    a = property(lambda self: self._a[: self.n])
-    rho = property(lambda self: self._rho[: self.n])
-    p = property(lambda self: self._p[: self.n])
+    def _live(self, buf: wp.array) -> wp.array:
+        # Warp refuses an empty slice (0:0): no live particles is an empty array of the same type
+        return buf[: self.n] if self.n else wp.empty(0, dtype=buf.dtype, device=self.device)
+
+    x = property(lambda self: self._live(self._x))
+    v = property(lambda self: self._live(self._v))
+    a = property(lambda self: self._live(self._a))
+    rho = property(lambda self: self._live(self._rho))
+    p = property(lambda self: self._live(self._p))
 
     def _lattice_kernel_sum(self) -> float:
         s, k = 0.0, int(math.ceil(self.h / self.spacing))
