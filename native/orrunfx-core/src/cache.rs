@@ -133,7 +133,9 @@ pub(crate) fn scan<F: Read + Seek>(file: &mut F) -> std::io::Result<(Vec<Found>,
         let plen = u64::from_le_bytes(fixed[12..20].try_into().unwrap());
         // saturating: a hostile payload length near u64::MAX must fail the `end > len` check below, not
         // overflow (a panic in debug builds, a wrapped and passing check in release)
-        let end = (at + FIXED as u64 + hlen as u64).saturating_add(plen).saturating_add(4);
+        let end = (at + FIXED as u64 + hlen as u64)
+            .saturating_add(plen)
+            .saturating_add(4);
         if !(KIND_ARRAY..=KIND_META).contains(&kind) || hlen > MAX_HEADER || end > len {
             break;
         }

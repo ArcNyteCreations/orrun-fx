@@ -376,7 +376,10 @@ pub mod fuzzing {
     pub fn cache_scan(bytes: &[u8]) -> usize {
         match crate::cache::scan(&mut std::io::Cursor::new(bytes)) {
             Ok((found, keep)) => {
-                assert!(keep <= bytes.len() as u64, "commit end past the end of the data");
+                assert!(
+                    keep <= bytes.len() as u64,
+                    "commit end past the end of the data"
+                );
                 found.len()
             }
             Err(_) => 0,
