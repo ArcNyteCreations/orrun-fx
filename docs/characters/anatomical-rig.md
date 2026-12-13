@@ -331,13 +331,48 @@ Open from part 2:
   (only outsides facing each other), and published ranges for obese bodies vary widely; tuning the fat amounts or squash further
   only to pass the gate would be fitting the test. A skin-surface contact (the posed skin sheet,
   A9) will replace the sphere cloud and settle it.
-- **Bone stop on the full human is too early.** With bone contact on, the human's bone shapes meet
-  around MHR's joint centres long before the ligaments (elbow 68, knee 54, hip 58, shoulder flexion
-  10 degrees), and the wrist and ankle grow no ligaments yet. Needs the bones' joint ends fitted to
-  the joint centres (or the stop limited to the articular surfaces) before bone contact is on for the
-  human. The tables above are with bone and muscle stops off.
+- ~~Bone stop on the full human is too early~~: fixed in part 3 below.
 - The soft-tissue stop runs in numpy (about 1.6 ms a pose on the centaur): 10,000 poses take 16 s, so
   big batches (A8) need it in a Warp kernel like the other stops.
+
+**Part 3 (built): every stop on the full human.** With bone contact on, the human stopped far too
+early (elbow 68, knee 54, shoulder flexion 10 degrees) and the wrist and ankle had no ligaments.
+
+- **Joint surfaces are not stops.** Bone within 15 % of a segment's length from its joint (a humeral
+  head in its socket, the condyles) turns on cartilage, and a rig's joint centre is never exactly the
+  one the bones were drawn around (MHR's knee centre sits about 3 cm in front of the drawn tibia), so
+  it ground in from the first degrees. Only bone further out can meet bone.
+- **Trunk joints bend through discs.** A joint with both bones on the midline (spine, neck, head,
+  jaw) lumps several vertebrae and ribs into one joint whose bone shapes overlap at the discs: its
+  stops are its ligaments.
+- **Ligaments past helper joints.** The human's wrist hangs on a twist joint and its ankle on a foot
+  joint at the same place; the bone before the joint is now found past them.
+- **Drawn muscles that cannot fit.** A muscle that one joint alone, within its template range,
+  stretches past full stretch even if it were all fibre has a straight path that cuts through bone
+  where the real one wraps round it (or a girdle that should turn along): 16 on the human (teres
+  major, quadratus femoris, pectoralis minor strips, anterior digastric, rectus capitis lateralis).
+  `JointLimits` leaves them out of the stop and lists them in `unfit_muscles`.
+- **`rig.biarticular.fit_two_joint_for(ch)`**: the drawn muscles that cross two limb joints get
+  tendon and fibre shares by part 1's coupling rule (152 on the human: hamstrings, rectus femoris,
+  gracilis, sartorius, the long forearm and leg muscles). It only ever tightens a muscle.
+
+Measured, part 3 (full human, every stop on, average build):
+
+| Motion | Result | Published adult range |
+| --- | --- | --- |
+| Elbow flexion | 145 (ligament, biceps) | 140-150 |
+| Hip flexion, knee bent 90 / straight | 115 (capsule) / 86 (semimembranosus) | 120 / 80-90 straight-leg raise |
+| Knee flexion | 128 (tibia meets femur behind the knee) | 135-140 |
+| Shoulder flexion | 160 (glenohumeral; no scapula turn yet) | 165-180 |
+| Wrist flexion / extension | 75 / 65 (ligaments) | 75-80 / 70-75 |
+| Ankle dorsiflexion, knee bent / straight | 17.5 / 13.5 (soleus, plantaris) | about 20 / 10-15 |
+| Spine and neck, every degree of freedom | full template ranges (ligaments) | |
+
+Open from part 3: the ankle couples only 4 degrees to the knee (the gate's 10 was met on the biped),
+because the human's soleus is attached across the knee in the atlas data and so is fitted as a
+two-joint muscle; the shoulder needs the scapula to turn with the arm (scapulohumeral rhythm, A6)
+before 180 degrees of elevation; `zanatomy_body` does not yet grow ligaments and fit two-joint
+muscles itself (call `grow_ligaments_for` and `fit_two_joint_for`).
 
 ### A3. Activation from motion
 

@@ -136,3 +136,59 @@ def test_ligaments_grown_from_a_character_match_the_plan():
         np.testing.assert_allclose(g1.offset_a, g0.offset_a, atol=1e-9)
         np.testing.assert_allclose(g1.offset_b, g0.offset_b, atol=1e-9)
         assert abs(g1.slack - g0.slack) < 1e-9
+
+
+# ---- the full human (Z-Anatomy on MHR): ligaments grown, two-joint muscles fitted, every stop
+# published adult ranges, degrees from the anatomical position (main motions)
+PUBLISHED = {
+    ("l_lowarm", "flexion"): 145.0,
+    ("l_lowleg", "flexion"): 135.0,
+    ("l_uparm", "flexion"): 165.0,
+    ("l_wrist", "flexion"): 75.0,
+    ("l_talocrural", "dorsiflexion"): 18.0,  # knee bent: with it straight the calf stops it sooner
+}
+BENT = {("l_talocrural", "dorsiflexion"): {"l_lowleg": {"flexion": 90.0}}}
+
+
+@pytest.fixture(scope="module")
+def human():
+    from splatchar.full_body import zanatomy_body
+    from splatchar.rig.biarticular import fit_two_joint_for
+
+    ch = zanatomy_body()
+    ch.ligaments = grow_ligaments_for(ch)
+    fitted = fit_two_joint_for(ch)
+    return ch, fitted, JointLimits(ch)
+
+
+def test_human_main_ranges_match_published(human):
+    ch, fitted, lim = human
+    assert "semitendinosus.L" in fitted and "rectus_femoris.L" in fitted
+    for (joint, dof), want in PUBLISHED.items():
+        s = lim.sweep(joint, dof, BENT.get((joint, dof)))
+        rest = next(d.rest_deg for d in ch.joint_spec(joint).dofs if d.name == dof)
+        got = s["max"] + rest
+        assert abs(got - want) <= 0.15 * want, (joint, dof, got, want, s)
+        assert not s["max_cause"].startswith("range:"), (joint, dof, s)
+    hip_bent = lim.sweep("l_upleg", "flexion", {"l_lowleg": {"flexion": 90.0}})
+    assert abs(hip_bent["max"] - 120.0) <= 18.0, hip_bent
+
+
+def test_human_hamstrings_couple_hip_and_knee(human):
+    _ch, _fitted, lim = human
+    straight = lim.sweep("l_upleg", "flexion")
+    bent = lim.sweep("l_upleg", "flexion", {"l_lowleg": {"flexion": 90.0}})
+    assert bent["max"] >= straight["max"] + 20.0, (straight, bent)
+    assert straight["max_cause"].startswith("muscle:"), straight
+
+
+def test_human_joint_surfaces_and_spine_do_not_grind(human):
+    """Bone at a joint (a humeral head in its socket) and the lumped vertebrae never stop a
+    motion inside its template range."""
+    ch, _fitted, lim = human
+    for joint in ("l_uparm", "l_lowarm", "c_spine1", "c_spine3", "c_neck"):
+        for d in ch.joint_spec(joint).dofs:
+            s = lim.sweep(joint, d.name)
+            for end, cause in ((s["min"], s["min_cause"]), (s["max"], s["max_cause"])):
+                assert end is not None and not str(cause).startswith("bone:"), (joint, d.name, s)
+    assert set(lim.unfit_muscles) >= {"teres_major__s1.L", "quadratus_femoris__s2.L"}
