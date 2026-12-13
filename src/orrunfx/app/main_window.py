@@ -568,6 +568,10 @@ class MainWindow(QMainWindow):
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
                                   tip="Spheres of each library material in front of the scene, in Lit: check that "
                                       "materials shade as they should")
+        self.act_live_fields = A("Live Field View", lambda on: self.set_live_fields(on), None, "shading_solid",
+                                 checkable=True, checked=True,
+                                 tip="Draw the displayed field node exactly on the GPU (sphere tracing), so handle "
+                                     "drags show the true surface at once; off shows its preview mesh")
         self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
                              checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
         self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
@@ -608,6 +612,7 @@ class MainWindow(QMainWindow):
         sh.addSeparator()
         self._fill_solid_menu(sh.addMenu(icon("shading_solid"), "Solid Options"))
         sh.addAction(self.act_shader_check)
+        sh.addAction(self.act_live_fields)
         ov = m.addMenu(icon("overlay"), "Overlays")
         for key, icon_name, label in DISPLAY:
             a = ov.addAction(icon(icon_name), label)
@@ -2586,6 +2591,16 @@ class MainWindow(QMainWindow):
         self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
                     + (f", {' and '.join(extra)}" if extra else ""), 2000)
 
+    def set_live_fields(self, on: bool | None = None) -> None:
+        """Live Field View (F4): trace the displayed field node on the GPU instead of showing its mesh (None
+        flips it). Lit keeps the mesh for shadows and materials."""
+        v = self.viewport
+        v.live_fields = (not v.live_fields) if on is None else bool(on)
+        self.act_live_fields.setChecked(v.live_fields)
+        self._refresh_flags()
+        self.notice("Live field view on: field nodes traced exactly" if v.live_fields
+                    else "Live field view off: field nodes shown as their mesh", 2500)
+
     def set_shader_check(self, on: bool | None = None) -> None:
         """Shader Check: library-material spheres in front of the scene, shown in Lit, to see whether
         materials shade as they should (None flips it)."""
@@ -4015,6 +4030,7 @@ class MainWindow(QMainWindow):
 
         disp = status["display"]
         self.viewport.overlay_display = mesh(disp) if disp else None
+        self.viewport.overlay_field = self._live_field(disp, frame) if self.viewport.overlay_display else None
         self.viewport.overlay_templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
                                                        if n.get("flags", {}).get("template") and k != disp) if m]
         self._refresh_handles()
@@ -4230,11 +4246,32 @@ class MainWindow(QMainWindow):
         data = copy.deepcopy(self.engine.scene.graph)
         try:
             G.Graph(data).set_values_at(node, values, frame, self.engine.scene.settings.fps)
+        except (G.GraphError, ValueError):
+            return
+        live = self._live_field(disp, frame, data)
+        self.viewport.overlay_field = live
+        if live is not None and getattr(self.viewport, "traced_field", lambda: None)() is not None:
+            self.viewport.update()  # traced exactly on the GPU: no mesh to make while dragging
+            return
+        try:
             geo = self.engine.geometry(disp, frame=frame, graph=data)
         except (G.GraphError, CommandError, ValueError):
             return
         self.viewport.overlay_display = O.build(geo, disp)
         self.viewport.update()
+
+    def _live_field(self, node: str | None, frame: float, graph: dict | None = None):
+        """The displayed field node, packed for the GPU trace (F4 live field view), or None: not a field node,
+        or a recipe the GPU program can't express yet (then its mesh is shown)."""
+        if not node or not getattr(self.viewport, "live_fields", False):
+            return None
+        from .gl_field import live_field
+
+        try:
+            return live_field(node, self.engine.field(node, frame=frame, graph=graph))
+        except Exception as e:  # noqa: BLE001 - the mesh is still shown
+            self._log("error", f"live field view: {e}", {})
+            return None
 
     # -- keyframes and expressions in the properties pane --------------------------------------------------
     def _anim_node_of(self, owner: str) -> str | None:

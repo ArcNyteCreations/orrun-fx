@@ -1827,6 +1827,25 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             return Geometry()
         return bundle_to_geometry(value)
 
+    def field(self, node: str, frame: float = 0.0, graph: dict | None = None):
+        """The FieldModel a field node outputs (its ``field`` wire), or None for any other node or an error. For
+        the UI's live field view; safe from another thread, like ``geometry``."""
+        from ..fields.model import FieldModel
+
+        graph = self.scene.graph if graph is None else graph
+        if node not in graph["nodes"]:
+            return None
+        g = G.Graph(graph)
+        outs = [s for s in g.type_of(node).outputs if s.type == "field"]
+        if not outs:
+            return None
+        with self._geo_lock:
+            try:
+                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps)[outs[0].name]
+            except G.GraphError:
+                return None
+        return value if isinstance(value, FieldModel) else None
+
     @_guarded(mutates=False)
     def describe_geometry(self, node: str, frame: float = 0.0) -> dict:
         """What a node's geometry holds at a frame: point, vertex, prim and detail counts, every attribute (class,

@@ -172,6 +172,9 @@ class ViewportControls:
         self.shader_check = False  # a rack of library-material spheres in front of the scene (shader_check.py)
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
+        # the displayed field node traced live on the GPU (gl_field.LiveField), when it can be; picking uses it
+        self.overlay_field = None
+        self.live_fields = True  # View > Live Field View: off shows every field as its mesh
         self.overlay_templates: list = []
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
         self.on_handle = None  # set by the window: on_handle(gizmo, part, args, final)
@@ -658,7 +661,12 @@ class ViewportControls:
             if name is not None:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
                                                                                     self.hidden) if n == name), None)
-            node = pick_shape(self.overlay_display, o, d, near)
+            if self.overlay_field is not None and self.live_fields:  # exact: the field itself, not its mesh
+                from .gl_field import pick as pick_field
+
+                node = pick_field(self.overlay_field, o, d, near)[0]
+            else:
+                node = pick_shape(self.overlay_display, o, d, near)
             if node is not None:  # the field node that made the surface under the cursor
                 self.on_pick_node(node)
                 return
