@@ -251,6 +251,10 @@ class StageChrome(QObject):
         self.cache_label.setObjectName("stageCache")
         self.cache_label.setFont(ui_font("size.xs", mono=True))
         pl.addWidget(self.cache_label)
+        self.undo_btn = StageButton("Undo", "Undo  (Ctrl+Z)")
+        self.redo_btn = StageButton("Redo", "Redo  (Ctrl+Shift+Z)")
+        pl.addWidget(self.undo_btn)
+        pl.addWidget(self.redo_btn)
         self.search_btn = StageButton("Search", "Search objects and commands  (Ctrl+K)")
         self.search_btn.hint = "Ctrl K"
         self.search_btn.clicked.connect(on_search)
@@ -395,7 +399,7 @@ class StageChrome(QObject):
         for n in open_:
             side = DRAWERS[n][0]
             if side == "left":
-                w = max(420, min(760, int(W * 0.40))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
+                w = max(400, min(640, int(W * 0.34))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
                 out[n] = QRect(rail_right, top, w, max(row * 4, floor - top))
             elif side == "right":
                 w = max(280, min(360, int(W * 0.27)))

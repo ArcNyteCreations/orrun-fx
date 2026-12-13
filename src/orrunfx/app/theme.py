@@ -141,6 +141,7 @@ TOKENS = {
     "frost.chrome": "rgba(16, 24, 34, 0.38)",  # tint over the blurred shot: rail, pill, chips
     "frost.drawer": "rgba(12, 18, 26, 0.56)",  # tint over the blurred shot: drawers (text sits on beds)
     "frost.haze": "rgba(190, 215, 240, 0.09)",  # milky scattered light on top of every pane
+    "glass.menu": "#161e29",  # menus and the search box in Stage: slate glass plate (pop-ups cannot blur the shot)
     "steel.hi": "#d3dbe4",  # the machined bezel: light from the top left...
     "steel.lo": "#3a4350",  # ...falling to shadow at the bottom right
     "edge.hairline": "rgba(0, 0, 0, 0.65)",  # the dark line under the steel
@@ -233,7 +234,15 @@ QDoubleSpinBox, QSpinBox {{ font-family: {t["font.mono"]}; }}
 QPushButton, QToolButton {{ min-height: 20px; }}
 QToolButton#icon, QToolButton#ghost {{ min-height: 0; }}
 QTreeWidget::item, QListWidget::item {{ min-height: {row - 4}px; }}
-QMenu {{ border: 1px solid {t["border.glass"]}; }}
+QMenu {{ background: {t["glass.menu"]}; border: 1px solid {t["border.glass"]}; border-top: 1px solid {t["steel.hi"]};
+    border-radius: 0; padding: 4px; }}
+QMenu::item {{ padding: 5px 24px 5px 10px; border-radius: 0; border-left: 2px solid transparent; }}
+QMenu::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]}; border-left: 2px solid {t["accent"]}; }}
+QMenu::tearoff {{ height: 5px; margin: 0 8px 3px 8px; border-top: 1px dashed {t["border.glass"]}; }}
+QFrame#palettePopup {{ background: {t["glass.menu"]}; border: 1px solid {t["border.glass"]};
+    border-top: 1px solid {t["steel.hi"]}; border-radius: 0; }}
+QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]};
+    border-left: 2px solid {t["accent"]}; }}
 QToolTip {{ border: 1px solid {t["border.glass"]}; }}
 QLabel#stageScene {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
 QLabel#stageSaved, QLabel#stageCook {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}

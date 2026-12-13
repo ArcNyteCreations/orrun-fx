@@ -474,8 +474,43 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                                      (*_rgb("vp.outline"), 0.85))
             self._paint_overlays(*view)
         GL.glBindVertexArray(0)
+        if getattr(self, "backdrop_sink", None) is not None:
+            self._grab_backdrop(ratio)
         if self.shader_check:
             self._label_shader_check(h)
+
+    def _grab_backdrop(self, ratio: float) -> None:
+        """Hand the Stage glass a small copy of this frame (1/16 size), made on the GPU from the frame just
+        drawn: two scaled blits and a tiny read-back, never a second render. At most ~8 times a second."""
+        import time
+
+        now = time.monotonic()
+        if now - getattr(self, "_backdrop_t", 0.0) < 0.12:
+            self._backdrop_missed = True
+            return
+        self._backdrop_t, self._backdrop_missed = now, False
+        try:
+            from PySide6.QtOpenGL import QOpenGLFramebufferObject
+
+            W, H = max(16, int(self.width() * ratio)), max(16, int(self.height() * ratio))
+            sizes = [(W, H), (max(4, W // 4), max(4, H // 4)), (max(2, W // 16), max(2, H // 16))]
+            fbos = getattr(self, "_backdrop_fbos", None)
+            if fbos is None or (fbos[0].width(), fbos[0].height()) != sizes[0]:
+                fbos = [QOpenGLFramebufferObject(w, h) for w, h in sizes]
+                self._backdrop_fbos = fbos
+            src, src_size = self.defaultFramebufferObject(), sizes[0]
+            for fbo, size, filt in zip(fbos, sizes, (GL.GL_NEAREST, GL.GL_LINEAR, GL.GL_LINEAR)):
+                GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, src)
+                GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbo.handle())
+                GL.glBlitFramebuffer(0, 0, *src_size, 0, 0, *size, GL.GL_COLOR_BUFFER_BIT, filt)
+                src, src_size = fbo.handle(), size
+            img = fbos[-1].toImage()
+        except Exception:  # noqa: BLE001 - no blits on this GL: the glass keeps its static frost
+            self.backdrop_sink = None
+            return
+        finally:
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.defaultFramebufferObject())
+        self.backdrop_sink(img)
 
     def _label_shader_check(self, h):
         """Material names under Shader Check's spheres (each view in Compare)."""
@@ -1244,4 +1279,4 @@ def gl_available() -> bool:
     return bool(ok)
 
 
-__all__ = ["GLViewport", "gl_available", "look_at", "perspective", "ctypes"]
+__all__ = ["GLViewport", "ctypes", "gl_available", "look_at", "perspective"]

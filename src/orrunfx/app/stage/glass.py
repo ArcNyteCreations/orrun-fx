@@ -134,12 +134,13 @@ class Backdrop(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
-        swapped = getattr(source, "frameSwapped", None)
-        if swapped is not None:
-            swapped.connect(self.mark)
+        self.gpu = hasattr(source, "grabFramebuffer")  # GL viewport: it hands over each new frame itself
+        self._asked = False
+        if self.gpu:
+            source.backdrop_sink = self.take  # no second render: copies come from frames already drawn
         else:
             source.installEventFilter(self)
-        self._timer.start()
+            self._timer.start()
 
     def eventFilter(self, obj, e):  # software viewport: any repaint may change the shot
         from PySide6.QtCore import QEvent
@@ -151,6 +152,22 @@ class Backdrop(QObject):
     def mark(self) -> None:
         self._dirty = True
 
+    def take(self, small: QImage) -> None:
+        """A 1/16 frame from the GL viewport: soften it once more and show it in the panes."""
+        if not self.enabled:
+            return
+        self.image = self._soften(small)
+        for p in self.panels:
+            if p.isVisible():
+                p.update()
+
+    @staticmethod
+    def _soften(small: QImage) -> QImage:
+        half = small.scaled(max(2, small.width() // 2), max(2, small.height() // 2), Qt.IgnoreAspectRatio,
+                            Qt.SmoothTransformation)
+        return half.scaled(small.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(
+            QImage.Format_ARGB32_Premultiplied)
+
     def _tick(self) -> None:
         if self._dirty and self.enabled and any(p.isVisible() for p in self.panels):
             self._dirty = False
@@ -161,17 +178,13 @@ class Backdrop(QObject):
         w, h = src.width(), src.height()
         if w < 16 or h < 16 or not src.isVisible():
             return None
-        grab = getattr(src, "grabFramebuffer", None)
-        if grab is not None:
-            img = grab()
-        else:
-            self._grabbing = True
-            try:
-                pm = QPixmap(QSize(w, h))
-                src.render(pm, QPoint(), QRegion(), QWidget.RenderFlag.DrawWindowBackground)
-                img = pm.toImage()
-            finally:
-                self._grabbing = False
+        self._grabbing = True  # software viewport only: drawn without its children (no feedback)
+        try:
+            pm = QPixmap(QSize(w, h))
+            src.render(pm, QPoint(), QRegion(), QWidget.RenderFlag.DrawWindowBackground)
+            img = pm.toImage()
+        finally:
+            self._grabbing = False
         if img.isNull():
             return None
         small = img.scaled(max(4, w // BLUR_SCALE), max(4, h // BLUR_SCALE), Qt.IgnoreAspectRatio,
@@ -188,6 +201,9 @@ class Backdrop(QObject):
 
     def region(self, panel: QWidget) -> tuple[QImage, QRectF] | None:
         """The part of the blurred shot behind panel, as (image, source rect in image pixels)."""
+        if self.image is None and self.gpu and not self._asked:  # no frame yet: ask the viewport for one
+            self._asked = True
+            QTimer.singleShot(0, self.source.update)
         if self.image is None or not self.enabled:
             return None
         top = panel.mapTo(self.source, QPoint(0, 0)) if self.source.isAncestorOf(panel) else panel.pos()

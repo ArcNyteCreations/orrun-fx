@@ -334,9 +334,11 @@ def main(argv: list[str] | None = None) -> int:
 
     errors.install(w)  # every uncaught error: a toast with Details, and the rotating log
     w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change
+    will_start = not args.scene and not args.components and (
+        str(qs.value("start/show", "true")).lower() != "false")
     if args.scene:
         w.open_path(args.scene)
-    else:
+    elif not will_start:  # the start screen picks the scene; loading a sample behind it only flashes it later
         w.load_preset("fluid_tank_gate", spacing=0.05)
     if not args.no_agents:
         try:

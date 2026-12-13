@@ -1800,6 +1800,9 @@ class MainWindow(QMainWindow):
         every other keyword is the command's own argument (coupling commands take source=)."""
         self.pending += 1
         self._log(origin, command, args)
+        st = getattr(self, "stage", None)
+        if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
+            st.set_status("cooking", "Working…", self.slider.value(), self.end_frame)
         self.command.emit(command, args)
 
     # -- agents on the live link -------------------------------------------------------------
@@ -1977,6 +1980,7 @@ class MainWindow(QMainWindow):
         scr.resize(self.size())
         scr.show()
         scr.raise_()
+        self.activateWindow()  # keyboard focus (and its ring) only shows in the active window
         scr.setFocus()
         scr.focus_first()
         self.start_screen = scr
@@ -2052,6 +2056,10 @@ class MainWindow(QMainWindow):
             btn.setEnabled(bool(stack))
             btn.setToolTip(f"{verb} {stack[-1]}  ({keys})" if stack else f"Nothing to {verb.lower()}")
             act.setText(f"{verb} {stack[-1]}" if stack else verb)
+            sb = getattr(getattr(self, "stage", None), f"{verb.lower()}_btn", None)
+            if sb is not None:  # Stage: the same state on the title pill's Undo and Redo
+                sb.setEnabled(bool(stack))
+                sb.setToolTip(btn.toolTip())
         self.agent_panel.set_last_undo(h["undo"][-1] if h["undo"] else None)
 
     def _clear_cache(self) -> None:
@@ -4260,6 +4268,8 @@ class MainWindow(QMainWindow):
                                      self.open_palette, self.stage_menu)
             self.stage.on_place = self._place_handle_bar
             self.stage.add_btn.setMenu(self.add_menu)
+            self.stage.undo_btn.clicked.connect(self.undo)
+            self.stage.redo_btn.clicked.connect(self.redo)
         # the panels move into the drawers (docked glass slots over the shot); Classic gets them back on leaving
         self.stage.animate = False
         for name in STAGE_DRAWERS:
@@ -4281,6 +4291,7 @@ class MainWindow(QMainWindow):
         self._stage_apply()
         self._stage_timer.start()
         self._stage_sync()
+        self._update_undo_buttons()
 
     def _leave_stage(self) -> None:
         if self.stage is not None:
@@ -4390,6 +4401,8 @@ class MainWindow(QMainWindow):
         frame = self.slider.value()
         if self.cooking is not None:
             self.stage.set_status("cooking", f"Cooking to {self.cooking['target']}", frame, self.end_frame)
+        elif self.busy:  # a command is queued or running: say so, so no click looks ignored
+            self.stage.set_status("cooking", "Working…", frame, self.end_frame)
         elif self.play_timer.isActive():
             self.stage.set_status("cooking", "Playing", frame, self.end_frame)
         else:

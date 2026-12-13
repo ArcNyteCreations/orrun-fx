@@ -420,7 +420,8 @@ QPushButton#chip[pipeline="poly"] {{ color: {poly}; }}
 QPushButton#chip[pipeline="splat"] {{ color: {splat}; }}
 QPushButton#chip[pipeline="poly"]:checked, QPushButton#chip[pipeline="splat"]:checked {{ color: {hi}; }}
 QPushButton#link {{ border: none; background: transparent; color: {link}; padding: 0 2px; }}
-QPushButton:focus, QToolButton:focus {{ outline: none; border: 2px solid {focus}; }}
+QPushButton#startItem:focus, QPushButton#startPrimary:focus, QPushButton#chip:focus, QPushButton#link:focus,
+QToolButton#recentTile:focus, QPushButton:focus {{ outline: none; border: 2px solid {focus}; }}
 """
 
 

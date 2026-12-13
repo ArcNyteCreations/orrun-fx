@@ -163,7 +163,10 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     )
     assert d["Find"].caption.text().startswith("FIND ·")
     assert w.close_last_drawer() and "Graph" not in w.stage_open
-    QTest.qWait(300)
+    for _ in range(60):  # the slide out finishes (slow software GL may starve the animation timer)
+        if not d["Graph"].isVisible():
+            break
+        QTest.qWait(50)
     assert not d["Graph"].isVisible()
     assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph"}
 
@@ -252,3 +255,25 @@ def test_stage_tokens_pass_contrast():
     finally:
         T.use_theme("classic")
     assert T.TOKENS == T.CLASSIC and T.THEME["name"] == "classic"
+
+
+def test_start_screen_works_from_the_keyboard(stage, app):
+    w = stage
+    s = w.show_start_screen()
+    QTest.qWait(100)
+    assert s.focusWidget() is s.new_buttons["empty"], "keyboard users start on Empty scene"
+    QTest.keyClick(s.focusWidget(), Qt.Key_Tab)
+    f = s.focusWidget()
+    assert f is not s.new_buttons["empty"] and "focus" in s.styleSheet()
+    if f.hasFocus():  # a visible ring on the focused item (Qt draws :focus only in the active window)
+        img = f.grab().toImage()
+        assert img.pixelColor(1, f.height() // 2).lightness() > 200
+    s.new_buttons["empty"].setFocus()
+    QTest.keyClick(s.new_buttons["empty"], Qt.Key_Return)
+    assert not s.isVisible(), "Return opens the focused item"
+
+
+def test_undo_redo_on_the_title_pill(stage, app):
+    w = stage
+    assert not w.stage.undo_btn.isEnabled()  # nothing to undo in a new window
+    assert w.stage.redo_btn.toolTip()
