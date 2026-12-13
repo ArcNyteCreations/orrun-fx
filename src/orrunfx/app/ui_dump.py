@@ -19,10 +19,13 @@ from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMenu,
     QPlainTextEdit,
     QTabBar,
     QTextEdit,
+    QTreeWidget,
+    QTreeWidgetItemIterator,
     QWidget,
 )
 
@@ -76,6 +79,50 @@ def describe(w: QWidget) -> str | None:
     return None
 
 
+ROWS_MAX = 40
+
+
+def _row_lines(w: QWidget, root: QWidget | None, depth: int) -> list[str]:
+    """The visible rows of a tree or list (Find, Ctrl+K results): text, selected, click point."""
+    pad = "  " * depth
+    rows: list[tuple[str, int, object]] = []
+    if isinstance(w, QTreeWidget):
+        it = QTreeWidgetItemIterator(w)
+        while it.value() is not None and len(rows) < ROWS_MAX:
+            item, d, p = it.value(), 0, it.value().parent()
+            while p is not None:
+                d, p = d + 1, p.parent()
+            if not item.isHidden() and all(not a.isHidden() and a.isExpanded() for a in _ancestors(item)):
+                rows.append((item.text(0), d, item))
+            it += 1
+        rect = w.visualItemRect
+    else:
+        rows = [(w.item(i).text(), 0, w.item(i)) for i in range(w.count()) if not w.item(i).isHidden()][:ROWS_MAX]
+        rect = w.visualItemRect
+    name = w.accessibleName() or w.objectName() or ("tree" if isinstance(w, QTreeWidget) else "list")
+    out = [pad + f"rows {_clip(name)!r} ({len(rows)} shown):"]
+    for text, d, item in rows:
+        flags = []
+        if item.isSelected():
+            flags.append("selected")
+        if not (item.flags() & Qt.ItemIsSelectable):
+            flags.append("heading")
+        at = ""
+        if root is not None:
+            g = w.viewport().mapToGlobal(rect(item).center()) - root.mapToGlobal(root.rect().topLeft())
+            at = f" @{g.x()},{g.y()}"
+        fl = (" [" + ",".join(flags) + "]") if flags else ""
+        out.append(pad + "  " + "  " * d + f"row {_clip(text)!r}{fl}{at}")
+    return out
+
+
+def _ancestors(item):
+    p = item.parent()
+    while p is not None:
+        yield p
+        p = p.parent()
+
+
 def _menu_lines(menu: QMenu, root: QWidget | None = None) -> list[str]:
     out = [f"menu {_clip(menu.title() or menu.objectName())!r} open:"]
     for a in menu.actions():
@@ -110,6 +157,10 @@ def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
                 walk(child, depth + 1, name)
                 if len(lines) == at + 1:
                     lines.pop()
+                continue
+            if isinstance(child, QTreeWidget | QListWidget):
+                lines.extend(_row_lines(child, root if coords else None, depth))
+                seen += 1
                 continue
             if line is not None:
                 if coords:

@@ -18,23 +18,14 @@ from __future__ import annotations
 import numpy as np
 
 from . import handles_view as HV
+from .names import (
+    RIG as NAMES,  # the words live in names.py (one list for every surface)
+)
 
 RING_PX = 7.0  # ring radius on screen, logical pixels
 BOX_PX = 12.0
 NEAR = 0.35  # margin below which a control turns amber (splatchar.rig.control.WARN)
 LIMIT = 0.05  # and red
-
-NAMES = {
-    "tool": "Pose",
-    "tool_tip": "Pose the selected character: drag a joint or a hand or foot; it never bends past what the body allows",
-    "key": "Key pose",
-    "key_tip": "Key the character's pose at this frame (replaces a key already there)",
-    "reset": "Rest pose",
-    "reset_tip": "Put the character back in its rest pose at this frame",
-    "mirror": "Mirror",
-    "mirror_tip": "Copy the left side's pose to the right side",
-    "room": "room",
-}
 
 
 def token_for(margin: float) -> str:

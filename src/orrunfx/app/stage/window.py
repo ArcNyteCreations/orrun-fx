@@ -379,7 +379,7 @@ class StageChrome(QObject):
                 d.close_(self.animate and self.host.isVisible())
         self.place(opening=True)
 
-    def set_scene(self, name: str, saved: bool, cached: int | None = None) -> None:
+    def set_scene(self, name: str, saved: bool, cached: int | None = None, baked: int = 0) -> None:
         self.scene_label.setText(name)
         c, glyph = state_mark("cooked" if saved else "stale")
         word = "saved" if saved else "not saved"
@@ -388,7 +388,13 @@ class StageChrome(QObject):
             "Ctrl+S saves" if not saved else "Everything is saved"
         )
         # one fixed-width slot, always there, so the pill never shifts while frames cook (judges r12)
-        self.cache_label.setText("no cache" if cached is None else f"cached to {cached}")
+        # a bake writes its frames to the cache file, not to the frames cooked here: name both, never one number
+        # for two things ("cached to 1" next to "21 frames safe", judges r12)
+        text = "no cache" if cached is None else f"cached to {cached}"
+        if baked:
+            text = f"baked {baked}" if cached is None else f"{text} · baked {baked}"
+        self.cache_label.setText(text)
+        self.cache_label.setToolTip(f"{baked} frames baked to the cache file (File > Export Cache)" if baked else "")
         self.cache_label.setMinimumWidth(self.cache_label.fontMetrics().horizontalAdvance("cached to 0000") + 4)
         self._fit(self.pill)
 

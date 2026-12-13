@@ -471,6 +471,19 @@ def a_window(r, w):
                 w.stage.more_btn.click()
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
+        elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
+            k = r.choice(["f6", "shift_f6", "f10", "palette", "quick"])
+            if k in ("f6", "shift_f6"):
+                w.cycle_area(back=k == "shift_f6")
+            elif k == "f10":
+                w.open_menus()
+                w.stage_menu.hide()
+            elif k == "palette":
+                w.open_palette()
+                w.open_palette()
+            else:
+                w.show_quick_start()
+                w.quick_start.close()
         else:
             b = w.stage.verb_buttons[r.choice(list(w.stage.verb_buttons))]
             if b.isEnabled():

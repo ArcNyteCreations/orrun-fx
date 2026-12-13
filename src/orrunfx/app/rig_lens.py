@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
-from .rig_controls import NAMES
+from .names import RIG as NAMES
 from .widgets import PropPanel
 
 
