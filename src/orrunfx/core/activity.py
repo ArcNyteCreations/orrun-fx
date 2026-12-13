@@ -11,10 +11,18 @@ views (cameras as view-projection matrices) each region gets a relevance:
   speeds times ``lookahead``, plus a ``margin``. Found by growing the in-view set (breadth first);
 - DORMANT: neither.
 
-Solvers then get ``set_relevance(levels)`` in the same order and freeze their dormant regions (not stepped,
-state kept, and they continue where they stopped once relevant again). With no views, or in repeatable runs
-(film frames must never depend on where someone looked), everything is relevant: results are exactly those
-of a run without this module.
+Solvers then get ``set_relevance(levels, policy)`` in the same order. What a dormant region does is the
+solver's off-screen policy (``Activity.policies``, docs/SPARSE_SOLVERS.md):
+
+- ``freeze`` (default): not stepped, state kept; it continues where it stopped once relevant again;
+- ``catch_up``: frozen the same way, but the time it missed is recorded and, once relevant, simulated forward
+  at the solver's own step size, at most ``catch_up_frames`` missed frames per shown frame (between frames);
+- ``proxy``: stepped by a cheap stand-in (gas: one big step every few frames on the same grid);
+- ``always``: never frozen (what a shot depends on).
+
+A solver lists what it can do in ``offscreen_policies``; anything else falls back to ``freeze``. With no views,
+or in repeatable runs (film frames must never depend on where someone looked), everything is relevant: results
+are exactly those of a run without this module.
 """
 
 from __future__ import annotations
@@ -25,7 +33,9 @@ import numpy as np
 
 from .chunks import DORMANT, IN_VIEW, INFLUENCING, frustum_planes
 
-__all__ = ["DORMANT", "INFLUENCING", "IN_VIEW", "Activity", "Regions", "relevance"]
+__all__ = ["DORMANT", "INFLUENCING", "IN_VIEW", "POLICIES", "Activity", "Regions", "relevance"]
+
+POLICIES = ("freeze", "catch_up", "proxy", "always")
 
 
 @dataclass
@@ -84,63 +94,103 @@ def relevance(lo, hi, speed, view_projs, lookahead: float = 1.0, margin: float =
 class Activity:
     """Region relevance for one simulation; see the module notes."""
 
-    def __init__(self, solvers: dict, lookahead: float = 1.0, margin: float = 0.5, enabled: bool = True):
+    def __init__(self, solvers: dict, lookahead: float = 1.0, margin: float = 0.5, enabled: bool = True,
+                 catch_up_frames: int = 4):
         self.solvers = solvers
         self.lookahead = float(lookahead)
         self.margin = float(margin)
         self.enabled = bool(enabled)  # False in repeatable runs: views never change results
+        self.catch_up_frames = int(catch_up_frames)  # missed frames simulated per shown frame
         self.views: list[np.ndarray] = []
-        self.always: set[str] = set()  # solvers never frozen (what a shot depends on)
+        self.policies: dict[str, str] = {}  # per solver; missing = freeze
+        self._always: set[str] = set()  # this set of views' hero solvers (policy always)
         self.last: dict[str, np.ndarray] = {}
 
     @property
     def on(self) -> bool:
         return self.enabled and bool(self.views)
 
-    def set_views(self, view_projs, lookahead: float | None = None, always=()) -> bool:
+    @property
+    def always(self) -> set[str]:
+        return {n for n in self.solvers if self.policy(n) == "always"}
+
+    def policy(self, name: str) -> str:
+        """The policy a solver's dormant regions follow: the one asked for if the solver can do it, else freeze."""
+        p = "always" if name in self._always else self.policies.get(name, "freeze")
+        if p in ("freeze", "always"):
+            return p
+        return p if p in getattr(self.solvers[name], "offscreen_policies", ()) else "freeze"
+
+    def set_views(self, view_projs, lookahead: float | None = None, always=(), policies=None) -> bool:
         """Open views as 4x4 view-projection matrices (OpenGL clip space). An empty list turns relevance
-        off (everything runs). Returns whether views take effect (not in repeatable runs)."""
+        off (everything runs). ``policies`` maps solver names to an off-screen policy (``POLICIES``); ``always``
+        names solvers never frozen. Returns whether views take effect (not in repeatable runs)."""
         self.views = [np.asarray(v, np.float64).reshape(4, 4) for v in view_projs]
         if lookahead is not None:
             self.lookahead = float(lookahead)
-        self.always = set(always)
+        for name, p in (policies or {}).items():
+            if p not in POLICIES:
+                raise ValueError(f"unknown off-screen policy {p!r} (one of {', '.join(POLICIES)})")
+            self.policies[name] = p
+        self._always = set(always)
         if not self.on:
             self._all_relevant()
         return self.on
 
-    def _all_relevant(self) -> None:
+    def _all_relevant(self) -> bool:
+        changed = False
         for name, s in self.solvers.items():
             if hasattr(s, "set_relevance") and self.last.get(name) is not None:
-                s.set_relevance(None)
+                changed |= bool(s.set_relevance(None, self.policy(name)))
         self.last = {}
+        return changed
 
-    def update(self) -> None:
-        """Once a frame, between frames (host): new relevance for every region, handed to the solvers."""
+    def _catch_up(self, frame_dt: float) -> None:
+        budget = self.catch_up_frames * frame_dt
+        for s in self.solvers.values():
+            if getattr(s, "missed", 0.0) > 0.0 and hasattr(s, "catch_up"):
+                s.catch_up(budget)
+
+    def update(self, frame_dt: float = 1.0 / 24.0) -> bool:
+        """Once a frame, between frames (host): new relevance for every region, handed to the solvers, then
+        catch-up for solvers that are relevant again. Returns whether a solver changed what its frame runs (a
+        recorded frame graph is stale then)."""
         if not self.on:
-            return
+            changed = self._all_relevant() if self.last else False
+            self._catch_up(frame_dt)
+            return changed
+        changed = False
         parts = []
         for name, s in self.solvers.items():
-            if name in self.always or not hasattr(s, "regions"):
+            if not hasattr(s, "regions"):
+                continue
+            if self.policy(name) == "always":
+                if self.last.pop(name, None) is not None:
+                    changed |= bool(s.set_relevance(None, "always"))
                 continue
             r = s.regions()
             if len(r):
                 parts.append((name, r))
-        if not parts:
-            return
-        lo = np.concatenate([r.lo for _, r in parts])
-        hi = np.concatenate([r.hi for _, r in parts])
-        sp = np.concatenate([r.speed for _, r in parts])
-        rel = relevance(lo, hi, sp, self.views, self.lookahead, self.margin)
-        k = 0
-        for name, r in parts:
-            levels = rel[k : k + len(r)]
-            k += len(r)
-            self.solvers[name].set_relevance(levels)
-            self.last[name] = levels
+        if parts:
+            lo = np.concatenate([r.lo for _, r in parts])
+            hi = np.concatenate([r.hi for _, r in parts])
+            sp = np.concatenate([r.speed for _, r in parts])
+            rel = relevance(lo, hi, sp, self.views, self.lookahead, self.margin)
+            k = 0
+            for name, r in parts:
+                levels = rel[k : k + len(r)]
+                k += len(r)
+                changed |= bool(self.solvers[name].set_relevance(levels, self.policy(name)))
+                self.last[name] = levels
+        self._catch_up(frame_dt)
+        return changed
 
     def stats(self) -> dict:
         out = {"views": len(self.views), "on": self.on}
         for name, levels in self.last.items():
             out[name] = {"regions": len(levels), "dormant": int((levels == DORMANT).sum()),
-                         "in_view": int((levels == IN_VIEW).sum())}
+                         "in_view": int((levels == IN_VIEW).sum()), "policy": self.policy(name)}
+        for name, s in self.solvers.items():
+            if getattr(s, "missed", 0.0) > 0.0:
+                out.setdefault(name, {})["catching_up"] = round(float(s.missed), 4)
         return out

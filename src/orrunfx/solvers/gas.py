@@ -33,6 +33,10 @@ def _divisor_at_least(n: int, total: int) -> int:
 
 
 class GasDomainSolver:
+    offscreen_policies = ("catch_up", "proxy")  # besides freeze (core/activity.py)
+    PROXY_CFL = 4.0  # off screen a proxy step may carry gas this many voxels (the tile margin is a whole tile)
+    PROXY_STRIDE = 4  # and a slow plume steps only every few frames, with their time added up
+
     def __init__(self, name: str = "gas"):
         self.name = name
         self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
@@ -117,6 +121,13 @@ class GasDomainSolver:
         self._steps_this_frame = 0
         self.frozen = False  # dormant off screen (core/activity.py): steps are skipped, state kept
         self.frozen_steps = 0
+        self.proxy = False  # dormant with policy proxy: few big steps (PROXY_CFL, PROXY_STRIDE)
+        self.proxy_steps = 0
+        self.missed = 0.0  # seconds frozen under policy catch_up, still to simulate
+        self.catch_up_steps = 0
+        self._policy = "freeze"
+        self._stride = 1
+        self._skip = 0  # proxy: frames still to skip (their time is carried to the next step)
         self.gas.sources = self._sources(0)
         self._plan_frame()
 
@@ -131,8 +142,12 @@ class GasDomainSolver:
         frame, so the scheduler sees ``max_dt`` before the frame starts."""
         frame_dt = 1.0 / self.fps
         speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
-        n = math.ceil(speed * frame_dt / max(self.domain.cfl * self.domain.voxel_size, 1e-9) - 1e-9)
+        reach = self.domain.cfl * self.domain.voxel_size * (self.PROXY_CFL if self.proxy else 1.0)
+        n = math.ceil(speed * frame_dt / max(reach, 1e-9) - 1e-9)
         n = min(max(n, 1), max(1, self.domain.max_steps))
+        self._stride = 1
+        if self.proxy and n == 1:  # slow: one step every few frames, still within the reach
+            self._stride = int(min(self.PROXY_STRIDE, max(1, reach // max(speed * frame_dt, 1e-9))))
         calls = self.calls_per_frame()
         if n <= calls:
             self._n = _divisor_at_least(n, calls)  # steps fall evenly on the handovers
@@ -149,22 +164,30 @@ class GasDomainSolver:
         self._calls += 1
         self._acc += dt
         self._dt = dt
-        if self._calls % self._every == 0 and self.frozen:
+        due = self._calls % self._every == 0
+        if due and self.frozen:
             self._acc = 0.0
             self.frozen_steps += 1
-        elif self._calls % self._every == 0:
+        elif due and not self._skip:
             self._ride()
             self.gas.step(self._acc)
             self._acc = 0.0
             self._steps_this_frame += 1
+            self.proxy_steps += int(self.proxy)
         if self._calls >= self._total_calls:
             self._calls = 0
-            self._acc = 0.0
             self.frame += 1
             self.steps_last_frame = self._steps_this_frame
             self._steps_this_frame = 0
+            if self.frozen and self._policy == "catch_up":
+                self.missed += 1.0 / self.fps
             self.gas.sources = self._sources(self.frame)
-            self._plan_frame()
+            if self._skip:  # a proxy frame without a step: its time goes into the next one
+                self._skip -= 1
+            else:
+                self._acc = 0.0
+                self._plan_frame()
+                self._skip = self._stride - 1
 
     # -- activity regions (core/activity.py) ------------------------------------------------------------
     def regions(self):
@@ -187,8 +210,38 @@ class GasDomainSolver:
         speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
         return Regions(lo[None], hi[None], np.array([speed]))
 
-    def set_relevance(self, levels) -> None:
-        self.frozen = levels is not None and len(levels) > 0 and int(levels[0]) == 0
+    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+        """Dormant: freeze (policy freeze or catch_up) or step as a proxy. Between frames."""
+        dormant = levels is not None and len(levels) > 0 and int(levels[0]) == 0
+        self._policy = policy
+        self.frozen = dormant and policy != "proxy"
+        if policy != "catch_up":
+            self.missed = 0.0
+        proxy = dormant and policy == "proxy"
+        if proxy != self.proxy:
+            self.proxy = proxy
+            self._skip = 0
+            self.missed += self._acc  # time of skipped proxy frames: caught up in CFL steps, not one big step
+            self._acc = 0.0
+            self._plan_frame()  # the coming frame already steps the new way
+        return False  # never part of a frame graph (graph_safe is False)
+
+    def catch_up(self, budget: float) -> float:
+        """Relevant again after catch_up: simulate up to ``budget`` seconds of the time it missed, in CFL steps
+        with the sources as they are now (between frames). Returns the time still missed."""
+        t = min(self.missed, budget)
+        if t <= 0.0 or self.frozen:
+            return self.missed
+        speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
+        n = math.ceil(speed * t / max(self.domain.cfl * self.domain.voxel_size, 1e-9) - 1e-9)
+        n = min(max(n, 1), max(1, self.domain.max_steps * math.ceil(t * self.fps - 1e-9)))
+        for _ in range(n):
+            self._ride()
+            self.gas.step(t / n)
+        self.catch_up_steps += n
+        self.missed = max(0.0, self.missed - t)
+        self._plan_frame()
+        return self.missed
 
     # -- coupling ----------------------------------------------------------------
     def set_colliders(self, source: str, colliders: BoxColliders) -> None:
@@ -261,6 +314,9 @@ class GasDomainSolver:
             "steps_last_frame": self.steps_last_frame,
             "frozen": self.frozen,
             "frozen_steps": self.frozen_steps,
+            "proxy": self.proxy,
+            "proxy_steps": self.proxy_steps,
+            "catch_up_steps": self.catch_up_steps,
             "pressure_iterations": last.get("pressure_iterations", 0),
             "smoke": self.gas.total("density"),
             **({"fuel": self.gas.total("fuel"), "flame": self.gas.total("flame"),

@@ -107,8 +107,10 @@ class Scheduler:
             end = getattr(s, "end_frame", None)
             if end is not None:
                 end(self.frame_dt)
-        if self.activity is not None:  # off-screen regions freeze (core/activity.py); a no-op without views
-            self.activity.update()
+        if self.activity is not None and self.activity.update(self.frame_dt):
+            # off-screen regions froze or thawed (core/activity.py; a no-op without views): a solver's frame now
+            # runs other kernels, so record the frame again
+            self.graph = None
 
     def _record(self) -> bool:
         """Record one frame as a graph. On failure rewind, redo the frame directly and stop using graphs."""
