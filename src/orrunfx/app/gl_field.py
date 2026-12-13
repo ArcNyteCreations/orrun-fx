@@ -276,9 +276,11 @@ void main() {
     vec2 span = slab(o, d);
     float t = span.x, tp = t, far = span.y;
     bool hit = false;
+    float best = 1e9, tbest = t;  // the ray's closest pass in pixels: a near miss is a partly covered pixel
     for (int s = 0; s < STEPS; ++s) {
         float f = field(o + t * d);
         float tol = pixel * max(t, 1e-3);
+        if (f / tol < best) { best = f / tol; tbest = t; }
         if (f < -tol) {  // stepped through: bisect back to the surface
             float a = tp, b = t;
             for (int k = 0; k < 20; ++k) {
@@ -292,7 +294,13 @@ void main() {
         t += max(max(f, 0.0) / lip, 0.25 * tol);
         if (t > far) break;
     }
-    if (!hit) discard;
+    float cover = 1.0;
+    if (!hit) {  // within about a pixel of the silhouette: shade the closest point, partly covered (MSAA)
+        if (best > 1.5) discard;
+        cover = clamp(1.0 - (best - 0.5), 0.0, 1.0);
+        if (cover <= 0.0) discard;
+        t = tbest;
+    }
     vec3 x = o + t * d;
     float e = max(pixel * t * 0.5, 1e-6);
     vec3 N = normalize(vec3(1, -1, -1) * field(x + e * vec3(1, -1, -1)) + vec3(-1, -1, 1) * field(x + e * vec3(-1, -1, 1))
@@ -303,12 +311,12 @@ void main() {
     if (dot(N, V) < 0.0) N = -N;  // looking out from inside the solid (camera within it)
     vec3 Nv = normalize(viewRot * N);
     gnormal = vec4(Nv, 1.0);
-    if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0); return; }
+    if (lighting != 0) { color = vec4(solid_other(Nv, base), cover); return; }
     float diff = max(dot(N, L), 0.0), hemi = 0.5 + 0.5 * N.z;
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 48.0) * 0.35;
     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.25;
-    color = vec4(base * (0.18 + 0.32 * hemi + 0.65 * diff) + spec + rim * vec3(0.6, 0.7, 1.0), 1.0);
+    color = vec4(base * (0.18 + 0.32 * hemi + 0.65 * diff) + spec + rim * vec3(0.6, 0.7, 1.0), cover);
 }"""
 
 
@@ -364,8 +372,10 @@ class FieldPass:
         GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glEnable(GL.GL_CULL_FACE)
         GL.glCullFace(GL.GL_FRONT)  # the box's far faces: rays start at the eye or the near face, whichever is later
+        GL.glEnable(GL.GL_SAMPLE_ALPHA_TO_COVERAGE)  # soft silhouettes in multisampled targets
         GL.glBindVertexArray(vao_cube)
         GL.glDrawArrays(GL.GL_TRIANGLES, 0, 36)
+        GL.glDisable(GL.GL_SAMPLE_ALPHA_TO_COVERAGE)
         GL.glDisable(GL.GL_CULL_FACE)
 
 

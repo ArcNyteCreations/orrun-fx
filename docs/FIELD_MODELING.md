@@ -175,7 +175,8 @@ Tora chose (Dec 13) to build the F4 viewport tools before FS2.
     shrinks.
   - Bevel sets the seam of the Field Boolean that joins two shapes, or a box's or cylinder's own corner
     radius.
-  - Slot adds a capsule cutter to the subtract, or a new subtract after the node.
+  - Slot adds a cutter shaped like a ball end mill's cut (a box with round ends and a round bottom) to the
+    subtract, or a new subtract after the node.
   - Loop Cut splits a sharp box into two joined boxes.
 
   Pull and Bevel preview live while you drag. Still to come in F4: the Shapes list on Stage, and a home

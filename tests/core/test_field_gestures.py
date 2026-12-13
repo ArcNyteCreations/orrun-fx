@@ -65,10 +65,11 @@ def test_a_slot_adds_a_cutter_to_the_subtract_or_a_new_one_after_the_part():
     out = e.field_slot("cut", [-0.4, 0.1, 3.0], DOWN, [-0.1, 0.1, 3.0], DOWN, width=0.02, depth=0.03)
     assert out["boolean"] == "cut"
     cap = e.get_node(out["cutter"])["params"]
-    assert cap["length"] == pytest.approx(0.3, abs=1e-6) and cap["radius"] == pytest.approx(0.01)
+    assert np.allclose(cap["size"], [0.32, 0.02, 0.06]) and cap["corner_radius"] == pytest.approx(0.01)
     f = e.field("cut")
-    assert f.distance(np.array([[-0.25, 0.1, 0.685]]))[0] > 0  # inside the slot: now empty
-    assert f.distance(np.array([[-0.25, 0.1, 0.66]]))[0] < 0  # below its 3 cm floor: still solid
+    d = f.distance(np.array([[-0.25, 0.1, 0.695], [-0.25, 0.1, 0.675], [-0.25, 0.1, 0.665], [-0.25, 0.12, 0.69]]))
+    assert d[0] > 0 and d[1] > 0  # inside the slot, right up to the top: now empty
+    assert d[2] < 0 and d[3] < 0  # below its 3 cm floor, and beside it: still solid
     e2 = engine()
     out = e2.field_slot("hull", [-0.4, 0.1, 3.0], DOWN, [-0.1, 0.1, 3.0], DOWN)
     assert out["boolean"] != "hull"
@@ -79,7 +80,7 @@ def test_a_slot_adds_a_cutter_to_the_subtract_or_a_new_one_after_the_part():
 
 def test_loop_cut_splits_a_box_in_two_that_pull_apart():
     e = engine()
-    out = e.field_loopcut("cut", [0.3, 0.2, 3.0], DOWN, [1.0, 0.0, 0.0])
+    out = e.field_loopcut("cut", [0.3, 0.2, 3.0], DOWN, [0.1, 1.0, 0.0])  # a line drawn across the top
     a, b = e.get_node(out["node"])["params"], e.get_node(out["new"])["params"]
     assert a["size"][0] + b["size"][0] == pytest.approx(1.2)
     assert a["size"][0] == pytest.approx(0.9)  # the cut is where the ray met the top, x = 0.3

@@ -292,7 +292,7 @@ class FieldGestureCommands:
     def field_slot(self, node: str, start_origin: list, start_direction: list, end_origin: list,
                    end_direction: list, width: float = 0.01, depth: float = 0.01, frame: float = 0.0) -> dict:
         """Cut a slot ``width`` wide and ``depth`` deep along the surface of ``node``'s field, from where the
-        start ray meets it to where the end ray does: a new Field Capsule cutter, taken away by ``node`` itself
+        start ray meets it to where the end ray does, round-ended and round-bottomed: a new Field Box cutter, taken away by ``node`` itself
         if it is a subtracting Field Boolean, otherwise by a new one placed after ``node`` (wires and the
         display flag move to it). Answers the cutter and the boolean."""
         from . import gestures as GS
@@ -309,7 +309,7 @@ class FieldGestureCommands:
         got: dict = {}
 
         def change(g):
-            cutter = g.add_node("field_capsule", g.unique_id(f"{node}_slot", numbered=True), cap)
+            cutter = g.add_node("field_box", g.unique_id(f"{node}_slot", numbered=True), cap)
             n = g.nodes[node]
             if n["type"] == "field_boolean" and n["params"].get("mode") == "subtract":
                 g.connect(cutter, "field", node, "b")
@@ -324,8 +324,8 @@ class FieldGestureCommands:
         return {**got, "params": cap}
 
     def field_loopcut(self, node: str, origin: list, direction: list, stroke: list, frame: float = 0.0) -> dict:
-        """Split the Field Box under the ray in two where the ray meets it, square to the box and across
-        ``stroke`` (a direction [x, y, z] drawn along the face), so each half can be pulled on its own: the box
+        """Split the Field Box under the ray in two where the ray meets it, square to the box along
+        ``stroke`` (the direction [x, y, z] the cut line is drawn along the face), so each half can be pulled on its own: the box
         keeps one half, a new box beside it takes the other, joined by a new union. Needs a sharp box."""
         from . import gestures as GS
         from .model import FieldError

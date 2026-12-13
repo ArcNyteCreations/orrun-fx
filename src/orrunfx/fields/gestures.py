@@ -166,24 +166,29 @@ def bevel(f: FieldModel, graph: dict, origin, direction, radius: float, mode: st
 
 def slot(f: FieldModel, a_ray: tuple, b_ray: tuple, width: float, depth: float) -> dict:
     """A slot from where the first ray meets the part to where the second does, ``width`` wide and ``depth``
-    deep into the surface: the Field Capsule parameters of the cutter (centre, rotation, length, radius)."""
+    deep into the surface, round-ended and round-bottomed like a ball end mill cuts it: the Field Box
+    parameters of the cutter (centre on the surface, rotation, size, corner radius = half the width). The box
+    reaches as far above the surface as below, so it always opens the slot to the outside."""
     _gesture()  # fail early without splatchar
     if not (width > 0 and depth > 0):
         raise FieldError("width and depth must be positive")
     pa, _ = hit(f, *a_ray)
     pb, _ = hit(f, *b_ray)
-    na, nb = f.gradient(pa[None])[0], f.gradient(pb[None])[0]
-    rad = 0.5 * float(width)
-    sink = float(depth) - rad  # the capsule's axis lies this far under the surface: the slot is depth deep
-    a = pa - na * sink
-    b = pb - nb * sink
-    axis = b - a
-    length = float(np.linalg.norm(axis))
+    n = f.gradient(pa[None])[0] + f.gradient(pb[None])[0]
+    if np.linalg.norm(n) < 1e-9:
+        raise FieldError("the stroke crosses faces facing opposite ways")
+    n /= np.linalg.norm(n)
+    run = pb - pa
+    run -= (run @ n) * n  # along the surface
+    length = float(np.linalg.norm(run))
     if length < 1e-9:
         raise FieldError("the stroke is too short: drag across the surface")
-    z = axis / length
-    return {"center": [float(v) for v in 0.5 * (a + b)], "rotation": _euler_for_z(z), "length": length,
-            "radius": rad}
+    x = run / length
+    R = np.stack([x, np.cross(n, x), n], 1)
+    w = float(width)
+    deep = max(float(depth), 0.5 * w)
+    return {"center": [float(v) for v in 0.5 * (pa + pb)], "rotation": _gesture()._euler_xyz(R),
+            "size": [length + w, w, 2.0 * deep], "corner_radius": 0.5 * w}
 
 
 def _euler_for_z(z: np.ndarray) -> list[float]:
@@ -196,7 +201,7 @@ def _euler_for_z(z: np.ndarray) -> list[float]:
 
 
 def loopcut(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> tuple[str, dict, dict]:
-    """Split the box under the ray in two across the stroke, where the ray meets it: returns the box node, its
+    """Split the box under the ray in two along the line the stroke draws, where the ray meets it: returns the box node, its
     new parameters (the first half) and the second half's parameters (a new box beside it)."""
     p_hit, shape = hit(f, origin, direction)
     node = graph["nodes"].get(shape)
@@ -216,7 +221,8 @@ def loopcut(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> tuple[
     sd[nrm] = 0.0
     if np.linalg.norm(sd) < 1e-9:
         raise FieldError("draw the stroke along the face")
-    ax = int(np.argmax(np.abs(sd)))  # the cut is square to the box, across the stroke's main direction
+    # the cut runs along the stroke, square to the box: it splits the in-face axis most across the stroke
+    ax = min((i for i in range(3) if i != nrm), key=lambda i: abs(sd[i]))
     at = float(np.clip(local_hit[ax], -size[ax] / 2 + 1e-6, size[ax] / 2 - 1e-6))
     lo, hi = -size[ax] / 2, size[ax] / 2
     first, second = size.copy(), size.copy()
