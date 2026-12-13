@@ -38,7 +38,7 @@ from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import check_path, nearest_in_panel, parse_point, path_at
 from ..cloth.pattern import build_garment, euler_matrix, lay_strap, place, strap_length, strip_mesh
-from ..coupling.interfaces import BoxColliders, ForceBatch
+from ..coupling.interfaces import BoxColliders, ForceBatch, moving_near
 from ..gas.grid import GridView
 from ..gas.grid import velocity as gas_velocity
 from ..cloth.hardware import hardware_boxes, mesh_surface
@@ -381,6 +381,8 @@ class ClothSolver:
         self.observables = None
         if self.mirror_ids and self.model.particle_count:
             self.observables = self.solver.observables({self.solver.ObservableKind.CONTACT_F}, contacts=self.contacts)
+        self.sleep_on = bool(getattr(scene.settings, "sleep", False))
+        self._flags0 = self.model.particle_flags.numpy().copy() if self.model.particle_count else None
         self.reset()
 
     def _mirror_names(self) -> list[str]:
@@ -699,6 +701,83 @@ class ClothSolver:
                 en[tp["att"]] = tp["path"] is None
             self.model.attachment_particle_body_enabled.assign(en)
         self.solver.reset(self.state_0)
+        self._sleep_reset()
+
+    # -- sleeping garments (docs/SPARSE_SOLVERS.md) ----------------------------------------------
+    SLEEP_SPEED = 2.0e-3  # m/s: every vertex of a piece slower than this counts as still
+    QUIET_TIME = 0.5  # s still before a piece sleeps
+
+    def _sleep_reset(self) -> None:
+        self.asleep = {n: False for n in self.objects}
+        self._quiet = {n: 0.0 for n in self.objects}
+        self._last_reaction = {}
+        self.frames_asleep = 0
+        if getattr(self, "_flags0", None) is not None:
+            self.model.particle_flags.assign(self._flags0)
+
+    def _wake_all(self) -> None:
+        if self._flags0 is not None:
+            self.model.particle_flags.assign(self._flags0)
+        for n in self.asleep:
+            self.asleep[n] = False
+            self._quiet[n] = 0.0
+
+    def _all_asleep(self) -> bool:
+        return bool(self.sleep_on and self.objects and not self.hardware and all(self.asleep.values()))
+
+    def end_frame(self, frame_dt: float) -> None:
+        """Once a frame (host, between frames): a garment or strap that has been still for QUIET_TIME falls asleep,
+        with every piece its bounds touch: its vertices are made inactive, which VBD treats as fixed and Newton's
+        collision leaves out. Anything moving in this solver (a collider mirror, hardware) or a moving piece
+        reaching it wakes it at the next frame. Moving air (a gas field) keeps everything awake."""
+        if not self.sleep_on or self.sewing or not self.objects or self._flags0 is None:
+            return
+        self.frames_asleep += sum(self.asleep.values())
+        x = self.state_0.particle_q.numpy()
+        v = self.state_0.particle_qd.numpy()
+        names = list(self.objects)
+        rng = [(self.objects[n]["start"], self.objects[n]["start"] + self.objects[n]["count"]) for n in names]
+        speed = np.array([np.linalg.norm(v[a:b], axis=1).max() if b > a else 0.0 for a, b in rng])
+        lo = np.array([x[a:b].min(0) for a, b in rng]) - 0.01
+        hi = np.array([x[a:b].max(0) for a, b in rng]) + 0.01
+        moving_world = getattr(self, "_gas_field", None) is not None
+        if self.model.body_count:  # hardware solved here (mirrors of other solvers' colliders wake at handovers)
+            qd = self.state_0.body_qd.numpy()
+            own = np.ones(len(qd), bool)
+            own[[i for ids in self.mirror_ids.values() for i in ids]] = False
+            moving_world |= bool((np.linalg.norm(qd[own, :3], axis=1) > self.SLEEP_SPEED).any()
+                                 or (np.linalg.norm(qd[own, 3:], axis=1) > 10 * self.SLEEP_SPEED).any())
+        for i, n in enumerate(names):
+            if not self.asleep[n]:
+                self._quiet[n] = self._quiet[n] + frame_dt if speed[i] < self.SLEEP_SPEED else 0.0
+        # pieces whose bounds touch share an island; it sleeps (or wakes) as one
+        k = len(names)
+        touch = ((lo[:, None] <= hi[None]) & (lo[None] <= hi[:, None])).all(2)
+        from scipy.sparse.csgraph import connected_components
+
+        _, label = connected_components(touch, directed=False)
+        flags = None
+        for isl in np.unique(label):
+            members = [names[i] for i in range(k) if label[i] == isl]
+            if moving_world or any(not self.asleep[m] and self._quiet[m] < self.QUIET_TIME for m in members):
+                want = False
+            else:
+                want = True
+            for m in members:
+                if self.asleep[m] == want:
+                    continue
+                flags = self.model.particle_flags.numpy() if flags is None else flags
+                a, b = self.objects[m]["start"], self.objects[m]["start"] + self.objects[m]["count"]
+                if want:
+                    flags[a:b] = self._flags0[a:b] & ~int(newton.ParticleFlags.ACTIVE)
+                    v[a:b] = 0.0
+                else:
+                    flags[a:b] = self._flags0[a:b]
+                    self._quiet[m] = 0.0
+                self.asleep[m] = want
+        if flags is not None:
+            self.model.particle_flags.assign(flags)
+            self.state_0.particle_qd.assign(v)
 
     @property
     def sewing(self) -> bool:
@@ -732,6 +811,8 @@ class ClothSolver:
             wp.launch(_drive_mirrors, self._all_mirrors.shape[0],
                       [self._all_mirrors, self._tau, self._base_q, self._base_qd, self.state_0.body_q, self.state_0.body_qd],
                       device=self.device)  # fmt: skip
+        if self._all_asleep():
+            return  # every piece sleeps and nothing near moves (checked each frame): nothing to solve
         self.state_0.clear_forces()
         field = getattr(self, "_gas_field", None)
         if self.air_drag > 0 and self.model.tri_count and field is not None:
@@ -762,6 +843,8 @@ class ClothSolver:
     def stats(self) -> dict:
         x = self.state_0.particle_q.numpy()
         out = {"backend": self.backend, "sewing": self.sewing, "objects": {}, "hardware": {}}
+        if self.sleep_on:
+            out["sleep"] = {"asleep": sorted(n for n, a in self.asleep.items() if a), "frames_asleep": self.frames_asleep}
         for name, o in self.objects.items():
             p = x[o["start"] : o["start"] + o["count"]]
             out["objects"][name] = {
@@ -794,6 +877,11 @@ class ClothSolver:
             return
         if colliders.count != ids.shape[0]:
             raise ValueError(f"{source}: expected {ids.shape[0]} colliders, got {colliders.count}")
+        if self.sleep_on and any(self.asleep.values()):
+            # a collider moving towards sleeping cloth wakes it at this handover, not at the frame's end
+            x = self.state_0.particle_q.numpy()
+            if moving_near(colliders, (x.min(0), x.max(0)), self.SLEEP_SPEED, 2.0 / self.scene.settings.fps):
+                self._wake_all()
         # the source solver may live on another device (e.g. animated colliders on the CPU, cloth on CUDA)
         q = colliders.transform if colliders.transform.device == ids.device else colliders.transform.to(ids.device)
         qd = colliders.velocity if colliders.velocity.device == ids.device else colliders.velocity.to(ids.device)
@@ -805,11 +893,17 @@ class ClothSolver:
         if ids is None:
             return None
         n = ids.shape[0]
-        out = ForceBatch(wp.zeros(n, dtype=wp.vec3, device=self.device), wp.zeros(n, dtype=wp.vec3, device=self.device))
         steps = self._acc_steps.get(source, 0)
+        last = getattr(self, "_last_reaction", {}).get(source)
+        if steps == 0 and self._all_asleep() and last is not None:
+            return last  # nothing moved: a sleeping garment still rests on what it rested on
+        out = ForceBatch(wp.zeros(n, dtype=wp.vec3, device=self.device), wp.zeros(n, dtype=wp.vec3, device=self.device))
         wp.launch(_gather_reactions, n, [ids, 1.0 / max(steps, 1), self._acc_f, self._acc_t, out.force, out.torque],
                   device=self.device)  # fmt: skip
         self._acc_steps[source] = 0
+        if not hasattr(self, "_last_reaction"):
+            self._last_reaction = {}
+        self._last_reaction[source] = out
         return out
 
     # -- data out ---------------------------------------------------------------------------

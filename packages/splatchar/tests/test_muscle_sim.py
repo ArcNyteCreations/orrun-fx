@@ -126,3 +126,25 @@ def test_full_body_gate_on_cuda():
     if r["frame_ms"] > 4.0:
         msg = f"A2 full-body muscles {r['frame_ms']:.2f} ms per frame on {r['device']} (target 4)"
         warnings.warn(msg, stacklevel=1)
+
+
+def test_a_held_pose_sleeps_and_any_change_wakes_it(arm):
+    """orrun-fx docs/SPARSE_SOLVERS.md: once pose and activation hold and the knots are still, frames cost
+    nothing; a new pose or activation wakes the muscles. Until then a run is the same as without sleep."""
+    ch, field = arm
+    a = MuscleSim(field, device="cpu")
+    b = MuscleSim(field, {"sleep": False}, device="cpu")
+    bent = pose_at(ch, 1.0, 0.0, 35.0, 0.35)  # the swing, held
+    for f in range(40):
+        w = pose_at(ch, f / 24, 0.0, 35.0, 0.35)
+        for s in (a, b):
+            s.set_pose(w)
+            s.step_frame()
+        if not a.asleep:
+            np.testing.assert_array_equal(a.knots(), b.knots())
+    assert a.asleep and a.frames_asleep > 0
+    assert np.abs(a.knots() - b.knots()).max() < 1e-4
+    a.set_pose(bent, {ch.muscles[0].name: 1.0})  # activation alone wakes it
+    assert not a.asleep
+    a.step_frame()
+    assert not a.asleep
