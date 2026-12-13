@@ -85,25 +85,45 @@ def test_rail_has_ten_verbs_in_fixed_order_and_tells_the_truth(stage):
     assert [v.name for v in VERBS] == names
     for v in VERBS:
         b = stage.stage.verb_buttons[v.name]
-        assert b.isEnabled() == (v.workspace is not None)
-        assert b.toolTip(), "every verb says what it opens, or that it is not built yet"
+        assert b.isEnabled(), "never a dead control: a verb still being built says so when pressed"
+        assert b.ready == (v.workspace is not None)
+        assert (b.hint == "soon") == (v.workspace is None)
+        assert b.toolTip(), "every verb says what it opens, or that it is not ready yet"
+        assert set(v.drawers) <= set(DRAWERS)
     assert stage.stage.verb_buttons["Model"].isChecked()  # Layout workspace = Model
 
 
-def test_verb_acts_on_press_and_keeps_drawers(stage, app):
+def test_verb_acts_on_press_and_opens_its_tools(stage, app):
     w = stage
     w.toggle_drawer("Find", True)
     sim = w.stage.verb_buttons["Simulate"]
     QTest.mousePress(sim, Qt.LeftButton)  # acts on press, before release
     assert w.workspace == "FX"
+    assert sim._flash, "a press answers at once"
     QTest.mouseRelease(sim, Qt.LeftButton)
     app.processEvents()
     assert sim.isChecked() and not w.stage.verb_buttons["Model"].isChecked()
-    assert w.stage_open == ["Find"]
+    assert w.stage_open == ["Graph", "Lens"], "Simulate opens the node network and the Lens"
     assert not any(d.isVisible() for d in w.docks()), (
         "a workspace never reopens Classic areas"
     )
-    assert w.stage.drawers["Find"].is_open
+    QTest.qWait(300)
+    assert w.stage.drawers["Graph"].is_open and not w.stage.drawers["Find"].is_open
+    QTest.mousePress(w.stage.verb_buttons["Dress"], Qt.LeftButton)
+    QTest.qWait(300)
+    assert w.workspace == "Cloth" and w.stage.drawers["Pattern"].is_open
+    assert w.stage.drawers["Pattern"].body.isAncestorOf(w.pattern)
+    QTest.mousePress(w.stage.verb_buttons["Sculpt"], Qt.LeftButton)  # not ready: says so, changes nothing
+    assert w.workspace == "Cloth" and w.stage.hint.isVisible()
+    assert "not ready" in w.stage.hint_label.text()
+    assert not w.stage.verb_buttons["Sculpt"].isChecked()
+
+
+def test_add_button_and_messages_in_stage(stage, app):
+    w = stage
+    assert w.stage.add_btn.menu() is w.add_menu
+    w.set_tool("add")  # Shift+A: Stage has no status bar, the hint line says what the tool wants
+    assert w.stage.hint.isVisible() and "box" in w.stage.hint_label.text()
 
 
 def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
@@ -145,7 +165,7 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     assert w.close_last_drawer() and "Graph" not in w.stage_open
     QTest.qWait(300)
     assert not d["Graph"].isVisible()
-    assert set(DRAWERS) == {"Find", "Lens", "Timeline", "Graph"}
+    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph"}
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):
@@ -154,6 +174,7 @@ def test_frame_parts_never_move_when_the_selection_changes(stage, app):
     for _ in range(40):
         app.processEvents()
     QTest.qWait(300)
+    w._stage_sync()  # at rest: the frame shows the loaded scene
     before = [p.geometry() for p in (w.stage.rail, w.stage.pill, w.stage.status)]
     name = w.engine.scene.object_names()[0]
     w.select(name)

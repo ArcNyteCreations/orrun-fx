@@ -87,6 +87,7 @@ TOKENS = {
     "tl.marker": "#ffffff",  # .time_marker_selected
     # node editor (space_node)
     "node.back": "#1d1d1d",  # .back over the region colour
+    "node.canvas": "#1d1d1d",  # the fill behind the node network and the pattern canvas (Stage: frosted)
     "node.grid": "#2a2a2a",  # .grid, lifted for the dot grid
     "node.body": "#303030",  # node backdrop
     "flag.display": "#4fa3ff",  # Houdini's blue display flag
@@ -126,7 +127,7 @@ TOKENS = {
     "motion.normal": 180,
     # Stage materials (docs: "Orrun FX design system: Stage"); Classic keeps them for the overlays it shares
     "bg.stage": "#05080c",  # behind the shot
-    "glass.chrome": "rgba(10, 15, 22, 0.42)",  # frost tier 1: rail, title pill, chips, status
+    "glass.chrome": "rgba(34, 44, 58, 0.55)",  # frost tier 1: rail, title pill, chips, status
     "glass.plate": "rgba(10, 15, 22, 0.90)",  # frost tier 2: anything holding text you read
     "glass.blur": 8,  # px, blur of the shot behind tier 1
     "border.glass": "#6b7686",  # the thin metal edge on every glass surface
@@ -135,8 +136,11 @@ TOKENS = {
     "size.row": 24,  # rows, buttons and top bars
     "chamfer": 10,  # the one corner cut (top left and bottom right)
     "chamfer.small": 4,  # chips and buttons
-    "glass.drawer": "rgba(9, 13, 19, 0.82)",  # docked drawers over the shot: the shot still glows through
+    "glass.drawer": "rgba(24, 32, 44, 0.84)",  # docked drawers over the shot: the shot still glows through
     "glass.bed": "rgba(4, 7, 11, 0.55)",  # text beds: rows darken only under the words
+    "frost.chrome": "rgba(16, 24, 34, 0.38)",  # tint over the blurred shot: rail, pill, chips
+    "frost.drawer": "rgba(12, 18, 26, 0.56)",  # tint over the blurred shot: drawers (text sits on beds)
+    "frost.haze": "rgba(190, 215, 240, 0.09)",  # milky scattered light on top of every pane
     "steel.hi": "#d3dbe4",  # the machined bezel: light from the top left...
     "steel.lo": "#3a4350",  # ...falling to shadow at the bottom right
     "edge.hairline": "rgba(0, 0, 0, 0.65)",  # the dark line under the steel
@@ -165,10 +169,10 @@ THEMES: dict[str, dict] = {
         "active": "#45c4ff", "select": "#2a8fc4",
         # states: each has its own colour and shape
         "state.cooking": "#ffb347", "state.stale": "#b0bac6", "state.asleep": "#b0bac6",
-        "tl.playhead": "#45c4ff", "bg.track": "rgba(4, 7, 11, 0.55)",
+        "tl.playhead": "#45c4ff", "bg.track": "rgba(4, 7, 11, 0.32)",
         # the shot's empty studio: dark, cool, so lit objects carry the frame
         "vp.top": "#1a222c", "vp.bottom": "#0b1016", "vp.grid": "#222c37", "vp.grid.major": "#2e3a47",
-        "node.back": "#070b10", "node.grid": "#151d26", "node.body": "#111821",
+        "node.back": "#070b10", "node.canvas": "rgba(5, 8, 12, 0.50)", "node.grid": "#151d26", "node.body": "#111821",
         # shape: chamfers, no rounded corners
         "radius": 0, "radius.area": 0,
     },
@@ -244,7 +248,9 @@ QFrame#stageDrawer QTreeWidget, QFrame#stageDrawer QListWidget, QFrame#stageDraw
 QFrame#stageDrawer QScrollArea > QWidget > QWidget, QFrame#stageDrawer QStackedWidget {{
     background: transparent; border: none; }}
 QFrame#stageDrawer QFrame#areaHeader {{ background: transparent; border: none; border-bottom: 1px solid {t["border"]}; }}
+QFrame#stageDrawer QGraphicsView {{ background: transparent; border: none; }}
 QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}
+QFrame#stageDrawer QFrame#propTabs {{ background: rgba(4, 7, 11, 0.28); border-right: 1px solid {t["border"]}; }}
 QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["accent"]}; }}
 QFrame#stageDrawer QDoubleSpinBox, QFrame#stageDrawer QSpinBox, QFrame#stageDrawer QLineEdit,
 QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border"]}; }}
@@ -336,6 +342,7 @@ QLabel#fieldLabel {{ color: {t["text.dim"]}; }}
 QFrame#propPanel {{ background: {t["bg.raised"]}; border: none; border-radius: {r}px; }}
 QToolButton#panelHeader {{ background: transparent; border: none; color: {t["text"]}; font-weight: 600;
     padding: 4px 2px; text-align: left; }}
+QFrame#propTabs {{ background: {t["bg.tab"]}; }}
 QToolButton#propTab {{ background: transparent; border: none; border-radius: {r}px; padding: 4px; }}
 QToolButton#propTab:hover {{ background: {t["bg.button"]}; }}
 QToolButton#propTab:checked {{ background: {t["accent.fill"]}; }}

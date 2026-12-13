@@ -783,8 +783,7 @@ class MainWindow(QMainWindow):
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
         tabs = QFrame()
-        tabs.setObjectName("panel")
-        tabs.setStyleSheet(f"QFrame#panel {{ background: {TOKENS['bg.tab']}; }}")
+        tabs.setObjectName("propTabs")  # styled by the theme (a glass bed inside the Stage Lens)
         tl = QVBoxLayout(tabs)
         tl.setContentsMargins(3, 6, 3, 6)
         tl.setSpacing(2)
@@ -1788,6 +1787,8 @@ class MainWindow(QMainWindow):
     def notice(self, text: str, ms: int = 5000) -> None:
         self.notice_label.setText(text + "   ")
         self._notice_timer.start(ms)
+        if getattr(self, "stage", None) is not None:  # Stage has no status bar: the hint line says it
+            self.stage.set_hint(text, ms)
 
     # -- commands ----------------------------------------------------------------------------
     @property
@@ -1977,6 +1978,7 @@ class MainWindow(QMainWindow):
         scr.show()
         scr.raise_()
         scr.setFocus()
+        scr.focus_first()
         self.start_screen = scr
         return scr
 
@@ -4238,11 +4240,12 @@ class MainWindow(QMainWindow):
         """The panel a drawer holds: a dock's body, or the timeline."""
         if name == "Timeline":
             return self.timeline
-        dock = {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock}[name]
+        dock = self._stage_dock(name)
         return getattr(dock, "stage_body", None) or dock.widget()
 
     def _stage_dock(self, name: str):
-        return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock}.get(name)
+        return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
+                "Pattern": self.pattern_dock}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -4256,6 +4259,7 @@ class MainWindow(QMainWindow):
             self.stage = StageChrome(self.viewport, self._stage_verb, self.toggle_drawer, self._open_selection,
                                      self.open_palette, self.stage_menu)
             self.stage.on_place = self._place_handle_bar
+            self.stage.add_btn.setMenu(self.add_menu)
         # the panels move into the drawers (docked glass slots over the shot); Classic gets them back on leaving
         self.stage.animate = False
         for name in STAGE_DRAWERS:
@@ -4338,9 +4342,17 @@ class MainWindow(QMainWindow):
         self.stage.set_verb(verb)
 
     def _stage_verb(self, name: str) -> None:
+        """A verb opens its workspace AND its tools: the drawers it names, docked at their edges."""
         verb = next(v for v in STAGE_VERBS if v.name == name)
-        if verb.workspace:
+        if not verb.workspace:  # still being built: say so where the eye is, light nothing
+            self.notice(verb.tip, 4000)
+            return
+        if verb.workspace != self.workspace:
             self.set_workspace(verb.workspace)
+        self.stage_open = list(verb.drawers)
+        self._stage_apply()
+        if verb.name == "Render":
+            self.notice("Render: the film-look preview of the shot. Render settings are not ready yet", 5000)
 
     def _open_selection(self) -> None:
         self.toggle_drawer("Lens", True)
@@ -4367,7 +4379,9 @@ class MainWindow(QMainWindow):
         self.stage.set_scene(self.scene_label.text(), saved, cached)
         self.stage.set_selection(self.selected)
         scene = self.engine.scene
-        caps = {"Find": f"find · {len(scene.object_names())} objects",
+        n_obj = len(scene.object_names())
+        caps = {"Find": f"find · {n_obj} object{'' if n_obj == 1 else 's'}",
+                "Pattern": "pattern · 2d panels and seams",
                 "Lens": f"lens · {self.selected or 'nothing selected'}",
                 "Timeline": f"frame {self.slider.value()} · {self.end_frame}",
                 "Graph": f"graph · {len((scene.graph or {}).get('nodes', {}))} nodes"}

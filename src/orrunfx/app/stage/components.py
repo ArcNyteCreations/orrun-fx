@@ -60,6 +60,7 @@ class GlassFrame(QFrame):
         self.cut = cut
         self.trim = trim  # the cyan bracket on the cut corner
         self.focused = False
+        self.backdrop = None  # glass.Backdrop: the blurred shot behind this panel
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
 
@@ -70,8 +71,9 @@ class GlassFrame(QFrame):
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
+        behind = self.backdrop.region(self) if self.backdrop is not None else None
         paint_glass(
-            p, QRectF(self.rect()), self.tier, self.focused, self.cut, self.trim
+            p, QRectF(self.rect()), self.tier, self.focused, self.cut, self.trim, behind
         )
         p.end()
 
@@ -100,6 +102,8 @@ class StageButton(QToolButton):
         self.setFocusPolicy(Qt.TabFocus)
         self.setFont(ui_font("size.sm"))
         self._acted = False
+        self._flash = False  # lit for a moment on every press, so a press answers at once even if work lags
+        self.ready = True  # False: a tool still being built; it stays clickable and says so
         self.hint = (
             ""  # a small right-aligned key or digit, drawn faint (e.g. the verb's key)
         )
@@ -114,6 +118,7 @@ class StageButton(QToolButton):
     def mousePressEvent(self, e) -> None:
         if e.button() == Qt.LeftButton and self.isEnabled() and self.menu() is None:
             self._acted = True
+            self.flash()
             self.click()
             e.accept()
             return
@@ -126,6 +131,29 @@ class StageButton(QToolButton):
             return
         super().mouseReleaseEvent(e)
 
+    def flash(self) -> None:
+        """Answer a press in this frame: a short lit state, then back (the action may take longer)."""
+        from PySide6.QtCore import QTimer
+
+        self._flash = True
+        self.repaint()
+        QTimer.singleShot(140, self._unflash)
+
+    def _unflash(self) -> None:
+        self._flash = False
+        self.update()
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and self.isEnabled():
+            self.flash()
+            if self.menu() is not None:
+                self.showMenu()
+            else:
+                self.click()
+            e.accept()
+            return
+        super().keyPressEvent(e)
+
     def enterEvent(self, e) -> None:
         self.update()
         super().enterEvent(e)
@@ -137,7 +165,7 @@ class StageButton(QToolButton):
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        down = self.isDown()
+        down = self.isDown() or self._flash
         r = QRectF(self.rect()).adjusted(
             1, 1 + (1 if down else 0), -1, -1
         )  # pressed sinks one pixel
@@ -145,15 +173,15 @@ class StageButton(QToolButton):
         on = self.isChecked()
         hover = self.underMouse() and self.isEnabled()
         if down:
-            p.fillPath(path, colour(TOKENS["edge.dark"]))
+            p.fillPath(path, colour(TOKENS["accent.soft"] if self._flash else TOKENS["edge.dark"]))
         elif on:
             p.fillPath(path, colour(TOKENS["accent.soft"]))
         elif hover:
             p.fillPath(path, colour(TOKENS["bg.hover"]))
-        if on or hover or self.hasFocus():  # a metal rim; the rim dims while pressed
+        if on or hover or down or self.hasFocus():  # a metal rim; lit while pressed and when focused
             rim = (
                 TOKENS["accent"]
-                if self.hasFocus()
+                if self.hasFocus() or self._flash
                 else (TOKENS["steel.lo"] if down else TOKENS["border.glass"])
             )
             p.setPen(QPen(colour(rim), 2 if self.hasFocus() else 1))
@@ -171,7 +199,11 @@ class StageButton(QToolButton):
         text = (
             TOKENS["text.hi"]
             if on
-            else (TOKENS["text"] if self.isEnabled() else TOKENS["text.disabled"])
+            else (
+                TOKENS["text"]
+                if self.isEnabled() and self.ready
+                else (TOKENS["text.dim"] if self.isEnabled() else TOKENS["text.disabled"])
+            )
         )
         p.setPen(colour(text))
         p.setFont(self.font())

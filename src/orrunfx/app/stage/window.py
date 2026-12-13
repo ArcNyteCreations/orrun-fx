@@ -18,11 +18,13 @@ from PySide6.QtCore import (
     QPropertyAnimation,
     QRect,
     Qt,
+    QTimer,
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from ..theme import TOKENS
 from .components import Chip, GlassFrame, StageButton, state_mark, ui_font
+from .glass import Backdrop
 
 
 @dataclass(frozen=True)
@@ -32,26 +34,31 @@ class Verb:
         str | None
     )  # the workspace it opens today; None = not built yet (the rail says so, honestly)
     tip: str
+    drawers: tuple[str, ...] = ()  # the drawers the verb opens: its tools, docked at the edges
 
 
 # The ten verbs in their fixed order (design system, "Layout frame"). A verb whose tools are not built yet
 # stays on the rail, disabled, with a one-line reason: the lit verb is always true.
 VERBS: tuple[Verb, ...] = (
-    Verb("Model", "Layout", "Build the scene: objects, nodes and the timeline"),
-    Verb("Sculpt", None, "Sculpt tools are not built yet"),
-    Verb("Dress", "Cloth", "Patterns, sewing and cloth on the body"),
-    Verb("Groom", None, "Groom tools are not built yet"),
-    Verb("Rig", None, "Rig tools are not built yet"),
-    Verb("Animate", None, "Animation tools are not built yet"),
-    Verb("Simulate", "FX", "Solvers, the node network and the spreadsheet"),
-    Verb("Paint", None, "Paint is not built yet"),
-    Verb("Light", None, "Light tools are not built yet"),
-    Verb("Render", "Review", "Watch the shot in the film look"),
+    Verb("Model", "Layout", "Build the scene: every object (Find) and its settings (Lens). Add puts objects in",
+         ("Find", "Lens")),
+    Verb("Sculpt", None, "Sculpt is not ready yet: it is being built"),
+    Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern", "Lens")),
+    Verb("Groom", None, "Groom is not ready yet: it is being built"),
+    Verb("Rig", None, "Rig is not ready yet: it is being built"),
+    Verb("Animate", None, "Animate is not ready yet: it is being built"),
+    Verb("Simulate", "FX", "Solvers and the node network (Graph), with the selected node's settings (Lens)",
+         ("Graph", "Lens")),
+    Verb("Paint", None, "Paint is not ready yet: it is being built"),
+    Verb("Light", None, "Light is not ready yet: it is being built"),
+    Verb("Render", "Review", "Watch the shot in the film look, with the Timeline. Render settings are not ready yet",
+         ("Timeline",)),
 )
 
 # Docked drawers: name -> (side, what it holds). Their keys are rows in keymap.py.
 DRAWERS = {
     "Find": ("left", "Every object in the scene, with filters"),
+    "Pattern": ("left", "The 2D pattern window: panels, seams and fabrics"),
     "Lens": ("right", "The selected thing's settings"),
     "Timeline": ("bottom", "Frames, keys and playback"),
     "Graph": ("bottom", "The node network"),
@@ -209,8 +216,12 @@ class StageChrome(QObject):
         rl.setSpacing(TOKENS["space.1"])
         self.verb_buttons: dict[str, StageButton] = {}
         for v in VERBS:  # verb keys (1-0) arrive with the keymap layers (S4); no digit until the key works
-            b = StageButton(v.name, v.tip, checkable=True)
-            b.setEnabled(v.workspace is not None)
+            b = StageButton(v.name, v.tip, checkable=v.workspace is not None)
+            b.setProperty("lead", True)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # every verb fills the rail: no clipped words
+            if v.workspace is None:  # still being built: stays clickable and says so (never a dead control)
+                b.ready = False
+                b.hint = "soon"
             b.clicked.connect(lambda _=False, n=v.name: self._verb(n))
             rl.addWidget(b)
             self.verb_buttons[v.name] = b
@@ -225,6 +236,9 @@ class StageChrome(QObject):
             self.menu_btn.setMenu(menu)
             self.menu_btn.setPopupMode(StageButton.InstantPopup)
         pl.addWidget(self.menu_btn)
+        self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A arms the box tool)")
+        self.add_btn.setPopupMode(StageButton.InstantPopup)
+        pl.addWidget(self.add_btn)
         self.scene_label = QLabel("")
         self.scene_label.setObjectName("stageScene")
         self.scene_label.setFont(ui_font("size.md", bold=True))
@@ -252,6 +266,19 @@ class StageChrome(QObject):
         self.chip.setObjectName("stageSelection")
         self.chip.setToolTip("The selection. Click to open it in the Lens")
         self.chip.clicked.connect(on_select_chip)
+        # hint line: what the app just did or what the armed tool wants (the Classic status-bar notice)
+        self.hint = GlassFrame("chrome", host)
+        self.hint.setObjectName("stageHint")
+        hl = QHBoxLayout(self.hint)
+        hl.setContentsMargins(TOKENS["space.3"], 0, TOKENS["space.3"], 0)
+        self.hint_label = QLabel("")
+        self.hint_label.setObjectName("stageHintText")
+        self.hint_label.setFont(ui_font("size.sm"))
+        hl.addWidget(self.hint_label)
+        self.hint.hide()
+        self._hint_timer = QTimer(self)
+        self._hint_timer.setSingleShot(True)
+        self._hint_timer.timeout.connect(self.hint.hide)
         # status cluster: bottom right, cook state and the frame (numbers in mono)
         self.status = GlassFrame("chrome", host)
         self.status.setObjectName("stageStatus")
@@ -274,6 +301,11 @@ class StageChrome(QObject):
         }
         self.animate = True  # drawers slide on open and close (off: Reduce motion, tests that need geometry now)
         self.parts = (self.rail, self.pill, self.chip, self.status)
+        # real frost: every pane shows the blurred shot behind it (refreshed when the viewport draws)
+        self.backdrop = Backdrop(host)
+        for w in (self.rail, self.pill, self.status, self.hint, *self.drawers.values()):
+            w.backdrop = self.backdrop
+            self.backdrop.panels.append(w)
         for w in self.parts:
             w.setFocusPolicy(Qt.NoFocus)
         self.set_scene("Untitled", saved=True)
@@ -316,6 +348,16 @@ class StageChrome(QObject):
         self.chip.set(name or "Nothing selected", None)
         self._fit(self.chip)
 
+    def set_hint(self, text: str, ms: int = 4000) -> None:
+        """Show a one-line message above the selection chip for ms (empty text hides it)."""
+        if not text:
+            self.hint.hide()
+            return
+        self.hint_label.setText(text)
+        self.hint.show()
+        self._fit(self.hint)
+        self._hint_timer.start(ms)
+
     def set_status(self, state: str, word: str, frame: int, end: int) -> None:
         c, glyph = state_mark(state)
         self.cook_label.setText(f"<span style='color:{c}'>{glyph}</span> {word}")
@@ -353,7 +395,7 @@ class StageChrome(QObject):
         for n in open_:
             side = DRAWERS[n][0]
             if side == "left":
-                w = max(240, min(320, int(W * 0.24)))
+                w = max(420, min(760, int(W * 0.40))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
                 out[n] = QRect(rail_right, top, w, max(row * 4, floor - top))
             elif side == "right":
                 w = max(280, min(360, int(W * 0.27)))
@@ -376,11 +418,13 @@ class StageChrome(QObject):
         self.chip.move((W - self.chip.width()) // 2, low - self.chip.height())
         self.status.resize(self.status.sizeHint().width(), row + TOKENS["space.2"])
         self.status.move(W - MARGIN - self.status.width(), low - self.status.height())
+        self.hint.resize(self.hint.sizeHint().width(), row + TOKENS["space.2"])
+        self.hint.move((W - self.hint.width()) // 2, self.chip.y() - MARGIN - self.hint.height())
         for n, r in slots.items():
             self.drawers[n].open_at(
                 r, animate=opening and self.animate and self.host.isVisible()
             )
-        for w in (*self.drawers.values(), *self.parts):
+        for w in (*self.drawers.values(), *self.parts, self.hint):
             w.raise_()
         if self.on_place is not None:
             self.on_place()
@@ -389,6 +433,7 @@ class StageChrome(QObject):
         for w in self.parts:
             w.setVisible(on)
         if not on:
+            self.hint.hide()
             for d in self.drawers.values():
                 d.close_(False)
         if on:

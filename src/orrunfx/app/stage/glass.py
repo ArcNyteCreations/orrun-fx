@@ -2,16 +2,17 @@
 """The Stage material: chamfered frost panels with a thin steel edge.
 
 Two tiers (design system, "Tokens and materials"): ``chrome`` is a light tint over the shot for the rail, title
-pill, chips and status; ``plate`` is nearly opaque for anything that holds text you read. The real 8 px blur
-samples a downsampled copy of the shot that the GL viewport renders (a later phase); until then, and always on
-the software viewport or with Reduce transparency, both tiers use the static frost: tint plus fine grain.
+pill, chips and status; ``plate`` is nearly opaque for anything that holds text you read. Every panel shows a
+blurred copy of the shot behind it (``Backdrop``: a small, downsampled grab of the viewport, refreshed only when
+the viewport draws a new frame, at most a few times a second), then a light milky tint, grain and the steel edge.
+With no backdrop yet (first frame, Reduce transparency) the panel falls back to the static frost: tint plus grain.
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -21,7 +22,9 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QRegion,
 )
+from PySide6.QtWidgets import QWidget
 
 from ..theme import TOKENS
 
@@ -63,7 +66,7 @@ def _grain() -> QPixmap:
     for y in range(size):
         for x in range(size):
             seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
-            a = (seed >> 16) % 10  # 0..9 of 255: barely there
+            a = (seed >> 16) % 16  # 0..15 of 255: the fine tooth of frosted glass
             img.setPixelColor(x, y, QColor(255, 255, 255, a))
     return QPixmap.fromImage(img)
 
@@ -110,6 +113,87 @@ def bracket(p: QPainter, rect: QRectF, cut: float, leg: float = 14.0) -> None:
 
 
 TINTS = {"chrome": "glass.chrome", "plate": "glass.plate", "drawer": "glass.drawer"}
+FROST = {"chrome": "frost.chrome", "plate": "glass.plate", "drawer": "frost.drawer"}
+
+BLUR_SCALE = 16  # the backdrop is kept at 1/16 of the shot: blurred by the downscale, smooth when drawn back up
+
+
+class Backdrop(QObject):
+    """A blurred, low-resolution copy of the shot that the glass panels show through themselves.
+
+    It never reads the panels themselves (the GL grab holds only the 3D frame; the software viewport is drawn
+    without its children), so the frost never feeds back into itself."""
+
+    def __init__(self, source: QWidget, interval_ms: int = 160):
+        super().__init__(source)
+        self.source = source
+        self.image: QImage | None = None
+        self.enabled = True
+        self.panels: list[QWidget] = []
+        self._dirty = True
+        self._timer = QTimer(self)
+        self._timer.setInterval(interval_ms)
+        self._timer.timeout.connect(self._tick)
+        swapped = getattr(source, "frameSwapped", None)
+        if swapped is not None:
+            swapped.connect(self.mark)
+        else:
+            source.installEventFilter(self)
+        self._timer.start()
+
+    def eventFilter(self, obj, e):  # software viewport: any repaint may change the shot
+        from PySide6.QtCore import QEvent
+
+        if e.type() == QEvent.Paint and not getattr(self, "_grabbing", False):
+            self._dirty = True
+        return False
+
+    def mark(self) -> None:
+        self._dirty = True
+
+    def _tick(self) -> None:
+        if self._dirty and self.enabled and any(p.isVisible() for p in self.panels):
+            self._dirty = False
+            self.capture()
+
+    def capture(self) -> QImage | None:
+        src = self.source
+        w, h = src.width(), src.height()
+        if w < 16 or h < 16 or not src.isVisible():
+            return None
+        grab = getattr(src, "grabFramebuffer", None)
+        if grab is not None:
+            img = grab()
+        else:
+            self._grabbing = True
+            try:
+                pm = QPixmap(QSize(w, h))
+                src.render(pm, QPoint(), QRegion(), QWidget.RenderFlag.DrawWindowBackground)
+                img = pm.toImage()
+            finally:
+                self._grabbing = False
+        if img.isNull():
+            return None
+        small = img.scaled(max(4, w // BLUR_SCALE), max(4, h // BLUR_SCALE), Qt.IgnoreAspectRatio,
+                           Qt.SmoothTransformation)
+        # a second smooth pass widens the blur so 1/16 pixels never read as blocks
+        small = small.scaled(max(2, small.width() // 2), max(2, small.height() // 2), Qt.IgnoreAspectRatio,
+                             Qt.SmoothTransformation).scaled(small.size(), Qt.IgnoreAspectRatio,
+                                                              Qt.SmoothTransformation)
+        self.image = small.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        for p in self.panels:
+            if p.isVisible():
+                p.update()
+        return self.image
+
+    def region(self, panel: QWidget) -> tuple[QImage, QRectF] | None:
+        """The part of the blurred shot behind panel, as (image, source rect in image pixels)."""
+        if self.image is None or not self.enabled:
+            return None
+        top = panel.mapTo(self.source, QPoint(0, 0)) if self.source.isAncestorOf(panel) else panel.pos()
+        sx = self.image.width() / max(1, self.source.width())
+        sy = self.image.height() / max(1, self.source.height())
+        return self.image, QRectF(top.x() * sx, top.y() * sy, panel.width() * sx, panel.height() * sy)
 
 
 def paint_glass(
@@ -119,10 +203,12 @@ def paint_glass(
     focused: bool = False,
     cut: float | None = None,
     trim: bool = False,
+    behind: tuple[QImage, QRectF] | None = None,
 ) -> QPainterPath:
     """Paint one frost panel into rect and return its outline (for clipping its contents).
 
-    trim: the cyan bracket on the cut corner (rail, title pill, drawers; not on small parts)."""
+    trim: the cyan bracket on the cut corner (rail, title pill, drawers; not on small parts).
+    behind: (blurred shot, source rect) from Backdrop.region; None paints the static frost."""
     if tier not in TINTS:
         raise ValueError(f"tier must be one of {tuple(TINTS)}")
     p.save()
@@ -130,8 +216,21 @@ def paint_glass(
     c = float(TOKENS["chamfer"] if cut is None else cut)
     r = QRectF(rect).adjusted(1.5, 1.5, -1.5, -1.5)  # room for the bezel's hairline
     path = chamfer_path(r, c)
-    p.fillPath(path, colour(TOKENS[TINTS[tier]]))
     p.setClipPath(path)
+    if behind is not None and tier != "plate":
+        img, src = behind
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.drawImage(QRectF(rect), img, src)
+        p.fillPath(path, colour(TOKENS[FROST[tier]]))
+    else:
+        p.fillPath(path, colour(TOKENS[TINTS[tier]]))
+    # milky frost: scattered light, brighter at the top like a lit pane
+    haze = QLinearGradient(r.topLeft(), r.bottomLeft())
+    haze.setColorAt(0.0, colour(TOKENS["frost.haze"]))
+    hz = colour(TOKENS["frost.haze"])
+    hz.setAlphaF(hz.alphaF() * 0.4)
+    haze.setColorAt(1.0, hz)
+    p.fillPath(path, QBrush(haze))
     p.fillRect(r, QBrush(_grain()))
     # inner top light and bottom shade: a raised surface, not a flat sticker
     p.setPen(QPen(colour(TOKENS["edge.light"]), 1))
