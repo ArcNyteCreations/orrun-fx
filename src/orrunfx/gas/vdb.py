@@ -106,6 +106,8 @@ def _tree(grid: VdbGrid) -> dict[tuple, _Node]:
     """Root children (32^3-tile internal nodes) keyed by origin, holding 16^3 nodes holding leaves."""
     blocks = np.asarray(grid.blocks, dtype=np.float32)
     tiles = np.asarray(grid.tiles, dtype=np.int64).reshape(-1, 3)
+    if not len(tiles):  # an empty grid (smoke before the first frame cooks): a valid file with no voxels
+        return {}
     mag = np.linalg.norm(blocks, axis=-1) if grid.is_vector else np.abs(blocks)
     active = mag > grid.threshold
     keep = active.reshape(len(tiles), -1).any(axis=1)

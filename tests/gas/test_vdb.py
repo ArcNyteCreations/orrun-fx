@@ -60,3 +60,12 @@ def test_bytes_are_repeatable_and_names_unique():
     assert vdb_bytes([g]) == vdb_bytes([g])
     with pytest.raises(ValueError):
         vdb_bytes([g, g])
+
+
+def test_an_empty_grid_writes_a_valid_file(tmp_path):
+    """Smoke before its first frame has no tiles: File > Export > Smoke and Fire crashed on it (reshape of size 0)."""
+    g = VdbGrid("density", np.zeros((0, 3), np.int64), np.zeros((0, 8, 8, 8), np.float32), 0.1)
+    v = VdbGrid("velocity", np.zeros((0, 3), np.int64), np.zeros((0, 8, 8, 8, 3), np.float32), 0.1)
+    p = write_vdb(tmp_path / "empty.vdb", [g, v])
+    back = read_vdb(p)
+    assert set(back) == {"density", "velocity"}

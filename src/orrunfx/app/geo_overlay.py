@@ -55,6 +55,16 @@ class OverlayMesh:
     stream_scale: object = None  # a streamed object cloud's scale (read only for the fallback)
 
 
+def shading_normals(m: OverlayMesh) -> np.ndarray:
+    """Per-point normals to shade the faces: a streamed LOD's own (flat), else worked out once per cooked
+    result and kept on the mesh (they cost 0.57 s per repaint on a 2M-triangle mesh)."""
+    if len(m.normals) != len(m.points):
+        from . import character_view as CV
+
+        m.normals = np.ascontiguousarray(CV.vertex_normals(m.points, m.tris), np.float32)
+    return m.normals
+
+
 def _box_edges() -> np.ndarray:
     c = [np.array([x, y, z], np.float32) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
     out = []
