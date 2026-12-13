@@ -134,6 +134,13 @@ def validate_scene(scene, known: set | None = None) -> None:
                 except TypeError:  # unhashable junk inside: check it the slow way
                     key = None
             check_name(o.name)
+            if kind == "fluid_block":  # poured rows from a file: (t, x, y, z, mass) numbers each, or none
+                rows = getattr(o, "emit", ())
+                if not isinstance(rows, (list, tuple)) or any(
+                        not isinstance(r, (list, tuple)) or len(r) != 5
+                        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                                   for v in r) for r in rows):
+                    raise ValueError(f"fluid {o.name!r}: emit must be a list of [t, x, y, z, mass] rows")
             spec = "fluid_emitter" if getattr(o, "emit", ()) else kind  # poured liquid has its own limits
             check_object_params(spec, {f.name: getattr(o, f.name) for f in fields(o) if f.name in P.SPECS[spec]})
             check_choice(o.solver, SOLVERS, "solver")

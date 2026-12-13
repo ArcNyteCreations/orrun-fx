@@ -15,7 +15,8 @@ FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "fie
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
                   "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
                   "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report", "field_jet",
-                  "field_acid", "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider")  # fmt: skip
+                  "field_acid", "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider",
+                  "field_grow")  # fmt: skip
 HARDEN_TEXT_MAX = 5_000_000  # the Field From Liquid node's Frozen liquid text limit
 HEAT_TEXT_MAX = 1_000_000  # the Field Melt node's Heat text limit
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
@@ -402,6 +403,48 @@ class FieldCommands:
             self.set_node_param(node, "heat", json.dumps([*heat, *entries]))
         return {"node": node, "windows": len(entries), "hottest_k": hottest + float(gas.gas.s.ambient) if entries else 0.0,
                 "voxels": int(sum(len(e["temperature"]) for e in entries)), "written": bool(write and entries)}
+
+    def field_grow(self, node: str, kind: str, start: float = 0.0, end: float | None = None,
+                   time_scale: float = 1.0, rate: float | None = None, wind: list | None = None,
+                   water: float | None = None, material: str | None = None, seeds: list | None = None,
+                   count: int | None = None, seed: int = 0, corrosivity: str | None = None) -> dict:
+        """Grow something on a part through a Field Grow node: ``kind`` rust (steel and iron only), ice (below
+        freezing, carried by ``wind`` m/s with ``water`` kg/m^3 of spray or rain), frost (a part colder than the
+        air's frost point), moss (damp wood and stone) or crystals (``material`` salt or quartz, from ``seeds``
+        points, ``count`` scattered with ``seed``, or else the points wired into the node's seeds input). Rust:
+        ``corrosivity`` C1 to CX overrides the node's. From ``start`` to ``end`` seconds; ``time_scale`` world
+        seconds pass per second of the shot (3.15e7 = a year a second, for rust and moss); ``rate`` m/s sets the
+        speed by hand. One undo step."""
+        import json
+
+        from . import grow as G
+        from .model import FieldError
+
+        g = self.scene.graph or {"nodes": {}}
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        if g["nodes"][node]["type"] != "field_grow":
+            raise _err(f"{node!r} is not a Field Grow node; add one after the part (create_node field_grow) and "
+                       "wire the part's field into it")
+        try:
+            have = json.loads(g["nodes"][node]["params"].get("growth", "[]") or "[]")
+        except json.JSONDecodeError as e:
+            raise _err(f"{node!r}: growth is not valid JSON: {e}") from None
+        e = {"kind": kind, "start": start, "time_scale": time_scale}
+        for k, v in (("end", end), ("rate", rate), ("wind", wind), ("water", water), ("material", material),
+                     ("seeds", seeds), ("count", count), ("corrosivity", corrosivity)):
+            if v is not None:
+                e[k] = v
+        if kind == "crystals":
+            e["seed"] = seed
+        e["name"] = f"{kind}{len(have)}"
+        try:  # crystals with no seeds of their own take the node's wired points (checked when it cooks)
+            G.parse_growth(json.dumps([*have, e]), seeds=np.zeros((1, 3)))
+        except (FieldError, TypeError, ValueError) as x:
+            raise _err(str(x)) from None
+        have = [*have, e]
+        self.set_node_param(node, "growth", json.dumps(have))
+        return {"node": node, "index": len(have) - 1, "growths": len(have)}
 
     def field_melt_report(self, node: str, frame: float = 0.0) -> dict:
         """How much a Field Melt node has melted by ``frame``: liquid mass (kg), drops, band tiles and memory."""

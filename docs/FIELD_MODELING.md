@@ -306,6 +306,35 @@ tests/destruction/test_rebar_hang.py).
   change how stone breaks beyond its bedding grain, stirrups and bent bars, bars that bend or yield (they are
   rigid bodies), melting through a core.
 
+**FS6 (built): growth** (`fields/grow.py`, node **Field Grow**, command `field_grow`, tests/core/test_field_grow.py).
+- **One layer per growth**, in the order listed (rust always lowest: it grows out of the steel). Each layer is a
+  `band` recipe node over the part's exact formula (its outer surface), owned by a speck shape tagged with the
+  layer's material (`rust`, `ice`, `frost`, `moss`, `salt`, `quartz`, all new structural materials with looks),
+  minus the layer under it. So Field to Physical makes each layer a part of its own (it adds its mass) and the
+  colliders read the grown shape. Rust also eats the steel back through a band of its own.
+- **Stateless in time.** The thickness at each band vertex is a closed formula of the shot time, the conditions
+  and the surface under it (normal, the material of the part there); nothing is carried from frame to frame, so a
+  jump to a frame gives what playing does, and the tiles' content id is the same on every machine (tested in a
+  fresh process). The surface under each band vertex (distance, normal, material) is cached on the field, so
+  playback only redoes the formulas.
+- **Rates.** Rust: ISO 9224:2012 loss = r_corr t^0.523 with r_corr from the ISO 9223:2012 corrosivity of the air
+  (node Corrosivity C1 to CX) times the material's `rust_rate` (1 for steel and cast iron, 0 for the rest); the
+  rust stands at 3x the steel's volume (2 to 4 measured), its density keeps the iron (FeOOH / Fe). Ice: ISO
+  12494:2017 accretion, w V cos(wind angle) reaching a face, no more freezing than h (273.15 - T) / L (wet,
+  heat-limited growth); faces turned away get none; warm or dry air gives none. Frost: deposition h_m (rho_v,air -
+  rho_v,ice(T_part)) with Chilton-Colburn h_m and Murphy and Koop (2005) vapour pressures, at 200 kg/m^3. Moss:
+  damp (70%+) air above freezing, on wood, stone, brick and concrete, thicker on faces turned up (rate and cap are
+  look calibrations). Crystals: salt cubes or quartz prisms with pointed caps from seed points (wired in, listed
+  or scattered by a seed), a cluster per seed, length growing at `rate`. Any kind takes `rate` (m/s) by hand and
+  `time_scale` (world seconds per shot second, 3.15e7 = a year a second).
+- Gates (all met): ice at 5 mm a minute is 5 mm within 10% on every face after a minute (coat mass within 2% of
+  the rounded-box offset); rust only on steel-tagged parts (the oak handle next to it untouched) and the rust
+  mass over the steel eaten = FeOOH / Fe within 5%; a quartz cluster of 20 crystals keeps every stored tile
+  within the band of the new surface; frames repeatable and order-free.
+- Not yet: growth that reads the scene (ice from the fluid solver's spray, frost from a gas temperature field,
+  shade from the lights), icicles (gravity-fed drips), salt crust from drying brine, live GPU view of more than
+  one band (a grown part shows its mesh).
+
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
   node's recipe compiles to the flat stack program of `splatchar.model.gpu` (push a shape, combine the top two,
