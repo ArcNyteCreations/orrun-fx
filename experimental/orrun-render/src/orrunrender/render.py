@@ -64,7 +64,7 @@ class SplatTree:
     tlas: wp.uint64
     blas: wp.array(dtype=wp.uint64)  # per chunk: its BVH id
     base: wp.array(dtype=int)  # per chunk: its first row
-    n: int  # chunks; with one, the top level is skipped
+    n: int  # chunks
 
 
 @wp.func
@@ -213,21 +213,18 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
     t_min = RAY_EPS
     if leaving == 1:
         t_min = 0.0
-    if gbvh.n == 1:  # one chunk: no top level
-        h = trace_chunk(h, gbvh.blas[0], gbvh.base[0], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
-    else:
-        done = int(-1)
-        more = int(1)
-        while more == 1:
-            cb = chunks_after(gbvh, o, d, h.t * TIE_SLACK, done)
-            for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
-                if k < 8:
-                    c = cb.c[k]
-                    h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
-            more = 0
-            if cb.n == 8:
-                more = 1
-                done = cb.c[7]
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, h.t * TIE_SLACK, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return h
 
 
@@ -292,21 +289,18 @@ def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g
     q = wp.mesh_query_ray(mesh, o, d, tmax)
     if q.result:
         tmax = q.t
-    if gbvh.n == 1:  # one chunk: no top level
-        pk = peel_splats_chunk(pk, gbvh.blas[0], gbvh.base[0], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
-    else:
-        done = int(-1)
-        more = int(1)
-        while more == 1:
-            cb = chunks_after(gbvh, o, d, tmax, done)
-            for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
-                if k < 8:
-                    c = cb.c[k]
-                    pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
-            more = 0
-            if cb.n == 8:
-                more = 1
-                done = cb.c[7]
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, tmax, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return pk
 
 
@@ -338,21 +332,18 @@ def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist
     if q.result:
         return 0.0
     tr = float(1.0)
-    if gbvh.n == 1:  # one chunk: no top level
-        tr = transmittance_chunk(tr, gbvh.blas[0], gbvh.base[0], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
-    else:
-        done = int(-1)
-        more = int(1)
-        while more == 1:
-            cb = chunks_after(gbvh, o, d, dist, done)
-            for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
-                if k < 8:
-                    c = cb.c[k]
-                    tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
-            more = 0
-            if cb.n == 8:
-                more = 1
-                done = cb.c[7]
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, dist, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return tr
 
 
