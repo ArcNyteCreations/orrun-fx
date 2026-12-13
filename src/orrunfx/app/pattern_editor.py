@@ -57,6 +57,13 @@ def fabric_colour(material: str) -> QColor:
     return QColor.fromRgbF(*fabric_rgb(material))
 
 
+def token_colour(name: str, alpha: int = 255) -> QColor:
+    """A theme token's colour with an alpha (shadows and outlines drawn over fabric)."""
+    c = QColor(TOKENS[name])
+    c.setAlpha(alpha)
+    return c
+
+
 def fastener_radius(f) -> float:
     """A fastener's drawn radius in metres (its style's, or its own diameter)."""
     from ..cloth.stitching import fastener_style
@@ -903,7 +910,7 @@ class PatternEditor(QWidget):
             half = tang * (0.32 * L / n)
             if st.pattern in ("zigzag", "cross"):
                 half = half + inward * (0.4 * st.inset) * np.where(np.arange(n) % 2, 1, -1)[:, None]
-            p.setPen(QPen(QColor(0, 0, 0, 140), width + 1.6, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(token_colour("vp.outline", 140), width + 1.6, Qt.SolidLine, Qt.RoundCap))
             for a, b in zip(mid - half, mid + half, strict=True):
                 p.drawLine(self.to_screen(*a), self.to_screen(*b))
             p.setPen(QPen(col, width, Qt.SolidLine, Qt.RoundCap))
@@ -927,7 +934,7 @@ class PatternEditor(QWidget):
             hov = self.hover is not None and self.hover.get("fastener") == f.name
             panel = self._panel(f.panel)
             off = not PT._inside(np.array([[f.u, f.v]]), PT.outline_polygon(panel.outline, panel.curves))[0]
-            edge = QColor(TOKENS["active"]) if sel else (QColor("#ffffff") if hov else QColor(0, 0, 0, 200))
+            edge = QColor(TOKENS["active"]) if sel else (QColor(TOKENS["text.hi"]) if hov else token_colour("vp.outline", 200))
             if off and not sel:  # off its panel's cloth: it will sit on the nearest edge; show it is astray
                 edge = QColor(TOKENS["state.error"])
             if st.kind == "grommet":
