@@ -107,8 +107,11 @@ def test_trim_keeps_the_budget_least_recently_used_first(tmp_path, monkeypatch):
     info = stream.cache_info()
     assert info["entries"] == 2 and info["bytes"] <= size * 2.5
     assert stream.clear_cache() == 2 and stream.cache_info()["entries"] == 0
-    # an unfinished build left by a dead process goes on the next start
-    (tmp_path / "c" / "tmp-999999999-x").mkdir()
+    # an unfinished build left by a dead process goes on the next start (on Windows, where a pid can't be
+    # checked, by its age)
+    stale = tmp_path / "c" / "tmp-999999999-x"
+    stale.mkdir()
+    os.utime(stale, (1000, 1000))
     monkeypatch.setattr(stream, "_cache_swept", False)
     stream.cache_tmp()
     assert not (tmp_path / "c" / "tmp-999999999-x").exists()
