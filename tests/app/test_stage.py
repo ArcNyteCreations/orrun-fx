@@ -42,11 +42,11 @@ def stage(app):
 
 def test_layout_choice(monkeypatch, tmp_path):
     monkeypatch.delenv("ORRUNFX_LAYOUT", raising=False)
-    assert (
-        layout_from(None) == "classic"
-    )  # tests and scripts keep the old window unless they ask
+    assert layout_from(None) == "stage"  # the app: Stage for a new install
     s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
-    assert layout_from(s) == "stage"  # the app: Stage for a new install
+    assert (
+        layout_from(s, default="classic") == "classic"
+    )  # a window built without a layout (tests)
     s.setValue("ui/layout", "classic")
     assert layout_from(s) == "classic"
     monkeypatch.setenv("ORRUNFX_LAYOUT", "stage")
@@ -100,35 +100,51 @@ def test_verb_acts_on_press_and_keeps_drawers(stage, app):
     app.processEvents()
     assert sim.isChecked() and not w.stage.verb_buttons["Model"].isChecked()
     assert w.stage_open == ["Find"]
-    assert [d for d in w.docks() if d.isVisible()] == [w.outliner_dock], (
+    assert not any(d.isVisible() for d in w.docks()), (
         "a workspace never reopens Classic areas"
     )
+    assert w.stage.drawers["Find"].is_open
 
 
-def test_drawers_dock_on_fixed_sides_one_per_side(stage):
+def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     w = stage
+    d = w.stage.drawers
     w.toggle_drawer("Find")
     w.toggle_drawer("Lens")
+    QTest.qWait(400)  # the slide-in settles
+    vw = w.viewport.width()
     assert (
-        w.dockWidgetArea(w.outliner_dock) == Qt.LeftDockWidgetArea
-        and w.outliner_dock.isVisible()
-    )
-    assert (
-        w.dockWidgetArea(w.params_dock) == Qt.RightDockWidgetArea
-        and w.params_dock.isVisible()
-    )
-    assert (
-        w.outliner_dock.header.title.text() == "Find"
-        and w.params_dock.header.title.text() == "Lens"
-    )
+        d["Find"].is_open and d["Find"].parent() is w.viewport
+    )  # over the shot, docked to its edge
+    assert d["Find"].geometry().left() > w.stage.rail.geometry().right()
+    assert d["Lens"].is_open and d["Lens"].geometry().right() < vw
+    assert d["Find"].body is not None and d["Find"].body.isAncestorOf(w.outliner)
+    assert d["Lens"].body.isAncestorOf(w.params)
+    assert not any(dock.isVisible() for dock in w.docks()), "Classic docks stay closed"
+    before = d["Find"].geometry()
+    w._stage_sync()
+    QTest.qWait(250)
+    assert d["Find"].geometry() == before, "nothing moves at rest"
     w.toggle_drawer("Timeline")
     w.toggle_drawer("Graph")  # same side as Timeline: replaces it
-    assert w.node_dock.isVisible() and not w.timeline.isVisible()
+    QTest.qWait(400)
+    assert (
+        d["Graph"].is_open
+        and not d["Timeline"].is_open
+        and d["Graph"].body.isAncestorOf(w.node_view)
+    )
+    assert d["Find"].geometry().bottom() < d["Graph"].geometry().top(), (
+        "side drawers end above the bottom one"
+    )
+    assert w.stage.chip.geometry().bottom() < d["Graph"].geometry().top()
     assert set(w.stage_open) == {"Find", "Lens", "Graph"}
     assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(
         w.stage_open
     )
+    assert d["Find"].caption.text().startswith("FIND ·")
     assert w.close_last_drawer() and "Graph" not in w.stage_open
+    QTest.qWait(300)
+    assert not d["Graph"].isVisible()
     assert set(DRAWERS) == {"Find", "Lens", "Timeline", "Graph"}
 
 

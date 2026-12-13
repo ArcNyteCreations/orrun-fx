@@ -46,17 +46,19 @@ def ui_font(size_key: str = "size.sm", bold: bool = False, mono: bool = False) -
 
 
 class GlassFrame(QFrame):
-    """A frame painted as Stage glass. tier: chrome (over the shot) or plate (holds text you read)."""
+    """A frame painted as Stage glass. tier: chrome (over the shot), plate (holds text you read) or drawer."""
 
     def __init__(
         self,
         tier: str = "chrome",
         parent: QWidget | None = None,
         cut: float | None = None,
+        trim: bool = False,
     ):
         super().__init__(parent)
         self.tier = tier
         self.cut = cut
+        self.trim = trim  # the cyan bracket on the cut corner
         self.focused = False
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
@@ -68,7 +70,9 @@ class GlassFrame(QFrame):
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
-        paint_glass(p, QRectF(self.rect()), self.tier, self.focused, self.cut)
+        paint_glass(
+            p, QRectF(self.rect()), self.tier, self.focused, self.cut, self.trim
+        )
         p.end()
 
 
@@ -133,22 +137,37 @@ class StageButton(QToolButton):
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        down = self.isDown()
+        r = QRectF(self.rect()).adjusted(
+            1, 1 + (1 if down else 0), -1, -1
+        )  # pressed sinks one pixel
         path = chamfer_path(r, TOKENS["chamfer.small"])
-        on = self.isChecked() or self.isDown()
+        on = self.isChecked()
         hover = self.underMouse() and self.isEnabled()
-        if on:
+        if down:
+            p.fillPath(path, colour(TOKENS["edge.dark"]))
+        elif on:
             p.fillPath(path, colour(TOKENS["accent.soft"]))
         elif hover:
             p.fillPath(path, colour(TOKENS["bg.hover"]))
-        edge = (
-            TOKENS["accent"]
-            if (on or self.hasFocus())
-            else (TOKENS["border.glass"] if hover else None)
-        )
-        if edge:
-            p.setPen(QPen(colour(edge), 2 if self.hasFocus() else 1))
+        if on or hover or self.hasFocus():  # a metal rim; the rim dims while pressed
+            rim = (
+                TOKENS["accent"]
+                if self.hasFocus()
+                else (TOKENS["steel.lo"] if down else TOKENS["border.glass"])
+            )
+            p.setPen(QPen(colour(rim), 2 if self.hasFocus() else 1))
             p.drawPath(path)
+        if on:  # the lit bar: a 2 px cyan stripe on the leading edge
+            p.fillRect(
+                QRectF(
+                    r.left() + 1,
+                    r.top() + TOKENS["chamfer.small"] + 1,
+                    2,
+                    r.height() - TOKENS["chamfer.small"] - 3,
+                ),
+                colour(TOKENS["accent"]),
+            )
         text = (
             TOKENS["text.hi"]
             if on
@@ -168,7 +187,7 @@ class StageButton(QToolButton):
             )
             p.drawText(body, Qt.AlignRight | Qt.AlignVCenter, self.hint)
             p.setPen(colour(text))
-        align = Qt.AlignLeft if self.hint else Qt.AlignHCenter
+        align = Qt.AlignLeft if self.hint or self.property("lead") else Qt.AlignHCenter
         p.drawText(body, align | Qt.AlignVCenter, self.text())
         p.end()
 

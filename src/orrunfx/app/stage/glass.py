@@ -12,11 +12,20 @@ from __future__ import annotations
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 
 from ..theme import TOKENS
 
-TIERS = ("chrome", "plate")
+TIERS = ("chrome", "plate", "drawer")
 
 
 def colour(value: str) -> QColor:
@@ -59,46 +68,84 @@ def _grain() -> QPixmap:
     return QPixmap.fromImage(img)
 
 
+def bezel(p: QPainter, path: QPainterPath, rect: QRectF, focused: bool = False) -> None:
+    """The machined edge: a dark hairline under 1.4 px of brushed steel lit from the top left."""
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(colour(TOKENS["edge.hairline"]), 2.6))
+    p.drawPath(path)
+    steel = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    steel.setColorAt(0.0, colour(TOKENS["steel.hi"]))
+    steel.setColorAt(0.35, colour(TOKENS["border.glass"]))
+    steel.setColorAt(1.0, colour(TOKENS["steel.lo"]))
+    p.setPen(QPen(QBrush(steel), 1.4))
+    p.drawPath(path)
+    if focused:  # edge light only on the focused panel
+        glow = colour(TOKENS["accent"])
+        glow.setAlphaF(0.30)
+        p.setPen(QPen(glow, 4))
+        p.drawPath(path)
+        p.setPen(QPen(colour(TOKENS["accent"]), 1))
+        p.drawPath(path)
+
+
+def bracket(p: QPainter, rect: QRectF, cut: float, leg: float = 14.0) -> None:
+    """Cyan trim along the cut corner and a short way down both edges (trim, never a state)."""
+    c = float(cut)
+    if c <= 0:
+        return
+    x0, y0 = rect.left(), rect.top()
+    path = QPainterPath(QPointF(x0, y0 + c + leg))
+    path.lineTo(x0, y0 + c)
+    path.lineTo(x0 + c, y0)
+    path.lineTo(x0 + c + leg, y0)
+    p.setBrush(Qt.NoBrush)
+    glow = colour(TOKENS["line.cyber"])
+    glow.setAlphaF(0.25)
+    p.setPen(QPen(glow, 4, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
+    p.drawPath(path)
+    p.setPen(
+        QPen(colour(TOKENS["line.cyber"]), 1.5, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin)
+    )
+    p.drawPath(path)
+
+
+TINTS = {"chrome": "glass.chrome", "plate": "glass.plate", "drawer": "glass.drawer"}
+
+
 def paint_glass(
     p: QPainter,
     rect: QRectF,
     tier: str = "chrome",
     focused: bool = False,
     cut: float | None = None,
+    trim: bool = False,
 ) -> QPainterPath:
-    """Paint one frost panel into rect and return its outline (for clipping its contents)."""
-    if tier not in TIERS:
-        raise ValueError(f"tier must be one of {TIERS}")
+    """Paint one frost panel into rect and return its outline (for clipping its contents).
+
+    trim: the cyan bracket on the cut corner (rail, title pill, drawers; not on small parts)."""
+    if tier not in TINTS:
+        raise ValueError(f"tier must be one of {tuple(TINTS)}")
     p.save()
     p.setRenderHint(QPainter.Antialiasing, True)
-    r = QRectF(rect).adjusted(
-        0.5, 0.5, -0.5, -0.5
-    )  # the 1 px edge sits on pixel centres
-    path = chamfer_path(r, cut)
-    p.fillPath(
-        path, colour(TOKENS["glass.chrome" if tier == "chrome" else "glass.plate"])
-    )
+    c = float(TOKENS["chamfer"] if cut is None else cut)
+    r = QRectF(rect).adjusted(1.5, 1.5, -1.5, -1.5)  # room for the bezel's hairline
+    path = chamfer_path(r, c)
+    p.fillPath(path, colour(TOKENS[TINTS[tier]]))
     p.setClipPath(path)
     p.fillRect(r, QBrush(_grain()))
-    # top light and bottom shade: a raised surface, not a flat sticker
+    # inner top light and bottom shade: a raised surface, not a flat sticker
     p.setPen(QPen(colour(TOKENS["edge.light"]), 1))
     p.drawLine(
-        QPointF(r.left() + 1, r.top() + 1.0), QPointF(r.right() - 1, r.top() + 1.0)
+        QPointF(r.left() + c, r.top() + 1.5), QPointF(r.right() - 1, r.top() + 1.5)
     )
     p.setPen(QPen(colour(TOKENS["edge.dark"]), 1))
     p.drawLine(
-        QPointF(r.left() + 1, r.bottom() - 1.0),
-        QPointF(r.right() - 1, r.bottom() - 1.0),
+        QPointF(r.left() + 1, r.bottom() - 1.5),
+        QPointF(r.right() - c, r.bottom() - 1.5),
     )
     p.setClipping(False)
-    edge = colour(TOKENS["accent"] if focused else TOKENS["border.glass"])
-    if focused:  # edge light only on the focused panel
-        glow = QColor(edge)
-        glow.setAlphaF(0.35)
-        p.setPen(QPen(glow, 3))
-        p.drawPath(path)
-    p.setPen(QPen(edge, 1))
-    p.setBrush(Qt.NoBrush)
-    p.drawPath(path)
+    bezel(p, path, r, focused)
+    if trim:
+        bracket(p, r, c)
     p.restore()
     return path

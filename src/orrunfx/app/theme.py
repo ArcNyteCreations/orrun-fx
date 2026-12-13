@@ -135,6 +135,14 @@ TOKENS = {
     "size.row": 24,  # rows, buttons and top bars
     "chamfer": 10,  # the one corner cut (top left and bottom right)
     "chamfer.small": 4,  # chips and buttons
+    "glass.drawer": "rgba(9, 13, 19, 0.82)",  # docked drawers over the shot: the shot still glows through
+    "glass.bed": "rgba(4, 7, 11, 0.55)",  # text beds: rows darken only under the words
+    "steel.hi": "#d3dbe4",  # the machined bezel: light from the top left...
+    "steel.lo": "#3a4350",  # ...falling to shadow at the bottom right
+    "edge.hairline": "rgba(0, 0, 0, 0.65)",  # the dark line under the steel
+    "line.cyber": "#36e2ff",  # cyan trim: brackets and structure lines, never a state
+    "motion.drawer": 160,  # ms, a drawer sliding in
+    "bg.track": "#1d1d1d",  # the timeline's track (Stage: a glass text bed)
 }
 
 # Themes are sets of token values. use_theme() rewrites TOKENS in place, so code that reads TOKENS at paint
@@ -157,7 +165,7 @@ THEMES: dict[str, dict] = {
         "active": "#45c4ff", "select": "#2a8fc4",
         # states: each has its own colour and shape
         "state.cooking": "#ffb347", "state.stale": "#b0bac6", "state.asleep": "#b0bac6",
-        "tl.playhead": "#45c4ff",
+        "tl.playhead": "#45c4ff", "bg.track": "rgba(4, 7, 11, 0.55)",
         # the shot's empty studio: dark, cool, so lit objects carry the frame
         "vp.top": "#1a222c", "vp.bottom": "#0b1016", "vp.grid": "#222c37", "vp.grid.major": "#2e3a47",
         "node.back": "#070b10", "node.grid": "#151d26", "node.body": "#111821",
@@ -227,6 +235,19 @@ QLabel#stageScene {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["t
 QLabel#stageSaved, QLabel#stageCook {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}
 QLabel#stageCache {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.dim"]}; }}
 QToolButton#stageFrame {{ font-family: {t["font.mono"]}; }}
+/* drawers: glass slots over the shot; the panels inside drop their own fills so the shot glows through */
+QLabel#drawerTitle {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
+QLabel#drawerCaption {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.faint"]};
+    letter-spacing: 1px; padding: 0 8px 2px 0; }}
+QFrame#stageDrawer QFrame#area, QFrame#stageDrawer QFrame#panel, QFrame#stageDrawer QWidget#panel,
+QFrame#stageDrawer QTreeWidget, QFrame#stageDrawer QListWidget, QFrame#stageDrawer QScrollArea,
+QFrame#stageDrawer QScrollArea > QWidget > QWidget, QFrame#stageDrawer QStackedWidget {{
+    background: transparent; border: none; }}
+QFrame#stageDrawer QFrame#areaHeader {{ background: transparent; border: none; border-bottom: 1px solid {t["border"]}; }}
+QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}
+QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["accent"]}; }}
+QFrame#stageDrawer QDoubleSpinBox, QFrame#stageDrawer QSpinBox, QFrame#stageDrawer QLineEdit,
+QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border"]}; }}
 """
 
 

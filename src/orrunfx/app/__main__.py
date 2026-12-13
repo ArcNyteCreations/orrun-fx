@@ -326,7 +326,10 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import QSettings
 
     # layouts, shading, recent scenes and the start screen choice are kept between sessions
-    w = MainWindow(settings=QSettings("orrun-fx", "orrun-fx"), layout=args.layout)
+    from .main_window import layout_from
+
+    qs = QSettings("orrun-fx", "orrun-fx")
+    w = MainWindow(settings=qs, layout=args.layout or layout_from(qs))  # Stage for a new install
     from . import errors
 
     errors.install(w)  # every uncaught error: a toast with Details, and the rotating log

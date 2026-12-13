@@ -10,8 +10,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QPoint,
+    QPropertyAnimation,
+    QRect,
+    Qt,
+)
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from ..theme import TOKENS
 from .components import Chip, GlassFrame, StageButton, state_mark, ui_font
@@ -52,6 +60,126 @@ DRAWERS = {
 MARGIN = 8  # px between a frame part and the window edge (4 px grid)
 
 
+class Drawer(GlassFrame):
+    """A docked drawer: frosted glass in a fixed slot on one edge of the stage (design system, "Drawer").
+
+    It holds an existing panel (the outliner, the properties, the timeline, the node network), has a title, a
+    close button and a mono footer caption, and slides in from its edge when it opens. It never floats, never
+    auto-hides and never moves at rest.
+    """
+
+    def __init__(
+        self, name: str, side: str, host: QWidget, on_close: Callable[[], None]
+    ):
+        super().__init__("drawer", host, trim=True)
+        self.name = name
+        self.side = side
+        self.setObjectName("stageDrawer")
+        self.setProperty("side", side)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(
+            TOKENS["space.2"], TOKENS["space.2"], TOKENS["space.2"], TOKENS["space.1"]
+        )
+        lay.setSpacing(TOKENS["space.1"])
+        head = QHBoxLayout()
+        head.setContentsMargins(TOKENS["space.2"], 0, 0, 0)
+        self.title = QLabel(name)
+        self.title.setObjectName("drawerTitle")
+        head.addWidget(self.title)
+        head.addStretch(1)
+        self.close_btn = StageButton("×", f"Close {name}")
+        self.close_btn.clicked.connect(on_close)
+        head.addWidget(self.close_btn)
+        lay.addLayout(head)
+        self.body_lay = QVBoxLayout()
+        self.body_lay.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(self.body_lay, 1)
+        self.caption = QLabel("")
+        self.caption.setObjectName("drawerCaption")
+        lay.addWidget(self.caption, 0, Qt.AlignRight)
+        self.body: QWidget | None = None
+        self.target = QRect()
+        self._anim = QPropertyAnimation(self, b"pos", self)
+        self._anim.setEasingCurve(
+            QEasingCurve.OutCubic
+        )  # fast, then settles; no bounce
+        self._anim.finished.connect(self._settled)
+        self._closing = False
+        self.hide()
+
+    def set_body(self, w: QWidget | None) -> QWidget | None:
+        """Put a panel in the drawer (None takes it out); returns the panel it held before."""
+        old = self.body
+        if old is not None:
+            self.body_lay.removeWidget(old)
+            old.setParent(None)
+        self.body = w
+        if w is not None:
+            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            self.body_lay.addWidget(w)
+            w.show()
+        return old
+
+    def set_caption(self, text: str) -> None:
+        self.caption.setText(text.upper())
+
+    def _offset(self) -> QPoint:
+        d = TOKENS["space.3"] * 2
+        return {"left": QPoint(-d, 0), "right": QPoint(d, 0), "bottom": QPoint(0, d)}[
+            self.side
+        ]
+
+    def open_at(self, rect: QRect, animate: bool) -> None:
+        """Show in its slot; slide in from its edge when animate (only when it opens, never at rest)."""
+        was_open = self.isVisible() and not self._closing
+        self._closing = False
+        if (
+            was_open and self._anim.state() == QPropertyAnimation.Running
+        ):  # still sliding in: retarget, no jump
+            self.target = QRect(rect)
+            self.resize(rect.size())
+            self._anim.setEndValue(rect.topLeft())
+            return
+        self.target = QRect(rect)
+        if was_open or not animate:
+            self._anim.stop()
+            self.setGeometry(rect)
+            self.show()
+            return
+        self.setGeometry(rect.translated(self._offset()))
+        self.show()
+        self.raise_()
+        self._anim.stop()
+        self._anim.setDuration(TOKENS["motion.drawer"])
+        self._anim.setStartValue(rect.topLeft() + self._offset())
+        self._anim.setEndValue(rect.topLeft())
+        self._anim.start()
+
+    def close_(self, animate: bool) -> None:
+        if not self.isVisible():
+            return
+        if not animate:
+            self._anim.stop()
+            self.hide()
+            return
+        self._closing = True
+        self._anim.stop()
+        self._anim.setDuration(TOKENS["motion.drawer"] * 3 // 4)
+        self._anim.setStartValue(self.pos())
+        self._anim.setEndValue(self.target.topLeft() + self._offset())
+        self._anim.start()
+
+    def _settled(self) -> None:
+        if self._closing:
+            self._closing = False
+            self.hide()
+            self.move(self.target.topLeft())
+
+    @property
+    def is_open(self) -> bool:
+        return self.isVisible() and not self._closing
+
+
 class StageChrome(QObject):
     """The frame parts, as children of the viewport, placed on every resize."""
 
@@ -72,7 +200,7 @@ class StageChrome(QObject):
             None  # called after the parts move (others dodge them)
         )
         # rail: ten verbs, fixed order, words not bare icons
-        self.rail = GlassFrame("chrome", host)
+        self.rail = GlassFrame("chrome", host, trim=True)
         self.rail.setObjectName("stageRail")
         rl = QVBoxLayout(self.rail)
         rl.setContentsMargins(
@@ -87,7 +215,7 @@ class StageChrome(QObject):
             rl.addWidget(b)
             self.verb_buttons[v.name] = b
         # title pill: menus, scene name, saved state, cache, search and the drawers
-        self.pill = GlassFrame("chrome", host)
+        self.pill = GlassFrame("chrome", host, trim=True)
         self.pill.setObjectName("stagePill")
         pl = QHBoxLayout(self.pill)
         pl.setContentsMargins(TOKENS["space.2"], 0, TOKENS["space.2"], 0)
@@ -140,6 +268,11 @@ class StageChrome(QObject):
         self.frame_btn.setObjectName("stageFrame")
         self.frame_btn.clicked.connect(lambda: self.on_drawer("Timeline"))
         sl.addWidget(self.frame_btn)
+        self.drawers: dict[str, Drawer] = {
+            name: Drawer(name, side, host, lambda n=name: self.on_drawer(n))
+            for name, (side, _tip) in DRAWERS.items()
+        }
+        self.animate = True  # drawers slide on open and close (off: Reduce motion, tests that need geometry now)
         self.parts = (self.rail, self.pill, self.chip, self.status)
         for w in self.parts:
             w.setFocusPolicy(Qt.NoFocus)
@@ -158,8 +291,14 @@ class StageChrome(QObject):
             b.setChecked(n == name)
 
     def set_drawers(self, open_: set[str]) -> None:
+        """Open exactly these drawers (the rest close); only a change moves anything."""
         for n, b in self.drawer_buttons.items():
             b.setChecked(n in open_)
+        self.open = [n for n in DRAWERS if n in open_]
+        for n, d in self.drawers.items():
+            if n not in open_:
+                d.close_(self.animate and self.host.isVisible())
+        self.place(opening=True)
 
     def set_scene(self, name: str, saved: bool, cached: int | None = None) -> None:
         self.scene_label.setText(name)
@@ -188,20 +327,60 @@ class StageChrome(QObject):
         w.adjustSize()
         self.place()
 
-    def place(self) -> None:
+    def slots(self) -> dict[str, QRect]:
+        """Where each open drawer sits: fixed slots from the viewport size and which drawers are open."""
+        W, H = self.host.width(), self.host.height()
+        row = TOKENS["size.row"]
+        top = MARGIN + row + TOKENS["space.2"] + MARGIN  # under the title pill
+        open_ = getattr(self, "open", [])
+        out: dict[str, QRect] = {}
+        bottom_h = 0
+        for n in open_:
+            if (
+                DRAWERS[n][0] == "bottom"
+            ):  # the timeline is a strip; the graph needs room
+                bottom_h = 168 if n == "Timeline" else max(200, min(320, int(H * 0.34)))
+                out[n] = QRect(MARGIN, H - MARGIN - bottom_h, W - 2 * MARGIN, bottom_h)
+        floor = (
+            H
+            - MARGIN
+            - (bottom_h + MARGIN if bottom_h else 0)
+            - row
+            - TOKENS["space.2"]
+            - MARGIN
+        )
+        rail_right = self.rail.geometry().right() + 1 + MARGIN
+        for n in open_:
+            side = DRAWERS[n][0]
+            if side == "left":
+                w = max(240, min(320, int(W * 0.24)))
+                out[n] = QRect(rail_right, top, w, max(row * 4, floor - top))
+            elif side == "right":
+                w = max(280, min(360, int(W * 0.27)))
+                out[n] = QRect(W - MARGIN - w, top, w, max(row * 4, floor - top))
+        return out
+
+    def place(self, opening: bool = False) -> None:
         W, H = self.host.width(), self.host.height()
         row = TOKENS["size.row"]
         self.rail.adjustSize()
         self.rail.move(MARGIN, max(MARGIN, (H - self.rail.height()) // 2))
         self.pill.resize(self.pill.sizeHint().width(), row + TOKENS["space.2"])
         self.pill.move(max(MARGIN, (W - self.pill.width()) // 2), MARGIN)
+        slots = self.slots()
+        low = H - MARGIN  # the chip and status sit above an open bottom drawer
+        for n, r in slots.items():
+            if DRAWERS[n][0] == "bottom":
+                low = r.top() - MARGIN
         self.chip.resize(self.chip.sizeHint())
-        self.chip.move((W - self.chip.width()) // 2, H - MARGIN - self.chip.height())
+        self.chip.move((W - self.chip.width()) // 2, low - self.chip.height())
         self.status.resize(self.status.sizeHint().width(), row + TOKENS["space.2"])
-        self.status.move(
-            W - MARGIN - self.status.width(), H - MARGIN - self.status.height()
-        )
-        for w in self.parts:
+        self.status.move(W - MARGIN - self.status.width(), low - self.status.height())
+        for n, r in slots.items():
+            self.drawers[n].open_at(
+                r, animate=opening and self.animate and self.host.isVisible()
+            )
+        for w in (*self.drawers.values(), *self.parts):
             w.raise_()
         if self.on_place is not None:
             self.on_place()
@@ -209,6 +388,9 @@ class StageChrome(QObject):
     def show(self, on: bool = True) -> None:
         for w in self.parts:
             w.setVisible(on)
+        if not on:
+            for d in self.drawers.values():
+                d.close_(False)
         if on:
             self.place()
 

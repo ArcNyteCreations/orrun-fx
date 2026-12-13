@@ -111,18 +111,16 @@ CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 LAYOUTS = ("stage", "classic")  # Stage = the one-stage layout (design system); Classic = the Blender-style areas
 
 
-def layout_from(settings) -> str:
-    """The layout a window opens in: ORRUNFX_LAYOUT, else the user's choice, else Stage for the app and
-    Classic for tests (which pass no settings)."""
+def layout_from(settings, default: str = "stage") -> str:
+    """The layout to open in: ORRUNFX_LAYOUT, else the user's saved choice, else default (the app passes
+    Stage; a window built without a layout, as tests do, keeps Classic)."""
     import os
 
     env = os.environ.get("ORRUNFX_LAYOUT", "").strip().lower()
     if env in LAYOUTS:
         return env
-    if settings is not None:
-        v = str(settings.value("ui/layout", "stage") or "stage").lower()
-        return v if v in LAYOUTS else "stage"
-    return "classic"
+    v = str(settings.value("ui/layout", "") or "").lower() if settings is not None else ""
+    return v if v in LAYOUTS else default
 
 
 LAYOUT_VERSION = 5  # bump when the set of docks changes, so layouts saved by older builds are not restored
@@ -305,7 +303,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
-        self.layout_mode = layout if layout in LAYOUTS else layout_from(settings)
+        self.layout_mode = layout if layout in LAYOUTS else layout_from(settings, default="classic")
         use_theme(self.layout_mode)  # Stage and Classic are token sets; build every widget in the right one
         apply_app_theme()  # dialogs and popups too, not only this window
         try:  # load USD on the main thread before the worker can (launch deadlock, see __main__); also for tests
@@ -4236,9 +4234,15 @@ class MainWindow(QMainWindow):
         top = getattr(self.engine, "undo_top", None)
         return top() if top else None
 
-    def _stage_drawer_widget(self, name: str) -> QWidget:
-        return {"Find": self.outliner_dock, "Lens": self.params_dock, "Timeline": self.timeline,
-                "Graph": self.node_dock}[name]
+    def _stage_panel(self, name: str) -> QWidget:
+        """The panel a drawer holds: a dock's body, or the timeline."""
+        if name == "Timeline":
+            return self.timeline
+        dock = {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock}[name]
+        return getattr(dock, "stage_body", None) or dock.widget()
+
+    def _stage_dock(self, name: str):
+        return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -4252,15 +4256,17 @@ class MainWindow(QMainWindow):
             self.stage = StageChrome(self.viewport, self._stage_verb, self.toggle_drawer, self._open_selection,
                                      self.open_palette, self.stage_menu)
             self.stage.on_place = self._place_handle_bar
-        # drawers live on fixed sides: Find left, Lens right, Graph bottom
-        self.addDockWidget(Qt.LeftDockWidgetArea, self.outliner_dock)
-        self.addDockWidget(Qt.RightDockWidgetArea, self.params_dock)
-        self.addDockWidget(Qt.BottomDockWidgetArea, self.node_dock)
-        for dock in (self.outliner_dock, self.params_dock, self.node_dock):
-            dock.setFloating(False)
-        self.outliner_dock.header.title.setText("Find")
-        self.params_dock.header.title.setText("Lens")
-        self.node_dock.header.title.setText("Graph")
+        # the panels move into the drawers (docked glass slots over the shot); Classic gets them back on leaving
+        self.stage.animate = False
+        for name in STAGE_DRAWERS:
+            dock = self._stage_dock(name)
+            panel = dock.widget() if dock is not None else self.timeline
+            if dock is not None:
+                dock.stage_body = panel
+            else:
+                self.centralWidget().layout().removeWidget(panel)
+            self.stage.drawers[name].set_body(panel)
+        self.timeline.header.title.hide()  # the drawer already says Timeline
         self.stage_open = []
         for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar()):
             if w is not None:
@@ -4277,9 +4283,16 @@ class MainWindow(QMainWindow):
             self.stage.show(False)
         self._stage_timer.stop()
         self.stage_open = []
-        self.outliner_dock.header.title.setText("Outliner")
-        self.params_dock.header.title.setText("Properties")
-        self.node_dock.header.title.setText("Node Editor")
+        if self.stage is not None:
+            for name, drawer in self.stage.drawers.items():
+                panel = drawer.set_body(None)
+                dock = self._stage_dock(name)
+                if dock is not None:
+                    dock.setWidget(panel)
+                    dock.stage_body = None
+                else:
+                    self.centralWidget().layout().insertWidget(1, panel)
+        self.timeline.header.title.show()
         for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar(), self.timeline):
             if w is not None:
                 w.show()
@@ -4314,14 +4327,13 @@ class MainWindow(QMainWindow):
         return True
 
     def _stage_apply(self) -> None:
-        """Show exactly the open drawers; every other area stays closed in Stage."""
+        """Show exactly the open drawers; every Classic area stays closed in Stage."""
         if self.stage is None:
             return
-        drawers = {self._stage_drawer_widget(n) for n in self.stage_open}
         for dock in self.docks():
-            dock.setVisible(dock in drawers)
-        self.timeline.setVisible(self.timeline in drawers)
+            dock.setVisible(False)
         self.stage.set_drawers(set(self.stage_open))
+        self.stage.animate = True
         verb = next((v.name for v in STAGE_VERBS if v.workspace == self.workspace), None)
         self.stage.set_verb(verb)
 
@@ -4354,6 +4366,13 @@ class MainWindow(QMainWindow):
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached)
         self.stage.set_selection(self.selected)
+        scene = self.engine.scene
+        caps = {"Find": f"find · {len(scene.object_names())} objects",
+                "Lens": f"lens · {self.selected or 'nothing selected'}",
+                "Timeline": f"frame {self.slider.value()} · {self.end_frame}",
+                "Graph": f"graph · {len((scene.graph or {}).get('nodes', {}))} nodes"}
+        for name, text in caps.items():
+            self.stage.drawers[name].set_caption(text)
         frame = self.slider.value()
         if self.cooking is not None:
             self.stage.set_status("cooking", f"Cooking to {self.cooking['target']}", frame, self.end_frame)
