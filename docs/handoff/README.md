@@ -68,6 +68,19 @@ polygons, live sims, a rigged character interacting) without ever losing hours o
    [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md) into the project instructions.
 3. Set up your cloud environment as in [SETUP.md](SETUP.md) (setup script with the log-trimming hook; network
    allowlist).
-4. Pick tracks from [TRACKS.md](TRACKS.md). Start each phase in a fresh thread, give it the track's section and
+4. **First, one deep review round** (once, not routine; the output is a ranked bug and findings list, not
+   scores). It becomes your starting backlog and the baseline Tora compares against on Thursday.
+   - **App and design:** the usual deep judges from [judges-harness/](judges-harness/) (RUN.md): function judges
+     read `dump_ui` text, look judges get a few screenshots at checkpoints only.
+   - **Two temporary code judges, text only, this round only:**
+     - *Architecture:* module map and layering (one writer per area, UI-thread style contract), duplicate engines
+       or parallel copies of one feature, dead code, hot Python paths the compiled core should own, test gaps.
+     - *Principles:* the code against the repo's own rules: no in-place change to a shipped node or the scene
+       format (versions and migrations instead), every outside tool in `components.toml`, AI always optional,
+       crash safety (autosave, checkpoints, crash isolation), readiness for huge scenes (out-of-core, no RAM-only
+       paths), and energy or mass checks in solvers.
+   - Each finding gives `file:line`, what is wrong, why it matters and a suggested fix. Verify a finding before
+     acting on it.
+5. Pick tracks from [TRACKS.md](TRACKS.md). Start each phase in a fresh thread, give it the track's section and
    its note from `notes/`, and keep at most about 6 threads running at once.
-5. Before handing back: append to `docs/handoff/CHANGES.md` (one line per merged PR, and any new decision).
+6. Before handing back: append to `docs/handoff/CHANGES.md` (one line per merged PR, and any new decision).
