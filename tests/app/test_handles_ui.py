@@ -10,7 +10,8 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
-from PySide6.QtGui import QMouseEvent  # noqa: E402
+from PySide6.QtGui import QCursor, QMouseEvent  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx.app import handles_view as HV  # noqa: E402
@@ -367,3 +368,35 @@ def test_a_floating_panel_can_go_back_or_close(app):
     w.params_dock.max_btn.click()  # the header's Maximize fills the window with that panel, not the viewport
     assert w._max_area is w.params_dock
     w.close()
+
+
+def test_g_grabs_the_selection_and_esc_puts_it_back(app, window):
+    """Judges, round 7 (Mira): G moves the selected object with the mouse at once, as in Blender."""
+    w = window
+    w.add_object("rigid_box")
+    wait(app, lambda: w.selected is not None and not w.busy)
+    name = w.selected
+    moved = []
+    w.viewport.on_move = lambda n, off: moved.append((n, off))
+    vp = w.viewport
+    centre = QPoint(vp.width() // 2, vp.height() // 2)
+    QCursor.setPos(vp.mapToGlobal(centre))
+    w.grab_selected()
+    assert vp._grabbing and vp.ghost is not None and vp.ghost[0] == name
+    mouse(w, "move", QPoint(centre.x() + 60, centre.y()), buttons=Qt.NoButton)
+    assert np.linalg.norm(vp.ghost[1]) > 1e-4, "the object follows the mouse with no button held"
+    QTest.keyClick(vp, Qt.Key_Escape)
+    assert not vp._grabbing and vp.ghost is None and not moved, "Esc puts it back"
+    w.grab_selected()
+    mouse(w, "move", QPoint(centre.x() + 60, centre.y()), buttons=Qt.NoButton)
+    mouse(w, "press", QPoint(centre.x() + 60, centre.y()))
+    mouse(w, "release", QPoint(centre.x() + 60, centre.y()))
+    assert moved and moved[0][0] == name, "a click places it"
+
+
+def test_shift_a_opens_the_add_menu_at_the_mouse(app, window):
+    w = window
+    w.add_here()
+    app.processEvents()
+    assert w.add_menu.isVisible()
+    w.add_menu.close()

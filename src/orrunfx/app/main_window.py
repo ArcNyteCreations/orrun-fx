@@ -342,6 +342,7 @@ class MainWindow(QMainWindow):
         self._frame_after: str | None = None  # an added object to bring into view once it lands
         self._warm = False  # no solver built yet this session (the first one compiles its kernels)
         self._baking = None  # {"end", "done"} while a bake runs
+        self._shading_before_review = None  # the shading the Render verb replaced with the film look
         self.selected: str | None = None
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
@@ -496,8 +497,8 @@ class MainWindow(QMainWindow):
         self.act_shading = A("Viewport Shading…", lambda: self.shading_menu().popup(QCursor.pos()), "Z",
                              "shading_rendered", tip="Solid, Lit or Debug")
         A("Select Tool", lambda: self.set_tool("select"), "W")
-        A("Move Tool", lambda: self.set_tool("move"), "G")
-        A("Add Box Tool", lambda: self.set_tool("add"), "Shift+A")
+        A("Move Tool", self.grab_selected, "G")  # Blender's G: the selection follows the mouse at once
+        A("Add Box Tool", self.add_here, "Shift+A")  # Blender's Shift+A: the Add menu at the mouse
         A("Delete", self.delete_selected, "X")
         A("Delete", self.delete_selected, QKeySequence.Delete)
         self.act_import_character = A("Import Character…", self.import_character, "Ctrl+I", "import",
@@ -1467,6 +1468,18 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.delete_btn)
         lay.addStretch(1)
         return bar
+
+    def grab_selected(self) -> None:
+        """G: with an object selected, it follows the mouse until a click places it (Esc or a right-click
+        puts it back; Shift moves it up and down). With nothing selected, G arms the Move tool."""
+        if self.selected and self.viewport.start_grab(self.selected):
+            self.notice(f"Moving {self.selected}: click to place, Esc cancels, Shift moves up and down", 5000)
+        else:
+            self.set_tool("move")
+
+    def add_here(self) -> None:
+        """Shift+A: the Add menu at the mouse, as in Blender."""
+        self.add_menu.popup(QCursor.pos())
 
     def set_tool(self, tool: str) -> None:
         if getattr(self, "cloth_tool", None):  # leaving a cloth tool: its settings leave Properties
@@ -2730,6 +2743,10 @@ class MainWindow(QMainWindow):
         stage = getattr(self, "stage", None) is not None
         if name != self.workspace and not stage:
             self._workspace_states[self.workspace] = self.saveState(LAYOUT_VERSION)
+        back = getattr(self, "_shading_before_review", None)
+        if self.workspace == "Review" and name != "Review" and back and self.viewport.shading == "lit":
+            self.set_shading(back)  # the Render verb's film look stays with Render (judges, round 7)
+        self._shading_before_review = None if name != "Review" else back
         self.workspace = name
         # the parameter pane may grow in FX, where it shares the right column with the network
         self.params_dock.setMaximumWidth(16777215 if name == "FX" else 460)
@@ -2763,6 +2780,8 @@ class MainWindow(QMainWindow):
             if name in self.SHELF_TAB:
                 self.shelf.set_tab(self.SHELF_TAB[name])
         if name == "Review":  # watching: the film look, looping in real time
+            if self.viewport.shading != "lit":
+                self._shading_before_review = self.viewport.shading
             self.set_shading("lit")
             self.loop_btn.setChecked(True)
             self.realtime_btn.setChecked(True)
@@ -4854,7 +4873,8 @@ class MainWindow(QMainWindow):
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached)
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
-        self.stage.set_selection(picked)
+        adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
+        self.stage.set_selection(picked or (f"Adding {adding}…" if adding else None))
         scene = self.engine.scene
         n_obj = len(scene.object_names())
         caps = {"Find": f"find · {n_obj} object{'' if n_obj == 1 else 's'}",

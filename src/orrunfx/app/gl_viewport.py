@@ -1078,7 +1078,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glUniform3f(self._u(p, "eye"), *eye)
         if light is not None:
             GL.glUniform3f(self._u(p, "light"), *light)
-        GL.glUniform3f(self._u(p, "base"), *_rgb("solver.rigid"))
+        film = self.film is not None and p == self.film.p_lit  # Lit is the film look: neutral clay, not a UI colour
+        GL.glUniform3f(self._u(p, "base"), *_rgb("char.clay" if film else "solver.rigid"))
         GL.glBindVertexArray(self.vao_cube)
         for _, m in self._boxes():
             self._mat(p, "model", m)

@@ -399,3 +399,23 @@ def test_chip_names_a_selected_node(stage, app):
     w._stage_sync()
     assert w.stage.chip.text() == "boxy"
     assert w.stage.drawers["Lens"].caption.text().lower().endswith("boxy")
+
+
+def test_chip_says_adding_while_an_add_is_on_its_way(stage):
+    """Judges, round 7: under load the chip said "Nothing selected" while the new box was arriving."""
+    w = stage
+    w._select_after = "box9"
+    w._stage_sync()
+    assert w.stage.chip.text() == "Adding box9…"
+    w._select_after = None
+    w._stage_sync()
+
+
+def test_render_verb_film_look_stays_with_render(stage):
+    """Judges, round 7: the Render verb's Lit look carried over into Simulate."""
+    w = stage
+    w.set_shading("solid")
+    w.set_workspace("Review")
+    lit = w.viewport.shading  # Lit, or Solid where the GPU can't
+    w.set_workspace("FX")
+    assert w.viewport.shading == "solid", f"left Render in {w.viewport.shading} (Render showed {lit})"

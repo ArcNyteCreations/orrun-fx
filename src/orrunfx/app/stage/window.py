@@ -265,7 +265,7 @@ class StageChrome(QObject):
             self.menu_btn.setMenu(menu)
             self.menu_btn.setPopupMode(StageButton.InstantPopup)
         pl.addWidget(self.menu_btn)
-        self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A arms the box tool)")
+        self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)")
         self.add_btn.setPopupMode(StageButton.InstantPopup)
         self.add_btn.setProperty("primary", True)  # the bar's one filled action
         pl.addWidget(self.add_btn)
