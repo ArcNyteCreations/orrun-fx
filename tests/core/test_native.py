@@ -166,3 +166,39 @@ def test_phase0_gate_big_node_chain():
     assert g.count("point") == 250_000
     assert np.allclose(g.P[:, 0].mean(), 0.01)  # ten 1 mm moves
     check_speed(seconds < 0.7, f"20-node chain on 250k points took {seconds:.2f} s (gate 0.7 s)")
+
+
+@needs_native
+@pytest.mark.parametrize("masked", [False, True])
+def test_unit_rows_same_bits(masked):
+    rng = np.random.default_rng(5)
+    a = rng.normal(size=(50_000, 3)) * rng.lognormal(0, 4, (50_000, 1))
+    a[::9] = 0.0  # zero rows stay zero
+    m = rng.random(len(a)) < 0.5 if masked else None
+    fast, slow = native.unit_rows(a.copy(), m, use_native=True), native.unit_rows(a.copy(), m, use_native=False)
+    assert np.array_equal(fast, slow)
+    with pytest.raises(ValueError, match="writable contiguous"):
+        native.unit_rows(a[:, :2].copy())
+
+
+@pytest.mark.serial
+def test_copy_on_write_gate_big_node_chain():
+    """Phase 2 gate (docs/NATIVE_CORE.md): with copy-on-write geometry the 20-node chain copies only what a
+    node changes. 1M points: 9.25 s before phase 0, 1.6 s after, 0.47 s with copy-on-write (4-core container)."""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.new_scene()
+    e.create_node("grid", "g0", {"rows": 500, "columns": 500})
+    prev = "g0"
+    for i in range(20):
+        kind = ("transform_geometry", "attribute_randomize")[i % 2]
+        e.create_node(kind, f"n{i}", {"translate": (0.001, 0, 0)} if i % 2 == 0 else {"seed": i})
+        e.connect(prev, "geometry", f"n{i}", "geometry")
+        prev = f"n{i}"
+    t = time.perf_counter()
+    g = e.geometry(prev, frame=1.0)
+    seconds = time.perf_counter() - t
+    up = e.geometry("n17", frame=1.0)  # upstream results in the cook cache are untouched by later nodes
+    assert np.allclose(up.P[:, 0].mean(), 0.009) and np.allclose(g.P[:, 0].mean(), 0.01)
+    check_speed(seconds < 0.3, f"20-node chain on 250k points took {seconds:.2f} s (gate 0.3 s)")

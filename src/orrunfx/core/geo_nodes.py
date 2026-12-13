@@ -234,7 +234,7 @@ def _attribute_randomize(ctx, inputs, p):
     if (info.type, info.size) != ("float", size):
         raise GraphError(f"node {ctx.node_id!r}: {name!r} is {info.type}[{info.size}], not {p['type']}")
     vals = lo + u * (hi - lo)
-    a[idx] = vals[:, 0] if size == 1 else vals
+    a[idx if len(idx) < len(mask) else slice(None)] = vals[:, 0] if size == 1 else vals
     return {"geometry": g}
 
 
@@ -416,21 +416,16 @@ def _transform_geometry(ctx, inputs, p):
     # the compiled core when installed (core/native.py); a mask that selects everything is dropped there
     g.attribs["point"]["P"] = native.transform_points(g.P, R @ np.diag(scale), p["pivot"], p["translate"], m)
     for vec in ("v", "N"):
-        if g.has_attrib("point", vec) and g.attrib("point", vec).shape[1:] == (3,):
+        if g.has_attrib("point", vec) and g.read("point", vec).shape[1:] == (3,):
             if vec == "v":
-                g.attribs["point"][vec] = native.transform_points(g.attrib("point", vec), R, mask=m)
+                g.attribs["point"][vec] = native.transform_points(g.read("point", vec), R, mask=m)
                 continue
             # version 1 rotates normals, then divides by the scale (n' = S^-1 R n), then unit length. Exact
             # for uniform scale; the correct R S^-1 n for non-uniform scale needs a node version 2
             # (docs/SCENE_FORMAT.md: a shipped node never changes in place)
             inv = np.where(scale == 0, 0.0, 1.0 / np.where(scale == 0, 1.0, scale))
-            a = native.transform_points(g.attrib("point", vec), np.diag(inv) @ R, mask=m)
-            sel = a if m.all() else a[m]
-            ln = np.linalg.norm(sel, axis=1, keepdims=True)
-            sel = np.divide(sel, ln, out=sel, where=ln > 0)
-            if not m.all():
-                a[m] = sel
-            g.attribs["point"][vec] = a
+            a = native.transform_points(g.read("point", vec), np.diag(inv) @ R, mask=m)
+            g.attribs["point"][vec] = native.unit_rows(a, m)
     return {"geometry": g}
 
 
