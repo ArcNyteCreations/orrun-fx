@@ -389,13 +389,71 @@ and scalp leave no room, a few fibres slip out. H7c-2 makes it two-way: on the V
 force from the hair (the cloth thread adds the hook); on ZOZO, which runs whole frames, a second pass against the
 hair's volume as an animated collision mesh.
 
-**Still to come in H7**, each after talking to the thread that owns the solver:
-- H7c-2: cloth resting on hair, both ways (a hood over a head, a saddle on a mane);
-- H7d: wet hair from the liquid solver (water clumps fibres and adds weight; drying lets them go), and fire
-  from the gas solver singeing and shortening fibres.
+**H7c-2, cloth resting on the hair, two way (built, VBD cloth).** Make the rule lagged
+(`set_coupling cloth hair lagged`). Every push also records the momentum the fibre point lost against the cloth,
+counting only the speed it came in with (relative to the cloth, before the push) and the friction, never the
+position fix, so an overlap found late is not fired back into the cloth as a kick. It is spread on the triangle's
+corners, and the mean over the handover goes back to the cloth (`HairSolver.surface_forces` ->
+`ClothSolver.set_surface_forces("hair", forces)`), which adds it as an outside force until the next handover.
+Resting hair hands the cloth its weight, m g. A guide stands for many real hairs, so the Hair Object's
+"Hairs per guide" (`represents`, default 1) scales what it pushes: 150 guides for a head's ~90k hairs is 600. ZOZO cannot take forces mid-frame: the Coupler catches its
+`NotImplementedError`, keeps the rule one way and warns once (the two-pass ZOZO route is still to come).
+Gates: fibres lying on a still sheet press on it with the weight of their free points, within 10%
+(tests/hair/test_hair_cloth_two_way.py); the hood over 150 guides x 600 hairs leaves under 1% of the fibre
+points beside it through it (0.4% measured, 1.75% one way; tests/hair/test_hair_cloth.py, slow).
 
-The gates planned for those are: a hood pressed on hair leaves no fibre through the cloth; wet clumping raises
-mean clump tightness by at least 3× and dries back; fibres in a 600 °C gas region lose length.
+**H7d, singeing (built).** Couple the gas solver into the hair solver (`field`, as for wind). When the gas carries
+temperature (`GasField.temperature`, K above ambient), every fibre point is a thin keratin cylinder heated by
+forced convection (`hair/heat.py`, lumped: Biot ~1e-3):
+dT/dt = (T_gas - T)/tau, tau = rho c d / (4 h), h = Nu k_air / d, with Nu from Hilpert's cylinder correlation,
+floored at the still-air value. In still air a hair has tau of about 0.2 s, so a hair in a flame reaches the
+flame's temperature in a fraction of a second and cools as fast once it leaves.
+Damage is a rate. Nothing happens below about 200 C, where keratin starts to denature. At about 350 C and
+above, a point chars fully in 0.25 s. A charred stretch keeps 40% of its length, kinks (each point its own
+fixed direction), darkens toward char in the viewport and stays that way when it cools. The rest shape is
+remade only when the char has grown by 0.02 somewhere.
+Gates (tests/hair/test_hair_singe.py, slow): hair over a 600 K torch singes and shrivels (median singed fibre
+under 70% of its length) and is drawn dark; fibres the heat never reached keep their exact rest length; 140 C
+air warms hair but singes nothing.
+Known limits: burning hair does not feed fuel or heat back to the gas yet. Char does not make fibres brittle, and
+singed tips do not break off.
+
+**H7d, wet hair (built).** Couple the fluid solver into the hair solver with a field wire
+(`set_coupling fluid hair field`). The particle liquid shares its positions, velocities and neighbour grid
+(`SPHFluidSolver.liquid_field()` -> `coupling.liquid.LiquidField`, read only). For every fibre point and substep,
+`hair/wet.py` does the following:
+- *Immersion.* phi is the liquid's SPH density at the point over its rest density, and the water velocity is the
+  same kernel's weighted mean.
+- *Under water.* Archimedes' lift (rho_w / rho_f of gravity: keratin weighs 23% of its air weight) and the thin
+  cylinder drag of the air model with water's density and viscosity, both scaled by phi.
+- *Wetness.* w soaks to 1 within 0.05 s under water and dries linearly over the Hair Object's "Drying time"
+  (`dry_time`, 1200 s by default; 0 never dries). Wet hair carries its own weight of water at w = 1, so it hangs
+  heavier with the same stiffness, and the viewport draws it darker.
+- *Clumping, in air only.* Under water there is no meniscus, so hair floats loose. In air, water bridges pull wet
+  neighbours together. The capillary force (2 gamma per unit length) is tens of thousands of g on a hair, so it is
+  a fast position relaxation (5 ms) toward the wet neighbours' centre rather than a force. It moves positions
+  only, so it adds no energy. A guide stands for a wisp, so neighbours are other guides within 1.5 times the
+  typical root spacing.
+
+Gates (tests/hair/test_hair_wet.py):
+- Dipped tips soak while the roots above the water stay dry.
+- Under water the hair stays loose.
+- Out of the water the tips clump 3.7 times tighter than dry, with the gate at 3x.
+- Once dry, the clumps open back to the dry spacing, within 5%.
+- Soft fibres held out sideways droop under 40% as far under water as in air.
+- Slow test: hair dipped into a simulated SPH pool gets wet below the waterline and stays dry above it.
+
+Known limits: the water is not pushed aside by the hair and does not lose the water the hair carries away.
+
+**H7c-2 for ZOZO, hair side (built).** ZOZO runs whole frames and needs its colliders when its session is built,
+so hair pushes back on it over the whole shot in two passes. Pass 1 runs the cloth with the hair one way. The
+hair's volume is then baked for every frame (`bake_hair_hull object path frames`, `hair/hull.py`). Pass 2 reruns
+ZOZO with that hull as one more animated collider.
+The hull is a closed icosphere shell with one topology for every frame and no zero-area triangles. It is
+star-shaped about the body's centre: each vertex sits just outside the farthest fibre point within 12 degrees of
+its direction, and never inside the scalp.
+Still to come, from the cloth thread when it resumes: a per-frame points field on MeshCollider and the ZOZO
+keying that reads it.
 
 ### H8: fur at film density
 

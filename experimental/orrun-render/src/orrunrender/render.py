@@ -112,7 +112,8 @@ def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: 
 def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
           g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
           g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int) -> Hit:
-    """Nearest accepted hit before ``tmax``. With ``leaving`` = 1 (subsurface walks) a surfel only counts
+    """Nearest accepted hit before ``tmax`` (a splat is accepted with probability = its opacity there).
+    With ``leaving`` = 1 (subsurface walks) a surfel only counts
     when the ray crosses it from its back to its front, i.e. leaves the shell: a skin of overlapping
     surfels is several discs deep, and a walk must not stop at the next disc behind the one it entered."""
     h = Hit()
@@ -156,6 +157,64 @@ def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
                 h.kind = 2
                 h.prim = gi
     return h
+
+
+vec8f = wp.types.vector(length=8, dtype=float)
+vec8i = wp.types.vector(length=8, dtype=int)
+
+
+@wp.struct
+class Peel:
+    t: vec8f  # the nearest PEEL_LAYERS splats along the ray (t ascending), their coverage there
+    a: vec8f
+    g: vec8i
+    n: int
+
+
+@wp.func
+def peel_splats(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
+                g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+                g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> Peel:
+    """N3d: the nearest splats (coverage above PEEL_EPS) in front of the first triangle, in one BVH pass."""
+    pk = Peel()
+    pk.t = vec8f(1.0e30)
+    pk.a = vec8f(0.0)
+    pk.g = vec8i(-1)
+    pk.n = 0
+    tmax = float(1.0e30)
+    q = wp.mesh_query_ray(mesh, o, d, tmax)
+    if q.result:
+        tmax = q.t
+    gq = wp.bvh_query_ray(gbvh, o, d)
+    gi = int(0)
+    while wp.bvh_query_next(gq, gi, tmax):
+        if gi == skip_g:
+            continue
+        sf = g_surfel[gi]
+        if sf == 2:
+            rt = g_rt[gi]
+            if wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])) >= 0.0:  # shells are seen from outside only
+                continue
+        tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], sf)
+        if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
+            continue
+        if tm[0] > RAY_EPS and tm[0] < tmax and tm[0] < pk.t[PEEL_LAYERS - 1] and tm[1] < CUTOFF_M2:
+            al = g_op[gi] * wp.exp(-0.5 * tm[1])
+            if al > PEEL_EPS:
+                k = int(PEEL_LAYERS - 1)  # insert, keeping t ascending
+                for _s in range(PEEL_LAYERS - 1):
+                    if k > 0:
+                        if pk.t[k - 1] > tm[0]:
+                            pk.t[k] = pk.t[k - 1]
+                            pk.a[k] = pk.a[k - 1]
+                            pk.g[k] = pk.g[k - 1]
+                            k -= 1
+                pk.t[k] = tm[0]
+                pk.a[k] = wp.min(al, 1.0)
+                pk.g[k] = gi
+                if pk.n < PEEL_LAYERS:
+                    pk.n += 1
+    return pk
 
 
 @wp.func
@@ -635,6 +694,9 @@ SSS_MAX_STEPS = 256
 # render's sRGB over the skin presets (worst error 8% red, 10% green, 18% blue on very dark skin).
 # Spectral renders are the reference: they use the real coefficients at each hero wavelength.
 RATIO_SAMPLES = 4  # N3c: unshadowed light samples per camera hit
+PEEL_LAYERS = 8  # N3d: splats the camera ray composites before it path-traces on (Peel holds 8)
+PEEL_EPS = 1.0e-3  # ... counting only splats that cover more than this
+STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
 SSS_MIN_ALPHA = 0.2
 SSS_GUIDED_FRACTION = 0.5  # Cycles' heuristic for isotropic scattering: 1 - max(0.5, |g|^(1/8))
@@ -1109,7 +1171,43 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
             skip = int(-1)
             pdf_bsdf = float(0.0)
             n_prev = wp.vec3(0.0, 0.0, 1.0)
+            peeled = int(0)
+            # N3d splat peeling: the camera ray composites the splats in front, nearest first, each with
+            # its own coverage x its cached light, instead of picking one at random by opacity (the
+            # coverage noise of translucent and soft-edged splats); it stops at the first splat the
+            # cache can't shade (hair, subsurface, Principled), or once less than 1% gets through
+            if wp.static(CACHE):
+                tpk = float(1.0)
+                pk = peel_splats(mesh, gbvh, o, d, skip, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+                o0 = o
+                for layer in range(pk.n):
+                    gp = pk.g[layer]
+                    if g_surfel[gp] == 3 or g_sss[gp] > 0.0 or g_skb[gp][2] > 0.0:
+                        break
+                    if wp.static(MAT):
+                        if g_mat[gp] >= 0:
+                            break
+                    xp = o0 + pk.t[layer] * d
+                    cp = cache_entry(cache, 2, gp, xp, d, wp.vec3(0.0, 0.0, 1.0), verts, tris, g_rt, g_surfel)
+                    if cp < 0:
+                        break
+                    if cache.cnt[cp] < 4.0:
+                        break
+                    ap = pk.a[layer]
+                    c = wp.cw_mul(g_albedo[gp], cache.e[cp]) * (tpk * ap / PI)
+                    radiance += c
+                    if wp.static(PASSES):
+                        deposit(c, 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                    tpk = tpk * (1.0 - ap)
+                    o = xp
+                    skip = gp
+                    if tpk < 0.01:
+                        peeled = 1
+                        break
+                beta = beta * tpk
             for bounce in range(max_bounces + 2):
+                if peeled == 1:
+                    break
                 h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
                 ul = sample4(si, stream_seed(pix, seed, 1 + 2 * bounce), dirs)  # light point (dims 0-1, the stratified pair), light pick
                 ub = sample4(si, stream_seed(pix, seed, 2 + 2 * bounce), dirs)  # BSDF direction (2), subsurface choice
@@ -1931,6 +2029,12 @@ def cache_update_kernel(
     origin = x + n * RAY_EPS
     if skip >= 0:
         origin = x
+        if g_surfel[skip] == 1:
+            # a two-sided surfel's centre sits just under its overlapping neighbours on any convex
+            # surface (a splat sphere), so rays from it would be shadowed by them (hybrid: the lit top
+            # of the splat sphere read 80% dark): start a little above, a tenth of its size
+            isg = g_inv_s[skip]
+            origin = x + n * (0.1 / wp.max(wp.min(isg[0], isg[1]), 1.0e-12))
     rng = wp.rand_init(seed, tid)
     e = wp.vec3(0.0)
     ei = wp.vec3(0.0)
@@ -2326,6 +2430,10 @@ class Renderer:
         self.kernel = kernel_for(self.spectral, self.n_hair > 0, self.has_sss, bool(self.use_passes),
                                  self.n_principled > 0, self.use_cache,
                                  bool(lamp_geo.one_sided or lamp_geo.sun is not None))
+        self.lamps_on = bool(lamp_geo.one_sided or lamp_geo.sun is not None)
+        # still camera with the cache: full (uncached) paths, kept apart (render_unbiased)
+        self.u_sum = wp.zeros(npix if self.use_cache else 1, dtype=wp.vec3, device=dev)
+        self.u_samples = 0
         self.samples = 0
         self.seconds = 0.0
 
@@ -2392,6 +2500,8 @@ class Renderer:
         self.cmf = wp.array(cmf.astype(np.float32), dtype=wp.vec3, device=dev)
 
     def reset(self) -> None:
+        self.u_sum.zero_()
+        self.u_samples = 0
         self.accum.zero_()
         self.passes.zero_()
         self.lg.zero_()
@@ -2438,6 +2548,36 @@ class Renderer:
         self.samples += spp
         return self.image()
 
+    def render_unbiased(self, spp: int = 1, seed: int = 0, chunk: int = 16) -> np.ndarray:
+        """Still camera with the cache: adds ``spp`` full paths per pixel that never read the cache
+        (as cache=False), kept apart from the cached samples; ``image()`` hands over from the cached
+        image to them (_still_blend), so a still view converges to the unbiased image instead of
+        stopping at the cache's bias. The cache needs no updates while the view is still."""
+        if self.cache is None:
+            raise RuntimeError("render_unbiased needs a Renderer made with cache=True")
+        kern, accum, n0 = self.kernel, self.accum, self.samples
+        self.kernel = kernel_for(False, self.n_hair > 0, self.has_sss, False, self.n_principled > 0, False,
+                                 self.lamps_on)
+        self.accum, self.samples = self.u_sum, self.u_samples
+        try:
+            self.render(spp, seed=seed, chunk=chunk)
+            self.u_samples = self.samples
+        finally:
+            self.kernel, self.accum, self.samples = kern, accum, n0
+        return self.image()
+
+    def _still_blend(self, cached: np.ndarray) -> np.ndarray:
+        """The still frame: the cached image counts as STILL_CACHE_WEIGHT full paths per pixel, so it
+        hides the noise of the first full paths and its bias fades as K / (K + n). Measured on CPU
+        (README, "Still camera"): a control variate on the cache gave no less noise, and weights
+        estimated from the image itself were biased or never let go of the cache."""
+        n = self.u_samples
+        u = self.u_sum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / n
+        if self.samples == 0:
+            return u
+        k = float(STILL_CACHE_WEIGHT)
+        return (cached * k + u * n) / (k + n)
+
     def update_cache(self, rays: int = 1, seed: int | None = None) -> float:
         """One frame of N3 cache updates (``rays`` NEE + cosine rays per entry and side); returns seconds.
         Call it once per viewport frame; the cache follows moving and deforming surfaces by itself."""
@@ -2476,6 +2616,8 @@ class Renderer:
         """The running mean, (h, w, 3) float32, row 0 at the top, in linear ``srgb`` (Rec.709),
         ``acescg`` or ``xyz``."""
         img = self.accum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / max(self.samples, 1)
+        if self.u_samples:
+            img = self._still_blend(img)
         xyz = img if self.spectral else img @ sp.SRGB_TO_XYZ.T
         if not self.spectral and space == "srgb":
             return img.astype(np.float32)

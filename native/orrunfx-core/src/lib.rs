@@ -240,6 +240,8 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(segment_reduce, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::chunk_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::morton_order, m)?)?;
+    m.add_function(wrap_pyfunction!(chunks::morton_codes, m)?)?;
+    m.add_function(wrap_pyfunction!(chunks::lod_cluster, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())

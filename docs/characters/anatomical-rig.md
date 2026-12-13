@@ -374,6 +374,26 @@ two-joint muscle; the shoulder needs the scapula to turn with the arm (scapulohu
 before 180 degrees of elevation; `zanatomy_body` does not yet grow ligaments and fit two-joint
 muscles itself (call `grow_ligaments_for` and `fit_two_joint_for`).
 
+**Part 4 (built): the human sets its own limits; the ankle; the shoulder blade.**
+
+- `zanatomy_body(ligaments=True)` (the default) grows the ligaments and fits the two-joint muscles
+  itself (about 2 s), so every full human, saved package included, carries its limits.
+- `fit_two_joint_for` now changes only `fibre_fraction` (range of motion), never the drawn tendon
+  share, so a drawn muscle keeps its shape; fitting twice changes nothing.
+- **Ankle.** Two joints with no bone between them (closer than 5 cm: the ankle's talocrural and
+  subtalar joints) are one joint complex: the soleus, which crosses only those, is no longer fitted as
+  a two-joint muscle. The calf and plantaris over the knee now set dorsiflexion with the knee
+  straight (13.5 degrees, published 10 to 15); with the knee bent it reaches the template's 18
+  (published about 20), so the knee frees 4.5 degrees here (the biped's 12.5 met the 10 degree gate;
+  the human's template end caps it).
+- **Shoulder blade (measured, not built).** A 2:1 scapulohumeral rhythm driving MHR's girdle
+  elevation was tried and dropped: MHR's shoulder ranges already include the blade's share (arm
+  abduction alone reaches 169 degrees, published 170 to 180), and its girdle joint is a shrug, not
+  the blade's upward rotation, so driving it tilts a raised arm off its plane and lowers it (flexion
+  from the side 151 alone, 104 to 125 with the rhythm). A real blade needs its own joint gliding on
+  the ribs, with the socket's ranges cut to the socket's own share: that belongs with the control
+  rig (A6). Flexion from the side tops out at 151 (published 165 to 180) for the same reason.
+
 ### A3. Activation from motion
 
 `splatchar.rig.activation`: inverse dynamics on the skeleton (segment masses from the field volumes,
@@ -391,6 +411,74 @@ Gate A3:
 | Frame-to-frame change in activation (smoothed) | <= 0.1 per frame at 24 fps |
 | Torque residual (requested minus produced) | < 5 % where muscles can produce it |
 | 2,000 muscles, one frame, CPU | < 3 ms |
+
+**A3 first cut (built): `rig.activation.Activation`.**
+
+- Segment masses come from the anatomy's own volumes (muscles at their home bone, bones, organs),
+  scaled to the body mass (`measurements["mass_kg"]`, else BMI 22 at its height). Joint torques
+  come by virtual work, `tau_k = -sum m (g - a) . dc/dq_k`, with held weights and outside forces
+  as `Load`s and accelerations by finite differences. Moment arms are measured on each muscle's
+  own path (`-dL/dq`).
+- Strength is cross-section (drawn volume over belly length) times 0.6 MPa. A floor applies:
+  every joint must hold 5 times what hangs below it held straight out (a shoulder flexes with about
+  55 N m, five times a straight arm's weight). Where it cannot, only its one-joint muscles are made
+  stronger, and only for what they mainly do (a lever at least half their best one), at most 50
+  times. A stronger two-joint muscle would become the cheap way to turn one joint while its
+  antagonist cancels the other. (The first cut also raised muscles whose lever on a spine joint was
+  zero up to rounding: that made the biped's triceps eleven times too strong and hid its share.)
+- The split solves the whole body per frame: least squares on torque, least effort (`sum a^2`),
+  a pull to the last frame and at most 0.1 change per frame. No joint is asked for more than
+  90 % of what its muscles can give. Projected accelerated gradient, warm-started, matches a
+  reference bounded least-squares solve. `brace` sets a co-contraction floor per joint; `keyed`
+  fixes chosen muscles.
+
+Measured (biped, curl with the arm at the side, 4-core CPU):
+
+| Check | Result | Gate |
+| --- | --- | --- |
+| 10 kg curl: biceps / brachialis | 1.0 / 0.07 | both >= 0.5: biceps yes, brachialis NO |
+| 10 kg curl: triceps (one-joint / long head) | 0.22 / 0.03 | <= 0.15: one-joint NO |
+| Empty slow curl: elbow flexors | 0.08 | <= 0.25: met |
+| Largest change per frame | 0.084 | <= 0.1: met |
+| Torque residual | 0.0 % (10 kg), 0.2 % (empty) | < 5 %: met |
+| One frame, 130 muscles | 10 ms | 2,000 muscles < 3 ms: NOT met |
+
+Why the brachialis stays off: the weight held in front asks the shoulder for about 19 N m of
+flexion. The biped's shoulder muscles each also twist or abduct it, so the cheapest torque comes
+from the biceps, which then covers the elbow on its own; its extra elbow pull is cancelled by the
+one-joint triceps (now at its true, floor-set strength). The least-squares optimum has the same
+answer (checked against a reference solve), so this is how the biped's muscles are laid out, not
+the solver.
+
+**Muscle paths wrap over joints (built): `rig.wrap`.** Straight atlas paths cut through joints: on
+the full human the brachialis read as an elbow extensor past 60 degrees and the triceps lost its
+lever at deep flexion. `wrapped_paths` finds the (path, joint) pairs whose lever changes sign as
+that joint's first degree of freedom sweeps its range, and only there drops the parent-side via
+points beside the joint and wraps the crossing piece round a cylinder on that degree of freedom
+(radius = articular size, at least 6 % of the bone; capped by the rest clearance). The path keeps
+the side the dropped vias were on, turned by half the joint angle, unless that makes its length
+jump (then it takes the short way). Automuscle paths, drawn with their levers, are left as drawn.
+`Activation` uses it by default (`wrap=False` for raw paths) and bounds every lever by 1.2 times
+the farthest path point from the joint.
+
+Measured on the full human (MHR + Z-Anatomy, 710 muscles):
+
+| Check | Raw atlas paths | Wrapped |
+| --- | --- | --- |
+| Brachialis lever, elbow 0 / 74 / 110 deg | +17 / -15 / -18 mm | +19 / +25 / +6 to +16 mm |
+| Triceps (medial, long head) lever over the range | -10 mm to +6 mm (flips) | -3 to -11 mm (never flips) |
+| Iliacus lever, hip -25 / 80 deg | -22 / -10 mm | +26 / +7 mm (flexor) |
+| 10 kg curl, arm hanging: elbow torque missed | 18 % | 0 % |
+| 10 kg curl: brachialis / biceps / brachioradialis | 1.0 / 1.0 / 1.0 (saturated, short) | 0.5 / 0.7-1.0 / 0.86 |
+| 10 kg curl: triceps (medial / long head) | 0.36 / 0.70 | 0.22 / 0.18 |
+| Build (paths, wraps, side check) | 0.3 s | 5 s |
+| One frame | 101 ms | 137 ms |
+
+Left: hamstrings and calf still flip past about 95 degrees of knee flexion (their atlas vias on
+the thigh sit far from the knee, outside the drop zone); the atlas coracobrachialis inserts on the
+forearm; speed (the per-frame levers, 2 x D forward kinematics, move to a Warp kernel with the
+soft-tissue stop). The field contact of A9 can replace the cylinders later: a path then slides over
+the bone's own field.
 
 ### A4. Hydrostats and membranes
 

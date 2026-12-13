@@ -9,7 +9,8 @@ Two modes, both at a given resolution (1080p by default) and one path per pixel 
   against the converged image falls with the number of frames, and how long it takes to reach 0.05.
 
 No denoiser yet, so today's per-frame FLIP is raw path-traced noise. N3's glued radiance cache
-(``cache=True``) ends camera paths past their first hit; a denoiser is the next step.
+(``cache=True``) ends camera paths past their first hit; with it the still camera shows
+STILL_CACHE_WEIGHT (2) cached frames, then hands over to full paths (Renderer.render_unbiased).
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import metrics as M
-from .render import Renderer
+from .render import STILL_CACHE_WEIGHT, Renderer
 from .scene import Camera, Scene
 
 TARGET_FPS = 30.0
@@ -109,6 +110,8 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
     rep = RealtimeReport(name + (" +cache" if cache else ""), width, height, str(r.device),
                          converged_spp=converged_spp)
     r.render(1)  # compile and warm up outside the timings
+    if cache:
+        r.render_unbiased(1)  # the still camera's full-path kernel too (its first call compiled in the timing)
     step = (lambda: r.update_cache(cache_rays)) if cache else (lambda: None)  # noqa: E731
     for _ in range(cache_warm if cache else 0):
         step()
@@ -134,8 +137,10 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
     total_ms = 0.0
     for n in range(1, still_frames + 1):
         t0 = time.perf_counter()
-        step()
-        img = r.render(1, seed=1000 + n, chunk=1)
+        if cache and n > STILL_CACHE_WEIGHT:  # the view is still: full paths take over from the cache
+            img = r.render_unbiased(1, seed=1000 + n, chunk=1)
+        else:  # with the cache: no cache updates while nothing moves
+            img = r.render(1, seed=1000 + n, chunk=1)
         total_ms += 1000.0 * (time.perf_counter() - t0)
         if n in checkpoints or n == still_frames:
             f = M.flip(img, ref)

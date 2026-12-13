@@ -477,7 +477,7 @@ class HairObject:
     ``air`` 1 is real air drag from each fibre's own thickness and density (thin hair follows a gust, a quill
     barely moves); ``wind`` is still air's uniform velocity on top of any gas. ``hold`` 0..1 keeps the groom,
     ``stiffness`` scales Young's modulus, ``substeps`` per frame. ``hair_friction``/``hair_volume``/
-    ``hair_squash`` are hair touching hair (H7a).
+    ``hair_squash`` are hair touching hair (H7a). ``represents``: real hairs per guide (H7c-2).
     """
 
     name: str
@@ -490,6 +490,8 @@ class HairObject:
     hair_friction: float = 0.0
     hair_volume: float = 0.0
     hair_squash: float = 0.25
+    represents: float = 1.0  # real hairs per simulated guide: scales what the hair pushes on other solvers
+    dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, fluid -> hair "field")
     groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
     solver: str = "hair"
 
