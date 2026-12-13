@@ -72,6 +72,10 @@ from .agent_panel import AgentLink, AgentPanel, changes_scene
 from .character_panel import CharacterPanel
 from .create_panel import CreatePanel, NewCharacterDialog
 from .curve_editor import CurveEditor
+from .dope_sheet import DopeSheet
+
+# control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
+RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose")
 from .icons import icon
 from .node_editor import NodeView
 from .palette import CommandPalette, Entry
@@ -2133,6 +2137,11 @@ class MainWindow(QMainWindow):
         bl = QVBoxLayout(body)
         bl.setContentsMargins(6, 4, 6, 6)
         bl.addWidget(self.slider)
+        # the Dope Sheet: a selected character's pose keys, on the ruler's frames (A7)
+        self.dope = DopeSheet(self.slider, self._graph_edit, self.slider.setValue)
+        self.slider.valueChanged.connect(lambda _v: self.dope.update())
+        self._dope_seen = None
+        bl.addWidget(self.dope)
         area.body_layout.addWidget(body)
         return area
 
@@ -2865,6 +2874,8 @@ class MainWindow(QMainWindow):
             self.shelf.setVisible(self._shelf_wanted(name))
             if name in self.SHELF_TAB:
                 self.shelf.set_tab(self.SHELF_TAB[name])
+        if name == "Animate" and not self.rig.on:  # animating starts with the Pose tool's controls on the body
+            self.rig.set_on(True)
         if name == "Review":  # watching: the film look, looping in real time
             if self.viewport.shading != "lit":
                 self._shading_before_review = self.viewport.shading
@@ -3415,7 +3426,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical", "field_to_hardware") or name in PATTERN_COMMANDS:
+                    "field_to_physical", "field_to_hardware") or name in PATTERN_COMMANDS or name in RIG_EDITS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
@@ -3569,6 +3580,7 @@ class MainWindow(QMainWindow):
         if not self.pending:
             self._reserved.clear()
         self.viewport.set_scene(scene)
+        self._refresh_dope()  # keys moved by an edit, undo or an agent
         self.scene_label.setText(Path(self.scene_path).stem if self.scene_path
                                  else PRESETS[self.preset].label if self.preset in PRESETS
                                  else "recovered (unsaved)" if self.recovered_from else "untitled")
@@ -3790,10 +3802,11 @@ class MainWindow(QMainWindow):
         self.shelf.orderChanged.connect(self._save_shelf_order)
         self.shelf.setVisible(self._shelf_wanted(getattr(self, "workspace", "Layout")))
 
-    SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View", "Cloth": "Cloth"}
+    SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View", "Cloth": "Cloth",
+                 "Animate": "Rig"}
     SHELF_HIDDEN_IN = ("Review",)  # the shelf starts hidden here: Review is for watching
 
-    STAGE_SHELF_IN = ("Character", "Cloth", "FX")  # Stage: Model's tools are the Add button (quiet at rest)
+    STAGE_SHELF_IN = ("Character", "Cloth", "FX", "Animate")  # Stage: Model's tools are the Add button (quiet at rest)
 
     def _shelf_key(self, workspace: str) -> str:
         return f"stage/shelf/{workspace}" if getattr(self, "stage", None) is not None else f"shelf/visible/{workspace}"
@@ -3935,6 +3948,36 @@ class MainWindow(QMainWindow):
             hint.setWordWrap(True)
             self.params_layout.addWidget(hint)
             self.params_layout.addStretch(1)
+        self._refresh_dope()
+
+    def _refresh_dope(self) -> None:
+        """The Dope Sheet follows the selected character and its keys (asked again only when they change)."""
+        dope = getattr(self, "dope", None)
+        if dope is None:
+            return
+        name, info = None, None
+        try:
+            obj = self.engine.get_object(self.selected) if self.selected else None
+        except Exception:  # noqa: BLE001 - removed meanwhile
+            obj = None
+        if obj is not None and obj.get("kind") == "character":
+            name = self.selected
+            seen = (name, obj["package"], repr(obj.get("keys", [])), float(self.engine.scene.settings.fps))
+            if seen == getattr(self, "_dope_seen", None) and dope.name == name:
+                return
+            try:
+                info = self.engine.char_rig_keys(name)
+            except Exception as e:  # noqa: BLE001 - a package without a rig shows no rows, and says why
+                self._log("error", f"dope sheet: {e}", {})
+                name = None
+            self._dope_seen = seen
+        else:
+            self._dope_seen = None
+        dope.set_keys(name, info, float(self.engine.scene.settings.fps))
+        extra = dope.height() if name else 0
+        if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
+            self.stage.timeline_extra = extra  # the Timeline strip grows by the Dope Sheet's rows
+            self.stage.place()
 
     def _title_row(self, icon_name, colour, title, kind_text) -> None:
         head = QHBoxLayout()

@@ -819,6 +819,38 @@ def a_pose(r, w):
         {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror}[op]()
 
 
+def a_dope(r, w):
+    """Animate a character (A7): Dope Sheet key moves, copies and deletes, onion skins, live flesh, the pose
+    library."""
+    chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
+    if not chars:
+        return
+    w.selected = w.viewport.selected = r.choice(chars)
+    w._fill_props()
+    d = w.dope
+    op = r.choice(["move", "copy", "delete", "seek", "onion", "flesh", "save", "apply", "remove"])
+    if op in ("move", "copy", "delete") and d.keys:
+        k = r.choice(d.keys)
+        d.selected = k["time"]
+        if op == "delete":
+            d.delete_selected()
+        else:
+            w.slider.setValue(r.randint(0, w.slider.maximum()))
+            d.to_playhead(k, copy=op == "copy")
+    elif op == "seek":
+        d.on_seek(r.randint(0, w.slider.maximum()))
+    elif op == "onion":
+        w.rig.set_onion(not w.rig.onion)
+    elif op == "flesh":
+        w.rig.set_flesh(not w.rig.flesh_on)
+    elif w.rig.on and w.rig.name and "tests/data" not in str(w.rig.package).replace("\\", "/"):
+        names = w.rig.poses()  # (a package in the repo's test data never gets a library file)
+        if op == "save":
+            w.rig.save_pose(r.choice(["a", "b", "reach"]))
+        elif names:
+            (w.rig.apply_pose if op == "apply" else w.rig.delete_pose)(r.choice(names))
+
+
 def a_metal_sheet(r, w):
     """Add a metal sheet (the "metal" solver), or select and delete one."""
     sheets = [m.name for m in w.engine.scene.metal_sheets]
@@ -875,7 +907,7 @@ ACTIONS = [
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1),
 ]  # fmt: skip
 

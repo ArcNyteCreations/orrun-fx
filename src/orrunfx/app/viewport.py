@@ -250,6 +250,10 @@ class ViewportControls:
     def characters(self) -> dict:
         snap = self.snapshot
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
+        live = getattr(self, "live_characters", None)  # the Pose tool's live flesh replaces the cooked frame
+        if live:  # only the mesh: a cooked entry keeps its surfels
+            chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
+                                 for n, c in live.items()}}
         return {n: c for n, c in chars.items() if n not in self.hidden}
 
     def update_compare_labels(self) -> None:
