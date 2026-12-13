@@ -2256,7 +2256,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
     keys = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps", "hardware", "animated_boxes",
-            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources", "hair")  # fmt: skip
+            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources", "hair", "field_colliders")  # fmt: skip
+    if d.get("field_colliders"):
+        keys += ("graph",)  # field colliders read their fields from the graph at every frame
     return {k: d.get(k) for k in keys}
 
 

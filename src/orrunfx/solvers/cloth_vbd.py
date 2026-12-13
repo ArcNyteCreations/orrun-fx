@@ -38,7 +38,8 @@ from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import check_path, nearest_in_panel, parse_point, path_at
 from ..cloth.pattern import build_garment, euler_matrix, lay_strap, place, strap_length, strip_mesh
-from ..coupling.interfaces import BoxColliders, ForceBatch, moving_near
+from ..coupling.field_sdf import k_field_push_free, push_args
+from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch, moving_near
 from ..gas.grid import GridView
 from ..gas.grid import velocity as gas_velocity
 from ..cloth.hardware import hardware_boxes, mesh_surface
@@ -258,6 +259,8 @@ class ClothSolver:
         # Without it cloth swings as if in a vacuum. Wind from field emitters plugs in here in phase 3.
         self.air_drag = air_drag
         self.model = None
+        self._fields: dict[str, FieldColliders] = {}  # field parts (FS4), one way
+        self._field_version: dict[str, int] = {}
 
     # -- build -----------------------------------------------------------------------
     def build(self, scene: Scene, device: str) -> None:
@@ -897,6 +900,11 @@ class ClothSolver:
         self.pipeline.collide(self.state_0, self.contacts)
         self.solver.step(self.state_0, self.state_1, self.control, self.contacts, dt, observables=self.observables)
         self.state_0, self.state_1 = self.state_1, self.state_0
+        for fc in self._fields.values():
+            if self.model.particle_count:
+                wp.launch(k_field_push_free, self.model.particle_count,
+                          [self.state_0.particle_q, self.state_0.particle_qd, self.model.particle_inv_mass,
+                           self.model.particle_radius, fc.thickness, fc.friction, *push_args(fc)], device=self.device)
         if self._sewing and self.model.particle_count:
             wp.launch(_damp_velocities, self.model.particle_count, [self.state_0.particle_qd, math.exp(-SEW_DAMPING * dt)],
                       device=self.device)  # fmt: skip
@@ -942,7 +950,14 @@ class ClothSolver:
         """Feel a gas solver's moving air (coupling rule mode "field"): drag pulls the cloth along with it."""
         self._gas_field = field
 
-    def set_colliders(self, source: str, colliders: BoxColliders) -> None:
+    def set_colliders(self, source: str, colliders: BoxColliders | FieldColliders) -> None:
+        if isinstance(colliders, FieldColliders):  # field parts (FS4): pushed out after every substep
+            seen = self._field_version.get(source)
+            if self.sleep_on and seen is not None and seen != colliders.version:
+                self._wake_all()  # the part changed shape (a hole, a dent): what rested on it may fall
+            self._fields[source] = colliders
+            self._field_version[source] = colliders.version
+            return
         ids = self._mirror_arr.get(source)
         if ids is None:
             return

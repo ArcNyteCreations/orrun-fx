@@ -15,7 +15,7 @@ FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "fie
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
                   "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
                   "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report", "field_jet",
-                  "field_acid", "field_pour", "field_heat_from_sim", "field_harden_from_sim")  # fmt: skip
+                  "field_acid", "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider")  # fmt: skip
 HARDEN_TEXT_MAX = 5_000_000  # the Field From Liquid node's Frozen liquid text limit
 HEAT_TEXT_MAX = 1_000_000  # the Field Melt node's Heat text limit
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
@@ -521,6 +521,50 @@ class FieldCommands:
 
         made = self._edit(f"harden {fluid.name}", change)
         return {"node": made, "written": True, **stats}
+
+
+    def field_collider(self, node: str, name: str = "", part: str = "", cell: float = 0.0, thickness: float = 0.002,
+                       friction: float = 0.5, temperature: float = 0.0, position=(0.0, 0.0, 0.0)) -> dict:
+        """Make a field part a collider for liquid, smoke and cloth (docs/FIELD_MODELING.md, FS4): they read its
+        distance field directly, with no mesh in between, and see its damage and melting on the next frame.
+        ``part`` picks one Field Material part (empty: the whole field); ``cell`` the sampling cell in metres (0:
+        the longest side / 256); ``thickness`` a contact skin; ``temperature`` (K, 0 = off) makes it a mould that
+        takes heat from liquid touching it. ``position`` moves the field's own frame. Adds a Field Collider object
+        named ``name`` (default: the node's name and "_collider"). One undo step."""
+        from ..scene.scene import FieldCollider
+        from .model import FieldError
+        from .physical import part_field
+
+        g = self.scene.graph or {"nodes": {}}
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        for k, v, lo, hi in (("cell", cell, 0.0, 1.0), ("thickness", thickness, 0.0, 0.5), ("friction", friction, 0.0, 2.0),
+                             ("temperature", temperature, 0.0, 6000.0)):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+                raise _err(f"{k} must be a number from {lo:g} to {hi:g}")
+        try:
+            pos = tuple(float(x) for x in position)
+        except (TypeError, ValueError):
+            raise _err("position must be [x, y, z]") from None
+        if len(pos) != 3 or not np.all(np.isfinite(pos)):
+            raise _err("position must be [x, y, z]")
+        f = self._damaged_field(node, 0.0)
+        if part:
+            try:
+                f = part_field(f, part)
+            except FieldError as e:
+                raise _err(str(e)) from None
+        name = name or f"{node}_collider"
+        if name in self.scene.object_names():
+            raise _err(f"an object is already called {name!r}; give another name")
+        lo, hi = f.bounds()
+        self._checkpoint(f"field collider {name}")
+        self.scene.add(FieldCollider(name, node, part=part, cell=float(cell), thickness=float(thickness),
+                                     friction=float(friction), temperature=float(temperature), position=pos))
+        self._invalidate()
+        size = float(np.max(hi - lo))
+        return {"name": name, "node": node, "part": part, "cell": float(cell) or size / 256,
+                "bounds": [lo.tolist(), hi.tolist()]}
 
 
 class FieldGestureCommands:

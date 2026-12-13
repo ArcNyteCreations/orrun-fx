@@ -56,6 +56,9 @@ def resolve_cloth_backend(scene: Scene, requested: str | None = None) -> str:
 
     if any(r["target"] == "cloth" and r.get("mode") == "field" for r in scene.coupling):
         return "vbd"  # gas and wind blowing on cloth: the VBD backend samples them (ZOZO does not yet)
+    field_rules = [r for r in scene.coupling if r["source"] == "field"]
+    if getattr(scene, "field_colliders", None) and (not field_rules or any(r["target"] == "cloth" for r in field_rules)):
+        return "vbd"  # field parts as colliders (FS4): the VBD backend reads them (ZOZO does not yet)
     sources = {r["source"] for r in scene.coupling if r["target"] == "cloth"}
     two_way = any(o.solver in sources and not isinstance(o, AnimatedBox) for o in scene.colliders())
     return "zozo" if available()[0] and not two_way else "vbd"
@@ -123,6 +126,10 @@ class Simulation:
             hair.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=want)
             hair.max_dt = 1.0 / (scene.settings.fps * want)
             solvers["hair"] = hair
+        if getattr(scene, "field_colliders", None):
+            from ..solvers.field_collider import FieldColliderSolver
+
+            solvers["field"] = FieldColliderSolver()
         if scene.gas_domains:
             from ..solvers.gas import GasDomainSolver
 
@@ -143,6 +150,11 @@ class Simulation:
                 r.source == "rigid" and r.target == "gas" for r in rules):
             # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
+        if "field" in solvers and not any(r.source == "field" for r in rules):
+            # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
+            for dst in ("fluid", "gas", "cloth"):
+                if dst in solvers:
+                    rules.append(CouplingRule.from_dict({"source": "field", "target": dst, "mode": "one_way"}))
         self.solvers = solvers
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the

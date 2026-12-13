@@ -4,6 +4,8 @@
 * ``k_rasterize_boxes``: oriented boxes (rigid bodies, keyframed props) become SOLID voxels; the faces
   around them take the box's own velocity (moving and spinning), so a falling crate pushes smoke aside and
   drags a wake behind it.
+* ``k_rasterize_fields``: field parts (docs/FIELD_MODELING.md FS4) become solid voxels straight from their
+  distance volumes, with no mesh.
 * ``k_box_drag``: the gas pushes back on each box with quadratic air drag, 1/2 rho Cd A |v| v, using the
   gas velocity around the box and the air's density at its temperature (hot air is thinner). A blast
   throws light debris; heavy wreckage barely notices.
@@ -16,6 +18,7 @@ from dataclasses import dataclass
 
 import warp as wp
 
+from ..coupling.field_sdf import field_query, frame_velocity
 from .grid import CELL, GridView, cell_centre, face_centre, sample, velocity, voxel_of
 
 AIR_DENSITY = 1.2  # kg/m^3 at ambient temperature
@@ -66,6 +69,38 @@ def k_rasterize_boxes(g: GridView, count: int, xf: wp.array(dtype=wp.transform),
                 below = c - wp.vec3(0.0, 0.0, g.dx)
             if inside_box(t, h, c) or inside_box(t, h, below):
                 vel = box_velocity(t, qd[b], face_centre(g, axis, i, j, k))
+                if axis == 0:
+                    su[n] = vel[0]
+                elif axis == 1:
+                    sv[n] = vel[1]
+                else:
+                    sw[n] = vel[2]
+
+
+@wp.kernel
+def k_rasterize_fields(g: GridView, count: int, vols: wp.array(dtype=wp.uint64), xf: wp.array(dtype=wp.transform),
+                       qd: wp.array(dtype=wp.spatial_vector), lo: wp.array(dtype=wp.vec3), hi: wp.array(dtype=wp.vec3),
+                       band: wp.array(dtype=float), solid: wp.array(dtype=float), su: wp.array(dtype=float),
+                       sv: wp.array(dtype=float), sw: wp.array(dtype=float)):
+    """Field parts (FS4) as solid voxels: a cell whose centre is inside a part's field is solid, and the faces
+    round it take the part's velocity, as for boxes. Read straight from the field, so a hole cut in the part
+    opens for the smoke on the next frame."""
+    n, i, j, k = voxel_of(g, wp.tid())
+    c = cell_centre(g, i, j, k)
+    for b in range(count):
+        inside = field_query(vols[b], xf[b], lo[b], hi[b], band[b], c)[0] < 0.0
+        if inside:
+            solid[n] = 1.0
+        for axis in range(3):
+            below = c
+            if axis == 0:
+                below = c - wp.vec3(g.dx, 0.0, 0.0)
+            elif axis == 1:
+                below = c - wp.vec3(0.0, g.dx, 0.0)
+            else:
+                below = c - wp.vec3(0.0, 0.0, g.dx)
+            if inside or field_query(vols[b], xf[b], lo[b], hi[b], band[b], below)[0] < 0.0:
+                vel = frame_velocity(xf[b], qd[b], face_centre(g, axis, i, j, k))
                 if axis == 0:
                     su[n] = vel[0]
                 elif axis == 1:

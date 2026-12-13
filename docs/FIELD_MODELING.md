@@ -243,8 +243,38 @@ the shader samples them trilinearly (one band per traced field).
   Measured: ball to bar and ball to cube within 0.05% of the volume at t = 0.25, 0.5, 0.75 (up to 15% off
   without keeping it). The live field view falls back to the mesh for morphs (no GPU op yet).
 - Not yet: welds from the simulation's own contacts and temperatures (today the node is told when and how hot),
-  the liquid setting against field parts as moulds (FS4 colliders), and frozen particles giving their shape to
+  the liquid setting against field parts as moulds (FS4 colliders: built, below), and frozen particles giving their shape to
   the field while the shot plays (the command bakes it).
+
+**FS4 (built): fields as colliders** (`fields/collider.py`, `solvers/field_collider.py`, `coupling/field_sdf.py`,
+tests/core/test_field_collider.py).
+- A **Field Collider** scene object (Simulate > Use Field as Collider on the selected field node, or the command
+  `field_collider(node, part, cell, thickness, friction, temperature, position)`) names a graph node (and
+  optionally one Field Material part). Liquid, smoke and cloth collide with it by default (rules field -> fluid,
+  gas, cloth, one way, unless the scene sets its own); cloth then uses the VBD backend (ZOZO does not read
+  fields yet). It is placed by `position`/`rotation` or animated by `keys` like an animated box.
+- The part's signed distance is sampled once into a sparse NanoVDB volume (`wp.Volume`, 8^3-voxel tiles: a
+  band of `max(3 cells, 2 x thickness)` round the surface plus every tile inside; default cell = longest side /
+  256), filled on the device by the recipe's compiled program, or from the CPU recipe in fixed 2x2x2-tile groups
+  for kinds the program lacks (damage, bands). Consumers make one trilinear lookup per point and part
+  (`field_query`: distance + gradient; a cheaper distance-only read first rejects points that are clear), so
+  there is no mesh and no BVH, and a 200-cutter part costs what a box costs.
+- **Changes while the shot plays.** The node is read again at every frame. When only root damage changed (holes
+  and dents added or taken away), only the tile groups round those edits are refilled; anything else samples
+  the part again into a new volume. Cloth that slept on the part wakes when it changes.
+- **Liquid** (`k_field_push`): particles kept `radius + thickness` out, leaving with the part's velocity and a
+  Coulomb slide. **Moulds:** a part with a `temperature` takes heat from liquid within half a spacing of its
+  skin at the fluid's wall contact coefficient (`contact`), as the tank walls do, so poured metal sets against
+  a field mould. **Smoke** (`k_rasterize_fields`): cells whose centre is inside are solid, faces take the part's
+  velocity. **Cloth** (`k_field_push_free`): every free vertex is pushed out to its own radius + thickness after
+  each substep.
+- Measured (4-core CPU container): a 200-cutter slab sampled at 3 mm; water resting on it never goes inside by
+  more than half the 4 mm skin; per fluid step the field costs 0.37 ms against 1.74 ms for the same part as a
+  triangle mesh collider (3,000 particles at rest on it); a 6 cm bullet hole that appears at frame 6 lets the
+  water through: frame 6 is simulated with it open (one local refill, no full resample); 4 mm cells on a 200-hole plate
+  read the exact distance to a quarter cell at 98% of band points (within a cell at the sharp rims).
+- Not yet: rigid bodies against fields (the Newton solver needs an SDF shape: next), ZOZO cloth, welds from the
+  simulation's own contacts, field moulds that warm up (their temperature is fixed).
 
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
