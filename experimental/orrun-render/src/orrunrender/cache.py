@@ -33,6 +33,9 @@ class CacheData:
     tri_res square of which the cells with i + j < res cover the triangle; Gaussian g is entry g_base + g."""
     e: wp.array(dtype=wp.vec3)
     cnt: wp.array(dtype=float)
+    ei: wp.array(dtype=wp.vec3)  # indirect part of e (N3c: the camera's hit reads it directly)
+    su: wp.array(dtype=float)  # N3c: unshadowed / shadowed direct light (luminance), moving averages
+    ss: wp.array(dtype=float)
     l: wp.array(dtype=wp.vec3)  # N3b: light leaving a subsurface entry (walk from it, cache at the exit)
     lcnt: wp.array(dtype=float)
     tri_off: wp.array(dtype=int)
@@ -135,6 +138,9 @@ class GluedCache:
         cd = CacheData()
         cd.e = wp.zeros(max(2 * self.n_entries, 2), dtype=wp.vec3, device=dev)
         cd.cnt = wp.zeros(max(2 * self.n_entries, 2), dtype=float, device=dev)
+        cd.ei = wp.zeros(max(2 * self.n_entries, 2), dtype=wp.vec3, device=dev)
+        cd.su = wp.zeros(max(2 * self.n_entries, 2), dtype=float, device=dev)
+        cd.ss = wp.zeros(max(2 * self.n_entries, 2), dtype=float, device=dev)
         cd.l = wp.zeros(max(2 * self.n_entries, 2), dtype=wp.vec3, device=dev)
         cd.lcnt = wp.zeros(max(2 * self.n_entries, 2), dtype=float, device=dev)
         cd.tri_off = wp.array((off if len(off) else np.zeros(1, np.int64)).astype(np.int32), dtype=int, device=dev)
@@ -161,6 +167,9 @@ class GluedCache:
     def reset(self) -> None:
         self.data.e.zero_()
         self.data.cnt.zero_()
+        self.data.ei.zero_()
+        self.data.su.zero_()
+        self.data.ss.zero_()
         self.data.l.zero_()
         self.data.lcnt.zero_()
         self.frames = 0
@@ -170,6 +179,9 @@ def disabled(device) -> CacheData:
     cd = CacheData()
     cd.e = wp.zeros(2, dtype=wp.vec3, device=device)
     cd.cnt = wp.zeros(2, dtype=float, device=device)
+    cd.ei = wp.zeros(2, dtype=wp.vec3, device=device)
+    cd.su = wp.zeros(2, dtype=float, device=device)
+    cd.ss = wp.zeros(2, dtype=float, device=device)
     cd.l = wp.zeros(2, dtype=wp.vec3, device=device)
     cd.lcnt = wp.zeros(2, dtype=float, device=device)
     cd.tri_off = wp.zeros(1, dtype=int, device=device)

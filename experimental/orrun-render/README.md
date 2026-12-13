@@ -241,6 +241,18 @@ Cycles' Principled Hair (Huang) on the same curves.
   view, so view-dependent entry is approximated). The noise left in a frame is direct light on the
   non-skin surfaces.
 
+## What N3c adds: the camera's hit reads light and shadow from the cache
+
+- **Glued ratio estimator.** Every entry also keeps, as moving averages, how much direct light reaches
+  it unshadowed and shadowed. At the camera's first hit on a diffuse surface, direct light is that
+  shadowed/unshadowed ratio times 4 unshadowed light samples, with no shadow ray, so the shading
+  stays per pixel and only the visibility comes from the cache. Indirect light is read straight from
+  the entry, and the path ends there.
+- **CPU, 96x64, 16 warm-up frames:** moving-frame FLIP for skin falls from 0.32 to 0.13, cornell from
+  0.39 to 0.22, hybrid from 0.31 to 0.27 (gate 0.10). The cost is a bias of a few percent. Cells
+  straddling a hidden bright spot (around a lamp under a ceiling) show as speckles, and a still camera
+  doesn't converge past the cache. Next: a still camera fades from the cache to unbiased accumulation.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
