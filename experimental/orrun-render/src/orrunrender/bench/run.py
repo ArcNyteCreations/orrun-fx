@@ -281,8 +281,8 @@ def report_md(report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orrunrender-bench", description=__doc__.split("\n")[0])
-    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town", "groom", "materials"],
-                    choices=["cornell", "hybrid", "skin", "town", "groom", "materials"])
+    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town", "groom", "materials", "lamps"],
+                    choices=["cornell", "hybrid", "skin", "town", "groom", "materials", "lamps"])
     ap.add_argument("--res", type=int, default=256)
     ap.add_argument("--ref-spp", type=int, default=16384)
     ap.add_argument("--seconds", type=float, default=1.0, help="equal-time budget per renderer (0 skips it)")
