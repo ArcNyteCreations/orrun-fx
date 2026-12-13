@@ -504,7 +504,7 @@ def _copy_to_points(ctx, inputs, p):
     def attr(name, size):
         if not g.has_attrib("point", name):
             return None
-        a = g.attrib("point", name)
+        a = g.read("point", name)  # read, not take: the input is shared with other nodes
         if a.dtype == object or (a.ndim == 1) != (size == 1) or (size > 1 and a.shape[1] != size):
             raise GraphError(f"node {ctx.node_id!r}: point attribute {name!r} should be a "
                              f"{'number' if size == 1 else 'vector'}")
@@ -516,8 +516,8 @@ def _copy_to_points(ctx, inputs, p):
             he *= a[:, None] if size == 1 else a
     dens = attr("density", 1)
     vel = attr("v", 3)
-    names = g.attrib("point", "name")[idx] if g.has_attrib("point", "name") else None
-    sounds = g.attrib("point", "sound_material")[idx] if g.has_attrib("point", "sound_material") else None
+    names = g.read("point", "name")[idx] if g.has_attrib("point", "name") else None
+    sounds = g.read("point", "sound_material")[idx] if g.has_attrib("point", "sound_material") else None
     he = np.clip(np.abs(he), 0.005, 50.0)
     boxes, seen, makers = [], set(), []
     spec = P.SPECS["rigid_box"]

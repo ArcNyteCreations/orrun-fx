@@ -30,7 +30,7 @@ import json
 import math
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from ..scene.scene import Breakable, FluidBlock, GasDomain, GasSource, HairObject, RigidBox, Scene, Tank
@@ -90,12 +90,12 @@ class Bundle:
 
     @staticmethod
     def merge(bundles) -> Bundle:
-        out = Bundle()
-        for b in bundles:
-            out = Bundle(out.rigid_boxes + b.rigid_boxes, out.fluids + b.fluids, out.tanks + b.tanks,
-                         out.makers + b.makers, out.breakables + b.breakables, out.gas_domains + b.gas_domains,
-                         out.gas_sources + b.gas_sources, out.hair + b.hair)
-        return out
+        bundles = list(bundles)  # one concatenation per field: adding tuples pairwise was quadratic (10k objects)
+        return Bundle(*(tuple(x for b in bundles for x in getattr(b, f)) for f in _BUNDLE_FIELDS))
+
+
+_BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair")
+assert _BUNDLE_FIELDS == tuple(f.name for f in fields(Bundle))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1109,31 +1109,36 @@ class Graph:
         return None
 
     # -- cooking ---------------------------------------------------------------------------------
-    def cook(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0) -> Cooked:
+    def cook(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
+             workers: int | None = None) -> Cooked:
         """Cook the Output node at ``frame`` and assemble the scene. ``cache`` (key -> outputs) is reused and
-        pruned. Simulations start from the scene cooked at their start frame."""
+        pruned. Simulations start from the scene cooked at their start frame. Independent branches cook in
+        parallel (``workers``, default ``ORRUNFX_GRAPH_WORKERS`` or up to 8; core/evaluator.py)."""
+        from .evaluator import Evaluator
+
         cache = cache if cache is not None else {}
         res = Cooked()
-        run = _Run(self, cache, res, frame, fps)
+        ev = Evaluator(self, cache, frame, fps, workers=workers, res=res)
         outputs = self.of_type("output")
         if outputs:
-            self._assemble(run.value(outputs[0])["solvers"], res)
+            self._assemble(ev.run(outputs[:1])[outputs[0]]["solvers"], res)
+        live = set(ev.keys.values())
         for k in list(cache):  # keep only what this cook used; everything else is stale
-            if k not in run.keys.values():
+            if k not in live:
                 del cache[k]
-        for node_id, v in run.values.items():
-            cache[run.keys[node_id]] = v
+        ev.store()
         return res
 
-    def evaluate(self, node_id: str, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0) -> dict:
+    def evaluate(self, node_id: str, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
+                 workers: int | None = None) -> dict:
         """Cook one node (and what feeds it) whether or not it reaches the Output: ``{output name: value}``.
         For inspecting any node (the spreadsheet, the viewport's display flag). ``cache`` is added to, not pruned."""
+        from .evaluator import Evaluator
+
         self._node(node_id)
-        cache = cache if cache is not None else {}
-        run = _Run(self, cache, Cooked(), frame, fps)
-        out = run.value(node_id)
-        for k, v in run.values.items():
-            cache[run.keys[k]] = v
+        ev = Evaluator(self, cache, frame, fps, workers=workers)
+        out = ev.run([node_id])[node_id]
+        ev.store()
         return out
 
     def status(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
@@ -1304,24 +1309,29 @@ class _Run:
                 for e in self.incoming(node_id, s.name):
                     self.key(e["from"])
         else:
-            inputs: dict[str, Any] = {}
-            for s in t.inputs:
-                if s.type in RELATION_TYPES:
-                    continue
-                got = [self.value(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
-                got += self.given.get((node_id, s.name), [])
-                inputs[s.name] = got if s.multi else (got[0] if got else None)
-            p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
-            try:
-                if self.g.nodes[node_id].get("flags", {}).get("bypass"):
-                    out = _bypassed(t, inputs)
-                else:
-                    out = t.cook(Ctx(node_id, self.frame, self.fps), inputs, p)
-            except GeometryError as e:  # an attribute or group a node needs is missing, etc.
-                raise GraphError(f"node {node_id!r}: {e}") from None
+            out = self.cook_one(node_id, self.value)
             self.res.cooked.append(node_id)
         self.values[node_id] = out
         return out
+
+    def cook_one(self, node_id: str, value_of: Callable[[str], dict]) -> dict:
+        """Run one node's cook on its inputs, read from upstream with ``value_of(node)``. Shared by this serial
+        walk and the parallel evaluator (core/evaluator.py), so both cook a node the same way."""
+        t = self.g.type_of(node_id)
+        inputs: dict[str, Any] = {}
+        for s in t.inputs:
+            if s.type in RELATION_TYPES:
+                continue
+            got = [value_of(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
+            got += self.given.get((node_id, s.name), [])
+            inputs[s.name] = got if s.multi else (got[0] if got else None)
+        p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
+        try:
+            if self.g.nodes[node_id].get("flags", {}).get("bypass"):
+                return _bypassed(t, inputs)
+            return t.cook(Ctx(node_id, self.frame, self.fps), inputs, p)
+        except GeometryError as e:  # an attribute or group a node needs is missing, etc.
+            raise GraphError(f"node {node_id!r}: {e}") from None
 
 
 def _bypassed(t: NodeType, inputs: dict) -> dict:

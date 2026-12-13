@@ -1379,6 +1379,28 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         """What the last cook did: nodes that ran, nodes reused from the cache, and warnings."""
         return {k: list(self._report[k]) for k in ("cooked", "reused", "warnings")}
 
+    @_guarded(mutates=False)
+    def profile_graph(self, node: str | None = None, frame: float = 0.0, workers: int | None = None,
+                      top: int = 30) -> dict:
+        """Cook a node (default: the Output) and what feeds it from scratch, on parallel threads, and report where
+        the time goes: wall, busy (all threads) and critical-path seconds, then the slowest nodes. The critical path
+        is the longest input chain: the floor no thread count beats. Changes nothing."""
+        from . import graphcli
+
+        _check(V.check_number, frame, "frame", -1e6, 1e6)
+        if workers is not None and (not isinstance(workers, int) or not 1 <= workers <= 256):
+            raise CommandError("workers must be a whole number from 1 to 256")
+        if not isinstance(top, int) or not 1 <= top <= 1000:
+            raise CommandError("top must be a whole number from 1 to 1000")
+        graph = self.scene.graph or G.graph_from_scene(self.scene)  # an old scene cooks from the graph it implies
+        if node is not None and node not in graph["nodes"]:
+            raise CommandError(f"no node {node!r}; nodes are {sorted(graph['nodes'])}")
+        try:
+            return graphcli.profile(G.Graph(graph), [node] if node else [], frame, self.scene.settings.fps,
+                                    workers, top)
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+
     @_guarded(mutates=True)
     def create_node(self, type: str, name: str | None = None, params: dict | None = None,
                     pos: list[float] | None = None) -> dict:
@@ -2314,7 +2336,7 @@ COMMANDS = [
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
-    "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node",
+    "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",

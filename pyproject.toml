@@ -45,6 +45,7 @@ orrunfx-skill = "orrunfx.agent.cli:main"
 orrunfx-components = "orrunfx.components.cli:main"
 orrunfx-audio = "orrunfx.audio.cli:main"
 orrunfx-drape = "orrunfx.cloth.neural.cli:main"
+orrunfx-graph = "orrunfx.core.graphcli:main"
 
 [project.gui-scripts]
 orrunfx = "orrunfx.app.__main__:main"
