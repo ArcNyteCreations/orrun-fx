@@ -103,6 +103,18 @@ _CPU_HEAVY = (
 )
 
 
+# The slowest Linux CPU tests (--durations, December 2026), beyond _CPU_HEAVY: their modules run first.
+_SLOW_FIRST = (
+    "tests/destruction/test_metal_sheet.py::",
+    "tests/destruction/test_destruction_gate.py::",
+    "tests/core/test_checkpoint.py::",
+    "tests/hair/test_hair_cloth.py::",
+    "tests/destruction/test_field_shells.py::",
+    "tests/cloth/test_lacing.py::",
+    "tests/fuzz/test_fuzz_mcp.py::",
+)
+
+
 def pytest_collection_modifyitems(config, items):
     nightly = _on(config, "--nightly", "ORRUNFX_NIGHTLY")
     gpu = _on(config, "--gpu", "ORRUNFX_GPU")
@@ -123,6 +135,12 @@ def pytest_collection_modifyitems(config, items):
             # these modules share one expensive module fixture (a whole gate run, 25-100 s); spread over
             # workers, every worker ran it again, so keep each module on one worker
             item.add_marker(pytest.mark.xdist_group(item.path.stem))
+    # Longest work first: xdist hands out work in collection order, so a 4-minute gate collected last ran alone
+    # at the end while the other workers sat idle (December 2026: 84% -> 97% took 10-16 minutes). Whole
+    # modules move, in their own order, so module fixtures are still built once.
+    heavy = {item.path for item in items
+             if item.path.name in _ONE_WORKER_MODULES or item.nodeid.startswith(_CPU_HEAVY + _SLOW_FIRST)}
+    items.sort(key=lambda item: 0 if item.path in heavy else 1)
 
 
 @pytest.fixture(autouse=True, scope="session")
