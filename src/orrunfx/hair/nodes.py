@@ -393,6 +393,10 @@ class _SimState:
         self.key, self.solver, self.body_rest, self.start = key, solver, body_rest, start
         self.frame = start
         self.frames: dict[int, np.ndarray] = {start: solver.x.numpy().copy()}
+        self.normals: dict[int, np.ndarray] = {}  # hair_sim v2: carried ribbon normals per kept frame
+        self.act: dict[int, tuple] = {}  # hair_sim v2: (raise, curl, direction) each frame was simulated with
+        self.act_now: tuple = (0.0, 0.0, 0.0)
+        self.skin_n: np.ndarray | None = None
 
     def keep(self, f: int) -> None:
         a = self.solver.x.numpy().copy()
@@ -453,6 +457,36 @@ def _hair_sim(ctx, inputs, p):
     never stretch, and rest on and slide over the body (wired into "body"; it may move, and its rigid
     motion carries the fibres' roots). Frames are kept for scrubbing back. 2k to 20k guides is the
     intended size; film-density fur is made from guides at render time."""
+    return _sim_cook(ctx, inputs, p, v2=False)
+
+
+ACT_PARAMS = ("raise", "curl", "curl_direction")  # hair_sim v2: may change over time without a new simulation
+
+
+def _upgrade_sim_v1(p: dict) -> dict:
+    return {**p, "raise": 0.0, "curl": 0.0, "curl_direction": 0.0}
+
+
+def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
+    """The skin normal at each follicle (S, 3), from the body's vertex normals at the root's triangle. Without a
+    body (or for roots on another skin) the root's ribbon normal stands in, so raise angles count from it."""
+    from .field import vertex_normals
+
+    N0 = st.normal.reshape(len(st), -1, 3)[:, 0].astype(np.float64)
+    if body is None or not len(st):
+        return N0
+    tri, uvw = np.asarray(st.root_tri), np.asarray(st.root_uvw, np.float64)
+    ok = np.all((tri >= 0) & (tri < len(body.P)), axis=1)
+    if not ok.any():
+        return N0
+    vn = vertex_normals(body.P, _skin(ctx, body))
+    n = np.einsum("sk,skd->sd", uvw[ok], vn[tri[ok]])
+    out = N0.copy()
+    out[ok] = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    return out
+
+
+def _sim_cook(ctx, inputs, p, v2: bool):
     from .solver import FibreParams, FibreSolver, SdfGrid
 
     fib = _need(inputs, ctx, "fibres")
@@ -468,8 +502,12 @@ def _hair_sim(ctx, inputs, p):
                          damping=float(p["damping"]), hold=float(p["hold"]), substeps=int(p["substeps"]),
                          iterations=int(p["iterations"]), friction=float(p["friction"]),
                          youngs_scale=float(p["stiffness"]))
-    key = (tuple(sorted((k, str(v)) for k, v in p.items())), _fingerprint(fib), _fingerprint(body))
+    act = tuple(float(p[k]) for k in ACT_PARAMS) if v2 else ()
+    key = (tuple(sorted((k, str(v)) for k, v in p.items() if not (v2 and k in ACT_PARAMS))), _fingerprint(fib),
+           _fingerprint(body))
     state = _SIM_CACHE.get(ctx.node_id)
+    if state is not None and v2 and frame in state.frames and state.act.get(frame, act) != act:
+        state = None  # raise or curl changed at a frame already simulated: simulate again from the start
     if state is None or state.key != key or (frame < state.frame and frame not in state.frames):
         grid, rest = None, None
         if body is not None:
@@ -481,15 +519,24 @@ def _hair_sim(ctx, inputs, p):
             grid = SdfGrid.from_surface(MeshSurface(body.P, tris), lo - pad, hi + pad, vox)
             rest = body.P.copy()
         state = _SimState(key, FibreSolver(st, params, body=grid), rest, start)
+        if v2:
+            state.skin_n = _root_skin_normals(st, body, ctx)
         _SIM_CACHE[ctx.node_id] = state
     if frame in state.frames and frame <= state.frame:
-        out = Strands(state.frames[frame].astype(np.float32), st.counts, st.width, st.normal, st.kind, st.root_tri,
+        normal = state.normals.get(frame, st.normal) if v2 else st.normal
+        out = Strands(state.frames[frame].astype(np.float32), st.counts, st.width, normal, st.kind, st.root_tri,
                       st.root_uvw, st.ids, st.prim_extra, st.point_extra)
         return {"fibres": out.to_geometry()}
     if frame - state.frame > 10_000:
         raise GraphError(f"node {ctx.node_id!r}: {frame - state.frame} frames to simulate at once is too many")
     fps = ctx.fps
     s = state.solver
+    if v2 and state.act_now != act:
+        from .actuate import actuate
+
+        P0, N0 = st.grid().astype(np.float64), st.normal.reshape(s.S, s.n, 3).astype(np.float64)
+        s.set_rest(*actuate(P0, N0, state.skin_n, st.kind, act[0], act[1], act[2]))
+        state.act_now = act
     for f in range(state.frame + 1, frame + 1):
         # the graph hands over this frame's upstream; frames skipped while scrubbing forward use it too
         roots = st.grid()[:, 0]
@@ -502,4 +549,45 @@ def _hair_sim(ctx, inputs, p):
         s.step(1.0 / fps)
         state.frame = f
         state.keep(f)
-    return {"fibres": s.strands(st).to_geometry()}
+        if v2:
+            state.act[f] = act
+            if f in state.frames:
+                state.normals[f] = s.normals().reshape(-1, 3).astype(np.float32)
+    return {"fibres": s.strands(st, transport=v2).to_geometry()}
+
+
+@node("hair_sim", "Fibre Solver", "hair", "hair",
+      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[Socket("fibres", "geometry")], time_dependent=True, version=2, upgrade=_upgrade_sim_v1,
+      params={"start": ParamSpec("Start frame", "", 0, 10**6, 0, 240, 1, 0, integer=True,
+                                 help="The groom is the rest state at this frame"),
+              "hold": ParamSpec("Hold", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+                                help="How strongly fibres keep their groom (0 = pure physics)"),
+              "stiffness": ParamSpec("Stiffness", "x", 0.01, 100.0, 0.1, 10.0, 0.1,
+                                     help="Multiplies the material's real stiffness (Young's modulus)"),
+              "damping": ParamSpec("Damping", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1),
+              "drag": ParamSpec("Air drag", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1, help="Pull toward the wind"),
+              "wind": ParamSpec("Wind", "m/s", -100.0, 100.0, -10.0, 10.0, 0.1, vector=True),
+              "gravity": ParamSpec("Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, vector=True),
+              "friction": ParamSpec("Body friction", "", 0.0, 1.0, 0.0, 1.0, 0.05),
+              "substeps": ParamSpec("Substeps", "per frame", 1, 64, 1, 32, 1, 0, integer=True),
+              "iterations": ParamSpec("Iterations", "per substep", 1, 32, 1, 16, 1, 0, integer=True),
+              "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
+                                 help="Grid spacing of the body's distance field; 0 picks one from the body's size"),
+              "raise": ParamSpec("Raise", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+                                 help="Piloerection: turns fibres up toward their kind's erect angle (quills, fur on end)"),
+              "curl": ParamSpec("Curl", "1/m", -1000.0, 1000.0, 0.0, 50.0, 0.5,
+                                help="Curvature the fibres curl to along their length (tendrils); 10 = a 10 cm circle"),
+              "curl_direction": ParamSpec("Curl direction", "°", -360.0, 360.0, -180.0, 180.0, 5.0,
+                                          help="Which way to curl, about the root: 0 away from the skin, 180 toward it")},
+      defaults={"start": 0, "hold": 1.0, "stiffness": 1.0, "damping": 1.0, "drag": 2.0, "wind": (0.0, 0.0, 0.0),
+                "gravity": (0.0, 0.0, -9.81), "friction": 0.3, "substeps": 8, "iterations": 4, "voxel": 0.0,
+                "raise": 0.0, "curl": 0.0, "curl_direction": 0.0})
+def _hair_sim_v2(ctx, inputs, p):
+    """Simulates guide fibres from the start frame on: they bend like their material, hold their groom,
+    never stretch, and rest on and slide over the body (wired into "body"; it may move, and its rigid
+    motion carries the fibres' roots). Frames are kept for scrubbing back. 2k to 20k guides is the
+    intended size; film-density fur is made from guides at render time. Version 2 adds Raise and Curl,
+    which change the fibres' rest shape so they move there by physics, and turns ribbon normals with the fibres
+    (a feather vane stays flat on its rachis)."""
+    return _sim_cook(ctx, inputs, p, v2=True)

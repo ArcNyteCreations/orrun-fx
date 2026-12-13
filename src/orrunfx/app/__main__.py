@@ -326,12 +326,13 @@ def main(argv: list[str] | None = None) -> int:
         prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
     w = MainWindow(settings=qs, prefs=prefs)
     from . import errors
-    from .prefs_apply import folder, recover_on_start
+    from .prefs_apply import folder
 
     errors.install(w, folder(prefs, "paths.logs"))  # every uncaught error: a toast with Details, and the rotating log
+    w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change (Preferences > Save & Load)
     if args.scene:
         w.open_path(args.scene)
-    elif recover_on_start(w, prefs) is None:  # after a crash: offer the scene back (Preferences > Save & Load)
+    else:
         w.load_preset("fluid_tank_gate", spacing=0.05)
     if not args.no_agents:
         try:
@@ -341,6 +342,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.shading:
         apply_shading(w, args.shading)
     w.show()
+    from PySide6.QtCore import QTimer
+
+    if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash
+        QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
     start = None
     if not args.scene and not args.components:
         start = w.maybe_show_start_screen()

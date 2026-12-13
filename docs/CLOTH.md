@@ -326,12 +326,13 @@ panel in its fabric's colour, so edits show at once; the panel picked in 2D ligh
 
 | Tool (key) | What it does |
 | --- | --- |
-| Select (Q) | Drag a panel to move it in the window (`Panel.layout`, the cloth is unchanged); click an edge to see its length; click a seam's edge, then Delete removes it and F flips it |
+| Select (Q) | Drag a panel to move it in the window (`Panel.layout`, the cloth is unchanged); click an edge to see its length; click a seam's edge, then Delete removes it and Shift+F flips it (F frames the pattern) |
 | Edit Points (W) | Drag corners (Shift adds to the selection) and curve handles; double-click an edge to add a point; Delete removes the point |
 | Curve (C) | Drag an edge sideways to bow it; drag it back to straighten |
 | Rectangle (R), Ellipse (E), Polygon (P) | Draw a new panel (polygon: click the corners, double-click or Enter closes). In a scene with no garment the first panel starts one |
 | Seam (S) | Click an edge, then the edge to sew it to; the direction is chosen so the seam does not twist |
 | Dart (D), Hole (H), Notch (N), Internal Line (L) | Add those where you click (a line: drag across the panel) |
+| Fastener (B) | Click a panel to put on the rivet, grommet, stud or spike picked in the strip over the window; drag one to move it (also with Select), Delete takes it off |
 
 The bar over the window picks the garment, sets the selected panel's fabric and mirrors a panel into a linked
 left/right copy (`Panel.mirror`). Seams show in matching colours on both of their edges, with a dot where each edge
@@ -340,7 +341,7 @@ starts; a seam that would cross itself is drawn red. Panels with no `layout` sit
 **Seams show their thread.** Each seam is drawn in its own colour on both edges, with a dot where each edge
 starts, arrows along both edges showing the way the thread runs, and seven thread lines joining the points that
 sewing brings together (the selected seam's are bright). Lines that cross mean the seam is twisted and are drawn
-red; F flips it. Until the garment is simulated, the 3D view draws the same seam colours and thread lines between
+red; Shift+F flips it. Until the garment is simulated, the 3D view draws the same seam colours and thread lines between
 the panels where they start.
 
 **Place on body.** The button with the shrinkwrap icon shows arrangement points on the body in the 3D view (from
@@ -349,6 +350,26 @@ waist and hip, the neck, and front, back, outside and inside of each arm and leg
 point (or pick it from the button's menu): the panel's centre goes there, facing out, rolled around that part of
 the body at most nine tenths of the way round, so a front and a back meet at the sides and sewing only closes short
 gaps (`arrange_panel`). The 2D pattern does not change. A warning says when a panel starts touching another.
+
+**Stitches and fasteners.** Pick a seam and the strip over the window offers its stitching: plain, thread, heavy
+thread, twine, leather cord, sinew, wire, chain or glow thread (`cloth/stitching.py`, `set_seam_stitch`). The pattern
+window draws the stitches at their real colour, length, thickness and inset from the edge, and the 3D view draws them
+riding on the cloth, start or simulated. A lacing style (leather cord, chain) holds the edges its gap apart. The
+Fastener tool (B) puts on rivets, grommets, studs and spikes at their real size (`add_fastener`, `set_fastener`,
+`remove_fastener`); pick one to move it by dragging or by its U and V, or restyle it from the strip. A grommet
+punches its own hole for lacing; a rivet with `to` joins two layers. Fasteners move with their panel when it is
+flipped, turned, renamed, copied or mirrored, and go with it when it is deleted.
+
+**Hero shots.** `export_cache(path, hero=True)` adds, for each garment, what a close-up needs (`cloth/hero.py`):
+a closed thick shell ("hero": the sheet pushed out and in by half its render thickness, rolled half-round hems on
+free edges, a seam ridge where the seam allowance lifts the cloth, pattern UVs in `primvars:st` with one UDIM tile
+per panel at one texel density) and fabric surfels ("Surfels": 2D Gaussian discs in the outer face, bound to the
+cloth so they ride on every frame, with `orientations` (+z out, +x along the weft), `scales` (sx, sy, 0),
+`primvars:splatchar:albedo` and `roughness` from the fabric's look, `primvars:orrun:material` indexing the
+garment's fabric list and `primvars:orrun:shell`). A fabric's `render_thickness` sets how thick it looks; the
+shell never leaves the room the simulation kept (half the collision `thickness` plus the garment's
+`contact_offset`), so it cannot cut into the body or the layer under it. A surfel's 3-sigma disc stays inside
+the cloth at hems and seams.
 
 **Layers and fabric.** The bar sets the selected panel's fabric and its layer (by default the garment's).
 Properties sets the garment's layer and thickness (`contact_offset`): layers only decide who is pushed out of whom

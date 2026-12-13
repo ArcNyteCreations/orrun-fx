@@ -31,6 +31,7 @@ class Kind:
     straight: bool = False  # grows straight from its root (stiff kinds) instead of following the field
     lift: float = 10.0  # degrees above the skin at the root
     volume: float = 0.01  # m, how far the fibres stand off the skin once they lie down
+    erect: float = 0.0  # degrees above the skin when fully raised (piloerection, raise = 1); 0 = cannot rise
     help: str = ""
 
     def to_dict(self) -> dict:
@@ -43,21 +44,21 @@ class Kind:
 
 KINDS: dict[str, Kind] = {k.name: k for k in (
     Kind("hair", "Hair", 40e-6, 30e-6, 0.20, 16, 3.5e9, 1300.0, lift=25.0, volume=0.012,
-         help="Human scalp hair"),
+         erect=45.0, help="Human scalp hair"),
     Kind("fur", "Fur", 20e-6, 8e-6, 0.025, 6, 3.0e9, 1300.0, lift=35.0, volume=0.008,
-         help="Dense short animal coat"),
+         erect=70.0, help="Dense short animal coat"),
     Kind("mane", "Mane", 75e-6, 50e-6, 0.40, 24, 4.0e9, 1300.0, lift=20.0, volume=0.02,
-         help="Long heavy hair that hangs in clumps (horse mane, lion mane, beard)"),
+         erect=40.0, help="Long heavy hair that hangs in clumps (horse mane, lion mane, beard)"),
     Kind("whisker", "Whisker", 100e-6, 10e-6, 0.06, 8, 3.0e9, 1300.0, straight=True, lift=15.0, volume=0.0,
-         help="Stiff tapered sensing hair"),
+         erect=40.0, help="Stiff tapered sensing hair"),
     Kind("feather", "Feather", 1e-3, 0.2e-3, 0.15, 8, 2.5e9, 1150.0, section="ribbon", width=0.025, lift=12.0,
-         volume=0.015, help="Rachis with a flat vane; the vane faces away from the skin"),
+         volume=0.015, erect=45.0, help="Rachis with a flat vane; the vane faces away from the skin"),
     Kind("quill", "Quill", 1e-3, 0.3e-3, 0.07, 4, 1.5e9, 600.0, straight=True, lift=30.0, volume=0.0,
-         help="Porcupine-style hollow spike (foam core), hinged at the root so it can rise"),
+         erect=85.0, help="Porcupine-style hollow spike (foam core), hinged at the root so it can rise"),
     Kind("spine", "Spine", 2.5e-3, 0.2e-3, 0.04, 4, 3.0e9, 1300.0, straight=True, lift=60.0, volume=0.0,
-         help="Short dermal spike"),
+         erect=80.0, help="Short dermal spike"),
     Kind("scale", "Scale", 0.25e-3, 0.25e-3, 0.015, 1, 2.0e9, 1300.0, section="plate", width=0.012,
-         straight=True, lift=10.0, volume=0.0, help="Flat plate that overlaps the next one"),
+         straight=True, lift=10.0, volume=0.0, erect=30.0, help="Flat plate that overlaps the next one"),
     Kind("tendril", "Tendril", 6e-3, 1.5e-3, 0.30, 24, 5.0e4, 1050.0, lift=40.0, volume=0.03,
          help="Thick soft muscular rod (tentacle beard); can curl on command"),
 )}

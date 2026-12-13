@@ -48,6 +48,9 @@ class SheetMaterial:
     # wrinkles. 1.0 is off. ZOZO only (Orrun FX's ZOZO build).
     buckle_ratio: float = 1.0
     buckle_curvature: float = 0.0
+    # how thick the cloth looks in a hero render [m] (cloth.hero's shell); 0 = ``thickness``. Render only:
+    # the shell stays within thickness / 2 + the garment's contact_offset, and collision keeps ``thickness``
+    render_thickness: float = 0.0
 
 
 @dataclass(frozen=True)

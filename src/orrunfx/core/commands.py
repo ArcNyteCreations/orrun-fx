@@ -1781,14 +1781,16 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         return {"recording": True}
 
     @_guarded(mutates=False)
-    def export_cache(self, path: str) -> dict:
+    def export_cache(self, path: str, hero: bool = False) -> dict:
         """Write recorded frames as USD (.usda): rigid bodies as xforms, fluid as points, each character's
-        simulated skin as an animated mesh (or points for a meshless skin sheet)."""
+        simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
+        stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
+        UVs) and its fabric surfels, for close-up renders (bigger files)."""
         if not self.recorder or not self.recorder.frames:
             raise CommandError("nothing recorded; call start_recording before step")
         p = _path(path)
         try:
-            return self.recorder.write_usda(p, self.scene)
+            return self.recorder.write_usda(p, self.scene, hero=bool(hero))
         except OSError as e:
             raise CommandError(f"could not write {p}: {e.strerror or e}") from None
 
@@ -1853,10 +1855,14 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             self._write_autosave()
 
     def _write_autosave(self) -> None:
+        from .. import __version__
+        from ..scene import fileformat
         from ..scene.scene import atomic_write_text
 
+        # the scene carries its format header like a saved file, so recovering it never re-runs migrations
+        # meant for older files (a headerless scene reads as format 0)
         doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.sim.frame if self.sim else 0,
-               "scene": self.scene.to_dict()}
+               "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
         try:
             atomic_write_text(self.autosave_path, json.dumps(doc, separators=(",", ":"), allow_nan=False))
         except OSError:
@@ -1971,7 +1977,8 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
-    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points"))(getattr(Engine, _name)))
+    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points",
+                                                   "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 

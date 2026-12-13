@@ -473,6 +473,11 @@ def rename_panel(garment, panel: str, new: str, attachments=(), snaps=()) -> lis
     for q in garment.panels:
         if getattr(q, "mirror", "") == panel:
             q.mirror = new
+    for f in getattr(garment, "fasteners", None) or ():
+        if f.panel == panel:
+            f.panel = new
+        if f.to is not None and f.to[0] == panel:
+            f.to = (new, f.to[1], f.to[2])
     return []
 
 
@@ -497,6 +502,11 @@ def remove_panel(garment, panel: str, attachments, snaps) -> list[str]:
     for q in garment.panels:
         if getattr(q, "mirror", "") == panel:
             q.mirror = ""
+    fs = getattr(garment, "fasteners", None) or []
+    gone = [f.name for f in fs if f.panel == panel or (f.to is not None and f.to[0] == panel)]
+    if gone:
+        garment.fasteners = [f for f in fs if f.name not in gone]
+        warns.append(f"removed fastener(s) {', '.join(gone)} of {panel!r}")
     return warns
 
 
@@ -600,4 +610,9 @@ def transform_panel(garment, panel: str, matrix, about=(0.0, 0.0), offset=(0.0, 
     if getattr(p, "inner_darts", None):
         p.inner_darts = [(*tr(r[0], r[1]), *r[2:]) for r in p.inner_darts]
     _set_curves(p, rows)
+    for f in getattr(garment, "fasteners", None) or ():  # fasteners sit at pattern points: they go along
+        if f.panel == panel:
+            f.u, f.v = tr(f.u, f.v)
+        if f.to is not None and f.to[0] == panel:
+            f.to = (panel, *tr(f.to[1], f.to[2]))
     return []

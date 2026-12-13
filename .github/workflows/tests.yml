@@ -38,6 +38,9 @@ jobs:
     outputs:
       windows: ${{ steps.pick.outputs.windows || '"windows-latest"' }}
       code: ${{ steps.files.outputs.code }}
+      audio: ${{ steps.files.outputs.audio }}
+      zozo: ${{ steps.files.outputs.zozo }}
+      blender: ${{ steps.files.outputs.blender }}
       quarantine: ${{ steps.quarantine.outputs.ids }}
     steps:
       - id: quarantine
@@ -54,7 +57,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            printf 'code=true\naudio=true\nzozo=true\nblender=true\n' >> "$GITHUB_OUTPUT"; exit 0
+          fi
           files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename')
           # packages/splatchar has its own char-* workflows, and nothing in src/orrunfx imports it yet
           # (drop that pattern once the app depends on the package, phase M2). experimental/ (Orrun Render)
@@ -64,6 +69,15 @@ jobs:
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
+          # On PRs the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes;
+          # 2026-12-12 audit: 65% of the audio jobs' time went to PRs that touched no audio code. Main and the
+          # nightly run all of them. A skipped required job counts as passed. Shared test setup runs them all.
+          shared='^pyproject\.toml$|^\.github/workflows/tests\.yml$|^tests/conftest\.py$|^tests/orrunfx_testing\.py$|^src/orrunfx/__init__\.py$'
+          want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
+          want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth)/' audio
+          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent)/|zozo' zozo
+          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core)/|blender' blender
+          grep -E '^(audio|zozo|blender)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@v4
       - id: pick
         # Fork PRs never get the PC runner (the PC's job guard refuses them too; see packaging/runners).
@@ -229,7 +243,7 @@ jobs:
     # the ZOZO tests (stiff leather against the elastica, a buckle on a strap, the cloth gate).
     name: ZOZO cloth backend (CPU)
     needs: where
-    if: needs.where.outputs.code == 'true'
+    if: needs.where.outputs.code == 'true' && needs.where.outputs.zozo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30  # usually 8-11 minutes
     env:
@@ -270,7 +284,7 @@ jobs:
     # on the CPU, using Blender as a Python module (bpy wheels exist for one Python version per release).
     name: Blender render (bpy)
     needs: where
-    if: needs.where.outputs.code == 'true'
+    if: needs.where.outputs.code == 'true' && needs.where.outputs.blender == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15  # usually 1 minute
     steps:
@@ -291,7 +305,7 @@ jobs:
     # (the same 5.3 as the studio), on Linux and on Windows like the studio PC. Steam Audio tests must run here.
     name: Audio / ${{ matrix.os }}
     needs: where
-    if: needs.where.outputs.code == 'true'
+    if: needs.where.outputs.code == 'true' && needs.where.outputs.audio == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25  # usually 3-8 minutes
     strategy:

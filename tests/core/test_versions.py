@@ -13,6 +13,8 @@ from orrunfx.core.params import ParamSpec
 from orrunfx.scene import fileformat as F
 
 CORPUS = sorted((Path(__file__).parent.parent / "data" / "scenes").glob("*.orrun"))
+# corpus files saved on purpose with an older node version (that node keeps cooking with its old code)
+OUTDATED = {"format2-hair-sim-v1.orrun": ["sim"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------
@@ -33,7 +35,7 @@ def test_every_scene_in_the_corpus_opens_and_builds(path):
     out = e.load_scene(str(path))
     v = json.loads(path.read_text()).get("format", {}).get("version", 0)
     assert len(out["upgraded"]) == F.FORMAT_VERSION - v
-    assert out["outdated_nodes"] == []
+    assert out["outdated_nodes"] == OUTDATED.get(path.name, [])
     if e.scene.rigid_boxes or e.scene.fluids:
         e.build()
 

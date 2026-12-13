@@ -978,6 +978,17 @@ class Viewport(ViewportControls, QWidget):
     def _draw_seam_lines(self, p, w, h):
         """Seams of unsimulated garments over everything: both edges in the seam's colour, thread lines between."""
         for c in self.cloth().values():
+            for line, rgb, _dia in c.get("stitches", ()):
+                xy, z = self.camera.project(line, w, h)
+                if (z > 0.01).all():
+                    p.setPen(QPen(QColor.fromRgbF(*[min(1.0, x ** (1 / 2.2)) for x in rgb]), 1.6))
+                    p.drawPolyline(QPolygonF([QPointF(*q) for q in xy]))
+            for fpts, _ftris, rgb in c.get("fasteners", ()):
+                xy, z = self.camera.project(fpts.mean(0, keepdims=True), w, h)
+                if z[0] > 0.01:
+                    p.setPen(QPen(QColor(TOKENS["vp.outline"]), 1.0))
+                    p.setBrush(QColor.fromRgbF(*[min(1.0, x ** (1 / 2.2)) for x in rgb]))
+                    p.drawEllipse(QPointF(*xy[0]), 3.5, 3.5)
             for sm in c.get("seams", ()):
                 col = QColor(ClothV.SEAM_COLOURS[sm["index"] % len(ClothV.SEAM_COLOURS)])
                 p.setPen(QPen(col, 2.6, Qt.SolidLine, Qt.RoundCap))

@@ -401,6 +401,9 @@ class FibreSolver:
         self.root_rot = wp.array(q0, dtype=wp.quat, device=d)
         self._root_q0 = q0
         self._P0 = P
+        self._n0 = n0
+        self._rest_P = P
+        self._rest_N = strands.normal.reshape(self.S, n, 3).astype(np.float64)
         self.body = body
         if body is not None:
             self._sdf = wp.array(body.values, dtype=wp.float32, device=d)
@@ -432,6 +435,17 @@ class FibreSolver:
         return out
 
     # -- driving --------------------------------------------------------------------------------------
+    def set_rest(self, points: np.ndarray, normals: np.ndarray | None = None) -> None:
+        """A new rest ("ghost") shape in groom space, (S, n, 3): bending and hold pull toward it and the two root
+        points follow it, so the fibre gets there by physics (raising, curling: hair/actuate.py). Segment
+        lengths must stay as groomed. ``normals`` are the rest shape's ribbon normals, for ``strands``."""
+        P = np.asarray(points, np.float64).reshape(self.S, self.n, 3)
+        self.x_rest.assign(P.reshape(-1, 3).astype(np.float32))
+        self.rest_b.assign(self._rest_bend(P, self._n0).reshape(-1, 3).astype(np.float32))
+        self._rest_P = P
+        if normals is not None:
+            self._rest_N = np.asarray(normals, np.float64).reshape(self.S, self.n, 3)
+
     def set_roots(self, positions: np.ndarray, rotations: np.ndarray | None = None) -> None:
         """Where each follicle is now, and how its frame has turned since the groom (quaternions x, y, z, w
         applied on top of the groomed frame; None keeps the groomed turn)."""
@@ -480,10 +494,36 @@ class FibreSolver:
     def velocities(self) -> np.ndarray:
         return self.v.numpy().reshape(self.S, self.n, 3).astype(np.float64)
 
-    def strands(self, like: Strands) -> Strands:
-        """The fibres now, as a copy of ``like`` with new points."""
-        return Strands(self.x.numpy().astype(np.float32), like.counts, like.width, like.normal, like.kind,
+    def strands(self, like: Strands, transport: bool = False) -> Strands:
+        """The fibres now, as a copy of ``like`` with new points. ``transport`` also turns each point's ribbon
+        normal with the fibre (the follicle's turn, then the smallest turn from the rest tangent to the current
+        one), so a feather vane stays flat on its rachis; otherwise the normals are ``like``'s."""
+        normal = self.normals().reshape(-1, 3).astype(np.float32) if transport else like.normal
+        return Strands(self.x.numpy().astype(np.float32), like.counts, like.width, normal, like.kind,
                        like.root_tri, like.root_uvw, like.ids, dict(like.prim_extra), dict(like.point_extra))
+
+    def normals(self) -> np.ndarray:
+        """Rest normals carried along with the current shape (S, n, 3), unit and square to the tangent."""
+        from scipy.spatial.transform import Rotation
+
+        def tangents(X):
+            T = np.zeros_like(X)
+            T[:, :-1] = X[:, 1:] - X[:, :-1]
+            T[:, -1] = T[:, -2]
+            return T / np.maximum(np.linalg.norm(T, axis=2, keepdims=True), 1e-12)
+
+        R = Rotation.from_quat(self.root_rot.numpy().astype(np.float64)) * \
+            Rotation.from_quat(self.root_rest_rot.numpy().astype(np.float64)).inv()
+        M = R.as_matrix()  # (S, 3, 3)
+        Tr = np.einsum("sij,snj->sni", M, tangents(self._rest_P))
+        Nr = np.einsum("sij,snj->sni", M, self._rest_N)
+        Tc = tangents(self.points())
+        v = np.cross(Tr, Tc)
+        c = np.sum(Tr * Tc, 2, keepdims=True)
+        # smallest rotation taking Tr to Tc, applied to Nr (Rodrigues with an unnormalised axis)
+        N = Nr + np.cross(v, Nr) + np.cross(v, np.cross(v, Nr)) / np.maximum(1.0 + c, 1e-6)
+        N -= np.sum(N * Tc, 2, keepdims=True) * Tc
+        return N / np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-12)
 
     def energy(self) -> float:
         """Kinetic + gravity + bending energy (J), for the no-energy-gain check."""
