@@ -55,6 +55,25 @@ class Gizmo:
     def __init__(self, node: str, node_type: str, desc: dict):
         self.node, self.node_type, self.desc = node, node_type, desc
         self.hot: str | None = None  # part under the mouse or being dragged
+        # an object's handle sits on the object as shown at this frame (after a sim moved it), while its
+        # parameters stay the start values: offset = shown place - parameter place. Drags give offsets
+        # ("by"), so they mean the same at either place.
+        self.offset = np.zeros(3)
+
+    @property
+    def desc(self) -> dict:
+        if not self.offset.any():
+            return self._desc
+        return shift_desc(self._desc, self.offset)
+
+    @desc.setter
+    def desc(self, d: dict) -> None:
+        self._desc = d
+
+    @property
+    def raw(self) -> dict:
+        """The handle where the parameters put it (no follow offset)."""
+        return self._desc
 
     @property
     def name(self) -> str:
@@ -130,6 +149,21 @@ class Gizmo:
                     if dist <= PICK_PX and (best is None or dist < best[1]):
                         best = (s.part, dist)
         return best
+
+
+_POINTS = ("origin", "lo", "hi", "tip")
+
+
+def shift_desc(d: dict, off) -> dict:
+    """A handle description moved by ``off`` (every world point in it)."""
+    off = np.asarray(off, float)
+    out = dict(d)
+    for k in _POINTS:
+        if k in d:
+            out[k] = (np.asarray(d[k], float) + off).tolist()
+    if "faces" in d:
+        out["faces"] = {f: (np.asarray(c, float) + off).tolist() for f, c in d["faces"].items()}
+    return out
 
 
 def _seg_dist(p, a, b) -> float:

@@ -566,8 +566,16 @@ def a_panels(r, w):
     """Rearrange panels the way a user drags them around: float, move, re-dock, tab, split, close, reopen."""
     d = r.choice(docks(w))
     op = r.choice(["float", "move", "redock", "tabify", "split", "hide", "show", "size", "window", "minimize",
-                   "state"])  # fmt: skip
-    if op == "float":
+                   "state", "header"])  # fmt: skip
+    if op == "header":  # the panel's own title-bar buttons: put back, close, or a double-click on the title
+        pick = r.choice(["dock", "close", "dblclick"])
+        if pick == "dock" and d.dock_btn.isVisible():
+            d.dock_btn.click()
+        elif pick == "close" and d.isVisible():
+            d.close_btn.click()
+        elif pick == "dblclick" and d.titleBarWidget() is not None and d.isVisible():
+            QTest.mouseDClick(d.titleBarWidget(), Qt.LeftButton)
+    elif op == "float":
         d.setFloating(not d.isFloating())
     elif op == "move":  # drag a floating panel somewhere, even half off screen
         if not d.isFloating():

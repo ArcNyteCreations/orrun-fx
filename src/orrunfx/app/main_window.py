@@ -797,7 +797,16 @@ class MainWindow(QMainWindow):
         d.pin_btn = header.add(icon_button("unpinned", f"Pin {name}: keep it open in every workspace", checkable=True))
         d.pin_btn.toggled.connect(lambda on, dock=d: self._set_pinned(dock, on))
         d.max_btn = header.add(icon_button("fullscreen_enter", f"Maximize {name}  (Ctrl+Space)",
-                                           lambda dock=d: self.toggle_maximize(dock)))  # fmt: skip
+                                           lambda _=False, dock=d: self.toggle_maximize(dock)))  # fmt: skip
+        # a floating panel can always go back, and every panel can be closed: our own title bar replaces
+        # Qt's, so these buttons stand in for its float and close buttons (Window menu reopens a panel)
+        d.dock_btn = header.add(icon_button("window", f"Put {name} back in the window",
+                                            lambda _=False, dock=d: dock.setFloating(False)))  # fmt: skip
+        d.dock_btn.setVisible(False)
+        d.topLevelChanged.connect(lambda floating, dock=d: dock.dock_btn.setVisible(floating))
+        d.close_btn = header.add(icon_button("x", f"Close {name}  (Window menu opens it again)",
+                                             lambda _=False, dock=d: dock.hide()))  # fmt: skip
+        header.installEventFilter(self._dock_header_filter(d))
         frame = QFrame()
         frame.setObjectName("area")
         lay = QVBoxLayout(frame)
@@ -808,6 +817,22 @@ class MainWindow(QMainWindow):
         self.addDockWidget(area, d)
         self.window_menu.addAction(d.toggleViewAction())
         return d
+
+    def _dock_header_filter(self, dock):
+        """Double-click a panel's title bar to float it or put it back (Qt's own title bar does this)."""
+        from PySide6.QtCore import QEvent, QObject
+
+        class F(QObject):
+            def eventFilter(self, obj, ev):
+                if ev.type() == QEvent.MouseButtonDblClick:
+                    # after the event: floating rebuilds the title bar's window under it
+                    QTimer.singleShot(0, lambda: dock.setFloating(not dock.isFloating()))
+                    return True
+                return False
+
+        f = F(dock)
+        dock._header_filter = f
+        return f
 
     def _build_docks(self):
         self.window_menu.addSeparator()
@@ -4100,6 +4125,7 @@ class MainWindow(QMainWindow):
         if gizmo.node not in nodes:
             return
         if final:
+            self.viewport.ghost = None  # the edit below moves the object for real
             self._graph_edit("move_handle", node=gizmo.node, handle=gizmo.name, part=part, frame=frame, **args)
             if gizmo.node in self.engine.scene.graph["nodes"]:  # show which node and values changed
                 self.node_view.flash_node(gizmo.node)
@@ -4113,10 +4139,20 @@ class MainWindow(QMainWindow):
             p = g.params_at(gizmo.node, frame, self.engine.scene.settings.fps)
             spec = H.spec(gizmo.node_type, gizmo.name)
             values = H.drag(spec, p, part, **args)
+            old_origin = H.describe(spec, p)["origin"]
             gizmo.desc = H.describe(spec, {**p, **values})
         except (G.GraphError, H.HandleError) as e:
             self.status_left.setText(str(e))
             return
+        # the object itself follows the mouse, not just the handle (as the move tool's ghost does): a whole
+        # move shifts the drawn object by what the handle moved
+        sc = self.engine.scene
+        drawn = {b.name for b in sc.rigid_boxes} | {f.name for f in sc.fluids}
+        if gizmo.node in drawn and (spec.kind == "move" or part == "center"):
+            import numpy as np
+
+            shift = np.asarray(gizmo.raw["origin"], float) - np.asarray(old_origin, float)
+            self.viewport.ghost = (gizmo.node, shift)
         self._handle_values = values
         self.status_left.setText("  ".join(f"{k} {_fmt_value(v)}" for k, v in values.items()))
         self._preview_handle(gizmo.node, values, frame)
@@ -4124,6 +4160,7 @@ class MainWindow(QMainWindow):
     def _cancel_handle(self, gizmo) -> None:
         """Esc or right-click during a handle drag: drop the preview, change nothing."""
         self._preview_pending, self._handle_values = None, None
+        self.viewport.ghost = None
         self.status_left.setText("Handle drag cancelled")
         self._refresh_flags()  # rebuilds the display overlay and the handles from the unchanged graph
 
