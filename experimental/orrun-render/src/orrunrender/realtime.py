@@ -107,7 +107,7 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
             orbit_degrees: float = 20.0, scored_frames: int = 3, converged_spp: int = 1024,
             still_frames: int = 256, device: str | None = None, cache: bool = False, cache_rays: int = 1,
             cache_warm: int = 32, refs: dict | None = None, denoise: bool | dict = False,
-            lead_in: int = 8, label: str = "") -> RealtimeReport:
+            lead_in: int = 8, label: str = "", floor: bool | None = None) -> RealtimeReport:
     """``denoise``: True or a dict of orrunrender.denoise.Denoiser settings (N6). ``still_frames=0`` skips
     the still camera. With ``cache`` (N3) every frame first updates the glued radiance cache (``cache_rays`` per entry
     and side) and the frame time includes it; the cache is warmed up for ``cache_warm`` frames first,
@@ -168,7 +168,8 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
             if ("moving", i) not in refs:
                 refs[("moving", i)] = _converged(scene, cam, converged_spp, device)
             rep.moving_flip.append(M.flip(img, refs[("moving", i)]))
-    if still_frames <= 0:
+    floor = bool(cache and not denoise) if floor is None else bool(floor and cache)
+    if still_frames <= 0 and not floor:
         return rep
     # still camera: accumulate one path per pixel per frame
     scene.camera = cams[lead + frames // 2]
@@ -181,12 +182,14 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
         refs["ref_noise"] = M.flip(a, b)
     ref = refs["still"]
     rep.ref_noise_flip = refs.get("ref_noise")
-    if cache and not denoise:  # the cache's own floor: many cached frames (cache still updating), no motion
+    if floor:  # the cache's own floor: many cached frames (cache still updating), no motion, no denoiser
         r.reset()
         for n in range(CACHE_FLOOR_FRAMES):
             step()
             r.render(1, seed=5000 + n, chunk=1, _image=False)
         rep.cache_floor_flip = M.flip(r.image(), ref)
+    if still_frames <= 0:
+        return rep
     r.reset()
     checkpoints = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024}
     total_ms = 0.0
