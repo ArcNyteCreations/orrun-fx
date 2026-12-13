@@ -692,7 +692,13 @@ class ViewportControls:
     def nudge_grab(self, key, fine: bool = False) -> None:
         if not getattr(self, "_grabbing", False) or self.ghost is None:
             return
-        dx, dy = self.NUDGE[key]
+        sx, sy = self.NUDGE[key]
+        # screen-relative, snapped to the nearest ground axis: Up moves away from the viewer, Right to the right
+        f = np.array([math.cos(self.camera.yaw), math.sin(self.camera.yaw)])  # ground forward
+        r = np.array([f[1], -f[0]])  # ground right
+        d = sx * r + sy * f
+        d = np.array([np.sign(d[0]), 0.0]) if abs(d[0]) >= abs(d[1]) else np.array([0.0, np.sign(d[1])])
+        dx, dy = d
         step = self.NUDGE_STEP * (0.1 if fine else 1.0)
         name, off = self.ghost
         off = np.array(off, float) + np.array([dx * step, dy * step, 0.0])

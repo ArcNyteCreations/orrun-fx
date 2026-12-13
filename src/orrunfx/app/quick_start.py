@@ -23,7 +23,7 @@ ONLINE = "https://github.com/ToraEch/orrun-fx/blob/main/README.md"
 
 STEPS = (
     ("Start a shot", "Pick a template on the start card (☰ > New from template later), or Empty scene."),
-    ("Put things in", "Add (Shift+A over the shot) adds objects. Find (Ctrl+F) lists them; click one to select."),
+    ("Put things in", "Add (Shift+A over the shot) adds objects. Find (on the title bar) lists them; click one to select."),
     ("Change it", "Lens shows the selected object's settings. Drag a value to scrub it; G moves the object "
      "(arrows nudge, Return places, Esc cancels)."),
     ("Simulate", "Space plays and cooks frames as it goes. Bake runs the whole range in its own process; Esc "

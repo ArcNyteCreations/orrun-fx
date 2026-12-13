@@ -148,6 +148,18 @@ def test_ctrl_k_toggles_the_palette_closed(stage, app):
     assert not w.palette.isVisible()
 
 
+def test_play_after_pause_drops_the_paused_word(stage):
+    w = stage
+    w.pending, w._work = 1, ("Step", 0.0)
+    w.play_timer.start()
+    w.stop()
+    w.toggle_play()
+    w._stage_sync()
+    assert "Paused" not in w.stage.cook_label.text()
+    w.stop()
+    w.pending = 0
+
+
 def test_glass_greys_and_dims_a_bright_sim_behind_it(app):
     from PySide6.QtGui import QColor, QImage
 
@@ -169,9 +181,15 @@ def test_g_arrow_keys_nudge_and_lens_follows_live(stage):
     seen = []
     vp.on_grab_move = lambda n, off: seen.append((n, np.array(off)))
     vp._grabbing, vp.ghost, vp._tool_drag = True, ("box", np.zeros(3)), ("box", np.zeros(3), None)
+    import math
+
+    vp.camera.yaw = math.radians(90.0)  # looking along +Y: Up moves +Y, Right moves +X
     vp.nudge_grab(Qt.Key_Right)
     vp.nudge_grab(Qt.Key_Up, fine=True)
     assert np.allclose(seen[-1][1], [0.1, 0.01, 0.0])
+    vp.camera.yaw = 0.0  # looking along +X: Up moves +X
+    vp.nudge_grab(Qt.Key_Up)
+    assert np.allclose(seen[-1][1], [0.2, 0.01, 0.0])
     vp._grabbing, vp.ghost, vp._tool_drag = False, None, None
     vp.on_grab_move = w._grab_moved
     from orrunfx.app.main_window import ScrubSpinBox

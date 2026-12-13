@@ -100,7 +100,8 @@ def _row_lines(w: QWidget, root: QWidget | None, depth: int) -> list[str]:
         rows = [(w.item(i).text(), 0, w.item(i)) for i in range(w.count()) if not w.item(i).isHidden()][:ROWS_MAX]
         rect = w.visualItemRect
     name = w.accessibleName() or w.objectName() or ("tree" if isinstance(w, QTreeWidget) else "list")
-    out = [pad + f"rows {_clip(name)!r} ({len(rows)} shown):"]
+    more = " (first {ROWS_MAX}; scroll for more)".format(ROWS_MAX=ROWS_MAX) if len(rows) >= ROWS_MAX else ""
+    out = [pad + f"rows {_clip(name)!r} ({len(rows)} shown){more}:"]
     for text, d, item in rows:
         flags = []
         if item.isSelected():
@@ -149,6 +150,10 @@ def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
             if not child.isVisible() or len(lines) >= max_lines:
                 continue
             name = child.objectName()
+            if isinstance(child, QTreeWidget | QListWidget):  # rows, named or not (before the panel rule)
+                lines.extend(_row_lines(child, root if coords else None, depth)[: max(0, max_lines - len(lines))])
+                seen += 1
+                continue
             line = describe(child)
             if line is None and name and not name.startswith("qt_") and child.children():
                 # a named container is a panel: print it so the lines under it have a home (dropped if empty)
@@ -157,10 +162,6 @@ def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
                 walk(child, depth + 1, name)
                 if len(lines) == at + 1:
                     lines.pop()
-                continue
-            if isinstance(child, QTreeWidget | QListWidget):
-                lines.extend(_row_lines(child, root if coords else None, depth))
-                seen += 1
                 continue
             if line is not None:
                 if coords:

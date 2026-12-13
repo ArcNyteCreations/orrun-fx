@@ -3331,6 +3331,7 @@ class MainWindow(QMainWindow):
             self.slider.setValue(min(self.slider.range_in, self.last_cooked))
         self._update_play_interval()
         self._play_times = []
+        self._paused_busy = False  # playing again: the frame still cooking is play's, not a pause's
         self.play_timer.start()
         self.play_btn.setIcon(icon("pause"))
         self.play_btn.setChecked(False)
@@ -4230,9 +4231,12 @@ class MainWindow(QMainWindow):
         if not kept and base is not None and base[0] == name:  # cancelled: the fields go back too
             for (n, k, a), s in getattr(self, "_lens_spins", {}).items():
                 if n == name and k == "position" and a in base[1]:
-                    s.blockSignals(True)
-                    s.setValue(base[1][a])
-                    s.blockSignals(False)
+                    try:
+                        s.blockSignals(True)
+                        s.setValue(base[1][a])
+                        s.blockSignals(False)
+                    except RuntimeError:  # the field was rebuilt
+                        pass
         self.notice(f"Moved {name}" if kept else f"Move cancelled: {name} is back where it was", 2500)
 
     def _choice(self, name, key, value, spec: P.ParamSpec) -> QComboBox:

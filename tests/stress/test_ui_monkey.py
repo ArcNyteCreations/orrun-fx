@@ -385,6 +385,8 @@ def a_window(r, w):
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
+            for _ in range(r.randint(0, 3)):  # arrows nudge during G (Shift fine); the Lens follows live
+                w.viewport.nudge_grab(r.choice(list(w.viewport.NUDGE)), fine=r.random() < 0.5)
             w.viewport.end_grab(keep=r.random() < 0.5)
     elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
         m = w.node_view.add_menu()

@@ -9,7 +9,7 @@ window turns those into commands, so an agent can do everything the editor can.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -394,13 +394,16 @@ class NodeView(QGraphicsView):
         if not self.user_view and not shown.contains(self.scene().itemsBoundingRect()):
             self.frame_all()  # only when something is out of view: adding a node never makes the view jump
 
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        self._shown = self.mapToScene(self.viewport().rect()).boundingRect()  # pans count for the re-fit rule
+
     def resizeEvent(self, e):
-        old = e.oldSize()
-        before = (self.mapToScene(QRect(0, 0, old.width(), old.height())).boundingRect()
-                  if old.width() > 0 and old.height() > 0 else None)
+        before = getattr(self, "_shown", None)  # what the viewport showed after the last resize or paint
         super().resizeEvent(e)
         items = self.scene().itemsBoundingRect()
         now = self.mapToScene(self.viewport().rect()).boundingRect()
+        self._shown = now
         # re-fit when the view framed everything and a resize (a drawer sliding, the window) cut some off, even
         # after the user panned (judges r12: no re-fit on resize)
         if not self.user_view or (before is not None and before.contains(items) and not now.contains(items)):
