@@ -273,6 +273,11 @@ class NewtonRigidSolver:
         if getattr(self, "sleep", None) is not None:
             self.sleep.reset()
 
+    def after_restore(self) -> None:
+        """After a checkpoint was written back (core/checkpoint.py): bodies asleep there are kinematic."""
+        if getattr(self, "sleep", None) is not None:
+            self.solver._refresh_kinematic_state()
+
     def end_frame(self, frame_dt: float) -> None:
         """Once a frame, outside any recorded graph: put still islands to sleep (rigid_sleep.py)."""
         if self.sleep is not None:

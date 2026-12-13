@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from orrunfx.core.commands import Engine
@@ -83,6 +84,30 @@ def test_kill_mid_simulation_autosave_recovers_scene_and_frame(tmp_path):
         assert e.recovered_frame >= 1
         e.disable_autosave()
         e.step(1)  # the recovered scene simulates
+
+
+def test_kill_mid_recording_keeps_every_recorded_frame(tmp_path):
+    rng = random.Random(4)
+    path = tmp_path / "autosave.json"
+    p = _start("record", path)
+    _kill_at_random(p, 0.5, 2.0, rng)
+    logged = [int(x) for x in path.with_suffix(".log").read_text().split()] if path.with_suffix(".log").exists() else []
+    e = Engine.recover(path)
+    assert e.recorder is not None and e.recorder.path == path.with_suffix(".orc")
+    frames = [f["frame"] for f in e.recorder.frames]
+    assert frames[: len(logged) + 2] == list(range(len(frames)))[: len(logged) + 2]
+    assert max(logged, default=1) <= frames[-1] <= max(logged, default=1) + 1  # at most the frame in flight lost
+    out = e.export_cache(str(tmp_path / "cache.usda"))
+    assert out["frames"] == len(frames)
+    before = [f["points"].copy() for f in e.recorder.frames]
+    e.step(1)  # carries on from the last checkpoint, into the same file
+    assert e.resumed_from is not None and e.resumed_from >= frames[-1] - 1
+    assert e.sim.frame == e.resumed_from + 1
+    for i, p in enumerate(before[: e.resumed_from + 1]):  # frames up to the checkpoint stay as recorded
+        np.testing.assert_array_equal(e.recorder.frames[i]["points"], p)
+    if e.sim.frame < len(before):  # a frame recorded after the checkpoint comes out the same again
+        np.testing.assert_array_equal(e.recorder.frames[e.sim.frame]["points"], before[e.sim.frame])
+    e.disable_autosave()
 
 
 def test_autosave_survives_a_full_disk(tmp_path, monkeypatch):

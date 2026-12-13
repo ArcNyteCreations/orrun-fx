@@ -122,3 +122,56 @@ def segment_reduce(values, owner, n_out: int, op: str, use_native: bool | None =
             out = np.full((n_out, v2.shape[1]), np.inf if op == "min" else -np.inf)
             (np.minimum if op == "min" else np.maximum).at(out, o, v2)
     return out.reshape(shape)
+
+
+# -- chunks (the scale core: docs/NATIVE_CORE.md "Chunks") ------------------------------------------
+def _points3(points) -> np.ndarray:
+    p = np.ascontiguousarray(points, dtype=np.float32)
+    if p.ndim != 2 or p.shape[1] != 3:
+        raise ValueError("points must be (n, 3)")
+    return p
+
+
+def chunk_bounds(points, chunk: int, use_native: bool | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(lo, hi), each (ceil(n / chunk), 3) float32: the bounds of every run of ``chunk`` points. A NaN in a
+    chunk makes its bounds NaN on that axis (numpy's minimum rule)."""
+    p = _points3(points)
+    if chunk < 1:
+        raise ValueError("chunk must be at least 1")
+    if (available() if use_native is None else use_native):
+        return _core.chunk_bounds(p, int(chunk))
+    starts = np.arange(0, len(p), chunk)
+    if not len(starts):
+        return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.float32)
+    return np.minimum.reduceat(p, starts, axis=0), np.maximum.reduceat(p, starts, axis=0)
+
+
+_LEVELS = 2097152.0  # 2^21 Morton cells per axis
+
+
+def _spread(x: np.ndarray) -> np.ndarray:
+    x = x & np.uint64(0x1FFFFF)
+    for shift, mask in ((32, 0x1F00000000FFFF), (16, 0x1F0000FF0000FF), (8, 0x100F00F00F00F00F),
+                        (4, 0x10C30C30C30C30C3), (2, 0x1249249249249249)):
+        x = (x | (x << np.uint64(shift))) & np.uint64(mask)
+    return x
+
+
+def morton_order(points, lo=None, hi=None, use_native: bool | None = None) -> np.ndarray:
+    """A permutation (int64) that sorts points in Z-order inside lo..hi (default: their bounds), so that
+    fixed-size index chunks of the sorted points are compact in space. Ties keep index order."""
+    p = _points3(points)
+    if lo is None or hi is None:
+        finite = p[np.isfinite(p).all(axis=1)]
+        lo = finite.min(axis=0) if len(finite) else np.zeros(3)
+        hi = finite.max(axis=0) if len(finite) else np.ones(3)
+    lo = [float(x) for x in lo]
+    hi = [float(x) for x in hi]
+    if (available() if use_native is None else use_native):
+        return _core.morton_order(p, lo, hi)
+    w = np.asarray(hi) - np.asarray(lo)
+    scale = np.where(w > 0, _LEVELS / np.where(w > 0, w, 1.0), 0.0)
+    q = np.floor((p.astype(np.float64) - np.asarray(lo)) * scale)
+    q = np.where(np.isnan(q) | (q < 0), 0.0, np.minimum(q, _LEVELS - 1.0)).astype(np.uint64)
+    code = _spread(q[:, 0]) | (_spread(q[:, 1]) << np.uint64(1)) | (_spread(q[:, 2]) << np.uint64(2))
+    return np.argsort(code, kind="stable").astype(np.int64)
