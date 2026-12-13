@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 # editor contexts, most general first; a dotted name refines its parent (viewport.sculpt is inside viewport)
 CONTEXTS = (
-    "window", "viewport", "viewport.model", "viewport.sculpt", "viewport.pose", "viewport.paint", "viewport.groom",
+    "window", "viewport", "viewport.model", "viewport.sculpt", "viewport.pose", "viewport.paint", "viewport.groom", "viewport.cloth",
     "node_editor", "timeline", "graph_editor", "pattern", "spreadsheet", "outliner", "palette",
 )  # fmt: skip
 
@@ -134,6 +134,15 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.groom", "Esc", "Cancel Stroke", "", owner="Groom", shadow=True),
     K("viewport.groom", "RMB", "Cancel Stroke", "", owner="Groom"),
     K("viewport.groom", "C", "Comb", "", status="planned", owner="Groom"),
+    # cloth: in the Cloth workspace, or while a 3D cloth tool is on (the keys are cloth.tools CLOTH_TOOLS shortcuts)
+    K("viewport.cloth", "D", "Drag Cloth Tool", "", "", owner="Cloth"),
+    K("viewport.cloth", "P", "Pin Tool", "", "", owner="Cloth"),
+    K("viewport.cloth", "C", "Pinch Brush", "", "", owner="Cloth"),
+    K("viewport.cloth", "T", "Tack Tool", "", "", owner="Cloth", shadow=True),
+    K("viewport.cloth", "U", "Seam Rip Tool", "", "", owner="Cloth"),
+    K("viewport.cloth", "K", "Fold Line Tool", "", "", owner="Cloth"),
+    K("viewport.cloth", "Esc", "Cancel Drag, Stroke or First Click", "", owner="Cloth", shadow=True),
+    K("viewport.cloth", "RMB", "Cancel Drag or Stroke", "", owner="Cloth"),
     # -- node network (Houdini's keys: this is the Houdini half of the app) ------------------------------------
     K("node_editor", "Tab", "Add Node…", "Shift+A", "Tab", shadow=True),
     K("node_editor", "Shift+A", "Add Node…", "=", "Tab", shadow=True),

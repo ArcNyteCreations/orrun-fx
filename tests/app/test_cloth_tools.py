@@ -212,3 +212,73 @@ def test_locate_finds_the_panel_point_and_the_seam_under_a_hit():
     assert loc["panel"] == "front" and loc["edge_distance"] == pytest.approx(0.0, abs=1e-9)
     assert loc["seam"] == 2 and loc["where"] == f"front:1:{loc['k']}"
     assert loc["uv"] == pytest.approx(list(gm.rest[v]))
+
+
+def test_cloth_tool_keys_are_the_keymap_rows_and_live_only_in_cloth(app, window):
+    from orrunfx.app import keymap as KM
+
+    rows = {k.keys for k in KM.KEYMAP if k.context == "viewport.cloth" and k.action.endswith(("Tool", "Brush"))}
+    assert rows == {t.shortcut for t in CT.CLOTH_TOOLS if t.shortcut}  # one list: the tools' own shortcuts
+    w = window
+    w.set_tool("select")
+    w.viewport.setFocus()
+    QTest.keyClick(w.viewport, Qt.Key_P)
+    assert w.cloth_tool == "cloth_pin"  # the Cloth workspace: P picks Pin
+    QTest.keyClick(w.viewport, Qt.Key_C)
+    assert w.cloth_tool == "cloth_pinch" and w.viewport.cloth_kind == "stroke"
+    w.set_tool("select")
+    w.set_workspace("Layout")
+    QTest.keyClick(w.viewport, Qt.Key_P)
+    assert w.cloth_tool is None  # elsewhere the letters stay free
+
+
+def test_pins_and_tacks_show_on_the_flat_pattern(app, window):
+    w = window
+    w.send("add_tack", garment="tunic", a="front@0.2,0.3", b="front@0.4,0.3")
+    w.send("attach", object="tunic", where="back@0.3,0.2")
+    settle(app, w)
+    w.pattern.update()
+    app.processEvents()
+    pts = w.pattern.pattern_points(garment(w))
+    (a, b), = pts["tacks"]
+    assert abs((b - a)[0] - 0.2) < 0.03 and abs((b - a)[1]) < 0.03  # the two tacked points, 20 cm apart
+    assert len(pts["pins"]) == 1 and not pts["pins"][0][1]
+    w.pattern.grab()  # draws without raising
+
+
+def test_size_picker_adds_and_switches_sizes(app, window):
+    w = window
+    assert w.pattern_size.currentText() == "One size"
+    w.pattern_size.setCurrentText(w.SIZE_UP)
+    w._set_pattern_size()
+    settle(app, w)
+    w._refresh_pattern()
+    g = garment(w)
+    assert g.sizes == ["M", "L"] and g.size == "L" and w.pattern_size.currentText() == "L"
+    w.pattern_size.setCurrentText("M")
+    w._set_pattern_size()
+    settle(app, w)
+    assert garment(w).size == "M"
+
+
+def test_hardware_tool_puts_a_field_piece_on_the_cloth(app, window):
+    pytest.importorskip("splatchar")
+    from PySide6.QtWidgets import QComboBox
+
+    w = window
+    w.send("create_node", type="field_box", name="plate",
+           params={"size": [0.05, 0.004, 0.04], "center": [0, 0, 1.0], "corner_radius": 0.002})
+    w.send("create_node", type="field_material", name="badge", params={"material": "aluminium"})
+    w.send("connect", source="plate", output="field", target="badge", input="field")
+    settle(app, w)
+    w.set_cloth_tool("cloth_hardware")
+    box = w.params.findChild(QComboBox, "tool_choice_node")
+    assert box is not None and "badge" in [box.itemText(i) for i in range(box.count())]
+    box.setCurrentText("badge")
+    assert w.cloth_settings["cloth_hardware"]["node"] == "badge"
+    assert w.cloth_settings["cloth_hardware"]["attach"] == "back"
+    gm = CV.garment_mesh(garment(w))
+    mid = np.flatnonzero(gm.vertex_panel == 0)
+    click_vertex(app, w, int(mid[len(mid) // 2]))
+    hw = [o for o in w.engine.scene.object_names() if o.startswith("badge_")]
+    assert hw and any(a.target == hw[0] for a in w.engine.scene.attachments)

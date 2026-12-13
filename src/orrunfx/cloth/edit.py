@@ -568,7 +568,8 @@ def seam_report(garment) -> list[dict]:
         if s.reverse != same_winding:
             status = "twisted?"
         out.append({"index": i, "a": s.a, "a_edge": s.a_edge, "b": s.b, "b_edge": s.b_edge, "reverse": s.reverse,
-                    "a_length": round(la, 5), "b_length": round(lb, 5), "status": status})  # fmt: skip
+                    "a_length": round(la, 5), "b_length": round(lb, 5), "status": status,
+                    **({"open": [list(r) for r in s.open]} if getattr(s, "open", None) else {})})  # fmt: skip
     return out
 
 

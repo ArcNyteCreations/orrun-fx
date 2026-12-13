@@ -989,7 +989,14 @@ class MainWindow(QMainWindow):
                                       "pocket over a front). The lowest value uses the garment's layer")
         self.pattern_layer.setEnabled(False)
         self.pattern_layer.valueChanged.connect(self._set_pattern_layer)
+        # grading: the size the garment is cut in now; the last two rows add a size up or down
+        self.pattern_size = QComboBox()
+        self.pattern_size.setToolTip("Size: the pattern's sizes (grading). Pick one to cut the garment in it; edits at "
+                                     "the base size move every size, edits at another size change only that one")
+        self.pattern_size.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.pattern_size.activated.connect(self._set_pattern_size)
         bl.addWidget(self.pattern_garment, 1)
+        bl.addWidget(self.pattern_size)
         bl.addWidget(self.pattern_fabric, 1)
         bl.addWidget(self.pattern_layer)
         bl.addWidget(icon_button("mod_mirror", "Mirror the selected panel: a linked left/right copy",
@@ -1206,6 +1213,40 @@ class MainWindow(QMainWindow):
             self.send("set_edge_length", garment=g, panel=p.name, edge=edge,
                       length=self.pattern_numbers["length"].value() / 100)  # fmt: skip
 
+    SIZE_UP = "Add size up…"
+    SIZE_DOWN = "Add size down…"
+
+    def _fill_pattern_size(self) -> None:
+        g = self._cloth_garment(self.pattern.garment) if self.pattern.garment else None
+        sizes = list(getattr(g, "sizes", None) or []) if g is not None else []
+        items = (sizes or ["One size"]) + [self.SIZE_UP, self.SIZE_DOWN]
+        self.pattern_size.blockSignals(True)
+        if [self.pattern_size.itemText(i) for i in range(self.pattern_size.count())] != items:
+            self.pattern_size.clear()
+            self.pattern_size.addItems(items)
+        self.pattern_size.setCurrentText(g.size if sizes else "One size")
+        self.pattern_size.setEnabled(g is not None)
+        self.pattern_size.blockSignals(False)
+
+    def _set_pattern_size(self, _index: int = 0) -> None:
+        """Pick a size, or add the next size up or down (4% wider, 2% longer per step) from the one shown."""
+        from ..cloth.grading import next_size
+
+        g = self._cloth_garment(self.pattern.garment) if self.pattern.garment else None
+        text = self.pattern_size.currentText()
+        if g is None:
+            return
+        if text in (self.SIZE_UP, self.SIZE_DOWN):
+            up = text == self.SIZE_UP
+            name = next_size(g, up)
+            self.send("add_size", garment=g.name, name=name, scale=[1.04, 1.02] if up else [1 / 1.04, 1 / 1.02])
+            self.send("set_size", garment=g.name, name=name)
+            self.notice(f"Added size {name} ({'up' if up else 'down'} from {g.size or 'M'}) and cut the garment in it. "
+                        "Ctrl+Z goes back", 6000)  # fmt: skip
+        elif text != "One size" and text != g.size:
+            self.notice(f"Size {g.size} -> {text}. Ctrl+Z goes back", 4000)
+            self.send("set_size", garment=g.name, name=text)
+
     def _set_pattern_layer(self, value: int) -> None:
         g, panel = self.pattern.garment, self.pattern.selected_panel
         if g and panel:
@@ -1286,6 +1327,7 @@ class MainWindow(QMainWindow):
         if self.pattern.garment:
             self.pattern_garment.setCurrentText(self.pattern.garment)
         self.pattern_garment.blockSignals(False)
+        self._fill_pattern_size()
         self._on_pattern_panel(self.pattern.garment or "", self.pattern.selected_panel or "")
         if self.pattern_place.isChecked():  # the body may have moved or changed
             self.viewport.arrange_points = self._arrange_points()
@@ -1435,6 +1477,17 @@ class MainWindow(QMainWindow):
         self.notice(t.tip, 6000)
         self._fill_props()
 
+    def _cloth_key(self, letter: str) -> bool:
+        """A cloth tool's key in the 3D view (keymap viewport.cloth): live in the Cloth workspace or while a
+        cloth tool is on, so the letters stay free everywhere else."""
+        if self.workspace != "Cloth" and not getattr(self, "cloth_tool", None):
+            return False
+        t = next((t for t in CT.CLOTH_TOOLS if t.shortcut == letter), None)
+        if t is None:
+            return False
+        self.set_cloth_tool(t.key)
+        return True
+
     def _cloth_garment(self, name: str):
         return next((g for g in self.engine.scene.garments if g.name == name), None)
 
@@ -1461,9 +1514,22 @@ class MainWindow(QMainWindow):
                 return
             s = g.seams[loc["seam"]]
             fray = float(opts.get("fray", 0.6)) / 100.0
-            self.send("rip_seam", garment=g.name, index=loc["seam"], fray=fray > 0, fray_length=fray or 0.006)
-            self.notice(f"Ripped seam {loc['seam']}: {s.a}:{s.a_edge} and {s.b}:{s.b_edge} were sewn, now apart"
-                        f"{' and frayed' if fray > 0 else ''}. Ctrl+Z sews it again", 6000)  # fmt: skip
+            part = CT.rip_range(g, gm, loc, float(opts.get("length", 0.0)) / 100.0)
+            span = {} if part is None else {"start": part[0], "end": part[1]}
+            self.send("rip_seam", garment=g.name, index=loc["seam"], fray=fray > 0, fray_length=fray or 0.006, **span)
+            what = "were sewn, now apart" if part is None else f"sewn; now open from {part[0]:.0%} to {part[1]:.0%} of it"
+            self.notice(f"Ripped seam {loc['seam']}: {s.a}:{s.a_edge} and {s.b}:{s.b_edge} {what}"
+                        f"{', frayed' if fray > 0 else ''}. Ctrl+Z sews it again", 6000)  # fmt: skip
+        elif key == "cloth_hardware":
+            node = opts.get("node")
+            if not node or node not in self._tool_choices("field_nodes"):
+                self.notice("Hardware: model a piece as a field first (Field nodes), then pick it in Properties")
+                return
+            stiff = float(opts.get("stiffness", 0.0)) or None
+            where = CT.where(loc)
+            self.send("place_hardware", garment=g.name, where=where, node=node, attach=opts.get("attach", "back"),
+                      at=[float(x) for x in hit["point"]], stiffness=stiff)
+            self.notice(f"Put {node} on {g.name} at {where}, pinned to it. Ctrl+Z takes it off", 6000)
         elif key in ("cloth_tack", "cloth_fold"):
             first = getattr(self, "_cloth_first", None)
             if first is None or first[0] != g.name:
@@ -1548,7 +1614,32 @@ class MainWindow(QMainWindow):
             specs = {st.key: P.ParamSpec(st.label, st.unit, st.lo, st.hi, help=st.tip, step=1.0, decimals=1)
                      for st in t.settings}  # fmt: skip
             self._rows(panel, "tool", TOOL_OWNER + t.key, dict(vals), [st.key for st in t.settings], specs)
+        for key, label, source in t.choices:  # named choices: a picker each
+            vals = self.cloth_settings.setdefault(t.key, CT.defaults(t.key))
+            opts = self._tool_choices(source)
+            box = QComboBox()
+            box.setObjectName(f"tool_choice_{key}")
+            box.addItems(opts or ["(none in the scene)"])
+            box.setEnabled(bool(opts))
+            if vals.get(key) in opts:
+                box.setCurrentText(vals[key])
+            elif opts:
+                vals[key] = opts[0]
+            box.currentTextChanged.connect(lambda text, k=key, tk=t.key: self.cloth_settings[tk].__setitem__(k, text))
+            row = QHBoxLayout()
+            name = QLabel(label)
+            name.setObjectName("faint")
+            row.addWidget(name)
+            row.addWidget(box, 1)
+            panel.body_layout.addLayout(row)
         self.params_layout.addWidget(panel)
+
+    def _tool_choices(self, source: str) -> list[str]:
+        if source == "field_nodes":  # as field_to_hardware() lists them, read here without a command
+            nodes = (self.engine.scene.graph or {}).get("nodes", {})
+            return sorted(n for n, d in nodes.items()
+                          if str(d.get("type", "")).startswith("field_") and d.get("type") != "field_to_mesh")
+        return source.split("|")
 
     def _on_pick(self, name: str | None) -> None:
         if name:
@@ -3497,6 +3588,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_cloth = self._on_cloth
         self.viewport.on_cloth_drag = self._on_cloth_drag
         self.viewport.on_cloth_stroke = self._on_cloth_stroke
+        self.viewport.on_cloth_key = self._cloth_key
         self.viewport.on_groom_brush = self._on_groom_brush
         self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:

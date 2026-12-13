@@ -127,6 +127,7 @@ class ViewportControls:
         # on_cloth_drag(hit, points [[x, y, z]...], seconds): Drag released; on_cloth_stroke(hits): a Pinch stroke
         self.on_cloth_drag = None
         self.on_cloth_stroke = None
+        self.on_cloth_key = None  # on_cloth_key("D") -> True when it picked a cloth tool (keymap viewport.cloth)
         self.cloth_drag: tuple | None = None  # (hit, plane normal, [points], [times]) while dragging cloth
         self.cloth_stroke: list | None = None  # hits along a Pinch stroke being drawn
         self.cloth_mark: np.ndarray | None = None  # a two-click tool's first point, until the second click
@@ -710,6 +711,13 @@ class ViewportControls:
             out.append(np.stack([c[:-1], c[1:]], 1).reshape(-1, 3))
         return np.concatenate(out).astype(np.float32)
 
+    def cloth_key(self, e) -> bool:
+        """A plain letter that picks a 3D cloth tool (cloth.tools shortcuts); the window decides when they apply."""
+        if self.on_cloth_key is None or e.modifiers() & ~Qt.KeypadModifier:
+            return False
+        text = e.text().upper()
+        return bool(text) and len(text) == 1 and bool(self.on_cloth_key(text))
+
     def groom_key(self, e) -> bool:
         """The Groom tool's keys (app/keymap.py, viewport.groom): F radius, Shift+F strength, Esc cancels."""
         if self.tool != "groom":
@@ -1143,7 +1151,7 @@ class Viewport(ViewportControls, QWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
             return
-        if self.groom_key(e):
+        if self.groom_key(e) or self.cloth_key(e):
             return
         if e.key() == Qt.Key_F:
             self.frame_all()

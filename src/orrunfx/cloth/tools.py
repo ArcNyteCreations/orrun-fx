@@ -33,42 +33,53 @@ class ClothTool:
     key: str
     label: str
     icon: str
-    shortcut: str  # in the 3D view while a Cloth tool is active ("" = none)
+    shortcut: str  # in the 3D view in the Cloth workspace or while a Cloth tool is on ("" = none; app/keymap.py viewport.cloth)
     kind: str  # click | two_clicks | drag | stroke | action
     tip: str
     settings: tuple[Setting, ...] = ()
     pinned: bool = False  # a favourite: first on the shelf (Stage: first tiles in the drawer)
+    # named choices shown as pickers in Properties beside the number settings: (key, label, source), where source
+    # "field_nodes" is the scene's field models and anything else is a "|"-separated list (its first is the default)
+    choices: tuple[tuple[str, str, str], ...] = ()
 
 
 CLOTH_TOOLS: tuple[ClothTool, ...] = (
     ClothTool("cloth_simulate", "Simulate", "play", "", "action",
               "Simulate the cloth: cook every frame to the end of the range", pinned=True),
-    ClothTool("cloth_drag", "Drag", "empty_arrows", "", "drag",
+    ClothTool("cloth_drag", "Drag", "empty_arrows", "D", "drag",
               "Drag: grab the cloth and pull it; on release the run is simulated again with your pull in it",
               (Setting("stiffness", "Stiffness", 0.0, 0.0, 1.0e5, "N/m", "0 = it follows the mouse firmly; "
                        "lower lets the cloth lag on a spring"),
                Setting("release", "Let go after", 0.0, 0.0, 10.0, "s", "0 = it holds where you let go; else it "
                        "lets go this long after the pull ends")), pinned=True),
-    ClothTool("cloth_pin", "Pin", "pinned", "", "click",
+    ClothTool("cloth_pin", "Pin", "pinned", "P", "click",
               "Pin: click the cloth anywhere to hold that point where it is (Ctrl+Z lets it go)",
               (Setting("stiffness", "Stiffness", 0.0, 0.0, 1.0e5, "N/m", "0 = a hard pin; higher holds it on a spring"),),
               pinned=True),
-    ClothTool("cloth_pinch", "Pinch", "brush_data", "", "stroke",
+    ClothTool("cloth_pinch", "Pinch", "brush_data", "C", "stroke",
               "Pinch: brush across the cloth to gather it into a tuck along the stroke (one stroke, one undo)",
               (Setting("spacing", "Spacing", 2.0, 0.5, 20.0, "cm", "how far apart the caught points are"),
                Setting("stiffness", "Stiffness", 0.0, 0.0, 1.0e5, "N/m", "0 = the usual tack strength"))),
-    ClothTool("cloth_tack", "Tack", "snap_midpoint", "", "two_clicks",
+    ClothTool("cloth_tack", "Tack", "snap_midpoint", "T", "two_clicks",
               "Tack: click two points on the cloth to stitch them together (a cuff turned back, a corner caught up)"),
-    ClothTool("cloth_rip", "Seam Rip", "mod_mask", "", "click",
+    ClothTool("cloth_rip", "Seam Rip", "mod_mask", "U", "click",
               "Seam rip: click a seam to unpick it; the two edges come apart, frayed (Ctrl+Z sews it again)",
-              (Setting("fray", "Fray length", 0.6, 0.0, 5.0, "cm", "loose threads left on the ripped edges; 0 = none"),),
+              (Setting("length", "Rip length", 0.0, 0.0, 200.0, "cm", "0 = the whole seam; else this much of it, "
+                       "centred where you click"),
+               Setting("fray", "Fray length", 0.6, 0.0, 5.0, "cm", "loose threads left on the ripped edges; 0 = none")),
               pinned=True),
-    ClothTool("cloth_fold", "Fold Line", "mod_simpledeform", "", "two_clicks",
+    ClothTool("cloth_fold", "Fold Line", "mod_simpledeform", "K", "two_clicks",
               "Fold line: click two points on one panel; the cloth folds along the line between them",
               (Setting("angle", "Fold angle", 90.0, -180.0, 180.0, "deg",
                        "0 = a plain line; 180 folds it shut; negative folds the other way"),
                Setting("end_angle", "Angle at end", 90.0, -180.0, 180.0, "deg",
                        "the angle at the second point: different from the start for a fold that fades or opens"))),
+    ClothTool("cloth_hardware", "Hardware", "outliner_ob_mesh", "", "click",
+              "Hardware: click the cloth to put a piece modeled as a field there (a buckle, badge or clasp); it is "
+              "pinned to the cloth and rides on it (Ctrl+Z takes it off)",
+              (Setting("stiffness", "Stiffness", 0.0, 0.0, 1.0e5, "N/m", "0 = fixed hard to the cloth"),),
+              choices=(("node", "Field model", "field_nodes"),
+                       ("attach", "Side on cloth", "back|front|top|bottom|left|right|centre"))),
 )  # fmt: skip
 TOOL_KEYS = tuple(t.key for t in CLOTH_TOOLS)
 
@@ -77,8 +88,11 @@ def tool(key: str) -> ClothTool:
     return next(t for t in CLOTH_TOOLS if t.key == key)
 
 
-def defaults(key: str) -> dict[str, float]:
-    return {s.key: s.default for s in tool(key).settings}
+def defaults(key: str) -> dict:
+    t = tool(key)
+    out: dict = {s.key: s.default for s in t.settings}
+    out.update({k: src.split("|")[0] for k, _label, src in t.choices if src != "field_nodes"})
+    return out
 
 
 # -- what a click on the cloth points at ---------------------------------------------------------------
@@ -172,3 +186,25 @@ def drag_points(points: list, seconds: list, fps: float, most: int = 240) -> lis
         t = np.linspace(0.0, 1.0, len(p))
     q = np.linspace(t[0], t[-1], n)
     return [[float(np.interp(x, t, p[:, k])) for k in range(3)] for x in q]
+
+
+def rip_range(g, gm, loc: dict, length: float) -> tuple[float, float] | None:
+    """The stretch of the seam under a click to unpick, as shares (start, end) along the seam's first edge:
+    ``length`` m centred on the click (clipped to the seam); None for the whole seam (length 0)."""
+    if length <= 0 or "seam" not in loc:
+        return None
+    from .pattern import edge_shares
+
+    s = g.seams[loc["seam"]]
+    names = [p.name for p in g.panels]
+    rest = np.asarray(gm.rest, float)
+    pi = names.index(loc["panel"])
+    ids = np.asarray(gm.panel_edges[pi][loc["edge"]])
+    share = float(edge_shares(rest[ids])[min(loc["k"], len(ids) - 1)])
+    if (loc["panel"], loc["edge"]) != (s.a, s.a_edge):  # clicked on the second edge: its share on the first
+        share = 1.0 - share if s.reverse else share
+    ea = np.asarray(gm.panel_edges[names.index(s.a)][s.a_edge])
+    full = float(np.linalg.norm(np.diff(rest[ea], axis=0), axis=1).sum())
+    half = 0.5 * length / max(full, 1e-9)
+    lo, hi = max(0.0, share - half), min(1.0, share + half)
+    return (round(lo, 4), round(hi, 4)) if hi - lo > 1e-4 else None

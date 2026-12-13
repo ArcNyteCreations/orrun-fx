@@ -39,7 +39,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
                 "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
                 "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
-                "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch"),
+                "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware"),
     "hair": ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats"),
     "destruction": ("add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
                     "destruction_sound"),

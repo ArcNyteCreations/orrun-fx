@@ -182,6 +182,9 @@ class Panel:
     layout: tuple[float, float] | None = None
     notches: list[tuple[float, float]] | None = None
     mirror: str = ""
+    # grading (sizes): per size, each outline point's offset [du, dv] from the base size; the outline above is
+    # always the garment's active size (see Garment.sizes), so the cloth never needs to know about sizes
+    grade: dict[str, list[tuple[float, float]]] | None = None
 
 
 @dataclass
@@ -281,6 +284,9 @@ class Garment:
     contact_offset: float = 0.0
     fasteners: list[Fastener] = field(default_factory=list)  # rivets, grommets, studs, spikes
     frays: list[Fray] = field(default_factory=list)  # loose threads where seams were ripped (drawn only)
+    # grading: the garment's sizes, base first ([] = ungraded), and the one its panels are cut in now
+    sizes: list[str] = field(default_factory=list)
+    size: str = ""
 
 
 @dataclass
@@ -863,7 +869,9 @@ def panel_from_dict(d: dict) -> Panel:
     for k in lists[1:]:
         if d.get(k) is not None:
             d[k] = [tuple(r) for r in d[k]]
-    return Panel(**{k: (v if k in lists else _tup(v)) for k, v in d.items()})
+    if d.get("grade") is not None:
+        d["grade"] = {k: [tuple(q) for q in v] for k, v in d["grade"].items()}
+    return Panel(**{k: (v if k in lists or k == "grade" else _tup(v)) for k, v in d.items()})
 
 
 def fastener_from_dict(d: dict) -> Fastener:
