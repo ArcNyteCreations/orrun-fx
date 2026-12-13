@@ -15,15 +15,16 @@ KEEP = 16  # grooms kept in memory
 _GROOMS: OrderedDict[str, tuple] = OrderedDict()
 
 
-def put(key: str, fibres, body=None) -> None:
-    _GROOMS[key] = (fibres, body)
+def put(key: str, fibres, body=None, skin=None) -> None:
+    """``skin``: (points, triangles) the fibres grew on, kept when the Hair Object makes fur (H8)."""
+    _GROOMS[key] = (fibres, body, skin)
     _GROOMS.move_to_end(key)
     while len(_GROOMS) > KEEP:
         _GROOMS.popitem(last=False)
 
 
 def get(key: str):
-    """(fibres: Strands, body: SdfGrid | None), or None when no cook made this groom in this session."""
+    """(fibres: Strands, body: SdfGrid | None, skin: (points, tris) | None), or None when no cook made this groom in this session."""
     got = _GROOMS.get(key)
     if got is not None:
         _GROOMS.move_to_end(key)
