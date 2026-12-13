@@ -58,6 +58,7 @@ Recover Auto Save opens any of them.
 | Themes | Theme | `theme.preset` | orrun_dark | orrun_dark, high_contrast | live |
 | Themes | Custom Colours | `theme.colours` | {} |  | live |
 | Viewport | Anti-Aliasing Samples | `viewport.msaa` | 8 | 0, 2, 4, 8, 16 | live |
+| Viewport | Supersampling | `viewport.supersample` | True |  | live |
 | Viewport | Shadow Resolution | `viewport.shadow_size` | 4096 | 1024, 2048, 4096, 8192 | live |
 | Viewport | Vertical Sync | `viewport.vsync` | True |  | next start |
 | Viewport | Shading at Start | `viewport.start_shading` | last | last, solid, lit, debug | live |

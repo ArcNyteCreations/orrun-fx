@@ -137,6 +137,7 @@ class Link:
             "interface.animate_panels": self._animate_panels, "interface.start_screen": lambda v: None,  # read at start
             "interface.error_seconds": self._error_seconds,
             "viewport.msaa": lambda v: self._film(msaa=v), "viewport.shadow_size": lambda v: self._film(shadow=v),
+            "viewport.supersample": self._supersample,
             "viewport.vsync": lambda v: None,  # before_app: needs a new GL context
             "viewport.start_shading": self._start_shading, "viewport.fov": self._fov,
             "viewport.grid": lambda v: window.viewport.set_display("grid", v),
@@ -248,6 +249,12 @@ class Link:
         set_q = getattr(self.w.viewport, "set_film_quality", None)
         if set_q is not None:  # the software viewport has neither
             set_q(msaa=msaa, shadow=shadow)
+
+    def _supersample(self, on: bool) -> None:
+        from .gl_film import LOOK
+
+        LOOK["supersample"] = bool(on)  # read each frame (FilmPipeline.render_scale)
+        self.w.viewport.update()
 
     def _start_shading(self, mode: str) -> None:
         if mode != "last" and self._starting:

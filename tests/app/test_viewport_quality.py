@@ -86,8 +86,14 @@ def test_gl_lit_edges_are_antialiased_and_shader_check_draws(app, monkeypatch):
         pytest.skip("no OpenGL 3.3 context on this platform")
 
     shots = {}
-    for msaa, size in (("0", (420, 300)), ("8", (420, 300)), ("ref", (840, 600))):
-        monkeypatch.setenv("ORRUNFX_MSAA", "8" if msaa == "ref" else msaa)
+    for msaa, size in (
+        ("0", (420, 300)),
+        ("8", (420, 300)),
+        ("ss", (420, 300)),
+        ("ref", (840, 600)),
+    ):
+        monkeypatch.setenv("ORRUNFX_MSAA", msaa if msaa in ("0", "8") else "8")
+        monkeypatch.setenv("ORRUNFX_SUPERSAMPLE", "1" if msaa == "ss" else "0")
         vp = GLViewport()
         vp.resize(*size)
         vp.show()
@@ -115,10 +121,11 @@ def test_gl_lit_edges_are_antialiased_and_shader_check_draws(app, monkeypatch):
     ref = ref.reshape(300, 2, 420, 2, 3).mean((1, 3))
     gy, gx = np.gradient(ref.sum(-1))
     edges = np.hypot(gx, gy) > 40
-    err = {k: np.abs(shots[k][0] - ref)[edges].mean() for k in ("0", "8")}
+    err = {k: np.abs(shots[k][0] - ref)[edges].mean() for k in ("0", "8", "ss")}
     assert edges.sum() > 100
     print("edge error vs 2x reference", err)
     assert err["8"] < err["0"] * 0.85, err
+    assert err["ss"] < err["8"], err  # supersampling on top smooths further
 
 
 def test_window_shader_check_action_and_search(app):
@@ -132,3 +139,13 @@ def test_window_shader_check_action_and_search(app):
     w.act_shader_check.setChecked(False)
     assert not w.viewport.shader_check
     w.close()
+
+
+def test_two_sided_shading_mirrors_instead_of_flipping():
+    """A hard `N = -N` where the smooth normal turns away from the eye draws a stair-stepped line
+    inside triangles that no MSAA can smooth (the "tearing" Tora saw where cloth meets a body)."""
+    from orrunfx.app import gl_film, gl_viewport
+
+    for src in (gl_film.LIT_FS, gl_viewport._MESH_FS):
+        assert "N = -N" not in src
+        assert "dFdx(wpos)" in src

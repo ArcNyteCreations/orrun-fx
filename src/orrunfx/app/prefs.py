@@ -143,6 +143,7 @@ SETTINGS: tuple[Setting, ...] = (
     S("theme.colours", "themes", "map", {}),  # token -> #rrggbb, over the preset
     # -- viewport ----------------------------------------------------------------------------------------------
     S("viewport.msaa", "viewport", "choice", 8, choices=(0, 2, 4, 8, 16), group="quality"),
+    S("viewport.supersample", "viewport", "bool", True, group="quality"),
     S("viewport.shadow_size", "viewport", "choice", 4096, choices=(1024, 2048, 4096, 8192), group="quality"),
     S("viewport.vsync", "viewport", "bool", True, restart=True, group="quality"),
     S("viewport.start_shading", "viewport", "choice", "last", choices=("last", "solid", "lit", "debug"),

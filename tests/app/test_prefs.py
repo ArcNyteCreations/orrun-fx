@@ -210,6 +210,14 @@ def test_settings_apply_live(app):
         assert abs(w.viewport.camera.fov - 1.0472) < 1e-3
         p.set("viewport.grid", False)
         assert w.viewport.show_grid is False
+        from orrunfx.app.gl_film import LOOK
+
+        p.set("viewport.supersample", False)
+        p.set("viewport.msaa", 4)
+        p.set("viewport.shadow_size", 2048)
+        assert (LOOK["supersample"], LOOK["msaa"], LOOK["shadow_size"]) == (False, 4, 2048) or \
+            not hasattr(w.viewport, "set_film_quality")
+        p.reset_all("viewport")
         p.set("viewport.solid_light", "matcap")
         p.set("viewport.matcap", "Chrome")
         assert w.viewport.shading == "solid" and w.viewport.matcap == "Chrome"

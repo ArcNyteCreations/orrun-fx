@@ -105,6 +105,25 @@ Skin colour comes from what is in skin, not from a picked colour and radius.
   path. A walk inside a splat shell ignored surfels closer than 0.1 mm and leaked through, which cost
   splat skin 30% of its blue; walk rays now see every crossing.
 
+## What N2 adds: a low-discrepancy sampler
+
+Camera jitter, the hero wavelength, every bounce's light choice and light point, and every bounce's
+diffuse direction now come from Owen-scrambled Sobol sequences (Burley, "Practical Hash-based Owen
+Scrambling", JCGT 2020), each pixel and each use hashed to its own sequence, like Cycles' default
+sampler. Subsurface walks and Russian roulette stay on the plain random stream. CPU, 64x64, error
+against a 4096-sample reference: the Cornell box has 3.1x less error at 4 samples and 1.35x at 64; the
+splat-and-mesh room 1.3x at 4 and 1.9x at 64; the skin scene is unchanged, because its noise lives in
+the subsurface walk.
+
+N2b adds a light tree for scenes with more than 64 emitters (Conty Estevez and Kulla 2018, as in Cycles):
+a binary tree over the emissive triangles, split at the power-weighted median, whose nodes carry bounds
+and power. Next-event estimation walks it, picking each child by power over squared distance times the
+best cosine the shading point can see over the child's bounding sphere; MIS gets the same probability by
+walking back up from the light's leaf. Up to 64 emitters, every light is still weighed exactly. New bench
+scene `town` (B8): a night street with 400 lamps among houses and a splat bush. CPU, 80x48: 2.7x less
+error than picking by power at 4 samples, 3.4x at 16, 3.6x at 64 (about 20% more time per sample),
+unbiased to 0.1%.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes

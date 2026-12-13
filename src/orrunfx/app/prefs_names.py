@@ -35,7 +35,7 @@ NAMES: dict[str, str] = {
     # viewport
     "viewport.msaa": "Anti-Aliasing Samples", "viewport.msaa.0": "Off", "viewport.msaa.2": "2×",
     "viewport.msaa.4": "4×", "viewport.msaa.8": "8×", "viewport.msaa.16": "16×",
-    "viewport.shadow_size": "Shadow Resolution", "viewport.shadow_size.1024": "1024 px",
+    "viewport.supersample": "Supersampling", "viewport.shadow_size": "Shadow Resolution", "viewport.shadow_size.1024": "1024 px",
     "viewport.shadow_size.2048": "2048 px", "viewport.shadow_size.4096": "4096 px",
     "viewport.shadow_size.8192": "8192 px",
     "viewport.vsync": "Vertical Sync", "viewport.start_shading": "Shading at Start",
@@ -83,6 +83,7 @@ TIPS: dict[str, str] = {
     "theme.preset": "The colour set the whole app wears",
     "theme.colours": "Your own colours over the theme, one per design token",
     "viewport.msaa": "Smooth mesh edges in Lit shading (capped by the GPU; more costs GPU memory)",
+    "viewport.supersample": "Render small views at twice the size and average down (Lit, real GPUs)",
     "viewport.shadow_size": "Sharper shadows in Lit shading at a higher GPU memory cost",
     "viewport.vsync": "Show whole frames only, never a torn one (may cap the frame rate at the screen's)",
     "viewport.start_shading": "The viewport shading the app opens with",
