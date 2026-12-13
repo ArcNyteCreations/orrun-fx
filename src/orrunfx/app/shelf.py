@@ -178,6 +178,10 @@ class Shelf(QFrame):
         self.close_btn.clicked.connect(self.hideRequested.emit)
         top.addWidget(self.close_btn)
         lay.addLayout(top)
+        self._top = top
+        self._tab_row = QHBoxLayout()  # the tabs move here, under the grip, when the gap is too narrow for one row
+        self._tab_row.setContentsMargins(4, 0, 2, 0)
+        lay.addLayout(self._tab_row)
         self.pages: dict[str, QWidget] = {}
         self.buttons: dict[str, _ToolButton] = {}
         self.setAcceptDrops(True)
@@ -235,19 +239,35 @@ class Shelf(QFrame):
         """Narrow tabs (less padding, a point smaller) when the tab row would not fit ``px``: wider system fonts
         (Windows) otherwise push "Fields" behind scroll arrows."""
         tabs = self.tabs
-        if tabs.property("compact"):
-            tabs.setProperty("compact", False)
-            tabs.style().unpolish(tabs)
-            tabs.style().polish(tabs)
+
+        def compact(on: bool) -> None:
+            if bool(tabs.property("compact")) != on:
+                tabs.setProperty("compact", on)
+                tabs.style().unpolish(tabs)
+                tabs.style().polish(tabs)
+                tabs.updateGeometry()
+
+        def own_row(on: bool) -> None:
+            if (self._tab_row.indexOf(tabs) >= 0) != on:
+                (self._top if on else self._tab_row).removeWidget(tabs)
+                if on:
+                    self._tab_row.addWidget(tabs)
+                    self._tab_row.addStretch(1)
+                else:
+                    while self._tab_row.count():
+                        self._tab_row.takeAt(0)
+                    self._top.insertWidget(1, tabs)
+
+        compact(False)
+        own_row(False)
         if px is None:
             return
         others = self.grip.sizeHint().width() + self.float_btn.sizeHint().width() + \
             self.close_btn.sizeHint().width() + 6 + 3 * 2 + 12  # margins, spacing, the plate's edge
         if tabs.sizeHint().width() + others > px:
-            tabs.setProperty("compact", True)
-            tabs.style().unpolish(tabs)
-            tabs.style().polish(tabs)
-            tabs.updateGeometry()
+            compact(True)
+        if tabs.sizeHint().width() + others > px:  # still too wide (wider system fonts): tabs on their own row
+            own_row(True)
 
     def _lay_out(self, tab: str, keys: list[str]) -> None:
         g = self.pages[tab].layout()
