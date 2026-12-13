@@ -82,6 +82,10 @@ TOKENS = {
     "handle.box": "#ffbe33",
     "handle.center": "#e6e6e6",
     "handle.hot": "#ffffff",
+    # control rig (A6): how much room a joint has left; shape says it too (thick ring, solid box at the limit)
+    "rig.room": "#8c9bab",  # steel: plenty of room
+    "rig.near": "#f5a82e",  # amber: nearing what the body can do
+    "rig.limit": "#f0503f",  # red: at the limit
     # timeline (space_action)
     "tl.playhead": "#4772b3",  # .playhead
     "tl.marker": "#ffffff",  # .time_marker_selected
@@ -197,6 +201,8 @@ CONTRAST_PAIRS = [
     ("border.focus", "bg.input", 3.0), ("accent", "bg.app", 3.0),
     ("text.link", "bg.card", 4.5), ("text.link", "bg.panel", 4.5), ("text", "bg.hover", 4.5),
     ("axis.x", "bg.tab.active", 4.5), ("axis.y", "bg.tab.active", 4.5), ("axis.z", "bg.tab.active", 4.5),
+    ("rig.room", "bg.app", 3.0), ("rig.near", "bg.app", 3.0), ("rig.limit", "bg.app", 3.0),
+    ("rig.room", "bg.panel", 3.0), ("rig.near", "bg.panel", 3.0), ("rig.limit", "bg.panel", 3.0),
     ("flag.display", "node.body", 3.0), ("flag.template", "node.body", 3.0), ("state.warning", "node.body", 3.0),
 ]  # fmt: skip
 

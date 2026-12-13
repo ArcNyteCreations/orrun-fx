@@ -55,6 +55,7 @@ from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..gas.presets import PYRO_PRESETS
 from . import matcap as MC
+from . import rig_lens
 from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
@@ -66,6 +67,7 @@ from .node_editor import NodeView
 from .palette import CommandPalette, Entry
 from .pattern_editor import TOOLS as PATTERN_TOOLS
 from .pattern_editor import PatternEditor
+from .rig_controls import RigControls
 from .spreadsheet import Spreadsheet
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from .stage.window import VERBS as STAGE_VERBS
@@ -158,6 +160,7 @@ PANELS = {
                   ("Glue", ("glue", "strength", "anchored")), ("Debris", ("debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
+    "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (rig_lens)
     "metal_sheet": (("Transform", ("position", "size", "rotation")),
                     ("Metal", ("material", "thickness", "resolution", "velocity")),
                     ("Welds", ("welded", "weld_strength")), ("Sound", ("sound_material",))),
@@ -341,6 +344,7 @@ class MainWindow(QMainWindow):
         self._frame_after: str | None = None  # an added object to bring into view once it lands
         self._warm = False  # no solver built yet this session (the first one compiles its kernels)
         self.selected: str | None = None
+        self.rig = RigControls(self)  # the Pose tool: controls on the selected character's body
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
         self.scene_path: str | None = None  # the file Ctrl+S saves to (None until opened or saved)
@@ -3595,6 +3599,8 @@ class MainWindow(QMainWindow):
             "cancel": self.cancel_cook, "solid": lambda: self.set_shading("solid"),
             "lit": lambda: self.set_shading("lit"), "debug": lambda: self.set_shading("debug"),
             "frame": self.frame_all,
+            "pose": lambda: self.rig.set_on(not self.rig.on), "key_pose": self.rig.key,
+            "rest_pose": self.rig.reset, "mirror_pose": self.rig.mirror,
             **{k: (lambda k=k: self.set_cloth_tool(k)) for k in CT.TOOL_KEYS},
         })  # fmt: skip
         self.shelf.hideRequested.connect(lambda: self.set_shelf_visible(False))
@@ -3914,6 +3920,7 @@ class MainWindow(QMainWindow):
             self._rows(panel, kind, name, obj, keys)
             panel.body.setEnabled(maker == name)
             self.params_layout.addWidget(panel)
+        rig_lens.fill(self, name, obj)  # Pose section for a character
         live = PropPanel("Live")
         self.live_label = QLabel("–")
         self.live_label.setObjectName("mono")
@@ -4103,7 +4110,8 @@ class MainWindow(QMainWindow):
         # while this runs, so never read self.engine.scene twice here
         scene = self.engine.scene
         graph = scene.graph
-        node = self.handle_target(graph) if self.handles_on else None
+        rig = self.rig.gizmos()  # Pose tool on a selected character: its controls replace node handles
+        node = self.handle_target(graph) if self.handles_on and not rig else None
         gizmos, names, active, t = [], [], None, None
         if node is not None:
             t = graph["nodes"][node]["type"]
@@ -4116,8 +4124,9 @@ class MainWindow(QMainWindow):
                     gizmos = [HV.Gizmo(node, t, H.describe(H.spec(t, active), p))]
                 except (G.GraphError, H.HandleError, KeyError, ValueError) as e:
                     self._log("error", f"handles: {e}", {})
+        gizmos = rig or gizmos
         if not (self._handle_dragging() and gizmos and self.viewport.handles
-                and self.viewport.handles[0].node == node):
+                and self.viewport.handles[0].node in (node, self.rig.name)):
             self.viewport.handles = gizmos
         lay = self.handle_bar.layout()
         if [b.text() for b in self.handle_buttons] != [n.capitalize() for n in names]:
@@ -4146,6 +4155,8 @@ class MainWindow(QMainWindow):
         """A handle drag: preview the new values while the mouse moves, one undoable edit on release."""
         from ..core import handles as H
 
+        if getattr(gizmo, "rig", False):
+            return self.rig.on_drag(gizmo, part, args, final)
         frame = float(self.slider.value())
         nodes = self.engine.scene.graph["nodes"]
         if gizmo.node not in nodes:
@@ -4185,6 +4196,8 @@ class MainWindow(QMainWindow):
 
     def _cancel_handle(self, gizmo) -> None:
         """Esc or right-click during a handle drag: drop the preview, change nothing."""
+        if getattr(gizmo, "rig", False):
+            self.rig.cancel()
         self._preview_pending, self._handle_values = None, None
         self.viewport.ghost = None
         self.status_left.setText("Handle drag cancelled")

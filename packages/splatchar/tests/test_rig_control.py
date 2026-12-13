@@ -133,3 +133,13 @@ def test_rig_commands_on_a_package(tmp_path, biped):
         assert np.allclose(euler_xyz(e), R, atol=1e-5)
     reach = COMMANDS["rig_reach"](path, json.dumps(out["pose"]))
     assert set(reach["lowerarm.L"]) == {"margin", "colour", "why"}
+
+
+def test_scene_key_euler_round_trip(biped):
+    _, lim = biped
+    rng = np.random.default_rng(3)
+    q = np.zeros(lim.D)
+    for k in range(lim.D):
+        q[k] = rng.uniform(lim.range_lo[k], lim.range_hi[k]) * 0.8
+    back = C.dofs_of(lim, C.euler_of(lim, q))
+    assert np.abs(back - q).max() < 1e-4
