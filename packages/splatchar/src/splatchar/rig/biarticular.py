@@ -37,6 +37,7 @@ THIN = 0.4  # radius as a share of the middle bone's (slimmer than the one-joint
 ARM_MIN = 0.001  # metres of lever about the lower joint, everywhere in its range (as the A1 gate)
 COUPLE = 0.75  # full stretch this far (in angle) from rest to the corner that stretches it most
 TENDON_MAX = 0.92  # share of the length that may be visible tendon (hamstrings are mostly tendon)
+COMPLEX = 0.05  # metres: joints closer than this are one joint complex
 STIFF_MAX = 0.98  # with pennate fibres, the share that may not stretch (calf fibres ~5 cm of ~45)
 
 
@@ -226,7 +227,8 @@ def fit_two_joint_for(ch, lim=None) -> list[str]:
     """For a character whose muscles were drawn, not grown (the full human): every muscle that
     crosses exactly two moving limb joints, one beyond the other (a hamstring over hip and knee,
     the calf over knee and ankle), gets the tendon and fibre shares that make it couple them by
-    the same rule as ``grow_biarticular``: full stretch ``COUPLE`` of the way to the corner that
+    the same rule as ``grow_biarticular`` (through ``fibre_fraction`` only, so its drawn shape is
+    kept): full stretch ``COUPLE`` of the way to the corner that
     stretches it most, each joint keeping its whole range while the other rests where it rests
     mid-range. Only ever tightens a muscle. Changes ``ch.muscles`` in place; returns the names."""
     from .body_build import _sided
@@ -252,6 +254,10 @@ def fit_two_joint_for(ch, lim=None) -> list[str]:
         # ankle's two joints under a calf)
         up, low = span[0], span[1]
         if up not in lim._anc[low] or any(low not in lim._anc[j] for j in span[2:]):
+            continue
+        # two joints with no bone between them are one joint complex (the ankle's talocrural and
+        # subtalar joints under the soleus): nothing to couple
+        if np.linalg.norm(sk.bind[low, :3, 3] - sk.bind[up, :3, 3]) < COMPLEX:
             continue
         kp, kj = first[up], first[low]
         lo_p, hi_p, lo_j, hi_j = lim.range_lo[kp], lim.range_hi[kp], lim.range_lo[kj], lim.range_hi[kj]
@@ -279,8 +285,7 @@ def fit_two_joint_for(ch, lim=None) -> list[str]:
         now = 1.0 - (m.fibre_fraction if m.fibre_fraction is not None else 1.0 - m.tendon_fraction)
         if stiff <= now + 1e-6:
             continue
-        tf = min(stiff, TENDON_MAX)
-        m.tendon_fraction = tf
-        m.fibre_fraction = None if stiff <= tf else 1.0 - stiff
+        # a drawn muscle keeps its drawn shape (tendon share): only its fibre reach changes
+        m.fibre_fraction = max(min(1.0 - stiff, 1.0 - m.tendon_fraction), 0.01)
         out.append(m.name)
     return out

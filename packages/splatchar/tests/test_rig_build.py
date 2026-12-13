@@ -156,8 +156,9 @@ def human():
     from splatchar.rig.biarticular import fit_two_joint_for
 
     ch = zanatomy_body()
-    ch.ligaments = grow_ligaments_for(ch)
-    fitted = fit_two_joint_for(ch)
+    assert ch.ligaments, "the full body grows its ligaments"
+    fitted = [m.name for m in ch.muscles if m.fibre_fraction is not None]
+    assert fit_two_joint_for(ch) == []  # already fitted, and fitting again changes nothing
     return ch, fitted, JointLimits(ch)
 
 
@@ -180,6 +181,10 @@ def test_human_hamstrings_couple_hip_and_knee(human):
     bent = lim.sweep("l_upleg", "flexion", {"l_lowleg": {"flexion": 90.0}})
     assert bent["max"] >= straight["max"] + 20.0, (straight, bent)
     assert straight["max_cause"].startswith("muscle:"), straight
+    # the calf (over knee and ankle) couples them; the soleus (over the ankle's two joints) does not
+    ankle = lim.sweep("l_talocrural", "dorsiflexion")
+    assert ankle["max_cause"].startswith("muscle:") and "soleus" not in ankle["max_cause"], ankle
+    assert "soleus__s1.L" not in _fitted
 
 
 def test_human_joint_surfaces_and_spine_do_not_grind(human):
