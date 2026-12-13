@@ -183,9 +183,9 @@ class Recipe:
         """Unit outward normals by central differences (tetrahedral, 4 evaluations)."""
         p = np.asarray(p, np.float64)
         k = np.array([[1, -1, -1], [-1, -1, 1], [-1, 1, -1], [1, 1, 1]], np.float64)
-        g = np.zeros_like(p)
-        for kk in k:
-            g += kk * self.distance(p + eps * kk)[:, None]
+        # one evaluation of all four probes: copies, lattices and booleans pay their per-call setup once
+        d = self.distance((p[None] + eps * k[:, None]).reshape(-1, 3)).reshape(4, len(p))
+        g = np.einsum("kn,kj->nj", d, k)
         g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-18)
         return self._smooth_cage_normals(p, g)
 
@@ -376,7 +376,7 @@ class Recipe:
         """Copies of the child at each instance (position, uniform scale, rotation).
 
         Each copy is evaluated only on points within ``reach`` of it (its bounding sphere plus one radius). The
-        (point, copy) pairs are found with a grid of cells two reaches wide, then every pair is moved into its
+        (point, copy) pairs are found with a grid of cells one reach wide, then every pair is moved into its
         copy's frame and the child is evaluated once for all of them, so thousands of copies cost one evaluation
         of the child. A point no copy reaches gets a lower bound on the distance (never an overestimate)."""
         N = len(p)
@@ -433,7 +433,7 @@ class Recipe:
         return tuple(out)
 
     def _scatter_grid(self, n: dict) -> dict:
-        """Per scatter node, made once: each copy's frame and bounding sphere, and a grid of cells two reaches
+        """Per scatter node, made once: each copy's frame and bounding sphere, and a grid of cells one reach
         wide (over the copies, one cell of padding) listing the copies that reach each cell and a lower bound
         on the distance from the cell to any copy."""
         ck = ("scatter", id(n["instances"]), n["child"])
@@ -447,12 +447,21 @@ class Recipe:
         cen, rad = _instance_spheres(clo, chi, n["instances"])
         margin = float(rad.max()) + 1e-6  # exact within one copy radius of each copy (the meshing band)
         reach = rad + margin
-        size = 2.0 * float(reach.max())
+        # cells one reach wide: a point's candidates are the copies listed in its cell, so smaller cells
+        # list fewer copies that are then rejected by the exact reach test (27 r^3 of candidates per point
+        # instead of 64 r^3 with cells two reaches wide); a copy then spans at most 3 cells per axis
+        size = float(reach.max())
         origin = cen.min(0) - 2.0 * size
+
+        def _span_offsets(size):
+            k = int(np.ceil(2.0 * float(reach.max()) / size)) + 1
+            r = np.arange(k)
+            return np.stack(np.meshgrid(r, r, r, indexing="ij"), -1).reshape(-1, 3).astype(np.int64)
+
         lo_c = np.floor((cen - reach[:, None] - origin) / size).astype(np.int64)
         hi_c = np.floor((cen + reach[:, None] - origin) / size).astype(np.int64)
-        offs = np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)], np.int64)
-        cells = lo_c[:, None, :] + offs[None]  # (m, 8, 3): cells are two reaches wide, so at most 8
+        offs = _span_offsets(size)
+        cells = lo_c[:, None, :] + offs[None]  # (m, 27, 3): every cell a copy's reach can touch
         valid = np.all(cells <= hi_c[:, None, :], axis=2)
         cmin = lo_c.min(0) - 1
         span = hi_c.max(0) + 2 - cmin
@@ -465,7 +474,7 @@ class Recipe:
             cmin = lo_c.min(0) - 1
             span = hi_c.max(0) + 2 - cmin
             ncell = int(np.prod(span))
-            # a copy can now be listed in up to 8 cells still (cells only grew)
+            offs = _span_offsets(size)  # cells grew, so a copy spans fewer of them
             cells = lo_c[:, None, :] + offs[None]
             valid = np.all(cells <= hi_c[:, None, :], axis=2)
         c = cells[valid] - cmin

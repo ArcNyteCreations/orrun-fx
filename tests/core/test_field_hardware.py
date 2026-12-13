@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from test_field_f3 import _sword
 
 from orrunfx.core.commands import CommandError, Engine
-from test_field_f3 import _sword
 
 
 def _plate(e: Engine) -> None:

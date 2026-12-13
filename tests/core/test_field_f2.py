@@ -283,6 +283,7 @@ def _gate_pod(e: Engine, res: int = 256):
     e.connect("pod", "field", "m", "field")
 
 
+@pytest.mark.serial  # a speed gate: it needs the machine to itself
 def test_gate_pod_with_panel_lines_lattice_and_200_greebles():
     """F2 gate: cooks and meshes under 10 s at 256 cells (a speed limit: strict on the nightly machine)."""
     e = Engine()
