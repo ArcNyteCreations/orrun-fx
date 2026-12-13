@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 
 import numpy as np
 import pytest
@@ -95,7 +96,8 @@ def test_many_buckets_from_a_spilled_source(tmp_path, monkeypatch):
     import gc
 
     gc.collect()
-    assert not folder.exists()  # the scratch folder goes with the result
+    if os.name == "posix":  # Windows can't remove a folder with maps still open: the sweep takes it later
+        assert not folder.exists()  # the scratch folder goes with the result
 
 
 def test_no_hair_and_only_hair(tmp_path):

@@ -248,6 +248,10 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                               help="on: pieces resting on the ground are glued to it"),
         "sound_material": ParamSpec("Sound material", choices=SOUND_MATERIALS,
                                     help="What the pieces sound like; auto takes the material's"),
+        "inside": ParamSpec("Inside", text=True, max_len=4096,
+                            help="Rings or layers inside it (JSON: kind rings or layers, origin, axis, spacing in "
+                                 "metres, in its own frame): broken faces show them, and wood rings guide its "
+                                 "cracks. Field Inside nodes fill it in"),
     },
     "settings": {
         "fps": ParamSpec("Frame rate", "fps", 1.0, 1000.0, 12.0, 120.0, 1.0, 2),

@@ -276,6 +276,36 @@ tests/core/test_field_collider.py).
 - Not yet: rigid bodies against fields (the Newton solver needs an SDF shape: next), ZOZO cloth, welds from the
   simulation's own contacts, field moulds that warm up (their temperature is fixed).
 
+**FS5 (built): inner structure** (`fields/inside.py`, node **Field Inside**, tests/core/test_field_inside.py,
+tests/destruction/test_rebar_hang.py).
+- **Patterns** (`rings`, `layers`) ride on the part's tag (wire Field Inside after a Field Material): a number
+  that grows by one per ring (distance from the pith line / ring width) or layer (distance along the bedding
+  normal / thickness). The spec is kept in the frame of the node's input, so a Field Transform after it moves
+  the rings with the log. Field to Mesh gives every point an `inside` value: faces a cut made belong to the
+  cutter's shape, but their points lie in the part, so a saw cut shows the log's rings. Field to Physical puts
+  the pattern on the Breakable (`inside`, JSON in its own frame); its broken faces carry the value per point in
+  the viewport (Solid: pale wood with darker latewood bands at the end of every ring) and in USD
+  (`primvars:inside`, vertex), so a renderer's inside shader can draw rings.
+- **Rings guide cracks.** Wood with rings is cut on a polar seed grid round the pith: neighbours in a band are
+  split by planes through the pith (radial checks), neighbouring bands by planes that fall on whole rings
+  (ring shakes), slices along the pith snap it across. Glue on a radial split holds 0.8 of the cross-grain
+  strength, on a ring boundary 0.6 (look calibration, not measured).
+- **Structure** is real geometry in the recipe. `ribs`: the part minus (the part shrunk by the wall, minus a
+  row of rib slabs along the axis), the part's tag moved up so it owns the ribs; spacing 0 = a hollow chamber.
+  `rebar`: bars on a grid across the part at the given spacing, each kept under its concrete cover over its
+  whole length (a round column drops its corner bars), cast in (the part minus the bars, then the bars), each
+  bar its own steel part. `core`: one bar of its own material along the middle, flush with the ends, so a cut
+  cable end shows the core. Field to Physical meshes bars as exact prisms (however thin) and joins each to the
+  concrete with a `fixed` joint whose strength is the fib Model Code 2010 bond of ribbed bars (2.5 sqrt(f_ck):
+  13.7 MPa for C30) over the bar's surface, with a bond point every half piece, so every piece a bar runs through
+  hangs on it.
+- Gates: a log broken in two shows every ring on its split faces, each ring line within one cell of the ring
+  field; a 1.2 m beam with four 16 mm bars cast into walls, its concrete glue broken, keeps 96% of its mass in
+  place after a second (0% with no bond); a hull cut open shows 9 ribs, each within one cell of its place.
+- Not yet: field meshes in the viewport do not draw the `inside` stripes (broken pieces do), layers do not
+  change how stone breaks beyond its bedding grain, stirrups and bent bars, bars that bend or yield (they are
+  rigid bodies), melting through a core.
+
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
   node's recipe compiles to the flat stack program of `splatchar.model.gpu` (push a shape, combine the top two,

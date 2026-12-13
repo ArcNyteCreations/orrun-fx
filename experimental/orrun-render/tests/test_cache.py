@@ -178,5 +178,25 @@ def test_splat_sphere_is_lit_where_the_camera_sees_it():
         img = r.render(128, seed=5)
         out[vw] = img[m].sum(0) / ref[m].sum(0)
     assert out[False][1] > 1.12  # green, the old bias
-    assert np.all(np.abs(out[True] - 1) < 0.15)
-    assert abs(out[True][1] - 1) < 0.06 and abs(out[True][2] - 1) < 0.06
+    assert np.all(np.abs(out[True] - 1) < 0.06)  # N10: red was -12% (no normal past a splat, below)
+
+
+def test_light_between_splat_layers_reaches_the_cache():
+    """N10: cache update paths that go on past a splat (young entries, the gaps between the overlapping
+    discs of a splat sphere) had no normal there (trace() gives one for triangles only), so they found no
+    light. A lone bright splat sphere under a lamp gets ~20% of its light from bounces between its own
+    discs (more for brighter albedo: the hybrid sphere's red read 12% low); the cache read it 21% dark."""
+    from orrunrender.scene import Camera, Scene, quad
+
+    s = Scene(camera=Camera(position=(0.0, -3.6, 1.1), target=(0.0, 0.0, 0.7), fov_deg=45, width=64, height=36),
+              max_bounces=8)
+    light = s.add_material((0.0, 0.0, 0.0), emission=(12.0, 11.0, 9.0))
+    s.add_mesh("light", *quad((-0.4, -0.6, 2.4), (0, 0.8, 0), (0.8, 0, 0)), light)
+    s.add_gaussians(S.sphere_surfels((-0.45, 0.0, 0.45), 0.42, 2500, (0.8, 0.8, 0.8)))
+    ref = Renderer(s, device=DEV).render(256, seed=99)
+    m = _sphere_mask(s, (-0.45, 0.0, 0.45), 0.42)
+    r = Renderer(s, device=DEV, cache=True)
+    for _ in range(40):
+        r.update_cache()
+    img = r.render(64, seed=5)
+    assert abs(float(img[m].sum() / ref[m].sum()) - 1) < 0.05  # was 0.79

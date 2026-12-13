@@ -84,7 +84,9 @@ class Breakable:
     ``impact`` (a world point) if given. ``detail`` roughens the broken faces (share of a piece's size).
     Neighbouring pieces are glued (``glue``) with the material's strength times ``strength``; the glue
     breaks where the forces in the shot exceed it. ``anchored`` glues the pieces resting on the ground
-    or the tank floor to it.
+    or the tank floor to it. ``inside`` (JSON, in metres in its own turned frame) is a pattern inside the solid that its
+    broken faces show: wood rings round a pith or stone layers (fields/inside.py, FS5); wood rings also guide
+    where it cracks.
     """
 
     name: str
@@ -114,6 +116,7 @@ class Breakable:
     anchored: bool = True
     solver: str = "rigid"
     sound_material: str = "auto"
+    inside: str = ""  # rings or layers (JSON): {"kind", "origin", "axis", "spacing"}
 
 
 @dataclass
@@ -515,6 +518,7 @@ class HairObject:
     barely moves); ``wind`` is still air's uniform velocity on top of any gas. ``hold`` 0..1 keeps the groom,
     ``stiffness`` scales Young's modulus, ``substeps`` per frame. ``hair_friction``/``hair_volume``/
     ``hair_squash`` are hair touching hair (H7a). ``represents``: real hairs per guide (H7c-2).
+    ``fur``: film-density fibres made from the simulated guides every frame (H8), shown in the viewport.
     """
 
     name: str
@@ -529,6 +533,7 @@ class HairObject:
     hair_squash: float = 0.25
     represents: float = 1.0  # real hairs per simulated guide: scales what the hair pushes on other solvers
     dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, fluid -> hair "field")
+    fur: int = 0  # render fibres made from the guides each frame for the viewport and renders (H8); 0 = guides only
     groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
     solver: str = "hair"
 

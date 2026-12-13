@@ -93,3 +93,8 @@ def test_undo_words_never_show_code_keys():
 
     assert plain_step("set light.half_extents") == "light: half extents"
     assert plain_step("move box1") == "move box1"
+    assert plain_step("agent: set box1.mass") == "agent · box1: mass"  # an agent's step keeps who did it
+    assert plain_step("set rig1.keys (per joint)") == "rig1: keys (per joint)"
+    assert "_" not in plain_step("unkey box1.half_extents.x @ 12") and plain_step(
+        "unkey box1.half_extents.x @ 12").endswith("x at frame 12")
+    assert plain_step("load shot.orrun") == "load shot.orrun"  # file names are not params

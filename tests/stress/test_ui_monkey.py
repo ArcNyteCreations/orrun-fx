@@ -382,7 +382,7 @@ def a_window(r, w):
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
-                   "stage", "bake", "grab", "tab_menu"])
+                   "stage", "bake", "grab", "tab_menu", "export"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
@@ -395,6 +395,18 @@ def a_window(r, w):
         if r.random() < 0.3:
             m.search.returnPressed.emit()
         m.deleteLater()
+    elif op == "export":  # File > Export: refresh the greyed reasons, try one (a refused one says why)
+        from orrunfx.app import export as EX
+
+        EX.refresh(w)
+        kind = r.choice(list(EX.KINDS))
+        EX.export(w, kind, str(Path(tempfile.gettempdir()) / f"monkey_{EX.KINDS[kind][1]}"))
+        if w.selected_node and r.random() < 0.3:  # a solver's Lens: click what it simulates to select it
+            from PySide6.QtWidgets import QPushButton
+
+            rows = [b for b in w.params.findChildren(QPushButton) if "  ·  " in b.text()]
+            if rows:
+                r.choice(rows).click()
     elif op == "bake":  # Bake (a separate process); short, so the run stays quick; a second press is refused
         w.bake(end=r.randint(1, 3))
         if r.random() < 0.3:
@@ -682,6 +694,27 @@ def a_panels(r, w):
         w.restoreState(w.saveState())
 
 
+def _trace_picture(r) -> str:
+    """A small picture of one to three random blobs on paper, for the Trace button."""
+    import tempfile
+
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    img = QImage(240, 160, QImage.Format_RGB32)
+    img.fill(QColor(245, 242, 235))
+    p = QPainter(img)
+    for _ in range(r.randint(1, 3)):
+        col = QColor(r.randrange(160), r.randrange(160), r.randrange(160))
+        p.setPen(col)
+        p.setBrush(col)
+        x, y, a, b = r.randrange(200), r.randrange(120), r.randint(4, 90), r.randint(4, 70)
+        (p.drawEllipse if r.random() < 0.5 else p.drawRect)(x, y, a, b)
+    p.end()
+    path = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
+    img.save(path)
+    return path
+
+
 def a_pattern(r, w):
     """The 2D pattern window: any tool, clicks, drags, double-clicks and keys, then the garments go again
     (a cloth sim on the CPU is too slow for the timeline steps of the rest of the run).
@@ -699,7 +732,8 @@ def a_pattern(r, w):
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims", "cloth3d", "size"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims", "cloth3d", "size",
+                       "autosew", "trace"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -746,6 +780,10 @@ def a_pattern(r, w):
                 w.escape()
             if r.random() < 0.5:
                 w.set_tool("select")
+        elif op == "autosew":  # C4: the Auto sew button, on whatever the pattern holds now
+            w._auto_sew()
+        elif op == "trace":  # C4: trace panels from a picture of blobs (no dialogs: the picture and width given)
+            w._trace_pattern(path=_trace_picture(r), width=r.choice([0.3, 1.0, 2.5]))
         elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
             w.pattern_place.setChecked(r.random() < 0.7)
             w._fill_place_menu()

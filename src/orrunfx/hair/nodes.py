@@ -8,6 +8,8 @@ driveable by an agent; the app's brushes (phase H3) write the same strokes.
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 import numpy as np
 
 from ..core.geometry import Geometry
@@ -385,6 +387,92 @@ def _groom_fibres(ctx, inputs, p):
     return {"fibres": st.to_geometry()}
 
 
+# -- fur at film density (H8) ------------------------------------------------------------------------------
+_FUR_CACHE: OrderedDict = OrderedDict()  # node id -> (binding key, FurMaker): bound once, fur made every cook
+FUR_KEEP = 4  # Fur nodes whose binding stays in memory (one is up to 50M x 76 B)
+MAX_FUR = 50_000_000
+
+
+def _check_follicles(ctx, st: Strands, skin: Geometry) -> None:
+    if np.any(st.root_tri < 0) or int(st.root_tri.max()) >= len(skin.P):
+        raise GraphError(f"node {ctx.node_id!r}: the fibres were not grown on this skin (wire the skin the "
+                         "Hair Roots node used)")
+
+
+def fur_key(skin: Geometry, tris: np.ndarray, st: Strands, p: dict) -> str:
+    """What a fur binding depends on: skin topology, the guides' follicles and the node's spread settings
+    (never the pose, so posed skin and moving guides reuse it)."""
+    import hashlib
+
+    h = hashlib.sha1()
+    for a in (tris, st.root_tri, st.root_uvw, np.asarray([len(skin.P)])):
+        h.update(np.ascontiguousarray(a).tobytes())
+    h.update(repr((int(p["count"]), int(p["seed"]), float(p["length_jitter"]), p["density"])).encode())
+    return h.hexdigest()
+
+
+def fur_maker(node_id: str, skin: Geometry, tris: np.ndarray, st: Strands, p: dict):
+    """The node's FurMaker, binding the fur the first time (or when skin, guides or spread settings change)."""
+    from .fur import FurMaker, FurParams, bind_fur
+
+    key = fur_key(skin, tris, st, p)
+    got = _FUR_CACHE.get(node_id)
+    if got is None or got[0] != key:
+        dens = None
+        if p["density"]:
+            if p["density"] not in skin.attribs["point"]:
+                raise GraphError(f"node {node_id!r}: the skin has no point attribute {p['density']!r}")
+            dens = np.clip(np.asarray(skin.attribs["point"][p["density"]], np.float64).reshape(len(skin.P), -1)[:, 0],
+                           0.0, 1.0)
+        b = bind_fur(skin.P, tris, st, count=int(p["count"]), seed=int(p["seed"]), density=dens,
+                     length_jitter=float(p["length_jitter"]))
+        got = (key, FurMaker(b, tris))
+        _FUR_CACHE[node_id] = got
+    _FUR_CACHE.move_to_end(node_id)
+    while len(_FUR_CACHE) > FUR_KEEP:
+        _FUR_CACHE.popitem(last=False)
+    maker = got[1]
+    maker.params = FurParams(clump=float(p["clump"]), frizz=float(p["frizz"]) * 1e-3)
+    return maker
+
+
+@node("hair_fur", "Fur", "hair", "hair", inputs=[Socket("guides", "geometry"), Socket("skin", "geometry")],
+      outputs=[Socket("fibres", "geometry")],
+      params={"count": ParamSpec("Fibres", "", 0, MAX_FUR, 0, 2_000_000, 1000, 0, integer=True,
+                                 help="Render fibres in the coat (a dog has a few million). They are made from the "
+                                      "guides each frame, never stored"),
+              "shown": ParamSpec("Shown fibres", "", 0, 2_000_000, 0, 500_000, 1000, 0, integer=True,
+                                 help="How many of them travel down the wire to the viewport (an even, random "
+                                      "pick that widens to cover the same skin); renders and exports make them all"),
+              "clump": ParamSpec("Clump", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
+                                 help="How far fibres gather toward their nearest guide at the tip"),
+              "frizz": ParamSpec("Frizz", "mm", 0.0, 50.0, 0.0, 5.0, 0.05, 2, help="Wiggle at the tip"),
+              "length_jitter": ParamSpec("Length jitter", "", 0.0, 0.9, 0.0, 0.5, 0.01, 2,
+                                         help="Each fibre's length varies by up to this share"),
+              "density": ParamSpec("Density map", text=True, max_len=64,
+                                   help="Point attribute on the skin (0..1) that thins the coat; empty for even"),
+              "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True)},
+      defaults={"count": 500_000, "shown": 50_000, "clump": 0.3, "frizz": 0.0, "length_jitter": 0.1, "density": "",
+                "seed": 0})
+def _hair_fur(ctx, inputs, p):
+    """Film-density fur from guides: every render fibre blends its nearest guides (turned to its own spot on
+    the skin), gathers toward the nearest one and keeps off the skin. Wire the groom or the Fibre Solver
+    into "guides" and the skin they grew on (posed or not) into "skin": the fur follows both every frame.
+    Fibres carry the guides' pigment."""
+    gd = _need(inputs, ctx, "guides")
+    skin = _need(inputs, ctx, "skin")
+    st = Strands.from_geometry(gd)
+    if not len(st) or int(p["count"]) == 0:
+        return {"fibres": Geometry()}
+    if st.uniform() is None:
+        raise GraphError(f"node {ctx.node_id!r}: every guide needs the same number of points")
+    _check_follicles(ctx, st, skin)
+    tris = _skin(ctx, skin)
+    maker = fur_maker(ctx.node_id, skin, tris, st, p)
+    fr = maker.make(skin.P, st.grid(), shown=int(p["shown"]))
+    return {"fibres": fr.to_strands(maker.b, st).to_geometry()}
+
+
 # -- simulation ------------------------------------------------------------------------------------------
 _SIM_CACHE: dict = {}  # node id -> _SimState (one live simulation per node)
 SIM_CACHE_BYTES = 512 * 1024 * 1024  # frames kept per node for scrubbing back
@@ -704,11 +792,14 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
               "dry_time": ParamSpec("Drying time", "s", 0.0, 1e5, 0.0, 3600.0, 10.0, 0,
                                     help="How long wet hair takes to dry in air after a fluid solver soaks it "
                                          "(couple the fluid solver into the hair solver with a field wire); 0 never dries"),
+              "fur": ParamSpec("Fur fibres", "", 0, MAX_FUR, 0, 2_000_000, 1000, 0, integer=True,
+                               help="Film-density fibres made from the simulated guides every frame (needs the "
+                                    "skin wired into body); the viewport shows an even pick of them; 0 = guides only"),
               "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
                                  help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
       defaults={"hold": 1.0, "stiffness": 1.0, "damping": 1.0, "air": 1.0, "wind": (0.0, 0.0, 0.0), "substeps": 8,
                 "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "represents": 1.0, "dry_time": 1200.0,
-                "voxel": 0.0})
+                "fur": 0, "voxel": 0.0})
 def _hair_object(ctx, inputs, p):
     """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
     wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body"."""
@@ -730,7 +821,11 @@ def _hair_object(ctx, inputs, p):
     h = hashlib.sha1()
     for a in (st.points, st.counts, st.width, st.normal, np.asarray(st.kind, str)):
         h.update(np.ascontiguousarray(a).tobytes())
-    key = f"{h.hexdigest()}:{_fingerprint(body)}:{voxel}"
-    cooked.put(key, st, sdf)
+    key = f"{h.hexdigest()}:{_fingerprint(body)}:{voxel}:{int(bool(int(p.get('fur', 0))))}"
+    skin = None
+    if body is not None and int(p.get("fur", 0)):
+        _check_follicles(ctx, st, body)
+        skin = (np.asarray(body.P, np.float64), _skin(ctx, body))
+    cooked.put(key, st, sdf, skin)
     obj = HairObject(ctx.node_id, **vals, groom=key)
     return {"objects": Bundle(hair=(obj,), makers=((ctx.node_id, ctx.node_id),))}

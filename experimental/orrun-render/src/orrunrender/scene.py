@@ -121,6 +121,9 @@ class Gaussians:
     # (n,) 1 = this surfel is one face of a closed shell (seen from its front only, +z out), as the cloth
     # writer's orrun:shell; 0 = two-sided. Surfels with subsurface are always one-sided.
     shell: np.ndarray | None = None
+    # S2: (k,) rows per chunk, in order (sum = n); each chunk gets its own BVH in the renderer, under a top-level
+    # BVH over the chunks. None = one chunk. Streamed sets pass their Z-order chunks (orrunrender.streamed).
+    chunks: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         self.positions = np.asarray(self.positions, dtype=np.float64).reshape(-1, 3)
@@ -142,6 +145,10 @@ class Gaussians:
                       else np.broadcast_to(np.asarray(self.shell, dtype=np.int64), (n,)).copy())
         self.material = (np.full(n, -1, dtype=np.int64) if self.material is None
                          else np.broadcast_to(np.asarray(self.material, dtype=np.int64), (n,)).copy())
+        if self.chunks is not None:
+            self.chunks = np.asarray(self.chunks, dtype=np.int64).reshape(-1)
+            if self.chunks.min(initial=0) < 0 or int(self.chunks.sum()) != n:
+                raise ValueError("Gaussian chunks must be row counts (0 or more) that add up to the Gaussian count")
         if self.skin is not None:
             self.skin = np.broadcast_to(np.asarray(self.skin, dtype=np.float64), (n, 6)).copy()
             ok = ~np.isnan(self.skin[:, 0])
@@ -213,6 +220,8 @@ class Gaussians:
                 [p.hair if p.hair is not None else np.full((len(p), 5), np.nan) for p in parts]),
             material=np.concatenate([p.material for p in parts]),
             shell=np.concatenate([p.shell for p in parts]),
+            chunks=None if all(p.chunks is None for p in parts) else np.concatenate(
+                [p.chunks if p.chunks is not None else [len(p)] for p in parts]),
         )
 
     @staticmethod

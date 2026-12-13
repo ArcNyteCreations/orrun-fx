@@ -150,3 +150,31 @@ def test_sky_does_not_take_a_lamps_history(device):
         out = dn().reshape(npix, 3)
     assert np.allclose(out, 0.1, atol=1e-4)  # was ~25 at the lamp's pixel (half the history)
     assert dn.h_len.numpy()[lamp] == 1.0 and dn.h_len.numpy()[0] == 2.0  # sky elsewhere keeps its history
+
+
+def test_sky_through_a_splats_soft_edge_moves_with_the_splats(device):
+    """N10: the sky seen through the faint edge of translucent splats (coverage under a half) keeps their
+    light, so its G-buffer position is theirs, not the sky's: reprojected as far-away sky, the denoiser's
+    history dragged the hybrid scene's sheet edge 20 px across the sky (its worst moving frame)."""
+    from orrunrender.scene import Camera, Gaussians, Scene, quad, quat_from_axis_angle
+
+    s = Scene(camera=Camera(position=(0.0, -3.0, 0.0), target=(0.0, 0.0, 0.0), fov_deg=30, width=32, height=16),
+              max_bounces=2)
+    light = s.add_material((0.0, 0.0, 0.0), emission=(5.0, 5.0, 5.0))
+    s.add_mesh("light", *quad((-0.5, -2.0, 1.5), (1, 0, 0), (0, 1, 0)), light)  # out of view, lights the disc
+    rot = quat_from_axis_angle((1, 0, 0), math.pi / 2)[None]
+    s.add_gaussians(Gaussians(np.array([[0.0, 0.0, 0.0]]), np.array([[0.15, 0.15, 0.0]]), rot,
+                              np.array([0.9]), np.array([[0.5, 0.8, 0.5]])))
+    r = Renderer(s, device=device, cache=True)
+    for _ in range(4):
+        r.update_cache(1)
+    r.reset()
+    r.render(1, seed=3, chunk=1, _image=False)
+    pos = r.gbuf.pos.numpy()
+    nrm = r.gbuf.nrm.numpy()
+    img = r.accum.numpy()
+    edge = (np.abs(nrm).sum(1) == 0) & (img.sum(1) > 0)  # misses that still carry the disc's light
+    assert edge.sum() > 4
+    assert np.all(np.abs(pos[edge][:, 1]) < 0.05)  # on the disc's plane (y = 0), not 1e6 away
+    sky = (np.abs(nrm).sum(1) == 0) & (img.sum(1) == 0)
+    assert sky.sum() > 4 and np.all(np.linalg.norm(pos[sky], axis=1) > 1e5)

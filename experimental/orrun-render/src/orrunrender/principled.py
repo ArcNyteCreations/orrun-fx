@@ -155,12 +155,18 @@ class Closures:
     spec_eta: float
     spec_f0: wp.vec4
     spec_es: float
+    # colour passes (Cycles' surface_shader_diffuse / _glossy / _transmission: closure weight x albedo)
+    col_d: wp.vec4  # diffuse, sheen, subsurface
+    col_g: wp.vec4  # coat, metal, specular, glass reflection
+    col_t: wp.vec4  # glass refraction
 
 
 @wp.struct
 class BsdfEval:
     f: wp.vec4  # BSDF x cosine, summed over closures and their weights
     pdf: float  # combined pdf (sample-weighted mean of the closures' pdfs)
+    f_d: wp.vec4  # the diffuse closures' part of f (diffuse, sheen), for the render passes
+    f_g: wp.vec4  # the glossy part (coat, metal, specular; glass when wo is on the reflection side)
 
 
 @wp.struct
@@ -171,6 +177,8 @@ class BsdfSample:
     ok: int
     refract: int
     sss: int  # 1: the subsurface closure was picked (the caller runs its random walk)
+    pd: wp.vec4  # share of w that is diffuse / glossy (the rest is transmission), Cycles'
+    pg: wp.vec4  # bsdf_eval_pass_diffuse_weight / _glossy_weight for the light passes
 
 
 # ----------------------------------------------------------------------------------------- helpers
@@ -214,6 +222,19 @@ def sat4(v: wp.vec4) -> wp.vec4:
 @wp.func
 def div4(a: wp.vec4, b: wp.vec4) -> wp.vec4:
     return wp.vec4(a[0] / b[0], a[1] / b[1], a[2] / b[2], a[3] / b[3])
+
+
+@wp.func
+def sdiv(a: float, b: float) -> float:
+    if b == 0.0:
+        return 0.0
+    return a / b
+
+
+@wp.func
+def safe_div4(a: wp.vec4, b: wp.vec4) -> wp.vec4:
+    """a / b per channel, 0 where b is 0 (Cycles' safe_divide)."""
+    return wp.vec4(sdiv(a[0], b[0]), sdiv(a[1], b[1]), sdiv(a[2], b[2]), sdiv(a[3], b[3]))
 
 
 @wp.func
@@ -436,6 +457,7 @@ def closures_setup(m: PMat, base: wp.vec4, spec_tint: wp.vec4, coat_tint: wp.vec
             cw = w * m.sheen_w
             c.w_sheen = wp.cw_mul(cw, sheen_tint) * alb_sh
             c.s_sheen = wp.abs(avg4(c.w_sheen))
+            c.col_d = c.col_d + c.w_sheen
             w = clamp4(w - cw * alb_sh, wp.vec4(0.0), w)
     # coat (second layer)
     if m.coat_w > CUTOFF:
@@ -457,6 +479,7 @@ def closures_setup(m: PMat, base: wp.vec4, spec_tint: wp.vec4, coat_tint: wp.vec
         c.coat_es = ee[0]
         c.w_coat = wp.cw_mul(cw, dk)
         c.s_coat = wp.abs(avg4(cw)) * alb_c * avg4(dk)
+        c.col_g = c.col_g + c.w_coat * alb_c
         layer = wp.cw_mul(one - wp.cw_mul(tint, wp.vec4(1.0 - alb_c)), cw)
         w = clamp4(w - layer, wp.vec4(0.0), w)
     # metal
@@ -478,6 +501,7 @@ def closures_setup(m: PMat, base: wp.vec4, spec_tint: wp.vec4, coat_tint: wp.vec
         c.metal_es = ee[0]
         c.w_metal = wp.cw_mul(cw, dk)
         c.s_metal = wp.abs(avg4(cw)) * avg4(alb_m) * avg4(dk)
+        c.col_g = c.col_g + wp.cw_mul(c.w_metal, alb_m)
         w = w * (1.0 - metallic)
     # glass
     trans = sat(m.transmission)
@@ -501,6 +525,8 @@ def closures_setup(m: PMat, base: wp.vec4, spec_tint: wp.vec4, coat_tint: wp.vec
         c.glass_es = ee[0]
         c.w_glass = wp.cw_mul(cw, dk)
         c.s_glass = wp.abs(avg4(cw)) * avg4(alb_g) * avg4(dk)
+        c.col_g = c.col_g + wp.cw_mul(c.w_glass, mm)
+        c.col_t = c.col_t + wp.cw_mul(c.w_glass, wp.cw_mul(tt, one - mm))
         w = w * (1.0 - trans)
     # dielectric specular
     level = wp.max(m.spec_level, 0.0)
@@ -525,6 +551,7 @@ def closures_setup(m: PMat, base: wp.vec4, spec_tint: wp.vec4, coat_tint: wp.vec
         c.spec_es = ee[0]
         c.w_spec = wp.cw_mul(w, dk)
         c.s_spec = wp.abs(avg4(w)) * avg4(alb_s) * avg4(dk)
+        c.col_g = c.col_g + wp.cw_mul(c.w_spec, alb_s)
         layer = c.w_spec * max4(alb_s)
         w = clamp4(w - layer, wp.vec4(0.0), w)
     # subsurface and diffuse
@@ -534,6 +561,7 @@ def closures_setup(m: PMat, base: wp.vec4, spec_tint: wp.vec4, coat_tint: wp.vec
         c.s_sss = wp.abs(avg4(wp.cw_mul(clamped, c.w_sss)))
     c.w_diff = wp.cw_mul(base, w) * (1.0 - sw)
     c.s_diff = wp.abs(avg4(c.w_diff))
+    c.col_d = c.col_d + c.w_diff + wp.cw_mul(clamped, c.w_sss)
     return c
 
 
@@ -725,26 +753,33 @@ def closures_eval(c: Closures, wo: wp.vec3) -> BsdfEval:
         p = cos_no * INV_PI
         f += c.w_diff * p
         sp += c.s_diff * p
+        out.f_d = out.f_d + c.w_diff * p
     if c.s_sheen > 0.0 and cos_no > 0.0:
         p = sheen_eval(c, wo)
         f += c.w_sheen * p
         sp += c.s_sheen * p
+        out.f_d = out.f_d + c.w_sheen * p
     if c.s_coat > 0.0:
         lb = ggx_eval(1, c, c.coat_alpha, c.coat_eta, c.coat_es, wo)
         f += wp.cw_mul(c.w_coat, lb.f)
         sp += c.s_coat * lb.pdf
+        out.f_g = out.f_g + wp.cw_mul(c.w_coat, lb.f)
     if c.s_metal > 0.0:
         lb = ggx_eval(2, c, c.metal_alpha, 1.0, c.metal_es, wo)
         f += wp.cw_mul(c.w_metal, lb.f)
         sp += c.s_metal * lb.pdf
+        out.f_g = out.f_g + wp.cw_mul(c.w_metal, lb.f)
     if c.s_glass > 0.0:
         lb = ggx_eval(3, c, c.glass_alpha, c.glass_eta, c.glass_es, wo)
         f += wp.cw_mul(c.w_glass, lb.f)
         sp += c.s_glass * lb.pdf
+        if cos_no > 0.0:  # Cycles: glass counts as glossy on the reflection side, else transmission
+            out.f_g = out.f_g + wp.cw_mul(c.w_glass, lb.f)
     if c.s_spec > 0.0:
         lb = ggx_eval(4, c, c.spec_alpha, c.spec_eta, c.spec_es, wo)
         f += wp.cw_mul(c.w_spec, lb.f)
         sp += c.s_spec * lb.pdf
+        out.f_g = out.f_g + wp.cw_mul(c.w_spec, lb.f)
     out.f = f
     out.pdf = sp / sw
     return out
@@ -791,6 +826,7 @@ def closures_sample(c: Closures, u: wp.vec4) -> BsdfSample:
         out.sss = 1
         out.ok = 1
         out.w = c.w_sss * (sw / c.s_sss)
+        out.pd = wp.vec4(1.0)  # light out of a subsurface walk is diffuse (Cycles' subsurface.h)
         return out
     wo = wp.vec3(0.0)
     if k == 5 or k == 0:
@@ -826,6 +862,8 @@ def closures_sample(c: Closures, u: wp.vec4) -> BsdfSample:
         out.w = e.f / e.pdf
         out.pdf = e.pdf
         out.ok = 1
+        out.pd = safe_div4(e.f_d, e.f)
+        out.pg = safe_div4(e.f_g, e.f)
         return out
     # a GGX lobe
     alpha = c.spec_alpha
@@ -862,6 +900,8 @@ def closures_sample(c: Closures, u: wp.vec4) -> BsdfSample:
         p = ls.pdf * (sk / sw)
         out.pdf = p
         out.w = wp.cw_mul(wk, ls.f) / p
+        if ls.refract == 0:  # a singular sample is one closure: glossy, or transmission if it refracted
+            out.pg = wp.vec4(1.0)
         return out
     e = closures_eval(c, ls.wo)
     if e.pdf <= 0.0:
@@ -869,6 +909,8 @@ def closures_sample(c: Closures, u: wp.vec4) -> BsdfSample:
         return out
     out.pdf = e.pdf
     out.w = e.f / e.pdf
+    out.pd = safe_div4(e.f_d, e.f)
+    out.pg = safe_div4(e.f_g, e.f)
     return out
 
 
