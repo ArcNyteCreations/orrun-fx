@@ -745,7 +745,7 @@ class ViewportControls:
             fd["end"] = fd["points"][-1]
         elif fd["kind"] == "pull":
             fd["amount"] = -dy * unit * fine
-        elif fd["kind"] == "bevel":
+        elif fd["kind"] in ("bevel", "edgebevel"):
             fd["amount"] = math.hypot(dx, dy) * unit * 0.5 * fine
         else:
             o, d = self._ray(e.position())

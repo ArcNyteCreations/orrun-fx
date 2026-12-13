@@ -199,8 +199,11 @@ live number, so there is nothing to repair. The scope:
   snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
 - **Mirror, array, radial** (built): `field_repeat` inserts the existing Field Mirror, Array or Radial node
   after the shown part (Ctrl K).
+- **Single-edge bevels** (built): `field_bevel_edge` and the Bevel Edge tool round or chamfer one straight edge
+  only, held in a new Field Edge Bevel node. An edge between box faces or cylinder caps keeps following them
+  when the shapes change (splatchar's edge cutter). Any other edge is frozen in place, as a sliver cut inside
+  a box along the edge.
 - Still to build:
-  - single-edge bevels (splatchar's edge cutter);
   - panel lines along strokes and face loops;
   - live dimensions for every tool;
   - tracing Field Outline n-gons and lassos (profile kind) on the GPU.

@@ -13,7 +13,8 @@ import numpy as np
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
                   "field_damage_remove", "field_damage_from_sim",
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
-                  "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat")  # fmt: skip
+                  "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
+                  "field_bevel_edge")  # fmt: skip
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -499,6 +500,42 @@ class FieldGestureCommands:
 
         self._edit(f"{kind} {node}", change)
         return {**out, "kind": kind}
+
+
+    def field_bevel_edge(self, node: str, origin: list, direction: list, radius: float, mode: str = "round",
+                         frame: float = 0.0) -> dict:
+        """Round or chamfer just the one straight edge where the ray meets ``node``'s field (every other edge
+        stays sharp), ``radius`` metres. Added to ``node`` if it is a Field Edge Bevel node, otherwise to a new
+        one placed after ``node`` (wires and display move along). An edge between box faces or cylinder caps
+        follows them when the shapes change later. One undo step."""
+        import json
+
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(radius, bool) or not isinstance(radius, (int, float)):
+            raise _err("radius must be a number of metres")
+        try:
+            ed = GS.edge_bevel(self._gesture_field(node, frame), *self._ray(origin, direction), float(radius), mode)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        info = {"length": ed.pop("length"), "follows": ed.pop("follows")}
+        out = {}
+
+        def change(g):
+            n = g.nodes[node]
+            if n["type"] == "field_edge_bevel":
+                target = node
+            else:
+                target = g.add_node("field_edge_bevel", g.unique_id(f"{node}_bevels", numbered=True), {})
+                _insert_after(g, node, target, "field")
+            edits = json.loads(g.nodes[target]["params"].get("edits") or "[]")
+            edits.append(ed)
+            g.set_param(target, "edits", json.dumps(edits))
+            out.update(node=target, index=len(edits) - 1)
+
+        self._edit(f"bevel one edge of {node}", change)
+        return {**out, "length": info["length"], "follows_edits": info["follows"]}
 
 
 def _insert_after(g, node: str, new: str, inp: str) -> None:

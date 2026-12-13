@@ -125,3 +125,40 @@ def test_repeat_wraps_the_part_in_a_mirror_array_or_radial_node():
     assert e.field(out["node"]).distance(np.array([[2.4, 0.0, 0.5]]))[0] < 0
     with pytest.raises(CommandError, match="kind"):
         e.field_repeat("plate", "spiral")
+
+
+def test_bevel_one_edge_leaves_every_other_edge_sharp_and_follows_the_box():
+    e = engine()
+    # beside the top front edge (y = -0.3, z = 0.7), from the front
+    out = e.field_bevel_edge("plate", [0.0, -3.0, 0.69], [0.0, 1.0, 0.0], 0.05)
+    b = out["node"]
+    assert e.get_node(b)["type"] == "field_edge_bevel" and e.scene.graph["display"] == b
+    f = e.field(b)
+    corner = 0.05 * (1 - 1 / np.sqrt(2))  # how far a 5 cm round sits inside the sharp corner, on the diagonal
+    pt = np.array([[0.0, -0.3 + corner * 0.7, 0.7 - corner * 0.7]])
+    assert f.distance(pt)[0] > 0  # the corner material is gone
+    back = np.array([[0.0, 0.3 - 0.003, 0.7 - 0.003]])  # the back top edge: still sharp
+    assert f.distance(back)[0] < 0
+    second = e.field_bevel_edge(b, [0.49, 0.0, 3.0], DOWN, 0.02, mode="chamfer")  # the right top edge
+    assert second["node"] == b and second["index"] == 1
+    if out["follows_edits"]:  # a box-face edge follows the box when it grows
+        e.set_node_param("plate", "size", [1.0, 0.8, 0.4])
+        f = e.field(b)
+        assert f.distance(np.array([[0.0, -0.4 + corner * 0.7, 0.7 - corner * 0.7]]))[0] > 0
+    with pytest.raises(CommandError):
+        e.field_bevel_edge(b, [0.0, 0.0, 3.0], DOWN, 0.02)  # the middle of the top: no edge there
+
+
+def test_bevel_one_edge_of_a_turned_part_uses_the_frozen_form():
+    e = engine()
+    e.create_node("field_transform", "tilt", {"rotate": [0.0, 0.0, 20.0]})
+    e.connect("plate", "field", "tilt", "field")
+    e.set_node_flag("tilt", "display")
+    R = np.array([[np.cos(np.radians(20)), -np.sin(np.radians(20)), 0], [np.sin(np.radians(20)),
+                  np.cos(np.radians(20)), 0], [0, 0, 1.0]])
+    o = R @ np.array([0.0, -3.0, 0.69])
+    out = e.field_bevel_edge("tilt", o.tolist(), (R @ [0, 1.0, 0]).tolist(), 0.05)
+    assert not out["follows_edits"]  # through a turned transform: the halfspace sliver, frozen in place
+    corner = 0.05 * (1 - 1 / np.sqrt(2))
+    pt = R @ np.array([0.0, -0.3 + corner * 0.7, 0.7 - corner * 0.7])
+    assert e.field(out["node"]).distance(pt[None])[0] > 0

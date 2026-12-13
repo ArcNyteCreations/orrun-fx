@@ -350,6 +350,61 @@ def _outline(ctx, inputs, p):
     return _build(ctx, rn)
 
 
+@node("field_edge_bevel", "Field Edge Bevel", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"edits": ParamSpec("Bevels", text=True, max_len=2_000_000,
+                                 help="The single-edge bevels as data (the Bevel Edge tool and field_bevel_edge "
+                                      "write it): each rounds or chamfers one edge only")},
+      defaults={"edits": "[]"})
+def _edge_bevel(ctx, inputs, p):
+    """Rounds or chamfers single edges of the field, each on its own, every other edge kept sharp (F4b). An edge
+    between box faces or cylinder caps follows them when the shapes change."""
+    import json
+
+    f = _need(ctx, inputs)
+    try:
+        edits = json.loads(p["edits"] or "[]")
+        assert isinstance(edits, list)
+    except (ValueError, AssertionError):
+        raise GraphError(f"node {ctx.node_id!r}: edits must be a JSON list") from None
+    if not edits:
+        return {"field": f}
+    parts, cuts, adds = {}, [], []
+    for i, ed in enumerate(edits):
+        try:
+            names = {k: f"{ctx.node_id}:{i}.{j}" for j, k in enumerate(sorted(ed["nodes"]))}
+            for k, n in ed["nodes"].items():
+                n = dict(n)
+                if "children" in n:
+                    n["children"] = [names.get(c, c) for c in n["children"]]
+                if "child" in n:
+                    n["child"] = names.get(n["child"], n["child"])
+                parts[names[k]] = n
+            (cuts if ed["convex"] else adds).append(names[ed["part"]])
+        except (KeyError, TypeError, AttributeError):
+            raise GraphError(f"node {ctx.node_id!r}: bevel {i} is malformed") from None
+    order: list[str] = []  # children before the nodes that use them (each part is checked as it is added)
+
+    def visit(k):
+        if k in order or k not in parts:
+            return
+        n = parts[k]
+        for c in [*(n.get("children") or ()), *([n["child"]] if "child" in n else [])]:
+            visit(c)
+        order.append(k)
+
+    for k in list(parts):
+        visit(k)
+    parts = {k: parts[k] for k in order}
+    # fillets (inside corners) join first, then the bevel slivers are cut away
+    root = f.root
+    if adds:
+        parts[f"{ctx.node_id}:fillets"] = {"kind": "union", "children": [root, *adds]}
+        root = f"{ctx.node_id}:fillets"
+    if cuts:
+        return _build(ctx, {"kind": "subtract", "children": [root, *cuts]}, [f], parts)
+    return _build(ctx, {"kind": "union", "children": [root]}, [f], parts)
+
+
 @node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
       params={"radius": _len("Radius", "Radius of the tube along each line", 1e-5, (0.0005, 0.1)),
               "closed": ParamSpec("Closed", toggle=True, help="Join each line's last point back to its first")},

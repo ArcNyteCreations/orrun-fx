@@ -4232,6 +4232,8 @@ class MainWindow(QMainWindow):
                              "lasso: draw round it). On release it cuts, joins, slices, insets or makes a part, as "
                              "set in the tool's settings"),
     }
+    FIELD_TOOLS["edgebevel"] = ("Bevel Edge", "Drag away from one straight edge to round just that edge (Shift: "
+                                              "fine); every other edge stays sharp")
     FIELD_TOOLS["plug"] = ("Plug", "Click a face to drop the chosen plug there (vent, bolt, rivet, hole, panel, "
                                    "handle), lined up with the face; its parts stay ordinary nodes")
     DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
@@ -4311,6 +4313,9 @@ class MainWindow(QMainWindow):
             self._refresh_flags()
             return
         live = self.viewport.overlay_field
+        if kind == "edgebevel":  # the bevel itself appears on release; the radius shows while dragging
+            self.status_left.setText(f"Bevel edge: {fd['amount'] * 1000:.1f} mm radius")
+            return
         if live is None or kind not in ("pull", "bevel") or not fd["amount"]:
             return
         try:
@@ -4369,6 +4374,8 @@ class MainWindow(QMainWindow):
             args = {"node": fd["node"], "start_origin": fd["origin"], "start_direction": fd["direction"],
                     "end_origin": fd["end"][0], "end_direction": fd["end"][1], "width": st["width"],
                     "depth": st["depth"], "frame": frame}
+        elif kind == "edgebevel":
+            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
         elif kind == "plug":
             st = self.field_tool_settings
             args = {"node": fd["node"], **ray, "plug": st["plug"], "size": st["plug_size"], "grid": st["grid"],
@@ -4382,7 +4389,8 @@ class MainWindow(QMainWindow):
             args = {"node": fd["node"], **ray, "stroke": np.subtract(fd["end"][1], fd["direction"]).tolist(),
                     "frame": frame}
         self._preview_pending = None
-        self.send_args("field_draw_cut" if kind == "draw" else f"field_{kind}", args)
+        cmd = {"draw": "field_draw_cut", "edgebevel": "field_bevel_edge"}.get(kind, f"field_{kind}")
+        self.send_args(cmd, args)
         self.notice(f"{self.FIELD_TOOLS[kind][0]}: done (Ctrl+Z undoes it)", 2500)
 
     def _on_handle(self, gizmo, part: str, args: dict, final: bool) -> None:

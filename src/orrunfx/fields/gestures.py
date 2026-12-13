@@ -403,3 +403,49 @@ def plug_parts(f: FieldModel, graph: dict, origin, direction, plug: str, size: f
         p["rotation"] = G._euler_xyz(R)
         out.append((t, op, p))
     return {"face": fr["shape"], "at": at, "parts": out}
+
+
+# ---------------------------------------------------------------- F4b: single-edge bevels
+
+
+def edge_bevel(f: FieldModel, origin, direction, radius: float, mode: str = "round") -> dict:
+    """Round or chamfer only the straight edge under the ray, every other edge kept sharp: the recipe nodes of
+    the bevel (an edge cutter that follows the two faces it joins when they are box faces or cylinder caps,
+    otherwise a frozen sliver in a box along the edge), ready for a Field Edge Bevel node's ``edits``."""
+    import copy as _copy
+
+    G = _gesture()
+    if mode not in ("round", "chamfer"):
+        raise FieldError("mode must be round or chamfer")
+    if not 0 < radius <= 1.0:
+        raise FieldError("radius must be from 0 to 1 m")
+    p, _ = hit(f, origin, direction)
+    r = _copy.deepcopy(f.recipe())
+    lo, hi = r.bounds()
+    reach = max(3.0 * radius, 0.01 * float(np.max(hi - lo)))
+    try:
+        e = G.edge_at(r, p, reach)
+        if not e.get("planar"):
+            raise FieldError("no straight edge between two flat faces there: click right next to one")
+        before = set(r.nodes)
+        got = G._bevel_edge(r, e, float(radius), mode)
+    except FieldError:
+        raise
+    except Exception as ex:  # noqa: BLE001 - RecipeError: too short, no edge
+        raise FieldError(str(ex)) from None
+    part = got["node"]
+    keep = {k for k in _subtree(r.nodes, part) if k not in before}
+    return {"part": part, "convex": bool(got["convex"]), "nodes": {k: r.nodes[k] for k in keep},
+            "length": float(got["length_m"]), "follows": bool(got["follows_edits"])}
+
+
+def _subtree(nodes: dict, nid: str) -> set:
+    out, todo = set(), [nid]
+    while todo:
+        k = todo.pop()
+        if k in out or k not in nodes:
+            continue
+        out.add(k)
+        n = nodes[k]
+        todo += list(n.get("children") or ()) + ([n["child"]] if "child" in n else [])
+    return out
