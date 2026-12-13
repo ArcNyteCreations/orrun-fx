@@ -284,6 +284,11 @@ light that gets through (up to `PEEL_LAYERS` = 8). It stops at the first splat t
 - **CPU, hybrid 96x64:** cached 1-spp FLIP 0.294 -> 0.218 (plain path tracing 0.336). The converged
   cached image doesn't move (bias -8.0% before and after: that is N3c's own bias on this scene, and
   a still camera hands over to full paths anyway).
+- **Surfel cache fix (same phase):** the cache updated a two-sided surfel from its centre, which on
+  any convex splat surface sits just under its overlapping neighbours, so they shadowed it (the lit
+  top of the hybrid splat sphere read 80% dark: the scene's -8%). Updates now start a tenth of the
+  surfel's size above it: hybrid cached bias -8.0% -> +0.06%, 1-spp FLIP 0.218 -> 0.123, cached
+  128 spp FLIP 0.179 -> 0.086.
 - **Cornell speckles (measured, not fixed):** they are rare cache-update rays into the 5 mm gap
   between the two-sided mesh light and the ceiling, whose light is ~6% of the image. Clamping those
   rays biased the image by 4-6%, so nothing was changed; real lamps (one-sided, hidden) have no gap.

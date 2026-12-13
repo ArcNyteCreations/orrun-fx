@@ -1979,6 +1979,12 @@ def cache_update_kernel(
     origin = x + n * RAY_EPS
     if skip >= 0:
         origin = x
+        if g_surfel[skip] == 1:
+            # a two-sided surfel's centre sits just under its overlapping neighbours on any convex
+            # surface (a splat sphere), so rays from it would be shadowed by them (hybrid: the lit top
+            # of the splat sphere read 80% dark): start a little above, a tenth of its size
+            isg = g_inv_s[skip]
+            origin = x + n * (0.1 / wp.max(wp.min(isg[0], isg[1]), 1.0e-12))
     rng = wp.rand_init(seed, tid)
     e = wp.vec3(0.0)
     ei = wp.vec3(0.0)
