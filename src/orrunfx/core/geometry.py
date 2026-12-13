@@ -43,7 +43,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import native
+from . import native, rows
 
 CLASSES = ("point", "vertex", "prim", "detail")
 GROUP_CLASSES = ("point", "vertex", "prim")
@@ -463,16 +463,19 @@ class Geometry:
         g = Geometry()
         remap = np.cumsum(keep_pt) - 1
         keep_v = keep_prim[self.vertex_prim()] if len(self.vertex_point) else np.zeros(0, dtype=bool)
-        g.attribs["point"] = {k: v[keep_pt] for k, v in self.attribs["point"].items()}
-        g.attribs["vertex"] = {k: v[keep_v] for k, v in self.attribs["vertex"].items()}
-        g.attribs["prim"] = {k: v[keep_prim] for k, v in self.attribs["prim"].items()}
+        # huge geometry is compressed span by span across threads (core/rows.py), same rows as v[keep]
+        offs = {c: rows.keep_offsets(k) if rows.parallel(len(k)) else None
+                for c, k in (("point", keep_pt), ("vertex", keep_v), ("prim", keep_prim))}
+        g.attribs["point"] = {k: rows.compress(v, keep_pt, offs["point"]) for k, v in self.attribs["point"].items()}
+        g.attribs["vertex"] = {k: rows.compress(v, keep_v, offs["vertex"]) for k, v in self.attribs["vertex"].items()}
+        g.attribs["prim"] = {k: rows.compress(v, keep_prim, offs["prim"]) for k, v in self.attribs["prim"].items()}
         g.attribs["detail"] = {k: v.copy() for k, v in self.attribs["detail"].items()}
         g.vertex_point = remap[self.vertex_point[keep_v]]
         sizes = np.diff(self.prim_start)[keep_prim]
         g.prim_start = np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64)
         g.prim_closed = self.prim_closed[keep_prim]
         for c, keep in (("point", keep_pt), ("vertex", keep_v), ("prim", keep_prim)):
-            g.groups[c] = {k: m[keep] for k, m in self.groups[c].items()}
+            g.groups[c] = {k: rows.compress(m, keep, offs[c]) for k, m in self.groups[c].items()}
         return g
 
     @staticmethod

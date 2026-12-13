@@ -102,9 +102,40 @@ The 4-branch graph is bound by its critical path: one branch plus the final merg
 through `native.concat` / `native.concat_offset` (blocks of 1 MB over rayon threads from 32 MB on, the same bytes as
 `np.concatenate`): 4M points with P, v and pscale merge in 33-37 ms instead of 66 ms.
 
+## Row spans (one huge geometry across threads)
+
+The pool above runs *branches* side by side; a single chain over 10M points still cooked one node at a time on
+one core. `core/rows.py` splits the work *inside* a node: point-wise work is cut into spans of `SPAN` = 262,144
+rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on a row pool of their own.
+
+- **Same bits.** Each span writes only its rows of a preallocated output with the one-piece arithmetic, so the
+  answer does not depend on the thread count. `tests/core/test_rows.py` cooks 15 node cases (with and without
+  the Rust core) one piece, span by span on one thread, and on 4 threads, and compares bytes; the outputs were
+  also checked against the code before this change. No node changed behaviour, so no node versions.
+- **Small temporaries.** numpy temporaries are one span long. Attribute Randomize (vector) on 10M points peaked at
+  1.05 GB extra before, 0.35-0.41 GB now (0.24 GB of that is the output itself).
+- **Where it is used:** Attribute Randomize, Group Create (bounding box on points/vertices, random), Attribute
+  Create (masked fill), `Geometry.delete` / Blast (parallel compress: per-span counts, then each span copies its
+  kept rows to its offset, `rows.compress`), and the numpy twins of `transform_points` / `unit_rows` when the Rust
+  core is missing (the Rust versions are already rayon-parallel).
+- **Settings.** `ORRUNFX_ROW_WORKERS` (default one per CPU, at most 32; 1 = calling thread only, still span by
+  span). Jobs under `MIN_ROWS` (2 spans) run in one piece. A span never starts spans (nested `run` is inline), and
+  the row pool is separate from the branch pool, so a branch waiting on its spans cannot deadlock it. Errors: the
+  first failing span in row order is raised.
+- **Out-of-core path.** A span is also the unit a streaming store (`chunks.ChunkedArray`) can page in and out;
+  outputs are still whole in-RAM arrays today.
+
+| 10M points, 4-core cloud CPU | Before | Row spans, 4 threads |
+|---|---|---|
+| Attribute Randomize (vector) | 1047 ms | 188 ms |
+| Group Create (bounding box) | 328 ms | 83 ms |
+| Blast (6 attributes, 5 groups) | 944 ms | 404 ms |
+| 9-node point chain (transform, groups, randomize, create, blast) | 3.2 s | 1.23 s |
+
 ## Not yet (next phases)
 
-- Chunked evaluation of point-wise nodes (one geometry split by `ChunkTable` chunks across threads).
+- Row spans for the rest: prim-centre positions, Attribute Promote's reductions, Scatter, Copy to Points, and
+  outputs written straight into `ChunkedArray` so one node can be bigger than RAM.
 - Running the field and hair nodes on the pool once each is checked thread safe.
 - A Rust scheduler only if profiles show scheduling cost; today the cost is in the nodes, not the scheduler
   (10k nodes schedule in a few ms).

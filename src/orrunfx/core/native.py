@@ -13,6 +13,8 @@ import os
 
 import numpy as np
 
+from . import rows
+
 try:
     if os.environ.get("ORRUNFX_NATIVE", "1") == "0":
         raise ImportError("ORRUNFX_NATIVE=0")
@@ -65,7 +67,12 @@ def transform_points(p, m, pivot=(0.0, 0.0, 0.0), translate=(0.0, 0.0, 0.0), mas
             mask = None
     if (available() if use_native is None else use_native):
         return _core.transform_points(p, m.tolist(), pivot.tolist(), offset.tolist(), mask)
-    return _transform_np(p, m, pivot, offset, mask)
+    if not rows.parallel(len(p)):
+        return _transform_np(p, m, pivot, offset, mask)
+    out = np.empty_like(p)  # the twin span by span across threads (core/rows.py): same rows, same numbers
+    rows.run(lambda s, e: out.__setitem__(slice(s, e), _transform_np(p[s:e], m, pivot, offset,
+                                                                     None if mask is None else mask[s:e])), len(p))
+    return out
 
 
 def unit_rows(a: np.ndarray, mask=None, use_native: bool | None = None) -> np.ndarray:
@@ -82,7 +89,8 @@ def unit_rows(a: np.ndarray, mask=None, use_native: bool | None = None) -> np.nd
     if (available() if use_native is None else use_native):
         _core.unit_rows(a, mask)
         return a
-    return _unit_rows_np(a, mask)
+    rows.run(lambda s, e: _unit_rows_np(a[s:e], None if mask is None else mask[s:e]), len(a))  # in place, by span
+    return a
 
 
 def _unit_rows_np(a, mask):
