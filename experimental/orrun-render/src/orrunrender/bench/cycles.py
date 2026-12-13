@@ -91,6 +91,26 @@ def _subsurface(nt, diff, weight: float, radius, ior: float, rough: float, albed
     return mix.outputs[0]
 
 
+def _principled(nt, b, albedo, subsurface: float, radius):
+    """A Principled BSDF node with the same inputs as ``orrunrender.principled.Principled`` (multiscatter
+    GGX, random-walk subsurface, as Blender's defaults)."""
+    node = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    node.distribution = "MULTI_GGX"
+    node.subsurface_method = "RANDOM_WALK"
+    vals = {
+        "Base Color": (*albedo, 1.0), "Metallic": b.metallic, "Roughness": b.roughness, "IOR": b.ior,
+        "Specular IOR Level": b.specular_ior_level, "Specular Tint": (*b.specular_tint, 1.0),
+        "Transmission Weight": b.transmission_weight, "Coat Weight": b.coat_weight,
+        "Coat Roughness": b.coat_roughness, "Coat IOR": b.coat_ior, "Coat Tint": (*b.coat_tint, 1.0),
+        "Sheen Weight": b.sheen_weight, "Sheen Roughness": b.sheen_roughness, "Sheen Tint": (*b.sheen_tint, 1.0),
+        "Subsurface Weight": subsurface, "Subsurface Radius": tuple(radius), "Subsurface Scale": 1.0,
+        "Emission Strength": 0.0,
+    }
+    for k, v in vals.items():
+        node.inputs[k].default_value = v
+    return node
+
+
 def _material(bpy, name: str, m):
     albedo, emission = m.albedo, tuple(sp.emission_rgb(m))
     mat = bpy.data.materials.new(name)
@@ -98,11 +118,14 @@ def _material(bpy, name: str, m):
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
-    diff = nt.nodes.new("ShaderNodeBsdfDiffuse")
-    diff.inputs["Color"].default_value = (*albedo, 1.0)
-    diff.inputs["Roughness"].default_value = 0.0
-    surf = _subsurface(nt, diff, m.subsurface, m.subsurface_radius, m.subsurface_ior, m.subsurface_roughness,
-                       albedo)
+    if getattr(m, "bsdf", None) is not None:
+        surf = _principled(nt, m.bsdf, albedo, m.subsurface, m.subsurface_radius).outputs[0]
+    else:
+        diff = nt.nodes.new("ShaderNodeBsdfDiffuse")
+        diff.inputs["Color"].default_value = (*albedo, 1.0)
+        diff.inputs["Roughness"].default_value = 0.0
+        surf = _subsurface(nt, diff, m.subsurface, m.subsurface_radius, m.subsurface_ior, m.subsurface_roughness,
+                           albedo)
     if max(emission) > 0:
         em = nt.nodes.new("ShaderNodeEmission")
         em.inputs["Color"].default_value = (*emission, 1.0)
@@ -294,6 +317,9 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
     cy.seed = int(seed)
     cy.sample_clamp_direct = 0.0
     cy.sample_clamp_indirect = 0.0
+    cy.blur_glossy = 0.0  # Filter Glossy blurs sharp lobes after a diffuse bounce (biased); off for a fair reference
+    cy.caustics_reflective = True
+    cy.caustics_refractive = True
     cy.max_bounces = scene.max_bounces
     cy.diffuse_bounces = scene.max_bounces
     cy.glossy_bounces = scene.max_bounces
@@ -329,6 +355,8 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
         me.materials.append(mats[mesh.material])
         sc.collection.objects.link(bpy.data.objects.new(mesh.name, me))
     if scene.gaussians is not None and len(scene.gaussians):
+        if (scene.gaussians.material >= 0).any():
+            raise NotImplementedError("the Cycles reference does not shade Principled splats yet (Gaussians.material)")
         me = _surfel_mesh(bpy, scene.gaussians)
         if me is not None:
             me.materials.append(_surfel_material(bpy, scene.gaussians))

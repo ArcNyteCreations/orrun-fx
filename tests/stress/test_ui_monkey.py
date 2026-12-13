@@ -602,7 +602,7 @@ def a_pattern(r, w):
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims", "cloth3d"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -629,6 +629,15 @@ def a_pattern(r, w):
             w._set_pattern_stitch()
             w.pattern_fastener.setCurrentIndex(r.randrange(w.pattern_fastener.count()))
             w._set_pattern_fastener()
+        elif op == "cloth3d":  # a 3D cloth tool from the shelf's Cloth tab, then clicks on the 3D view
+            from orrunfx.cloth.tools import CLOTH_TOOLS
+
+            t = r.choice([t for t in CLOTH_TOOLS if t.kind != "action"])
+            w.set_cloth_tool(t.key)
+            for _ in range(r.randint(1, 3)):
+                QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, rand_point(r, w.viewport))
+            if r.random() < 0.5:
+                w.set_tool("select")
         elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
             w.pattern_place.setChecked(r.random() < 0.7)
             w._fill_place_menu()

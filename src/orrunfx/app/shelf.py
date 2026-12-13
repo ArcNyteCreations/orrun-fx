@@ -40,6 +40,7 @@ class Tool:
     icon: str
     tip: str
     draggable: bool = False  # can be dropped into the viewport at a point
+    pinned: bool = False  # a favourite: comes first in its tab (Stage: first tiles in the drawer)
 
 
 TOOLS: tuple[Tool, ...] = (
@@ -56,6 +57,18 @@ TOOLS: tuple[Tool, ...] = (
     Tool("View", "debug", "Debug", "shading_wire", "Debug shading: particles by speed  (Z)"),
     Tool("View", "frame", "Frame all", "zoom_all", "Fit everything in the view  (F)"),
 )
+
+
+def _cloth_tools() -> tuple[Tool, ...]:
+    """The Cloth tab: the 3D cloth tools, defined once in cloth.tools (the Stage ring reads the same rows)."""
+    from ..cloth.tools import CLOTH_TOOLS
+
+    rows = sorted(CLOTH_TOOLS, key=lambda t: not t.pinned)  # favourites first; stable otherwise
+    return tuple(Tool("Cloth", t.key, t.label, t.icon, t.tip + (f"  ({t.shortcut})" if t.shortcut else ""),
+                      pinned=t.pinned) for t in rows)  # fmt: skip
+
+
+TOOLS = TOOLS + _cloth_tools()
 TABS = tuple(dict.fromkeys(t.tab for t in TOOLS))
 
 

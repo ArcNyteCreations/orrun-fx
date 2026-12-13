@@ -198,17 +198,26 @@ def folded_rest(uv: np.ndarray, folds) -> np.ndarray:
     """The panel's local 3D rest shape (u, v, 0) folded along its fold lines, for bending's rest angles.
 
     Each line (u0, v0, u1, v1, angle) turns the part on its left about the line by ``angle`` degrees
-    (positive lifts it towards local +z), in order.
+    (positive lifts it towards local +z), in order. A sixth value is the angle at the line's end: the
+    angle then runs from ``angle`` at (u0, v0) to it at (u1, v1), each point turned by the angle where it
+    lies along the line (not developable, so the flat parts beside the crease bend a little too).
     """
     x = np.column_stack([uv, np.zeros(len(uv))])
     for line, left in zip(folds or (), fold_sides(uv, folds), strict=True):
         a = np.array([line[0], line[1], 0.0])
         k = np.array([line[2] - line[0], line[3] - line[1], 0.0])
-        k /= np.linalg.norm(k)
-        th = math.radians(float(line[4]))
+        length = float(np.linalg.norm(k))
+        k /= length
         p = x[left] - a
+        if len(line) > 5:
+            share = np.clip((uv[left] - a[:2]) @ k[:2] / length, 0.0, 1.0)
+            th = np.radians(float(line[4]) + share * (float(line[5]) - float(line[4])))[:, None]
+            c, s = np.cos(th), np.sin(th)
+        else:
+            th = math.radians(float(line[4]))
+            c, s = math.cos(th), math.sin(th)
         # Rodrigues' rotation about the line (left part turns towards +z for a positive angle)
-        p = p * math.cos(th) + np.cross(k, p) * math.sin(th) + np.outer(p @ k, k) * (1 - math.cos(th))
+        p = p * c + np.cross(k, p) * s + np.outer(p @ k, k) * (1 - c)
         x[left] = p + a
     return x
 
@@ -390,7 +399,9 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
             else:
                 bpts[k] = end
                 pts[k] = end.copy()
-        snapped.append((float(a[0]), float(a[1]), float(b[0]), float(b[1]), float(line[4])))
+        if len(line) not in (5, 6):
+            raise ValueError("a fold line is (u0, v0, u1, v1, degrees) or (u0, v0, u1, v1, degrees at start, degrees at end)")
+        snapped.append((float(a[0]), float(a[1]), float(b[0]), float(b[1]), *(float(d) for d in line[4:])))
         L = float(np.linalg.norm(b - a))
         n = max(2, int(math.ceil(L / (0.5 * h))))
         t = np.linspace(0.0, 1.0, n + 1)[1:-1]
@@ -817,10 +828,56 @@ def euler_from_matrix(m) -> tuple[float, float, float]:
 
 
 # -- garments ---------------------------------------------------------------------------
-def _tack_point(where: str, index: dict, pedges) -> int:
+def parse_point(ref: str) -> tuple[str, float, float] | None:
+    """``"panel@u,v"`` (a point inside a panel, pattern metres) as (panel, u, v); None for any other ref."""
+    if "@" not in ref or ":" in ref:
+        return None
+    name, _, rest = ref.partition("@")
+    try:
+        u, v = (float(t) for t in rest.split(","))
+    except ValueError:
+        raise ValueError(f"a point inside a panel is 'panel@u,v' in metres, e.g. 'front@0.12,0.30', not {ref!r}") from None
+    if not name:
+        raise ValueError(f"{ref!r} names no panel")
+    return name, u, v
+
+
+def nearest_in_panel(rest: np.ndarray, triangles: np.ndarray, ids: np.ndarray, uv, what: str) -> int:
+    """The vertex (from ``ids``, one panel's) nearest pattern point ``uv``; refused when ``uv`` is off the
+    panel (in none of its ``triangles``, given as rows of ``rest``)."""
+    q = np.asarray(uv, float)
+    tri = rest[triangles]
+    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+    v0, v1, d = b - a, c - a, q - a
+    den = v0[:, 0] * v1[:, 1] - v0[:, 1] * v1[:, 0]
+    den = np.where(np.abs(den) < 1e-18, 1e-18, den)
+    w1 = (d[:, 0] * v1[:, 1] - d[:, 1] * v1[:, 0]) / den
+    w2 = (v0[:, 0] * d[:, 1] - v0[:, 1] * d[:, 0]) / den
+    if not np.any((w1 >= -1e-6) & (w2 >= -1e-6) & (w1 + w2 <= 1 + 1e-6)):
+        raise ValueError(f"{what}: ({q[0]:g}, {q[1]:g}) is not on the panel")
+    ids = np.asarray(ids)
+    return int(ids[np.argmin(np.linalg.norm(rest[ids] - q, axis=1))])
+
+
+def resolve_point(gm: "GarmentMesh", panels, ref: str) -> int:
+    """The garment vertex a point ref names: "panel:edge:k" or "panel@u,v" (the panel's nearest vertex)."""
+    index = {p.name: i for i, p in enumerate(panels)}
+    return _tack_point(ref, index, gm.panel_edges, gm)
+
+
+def _tack_point(where: str, index: dict, pedges, gm=None) -> int:
+    pt = parse_point(where)
+    if pt is not None:
+        pn, u, v = pt
+        if pn not in index:
+            raise ValueError(f"{where!r} names unknown panel {pn!r}")
+        if gm is None:
+            raise ValueError("a 'panel@u,v' point needs the meshed garment")
+        i = index[pn]
+        return nearest_in_panel(gm.rest, gm.triangles[gm.tri_panel == i], np.flatnonzero(gm.vertex_panel == i), (u, v), where)
     parts = where.split(":")
     if len(parts) != 3:
-        raise ValueError(f"a tack point is 'panel:edge:k', not {where!r}")
+        raise ValueError(f"a tack point is 'panel:edge:k' or 'panel@u,v', not {where!r}")
     pn, e, k = parts[0], int(parts[1]), int(parts[2])
     if pn not in index:
         raise ValueError(f"tack names unknown panel {pn!r}")
@@ -881,7 +938,7 @@ def build_garment(panels, seams, h: float, tacks=(), fasteners=()) -> GarmentMes
         pfolds.append(m.folds)
         if m.folds and not laid:
             # a flat-placed panel starts folded (short of fully shut, so its layers start apart)
-            start = [(*f[:4], max(-170.0, min(170.0, float(f[4])))) for f in m.folds]
+            start = [(*f[:4], *(max(-170.0, min(170.0, float(d))) for d in f[4:])) for f in m.folds]
             pos.append(folded_rest(m.uv, start) @ euler_matrix(p.rotation).T + np.asarray(p.position, float))
         else:
             pos.append(arrange(m.uv, p))
@@ -899,8 +956,13 @@ def build_garment(panels, seams, h: float, tacks=(), fasteners=()) -> GarmentMes
         eb = pedges[index[s.b]][s.b_edge]
         eb = eb[::-1] if s.reverse else eb
         pairs += [(a, b, si) for a, b in zip(ea, eb, strict=True)]
+    flat = None
+    if any(parse_point(t.a) or parse_point(t.b) for t in tacks):
+        flat = GarmentMesh(rest=np.concatenate(rest), positions=np.concatenate(pos), triangles=np.concatenate(tris),
+                           tri_panel=np.concatenate(tri_panel), vertex_panel=np.concatenate(vpanel),
+                           panel_offset=offsets, panel_edges=pedges)  # fmt: skip
     for ti, t in enumerate(tacks):
-        a, b = _tack_point(t.a, index, pedges), _tack_point(t.b, index, pedges)
+        a, b = _tack_point(t.a, index, pedges, flat), _tack_point(t.b, index, pedges, flat)
         if a == b:
             raise ValueError(f"tack {t.a} - {t.b} joins a point to itself")
         pairs.append((a, b, len(seams) + ti))
@@ -936,3 +998,22 @@ def build_garment(panels, seams, h: float, tacks=(), fasteners=()) -> GarmentMes
         seam_of_pair=np.array(owner, np.int32),
         panel_folds=pfolds,
     )
+
+
+def check_path(path, release=None, what: str = "attachment") -> np.ndarray | None:
+    """A drag path as an (n, 4) array of (t, x, y, z) keys, checked (times rising, finite, release after)."""
+    if path is None:
+        return None
+    p = np.asarray(path, float)
+    if p.ndim != 2 or p.shape[1] != 4 or len(p) < 1 or not np.isfinite(p).all():
+        raise ValueError(f"{what}: path is a list of (t, x, y, z) keys")
+    if p[0, 0] < 0 or np.any(np.diff(p[:, 0]) <= 0):
+        raise ValueError(f"{what}: path times must start at 0 or later and rise")
+    if release is not None and release <= p[0, 0]:
+        raise ValueError(f"{what}: it lets go (release {release:g} s) before its path starts")
+    return p
+
+
+def path_at(p: np.ndarray, t: float) -> np.ndarray:
+    """Where a checked path is at time ``t`` (held at its ends)."""
+    return np.array([np.interp(t, p[:, 0], p[:, k]) for k in (1, 2, 3)])

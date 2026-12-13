@@ -292,11 +292,34 @@ def test_cli_pick_render_minutes(monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == "local"  # big render waits for the free 4090
 
 
-def test_pick_ci_runner_uses_pc_only_when_idle_and_unqueued():
-    assert json.loads(runpod.pick_ci_runner(free=True, queued=0)) == ["self-hosted", "pc-ci"]
-    assert json.loads(runpod.pick_ci_runner(free=True, queued=1)) == "windows-latest"
-    assert json.loads(runpod.pick_ci_runner(free=False, queued=0)) == "windows-latest"
+def test_pick_ci_runner_uses_pc_only_as_last_resort():
+    # hosted first: an idle PC is not used while GitHub's runners have room
+    assert json.loads(runpod.pick_ci_runner(free=True, queued=0)) == "windows-latest"
+    # hosted jobs stuck waiting for a slot + idle PC with nothing queued: the PC
+    assert json.loads(runpod.pick_ci_runner(free=True, queued=0, hosted_backlog=3)) == ["self-hosted", "pc-ci"]
+    assert json.loads(runpod.pick_ci_runner(free=True, queued=1, hosted_backlog=3)) == "windows-latest"
+    assert json.loads(runpod.pick_ci_runner(free=False, queued=0, hosted_backlog=3)) == "windows-latest"
     assert json.loads(runpod.pick_ci_runner(free=False, queued=0, fallback="ubuntu-latest")) == "ubuntu-latest"
+
+
+def test_hosted_backlog_counts_only_hosted_jobs_waiting_past_the_grace_time():
+    now = 1_000_000.0
+    def iso(t):
+        import datetime as dt
+        return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    jobs = [
+        {"status": "queued", "labels": ["ubuntu-latest"], "created_at": iso(now - 600)},  # stuck: counts
+        {"status": "queued", "labels": ["windows-latest"], "created_at": iso(now - 30)},  # just made
+        {"status": "queued", "labels": ["self-hosted", "pc-ci"], "created_at": iso(now - 600)},  # PC
+        {"status": "in_progress", "labels": ["ubuntu-latest"], "created_at": iso(now - 900)},
+    ]
+    def transport(method, url, headers, body):
+        if "/jobs" in url:
+            return 200, json.dumps({"jobs": jobs}).encode()
+        if "status=queued" in url:
+            return 200, json.dumps({"workflow_runs": [{"id": 1}]}).encode()
+        return 200, json.dumps({"workflow_runs": []}).encode()
+    assert runpod.hosted_backlog("o/r", "t", transport, now=now) == 1
 
 
 def test_cli_pick_ci(monkeypatch, capsys):
@@ -307,12 +330,17 @@ def test_cli_pick_ci(monkeypatch, capsys):
     monkeypatch.setenv("GH_RUNNER_PAT", "p")
     monkeypatch.setattr(runpod, "local_runner_free", lambda repo, label, pat: label == "pc-ci")
     monkeypatch.setattr(runpod, "local_queue", lambda repo, label, pat: 0)
+    monkeypatch.setattr(runpod, "hosted_backlog", lambda repo, token: 0)
     runpod.main(["pick-ci", "--repo", "o/r"])
-    assert json.loads(capsys.readouterr().out) == ["self-hosted", "pc-ci"]
+    assert json.loads(capsys.readouterr().out) == "windows-latest"  # hosted has room: PC stays free
+
+    monkeypatch.setattr(runpod, "hosted_backlog", lambda repo, token: 4)
+    runpod.main(["pick-ci", "--repo", "o/r"])
+    assert json.loads(capsys.readouterr().out) == ["self-hosted", "pc-ci"]  # hosted full: last resort
 
     def boom(*a):
         raise OSError("network down")
-    monkeypatch.setattr(runpod, "local_runner_free", boom)
+    monkeypatch.setattr(runpod, "hosted_backlog", boom)
     runpod.main(["pick-ci", "--repo", "o/r"])
     out = capsys.readouterr()
     assert json.loads(out.out) == "windows-latest" and "could not check" in out.err

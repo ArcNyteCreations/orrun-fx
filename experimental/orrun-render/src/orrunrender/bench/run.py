@@ -281,8 +281,8 @@ def report_md(report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orrunrender-bench", description=__doc__.split("\n")[0])
-    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town", "groom"],
-                    choices=["cornell", "hybrid", "skin", "town", "groom"])
+    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town", "groom", "materials"],
+                    choices=["cornell", "hybrid", "skin", "town", "groom", "materials"])
     ap.add_argument("--res", type=int, default=256)
     ap.add_argument("--ref-spp", type=int, default=16384)
     ap.add_argument("--seconds", type=float, default=1.0, help="equal-time budget per renderer (0 skips it)")
@@ -306,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
               "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "compare": [], "furnace": [],
               "spectral": [], "subsurface": []}
     for kind, alb in (("mesh", 0.8), ("mesh", 1.0), ("gaussian", 0.8), ("gaussian", 1.0), ("surfel", 1.0),
-                      ("hair", 1.0)):
+                      ("hair", 1.0), ("metal", 1.0), ("glass", 1.0), ("plastic", 1.0), ("coat", 1.0), ("sheen", 1.0)):
         report["furnace"].append(furnace_case(kind, alb, 64, a.furnace_spp, a.device))
         print(report["furnace"][-1], flush=True)
     if not a.no_cycles:

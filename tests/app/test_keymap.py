@@ -55,3 +55,31 @@ def test_every_live_window_shortcut_is_in_the_keymap(window):
             if text and text not in listed:
                 missing.append(f"{text} ({a.text()})")
     assert not missing, f"add these to app/keymap.py: {missing}"
+
+
+def test_overrides_rebind_and_refuse_clashes():
+    save = KM.row_id(next(k for k in KM.KEYMAP if k.action == "Save Scene"))
+    assert save == "window|Save Scene|Ctrl+S"
+    km = KM.with_overrides({save: "Ctrl+Alt+S"})
+    assert any(k.keys == "Ctrl+Alt+S" and k.action == "Save Scene" for k in km)
+    assert not any(k.action == "Save Scene" for k in KM.with_overrides({save: ""}))  # unbound
+    assert KM.override_problems({save: "Ctrl+Alt+S"}) == []
+    assert KM.override_problems({save: "Ctrl+O"})  # Open Scene has it
+    assert KM.override_problems({"viewport|Frame Selected|F": "G"})  # editor keys are fixed for now
+    assert KM.override_problems({"window|Nope|Q": "Q"})
+
+
+def test_every_rebindable_row_has_its_action(window):
+    rows = [KM.row_id(k) for k in KM.KEYMAP if KM.rebindable(k)]
+    assert sorted(rows) == sorted(window.prefs_link.key_actions)
+
+
+def test_preferences_rebind_live(window):
+    save = "window|Save Scene|Ctrl+S"
+    window.prefs.set("keymap.overrides", {save: "Ctrl+Alt+S"})
+    assert window.act_save_quick.shortcut().toString() == QKeySequence("Ctrl+Alt+S").toString()
+    window.prefs.set("keymap.overrides", {save: "Ctrl+O"})  # clashes with Open: refused, the old key stays
+    assert window.act_save_quick.shortcut().toString() == QKeySequence("Ctrl+Alt+S").toString()
+    assert "Keymap not changed" in window.notice_label.text()
+    window.prefs.reset("keymap.overrides")
+    assert window.act_save_quick.shortcut().toString() == QKeySequence("Ctrl+S").toString()
