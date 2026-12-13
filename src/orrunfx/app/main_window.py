@@ -495,10 +495,13 @@ class MainWindow(QMainWindow):
         self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
                                     tip="Turn the selected field node's material parts into breakables of their "
                                         "real materials, joined where they touch (Field Material tags the parts)")
+        self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
+                                    tip="Turn the selected field node into a hardware piece garments can carry (a "
+                                        "buckle, a clasp): a closed mesh placed at the middle of its back")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
-                                               self.act_field_physical])
+                                               self.act_field_physical, self.act_field_hardware])
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
                                 tip="Save the viewport as it looks now as a PNG")
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
@@ -3002,17 +3005,30 @@ class MainWindow(QMainWindow):
             return
         self.send("field_to_physical", node=node)
 
+    def field_to_hardware(self) -> None:
+        """Simulate > Make Cloth Hardware from Field, on the selected field node."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (it becomes a hardware piece)")
+            return
+        name, k = f"{node}_hw", 2
+        while name in self.engine.scene.object_names() or name in g["nodes"]:
+            name, k = f"{node}_hw{k}", k + 1
+        self.send("field_to_hardware", node=node, name=name)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical") or name in PATTERN_COMMANDS:
+                    "field_to_physical", "field_to_hardware") or name in PATTERN_COMMANDS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical") or name in PATTERN_COMMANDS:
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
+                    "field_to_hardware") or name in PATTERN_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo"):
@@ -3032,6 +3048,10 @@ class MainWindow(QMainWindow):
         if name == "field_to_physical" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
+                        + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "field_to_hardware" and isinstance(result, dict) and result.get("name"):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made hardware {result['name']} ({result['material']}, {result['triangles']:,} triangles)"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
         if name == "import_character":
             self.character_info[result["name"]] = result

@@ -337,6 +337,15 @@ class Hardware:
     points: tuple[Vec3, ...] = ()  # mesh: inline vertices, in the piece's own coordinates
     triangles: tuple[tuple[int, int, int], ...] = ()  # mesh: inline triangles
     scale: float = 1.0  # mesh: file units to metres
+    # How it renders (inline mesh pieces, e.g. from field_to_hardware). The solver reads points/triangles only:
+    # with render_points/render_triangles set, those are a light collision copy and render_* the fine mesh,
+    # in the same frame and origin. looks are look/ LIBRARY names; face_look gives each render triangle (or
+    # each triangle, without render_*) its index into looks. Empty face_look: one look for all; empty looks:
+    # the material's own look.
+    looks: tuple[str, ...] = ()
+    face_look: tuple[int, ...] = ()
+    render_points: tuple[Vec3, ...] = ()
+    render_triangles: tuple[tuple[int, int, int], ...] = ()
 
 
 @dataclass
