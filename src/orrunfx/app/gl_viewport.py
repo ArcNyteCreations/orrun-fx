@@ -29,6 +29,7 @@ from . import cloth_view as ClothV
 from . import geo_overlay as O
 from . import matcap as MC
 from . import shader_check as SC
+from .gl_body import BodyBuffers
 from .gl_film import FilmPipeline, light_radius
 from .theme import TOKENS
 from .viewport import OrbitCamera, ViewportControls, quat_to_matrix
@@ -462,6 +463,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glTexBuffer(GL.GL_TEXTURE_BUFFER, GL.GL_RGBA32F, self.buf_boxes)
         GL.glActiveTexture(GL.GL_TEXTURE0)
         self._normals_cache: dict[str, tuple[int, np.ndarray]] = {}
+        self.bodies = BodyBuffers()  # posed character bodies, each with its own GPU buffers
         self.ready = True
 
     def _u(self, prog, name):
@@ -877,30 +879,20 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glUniform3f(self._u(p, "eye"), *eye)
             if light is not None:
                 GL.glUniform3f(self._u(p, "light"), *light)
-            GL.glBindVertexArray(self.vao_char)
             for name, c in chars.items():
                 m = c.get("mesh")
                 if not m or not len(m["triangles"]) or ("mesh" not in what and name not in ghosts):
                     continue
-                pts = np.ascontiguousarray(m["points"], np.float32)
-                key = id(m["points"])
-                cached = self._normals_cache.get(name)
-                if cached is None or cached[0] != key:
-                    cached = (key, CV.vertex_normals(pts, m["triangles"]))
-                    self._normals_cache[name] = cached
-                tris = np.ascontiguousarray(m["triangles"], np.uint32)
-                for loc, data in ((0, pts), (1, cached[1])):
-                    GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
-                    GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
-                GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
-                GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, tris.nbytes, tris, GL.GL_STREAM_DRAW)
+                count = self.bodies.bind(name, m)  # uploads only a new pose (gl_body)
                 base = _rgb("char.clay")
                 if name in ghosts:
                     base = tuple(0.5 * b for b in base)
                 elif name == self.selected:  # the active object's orange, mixed in
                     base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
                 GL.glUniform3f(self._u(p, "base"), *base)
-                GL.glDrawElements(GL.GL_TRIANGLES, tris.size, GL.GL_UNSIGNED_INT, None)
+                GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_INT, None)
+            GL.glBindVertexArray(self.vao_char)  # later passes draw with a VAO bound, as before
+            self.bodies.keep_only(chars)
         if "surfels" in what and surfels:
             if light is None:
                 light = np.array(LIGHT)
