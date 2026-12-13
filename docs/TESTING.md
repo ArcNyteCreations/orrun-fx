@@ -32,6 +32,10 @@ To keep pull requests to about 10 minutes:
 | Windows tests | Python 3.13, `-m "not slow"` | full, Python 3.12 and 3.13 |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | always |
 
+On pull requests the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes,
+or shared test setup does (`where` job in tests.yml); merges to main and the nightly run them all. A skipped
+required job counts as passed.
+
 Pull requests that only touch docs or notes (`*.md`, `docs/`, `LICENSE`) skip every test job; the required
 checks still report (as skipped), so they merge in about a minute.
 
