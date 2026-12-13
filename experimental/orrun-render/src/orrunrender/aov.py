@@ -9,10 +9,14 @@ Passes (all averaged over the pixel's samples, like Cycles):
 
 - ``Combined`` RGBA (A = 1, or the share of samples that hit something with ``transparent=True``,
   which also leaves the sky out, like Blender's transparent film).
-- Light: ``DiffDir``, ``DiffInd`` (light on the first surface, divided by ``DiffCol`` as Cycles does,
-  so ``DiffCol * (DiffDir + DiffInd) + Emit + Env = Combined``), ``DiffCol``, ``Emit``, ``Env``.
-  Subsurface light is filed under diffuse, as in Blender 4 and later. Glossy and transmission passes
-  come with the materials that have those lobes.
+- Light: ``DiffDir``, ``DiffInd``, ``DiffCol``, ``GlossDir``, ``GlossInd``, ``GlossCol``, ``TransDir``,
+  ``TransInd``, ``TransCol``, ``Emit``, ``Env``. Light on the first surface is split by that surface's
+  closures as Cycles does (direct light by each closure's share, later bounces by the shares of the
+  sampled direction) and divided by the matching colour pass, so
+  ``sum(Col * (Dir + Ind)) + Emit + Env = Combined``. Colours are Cycles' closure weight x albedo:
+  diffuse = Lambert, sheen and subsurface (subsurface light is diffuse, as in Blender 4 and later);
+  glossy = coat, metal, specular, glass reflection and hair (Principled Hair is glossy in Cycles);
+  transmission = glass refraction.
 - Light groups: ``Combined_<group>`` per ``Material.lightgroup`` / ``Scene.environment_lightgroup``.
 - Data: ``Depth`` (Z, distance along the view axis; 1e10 for the sky, as Blender), ``Normal`` (world
   space), ``Position`` (world space), ``AO`` (share of a cosine hemisphere free within ``ao_distance``),
@@ -37,6 +41,8 @@ import numpy as np
 import warp as wp
 
 from . import spectral as sp
+from .hair import hair_albedo, hair_frame
+from .principled import PMat, c4, closures_setup
 from .render import RAY_EPS, Renderer, gaussian_normal, onb_cosine, trace
 from .scene import Camera, Scene
 
@@ -56,6 +62,11 @@ def aov_kernel(
     hits: wp.array(dtype=float), depth: wp.array(dtype=float), normal: wp.array(dtype=wp.vec3),
     position: wp.array(dtype=wp.vec3), albedo: wp.array(dtype=wp.vec3), ao: wp.array(dtype=float),
     splat: wp.array(dtype=float), obj_ids: wp.array(dtype=int, ndim=2), mat_ids: wp.array(dtype=int, ndim=2),
+    mat_pidx: wp.array(dtype=int), mat_sss: wp.array(dtype=float), g_mat: wp.array(dtype=int),
+    g_sss: wp.array(dtype=float), pmats: wp.array(dtype=PMat), p_spec: wp.array(dtype=wp.vec3),
+    p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3), p_tab: wp.array(dtype=float),
+    g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3),
+    gloss: wp.array(dtype=wp.vec3), trans: wp.array(dtype=wp.vec3),
 ):
     pix = wp.tid()
     px = pix % width
@@ -74,19 +85,48 @@ def aov_kernel(
         x = cam_pos + h.t * d
         n = h.normal
         skip = int(-1)
+        alb = wp.vec3(0.0)
+        pid = int(-1)
+        sssw = float(0.0)
         if h.kind == 1:
-            albedo[pix] = albedo[pix] + mat_albedo[tri_mat[h.prim]]
+            alb = mat_albedo[tri_mat[h.prim]]
+            pid = mat_pidx[tri_mat[h.prim]]
+            sssw = mat_sss[tri_mat[h.prim]]
             obj_ids[s, pix] = tri_obj[h.prim]
             mat_ids[s, pix] = tri_mat[h.prim]
         else:
             n = gaussian_normal(x, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], d)
-            albedo[pix] = albedo[pix] + g_albedo[h.prim]
+            alb = g_albedo[h.prim]
+            gm = g_mat[h.prim]
+            if gm >= 0 and g_surfel[h.prim] != 3:
+                pid = mat_pidx[gm]
+                sssw = g_sss[h.prim]
             obj_ids[s, pix] = n_mesh_obj + g_obj[h.prim]
             mat_ids[s, pix] = n_mats  # splats share one material entry ("splat") for now
             splat[pix] = splat[pix] + 1.0
             skip = h.prim
+        back = int(0)
         if wp.dot(n, d) > 0.0:
             n = -n
+            if h.kind == 1:
+                back = 1
+        # colour passes, as Cycles' surface_shader_diffuse / _glossy / _transmission
+        if pid >= 0:
+            cl = closures_setup(pmats[pid], c4(alb), c4(p_spec[pid]), c4(p_coat[pid]), c4(p_sheen[pid]), sssw,
+                                n, -d, back, p_tab)
+            albedo[pix] = albedo[pix] + wp.vec3(cl.col_d[0], cl.col_d[1], cl.col_d[2])
+            gloss[pix] = gloss[pix] + wp.vec3(cl.col_g[0], cl.col_g[1], cl.col_g[2])
+            trans[pix] = trans[pix] + wp.vec3(cl.col_t[0], cl.col_t[1], cl.col_t[2])
+        elif h.kind == 2 and g_surfel[h.prim] == 3:  # hair: a glossy closure in Cycles
+            rtm = g_rt[h.prim]
+            hp = g_hair[h.prim]
+            cov = h.t * tan_half / float(width) / g_inv_s[h.prim][1]
+            fr = hair_frame(wp.vec3(rtm[0, 0], rtm[0, 1], rtm[0, 2]), n, -d, cov,
+                            wp.vec4(hp[0], hp[1], hp[2], hp[0]), hp[3], g_hair2[h.prim][2])
+            hal = hair_albedo(fr)
+            gloss[pix] = gloss[pix] + wp.vec3(hal[0], hal[1], hal[2])
+        else:
+            albedo[pix] = albedo[pix] + alb
         hits[pix] = hits[pix] + 1.0
         depth[pix] = depth[pix] + wp.dot(x - cam_pos, cam_fwd)
         normal[pix] = normal[pix] + n
@@ -242,7 +282,8 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
     g = scene.gaussians
     g_obj = g.object_index.astype(np.int32) if g is not None and len(g) else np.zeros(1, dtype=np.int32)
     acc = {k: wp.zeros(npix, dtype=float, device=dev) for k in ("hits", "depth", "ao", "splat")}
-    acc.update({k: wp.zeros(npix, dtype=wp.vec3, device=dev) for k in ("normal", "position", "albedo")})
+    acc.update({k: wp.zeros(npix, dtype=wp.vec3, device=dev)
+                for k in ("normal", "position", "albedo", "gloss", "trans")})
     obj_ids = wp.zeros((chunk, npix), dtype=int, device=dev)
     mat_ids = wp.zeros((chunk, npix), dtype=int, device=dev)
     crypto_obj, crypto_mat = _CryptoAccum(npix), _CryptoAccum(npix)
@@ -260,7 +301,8 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
             wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), tan_half,
             w, h, done, n, int(seed), float(ao_distance),
             acc["hits"], acc["depth"], acc["normal"], acc["position"], acc["albedo"], acc["ao"], acc["splat"],
-            obj_ids, mat_ids])
+            obj_ids, mat_ids, r.mat_pidx, r.mat_sss, r.g_mat, r.g_sss, r.pmats, r.p_spec, r.p_coat, r.p_sheen,
+            r.p_tab, r.g_hair, r.g_hair2, acc["gloss"], acc["trans"]])
         crypto_obj.add(obj_ids.numpy()[:n])
         crypto_mat.add(mat_ids.numpy()[:n])
         done += n
@@ -276,17 +318,22 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
     normal = get("normal", 3) * inv
     normal /= np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-12)
     position = get("position", 3) * inv
-    diffcol = get("albedo", 3) / spp  # Cycles: colour passes are means over all samples (sky = 0)
-    if space != "srgb":
-        diffcol = sp.xyz_to((diffcol @ sp.SRGB_TO_XYZ.T), space).astype(np.float64)
+    cols = {}
+    for key, k in (("diff", "albedo"), ("gloss", "gloss"), ("trans", "trans")):
+        cc = get(k, 3) / spp  # Cycles: colour passes are means over all samples (sky = 0)
+        if space != "srgb":
+            cc = sp.xyz_to((cc @ sp.SRGB_TO_XYZ.T), space).astype(np.float64)
+        cols[key] = cc
     ao_pass = np.where(hits > 0, get("ao") * inv, 1.0)
 
     # Cycles divides light passes by their colour pass; where a pixel has light but no colour (a sample
     # mismatch at a splat edge), the colour is taken as 1 so the passes still add up exactly
-    surface = light["direct"] + light["indirect"]
-    col = np.where((diffcol <= 1e-8) & (np.abs(surface) > 0), 1.0, diffcol)
-    diff_dir = np.divide(light["direct"], col, out=np.zeros_like(col), where=col > 1e-8)
-    diff_ind = np.divide(light["indirect"], col, out=np.zeros_like(col), where=col > 1e-8)
+    split = {}
+    for key in ("diff", "gloss", "trans"):
+        ldir, lind = light[f"{key}_direct"], light[f"{key}_indirect"]
+        col = np.where((cols[key] <= 1e-8) & (np.abs(ldir + lind) > 0), 1.0, cols[key])
+        split[key] = (np.divide(ldir, col, out=np.zeros_like(col), where=col > 1e-8),
+                      np.divide(lind, col, out=np.zeros_like(col), where=col > 1e-8), col)
 
     if transparent:
         combined = combined - light["env"]
@@ -311,9 +358,15 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
         "Position": (position.astype(f), "XYZ"),
         "Vector": (vector.astype(f), "XYZW"),
         "AO": (np.repeat(ao_pass, 3, axis=-1).astype(f), "RGB"),
-        "DiffDir": (diff_dir.astype(f), "RGB"),
-        "DiffInd": (diff_ind.astype(f), "RGB"),
-        "DiffCol": (col.astype(f), "RGB"),
+        "DiffDir": (split["diff"][0].astype(f), "RGB"),
+        "DiffInd": (split["diff"][1].astype(f), "RGB"),
+        "DiffCol": (split["diff"][2].astype(f), "RGB"),
+        "GlossDir": (split["gloss"][0].astype(f), "RGB"),
+        "GlossInd": (split["gloss"][1].astype(f), "RGB"),
+        "GlossCol": (split["gloss"][2].astype(f), "RGB"),
+        "TransDir": (split["trans"][0].astype(f), "RGB"),
+        "TransInd": (split["trans"][1].astype(f), "RGB"),
+        "TransCol": (split["trans"][2].astype(f), "RGB"),
         "Emit": (light["emit"].astype(f), "RGB"),
         "Env": (light["env"].astype(f), "RGB"),
     }

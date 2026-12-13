@@ -448,6 +448,29 @@ class MeshCollider:
 
 
 @dataclass
+class FieldCollider:
+    """A field part that liquid, smoke and cloth collide with directly, with no mesh in between
+    (docs/FIELD_MODELING.md, FS4). ``node`` names the graph node whose field it is; ``part`` picks one Field
+    Material part of it (empty: the whole field). The field is read at every frame, so damage and melting
+    change the collider while the shot plays. ``cell`` is the sampling cell [m] (0: longest side / 256),
+    ``thickness`` a contact skin round the part [m]. ``position`` and ``rotation`` (XYZ Euler, degrees) place
+    the field's own frame; ``keys`` animate it instead. ``temperature`` [K] makes it a mould that takes heat from
+    liquid touching it (0: no heat exchange). One way: nothing pushes the part."""
+
+    name: str
+    node: str
+    part: str = ""
+    cell: float = 0.0
+    thickness: float = 0.002
+    friction: float = 0.5
+    temperature: float = 0.0
+    position: Vec3 = (0.0, 0.0, 0.0)
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    keys: list[Keyframe] = field(default_factory=list)
+    solver: str = "field"
+
+
+@dataclass
 class Snap:
     """A snap, clasp or press stud: two points that join and hold, and can let go again.
 
@@ -694,6 +717,7 @@ class Scene:
     hardware: list[Hardware] = field(default_factory=list)
     animated_boxes: list[AnimatedBox] = field(default_factory=list)
     mesh_colliders: list[MeshCollider] = field(default_factory=list)
+    field_colliders: list[FieldCollider] = field(default_factory=list)
     snaps: list[Snap] = field(default_factory=list)
     gas_domains: list[GasDomain] = field(default_factory=list)
     gas_sources: list[GasSource] = field(default_factory=list)
@@ -723,6 +747,7 @@ class Scene:
             Hardware: self.hardware,
             AnimatedBox: self.animated_boxes,
             MeshCollider: self.mesh_colliders,
+            FieldCollider: self.field_colliders,
             Snap: self.snaps,
             GasDomain: self.gas_domains,
             GasSource: self.gas_sources,
@@ -791,6 +816,7 @@ class Scene:
             hardware=[hardware_from_dict(x) for x in data.get("hardware", [])],
             animated_boxes=[animated_box_from_dict(x) for x in data.get("animated_boxes", [])],
             mesh_colliders=[mesh_collider_from_dict(x) for x in data.get("mesh_colliders", [])],
+            field_colliders=[field_collider_from_dict(x) for x in data.get("field_colliders", [])],
             snaps=[Snap(**x) for x in data.get("snaps", [])],
             joints=[joint_from_dict(x) for x in data.get("joints", [])],
             gas_domains=[GasDomain(**fix(x)) for x in data.get("gas_domains", [])],
@@ -932,6 +958,12 @@ def animated_box_from_dict(d: dict) -> AnimatedBox:
     d = {k: _tup(v) for k, v in d.items()}
     d["keys"] = [k if isinstance(k, Keyframe) else Keyframe(**{a: _tup(b) for a, b in k.items()}) for k in d.get("keys", [])]
     return AnimatedBox(**d)
+
+
+def field_collider_from_dict(d: dict) -> FieldCollider:
+    d = {k: _tup(v) for k, v in d.items()}
+    d["keys"] = [k if isinstance(k, Keyframe) else Keyframe(**{a: _tup(b) for a, b in k.items()}) for k in d.get("keys", [])]
+    return FieldCollider(**d)
 
 
 def hardware_from_dict(d: dict) -> Hardware:

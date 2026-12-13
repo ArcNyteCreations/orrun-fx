@@ -208,3 +208,63 @@ def test_overlay_stream_falls_back_and_keeps_object_boxes(monkeypatch):
     g.set_attrib("point", "scale", np.full((3_000, 3), 0.1))
     assert O.build(g, "objects").stream is None  # instances keep their wire boxes
     stream.forget()
+
+
+def test_overlay_streams_colours_objects_and_meshes(monkeypatch):
+    """Streamed clouds keep their colour (Cd), huge object clouds draw boxes (real ones near, cubes for coarse
+    nodes), huge meshes draw their LOD's triangles with flat normals, and Frame All sees the whole box."""
+    from orrunfx.core import stream
+
+    stream.forget()
+    fov = np.radians(40)
+    rng = np.random.default_rng(8)
+    monkeypatch.setattr(O, "MAX_DRAW_POINTS", 20_000)
+    P = rng.random((80_000, 3)) * 10.0
+    g = Geometry.from_points(P)
+    g.set_attrib("point", "Cd", np.repeat([[1.0, 0.0, 0.0]], len(P), 0))
+    m = O.build(g, "red")
+    assert m.stream_kind == "points" and m.stream.wait(60) and m.stream.error is None
+    O.refresh_stream(m, (5, 5, 60), fov, 400, budget=3_000, wait=True)
+    assert len(m.cross_rgb) == len(m.crosses) > 0
+    np.testing.assert_allclose(m.cross_rgb, [[1.0, 0.0, 0.0]] * len(m.crosses), atol=1e-3)
+    groups = O.colour_groups(m.crosses, m.cross_rgb)
+    assert len(groups) == 1 and groups[0][1] == pytest.approx((1.0, 0.0, 0.0), abs=1e-3)
+    small = Geometry.from_points(P[:100])
+    small.set_attrib("point", "Cd", rng.random((100, 3)))
+    assert len(O.build(small, "s").cross_rgb) == 100  # colour on a normal cloud too
+
+    monkeypatch.setattr(O, "MAX_CROSSES", 10_000)
+    objs = Geometry.from_points(P[:30_000])
+    objs.set_attrib("point", "scale", np.full((30_000, 3), [0.01, 0.02, 0.03]))
+    m = O.build(objs, "objects")
+    assert m.stream_kind == "objects" and m.stream.wait(60) and m.stream.error is None
+    O.refresh_stream(m, (0.1, 0.1, 0.1), fov, 1080, budget=40_000, wait=True)
+    b = m.boxes.reshape(-1, 24, 3)
+    assert 0 < len(b) <= 40_000
+    ext = (b.max(1) - b.min(1)) / 2  # half extents: real boxes near the camera
+    assert np.isclose(ext, [0.01, 0.02, 0.03], atol=1e-4).all(axis=1).any()
+    O.refresh_stream(m, (5, 5, 400), fov, 300, budget=500, wait=True)
+    assert len(m.boxes) <= 500 * 24 and len(m.boxes)
+
+    monkeypatch.setattr(O, "MAX_DRAW_TRIS", 5_000)
+    r = c = 80
+    u, v = np.meshgrid(np.linspace(0, 10, c), np.linspace(0, 10, r))
+    i = np.arange(r - 1)[:, None] * c + np.arange(c - 1)[None, :]
+    mesh = Geometry.from_polys(np.stack([u.ravel(), v.ravel(), np.sin(u.ravel())], 1),
+                               np.stack([i, i + 1, i + c + 1, i + c], -1).reshape(-1, 4))
+    m = O.build(mesh, "terrain")
+    assert m.stream_kind == "mesh" and m.stream.wait(60) and m.stream.error is None
+    assert O.refresh_stream(m, (5, 5, 3), fov, 1080, wait=True) == "changed"
+    assert len(m.tris) == O.tri_count(mesh) and len(m.normals) == len(m.points) == 3 * len(m.tris)
+    np.testing.assert_allclose(m.box, [[0, 0, -1], [10, 10, 1]], atol=1e-3)
+    O.refresh_stream(m, (5, 5, 3), fov, 1080, budget=2_000, wait=True)
+    assert 0 < len(m.tris) <= 2_000
+    m.stream_key, m.stream.lod, m.stream.error = None, None, OSError("disk full")
+    assert O.refresh_stream(m, (5, 5, 3), fov, 1080) == "failed" and len(m.tris)  # old first-points faces
+    assert len(m.edges)  # and their wires, as before streaming
+    # a huge set of open curves (no "kind") has no faces to stream: drawn as wires, as before
+    monkeypatch.setattr(O, "MAX_DRAW_POINTS", 50)
+    curves = Geometry.from_polys(rng.random((200, 3)), np.arange(200).reshape(-1, 4), closed=False)
+    m = O.build(curves, "curves")
+    assert m.stream is None and len(m.edges) and not len(m.tris)
+    stream.forget()

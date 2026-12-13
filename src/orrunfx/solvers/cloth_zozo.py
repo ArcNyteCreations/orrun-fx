@@ -1223,6 +1223,14 @@ class ZozoClothSolver:
 
     # -- coupling (one way: colliders are scripted from their keys) ------------------------------
     def set_colliders(self, source, colliders) -> None:
+        from ..coupling.interfaces import FieldColliders
+
+        if isinstance(colliders, FieldColliders) and not getattr(self, "_warned_fields", False):
+            import logging
+
+            self._warned_fields = True
+            logging.getLogger(__name__).warning(
+                "ZOZO cloth does not read field colliders yet: the cloth passes through them (use the vbd backend)")
         return None
 
     def reaction_forces(self, source):

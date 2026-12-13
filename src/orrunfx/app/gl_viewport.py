@@ -1086,6 +1086,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             pixel = 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
             self.field_pass.draw(live, vp, eye, light, _rgb("geo.display"), pixel, self.vao_cube, self._u)
             return
+        self.stream_overlay()  # a huge mesh: this camera's triangles from its streamed LOD
         m = self.overlay_display
         if m is None or not len(m.tris):
             return
@@ -1097,7 +1098,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if light is not None:
             GL.glUniform3f(self._u(p, "light"), *light)
         GL.glBindVertexArray(self.vao_char)
-        nrm = CV.vertex_normals(m.points, m.tris)
+        nrm = m.normals if len(m.normals) == len(m.points) else CV.vertex_normals(m.points, m.tris)
         for loc, data in ((0, m.points), (1, np.ascontiguousarray(nrm, np.float32))):
             GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
             GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
@@ -1152,7 +1153,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         r, g, b = _rgb("text")
         self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
-        self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
+        if len(m.crosses) and len(m.cross_rgb) == len(m.crosses):  # points with a colour (Cd)
+            for pts, col in O.colour_groups(m.crosses, m.cross_rgb):
+                self._thick(O.crosses(pts, cross), (*col, 1.0), 1.5)
+        else:
+            self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
         self._thick(m.boxes, (r, g, b, 0.95), 1.5)
 
     def _draw_handles(self):

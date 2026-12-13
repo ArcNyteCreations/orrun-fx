@@ -129,3 +129,54 @@ def test_splat_peeling_cuts_coverage_noise():
     r.reset()
     conv = r.render(128, seed=5)
     assert abs(float(conv.mean()) / float(ref.mean()) - 1) < 0.03  # was -8% before surfel updates started above
+
+
+def test_young_cache_is_not_dark():
+    """N9: bounces used to arrive one cache update at a time, and the running mean kept the early dark
+    reads, so a cache only 8 updates old read the cornell box ~10% dark (the moving camera's frame 0).
+    Update paths now trace on past entries younger than YOUNG_CNT."""
+    s = S.cornell(32, 32)
+    ref = Renderer(s, device=DEV).render(512, seed=3)
+    out = {}
+    for young in (0, 8):
+        r = Renderer(s, device=DEV, cache=True, young_cnt=young)
+        for _ in range(8):
+            r.update_cache()
+        out[young] = float(r.render(128, seed=4).mean()) / float(ref.mean())
+    assert out[0] < 0.95  # the old young cache: the reason for the fix
+    assert abs(out[8] - 1) < 0.04 and abs(out[8] - 1) < 0.5 * abs(out[0] - 1)
+
+
+def _sphere_mask(s, centre, radius):
+    import math
+
+    pos, right, up, fwd = s.camera.basis()
+    w, h = s.camera.width, s.camera.height
+    th = math.tan(math.radians(s.camera.fov_deg) / 2)
+    ys, xs = np.mgrid[0:h, 0:w]
+    sx, sy = (xs + 0.5) / w * 2 - 1, 1 - (ys + 0.5) / h * 2
+    d = fwd + right * (sx * th)[..., None] + up * (sy * th * h / w)[..., None]
+    d /= np.linalg.norm(d, axis=-1, keepdims=True)
+    oc = pos - np.asarray(centre)
+    b = (d * oc).sum(-1)
+    return b * b - (oc @ oc - (0.9 * radius) ** 2) > 0
+
+
+def test_splat_sphere_is_lit_where_the_camera_sees_it():
+    """N9: overlapping discs of an opaque splat sphere shade each other (the reference sees it 41% darker
+    than a mesh sphere). The cache used to light each disc from a point lifted over its neighbours, so
+    the hybrid scene's sphere read +7/+24/+28% (R/G/B) too bright. Entries are now lit where the camera
+    sees them (view_weighted)."""
+    s = S.hybrid(64, 36)
+    ref = Renderer(s, device=DEV).render(512, seed=99)
+    m = _sphere_mask(s, (-0.45, 0.0, 0.45), 0.42)
+    out = {}
+    for vw in (False, True):
+        r = Renderer(s, device=DEV, cache=True, view_weighted=vw)
+        for _ in range(40):
+            r.update_cache()
+        img = r.render(128, seed=5)
+        out[vw] = img[m].sum(0) / ref[m].sum(0)
+    assert out[False][1] > 1.12  # green, the old bias
+    assert np.all(np.abs(out[True] - 1) < 0.15)
+    assert abs(out[True][1] - 1) < 0.06 and abs(out[True][2] - 1) < 0.06

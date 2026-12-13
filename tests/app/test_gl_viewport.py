@@ -291,3 +291,41 @@ def test_streams_a_huge_displayed_cloud(gl_app, monkeypatch):
     assert 0 < len(vp.overlay_display.crosses) <= O.MAX_CROSSES
     vp.close()
     stream.forget()
+
+
+def test_streams_a_huge_displayed_mesh_with_colourful_points(gl_app, monkeypatch):
+    """A huge mesh is drawn from its streamed mesh LOD (faces with flat normals) and knows its whole box; a
+    coloured cloud draws its crosses per colour group."""
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.app.gl_viewport import GLViewport
+    from orrunfx.core import stream
+    from orrunfx.core.geometry import Geometry
+
+    stream.forget()
+    monkeypatch.setattr(O, "MAX_DRAW_TRIS", 2_000)
+    r = c = 60
+    u, v = np.meshgrid(np.linspace(0, 1, c), np.linspace(0, 1, r))
+    i = np.arange(r - 1)[:, None] * c + np.arange(c - 1)[None, :]
+    mesh = Geometry.from_polys(np.stack([u.ravel(), v.ravel(), 0.1 * np.sin(6 * u.ravel())], 1),
+                               np.stack([i, i + 1, i + c + 1, i + c], -1).reshape(-1, 4))
+    vp = GLViewport()
+    vp.resize(400, 300)
+    vp.show()
+    vp.overlay_display = O.build(mesh, "terrain")
+    vp.grabFramebuffer()
+    assert vp.overlay_display.stream.wait(60)
+    for _ in range(3000):
+        gl_app.processEvents()
+        if vp._stream_poll is None and vp.overlay_display.stream_key is not None:
+            break
+        if vp.overlay_display.stream_pick is not None:
+            vp.overlay_display.stream_pick.result(30)
+    m = vp.overlay_display
+    assert vp.error is None and 0 < len(m.tris) <= O.MAX_STREAM_TRIS and len(m.normals) == len(m.points)
+    np.testing.assert_allclose(m.box[1] - m.box[0], [1.0, 1.0, 0.2], atol=0.02)  # Frame All: the whole mesh
+    g = Geometry.from_points(np.random.default_rng(3).random((500, 3)))
+    g.set_attrib("point", "Cd", np.random.default_rng(4).random((500, 3)))
+    vp.overlay_display = O.build(g, "colours")
+    assert not vp.grabFramebuffer().isNull() and vp.error is None
+    vp.close()
+    stream.forget()

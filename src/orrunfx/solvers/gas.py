@@ -15,8 +15,8 @@ import numpy as np
 import warp as wp
 
 from ..gas.combustion import Combustion, Turbulence, flame_decay
-from ..coupling.interfaces import BoxColliders, ForceBatch
-from ..gas.coupling import GasField, k_box_drag, k_rasterize_boxes
+from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
+from ..gas.coupling import GasField, k_box_drag, k_rasterize_boxes, k_rasterize_fields
 from ..gas.solver import SIDES, Channel, GasSettings, GasSolver, Source
 from ..gas.burning import BurningSolids
 from ..gas.sources import BOX, SPHERE
@@ -43,6 +43,7 @@ class GasDomainSolver:
         self.max_dt = None
         self.gas: GasSolver | None = None
         self._colliders: dict[str, BoxColliders] = {}
+        self._fields: dict[str, FieldColliders] = {}  # field parts (FS4): solid, never pushed
         self._out: dict[str, ForceBatch] = {}
         self._dt = 1.0 / 24.0
 
@@ -244,7 +245,10 @@ class GasDomainSolver:
         return self.missed
 
     # -- coupling ----------------------------------------------------------------
-    def set_colliders(self, source: str, colliders: BoxColliders) -> None:
+    def set_colliders(self, source: str, colliders: BoxColliders | FieldColliders) -> None:
+        if isinstance(colliders, FieldColliders):
+            self._fields[source] = colliders
+            return
         self._colliders[source] = colliders
         if self.burner is not None:
             self.burner.watch(source, colliders)
@@ -256,6 +260,10 @@ class GasDomainSolver:
                 wp.launch(k_rasterize_boxes, g.threads, [g.view, cols.count, cols.transform, cols.half_extents,
                                                          cols.velocity, g["solid"], g["su"], g["sv"], g["sw"]],
                           device=self.device)
+        for fc in self._fields.values():
+            wp.launch(k_rasterize_fields, g.threads, [g.view, fc.count, fc.volumes, fc.transform, fc.velocity, fc.lower,
+                                                      fc.upper, fc.band, g["solid"], g["su"], g["sv"], g["sw"]],
+                      device=self.device)
 
     def _ride(self) -> None:
         """Move sources that ride on bodies to where their body is now, with its velocity and spin."""

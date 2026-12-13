@@ -32,7 +32,9 @@ WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a
              "field": "a field (an exact solid shape, meshed by Field to Mesh)"}
 
 
-FLAG_W = 9.0  # width of the flag strips on the node's left (bypass) and right (display, template) edges
+FLAG_W = 14.0  # width of the flag strips on the node's left (bypass) and right (display, template) edges: wide
+# enough for a letter and a full-height target (judges r12: 9 px strips told the flags apart by colour only)
+FLAG_LETTER = {"bypass": "B", "template": "T", "display": "D"}
 FLAG_TIPS = {"bypass": "Bypass  (Q): pass the input straight through, as if this node were not there",
              "display": "Display  (R): show this node in the viewport",
              "template": "Template  (W): also show this node as a faint wireframe"}
@@ -153,9 +155,8 @@ class NodeItem(QGraphicsItem):
         f.setBold(True)
         p.setFont(f)
         p.setPen(QColor(t["text"]))
-        title_w = NODE_W - 20 - (2 * FLAG_W if self.node.get("flags") is not None else 0) - 18
-        p.drawText(QRectF(10 + (FLAG_W - 4 if "flags" in self.node else 0), 0, title_w, HEADER_H),
-                   Qt.AlignVCenter | Qt.AlignLeft, self.node["title"])
+        r, title = self.title_layout(p.fontMetrics())
+        p.drawText(r, Qt.AlignVCenter | Qt.AlignLeft, title)
         f.setBold(False)
         f.setPixelSize(t["size.xs"])
         p.setFont(f)
@@ -197,10 +198,31 @@ class NodeItem(QGraphicsItem):
             body = QPainterPath()
             body.addRoundedRect(QRectF(0, 0, NODE_W, self.h), 5, 5)
             p.fillPath(path.simplified().intersected(body), c)
+            # a letter names each flag, so colour is never the only cue (judges r12, WCAG 1.4.1)
+            fl = QFont(p.font())
+            fl.setPixelSize(TOKENS["size.xs"])
+            fl.setBold(True)
+            p.setFont(fl)
+            txt = QColor(t["bg.input"]) if on else QColor(t["text"])
+            p.setPen(txt)
+            p.drawText(QRectF(r.left(), 0, r.width(), HEADER_H), Qt.AlignCenter, FLAG_LETTER[name])
         if f.get("bypass"):  # a bypassed node fades, like Houdini's yellow, dimmed nodes
             dim = QPainterPath()
             dim.addRoundedRect(QRectF(FLAG_W, 0, NODE_W - FLAG_W, self.h), 5, 5)
             p.fillPath(dim, QColor(20, 20, 20, 110))
+
+    def title_layout(self, fm) -> tuple[QRectF, str]:
+        """Where the title goes and its text: long titles end in "…" inside the header band, before the flags
+        and badges (judges r12: titles ran over them); the tooltip keeps the whole title."""
+        left = 6 + (FLAG_W if "flags" in self.node else 4)
+        w = NODE_W - left - (2 * FLAG_W if "flags" in self.node else 0) - 4 - self._badges_w()
+        return QRectF(left, 0, w, HEADER_H), fm.elidedText(self.node["title"], Qt.ElideRight, int(w))
+
+    def _badges_w(self) -> float:
+        """Header width the status badges take (the title stops before them)."""
+        st = self.status
+        n = bool(st.get("error") or st.get("upstream_error")) + bool(st.get("time_dependent")) + self.outdated
+        return 17.0 * n + (6.0 if n else 0.0)
 
     def _paint_badges(self, p: QPainter) -> None:
         """Status badges in the header: error, waiting on a broken input, changes over time."""
@@ -372,9 +394,19 @@ class NodeView(QGraphicsView):
         if not self.user_view and not shown.contains(self.scene().itemsBoundingRect()):
             self.frame_all()  # only when something is out of view: adding a node never makes the view jump
 
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        self._shown = self.mapToScene(self.viewport().rect()).boundingRect()  # pans count for the re-fit rule
+
     def resizeEvent(self, e):
+        before = getattr(self, "_shown", None)  # what the viewport showed after the last resize or paint
         super().resizeEvent(e)
-        if not self.user_view:
+        items = self.scene().itemsBoundingRect()
+        now = self.mapToScene(self.viewport().rect()).boundingRect()
+        self._shown = now
+        # re-fit when the view framed everything and a resize (a drawer sliding, the window) cut some off, even
+        # after the user panned (judges r12: no re-fit on resize)
+        if not self.user_view or (before is not None and before.contains(items) and not now.contains(items)):
             self.frame_all()
 
     def set_status(self, status: dict[str, dict]) -> None:

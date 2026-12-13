@@ -1419,18 +1419,25 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def node_cache_info(self) -> dict:
         """The disk node cache (slow geometry nodes kept across restarts): folder, files, bytes used and the
-        budget, hits, misses, writes and the last error. ``enabled`` is false when ORRUNFX_NODE_CACHE=0."""
+        budget, hits, misses, writes and the last error. ``enabled`` is false when ORRUNFX_NODE_CACHE=0. ``lod``
+        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too)."""
+        from . import stream
+
         c = _node_disk()
-        return {"enabled": False} if c is None else {"enabled": True, **c.info()}
+        out = {"enabled": False} if c is None else {"enabled": True, **c.info()}
+        return {**out, "lod": stream.cache_info()}
 
     @_guarded(mutates=False)
     def clear_node_cache(self) -> dict:
-        """Delete every file in the disk node cache (files another process has open stay). Changes no scene:
-        the next cook of a slow node writes it again."""
+        """Delete every file in the disk node cache and the LOD cache (files another process has open, and LOD
+        drawn right now, stay). Changes no scene: the next cook of a slow node writes it again."""
+        from . import stream
+
+        lod = {"deleted": stream.clear_cache(), **stream.cache_info()}  # LOD open in the viewport stays
         c = _node_disk()
         if c is None:
-            return {"enabled": False, "deleted": 0}
-        return {"enabled": True, "deleted": c.clear(), **c.info()}
+            return {"enabled": False, "deleted": 0, "lod": lod}
+        return {"enabled": True, "deleted": c.clear(), **c.info(), "lod": lod}
 
     @_guarded(mutates=True)
     def create_node(self, type: str, name: str | None = None, params: dict | None = None,
@@ -2261,7 +2268,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
     keys = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps", "hardware", "animated_boxes",
-            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources", "hair")  # fmt: skip
+            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources", "hair", "field_colliders")  # fmt: skip
+    if d.get("field_colliders"):
+        keys += ("graph",)  # field colliders read their fields from the graph at every frame
     return {k: d.get(k) for k in keys}
 
 

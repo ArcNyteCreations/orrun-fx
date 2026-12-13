@@ -126,6 +126,20 @@ class Shelf(QFrame):
     floatToggled = Signal(bool)
     hideRequested = Signal()
 
+    def paintEvent(self, e):
+        """Stage: the shelf is one more glass plate (cut corners, steel edge), not a grey rounded box
+        (judges r12: the Simulate and Cloth shelves looked like another app)."""
+        if not _stage():
+            return super().paintEvent(e)
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainter
+
+        from .stage.glass import paint_glass
+
+        p = QPainter(self)
+        paint_glass(p, QRectF(self.rect()), "plate", cut=8.0)
+        p.end()
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("shelf")
@@ -251,6 +265,13 @@ class Shelf(QFrame):
     def set_tab(self, name: str) -> None:
         self.tabs.setCurrentIndex(TABS.index(name))
 
+    def set_tab_visible(self, name: str, on: bool) -> None:
+        """Show or hide one tab (a tab whose tools have nothing to work on stays out of the way)."""
+        i = TABS.index(name)
+        self.tabs.setTabVisible(i, on)
+        if not on and self.tabs.currentIndex() == i:
+            self.tabs.setCurrentIndex(next(k for k in range(len(TABS)) if self.tabs.isTabVisible(k)))
+
     def current_tab(self) -> str:
         return TABS[self.tabs.currentIndex()]
 
@@ -272,6 +293,12 @@ class Shelf(QFrame):
         return super().eventFilter(obj, e)
 
 
+def _stage() -> bool:
+    from . import theme
+
+    return theme.THEME.get("name") == "stage"
+
+
 def apply_actions(shelf: Shelf, actions: dict[str, Callable[[], None]]) -> None:
     shelf.used.connect(lambda k: actions[k]())
 
@@ -290,8 +317,15 @@ QToolButton#shelfTool:pressed {{ background: {accent}; }}
 
 
 def stylesheet(t: dict = TOKENS) -> str:
-    return STYLE.format(border=t["border.strong"], faint=t["text.faint"], dim=t["text.dim"], hi=t["text.hi"],
-                        accent=t["accent"], text=t["text"], raised=t["bg.raised"], hover=t["bg.button.hover"])
+    out = STYLE.format(border=t["border.strong"], faint=t["text.faint"], dim=t["text.dim"], hi=t["text.hi"],
+                       accent=t["accent"], text=t["text"], raised=t["bg.raised"], hover=t["bg.button.hover"])
+    if _stage():  # glass plate painted in paintEvent; square tiles; cyan only on the current tab's rule
+        out += (f"QFrame#shelf {{ background: transparent; border: none; border-radius: 0; }}\n"
+                f"QToolButton#shelfTool {{ border-radius: 0; background: {t['bg.raised']};"
+                f" border: 1px solid {t['border']}; }}\n"
+                f"QToolButton#shelfTool:hover {{ border-color: {t['border.strong']}; }}\n"
+                f"QToolButton#shelfTool:pressed {{ background: {t['accent.fill']}; color: {t['text.hi']}; }}\n")
+    return out
 
 
 __all__ = ["MIME", "TABS", "TOOLS", "Shelf", "Tool", "apply_actions", "stylesheet"]

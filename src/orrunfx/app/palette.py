@@ -172,7 +172,7 @@ class CommandPalette(QFrame):
             if k in (Qt.Key_Return, Qt.Key_Enter):
                 self.run_current()
                 return True
-            if k == Qt.Key_Escape:
-                self.hide()
+            if k == Qt.Key_Escape or (k == Qt.Key_K and ev.modifiers() & Qt.ControlModifier):
+                self.hide()  # Ctrl+K closes it again, like every command palette (judges r12)
                 return True
         return super().eventFilter(obj, ev)
