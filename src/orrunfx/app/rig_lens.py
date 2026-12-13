@@ -39,15 +39,22 @@ def fill(window, name: str, obj: dict) -> None:
     tool.setToolTip(NAMES["tool_tip"])
     tool.toggled.connect(rig.set_on)
     lay.addWidget(tool)
-    for key, act in (("key", rig.key), ("reset", rig.reset), ("mirror", rig.mirror), ("flip", rig.flip)):
+    sides = QWidget()  # a second row: the Lens is narrow, and one row of five buttons pushed Flip out of sight
+    sl = QHBoxLayout(sides)
+    sl.setContentsMargins(0, 0, 0, 0)
+    for key, act, into in (("key", rig.key, lay), ("reset", rig.reset, lay), ("mirror", rig.mirror, sl),
+                           ("flip", rig.flip, sl)):
         b = QPushButton(NAMES[key])
         b.setObjectName(f"rig_{key}")
         b.setToolTip(NAMES[f"{key}_tip"])
         b.setEnabled(rig.on)
         b.clicked.connect(lambda _=False, act=act: act())
         tool.toggled.connect(b.setEnabled)
-        lay.addWidget(b)
+        into.addWidget(b)
+    lay.addStretch(1)
+    sl.addStretch(1)
     panel.body_layout.addWidget(row)
+    panel.body_layout.addWidget(sides)
     views = QWidget()
     vl = QHBoxLayout(views)
     vl.setContentsMargins(0, 0, 0, 0)
@@ -89,6 +96,8 @@ def _library(panel: PropPanel, rig) -> None:
     pl.setContentsMargins(0, 0, 0, 0)
     pick = QComboBox()
     pick.setObjectName("rig_pose_pick")
+    pick.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # long names never widen the Lens
+    pick.setMinimumContentsLength(6)
     for label, source in poses:
         pick.addItem(label if source is None else f"{label} ({NAMES['from_body']} {source})", (label, source))
     pick.setPlaceholderText(NAMES["no_poses"])
