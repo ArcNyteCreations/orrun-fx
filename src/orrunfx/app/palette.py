@@ -57,6 +57,11 @@ def fuzzy_score(query: str, text: str) -> float | None:
         prev, ti = idx, idx + 1
     if t.startswith(q):
         score += 3.0
+    # the typed letters as one run beat the same letters scattered (judges r12: "dam" ran "Draw cut mode: make",
+    # and "Load preset: Dam break" was not in the list): a word-start run most, any run next
+    at = t.find(q)
+    if at >= 0:
+        score += 8.0 + (4.0 if at == 0 or not t[at - 1].isalnum() else 0.0)
     return score - 0.005 * len(t)
 
 

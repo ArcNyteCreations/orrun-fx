@@ -26,6 +26,9 @@ def _divisor_at_least(n: int, total: int) -> int:
     return total
 
 
+VIEW_FUR = 60_000  # fur fibres the viewport shows per Hair Object (an even pick of all of them)
+
+
 class HairSolver:
     offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
 
@@ -50,6 +53,7 @@ class HairSolver:
         from ..hair import cooked
 
         self._grooms = {}
+        self._fur = {}  # name -> FurMaker (H8), bound on first use
         for h in self.objects:
             got = cooked.get(h.groom)
             if got is None:
@@ -60,6 +64,8 @@ class HairSolver:
                             damping=float(h.damping), hold=float(h.hold), youngs_scale=float(h.stiffness),
                             substeps=1, hair_contact=hc if hc.on else None)
             self.solvers[h.name] = FibreSolver(got[0], p, body=got[1], device=device)
+        for h in self.objects:  # bind any fur now, not on the first viewport frame
+            self.fur(h.name, shown=0)
         self._calls = 0
         self._acc = 0.0
         self._activity_reset()
@@ -146,7 +152,7 @@ class HairSolver:
     def reset(self) -> None:
         for h in self.objects:
             s = self.solvers[h.name]
-            fibres, body = self._grooms[h.name]
+            fibres, body = self._grooms[h.name][:2]
             self.solvers[h.name] = type(s)(fibres, s.p, body=body, device=self.device)
             self.solvers[h.name].cloth = s.cloth
         self._calls = 0
@@ -196,25 +202,49 @@ class HairSolver:
         """Fibre points now, (fibres, points per fibre, 3)."""
         return self.solvers[name].points()
 
+    def fur(self, name: str, shown: int | None = VIEW_FUR, cam=None, guides=None):
+        """The Hair Object's film-density fur made from the guides now (H8), or None when it makes none. At
+        most ``shown`` fibres (an even pick that widens to cover the same skin); None makes them all."""
+        from ..hair.fur import FurMaker, bind_fur
+
+        obj = next((h for h in self.objects if h.name == name), None)
+        got = self._grooms.get(name)
+        if obj is None or not int(getattr(obj, "fur", 0)) or got is None or len(got) < 3 or got[2] is None:
+            return None
+        if name not in self._fur:
+            pts, tris = got[2]
+            self._fur[name] = FurMaker(bind_fur(pts, tris, got[0], count=int(obj.fur)), tris)
+        return self._fur[name].make(got[2][0], self.points(name) if guides is None else guides, cam,
+                                    shown=None if cam is not None else shown)
+
     def segments(self, name: str) -> tuple[np.ndarray, np.ndarray]:
         """The fibres now as line segments (pairs of points, float32) and a colour per segment (the groom's Cd,
-        else mid brown), for the viewport."""
-        P = self.points(name).astype(np.float32)
-        seg = np.stack([P[:, :-1], P[:, 1:]], 2).reshape(-1, 3)
+        else mid brown), for the viewport. With fur on, the fur's fibres (coloured by their nearest guide)."""
+        gp = self.points(name)
+        G, n = gp.shape[:2]
+        P = gp.astype(np.float32)
         cd = self._grooms[name][0].point_extra.get("Cd")
-        if cd is not None and np.shape(cd)[1:] == (3,):
-            rgb = np.asarray(cd, np.float32).reshape(P.shape[0], P.shape[1], 3)[:, :-1].reshape(-1, 3)
+        fr = self.fur(name, guides=gp)
+        near = None
+        if fr is not None and len(fr):
+            near = fr.nearest
+            P = fr.points.astype(np.float32)
+        seg = np.stack([P[:, :-1], P[:, 1:]], 2).reshape(-1, 3)
+        if cd is not None and np.shape(cd)[1:] == (3,) and np.size(cd) == gp.size:
+            c = np.asarray(cd, np.float32).reshape(G, n, 3)
+            rgb = (c[near] if near is not None else c)[:, :-1].reshape(-1, 3)
         else:
             rgb = np.tile(np.float32([0.35, 0.22, 0.12]), (len(seg) // 2, 1))
+        pick = near if near is not None else slice(None)
         wet = self.solvers[name].wet
         if wet is not None:  # wet hair looks darker (water fills the gaps between fibres)
-            w = wet.wetness(P.shape[0], P.shape[1])
+            w = wet.wetness(G, n)[pick]
             rgb = (rgb * (1.0 - 0.45 * (0.5 * (w[:, 1:] + w[:, :-1])).reshape(-1, 1))).astype(np.float32)
         heat = self.solvers[name].heat
         if heat is not None:  # singed stretches darken toward char
             from ..hair.heat import charred_colour
 
-            c = heat.chars(P.shape[0], P.shape[1])
+            c = heat.chars(G, n)[pick]
             rgb = charred_colour(rgb, (0.5 * (c[:, 1:] + c[:, :-1])).reshape(-1)).astype(np.float32)
         return np.ascontiguousarray(seg), rgb
 

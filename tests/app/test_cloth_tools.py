@@ -312,3 +312,28 @@ def test_auto_sew_and_trace_buttons(app, window, tmp_path, monkeypatch):
     assert asked == ["file", "width"]
     assert [p.name for p in garment(w).panels][-1] == "traced1"
     assert "Traced 1 panels" in w.notice_label.text()
+
+
+def test_pattern_bar_never_cuts_its_fields():
+    """At 1366 px the pattern bar cut Size and Fabric to a few letters (after C4 added two buttons): its buttons
+    drop to a second row when the fields would not fit, and come back when there is room."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(end_frame=4)
+    bar = w.pattern_bar
+    bar.resize(400, 60)
+    bar.reflow()  # a hidden dock gets no resize events
+    assert bar.two_rows
+    bar.resize(bar.needed() + 20, 60)
+    bar.reflow()
+    assert not bar.two_rows
+    bar.resize(bar.needed() - 20, 60)
+    bar.reflow()
+    assert bar.two_rows and bar.rows[1].count() == len(bar.actions) + 1  # the buttons and a stretch
+    w.close()

@@ -216,16 +216,64 @@ class StreamedSplats:
     def gather(self, sel: Selection, cache: ChunkCache | None = None, material_map=None) -> Gaussians:
         """The selected nodes as Gaussians. ``material_map`` maps the stream's material numbers (look/ indices)
         to Scene material indices (a dict or an array; unmapped = -1, the plain splat surface)."""
-        parts = []
+        parts, rows = [], []
         for c in np.flatnonzero(sel.level >= 0):
             lev = int(sel.level[c])
             parts.append(cache.get(self, c, lev) if cache is not None else self.block(c, lev))
+            rows.append(len(parts[-1]["positions"]))
         if not parts:
             raise ValueError("nothing selected")
         cat = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
         mat = _map_materials(cat["material"], material_map)
         return Gaussians(cat["positions"], cat["scales"], cat["rotations"], cat["opacities"], cat["albedos"],
-                         material=mat, shell=cat["shell"].astype(np.int64))
+                         material=mat, shell=cat["shell"].astype(np.int64), chunks=np.array(rows, np.int64))
+
+    def chunk_gaussians(self, c: int, lev: int, cache: ChunkCache | None = None, material_map=None) -> Gaussians:
+        """One chunk at one level as Gaussians (a single renderer chunk)."""
+        b = cache.get(self, c, lev) if cache is not None else self.block(c, lev)
+        return Gaussians(b["positions"], b["scales"], b["rotations"], b["opacities"], b["albedos"],
+                         material=_map_materials(b["material"], material_map), shell=b["shell"].astype(np.int64))
+
+
+class StreamedView:
+    """S2: keeps a Renderer's splats in step with a moving camera. Each ``update(camera)`` selects levels, then
+    swaps out the (chunk, level) blocks no longer wanted and swaps in the new ones (Renderer.swap_chunks): a block
+    that stays keeps its rows and its BVH, so a small camera move rebuilds a few chunk BVHs and the top level,
+    never the whole set. Make the Renderer with ``splat_capacity`` >= the budget (``renderer_capacity``)."""
+
+    def __init__(self, source: str | Path | StreamedSplats, renderer, max_error_px: float = 1.0,
+                 budget: int | None = 16_000_000, offscreen: float = 8.0, material_map=None,
+                 cache: ChunkCache | None = None):
+        self.source = source if isinstance(source, StreamedSplats) else StreamedSplats(source)
+        self.renderer = renderer
+        self.max_error_px, self.budget, self.offscreen = float(max_error_px), budget, float(offscreen)
+        self.material_map = material_map
+        self.cache = cache if cache is not None else ChunkCache()
+        self.resident: dict[tuple[int, int], int] = {}  # (chunk, level) -> renderer chunk handle
+        self.selection: Selection | None = None
+        self.last = {"in": 0, "out": 0, "kept": 0}
+
+    def update(self, camera: Camera) -> Selection:
+        sel = self.source.select(camera, self.max_error_px, self.budget, self.offscreen)
+        want = {(int(c), int(sel.level[c])) for c in np.flatnonzero(sel.level >= 0)}
+        gone = [k for k in self.resident if k not in want]
+        new = sorted(k for k in want if k not in self.resident)
+        handles = self.renderer.swap_chunks(
+            remove=[self.resident.pop(k) for k in gone],
+            add=[self.source.chunk_gaussians(c, lev, self.cache, self.material_map) for c, lev in new])
+        hit = iter(handles)
+        for k in new:  # empty blocks get no handle
+            if self.source.nodes[k[1], k[0]]:
+                self.resident[k] = next(hit)
+        self.last = {"in": len(new), "out": len(gone), "kept": len(want) - len(new)}
+        self.selection = sel
+        return sel
+
+
+def renderer_capacity(budget: int, slack: float = 1.25) -> int:
+    """Splat rows to reserve for a StreamedView: the budget plus room for chunks that arrive before the ones they
+    replace leave (swap_chunks frees first, so fragmentation is the only reason to go above the budget)."""
+    return int(math.ceil(budget * slack))
 
 
 class ChunkCache:

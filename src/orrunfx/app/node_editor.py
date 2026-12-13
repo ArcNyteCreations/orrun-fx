@@ -454,16 +454,21 @@ class NodeView(QGraphicsView):
     def selected_nodes(self) -> list[str]:
         return [k for k, i in self.items_by_id.items() if i.isSelected()]
 
+    # framing never zooms out past this: at 75 % node words were 7-9 px (handoff r13); a graph too big to fit
+    # centres on the selected node instead, and the wheel still zooms further out
+    MIN_FRAME = 0.9
+
     def frame_all(self) -> None:
         r = self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
         if r.isValid():
             self.fitInView(r, Qt.KeepAspectRatio)
             s = self.transform().m11()
-            if s > 1.2 or s < 0.75:  # stay readable: never smaller than 75 %, never bigger than 120 %
+            if s > 1.2 or s < self.MIN_FRAME:  # stay readable (never bigger than 120 % either)
                 self.resetTransform()
-                k = min(max(s, 0.75), 1.2)
+                k = min(max(s, self.MIN_FRAME), 1.2)
                 self.scale(k, k)
-                self.centerOn(r.center())
+                picked = [self.items_by_id[n] for n in self.selected_nodes()]
+                self.centerOn(picked[0].sceneBoundingRect().center() if picked and k > s else r.center())
 
     def frame_selected(self) -> None:
         """F: centre the selected nodes (Houdini/Blender habit), zooming out only if they do not fit."""

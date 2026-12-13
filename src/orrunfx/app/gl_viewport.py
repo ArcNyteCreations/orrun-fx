@@ -93,6 +93,31 @@ _LINE_FS = """#version 330 core
 layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal; uniform vec4 tint;
 void main() { color = tint; gnormal = vec4(0.0); }"""
 
+# Thick lines on the GPU: each segment (GL_LINES) becomes a screen-space quad ``width`` device pixels wide with
+# square caps, cut at the camera plane: the same shape as geo_overlay.thick_line_tris, without the CPU work (a
+# 2M-edge wireframe cost 1.5 s per repaint there; compiled-core measurement, Dec 13).
+_WIDE_GS = """#version 330 core
+layout(lines) in; layout(triangle_strip, max_vertices = 4) out;
+uniform vec2 viewport; uniform float width;
+void main() {
+    vec4 a = gl_in[0].gl_Position, b = gl_in[1].gl_Position;
+    const float near = 1e-5;
+    if (a.w <= near && b.w <= near) return;
+    if (a.w <= near) a = mix(a, b, (near - a.w) / (b.w - a.w));
+    if (b.w <= near) b = mix(b, a, (near - b.w) / (a.w - b.w));
+    vec3 na = a.xyz / a.w, nb = b.xyz / b.w;
+    vec2 d = (nb.xy - na.xy) * viewport * 0.5;
+    float l = length(d);
+    d = l > 1e-9 ? d / l : vec2(1.0, 0.0);
+    vec2 off = vec2(-d.y, d.x) * width / viewport, ext = d * width / viewport;
+    na.xy -= ext; nb.xy += ext;
+    gl_Position = vec4(na.xy - off, na.z, 1.0); EmitVertex();
+    gl_Position = vec4(na.xy + off, na.z, 1.0); EmitVertex();
+    gl_Position = vec4(nb.xy - off, nb.z, 1.0); EmitVertex();
+    gl_Position = vec4(nb.xy + off, nb.z, 1.0); EmitVertex();
+    EndPrimitive();
+}"""
+
 # Solid mode's other lightings, shared by the mesh and surfel shaders: MatCap (a lit sphere looked up by the
 # view-space normal, see matcap.py) and Flat (the colour as it is). lighting: 0 Studio, 1 MatCap, 2 Flat.
 _SOLID_COMMON = """uniform int lighting; uniform sampler2D matcap; uniform mat3 viewRot; uniform float tint;
@@ -248,7 +273,7 @@ LIGHT = (0.35, -0.5, 0.8)  # Solid and Debug: a fixed studio light
 GHOST_VEIL = 0.78  # onion-skin skins: how much of the scene shows through
 
 
-def _compile(vs: str, fs: str) -> int:
+def _compile(vs: str, fs: str, gs: str | None = None) -> int:
     def shader(src, kind):
         s = GL.glCreateShader(kind)
         GL.glShaderSource(s, src)
@@ -258,7 +283,10 @@ def _compile(vs: str, fs: str) -> int:
         return s
 
     prog = GL.glCreateProgram()
-    for s in (shader(vs, GL.GL_VERTEX_SHADER), shader(fs, GL.GL_FRAGMENT_SHADER)):
+    stages = [shader(vs, GL.GL_VERTEX_SHADER), shader(fs, GL.GL_FRAGMENT_SHADER)]
+    if gs is not None:
+        stages.append(shader(gs, GL.GL_GEOMETRY_SHADER))
+    for s in stages:
         GL.glAttachShader(prog, s)
     GL.glLinkProgram(prog)
     if not GL.glGetProgramiv(prog, GL.GL_LINK_STATUS):
@@ -383,6 +411,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         except Exception as e:  # noqa: BLE001 - report and let the window fall back
             self.error = str(e)
             return
+        try:  # thick lines widened on the GPU; without geometry shaders they are built on the CPU
+            self.p_wide = _compile(_LINE_VS, _LINE_FS, _WIDE_GS)
+        except Exception:  # noqa: BLE001
+            self.p_wide = None
+        self._gl_cache: dict = {}  # name -> (owner, vao, buffers, count): GL buffers kept while the data stays
         try:  # the Lit look needs float render targets; without them Solid still works
             self.film = FilmPipeline(_compile)
             self.film_error = None
@@ -456,6 +489,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self.buf_char_idx = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
         self.buf_inside = GL.glGenBuffers(1)  # a displayed field mesh's rings or layers (location 2, when shown)
+        self._inside_uploaded = None
         # surfels: one instance per compact splat record (positions buffer + records buffer, pointers set per block)
         self.vao_surf = GL.glGenVertexArrays(1)
         GL.glBindVertexArray(self.vao_surf)
@@ -1040,9 +1074,67 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glDrawArrays(GL.GL_LINES, 0, len(data))
         GL.glEnable(GL.GL_DEPTH_TEST)
 
-    def _thick(self, pts: np.ndarray, rgba, width: float, depth: bool = True) -> None:
-        """Lines ``width`` logical pixels wide (times the screen's pixel ratio, so they read at 4K)."""
+    def _drop_cached(self, name: str) -> None:
+        got = self._gl_cache.pop(name, None) if hasattr(self, "_gl_cache") else None
+        if got is not None:
+            GL.glDeleteVertexArrays(1, [got[1]])
+            GL.glDeleteBuffers(len(got[2]), list(got[2]))
+
+    def _cached(self, name: str, owner, arrays: tuple, index=None):
+        """A VAO with ``arrays`` at locations 0, 1... (and ``index`` as its element buffer), uploaded once while
+        ``owner`` (a tuple of the arrays it came from) holds the same objects: a still mesh costs nothing per
+        repaint, and a streamed LOD that swaps its arrays uploads again."""
+        got = self._gl_cache.get(name)
+        if got is not None and len(got[0]) == len(owner) and all(a is b for a, b in zip(got[0], owner, strict=True)):
+            return got[1], got[3]
+        self._drop_cached(name)
+        vao = GL.glGenVertexArrays(1)
+        GL.glBindVertexArray(vao)
+        bufs = []
+        for loc, data in enumerate(arrays):
+            data = np.ascontiguousarray(data, np.float32)
+            b = GL.glGenBuffers(1)
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, b)
+            GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STATIC_DRAW)
+            GL.glEnableVertexAttribArray(loc)
+            GL.glVertexAttribPointer(loc, 3, GL.GL_FLOAT, False, 0, None)
+            bufs.append(b)
+        count = len(arrays[0]) if arrays else 0
+        if index is not None:
+            idx = np.ascontiguousarray(index, np.uint32)
+            b = GL.glGenBuffers(1)
+            GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, b)
+            GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, idx.nbytes, idx, GL.GL_STATIC_DRAW)
+            bufs.append(b)
+            count = idx.size
+        self._gl_cache[name] = (owner, vao, bufs, count)
+        return vao, count
+
+    def _thick(self, pts: np.ndarray, rgba, width: float, depth: bool = True, keep=None) -> None:
+        """Lines ``width`` logical pixels wide (times the screen's pixel ratio, so they read at 4K). ``keep``
+        = (name, owner arrays): the segments stay on the GPU while those arrays are the same objects."""
         if len(pts) < 2:
+            return
+        if getattr(self, "p_wide", None):
+            p = self.p_wide
+            GL.glUseProgram(p)
+            self._mat(p, "viewProj", self._vp)
+            GL.glUniform4f(self._u(p, "tint"), *rgba)
+            GL.glUniform2f(self._u(p, "viewport"), *self._view_px)
+            GL.glUniform1f(self._u(p, "width"), width * self.devicePixelRatioF())
+            n = len(pts) - len(pts) % 2
+            if keep is not None:
+                vao, n = self._cached(keep[0], keep[1], (pts[:n],))
+                GL.glBindVertexArray(vao)
+            else:
+                GL.glBindVertexArray(self.vao_lines)
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_lines)
+                data = np.ascontiguousarray(pts[:n], np.float32)
+                GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_DYNAMIC_DRAW)
+            if not depth:
+                GL.glDisable(GL.GL_DEPTH_TEST)
+            GL.glDrawArrays(GL.GL_LINES, 0, n)
+            GL.glEnable(GL.GL_DEPTH_TEST)
             return
         wpx, hpx = self._view_px
         tris = O.thick_line_tris(self._vp, pts, width * self.devicePixelRatioF(), wpx, hpx)
@@ -1099,6 +1191,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self.stream_overlay()  # a huge mesh: this camera's triangles from its streamed LOD
         m = self.overlay_display
         if m is None or not len(m.tris):
+            self._drop_cached("overlay_faces")  # a big mesh left the view: free its GPU copy (and the mesh)
             return
         p = prog or self.p_mesh
         GL.glUseProgram(p)
@@ -1107,34 +1200,35 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glUniform3f(self._u(p, "eye"), *eye)
         if light is not None:
             GL.glUniform3f(self._u(p, "light"), *light)
-        GL.glBindVertexArray(self.vao_char)
-        nrm = m.normals if len(m.normals) == len(m.points) else CV.vertex_normals(m.points, m.tris)
-        for loc, data in ((0, m.points), (1, np.ascontiguousarray(nrm, np.float32))):
-            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
-            GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
-        GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
-        GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, m.tris.nbytes, m.tris, GL.GL_STREAM_DRAW)
+        # normals and buffers once per cooked result, not per repaint (0.57 s of normals on a 2M-tri mesh)
+        nrm = O.shading_normals(m)  # a streamed mesh swaps its arrays per camera: the arrays are the key
+        vao, count = self._cached("overlay_faces", (m.points, m.tris, nrm), (m.points, nrm), m.tris)
+        GL.glBindVertexArray(vao)
         display = _rgb("geo.display")
         GL.glUniform3f(self._u(p, "base"), *display)
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(1.0, 1.0)  # edges drawn later sit on top of the faces
-        if prog is None and (m.material_runs or m.inside is not None):
+        runs = m.material_runs if sum(r[1] for r in m.material_runs) * 3 == count else []  # not a streamed LOD
+        inside = m.inside if m.inside is not None and len(m.inside) == len(m.points) else None
+        if prog is None and (runs or inside is not None):
             # Solid: each physical material in its look's colour (rust, ice, oak...), rings and layers as stripes
-            if m.inside is not None:
+            if inside is not None:
                 GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_inside)
-                GL.glBufferData(GL.GL_ARRAY_BUFFER, m.inside.nbytes, m.inside, GL.GL_STREAM_DRAW)
+                if self._inside_uploaded is not inside:
+                    GL.glBufferData(GL.GL_ARRAY_BUFFER, inside.nbytes, inside, GL.GL_STATIC_DRAW)
+                    self._inside_uploaded = inside
                 GL.glEnableVertexAttribArray(2)
                 GL.glVertexAttribPointer(2, 1, GL.GL_FLOAT, False, 0, None)
                 GL.glUniform1i(self._u(p, "stripes"), 1)
-            for first, count, rgb in m.material_runs or [(0, len(m.tris), None)]:
+            for first, n, rgb in runs or [(0, count // 3, None)]:
                 GL.glUniform3f(self._u(p, "base"), *(rgb or display))
-                GL.glDrawElements(GL.GL_TRIANGLES, 3 * count, GL.GL_UNSIGNED_INT, ctypes.c_void_p(12 * first))
-            if m.inside is not None:
-                GL.glDisableVertexAttribArray(2)  # other meshes on this VAO read the default (0): no stripes
+                GL.glDrawElements(GL.GL_TRIANGLES, 3 * n, GL.GL_UNSIGNED_INT, ctypes.c_void_p(12 * first))
+            if inside is not None:
+                GL.glDisableVertexAttribArray(2)  # other draws with this VAO read the default (0): no stripes
                 GL.glVertexAttrib1f(2, 0.0)
                 GL.glUniform1i(self._u(p, "stripes"), 0)
         else:
-            GL.glDrawElements(GL.GL_TRIANGLES, m.tris.size, GL.GL_UNSIGNED_INT, None)
+            GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_INT, None)
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
     def traced_field(self):
@@ -1159,6 +1253,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             for pts, col in O.shade_fibres(seg, rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
         m = self.overlay_display
+        if m is None or not len(m.edges) or self.traced_field() is not None:
+            self._drop_cached("overlay_wires")
         if m is None:
             return
         if len(m.fibres):  # hair: shaded by fibre direction (Kajiya-Kay), coloured by its pigment
@@ -1168,7 +1264,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("geo.wire")
         if self.traced_field() is None:  # a traced field has no mesh wires (its preview mesh is coarser)
-            self._thick(m.edges, (r, g, b, 0.9), 1.0)
+            self._thick(m.edges, (r, g, b, 0.9), 1.0, keep=("overlay_wires", (m.edges,)))
         r, g, b = _rgb("select")
         fp = getattr(self, "field_preview", None)
         if fp is not None and len(fp) >= 2:  # the draw-cut outline being dragged out on a face

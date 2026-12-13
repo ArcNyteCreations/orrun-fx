@@ -167,3 +167,56 @@ class EditorFocus(QObject):
             return False
         f = QApplication.focusWidget()
         return not isinstance(f, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit))
+
+
+class ReflowBar(QFrame):
+    """A slim tool bar of fields (combo boxes that stretch) and icon buttons: one row when the window is wide
+    enough for every field at its natural width, else the buttons drop to a second row, so a field is never cut
+    to a few letters (the 2D pattern bar at 1366 px showed "One s" and "canva")."""
+
+    def __init__(self, fields: list, actions: list, stretch: tuple = ()):
+        super().__init__()
+        self.setObjectName("toolbar")
+        self.fields, self.actions, self.stretch = list(fields), list(actions), set(stretch)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 4, 8, 4)
+        outer.setSpacing(4)
+        self.rows = []
+        for _ in range(2):
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            outer.addLayout(row)
+            self.rows.append(row)
+        for f in self.fields:
+            self.rows[0].addWidget(f, 1 if f in self.stretch else 0)
+        self.two_rows = None
+        self._place(False)
+
+    def needed(self) -> int:
+        """The width one row needs with every field at its natural size."""
+        sp = self.rows[0].spacing()
+        ws = [min(w.sizeHint().width(), w.maximumWidth()) for w in self.fields + self.actions if not w.isHidden()]
+        m = self.layout().contentsMargins()
+        return sum(ws) + sp * max(0, len(ws) - 1) + m.left() + m.right()
+
+    def _place(self, two: bool) -> None:
+        if two == self.two_rows:
+            return
+        self.two_rows = two
+        for r in self.rows:
+            for a in self.actions:
+                r.removeWidget(a)
+        while self.rows[1].count():  # the second row's stretch
+            self.rows[1].takeAt(0)
+        row = self.rows[1] if two else self.rows[0]
+        for a in self.actions:
+            row.addWidget(a)
+        if two:
+            self.rows[1].addStretch(1)
+
+    def reflow(self) -> None:
+        self._place(self.width() < self.needed())
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.reflow()

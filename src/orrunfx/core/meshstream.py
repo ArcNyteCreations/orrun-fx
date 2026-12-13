@@ -181,7 +181,6 @@ def bucket_levels(C: np.ndarray, P, box, chunk: int):
     lo = np.minimum.reduceat(flat, starts[:-1] * 3, axis=0)
     hi = np.maximum.reduceat(flat, starts[:-1] * 3, axis=0)
     levels = [(V, chunk_id)]
-    errors = [np.zeros(k)]
     U, inv = np.unique(C.ravel(), return_inverse=True)
     inv = inv.reshape(m, 3)
     PU = np.asarray(P[U], np.float64)
@@ -191,7 +190,18 @@ def bucket_levels(C: np.ndarray, P, box, chunk: int):
     codes = native.morton_codes(PU.astype(np.float32), lo3.astype(np.float32), (lo3 + side).astype(np.float32))
     so = np.argsort(codes, kind="stable")
     sc = codes[so]
-    nu = len(U)
+    if native.has("mesh_levels"):
+        more, err = native.mesh_levels(sc, so, inv, PU, chunk, DEPTH)
+        return order, levels + more, err, lo, hi, starts
+    more, err = _levels_np(sc, so, inv, PU, chunk_id, starts, k, m)
+    return order, levels + more, err, lo, hi, starts
+
+
+def _levels_np(sc, so, inv, PU, chunk_id, starts, k: int, m: int):
+    """numpy twin of native.mesh_levels (the compiled kernel gives the same bits)."""
+    levels = []
+    errors = [np.zeros(k)]
+    nu = len(sc)
     last = m
     last_clusters = nu
     for d in range(DEPTH - 1, -1, -1):
@@ -222,7 +232,7 @@ def bucket_levels(C: np.ndarray, P, box, chunk: int):
         last = count
         if not count:
             break
-    return order, levels, np.stack(errors), lo, hi, starts
+    return levels, np.stack(errors)
 
 
 class _Writer:

@@ -437,10 +437,36 @@ budget, and hands the chosen nodes to the renderer as ordinary Gaussians:
   `tests/data/make_stream_v1.py`): level 0 decodes to the source splats bit for bit (float16 colour to
   1e-3); budget and error bound respected; off-screen chunks kept coarse; a render at 2 px error with 36%
   fewer splats is within 1% brightness of the full render and within 2.5x its noise.
-- **Not yet (S2):** the cut becomes one Gaussian set and one BVH per frame, so a moving camera rebuilds it.
-  Next: a BVH per resident chunk under a top-level BVH over chunk boxes (chunks swap in and out without a
-  rebuild, and no array nears Warp's 2^31 cap), and the kernels reading the 20-byte compact records directly
-  (about 6x less GPU memory per splat than today's float arrays, so the budget grows to match).
+- **Since S2** a moving camera no longer rebuilds the whole set: see below.
+
+## What S2 adds: splats as chunks, one BVH each under a top-level BVH
+
+`Gaussians.chunks` (row counts per chunk; streamed sets fill it with their Z-order chunks) gives each chunk its
+own `wp.Bvh` (leaf size 4), and a top-level `wp.Bvh` over the chunk boxes sits above them (`render.SplatTree`:
+top-level id, per-chunk BVH ids, first rows and boxes). `trace`, `peel_splats`, `transmittance` and the
+subsurface walk go top level -> chunk BVH -> splat; with one chunk the top level is skipped. Splat `gi` is still
+one row of every per-splat array, so shading is unchanged, and no BVH nears Warp's 2^31 item cap.
+
+    view = StreamedView(folder, Renderer(scene, splat_capacity=renderer_capacity(budget)), budget=budget)
+    view.update(camera)   # each frame: only (chunk, level) blocks that changed are swapped
+    view.renderer.render(1)
+
+- `Renderer(splat_capacity=)` reserves rows; `Renderer.swap_chunks(remove=handles, add=[Gaussians])` writes
+  new chunks into free row runs, builds only their BVHs and the top level, and recompiles the kernel only when
+  a chunk brings hair or subsurface the scene had none of. `StreamedView` diffs each selection against what is
+  resident. Not with the glued cache yet (its update sites and splat neighbours are built once).
+- **Exact:** the same rows split into any chunks give the same image to 1e-4 (tests/test_chunks.py: hybrid,
+  surfel skin with subsurface, hair, the cached frame with peeling), because each splat keeps its row and its
+  random number. Hair segments share their end caps, so a ray can tie exactly on two capsules; a tie now goes
+  to the lower row, so the hit no longer depends on the order the BVHs hand out candidates.
+- **Measured on CPU (4 cores, 1M-surfel terrain, 256x160):** leaf size 4 builds 2-3x faster than 1 with no
+  slower rays (the 32k-capsule groom renders 1.7x faster), and the BVH needs about a quarter of the nodes. One
+  chunk renders as fast as before S2. Cut into 16-1000 chunks, a frame costs 1.3-1.6x (rays start a second
+  traversal per chunk box they cross; visiting chunks nearest-first did not help on CPU). Swapping 1% of the
+  chunks takes 55-90 ms against 1.1-3.4 s to upload and build the 1M set from scratch. The 4090 numbers (frame ms per chunk count, full
+  rebuild against swap) come from the `renderer-bench` run (`bench/chunks.py`).
+- **Not yet:** kernels reading the 20-byte compact records directly (today ~184 B of float arrays per splat
+  plus the BVH); the glued cache on swapped chunks; the compiled core's `hair/` sub-stream.
 
 ## Use
 

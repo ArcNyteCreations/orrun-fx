@@ -16,7 +16,10 @@ import dataclasses
 import math
 from typing import Any
 
+import numpy as np
+
 from . import edit as E
+from . import pattern as PT
 
 PATTERN_COMMANDS = (
     "describe_pattern", "add_panel", "remove_panel", "set_panel", "duplicate_panel", "transform_panel",
@@ -723,6 +726,14 @@ class PatternCommands:
                 taken = {p.name for p in g.panels}
                 k = 1
                 mat = material or (g.panels[0].material if g.panels else "cotton")
+                # in the 2D window, keep the picture's arrangement but start right of the panels already there
+                shift = np.zeros(2)
+                if g.panels:
+                    lay = E.layouts(g)
+                    right = max(float((PT.outline_polygon(p.outline, p.curves)[:, 0]).max()) + lay[p.name][0]
+                                for p in g.panels)  # fmt: skip
+                    left = min(pc.centre[0] - pc.size[0] / 2 for pc in pieces)
+                    shift[0] = right + 0.1 - left
                 for pc in pieces:
                     while f"{name}{k}" in taken:
                         k += 1
@@ -730,7 +741,8 @@ class PatternCommands:
                     taken.add(nm)
                     names.append(nm)
                     g.panels.append(Panel(nm, list(pc.outline), position=(0.0, 0.0, 1.0), rotation=(90.0, 0.0, 0.0),
-                                          material=mat, curves=list(pc.curves) or None, layout=tuple(pc.centre)))  # fmt: skip
+                                          material=mat, curves=list(pc.curves) or None,
+                                          layout=tuple(round(float(x), 5) for x in np.asarray(pc.centre) + shift)))  # fmt: skip
                 return []
 
             warns = list(notes) + self._pattern_edit(garment, f"trace {len(pieces)} panels from a picture", fn)

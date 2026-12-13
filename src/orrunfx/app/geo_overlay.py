@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core import native
 from ..core.geometry import Geometry
 
 MAX_DRAW_POINTS = 2_000_000
@@ -58,6 +59,16 @@ class OverlayMesh:
     stream_kind: str = ""  # "points", "objects" (boxes) or "mesh" (triangles)
     box: object = None  # (lo, hi) of a streamed geometry once known (what Frame All frames)
     stream_scale: object = None  # a streamed object cloud's scale (read only for the fallback)
+
+
+def shading_normals(m: OverlayMesh) -> np.ndarray:
+    """Per-point normals to shade the faces: a streamed LOD's own (flat), else worked out once per cooked
+    result and kept on the mesh (they cost 0.57 s per repaint on a 2M-triangle mesh)."""
+    if len(m.normals) != len(m.points):
+        from . import character_view as CV
+
+        m.normals = np.ascontiguousarray(CV.vertex_normals(m.points, m.tris), np.float32)
+    return m.normals
 
 
 def _box_edges() -> np.ndarray:
@@ -427,7 +438,7 @@ def prim_edges(geo: Geometry, npts: int) -> np.ndarray:
     if not a_list:
         return np.zeros((0, 3), np.float32)
     a, b = np.concatenate(a_list), np.concatenate(b_list)
-    pairs = np.unique(np.sort(np.stack([a, b], axis=1), axis=1), axis=0)
+    pairs = native.unique_pairs(a, b)
     pairs = pairs[(pairs < npts).all(axis=1)]
     return np.ascontiguousarray(geo.P[pairs.ravel()], np.float32)
 

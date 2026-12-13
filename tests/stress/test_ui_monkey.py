@@ -382,7 +382,7 @@ def a_window(r, w):
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
-                   "stage", "bake", "grab", "tab_menu"])
+                   "stage", "bake", "grab", "tab_menu", "export"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
@@ -395,6 +395,18 @@ def a_window(r, w):
         if r.random() < 0.3:
             m.search.returnPressed.emit()
         m.deleteLater()
+    elif op == "export":  # File > Export: refresh the greyed reasons, try one (a refused one says why)
+        from orrunfx.app import export as EX
+
+        EX.refresh(w)
+        kind = r.choice(list(EX.KINDS))
+        EX.export(w, kind, str(Path(tempfile.gettempdir()) / f"monkey_{EX.KINDS[kind][1]}"))
+        if w.selected_node and r.random() < 0.3:  # a solver's Lens: click what it simulates to select it
+            from PySide6.QtWidgets import QPushButton
+
+            rows = [b for b in w.params.findChildren(QPushButton) if "  ·  " in b.text()]
+            if rows:
+                r.choice(rows).click()
     elif op == "bake":  # Bake (a separate process); short, so the run stays quick; a second press is refused
         w.bake(end=r.randint(1, 3))
         if r.random() < 0.3:
