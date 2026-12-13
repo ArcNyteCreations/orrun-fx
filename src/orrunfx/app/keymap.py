@@ -212,6 +212,38 @@ def clashes(keymap: tuple[Key, ...] = KEYMAP) -> list[str]:
     return out
 
 
+# -- user overrides (Preferences > Keymap): one row's key changed, stored as "context|action|factory keys" -> keys --
+def row_id(k: Key) -> str:
+    return f"{k.context}|{k.action}|{k.keys}"
+
+
+def rebindable(k: Key) -> bool:
+    """Rows the user can rebind today: live window shortcuts (QActions). Editor keys inside one editor are read in
+    its own key handler and stay fixed until that editor reads the map."""
+    return k.status == "live" and k.context == "window"
+
+
+def with_overrides(overrides: dict[str, str], keymap: tuple[Key, ...] = KEYMAP) -> tuple[Key, ...]:
+    """The keymap with the user's keys in place ("" unbinds a row); unknown or fixed rows are ignored."""
+    out = []
+    for k in keymap:
+        new = overrides.get(row_id(k))
+        if new is not None and rebindable(k):
+            if not new:
+                continue  # unbound
+            k = Key(k.context, new, k.action, k.blender, k.houdini, k.status, k.owner, k.shadow)
+        out.append(k)
+    return tuple(out)
+
+
+def override_problems(overrides: dict[str, str], keymap: tuple[Key, ...] = KEYMAP) -> list[str]:
+    """Why a set of overrides can't be used: rows that don't exist or can't be rebound, and the clashes it makes."""
+    ids = {row_id(k): k for k in keymap}
+    bad = [f"{rid}: no such row" if rid not in ids else f"{rid}: this key can't be changed yet"
+           for rid in overrides if rid not in ids or not rebindable(ids[rid])]
+    return bad + clashes(with_overrides(overrides, keymap))
+
+
 def as_markdown(keymap: tuple[Key, ...] = KEYMAP) -> str:
     """The table in docs/DESIGN_SYSTEM.md is generated from this (python -m orrunfx.app.keymap)."""
     rows = ["| Editor | Key | Action | Blender 5.3 | Houdini 22 | Status | Owner |", "|---|---|---|---|---|---|---|"]

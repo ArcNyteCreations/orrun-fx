@@ -166,6 +166,8 @@ SETTINGS: tuple[Setting, ...] = (
     S("anim.loop", "animation", "bool", True, group="playback"),
     S("anim.realtime", "animation", "bool", False, group="playback"),
     S("anim.auto_cook", "animation", "bool", True, group="playback"),
+    # -- keymap: "context|action|factory keys" -> keys ("" = unbound), over app/keymap.py ------------------------
+    S("keymap.overrides", "keymap", "map", {}),
     # -- navigation --------------------------------------------------------------------------------------------
     S("nav.orbit_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="orbit"),
     S("nav.pan_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="orbit"),
