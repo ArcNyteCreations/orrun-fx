@@ -896,6 +896,36 @@ def retry_sharing(fn, *args, attempts: int = 40, wait: float = 0.025):
             time.sleep(wait)
 
 
+def atomic_savez(path, compressed: bool = False, **arrays) -> Path:
+    """``np.savez`` (or ``savez_compressed``) that never leaves a half-written file: written next to ``path``,
+    flushed to disk, then renamed over it (review 2026-12-13, PRI-8). Like numpy, adds ``.npz`` when missing.
+    A file object is written to directly."""
+    import numpy as np
+
+    save = np.savez_compressed if compressed else np.savez
+    if not isinstance(path, str | os.PathLike):
+        save(path, **arrays)
+        return path
+    p = Path(path)
+    if p.suffix != ".npz":
+        p = p.with_name(p.name + ".npz")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{p.name}.", suffix=".tmp", dir=p.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            save(f, **arrays)
+            f.flush()
+            os.fsync(f.fileno())
+        retry_sharing(os.replace, tmp, p)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return p
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     """Write to a temporary file next to ``path``, flush it to disk, then rename it over ``path``."""
     path.parent.mkdir(parents=True, exist_ok=True)

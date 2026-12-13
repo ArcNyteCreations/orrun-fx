@@ -200,8 +200,10 @@ class HairCommands:
         body_r = 0.98 * float(np.linalg.norm(roots - centre, axis=1).min())
         tri, out = hair_hull(recs, centre, body_r, subdiv=int(subdiv))
         try:
-            np.savez_compressed(p, triangles=tri, times=np.array([t for t, _ in out]),
-                                points=np.stack([x for _, x in out]))
+            from ..scene.scene import atomic_savez
+
+            atomic_savez(p, compressed=True, triangles=tri, times=np.array([t for t, _ in out]),
+                         points=np.stack([x for _, x in out]))
         except OSError as e:
             raise _err(f"could not write {p}: {e.strerror or e}") from None
         return {"path": str(p), "frames": len(out), "vertices": int(out[0][1].shape[0]), "triangles": len(tri),

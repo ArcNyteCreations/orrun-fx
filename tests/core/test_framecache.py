@@ -180,3 +180,12 @@ def test_a_crafted_size_is_an_error_not_a_crash(tmp_path):
     assert r.frames() == [1]
     with pytest.raises(ValueError, match="damaged or crafted"):
         r.read_array(1, "P")
+
+
+def test_atomic_savez_keeps_numpys_naming_and_leaves_no_temp(tmp_path):
+    from orrunfx.scene.scene import atomic_savez
+
+    p = atomic_savez(tmp_path / "store", a=np.arange(3))
+    assert p.name == "store.npz" and np.array_equal(np.load(p)["a"], np.arange(3))
+    assert atomic_savez(tmp_path / "x.npz", compressed=True, a=np.zeros(2)).name == "x.npz"
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["store.npz", "x.npz"]
