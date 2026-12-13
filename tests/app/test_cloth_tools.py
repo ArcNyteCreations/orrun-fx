@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The 3D cloth tools on the shelf's Cloth tab: one list of tools (cloth.tools) drives the shelf, and a click on
+the cloth in the 3D view becomes a pattern or scene command at the point clicked."""
+
+import os
+import time
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("ORRUNFX_VIEWPORT", "software")
+pytest.importorskip("PySide6")
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from orrunfx.app import cloth_view as CV  # noqa: E402
+from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.cloth import tools as CT  # noqa: E402
+from orrunfx.core.commands import Engine  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def settle(app, w, timeout=60):
+    end = time.time() + timeout
+    while w.pending:
+        assert time.time() < end, "the window never went idle"
+        app.processEvents()
+        time.sleep(0.005)
+    app.processEvents()
+
+
+@pytest.fixture
+def window(app):
+    e = Engine()
+    e.new_scene("cloth_gate")
+    w = MainWindow(engine=e, end_frame=24)
+    w.resize(1920, 1080)
+    w.show()
+    w._refresh_scene()
+    w.set_workspace("Cloth")
+    w.go_to(0)
+    w.cancel_cook()
+    w.send("describe_pattern", garment="tunic")  # a command brings the unsimulated cloth into the view
+    settle(app, w)
+    end = time.time() + 30
+    while not w.viewport.cloth():
+        assert time.time() < end, "the cloth never showed in the 3D view"
+        app.processEvents()
+        time.sleep(0.01)
+    w.viewport.set_view("front")
+    w.viewport.frame_all()
+    app.processEvents()
+    yield w
+    w.close()
+
+
+def garment(w):
+    return w.engine.scene.garments[0]
+
+
+def click_vertex(app, w, v: int) -> None:
+    """Click the 3D view where cloth point ``v`` of the tunic shows (a hair inside its panel)."""
+    vp = w.viewport
+    gm = CV.garment_mesh(garment(w))
+    tri = int(np.flatnonzero((gm.triangles == v).any(1))[0])
+    target = gm.positions[gm.triangles[tri]].mean(0) * 0.25 + gm.positions[v] * 0.75
+    xy, _ = vp.camera.project(target[None], vp.width(), vp.height())
+    QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, QPoint(int(round(xy[0][0])), int(round(xy[0][1]))))
+    settle(app, w)
+
+
+def test_the_cloth_tab_lists_every_cloth_tool_once_favourites_first(window):
+    order = window.shelf.order("Cloth")
+    assert sorted(order) == sorted(CT.TOOL_KEYS)
+    pinned = [t.key for t in CT.CLOTH_TOOLS if t.pinned]
+    assert order[: len(pinned)] == pinned
+    assert window.shelf.isVisible() and window.SHELF_TAB["Cloth"] == "Cloth"
+
+
+def test_a_tool_shows_only_its_own_settings_in_properties(app, window):
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+
+    w = window
+
+    def labels():  # what Properties shows now (panels being replaced are already scheduled for deletion)
+        app.processEvents()
+        from PySide6.QtCore import QCoreApplication, QEvent
+
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        kids = w.params.findChildren(QLabel) + w.params.findChildren(QAbstractButton)
+        return [k.text() for k in kids]
+
+    w.set_cloth_tool("cloth_fold")
+    assert w.viewport.tool == "cloth" and w.cloth_tool == "cloth_fold"
+    assert "Tool: Fold Line" in str(labels()) and "Fold angle" in labels() and "Stiffness" not in labels()
+    w.set_cloth_tool("cloth_rip")  # no settings: says so in one line
+    assert "Seam Rip has no settings yet." in labels() and "Fold angle" not in labels()
+    w.set_tool("select")
+    assert w.cloth_tool is None and w.viewport.tool == "select"
+    assert not any(t.startswith("Tool:") for t in labels())
+
+
+def test_tool_settings_are_kept_per_tool(window):
+    w = window
+    w.set_cloth_tool("cloth_fold")
+    w._edit("__tool__:cloth_fold", "angle", None, 120.0)
+    w.set_cloth_tool("cloth_pin")
+    w._edit("__tool__:cloth_pin", "stiffness", None, 500.0)
+    assert w.cloth_settings["cloth_fold"]["angle"] == 120.0 and w.cloth_settings["cloth_pin"]["stiffness"] == 500.0
+
+
+def test_seam_rip_pin_tack_and_fold_by_clicking_the_cloth(app, window):
+    w = window
+    gm = CV.garment_mesh(garment(w))
+    side = gm.panel_edges[0][1]  # front edge 1: the side seam (seam 2)
+    n_seams = len(garment(w).seams)
+    w.set_cloth_tool("cloth_rip")
+    click_vertex(app, w, side[len(side) // 2])
+    assert len(garment(w).seams) == n_seams - 1
+    w.undo()
+    settle(app, w)
+    assert len(garment(w).seams) == n_seams  # Ctrl+Z sews it again
+    w.set_cloth_tool("cloth_pin")
+    click_vertex(app, w, side[3])
+    pins = [a for a in w.engine.scene.attachments if a.object == "tunic"]
+    assert pins and pins[-1].where.startswith("front:")
+    hem = gm.panel_edges[0][0]
+    w.set_cloth_tool("cloth_tack")
+    click_vertex(app, w, hem[2])
+    assert not garment(w).tacks  # the first click only marks
+    click_vertex(app, w, hem[-3])
+    (t,) = garment(w).tacks
+    assert t.a.startswith("front:") and t.b.startswith("front:") and t.a != t.b
+    w.set_cloth_tool("cloth_fold")
+    w._edit("__tool__:cloth_fold", "angle", None, 150.0)
+    mid = np.flatnonzero(gm.vertex_panel == 0)
+    click_vertex(app, w, int(mid[len(mid) // 3]))
+    click_vertex(app, w, int(mid[2 * len(mid) // 3]))
+    (fold,) = garment(w).panels[0].folds
+    assert fold[4] == pytest.approx(150.0)
+
+
+def test_locate_finds_the_panel_point_and_the_seam_under_a_hit():
+    from orrunfx.cloth.pattern import build_garment
+
+    e = Engine()
+    e.new_scene("cloth_gate")
+    g = e.scene.garments[0]
+    gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+    v = gm.panel_edges[0][1][4]
+    tri = int(np.flatnonzero((gm.triangles == v).any(1))[0])
+    bary = (gm.triangles[tri] == v).astype(float)  # exactly on the point
+    loc = CT.locate(g, gm, tri, bary)
+    assert loc["panel"] == "front" and loc["edge_distance"] == pytest.approx(0.0, abs=1e-9)
+    assert loc["seam"] == 2 and loc["where"] == f"front:1:{loc['k']}"
+    assert loc["uv"] == pytest.approx(list(gm.rest[v]))

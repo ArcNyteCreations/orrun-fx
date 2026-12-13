@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..cloth import tools as CT
 from ..cloth.commands import PATTERN_COMMANDS
 from ..cloth.materials import library as fabric_library
 from ..core import animation as A
@@ -75,6 +76,7 @@ from .worker import SimWorker, Snapshot
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset")
+TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
@@ -307,6 +309,9 @@ class MainWindow(QMainWindow):
         self.workspace = "Layout"
         self._workspace_states: dict[str, object] = {}
         self.settings = settings
+        self.cloth_tool: str | None = None  # the active 3D cloth tool (cloth.tools), None for the toolbar's
+        self.cloth_settings: dict[str, dict[str, float]] = {}  # each cloth tool's own settings
+        self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
         self._fitting = False
         self.character_show = "mesh"  # how characters show in the viewport: mesh, surfels or compare
@@ -1328,6 +1333,10 @@ class MainWindow(QMainWindow):
         return bar
 
     def set_tool(self, tool: str) -> None:
+        if getattr(self, "cloth_tool", None):  # leaving a cloth tool: its settings leave Properties
+            self.cloth_tool = None
+            self._cloth_first = None
+            self._fill_props()
         self.viewport.tool = tool
         self.tool_buttons[tool].setChecked(True)
         hints = {"select": "Click an object to select it", "move": "Drag an object to move its start position "
@@ -1335,6 +1344,90 @@ class MainWindow(QMainWindow):
                  "groom": "Drag on the skin to groom: the selected Groom Strokes node's brush (comb, part, length, "
                           "density, puff, clump) is used. Each stroke is one undo step"}
         self.notice(hints[tool], 4000)
+
+    # -- 3D cloth tools (shelf Cloth tab; defined once in cloth.tools) ---------------------------------------
+    def set_cloth_tool(self, key: str) -> None:
+        """Make a 3D cloth tool the left mouse button's job (Simulate just cooks). Esc or another tool ends it."""
+        t = CT.tool(key)
+        if t.kind == "action":
+            self.cook_to(self.slider.range_out)
+            return
+        self.cloth_tool = key
+        self._cloth_first = None
+        self.viewport.tool = "cloth"
+        for b in self.tool_buttons.values():  # the left toolbar's tools give way while a cloth tool is on
+            b.setAutoExclusive(False)
+            b.setChecked(False)
+            b.setAutoExclusive(True)
+        self.cloth_settings.setdefault(key, CT.defaults(key))
+        self.notice(t.tip, 6000)
+        self._fill_props()
+
+    def _cloth_garment(self, name: str):
+        return next((g for g in self.engine.scene.garments if g.name == name), None)
+
+    def _on_cloth(self, hit: dict) -> None:
+        """A click on the cloth with a cloth tool: work out the pattern point there and do the tool's job."""
+        from . import cloth_view as CV
+
+        key = getattr(self, "cloth_tool", None)
+        g = self._cloth_garment(hit["garment"])
+        gm = CV.garment_mesh(g) if g is not None else None
+        if key is None or gm is None or hit["tri"] >= len(gm.triangles):
+            self.notice("Click a garment's cloth (straps take pins from Properties)")
+            return
+        loc = CT.locate(g, gm, hit["tri"], hit["bary"])
+        opts = self.cloth_settings.get(key, CT.defaults(key))
+        if key == "cloth_pin":
+            stiff = float(opts.get("stiffness", 0.0)) or None
+            self.send("attach", object=g.name, where=loc["where"], stiffness=stiff)
+            self.notice(f"Pinned {g.name} at {loc['where']} (was free). Ctrl+Z lets it go", 6000)
+        elif key == "cloth_rip":
+            if "seam" not in loc or loc.get("edge_distance", 1.0) > 0.08:
+                self.notice("Seam rip: click on a seam (a sewn edge)")
+                return
+            s = g.seams[loc["seam"]]
+            self.send("remove_seam", garment=g.name, index=loc["seam"])
+            self.notice(f"Ripped seam {loc['seam']}: {s.a}:{s.a_edge} and {s.b}:{s.b_edge} were sewn, now apart. "
+                        "Ctrl+Z sews it again", 6000)  # fmt: skip
+        elif key in ("cloth_tack", "cloth_fold"):
+            first = getattr(self, "_cloth_first", None)
+            if first is None or first[0] != g.name:
+                self._cloth_first = (g.name, loc)
+                self.notice(f"{CT.tool(key).label}: now click the second point", 6000)
+                self.viewport.update()
+                return
+            a = first[1]
+            self._cloth_first = None
+            if key == "cloth_tack":
+                if a["where"] == loc["where"]:
+                    self.notice("Tack: pick a different point")
+                    return
+                self.send("add_tack", garment=g.name, a=a["where"], b=loc["where"])
+                self.notice(f"Tacked {a['where']} to {loc['where']}. Ctrl+Z unpicks it", 6000)
+            else:
+                if a["panel"] != loc["panel"]:
+                    self.notice("Fold line: both points must be on the same panel")
+                    return
+                self.send("add_fold", garment=g.name, panel=loc["panel"], start=[round(x, 5) for x in a["uv"]],
+                          end=[round(x, 5) for x in loc["uv"]], angle=float(opts.get("angle", 180.0)))
+                self.notice(f"Fold line on {loc['panel']} at {opts.get('angle', 180.0):g} deg. Ctrl+Z removes it", 6000)
+        self.viewport.update()
+
+    def _fill_tool_props(self) -> None:
+        """The active cloth tool's own settings (never another tool's), at the top of Properties."""
+        t = CT.tool(self.cloth_tool)
+        panel = PropPanel(f"Tool: {t.label}")
+        if not t.settings:
+            hint = QLabel(f"{t.label} has no settings yet.")
+            hint.setObjectName("faint")
+            panel.body_layout.addWidget(hint)
+        else:
+            vals = self.cloth_settings.setdefault(t.key, CT.defaults(t.key))
+            specs = {st.key: P.ParamSpec(st.label, st.unit, st.lo, st.hi, help=st.tip, step=1.0, decimals=1)
+                     for st in t.settings}  # fmt: skip
+            self._rows(panel, "tool", TOOL_OWNER + t.key, dict(vals), [st.key for st in t.settings], specs)
+        self.params_layout.addWidget(panel)
 
     def _on_pick(self, name: str | None) -> None:
         if name:
@@ -3188,6 +3281,7 @@ class MainWindow(QMainWindow):
             "cancel": self.cancel_cook, "solid": lambda: self.set_shading("solid"),
             "lit": lambda: self.set_shading("lit"), "debug": lambda: self.set_shading("debug"),
             "frame": self.frame_all,
+            **{k: (lambda k=k: self.set_cloth_tool(k)) for k in CT.TOOL_KEYS},
         })  # fmt: skip
         self.shelf.hideRequested.connect(lambda: self.set_shelf_visible(False))
         self.shelf.floatToggled.connect(self.set_shelf_floating)
@@ -3195,6 +3289,7 @@ class MainWindow(QMainWindow):
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
         self.viewport.on_groom = self._on_groom
+        self.viewport.on_cloth = self._on_cloth
         self.viewport.on_groom_brush = self._on_groom_brush
         self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:
@@ -3205,7 +3300,7 @@ class MainWindow(QMainWindow):
         self.shelf.orderChanged.connect(self._save_shelf_order)
         self.shelf.setVisible(self._shelf_wanted(getattr(self, "workspace", "Layout")))
 
-    SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View"}
+    SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View", "Cloth": "Cloth"}
     SHELF_HIDDEN_IN = ("Review",)  # the shelf starts hidden here: Review is for watching
 
     def _shelf_wanted(self, workspace: str) -> bool:
@@ -3322,6 +3417,8 @@ class MainWindow(QMainWindow):
 
     def _fill_props(self) -> None:
         self._clear_params()
+        if getattr(self, "cloth_tool", None):
+            self._fill_tool_props()
         if self.selected and self.selected not in self.engine.scene.object_names():
             self.selected = None  # removed by a command (undo, a node edit, a new scene)
             self.viewport.selected = None
@@ -4016,6 +4113,9 @@ class MainWindow(QMainWindow):
         return c
 
     def _edit(self, name, key, axis, value) -> None:
+        if name.startswith(TOOL_OWNER):  # a tool setting: kept in the window, used at the next click
+            self.cloth_settings.setdefault(name[len(TOOL_OWNER):], {})[key] = float(value)
+            return
         settings = name == "__settings__"
         node = name[len(NODE_OWNER):] if name.startswith(NODE_OWNER) else None
         try:  # the field may belong to an object or node that a queued command (undo, delete) just removed

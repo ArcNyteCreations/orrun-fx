@@ -120,6 +120,7 @@ class ViewportControls:
         self.on_pick = self.on_move = self.on_add = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
+        self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
         self.groom_stroke: list | None = None  # the stroke being drawn
         self.groom_invert = False  # Ctrl held while stroking: shorten, thin, unclump
         # the brush the Groom tool draws with: groom_brush() -> (radius m, strength); on_groom_brush(radius,
@@ -568,6 +569,11 @@ class ViewportControls:
                 self.groom_stroke = [hit]
                 self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
             return
+        if self.tool == "cloth":  # a 3D cloth tool (cloth.tools): the window does the job at the hit
+            hit = self.cloth_pick(o, d)
+            if hit is not None and self.on_cloth:
+                self.on_cloth(hit)
+            return
         if self.tool == "add":
             at = self.floor_point(e.position())
             if at is not None and self.on_add:
@@ -599,6 +605,22 @@ class ViewportControls:
                 off[2] = 0.0
                 self.ghost = (name, off)
         self.update()
+
+    def cloth_pick(self, o, d) -> dict | None:
+        """The garment cloth a ray first meets: {garment, tri, bary, point}, or None."""
+        from ..cloth.tools import ray_hit
+
+        best = None
+        for name, c in self.cloth().items():
+            if c.get("kind") != "garment" or name in self.hidden:
+                continue
+            h = ray_hit(c["points"], c["triangles"], o, d)
+            if h is not None and (best is None or h[2] < best[2]):
+                best = (name, h[0], h[1], h[2])
+        if best is None:
+            return None
+        return {"garment": best[0], "tri": best[1], "bary": best[2],
+                "point": np.asarray(o, float) + best[3] * np.asarray(d, float)}  # fmt: skip
 
     def skin_hit(self, o, d) -> np.ndarray | None:
         """Where a ray first meets the faces of the displayed or template geometry (the skin a groom grows
