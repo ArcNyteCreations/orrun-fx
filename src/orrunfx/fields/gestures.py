@@ -345,10 +345,10 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
 # A plug is a small detail part dropped onto a face: parts laid out in the face's frame, in units of the plug's
 # size (x, y across the face, z out of it), each adding material or cutting it. Names come from the library.
 PLUGS: dict[str, dict] = {
-    "vent": {"help": "A grille: a shallow recessed panel with five slots cut through its floor",
-             "parts": [("field_box", "cut", {"size": [1.0, 0.7, 0.3], "corner_radius": 0.04}, [0, 0, 0]),
-                       *[("field_box", "cut", {"size": [0.8, 0.07, 0.8], "corner_radius": 0.035},
-                          [0, y, -0.3]) for y in (-0.24, -0.12, 0.0, 0.12, 0.24)]]},
+    "vent": {"help": "A grille: a shallow recessed panel (4% of its size deep) with five slots in its floor",
+             "parts": [("field_box", "cut", {"size": [1.0, 0.7, 0.08], "corner_radius": 0.02}, [0, 0, 0]),
+                       *[("field_box", "cut", {"size": [0.8, 0.07, 0.16], "corner_radius": 0.035},
+                          [0, y, -0.06]) for y in (-0.24, -0.12, 0.0, 0.12, 0.24)]]},
     "bolt": {"help": "A hex bolt head on a round washer",
              "parts": [("field_cylinder", "add", {"radius": 0.5, "height": 0.12}, [0, 0, 0.06]),
                        ("field_outline", "add", {"shape": "ngon", "sides": 6, "size": [0.7, 0.7, 0.3]},
