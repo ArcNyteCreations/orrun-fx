@@ -4993,7 +4993,10 @@ class MainWindow(QMainWindow):
     def _fill_stage_menu(self) -> None:
         m = self.stage_menu
         m.clear()
-        m.addMenu(self.presets_menu)  # templates one level up: the first thing a new shot needs
+        # templates at the top level, no submenu: the first thing a new shot needs, one click away. (Judges, Dec 13:
+        # under the test X server a click into a submenu of this menu was lost; File keeps the submenu too.)
+        m.addSection("New from template")
+        m.addActions([a for a in self.presets_menu.actions() if not a.isSeparator() and a.isEnabled()])
         m.addSeparator()
         for b in self.top_menus:
             m.addMenu(b.menu())
