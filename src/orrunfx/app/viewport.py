@@ -733,7 +733,7 @@ class ViewportControls:
         from PySide6.QtGui import QFont, QFontMetricsF
 
         f = QFont(self.font())
-        f.setFamily("monospace")
+        f.setFamilies([n.strip().strip("'\"") for n in TOKENS["font.mono"].split(",")])
         f.setStyleHint(QFont.Monospace)
         f.setPointSizeF(max(8.0, f.pointSizeF()))
         p.setFont(f)
@@ -745,7 +745,7 @@ class ViewportControls:
         by = min(max(4.0, y + 14), self.height() - th - 4)
         bg = QColor(TOKENS["bg.panel"])
         bg.setAlpha(215)
-        p.setPen(QPen(QColor(TOKENS["line.cyber"]), 1))
+        p.setPen(QPen(QColor(TOKENS["border.strong"]), 1))
         p.setBrush(QBrush(bg))
         p.drawRect(QRectF(bx, by, tw, th))
         p.setPen(QColor(TOKENS["text"]))
