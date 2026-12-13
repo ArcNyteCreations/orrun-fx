@@ -34,6 +34,7 @@ DAMP = 0.02  # metres: damping of the least-squares step (keeps steps sane near 
 MAX_STEP = 15.0  # degrees per iteration per degree of freedom
 HALVINGS = 8  # a step that breaks a limit is halved at most this many times
 SEEDS = 4  # other starting poses tried when the descent stalls short of the targets
+BATCH_HALVINGS = 4  # solve_frames: steps of 1, 1/2 ... 1/16
 
 NEUTRAL = (0.62, 0.66, 0.70)  # steel grey, plenty of room
 AMBER = (0.96, 0.66, 0.18)
@@ -213,6 +214,129 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
         errs = _error(lim, q[None], goals)[0]
     moved = sorted({lim.dofs[k][0] for k in free})
     return Result(q, [float(x) for x in errs], bool(lim.allowed(q)), it, moved)
+
+
+def solve_frames(lim, goals: list[Goal], targets: np.ndarray, Q0=None, iters: int = 20, tol: float = TOL,
+                 chunk: int = 256) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """Many poses at once: the same ``goals`` (joints, offsets, chains, weights) with per-pose ``targets``
+    (N, G, 3), each pose descending from ``Q0`` (N, D) (default rest) by damped least squares, all poses in one
+    batched forward kinematics and one batched limit check per step. Every step kept is allowed (the longest of
+    1, 1/2, 1/4... that keeps every limit; a pose whose every step breaks one slides along it by projection, as
+    ``solve`` does). Returns (Q (N, D), errors (N, G) metres). Retargeting and baking
+    use it: frames are independent, so a clip costs about as much as a few poses."""
+    targets = np.asarray(targets, np.float64)
+    N = len(targets)
+    Q = np.zeros((N, lim.D)) if Q0 is None else np.array(Q0, np.float64).reshape(N, lim.D)
+    free = _moving(lim, goals)
+    errs = np.zeros((N, len(goals)))
+    for a in range(0, N, chunk):
+        Q[a : a + chunk], errs[a : a + chunk] = _descend_frames(lim, goals, targets[a : a + chunk],
+                                                                Q[a : a + chunk], free, iters, tol)  # fmt: skip
+    return Q, errs
+
+
+def _descend_frames(lim, goals, tg, Q, free, iters, tol):
+    from .limits import _rodrigues
+
+    n, nf = len(Q), len(free)
+    wg = np.array([g.weight for g in goals])
+    w = np.repeat(np.sqrt(wg), 3)
+    joints = [lim.sk.index(g.joint) for g in goals]
+    offs = [np.asarray(g.offset, np.float64) for g in goals]
+    lam = DAMP * np.radians(1.0)
+    fr = 0.5 ** np.arange(BATCH_HALVINGS + 1)
+    cols = _free_columns(lim, free)
+    dj = lim._dof_joint[free]
+    # which goal each free DOF can move (its joint is the goal joint or above it), and the DOFs turned after it
+    # on the same joint (its world axis is the joint's frame with those undone)
+    moves = np.array([[int(dj[i]) in lim._anc[j] for j in joints] for i in range(nf)], bool)  # (F, G)
+    later = [[int(m) for m in np.flatnonzero(lim._dof_joint == dj[i]) if m > free[i]] for i in range(nf)]
+
+    def fk(Qs):
+        R, t = lim.world(Qs, joints=joints)
+        P = np.stack([np.einsum("nab,b->na", R[:, j], o) + t[:, j] for j, o in zip(joints, offs, strict=True)], 1)
+        return R, t, P
+
+    live = np.ones(n, bool)
+    R, t, P = fk(Q)
+    E = np.linalg.norm(P - tg, axis=2)
+    if not nf:
+        return Q, E
+    for _ in range(iters):
+        live &= E.max(1) >= tol
+        idx = np.flatnonzero(live)
+        if not len(idx):
+            break
+        m = len(idx)
+        q = Q[idx]
+        Rm, tm, Pm = R[idx], t[idx], P[idx]
+        # analytic Jacobian: a revolute DOF moves a point p by axis x (p - joint) per radian
+        Jm = np.zeros((m, len(goals), 3, nf))
+        for i in range(nf):
+            v = np.broadcast_to(lim._dof_axis[free[i]], (m, 3))
+            for k in later[i]:  # undo the DOFs turned after this one on the same joint
+                v = np.einsum("nba,nb->na", _rodrigues(lim._dof_axis[k], np.radians(q[:, k])), v)
+            ax = np.einsum("nab,nb->na", Rm[:, dj[i]], v)
+            for g in np.flatnonzero(moves[i]):
+                Jm[:, g, :, i] = np.cross(ax, Pm[:, g] - tm[:, dj[i]]) * np.radians(1.0)
+        Jm = Jm.reshape(m, -1, nf)
+        e = (tg[idx] - Pm).reshape(m, -1)
+        Jw, ew = Jm * w[None, :, None], e * w[None]
+        A = np.einsum("mgi,mgj->mij", Jw, Jw) + lam**2 * np.eye(nf)[None]
+        dq = np.linalg.solve(A, np.einsum("mgi,mg->mi", Jw, ew)[..., None])[..., 0]
+        dq *= np.minimum(1.0, MAX_STEP / np.maximum(np.abs(dq).max(1), 1e-12))[:, None]
+        C = np.repeat(q[:, None], len(fr), 1)  # (m, H, D)
+        C[:, :, free] += fr[None, :, None] * dq[:, None, :]
+        C[:, :, free] = np.clip(C[:, :, free], lim.range_lo[free], lim.range_hi[free])
+        flat = C.reshape(-1, lim.D)
+        Rc, tc, Pc = fk(flat)
+        ce = np.linalg.norm(Pc - np.repeat(tg[idx], len(fr), 0), axis=2).reshape(m, len(fr), -1)
+        raw = (ce**2 * wg).sum(2)
+        # the best step that keeps every limit, checked lazily: each pose's best-scoring step first, the next
+        # only for the poses whose better steps broke a limit (most steps are allowed)
+        order = np.argsort(raw, 1)
+        ok = np.zeros((m, len(fr)), bool)
+        tried = np.zeros((m, len(fr)), bool)
+        todo = np.arange(m)
+        for r_ in range(len(fr)):
+            if not len(todo):
+                break
+            h_ = order[todo, r_]
+            Ch = C[todo, h_]
+            okh = np.asarray(lim.allowed(Ch)).reshape(-1) if cols is None else (
+                lim.values(Ch, cols) <= 1.0 + 1e-6).all(1)  # fmt: skip
+            ok[todo, h_] = okh
+            tried[todo, h_] = True
+            todo = todo[~okh]
+        score = np.where(ok, raw, np.inf)
+        best = np.argmin(score, 1)
+        cur = (E[idx] ** 2 * wg).sum(1)
+        better = score[np.arange(m), best] < cur - 1e-14
+        pick = np.flatnonzero(better) * len(fr) + best[better]
+        rows = idx[better]
+        Q[rows] = flat[pick]
+        E[rows] = ce[np.flatnonzero(better), best[better]]
+        R[rows], t[rows], P[rows] = Rc[pick], tc[pick], Pc[pick]
+        # a pose whose every step breaks a limit slides along it: the nearest allowed poses to its full and
+        # half steps (one batched projection for all such poses)
+        blocked = (tried & ~ok).any(1)  # a better step broke a limit
+        live[idx[~better & ~blocked]] = False  # converged: the best step is allowed and no better
+        stuck = np.flatnonzero(~better & blocked)
+        if len(stuck):
+            Cs = C[stuck][:, :2].reshape(-1, lim.D)
+            Ps = np.asarray(lim.project(Cs), np.float64).reshape(-1, lim.D)
+            Rs_, ts_, Pss = fk(Ps)
+            es = np.linalg.norm(Pss - np.repeat(tg[idx[stuck]], 2, 0), axis=2).reshape(len(stuck), 2, -1)
+            sc = (es**2 * wg).sum(2)
+            b2 = np.argmin(sc, 1)
+            # a slide must gain (1 % of the squared error, or reach the tolerance) to be worth another projection
+            ok2 = sc[np.arange(len(stuck)), b2] < np.minimum(0.99 * cur[stuck], cur[stuck] - 1e-14)
+            pk = np.flatnonzero(ok2) * 2 + b2[ok2]
+            r2 = idx[stuck[ok2]]
+            Q[r2], E[r2] = Ps[pk], es[np.flatnonzero(ok2), b2[ok2]]
+            R[r2], t[r2], P[r2] = Rs_[pk], ts_[pk], Pss[pk]
+            live[idx[stuck[~ok2]]] = False  # at a limit or the closest reach
+    return Q, E
 
 
 # ------------------------------------------------------------------ controls built on goals
