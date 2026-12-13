@@ -46,15 +46,16 @@ def test_layout_sizes_cells_by_area():
 
 
 def test_cached_render_matches_path_tracing():
-    """Paths that end in the cache past their first hit give the same image as full paths (cornell box
-    after 64 cache frames, within 3%: the cache stores each cell's light at one point)."""
+    """Paths that end in the cache give the same image as full paths (cornell box after 64 cache frames,
+    within 5%: the cache stores each cell's light at one point, and since N3c the camera's own hit reads
+    its indirect light and shadow ratio from the cache too)."""
     s = S.cornell(32, 32)
     ref = Renderer(s, device=DEV).render(512, seed=3)
     r = Renderer(s, device=DEV, cache=True)
     for _ in range(64):
         r.update_cache(rays=2)
     img = r.render(256, seed=4)
-    np.testing.assert_allclose(img.mean((0, 1)), ref.mean((0, 1)), rtol=0.03)
+    np.testing.assert_allclose(img.mean((0, 1)), ref.mean((0, 1)), rtol=0.05)
 
 
 def test_cache_needs_cache_flag_and_rgb():

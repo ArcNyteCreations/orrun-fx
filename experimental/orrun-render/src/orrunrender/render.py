@@ -634,6 +634,7 @@ SSS_MAX_STEPS = 256
 # RGB renders of biophysical skin use one wavelength per channel, chosen to best match the spectral
 # render's sRGB over the skin presets (worst error 8% red, 10% green, 18% blue on very dark skin).
 # Spectral renders are the reference: they use the real coefficients at each hero wavelength.
+RATIO_SAMPLES = 4  # N3c: unshadowed light samples per camera hit
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
 SSS_MIN_ALPHA = 0.2
 SSS_GUIDED_FRACTION = 0.5  # Cycles' heuristic for isotropic scattering: 1 - max(0.5, |g|^(1/8))
@@ -1234,6 +1235,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 # Principled BSDF v2 (orrunrender.principled): NEE over every closure, then one closure is
                 # sampled; picking the subsurface closure hands over to the random walk below
                 force_sss = int(0)
+                walked = int(0)
                 if wp.static(MAT):
                     pid = int(-1)
                     sssw = float(0.0)
@@ -1360,6 +1362,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             x = wk.x
                             n = wk.n
                             albedo = wp.vec3(1.0)
+                            walked = 1
                             origin = x + n * RAY_EPS
                             cur_skip = int(-1)
                             if wk.kind == 2:
@@ -1378,8 +1381,41 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                     if wp.static(PASSES):
                                         deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
                                     break
+                # N3c glued ratio estimator: at the camera's hit, direct light = the cache's shadowed/unshadowed
+                # ratio for this spot x several unshadowed light samples (no shadow ray)
+                ratio = float(-1.0)
+                if wp.static(CACHE):
+                    if bounce == 0 and walked == 0:
+                        cr = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                        if cr >= 0:
+                            if cache.cnt[cr] >= 4.0:
+                                ratio = 0.0  # no light has reached this spot yet: nothing to scale
+                                if cache.su[cr] > 0.0:
+                                    ratio = cache.ss[cr] / cache.su[cr]
+                    if ratio >= 0.0 and (n_lights > 0 or lamps.sun_on != 0):
+                        cd_acc = wp.vec3(0.0)
+                        for kk in range(RATIO_SAMPLES):
+                            ulk = wp.vec4(wp.mod(ul[0] + float(kk) * 0.7548777, 1.0), wp.mod(ul[1] + float(kk) * 0.5698403, 1.0),
+                                          wp.mod(ul[2] + float(kk) * 0.6180340, 1.0), ul[3])
+                            lsk = wp.static(sample_lamp if LAMPS else sample_tri)(ulk, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
+                                                                                tri_area, tri_light_pmf, tri_mat, lamps)
+                            cos_k = wp.dot(n, lsk.wi)
+                            if lsk.pdf > 0.0 and cos_k > 0.0:
+                                pdf_bk = cos_k / PI
+                                wk2 = lsk.pdf * lsk.pdf / (lsk.pdf * lsk.pdf + pdf_bk * pdf_bk)
+                                cd_acc += lamp_le(lsk, mat_emit, lamps) * (cos_k / PI * wk2 / lsk.pdf)
+                        c = wp.cw_mul(wp.cw_mul(beta, albedo), cd_acc) * (ratio / float(RATIO_SAMPLES))
+                        radiance += c
+                        if wp.static(PASSES):
+                            deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                    if ratio >= 0.0:  # and the cached indirect light here: the path ends at the camera's hit
+                        c = wp.cw_mul(wp.cw_mul(beta, albedo), cache.ei[cr]) * (1.0 / PI)
+                        radiance += c
+                        if wp.static(PASSES):
+                            deposit(c, 2, PASS_INDIRECT, -1, pix, npix, passes, lg)
+                        break
                 # next-event estimation on an emissive triangle
-                if n_lights > 0 or lamps.sun_on != 0:
+                if (n_lights > 0 or lamps.sun_on != 0) and ratio < 0.0:
                     ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
                                          tri_area, tri_light_pmf, tri_mat, lamps)
                     cos_x = wp.dot(n, ls.wi)
@@ -1897,6 +1933,9 @@ def cache_update_kernel(
         origin = x
     rng = wp.rand_init(seed, tid)
     e = wp.vec3(0.0)
+    ei = wp.vec3(0.0)
+    su = float(0.0)
+    ss = float(0.0)
     for _r in range(rays):
         ul = wp.vec4(wp.randf(rng), wp.randf(rng), wp.randf(rng), wp.randf(rng))
         ls = sample_lamp(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
@@ -1905,23 +1944,31 @@ def cache_update_kernel(
         if ls.pdf > 0.0 and cos_x > 0.0:
             tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), skip,
                                g_pos, g_rt, g_inv_s, g_op, g_surfel)
+            un = lamp_le(ls, mat_emit, lamps) * (cos_x / ls.pdf)
+            lum = 0.2126 * un[0] + 0.7152 * un[1] + 0.0722 * un[2]
+            su += lum
+            ss += lum * tr
             if tr > 0.0:
-                e += lamp_le(ls, mat_emit, lamps) * (cos_x * tr / ls.pdf)
+                e += un * tr
         dd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
         h = trace(mesh, gbvh, origin, dd, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
         if h.kind == 0:
-            e += env * PI
+            ei += env * PI
         else:
             xh = origin + h.t * dd
             ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel)
             if ce >= 0:
                 dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
-                e += wp.cw_mul(dif, cache.e[ce])
-    e = e / float(rays)
+                ei += wp.cw_mul(dif, cache.e[ce])
+    e = (e + ei) / float(rays)
+    ei = ei / float(rays)
     idx = 2 * k + side
     cnt = cache.cnt[idx] + 1.0
     w = wp.max(1.0 / cnt, alpha_min)
     cache.e[idx] = cache.e[idx] * (1.0 - w) + e * w
+    cache.ei[idx] = cache.ei[idx] * (1.0 - w) + ei * w
+    cache.su[idx] = cache.su[idx] * (1.0 - w) + su / float(rays) * w
+    cache.ss[idx] = cache.ss[idx] * (1.0 - w) + ss / float(rays) * w
     cache.cnt[idx] = cnt
 
 
