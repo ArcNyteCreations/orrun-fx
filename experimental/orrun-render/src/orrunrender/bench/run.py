@@ -276,6 +276,10 @@ def report_md(report: dict) -> str:
                   report["realtime_md"]]
     if report.get("realtime_sweep_md"):
         lines += ["", "N6 denoiser settings sweep (moving camera only):", "", report["realtime_sweep_md"]]
+    if report.get("chunks"):
+        from .chunks import report_md as chunks_md  # noqa: PLC0415
+
+        lines += ["", chunks_md(report["chunks"])]
     lines += ["", "| Furnace | Error (target <= 0.5%) |", "| --- | --- |"]
     for f in report["furnace"]:
         lines.append(f"| {f['scene']} | {100 * f['error']:.3f}% {'pass' if f['pass'] else 'FAIL'} |")
@@ -285,8 +289,9 @@ def report_md(report: dict) -> str:
 # N6: denoiser settings tried beside the default on the bench (filter width grows with resolution)
 # N7: denoised rows with more cache-update rays per entry (frame time includes them), each with its cache floor
 # N8: defaults are now rays 4, history 8, no feedback, splat smooth read; the rows show what each change does
-RT_DENOISE_SWEEP = [(" rays 1", {}, 1, {}), (" N7 history", {"max_history": 32, "feedback": True}, 4, {}),
-                    (" no splat smooth", {}, 4, {"splat_smooth": False})]
+# N9 rows: rays 1 (fps), the N8 cache (no young paths, no view-weighted entries), a view point per update ray
+RT_DENOISE_SWEEP = [(" rays 1", {}, 1, {}), (" N8 cache", {}, 4, {"young_cnt": 0, "view_weighted": False}),
+                    (" view point per ray", {}, 4, {"view_weighted": 2})]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -348,8 +353,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(reps[-1].as_dict(), flush=True)
             # N6 denoiser: the default settings, then a small sweep (cheap: same references, no still camera)
             for label, kw, rays, rkw in [("", {}, 4, {})] + RT_DENOISE_SWEEP:
-                if rkw and name not in ("hybrid",):
-                    continue  # the splat smooth read only matters where there are splats
+                if rkw.get("view_weighted") == 2 and name not in ("hybrid", "cornell"):
+                    continue  # the scenes it was tuned on
                 rep = RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames, converged_spp=a.rt_converged_spp,
                                  device=a.device, cache=True, refs=refs, denoise=kw or True, label=label,
                                  still_frames=0, scored_frames=3, cache_rays=rays, floor=not label,
@@ -360,6 +365,10 @@ def main(argv: list[str] | None = None) -> int:
         report["realtime_sweep"] = [r.as_dict() for r in sweep]
         report["realtime_md"] = RT.report_md(reps)
         report["realtime_sweep_md"] = RT.report_md(sweep)
+        from .chunks import chunk_bench  # noqa: PLC0415  (S2: chunk cost per frame, swap vs full rebuild)
+
+        report["chunks"] = chunk_bench(device=a.device, width=w, height=h)
+        print(report["chunks"], flush=True)
     (out / "report.json").write_text(json.dumps(report, indent=1))
     (out / "report.md").write_text(report_md(report))
     print(report_md(report))

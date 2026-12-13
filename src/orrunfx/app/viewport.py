@@ -224,7 +224,9 @@ class ViewportControls:
             return "done"
         h = max(1, int(self.height() * self.devicePixelRatioF()))
         eye = self.camera.eye()
-        states = [O.refresh_stream(m, eye, self.camera.fov, h) for m in streamed]
+        f, r, u = self.camera.basis()
+        frustum = (f, r, u, max(1, self.width()) / max(1, self.height()))
+        states = [O.refresh_stream(m, eye, self.camera.fov, h, frustum=frustum) for m in streamed]
         pending = "pending" in states
         if pending and self._stream_poll is None:
             from PySide6.QtCore import QTimer
@@ -410,9 +412,10 @@ class ViewportControls:
             lo.append(np.asarray(cb[0], float) - 0.05)
             hi.append(np.asarray(cb[1], float) + 0.05)
         shown = getattr(self, "overlay_display", None)  # the displayed node's geometry (a groom, a mesh)
-        if shown is not None and len(shown.points):
-            lo.append(shown.points.min(0).astype(float))
-            hi.append(shown.points.max(0).astype(float))
+        pts = shown.box if shown is not None and shown.box is not None else getattr(shown, "points", ())
+        if len(pts):  # a streamed geometry: its whole box, not just the triangles drawn now
+            lo.append(np.min(pts, 0).astype(float))
+            hi.append(np.max(pts, 0).astype(float))
         if lo:
             return np.min(lo, 0), np.max(hi, 0)
         return None
@@ -861,7 +864,38 @@ class ViewportControls:
                     self.end_grab(keep=e.key() != Qt.Key_Escape)
                 e.accept()
                 return True
+            if e.key() in self.NUDGE:
+                if e.type() == QEvent.KeyPress:
+                    self.nudge_grab(e.key(), bool(e.modifiers() & Qt.ShiftModifier))
+                e.accept()
+                return True
         return False
+
+    # G: arrow keys nudge the moving object along the ground (Shift: fine), like Blender's and Maya's nudge
+    NUDGE = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, 1), Qt.Key_Down: (0, -1)}
+    NUDGE_STEP = 0.1  # metres; Shift = a tenth
+
+    def nudge_grab(self, key, fine: bool = False) -> None:
+        if not getattr(self, "_grabbing", False) or self.ghost is None:
+            return
+        sx, sy = self.NUDGE[key]
+        # screen-relative, snapped to the nearest ground axis: Up moves away from the viewer, Right to the right
+        f = np.array([math.cos(self.camera.yaw), math.sin(self.camera.yaw)])  # ground forward
+        r = np.array([f[1], -f[0]])  # ground right
+        d = sx * r + sy * f
+        d = np.array([np.sign(d[0]), 0.0]) if abs(d[0]) >= abs(d[1]) else np.array([0.0, np.sign(d[1])])
+        dx, dy = d
+        step = self.NUDGE_STEP * (0.1 if fine else 1.0)
+        name, off = self.ghost
+        off = np.array(off, float) + np.array([dx * step, dy * step, 0.0])
+        self.ghost = (name, off)
+        if self._tool_drag is not None:  # later mouse moves carry on from the nudged place
+            n, start, press = self._tool_drag
+            if start is not None:
+                self._tool_drag = (n, np.asarray(start, float) - np.array([dx * step, dy * step, 0.0]), press)
+        if self.on_grab_move is not None:
+            self.on_grab_move(name, off)
+        self.update()
 
     def event(self, e):
         from PySide6.QtCore import QEvent
@@ -1141,7 +1175,14 @@ class Viewport(ViewportControls, QWidget):
                 for pts, col in O.shade_fibres(sub, m.fibre_rgb[:: step // 2], eye, light):
                     self._segments(p, pts, w, h, QColor.fromRgbF(*col), 1.0)
             self._segments(p, m.edges, w, h, QColor(TOKENS["geo.display"]), 1.0)
-            self._segments(p, O.crosses(m.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
+            if m.stream_kind == "mesh" and len(m.tris):  # a streamed mesh: the software view draws a sample's wires
+                t = m.points[m.tris[:: max(1, len(m.tris) // 30_000)]]
+                self._segments(p, t[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 3), w, h, QColor(TOKENS["geo.display"]), 1.0)
+            if len(m.crosses) and len(m.cross_rgb) == len(m.crosses):  # points with a colour (Cd)
+                for pts, col in O.colour_groups(m.crosses, m.cross_rgb):
+                    self._segments(p, O.crosses(pts, cross), w, h, QColor.fromRgbF(*col), 1.5)
+            else:
+                self._segments(p, O.crosses(m.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)

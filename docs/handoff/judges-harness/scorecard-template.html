@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orrun FX UI judges: sample run</title>
+<meta name="claude:search" content="A scorecard from a panel of six AI judges who used the Orrun FX desktop app by sight and rated its interface. Shows each judge's scores across six areas, the issues several judges hit, evidence screenshots and the measured time and token cost of the run. A dark app-style usability report.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#16181c;--panel:#1f2228;--raised:#2a2e36;--ink:#e8eaee;--dim:#a9afba;--line:#343944;--acc:#4f9dff;--warn:#f0b13c;--bad:#ff6b6b;--ok:#6fd49a}
+:root[data-theme=light]{color-scheme:light;--bg:#f4f5f7;--panel:#fff;--raised:#eceef2;--ink:#14171c;--dim:#545b67;--line:#d6d9df;--acc:#1f6fe0;--warn:#a86a00;--bad:#c62828;--ok:#1d8a4c}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:0 20px 60px}
+header{background:var(--panel);border-bottom:1px solid var(--line)}
+.top{max-width:1240px;margin:auto;padding:32px 20px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:32px;align-items:center}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.05;margin:0 0 14px;font-weight:800}
+h2{font-size:26px;line-height:1.15;margin:44px 0 14px}
+h3{margin:0 0 6px;font-size:18px}
+p{margin:0 0 12px;max-width:70ch}.dim{color:var(--dim)}
+.big{display:flex;gap:28px;flex-wrap:wrap;margin-top:18px}
+.big div b{display:block;font:500 34px/1 "JetBrains Mono",monospace}.big div span{color:var(--dim);font-size:14px}
+.bars{background:var(--raised);border-radius:10px;padding:18px}
+.row{display:grid;grid-template-columns:9.5em minmax(0,1fr) 2.6em;gap:10px;align-items:center;margin:9px 0;font-size:15px}
+.trk{height:16px;background:var(--bg);border-radius:4px;overflow:hidden}.trk i{display:block;height:100%;background:var(--acc)}
+.row b{font-family:"JetBrains Mono",monospace;text-align:right}
+.low i{background:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.issue{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,180px);gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.issue img{width:100%;border-radius:6px;cursor:zoom-in;border:1px solid var(--line)}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:99px;background:var(--raised);color:var(--dim);margin:0 6px 6px 0}
+.p1{color:var(--bad);font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}td.n{font-family:"JetBrains Mono",monospace;text-align:center}
+.scroll{overflow-x:auto}
+.shots{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.shots figure{flex:none;width:min(78vw,360px);margin:0;scroll-snap-align:start}.shots img{width:100%;border-radius:6px;border:1px solid var(--line);cursor:zoom-in}
+figcaption{font-size:13px;color:var(--dim)}
+details{margin-top:10px}summary{cursor:pointer;color:var(--acc)}
+dialog{border:0;padding:0;background:transparent;max-width:96vw}dialog img{max-width:96vw;max-height:90vh;border-radius:8px}dialog::backdrop{background:#000c}
+button{font:inherit}
+@media(max-width:800px){.top{grid-template-columns:minmax(0,1fr)}.issue{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<header><div class="top">
+<div>
+<h1>The panel rates the UI 6.0 of 10: usable, not yet seamless</h1>
+<p>Six AI judges used Orrun FX by sight only: screenshots in, mouse and keyboard out, with no access to the code. The run used software rendering with no GPU, and no sims or renders. Each judge played one persona and did one pass.</p>
+<div class="big"><div><b>6.0</b><span>panel mean</span></div><div><b>~13 min</b><span>judge time (about 5 min wall clock)</span></div><div><b>530k</b><span>tokens, about $1–2</span></div></div>
+</div>
+<div class="bars" id="judges"></div>
+</div></header>
+<main>
+<h2>Issues found by more than one judge</h2>
+<p class="dim">Most important first. The tags show who hit each issue. Click a screenshot to enlarge it.</p>
+<div id="issues"></div>
+
+<h2>Scores by area</h2>
+<div class="grid">
+<div class="bars" id="areas"></div>
+<div class="card"><h3>What the areas say</h3><p>Look and error recovery score best: the dark Blender-style chrome is clean, and undo names what it undoes. Consistency is the weakest area. Unthemed white dialogs, keys that work in one editor but not the next, and three panels disagreeing about the selection all pull it down. Fixing those is the design system's job.</p></div>
+</div>
+<div class="scroll" style="margin-top:16px"><table id="tbl"></table></div>
+
+<h2>Each judge's report</h2>
+<div class="grid" id="reports"></div>
+
+<h2>Cost and how it was run</h2>
+<div class="grid">
+<div class="card"><h3>Measured</h3><p>Six judges on Claude Sonnet 5.5 used 529,573 tokens and 197 tool calls. They ran for 13.2 minutes of judge time, taking 1.9 to 2.6 minutes each, with five running in parallel. At API list prices ($2 per million input tokens, $10 per million output) that's about $1–2, since nearly all the tokens were screenshots going in. Two extra cloth-judge attempts cost another 104k tokens because the app hung at launch (see the first issue).</p></div>
+<div class="card"><h3>What a full nightly run would cost</h3><p>This pass was a light tour of about 30 actions per judge. Median-of-3 across all five task flows is about 15 times the work: roughly 8M tokens, or $15–25 a night. The plan is one pass nightly at this size (about $2) and the median-of-3 run weekly, with Tora's own ratings used to check the panel on a few screens.</p></div>
+<div class="card"><h3>Method</h3><p>Each judge ran on its own virtual 1920×1080 screen with a fresh first-run app, and acted only through a small driver: shot, click, drag, key, type, scroll, resize. It scored six areas from 1 to 10, with a screenshot as evidence for every issue. All reports and screenshots are kept in the project files under orrun-fx/judges/2026-12-12.</p></div>
+</div>
+</main>
+<dialog id="dlg"><img id="big" alt=""></dialog>
+<script>
+{
+const J=[
+ {k:"d101",n:"Blender veteran",s:[6,6,5,5,7,7],o:6.0,top:"Ctrl+S gives no sign it saved, the 'Empty scene' has boxes in it, Shift+A and G switch tools instead of acting, and the outliner and Properties disagree about the selection.",good:"H / Alt+H, Ctrl+Space maximise, undo that names the step, Ctrl+K search with shortcut hints."},
+ {k:"d102",n:"Houdini TD",s:[6,6,5,6,6,7],o:6.0,top:"Wedge dialog unreadable (white). Tab menu can't be filtered by typing. Flags have no legend. F and Home don't frame in the node editor, and Tab needs a click on the canvas first.",good:"Drag wiring, keyframe diamonds with a right-click menu (Insert key, Expression, Curves, Wedge), a Houdini-style spreadsheet."},
+ {k:"d108",n:"Marvelous Designer artist",s:[8,7,6,8,7,5],o:6.8,top:"Fabric dropdown unreadable. Undo is coarse and unpredictable. Panels pile up at the origin in 3D. Properties shows no panel or seam fields. Seam tool gives weak guidance.",good:"A real 2D pattern window beside 3D, MD-style point editing, selection and fabric linked into 3D."},
+ {k:"d104",n:"ZBrush and Substance artist",s:[4,3,5,4,6,6],o:4.7,top:"New Character is greyed out with no reason given, Body and Face are empty, Make batch does nothing visible, no sculpt or paint yet, and search returns fuzzy noise.",good:"Poly and Splat are explained well, the Compare split view, and the setup screen is easy to skip."},
+ {k:"d105",n:"First-time user",s:[5,7,6,7,7,8],o:6.7,top:"The setup dialog lands on top of the welcome screen. Help has no quick start. Templates have no description or picture. The CPU badge has no tooltip. Clipped labels and unexplained jargon.",good:"Welcome card with role chips, undo that names the step, selection linked across outliner, viewport and nodes."},
+ {k:"d106",n:"Accessibility and design critic",s:[6,5,5,7,6,7],o:6.0,top:"About dialog fails contrast at about 1.1:1. Faint focus rings. The menu bar highlight sticks. The timeline breaks at 1366. Dim text at about 4:1. A second Esc loads a scene.",good:"Well-aligned menus, consistent chrome across workspaces, a clean restore after resizing."}];
+const A=["Findability","Feedback","Consistency","Speed","Look","Error recovery"];
+const I=[
+ {t:"The app can hang at launch",d:"Three of about ten launches froze before drawing anything. The main thread was setting up OpenGL while a background thread loaded the USD library, and the two deadlocked. Found by the harness, not by a judge. Users would see a black window.",who:["harness"],img:[],p1:1},
+ {t:"White, unthemed dialogs and popups are unreadable",d:"About, the Wedge dialog, the fabric dropdown and the folder picker draw pale text on white, around 1.1:1 contrast. One app-wide dark palette fixes all four.",who:["Houdini","MD","Character","A11y"],img:["d106-183809-about","d102-183816-n","d108-184728-fab"],p1:1},
+ {t:"First run stacks a 1.2 GB setup dialog on top of the welcome screen",d:"New users meet licences, gigabyte sizes and ComfyUI before they see the app. Download is the loudest button and Later is the only safe way out.",who:["Blender","First-time","Character","A11y"],img:["d105-183653-a"]},
+ {t:"Keys that work in one editor fail in the next",d:"F and Home don't frame the node editor. Tab needs a click on the canvas first. F3, Shift+A as an Add menu and G as an instant move are all missing. Ctrl+S isn't bound at all. This is the hotkey map's job.",who:["Blender","Houdini"],img:["d102-183832-p","d101-183735-i"]},
+ {t:"'Empty scene' isn't empty, and the selection disagrees across panels",d:"The status bar reports 3 rigid bodies before anything has been added. The outliner, Properties and viewport each show a different selected object.",who:["Blender","Houdini"],img:["d101-183702-c"]},
+ {t:"Disabled or silent actions give no reason",d:"New Character is greyed out with no tooltip saying why. Make batch and Ctrl+S finish without a word. Every disabled control should say why and what to do.",who:["Character","Blender"],img:["d104-183734-i","d104-183750-l"]},
+ {t:"No help inside the app",d:"Help has only Start Screen, Components and About. The quick start and the shortcuts page are linked only from the start screen. Templates have no picture or description.",who:["First-time","Character"],img:["d105-183812-l","d105-183705-c"]},
+ {t:"Weak focus, stuck menu highlight, and a timeline that breaks at 1366",d:"Keyboard focus shows as a thin dotted line. The menu bar can keep two items lit. At 1366×768 the timeline transport becomes blank slabs and the shelf covers the viewport.",who:["A11y"],img:["d106-183742-small","d106-183734-render3"]},
+ {t:"Pattern window undo is coarse, and panels overlap in 3D",d:"One undo step can remove a panel, its seam and a point edit together. New panels pile up at the origin in 3D instead of being arranged around the body.",who:["MD"],img:["d108-184753-u4","d108-184656-edit"]}];
+const pct=v=>v*10+'%',esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const bar=(l,v)=>`<div class="row ${v<5.5?'low':''}"><span>${esc(l)}</span><div class="trk"><i style="width:${pct(v)}"></i></div><b>${v.toFixed(1)}</b></div>`;
+document.getElementById('judges').innerHTML='<h3>Overall score by judge</h3>'+J.map(j=>bar(j.n,j.o)).join('');
+document.getElementById('areas').innerHTML='<h3>Panel mean by area</h3>'+A.map((a,i)=>bar(a,J.reduce((s,j)=>s+j.s[i],0)/J.length)).join('');
+document.getElementById('tbl').innerHTML='<tr><th>Judge</th>'+A.map(a=>`<th>${a}</th>`).join('')+'<th>Overall</th></tr>'+J.map(j=>`<tr><td>${esc(j.n)}</td>${j.s.map(v=>`<td class="n">${v}</td>`).join('')}<td class="n"><b>${j.o.toFixed(1)}</b></td></tr>`).join('');
+const im=f=>`<img src="shots/${f}.jpg" alt="evidence screenshot" loading="lazy">`;
+document.getElementById('issues').innerHTML=I.map((x,i)=>`<div class="issue"><div><h3>${i+1}. ${esc(x.t)}${x.p1?' <span class="p1">· fix first</span>':''}</h3><div>${x.who.map(w=>`<span class="tag">${esc(w)}</span>`).join('')}</div><p>${esc(x.d)}</p></div><div>${x.img.slice(0,1).map(im).join('')}${x.img.length>1?`<details><summary>${x.img.length-1} more</summary>${x.img.slice(1).map(im).join('')}</details>`:''}</div></div>`).join('');
+const SH={d101:["183642-start","183655-b","183702-c","183712-d","183721-f","183743-j","183754-l","183800-m"],d102:["183648-a","183720-f","183745-j","183802-l","183810-m","183816-n","183843-r"],d108:["184633-cloth2","184648-sel","184656-edit","184720-s2","184728-fab","184734-silk","184753-u4"],d104:["183651-b","183705-d","183710-e","183714-f","183734-i","183756-m","183806-o","183815-p"],d105:["183653-a","183658-b","183705-c","183713-d","183721-e","183744-h","183805-k","183812-l"],d106:["183648-tab3","183706-fxtab","183712-cloth","183717-addmenu","183742-small","183809-about"]};
+document.getElementById('reports').innerHTML=J.map(j=>`<div class="card"><h3>${esc(j.n)} · ${j.o.toFixed(1)}</h3><p><b>Top issues.</b> ${esc(j.top)}</p><p><b>Works well.</b> ${esc(j.good)}</p><div class="shots">${SH[j.k].map(s=>`<figure>${im(j.k+'-'+s)}<figcaption>${s.split('-').slice(1).join('-')}</figcaption></figure>`).join('')}</div></div>`).join('');
+const dlg=document.getElementById('dlg'),big=document.getElementById('big');
+document.addEventListener('click',e=>{if(e.target.tagName==='IMG'&&e.target!==big){big.src=e.target.src;dlg.showModal()}else if(dlg.open)dlg.close()});
+}
+</script>
+</body></html>

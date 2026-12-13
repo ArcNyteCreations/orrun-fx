@@ -9,13 +9,14 @@ Parts that touch are joined.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 
 import numpy as np
 
+from .inside import bar_mesh, moved, world_spec
 from .mesh import mesh_field, split_quads
 from .model import FieldError, FieldModel
-
 
 THIN = 0.25  # a metal part thinner than this share of its width bends as a shell
 
@@ -188,13 +189,18 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
         if not np.all(np.isfinite(hi - lo)) or float(np.max(hi - lo)) > 500:
             raise FieldError(f"part {part!r} is endless; intersect it with a bounded shape")
         pad = 2.0 * float(np.max(hi - lo)) / resolution
-        V, Q, cell, N = mesh_field(pf.distance, pf.gradient, lo - pad, hi + pad, resolution,
-                                   lipschitz=pf.lipschitz(), normals=True)
+        if "bar" in t:  # rebar or a core (FS5): an exact prism, however thin
+            V, T = bar_mesh(f, part)
+            Q, cell = T, 2.0 * float(np.max(hi - lo)) / resolution
+        else:
+            V, Q, cell, N = mesh_field(pf.distance, pf.gradient, lo - pad, hi + pad, resolution,
+                                       lipschitz=pf.lipschitz(), normals=True)
         if not len(Q):
             out.skipped.append(name)
             out.notes.append(f"{name}: nothing left of the part (a stiffer part fills it)")
             continue
-        T = split_quads(Q, V, normals=N)
+        if "bar" not in t:
+            T = split_quads(Q, V, normals=N)
         mat = structural(t["material"])
         centre = V.mean(0)
         ext = np.ptp((V - centre) @ np.linalg.svd(V - centre, full_matrices=False)[2].T, axis=0)
@@ -215,11 +221,14 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
                 cells[name] = cell
                 continue
         breaks = mat.behaviour in ("brittle", "splinter", "crumble")
+        spec = world_spec(f, part)
+        if spec is not None:  # in the breakable's own coordinates (it sits at the centre, unturned)
+            spec = moved(spec, np.eye(3), -centre)
         b = Breakable(name=name, position=tuple(float(x) for x in centre), material=t["material"], shape="mesh",
                       points=tuple(map(tuple, (V - centre).tolist())), triangles=tuple(map(tuple, T.tolist())),
                       pieces=int(pieces) if breaks else 1,
                       grain=tuple(float(x) for x in _grain_world(f, part, V)) if mat.behaviour == "splinter"
-                      else None)
+                      else None, inside=json.dumps(spec) if spec is not None else "")
         try:
             check(b)
         except ValueError as e:
@@ -231,15 +240,42 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
     _weld_sheets(out, fields, cells)
     if joint != "none":
         names = sorted(b.name for b in out.breakables)  # sheets are held instead (see _weld_sheets)
+        by_name = {b.name: b for b in out.breakables}
         for i, a in enumerate(names):
             for b in names[i + 1:]:
                 tol = 1.5 * max(cells[a], cells[b])
                 Va = out.meshes[a][0]
                 if np.min(np.abs(fields[b].distance(Va))) > tol:
                     continue
+                bar = _bar_joint(tags, prefix, by_name, a, b)
+                if bar is not None:
+                    out.joints.append(bar)
+                    continue
                 j = Joint(name=f"{a}+{b.removeprefix(prefix)}", a=a, b=b, kind=joint, break_force=joint_strength)
                 out.joints.append(j)
     return out
+
+
+def _bar_joint(tags: dict, prefix: str, by_name: dict, a: str, b: str):
+    """A rebar or core and the part it is cast in: held along the whole bar by the bond of ribbed bars (fib
+    Model Code 2010) over the bar's surface, with a bond point at least every half piece, so every broken piece
+    the bar runs through hangs on it until its share of the bond lets go."""
+    from ..destruction.materials import structural
+    from ..scene.scene import Joint
+    from .inside import bond_stress
+
+    ta, tb = tags[a.removeprefix(prefix)], tags[b.removeprefix(prefix)]
+    if ("bar" in ta) == ("bar" in tb):
+        return None
+    bar, host = (a, b) if "bar" in ta else (b, a)
+    info = (ta if bar == a else tb)["bar"]
+    if host.removeprefix(prefix) not in info.get("hosts", ()):  # touching a part it was not cast into
+        return None
+    hb = by_name[host]
+    piece = (float(np.prod(np.ptp(np.asarray(hb.points), axis=0))) / max(hb.pieces, 1)) ** (1 / 3)
+    strength = bond_stress(structural(hb.material).compressive) * np.pi * info["diameter"] * info["length"]
+    return Joint(name=f"{bar}+{host.removeprefix(prefix)}", a=host, b=bar, kind="fixed", break_force=float(strength),
+                 spacing=float(max(0.5 * piece, 1e-3)))
 
 
 def _sheet(name: str, tag: dict, pf: FieldModel, V: np.ndarray, cell: float, ext: np.ndarray):

@@ -74,9 +74,14 @@ class GlassFrame(QFrame):
         p = QPainter(self)
         behind = self.backdrop.region(self) if self.backdrop is not None else None
         paint_glass(
-            p, QRectF(self.rect()), self.tier, self.focused, self.cut, self.trim, behind, self.adapt
+            p, QRectF(self.rect()), self.tier, self.focused, self.cut, self.trim_shown(), behind, self.adapt
         )
         p.end()
+
+    def trim_shown(self) -> bool:
+        """Cyan is rationed (judges r12: trims on every panel): a drawer's corner trim marks the focused drawer
+        only; the rail and the title pill keep theirs."""
+        return self.trim and (self.focused or self.tier != "drawer")
 
 
 class StageButton(QToolButton):
@@ -173,12 +178,14 @@ class StageButton(QToolButton):
         path = chamfer_path(r, TOKENS["chamfer.small"])
         on = self.isChecked()
         hover = self.underMouse() and self.isEnabled()
-        if self.property("primary") and not down:  # the one filled action in a bar (Add)
-            p.fillPath(path, colour(TOKENS["accent.fill"]))
+        if self.property("primary") and not down:  # the one filled action in a bar (Add): steel, not a cyan
+            p.fillPath(path, colour(TOKENS["bg.button.hover"]))  # block (judges r12: cyan overload)
+            p.setPen(QPen(colour(TOKENS["border.strong"]), 1))
+            p.drawPath(path)
         if down:
             p.fillPath(path, colour(TOKENS["accent.soft"] if self._flash else TOKENS["edge.dark"]))
-        elif on:
-            p.fillPath(path, colour(TOKENS["accent.soft"]))
+        elif on:  # lit by its cyan stripe alone, on a quiet raised fill
+            p.fillPath(path, colour(TOKENS["bg.raised"]))
         elif hover:
             p.fillPath(path, colour(TOKENS["bg.hover"]))
         if on or hover or down or self.hasFocus():  # a metal rim; lit while pressed and when focused

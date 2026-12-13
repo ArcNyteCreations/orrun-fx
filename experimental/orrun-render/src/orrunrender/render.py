@@ -36,13 +36,14 @@ from .cache import ALPHA_MIN, CREASE_COS, CacheData, GluedCache, cache_entry, ca
 from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
-from .principled import PMat, closures_eval, closures_sample, closures_setup
+from .principled import PMat, closures_eval, closures_sample, closures_setup, safe_div4
 from .principled import c4 as rgb4
 from .hair import capsule_hit, capsule_inside, capsule_normal, hair_eval, hair_frame, hair_sample
 from .scene import CUTOFF_SIGMA, Scene
 
 CUTOFF_M2 = CUTOFF_SIGMA * CUTOFF_SIGMA
 RAY_EPS = 1.0e-4
+TIE_SLACK = 1.000001  # trace keeps visiting boxes that start exactly at the nearest hit (exact ties)
 PI = math.pi
 
 
@@ -52,6 +53,18 @@ class Hit:
     kind: int  # 0 miss, 1 triangle, 2 Gaussian
     prim: int
     normal: wp.vec3  # unit geometric normal (not yet flipped toward the ray)
+
+
+@wp.struct
+class SplatTree:
+    """S2: the splats as chunks, one ``wp.Bvh`` per chunk under a top-level ``wp.Bvh`` over the chunks' boxes.
+    Splat ``gi`` of chunk ``c`` is row ``base[c] + local`` of every per-splat array, so a chunk can be swapped
+    in or out (its rows rewritten, its own BVH rebuilt) without touching the others; the top level is rebuilt
+    over a few thousand boxes. Each BVH stays far under Warp's 2^31 item limit."""
+    tlas: wp.uint64
+    blas: wp.array(dtype=wp.uint64)  # per chunk: its BVH id
+    base: wp.array(dtype=int)  # per chunk: its first row
+    n: int  # chunks; with one, the top level is skipped
 
 
 @wp.func
@@ -109,7 +122,42 @@ def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: 
 
 
 @wp.func
-def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
+def trace_chunk(h: Hit, blas: wp.uint64, base: int, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
+          g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+          g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int, t_min: float) -> Hit:
+    gq = wp.bvh_query_ray(blas, o, d)
+    li = int(0)
+    while wp.bvh_query_next(gq, li, h.t * TIE_SLACK):
+        gi = base + li
+        if gi == skip_g:
+            continue
+        sf = g_surfel[gi]
+        if sf == 3 and leaving == 1:  # subsurface walks don't see hair
+            continue
+        if sf >= 1 and sf <= 2 and (leaving == 1 or sf == 2):
+            rt = g_rt[gi]
+            facing = wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2]))
+            if leaving == 1 and facing <= 0.0:
+                continue
+            if leaving == 0 and facing >= 0.0:  # shell surfels are seen from outside only
+                continue
+        tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], g_surfel[gi])
+        if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
+            continue
+        # an exact tie (hair segments share their end caps) goes to the lower index, so the hit doesn't
+        # depend on the order the BVHs hand candidates out
+        if tm[0] > t_min and (tm[0] < h.t or (tm[0] == h.t and h.kind == 2 and gi < h.prim)) and tm[1] < CUTOFF_M2:
+            alpha = g_op[gi] * wp.exp(-0.5 * tm[1])
+            rs = wp.rand_init(seed, gi)
+            if wp.randf(rs) < alpha:
+                h.t = tm[0]
+                h.kind = 2
+                h.prim = gi
+    return h
+
+
+@wp.func
+def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
           g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
           g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int) -> Hit:
     """Nearest accepted hit before ``tmax`` (a splat is accepted with probability = its opacity there).
@@ -131,31 +179,13 @@ def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
     t_min = RAY_EPS
     if leaving == 1:
         t_min = 0.0
-    gq = wp.bvh_query_ray(gbvh, o, d)
-    gi = int(0)
-    while wp.bvh_query_next(gq, gi, h.t):
-        if gi == skip_g:
-            continue
-        sf = g_surfel[gi]
-        if sf == 3 and leaving == 1:  # subsurface walks don't see hair
-            continue
-        if sf >= 1 and sf <= 2 and (leaving == 1 or sf == 2):
-            rt = g_rt[gi]
-            facing = wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2]))
-            if leaving == 1 and facing <= 0.0:
-                continue
-            if leaving == 0 and facing >= 0.0:  # shell surfels are seen from outside only
-                continue
-        tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], g_surfel[gi])
-        if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
-            continue
-        if tm[0] > t_min and tm[0] < h.t and tm[1] < CUTOFF_M2:
-            alpha = g_op[gi] * wp.exp(-0.5 * tm[1])
-            rs = wp.rand_init(seed, gi)
-            if wp.randf(rs) < alpha:
-                h.t = tm[0]
-                h.kind = 2
-                h.prim = gi
+    if gbvh.n == 1:  # one chunk: no top level
+        h = trace_chunk(h, gbvh.blas[0], gbvh.base[0], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
+    else:
+        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
+        c = int(0)
+        while wp.bvh_query_next(cq, c, h.t * TIE_SLACK):
+            h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
     return h
 
 
@@ -172,22 +202,11 @@ class Peel:
 
 
 @wp.func
-def peel_splats(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
-                g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
-                g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> Peel:
-    """N3d: the nearest splats (coverage above PEEL_EPS) in front of the first triangle, in one BVH pass."""
-    pk = Peel()
-    pk.t = vec8f(1.0e30)
-    pk.a = vec8f(0.0)
-    pk.g = vec8i(-1)
-    pk.n = 0
-    tmax = float(1.0e30)
-    q = wp.mesh_query_ray(mesh, o, d, tmax)
-    if q.result:
-        tmax = q.t
-    gq = wp.bvh_query_ray(gbvh, o, d)
-    gi = int(0)
-    while wp.bvh_query_next(gq, gi, tmax):
+def peel_splats_chunk(pk: Peel, blas: wp.uint64, base: int, o: wp.vec3, d: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3), g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float) -> Peel:
+    gq = wp.bvh_query_ray(blas, o, d)
+    li = int(0)
+    while wp.bvh_query_next(gq, li, tmax):
+        gi = base + li
         if gi == skip_g:
             continue
         sf = g_surfel[gi]
@@ -198,13 +217,15 @@ def peel_splats(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g
         tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], sf)
         if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
             continue
-        if tm[0] > RAY_EPS and tm[0] < tmax and tm[0] < pk.t[PEEL_LAYERS - 1] and tm[1] < CUTOFF_M2:
+        last = PEEL_LAYERS - 1  # ties (shared hair caps) ordered by row, as in trace
+        if tm[0] > RAY_EPS and tm[0] < tmax and (tm[0] < pk.t[last] or (tm[0] == pk.t[last] and gi < pk.g[last])) \
+                and tm[1] < CUTOFF_M2:
             al = g_op[gi] * wp.exp(-0.5 * tm[1])
             if al > PEEL_EPS:
                 k = int(PEEL_LAYERS - 1)  # insert, keeping t ascending
                 for _s in range(PEEL_LAYERS - 1):
                     if k > 0:
-                        if pk.t[k - 1] > tm[0]:
+                        if pk.t[k - 1] > tm[0] or (pk.t[k - 1] == tm[0] and pk.g[k - 1] > gi):
                             pk.t[k] = pk.t[k - 1]
                             pk.a[k] = pk.a[k - 1]
                             pk.g[k] = pk.g[k - 1]
@@ -218,16 +239,35 @@ def peel_splats(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g
 
 
 @wp.func
-def transmittance(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, dist: float, skip_g: int,
-                  g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
-                  g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> float:
-    q = wp.mesh_query_ray(mesh, o, d, dist)
+def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
+                g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+                g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> Peel:
+    """N3d: the nearest splats (coverage above PEEL_EPS) in front of the first triangle, in one BVH pass."""
+    pk = Peel()
+    pk.t = vec8f(1.0e30)
+    pk.a = vec8f(0.0)
+    pk.g = vec8i(-1)
+    pk.n = 0
+    tmax = float(1.0e30)
+    q = wp.mesh_query_ray(mesh, o, d, tmax)
     if q.result:
-        return 0.0
-    tr = float(1.0)
-    gq = wp.bvh_query_ray(gbvh, o, d)
-    gi = int(0)
-    while wp.bvh_query_next(gq, gi, dist):
+        tmax = q.t
+    if gbvh.n == 1:  # one chunk: no top level
+        pk = peel_splats_chunk(pk, gbvh.blas[0], gbvh.base[0], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
+    else:
+        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
+        c = int(0)
+        while wp.bvh_query_next(cq, c, tmax):
+            pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
+    return pk
+
+
+@wp.func
+def transmittance_chunk(tr: float, blas: wp.uint64, base: int, o: wp.vec3, d: wp.vec3, dist: float, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3), g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> float:
+    gq = wp.bvh_query_ray(blas, o, d)
+    li = int(0)
+    while wp.bvh_query_next(gq, li, dist):
+        gi = base + li
         if gi == skip_g:
             continue
         if g_surfel[gi] == 2:
@@ -239,6 +279,24 @@ def transmittance(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, dist
             continue
         if tm[0] > RAY_EPS and tm[0] < dist and tm[1] < CUTOFF_M2:
             tr = tr * (1.0 - g_op[gi] * wp.exp(-0.5 * tm[1]))
+    return tr
+
+
+@wp.func
+def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist: float, skip_g: int,
+                  g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+                  g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> float:
+    q = wp.mesh_query_ray(mesh, o, d, dist)
+    if q.result:
+        return 0.0
+    tr = float(1.0)
+    if gbvh.n == 1:  # one chunk: no top level
+        tr = transmittance_chunk(tr, gbvh.blas[0], gbvh.base[0], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+    else:
+        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
+        c = int(0)
+        while wp.bvh_query_next(cq, c, dist):
+            tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
     return tr
 
 
@@ -717,6 +775,9 @@ def gbuf_alloc(npix: int, device, on: bool) -> GBuf:
     return g
 
 
+YOUNG_CNT = 8  # N9: update paths go on past cache entries with fewer updates than this (0 = off)
+SPREAD_MIN_OPACITY = 0.99  # N9: surfels at least this opaque are lit where the camera sees them
+YOUNG_DEPTH = 4  # ... for at most this many extra bounces
 CACHE_RAYS = 4  # N8: update rays per cache entry and side each frame (4 settles cornell's lamp-gap speckles)
 STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
@@ -827,7 +888,7 @@ def walk_pdf(sigma_t: wp.vec4, t: float, hit: int) -> wp.vec4:
 
 
 @wp.func
-def sss_walk(mesh: wp.uint64, gbvh: wp.uint64,
+def sss_walk(mesh: wp.uint64, gbvh: SplatTree,
              g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
              g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int),
              p0: wp.vec3, n0: wp.vec3, d0: wp.vec3, skip0: int,
@@ -1124,27 +1185,80 @@ def stream_seed(pix: int, seed: int, use: int) -> wp.uint32:
 # Light passes (Blender's names): every contribution is also filed by where it came from. Bounce 0 is
 # what the camera sees directly: emission -> Emit, sky -> Env. Light that reached the first surface
 # straight from its source is direct, the rest indirect. A subsurface walk is not a bounce, so light
-# entering skin straight from a lamp is direct, as in Cycles. PASS_* index the ``passes`` buffer.
+# entering skin straight from a lamp is direct, as in Cycles. Past the camera, light is split into
+# diffuse, glossy and transmission by the first surface's BSDF, as Cycles does (light_passes.h): direct
+# light there by each closure's share of the evaluated BSDF, everything later by the shares of the
+# direction the path took (``wd``, ``wg``; transmission is what is left). PASS_* index ``passes``.
 PASS_EMIT = 0
 PASS_ENV = 1
-PASS_DIRECT = 2
-PASS_INDIRECT = 3
-N_LIGHT_PASSES = 4
+PASS_DIFF_DIR = 2
+PASS_DIFF_IND = 3
+PASS_GLOSS_DIR = 4
+PASS_GLOSS_IND = 5
+PASS_TRANS_DIR = 6
+PASS_TRANS_IND = 7
+N_LIGHT_PASSES = 8
+LIGHT_PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect",
+                    "trans_direct", "trans_indirect")
+PASS_INDIRECT = PASS_DIFF_IND  # ``src`` for deposits that are always past the first surface
 
 
 @wp.func
-def deposit(c: wp.vec3, bounce: int, src: int, group: int, pix: int, npix: int,
+def snap(x: float) -> float:
+    if x < 1.0e-4:  # float rounding of 1 - wd - wg, not light
+        return 0.0
+    return x
+
+
+@wp.func
+def split3(c: wp.vec3, wd: wp.vec3, wg: wp.vec3) -> wp.mat33:
+    """Rows: the diffuse, glossy and transmission parts of ``c``. They add up to ``c`` exactly; the float
+    rounding left over goes to the largest part, so a pass with no closure gets no stray light."""
+    a = wp.vec3(snap(wd[0]), snap(wd[1]), snap(wd[2]))
+    b = wp.vec3(snap(wg[0]), snap(wg[1]), snap(wg[2]))
+    t = wp.vec3(1.0) - wd - wg
+    t = wp.vec3(snap(t[0]), snap(t[1]), snap(t[2]))
+    cd = wp.cw_mul(c, a)
+    cg = wp.cw_mul(c, b)
+    ct = wp.cw_mul(c, t)
+    r = c - cd - cg - ct
+    sa = a[0] + a[1] + a[2]
+    sb = b[0] + b[1] + b[2]
+    st = t[0] + t[1] + t[2]
+    if sa >= sb and sa >= st:
+        cd = cd + r
+    elif sb >= st:
+        cg = cg + r
+    else:
+        ct = ct + r
+    return wp.mat33(cd[0], cd[1], cd[2], cg[0], cg[1], cg[2], ct[0], ct[1], ct[2])
+
+
+@wp.func
+def deposit(c: wp.vec3, bounce: int, src: int, group: int, wd: wp.vec3, wg: wp.vec3, pix: int, npix: int,
             passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3)):
     if npix == 0:  # passes off (Renderer(passes=False)): no extra memory traffic
         return
-    cat = int(3)
     if bounce == 0:
-        cat = src
-    elif bounce == 1:
-        cat = 2
-    passes[cat * npix + pix] = passes[cat * npix + pix] + c
+        passes[src * npix + pix] = passes[src * npix + pix] + c
+    else:
+        k = int(1)
+        if bounce == 1:
+            k = 0
+        sp = split3(c, wd, wg)
+        i = (PASS_DIFF_DIR + k) * npix + pix
+        passes[i] = passes[i] + sp[0]
+        i = (PASS_GLOSS_DIR + k) * npix + pix
+        passes[i] = passes[i] + sp[1]
+        i = (PASS_TRANS_DIR + k) * npix + pix
+        passes[i] = passes[i] + sp[2]
     if group >= 0:
         lg[group * npix + pix] = lg[group * npix + pix] + c
+
+
+@wp.func
+def v3(v: wp.vec4) -> wp.vec3:
+    return wp.vec3(v[0], v[1], v[2])
 
 
 def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: bool = False,
@@ -1159,7 +1273,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
         tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
         mat_albedo: wp.array(dtype=wp.vec3), mat_emit: wp.array(dtype=wp.vec3),
         light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int,
-        gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+        gbvh: SplatTree, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
         g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
         mat_sss: wp.array(dtype=float), mat_sss_r: wp.array(dtype=wp.vec3), mat_sss_ior: wp.array(dtype=float),
         mat_sss_rough: wp.array(dtype=float), g_sss: wp.array(dtype=float), g_sss_r: wp.array(dtype=wp.vec3),
@@ -1193,6 +1307,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
             d = wp.normalize(cam_fwd + cam_right * (sx * tan_half) + cam_up * (sy * tan_half * aspect))
             o = cam_pos
             beta = wp.vec3(1.0)
+            pw_d = wp.vec3(1.0)  # light-pass split of the path (deposit): diffuse unless the first surface says
+            pw_g = wp.vec3(0.0)
             radiance = wp.vec3(0.0)
             skip = int(-1)
             pdf_bsdf = float(0.0)
@@ -1244,7 +1360,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                     c = wp.cw_mul(g_albedo[gp], cep) * (tpk * ap / PI)
                     radiance += c
                     if wp.static(PASSES):
-                        deposit(c, 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                        deposit(c, 1, PASS_EMIT, -1, pw_d, pw_g, pix, npix, passes, lg)
                     tpk = tpk * (1.0 - ap)
                     o = xp
                     skip = gp
@@ -1277,18 +1393,18 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                 c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
                             radiance += c
                             if wp.static(PASSES):
-                                deposit(c, bounce, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
+                                deposit(c, bounce, PASS_EMIT, mat_lg[lm], pw_d, pw_g, pix, npix, passes, lg)
                 if h.kind == 0:
                     c = wp.cw_mul(beta, env)
                     radiance += c
                     if wp.static(PASSES):
-                        deposit(c, bounce, PASS_ENV, env_lg, pix, npix, passes, lg)
+                        deposit(c, bounce, PASS_ENV, env_lg, pw_d, pw_g, pix, npix, passes, lg)
                     if wp.static(LAMPS):
                         if lamps.sun_on != 0 and bounce > 0 and wp.dot(d, lamps.sun_dir) >= lamps.sun_cos:
                             c = wp.cw_mul(beta, lamps.sun_rgb) * sun_mis(bounce, pdf_bsdf, lamps)
                             radiance += c
                             if wp.static(PASSES):
-                                deposit(c, bounce, PASS_EMIT, lamps.sun_lg, pix, npix, passes, lg)
+                                deposit(c, bounce, PASS_EMIT, lamps.sun_lg, pw_d, pw_g, pix, npix, passes, lg)
                     break
                 x = o + h.t * d
                 albedo = wp.vec3(0.0)
@@ -1303,7 +1419,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
                         radiance += c
                         if wp.static(PASSES):
-                            deposit(c, bounce, PASS_EMIT, mat_lg[m], pix, npix, passes, lg)
+                            deposit(c, bounce, PASS_EMIT, mat_lg[m], pw_d, pw_g, pix, npix, passes, lg)
                     albedo = mat_albedo[m]
                 else:
                     albedo = g_albedo[h.prim]
@@ -1352,7 +1468,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             c = wp.cw_mul(wp.cw_mul(beta, dif), cache.e[ce]) * (1.0 / PI)
                             radiance += c
                             if wp.static(PASSES):
-                                deposit(c, 2, PASS_INDIRECT, -1, pix, npix, passes, lg)
+                                deposit(c, 2, PASS_INDIRECT, -1, pw_d, pw_g, pix, npix, passes, lg)
                             break
                 # hair capsule: Huang 2022 near-field microfacet hair (orrunrender.hair), pdf 1 for MIS as Cycles
                 if wp.static(HAIR):
@@ -1366,6 +1482,9 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             hq = g_hair2[h.prim]
                             sig_h = wp.vec4(hp[0], hp[1], hp[2], hp[0])
                             fr = hair_frame(wp.vec3(rtm[0, 0], rtm[0, 1], rtm[0, 2]), n, -d, cov, sig_h, hp[3], hq[2])
+                            if bounce == 0:  # hair is a glossy closure in Cycles' passes
+                                pw_g = pw_d
+                                pw_d = pw_d * 0.0
                             if n_lights > 0 or lamps.sun_on != 0:
                                 ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, origin, wp.vec3(0.0), wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
                                                      tri_area, tri_light_pmf, tri_mat, lamps)
@@ -1377,7 +1496,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                         w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + 1.0)
                                         c = wp.cw_mul(wp.cw_mul(beta, wp.vec3(fv[0], fv[1], fv[2])), lamp_le(ls, mat_emit, lamps)) * (tr * w / ls.pdf)
                                         radiance += c
-                                        deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
+                                        deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pw_d, pw_g, pix, npix, passes, lg)
                             hs = hair_sample(fr, ub, hair_e, wp.randi(rng))
                             if hs.ok == 0:
                                 break
@@ -1435,11 +1554,19 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                         c = wp.cw_mul(wp.cw_mul(beta, wp.vec3(ev.f[0], ev.f[1], ev.f[2])), lamp_le(ls, mat_emit, lamps)) * (tr * w / ls.pdf)
                                         radiance += c
                                         if wp.static(PASSES):
-                                            deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
+                                            pnd = pw_d  # at the first surface: each closure's share of this light (Cycles' BsdfEval split)
+                                            png = pw_g
+                                            if bounce == 0:
+                                                pnd = v3(safe_div4(ev.f_d, ev.f))
+                                                png = v3(safe_div4(ev.f_g, ev.f))
+                                            deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pnd, png, pix, npix, passes, lg)
                         bs = closures_sample(cl, ub)
                         if bs.ok == 0:
                             break
                         beta = wp.cw_mul(beta, wp.vec3(bs.w[0], bs.w[1], bs.w[2]))
+                        if bounce == 0:
+                            pw_d = v3(bs.pd)
+                            pw_g = v3(bs.pg)
                         if bs.sss == 1:
                             force_sss = 1
                         else:
@@ -1500,7 +1627,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                     c = wp.cw_mul(beta, lv)
                                     radiance += c
                                     if wp.static(PASSES):
-                                        deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                                        deposit(c, bounce + 1, PASS_EMIT, -1, pw_d, pw_g, pix, npix, passes, lg)
                                     break
                             wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                             if wp.length_sq(wo) == 0.0:
@@ -1550,7 +1677,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                     c = wp.cw_mul(beta, cache.e[cx]) * (1.0 / PI)
                                     radiance += c
                                     if wp.static(PASSES):
-                                        deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                                        deposit(c, bounce + 1, PASS_EMIT, -1, pw_d, pw_g, pix, npix, passes, lg)
                                     break
                 # N3c glued ratio estimator: at the camera's hit, direct light = the cache's shadowed/unshadowed
                 # ratio for this spot x several unshadowed light samples (no shadow ray)
@@ -1595,12 +1722,12 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         c = wp.cw_mul(wp.cw_mul(beta, albedo), cd_acc) * (ratio / float(RATIO_SAMPLES))
                         radiance += c
                         if wp.static(PASSES):
-                            deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                            deposit(c, bounce + 1, PASS_EMIT, -1, pw_d, pw_g, pix, npix, passes, lg)
                     if ratio >= 0.0:  # and the cached indirect light here: the path ends at the camera's hit
                         c = wp.cw_mul(wp.cw_mul(beta, albedo), cei) * (1.0 / PI)
                         radiance += c
                         if wp.static(PASSES):
-                            deposit(c, 2, PASS_INDIRECT, -1, pix, npix, passes, lg)
+                            deposit(c, 2, PASS_INDIRECT, -1, pw_d, pw_g, pix, npix, passes, lg)
                         break
                 # next-event estimation on an emissive triangle
                 if (n_lights > 0 or lamps.sun_on != 0) and ratio < 0.0:
@@ -1616,7 +1743,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             c = wp.cw_mul(wp.cw_mul(beta, albedo), lamp_le(ls, mat_emit, lamps)) * (cos_x / PI * tr * w / ls.pdf)
                             radiance += c
                             if wp.static(PASSES):
-                                deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
+                                deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pw_d, pw_g, pix, npix, passes, lg)
                 # cosine-sampled diffuse bounce (f cos / pdf = albedo)
                 nd = onb_cosine(n, ub[0], ub[1])
                 pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
@@ -1712,6 +1839,45 @@ def xyz_of(c: wp.vec4, lam: wp.vec4, cmf: wp.array(dtype=wp.vec3)) -> wp.vec3:
     return xyz * (470.0 / 4.0)
 
 
+@wp.func
+def deposit4(c: wp.vec4, lam: wp.vec4, cmf: wp.array(dtype=wp.vec3), bounce: int, src: int, group: int,
+             wd: wp.vec4, wg: wp.vec4, pix: int, npix: int, passes: wp.array(dtype=wp.vec3),
+             lg: wp.array(dtype=wp.vec3)):
+    """``deposit`` for the spectral kernel: the diffuse / glossy / transmission split is per wavelength, so
+    each part goes to XYZ on its own."""
+    if npix == 0:
+        return
+    if bounce == 0:
+        passes[src * npix + pix] = passes[src * npix + pix] + xyz_of(c, lam, cmf)
+    else:
+        k = int(1)
+        if bounce == 1:
+            k = 0
+        # split per wavelength (rounding as split3), then to XYZ; the transmission part is what is left
+        # of the whole sample's XYZ so the three still add up to it
+        a = wp.vec4(snap(wd[0]), snap(wd[1]), snap(wd[2]), snap(wd[3]))
+        b = wp.vec4(snap(wg[0]), snap(wg[1]), snap(wg[2]), snap(wg[3]))
+        t = wp.vec4(1.0) - wd - wg
+        xd = xyz_of(wp.cw_mul(c, a), lam, cmf)
+        xg = xyz_of(wp.cw_mul(c, b), lam, cmf)
+        xa = xyz_of(c, lam, cmf)
+        xt = xa - xd - xg
+        if snap(t[0]) + snap(t[1]) + snap(t[2]) + snap(t[3]) == 0.0:
+            if b[0] + b[1] + b[2] + b[3] > a[0] + a[1] + a[2] + a[3]:
+                xg = xa - xd
+            else:
+                xd = xa - xg
+            xt = wp.vec3(0.0)
+        i = (PASS_DIFF_DIR + k) * npix + pix
+        passes[i] = passes[i] + xd
+        i = (PASS_GLOSS_DIR + k) * npix + pix
+        passes[i] = passes[i] + xg
+        i = (PASS_TRANS_DIR + k) * npix + pix
+        passes[i] = passes[i] + xt
+    if group >= 0:
+        lg[group * npix + pix] = lg[group * npix + pix] + xyz_of(c, lam, cmf)
+
+
 EU_A, EU_K = hair_mod.EU_LAW
 PH_A, PH_K = hair_mod.PHEO_LAW
 
@@ -1734,7 +1900,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
         mat_refl: wp.array(dtype=wp.vec3), mat_ekind: wp.array(dtype=int), mat_ec: wp.array(dtype=wp.vec3),
         mat_ek: wp.array(dtype=float), mat_et: wp.array(dtype=float),
         light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int,
-        gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+        gbvh: SplatTree, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
         g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_refl: wp.array(dtype=wp.vec3),
         mat_sss: wp.array(dtype=float), mat_sss_rc: wp.array(dtype=wp.vec3), mat_sss_rk: wp.array(dtype=float),
         mat_sss_ior: wp.array(dtype=float), mat_sss_rough: wp.array(dtype=float),
@@ -1772,6 +1938,8 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
             d = wp.normalize(cam_fwd + cam_right * (sx * tan_half) + cam_up * (sy * tan_half * aspect))
             o = cam_pos
             beta = wp.vec4(1.0)
+            pw_d = wp.vec4(1.0)  # light-pass split of the path per wavelength (deposit4)
+            pw_g = wp.vec4(0.0)
             radiance = wp.vec4(0.0)
             skip = int(-1)
             pdf_bsdf = float(0.0)
@@ -1797,19 +1965,19 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                                 c4 = c4 * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
                             radiance += c4
                             if wp.static(PASSES):
-                                deposit(xyz_of(c4, lam, cmf), bounce, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
+                                deposit4(c4, lam, cmf, bounce, PASS_EMIT, mat_lg[lm], pw_d, pw_g, pix, npix, passes, lg)
                 if h.kind == 0:
                     c4 = wp.cw_mul(beta, emit4(env_kind, env_c, env_k, 0.0, lam, d65))
                     radiance += c4
                     if wp.static(PASSES):
-                        deposit(xyz_of(c4, lam, cmf), bounce, PASS_ENV, env_lg, pix, npix, passes, lg)
+                        deposit4(c4, lam, cmf, bounce, PASS_ENV, env_lg, pw_d, pw_g, pix, npix, passes, lg)
                     if wp.static(LAMPS):
                         if lamps.sun_on != 0 and bounce > 0 and wp.dot(d, lamps.sun_dir) >= lamps.sun_cos:
                             c4 = wp.cw_mul(beta, emit4(lamps.sun_kind, lamps.sun_c, lamps.sun_k, 0.0, lam, d65))
                             c4 = c4 * sun_mis(bounce, pdf_bsdf, lamps)
                             radiance += c4
                             if wp.static(PASSES):
-                                deposit(xyz_of(c4, lam, cmf), bounce, PASS_EMIT, lamps.sun_lg, pix, npix, passes, lg)
+                                deposit4(c4, lam, cmf, bounce, PASS_EMIT, lamps.sun_lg, pw_d, pw_g, pix, npix, passes, lg)
                     break
                 x = o + h.t * d
                 albedo = wp.vec4(0.0)
@@ -1824,7 +1992,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             c4 = c4 * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
                         radiance += c4
                         if wp.static(PASSES):
-                            deposit(xyz_of(c4, lam, cmf), bounce, PASS_EMIT, mat_lg[m], pix, npix, passes, lg)
+                            deposit4(c4, lam, cmf, bounce, PASS_EMIT, mat_lg[m], pw_d, pw_g, pix, npix, passes, lg)
                     albedo = refl4(mat_refl[m], lam)
                 else:
                     albedo = refl4(g_refl[h.prim], lam)
@@ -1852,6 +2020,9 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             hq = g_hair2[h.prim]
                             sig_h = hq[0] * hair_pigment4(lam, EU_A, EU_K) + hq[1] * hair_pigment4(lam, PH_A, PH_K)
                             fr = hair_frame(wp.vec3(rtm[0, 0], rtm[0, 1], rtm[0, 2]), n, -d, cov, sig_h, hp[3], hq[2])
+                            if bounce == 0:  # hair is a glossy closure in Cycles' passes
+                                pw_g = pw_d
+                                pw_d = pw_d * 0.0
                             if n_lights > 0 or lamps.sun_on != 0:
                                 ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, origin, wp.vec3(0.0), wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
                                                      tri_area, tri_light_pmf, tri_mat, lamps)
@@ -1863,7 +2034,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                                         w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + 1.0)
                                         c4 = wp.cw_mul(wp.cw_mul(beta, fv), lamp_le4(ls, mat_ekind, mat_ec, mat_ek, mat_et, lamps, lam, d65)) * (tr * w / ls.pdf)
                                         radiance += c4
-                                        deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
+                                        deposit4(c4, lam, cmf, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pw_d, pw_g, pix, npix, passes, lg)
                             hs = hair_sample(fr, ub, hair_e, wp.randi(rng))
                             if hs.ok == 0:
                                 break
@@ -1920,11 +2091,19 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                                         c4 = wp.cw_mul(wp.cw_mul(beta, ev.f), lamp_le4(ls, mat_ekind, mat_ec, mat_ek, mat_et, lamps, lam, d65)) * (tr * w / ls.pdf)
                                         radiance += c4
                                         if wp.static(PASSES):
-                                            deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
+                                            pnd = pw_d
+                                            png = pw_g
+                                            if bounce == 0:
+                                                pnd = safe_div4(ev.f_d, ev.f)
+                                                png = safe_div4(ev.f_g, ev.f)
+                                            deposit4(c4, lam, cmf, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pnd, png, pix, npix, passes, lg)
                         bs = closures_sample(cl, ub)
                         if bs.ok == 0:
                             break
                         beta = wp.cw_mul(beta, bs.w)
+                        if bounce == 0:
+                            pw_d = bs.pd
+                            pw_g = bs.pg
                         if bs.sss == 1:
                             force_sss = 1
                         else:
@@ -2021,7 +2200,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             c4 = wp.cw_mul(wp.cw_mul(beta, albedo), lamp_le4(ls, mat_ekind, mat_ec, mat_ek, mat_et, lamps, lam, d65)) * (cos_x / PI * tr * w / ls.pdf)
                             radiance += c4
                             if wp.static(PASSES):
-                                deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
+                                deposit4(c4, lam, cmf, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pw_d, pw_g, pix, npix, passes, lg)
                 nd = onb_cosine(n, ub[0], ub[1])
                 pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
                 beta = wp.cw_mul(beta, albedo)
@@ -2086,15 +2265,18 @@ def cache_update_kernel(
     tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
     mat_albedo: wp.array(dtype=wp.vec3), mat_emit: wp.array(dtype=wp.vec3),
     light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int,
-    gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+    gbvh: SplatTree, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
     g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
     mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
     env: wp.vec3, lamps: Lamps, cache: CacheData,
     u_prim: wp.array(dtype=int), u_cell: wp.array(dtype=int), u_side: wp.array(dtype=int),
-    seed: int, rays: int, alpha_min: float,
+    seed: int, rays: int, alpha_min: float, young_cnt: int, view_w: int, cam_pos: wp.vec3,
 ):
     """One frame of N3 cache updates: per entry and side, ``rays`` x (NEE + one cosine ray that reads the
-    cache where it lands), blended into the entry's moving average."""
+    cache where it lands), blended into the entry's moving average. N9: the cosine path traces on (NEE +
+    another bounce, up to YOUNG_DEPTH) past young entries and through the layer gaps of opaque splat
+    surfaces; with ``view_w`` the rays start at a point spread over the entry (disc or cell), weighted
+    by how visible that point is toward the camera (one point per update, or per ray with view_w 2)."""
     tid = wp.tid()
     p = u_prim[tid]
     side = u_side[tid]
@@ -2102,6 +2284,12 @@ def cache_update_kernel(
     n = wp.vec3(0.0, 0.0, 1.0)
     skip = int(-1)
     k = int(0)
+    ta = wp.vec3(0.0)
+    tb = wp.vec3(0.0)
+    tc = wp.vec3(0.0)
+    ci = float(0.0)
+    cj = float(0.0)
+    cres = float(1.0)
     if p >= 0:
         a = verts[tris[p, 0]]
         b = verts[tris[p, 1]]
@@ -2110,8 +2298,15 @@ def cache_update_kernel(
         cell = u_cell[tid]
         i = cell // res
         j = cell - i * res
+        ta = a
+        tb = b
+        tc = c
+        ci = float(i)
+        cj = float(j)
+        cres = float(res)
         # the cell's lower-left third point, not a random point: cells straddle what no camera path
         # reaches (the hidden side of a lamp just under a ceiling), and averaging those in leaks light
+        # (N9: with view_w the rays spread over the cell instead and count by what the camera sees)
         x = a + (b - a) * ((float(i) + 0.3333333) / float(res)) + (c - a) * ((float(j) + 0.3333333) / float(res))
         n = wp.normalize(wp.cross(b - a, c - a))
         k = cache.tri_off[p] + cell
@@ -2138,7 +2333,72 @@ def cache_update_kernel(
     ei = wp.vec3(0.0)
     su = float(0.0)
     ss = float(0.0)
+    wsum = float(0.0)
+    # N9: a two-sided surfel is lit as the camera sees it. Overlapping discs on a curved splat surface
+    # shade each other: where a disc lies under its neighbours, light and the view are both partly
+    # blocked (the reference sees a splat sphere 41% darker than a mesh sphere). So each ray starts at a
+    # point spread over the disc like its opacity, and counts by how much of that point the discs above
+    # it leave visible (transmittance along the normal, a few disc sizes): the entry holds the light at
+    # the visible part of the disc, not at a point lifted above its neighbours (N3c, PR 232).
+    spread = int(0)
+    ax = wp.vec3(0.0)
+    ay = wp.vec3(0.0)
+    reach = float(0.0)
+    near0 = float(0.0)
+    if skip >= 0 and view_w != 0:
+        # opaque discs only: on the translucent sheet of the hybrid scene this made the sheet 10% dark
+        # (measured; the overlap shading is a property of closed opaque splat surfaces)
+        if g_surfel[skip] == 1 and g_op[skip] >= SPREAD_MIN_OPACITY:
+            spread = 1
+            rts = g_rt[skip]
+            iss = g_inv_s[skip]
+            ax = wp.vec3(rts[0, 0], rts[0, 1], rts[0, 2]) / wp.max(iss[0], 1.0e-12)
+            ay = wp.vec3(rts[1, 0], rts[1, 1], rts[1, 2]) / wp.max(iss[1], 1.0e-12)
+            reach = 4.0 * CUTOFF_SIGMA / wp.max(wp.min(iss[0], iss[1]), 1.0e-12)
+            near0 = 0.5 * reach
+    if p >= 0 and view_w != 0:
+        spread = 2
+        reach = 3.0 * wp.max(wp.length(tb - ta), wp.length(tc - ta)) / cres
+    wr = float(1.0)
     for _r in range(rays):
+        er = wp.vec3(0.0)
+        eir = wp.vec3(0.0)
+        sur = float(0.0)
+        ssr = float(0.0)
+        # one point (and one visibility ray) per entry and frame, shared by its rays (view_w 2: one per
+        # ray): the moving average spreads the points over the frames, and costs less
+        if spread == 1 and (_r == 0 or view_w == 2):
+            gu = wp.randn(rng)
+            gv = wp.randn(rng)
+            for _t in range(4):  # keep the point on the disc (inside the cutoff)
+                if gu * gu + gv * gv >= CUTOFF_M2:
+                    gu = wp.randn(rng)
+                    gv = wp.randn(rng)
+            if gu * gu + gv * gv >= CUTOFF_M2:
+                gu = 0.0
+                gv = 0.0
+            origin = x + ax * gu + ay * gv
+            # (a floor keeps an entry that is covered everywhere at its plain average)
+            wv = cam_pos - origin  # seen from the camera (head-on where the side faces away), as N7's skin
+            wv = wv / wp.max(wp.length(wv), 1.0e-30)
+            if wp.dot(wv, n) <= 0.0:
+                wv = n
+            wr = wp.max(transmittance(mesh, gbvh, origin, wv, reach, skip, g_pos, g_rt, g_inv_s, g_op, g_surfel), 1.0e-3)
+        if spread == 2 and (_r == 0 or view_w == 2):
+            # a point spread evenly over the cell (cells on the diagonal are half squares), weighted by
+            # whether a triangle or splat within a few cell sizes hides it from the camera: a ceiling cell half
+            # over the 5 mm gap above a lamp holds the light of its visible half, not of the gap (N9)
+            fu = wp.randf(rng)
+            fv = wp.randf(rng)
+            if ci + cj >= cres - 1.0 and fu + fv > 1.0:
+                fu = 1.0 - fu
+                fv = 1.0 - fv
+            origin = ta + (tb - ta) * ((ci + fu) / cres) + (tc - ta) * ((cj + fv) / cres) + n * RAY_EPS
+            wv = cam_pos - origin
+            wv = wv / wp.max(wp.length(wv), 1.0e-30)
+            if wp.dot(wv, n) <= 0.0:
+                wv = n
+            wr = wp.max(transmittance(mesh, gbvh, origin, wv, reach, -1, g_pos, g_rt, g_inv_s, g_op, g_surfel), 1.0e-3)
         ul = wp.vec4(wp.randf(rng), wp.randf(rng), wp.randf(rng), wp.randf(rng))
         ls = sample_lamp(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
                          tri_area, tri_light_pmf, tri_mat, lamps)
@@ -2148,29 +2408,89 @@ def cache_update_kernel(
                                g_pos, g_rt, g_inv_s, g_op, g_surfel)
             un = lamp_le(ls, mat_emit, lamps) * (cos_x / ls.pdf)
             lum = 0.2126 * un[0] + 0.7152 * un[1] + 0.0722 * un[2]
-            su += lum
-            ss += lum * tr
+            sur = lum
+            ssr = lum * tr
             if tr > 0.0:
-                e += un * tr
-        dd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
-        h = trace(mesh, gbvh, origin, dd, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
-        if h.kind == 0:
-            ei += env * PI
-        else:
-            xh = origin + h.t * dd
+                er = un * tr
+        # the cosine ray reads the cache where it lands. N9: while that entry is young (fewer than
+        # young_cnt updates) its light is still too dark (bounces arrive one update at a time, and the
+        # running mean keeps the early dark reads for ~30 frames), so the path goes on instead: NEE
+        # there and one more cosine bounce, up to YOUNG_DEPTH times. Every entry ages together, so this
+        # only costs while the cache warms up (and for entries that were just reset); the layer gaps of
+        # opaque splat surfaces below keep tracing every frame. cnt and e of other entries are read while
+        # this launch writes them (as before N9): a path may see an entry one update older or newer.
+        po = origin
+        pskip = skip
+        pn = n
+        thr = wp.vec3(1.0)
+        near = near0
+        for depth in range(YOUNG_DEPTH + 1):
+            dd = onb_cosine(pn, wp.randf(rng), wp.randf(rng))
+            h = trace(mesh, gbvh, po, dd, pskip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
+            if h.kind == 0:
+                eir += wp.cw_mul(thr, env) * PI
+                break
+            xh = po + h.t * dd
             ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel)
-            if ce >= 0:
-                dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
-                ei += wp.cw_mul(dif, cache.e[ce])
-    e = (e + ei) / float(rays)
-    ei = ei / float(rays)
+            if ce < 0:
+                break
+            dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
+            # N9: a surfel hit just over a surfel (a neighbour overlapping it) is the gap between the
+            # layers of one splat surface, which the neighbour's cached sides don't hold (its inner side is
+            # the dark inside of the shape): trace on through the layers there too
+            layer = int(0)
+            if spread == 1 and h.kind == 2 and h.t < near:
+                if g_surfel[h.prim] == 1:
+                    layer = 1
+            if (cache.cnt[ce] >= float(young_cnt) and layer == 0) or depth == YOUNG_DEPTH:
+                eir += wp.cw_mul(thr, wp.cw_mul(dif, cache.e[ce]))
+                break
+            thr = wp.cw_mul(thr, dif)
+            if wp.max(wp.max(thr[0], thr[1]), thr[2]) <= 0.0:
+                break
+            nh = h.normal
+            if wp.dot(nh, dd) > 0.0:
+                nh = -nh
+            pn = nh
+            pskip = int(-1)
+            po = xh + nh * RAY_EPS
+            near = float(0.0)
+            if h.kind == 2:
+                pskip = h.prim
+                po = xh
+                if layer == 1:
+                    ish = g_inv_s[h.prim]
+                    near = 2.0 * CUTOFF_SIGMA / wp.max(wp.min(ish[0], ish[1]), 1.0e-12)
+                elif g_surfel[h.prim] == 1:  # as above: start above the overlapping neighbours
+                    ish = g_inv_s[h.prim]
+                    po = xh + nh * (0.1 / wp.max(wp.min(ish[0], ish[1]), 1.0e-12))
+            uh = wp.vec4(wp.randf(rng), wp.randf(rng), wp.randf(rng), wp.randf(rng))
+            lh = sample_lamp(uh, po, po, wp.vec3(0.0), nh, light_tri, lt, n_lights, verts, tris,
+                             tri_area, tri_light_pmf, tri_mat, lamps)
+            cos_h = wp.dot(nh, lh.wi)
+            if lh.pdf > 0.0 and cos_h > 0.0:
+                trh = transmittance(mesh, gbvh, lh.o, lh.wi, lh.dist * (1.0 - 1.0e-4), pskip,
+                                    g_pos, g_rt, g_inv_s, g_op, g_surfel)
+                if trh > 0.0:
+                    eir += wp.cw_mul(thr, lamp_le(lh, mat_emit, lamps)) * (cos_h * trh / lh.pdf)
+        e += er * wr
+        ei += eir * wr
+        su += sur * wr
+        ss += ssr * wr
+        wsum += wr
+    # moving averages of the weighted sums and of the weight, kept as their ratio: an update whose
+    # points were all hidden counts for little instead of as much as one that saw the disc (N9)
     idx = 2 * k + side
     cnt = cache.cnt[idx] + 1.0
     w = wp.max(1.0 / cnt, alpha_min)
-    cache.e[idx] = cache.e[idx] * (1.0 - w) + e * w
-    cache.ei[idx] = cache.ei[idx] * (1.0 - w) + ei * w
-    cache.su[idx] = cache.su[idx] * (1.0 - w) + su / float(rays) * w
-    cache.ss[idx] = cache.ss[idx] * (1.0 - w) + ss / float(rays) * w
+    inv = 1.0 / float(rays)
+    old = cache.wt[idx] * (1.0 - w)
+    den = old + wsum * inv * w
+    cache.e[idx] = (cache.e[idx] * old + (e + ei) * (inv * w)) / den
+    cache.ei[idx] = (cache.ei[idx] * old + ei * (inv * w)) / den
+    cache.su[idx] = (cache.su[idx] * old + su * (inv * w)) / den
+    cache.ss[idx] = (cache.ss[idx] * old + ss * (inv * w)) / den
+    cache.wt[idx] = den
     cache.cnt[idx] = cnt
 
 
@@ -2178,7 +2498,7 @@ def cache_update_kernel(
 def cache_sss_kernel(
     mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
     tri_mat: wp.array(dtype=int), mat_albedo: wp.array(dtype=wp.vec3),
-    gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+    gbvh: SplatTree, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
     g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
     mat_sss_r: wp.array(dtype=wp.vec3), mat_sss_ior: wp.array(dtype=float), mat_sss_rough: wp.array(dtype=float),
     g_sss_r: wp.array(dtype=wp.vec3), g_sss_ior: float, g_sss_rough: float,
@@ -2305,6 +2625,36 @@ def radius_spectra(radius_rgb) -> tuple[np.ndarray, np.ndarray]:
     return sp.uplift(r / k[:, None]), k
 
 
+CHUNK_LEAF = 4  # splats per BVH leaf in a chunk's BVH (Warp's leaf_size): CPU groom 1.7x faster than 1, BVH ~4x smaller
+
+
+def _merge_runs(runs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[list[int]] = []
+    for r, m in sorted(x for x in runs if x[1] > 0):
+        if out and out[-1][0] + out[-1][1] == r:
+            out[-1][1] += m
+        else:
+            out.append([r, m])
+    return [(r, m) for r, m in out]
+
+
+@dataclass
+class _Chunk:
+    row: int  # first row
+    n: int  # rows
+    bvh: wp.Bvh
+    lo: np.ndarray  # its box
+    hi: np.ndarray
+    hair: int  # hair rows
+
+
+# S2: the per-splat arrays a Renderer keeps (Renderer._splat_rows makes their rows), by attribute name
+_ROW_DTYPES = {"g_pos": wp.vec3, "g_rt": wp.mat33, "g_inv_s": wp.vec3, "g_op": float, "g_surfel": int,
+               "g_albedo": wp.vec3, "g_lo": wp.vec3, "g_hi": wp.vec3, "g_mat": int, "g_hair": wp.vec4,
+               "g_hair2": wp.vec3, "g_ska": wp.vec4, "g_skb": wp.vec3, "g_sss": float, "g_sss_r": wp.vec3,
+               "g_sss_rc": wp.vec3, "g_sss_rk": float, "g_refl": wp.vec3}
+
+
 @dataclass
 class RenderStats:
     samples: int
@@ -2323,8 +2673,11 @@ class Renderer:
     wavelengths per path and accumulates CIE XYZ; ``image(space)`` then gives linear sRGB or ACEScg."""
 
     def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
-                 cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True):
+                 cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True,
+                 young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None):
         wp.init()
+        self.view_weighted = int(view_weighted)  # N9: cache entries lit where the camera sees them (2: a point per ray)
+        self.young_cnt = int(young_cnt)  # N9: cache updates trace on past younger entries (0 = off)
         self._src = scene  # the caller's scene: its camera is the one rendered, even when moved later
         lamp_geo = scene.with_lamp_geometry()
         scene = lamp_geo.scene  # point, spot and area lamps are emissive meshes from here on
@@ -2429,78 +2782,42 @@ class Renderer:
 
         g = scene.gaussians
         if g is None or len(g) == 0:  # one invisible Gaussian far away keeps the kernel signature simple
-            pos = np.array([[1e6, 1e6, 1e6]])
-            rt = np.eye(3)[None]
-            inv_s = np.ones((1, 3))
-            op = np.zeros(1)
-            surfel = np.zeros(1, dtype=np.int32)
-            alb = np.zeros((1, 3))
-            g_sss, g_sss_r, self.g_sss_ior, self.g_sss_rough = np.zeros(1), np.ones((1, 3)), 1.4, 1.0
-            lo, hi = pos - 1e-3, pos + 1e-3
+            g = None
+            self.g_sss_ior, self.g_sss_rough = 1.4, 1.0
         else:
-            pos = g.positions
-            rt = np.transpose(g.rotation_matrices(), (0, 2, 1))  # rows are the local axes
-            surfel = g.is_surfel.astype(np.int32)
-            inv_s = 1.0 / np.where(g.scales > 0, g.scales, 1.0)
-            inv_s[surfel == 1, 2] = 0.0
-            # surfels with subsurface form a closed, outward-facing shell (the skin): mark them one-sided
-            surfel[(surfel == 1) & ((g.subsurface > 0) | (g.shell > 0))] = 2
-            hr = g.is_hair
-            surfel[hr] = 3  # capsules: inv_s carries (half length, radius, radius)
-            inv_s[hr] = g.scales[hr]
-            op, alb = g.opacities, g.albedos
-            g_sss, g_sss_r = g.subsurface, g.subsurface_radius
             self.g_sss_ior, self.g_sss_rough = float(g.subsurface_ior), float(g.subsurface_roughness)
-            lo, hi = g.bounds()
         self.n_gaussians = 0 if g is None else len(g)
-        self.g_pos = wp.array(pos.astype(np.float32), dtype=wp.vec3, device=dev)
-        self.g_rt = wp.array(rt.astype(np.float32), dtype=wp.mat33, device=dev)
-        self.g_inv_s = wp.array(inv_s.astype(np.float32), dtype=wp.vec3, device=dev)
-        self.g_op = wp.array(op.astype(np.float32), dtype=float, device=dev)
-        self.g_surfel = wp.array(surfel, dtype=int, device=dev)
-        self.g_albedo = wp.array(alb.astype(np.float32), dtype=wp.vec3, device=dev)
-        self.g_lo = wp.array(lo.astype(np.float32), dtype=wp.vec3, device=dev)
-        self.g_hi = wp.array(hi.astype(np.float32), dtype=wp.vec3, device=dev)
-        self.gbvh = wp.Bvh(self.g_lo, self.g_hi)
+        rows = self._splat_rows(g)
+        pos, rt, surfel, g_sss, gskb = rows["g_pos"], rows["g_rt"], rows["g_surfel"], rows["g_sss"], rows["g_skb"]
+        # S2: every per-splat array has room for ``splat_capacity`` rows; rows past the scene's are free for
+        # chunks swapped in later (swap_chunks)
         n_g = len(pos)
-        hp = np.zeros((n_g, 4))
-        hq = np.zeros((n_g, 3))
-        if g is not None and len(g) and g.hair is not None:
-            hr = g.is_hair
-            rows = g.hair[hr]
-            hp[hr, :3] = hair_mod.sigma_rgb(rows)
-            hp[hr, 3] = rows[:, 2]
-            hq[hr, :2] = hair_mod.pigments(rows)
-            hq[hr, 2] = rows[:, 4]
-        self.n_hair = int(surfel.__eq__(3).sum())
-        gm = np.full(max(n_g, 1), -1, dtype=np.int32)
-        if g is not None and len(g):
-            gm[:n_g] = g.material
-        self.g_mat = wp.array(gm, dtype=int, device=dev)
-        self.g_hair = wp.array(hp.astype(np.float32), dtype=wp.vec4, device=dev)
-        self.g_hair2 = wp.array(hq.astype(np.float32), dtype=wp.vec3, device=dev)
+        cap = max(n_g, int(splat_capacity or 0))
+        self.splat_capacity = cap
+        for name, arr in rows.items():
+            full = np.zeros((cap,) + arr.shape[1:], arr.dtype)
+            full[:n_g] = arr
+            setattr(self, name, wp.array(full, dtype=_ROW_DTYPES[name], device=dev))
+        self.n_hair = int((surfel == 3).sum())
         self.hair_e = wp.array(hair_mod.energy_table(), dtype=float, device=dev)
-        g_skin = None if g is None or len(g) == 0 else g.skin
-        if g_skin is None:
-            g_skin_list = [None] * len(g_sss)
-        else:
-            g_skin_list = [None if np.isnan(row[0]) else skin_mod.SkinParams(*row) for row in g_skin]
-        gska, gskb = _skin_arrays(g_skin_list, float(getattr(scene, "unit_scale", 1.0)))
-        self.g_ska = wp.array(gska, dtype=wp.vec4, device=dev)
-        self.g_skb = wp.array(gskb, dtype=wp.vec3, device=dev)
-        self.g_sss = wp.array(g_sss.astype(np.float32), dtype=float, device=dev)
-        self.g_sss_r = wp.array(g_sss_r.astype(np.float32), dtype=wp.vec3, device=dev)
-        if self.spectral:
-            used = g_sss > 0  # only Gaussians with subsurface need a radius spectrum
-            rc = np.zeros((len(g_sss), 3))
-            rk = np.ones(len(g_sss))
-            if used.any():
-                rc[used], rk[used] = radius_spectra(g_sss_r[used])
-            self.g_sss_rc = wp.array(rc.astype(np.float32), dtype=wp.vec3, device=dev)
-            self.g_sss_rk = wp.array(rk.astype(np.float32), dtype=float, device=dev)
-        if self.spectral:
-            refl = sp.uplift(alb) if self.n_gaussians else np.zeros((1, 3))
-            self.g_refl = wp.array(refl.astype(np.float32), dtype=wp.vec3, device=dev)
+        sizes = [n_g] if g is None or g.chunks is None else [int(k) for k in g.chunks]
+        if min(sizes, default=0) < 0 or sum(sizes) != n_g:
+            raise ValueError(f"Gaussians.chunks must be row counts adding up to {n_g}, got {sum(sizes)}")
+        # handle -> _Chunk; the BVHs hold views of g_lo/g_hi rows, the boxes come from the host rows
+        self._chunks: dict[int, _Chunk] = {}
+        self._next_handle = 0
+        self._free = [(n_g, cap - n_g)] if cap > n_g else []  # free row runs (start, rows)
+        # stands in when every chunk is swapped out: a box nothing reaches
+        far = wp.array(np.full((1, 3), 1e30, np.float32), dtype=wp.vec3, device=dev)
+        self._empty = (far, wp.Bvh(far, far))
+        self._dummy = 0 if g is None else -1  # the invisible stand-in Gaussian's chunk, if any
+        row = 0
+        for k in sizes:
+            if k:
+                self._add_chunk(row, k, rows["g_lo"][row:row + k], rows["g_hi"][row:row + k],
+                                int((surfel[row:row + k] == 3).sum()))
+            row += k
+        self._build_tlas()
 
         cam = scene.camera
         self.width, self.height = int(cam.width), int(cam.height)
@@ -2547,6 +2864,147 @@ class Renderer:
         self.u_samples = 0
         self.samples = 0
         self.seconds = 0.0
+
+    # -- S2: splats as chunks ----------------------------------------------------------------------------------
+    def _splat_rows(self, g) -> dict[str, np.ndarray]:
+        """The rows of every per-splat array (_ROW_DTYPES) for Gaussians ``g``; None = one invisible Gaussian."""
+        if g is None:
+            pos = np.array([[1e6, 1e6, 1e6]])
+            rt = np.eye(3)[None]
+            inv_s = np.ones((1, 3))
+            op = np.zeros(1)
+            surfel = np.zeros(1, dtype=np.int32)
+            alb = np.zeros((1, 3))
+            g_sss, g_sss_r = np.zeros(1), np.ones((1, 3))
+            lo, hi = pos - 1e-3, pos + 1e-3
+        else:
+            pos = g.positions
+            rt = np.transpose(g.rotation_matrices(), (0, 2, 1))  # rows are the local axes
+            surfel = g.is_surfel.astype(np.int32)
+            inv_s = 1.0 / np.where(g.scales > 0, g.scales, 1.0)
+            inv_s[surfel == 1, 2] = 0.0
+            # surfels with subsurface form a closed, outward-facing shell (the skin): mark them one-sided
+            surfel[(surfel == 1) & ((g.subsurface > 0) | (g.shell > 0))] = 2
+            hr = g.is_hair
+            surfel[hr] = 3  # capsules: inv_s carries (half length, radius, radius)
+            inv_s[hr] = g.scales[hr]
+            op, alb = g.opacities, g.albedos
+            g_sss, g_sss_r = g.subsurface, g.subsurface_radius
+            lo, hi = g.bounds()
+        n_g = len(pos)
+        hp = np.zeros((n_g, 4))
+        hq = np.zeros((n_g, 3))
+        if g is not None and g.hair is not None:
+            hr = g.is_hair
+            hrows = g.hair[hr]
+            hp[hr, :3] = hair_mod.sigma_rgb(hrows)
+            hp[hr, 3] = hrows[:, 2]
+            hq[hr, :2] = hair_mod.pigments(hrows)
+            hq[hr, 2] = hrows[:, 4]
+        gm = np.full(n_g, -1, dtype=np.int32) if g is None else g.material.astype(np.int32)
+        if g is None or g.skin is None:
+            g_skin_list = [None] * n_g
+        else:
+            g_skin_list = [None if np.isnan(r[0]) else skin_mod.SkinParams(*r) for r in g.skin]
+        gska, gskb = _skin_arrays(g_skin_list, float(getattr(self._scene, "unit_scale", 1.0)))
+        f32 = np.float32
+        rows = {"g_pos": pos.astype(f32), "g_rt": rt.astype(f32), "g_inv_s": inv_s.astype(f32),
+                "g_op": np.asarray(op, f32), "g_surfel": surfel.astype(np.int32), "g_albedo": alb.astype(f32),
+                "g_lo": lo.astype(f32), "g_hi": hi.astype(f32), "g_mat": gm, "g_hair": hp.astype(f32),
+                "g_hair2": hq.astype(f32), "g_ska": np.asarray(gska, f32), "g_skb": np.asarray(gskb, f32),
+                "g_sss": np.asarray(g_sss, f32), "g_sss_r": np.asarray(g_sss_r, f32)}
+        if self.spectral:
+            used = g_sss > 0  # only Gaussians with subsurface need a radius spectrum
+            rc = np.zeros((n_g, 3))
+            rk = np.ones(n_g)
+            if used.any():
+                rc[used], rk[used] = radius_spectra(g_sss_r[used])
+            rows["g_sss_rc"], rows["g_sss_rk"] = rc.astype(f32), rk.astype(f32)
+            rows["g_refl"] = (sp.uplift(alb) if g is not None else np.zeros((1, 3))).astype(f32)
+        return rows
+
+    def _add_chunk(self, row: int, n: int, lo: np.ndarray, hi: np.ndarray, hair: int) -> int:
+        """Register rows [row, row + n) as one chunk with its own BVH; returns its handle."""
+        bvh = wp.Bvh(self.g_lo[row:row + n], self.g_hi[row:row + n], leaf_size=CHUNK_LEAF)
+        h = self._next_handle
+        self._next_handle += 1
+        self._chunks[h] = _Chunk(row, n, bvh, lo.min(axis=0), hi.max(axis=0), hair)
+        return h
+
+    def _build_tlas(self) -> None:
+        """The top level: one box per chunk. Rebuilt whenever chunks come or go (a few thousand boxes)."""
+        dev = self.device
+        items = list(self._chunks.values())
+        if items:
+            lo = np.array([c.lo for c in items], np.float32)
+            hi = np.array([c.hi for c in items], np.float32)
+            blas = [c.bvh.id for c in items]
+            base = [c.row for c in items]
+        else:  # every chunk swapped out: one far box over an empty-handed BVH
+            lo = hi = np.full((1, 3), 1e30, np.float32)
+            blas, base = [self._empty[1].id], [0]
+        self._tlas_lo = wp.array(lo, dtype=wp.vec3, device=dev)
+        self._tlas_hi = wp.array(hi, dtype=wp.vec3, device=dev)
+        self._tlas = wp.Bvh(self._tlas_lo, self._tlas_hi)
+        t = SplatTree()
+        t.tlas = self._tlas.id
+        t.blas = wp.array(np.array(blas, dtype=np.uint64), dtype=wp.uint64, device=dev)
+        t.base = wp.array(np.array(base, dtype=np.int32), dtype=int, device=dev)
+        t.n = len(blas)
+        self.gtree = t
+        self.n_hair = sum(c.hair for c in items)
+
+    @property
+    def chunks(self) -> dict[int, tuple[int, int]]:
+        """The resident chunks: handle -> (first row, rows)."""
+        return {h: (c.row, c.n) for h, c in self._chunks.items()}
+
+    def swap_chunks(self, remove=(), add=()) -> list[int]:
+        """S2 streaming: drop the chunks ``remove`` (handles) and bring in ``add`` (Gaussians, one chunk each)
+        without rebuilding anything else: each new chunk's rows are written into free rows and get their own BVH;
+        only the top level is rebuilt. Returns the new chunks' handles (none for an empty chunk). Raises
+        MemoryError, changing nothing, when the new chunks don't fit the free rows of ``splat_capacity``.
+        Accumulated samples are dropped (the scene changed). ``scene.gaussians`` keeps the set the Renderer was
+        made with; ``n_gaussians`` counts the resident splats. Not with the cache yet (its update sites and
+        smooth-read neighbours are built once for the scene's rows)."""
+        if self.cache is not None:
+            raise NotImplementedError("swap_chunks with cache=True: the glued cache is built once per scene")
+        remove, add = list(remove), [g for g in add if len(g)]
+        free = _merge_runs(self._free + [(self._chunks[h].row, self._chunks[h].n) for h in remove])
+        places = []  # first fit, checked before anything changes
+        for g in add:
+            k = next((i for i, (_r, m) in enumerate(free) if m >= len(g)), None)
+            if k is None:
+                raise MemoryError(f"no run of {len(g)} free splat rows (capacity {self.splat_capacity}, "
+                                  f"{sum(m for _r, m in free)} free in {len(free)} runs)")
+            row, m = free[k]
+            free[k] = (row + len(g), m - len(g))
+            places.append(row)
+        for h in remove:
+            del self._chunks[h]
+        self._free = [(r, m) for r, m in free if m > 0]
+        had_hair = self.n_hair > 0
+        handles = []
+        for g, row in zip(add, places):
+            n = len(g)
+            rows = self._splat_rows(g)
+            for name, arr in rows.items():
+                getattr(self, name)[row:row + n].assign(arr)
+            hair = int((rows["g_surfel"] == 3).sum())
+            handles.append(self._add_chunk(row, n, rows["g_lo"], rows["g_hi"], hair))
+            sss = bool((rows["g_sss"] > 0).any() or (rows["g_skb"][:, 2] > 0).any())
+            if (hair and not had_hair) or (sss and not self.has_sss):  # a feature the kernel was built without
+                had_hair = had_hair or hair > 0
+                self.has_sss = self.has_sss or sss
+                self.kernel = kernel_for(self.spectral, had_hair, self.has_sss, bool(self.use_passes),
+                                         self.n_principled > 0, self.use_cache, self.lamps_on)
+        self._build_tlas()
+        self.n_gaussians = sum(c.n for h, c in self._chunks.items() if h != self._dummy)  # resident splats
+        self.accum.zero_()
+        self.samples = 0
+        self.u_sum.zero_()
+        self.u_samples = 0
+        return handles
 
     def _upload_lamps(self, geo, dev, gidx: dict) -> Lamps:
         n = len(self.scene.materials)
@@ -2649,7 +3107,7 @@ class Renderer:
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
                     self.mat_refl, self.mat_ekind, self.mat_ec, self.mat_ek, self.mat_et,
                     self.light_tri, self.light_tree, self.n_lights,
-                    self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_refl,
+                    self.gtree, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_refl,
                     self.mat_sss, self.mat_sss_rc, self.mat_sss_rk, self.mat_sss_ior, self.mat_sss_rough,
                     self.g_sss, self.g_sss_rc, self.g_sss_rk, self.g_sss_ior, self.g_sss_rough,
                     self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
@@ -2658,7 +3116,7 @@ class Renderer:
                 wp.launch(self.kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
                     self.mat_albedo, self.mat_emit, self.light_tri, self.light_tree, self.n_lights,
-                    self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                    self.gtree, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
                     self.mat_sss, self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough,
                     self.g_sss, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
                     self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
@@ -2712,14 +3170,14 @@ class Renderer:
             wp.launch(cache_update_kernel, dim=c.n_threads, device=self.device, inputs=[
                 self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
                 self.mat_albedo, self.mat_emit, self.light_tri, self.light_tree, self.n_lights,
-                self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                self.gtree, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
                 self.mat_pidx, self.g_mat, self.pmats, wp.vec3(*self.scene.environment), self.lamps,
                 c.data, c.u_prim, c.u_cell, c.u_side, int(c.frames if seed is None else seed) + 7919, int(rays),
-                float(ALPHA_MIN)])
+                float(ALPHA_MIN), int(self.young_cnt), int(self.view_weighted), wp.vec3(*self.scene.camera.basis()[0])])
         if c.sss_threads:
             wp.launch(cache_sss_kernel, dim=c.sss_threads, device=self.device, inputs=[
                 self.mesh.id, self.verts, self.tris, self.tri_mat, self.mat_albedo,
-                self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                self.gtree, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
                 self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
                 self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
                 c.data, c.s_prim, c.s_cell, int(c.frames if seed is None else seed) + 104729, int(rays),
@@ -2759,12 +3217,13 @@ class Renderer:
     def light_passes(self, space: str = "srgb") -> dict[str, np.ndarray]:
         """Running means of the light passes (``Renderer(passes=True)``; zeros otherwise), (h, w, 3) each,
         same colour space rule as ``image``:
-        ``emit`` and ``env`` (seen directly by the camera), ``direct`` and ``indirect`` (light on the
-        first surface, its colour included). They add up to ``image``."""
+        ``emit`` and ``env`` (seen directly by the camera), then ``diff_``, ``gloss_`` and ``trans_``
+        ``direct`` / ``indirect`` (light on the first surface, its colour included, split by that
+        surface's closures as Cycles does). They add up to ``image``."""
         npix = self.width * self.height
         raw = self.passes.numpy().reshape(N_LIGHT_PASSES, self.height, self.width, 3).astype(np.float64)
         raw /= max(self.samples, 1)
-        names = ("emit", "env", "direct", "indirect")
+        names = LIGHT_PASS_NAMES
         return {k: self._to_space(raw[i], space) for i, k in enumerate(names)} if npix else {}
 
     def light_group_images(self, space: str = "srgb") -> dict[str, np.ndarray]:

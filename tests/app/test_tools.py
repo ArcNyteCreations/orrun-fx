@@ -300,3 +300,25 @@ def test_a_huge_displayed_cloud_streams_in_after_its_lod_builds(vp, app, monkeyp
     m = vp.overlay_display
     assert m.stream.error is None and 0 < len(m.crosses) <= O.MAX_CROSSES and m.stream_key is not None
     stream.forget()
+
+
+def test_a_huge_displayed_mesh_streams_in_the_software_view(vp, app, monkeypatch):
+    """The software viewport draws a sample of a streamed mesh's wires once its LOD is ready."""
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.core import stream
+    from orrunfx.core.geometry import Geometry
+
+    stream.forget()
+    monkeypatch.setattr(O, "MAX_DRAW_TRIS", 2_000)
+    r = c = 50
+    u, v = np.meshgrid(np.linspace(0, 1, c), np.linspace(0, 1, r))
+    i = np.arange(r - 1)[:, None] * c + np.arange(c - 1)[None, :]
+    mesh = Geometry.from_polys(np.stack([u.ravel(), v.ravel(), 0 * u.ravel()], 1),
+                               np.stack([i, i + 1, i + c + 1, i + c], -1).reshape(-1, 4))
+    vp.overlay_display = O.build(mesh, "plane")
+    vp.grab()
+    wait(app, lambda: vp.overlay_display.stream.done and vp._stream_poll is None, timeout=60)
+    m = vp.overlay_display
+    assert m.stream.error is None and m.stream_kind == "mesh" and len(m.tris) and m.stream_key is not None
+    assert not vp.grab().isNull()
+    stream.forget()

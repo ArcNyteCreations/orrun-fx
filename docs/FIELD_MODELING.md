@@ -243,8 +243,68 @@ the shader samples them trilinearly (one band per traced field).
   Measured: ball to bar and ball to cube within 0.05% of the volume at t = 0.25, 0.5, 0.75 (up to 15% off
   without keeping it). The live field view falls back to the mesh for morphs (no GPU op yet).
 - Not yet: welds from the simulation's own contacts and temperatures (today the node is told when and how hot),
-  the liquid setting against field parts as moulds (FS4 colliders), and frozen particles giving their shape to
+  the liquid setting against field parts as moulds (FS4 colliders: built, below), and frozen particles giving their shape to
   the field while the shot plays (the command bakes it).
+
+**FS4 (built): fields as colliders** (`fields/collider.py`, `solvers/field_collider.py`, `coupling/field_sdf.py`,
+tests/core/test_field_collider.py).
+- A **Field Collider** scene object (Simulate > Use Field As Collider on the selected field node, or the command
+  `field_collider(node, part, cell, thickness, friction, temperature, position)`) names a graph node (and
+  optionally one Field Material part). Liquid, smoke and cloth collide with it by default (rules field -> fluid,
+  gas, cloth, one way, unless the scene sets its own); cloth then uses the VBD backend (ZOZO does not read
+  fields yet). It is placed by `position`/`rotation` or animated by `keys` like an animated box.
+- The part's signed distance is sampled once into a sparse NanoVDB volume (`wp.Volume`, 8^3-voxel tiles: a
+  band of `max(3 cells, 2 x thickness)` round the surface plus every tile inside; default cell = longest side /
+  256), filled on the device by the recipe's compiled program, or from the CPU recipe in fixed 2x2x2-tile groups
+  for kinds the program lacks (damage, bands). Consumers make one trilinear lookup per point and part
+  (`field_query`: distance + gradient; a cheaper distance-only read first rejects points that are clear), so
+  there is no mesh and no BVH, and a 200-cutter part costs what a box costs.
+- **Changes while the shot plays.** The node is read again at every frame. When only root damage changed (holes
+  and dents added or taken away), only the tile groups round those edits are refilled; anything else samples
+  the part again into a new volume. Cloth that slept on the part wakes when it changes.
+- **Liquid** (`k_field_push`): particles kept `radius + thickness` out, leaving with the part's velocity and a
+  Coulomb slide. **Moulds:** a part with a `temperature` takes heat from liquid within half a spacing of its
+  skin at the fluid's wall contact coefficient (`contact`), as the tank walls do, so poured metal sets against
+  a field mould. **Smoke** (`k_rasterize_fields`): cells whose centre is inside are solid, faces take the part's
+  velocity. **Cloth** (`k_field_push_free`): every free vertex is pushed out to its own radius + thickness after
+  each substep.
+- Measured (4-core CPU container): a 200-cutter slab sampled at 3 mm; water resting on it never goes inside by
+  more than half the 4 mm skin; per fluid step the field costs 0.37 ms against 1.74 ms for the same part as a
+  triangle mesh collider (3,000 particles at rest on it); a 6 cm bullet hole that appears at frame 6 lets the
+  water through: frame 6 is simulated with it open (one local refill, no full resample); 4 mm cells on a 200-hole plate
+  read the exact distance to a quarter cell at 98% of band points (within a cell at the sharp rims).
+- Not yet: rigid bodies against fields (the Newton solver needs an SDF shape: next), ZOZO cloth, welds from the
+  simulation's own contacts, field moulds that warm up (their temperature is fixed).
+
+**FS5 (built): inner structure** (`fields/inside.py`, node **Field Inside**, tests/core/test_field_inside.py,
+tests/destruction/test_rebar_hang.py).
+- **Patterns** (`rings`, `layers`) ride on the part's tag (wire Field Inside after a Field Material): a number
+  that grows by one per ring (distance from the pith line / ring width) or layer (distance along the bedding
+  normal / thickness). The spec is kept in the frame of the node's input, so a Field Transform after it moves
+  the rings with the log. Field to Mesh gives every point an `inside` value: faces a cut made belong to the
+  cutter's shape, but their points lie in the part, so a saw cut shows the log's rings. Field to Physical puts
+  the pattern on the Breakable (`inside`, JSON in its own frame); its broken faces carry the value per point in
+  the viewport (Solid: pale wood with darker latewood bands at the end of every ring) and in USD
+  (`primvars:inside`, vertex), so a renderer's inside shader can draw rings.
+- **Rings guide cracks.** Wood with rings is cut on a polar seed grid round the pith: neighbours in a band are
+  split by planes through the pith (radial checks), neighbouring bands by planes that fall on whole rings
+  (ring shakes), slices along the pith snap it across. Glue on a radial split holds 0.8 of the cross-grain
+  strength, on a ring boundary 0.6 (look calibration, not measured).
+- **Structure** is real geometry in the recipe. `ribs`: the part minus (the part shrunk by the wall, minus a
+  row of rib slabs along the axis), the part's tag moved up so it owns the ribs; spacing 0 = a hollow chamber.
+  `rebar`: bars on a grid across the part at the given spacing, each kept under its concrete cover over its
+  whole length (a round column drops its corner bars), cast in (the part minus the bars, then the bars), each
+  bar its own steel part. `core`: one bar of its own material along the middle, flush with the ends, so a cut
+  cable end shows the core. Field to Physical meshes bars as exact prisms (however thin) and joins each to the
+  concrete with a `fixed` joint whose strength is the fib Model Code 2010 bond of ribbed bars (2.5 sqrt(f_ck):
+  13.7 MPa for C30) over the bar's surface, with a bond point every half piece, so every piece a bar runs through
+  hangs on it.
+- Gates: a log broken in two shows every ring on its split faces, each ring line within one cell of the ring
+  field; a 1.2 m beam with four 16 mm bars cast into walls, its concrete glue broken, keeps 96% of its mass in
+  place after a second (0% with no bond); a hull cut open shows 9 ribs, each within one cell of its place.
+- Not yet: field meshes in the viewport do not draw the `inside` stripes (broken pieces do), layers do not
+  change how stone breaks beyond its bedding grain, stirrups and bent bars, bars that bend or yield (they are
+  rigid bodies), melting through a core.
 
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field

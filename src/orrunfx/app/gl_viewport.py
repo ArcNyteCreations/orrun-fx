@@ -106,20 +106,29 @@ vec3 solid_other(vec3 Nv, vec3 base) {
 _MESH_VS = """#version 330 core
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 nrm;
+layout(location = 2) in float inside;  // ring or layer number (broken faces of parts with an inside, FS5)
 uniform mat4 viewProj; uniform mat4 model;
-out vec3 n; out vec3 wpos;
+out vec3 n; out vec3 wpos; out float vinside;
 void main() {
     vec4 w = model * vec4(pos, 1.0);
-    wpos = w.xyz; n = mat3(model) * nrm;
+    wpos = w.xyz; n = mat3(model) * nrm; vinside = inside;
     gl_Position = viewProj * w;
 }"""
 SHEET_METAL = (0.62, 0.64, 0.68)  # bare sheet metal, a cool grey
+WOOD_CUT = (0.80, 0.64, 0.44)  # freshly broken wood with growth rings: pale wood, the rings drawn darker
 
 _MESH_FS = """#version 330 core
-in vec3 n; in vec3 wpos; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
+in vec3 n; in vec3 wpos; in float vinside; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 base; uniform vec3 eye; uniform vec3 light; uniform float veil;  // veil: see-through share (onion skins)
+uniform int stripes;  // 1: darken a band at the end of every ring or layer (inside), as latewood shows on a cut
 """ + _SOLID_COMMON + """
 void main() {
+    vec3 col = base;
+    if (stripes != 0) {
+        float x = fract(vinside), aa = max(fwidth(vinside), 1e-4);
+        float late = smoothstep(0.78 - aa, 0.78 + aa, x) * (1.0 - smoothstep(1.0 - aa, 1.0, x));
+        col *= mix(1.0, 0.55, late);
+    }
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
     // thin sheets show both sides: mirror the normal onto the side of the face you see. Mirroring (not a
     // sign flip) is continuous, so a smooth-shaded mesh seen edge-on never gets a hard, stair-stepped line
@@ -128,13 +137,13 @@ void main() {
     N = normalize(N - 2.0 * min(dot(N, Ng), 0.0) * Ng + 1e-6 * Ng);
     vec3 Nv = normalize(viewRot * N);
     gnormal = vec4(Nv, 1.0);
-    if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0 - veil); return; }
+    if (lighting != 0) { color = vec4(solid_other(Nv, col), 1.0 - veil); return; }
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 48.0) * 0.35;
     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.25;
-    vec3 c = base * (0.18 + 0.32 * hemi + 0.65 * diff) + spec + rim * vec3(0.6, 0.7, 1.0);
+    vec3 c = col * (0.18 + 0.32 * hemi + 0.65 * diff) + spec + rim * vec3(0.6, 0.7, 1.0);
     color = vec4(c, 1.0 - veil);
 }"""
 
@@ -1086,6 +1095,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             pixel = 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
             self.field_pass.draw(live, vp, eye, light, _rgb("geo.display"), pixel, self.vao_cube, self._u)
             return
+        self.stream_overlay()  # a huge mesh: this camera's triangles from its streamed LOD
         m = self.overlay_display
         if m is None or not len(m.tris):
             return
@@ -1097,7 +1107,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if light is not None:
             GL.glUniform3f(self._u(p, "light"), *light)
         GL.glBindVertexArray(self.vao_char)
-        nrm = CV.vertex_normals(m.points, m.tris)
+        nrm = m.normals if len(m.normals) == len(m.points) else CV.vertex_normals(m.points, m.tris)
         for loc, data in ((0, m.points), (1, np.ascontiguousarray(nrm, np.float32))):
             GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
             GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
@@ -1152,7 +1162,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         r, g, b = _rgb("text")
         self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
-        self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
+        if len(m.crosses) and len(m.cross_rgb) == len(m.crosses):  # points with a colour (Cd)
+            for pts, col in O.colour_groups(m.crosses, m.cross_rgb):
+                self._thick(O.crosses(pts, cross), (*col, 1.0), 1.5)
+        else:
+            self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
         self._thick(m.boxes, (r, g, b, 0.95), 1.5)
 
     def _draw_handles(self):
@@ -1212,18 +1226,20 @@ class GLViewport(ViewportControls, QOpenGLWidget):
     # -- breakable solids: their pieces, moved by the rigid solver --------------------------------
     def _piece_meshes(self, b):
         """Upload a breakable's pieces once per fracture: one buffer, each piece's outside then inside faces."""
-        from ..destruction.build import break_up
+        from ..destruction.build import break_up, inside_of
+        from ..fields.inside import pattern_value
 
         cache = self.__dict__.setdefault("_pieces", {})
         fr = break_up(b)
-        key = (b.name, id(fr))
+        key = (b.name, id(fr), b.inside)
         hit = cache.get(b.name)
         if hit is not None and hit[0] == key:
             return hit[1], fr
         if hit is not None:
             GL.glDeleteVertexArrays(1, [hit[1][0]])
-            GL.glDeleteBuffers(2, hit[1][2])
-        verts, norms, ranges, start = [], [], [], 0
+            GL.glDeleteBuffers(len(hit[1][2]), hit[1][2])
+        spec = inside_of(b)
+        verts, norms, values, ranges, start = [], [], [], [], 0
         for p in fr.pieces:
             counts = []
             for inside in (False, True):
@@ -1233,20 +1249,25 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
                 verts.append(tri)
                 norms.append(np.repeat(n, 3, axis=0))
+                if spec is not None:  # rings or layers where the piece sat at rest
+                    values.append(pattern_value(spec, tri + p.centre) if inside else np.zeros(len(tri)))
                 counts.append(len(tri))
             ranges.append((start, counts[0], counts[1]))
             start += sum(counts)
         vao = GL.glGenVertexArrays(1)
         GL.glBindVertexArray(vao)
         bufs = []
-        for loc, data in ((0, np.concatenate(verts)), (1, np.concatenate(norms))):
+        arrays = [(0, np.concatenate(verts), 3), (1, np.concatenate(norms), 3)]
+        if values:
+            arrays.append((2, np.concatenate(values), 1))
+        for loc, data, size in arrays:
             data = np.ascontiguousarray(data, np.float32)
             buf = GL.glGenBuffers(1)
             bufs.append(buf)
             GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buf)
             GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STATIC_DRAW)
             GL.glEnableVertexAttribArray(loc)
-            GL.glVertexAttribPointer(loc, 3, GL.GL_FLOAT, False, 0, None)
+            GL.glVertexAttribPointer(loc, size, GL.GL_FLOAT, False, 0, None)
         GL.glBindVertexArray(0)
         entry = (vao, ranges, bufs)
         cache[b.name] = (key, entry)
@@ -1268,11 +1289,13 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             if b.solver != "rigid":
                 continue
             try:
-                (vao, ranges, _), fr = self._piece_meshes(b)
+                (vao, ranges, bufs), fr = self._piece_meshes(b)
             except (ValueError, KeyError):  # a breakable that cannot be built yet: the panel reports why
                 continue
             if b.name not in self.hidden:
                 GL.glBindVertexArray(vao)
+                ringed = len(bufs) > 2 and pm == self.p_mesh  # broken faces show the part's rings or layers
+                cut = WOOD_CUT if ringed and '"rings"' in b.inside else inside
                 for p, (start, n_out, n_in) in zip(fr.pieces, ranges, strict=True):
                     k = first + p.index
                     xf = bodies[k] if bodies is not None and k < len(bodies) else np.array([*p.centre, 0, 0, 0, 1.0])
@@ -1283,8 +1306,12 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                     GL.glUniform3f(self._u(pm, "base"), *outside)
                     GL.glDrawArrays(GL.GL_TRIANGLES, start, n_out)
                     if n_in:
-                        GL.glUniform3f(self._u(pm, "base"), *inside)
+                        GL.glUniform3f(self._u(pm, "base"), *cut)
+                        if ringed:
+                            GL.glUniform1i(self._u(pm, "stripes"), 1)
                         GL.glDrawArrays(GL.GL_TRIANGLES, start + n_out, n_in)
+                        if ringed:
+                            GL.glUniform1i(self._u(pm, "stripes"), 0)
             first += len(fr.pieces)
 
     def _draw_selection(self, vp):

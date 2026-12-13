@@ -508,7 +508,8 @@ class CacheRecorder:
         brs = [b for b in getattr(scene, "breakables", []) if b.solver == "rigid"]
         if not brs or not all("bodies" in f for f in self.frames):
             return []
-        from ..destruction.build import break_up, material_of
+        from ..destruction.build import break_up, inside_of, material_of
+        from ..fields.inside import pattern_value
 
         out: list[str] = []
         names = _unique_idents(used + [b.name for b in brs])[len(used):]
@@ -516,6 +517,7 @@ class CacheRecorder:
         for b, ident in zip(brs, names, strict=True):
             fr = break_up(b)
             mat = material_of(b)
+            spec = inside_of(b)
             out += [
                 f'    def Xform "{ident}" (',
                 f'        customData = {{string orrunfx = "breakable"; string material = "{mat.name}"; '
@@ -545,6 +547,10 @@ class CacheRecorder:
                     f"                point3f[] points = [{', '.join(f'({_v(x)})' for x in p.vertices)}]",
                     '                uniform token subdivisionScheme = "none"',
                 ]
+                if spec is not None:  # ring or layer number per point (FS5): an inside shader makes rings of it
+                    vals = pattern_value(spec, p.vertices + p.centre)
+                    out += [f"                float[] primvars:inside = [{', '.join(f'{x:.5g}' for x in vals)}] (",
+                            '                    interpolation = "vertex"', "                )"]
                 if inner:
                     out += [
                         '                def GeomSubset "interior"',

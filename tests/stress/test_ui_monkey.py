@@ -381,11 +381,13 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_pick",
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
+            for _ in range(r.randint(0, 3)):  # arrows nudge during G (Shift fine); the Lens follows live
+                w.viewport.nudge_grab(r.choice(list(w.viewport.NUDGE)), fine=r.random() < 0.5)
             w.viewport.end_grab(keep=r.random() < 0.5)
     elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
         m = w.node_view.add_menu()
@@ -472,6 +474,19 @@ def a_window(r, w):
                 w.stage.more_btn.click()
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
+        elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
+            k = r.choice(["f6", "shift_f6", "f10", "palette", "quick"])
+            if k in ("f6", "shift_f6"):
+                w.cycle_area(back=k == "shift_f6")
+            elif k == "f10":
+                w.open_menus()
+                w.stage_menu.hide()
+            elif k == "palette":
+                w.open_palette()
+                w.open_palette()
+            else:
+                w.show_quick_start()
+                w.quick_start.close()
         else:
             b = w.stage.verb_buttons[r.choice(list(w.stage.verb_buttons))]
             if b.isEnabled():
@@ -496,6 +511,14 @@ def a_window(r, w):
         elif "monkey_clasp" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_clasp"
         w.act_field_hardware.trigger()
+    elif op == "field_collider":  # Simulate > Use Field As Collider (FS4), on whatever is selected
+        g = w.engine.scene.graph or {"nodes": {}}
+        if "monkey_mould" not in g["nodes"] and r.random() < 0.5:
+            w.send("create_node", type="field_box", name="monkey_mould",
+                   params={"size": [0.3, 0.3, 0.05], "center": [0, 0, 0.5]})
+        elif "monkey_mould" in g["nodes"] and r.random() < 0.5:
+            w.selected_node = "monkey_mould"
+        w.act_field_collider.trigger()
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
@@ -659,6 +682,27 @@ def a_panels(r, w):
         w.restoreState(w.saveState())
 
 
+def _trace_picture(r) -> str:
+    """A small picture of one to three random blobs on paper, for the Trace button."""
+    import tempfile
+
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    img = QImage(240, 160, QImage.Format_RGB32)
+    img.fill(QColor(245, 242, 235))
+    p = QPainter(img)
+    for _ in range(r.randint(1, 3)):
+        col = QColor(r.randrange(160), r.randrange(160), r.randrange(160))
+        p.setPen(col)
+        p.setBrush(col)
+        x, y, a, b = r.randrange(200), r.randrange(120), r.randint(4, 90), r.randint(4, 70)
+        (p.drawEllipse if r.random() < 0.5 else p.drawRect)(x, y, a, b)
+    p.end()
+    path = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
+    img.save(path)
+    return path
+
+
 def a_pattern(r, w):
     """The 2D pattern window: any tool, clicks, drags, double-clicks and keys, then the garments go again
     (a cloth sim on the CPU is too slow for the timeline steps of the rest of the run).
@@ -676,7 +720,8 @@ def a_pattern(r, w):
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims", "cloth3d", "size"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims", "cloth3d", "size",
+                       "autosew", "trace"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -723,6 +768,10 @@ def a_pattern(r, w):
                 w.escape()
             if r.random() < 0.5:
                 w.set_tool("select")
+        elif op == "autosew":  # C4: the Auto sew button, on whatever the pattern holds now
+            w._auto_sew()
+        elif op == "trace":  # C4: trace panels from a picture of blobs (no dialogs: the picture and width given)
+            w._trace_pattern(path=_trace_picture(r), width=r.choice([0.3, 1.0, 2.5]))
         elif op == "place":  # place on body: from the menu, or by clicking the 3D view with points shown
             w.pattern_place.setChecked(r.random() < 0.7)
             w._fill_place_menu()
