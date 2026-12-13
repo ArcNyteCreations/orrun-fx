@@ -1,0 +1,139 @@
+{
+ "format": {
+  "name": "orrun-scene",
+  "version": 2,
+  "app": "0.0.0"
+ },
+ "settings": {
+  "fps": 24.0,
+  "gravity": [
+   0.0,
+   0.0,
+   -9.81
+  ],
+  "seed": 0,
+  "device": null,
+  "cloth_backend": "auto",
+  "repeatable": false,
+  "sleep": true
+ },
+ "tank": null,
+ "rigid_boxes": [],
+ "breakables": [],
+ "metal_sheets": [],
+ "fluids": [],
+ "garments": [],
+ "straps": [],
+ "hardware": [],
+ "animated_boxes": [],
+ "mesh_colliders": [],
+ "snaps": [],
+ "gas_domains": [],
+ "gas_sources": [],
+ "characters": [],
+ "attachments": [],
+ "joints": [],
+ "coupling": [],
+ "markers": [],
+ "node_layout": {},
+ "graph": {
+  "nodes": {
+   "ground": {
+    "type": "grid",
+    "version": 1,
+    "params": {
+     "size": [
+      2.0,
+      2.0,
+      0.0
+     ],
+     "rows": 10,
+     "columns": 10,
+     "center": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "plane": "XY"
+    },
+    "pos": [
+     0.0,
+     0.0
+    ]
+   },
+   "pebbles": {
+    "type": "scatter",
+    "version": 1,
+    "params": {
+     "count": 200,
+     "seed": 7,
+     "group": ""
+    },
+    "pos": [
+     130.0,
+     0.0
+    ]
+   },
+   "sizes": {
+    "type": "attribute_randomize",
+    "version": 1,
+    "params": {
+     "element": "point",
+     "name": "pscale",
+     "type": "float",
+     "min": [
+      0.5,
+      0,
+      0
+     ],
+     "max": [
+      1.5,
+      0,
+      0
+     ],
+     "seed": 0,
+     "group": ""
+    },
+    "pos": [
+     260.0,
+     0.0
+    ]
+   },
+   "centres": {
+    "type": "attribute_promote",
+    "version": 1,
+    "params": {
+     "name": "pscale",
+     "from": "point",
+     "to": "detail",
+     "method": "average",
+     "keep": true
+    },
+    "pos": [
+     390.0,
+     0.0
+    ]
+   }
+  },
+  "links": [
+   {
+    "from": "ground",
+    "out": "geometry",
+    "to": "pebbles",
+    "in": "geometry"
+   },
+   {
+    "from": "pebbles",
+    "out": "geometry",
+    "to": "sizes",
+    "in": "geometry"
+   },
+   {
+    "from": "sizes",
+    "out": "geometry",
+    "to": "centres",
+    "in": "geometry"
+   }
+  ]
+ }
+}

@@ -52,6 +52,7 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `any_out_of_range` | `Geometry.add_prims` | 1.1 vs 3.1 ms |
 | `segment_first` | Attribute Promote "first" | 3.5 vs 15.4 ms |
 | `segment_reduce` sum / min / max | Attribute Promote | sum 21.9 vs 63.6 ms, min 106 vs 343 ms |
+| `segment_reduce_into` | Attribute Promote on huge geometry (span after span, same bits) | folds into an existing output |
 | `chunk_bounds` (4M points, 64K chunks) | `ChunkTable.update_bounds` from host data | 6.8 vs 30.4 ms |
 | `morton_order` (4M points) | sorting particles so index chunks are compact in space | 344 vs 1147 ms |
 | `morton_codes` (4M points) | LOD octree cells | 273 vs 672 ms |

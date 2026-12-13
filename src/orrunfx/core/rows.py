@@ -32,6 +32,8 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 import numpy as np
 
+from . import spill
+
 CHUNK = 1 << 16  # same as chunks.CHUNK (not imported: chunks imports Warp)
 SPAN = 4 * CHUNK  # 262,144 rows per task: ~6 MB of float64 xyz, big enough that numpy drops the GIL
 MIN_ROWS = 2 * SPAN  # below this a job runs on the calling thread
@@ -119,7 +121,7 @@ def compress(a: np.ndarray, keep: np.ndarray, offsets: np.ndarray | None = None)
         return a[keep]
     if offsets is None:
         offsets = keep_offsets(keep)
-    out = np.empty((int(offsets[-1]), *a.shape[1:]), dtype=a.dtype)
+    out = spill.empty((int(offsets[-1]), *a.shape[1:]), dtype=a.dtype)
 
     def part(s: int, e: int) -> None:
         for s0, e0 in spans(e - s):  # run() always hands over SPAN-aligned ranges; split them into SPAN rows

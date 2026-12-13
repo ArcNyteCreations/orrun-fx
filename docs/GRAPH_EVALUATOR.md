@@ -132,11 +132,63 @@ rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on 
 | Blast (6 attributes, 5 groups) | 944 ms | 404 ms |
 | 9-node point chain (transform, groups, randomize, create, blast) | 3.2 s | 1.23 s |
 
+## Bigger than RAM (spill) and the rest of the row spans
+
+`core/spill.py` lets one node's result be bigger than RAM. Nodes that write their output span by span ask
+`spill.empty` / `spill.zeros` / `spill.copy` for it. While RAM is plentiful that is an ordinary array. When the
+array would push free RAM (MemAvailable) under the reserve, it is a view of a memory-mapped scratch file
+instead, so the operating system pages spans in and out and only the span being written needs RAM. Everything
+downstream (numpy, the Rust core, the disk node cache, pickling) sees a plain `np.ndarray`.
+
+- **Crash safe.** Scratch files have no name (POSIX) or are delete-on-close (Windows): a crash leaves nothing.
+- **Full disk is an error, not a crash.** Blocks are reserved when the array is made (`posix_fallocate`), so a
+  full disk raises `SpillError` (a `MemoryError`) with the reason instead of SIGBUS later; 2 GB stay free.
+- **Where it is used:** a geometry's copy-on-write take (`_CowDict`), new attributes (`add_attrib`),
+  `rows.compress` (Blast, delete), Attribute Randomize, Attribute Promote, prim centres, Scatter v2,
+  `transform_points` (the Rust core span by span into a spilled output) and `native.concat` (Merge).
+- **Settings.** `ORRUNFX_SPILL` (`0` never, `force` every array from `ORRUNFX_SPILL_MIN_MB`, default auto),
+  `ORRUNFX_SPILL_DIR` (default the user's cache folder), `ORRUNFX_SPILL_RESERVE_GB` (RAM kept free, default the
+  larger of 2 GB and a tenth of RAM), `ORRUNFX_SPILL_MIN_MB` (default 64). `spill.stats()` counts what spilled.
+- **Size limit.** Geometry stays capped at 50 million elements (the typo guard) except for nodes that write
+  every output span by span into spill: Scatter v2 goes to 2^31 - 1 points (Warp's per-array cap). Too much for
+  RAM and disk fails cleanly in spill.
+- **Containers.** Free RAM is capped by the cgroup limit, and big RAM arrays handed out but not yet written count
+  as used. The default spill folder is the user's cache folder (`.../orrun-fx/spill`), never `/tmp`, which is
+  RAM-backed tmpfs on many Linux systems. Without `posix_fallocate` (macOS) zeros are written up front.
+
+Also on row spans now (same bits as before, `tests/core/test_rows.py` with and without the Rust core, and with
+every array forced to disk):
+
+- **Prim centres** (Group Create by bounding box on prims): corner k of every prim is added in turn, which is the
+  same order as the old `np.add.at`, prims split into spans across threads.
+- **Attribute Promote.** Points to prims: a span of prims owns a contiguous run of vertices, so spans run across
+  threads. Prims to points and anything to detail: one pass over the elements, span after span, folding into
+  the output in element order with the new `segment_reduce_into` (Rust, numpy twin `ufunc.at`), so the gathered
+  values are one span long. Detail to elements fills span by span.
+- **Scatter version 2** (new nodes get it; version 1 is unchanged and old scenes keep it, corpus file
+  `format2-scatter-v1.orrun`). Up to 2^31 - 1 points (v1: 5 million). Each block of 65,536 points has its own
+  random stream (seed, block number) and picks triangles by area with a binary search in the running area, so
+  the points depend only on the seed and the faces, never on threads or span size. Outputs go through spill.
+- **Copy to Points** is not on spans: it makes at most 20,000 rigid bodies (Python objects for the rigid
+  solver), so it is never big. A geometry Copy to Points (instances as geometry) would be a new node.
+
+| 4-core cloud CPU | Before | After |
+|---|---|---|
+| Scatter 5M points (v1 -> v2) | 1419 ms | 332 ms |
+| Scatter v2, 20M points | (v1 refuses past 5M) | 1.35 s |
+| Promote point -> prim average, 4M quads | 1372 ms | 426 ms |
+| Promote prim -> point sum, 4M quads | 284 ms | 197 ms |
+| Group Create prim bounding box, 4M quads | 1772 ms | 813 ms |
+| Scatter v2 50M points + Transform, spill forced | 4.9 GB extra RAM (anonymous) | 0.08 GB extra RAM, 2.6 GB per node on disk |
+
+Spilling costs disk speed: the forced 50M run took 7.0 s + 5.0 s against 4.0 s + 0.8 s in RAM, so auto mode
+spills only when RAM is short.
+
 ## Not yet (next phases)
 
-- Row spans for the rest: prim-centre positions, Attribute Promote's reductions, Scatter, Copy to Points, and
-  outputs written straight into `ChunkedArray` so one node can be bigger than RAM.
+- A streaming view of a node's output for the viewport and renderer (`chunks.ChunkedArray` over spilled arrays,
+  LOD per chunk), so a spilled result is drawn without reading it whole.
+- Spans for `Geometry.triangles` and the topology builders (`add_prims`), and Merge on spans for spilled inputs.
 - Running the field and hair nodes on the pool once each is checked thread safe.
 - A Rust scheduler only if profiles show scheduling cost; today the cost is in the nodes, not the scheduler
   (10k nodes schedule in a few ms).
-- Merge and Copy to Points now read their inputs instead of taking them (no hidden copy per input attribute).
