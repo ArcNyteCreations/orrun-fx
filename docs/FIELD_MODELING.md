@@ -151,6 +151,20 @@ Fields can change during a shot in ways polygons cannot. Two rules keep memory s
 Order: FS1 and FS2 come right after F3 (they need its materials), the rest after F4.
 Tora chose (Dec 13) to build the F4 viewport tools before FS2.
 
+**FS2 (built so far): melting.** The thin band is `splatchar.model.band.BandStore`: a distance correction in
+8 x 8 x 8 vertex tiles (7 cells each, border vertices shared and kept equal), 0 outside every tile, read through a
+`band` recipe node over the exact formula. `fields/melt.py` moves the surface in at the speed the heat can melt
+the part, v = q / (rho (c (T_melt - T_start) + L)), as a level set (d_t = v |grad d|, the jet heating each face by
+its projected area, the whole heated column carrying the recession so a pit keeps going). Each band vertex owns
+one cell; the volume it gives up leaves as liquid drops of the same mass. Materials gained melting point, specific
+heat and latent heat (steel, cast iron, aluminium, titanium; wood burns instead). The **Field Melt** node holds
+torches (at, direction, power, radius, start, end), runs them one frame at a time (jumping to a frame gives what
+playing does) and outputs the banded field plus a drops point cloud (mass, birth, temperature); commands
+`field_torch` and `field_melt_report`. Measured (tests/core/test_field_melt.py): melted mass = energy / energy
+per kg within 0.3%; solid lost (1 mm grid count) = liquid made within 0.6%; a 1 m bar at 2 mm cells under a
+minute of torch keeps a band of a few hundred KB. Still to come: drops into the fluid solver, gas-solver heat
+as a source, erosion by water and acid, the band on the GPU trace (it shows the mesh for now).
+
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
   node's recipe compiles to the flat stack program of `splatchar.model.gpu` (push a shape, combine the top two,

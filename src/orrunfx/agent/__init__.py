@@ -47,7 +47,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_damage_from_sim", "field_pull", "field_bevel", "field_slot", "field_loopcut",
                "field_shapes", "field_reorder", "field_draw_cut",
                "field_plug", "field_plugs", "field_repeat", "field_bevel_edge",
-               "field_panel_line"),
+               "field_panel_line", "field_torch", "field_melt_report"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence"),

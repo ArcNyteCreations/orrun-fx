@@ -57,6 +57,12 @@ class StructuralMaterial:
     char_rate: float = 0.0
     ignition: float = 573.0
     heat_of_combustion: float = 1.5e7
+    # melting (FS2, fields/melt.py): melting point [K] (0 = does not melt; wood burns instead), specific heat
+    # [J/(kg K)] and latent heat of fusion [J/kg]. Metals from engineering tables (rounded): carbon steel about
+    # 1,783 K, 490 J/(kg K), 270 kJ/kg; aluminium 933 K, 900, 397 kJ/kg; titanium 1,941 K, 523, 295 kJ/kg.
+    melting_point: float = 0.0
+    specific_heat: float = 0.0
+    latent_heat: float = 0.0
 
 
 STRUCTURAL: dict[str, StructuralMaterial] = {
@@ -71,7 +77,8 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
         StructuralMaterial("glass", 2500.0, 7.0e10, 0.22, 4.0e7, 1.0e9, 3.0e7, "brittle", "glass", "glass",
                            friction=0.4, restitution=0.2, look="glass", interior="glass"),
         StructuralMaterial("cast_iron", 7200.0, 1.0e11, 0.26, 2.0e8, 8.0e8, 2.0e8, "brittle", "voronoi", "iron",
-                           friction=0.4, look="cast_iron", interior="cast_iron_broken"),
+                           friction=0.4, look="cast_iron", interior="cast_iron_broken",
+                           melting_point=1473.0, specific_heat=460.0, latent_heat=270000.0),
         StructuralMaterial("timber", 600.0, 1.1e10, 0.30, 4.0e7, 3.0e7, 8.0e6, "splinter", "wood", "wood",
                            friction=0.5, look="oak", interior="oak_split", char_rate=0.65e-3 / 60.0),
         StructuralMaterial("oak", 750.0, 1.2e10, 0.30, 9.0e7, 5.0e7, 1.0e7, "splinter", "wood", "wood",
@@ -81,17 +88,22 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
                            friction=0.5, look="pine", interior="oak_split", cross_grain=0.08, fibre=10.0,
                            char_rate=0.65e-3 / 60.0),
         StructuralMaterial("steel", 7850.0, 2.0e11, 0.29, 6.0e8, 6.0e8, 3.6e8, "ductile", "voronoi", "steel",
-                           yield_stress=3.5e8, friction=0.4, look="brushed_steel", interior="steel_torn"),
+                           yield_stress=3.5e8, friction=0.4, look="brushed_steel", interior="steel_torn",
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0),
         StructuralMaterial("spring_steel", 7850.0, 2.05e11, 0.29, 1.5e9, 1.5e9, 9.0e8, "ductile", "voronoi", "steel",
-                           yield_stress=1.2e9, friction=0.4, look="brushed_steel", interior="steel_torn"),
+                           yield_stress=1.2e9, friction=0.4, look="brushed_steel", interior="steel_torn",
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0),
         StructuralMaterial("plasterboard", 700.0, 2.0e9, 0.20, 1.0e6, 3.0e6, 1.0e6, "brittle", "concrete", "plastic",
                            friction=0.6, look="plaster", interior="gypsum"),
         StructuralMaterial("sheet_steel", 7850.0, 2.0e11, 0.29, 4.0e8, 4.0e8, 2.4e8, "ductile", "voronoi", "steel",
-                           yield_stress=2.5e8, friction=0.4, look="brushed_steel", interior="steel_torn"),
+                           yield_stress=2.5e8, friction=0.4, look="brushed_steel", interior="steel_torn",
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0),
         StructuralMaterial("aluminium", 2700.0, 6.9e10, 0.33, 2.0e8, 2.0e8, 1.2e8, "ductile", "voronoi", "aluminium",
-                           yield_stress=1.5e8, friction=0.4, look="anodized_aluminium", interior="aluminium_torn"),
+                           yield_stress=1.5e8, friction=0.4, look="anodized_aluminium", interior="aluminium_torn",
+                           melting_point=933.0, specific_heat=900.0, latent_heat=397000.0),
         StructuralMaterial("titanium", 4500.0, 1.1e11, 0.34, 9.0e8, 9.0e8, 5.5e8, "ductile", "voronoi", "titanium",
-                           yield_stress=8.0e8, friction=0.4, look="titanium", interior="titanium_torn"),
+                           yield_stress=8.0e8, friction=0.4, look="titanium", interior="titanium_torn",
+                           melting_point=1941.0, specific_heat=523.0, latent_heat=295000.0),
     ]
 }
 

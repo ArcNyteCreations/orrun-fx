@@ -14,7 +14,7 @@ FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "fie
                   "field_damage_remove", "field_damage_from_sim",
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
                   "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
-                  "field_bevel_edge", "field_panel_line")  # fmt: skip
+                  "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report")  # fmt: skip
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -179,6 +179,62 @@ class FieldCommands:
         keep = [e for i, e in enumerate(edits) if i not in drop]
         self.set_node_param(node, "edits", D.dump(keep))
         return {"node": node, "removed": len(edits) - len(keep), "edits": len(keep)}
+
+    def _melt_node(self, node: str) -> list:
+        import json
+
+        g = self.scene.graph or {"nodes": {}}
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        if g["nodes"][node]["type"] != "field_melt":
+            raise _err(f"{node!r} is not a Field Melt node; add one after the part (create_node field_melt) and "
+                       "wire the part's field into it")
+        try:
+            return json.loads(g["nodes"][node]["params"].get("heat", "[]") or "[]")
+        except json.JSONDecodeError as e:
+            raise _err(f"{node!r}: heat is not valid JSON: {e}") from None
+
+    def field_torch(self, node: str, at: list, direction: list, power: float = 3000.0, radius: float = 0.006,
+                    start: float = 0.0, end: float | None = None) -> dict:
+        """Point a torch at a part on a Field Melt node: ``power`` watts reach the surface in a spot of ``radius``
+        (m) along the line from ``at`` along ``direction``, from ``start`` to ``end`` seconds (left out: to the
+        end of the shot). The part melts at the speed its material allows and the metal leaves as liquid drops of
+        the same mass. One undo step."""
+        import json
+
+        from . import melt as M
+        from .model import FieldError
+
+        heat = self._melt_node(node)
+        h = {"kind": "torch", "at": at, "direction": direction, "power": power, "radius": radius, "start": start}
+        if end is not None:
+            h["end"] = end
+        try:
+            M.parse_heat(json.dumps([h]))
+        except (FieldError, TypeError) as e:
+            raise _err(str(e)) from None
+        heat = [*heat, h]
+        self.set_node_param(node, "heat", json.dumps(heat))
+        return {"node": node, "index": len(heat) - 1, "sources": len(heat)}
+
+    def field_melt_report(self, node: str, frame: float = 0.0) -> dict:
+        """How much a Field Melt node has melted by ``frame``: liquid mass (kg), drops, band tiles and memory."""
+        from ..core import nodegraph as G
+
+        self._melt_node(node)
+        try:
+            out = G.Graph(self.scene.graph).evaluate(node, frame=float(frame), fps=self.scene.settings.fps)
+        except G.GraphError as e:
+            raise _err(str(e)) from None
+        drops = out["drops"]
+        m = drops.attrib("point", "mass") if drops.count("point") else np.zeros(0)
+        from splatchar.model.band import STORES
+
+        f = out["field"]
+        sid = f.recipe().nodes[f.root].get("band") if f.recipe().nodes[f.root]["kind"] == "band" else None
+        st = STORES.get(sid) if sid else None
+        return {"node": node, "frame": float(frame), "melted_kg": float(m.sum()), "drops": len(m),
+                "band_tiles": len(st.tiles) if st else 0, "band_bytes": st.nbytes() if st else 0}
 
     def field_damage_from_sim(self, node: str, seconds: float = 2.0, write: bool = True) -> dict:
         """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and keep what it did to the
