@@ -214,6 +214,29 @@ kernels need no second mechanism. With the compiled core's 64K chunks and stream
 ([NATIVE_CORE.md](NATIVE_CORE.md), phases 2 and 4), a dormant region's state can also leave VRAM (and RAM)
 and stream back before it is relevant again; that is the step that makes a 10-billion-element town fit.
 
+### Built so far (Dec 13): freeze, for rigid islands and gas domains
+
+`core/activity.py` (`Activity`, `relevance`, `Regions`), owned by `Simulation`, run by the scheduler between
+frames right after the solvers' sleep decisions. `Simulation.set_views(view_projs, lookahead=1.0, always=())`
+takes the open views as 4x4 view-projection matrices; an empty list runs everything again. Regions so far:
+
+- **rigid**: one per busy island (contacts, glue, welds; sleeping bodies are not busy), box = bodies' reach,
+  speed = fastest point. A dormant island is frozen: flagged kinematic with its velocity saved, so it hangs
+  where it was; once relevant it gets its velocity back and carries on. Frozen bodies never count as still
+  (they do not fall asleep while frozen).
+- **gas**: one per domain (one pressure solve, so it runs or freezes whole): the smoke's box plus active
+  sources, speed = fastest flow plus wind. A dormant domain skips its steps and keeps its state.
+
+Without views, and in repeatable runs (`set_views` returns False there), nothing changes: same results as
+before. In view, a region runs as it would alone (village A matches a run without views to 1e-6).
+
+Gate (CPU, `tests/solvers/test_activity.py`): two villages 100 m apart, falling boxes in each and a fire in
+village B; the camera on village A. **466 ms a frame with every region running, 36 ms with B frozen.**
+
+Next: `proxy` and `catch_up` (gas at 2x voxels off screen; settling caught up in big steps), SPH chunks,
+cloth/hair/characters as regions, the viewport feeding its views (Stage UI), and dormant chunks leaving VRAM
+with the compiled core's streaming store.
+
 ## Order of work
 
 1. This audit (docs).

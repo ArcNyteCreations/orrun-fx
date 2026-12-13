@@ -303,6 +303,12 @@ class NewtonRigidSolver:
         add_static_colliders(b, scene, mu=0.5)
 
     def reset(self) -> None:
+        if getattr(self, "_frozen", None) is not None and self._frozen.any():  # thaw what activity froze
+            f = self.model.body_flags.numpy()
+            self.model.body_flags.assign(f & ~int(newton.BodyFlags.KINEMATIC))
+            self.solver._refresh_kinematic_state()
+        self._frozen = None
+        self._frozen_qd = None
         self.state_0 = self.model.state()
         self.state_1 = self.model.state()
         if self.model.body_count:
@@ -322,10 +328,97 @@ class NewtonRigidSolver:
         if getattr(self, "sleep", None) is not None:
             self.solver._refresh_kinematic_state()
 
+    # -- activity regions (core/activity.py) ------------------------------------------------------------
+    def frozen_mask(self) -> np.ndarray:
+        f = getattr(self, "_frozen", None)
+        return f if f is not None else np.zeros(self.model.body_count, bool)
+
+    def _radius(self) -> np.ndarray:
+        """Per body: how far its shapes reach from its origin (once)."""
+        r = getattr(self, "_body_r", None)
+        if r is None:
+            m = self.model
+            n = m.body_count
+            r = np.zeros(n)
+            sb = m.shape_body.numpy()
+            reach = m.shape_collision_radius.numpy() + np.linalg.norm(m.shape_transform.numpy()[:, :3], axis=1)
+            ok = sb >= 0
+            np.maximum.at(r, sb[ok], reach[ok])
+            self._body_r = r
+        return r
+
+    def regions(self):
+        """Busy islands (bodies moving together), for relevance. Sleeping bodies are not busy."""
+        from ..core.activity import Regions
+        from .rigid_sleep import island_labels
+
+        n = self.model.body_count
+        if not n:
+            return Regions.empty()
+        asleep = self.sleep.asleep.numpy().astype(bool) if self.sleep is not None else np.zeros(n, bool)
+        label = island_labels(self, [self.sleep._joint_pairs] if self.sleep is not None else [])
+        q = self.state_0.body_q.numpy()[:, :3].astype(np.float64)
+        qd = self.state_0.body_qd.numpy().astype(np.float64)
+        frozen = self.frozen_mask()
+        if frozen.any():  # a frozen body moves as it did when it froze
+            qd[frozen] = self._frozen_qd[frozen]
+        r = self._radius()
+        speed = np.linalg.norm(qd[:, :3], axis=1) + np.linalg.norm(qd[:, 3:], axis=1) * r
+        busy = ~asleep
+        ids = np.unique(label[busy])
+        self._region_of = np.full(n, -1, np.int64)
+        if not len(ids):
+            return Regions.empty()
+        k = np.searchsorted(ids, label)
+        k[~busy | (k >= len(ids)) | (ids[np.minimum(k, len(ids) - 1)] != label)] = -1
+        self._region_of = k
+        lo = np.full((len(ids), 3), np.inf)
+        hi = np.full((len(ids), 3), -np.inf)
+        sp = np.zeros(len(ids))
+        m = k >= 0
+        np.minimum.at(lo, k[m], q[m] - r[m, None])
+        np.maximum.at(hi, k[m], q[m] + r[m, None])
+        np.maximum.at(sp, k[m], speed[m])
+        return Regions(lo, hi, sp)
+
+    def set_relevance(self, levels) -> None:
+        """Freeze dormant islands (kinematic, still; velocity kept) and thaw relevant ones. None thaws all."""
+        n = self.model.body_count
+        if not n:
+            return
+        frozen = self.frozen_mask().copy()
+        if levels is None:
+            want = np.zeros(n, bool)
+        else:
+            k = self._region_of
+            want = (k >= 0) & (np.asarray(levels)[np.maximum(k, 0)] == 0)
+            want |= frozen & (k < 0)  # nothing moved it: stays frozen
+        if np.array_equal(want, frozen):
+            return
+        KINEMATIC = int(newton.BodyFlags.KINEMATIC)
+        qd = self.state_0.body_qd.numpy()
+        flags = self.model.body_flags.numpy()
+        if getattr(self, "_frozen_qd", None) is None:
+            self._frozen_qd = np.zeros_like(qd)
+        freeze, thaw = want & ~frozen, frozen & ~want
+        self._frozen_qd[freeze] = qd[freeze]
+        qd[freeze] = 0.0
+        flags[freeze] |= KINEMATIC
+        qd[thaw] = self._frozen_qd[thaw]
+        asleep = self.sleep.asleep.numpy().astype(bool) if self.sleep is not None else np.zeros(n, bool)
+        flags[thaw & ~asleep] &= ~KINEMATIC
+        self.state_0.body_qd.assign(qd)
+        self.model.body_flags.assign(flags)
+        self._frozen = want
+        self.solver._refresh_kinematic_state()
+
     def end_frame(self, frame_dt: float) -> None:
         """Once a frame, outside any recorded graph: put still islands to sleep (rigid_sleep.py)."""
         if self.sleep is not None:
             self.sleep.end_frame(frame_dt)
+        f = getattr(self, "_frozen", None)
+        if f is not None:
+            self.frozen_frames = getattr(self, "frozen_frames", 0) + int(f.sum())
 
     def step(self, dt: float) -> None:
         if self.model.body_count:
@@ -367,6 +460,8 @@ class NewtonRigidSolver:
             out["debris"] = self.debris.counts()
         if getattr(self, "sleep", None) is not None:
             out["sleep"] = self.sleep.stats()
+        if getattr(self, "_frozen", None) is not None:
+            out["frozen"] = {"bodies": int(self._frozen.sum()), "body_frames": int(getattr(self, "frozen_frames", 0))}
         if getattr(self, "joints", None):
             broken = self.glue.broken_mask()
             out["joints"] = {k: {"bonds": len(r), "broken": int(broken[r.start:r.stop].sum())}
