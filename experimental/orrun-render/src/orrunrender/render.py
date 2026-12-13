@@ -64,6 +64,7 @@ class SplatTree:
     tlas: wp.uint64
     blas: wp.array(dtype=wp.uint64)  # per chunk: its BVH id
     base: wp.array(dtype=int)  # per chunk: its first row
+    n: int  # chunks; with one, the top level is skipped
 
 
 @wp.func
@@ -121,6 +122,41 @@ def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: 
 
 
 @wp.func
+def trace_chunk(h: Hit, blas: wp.uint64, base: int, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
+          g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+          g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int, t_min: float) -> Hit:
+    gq = wp.bvh_query_ray(blas, o, d)
+    li = int(0)
+    while wp.bvh_query_next(gq, li, h.t * TIE_SLACK):
+        gi = base + li
+        if gi == skip_g:
+            continue
+        sf = g_surfel[gi]
+        if sf == 3 and leaving == 1:  # subsurface walks don't see hair
+            continue
+        if sf >= 1 and sf <= 2 and (leaving == 1 or sf == 2):
+            rt = g_rt[gi]
+            facing = wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2]))
+            if leaving == 1 and facing <= 0.0:
+                continue
+            if leaving == 0 and facing >= 0.0:  # shell surfels are seen from outside only
+                continue
+        tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], g_surfel[gi])
+        if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
+            continue
+        # an exact tie (hair segments share their end caps) goes to the lower index, so the hit doesn't
+        # depend on the order the BVHs hand candidates out
+        if tm[0] > t_min and (tm[0] < h.t or (tm[0] == h.t and h.kind == 2 and gi < h.prim)) and tm[1] < CUTOFF_M2:
+            alpha = g_op[gi] * wp.exp(-0.5 * tm[1])
+            rs = wp.rand_init(seed, gi)
+            if wp.randf(rs) < alpha:
+                h.t = tm[0]
+                h.kind = 2
+                h.prim = gi
+    return h
+
+
+@wp.func
 def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
           g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
           g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int) -> Hit:
@@ -143,38 +179,13 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
     t_min = RAY_EPS
     if leaving == 1:
         t_min = 0.0
-    cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-    c = int(0)
-    while wp.bvh_query_next(cq, c, h.t * TIE_SLACK):
-        base = gbvh.base[c]
-        gq = wp.bvh_query_ray(gbvh.blas[c], o, d)
-        li = int(0)
-        while wp.bvh_query_next(gq, li, h.t * TIE_SLACK):
-            gi = base + li
-            if gi == skip_g:
-                continue
-            sf = g_surfel[gi]
-            if sf == 3 and leaving == 1:  # subsurface walks don't see hair
-                continue
-            if sf >= 1 and sf <= 2 and (leaving == 1 or sf == 2):
-                rt = g_rt[gi]
-                facing = wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2]))
-                if leaving == 1 and facing <= 0.0:
-                    continue
-                if leaving == 0 and facing >= 0.0:  # shell surfels are seen from outside only
-                    continue
-            tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], g_surfel[gi])
-            if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
-                continue
-            # an exact tie (hair segments share their end caps) goes to the lower index, so the hit doesn't
-            # depend on the order the BVHs hand candidates out
-            if tm[0] > t_min and (tm[0] < h.t or (tm[0] == h.t and h.kind == 2 and gi < h.prim)) and tm[1] < CUTOFF_M2:
-                alpha = g_op[gi] * wp.exp(-0.5 * tm[1])
-                rs = wp.rand_init(seed, gi)
-                if wp.randf(rs) < alpha:
-                    h.t = tm[0]
-                    h.kind = 2
-                    h.prim = gi
+    if gbvh.n == 1:  # one chunk: no top level
+        h = trace_chunk(h, gbvh.blas[0], gbvh.base[0], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
+    else:
+        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
+        c = int(0)
+        while wp.bvh_query_next(cq, c, h.t * TIE_SLACK):
+            h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
     return h
 
 
@@ -191,6 +202,41 @@ class Peel:
 
 
 @wp.func
+def peel_splats_chunk(pk: Peel, blas: wp.uint64, base: int, o: wp.vec3, d: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3), g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float) -> Peel:
+    gq = wp.bvh_query_ray(blas, o, d)
+    li = int(0)
+    while wp.bvh_query_next(gq, li, tmax):
+        gi = base + li
+        if gi == skip_g:
+            continue
+        sf = g_surfel[gi]
+        if sf == 2:
+            rt = g_rt[gi]
+            if wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])) >= 0.0:  # shells are seen from outside only
+                continue
+        tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], sf)
+        if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
+            continue
+        if tm[0] > RAY_EPS and tm[0] < tmax and tm[0] < pk.t[PEEL_LAYERS - 1] and tm[1] < CUTOFF_M2:
+            al = g_op[gi] * wp.exp(-0.5 * tm[1])
+            if al > PEEL_EPS:
+                k = int(PEEL_LAYERS - 1)  # insert, keeping t ascending
+                for _s in range(PEEL_LAYERS - 1):
+                    if k > 0:
+                        if pk.t[k - 1] > tm[0]:
+                            pk.t[k] = pk.t[k - 1]
+                            pk.a[k] = pk.a[k - 1]
+                            pk.g[k] = pk.g[k - 1]
+                            k -= 1
+                pk.t[k] = tm[0]
+                pk.a[k] = wp.min(al, 1.0)
+                pk.g[k] = gi
+                if pk.n < PEEL_LAYERS:
+                    pk.n += 1
+    return pk
+
+
+@wp.func
 def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
                 g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
                 g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> Peel:
@@ -204,41 +250,34 @@ def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g
     q = wp.mesh_query_ray(mesh, o, d, tmax)
     if q.result:
         tmax = q.t
-    cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-    c = int(0)
-    while wp.bvh_query_next(cq, c, tmax):
-        base = gbvh.base[c]
-        gq = wp.bvh_query_ray(gbvh.blas[c], o, d)
-        li = int(0)
-        while wp.bvh_query_next(gq, li, tmax):
-            gi = base + li
-            if gi == skip_g:
-                continue
-            sf = g_surfel[gi]
-            if sf == 2:
-                rt = g_rt[gi]
-                if wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])) >= 0.0:  # shells are seen from outside only
-                    continue
-            tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], sf)
-            if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
-                continue
-            if tm[0] > RAY_EPS and tm[0] < tmax and tm[0] < pk.t[PEEL_LAYERS - 1] and tm[1] < CUTOFF_M2:
-                al = g_op[gi] * wp.exp(-0.5 * tm[1])
-                if al > PEEL_EPS:
-                    k = int(PEEL_LAYERS - 1)  # insert, keeping t ascending
-                    for _s in range(PEEL_LAYERS - 1):
-                        if k > 0:
-                            if pk.t[k - 1] > tm[0]:
-                                pk.t[k] = pk.t[k - 1]
-                                pk.a[k] = pk.a[k - 1]
-                                pk.g[k] = pk.g[k - 1]
-                                k -= 1
-                    pk.t[k] = tm[0]
-                    pk.a[k] = wp.min(al, 1.0)
-                    pk.g[k] = gi
-                    if pk.n < PEEL_LAYERS:
-                        pk.n += 1
+    if gbvh.n == 1:  # one chunk: no top level
+        pk = peel_splats_chunk(pk, gbvh.blas[0], gbvh.base[0], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
+    else:
+        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
+        c = int(0)
+        while wp.bvh_query_next(cq, c, tmax):
+            pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
     return pk
+
+
+@wp.func
+def transmittance_chunk(tr: float, blas: wp.uint64, base: int, o: wp.vec3, d: wp.vec3, dist: float, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3), g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> float:
+    gq = wp.bvh_query_ray(blas, o, d)
+    li = int(0)
+    while wp.bvh_query_next(gq, li, dist):
+        gi = base + li
+        if gi == skip_g:
+            continue
+        if g_surfel[gi] == 2:
+            rt = g_rt[gi]
+            if wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])) >= 0.0:
+                continue
+        tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], g_surfel[gi])
+        if g_surfel[gi] == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
+            continue
+        if tm[0] > RAY_EPS and tm[0] < dist and tm[1] < CUTOFF_M2:
+            tr = tr * (1.0 - g_op[gi] * wp.exp(-0.5 * tm[1]))
+    return tr
 
 
 @wp.func
@@ -249,25 +288,13 @@ def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist
     if q.result:
         return 0.0
     tr = float(1.0)
-    cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-    c = int(0)
-    while wp.bvh_query_next(cq, c, dist):
-        base = gbvh.base[c]
-        gq = wp.bvh_query_ray(gbvh.blas[c], o, d)
-        li = int(0)
-        while wp.bvh_query_next(gq, li, dist):
-            gi = base + li
-            if gi == skip_g:
-                continue
-            if g_surfel[gi] == 2:
-                rt = g_rt[gi]
-                if wp.dot(d, wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])) >= 0.0:
-                    continue
-            tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], g_surfel[gi])
-            if g_surfel[gi] == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
-                continue
-            if tm[0] > RAY_EPS and tm[0] < dist and tm[1] < CUTOFF_M2:
-                tr = tr * (1.0 - g_op[gi] * wp.exp(-0.5 * tm[1]))
+    if gbvh.n == 1:  # one chunk: no top level
+        tr = transmittance_chunk(tr, gbvh.blas[0], gbvh.base[0], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+    else:
+        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
+        c = int(0)
+        while wp.bvh_query_next(cq, c, dist):
+            tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
     return tr
 
 
@@ -2596,7 +2623,7 @@ def radius_spectra(radius_rgb) -> tuple[np.ndarray, np.ndarray]:
     return sp.uplift(r / k[:, None]), k
 
 
-CHUNK_LEAF = 1  # splats per BVH leaf in a chunk's BVH (Warp's leaf_size)
+CHUNK_LEAF = 4  # splats per BVH leaf in a chunk's BVH (Warp's leaf_size): CPU groom 1.7x faster than 1, BVH ~4x smaller
 
 
 def _merge_runs(runs: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -2908,6 +2935,7 @@ class Renderer:
         t.tlas = self._tlas.id
         t.blas = wp.array(np.array(blas, dtype=np.uint64), dtype=wp.uint64, device=dev)
         t.base = wp.array(np.array([r for (r, _n, _b) in items], dtype=np.int32), dtype=int, device=dev)
+        t.n = len(items)
         self.gtree = t
 
     @property
