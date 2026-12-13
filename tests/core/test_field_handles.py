@@ -57,7 +57,7 @@ def test_dragging_a_handle_reshapes_the_field():
     e = Engine()
     e.create_node("field_box", "b", {"size": [0.4, 0.4, 0.4], "rotation": [0.0, 0.0, 45.0]})
     names = [h["name"] for h in e.get_handles("b")["handles"]]
-    assert names == ["center", "rotation", "size"]
+    assert names == ["center", "rotation", "size", "corner_radius"]
     e.move_handle("b", "size", "+x", by=[0.1 * np.sqrt(0.5), 0.1 * np.sqrt(0.5), 0.0])  # 0.1 along the turned x
     assert np.allclose(e.get_node("b")["params"]["size"], [0.6, 0.4, 0.4])
     from orrunfx.core import nodegraph as G
@@ -65,3 +65,14 @@ def test_dragging_a_handle_reshapes_the_field():
     f = G.Graph(e.scene.graph).evaluate("b")["field"]
     tip = 0.3 * np.array([np.sqrt(0.5), np.sqrt(0.5), 0.0])  # the +x face, 0.3 out along the turned axis
     assert abs(f.distance(tip[None])[0]) < 1e-9
+
+
+def test_fillet_dots_sit_where_the_rounding_starts_and_drag_down_the_side():
+    s = H.spec("field_box", "corner_radius")
+    p = _p("field_box", size=[1.0, 0.4, 0.2], corner_radius=0.05)
+    d = H.describe(s, p)
+    assert np.allclose(d["origin"], [0.0, 0.2, 0.1]) and np.allclose(d["tip"], [0.0, 0.2, 0.05])
+    assert H.drag(s, p, "tip", to=[0.3, 0.2, 0.02])["corner_radius"] == pytest.approx(0.08)
+    rim = H.spec("field_cylinder", "edge_radius")
+    d = H.describe(rim, _p("field_cylinder", radius=0.25, height=1.0, edge_radius=0.02))
+    assert np.allclose(d["tip"], [0.25, 0.0, 0.48])

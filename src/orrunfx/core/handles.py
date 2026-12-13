@@ -98,11 +98,15 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "group_create": (_box_corners(help="The bounding box of the group (bounding box mode)"),),
     # field modeling (docs/FIELD_MODELING.md, F4): sizes in the shape's own turned frame
     "field_box": _field_shape(_box_centre("center", "size", frame="rotation",
-                                          help="Drag a face to make the box longer or shorter on both sides")),
+                                          help="Drag a face to make the box longer or shorter on both sides"),
+                              _length("corner_radius", 2, "Drag down the side to round every edge and corner",
+                                      -1.0, shift=(("size", 1, 0.5), ("size", 2, 0.5)))),
     "field_sphere": (_move("center", "Drag to move the ball"),
                      HandleSpec("radius", "radius", ("radius",), "Drag a dot to set the radius", origin=("center",))),
     "field_cylinder": _field_shape(_length("radius", 0, "Drag to set the radius"),
-                                   _length("height", 2, "Drag to set the length (both ends move)", 0.5)),
+                                   _length("height", 2, "Drag to set the length (both ends move)", 0.5),
+                                   _length("edge_radius", 2, "Drag down the side to round the rims", -1.0,
+                                           shift=(("radius", 0, 1.0), ("height", 2, 0.5)))),
     "field_capsule": _field_shape(_length("radius", 0, "Drag to set the radius"),
                                   _length("length", 2, "Drag to set the length between the round ends", 0.5)),
     "field_cone": _field_shape(_length("height", 2, "Drag to set the height (both ends move)", 0.5),
@@ -226,7 +230,9 @@ def _length_line(s: HandleSpec, p: dict) -> tuple[np.ndarray, np.ndarray]:
     R = _frame(s, p)
     base = _origin(s, p)
     for name, ax, fac in s.extra.get("shift", ()):
-        base = base + R[:, ax] * float(p[name]) * fac
+        v = p[name]
+        v = v[ax] if isinstance(v, (list, tuple, np.ndarray)) else v  # a size vector: its component on that axis
+        base = base + R[:, ax] * float(v) * fac
     return base, R[:, s.extra["axis"]]
 
 
