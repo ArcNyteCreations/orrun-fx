@@ -73,6 +73,14 @@ cost or risk, P3 = polish.
 | B44 | P3 | USDA export is built point by point in Python, with the whole file in RAM. O(n²) hull pairs in rigid_newton. | ARCH-5/17 | core/cache.py:244 | no |
 | B45 | P3 | Judge harness: drive.sh didn't export its env (`\` before `AG=`), so the Warp cache wasn't shared. Fixed here and in the project-files copy. | lead | judges-harness/drive.sh:15 | yes |
 
+## Status (updated by the review thread)
+- Phase 1 (B1, B2, B4, B5): PR 314.
+- Phase 2 (B6-B10): next PR after 314; B9 covers every path-like argument of every agent call.
+- Phase 3: B11 and B13 done. **B12 deferred:** pinning the Hugging Face `requirements.txt` revisions needs
+  huggingface.co, which this environment's network blocks, and those components belong to the paused Sound
+  track. **B14 deferred:** pinning the Actions runner tarball would break pods whenever GitHub retires the
+  pinned runner version; the pod job guard (B2) covers the abuse path.
+
 ## Owner decisions
 **Declined by the owner (2026-12-13), and not to be raised again:** the owner trusts their collaborators and
 won't make these repo-setting changes:
