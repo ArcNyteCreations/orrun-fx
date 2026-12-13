@@ -418,11 +418,42 @@ air warms hair but singes nothing.
 Known limits: burning hair does not feed fuel or heat back to the gas yet. Char does not make fibres brittle, and
 singed tips do not break off.
 
-**Still to come in H7**, each after talking to the thread that owns the solver:
-- H7d wet hair from the liquid solver (water clumps fibres and adds weight; drying lets them go);
-- ZOZO two-way: a second pass against the hair's volume as an animated collision mesh.
+**H7d, wet hair (built).** Couple the fluid solver into the hair solver with a field wire
+(`set_coupling fluid hair field`). The particle liquid shares its positions, velocities and neighbour grid
+(`SPHFluidSolver.liquid_field()` -> `coupling.liquid.LiquidField`, read only). For every fibre point and substep,
+`hair/wet.py` does the following:
+- *Immersion.* phi is the liquid's SPH density at the point over its rest density, and the water velocity is the
+  same kernel's weighted mean.
+- *Under water.* Archimedes' lift (rho_w / rho_f of gravity: keratin weighs 23% of its air weight) and the thin
+  cylinder drag of the air model with water's density and viscosity, both scaled by phi.
+- *Wetness.* w soaks to 1 within 0.05 s under water and dries linearly over the Hair Object's "Drying time"
+  (`dry_time`, 1200 s by default; 0 never dries). Wet hair carries its own weight of water at w = 1, so it hangs
+  heavier with the same stiffness, and the viewport draws it darker.
+- *Clumping, in air only.* Under water there is no meniscus, so hair floats loose. In air, water bridges pull wet
+  neighbours together. The capillary force (2 gamma per unit length) is tens of thousands of g on a hair, so it is
+  a fast position relaxation (5 ms) toward the wet neighbours' centre rather than a force. It moves positions
+  only, so it adds no energy. A guide stands for a wisp, so neighbours are other guides within 1.5 times the
+  typical root spacing.
 
-The gate planned for wet hair: wet clumping raises mean clump tightness by at least 3x and dries back.
+Gates (tests/hair/test_hair_wet.py):
+- Dipped tips soak while the roots above the water stay dry.
+- Under water the hair stays loose.
+- Out of the water the tips clump 3.7 times tighter than dry, with the gate at 3x.
+- Once dry, the clumps open back to the dry spacing, within 5%.
+- Soft fibres held out sideways droop under 40% as far under water as in air.
+- Slow test: hair dipped into a simulated SPH pool gets wet below the waterline and stays dry above it.
+
+Known limits: the water is not pushed aside by the hair and does not lose the water the hair carries away.
+
+**H7c-2 for ZOZO, hair side (built).** ZOZO runs whole frames and needs its colliders when its session is built,
+so hair pushes back on it over the whole shot in two passes. Pass 1 runs the cloth with the hair one way. The
+hair's volume is then baked for every frame (`bake_hair_hull object path frames`, `hair/hull.py`). Pass 2 reruns
+ZOZO with that hull as one more animated collider.
+The hull is a closed icosphere shell with one topology for every frame and no zero-area triangles. It is
+star-shaped about the body's centre: each vertex sits just outside the farthest fibre point within 12 degrees of
+its direction, and never inside the scalp.
+Still to come, from the cloth thread when it resumes: a per-frame points field on MeshCollider and the ZOZO
+keying that reads it.
 
 ### H8: fur at film density
 

@@ -72,7 +72,9 @@ class Coupler:
                 raise NotImplementedError("strong two-way coupling is planned for a later phase")
             src, dst = self._get(r.source), self._get(r.target)
             if r.mode is CouplingMode.FIELD:
-                if not hasattr(src, "velocity_field") or not hasattr(dst, "set_velocity_field"):
+                gas = hasattr(src, "velocity_field") and hasattr(dst, "set_velocity_field")
+                liquid = hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field")
+                if not (gas or liquid):
                     raise TypeError(f"{r.source} -> {r.target}: no velocity field to share")
                 continue
             if _surface_rule(r, src, dst):
@@ -107,9 +109,15 @@ class Coupler:
         """Before the substeps: each target gets the latest colliders of its sources."""
         for r in self.rules:
             if r.mode is CouplingMode.FIELD:
-                field = self.solvers[r.source].velocity_field()
+                src, dst = self.solvers[r.source], self.solvers[r.target]
+                if hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field"):
+                    liquid = src.liquid_field()  # water the target gets wet in (hair)
+                    if liquid is not None:
+                        dst.set_liquid_field(r.source, liquid)
+                    continue
+                field = src.velocity_field()
                 if field is not None:
-                    self.solvers[r.target].set_velocity_field(r.source, field)
+                    dst.set_velocity_field(r.source, field)
                 continue
             src, dst = self.solvers[r.source], self.solvers[r.target]
             if _surface_rule(r, src, dst):

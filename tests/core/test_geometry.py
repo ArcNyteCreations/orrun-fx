@@ -126,9 +126,29 @@ def test_copy_is_independent():
     g = quad_pair()
     g.set_attrib("point", "pscale", 1.0)
     c = g.copy()
+    assert np.shares_memory(c.P, g.P)  # copy-on-write: nothing is copied until it changes
     c.attrib("point", "pscale")[0] = 9.0
-    c.P[0] = [5, 5, 5]
+    c.attribs["point"]["P"][0] = [5, 5, 5]
     assert g.attrib("point", "pscale")[0] == 1.0 and g.P[0].tolist() == [0, 0, 0]
+    assert c.P[0].tolist() == [5, 5, 5] and not np.shares_memory(c.P, g.P)
+
+
+def test_copy_on_write_never_lets_a_read_change_the_original():
+    g = quad_pair()
+    g.set_attrib("point", "pscale", 1.0)
+    g.set_group("point", "top", [True, False, True, False, True, False])
+    c = g.copy()
+    for arr in (c.P, c.read("point", "pscale"), *c.attribs["point"].values(), c.vertex_point, c.prim_start):
+        with pytest.raises(ValueError, match="read-only"):
+            arr[...] = 0
+    c.groups["point"]["top"][0] = False  # taking a group to change it copies it
+    assert g.groups["point"]["top"][0]
+    c2 = c.copy().copy()  # copies of copies still share the first one's arrays
+    assert np.shares_memory(c2.P, g.P)
+    import pickle
+
+    back = pickle.loads(pickle.dumps(c2))
+    assert np.array_equal(back.P, g.P) and type(back.attribs["point"]) is dict
 
 
 def test_detail_values_and_spreadsheet_columns():

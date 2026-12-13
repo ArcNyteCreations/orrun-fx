@@ -701,10 +701,14 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
               "represents": ParamSpec("Hairs per guide", "", 1.0, 1e5, 1.0, 1000.0, 1.0, 0,
                                       help="How many real hairs each simulated guide stands for: what the hair "
                                            "pushes on other solvers (a hood resting on it) is that many hairs' worth"),
+              "dry_time": ParamSpec("Drying time", "s", 0.0, 1e5, 0.0, 3600.0, 10.0, 0,
+                                    help="How long wet hair takes to dry in air after a fluid solver soaks it "
+                                         "(couple the fluid solver into the hair solver with a field wire); 0 never dries"),
               "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
                                  help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
       defaults={"hold": 1.0, "stiffness": 1.0, "damping": 1.0, "air": 1.0, "wind": (0.0, 0.0, 0.0), "substeps": 8,
-                "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "represents": 1.0, "voxel": 0.0})
+                "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "represents": 1.0, "dry_time": 1200.0,
+                "voxel": 0.0})
 def _hair_object(ctx, inputs, p):
     """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
     wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body"."""

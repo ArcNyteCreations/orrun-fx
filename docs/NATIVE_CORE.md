@@ -48,6 +48,7 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | Kernel | Used by | 1M elements: Rust vs numpy twin |
 | --- | --- | ---: |
 | `transform_points` (optional mask) | Transform Geometry (P, v, N) | 3.9 vs 33.7 ms |
+| `unit_rows` (optional mask, in place) | Transform Geometry normals | 2.1 vs 30.4 ms |
 | `any_out_of_range` | `Geometry.add_prims` | 1.1 vs 3.1 ms |
 | `segment_first` | Attribute Promote "first" | 3.5 vs 15.4 ms |
 | `segment_reduce` sum / min / max | Attribute Promote | sum 21.9 vs 63.6 ms, min 106 vs 343 ms |
@@ -165,6 +166,14 @@ cut into chunks of 65,536 elements (`CHUNK`), so no Warp array nears its 2^31 li
 The sparse-solver work (docs/SPARSE_SOLVERS.md) maps its sleep flags onto chunk state and its view-driven
 activation onto chunk relevance.
 
+## Copy-on-write geometry
+
+`Geometry.copy()` shares every array with the original. A node takes its own copy of an array only when it
+reaches for it to change it (`attribs[cls][name]`, `attrib()`, `groups[cls][name]`). Reads (`read()`, `P`,
+`values()`/`items()` of the attribute dicts) give read-only views of shared arrays, so a write through them
+raises instead of changing a result the cook cache still holds. Topology arrays are shared read-only; nodes
+replace them. The 20-node chain on 1M points went from 1.6 s to 0.47 s (9.25 s before phase 0).
+
 ## Phases
 
 Each phase has to show its speed-up, measured, before the next one starts. The target is the "living town":
@@ -175,7 +184,7 @@ a whole town of models and live sims, with a character being rigged that interac
 | --- | --- | --- |
 | 0 | Python fixes: numpy fast paths (Transform, `add_prims`, promote) | 20 nodes on 1M points: 9.25 s before, 1.5 s after. The CI version (250k points) went from 1.09 s to 0.41 s |
 | 1 | This crate, its fallback, parity tests, and CI on Linux and Windows | each kernel at least 1.5x its numpy twin; same bits; wheel under 2 MB |
-| 2 | Scale core: crash-safe frame cache (done above), solver checkpoints and resume, data in 64K-element chunks (no array near Warp's 2^31 limit), copy-on-write attribute columns, streaming disk to RAM to VRAM under a memory budget | kill anywhere loses at most one frame; cache write at least 1 GB/s; the 1M chain in 0.5 s or less |
+| 2 | Scale core: crash-safe frame cache (done above), solver checkpoints and resume, data in 64K-element chunks (no array near Warp's 2^31 limit), copy-on-write attribute columns, streaming disk to RAM to VRAM under a memory budget | kill anywhere loses at most one frame; cache write at least 1 GB/s; the 1M chain in 0.5 s or less (done: 0.47 s with copy-on-write geometry, below) |
 | 3 | Level of detail (data side done: `core/lod.py`) and the viewport: chunk bounds and a cluster hierarchy, per-view LOD budgets, render culling that never touches sim data, then the wgpu/Vulkan viewport after a 4090 spike (ported pass by pass from `gl_film.py`, see the UI and renderer threads) | per-view frame time on the town scene; FLIP gate against the GL viewport |
 | 4 | Solvers in their own processes with a memory budget guard, so one solver crash or out-of-memory never takes down the app. Done: `bake` in a worker process with the memory guard, and interactive play in its own process (`livesim`, not yet wired into the viewport) | kill a solver mid-step, the app and the scene survive (tests/crash/test_bake.py) |
 | 5 | Big sims on one GPU: simulate coarse and carry fine detail (splats bound to coarse sim cells, moved only where seen), sleeping by activity not visibility, out-of-core chunks | town scene sims on one 4090 within its VRAM |

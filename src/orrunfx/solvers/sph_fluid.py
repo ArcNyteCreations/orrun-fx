@@ -720,5 +720,13 @@ class SPHFluidSolver:
     def state_arrays(self) -> list:
         return [self.x, self.v]
 
+    def liquid_field(self):
+        """The water as a read-only field for other solvers (hair getting wet; coupling rule mode "field")."""
+        from ..coupling.liquid import LiquidField
+
+        if getattr(self, "x", None) is None:
+            return None
+        return LiquidField(self.grid.id, self.x, self.v, float(self.h), float(self.mass), float(self.rho0))
+
     def positions(self) -> np.ndarray:
         return self.x.numpy()

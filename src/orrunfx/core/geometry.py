@@ -28,6 +28,12 @@ string     object array of str, (n,)  name, material
 
 A ``Geometry`` passed along a wire is never changed in place: a node calls ``copy()`` and
 edits the copy (the cook cache shares upstream results between nodes).
+
+``copy()`` is copy-on-write: the copy shares every array with the original until it takes one to change it
+(``attribs[cls][name]``, ``attrib()``, ``groups[cls][name]``). A node that only reads uses ``read()``, ``P``
+or the dicts' ``values()``/``items()``; for a shared array these give a read-only view, so a write through
+them raises instead of changing the original. Topology arrays (``vertex_point``, ``prim_start``,
+``prim_closed``) are shared read-only too: nodes replace them, never edit them in place.
 """
 
 from __future__ import annotations
@@ -86,6 +92,70 @@ def _info_of(cls: str, name: str, a: np.ndarray) -> AttribInfo:
     return AttribInfo(cls, name, t, 1 if a.ndim == 1 else int(a.shape[1]))
 
 
+def _ro(a: np.ndarray) -> np.ndarray:
+    v = a.view()
+    v.flags.writeable = False
+    return v
+
+
+class _CowDict(dict):
+    """Arrays by name, shared with the geometry this one was copied from until first taken for writing."""
+
+    __slots__ = ("_shared",)
+
+    def __init__(self, src: dict):
+        super().__init__(src)
+        self._shared = set(src)
+
+    def __getitem__(self, k):
+        v = dict.__getitem__(self, k)
+        if k in self._shared:  # taken, maybe to change it: this geometry's own copy from now on
+            v = v.copy()
+            dict.__setitem__(self, k, v)
+            self._shared.discard(k)
+        return v
+
+    def read(self, k):
+        v = dict.__getitem__(self, k)
+        return _ro(v) if k in self._shared else v
+
+    def __setitem__(self, k, v):
+        self._shared.discard(k)
+        dict.__setitem__(self, k, v)
+
+    def __delitem__(self, k):
+        self._shared.discard(k)
+        dict.__delitem__(self, k)
+
+    def pop(self, k, *default):
+        self._shared.discard(k)
+        return dict.pop(self, k, *default)
+
+    def get(self, k, default=None):
+        return self[k] if k in self else default
+
+    def setdefault(self, k, default=None):
+        if k not in self:
+            self[k] = default
+        return self[k]
+
+    def values(self):
+        return [self.read(k) for k in self]
+
+    def items(self):
+        return [(k, self.read(k)) for k in self]
+
+    def update(self, *a, **kw):
+        for k, v in dict(*a, **kw).items():
+            self[k] = v
+
+    def copy(self):
+        return {k: self[k] for k in self}
+
+    def __reduce__(self):  # pickles (and deep-copies) as a plain dict of its own arrays
+        return (dict, (dict(dict.items(self)),))
+
+
 def _blank(type_: str, size: int, n: int, default=None) -> np.ndarray:
     if type_ == "string":
         a = np.empty(n, dtype=object)
@@ -96,6 +166,11 @@ def _blank(type_: str, size: int, n: int, default=None) -> np.ndarray:
     if default is not None:
         a[...] = default
     return a
+
+
+def _own(d: dict) -> dict:
+    """The arrays a dict holds, without taking (copying) shared ones."""
+    return dict(dict.items(d))
 
 
 class Geometry:
@@ -112,7 +187,16 @@ class Geometry:
     # -- sizes ----------------------------------------------------------------------------------
     @property
     def P(self) -> np.ndarray:
-        return self.attribs["point"]["P"]
+        """Point positions to read (read-only while shared with the geometry this was copied from); to change
+        them, take ``attribs["point"]["P"]`` or assign a new array."""
+        return self.read("point", "P")
+
+    def read(self, cls: str, name: str) -> np.ndarray:
+        """An attribute to read, never copied: read-only while it is shared with the original of a copy."""
+        d = self.attribs[cls]
+        if name not in d:
+            self.attrib(cls, name)  # raises with the attributes there are
+        return d.read(name) if isinstance(d, _CowDict) else d[name]
 
     def count(self, cls: str) -> int:
         check_class(cls)
@@ -173,12 +257,13 @@ class Geometry:
                 self.groups[c][name] = np.concatenate([m, np.zeros(k, dtype=bool)])
 
     def copy(self) -> Geometry:
-        g = Geometry()
-        g.attribs = {c: {k: v.copy() for k, v in d.items()} for c, d in self.attribs.items()}
-        g.vertex_point = self.vertex_point.copy()
-        g.prim_start = self.prim_start.copy()
-        g.prim_closed = self.prim_closed.copy()
-        g.groups = {c: {k: v.copy() for k, v in d.items()} for c, d in self.groups.items()}
+        """A copy that shares every array with this one until it changes it (copy-on-write, see above)."""
+        g = Geometry.__new__(Geometry)
+        g.attribs = {c: _CowDict(_own(d)) for c, d in self.attribs.items()}
+        g.vertex_point = _ro(self.vertex_point)
+        g.prim_start = _ro(self.prim_start)
+        g.prim_closed = _ro(self.prim_closed)
+        g.groups = {c: _CowDict(_own(d)) for c, d in self.groups.items()}
         return g
 
     # -- attributes -------------------------------------------------------------------------------
