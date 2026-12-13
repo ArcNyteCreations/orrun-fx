@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..core.geometry import Geometry
-from ..core.nodegraph import GraphError, Socket, node
+from ..core.nodegraph import OBJ_OUT, GraphError, Socket, node
 from ..core.params import ParamSpec
 from .field import GroomField, MeshSurface, Stroke
 from .grow import Roots, finish, grow_paths, scatter_roots
@@ -637,3 +637,65 @@ def _hair_scales(ctx, inputs, p):
     crowded[rep["crowded_fibres"]] = 1.0
     out.prim_extra["crowded"] = crowded
     return {"fibres": out.to_geometry()}
+
+
+def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
+    """The body's distance field for keeping fibres out of it (padded around the body)."""
+    from .solver import SdfGrid
+
+    tris = _skin(ctx, body)
+    lo, hi = body.P.min(0), body.P.max(0)
+    size = float(np.max(hi - lo))
+    vox = float(voxel) or max(size / 160.0, 0.002)
+    pad = 0.1 * size + 4 * vox
+    return SdfGrid.from_surface(MeshSurface(body.P, tris), lo - pad, hi + pad, vox)
+
+
+@node("hair_object", "Hair Object", "hair", "hair", inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[OBJ_OUT], makes="hair",
+      params={"hold": ParamSpec("Hold", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+                                help="How strongly fibres keep their groom (0 = pure physics)"),
+              "stiffness": ParamSpec("Stiffness", "x", 0.01, 100.0, 0.1, 10.0, 0.1,
+                                     help="Multiplies the material's real stiffness (Young's modulus)"),
+              "damping": ParamSpec("Damping", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1),
+              "air": ParamSpec("Air drag", "x real", 0.0, 10.0, 0.0, 3.0, 0.05,
+                               help="Real air drag from each fibre's thickness (1 = real air): fine hair follows a "
+                                    "gust, quills barely move"),
+              "wind": ParamSpec("Still-air wind", "m/s", -100.0, 100.0, -10.0, 10.0, 0.1, vector=True,
+                                help="Uniform wind on top of any gas solver coupled in"),
+              "substeps": ParamSpec("Substeps", "per frame", 1, 64, 1, 32, 1, 0, integer=True),
+              "hair_friction": ParamSpec("Hair friction", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+                                         help="Hair touching hair moves together (clumps, manes)"),
+              "hair_volume": ParamSpec("Hair volume", "1/s²", 0.0, 1e6, 0.0, 5000.0, 50.0, 0,
+                                       help="Push where hair packs tighter than its groom"),
+              "hair_squash": ParamSpec("Hair squash", "", 0.0, 10.0, 0.0, 2.0, 0.05,
+                                       help="How much tighter than the groom hair may pack before it pushes"),
+              "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
+                                 help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
+      defaults={"hold": 1.0, "stiffness": 1.0, "damping": 1.0, "air": 1.0, "wind": (0.0, 0.0, 0.0), "substeps": 8,
+                "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "voxel": 0.0})
+def _hair_object(ctx, inputs, p):
+    """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
+    wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body"."""
+    from ..core.nodegraph import Bundle
+    from ..scene.scene import HairObject
+
+    fib = _need(inputs, ctx, "fibres")
+    st = Strands.from_geometry(fib)
+    if not len(st) or st.uniform() is None or st.uniform() < 3:
+        raise GraphError(f"node {ctx.node_id!r}: every fibre needs the same number of points (at least 3)")
+    body = inputs.get("body")
+    voxel = float(p["voxel"])
+    sdf = _body_sdf(ctx, body, voxel) if body is not None else None  # cached with the node's outputs
+    vals = {k: (tuple(float(x) for x in v) if k == "wind" else v) for k, v in p.items() if k != "voxel"}
+    import hashlib
+
+    from . import cooked
+
+    h = hashlib.sha1()
+    for a in (st.points, st.counts, st.width, st.normal, np.asarray(st.kind, str)):
+        h.update(np.ascontiguousarray(a).tobytes())
+    key = f"{h.hexdigest()}:{_fingerprint(body)}:{voxel}"
+    cooked.put(key, st, sdf)
+    obj = HairObject(ctx.node_id, **vals, groom=key)
+    return {"objects": Bundle(hair=(obj,), makers=((ctx.node_id, ctx.node_id),))}

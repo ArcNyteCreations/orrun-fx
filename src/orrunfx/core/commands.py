@@ -2021,7 +2021,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
 def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
     keys = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps", "hardware", "animated_boxes",
-            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources")  # fmt: skip
+            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources", "hair")  # fmt: skip
     return {k: d.get(k) for k in keys}
 
 

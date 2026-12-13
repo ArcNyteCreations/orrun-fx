@@ -433,6 +433,34 @@ class PoseKey:
 
 
 @dataclass
+class HairObject:
+    """Simulated hair, fur, feathers or quills in the shot, on the shared clock with the other solvers (H7b,
+    docs/HAIR.md), so it feels a gas solver's moving air (couple the gas solver into the hair solver with a
+    "field" wire). Made by the graph's Hair Object node from a groom: the fibres and the body they keep out of
+    are cooked data that live only in memory, under the key ``groom``, and are cooked again when a scene opens,
+    so a scene file holds only these settings.
+
+    ``air`` 1 is real air drag from each fibre's own thickness and density (thin hair follows a gust, a quill
+    barely moves); ``wind`` is still air's uniform velocity on top of any gas. ``hold`` 0..1 keeps the groom,
+    ``stiffness`` scales Young's modulus, ``substeps`` per frame. ``hair_friction``/``hair_volume``/
+    ``hair_squash`` are hair touching hair (H7a).
+    """
+
+    name: str
+    hold: float = 1.0
+    stiffness: float = 1.0
+    damping: float = 1.0
+    air: float = 1.0
+    wind: Vec3 = (0.0, 0.0, 0.0)
+    substeps: int = 8
+    hair_friction: float = 0.0
+    hair_volume: float = 0.0
+    hair_squash: float = 0.25
+    groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
+    solver: str = "hair"
+
+
+@dataclass
 class Character:
     """An anatomical character (packages/splatchar): bones, muscles, fat and sliding skin, simulated by the
     character solver as it moves through ``keys``.
@@ -600,6 +628,7 @@ class Scene:
     gas_domains: list[GasDomain] = field(default_factory=list)
     gas_sources: list[GasSource] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
+    hair: list[HairObject] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
     joints: list[Joint] = field(default_factory=list)
     # Coupling rules: {"source": solver, "target": solver, "mode": "one_way" | "lagged" | "strong"}
@@ -628,6 +657,7 @@ class Scene:
             GasDomain: self.gas_domains,
             GasSource: self.gas_sources,
             Character: self.characters,
+            HairObject: self.hair,
         }
 
     def objects(self) -> list:
@@ -696,6 +726,7 @@ class Scene:
             gas_domains=[GasDomain(**fix(x)) for x in data.get("gas_domains", [])],
             gas_sources=[GasSource(**fix(x)) for x in data.get("gas_sources", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
+            hair=[HairObject(**fix(x)) for x in data.get("hair", [])],
             attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],
             coupling=list(data.get("coupling", [])),
             markers=[dict(m) for m in data.get("markers", [])],

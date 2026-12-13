@@ -17,7 +17,7 @@ from typing import Any
 
 from . import params as P
 
-SOLVERS = ("rigid", "fluid", "cloth", "anim", "gas", "character", "metal")
+SOLVERS = ("rigid", "fluid", "cloth", "anim", "gas", "character", "metal", "hair")
 CHARACTER_TIERS = ("hero", "background", "crowd", "far")  # splatchar FleshSettings.preset levels
 CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
@@ -177,7 +177,7 @@ def validate_scene(scene, known: set | None = None) -> None:
     for kind, objs in (("garment", scene.garments), ("strap", scene.straps), ("hardware", scene.hardware),
                        ("animated_box", scene.animated_boxes),
                        ("mesh_collider", getattr(scene, "mesh_colliders", [])),
-                       ("character", getattr(scene, "characters", []))):
+                       ("character", getattr(scene, "characters", [])), ("hair", getattr(scene, "hair", []))):
         for o in objs:
             check_name(o.name)
             if o.name in seen:

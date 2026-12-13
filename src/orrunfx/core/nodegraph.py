@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ..scene.scene import Breakable, FluidBlock, GasDomain, GasSource, RigidBox, Scene, Tank
+from ..scene.scene import Breakable, FluidBlock, GasDomain, GasSource, HairObject, RigidBox, Scene, Tank
 from . import animation as A
 from . import params as P
 from .geometry import GeometryError
@@ -44,7 +44,7 @@ COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",), "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash")}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
-SOLVER_KINDS = ("rigid", "fluid", "gas")
+SOLVER_KINDS = ("rigid", "fluid", "gas", "hair")
 
 
 class GraphError(ValueError):
@@ -69,9 +69,10 @@ class Bundle:
     breakables: tuple[Breakable, ...] = ()  # solids that break (destruction); rigid solver
     gas_domains: tuple[GasDomain, ...] = ()
     gas_sources: tuple[GasSource, ...] = ()
+    hair: tuple[HairObject, ...] = ()  # simulated grooms (hair solver)
 
     def objects(self) -> tuple:
-        return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources)
+        return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources, *self.hair)
 
     def map(self, box: Callable | None = None, fluid: Callable | None = None, tank: Callable | None = None,
             breakable: Callable | None = None, domain: Callable | None = None,
@@ -84,6 +85,7 @@ class Bundle:
             tuple(breakable(b) for b in self.breakables) if breakable else self.breakables,
             tuple(domain(d) for d in self.gas_domains) if domain else self.gas_domains,
             tuple(source(g) for g in self.gas_sources) if source else self.gas_sources,
+            self.hair,
         )
 
     @staticmethod
@@ -92,7 +94,7 @@ class Bundle:
         for b in bundles:
             out = Bundle(out.rigid_boxes + b.rigid_boxes, out.fluids + b.fluids, out.tanks + b.tanks,
                          out.makers + b.makers, out.breakables + b.breakables, out.gas_domains + b.gas_domains,
-                         out.gas_sources + b.gas_sources)
+                         out.gas_sources + b.gas_sources, out.hair + b.hair)
         return out
 
 
@@ -544,6 +546,9 @@ node("fluid_solver", "Fluid Solver", "solver", "filter", inputs=_SOLVER_IN, outp
 node("gas_solver", "Gas Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="gas",
      help="Simulates smoke and fire: one gas domain and the gas sources wired into it. Couple a rigid solver "
           "into it so bodies push the smoke (one_way) and the smoke pushes back (lagged).")(_solver("gas"))
+node("hair_solver", "Hair Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="hair",
+     help="Simulates the Hair Objects wired into it on the shot's clock. Couple a gas solver into it with a "
+          "field wire and smoke, blasts and wind blow the hair.")(_solver("hair"))
 
 
 @node("output", "Output", "output", "output", inputs=[Socket("solvers", "solver", multi=True)])
@@ -565,6 +570,7 @@ class Cooked:
     breakables: list[Breakable] = field(default_factory=list)
     gas_domains: list[GasDomain] = field(default_factory=list)
     gas_sources: list[GasSource] = field(default_factory=list)
+    hair: list[HairObject] = field(default_factory=list)
     coupling: list[dict[str, str]] = field(default_factory=list)
     makers: dict[str, str] = field(default_factory=dict)  # object name -> node that made it
     cooked: list[str] = field(default_factory=list)  # nodes that ran this time
@@ -577,6 +583,7 @@ class Cooked:
         scene.fluids = list(self.fluids)
         scene.gas_domains = list(self.gas_domains)
         scene.gas_sources = list(self.gas_sources)
+        scene.hair = list(self.hair)
         # modeled solids from files live in the scene itself until meshes travel on the graph's wires
         mine = {b.name for b in self.breakables}
         scene.breakables = list(self.breakables) + [b for b in scene.breakables
@@ -1175,7 +1182,7 @@ class Graph:
         for kind, s in by_kind.items():
             b: Bundle = s["bundle"]
             groups = {"rigid": (*b.rigid_boxes, *b.breakables), "fluid": b.fluids,
-                      "gas": (*b.gas_domains, *b.gas_sources)}
+                      "gas": (*b.gas_domains, *b.gas_sources), "hair": b.hair}
             mine = groups[kind]
             other = [o for k, objs in groups.items() if k != kind for o in objs]
             if other:
@@ -1197,9 +1204,11 @@ class Graph:
                     res.gas_sources.append(o)
                 elif isinstance(o, Breakable):
                     res.breakables.append(o)
+                elif isinstance(o, HairObject):
+                    res.hair.append(o)
                 else:
                     (res.rigid_boxes if kind == "rigid" else res.fluids).append(o)
-            for t in (b.tanks if kind != "gas" else ()):  # the gas has no tank (its domain is its box)
+            for t in (b.tanks if kind not in ("gas", "hair") else ()):  # the gas has no tank (its domain is its box)
                 if t not in tanks:
                     tanks.append(t)
         if len(tanks) > 1:
