@@ -78,6 +78,10 @@ def settle(app, w, timeout=600):
     while w.busy or w.pending:
         if time.time() >= end:
             activity = [w.log.item(i).text() for i in range(max(0, w.log.count() - 15), w.log.count())]
+            import faulthandler
+            import sys
+
+            faulthandler.dump_traceback(file=sys.stderr, all_threads=True)  # where the worker thread is stuck
             pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered; "
                         f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
         app.processEvents()
