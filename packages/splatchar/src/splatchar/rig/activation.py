@@ -47,6 +47,8 @@ ITERS = 300
 RESERVE = 5.0  # a joint holds this many times what hangs below it, held straight out (a shoulder
 # flexes with about 55 N m, five times a straight arm's weight)
 REACH = 0.9  # share of a joint's full strength the split may ask for
+MAIN_SHARE = 0.5  # the strength floor raises a muscle for a DOF where its lever is this share of its best
+FLOOR_MAX = 50.0  # the strength floor never makes a muscle more than this many times stronger
 
 
 @dataclass
@@ -81,7 +83,7 @@ class Frames:
 class Activation:
     """Activations of every muscle of ``ch`` from its motion."""
 
-    def __init__(self, ch, mass: float | None = None, specific_tension: float = SPECIFIC_TENSION):
+    def __init__(self, ch, mass: float | None = None, specific_tension: float = SPECIFIC_TENSION, wrap: bool = True):
         from .limits import JointLimits
 
         self.ch = ch
@@ -92,13 +94,20 @@ class Activation:
         mus = list(ch.muscles)
         self.names = [m.name for m in mus]
         self.M = len(mus)
-        self.paths = lim._paths_from(
-            [
-                (m.name, [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)])
-                for m in mus
-            ]
-        )
-        L0 = lim._lengths(self.paths, np.zeros((1, self.D)))[0] if mus else np.zeros(0)
+        items = [
+            (m.name, [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)]) for m in mus
+        ]
+        if wrap and mus:
+            # paths slide over the joints they cross instead of cutting through them (wrap.py)
+            from .wrap import wrapped_paths
+
+            self.paths, self.wraps = wrapped_paths(lim, items, ch)
+        else:
+            self.paths, self.wraps = lim._paths_from(items), None
+        L0 = self._lengths(np.zeros((1, self.D)))[0] if mus else np.zeros(0)
+        # no lever arm is longer than the farthest path point from the joint: a bound that keeps a
+        # path that jumps somewhere (an atlas path folding over itself) from reading as a huge lever
+        self._arm_max = self._arm_bounds() if mus else np.zeros((self.D, 0))
         field_ = MuscleField(ch, include_bones=False) if mus else None
         vol = np.array([field_.rest_volume[m.name] for m in mus]) if mus else np.zeros(0)
         # the drawn belly's length (``fibre_fraction`` is a range-of-motion share only: short pennate
@@ -160,6 +169,9 @@ class Activation:
         # way to turn one joint, leaving its other joint to be cancelled by its antagonist
         dof_j = {int(j) for j in self.lim._dof_joint}
         one = np.array([len(set(self.paths.span[i]) & dof_j) == 1 for i in range(self.M)])
+        # and only for what they mainly do: a forearm flexor that barely pronates is not made
+        # strong enough to pronate the hand alone
+        main = np.abs(arms) >= MAIN_SHARE * np.abs(arms).max(0, keepdims=True)
         for k in range(self.D):
             j = int(self.lim._dof_joint[k])
             below = np.array([j in self.lim._anc[int(s)] for s in self.seg_j])
@@ -170,14 +182,31 @@ class Activation:
             for sign in (1.0, -1.0):
                 helps = sign * tq > 0
                 cap = float((sign * tq[helps]).sum())
-                raise_ = helps & one
+                raise_ = helps & one & main[k]
                 if raise_.any() and cap < hold:
                     own = float((sign * tq[raise_]).sum())
                     need = (hold - (cap - own)) / max(own, 1e-9)
-                    scale[raise_] = np.maximum(scale[raise_], need)
+                    # (a muscle with a tiny lever would otherwise be made absurdly strong)
+                    scale[raise_] = np.maximum(scale[raise_], min(need, FLOOR_MAX))
         return fmax * scale
 
     # ------------------------------------------------------------------ kinematics
+    def _lengths(self, Q: np.ndarray) -> np.ndarray:
+        if self.wraps is None:
+            return self.lim._lengths(self.paths, Q)
+        from .wrap import wrapped_lengths
+
+        return wrapped_lengths(self.lim, self.paths, self.wraps, Q)
+
+    def _arm_bounds(self) -> np.ndarray:
+        """(D, M) 1.2 x the farthest rest path point (or wrap radius) from each DOF's joint centre."""
+        P, lim = self.paths, self.lim
+        R0, t0 = lim.world(np.zeros((1, self.D)))
+        pts = np.einsum("ckab,ckb->cka", R0[0][P.joints], P.offsets[:, :, :3]) + t0[0][P.joints]
+        centre = t0[0][lim._dof_joint]  # (D, 3)
+        far = np.linalg.norm(pts[None] - centre[:, None, None], axis=-1).max(2)  # (D, M)
+        return 1.2 * far
+
     def _points(self, Q: np.ndarray, loads: list[Load]) -> np.ndarray:
         """(N, S + loads, 3) world positions of segment centres and load points."""
         R, t = self.lim.world(Q)
@@ -199,8 +228,9 @@ class Activation:
         X = self._points(Q, loads)
         dX = (X[0::2] - X[1::2]) / np.radians(2 * h)
         if self.M:
-            L = self.lim._lengths(self.paths, Q)
+            L = self._lengths(Q)
             arms = -(L[0::2] - L[1::2]) / np.radians(2 * h)
+            arms = np.clip(arms, -self._arm_max, self._arm_max)
         else:
             arms = np.zeros((self.D, 0))
         return dX, arms
