@@ -238,6 +238,7 @@ def skin(width: int = 128, height: int = 128, kind: str = "mesh", max_bounces: i
 
 
 SCENES = {"cornell": cornell, "furnace": furnace, "hybrid": hybrid, "chart": chart, "skin": skin}
+# town (N2b) is registered after its definition below
 
 
 def skin_slab(params, res: int = 8) -> Scene:
@@ -249,3 +250,33 @@ def skin_slab(params, res: int = 8) -> Scene:
     m = s.add_material(subsurface=1.0, subsurface_ior=1.0, subsurface_roughness=0.0, skin=params)
     s.add_mesh("slab", *box((-1, -1, -0.5), (1, 1, 0)), m)
     return s
+
+
+def town(width: int = 160, height: int = 96, lamps: int = 400, seed: int = 3, max_bounces: int = 4) -> Scene:
+    """N2b many-light scene: a night street of ``lamps`` small lamps of mixed power among boxes and
+    splat bushes, seen at a low angle. Each shading point is lit by a few nearby lamps out of hundreds,
+    which is what a light tree is for."""
+    rng = np.random.default_rng(seed)
+    s = Scene(camera=Camera(position=(0.0, -9.0, 2.2), target=(0.0, 4.0, 0.0), fov_deg=60, width=width,
+                            height=height), environment=(0.002, 0.002, 0.004), max_bounces=max_bounces)
+    ground = s.add_material(albedo=(0.45, 0.45, 0.42), name="ground")
+    wall = s.add_material(albedo=(0.7, 0.6, 0.5), name="wall")
+    s.add_mesh("ground", *quad((-12, -12, 0), (24, 0, 0), (0, 24, 0)), ground)
+    for i in range(30):
+        c = rng.uniform((-10, -6, 0), (10, 11, 0))
+        h = rng.uniform(0.5, 2.5)
+        s.add_mesh(f"house{i}", *box(c - (0.6, 0.6, 0), c + (0.6, 0.6, h)), wall)
+    for i in range(lamps):
+        c = rng.uniform((-11, -8, 0.2), (11, 11, 1.2))
+        power = rng.choice([4.0, 20.0, 80.0])
+        warm = (1.0, 0.75, 0.45) if rng.random() < 0.7 else (0.6, 0.8, 1.0)
+        m = s.add_material(emission=tuple(power * np.array(warm)), name=f"lamp{i}")
+        e = 0.06
+        s.add_mesh(f"lamp{i}", *quad(c - (e, e, 0), (2 * e, 0, 0), (0, 2 * e, 0)), m)
+    g = sphere_surfels((2.0, 0.0, 0.5), 0.5, 1500, (0.2, 0.5, 0.15))
+    g.object_names = ["bush"]
+    s.add_gaussians(g)
+    return s
+
+
+SCENES["town"] = town
