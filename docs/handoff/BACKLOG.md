@@ -73,11 +73,13 @@ cost or risk, P3 = polish.
 | B44 | P3 | USDA export is built point by point in Python, with the whole file in RAM. O(n²) hull pairs in rigid_newton. | ARCH-5/17 | core/cache.py:244 | no |
 | B45 | P3 | Judge harness: drive.sh didn't export its env (`\` before `AG=`), so the Warp cache wasn't shared. Fixed here and in the project-files copy. | lead | judges-harness/drive.sh:15 | yes |
 
-## Needs the owner (not done by agents)
-- B3: a GitHub Environment `gpu` limited to main for the three secrets. **Declined by the owner (2026-12-13):
-  they trust everyone with push access.** Don't raise it again; B3 stays closed unless the owner reopens it.
-- B2: the Settings > Actions option "Require approval for all outside collaborators" on fork PR workflows.
-- SEC-9: the PC runners run as the owner's own Windows account; a separate local user is the owner's call.
+## Owner decisions
+**Declined by the owner (2026-12-13), and not to be raised again:** the owner trusts their collaborators and
+won't make these repo-setting changes:
+- B3: putting the runner, RunPod and Anthropic secrets in a GitHub Environment limited to main.
+- Settings > Actions: requiring approval for workflows from outside collaborators. The pod job guard from
+  phase 1 covers the code side.
+- SEC-9: the PC runners keep running as the owner's own Windows account.
 
 ## Opportunities (Sola's gasp picks, not scheduled)
 1. A timeline heat-strip showing per-frame sim cost, collisions and tears, with click-to-jump.
