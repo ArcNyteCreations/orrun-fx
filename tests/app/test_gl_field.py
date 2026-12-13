@@ -121,12 +121,12 @@ def _mask(img, bg) -> np.ndarray:
     return np.abs(_rgb(img) - bg).sum(axis=2) > 25
 
 
-@pytest.mark.parametrize("make,node", [(engine, "cut"), (drawn_engine, "panel")])
+@pytest.mark.parametrize("make,node", [(engine, "cut"), (drawn_engine, "panel"), ("melted", "melt")])
 def test_the_traced_field_covers_the_same_pixels_as_its_mesh(gl_app, make, node):
     from orrunfx.app.main_window import MainWindow
 
-    e = make()
-    w = MainWindow(engine=e, end_frame=24)
+    e = melted_engine() if make == "melted" else make()
+    w = MainWindow(engine=e, end_frame=96)
     w.resize(1000, 700)
     w.show()
     try:
@@ -136,6 +136,8 @@ def test_the_traced_field_covers_the_same_pixels_as_its_mesh(gl_app, make, node)
         v.camera.frame(np.array([-0.7, -0.5, 0.2]), np.array([0.7, 0.5, 0.8]))
         gl_app.processEvents()
         bg = _rgb(v.grabFramebuffer())
+        if make == "melted":
+            w.slider.setValue(96)  # the torch has cut a notch into the top edge by now
         w.toggle_flag(node, "display")
         end = time.time() + 60
         while w.viewport.overlay_field is None:
@@ -150,8 +152,33 @@ def test_the_traced_field_covers_the_same_pixels_as_its_mesh(gl_app, make, node)
         v.overlay_display.edges = v.overlay_display.edges[:0]  # faces only: the wires are darker than the backdrop
         gl_app.processEvents()
         meshed = _mask(v.grabFramebuffer(), bg)
-        assert traced.sum() > 0.05 * traced.size
+        assert traced.sum() > 0.02 * traced.size
         iou = (traced & meshed).sum() / (traced | meshed).sum()
         assert iou > 0.95, iou  # the preview mesh is 64 cells: only its edges differ from the exact surface
     finally:
         w.close()
+
+
+def melted_engine() -> Engine:
+    """A bar with a torch pit (Field Melt: the thin band kind)."""
+    import json
+
+    e = Engine()
+    e.create_node("field_box", "bar", {"size": [0.6, 0.2, 0.2], "center": [0, 0, 0.5]})
+    e.create_node("field_melt", "melt", {"heat": json.dumps([{"at": [0.05, 0.09, 1.2], "direction": [0, 0, -1],
+                                                              "power": 20000.0, "radius": 0.02, "end": 4.0}]),
+                                         "cell": 0.005})
+    e.connect("bar", "field", "melt", "field")
+    return e
+
+
+def test_melted_parts_trace_their_band_on_the_gpu():
+    e = melted_engine()
+    f = e.field("melt", 96)
+    live = GF.live_field("melt", f)
+    assert live is not None and live.band is not None and live.band["atlas"].size > 0
+    p = np.random.default_rng(3).uniform(live.lo, live.hi, (600, 3))
+    p[:300] = np.random.default_rng(4).uniform([-0.05, 0.04, 0.5], [0.15, 0.14, 0.62], (300, 3))  # in the notch
+    r = f.recipe()
+    d = np.concatenate([r.distance(p[i:i + 200]) for i in range(0, len(p), 200)])
+    np.testing.assert_allclose(GF.interpret(live.table, p, live.band), d, atol=1e-5)

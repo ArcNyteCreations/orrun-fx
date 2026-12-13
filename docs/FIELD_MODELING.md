@@ -171,9 +171,10 @@ calibration: a 20 m/s jet cuts sandstone at about a millimetre a second, granite
 outputs the worn field plus sediment grains of the same mass; command `field_jet`. Only vertices within reach of
 the deepest front so far are touched, so a deep pit keeps a thin band. Measured: a jet swept diagonally across
 sandstone cuts a groove centred on its path (within 4 mm) and nothing past its ends; grains weigh what the stone
-lost (within 5% on a 1 mm count); sandstone wears over 20 times faster than granite. Still to come: drops into
-the fluid solver (it needs a particle emitter), gas-solver heat as a source, acid, the band on the GPU trace (it
-shows the mesh for now).
+lost (within 5% on a 1 mm count); sandstone wears over 20 times faster than granite. The live view traces the band
+too: its tiles go to the GPU as two 3D textures (an index box of tile slots and an atlas of 8 x 8 x 8 tiles) and
+the shader samples them trilinearly (one band per traced field). Still to come: drops into the fluid solver (it
+needs a particle emitter), gas-solver heat as a source, acid.
 
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
