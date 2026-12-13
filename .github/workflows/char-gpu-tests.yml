@@ -11,11 +11,11 @@ name: char-gpu-tests
 on:
   push:
     # only character files (docs live in docs/characters, so docs-only changes skip this)
-    paths: ["packages/splatchar/**", "!packages/splatchar/**/*.md", ".github/workflows/char-gpu-tests.yml", "src/orrunfx/cloud/runpod.py"]
+    paths: ["packages/splatchar/**", "!packages/splatchar/**/*.md", ".github/workflows/char-gpu-tests.yml", "src/orrunfx/cloud/runpod.py", "src/orrunfx/app/drag_bench.py", "src/orrunfx/app/gl_body.py", "src/orrunfx/core/liveflesh.py"]
     branches: [main]
   pull_request:
     # only character files (docs live in docs/characters, so docs-only changes skip this)
-    paths: ["packages/splatchar/**", "!packages/splatchar/**/*.md", ".github/workflows/char-gpu-tests.yml", "src/orrunfx/cloud/runpod.py"]
+    paths: ["packages/splatchar/**", "!packages/splatchar/**/*.md", ".github/workflows/char-gpu-tests.yml", "src/orrunfx/cloud/runpod.py", "src/orrunfx/app/drag_bench.py", "src/orrunfx/app/gl_body.py", "src/orrunfx/core/liveflesh.py"]
     types: [labeled, synchronize, opened, reopened]
   workflow_dispatch:
     inputs:
@@ -155,6 +155,15 @@ jobs:
       - name: Test suite
         run: |
           "$VPY" -m pytest -q
+      - name: A7 drag gate end to end (IK, reach, live flesh process, body draw on the GPU's OpenGL)
+        if: always()
+        timeout-minutes: 20
+        working-directory: .
+        run: |
+          # the app side of the gate: orrun-fx itself (its live flesh process and viewport buffers), drawn through
+          # the NVIDIA EGL driver with no display; the numbers show as notices on the run page
+          "$VPY" -m pip install -q -e .
+          PYOPENGL_PLATFORM=egl "$VPY" -m orrunfx.app.drag_bench --device cuda:0 --json drag_bench.json
       - name: Fat and skin tuning (phase 3)
         if: always()
         run: |
@@ -166,7 +175,9 @@ jobs:
         if: always()
         with:
           name: flesh-tuning
-          path: packages/splatchar/flesh_tuning.json
+          path: |
+            packages/splatchar/flesh_tuning.json
+            drag_bench.json
           if-no-files-found: ignore
 
   cleanup:

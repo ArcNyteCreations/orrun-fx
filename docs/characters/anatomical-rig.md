@@ -683,8 +683,16 @@ the solve reuses each step's goal errors. The flesh's Python share lost the per-
 `Skeleton`) and the 700 muscle states (built only when read). CPU, full human: IK 7.1 -> 3.4 ms, reach 1.8 ->
 0.4 ms, flesh 45 -> 42 ms. Compiled code was not needed: the cost was repeated work, not slow maths.
 
-Still open: drawing time of the posed body during a drag on a real GPU (the 16 ms gate counts the draw too),
-breakdown and hold marks, selection sets, tangent handles and an Euler filter in Curves.
+**The whole mouse move** (`orrunfx.app.drag_bench`, run on the 4090 pod by `char-gpu-tests.yml`, numbers as
+notices on the run page): IK and reach on the UI thread, one pose round trip to the live flesh process (pipe
+included) and the posed skin drawn with the viewport's own buffers and mesh shader into a 1920 x 1080, 4x
+multisampled target through the NVIDIA EGL driver (no display), finished on the GPU. The crowd-tier skin is small
+(2,461 points, 4,918 triangles on the human), so the draw is the normals and the upload, not the pixels. Each
+body now keeps its own GPU buffers (`app/gl_body.py`): a paint that draws the same pose again (orbit, highlight,
+Lit's shadow pass, Compare) uploads nothing, where every paint used to upload every body. CPU here: IK 5.6, reach
+0.4, flesh 43 (in process 42, so the pipe costs about 1 ms), draw on software GL 14 ms (not representative).
+
+Still open: breakdown and hold marks, selection sets, tangent handles and an Euler filter in Curves.
 
 Gate A7:
 
