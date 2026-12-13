@@ -146,8 +146,15 @@ def validate_scene(scene, known: set | None = None) -> None:
                     if o.temperature < melt:
                         raise ValueError(f"fluid {o.name!r} starts at {o.temperature:g} K, below {o.material}'s "
                                          f"melting point ({melt:g} K): it would be solid, not liquid")
+                rows = getattr(o, "emit", ())
+                if not isinstance(rows, (list, tuple)) or not all(
+                        isinstance(r, (list, tuple)) and len(r) == 5
+                        and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in r)
+                        and r[0] >= 0 and r[4] >= 0 for r in rows):  # fmt: skip
+                    raise ValueError(f"fluid {o.name!r}: emit is a list of rows [time s, x, y, z, mass kg], finite "
+                                     "numbers, time and mass 0 or more")  # fmt: skip
                 # poured liquid: about its mass over one particle's (a particle holds ~ density x spacing^3)
-                poured = sum(r[4] for r in getattr(o, "emit", ())) / (o.density * o.spacing ** 3)
+                poured = sum(r[4] for r in rows) / (o.density * o.spacing ** 3)
                 n = particle_estimate(o) + math.ceil(poured)
                 if n > MAX_PARTICLES:
                     raise ValueError(f"fluid {o.name!r} would have ~{n:,} particles; the limit is {MAX_PARTICLES:,}"

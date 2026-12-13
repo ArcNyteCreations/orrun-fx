@@ -100,6 +100,12 @@ def test_hand_edited_json(data):
     b'{"coupling": [{"source": "rigid", "target": "rigid", "mode": "lagged"}]}',
     b'{"markers": [{"frame": -1, "name": "", "note": ""}]}',
     b'{"node_layout": {"output": [1e999, 0]}}',
+    # poured liquid rows (time, x, y, z, mass) edited by hand (hypothesis found these on Windows CI)
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "emit": {"4": 1}}]}',
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "emit": [[0, 0, 0]]}]}',
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "emit": [null]}]}',
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "emit": [[0, 0, 0, 0, NaN]]}]}',
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "emit": [[0, 0, 0, 0, "x"]]}]}',
 ])  # fmt: skip
 def test_hostile_files(raw):
     _load_bytes(raw)
