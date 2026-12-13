@@ -2804,7 +2804,7 @@ class MainWindow(QMainWindow):
             if g.get("mesh"):
                 c["triangles"] = len(g["mesh"]["triangles"])
             if g.get("surfels"):
-                c["surfels"] = len(g["surfels"]["centres"])
+                c["surfels"] = len(g["surfels"])
         return out
 
     def set_final_output(self, name: str, output: str) -> None:

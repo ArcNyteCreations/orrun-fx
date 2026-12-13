@@ -187,6 +187,79 @@ class SplatStore:
                         u["kind"], chunk=chunk)
 
 
+def from_surfels(centres, normals, radii, albedo, opacity=None, positions: str = "f32", chunk: int = CHUNK) -> SplatStore:
+    """Round discs (surfels) given by centre, unit normal and radius (one sigma; (n,) or (n, 2) axes): a store
+    whose splats' local z is each normal. For producers that have normals rather than rotations."""
+    n = np.asarray(normals, np.float64).reshape(-1, 3)
+    n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
+    q = np.concatenate([1.0 + n[:, 2:3], -n[:, 1:2], n[:, 0:1], np.zeros((len(n), 1))], axis=1)  # +z -> n
+    q[q[:, 0] < 1e-9] = (0.0, 1.0, 0.0, 0.0)  # n = -z: half a turn about x
+    r = np.asarray(radii, np.float32).reshape(len(n), -1)
+    scale = np.zeros((len(n), 3), np.float32)
+    scale[:, :2] = r if r.shape[1] == 2 else r[:, :1]
+    op = np.ones(len(n), np.float32) if opacity is None else opacity
+    return SplatStore.pack(centres, scale, q, albedo, op, positions=positions, chunk=chunk)
+
+
+# -- plain arrays: the frame cache and the store file ----------------------------------------------------------
+FORMAT = "orrunfx.splats/1"
+_BLOCKS = ("surface", "hair")
+
+
+def to_arrays(store: SplatStore) -> dict[str, np.ndarray]:
+    """The store as named plain arrays (records as (n, 20) uint8), for the frame cache and ``save``.
+    The order map is a conversion aid and is left out, so a store read back draws in stored order."""
+    out: dict[str, np.ndarray] = {"chunk": np.array([store.blocks()[0].chunk if store.blocks() else CHUNK], np.int64)}
+    for name in _BLOCKS:
+        b = getattr(store, name)
+        if b is None:
+            continue
+        out[f"{name}.records"] = b.records.view(np.uint8).reshape(len(b), RECORD_BYTES)
+        for k in ("positions", "q", "lo", "hi", "hair"):
+            v = getattr(b, k)
+            if v is not None:
+                out[f"{name}.{k}"] = v
+    return out
+
+
+def from_arrays(arrays: dict) -> SplatStore:
+    """``to_arrays`` back (also reads what the frame cache or ``load`` gives)."""
+    chunk = int(np.asarray(arrays.get("chunk", [CHUNK])).ravel()[0])
+    blocks = {}
+    for name in _BLOCKS:
+        rec = arrays.get(f"{name}.records")
+        if rec is None:
+            blocks[name] = None
+            continue
+        rec = np.ascontiguousarray(rec, np.uint8).reshape(-1, RECORD_BYTES).view(native.SPLAT_RECORD).reshape(-1)
+        kw = {k: np.asarray(arrays[f"{name}.{k}"]) for k in ("positions", "q", "lo", "hi", "hair") if f"{name}.{k}" in arrays}
+        b = SplatBlock(rec, chunk, **kw)
+        if (b.positions is None) == (b.q is None) or (b.q is not None and (b.lo is None or b.hi is None)):
+            raise ValueError(f"{name} block needs float32 positions, or q with chunk boxes lo and hi")
+        n = len(rec)
+        if len(b.positions if b.positions is not None else b.q) != n:
+            raise ValueError(f"{name} block: positions and records differ in length")
+        if b.q is not None and not len(b.lo) == len(b.hi) == -(-n // chunk):
+            raise ValueError(f"{name} block: {n} rows in chunks of {chunk} need {-(-n // chunk)} chunk boxes")
+        if b.hair is not None and len(b.hair) != n:
+            raise ValueError(f"{name} block: hair parameters and records differ in length")
+        blocks[name] = b
+    return SplatStore(blocks["surface"], blocks["hair"])
+
+
+def save(store: SplatStore, path) -> None:
+    """Write the store as an uncompressed .npz (format "orrunfx.splats/1"): what Orrun Render's
+    ``orrunrender.splatfile`` reads, without importing Orrun FX."""
+    np.savez(path, format=np.array(FORMAT), **to_arrays(store))
+
+
+def load(path) -> SplatStore:
+    with np.load(path, allow_pickle=False) as z:
+        if "format" not in z.files or str(z["format"]) != FORMAT:
+            raise ValueError(f"{path}: not a splat store (format {FORMAT})")
+        return from_arrays({k: z[k] for k in z.files if k != "format"})
+
+
 def from_splatset(splats, rest_points, posed_points=None, material=None, shell=None, kind=None, hair=None,
                   positions: str = "f32", chunk: int = CHUNK) -> SplatStore:
     """Pack a splatchar SplatSet posed on ``posed_points`` (rest pose when None). The SplatSet is not changed:

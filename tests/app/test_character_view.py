@@ -21,6 +21,7 @@ from orrunfx.app.theme import TOKENS  # noqa: E402
 from orrunfx.app.viewport import Viewport  # noqa: E402
 from orrunfx.app.worker import Snapshot  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.core.splatstore import from_surfels  # noqa: E402
 
 DATA = Path(__file__).parents[1] / "data" / "insideout"
 
@@ -48,8 +49,8 @@ def surfels(n=200):
     rng = np.random.default_rng(1)
     c = rng.normal(size=(n, 3)).astype(np.float32)
     nrm = c / np.linalg.norm(c, axis=1, keepdims=True)
-    return {"centres": nrm * 0.2 + np.array([0, 0, 1.2], np.float32), "normals": nrm,
-            "radii": np.full(n, 0.02, np.float32), "albedo": np.tile(np.float32([0.8, 0.5, 0.4]), (n, 1))}
+    return from_surfels(nrm * 0.2 + np.array([0, 0, 1.2], np.float32), nrm, np.full(n, 0.02, np.float32),
+                        np.tile(np.float32([0.8, 0.5, 0.4]), (n, 1)))
 
 
 def test_faces_triangulate_and_normals_face_out():
@@ -91,14 +92,14 @@ def test_gather_takes_core_characters_from_their_solver():
         def skin_faces(self, name):
             return [3] * len(tris), tris.ravel()
 
-        def surfels(self, name):
+        def splat_store(self, name):
             return sf
 
     engine = SimpleNamespace(scene=SimpleNamespace(characters=[SimpleNamespace(name="Kestrel")], mesh_colliders=[]),
                              sim=SimpleNamespace(time=0.5, solvers={"character": Solver()}))
     g = CV.gather(engine)["Kestrel"]
     assert g["source"] == "core" and g["mesh"]["triangles"].tolist() == tris.tolist()
-    assert len(g["surfels"]["centres"]) == 200
+    assert len(g["surfels"]) == 200
     broken = SimpleNamespace(skin=lambda n: 1 / 0, skin_faces=lambda n: None)  # never takes the viewport down
     engine.sim.solvers["character"] = broken
     assert CV.gather(engine)["Kestrel"] == {"mesh": None, "surfels": None, "source": "core"}

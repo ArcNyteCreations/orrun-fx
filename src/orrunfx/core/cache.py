@@ -25,6 +25,7 @@ class CacheRecorder:
         fills or fails: the frames committed before that stay readable."""
         self.fps = 24.0
         self.error: str | None = None
+        self.splat_errors: dict[str, str] = {}  # character -> why its splats were left out of a frame
         self.faces: dict = {}  # character name -> (face_counts, face_indices) or None
         self.path = Path(path) if path is not None else None
         self._writer = None
@@ -99,6 +100,18 @@ class CacheRecorder:
             ch = sim.solvers["character"]
             f["skins"] = {r.obj.name: ch.skin_mesh(r.obj.name)[0].astype(np.float32) for r in ch.runs}
             self.faces = {r.obj.name: ch.skin_faces(r.obj.name) for r in ch.runs}
+            if hasattr(ch, "splat_store"):  # the posed splats, compact (32 bytes a splat), for the renderer
+                stores = {}
+                for r in ch.runs:
+                    try:
+                        st = ch.splat_store(r.obj.name)
+                    except (ValueError, FloatingPointError) as e:  # a splat that won't pose never stops a recording
+                        self.splat_errors[r.obj.name] = f"frame {sim.frame}: {e}"
+                        continue
+                    if st is not None:
+                        stores[r.obj.name] = st
+                if stores:
+                    f["splats"] = stores
         if "metal" in sim.solvers:
             m = sim.solvers["metal"]
             f["sheets"] = {sh.name: m.positions(sh.name).astype(np.float32) for sh in m.sheets}
@@ -629,6 +642,11 @@ def _flatten(f: dict) -> dict[str, np.ndarray]:
             continue
         if k == "debris":
             out["debris/x"], out["debris/r"] = v
+        elif k == "splats":  # name -> SplatStore: its plain arrays (core/splatstore.py to_arrays)
+            from .splatstore import to_arrays
+
+            for n, store in v.items():
+                out.update({f"splats/{n}/{key}": a for key, a in to_arrays(store).items()})
         elif k in _GROUPS:
             out.update({f"{k}/{n}": a for n, a in v.items()})
             out[f"{k}/"] = np.zeros(0, np.uint8)  # keeps an empty group (no objects) as present
@@ -641,7 +659,7 @@ def _unflatten(frame: int, arrays: dict[str, np.ndarray]) -> dict:
     f: dict = {"frame": frame}
     for name, a in arrays.items():
         head, _, rest = name.partition("/")
-        if head == "debris":
+        if head in ("debris", "splats"):
             continue
         if head in _GROUPS:
             group = f.setdefault(head, {})
@@ -651,7 +669,30 @@ def _unflatten(frame: int, arrays: dict[str, np.ndarray]) -> dict:
             f[name] = a
     if "debris/x" in arrays:
         f["debris"] = (arrays["debris/x"], arrays["debris/r"])
+    splats: dict[str, dict] = {}
+    for name, a in arrays.items():
+        if name.startswith("splats/"):
+            n, _, key = name[len("splats/"):].rpartition("/")
+            splats.setdefault(n, {})[key] = a
+    if splats:
+        from .splatstore import from_arrays
+
+        f["splats"] = {n: from_arrays(d) for n, d in splats.items()}
     return f
+
+
+def read_splats(path, frame: int, name: str):
+    """One character's posed splats at ``frame`` of a frame cache file, as a SplatStore (None when that frame
+    has none): what a renderer reads, without the character core or the sim."""
+    from .framecache import open_reader
+    from .splatstore import from_arrays
+
+    r = open_reader(path)
+    if frame not in r.frames():
+        return None
+    head = f"splats/{name}/"
+    arrays = {n[len(head):]: r.read_array(frame, n) for n in r.names(frame) if n.startswith(head)}
+    return from_arrays(arrays) if arrays else None
 
 
 def _flatten_statics(faces: dict, sheet_faces: dict, cloth_faces: dict) -> dict[str, np.ndarray]:
@@ -710,7 +751,9 @@ class _DiskFrames:
         if isinstance(i, slice):
             return [self[k] for k in range(*i.indices(len(self)))]
         f = self._ids[i]
-        return _unflatten(f, {n: self._r.read_array(f, n) for n in self._r.names(f) if not n.startswith("ckpt/")})
+        # splats are left out: USD export reads every frame several times and never draws them (read_splats does)
+        return _unflatten(f, {n: self._r.read_array(f, n) for n in self._r.names(f)
+                              if not n.startswith(("ckpt/", "splats/"))})
 
     def __iter__(self):
         for k in range(len(self)):
