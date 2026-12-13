@@ -24,6 +24,9 @@ Operations:
             cheap; dents push the surface in along (dx, dy, dz) by depth with a small raised lip; marks
             (scorch, soot) change no shape and are read with ``marks()``
 
+    band {child, band: store id, reach}: a free-form correction in thin sparse tiles (``band.BandStore``, melting,
+            erosion, growth) added to the child's distance; reach is the most it moves the surface (bounds)
+
 Evaluating returns the distance and, per point, the index of the shape that owns the
 surface there, which is how "click the result" finds the cage or cutter behind a pixel.
 """
@@ -56,7 +59,7 @@ SHAPES = {
     "lattice",
 }
 BOOLEANS = {"union", "intersect", "subtract"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage"}
+MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band"}
 MAX_INSTANCES = 100_000
 MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
 DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
@@ -342,6 +345,12 @@ class Recipe:
         child = n["child"]
         if kind == "damage":
             return self._damage(n, p, ids, track)
+        if kind == "band":
+            from . import band as B
+
+            cur = list(self._eval(child, p, ids, track))
+            cur[0] = cur[0] + B.get(n["band"]).sample(p)
+            return tuple(cur)
         if kind in ("shell", "offset", "displace"):
             cur = list(self._eval(child, p, ids, track))
             if kind == "shell":
@@ -732,6 +741,10 @@ class Recipe:
                 L = max(L, 1.25)
             elif k == "displace":
                 L = max(L, 1.0 + 2 * np.pi * 2 * abs(float(n["amplitude"])) / float(n["scale"]))
+            elif k == "band":
+                from . import band as B
+
+                L = max(L, 1.0 + B.get(n["band"]).slope())
         warp = max(
             (
                 _dent_lipschitz(np.asarray(n["dents"], np.float64))
@@ -829,6 +842,9 @@ class Recipe:
         if k == "displace":
             a = abs(float(n["amplitude"]))
             return lo - a, hi + a
+        if k == "band":  # a correction can move the surface out by at most its reach
+            a = max(float(n.get("reach", 0.0)), 0.0)
+            return lo - a, hi + a
         if k == "damage":
             # cuts only take away; a dent's lip can rise by DENT_LIP of its depth (and a thin wall dented
             # through bulges out the far side by the depth)
@@ -882,7 +898,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "mirror": ["child"], "array": ["child", "count", "step"], "radial": ["child", "count"],
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
-        "damage": ["child"],
+        "damage": ["child"], "band": ["child", "band"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:

@@ -26,7 +26,10 @@ STACK = 32
 vecS = wp.types.vector(length=STACK, dtype=wp.float32)
 vecP = wp.types.vector(length=8, dtype=wp.float32)
 
-OP_SHAPE, OP_BOOL, OP_SHELL, OP_OFFSET, OP_XPUSH, OP_XPOP, OP_MIRROR, OP_PSTART, OP_SEG, OP_PEND = range(10)
+OP_SHAPE, OP_BOOL, OP_SHELL, OP_OFFSET, OP_XPUSH, OP_XPOP, OP_MIRROR, OP_PSTART, OP_SEG, OP_PEND, OP_BAND = range(11)
+# OP_BAND (a thin-band correction, band.BandStore) adds the store's trilinear sample to the top value. Only
+# programs compiled with ``bands`` (the viewport's GLSL trace, which samples the tiles from textures) use it;
+# the Warp kernels here do not, so for them a band stays on the CPU.
 # A 2D profile is spelled out edge by edge, so no vertex buffer is needed: PSTART pushes (squared distance, sign),
 # each SEG folds one polygon edge into them (b = 1: revolve, the 2D point is (|xy|, z)), PEND turns them into
 # the signed distance (extruded along z by depth p0 with rounding p1, or as is for a revolve).
@@ -78,10 +81,13 @@ def _xform(t: dict | None):
     return R, np.asarray(t.get("translate", (0, 0, 0)), np.float64), float(t.get("scale", 1.0))
 
 
-def compile_recipe(r: Recipe) -> Program:
+def compile_recipe(r: Recipe, bands: list | None = None) -> Program:
+    """The recipe as a flat program. ``bands``: a list to collect band store ids into (OP_BAND's a = its index
+    there); left out, a band raises NotImplementedError."""
     if r.root is None:
         raise ValueError("empty model")
     prog = Program()
+    prog.bands = bands
     _compile(r, r.root, prog)
     if prog.max_depth > STACK or prog.max_xdepth > 8:
         raise NotImplementedError(
@@ -110,6 +116,16 @@ def _compile(r: Recipe, nid: str, prog: Program) -> None:
     x = _xform(n.get("transform"))
     if x:
         prog.emit(OP_XPUSH, 0, 0, (), x[0], x[1], x[2], xpush=1)
+    if k == "band":
+        if getattr(prog, "bands", None) is None:
+            raise NotImplementedError("band is not on the Warp GPU path")
+        _compile(r, n["child"], prog)
+        if n["band"] not in prog.bands:
+            prog.bands.append(n["band"])
+        prog.emit(OP_BAND, prog.bands.index(n["band"]))
+        if x:
+            prog.emit(OP_XPOP, xpush=-1)
+        return
     if k == "groove":
         base, guide = n["children"]
         _compile(r, base, prog)
