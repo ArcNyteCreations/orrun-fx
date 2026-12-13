@@ -16,6 +16,7 @@ import random
 import sys
 import tempfile
 import time
+import numpy as np
 import traceback
 from pathlib import Path
 
@@ -482,6 +483,17 @@ def a_window(r, w):
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
         if r.random() < 0.2:  # View > Shading > Live Field View
             w.set_live_fields(r.random() < 0.7)
+        if r.random() < 0.3:  # a field modeling tool (Pull, Bevel, Slot, Loop Cut), then a gesture at the centre
+            kind = r.choice(list(w.FIELD_TOOLS))
+            w.set_field_tool(kind)
+            live = w.viewport.overlay_field
+            if live is not None:
+                c = (np.asarray(live.lo) + np.asarray(live.hi)) / 2
+                fd = {"node": live.node, "origin": [float(c[0]), float(c[1]), 5.0], "direction": [0.0, 0.0, -1.0],
+                      "amount": r.uniform(-0.05, 0.05),
+                      "end": ([float(c[0]) + 0.1, float(c[1]), 5.0], [0.0, 0.0, -1.0])}
+                w._field_gesture(kind, fd)  # a miss or a refused gesture lands in the log, never a crash
+            w.set_tool("select")
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area

@@ -96,3 +96,35 @@ def test_clicking_a_field_surface_picks_the_node_that_made_it(app, window):
     assert window.node_view.selected_nodes() == ["hull"]
     window.pick_node("no_such_node")  # ignored
     assert window.selected_node == "hull"
+
+
+def test_the_pull_tool_drags_a_face_out_in_the_viewport(app, window):
+    """F4 gestures: with the Pull tool, a drag up from a face of the displayed field pulls that face out (one
+    command on release); the Slot tool cuts along a stroke."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    v = window.viewport
+    v.camera.target = [0.0, 0.0, 0.5]
+    v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0  # looking down onto the top
+    window.set_field_tool("pull")
+    assert v.tool == "field" and v.field_kind == "pull"
+    before = list(window.engine.get_node("hull")["params"]["size"])
+    c = QPoint(v.width() // 2 + 40, v.height() // 2)
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    assert v.field_drag is not None and v.field_drag["shape"] == "hull"
+    QTest.mouseMove(v, c + QPoint(0, -60))
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(0, -60))
+    wait(app, lambda: window.engine.get_node("hull")["params"]["size"] != before)
+    after = window.engine.get_node("hull")["params"]["size"]
+    assert sum(after) > sum(before)  # one side grew outward
+    n = len(window.engine.scene.graph["nodes"])
+    window.set_field_tool("slot")
+    QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
+    QTest.mouseMove(v, c + QPoint(-80, 0))
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(-80, 0))
+    wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the capsule cutter, added to "cut"
+    window.set_tool("select")
+    assert v.tool == "select"

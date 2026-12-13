@@ -149,6 +149,38 @@ Fields can change during a shot in ways polygons cannot. Two rules keep memory s
   changed, never the volume.
 
 Order: FS1 and FS2 come right after F3 (they need its materials), the rest after F4.
+Tora chose (Dec 13) to build the F4 viewport tools before FS2.
+
+**F4 (built so far, in Solid shading):**
+- **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
+  node's recipe compiles to the flat stack program of `splatchar.model.gpu` (push a shape, combine the top two,
+  shell or offset the top, push or pop a frame). The program is packed into a float texture, six RGBA texels
+  per instruction, and one GLSL fragment shader runs it for every pixel of the field's bounding box. Each ray is
+  sphere-traced by distance / Lipschitz bound, the crossing is bisected, the normal comes from four more
+  samples, and the shader writes the true depth, so the field sits in the same depth buffer as meshes, grid
+  and handles. Editing never compiles a shader: a new recipe is just a new texture, so a handle drag or a Pull
+  redraws the exact surface each frame with no re-meshing. Not traced yet (these show the 64-cell mesh, as
+  before): damage, profile, polyline, lattice and scatter kinds, and Lit shading, which needs the mesh for
+  shadows. Test: the traced image covers the same pixels as the mesh (IoU > 0.95), and the packed program
+  gives the recipe's distances near the surface to 1e-5.
+- **Handles** for every field shape, in the shape's own turned frame: sizes, lengths, radii, the
+  half-space offset, and the fillets (a box's corner radius, a cylinder's rim radius: drag the dot down
+  the side).
+- **Click to select:** a Select click on the field names the shape node that made that surface (traced
+  exactly on the CPU) and shows its handles.
+- **Gestures** (`fields/gestures.py`). Each is a viewport tool (Ctrl K: Field pull / bevel / slot /
+  loop cut tool), an agent command (`field_pull`, `field_bevel`, `field_slot`, `field_loopcut`) and one undo
+  step, and each changes ordinary graph nodes:
+  - Pull resizes the shape that owns the face, and its opposite face stays put. On a cutter, the cut
+    shrinks.
+  - Bevel sets the seam of the Field Boolean that joins two shapes, or a box's or cylinder's own corner
+    radius.
+  - Slot adds a capsule cutter to the subtract, or a new subtract after the node.
+  - Loop Cut splits a sharp box into two joined boxes.
+
+  Pull and Bevel preview live while you drag. Still to come in F4: the Shapes list on Stage, and a home
+  for the tools in Stage's Model verb (this is UI thread work).
+
 
 **FS1a (built):** the Field Damage node keeps a list of timed edits (JSON on the node, a few numbers each):
 `cut` (a round-ended tube along points: bullet holes, gouges, blade, chisel and carving strokes), `dent` (the

@@ -113,7 +113,7 @@ class OrbitCamera:
 class ViewportControls:
     """Display toggles and camera views shared by the software and GPU viewports."""
 
-    TOOLS = ("select", "move", "add", "groom")
+    TOOLS = ("select", "move", "add", "groom", "field")
 
     def _init_controls(self) -> None:
         self.tool = "select"
@@ -121,6 +121,11 @@ class ViewportControls:
         self.on_pick = self.on_move = self.on_add = None
         # on_pick_node(node): a click on the displayed mesh where a field node made it (its ``shape`` faces)
         self.on_pick_node = None
+        # field modeling tools (F4): tool "field" with field_kind pull | bevel | slot | loopcut; the window gets
+        # on_field_drag(kind, data) while dragging (a live preview) and on_field_gesture(kind, data) on release
+        self.field_kind = "pull"
+        self.field_drag = None
+        self.on_field_drag = self.on_field_gesture = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
@@ -428,6 +433,12 @@ class ViewportControls:
             self.cloth_drag = self.cloth_stroke = None  # a right-click cancels a cloth drag or stroke
             self.update()
             return
+        if self.field_drag is not None and e.button() == Qt.RightButton:  # a right-click cancels a field tool
+            self.field_drag = None
+            if self.on_field_drag:
+                self.on_field_drag(None, None)
+            self.update()
+            return
         alt = e.modifiers() & Qt.AltModifier and self.nav["alt_orbit"]
         if self._handle_drag is not None:  # any other button during a drag cancels it
             if e.button() != Qt.LeftButton:
@@ -468,6 +479,14 @@ class ViewportControls:
                 self.on_cloth_drag(hit, [[float(v) for v in q] for q in pts], [t - times[0] for t in times])
             if stroke is not None and len(stroke) >= 2 and self.on_cloth_stroke:
                 self.on_cloth_stroke(stroke)
+            return
+        if self.field_drag is not None:
+            if e.button() != Qt.LeftButton:
+                return
+            fd, self.field_drag = self.field_drag, None
+            self.update()
+            if self.on_field_gesture and (fd["end"] is not None or abs(fd["amount"]) > 0):
+                self.on_field_gesture(fd["kind"], fd)
             return
         if self.groom_stroke is not None:
             if e.button() != Qt.LeftButton:
@@ -524,6 +543,9 @@ class ViewportControls:
                     and np.linalg.norm(hit["point"] - self.cloth_stroke[-1]["point"]) > self.camera.distance * 0.004):
                 self.cloth_stroke.append(hit)
                 self.update()
+            return
+        if self.field_drag is not None:
+            self._field_move(e)
             return
         if self.groom_stroke is not None:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
@@ -648,6 +670,20 @@ class ViewportControls:
                 self.on_cloth(hit)
             self.update()
             return
+        if self.tool == "field":  # a field modeling tool: start on the traced field's surface
+            from .gl_field import pick as pick_field
+
+            live = self.overlay_field
+            if live is None:
+                return
+            node, dist = pick_field(live, o, d)
+            if node is None:
+                return
+            self.field_drag = {"kind": self.field_kind, "node": live.node, "shape": node, "origin": list(map(float, o)),
+                               "direction": list(map(float, d)), "dist": dist, "press": (e.position().x(),
+                               e.position().y()), "end": None, "amount": 0.0}
+            self.setFocus()
+            return
         if self.tool == "add":
             at = self.floor_point(e.position())
             if at is not None and self.on_add:
@@ -679,6 +715,25 @@ class ViewportControls:
             start = ray_plane_z(o, d, centre[2])
             self._tool_drag = (name, start, e.position())
             self.ghost = (name, np.zeros(3))
+
+    def _field_move(self, e):
+        """A field tool drag: pull and bevel read how far the mouse went (metres at the surface's depth; up
+        pulls out, Shift for a tenth), slot and loop cut follow the ray to where the stroke ends."""
+        fd = self.field_drag
+        x0, y0 = fd["press"]
+        dx, dy = e.position().x() - x0, e.position().y() - y0
+        unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.height())
+        fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
+        if fd["kind"] == "pull":
+            fd["amount"] = -dy * unit * fine
+        elif fd["kind"] == "bevel":
+            fd["amount"] = math.hypot(dx, dy) * unit * 0.5 * fine
+        else:
+            o, d = self._ray(e.position())
+            fd["end"] = (list(map(float, o)), list(map(float, d)))
+        if self.on_field_drag:
+            self.on_field_drag(fd["kind"], fd)
+        self.update()
 
     def _tool_move(self, e):
         from .picking import ray_plane_z

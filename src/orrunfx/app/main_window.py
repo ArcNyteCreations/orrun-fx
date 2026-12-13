@@ -1435,6 +1435,9 @@ class MainWindow(QMainWindow):
         self.viewport_hint = self._build_viewport_hint(self.viewport)
         self.viewport.on_pick = self._on_pick
         self.viewport.on_pick_node = self.pick_node
+        self.viewport.on_field_drag = self._field_gesture_preview
+        self.viewport.on_field_gesture = self._field_gesture
+        self.field_tool_settings = {"width": 0.01, "depth": 0.01}  # Slot: metres
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
         self.viewport.on_arrange = self._place_panel
@@ -2135,6 +2138,17 @@ class MainWindow(QMainWindow):
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
+            st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
+        self.command.emit(command, args)
+
+    def send_args(self, command: str, args: dict, origin: str = "UI") -> None:
+        """``send`` for commands with an argument that clashes with send's own keywords (``origin``)."""
+        if self.pending == 0:
+            self._work = (work_word(command, args), time.monotonic())
+        self.pending += 1
+        self._log(origin, command, args)
+        st = getattr(self, "stage", None)
+        if st is not None:
             st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
         self.command.emit(command, args)
 
@@ -3074,6 +3088,10 @@ class MainWindow(QMainWindow):
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
+            *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
+              for k, (label, tip) in self.FIELD_TOOLS.items()],
+            Entry(f"Live field view {'off' if self.viewport.live_fields else 'on'}", "View",
+                  lambda: self.set_live_fields(None)),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
@@ -4168,7 +4186,80 @@ class MainWindow(QMainWindow):
         self.viewport.update()
 
     def _handle_dragging(self) -> bool:
-        return getattr(self.viewport, "_handle_drag", None) is not None
+        v = self.viewport
+        return getattr(v, "_handle_drag", None) is not None or getattr(v, "field_drag", None) is not None
+
+    # -- field modeling tools (F4): Pull, Bevel, Slot, Loop Cut on the displayed field ---------------------
+    FIELD_TOOLS = {
+        "pull": ("Pull", "Drag up or down on a face to pull it out or push it in (Shift: fine). The shape that "
+                         "made it grows; its other side stays"),
+        "bevel": ("Bevel", "Drag away from an edge to round it (Shift: fine): a seam between two shapes, or a "
+                           "box's or cylinder's own edges"),
+        "slot": ("Slot", "Drag across a face to cut a slot along the stroke (width and depth in the Lens)"),
+        "loopcut": ("Loop Cut", "Drag along a box's face: it splits in two across the stroke, so each half "
+                                "pulls on its own"),
+    }
+
+    def set_field_tool(self, kind: str) -> None:
+        """Make a field modeling tool the left mouse button's job on the displayed field node."""
+        if kind not in self.FIELD_TOOLS:
+            raise ValueError(f"unknown field tool {kind!r}")
+        self.set_tool("select")  # leaves cloth tools and resets the toolbar
+        self.viewport.tool, self.viewport.field_kind = "field", kind
+        for b in self.tool_buttons.values():
+            b.setAutoExclusive(False)
+            b.setChecked(False)
+            b.setAutoExclusive(True)
+        label, tip = self.FIELD_TOOLS[kind]
+        if self.viewport.overlay_field is None:
+            tip = "Show a field node first (its display flag), with Live Field View on. " + tip
+        self.notice(f"{label}: {tip}", 6000)
+
+    def _field_gesture_preview(self, kind, fd) -> None:
+        """While a Pull or Bevel drag moves: the changed parameters cooked on a copy and traced live."""
+        from ..fields import gestures as GS
+        from ..fields.model import FieldError
+
+        if kind is None:  # cancelled
+            self._preview_pending = None
+            self.status_left.setText("Field tool cancelled")
+            self._refresh_flags()
+            return
+        live = self.viewport.overlay_field
+        if live is None or kind not in ("pull", "bevel") or not fd["amount"]:
+            return
+        try:
+            if kind == "pull":
+                node, values, what = GS.pull(live.field, self.engine.scene.graph, fd["origin"], fd["direction"],
+                                             fd["amount"])
+            else:
+                node, values, what = GS.bevel(live.field, self.engine.scene.graph, fd["origin"], fd["direction"],
+                                              fd["amount"])
+        except FieldError as e:
+            self.status_left.setText(str(e))
+            return
+        self.status_left.setText(f"{self.FIELD_TOOLS[kind][0]} {what}: {fd['amount'] * 1000:.1f} mm")
+        self._preview_handle(node, values, float(self.slider.value()))
+
+    def _field_gesture(self, kind: str, fd: dict) -> None:
+        """A field tool released: one undoable engine command (the scene refresh follows its answer)."""
+        frame = float(self.slider.value())
+        ray = {"origin": fd["origin"], "direction": fd["direction"]}
+        if kind == "pull":
+            args = {"node": fd["node"], **ray, "distance": fd["amount"], "frame": frame}
+        elif kind == "bevel":
+            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
+        elif kind == "slot":
+            st = self.field_tool_settings
+            args = {"node": fd["node"], "start_origin": fd["origin"], "start_direction": fd["direction"],
+                    "end_origin": fd["end"][0], "end_direction": fd["end"][1], "width": st["width"],
+                    "depth": st["depth"], "frame": frame}
+        else:
+            args = {"node": fd["node"], **ray, "stroke": np.subtract(fd["end"][1], fd["direction"]).tolist(),
+                    "frame": frame}
+        self._preview_pending = None
+        self.send_args(f"field_{kind}", args)
+        self.notice(f"{self.FIELD_TOOLS[kind][0]}: done (Ctrl+Z undoes it)", 2500)
 
     def _on_handle(self, gizmo, part: str, args: dict, final: bool) -> None:
         """A handle drag: preview the new values while the mouse moves, one undoable edit on release."""

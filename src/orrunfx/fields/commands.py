@@ -11,7 +11,9 @@ from __future__ import annotations
 import numpy as np
 
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
-                  "field_damage_remove", "field_damage_from_sim")  # fmt: skip
+                  "field_damage_remove", "field_damage_from_sim",
+                  "field_pull", "field_bevel", "field_slot", "field_loopcut")  # fmt: skip
+GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
 def _err(msg: str):
@@ -220,3 +222,143 @@ class FieldCommands:
                 "not_simulated": missing, "hits": got.hits, "dents": kinds["dent"], "holes": kinds["cut"],
                 "scorch": kinds["scorch"], "edits": len(edits) + (len(new) if write else 0),
                 "notes": got.skipped[:20]}
+
+
+class FieldGestureCommands:
+    """Modeling gestures (F4): the viewport's Pull, Bevel, Slot and Loop Cut tools, and agents, aim a ray at
+    the field ``node`` shows (the displayed node, usually) and change ordinary graph nodes. One undo step each."""
+
+    def _gesture_field(self, node: str, frame: float):
+        f = self.field(node, frame=float(frame))
+        if f is None:
+            raise _err(f"node {node!r} does not output a field (or cannot cook)")
+        return f
+
+    def _ray(self, origin, direction):
+        from . import damage as D
+        from .model import FieldError
+
+        try:
+            o, d = np.asarray(D._vec(origin, "origin")), np.asarray(D._vec(direction, "direction"))
+        except (FieldError, TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        if not np.linalg.norm(d) > 0:
+            raise _err("direction must not be zero")
+        return o, d
+
+    def _set_params(self, label: str, node: str, values: dict) -> None:
+        def change(g):
+            for k, v in values.items():
+                g.set_param(node, k, v)
+
+        self._edit(label, change)
+
+    def field_pull(self, node: str, origin: list, direction: list, distance: float, frame: float = 0.0) -> dict:
+        """Pull the face where the ray from ``origin`` along ``direction`` meets ``node``'s field out by
+        ``distance`` metres (negative pushes it in). The shape node that made that face is resized and its
+        opposite face stays put; on a cutter the cut gets smaller. Answers the shape node, the face and its new
+        parameters."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(distance, bool) or not isinstance(distance, (int, float)) or not abs(distance) <= 100:
+            raise _err("distance must be a number of metres, at most 100 either way")
+        try:
+            shape, values, face = GS.pull(self._gesture_field(node, frame), self.scene.graph,
+                                          *self._ray(origin, direction), float(distance))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        self._set_params(f"pull {shape} {face}", shape, values)
+        return {"node": shape, "face": face, "params": values}
+
+    def field_bevel(self, node: str, origin: list, direction: list, radius: float, mode: str = "round",
+                    frame: float = 0.0) -> dict:
+        """Round (``mode`` round), chamfer or smooth the edge where the ray meets ``node``'s field, ``radius``
+        metres. A seam between two shapes sets the Field Boolean that joins them; an edge of one box or
+        cylinder sets its corner or rim radius. Answers the node changed and what was bevelled."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not 0 < radius <= 1.0:
+            raise _err("radius must be from 0 to 1 m")
+        try:
+            target, values, what = GS.bevel(self._gesture_field(node, frame), self.scene.graph,
+                                            *self._ray(origin, direction), float(radius), mode)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        self._set_params(f"bevel {what}", target, values)
+        return {"node": target, "bevelled": what, "params": values}
+
+    def field_slot(self, node: str, start_origin: list, start_direction: list, end_origin: list,
+                   end_direction: list, width: float = 0.01, depth: float = 0.01, frame: float = 0.0) -> dict:
+        """Cut a slot ``width`` wide and ``depth`` deep along the surface of ``node``'s field, from where the
+        start ray meets it to where the end ray does: a new Field Capsule cutter, taken away by ``node`` itself
+        if it is a subtracting Field Boolean, otherwise by a new one placed after ``node`` (wires and the
+        display flag move to it). Answers the cutter and the boolean."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((width, "width"), (depth, "depth")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 2.0:
+                raise _err(f"{name} must be from 0 to 2 m")
+        try:
+            cap = GS.slot(self._gesture_field(node, frame), self._ray(start_origin, start_direction),
+                          self._ray(end_origin, end_direction), float(width), float(depth))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        got: dict = {}
+
+        def change(g):
+            cutter = g.add_node("field_capsule", g.unique_id(f"{node}_slot", numbered=True), cap)
+            n = g.nodes[node]
+            if n["type"] == "field_boolean" and n["params"].get("mode") == "subtract":
+                g.connect(cutter, "field", node, "b")
+                got.update(cutter=cutter, boolean=node)
+                return
+            b = g.add_node("field_boolean", g.unique_id(f"{node}_cut", numbered=True), {"mode": "subtract"})
+            _insert_after(g, node, b, "a")
+            g.connect(cutter, "field", b, "b")
+            got.update(cutter=cutter, boolean=b)
+
+        self._edit(f"slot in {node}", change)
+        return {**got, "params": cap}
+
+    def field_loopcut(self, node: str, origin: list, direction: list, stroke: list, frame: float = 0.0) -> dict:
+        """Split the Field Box under the ray in two where the ray meets it, square to the box and across
+        ``stroke`` (a direction [x, y, z] drawn along the face), so each half can be pulled on its own: the box
+        keeps one half, a new box beside it takes the other, joined by a new union. Needs a sharp box."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        try:
+            sd = self._ray(origin, stroke)[1]
+            shape, one, two = GS.loopcut(self._gesture_field(node, frame), self.scene.graph,
+                                         *self._ray(origin, direction), sd)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        got: dict = {}
+
+        def change(g):
+            other = g.add_node("field_box", g.unique_id(f"{shape}_part", numbered=True), two)
+            for k, v in one.items():
+                g.set_param(shape, k, v)
+            u = g.add_node("field_boolean", g.unique_id(f"{shape}_join", numbered=True), {"mode": "union"})
+            _insert_after(g, shape, u, "a")
+            g.connect(other, "field", u, "b")
+            got.update(node=shape, new=other, union=u)
+
+        self._edit(f"loop cut {shape}", change)
+        return got
+
+
+def _insert_after(g, node: str, new: str, inp: str) -> None:
+    """Put ``new`` after ``node``: every wire out of node's field now leaves ``new``, node feeds ``new``'s
+    ``inp``, and the display flag moves with it."""
+    outs = [lk for lk in g.links if lk["from"] == node and lk["out"] == "field"]
+    for lk in outs:
+        g.disconnect(node, "field", lk["to"], lk["in"])
+    g.connect(node, "field", new, inp)
+    for lk in outs:
+        g.connect(new, "field", lk["to"], lk["in"])
+    if g.data.get("display") == node:
+        g.data["display"] = new
