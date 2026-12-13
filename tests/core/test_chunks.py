@@ -63,18 +63,31 @@ def test_bad_input_is_refused():
         K.ChunkTable(10, chunk=0)
 
 
-def test_device_bounds_match_the_host_kernel():
+DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_device_bounds_match_the_host_kernel(device):
     p = cloud(150_000)
-    t = K.ChunkTable(len(p), device="cpu")
+    t = K.ChunkTable(len(p), device=device)
     assert t.k == 3
-    t.update_bounds(wp.array(p, dtype=wp.vec3))
+    t.update_bounds(wp.array(p, dtype=wp.vec3, device=device))
     lo, hi = t.bounds()
     ref = native.chunk_bounds(p, K.CHUNK)
     np.testing.assert_array_equal(lo, ref[0])
     np.testing.assert_array_equal(hi, ref[1])
-    t2 = K.ChunkTable(len(p))
+    t2 = K.ChunkTable(len(p), device=device)
     t2.update_bounds(p)
     np.testing.assert_array_equal(t2.bounds()[0], ref[0])
+
+
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="needs a GPU and the CPU")
+def test_points_on_another_device_are_refused_not_crashed():
+    """Warp's default device is the GPU when there is one: a CPU table must refuse GPU points (a CPU
+    kernel reading GPU memory is an access violation that kills the process)."""
+    t = K.ChunkTable(10, device="cpu")
+    with pytest.raises(ValueError, match="cuda"):
+        t.update_bounds(wp.zeros(10, dtype=wp.vec3, device="cuda:0"))
 
 
 def test_state_awake_list_and_versions():
