@@ -435,3 +435,24 @@ def test_help_menu_has_the_quick_start(stage):
     """Judges, rounds 7-9 (Sam): Help had no quick start or shortcuts."""
     texts = [a.text() for a in stage.help_actions]
     assert "Quick start" in texts and "Interface and shortcuts" in texts
+
+
+def test_window_menu_names_drawers_and_checks_the_open_ones(stage):
+    """Judges, r11: Window > Outliner opened a drawer called Find, and nothing showed which were open."""
+    w = stage
+    acts = w.drawer_actions
+    assert acts["Find"].text() == "Find  (Outliner)" and acts["Lens"].text() == "Lens  (Properties)"
+    acts["Lens"].trigger()
+    assert "Lens" in w.stage_open and acts["Lens"].isChecked()
+    acts["Lens"].trigger()
+    assert "Lens" not in w.stage_open and not acts["Lens"].isChecked()
+
+
+def test_ctrl_space_folds_the_drawers_and_back(stage):
+    w = stage
+    w.stage_open = ["Lens", "Timeline"]
+    w._stage_apply()
+    w.toggle_maximize()
+    assert w.stage_open == []
+    w.toggle_maximize()
+    assert w.stage_open == ["Lens", "Timeline"]

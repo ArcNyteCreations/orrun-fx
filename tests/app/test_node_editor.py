@@ -183,6 +183,10 @@ def test_tab_menu_finds_a_node_by_typing(view, engine):
     assert not any(a.isVisible() for a in menu.actions() if a.menu() is not None), "categories fold away"
     menu.search.returnPressed.emit()
     assert asked == ["rigid_solver"]
+    menu = view.add_menu(QPointF(0, 0))
+    menu.search.setText("zzqx")
+    shown = [a.text() for a in menu.actions() if a.isVisible() and a.text()]
+    assert shown == ["No node matches “zzqx”"], shown
 
 
 # -- window integration ----------------------------------------------------------------------

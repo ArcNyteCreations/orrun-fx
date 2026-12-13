@@ -707,8 +707,8 @@ class MainWindow(QMainWindow):
             group.addAction(a)
             self.preset_actions[name] = a
         soon = []
-        for label, tip in (("Cloth Drape", "phase 2: cloth"), ("Pod Crash", "phase 3: destruction, fire and smoke")):
-            a = QAction(f"{label}  (coming in {tip})", self)
+        for label, tip in (("Cloth Drape", "cloth on a body"), ("Pod Crash", "destruction, fire and smoke together")):
+            a = QAction(f"{label}  (soon: {tip})", self)
             a.setEnabled(False)
             soon.append(a)
         # templates live under File > New from Template, as in Blender (one less menu in the top bar)
@@ -2738,6 +2738,17 @@ class MainWindow(QMainWindow):
     def toggle_maximize(self, area=None) -> None:
         """The area fills the window (and back), like Blender's maximize area. Ctrl+Space picks the area
         under the mouse; each area's header has a button; with no area given, the viewport."""
+        if getattr(self, "stage", None) is not None and getattr(self, "_max_state", None) is None:
+            # Stage: the shot is already the window; Ctrl+Space folds every drawer away and back
+            if self.stage_open:
+                self._stage_folded = list(self.stage_open)
+                self.stage_open = []
+                self.notice("Drawers folded away. Ctrl+Space brings them back", 3000)
+            else:
+                self.stage_open = list(getattr(self, "_stage_folded", None) or [])
+                self._stage_folded = None
+            self._stage_apply()
+            return
         if getattr(self, "_max_state", None) is not None:
             self.restoreState(self._max_state)
             self._max_state = None
@@ -4797,6 +4808,28 @@ class MainWindow(QMainWindow):
         dock = self._stage_dock(name)
         return getattr(dock, "stage_body", None) or dock.widget()
 
+    STAGE_OLD_NAMES = {"Find": "Outliner", "Lens": "Properties", "Graph": "Node Editor", "Pattern": "2D Pattern",
+                       "Timeline": "Timeline"}
+
+    def _stage_window_menu(self) -> None:
+        """Window menu: the drawers by their Stage names (the old name beside it), checked while open
+        (judges, r11: Outliner opened a drawer called Find; no check marks)."""
+        if getattr(self, "drawer_actions", None):
+            return
+        self.drawer_actions = {}
+        first = self.window_menu.actions()[1] if len(self.window_menu.actions()) > 1 else None
+        for name in STAGE_DRAWERS:
+            dock = self._stage_dock(name)
+            if dock is not None:
+                dock.toggleViewAction().setVisible(False)
+            old = self.STAGE_OLD_NAMES.get(name, name)
+            a = QAction(name if old == name else f"{name}  ({old})", self)
+            a.setCheckable(True)
+            a.triggered.connect(lambda on, n=name: self.toggle_drawer(n, on))
+            self.window_menu.insertAction(first, a)
+            self.drawer_actions[name] = a
+        self.window_menu.insertSeparator(first)
+
     def _stage_dock(self, name: str):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock}.get(name)
@@ -4832,6 +4865,12 @@ class MainWindow(QMainWindow):
                 self.centralWidget().layout().removeWidget(panel)
             self.stage.drawers[name].set_body(panel)
         self.timeline.header.title.hide()  # the drawer already says Timeline
+        self._stage_window_menu()
+        if getattr(self, "_menu_chamfer", None) is None:  # menus share the panels' cut corners and steel edge
+            from .stage.glass import MenuChamfer
+
+            self._menu_chamfer = MenuChamfer(self)
+            QApplication.instance().installEventFilter(self._menu_chamfer)
         self.stage_open = []
         for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar()):
             if w is not None:
@@ -4876,6 +4915,8 @@ class MainWindow(QMainWindow):
             return
         if "Lens" in self.stage_open and self.params_layout.count() == 0:
             self._fill_props()  # never an empty slab: with nothing picked it says how to fill it
+        for n, a in getattr(self, "drawer_actions", {}).items():
+            a.setChecked(n in self.stage_open)
         for name in STAGE_DRAWERS:
             dock = self._stage_dock(name)
             if dock is not None:

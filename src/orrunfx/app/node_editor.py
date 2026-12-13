@@ -627,6 +627,10 @@ class NodeView(QGraphicsView):
                 hit.setVisible(False)
                 hits.append((hit, f"{t['label']} {k} {title}".lower()))
 
+        none = m.addAction("")  # typed but nothing matched: say so, so an empty list never looks like loading
+        none.setEnabled(False)
+        none.setVisible(False)
+
         def filter_(text: str) -> None:
             words = text.lower().split()
             for g in groups:
@@ -634,6 +638,8 @@ class NodeView(QGraphicsView):
             shown = [h for h, key in hits if words and all(wd in key for wd in words)]
             for h, _ in hits:
                 h.setVisible(h in shown)
+            none.setText(f"No node matches “{text.strip()}”")
+            none.setVisible(bool(words) and not shown)
             m.adjustSize()
             for h, _ in hits:  # Return takes the first row: it is marked, the search keeps the keys
                 f = h.font()
