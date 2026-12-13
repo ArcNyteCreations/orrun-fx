@@ -113,9 +113,18 @@ def _substep(
     gap: float, friction: float,
     wind_pt: wp.array(dtype=wp.vec3), has_wind_pt: int, air_k0: wp.array(dtype=float), air: float, nu: float,
     vane: wp.array(dtype=float), rest_vn: wp.array(dtype=wp.vec3),
+    sleep_on: int, asleep: wp.array(dtype=wp.int32), quiet: wp.array(dtype=float), slept_pos: wp.array(dtype=wp.vec3),
+    slept_rot: wp.array(dtype=wp.quat), sleep_speed: float, quiet_time: float, wake_all: int,
 ):
     s = wp.tid()
     base = s * n
+    if sleep_on != 0 and asleep[s] != 0:
+        # a sleeping fibre stays exactly where it is until its follicle moves or the world around it changes
+        moved = wp.length(root_pos[s] - slept_pos[s]) > 1.0e-7 or wp.abs(wp.dot(root_rot[s], slept_rot[s])) < 1.0 - 1.0e-6
+        if wake_all == 0 and not moved:
+            return
+        asleep[s] = 0
+        quiet[s] = 0.0
     R = root_rot[s] * wp.quat_inverse(root_rest_rot[s])
     rp = root_pos[s]
     rrp = root_rest_pos[s]
@@ -333,6 +342,20 @@ def _substep(
         else:
             v[p] = (x[p] - (x_old[p] - o)) / dt
         x[p] = x[p] + o
+    if sleep_on != 0:  # still for quiet_time (root included): fall asleep (docs/SPARSE_SOLVERS.md)
+        fastest = float(0.0)
+        for i in range(n):
+            fastest = wp.max(fastest, wp.length(v[base + i]))
+        if fastest < sleep_speed:
+            quiet[s] = quiet[s] + dt
+        else:
+            quiet[s] = 0.0
+        if quiet[s] >= quiet_time:
+            asleep[s] = 1
+            slept_pos[s] = root_pos[s]
+            slept_rot[s] = root_rot[s]
+            for i in range(n):
+                v[base + i] = wp.vec3(0.0)
 
 
 @dataclass
@@ -391,6 +414,11 @@ class FibreParams:
     hair_contact: ContactParams | None = None  # hair touching hair (grid volume and friction); None = off
     air: float = 0.0  # real air drag from each fibre's thickness and density (1 = real air, 0 = off; ``drag``
     # is the older art-directed pull, used by the Fibre Solver node)
+    # still fibres sleep (skip their solve) until their root, the body, gravity or wind moves
+    # (docs/SPARSE_SOLVERS.md). Off here so older Fibre Solver nodes (version 1) stay exactly as they were.
+    sleep: bool = False
+    sleep_speed: float = 1.0e-3  # m/s: every point slower than this counts as still
+    quiet_time: float = 0.5  # s still before a fibre sleeps
 
 
 class FibreSolver:
@@ -487,6 +515,11 @@ class FibreSolver:
         self.grid = HairGrid(hc, self.mass, rad.ravel(), seg, d) if hc is not None and hc.on else None
         if self.grid is not None:
             self.grid.measure(self.x)
+        self.asleep = wp.zeros(self.S, dtype=wp.int32, device=d)
+        self.quiet = wp.zeros(self.S, dtype=f, device=d)
+        self._slept_pos = wp.zeros(self.S, dtype=wp.vec3, device=d)
+        self._slept_rot = wp.zeros(self.S, dtype=wp.quat, device=d)
+        self._world = None  # (gravity, wind) last stepped with
 
     @staticmethod
     def _rest_bend(P: np.ndarray, n0: np.ndarray) -> np.ndarray:
@@ -575,8 +608,13 @@ class FibreSolver:
         p = self.p
         h = dt / p.substeps
         b = self.body
+        world = (tuple(p.gravity), tuple(p.wind), float(p.air))
+        wake_world = int(self._world is not None and world != self._world)
+        self._world = world
         field = self.air_field
         for _ in range(p.substeps):
+            body_moved = int(b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
+                                                or not np.array_equal(self.body_rot, self._body_old[1])))
             if field is not None:
                 from .air import sample_wind
 
@@ -591,11 +629,21 @@ class FibreSolver:
                 int(b is not None), wp.vec3(*self.body_pos), wp.quat(*self.body_rot),
                 wp.vec3(*self._body_old[0]), wp.quat(*self._body_old[1]), float(p.gap), float(p.friction),
                 self._wind_pt, int(field is not None), self._air_k0, float(p.air), AIR_VISCOSITY, self._vane,
-                self._rest_vn])
+                self._rest_vn,
+                # no sleep with hair contact (a neighbour can push a sleeper), cloth over the hair (a moving
+                # garment must wake what it touches) or a gas wind field (it changes per point; waking on it later)
+                int(p.sleep and self.grid is None and field is None and getattr(self, "cloth", None) is None),
+                self.asleep, self.quiet, self._slept_pos,
+                self._slept_rot, float(p.sleep_speed), float(p.quiet_time), int(wake_world or body_moved)])
+            wake_world = 0
             self._body_old = (self.body_pos.copy(), self.body_rot.copy())
             if self.grid is not None:
                 self.grid.apply(self.x, self.v, h)
         self.time += dt
+
+    def sleeping(self) -> int:
+        """How many fibres sleep now."""
+        return int(self.asleep.numpy().sum())
 
     def points(self) -> np.ndarray:
         """Current positions (S, n, 3)."""

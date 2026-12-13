@@ -504,7 +504,7 @@ def _sim_cook(ctx, inputs, p, v2: bool):
     params = FibreParams(gravity=tuple(p["gravity"]), wind=tuple(p["wind"]), drag=float(p["drag"]),
                          damping=float(p["damping"]), hold=float(p["hold"]), substeps=int(p["substeps"]),
                          iterations=int(p["iterations"]), friction=float(p["friction"]),
-                         youngs_scale=float(p["stiffness"]))
+                         youngs_scale=float(p["stiffness"]), sleep=bool(p.get("sleep", False)))
     if v2 and "hair_friction" in p:
         from .contact import ContactParams
 
@@ -606,6 +606,30 @@ def _hair_sim_v2(ctx, inputs, p):
     intended size; film-density fur is made from guides at render time. Version 2 adds Raise and Curl,
     which change the fibres' rest shape so they move there by physics, and turns ribbon normals with the fibres
     (a feather vane stays flat on its rachis)."""
+    return _sim_cook(ctx, inputs, p, v2=True)
+
+
+def _v3_spec():
+    from ..core.nodegraph import NODE_VERSIONS
+
+    v2 = NODE_VERSIONS["hair_sim"][2]
+    params = {**v2.params, "sleep": ParamSpec("Sleep when still", toggle=True,
+                                              help="Still fibres stop being solved until their root, the body, "
+                                                   "gravity or the wind moves; off = solve every fibre every step")}
+    return params, {**v2.defaults, "sleep": True}
+
+
+_V3_PARAMS, _V3_DEFAULTS = _v3_spec()
+
+
+@node("hair_sim", "Fibre Solver", "hair", "hair",
+      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[Socket("fibres", "geometry")], time_dependent=True, version=3,
+      upgrade=lambda p: {**p, "sleep": True}, params=_V3_PARAMS, defaults=_V3_DEFAULTS)
+def _hair_sim_v3(ctx, inputs, p):
+    """As version 2, and still fibres sleep: a fibre whose points have all moved slower than 1 mm/s for 0.5 s
+    skips its solve until its root, the body, gravity or the wind moves (docs/SPARSE_SOLVERS.md). With hair
+    contact on, fibres never sleep (a neighbour can push a sleeper). Versions 1 and 2 never sleep."""
     return _sim_cook(ctx, inputs, p, v2=True)
 
 

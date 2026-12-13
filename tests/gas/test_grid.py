@@ -71,14 +71,27 @@ def test_rejects_bad_boxes():
 
 
 def test_tile_index_is_sparse_for_a_town_sized_domain():
-    """A 1 km x 1 km x 200 m domain at 10 cm: the index is a few MB, not one int per tile (3.9 GB dense)."""
+    """A 1 km x 1 km x 200 m domain at 10 cm (3.9 GB as one int per tile): a campfire's index is kilobytes."""
     g = TileGrid((0, 0, 0), (1000.0, 1000.0, 200.0), 0.1, device="cpu")
     g.add_field("a")
-    far = np.array([[0, 0, 0], [1249, 1249, 249], [600, 3, 100]])
+    fire = g.tiles_in_box((500.0, 500.0, 0.0), (502.0, 502.0, 4.0))
+    g.set_tiles(fire)
+    assert g.n_active == len(fire) and g.index_bytes() < 1e6
+    assert g.slot_at(*fire[0]) >= 0 and g.slot_at(0, 0, 0) == -1
+
+
+def test_far_apart_tiles_all_look_up_right():
+    """Smoke at far corners of one domain: the device map covers their box (bigger, still exact). A town with
+    many separate fires is meant to use a gas domain per region (docs/SPARSE_SOLVERS.md)."""
+    g = TileGrid((0, 0, 0), (200.0, 200.0, 40.0), 0.1, device="cpu")
+    g.add_field("a")
+    far = np.array([[0, 0, 0], [249, 249, 49], [120, 3, 20]])
     g.set_tiles(far)
-    assert g.n_active == 3 and g.index_bytes() < 8e6
-    assert [tuple(t) for t in g.active_tiles()] == [(0, 0, 0), (600, 3, 100), (1249, 1249, 249)]
-    assert g.slot_at(600, 3, 100) >= 0 and g.slot_at(600, 3, 101) == -1
+    assert [tuple(t) for t in g.active_tiles()] == [(0, 0, 0), (120, 3, 20), (249, 249, 49)]
+    for t in far:
+        s = g.slot_at(*t)
+        assert s >= 0 and g.view.tile_map.numpy()[tuple(t - g._box_lo)] == s
+    assert g.slot_at(120, 3, 21) == -1
 
 
 def test_coordinates_and_masks_choose_the_same_tiles_and_slots():
