@@ -76,9 +76,13 @@ class JointLimits:
         fibre_max: float = FIBRE_MAX,
         engine: str = "warp",
         device: str | None = None,
+        soft_tissue: bool | None = None,
     ):
         """``engine``: "warp" (kernels on ``device``, the CPU by default) or "numpy" (the
-        reference the kernels are tested against)."""
+        reference the kernels are tested against). ``soft_tissue``: the flesh-on-flesh stop
+        (``rig.flesh_limits``); by default on for a character with a body build
+        (``rig.body_build``) and off for an average body, which reaches every template range
+        anyway (and costs a few milliseconds a pose on the CPU)."""
         if engine not in ("warp", "numpy"):
             raise ValueError(f"unknown engine {engine!r}")
         self.ch = ch
@@ -148,6 +152,17 @@ class JointLimits:
                     bones.append((j, p, samples[m], radii[m], rows))
             self._bones = bones
         self._kernels = None
+        self.soft = None
+        if soft_tissue is None:
+            from .body_build import build_of
+
+            soft_tissue = build_of(ch) != (0.0, 0.0)
+        if soft_tissue and (ch.muscles or getattr(ch, "organs", None)):
+            from .flesh_limits import SoftTissue
+
+            self.soft = SoftTissue(self, ch)
+            if not self.soft.C:
+                self.soft = None
         if engine == "warp":
             from .limits_wp import LimitKernels
 
@@ -294,6 +309,8 @@ class JointLimits:
         for j, p, samples, *_ in self._bones:
             out += [f"bone:{self.sk.joints[j]}/{self.sk.joints[p]}"] * len(samples)
         out += [f"range:{j}.{d}" for j, d in self.dofs]
+        if self.soft is not None:
+            out += list(self.soft.names)
         return out
 
     def spans(self) -> list[set[int]]:
@@ -301,19 +318,28 @@ class JointLimits:
         for j, _p, samples, *_ in self._bones:
             out += [{j}] * len(samples)
         out += [{int(j)} for j in self._dof_joint]
+        if self.soft is not None:
+            out += [set(sp) for sp in self.soft.spans]
         return out
 
     def values(self, pose, cols=None) -> np.ndarray:
         """(N, C) or (C,): 1 is the limit, above is past it. Columns follow ``names``; ``cols``
         picks some of them."""
         Q, single = self._Q(pose)
-        if self._kernels is not None:
-            v = self._kernels.values(Q, cols)
+        C0 = len(self.names) - (self.soft.C if self.soft is not None else 0)
+        if cols is None:
+            base = self._kernels.values(Q) if self._kernels is not None else self._values_numpy(Q)
+            v = base if self.soft is None else np.concatenate([base, self.soft.values(Q)], 1)
             return v[0] if single else v
-        if cols is not None:
-            v = self._values_numpy(Q)[:, np.asarray(cols, np.int64)]
-            return v[0] if single else v
-        v = self._values_numpy(Q)
+        cols = np.asarray(cols, np.int64)
+        hard, soft = cols[cols < C0], cols[cols >= C0] - C0
+        v = np.zeros((len(Q), len(cols)))
+        if len(hard):
+            v[:, cols < C0] = (
+                self._kernels.values(Q, hard) if self._kernels is not None else self._values_numpy(Q)[:, hard]
+            )
+        if len(soft):
+            v[:, cols >= C0] = self.soft.values(Q, soft)
         return v[0] if single else v
 
     def _values_numpy(self, Q: np.ndarray) -> np.ndarray:
@@ -469,6 +495,62 @@ class JointLimits:
             "min_cause": cause(lo - 1),
             "max_cause": cause(hi + 1),
         }
+
+    def reach_cone(
+        self,
+        joint: str,
+        dofs: tuple[str, str] | None = None,
+        pose: dict | None = None,
+        rays: int = 72,
+        step: float = 1.0,
+        reach: float = 200.0,
+        shrink: float = 0.0,
+    ) -> dict:
+        """The reach of a ball joint (a shoulder, a hip) as a cone: two of its degrees of freedom
+        (default its first two, the swing) taken as a plane around the rest of ``pose``, and on
+        each of ``rays`` directions in that plane how far the joint swings before the first
+        structure reaches its limit, and which one. Between two rays the cone keeps the nearer
+        reach of the two (and ``shrink`` degrees less), so it holds no pose that tears a band or
+        drives bone into bone (``cone_holds`` tests a pose). The twist, if any, stays as posed."""
+        spec_dofs = [d for (j, d) in self.dofs if j == joint]
+        a, b = dofs if dofs is not None else tuple(spec_dofs[:2])
+        ka, kb = self._index[(joint, a)], self._index[(joint, b)]
+        q0 = self.vector(pose)
+        az = np.linspace(0.0, 360.0, rays, endpoint=False)
+        r = np.arange(step, reach + step, step)
+        dirs = np.stack([np.cos(np.radians(az)), np.sin(np.radians(az))], 1)  # (rays, 2)
+        Q = np.repeat(q0[None], rays * len(r), 0)
+        Q[:, ka] += (dirs[:, None, 0] * r[None]).reshape(-1)
+        Q[:, kb] += (dirs[:, None, 1] * r[None]).reshape(-1)
+        v = self.values(Q).reshape(rays, len(r), -1)
+        bad = (v > 1.0 + 1e-6).any(2)
+        first = np.where(bad.any(1), bad.argmax(1), len(r))
+        radius = np.where(first > 0, r[np.maximum(first - 1, 0)], 0.0)
+        cause = [self.names[int(v[i, first[i]].argmax())] if first[i] < len(r) else None for i in range(rays)]
+        return {
+            "joint": joint,
+            "dofs": (a, b),
+            "centre": (float(q0[ka]), float(q0[kb])),
+            "azimuth": az,
+            "radius": radius,
+            "cause": cause,
+            "shrink": float(shrink),
+        }
+
+    @staticmethod
+    def cone_holds(cone: dict, qa, qb) -> np.ndarray:
+        """Whether angles (``qa``, ``qb``) of the cone's two degrees of freedom lie inside it:
+        within the nearer reach of the two rays either side, less the cone's shrink."""
+        da = np.asarray(qa, np.float64) - cone["centre"][0]
+        db = np.asarray(qb, np.float64) - cone["centre"][1]
+        rad = np.hypot(da, db)
+        ang = np.degrees(np.arctan2(db, da)) % 360.0
+        az, R = cone["azimuth"], cone["radius"]
+        w = 360.0 / len(az)
+        i0 = np.floor(ang / w).astype(np.int64) % len(az)
+        i1 = (i0 + 1) % len(az)
+        lim = np.minimum(R[i0], R[i1]) - cone["shrink"]
+        return rad <= lim
 
     def passive_torque(self, pose, eps: float = 0.25) -> np.ndarray:
         """Torque (N m) each stretched ligament puts on every degree of freedom, (D,) or (N, D):
