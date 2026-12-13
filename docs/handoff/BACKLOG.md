@@ -86,6 +86,10 @@ cost or risk, P3 = polish.
   guarantee away, so revisit only with a measured big scene. **B15, B16, B19 left for their own threads:** B15 is
   the sim-process track (Stage side first), B16 touches main_window.py (the Stage bug thread is editing it),
   B19 is a viewport LOD design.
+- Phase 6: B32 done as a contract test over all 79 shipped node type versions (params, defaults, sockets) plus
+  the ADDED_PARAMS rule; golden cook outputs per node stay open. B34 done as a layering test (engine code never
+  imports `orrunfx.app`; nothing imports `orrunrender`) with the 3 existing imports listed to shrink. B33, B35,
+  B36 open.
 
 ## Owner decisions
 **Declined by the owner (2026-12-13), and not to be raised again:** the owner trusts their collaborators and
