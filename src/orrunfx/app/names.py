@@ -49,10 +49,33 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
     "no_poses": "No saved poses yet",
 }
 
+EXPORT = {  # File > Export (app/export.py)
+    "menu": "Export",
+    "cache": "Cache (USD)…",
+    "cache_tip": "The baked frames as one USD file for Blender, Houdini or Orrun Render: rigid bodies, fluid, "
+                 "characters' skin and cloth, animated",
+    "cache_hero": "Cache for Close-ups (USD)…",
+    "cache_hero_tip": "The baked frames with each garment's thick shell (hems, seam ridges, pattern UVs) and fabric "
+                      "surfels, for close-up renders (bigger files)",
+    "gas": "Smoke and Fire (VDB)…",
+    "gas_tip": "The smoke and fire at the last cooked frame as one OpenVDB file (density, temperature, flame, "
+               "velocity) for Blender, Houdini or any renderer",
+    "hair": "Hair (USD)…",
+    "hair_tip": "The selected hair node's fibres as USD curves for Cycles; a simulated groom writes the play range",
+    "hair_splats": "Hair as Splats…",
+    "hair_splats_tip": "The selected hair node's fibres as strand-aligned splats for Orrun Render",
+    "greyed": "Greyed out",
+    "need_bake": "bake first",
+    "need_gas": "no smoke or fire in the scene",
+    "need_hair": "select a hair node",
+    "wait_bake": "a bake is running",
+}
+
 NAMES = {
     "command.pose": RIG["tool"],
     "command.key_pose": RIG["key"],
     "command.rest_pose": RIG["reset"],
     "command.mirror_pose": RIG["mirror"],
     "word.room": RIG["room"],
+    "command.export": EXPORT["menu"],
 }

@@ -291,3 +291,49 @@ def test_streams_a_huge_displayed_cloud(gl_app, monkeypatch):
     assert 0 < len(vp.overlay_display.crosses) <= O.MAX_CROSSES
     vp.close()
     stream.forget()
+
+
+def test_a_still_mesh_repaints_without_cpu_work_and_gpu_wires_match(gl_app, monkeypatch):
+    """A displayed mesh keeps its normals and GL buffers per cooked result, and wires are widened in a geometry
+    shader: a 2M-triangle mesh cost ~2.1 s of CPU per repaint (normals 0.57 s, CPU wire quads 1.54 s)."""
+    from PySide6.QtGui import QImage
+
+    from orrunfx.app import character_view as CV
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.app.gl_viewport import GLViewport
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("grid", "g", {"size": [1, 1, 0], "rows": 30, "columns": 30})
+    m = O.build(e.geometry("g"), "g")
+
+    def shot(gpu):
+        vp = GLViewport()
+        vp.resize(320, 240)
+        vp.show()
+        vp.shading = "solid"
+        vp.overlay_display = m
+        gl_app.processEvents()
+        vp.grabFramebuffer()
+        if vp.error:
+            pytest.skip(vp.error)
+        if not gpu:
+            vp.p_wide = None
+        calls = []
+        monkeypatch.setattr(CV, "vertex_normals", lambda *a, **k: calls.append("normals"))
+        real = O.thick_line_tris
+        monkeypatch.setattr(O, "thick_line_tris", lambda *a, **k: (calls.append("thick"), real(*a, **k))[1])
+        vp.update()
+        img = vp.grabFramebuffer().convertToFormat(QImage.Format_RGB888)
+        monkeypatch.undo()
+        vp.close()
+        a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())
+        return a[:, : img.width() * 3].astype(int), calls
+
+    gpu, calls = shot(True)
+    assert "normals" not in calls, "normals are worked out once per cooked result"
+    cpu, cpu_calls = shot(False)
+    if "thick" in calls:  # no geometry shaders on this GL: the CPU path is the only one
+        return
+    assert "thick" in cpu_calls  # the fallback still draws wires
+    assert np.mean(np.abs(gpu - cpu)) < 1.0  # the GPU widens wires to the same shape as the CPU did

@@ -118,7 +118,7 @@ def test_graph_refits_when_a_resize_cuts_nodes_off(stage, app):
     v.resize(120, 80)
     app.processEvents()
     shown = v.mapToScene(v.viewport().rect()).boundingRect()
-    assert v.transform().m11() <= 1.2 and (shown.contains(items) or v.transform().m11() <= 0.75 + 1e-6)
+    assert v.transform().m11() <= 1.2 and (shown.contains(items) or v.transform().m11() <= v.MIN_FRAME + 1e-6)
 
 
 def test_empty_find_says_what_to_do_and_dump_lists_rows(stage):

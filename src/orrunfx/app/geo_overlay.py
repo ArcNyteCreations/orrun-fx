@@ -41,6 +41,16 @@ class OverlayMesh:
     stream_key: object = None
     stream_pick: object = None  # the camera's selection being gathered off the UI thread (a Future)
     stream_error_px: float = 0.0  # the error bound the last selection needed (above 1 px: budget-limited)
+    vertex_normals: np.ndarray | None = None  # filled once by normals() (the viewport draws it every repaint)
+
+
+def normals(m: OverlayMesh) -> np.ndarray:
+    """The mesh's vertex normals, worked out once per cooked result."""
+    if m.vertex_normals is None or len(m.vertex_normals) != len(m.points):
+        from . import character_view as CV
+
+        m.vertex_normals = np.ascontiguousarray(CV.vertex_normals(m.points, m.tris), np.float32)
+    return m.vertex_normals
 
 
 def _box_edges() -> np.ndarray:
