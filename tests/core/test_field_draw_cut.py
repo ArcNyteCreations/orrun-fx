@@ -84,3 +84,44 @@ def test_grid_snapping_and_lining_up_with_a_turned_part():
         e.field_draw_cut("plate", [0.0, 0.0, 3.0], DOWN, "star", [[0, 0, TOP], [0.1, 0.1, TOP]], 0.02)
     with pytest.raises(CommandError, match="misses"):
         e.field_draw_cut("plate", [5.0, 0.0, 3.0], DOWN, "box", [[0, 0, TOP], [0.1, 0.1, TOP]], 0.02)
+
+
+def test_every_plug_drops_onto_a_face_and_changes_the_part_there():
+    for name in e_plugs():
+        e = engine()
+        out = e.field_plug("plate", [0.1, 0.05, 3.0], DOWN, name, size=0.1)
+        shown = e.scene.graph["display"]
+        assert shown != "plate" and out["parts"]
+        f = e.field(shown)
+        before = engine().field("plate")
+        probe = np.array([[0.1 + dx, 0.05 + dy, TOP + dz] for dx in np.linspace(-0.05, 0.05, 9)
+                          for dy in np.linspace(-0.05, 0.05, 9) for dz in (-0.02, -0.005, 0.005, 0.02)])
+        assert ((f.distance(probe) < 0) != (before.distance(probe) < 0)).any(), name  # something changed there
+        far = np.array([[-0.4, -0.25, 0.69]])
+        assert f.distance(far)[0] == pytest.approx(before.distance(far)[0], abs=1e-9), name  # nothing elsewhere
+
+
+def e_plugs():
+    return list(Engine().field_plugs()["plugs"])
+
+
+def test_a_bolt_stands_on_the_face_and_a_hole_goes_through():
+    e = engine()
+    e.field_plug("plate", [0.1, 0.05, 3.0], DOWN, "bolt", size=0.1)
+    f = e.field(e.scene.graph["display"])
+    assert f.distance(np.array([[0.1, 0.05, TOP + 0.03]]))[0] < 0  # the hex head sits on the plate
+    e = engine()
+    e.field_plug("plate", [0.1, 0.05, 3.0], DOWN, "hole", size=0.1)
+    f = e.field(e.scene.graph["display"])
+    assert f.distance(np.array([[0.1, 0.05, 0.5]]))[0] > 0  # drilled right through the 40 cm plate
+    with pytest.raises(CommandError, match="no plug"):
+        e.field_plug("plate", [0.1, 0.05, 3.0], DOWN, "teapot")
+
+
+def test_repeat_wraps_the_part_in_a_mirror_array_or_radial_node():
+    e = engine()
+    out = e.field_repeat("plate", "array", count=3, step=[1.2, 0.0, 0.0])
+    assert e.get_node(out["node"])["type"] == "field_array" and e.scene.graph["display"] == out["node"]
+    assert e.field(out["node"]).distance(np.array([[2.4, 0.0, 0.5]]))[0] < 0
+    with pytest.raises(CommandError, match="kind"):
+        e.field_repeat("plate", "spiral")

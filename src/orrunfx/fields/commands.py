@@ -13,7 +13,7 @@ import numpy as np
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
                   "field_damage_remove", "field_damage_from_sim",
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
-                  "field_reorder", "field_draw_cut")  # fmt: skip
+                  "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat")  # fmt: skip
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -436,6 +436,69 @@ class FieldGestureCommands:
 
         self._edit(f"{mode} {got['params']['shape']} on {node}", change)
         return {**out, "face": got["face"], "width": got["width"], "height": got["height"], "depth": got["depth"]}
+
+
+    def field_plugs(self) -> dict:
+        """The plug library: detail parts (vents, bolts, rivets, holes, panels, handles) for field_plug."""
+        from .gestures import PLUGS
+
+        return {"plugs": {k: v["help"] for k, v in PLUGS.items()}}
+
+    def field_plug(self, node: str, origin: list, direction: list, plug: str, size: float = 0.05, spin: float = 0.0,
+                   grid: float = 0.0, frame: float = 0.0) -> dict:
+        """Drop a plug (see field_plugs) on the face of ``node``'s field under the ray: ``size`` metres across,
+        turned ``spin`` degrees about the face normal, snapped to ``grid``. Its parts become ordinary field nodes
+        joined to or cut from the part after ``node`` (wires and display move along). One undo step."""
+        from . import gestures as GS
+        from .model import FieldError
+
+        for v, name in ((size, "size"), (spin, "spin"), (grid, "grid")):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v):
+                raise _err(f"{name} must be a number")
+        try:
+            got = GS.plug_parts(self._gesture_field(node, frame), self.scene.graph, *self._ray(origin, direction),
+                                plug, float(size), float(spin), float(max(grid, 0.0)))
+        except FieldError as e:
+            raise _err(str(e)) from None
+        out: dict = {"parts": []}
+
+        def change(g):
+            adds = [(t, p) for t, op, p in got["parts"] if op == "add"]
+            cuts = [(t, p) for t, op, p in got["parts"] if op == "cut"]
+            last = node
+            for ops, mode in ((adds, "union"), (cuts, "subtract")):
+                if not ops:
+                    continue
+                b = g.add_node("field_boolean", g.unique_id(f"{node}_{plug}", numbered=True), {"mode": mode})
+                _insert_after(g, last, b, "a")
+                for t, p in ops:
+                    part = g.add_node(t, g.unique_id(f"{node}_{plug}_part", numbered=True), p)
+                    g.connect(part, "field", b, "b")
+                    out["parts"].append(part)
+                out.setdefault("booleans", []).append(b)
+                last = b
+
+        self._edit(f"plug {plug} on {node}", change)
+        return {**out, "face": got["face"], "at": [float(v) for v in got["at"]]}
+
+    def field_repeat(self, node: str, kind: str, axis: str = "x", count: int = 4, step: list | None = None) -> dict:
+        """Mirror, array or radially repeat what ``node`` makes, as the viewport tools do: inserts a Field
+        Mirror (``axis``), Field Array (``count`` copies ``step`` apart) or Field Radial Array (``count`` round
+        ``axis``) right after it; wires and display move along. One undo step."""
+        types = {"mirror": "field_mirror", "array": "field_array", "radial": "field_radial"}
+        if kind not in types:
+            raise _err("kind must be mirror, array or radial")
+        params = {"mirror": {"axis": axis}, "radial": {"axis": axis, "count": count},
+                  "array": {"count": count, **({"step": step} if step is not None else {})}}[kind]
+        out = {}
+
+        def change(g):
+            n = g.add_node(types[kind], g.unique_id(f"{node}_{kind}", numbered=True), params)
+            _insert_after(g, node, n, "field")
+            out["node"] = n
+
+        self._edit(f"{kind} {node}", change)
+        return {**out, "kind": kind}
 
 
 def _insert_after(g, node: str, new: str, inp: str) -> None:

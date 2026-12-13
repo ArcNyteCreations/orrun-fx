@@ -194,11 +194,14 @@ live number, so there is nothing to repair. The scope:
 
   The outline is a new Field Outline node, so it stays editable, and its size shows while you drag. BoxCutter's
   knife mode is left out: it only adds topology, and fields have none.
+- **Plugs** (built): `field_plug`, `field_plugs` and the Plug tool. Click a face to drop a detail part from
+  the library (vent, bolt, rivet, hole, panel, handle). It is sized in metres, lined up with the face and
+  snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
+- **Mirror, array, radial** (built): `field_repeat` inserts the existing Field Mirror, Array or Radial node
+  after the shown part (Ctrl K).
 - Still to build:
-  - plugs: a library of detail parts (vents, bolts, panels) dropped on a surface and blended in;
   - single-edge bevels (splatchar's edge cutter);
   - panel lines along strokes and face loops;
-  - mirror, array and radial as viewport tools on the existing nodes;
   - live dimensions for every tool;
   - tracing Field Outline n-gons and lassos (profile kind) on the GPU.
 - Gate: model a sci-fi panel and a gun receiver in a timed scripted session, with a step count close to the same

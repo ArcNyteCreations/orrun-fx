@@ -131,6 +131,12 @@ SHADINGS = (("solid", "shading_solid", "Solid", "Fast studio light: for working 
             ("lit", "shading_rendered", "Lit",
              "Film look: soft shadows, liquid surfaces, glass and AgX colour, as a shot would be lit"),
             ("debug", "shading_wire", "Debug", "Solver view: fluid as particles coloured by speed"))  # fmt: skip
+def _plug_help() -> dict[str, str]:
+    from ..fields.gestures import PLUGS
+
+    return {k: v["help"] for k, v in PLUGS.items()}
+
+
 TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("move", "empty_arrows", "Move  (G): drag an object's start position; Shift moves up and down"),
          ("add", "add", "Add box  (Shift+A): click the floor to drop a box"),
@@ -1439,7 +1445,8 @@ class MainWindow(QMainWindow):
         self.viewport.on_field_gesture = self._field_gesture
         # Slot (width, depth) and Draw Cut (shape, mode, cut_depth, grid, sides, corner_radius, inset_width), metres
         self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
-                                    "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015}
+                                    "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015,
+                                    "plug": "bolt", "plug_size": 0.05}
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
@@ -3109,6 +3116,10 @@ class MainWindow(QMainWindow):
                     hint=self.FIELD_TOOLS["draw"][1]) for shape in self.DRAW_SHAPES],
             *[Entry(f"Draw cut mode: {mode}", "Tool", lambda m=mode: self.set_draw_cut(mode=m))
               for mode in self.DRAW_MODES],
+            *[Entry(f"Plug: {name}", "Tool", lambda n=name: self.set_plug_tool(n), hint=hp)
+              for name, hp in _plug_help().items()],
+            *[Entry(f"{kind.title()} the displayed field", "Action", lambda k=kind: self.repeat_displayed_field(k))
+              for kind in ("mirror", "array", "radial")],
             Entry(f"Live field view {'off' if self.viewport.live_fields else 'on'}", "View",
                   lambda: self.set_live_fields(None)),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
@@ -4221,7 +4232,34 @@ class MainWindow(QMainWindow):
                              "lasso: draw round it). On release it cuts, joins, slices, insets or makes a part, as "
                              "set in the tool's settings"),
     }
+    FIELD_TOOLS["plug"] = ("Plug", "Click a face to drop the chosen plug there (vent, bolt, rivet, hole, panel, "
+                                   "handle), lined up with the face; its parts stay ordinary nodes")
     DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
+
+    def set_plug_tool(self, plug: str, size: float | None = None) -> None:
+        """The Plug tool with a plug from the library and its size in metres."""
+        from ..fields.gestures import PLUGS
+
+        if plug not in PLUGS:
+            raise ValueError(f"unknown plug {plug!r}")
+        self.field_tool_settings["plug"] = plug
+        if size is not None:
+            self.field_tool_settings["plug_size"] = float(size)
+        self.set_field_tool("plug")
+
+    def repeat_displayed_field(self, kind: str) -> None:
+        """Mirror (X), array (4 along X, a part's width apart) or radially repeat (6 round Z) the displayed field."""
+        disp = self.engine.scene.graph.get("display")
+        if not disp or self.engine.field(disp) is None:
+            self.notice("Show a field node first (its display flag), then repeat it", 4000)
+            return
+        args = {"node": disp, "kind": kind}
+        if kind == "array":
+            lo, hi = self.engine.field(disp).bounds()
+            args.update(count=4, step=[float(hi[0] - lo[0]) * 1.1, 0.0, 0.0])
+        elif kind == "radial":
+            args.update(axis="z", count=6)
+        self.send("field_repeat", **args)
     DRAW_MODES = ("cut", "join", "slice", "inset", "make")
 
     def set_draw_cut(self, shape: str | None = None, mode: str | None = None, **settings) -> None:
@@ -4331,6 +4369,10 @@ class MainWindow(QMainWindow):
             args = {"node": fd["node"], "start_origin": fd["origin"], "start_direction": fd["direction"],
                     "end_origin": fd["end"][0], "end_direction": fd["end"][1], "width": st["width"],
                     "depth": st["depth"], "frame": frame}
+        elif kind == "plug":
+            st = self.field_tool_settings
+            args = {"node": fd["node"], **ray, "plug": st["plug"], "size": st["plug_size"], "grid": st["grid"],
+                    "frame": frame}
         elif kind == "draw":
             self.viewport.field_preview = None
             if len(fd.get("points", ())) < (3 if self.field_tool_settings["shape"] == "lasso" else 2):

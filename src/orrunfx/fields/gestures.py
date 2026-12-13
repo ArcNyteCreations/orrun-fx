@@ -338,3 +338,68 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
     world = at + loop[:, :1] * R[:, 0] + loop[:, 1:] * R[:, 1]
     return {"params": params, "face": fr["shape"], "width": float(w), "height": float(h), "depth": float(depth),
             "outline": world}
+
+
+# ---------------------------------------------------------------- F4b: plugs
+
+# A plug is a small detail part dropped onto a face: parts laid out in the face's frame, in units of the plug's
+# size (x, y across the face, z out of it), each adding material or cutting it. Names come from the library.
+PLUGS: dict[str, dict] = {
+    "vent": {"help": "A grille: a shallow recessed panel with five slots cut through its floor",
+             "parts": [("field_box", "cut", {"size": [1.0, 0.7, 0.3], "corner_radius": 0.04}, [0, 0, 0]),
+                       *[("field_box", "cut", {"size": [0.8, 0.07, 0.8], "corner_radius": 0.035},
+                          [0, y, -0.3]) for y in (-0.24, -0.12, 0.0, 0.12, 0.24)]]},
+    "bolt": {"help": "A hex bolt head on a round washer",
+             "parts": [("field_cylinder", "add", {"radius": 0.5, "height": 0.12}, [0, 0, 0.06]),
+                       ("field_outline", "add", {"shape": "ngon", "sides": 6, "size": [0.7, 0.7, 0.3]},
+                        [0, 0, 0.27])]},
+    "rivet": {"help": "A round-headed rivet", "parts": [("field_sphere", "add", {"radius": 0.5}, [0, 0, -0.25])]},
+    "hole": {"help": "A drilled hole with a chamfered rim (counter-sunk)",
+             "parts": [("field_cylinder", "cut", {"radius": 0.3, "height": 4.0}, [0, 0, -1.9]),
+                       ("field_cone", "cut", {"bottom_radius": 0.3, "top_radius": 0.5, "height": 0.2},
+                        [0, 0, -0.1])]},
+    "panel": {"help": "A raised access panel with rounded corners and four screws",
+              "parts": [("field_box", "add", {"size": [1.0, 0.7, 0.06], "corner_radius": 0.02}, [0, 0, 0.03]),
+                        *[("field_cylinder", "cut", {"radius": 0.03, "height": 0.1}, [x, y, 0.06])
+                          for x in (-0.42, 0.42) for y in (-0.27, 0.27)]]},
+    "handle": {"help": "A grab handle: a bar on two posts",
+               "parts": [("field_capsule", "add", {"length": 0.8, "radius": 0.06}, [0, 0, 0.3]),
+                         *[("field_cylinder", "add", {"radius": 0.06, "height": 0.3}, [x, 0, 0.15])
+                           for x in (-0.4, 0.4)]]},
+}
+_SCALED = {"size": "all", "radius": 1, "height": 1, "length": 1, "corner_radius": 1, "bottom_radius": 1,
+           "top_radius": 1}
+
+
+def plug_parts(f: FieldModel, graph: dict, origin, direction, plug: str, size: float, spin: float = 0.0,
+               grid: float = 0.0) -> dict:
+    """Where a plug lands and its parts as node parameters: the face under the ray (lined up as for a draw-cut,
+    turned ``spin`` degrees about its normal, the spot snapped to ``grid``), scaled to ``size`` metres."""
+    if plug not in PLUGS:
+        raise FieldError(f"no plug {plug!r}; plugs are {', '.join(PLUGS)}")
+    if not 0 < size <= 100:
+        raise FieldError("size must be from 0 to 100 m")
+    fr = face_frame(f, graph, origin, direction)
+    uv = _uv(fr, [fr["point"]], grid)[0]
+    at = fr["grid_origin"] + uv[0] * fr["x"] + uv[1] * fr["y"]
+    a = np.radians(spin)
+    x = np.cos(a) * fr["x"] + np.sin(a) * fr["y"]
+    F = np.stack([x, np.cross(fr["normal"], x), fr["normal"]], 1)  # the plug's own frame on the face
+    G = _gesture()
+    out = []
+    for t, op, params, pos in PLUGS[plug]["parts"]:
+        p = {}
+        for k, v in params.items():
+            if _SCALED.get(k) == "all":
+                p[k] = [float(c) * size for c in v]
+            elif k in _SCALED:
+                p[k] = float(v) * size
+            else:
+                p[k] = v
+        # every shape node's own axis is local Z (cylinders, cones, outlines): turn it onto the face normal;
+        # a capsule lies along the face (its Z onto the plug's X)
+        R = F @ np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]], float) if t == "field_capsule" else F
+        p["center"] = [float(c) for c in at + F @ (np.asarray(pos, float) * size)]
+        p["rotation"] = G._euler_xyz(R)
+        out.append((t, op, p))
+    return {"face": fr["shape"], "at": at, "parts": out}
