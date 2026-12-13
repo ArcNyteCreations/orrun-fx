@@ -48,16 +48,19 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 CI's `rust` job (tests.yml) runs on every PR that touches `native/`: `cargo fmt --check`, `cargo clippy
 --all-targets -- -D warnings`, `cargo test` (the crate is also an `rlib` for this), `cargo deny check`
 (`deny.toml`: RustSec advisories, licences that fit GPL-3.0-or-later, crates.io only) and libFuzzer. Builds
-use `--locked`, so `Cargo.lock` is what ships.
+use `--locked`, so `Cargo.lock` is what ships. The Rust release is pinned in `rust-toolchain.toml` (CI's
+`toolchain:` inputs must match it, `tests/cloud/test_rust_toolchain.py`); fuzzing uses a dated nightly.
 
 Fuzz targets live in `fuzz/` and call pure-Rust entry points in `orrunfx_core::fuzzing`. `cache_scan` feeds
 arbitrary bytes to the frame cache scan (a crash-damaged or foreign `.orc`); its first run found that a
 payload length near 2^64 overflowed the record end (now saturating). New readers of untrusted bytes get a
-target there, with a seed in `fuzz/seeds/<target>/`.
+target there, with a seed in `fuzz/seeds/<target>/`. `cache_records` writes fuzzer-chosen records with valid
+checksums, so hostile headers get past the CRC, and checks the scan returns exactly the well-formed ones. A
+target for `CacheReader::read` (header `raw`/`shape`/`shuffle`) comes with backlog B10's allocation caps.
 
 ```
-rustup toolchain install nightly && cargo install cargo-fuzz --version 0.13.2 --locked
-cd native/orrunfx-core && cargo +nightly fuzz run cache_scan fuzz/seeds/cache_scan -- -max_total_time=60
+rustup toolchain install nightly-2026-12-13 && cargo install cargo-fuzz --version 0.13.2 --locked
+cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/seeds/cache_scan -- -max_total_time=60
 ```
 
 ## Kernels

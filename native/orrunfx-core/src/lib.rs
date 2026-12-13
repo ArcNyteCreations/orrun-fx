@@ -385,6 +385,30 @@ pub mod fuzzing {
             Err(_) => 0,
         }
     }
+
+    /// Write `records` (kind, header, payload) as a cache file with valid checksums and scan it back, so the
+    /// fuzzer reaches the header logic instead of stopping at the CRC. The scan must return exactly the
+    /// leading records that are well formed (kind 1-3, header within the cap and valid JSON).
+    pub fn cache_scan_records(records: &[(u8, Vec<u8>, Vec<u8>)]) -> usize {
+        let mut file = Vec::new();
+        for (kind, header, payload) in records {
+            crate::cache::write_record(&mut file, *kind, header, payload).expect("write to memory");
+        }
+        let expected = records
+            .iter()
+            .take_while(|(kind, header, _)| {
+                (1..=3).contains(kind)
+                    && header.len() as u64 <= crate::cache::MAX_HEADER as u64
+                    && serde_json::from_slice::<serde_json::Value>(header).is_ok()
+            })
+            .count();
+        let found = cache_scan(&file);
+        assert_eq!(
+            found, expected,
+            "scan lost or invented a well-formed record"
+        );
+        found
+    }
 }
 
 #[cfg(test)]
@@ -401,5 +425,13 @@ mod fuzzing_tests {
         b.extend_from_slice(&u64::MAX.to_le_bytes());
         b.extend_from_slice(b"{}");
         assert_eq!(super::fuzzing::cache_scan(&b), 0);
+    }
+
+    #[test]
+    fn valid_records_scan_back_until_the_first_bad_one() {
+        let ok = (2u8, br#"{"frame": 0}"#.to_vec(), vec![]);
+        let bad_json = (1u8, b"{not json".to_vec(), vec![1, 2, 3]);
+        let rs = [ok.clone(), ok.clone(), bad_json, ok];
+        assert_eq!(super::fuzzing::cache_scan_records(&rs), 2);
     }
 }

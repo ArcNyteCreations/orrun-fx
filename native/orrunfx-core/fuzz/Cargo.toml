@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # libFuzzer targets for the compiled core's file readers (backlog B39). Needs a nightly toolchain:
-#   cargo +nightly fuzz run cache_scan fuzz/seeds/cache_scan -- -max_total_time=60
+#   cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/seeds/cache_scan -- -max_total_time=60
 # CI runs each target for 60 s on PRs that touch native/ and 10 min nightly (tests.yml, job `rust`).
 [package]
 name = "orrunfx-core-fuzz"
@@ -26,3 +26,10 @@ bench = false
 # its own workspace, so the main crate's builds never pull in libfuzzer
 [workspace]
 members = ["."]
+
+[[bin]]
+name = "cache_records"
+path = "fuzz_targets/cache_records.rs"
+test = false
+doc = false
+bench = false

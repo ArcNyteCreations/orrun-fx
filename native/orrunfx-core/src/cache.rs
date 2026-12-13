@@ -29,7 +29,7 @@ const KIND_ARRAY: u8 = 1;
 const KIND_COMMIT: u8 = 2;
 const KIND_META: u8 = 3;
 const FIXED: usize = 4 + 4 + 4 + 8; // magic, kind + pad, header_len, payload_len
-const MAX_HEADER: u32 = 1 << 20;
+pub(crate) const MAX_HEADER: u32 = 1 << 20;
 
 fn io_err(e: std::io::Error, path: &std::path::Path) -> PyErr {
     PyIOError::new_err(format!("{}: {e}", path.display()))
@@ -45,7 +45,7 @@ fn record_bytes_prefix(kind: u8, header: &[u8], payload_len: u64) -> Vec<u8> {
     b
 }
 
-fn write_record(
+pub(crate) fn write_record(
     w: &mut impl Write,
     kind: u8,
     header: &[u8],

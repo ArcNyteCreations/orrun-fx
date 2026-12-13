@@ -324,7 +324,7 @@ jobs:
           cache: pip
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
         with:
-          toolchain: stable  # pinned action SHA: the toolchain comes from this input, not the ref
+          toolchain: "1.100.1"  # = native/orrunfx-core/rust-toolchain.toml (tests/cloud/test_rust_toolchain.py)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: native/orrunfx-core
@@ -356,6 +356,7 @@ jobs:
       run:
         working-directory: native/orrunfx-core
     env:
+      FUZZ_TOOLCHAIN: nightly-2026-12-13
       FUZZ_SECONDS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -366,34 +367,34 @@ jobs:
           python-version: "3.13"  # pyo3 links libpython into the test and fuzz binaries
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
         with:
-          toolchain: stable
+          toolchain: "1.100.1"  # = native/orrunfx-core/rust-toolchain.toml (tests/cloud/test_rust_toolchain.py)
           components: rustfmt, clippy
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
         with:
-          toolchain: nightly  # cargo-fuzz needs -Zsanitizer
+          toolchain: nightly-2026-12-13  # cargo-fuzz needs -Zsanitizer; dated so a nightly can't break CI
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: |
             native/orrunfx-core
             native/orrunfx-core/fuzz
       - name: Format
-        run: cargo +stable fmt --check
+        run: cargo fmt --check
       - name: Clippy
-        run: cargo +stable clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Unit tests
-        run: cargo +stable test --locked
+        run: cargo test --locked
       - name: Tools (pinned)
         run: |
-          command -v cargo-deny >/dev/null && cargo deny --version | grep -qx "cargo-deny 0.22.3" || cargo +stable install cargo-deny --version 0.22.3 --locked
-          command -v cargo-fuzz >/dev/null && cargo fuzz --version | grep -qx "cargo-fuzz 0.13.2" || cargo +stable install cargo-fuzz --version 0.13.2 --locked
+          command -v cargo-deny >/dev/null && cargo deny --version | grep -qx "cargo-deny 0.22.3" || cargo install cargo-deny --version 0.22.3 --locked
+          command -v cargo-fuzz >/dev/null && cargo fuzz --version | grep -qx "cargo-fuzz 0.13.2" || cargo install cargo-fuzz --version 0.13.2 --locked
       - name: cargo-deny (advisories, licences, sources)
         run: cargo deny --locked check
       - name: Fuzz the file readers
         run: |
-          for t in $(cargo +nightly fuzz list); do
+          for t in $(cargo +"$FUZZ_TOOLCHAIN" fuzz list); do
             mkdir -p "fuzz/corpus/$t"
             echo "::group::fuzz $t for ${FUZZ_SECONDS}s"
-            cargo +nightly fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048
+            cargo +"$FUZZ_TOOLCHAIN" fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048
             echo "::endgroup::"
           done
       - name: Upload the crashing input

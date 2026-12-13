@@ -52,7 +52,8 @@ constraints file (`PIP_CONSTRAINT`) before `pip install`. After changing depende
 
 **Rust** (`rust` job, PRs that touch `native/`): `cargo fmt --check`, `clippy -D warnings`, `cargo test`,
 `cargo deny check`, and 60 s of libFuzzer per target in `native/orrunfx-core/fuzz/` (10 min nightly). Locally:
-`cargo +nightly fuzz run cache_scan fuzz/seeds/cache_scan -- -max_total_time=60` in `native/orrunfx-core`.
+`cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/seeds/cache_scan -- -max_total_time=60` in `native/orrunfx-core`
+(the Rust release itself is pinned in `native/orrunfx-core/rust-toolchain.toml`).
 
 **Test impact selection** (`src/orrunfx/cloud/impact.py`, `where` job). A pull request runs only the test
 files its change can reach. Main's Linux Python 3.13 job records which test files ran which source files
