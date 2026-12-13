@@ -276,6 +276,10 @@ def report_md(report: dict) -> str:
                   report["realtime_md"]]
     if report.get("realtime_sweep_md"):
         lines += ["", "N6 denoiser settings sweep (moving camera only):", "", report["realtime_sweep_md"]]
+    if report.get("chunks"):
+        from .chunks import report_md as chunks_md  # noqa: PLC0415
+
+        lines += ["", chunks_md(report["chunks"])]
     lines += ["", "| Furnace | Error (target <= 0.5%) |", "| --- | --- |"]
     for f in report["furnace"]:
         lines.append(f"| {f['scene']} | {100 * f['error']:.3f}% {'pass' if f['pass'] else 'FAIL'} |")
@@ -361,6 +365,10 @@ def main(argv: list[str] | None = None) -> int:
         report["realtime_sweep"] = [r.as_dict() for r in sweep]
         report["realtime_md"] = RT.report_md(reps)
         report["realtime_sweep_md"] = RT.report_md(sweep)
+        from .chunks import chunk_bench  # noqa: PLC0415  (S2: chunk cost per frame, swap vs full rebuild)
+
+        report["chunks"] = chunk_bench(device=a.device, width=w, height=h)
+        print(report["chunks"], flush=True)
     (out / "report.json").write_text(json.dumps(report, indent=1))
     (out / "report.md").write_text(report_md(report))
     print(report_md(report))
