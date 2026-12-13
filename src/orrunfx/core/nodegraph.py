@@ -519,6 +519,7 @@ _DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in P.SPECS["gas_domain"]
 
 def _gas_domain_from(name: str, p: dict) -> GasDomain:
     vals = {k: v for k, v in p.items() if k != "sides"}
+    vals.setdefault("advection", "maccormack")  # version 1 nodes have no advection parameter
     return GasDomain(name, closed=_SIDES[p["sides"]], **vals)
 
 
@@ -529,6 +530,21 @@ def _gas_domain(ctx, inputs, p):
     _check_box(ctx, p["lo"], p["hi"])
     d = _gas_domain_from(ctx.node_id, p)
     return {"objects": Bundle(gas_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
+
+
+_ADVECTION = ParamSpec("Advection", choices=("conservative", "maccormack"),
+                       help="conservative: smoke, heat and fuel keep their mass as they move (default); "
+                            "maccormack: the sharper backtrace of version 1, which loses smoke where it piles up")
+
+
+@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=2,
+      upgrade=lambda p: {**p, "advection": "conservative"},
+      params={**_DOMAIN_PARAMS, "advection": _ADVECTION},
+      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative"})
+def _gas_domain_v2(ctx, inputs, p):
+    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Smoke, heat
+    and fuel keep their mass as they move (version 1 lost up to a third of a rising plume)."""
+    return _gas_domain(ctx, inputs, p)
 
 
 _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]}
@@ -548,31 +564,44 @@ def _pyro_choices():
     return tuple(PYRO_PRESETS)
 
 
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT],
-      params={"preset": ParamSpec("Preset", choices=_pyro_choices(),
-                                  help="Campfire, torch, candle, explosion, smoke column, wreckage fire, smoke trail, "
-                                       "thruster, spell burst, spell wisp, dust puff, steam vent"),
-              "position": ParamSpec("Position", **{**_VEC, "min": -10_000.0, "max": 10_000.0},
-                                    help="Where the effect sits (its ground point)"),
-              "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 10.0, 0.05, 3,
-                                 help="Size of the effect; speeds follow so it looks the same, just bigger"),
-              "detail": ParamSpec("Detail", "", 0.1, 8.0, 0.25, 4.0, 0.05, 2,
-                                  help="2 = voxels half the size (about 8x the work)"),
-              "attach_to": P.SPECS["gas_source"]["attach_to"]},
-      defaults={"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.0, "detail": 1.0, "attach_to": ""})
-def _pyro_preset(ctx, inputs, p):
+_PYRO_PARAMS = {"preset": ParamSpec("Preset", choices=_pyro_choices(),
+                                    help="Campfire, torch, candle, explosion, smoke column, wreckage fire, smoke trail, "
+                                         "thruster, spell burst, spell wisp, dust puff, steam vent"),
+                "position": ParamSpec("Position", **{**_VEC, "min": -10_000.0, "max": 10_000.0},
+                                      help="Where the effect sits (its ground point)"),
+                "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 10.0, 0.05, 3,
+                                   help="Size of the effect; speeds follow so it looks the same, just bigger"),
+                "detail": ParamSpec("Detail", "", 0.1, 8.0, 0.25, 4.0, 0.05, 2,
+                                    help="2 = voxels half the size (about 8x the work)"),
+                "attach_to": P.SPECS["gas_source"]["attach_to"]}
+_PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.0, "detail": 1.0, "attach_to": ""}
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
+      defaults=_PYRO_DEFAULTS)
+def _pyro_preset(ctx, inputs, p, advection: str = "maccormack"):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
     Gas Source nodes."""
     from ..gas.presets import build
 
     dom, sources = build(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
+    dom = replace(dom, advection=advection)
     if p["attach_to"]:
         sources = [replace(s, attach_to=p["attach_to"], center=tuple(c - o for c, o in zip(s.center, p["position"],
                                                                                             strict=True)))
                    for s in sources]
     makers = ((dom.name, ctx.node_id), *((s.name, ctx.node_id) for s in sources))
     return {"objects": Bundle(gas_domains=(dom,), gas_sources=tuple(sources), makers=makers)}
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
+      defaults=_PYRO_DEFAULTS, version=2, upgrade=dict)
+def _pyro_preset_v2(ctx, inputs, p):
+    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
+    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
+    Gas Source nodes. Smoke, heat and fuel keep their mass as they move (version 1 lost some as it rose)."""
+    return _pyro_preset(ctx, inputs, p, advection="conservative")
 
 
 # -- solvers and output -------------------------------------------------------------------------
