@@ -169,3 +169,12 @@ def test_atomic_save_keeps_old_file_on_failure(tmp_path, monkeypatch):
         fluid_tank_gate().save(p)
     assert p.read_bytes() == good
     assert [x.name for x in tmp_path.iterdir()] == ["s.json"], "temporary file left behind"
+
+
+@pytest.mark.parametrize("bad", ["abc", None, 5, [[0, 0, 0]], [[0, 0, 0, 0, "x"]], [[0, 0, 0, 0, -1.0]]])
+def test_hand_edited_fluid_emit_is_refused_clearly(bad):
+    """Found by test_hand_edited_json on Windows (issue 301): a broken ``emit`` crashed validation."""
+    d = json.loads(GOOD)
+    fluid = d["fluids"][0]
+    fluid["emit"] = bad
+    _load_bytes(json.dumps(d).encode())  # a CommandError (scene unchanged), never an InternalError
