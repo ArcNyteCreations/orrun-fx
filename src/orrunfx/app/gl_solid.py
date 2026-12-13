@@ -60,14 +60,18 @@ void main() {
         col *= 1.0 - valley * clamp(-curv * 2.5, 0.0, 1.0) * 0.75;
     }
     if (outline == 1) {
+        // anti-aliased: the share of a ring of 12 neighbours (1.25 px out) across an edge, so the line
+        // fades in over a pixel instead of switching on and off pixel by pixel (no stair steps, no dashes)
         float edge = 0.0;
-        for (int i = 0; i < 4; i++) {
-            vec2 o = texel * px * vec2(i == 0 ? 1.0 : (i == 1 ? -1.0 : 0.0), i == 2 ? 1.0 : (i == 3 ? -1.0 : 0.0));
+        for (int i = 0; i < 12; i++) {
+            float a = float(i) * 0.5235988 + 0.2617994;
+            vec2 o = texel * px * 1.25 * vec2(cos(a), sin(a));
             float na = texture(normalTex, uv + o).a;
             float zo = lin(texture(depthTex, uv + o).r);
-            if (abs(na - n.a) > 0.5) edge = 1.0;  // meets the background
-            else if (n.a > 0.5 && zo - z > 0.06 * z) edge = 1.0;  // the near side of a depth jump
+            if (n.a > 0.5 && na < 0.5) edge += 1.0;  // the object's side of where it meets the background
+            else if (n.a > 0.5) edge += smoothstep(0.04, 0.08, (zo - z) / z);  // the near side of a depth jump
         }
+        edge = clamp(edge / 4.0, 0.0, 1.0);
         col = mix(col, outlineColor.rgb, edge * outlineColor.a);
     }
     gl_FragDepth = d;
@@ -83,7 +87,7 @@ class SolidTargets:
         self.prog = compile_fn(_VS, _FS)
         self.vao = GL.glGenVertexArrays(1)
         self.size = (0, 0)
-        self.samples = samples
+        self.samples = min(samples, int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
         self.ms_fbo = self.fbo = None
         self._ms_bufs: list[int] = []
         self.tex: list[int] = []

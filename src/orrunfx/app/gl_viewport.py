@@ -120,7 +120,11 @@ uniform vec3 base; uniform vec3 eye; uniform vec3 light;
 """ + _SOLID_COMMON + """
 void main() {
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
-    if (dot(N, V) < 0.0) N = -N;  // thin sheets show both sides; closed meshes never see their back faces
+    // thin sheets show both sides: mirror the normal onto the side of the face you see. Mirroring (not a
+    // sign flip) is continuous, so a smooth-shaded mesh seen edge-on never gets a hard, stair-stepped line
+    vec3 Ng = normalize(cross(dFdx(wpos), dFdy(wpos)));
+    if (dot(Ng, V) < 0.0) Ng = -Ng;
+    N = normalize(N - 2.0 * min(dot(N, Ng), 0.0) * Ng + 1e-6 * Ng);
     vec3 Nv = normalize(viewRot * N);
     gnormal = vec4(Nv, 1.0);
     if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0); return; }
@@ -353,7 +357,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         try:  # Solid's cavity and outline need an off-screen target with normals; without it they are just off
             from .gl_solid import SolidTargets
 
-            self.solid_fx = SolidTargets(_compile)
+            self.solid_fx = SolidTargets(_compile, samples=8)  # capped by the GPU
         except Exception as e:  # noqa: BLE001
             self.solid_fx, self.solid_fx_error = None, str(e)
         self.tex_matcap, self._matcap_loaded = GL.glGenTextures(1), None
@@ -537,13 +541,21 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         """The Lit look: shadows, a cyclorama, a liquid surface and AgX (see gl_film)."""
         film = self.film
         pw, ph = max(1, int(w * ratio)), max(1, int(h * ratio))
-        film.resize(pw, ph)
+        ss = film.render_scale(pw, ph)  # small enough views render at 2x and average down (supersampling)
+        film.resize(int(pw * ss), int(ph * ss), ss)
         eye, view, proj, near, far = self._camera(w, h)
         tank = self.scene.tank if self.scene is not None else None
         centre, radius = light_radius(tank.lo if tank else None, tank.hi if tank else None,
                                       max(1.0, self.camera.distance * 0.8))
-        if tank is None:
-            centre = np.asarray(self.camera.target, float)
+        if tank is None:  # fit the shadow map to what is there (tighter fit = sharper, step-free shadows)
+            b = self.scene_bounds()
+            if b is not None and self.shader_check:
+                rb = SC.bounds(self.shader_spheres())
+                b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
+            if b is not None:
+                centre, radius = light_radius(*b, 1.0)
+            else:
+                centre = np.asarray(self.camera.target, float)
         film.fit_light(centre, radius)
         count, pradius = self._upload_particles() if self.show_particles else (0, 0.0)
         mesh_what = tuple(x for x in what if x == "mesh")
@@ -705,8 +717,6 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         cloth = self.cloth()
         if not cloth:
             return
-        from ..look import LIBRARY
-
         p = prog or self.p_mesh
         GL.glUseProgram(p)
         self._mat(p, "viewProj", vp)
@@ -715,6 +725,21 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if light is not None:
             GL.glUniform3f(self._u(p, "light"), *light)
         GL.glBindVertexArray(self.vao_char)
+        # garments lie on the skin: pull them a hair towards the camera so the two never z-fight (the
+        # flickering stair-step "tearing" where cloth touches a body); the shadow pass keeps its own offset
+        shadow = self.film is not None and p == self.film.p_depth
+        if not shadow:
+            GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+            GL.glPolygonOffset(-1.0, -4.0)
+        try:
+            self._draw_cloth_panels(cloth, p)
+        finally:
+            if not shadow:
+                GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+
+    def _draw_cloth_panels(self, cloth, p):
+        from ..look import LIBRARY
+
         for name, c in cloth.items():
             pts = np.ascontiguousarray(c["points"], np.float32)
             key = id(c["points"])
