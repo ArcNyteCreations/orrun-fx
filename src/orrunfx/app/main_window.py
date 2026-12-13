@@ -2031,6 +2031,8 @@ class MainWindow(QMainWindow):
         if preset in self.preset_actions:
             self.preset_actions[preset].setChecked(True)
         self._clear_cache()
+        label = PRESETS[preset].label if preset in PRESETS else preset
+        self.notice(f"Loading {label}…", 4000)  # a menu pick always answers, even while the scene builds
         self.send("new_scene", preset=preset, **options)
         self.send("build")
 
