@@ -44,7 +44,7 @@ files its change can reach. Main's Linux Python 3.13 job records which test file
 (`--cov-context=test`) and saves that map in the Actions cache (`test-impact-map-*`); PRs read the newest
 one. A changed test file always runs. Files the map doesn't know (new modules, test helpers) fall back to the
 static import graph. The whole suite runs instead when a shared file changes (pyproject, tests.yml, the root
-conftest and helpers, `orrunfx/__init__.py`), when a changed module is used by more than half the test files,
+conftest and helpers, `orrunfx/__init__.py`), when a changed module is used by more than 80% of the test files,
 when a module is deleted, or when a changed file can't be mapped (native code, data folders with no module).
 Coverage and its 80% floor are measured only on full runs. Something the selection misses is caught by the
 full run on main right after the merge, where the CI doctor reports it.
