@@ -300,6 +300,13 @@ def install_components(which: str, report_path: str | None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ensure_streams()
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["--simworker"]:  # the installed app bakes sims in a copy of itself (Engine.bake)
+        from ..components import activate
+        from ..core import simworker
+
+        activate()
+        return simworker.run(raw[1:])
     args = parse(argv)
     if args.version:
         print(f"orrun-fx {__version__}")

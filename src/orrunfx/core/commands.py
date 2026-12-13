@@ -14,6 +14,9 @@ import inspect
 import json
 import os
 import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -1981,6 +1984,60 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         return {"recording": True, **({"path": str(p)} if p else {})}
 
     @_guarded(mutates=False)
+    def bake(self, end: int, path: str = "", fresh: bool = False, memory_limit_gb: float = 0.0) -> dict:
+        """Simulate to frame ``end`` in a separate process, writing every frame to a crash-safe frame cache.
+
+        A solver crash or running out of memory stops only the bake, never the app: the cache keeps every
+        frame and checkpoint written so far, and baking again carries on from the last checkpoint (``fresh``
+        starts over). The bake process stops itself, after a checkpoint, before RAM or GPU memory runs out, or
+        when it uses more than ``memory_limit_gb``. Afterwards export_cache writes the baked frames.
+        Returns status "done", "stopped" (memory, with the reason), "failed" (the sim refused, with the error)
+        or "crashed" (the process died), plus the frames in the cache."""
+        _check(V.check_int, end, "end", 1, V.MAX_STEP_FRAMES)
+        if not self.scene.object_names():
+            raise CommandError("scene is empty")
+        p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
+                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / "bake.orc")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if self.recorder is not None and self.recorder.path == p:
+            self.recorder.close()  # the bake process writes this file now
+        scene_file = p.with_suffix(".scene.json")
+        if fresh or not p.exists() or not _same_scene(scene_file, self.scene):
+            p.unlink(missing_ok=True)  # another scene's frames must not be continued
+        self.scene.save(scene_file)
+        cmd = [sys.executable, *(["--simworker"] if getattr(sys, "frozen", False) else ["-m", "orrunfx.core.simworker"]),
+               "--scene", str(scene_file), "--cache", str(p), "--end", str(end)]
+        if memory_limit_gb:
+            cmd += ["--rss-limit", str(int(memory_limit_gb * (1 << 30)))]
+        last: dict = {}
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_worker_env())
+        err_tail: list[str] = []
+        threading.Thread(target=lambda: err_tail.extend(proc.stderr), daemon=True).start()
+        for line in proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            last = msg
+            if "frame" in msg and "end" in msg:
+                progress.report(msg["frame"], msg["end"], f"baking frame {msg['frame']}")
+        code = proc.wait()
+        self.recorder = CacheRecorder(p, resume=True) if p.exists() else None
+        self._resume_recording = self.recorder is not None
+        self._invalidate()  # the next step in this process carries on from the baked cache's checkpoint
+        frames = len(self.recorder.frames) if self.recorder else 0
+        ckpt = self.recorder.last_checkpoint() if self.recorder else None
+        out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None}
+        if code == 0 and "done" in last:
+            return {"status": "done", **out}
+        if "stopped" in last:
+            return {"status": "stopped", "reason": last["stopped"], **out}
+        if "error" in last:
+            return {"status": "failed", "error": last["error"], **out}
+        tail = "".join(err_tail[-20:]).strip()
+        return {"status": "crashed", "exit_code": code, "log": tail[-2000:], **out}
+
+    @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
         """Write recorded frames as USD (.usda): rigid bodies as xforms, fluid as points, each character's
         simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
@@ -2108,6 +2165,22 @@ def _sim_part(d: dict) -> dict:
     return {k: d.get(k) for k in keys}
 
 
+def _same_scene(path: Path, scene: Scene) -> bool:
+    """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
+    try:
+        return Scene.load(path).to_dict() == scene.to_dict()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _worker_env() -> dict:
+    """The bake process imports this same orrunfx, even when it runs from a source checkout."""
+    src = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
 def _path(path: Any) -> Path:
     if isinstance(path, os.PathLike):
         path = os.fspath(path)
@@ -2191,7 +2264,7 @@ COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
-    "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "export_cache",
+    "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
