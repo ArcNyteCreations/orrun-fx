@@ -217,13 +217,15 @@ def peel_splats_chunk(pk: Peel, blas: wp.uint64, base: int, o: wp.vec3, d: wp.ve
         tm = gaussian_t_m2(o, d, g_pos[gi], g_rt[gi], g_inv_s[gi], sf)
         if sf == 3 and tm[0] > 0.0 and inside_fibre(o + tm[0] * d, skip_g, g_pos, g_rt, g_inv_s, g_surfel) == 1:
             continue
-        if tm[0] > RAY_EPS and tm[0] < tmax and tm[0] < pk.t[PEEL_LAYERS - 1] and tm[1] < CUTOFF_M2:
+        last = PEEL_LAYERS - 1  # ties (shared hair caps) ordered by row, as in trace
+        if tm[0] > RAY_EPS and tm[0] < tmax and (tm[0] < pk.t[last] or (tm[0] == pk.t[last] and gi < pk.g[last])) \
+                and tm[1] < CUTOFF_M2:
             al = g_op[gi] * wp.exp(-0.5 * tm[1])
             if al > PEEL_EPS:
                 k = int(PEEL_LAYERS - 1)  # insert, keeping t ascending
                 for _s in range(PEEL_LAYERS - 1):
                     if k > 0:
-                        if pk.t[k - 1] > tm[0]:
+                        if pk.t[k - 1] > tm[0] or (pk.t[k - 1] == tm[0] and pk.g[k - 1] > gi):
                             pk.t[k] = pk.t[k - 1]
                             pk.a[k] = pk.a[k - 1]
                             pk.g[k] = pk.g[k - 1]
@@ -2636,6 +2638,16 @@ def _merge_runs(runs: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return [(r, m) for r, m in out]
 
 
+@dataclass
+class _Chunk:
+    row: int  # first row
+    n: int  # rows
+    bvh: wp.Bvh
+    lo: np.ndarray  # its box
+    hi: np.ndarray
+    hair: int  # hair rows
+
+
 # S2: the per-splat arrays a Renderer keeps (Renderer._splat_rows makes their rows), by attribute name
 _ROW_DTYPES = {"g_pos": wp.vec3, "g_rt": wp.mat33, "g_inv_s": wp.vec3, "g_op": float, "g_surfel": int,
                "g_albedo": wp.vec3, "g_lo": wp.vec3, "g_hi": wp.vec3, "g_mat": int, "g_hair": wp.vec4,
@@ -2789,13 +2801,21 @@ class Renderer:
         self.n_hair = int((surfel == 3).sum())
         self.hair_e = wp.array(hair_mod.energy_table(), dtype=float, device=dev)
         sizes = [n_g] if g is None or g.chunks is None else [int(k) for k in g.chunks]
-        self._chunks: dict[int, tuple[int, int, wp.Bvh]] = {}  # handle -> (first row, rows, its BVH)
+        if min(sizes, default=0) < 0 or sum(sizes) != n_g:
+            raise ValueError(f"Gaussians.chunks must be row counts adding up to {n_g}, got {sum(sizes)}")
+        # handle -> _Chunk; the BVHs hold views of g_lo/g_hi rows, the boxes come from the host rows
+        self._chunks: dict[int, _Chunk] = {}
         self._next_handle = 0
         self._free = [(n_g, cap - n_g)] if cap > n_g else []  # free row runs (start, rows)
+        # stands in when every chunk is swapped out: a box nothing reaches
+        far = wp.array(np.full((1, 3), 1e30, np.float32), dtype=wp.vec3, device=dev)
+        self._empty = (far, wp.Bvh(far, far))
+        self._dummy = 0 if g is None else -1  # the invisible stand-in Gaussian's chunk, if any
         row = 0
         for k in sizes:
             if k:
-                self._add_chunk(row, k)
+                self._add_chunk(row, k, rows["g_lo"][row:row + k], rows["g_hi"][row:row + k],
+                                int((surfel[row:row + k] == 3).sum()))
             row += k
         self._build_tlas()
 
@@ -2903,82 +2923,83 @@ class Renderer:
             rows["g_refl"] = (sp.uplift(alb) if g is not None else np.zeros((1, 3))).astype(f32)
         return rows
 
-    def _add_chunk(self, row: int, n: int) -> int:
+    def _add_chunk(self, row: int, n: int, lo: np.ndarray, hi: np.ndarray, hair: int) -> int:
         """Register rows [row, row + n) as one chunk with its own BVH; returns its handle."""
         bvh = wp.Bvh(self.g_lo[row:row + n], self.g_hi[row:row + n], leaf_size=CHUNK_LEAF)
         h = self._next_handle
         self._next_handle += 1
-        self._chunks[h] = (row, n, bvh)
+        self._chunks[h] = _Chunk(row, n, bvh, lo.min(axis=0), hi.max(axis=0), hair)
         return h
 
     def _build_tlas(self) -> None:
         """The top level: one box per chunk. Rebuilt whenever chunks come or go (a few thousand boxes)."""
         dev = self.device
         items = list(self._chunks.values())
-        if not items:  # every chunk swapped out: a far, empty box keeps the traversal valid
-            items = [(0, 0, None)]
-        lo = np.empty((len(items), 3), np.float32)
-        hi = np.empty((len(items), 3), np.float32)
-        glo, ghi = self.g_lo.numpy(), self.g_hi.numpy()
-        for i, (row, n, _b) in enumerate(items):
-            if n:
-                lo[i], hi[i] = glo[row:row + n].min(axis=0), ghi[row:row + n].max(axis=0)
-            else:
-                lo[i], hi[i] = 1e30, 1e30
-        # an empty chunk list keeps one entry pointing at the first BVH with an unreachable box
-        first = next(iter(self._chunks.values()), None)
-        blas = [b.id if b is not None else (first[2].id if first else 0) for (_r, _n, b) in items]
+        if items:
+            lo = np.array([c.lo for c in items], np.float32)
+            hi = np.array([c.hi for c in items], np.float32)
+            blas = [c.bvh.id for c in items]
+            base = [c.row for c in items]
+        else:  # every chunk swapped out: one far box over an empty-handed BVH
+            lo = hi = np.full((1, 3), 1e30, np.float32)
+            blas, base = [self._empty[1].id], [0]
         self._tlas_lo = wp.array(lo, dtype=wp.vec3, device=dev)
         self._tlas_hi = wp.array(hi, dtype=wp.vec3, device=dev)
         self._tlas = wp.Bvh(self._tlas_lo, self._tlas_hi)
         t = SplatTree()
         t.tlas = self._tlas.id
         t.blas = wp.array(np.array(blas, dtype=np.uint64), dtype=wp.uint64, device=dev)
-        t.base = wp.array(np.array([r for (r, _n, _b) in items], dtype=np.int32), dtype=int, device=dev)
-        t.n = len(items)
+        t.base = wp.array(np.array(base, dtype=np.int32), dtype=int, device=dev)
+        t.n = len(blas)
         self.gtree = t
+        self.n_hair = sum(c.hair for c in items)
 
     @property
     def chunks(self) -> dict[int, tuple[int, int]]:
         """The resident chunks: handle -> (first row, rows)."""
-        return {h: (r, n) for h, (r, n, _b) in self._chunks.items()}
+        return {h: (c.row, c.n) for h, c in self._chunks.items()}
 
     def swap_chunks(self, remove=(), add=()) -> list[int]:
         """S2 streaming: drop the chunks ``remove`` (handles) and bring in ``add`` (Gaussians, one chunk each)
         without rebuilding anything else: each new chunk's rows are written into free rows and get their own BVH;
-        only the top level is rebuilt. Returns the new chunks' handles. Rows must fit ``splat_capacity``.
-        Accumulated samples are dropped (the scene changed). Not with the cache yet (its update sites and
+        only the top level is rebuilt. Returns the new chunks' handles (none for an empty chunk). Raises
+        MemoryError, changing nothing, when the new chunks don't fit the free rows of ``splat_capacity``.
+        Accumulated samples are dropped (the scene changed). ``scene.gaussians`` keeps the set the Renderer was
+        made with; ``n_gaussians`` counts the resident splats. Not with the cache yet (its update sites and
         smooth-read neighbours are built once for the scene's rows)."""
         if self.cache is not None:
             raise NotImplementedError("swap_chunks with cache=True: the glued cache is built once per scene")
-        for h in remove:
-            row, n, _b = self._chunks.pop(h)
-            self._free.append((row, n))
-        self._free = _merge_runs(self._free)
-        handles = []
+        remove, add = list(remove), [g for g in add if len(g)]
+        free = _merge_runs(self._free + [(self._chunks[h].row, self._chunks[h].n) for h in remove])
+        places = []  # first fit, checked before anything changes
         for g in add:
-            n = len(g)
-            if not n:
-                continue
-            k = next((i for i, (_r, m) in enumerate(self._free) if m >= n), None)
+            k = next((i for i, (_r, m) in enumerate(free) if m >= len(g)), None)
             if k is None:
-                raise MemoryError(f"no run of {n} free splat rows (capacity {self.splat_capacity}, "
-                                  f"{sum(m for _r, m in self._free)} free in {len(self._free)} runs)")
-            row, m = self._free[k]
-            self._free[k] = (row + n, m - n)
+                raise MemoryError(f"no run of {len(g)} free splat rows (capacity {self.splat_capacity}, "
+                                  f"{sum(m for _r, m in free)} free in {len(free)} runs)")
+            row, m = free[k]
+            free[k] = (row + len(g), m - len(g))
+            places.append(row)
+        for h in remove:
+            del self._chunks[h]
+        self._free = [(r, m) for r, m in free if m > 0]
+        had_hair = self.n_hair > 0
+        handles = []
+        for g, row in zip(add, places):
+            n = len(g)
             rows = self._splat_rows(g)
             for name, arr in rows.items():
                 getattr(self, name)[row:row + n].assign(arr)
-            handles.append(self._add_chunk(row, n))
-            hair = bool((rows["g_surfel"] == 3).any())
+            hair = int((rows["g_surfel"] == 3).sum())
+            handles.append(self._add_chunk(row, n, rows["g_lo"], rows["g_hi"], hair))
             sss = bool((rows["g_sss"] > 0).any() or (rows["g_skb"][:, 2] > 0).any())
-            if (hair and not self.n_hair) or (sss and not self.has_sss):  # a feature the kernel was built without
-                self.n_hair = max(self.n_hair, int(hair))
+            if (hair and not had_hair) or (sss and not self.has_sss):  # a feature the kernel was built without
+                had_hair = had_hair or hair > 0
                 self.has_sss = self.has_sss or sss
-                self.kernel = kernel_for(self.spectral, self.n_hair > 0, self.has_sss, bool(self.use_passes),
+                self.kernel = kernel_for(self.spectral, had_hair, self.has_sss, bool(self.use_passes),
                                          self.n_principled > 0, self.use_cache, self.lamps_on)
-        self._free = [(r, m) for r, m in self._free if m > 0]
         self._build_tlas()
+        self.n_gaussians = sum(c.n for h, c in self._chunks.items() if h != self._dummy)  # resident splats
         self.accum.zero_()
         self.samples = 0
         self.u_sum.zero_()

@@ -37,9 +37,10 @@ def test_chunks_change_no_pixel(name, device):
     assert np.abs(many - one).max() < 1e-4 * max(one.max(), 1.0)
 
 
-def test_chunks_change_no_pixel_cached_frame(device):
+@pytest.mark.parametrize("name", ["hybrid", "groom"])
+def test_chunks_change_no_pixel_cached_frame(name, device):
     """The real-time path: splat peeling and the cache update trace through the same two levels."""
-    scene = scenes.hybrid(48, 48)
+    scene = scenes.hybrid(48, 48) if name == "hybrid" else scenes.groom(40, 40, strands=200)
     ims = []
     for s in (scene, _split(scene, 9)):
         r = Renderer(s, device=device, cache=True)
@@ -65,8 +66,24 @@ def test_swap_back_gives_the_same_image(device):
     new = r.swap_chunks(remove=[handles[2]], add=[part])
     assert r.chunks[new[0]] == rows  # the only free run: the same rows again
     assert np.abs(r.render(8, seed=2) - ref).max() < 1e-4 * max(ref.max(), 1.0)
-    with pytest.raises(MemoryError):
-        r.swap_chunks(add=[part])
+    before = dict(r.chunks)
+    with pytest.raises(MemoryError):  # nothing fits: nothing changes, not even the removal asked for
+        r.swap_chunks(remove=[new[0]], add=[part, part])
+    assert r.chunks == before
+    with pytest.raises(ValueError):
+        bad = copy.deepcopy(scene)
+        bad.gaussians.chunks = bad.gaussians.chunks[:-1]
+        Renderer(bad, device=device)
+
+
+def test_swap_out_everything_then_back(device):
+    scene = _split(scenes.hybrid(40, 40), 4)
+    r = Renderer(scene, device=device, splat_capacity=len(scene.gaussians))
+    r.swap_chunks(remove=list(r.chunks))
+    assert r.n_gaussians == 0 and not r.chunks
+    empty = r.render(4, seed=1)  # the splats are gone, the meshes stay
+    full = Renderer(scene, device=device).render(4, seed=1)
+    assert np.isfinite(empty).all() and abs(empty.mean() - full.mean()) > 1e-3
 
 
 @pytest.fixture(scope="module")
