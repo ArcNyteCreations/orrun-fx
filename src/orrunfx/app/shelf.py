@@ -81,7 +81,20 @@ def _field_tools() -> tuple[Tool, ...]:
                  for k, (label, tip, ic) in FIELD_TOOLS.items())
 
 
-TOOLS = TOOLS + _cloth_tools() + _field_tools()
+GROOM_ICONS = {"comb": "outliner_data_curve", "part": "split_horizontal", "length": "sharpcurve",
+               "density": "particles", "puff": "force_force", "clump": "pointcloud_data", "smooth": "mod_simpledeform"}
+
+
+def _groom_tools() -> tuple[Tool, ...]:
+    """The Groom tab: one tile per groom brush (hair.nodes.BRUSHES), words from names.GROOM."""
+    from ..hair.nodes import BRUSHES
+    from .names import GROOM
+
+    return tuple(Tool(GROOM["tab"], f"groom_{b}", GROOM[b], GROOM_ICONS[b], GROOM[f"{b}_tip"])
+                 for b in BRUSHES)
+
+
+TOOLS = TOOLS + _cloth_tools() + _field_tools() + _groom_tools()
 TABS = tuple(dict.fromkeys(t.tab for t in TOOLS))
 
 

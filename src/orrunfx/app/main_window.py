@@ -66,6 +66,7 @@ from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
+from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
 from . import start_screen as SS
@@ -1569,7 +1570,8 @@ class MainWindow(QMainWindow):
         hints = {"select": "Click an object to select it", "move": "Drag an object to move its start position "
                  "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there",
                  "groom": "Drag on the skin to groom: the selected Groom Strokes node's brush (comb, part, length, "
-                          "density, puff, clump) is used. Each stroke is one undo step"}
+                          "density, puff, clump, smooth) is used. Shift smooths, Ctrl inverts. Each stroke is one "
+                          "undo step"}
         self.notice(hints[tool], 4000)
 
     # -- 3D cloth tools (shelf Cloth tab; defined once in cloth.tools) ---------------------------------------
@@ -1819,13 +1821,28 @@ class MainWindow(QMainWindow):
         self.send("set_node_param", name=node, param="radius", value=round(float(radius), 4))
         self.send("set_node_param", name=node, param="strength", value=round(float(strength), 3))
 
-    def _on_groom(self, points: list[list[float]], invert: bool = False) -> None:
+    def set_groom_brush(self, brush: str) -> None:
+        """A brush on the shelf's Groom tab: it becomes the Groom Strokes node's brush and the Groom tool goes on."""
+        from .names import GROOM
+
+        node = self.groom_target()
+        if node is None:
+            self.notice(GROOM["no_groom"], 5000)
+            return
+        self.send("set_node_param", name=node, param="brush", value=brush)
+        if self.viewport.tool != "groom":
+            self.set_tool("groom")
+        self.notice(GROOM["tool_tip"].format(brush=GROOM[brush]), 5000)
+
+    def _on_groom(self, points: list[list[float]], invert: bool = False, smooth: bool = False) -> None:
         node = self.groom_target()
         if node is None:
             self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
             return
         self.cancel_cook()
         args = {"invert": True} if invert else {}  # Ctrl: shorten, thin back, unclump, comb the other way
+        if smooth:  # Shift: this stroke smooths, whatever the node's brush
+            args["brush"] = "smooth"
         self.send("groom_stroke", node=node, points=points, **args)
 
     def _on_move(self, name: str, offset: list[float]) -> None:
@@ -2718,6 +2735,8 @@ class MainWindow(QMainWindow):
             self.palette.hide()
         elif self.cooking is not None or getattr(self, "_baking", None) is not None:
             self.cancel_cook()
+        elif vp.tool == "groom" and vp.groom_stroke is None:  # Esc puts the brush down: back to Select
+            self.set_tool("select")
         else:
             self.stop()
 
@@ -2971,6 +2990,7 @@ class MainWindow(QMainWindow):
         characters show. The scene, selection, camera and frame stay as they are."""
         if name not in WORKSPACE_DOCKS:
             return
+        was = self.workspace
         if self.maximized is not None:  # leave the maximized area first, so its layout is the one saved
             self.toggle_maximize()
         stage = getattr(self, "stage", None) is not None
@@ -3017,6 +3037,10 @@ class MainWindow(QMainWindow):
             self._gate_rig_tab()
         if name == "Animate" and not self.rig.on:  # animating starts with the Pose tool's controls on the body
             self.rig.set_on(True)
+        if name == "Groom" and self.viewport.tool != "groom":  # grooming starts with the brush in hand
+            self.set_tool("groom")
+        elif name != "Groom" and was == "Groom" and self.viewport.tool == "groom":  # never left stuck on
+            self.set_tool("select")
         if name == "Review":  # watching: the film look, looping in real time
             if self.viewport.shading != "lit":
                 self._shading_before_review = self.viewport.shading
@@ -4002,6 +4026,7 @@ class MainWindow(QMainWindow):
             "rest_pose": self.rig.reset, "mirror_pose": self.rig.mirror,
             **{k: (lambda k=k: self.set_cloth_tool(k)) for k in CT.TOOL_KEYS},
             **{f"field_{k}": (lambda k=k: self.set_field_tool(k)) for k in FIELD_TOOL_ROWS},
+            **{f"groom_{b}": (lambda b=b: self.set_groom_brush(b)) for b in GROOM_BRUSHES},
         })  # fmt: skip
         self.shelf.hideRequested.connect(lambda: self.set_shelf_visible(False))
         self.shelf.floatToggled.connect(self.set_shelf_floating)
@@ -4024,10 +4049,10 @@ class MainWindow(QMainWindow):
         self.shelf.setVisible(self._shelf_wanted(getattr(self, "workspace", "Layout")))
 
     SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View", "Cloth": "Cloth",
-                 "Animate": "Rig"}
+                 "Animate": "Rig", "Groom": "Groom"}
     SHELF_HIDDEN_IN = ("Review",)  # the shelf starts hidden here: Review is for watching
 
-    STAGE_SHELF_IN = ("Character", "Cloth", "FX", "Animate")  # Stage: Model's tools are the Add button (quiet at rest)
+    STAGE_SHELF_IN = ("Character", "Cloth", "FX", "Animate", "Groom")  # Stage: Model's tools are the Add button (quiet at rest)
     RIG_TAB_IN = ("Animate", "Character")  # of those, where posing belongs; and only with a character in the scene
 
     def _gate_rig_tab(self) -> None:
