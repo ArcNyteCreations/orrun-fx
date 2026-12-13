@@ -41,7 +41,7 @@ from .params import ParamSpec
 
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
-ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",)}  # added with a default that keeps old
+ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",), "hair_roots": ("even",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas")
 

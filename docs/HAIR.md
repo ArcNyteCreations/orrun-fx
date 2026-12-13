@@ -267,8 +267,37 @@ Gates (`tests/hair/test_creatures.py`):
 - a straight fibre curled to k has a discrete curvature of exactly k (0.1%), with its lengths kept;
 - an animated Raise rises steadily in one simulation.
 
-**H6b, next.** Scales: overlapping plates that slide over each other and never pass through. Manes: long heavy
-clumps. Feather barbs as splats (they need the renderer's ribbon flag).
+**H6b, scales that never pass through each other (built).** The **Scale Layering** node (`hair_scales`,
+`hair/scales.py`) goes after the groom, or after posing or the Fibre Solver, and re-layers every frame. Other
+kinds pass through it.
+
+- Every scale is a flat plate hinged at its root. A plate that reaches over the next one lies on top of it. The
+  order comes from one "upstream" potential, solved by least squares over neighbours so that its gradient
+  follows the plates' directions. That makes the order global, with no cycles.
+- Plates are settled downstream first. Each one rises about its hinge to the smallest angle (step, then bisect)
+  at which its outline clears every plate under it by **Gap**, and every plate under it stays below it. Plates
+  only rise; they never sink into the skin and never bend.
+- Scales that sit side by side, where no hinge angle could clear them at the roots, narrow to the room they
+  have. The limit is **Min width** (default 0.5), and the result is written as `width_scale`, which the USD and
+  splat writers read. A scale that would have to pass **Max lift** (60°) stops there and is marked `crowded`.
+- **Even spacing** on Hair Roots (new parameter; old files keep random roots) thins four times as many random
+  candidates down to the count, removing the most crowded first. Real scales and feather tracts grow in rows,
+  not at random.
+
+Gate (`tests/hair/test_scales.py`, a 20 × 20 cm patch of 300 scales):
+- the groom alone has crossing plates;
+- after layering, no plate crosses another (triangle against triangle), with none crowded and no lift above 15°;
+- bent onto a cylinder of radius 10 cm and of 5 cm (concave, which crowds them: 238 and 87 crossings), there
+  are 0 crossings, with lifts at most 14°;
+- roots and lengths are kept.
+
+A 10 cm sphere with 400 scales also comes out with 0 crossings at rest. Squashing it 15% toward its centre
+leaves 4 plates crowded, where the flow converges at a pole, and 3 crossings. That pose is beyond what skin
+does. Speed is about 1 s for 300 scales and 9 s for 600 on the CPU (plain Python loops), so a Warp port is
+needed before film counts.
+
+**Still to do in H6.** Manes as long heavy clumps move to H7, because a clump that holds together needs the
+hair-hair grid. Feather barbs as splats wait for the renderer's ribbon flag.
 
 The original plan for H6 listed: feathers (rachis plus vane that stays flat until ruffled, barbs as splats),
 quills and spines (near-rigid, hinged, piloerection from the rig), scales (overlapping, sliding, never through),
