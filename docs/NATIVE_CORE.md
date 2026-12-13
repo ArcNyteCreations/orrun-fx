@@ -58,6 +58,7 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `lod_cluster` (4M points, one level) | LOD nodes: mean and bounding sphere per cell | 108 vs 383 ms |
 | `pack_splats` / `unpack_splats` (1M splats) | compact splat records (`core/splatstore.py`) | 33 vs 223 ms / 11 vs 119 ms |
 | `quantize_chunks` / `dequantize_chunks` (1M points) | 16-bit positions per chunk box | 3.9 vs 50 ms / 2.0 vs 28 ms |
+| `concat_bytes` / `concat_offset_i64` (4 x 1M x 3 float64; used from 32 MB, below it numpy is as quick) | `Geometry.merge` | 6 vs 25 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
 owners (sum) or shuffled owners (min).

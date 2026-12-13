@@ -378,3 +378,38 @@ def dequantize_chunks(q, lo, hi, chunk: int, use_native: bool | None = None) -> 
     c = np.arange(len(q)) // chunk
     lo64 = lo.astype(np.float64)[c]
     return (lo64 + q * (hi.astype(np.float64)[c] - lo64) / 65535.0).astype(np.float32)
+
+
+# -- concatenation (Geometry.merge) ------------------------------------------------------------------
+CONCAT_MIN_BYTES = 32 << 20  # below this numpy is as quick (the allocator reuses warm pages for it)
+
+
+def _bytes_of(a: np.ndarray) -> np.ndarray:
+    return a.reshape(-1).view(np.uint8)
+
+
+def concat(arrays, use_native: bool | None = None) -> np.ndarray:
+    """``np.concatenate(arrays)`` along the first axis, the copy spread over threads by the compiled core when
+    the arrays are big, of one numeric dtype and one row shape. The same bytes as numpy either way."""
+    arrays = [np.asarray(a) for a in arrays]
+    use = available() if use_native is None else use_native
+    if not use or not arrays or len({(a.dtype, a.shape[1:]) for a in arrays}) != 1 or arrays[0].dtype == object \
+            or arrays[0].ndim == 0 or sum(a.nbytes for a in arrays) < CONCAT_MIN_BYTES:
+        return np.concatenate(arrays)
+    out = np.empty((sum(len(a) for a in arrays),) + arrays[0].shape[1:], dtype=arrays[0].dtype)
+    _core.concat_bytes(_bytes_of(out), [_bytes_of(np.ascontiguousarray(a)) for a in arrays])
+    return out
+
+
+def concat_offset(arrays, offsets, use_native: bool | None = None) -> np.ndarray:
+    """``np.concatenate([a + o for a, o in zip(arrays, offsets)])`` for int64 index arrays (vertex -> point,
+    prim starts), in one pass over threads by the compiled core."""
+    arrays = [np.ascontiguousarray(a, dtype=np.int64).ravel() for a in arrays]
+    offsets = [int(o) for o in offsets]
+    use = available() if use_native is None else use_native
+    if not use or sum(a.nbytes for a in arrays) < CONCAT_MIN_BYTES:
+        return np.concatenate([a + np.int64(o) for a, o in zip(arrays, offsets)]) if arrays \
+            else np.zeros(0, dtype=np.int64)
+    out = np.empty(sum(len(a) for a in arrays), dtype=np.int64)
+    _core.concat_offset_i64(out, arrays, offsets)
+    return out
