@@ -142,7 +142,11 @@ def parse_growth(text: str, seeds: np.ndarray | None = None) -> list[Growth]:
                 raise FieldError(f"growth {i}: crystals need seeds or a count")
         if e.kind == "rust" and (e.corrosivity or "C3") not in CORROSIVITY:
             raise FieldError(f"growth {i}: corrosivity is one of {', '.join(CORROSIVITY)}")
+        if len(e.wind) != 3:
+            raise FieldError(f"growth {i}: wind is [x, y, z] in m/s")
         e.name = e.name or f"{e.kind}{i}"
+        if any(o.name == e.name for o in out):
+            raise FieldError(f"growth {i}: two growths are called {e.name!r}")
         out.append(e)
     return out
 
@@ -221,7 +225,7 @@ class Crystal:
             t = math.radians(60.0 * k)
             r = x * math.cos(t) + y * math.sin(t)
             d = np.maximum(d, r - w)
-            d = np.maximum(d, (r - w) * ca + (z - top) * sa)  # through the side face's top edge
+            d = np.maximum(d, (r - w) * sa + (z - top) * ca)  # through the side face's top edge, apex at L
         return d
 
     def bounds(self):
@@ -267,9 +271,13 @@ def crystals(f: FieldModel, g: Growth, t: float, cell: float) -> list[Crystal]:
             v = np.cross(n, u)
             a = n * math.cos(tilt) + (u * math.cos(spin) + v * math.sin(spin)) * math.sin(tilt)
             size = rng.uniform(0.5, 1.0)
-            off = (u * rng.normal() + v * rng.normal()) * 0.15 * L0
+            off = (u * rng.normal() + v * rng.normal()) * 4.0 * cell  # fixed: a foot never walks as it grows
             L = L0 * size
             out.append(Crystal(s + off, a, L, max(0.5 * g.aspect * L, 0.5 * cell), g.material == "salt"))
+    if out:  # every foot back on the surface
+        feet = _project(f, np.asarray([c.base for c in out]))[0]
+        for c, p in zip(out, feet, strict=True):
+            c.base = p
     return out
 
 
@@ -370,9 +378,9 @@ def grow(f: FieldModel, growths: list[Growth], climate: Climate, t: float, cell:
         inner = d + loss  # the steel left
         prev = inner
         for i, g in enumerate(growths):
-            if g.kind == "rust":
-                h = steel * rust_loss(g, climate, t) * RUST_EXPANSION  # from the eaten-back steel surface
-                new = np.where(h > 0, np.minimum(prev, inner - h), prev)
+            if g.kind == "rust":  # the first from the eaten-back steel, each next one on the last
+                h = steel * rust_loss(g, climate, t) * RUST_EXPANSION
+                new = prev - h
             elif g.kind == "ice":
                 w = np.asarray(g.wind, np.float64)
                 facing = np.clip(-(n @ w) / max(np.linalg.norm(w), 1e-12), 0.0, 1.0) if np.any(w) else np.ones(len(v))
@@ -396,7 +404,9 @@ def grow(f: FieldModel, growths: list[Growth], climate: Climate, t: float, cell:
             vols[i] += float(((solid(new) - solid(prev)) * own).sum() * vol)
             layers.append(new)
             prev = new
-        lost += float(((solid(d) - solid(inner)) * own).sum() * vol)
+        if loss.any():
+            dens = np.asarray([STRUCTURAL[m].density if m in rusting else 0.0 for m in mats])
+            lost += float(((solid(d) - solid(inner)) * own * dens).sum() * vol)
         if loss.any():
             base_st.tile(k)[...] = loss.reshape(8, 8, 8).astype(np.float32)
         for i, new in enumerate(layers):
@@ -437,7 +447,7 @@ def grow(f: FieldModel, growths: list[Growth], climate: Climate, t: float, cell:
         tags[f"{name}_{g.name}"] = {"material": mat, "form": "solid", "thickness": 0.0, "grain": [0.0, 0.0, 0.0],
                      "root": f"{tag}:speck"}
         pieces.append(tag)
-    metal_lost = lost * structural("steel").density if lost else 0.0
+    metal_lost = lost  # kg, each part at its own density
     added = sum(x["mass"] for x in out_layers) - metal_lost
     stats = {"tiles": len(keys), "band_bytes": base_st.nbytes() + sum(s.nbytes() for s in stores),
              "crystal_tip": tip, "stores": [base_st, *stores]}

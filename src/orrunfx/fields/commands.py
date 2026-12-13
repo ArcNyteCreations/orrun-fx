@@ -407,11 +407,12 @@ class FieldCommands:
     def field_grow(self, node: str, kind: str, start: float = 0.0, end: float | None = None,
                    time_scale: float = 1.0, rate: float | None = None, wind: list | None = None,
                    water: float | None = None, material: str | None = None, seeds: list | None = None,
-                   count: int | None = None, seed: int = 0) -> dict:
+                   count: int | None = None, seed: int = 0, corrosivity: str | None = None) -> dict:
         """Grow something on a part through a Field Grow node: ``kind`` rust (steel and iron only), ice (below
         freezing, carried by ``wind`` m/s with ``water`` kg/m^3 of spray or rain), frost (a part colder than the
         air's frost point), moss (damp wood and stone) or crystals (``material`` salt or quartz, from ``seeds``
-        points or ``count`` scattered with ``seed``). From ``start`` to ``end`` seconds; ``time_scale`` world
+        points, ``count`` scattered with ``seed``, or else the points wired into the node's seeds input). Rust:
+        ``corrosivity`` C1 to CX overrides the node's. From ``start`` to ``end`` seconds; ``time_scale`` world
         seconds pass per second of the shot (3.15e7 = a year a second, for rust and moss); ``rate`` m/s sets the
         speed by hand. One undo step."""
         import json
@@ -431,14 +432,15 @@ class FieldCommands:
             raise _err(f"{node!r}: growth is not valid JSON: {e}") from None
         e = {"kind": kind, "start": start, "time_scale": time_scale}
         for k, v in (("end", end), ("rate", rate), ("wind", wind), ("water", water), ("material", material),
-                     ("seeds", seeds), ("count", count)):
+                     ("seeds", seeds), ("count", count), ("corrosivity", corrosivity)):
             if v is not None:
                 e[k] = v
         if kind == "crystals":
             e["seed"] = seed
-        try:
-            G.parse_growth(json.dumps([e]))
-        except (FieldError, TypeError) as x:
+        e["name"] = f"{kind}{len(have)}"
+        try:  # crystals with no seeds of their own take the node's wired points (checked when it cooks)
+            G.parse_growth(json.dumps([*have, e]), seeds=np.zeros((1, 3)))
+        except (FieldError, TypeError, ValueError) as x:
             raise _err(str(x)) from None
         have = [*have, e]
         self.set_node_param(node, "growth", json.dumps(have))

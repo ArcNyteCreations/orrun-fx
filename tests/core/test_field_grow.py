@@ -262,3 +262,19 @@ def test_viewport_draws_each_layer_in_its_material_colour():
     assert [(a, c) for a, c, _ in m2.material_runs] == [(0, 1), (1, 2), (3, 2)]
     assert m2.material_runs[0][2] is None and m2.material_runs[1][2] == O.material_rgb("rust")
     assert list(m2.tri_shape) == ["c", "b", "e", "a", "d"] and m2.tris[1, 0] == 3
+
+
+def test_two_rusts_stack_and_quartz_tips_reach_their_length():
+    s = _box("s", (0.06, 0.04, 0.04), material="steel")
+    one = G.grow(s, G.parse_growth('[{"kind": "rust", "rate": 1e-6}]'), G.Climate(), 1000.0, 0.001)
+    two = G.grow(s, G.parse_growth('[{"kind": "rust", "rate": 5e-7}, {"kind": "rust", "rate": 5e-7}]'),
+                 G.Climate(), 1000.0, 0.001)
+    P = np.asarray([[0.0, 0.0, 0.02]])
+    assert _thickness(two.field, P, [0, 0, 1]) == pytest.approx(_thickness(one.field, P, [0, 0, 1]), abs=2e-5)
+    assert sum(x["mass"] for x in two.layers) == pytest.approx(one.layers[0]["mass"], rel=0.02)
+    with pytest.raises(FieldError):
+        G.parse_growth('[{"kind": "ice", "name": "a"}, {"kind": "frost", "name": "a"}]')
+    c = G.Crystal(np.zeros(3), np.array([0.0, 0.0, 1.0]), 0.01, 0.001, False)
+    zs = np.linspace(0.0, 0.012, 1201)
+    on_axis = c.distance(np.stack([np.zeros_like(zs), np.zeros_like(zs), zs], -1))
+    assert zs[on_axis < 0].max() == pytest.approx(0.01, abs=2e-5)  # the apex is at the crystal's length
