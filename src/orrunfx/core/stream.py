@@ -1,0 +1,575 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Streamed level of detail: draw a huge or spilled point set without reading it whole
+(docs/NATIVE_CORE.md "Streamed results").
+
+``build(points)`` makes a ``lod.PointLOD`` out of core. It reads the points span by span (they may be a spilled
+memory-mapped array, core/spill.py, bigger than RAM) and never holds more than a few buckets of them:
+
+1. **Bounds** of the finite points, span by span.
+2. **Buckets.** Each point's 63-bit Morton code in those bounds; a histogram of the top ``CELL_BITS`` bits; runs
+   of cells in Z-order joined into buckets of about ``bucket_rows`` points. A bucket is a compact region.
+3. **Counting sort** of the point indices by bucket into one int64 index array (spilled when big). Inside a
+   bucket the indices stay in rising order, so step 4 reads the source front to back.
+4. **One PointLOD per bucket** (several buckets at once on threads), written in bucket order to raw files in a
+   folder: level ``l``'s node centres, radii, leaf counts and first leaves, the chunk boxes and the order. Each
+   bucket is padded to ``LEVELS`` levels by repeating its top level (one node per chunk), so every chunk has
+   every level and the files stay in chunk order. The per-chunk errors and node counts are kept small in RAM.
+
+The result is an ordinary ``PointLOD`` whose level arrays are memory maps of those files: ``select`` reads only
+the small per-chunk tables, and ``Selection.gather`` pages in only the chunks it draws. A set that fits one
+bucket gives the very same nodes as ``PointLOD.build`` (tests/core/test_stream.py).
+
+``view(points)`` builds in the background, once per array (an array's buffer never changes after a node made
+it: copy-on-write), for the viewport. ``save``/``open`` keep a streamed LOD in a folder: ``meta.json`` (format
+``orrunfx.stream/1``, written last, so a folder without it is an unfinished build) and raw little-endian
+files that numpy alone can map, so Orrun Render can read it without importing Orrun FX.
+
+Settings: ``ORRUNFX_STREAM_BUCKET_ROWS`` (default 8,388,608 points per bucket), ``ORRUNFX_STREAM_WORKERS``
+(buckets built at once, default up to 4 as free RAM allows). Nothing here imports Qt.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+import weakref
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+from . import native, rows, spill
+from .lod import Level, PointLOD
+
+FORMAT = "orrunfx.stream/1"
+LEVELS = 22  # PointLOD.build never makes more: each level adds >= 3 Morton bits of 63, plus the points
+CELL_BITS = 21  # buckets are runs of 2^21 octree cells (7 levels below the root)
+BUCKET_ROWS = 1 << 23
+STALE_SECONDS = 24 * 3600.0
+
+
+def bucket_rows() -> int:
+    v = os.environ.get("ORRUNFX_STREAM_BUCKET_ROWS", "").strip()
+    try:
+        return max(1, int(v)) if v else BUCKET_ROWS
+    except ValueError:
+        return BUCKET_ROWS
+
+
+BUCKET_BYTES_PER_ROW = 110  # measured peak RAM of PointLOD.build per point (8M points: ~0.9 GB)
+
+
+def _workers(per_bucket: int = BUCKET_ROWS) -> int:
+    """Buckets built at once: ``ORRUNFX_STREAM_WORKERS``, else up to 4, fewer when free RAM (less the spill
+    reserve) can't hold them: peak RAM stays a few buckets whatever the point count."""
+    v = os.environ.get("ORRUNFX_STREAM_WORKERS", "").strip()
+    try:
+        if v:
+            return max(1, int(v))
+    except ValueError:
+        pass
+    avail, total = spill.ram()
+    room = max(0, avail - spill.reserve(total)) // max(1, per_bucket * BUCKET_BYTES_PER_ROW)
+    return int(max(1, min(4, rows.workers(), room // 2)))  # each in flight may have one result waiting
+
+
+# -- the passes over the source ----------------------------------------------------------------------------
+def _span_f32(points: np.ndarray, a: int, b: int) -> np.ndarray:
+    return np.ascontiguousarray(points[a:b], dtype=np.float32)
+
+
+def bounds(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(lo, hi) float64 of the finite points, read span by span (zeros when none is finite)."""
+    n = len(points)
+    sp = rows.spans(n)
+    lo = np.full((len(sp), 3), np.inf)
+    hi = np.full((len(sp), 3), -np.inf)
+    index = {a: i for i, (a, _) in enumerate(sp)}
+
+    def job(a: int, b: int) -> None:
+        p = _span_f32(points, a, b)
+        p = p[np.isfinite(p).all(axis=1)]
+        if len(p):
+            lo[index[a]], hi[index[a]] = p.min(0), p.max(0)
+
+    rows.run(job, n)
+    lo, hi = lo.min(0), hi.max(0)
+    if not np.isfinite(lo).all():
+        return np.zeros(3), np.zeros(3)
+    return lo, hi
+
+
+def _codes(points, a, b, lo, hi) -> np.ndarray:
+    return native.morton_codes(_span_f32(points, a, b), lo.astype(np.float32), hi.astype(np.float32))
+
+
+def _buckets(points, lo, hi, per_bucket: int) -> tuple[np.ndarray, int]:
+    """The bucket of each top-level cell (cells in Z-order, joined into runs of about ``per_bucket`` points)
+    and the number of buckets."""
+    shift = np.uint64(63 - CELL_BITS)
+    hist = np.zeros(1 << CELL_BITS, np.int64)
+    lock = threading.Lock()
+
+    def job(a: int, b: int) -> None:
+        h = np.bincount((_codes(points, a, b, lo, hi) >> shift).astype(np.int64), minlength=len(hist))
+        with lock:
+            np.add(hist, h, out=hist)
+
+    rows.run(job, len(points))
+    before = np.cumsum(hist) - hist
+    raw = before // per_bucket  # a bucket holds at most per_bucket points plus one cell
+    used, cell_bucket = np.unique(raw, return_inverse=True)
+    return cell_bucket.astype(np.int64), len(used)
+
+
+def _sort_by_bucket(points, lo, hi, cell_bucket: np.ndarray, nb: int) -> tuple[np.ndarray, np.ndarray]:
+    """(index array of the points grouped by bucket, rising inside each bucket; bucket starts (nb + 1,))."""
+    n = len(points)
+    shift = np.uint64(63 - CELL_BITS)
+    sp = rows.spans(n)
+    index = {a: i for i, (a, _) in enumerate(sp)}
+    counts = np.zeros((len(sp), nb), np.int64)
+
+    def bucket_of(a, b):
+        return cell_bucket[(_codes(points, a, b, lo, hi) >> shift).astype(np.int64)]
+
+    def count(a: int, b: int) -> None:
+        counts[index[a]] = np.bincount(bucket_of(a, b), minlength=nb)
+
+    rows.run(count, n)
+    starts = np.zeros(nb + 1, np.int64)
+    starts[1:] = np.cumsum(counts.sum(0))
+    # where span s writes its first point of bucket j: bucket start + what earlier spans wrote there
+    offsets = starts[:-1][None, :] + np.cumsum(counts, axis=0) - counts
+    out = spill.empty(n, np.int64)
+
+    def scatter(a: int, b: int) -> None:
+        bk = bucket_of(a, b)
+        o = np.argsort(bk, kind="stable")
+        bs = bk[o]
+        c = np.bincount(bs, minlength=nb)
+        first = np.cumsum(c) - c
+        rank = np.arange(len(bs), dtype=np.int64) - first[bs]
+        out[offsets[index[a]][bs] + rank] = o + a
+
+    rows.run(scatter, n)
+    return out, starts
+
+
+class _Rows:
+    """Rows ``ids`` of ``points`` as an array-like that is read span by span (never gathered whole)."""
+
+    def __init__(self, points, ids):
+        self.points, self.ids = points, ids
+
+    def __len__(self) -> int:
+        return len(self.ids)
+
+    def __getitem__(self, s: slice):
+        return self.points[np.asarray(self.ids[s])]
+
+
+MAX_DEPTH = 3  # 3 x 21 bits: the full Morton precision
+
+
+def group(points, per_bucket: int, depth: int = 0, on_box=None) -> tuple[np.ndarray, np.ndarray, tuple]:
+    """(positions in ``points`` grouped into buckets, rising inside each; bucket starts; bounds). A bucket over
+    twice ``per_bucket`` (the points crowd one top-level cell: a dense region far from a stray point) is grouped
+    again inside its own tighter bounds; one that still can't split (identical points) is cut by index."""
+    box = bounds(points)
+    if on_box is not None:
+        on_box(box)
+    cell_bucket, nb = _buckets(points, *box, per_bucket)
+    idx, starts = _sort_by_bucket(points, *box, cell_bucket, nb)
+    cuts = [starts[:1]]
+    for j in range(nb):
+        a, b = int(starts[j]), int(starts[j + 1])
+        if b - a <= 2 * per_bucket:
+            cuts.append(np.array([b], np.int64))
+            continue
+        sub_starts = None
+        if depth + 1 < MAX_DEPTH and _spread(box):
+            seg = idx[a:b]
+            sub_idx, sub_starts, _ = group(_Rows(points, seg), per_bucket, depth + 1)
+            if len(sub_starts) > 2:  # it split: positions inside the bucket -> positions in points
+                mapped = spill.empty(b - a, np.int64)
+                for x, y in rows.spans(b - a):
+                    mapped[x:y] = seg[np.asarray(sub_idx[x:y])]
+                idx[a:b] = mapped
+            else:
+                sub_starts = None
+        if sub_starts is None:
+            k = -(-(b - a) // per_bucket)
+            sub_starts = np.linspace(0, b - a, k + 1).astype(np.int64)
+        cuts.append(a + np.asarray(sub_starts[1:], np.int64))
+    return idx, np.concatenate(cuts).astype(np.int64), box
+
+
+def _spread(box) -> bool:
+    return bool((np.asarray(box[1]) > np.asarray(box[0])).any())
+
+
+# -- writing the levels ----------------------------------------------------------------------------------
+class _Writer:
+    """Appends each bucket's levels to raw files, in bucket order."""
+
+    def __init__(self, folder: Path, n: int):
+        self.folder = folder
+        self.n = n
+        self.files: dict[str, object] = {}
+        self.lens = np.zeros(LEVELS, np.int64)
+        self.max_error: list[np.ndarray] = []
+        self.nodes: list[np.ndarray] = []
+        self.lo: list[np.ndarray] = []
+        self.hi: list[np.ndarray] = []
+        self.order = np.lib.format.open_memmap(folder / "order.npy", mode="w+", dtype=np.int64, shape=(n,)) \
+            if n else np.zeros(0, np.int64)
+
+    def _f(self, name: str):
+        f = self.files.get(name)
+        if f is None:
+            f = self.files[name] = open(self.folder / name, "wb")  # noqa: SIM115 - closed in close()
+        return f
+
+    def add(self, ids: np.ndarray, start: int, lod: PointLOD) -> None:
+        self.order[start:start + len(ids)] = ids[lod.order]
+        top = len(lod.levels) - 1
+        for lev in range(LEVELS):
+            lv = lod.levels[min(lev, top)]
+            self._f(f"L{lev}.P.f32").write(np.ascontiguousarray(lv.P, "<f4").tobytes())
+            self._f(f"L{lev}.R.f32").write(np.ascontiguousarray(lv.R, "<f4").tobytes())
+            if lev:
+                first = np.arange(len(lv), dtype=np.int64) if lv.first is None else lv.first
+                self._f(f"L{lev}.count.i64").write(np.ascontiguousarray(lv.count, "<i8").tobytes())
+                self._f(f"L{lev}.first.i64").write(np.ascontiguousarray(first + start, "<i8").tobytes())
+            self.lens[lev] += len(lv)
+        pad = [lod.max_error[min(lev, top)] for lev in range(LEVELS)]
+        self.max_error.append(np.stack(pad))
+        self.nodes.append(np.stack([lod.nodes[min(lev, top)] for lev in range(LEVELS)]))
+        self.lo.append(lod.lo)
+        self.hi.append(lod.hi)
+
+    def abort(self) -> None:
+        """Close everything without committing (a failed or cancelled build), so the folder can go."""
+        for f in self.files.values():
+            f.close()
+        self.files.clear()
+        self.order = np.zeros(0, np.int64)  # drops the order map
+
+    def close(self, chunk: int, box) -> dict:
+        for f in self.files.values():
+            f.flush()
+            os.fsync(f.fileno())
+            f.close()
+        if isinstance(self.order, np.memmap):
+            self.order.flush()
+            del self.order
+        nodes = np.concatenate(self.nodes, axis=1)
+        np.save(self.folder / "max_error.npy", np.concatenate(self.max_error, axis=1))
+        np.save(self.folder / "nodes.npy", nodes)
+        np.save(self.folder / "lo.npy", np.concatenate(self.lo).astype(np.float32))
+        np.save(self.folder / "hi.npy", np.concatenate(self.hi).astype(np.float32))
+        meta = {"format": FORMAT, "n": int(self.n), "chunk": int(chunk), "levels": LEVELS,
+                "chunks": int(nodes.shape[1]), "level_nodes": [int(x) for x in self.lens],
+                "bounds": [list(map(float, box[0])), list(map(float, box[1]))]}
+        tmp = self.folder / "meta.json.tmp"
+        tmp.write_text(json.dumps(meta, indent=1))
+        os.replace(tmp, self.folder / "meta.json")  # the commit: a folder without meta.json is unfinished
+        return meta
+
+
+def build(points, radius=0.0, chunk: int | None = None, folder: str | Path | None = None,
+          per_bucket: int | None = None, progress=None, cancel: threading.Event | None = None,
+          on_box=None) -> PointLOD:
+    """A PointLOD of ``points`` (n, 3), built out of core into ``folder`` (default: a scratch folder under the
+    spill folder, removed when the LOD is freed). ``radius`` is a number or one per point. ``progress(done,
+    total)`` is called after each bucket; setting ``cancel`` stops between buckets (raises ``Cancelled``);
+    ``on_box((lo, hi))`` gets the bounds after the first pass, long before the LOD is ready."""
+    from .chunks import CHUNK
+
+    chunk = CHUNK if chunk is None else int(chunk)
+    n = len(points)
+    if n == 0:
+        raise ValueError("no points")
+    per_bucket = per_bucket or bucket_rows()
+    scratch = folder is None
+    folder = Path(folder) if folder is not None else _scratch_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        idx, starts, box = group(points, per_bucket, on_box=on_box)
+        nb = len(starts) - 1
+        if cancel is not None and cancel.is_set():
+            raise Cancelled("streamed LOD build cancelled")
+        per_point_r = bool(np.ndim(radius))
+        w = _Writer(folder, n)
+        try:
+            _fill(w, points, radius, per_point_r, idx, starts, nb, chunk, progress, cancel)
+        except BaseException:
+            w.abort()
+            raise
+        meta = w.close(chunk, box)
+    except BaseException:
+        if scratch:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
+    lod = open_lod(folder, meta)
+    if scratch:
+        weakref.finalize(lod, _remove_later, str(folder))
+    return lod
+
+
+def _fill(w: _Writer, points, radius, per_point_r: bool, idx, starts, nb: int, chunk: int, progress, cancel):
+    """Build each bucket's PointLOD (a few at once) and write them in bucket order."""
+
+    def make(j: int):
+        a, b = int(starts[j]), int(starts[j + 1])
+        ids = np.asarray(idx[a:b])
+        p = np.asarray(points[ids], dtype=np.float32)
+        r = np.asarray(radius[ids], dtype=np.float32) if per_point_r else radius
+        return ids, a, PointLOD.build(p, r, chunk)
+
+    todo = [j for j in range(nb) if starts[j + 1] > starts[j]]
+    biggest = int(np.diff(starts).max()) if nb else 1
+    nw = _workers(biggest)
+    with ThreadPoolExecutor(max_workers=nw) as pool:
+        futs = {}
+        try:
+            for i, j in enumerate(todo):
+                for jj in todo[i:i + nw + 1]:
+                    if jj not in futs:
+                        futs[jj] = pool.submit(make, jj)
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("streamed LOD build cancelled")
+                w.add(*futs.pop(j).result())
+                if progress is not None:
+                    progress(i + 1, len(todo))
+        finally:
+            for f in futs.values():
+                f.cancel()
+
+
+class Cancelled(RuntimeError):
+    pass
+
+
+# -- reading a folder ------------------------------------------------------------------------------------
+def _map(path: Path, dtype, shape):
+    if not shape[0]:
+        return np.zeros(shape, dtype)
+    return np.memmap(path, dtype=dtype, mode="r", shape=shape)
+
+
+def open_lod(folder: str | Path, meta: dict | None = None) -> PointLOD:
+    """A streamed LOD saved in ``folder`` (its levels stay on disk, memory mapped)."""
+    folder = Path(folder)
+    if meta is None:
+        meta = json.loads((folder / "meta.json").read_text())
+    if meta.get("format") != FORMAT:
+        raise ValueError(f"{folder}: not an {FORMAT} folder")
+    nodes = np.load(folder / "nodes.npy")
+    levels = []
+    for lev in range(meta["levels"]):
+        m = meta["level_nodes"][lev]
+        cs = np.zeros(nodes.shape[1] + 1, np.int64)
+        cs[1:] = np.cumsum(nodes[lev])
+        P = _map(folder / f"L{lev}.P.f32", "<f4", (m, 3))
+        R = _map(folder / f"L{lev}.R.f32", "<f4", (m,))
+        if lev == 0:  # the points themselves: one leaf each, nothing stored
+            levels.append(Level(P, R, np.broadcast_to(np.int64(1), (m,)), cs))
+        else:
+            levels.append(Level(P, R, _map(folder / f"L{lev}.count.i64", "<i8", (m,)), cs,
+                                _map(folder / f"L{lev}.first.i64", "<i8", (m,))))
+    order = np.load(folder / "order.npy", mmap_mode="r") if meta["n"] else np.zeros(0, np.int64)
+    lod = PointLOD(order, levels, np.load(folder / "lo.npy"), np.load(folder / "hi.npy"), meta["chunk"],
+                   max_error=np.load(folder / "max_error.npy"))
+    lod.folder = folder
+    return lod
+
+
+def save(lod: PointLOD, folder: str | Path) -> Path:
+    """Copy a streamed LOD's folder (``build(folder=...)`` writes one in place instead)."""
+    src = getattr(lod, "folder", None)
+    if src is None:
+        raise ValueError("not a streamed LOD (build it with stream.build)")
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for f in sorted(Path(src).iterdir(), key=lambda p: p.name == "meta.json"):  # meta.json last
+        shutil.copyfile(f, folder / f.name)
+    return folder
+
+
+# -- scratch folders -------------------------------------------------------------------------------------
+def _root() -> Path:
+    return spill.spill_dir() / "lod"
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name != "posix":
+        return True  # left to the age rule
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def sweep(root: Path | None = None) -> int:
+    """Remove scratch folders left by processes that died (or older than a day): how many."""
+    root = root or _root()
+    gone = 0
+    if not root.is_dir():
+        return 0
+    for d in list(root.iterdir()):
+        try:
+            pid = int(d.name.split("-")[1])
+            old = time.time() - d.stat().st_mtime > STALE_SECONDS
+        except (IndexError, ValueError, OSError):  # not ours, or another sweeper took it first
+            continue
+        if pid != os.getpid() and (old or not _pid_alive(pid)):
+            shutil.rmtree(d, ignore_errors=True)
+            gone += 1
+    return gone
+
+
+_swept = False
+_sweep_lock = threading.Lock()
+
+
+def _scratch_folder() -> Path:
+    global _swept
+    root = _root()
+    root.mkdir(parents=True, exist_ok=True)
+    with _sweep_lock:
+        if not _swept:
+            _swept = True
+            sweep(root)
+    return Path(tempfile.mkdtemp(prefix=f"lod-{os.getpid()}-{uuid.uuid4().hex[:8]}-", dir=root))
+
+
+def _remove_later(folder: str) -> None:
+    """Remove a scratch folder (Windows can't while a map is open: then the sweep takes it later)."""
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+# -- background builds for the viewport ------------------------------------------------------------------
+def _root_array(a: np.ndarray) -> np.ndarray:
+    while isinstance(a.base, np.ndarray):
+        a = a.base
+    return a
+
+
+_one_build = threading.Semaphore(1)  # one background build at a time: each already uses several threads
+KEEP_VIEWS = 4  # finished views kept for arrays still alive (a display node and a few templates)
+
+
+class View:
+    """A streamed LOD being built on a thread (one build at a time; queued ones wait). ``box`` (lo, hi) is set
+    after the first pass; ``lod`` is set when ``ready``; ``error`` holds a failure (``Cancelled`` too);
+    ``progress`` is 0..1."""
+
+    def __init__(self, points: np.ndarray, radius=0.0):
+        self.n = len(points)
+        self.box: tuple[np.ndarray, np.ndarray] | None = None
+        self.lod: PointLOD | None = None
+        self.error: BaseException | None = None
+        self.progress = 0.0
+        self.used = time.monotonic()
+        self._done = threading.Event()
+        self._cancel = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(points, radius), name="orrunfx-stream-lod",
+                                        daemon=True)
+        self._thread.start()
+
+    def _run(self, points, radius) -> None:
+        try:
+            while not _one_build.acquire(timeout=0.1):  # queued: give up at once when cancelled
+                if self._cancel.is_set():
+                    raise Cancelled("streamed LOD build cancelled")
+            try:
+                if self._cancel.is_set():
+                    raise Cancelled("streamed LOD build cancelled")
+
+                def prog(i, t):
+                    self.progress = i / max(t, 1)
+
+                def box(b):
+                    self.box = b
+
+                self.lod = build(points, radius, progress=prog, cancel=self._cancel, on_box=box)
+            finally:
+                _one_build.release()
+        except BaseException as e:  # noqa: BLE001 - reported through .error
+            self.error = e
+        finally:
+            self.progress = 1.0
+            self._done.set()
+
+    @property
+    def ready(self) -> bool:
+        return self.lod is not None
+
+    @property
+    def done(self) -> bool:
+        return self._done.is_set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self._done.wait(timeout)
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+
+_views: dict[tuple, tuple[weakref.ref, View]] = {}
+_views_lock = threading.Lock()
+
+
+def view(points: np.ndarray, radius=0.0) -> View:
+    """The background build for this array, started once per array buffer: the same points ask again (a
+    frame change, a re-cook that reused the result) and get the same View. Views of freed arrays are
+    dropped, and only the KEEP_VIEWS most recently asked-for finished views are kept."""
+    a = np.asarray(points)
+    root = _root_array(a)
+    key = (a.__array_interface__["data"][0], a.shape, a.strides, a.dtype.str,
+           float(radius) if not np.ndim(radius) else id(radius))
+    with _views_lock:
+        for k in [k for k, (ref, v) in _views.items() if ref() is None or isinstance(v.error, Cancelled)]:
+            _views.pop(k)[1].cancel()
+        hit = _views.get(key)
+        if hit is not None and hit[0]() is root:
+            hit[1].used = time.monotonic()
+            return hit[1]
+        v = View(a, radius)
+        _views[key] = (weakref.ref(root), v)
+        done = sorted((v.used, k) for k, (_, v) in _views.items() if v.done)
+        for _, k in done[:max(0, len(done) - KEEP_VIEWS)]:
+            _views.pop(k)
+        return v
+
+
+def keep_only(wanted) -> int:
+    """Cancel every unfinished build not in ``wanted`` (the viewport's current display and templates), so
+    scrubbing through frames of a changing huge cloud never queues a build per frame. How many it cancelled."""
+    keep = {id(v) for v in wanted if v is not None}
+    n = 0
+    with _views_lock:
+        for k, (_, v) in list(_views.items()):
+            if not v.done and id(v) not in keep:
+                v.cancel()
+                _views.pop(k)
+                n += 1
+    return n
+
+
+def forget() -> None:
+    """Drop every cached view (tests)."""
+    with _views_lock:
+        for _, v in _views.values():
+            v.cancel()
+        _views.clear()

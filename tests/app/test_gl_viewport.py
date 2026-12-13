@@ -263,3 +263,31 @@ def test_light_fits_the_tank():
     assert r == 3.0
     m = ortho(-1, 1, -1, 1, 0.1, 10)
     assert np.allclose(m @ np.array([1, 1, -10, 1.0]), (1, 1, 1, 1))
+
+
+def test_streams_a_huge_displayed_cloud(gl_app, monkeypatch):
+    """The GPU viewport picks a huge cloud's points from its streamed LOD per camera, like the software one."""
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.app.gl_viewport import GLViewport
+    from orrunfx.core import stream
+    from orrunfx.core.geometry import Geometry
+
+    stream.forget()
+    monkeypatch.setattr(O, "MAX_DRAW_POINTS", 10_000)
+    vp = GLViewport()
+    vp.resize(400, 300)
+    vp.show()
+    vp.overlay_display = O.build(Geometry.from_points(np.random.default_rng(3).random((40_000, 3))), "scatter")
+    vp.grabFramebuffer()
+    assert vp.overlay_display.stream.wait(60)
+    for _ in range(3000):  # the poll timer repaints until the camera's points land, then stops
+        gl_app.processEvents()
+        if vp._stream_poll is None and vp.overlay_display.stream_key is not None:
+            break
+        if vp.overlay_display.stream_pick is not None:
+            vp.overlay_display.stream_pick.result(30)
+    img = vp.grabFramebuffer()
+    assert vp.ready and vp.error is None and not img.isNull()
+    assert 0 < len(vp.overlay_display.crosses) <= O.MAX_CROSSES
+    vp.close()
+    stream.forget()

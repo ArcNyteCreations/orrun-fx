@@ -41,12 +41,16 @@ class Level:
 
 
 class PointLOD:
-    def __init__(self, order: np.ndarray, levels: list[Level], lo: np.ndarray, hi: np.ndarray, chunk: int):
+    def __init__(self, order: np.ndarray, levels: list[Level], lo: np.ndarray, hi: np.ndarray, chunk: int,
+                 max_error: np.ndarray | None = None):
         self.order, self.levels, self.lo, self.hi, self.chunk = order, levels, lo, hi, chunk
         self.k = len(lo)
-        # the largest error of each level in each chunk, (n_levels, k): what select() compares
-        self.max_error = np.stack([np.maximum.reduceat(lv.R, lv.chunk_start[:-1]) if len(lv) else np.zeros(self.k)
-                                   for lv in levels]).astype(np.float64)
+        # the largest error of each level in each chunk, (n_levels, k): what select() compares. A streamed LOD
+        # (core/stream.py) passes it in, so its levels on disk are never read whole.
+        if max_error is None:
+            max_error = np.stack([np.maximum.reduceat(lv.R, lv.chunk_start[:-1]) if len(lv) else np.zeros(self.k)
+                                  for lv in levels])
+        self.max_error = np.asarray(max_error, dtype=np.float64)
         self.nodes = np.stack([np.diff(lv.chunk_start) for lv in levels])  # (n_levels, k)
 
     @classmethod

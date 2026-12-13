@@ -282,3 +282,21 @@ def test_groom_tool_makes_a_strokes_node_and_grooms(app, window):
     assert window.groom_brush() == (0.05, 0.5)
     strengths = window.engine.geometry(made[0]).attribs["prim"]["strength"]
     assert list(strengths) == pytest.approx([1.0, 1.0, -0.5])
+
+
+def test_a_huge_displayed_cloud_streams_in_after_its_lod_builds(vp, app, monkeypatch):
+    """The viewport draws nothing of a huge cloud until its streamed LOD is ready, then repaints by itself
+    with this camera's points (the poll timer stops)."""
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.core import stream
+    from orrunfx.core.geometry import Geometry
+
+    stream.forget()
+    monkeypatch.setattr(O, "MAX_DRAW_POINTS", 10_000)
+    P = np.random.default_rng(2).random((40_000, 3))
+    vp.overlay_display = O.build(Geometry.from_points(P), "scatter")
+    vp.grab()
+    wait(app, lambda: vp.overlay_display.stream.done and vp._stream_poll is None, timeout=60)
+    m = vp.overlay_display
+    assert m.stream.error is None and 0 < len(m.crosses) <= O.MAX_CROSSES and m.stream_key is not None
+    stream.forget()
