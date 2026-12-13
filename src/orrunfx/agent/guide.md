@@ -205,6 +205,25 @@ connect(source="pod_detail", output="field", target="pod_mesh", input="field")
 describe_geometry(node="pod_mesh")
 ```
 
+### Real materials on parts, then simulate them
+
+Wire each part of a field model through a Field Material node (steel, oak, glass, concrete, ...). Every face
+then carries `part` and `material`, and `field_to_physical` turns the parts into breakables of their real
+materials (wood splinters along its grain), joined where they touch. A stiffer part keeps any overlap.
+
+```
+create_node(type="field_box", name="sw_blade", params={"size": [0.05, 0.006, 0.8], "center": [0, 0, 0.32]})
+create_node(type="field_material", name="sw_steel", params={"material": "steel"})
+connect(source="sw_blade", output="field", target="sw_steel", input="field")
+create_node(type="field_capsule", name="sw_grip_shape", params={"length": 0.14, "radius": 0.018, "center": [0, 0, -0.07]})
+create_node(type="field_material", name="sw_grip", params={"material": "oak"})
+connect(source="sw_grip_shape", output="field", target="sw_grip", input="field")
+create_node(type="field_boolean", name="sw_sword", params={"mode": "union"})
+connect(source="sw_steel", output="field", target="sw_sword", input="a")
+connect(source="sw_grip", output="field", target="sw_sword", input="b")
+field_to_physical(node="sw_sword", prefix="sw_", resolution=160, pieces=12)
+```
+
 ### Animate a parameter: keyframes and expressions
 
 Any number parameter can change over time. A vector is keyed one component at a time.
