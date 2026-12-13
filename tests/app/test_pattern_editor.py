@@ -178,7 +178,10 @@ def test_seam_select_flip_and_delete(app, window):
     w.pattern.set_tool("select")
     QTest.mouseClick(w.pattern, Qt.LeftButton, Qt.NoModifier, panel_point(w, "front", 0.6, 0.27))  # side seam
     assert w.pattern.selected_seam == 2
-    QTest.keyClick(w.pattern, Qt.Key_F)
+    QTest.keyClick(w.pattern, Qt.Key_F)  # F frames, as in every editor
+    settle(app, w)
+    assert garment(w).seams[2].reverse is True and w.pattern.auto_frame
+    QTest.keyClick(w.pattern, Qt.Key_F, Qt.ShiftModifier)
     settle(app, w)
     assert garment(w).seams[2].reverse is False
     QTest.keyClick(w.pattern, Qt.Key_Delete)
@@ -378,3 +381,69 @@ def test_dragged_points_snap_to_corners_and_the_grid(app, window):
     off = ed._layouts["front"]
     assert (u + off[0]) / step == pytest.approx(round((u + off[0]) / step), abs=1e-6)
     assert (v + off[1]) / step == pytest.approx(round((v + off[1]) / step), abs=1e-6)
+
+
+def test_stitch_picker_styles_the_picked_seam(app, window):
+    w = window
+    ed = w.pattern
+    ed.set_tool("select")
+    assert not w.pattern_stitch.isVisible()
+    QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, panel_point(w, "front", 0.6, 0.27))  # edge 1, seam 2
+    assert ed.selected_seam == 2 and w.pattern_stitch.isVisible()
+    assert w.pattern_stitch.currentData() == ""  # plain
+    w.pattern_stitch.setCurrentIndex(w.pattern_stitch.findData("leather_cord"))
+    w._set_pattern_stitch()
+    settle(app, w)
+    assert garment(w).seams[2].stitch == {"style": "leather_cord"}
+    w.grab()  # the stitches draw in 2D and 3D
+    from orrunfx.app import cloth_view as CLV
+
+    stitches = CLV.gather(w.engine)["tunic"]["stitches"]
+    assert stitches and all(len(line) > 2 for line, _rgb, _d in stitches)
+    w.pattern_stitch.setCurrentIndex(0)
+    w._set_pattern_stitch()
+    settle(app, w)
+    assert garment(w).seams[2].stitch is None
+
+
+def test_fastener_tool_places_moves_restyles_and_deletes(app, window):
+    w = window
+    ed = w.pattern
+    ed.set_tool("fastener")
+    assert w.pattern_fastener.isVisible()  # the style for new fasteners
+    w.pattern_fastener.setCurrentIndex(w.pattern_fastener.findData("pyramid_stud"))
+    w._set_pattern_fastener()
+    assert ed.fastener_style == "pyramid_stud"
+    QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, panel_point(w, "front", 0.3, 0.3))
+    settle(app, w)
+    (f,) = garment(w).fasteners
+    assert (f.kind, f.style, f.panel) == ("stud", "pyramid_stud", "front")
+    assert (f.u, f.v) == pytest.approx((0.3, 0.3), abs=0.006)
+    # pick it, drag it, then restyle and nudge it by numbers
+    ed.set_tool("select")
+    a = panel_point(w, "front", f.u, f.v)
+    QTest.mousePress(ed, Qt.LeftButton, Qt.NoModifier, a)
+    assert ed.selected_fastener == f.name
+    b = panel_point(w, "front", 0.4, 0.2)
+    QTest.mouseMove(ed, b)
+    QTest.mouseRelease(ed, Qt.LeftButton, Qt.NoModifier, b)
+    settle(app, w)
+    f = garment(w).fasteners[0]
+    assert (f.u, f.v) == pytest.approx((0.4, 0.2), abs=0.006)
+    assert w.pattern_numbers["u"].isVisible() and w.pattern_fastener.isVisible()
+    w.pattern_numbers["u"].setValue(42.0)
+    settle(app, w)
+    assert garment(w).fasteners[0].u == pytest.approx(0.42)
+    w.pattern_fastener.setCurrentIndex(w.pattern_fastener.findData("brass_grommet"))
+    w._set_pattern_fastener()
+    settle(app, w)
+    f = garment(w).fasteners[0]
+    assert (f.kind, f.style) == ("grommet", "brass_grommet")
+    from orrunfx.app import cloth_view as CLV
+
+    (mesh,) = CLV.gather(w.engine)["tunic"]["fasteners"]
+    assert len(mesh[0]) and len(mesh[1])
+    w.grab()
+    QTest.keyClick(ed, Qt.Key_Delete)
+    settle(app, w)
+    assert not garment(w).fasteners and ed.selected_fastener is None

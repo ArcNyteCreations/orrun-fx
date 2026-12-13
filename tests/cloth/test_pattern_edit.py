@@ -296,3 +296,82 @@ def test_set_edge_length_scales_about_its_anchor_and_keeps_curves():
     assert (p.outline[0][0] + p.outline[1][0]) / 2 == pytest.approx(0.25)  # the middle stayed put
     with pytest.raises(CommandError):
         e.set_edge_length("tunic", "front", 0, -1.0)
+
+
+def test_seam_stitch_styles_and_overrides_are_checked_and_undo():
+    e, g = tunic()
+    names = [s["name"] for s in e.list_stitch_styles()["styles"]]
+    assert {"thread", "leather_cord", "chain"} <= set(names)
+    e.set_seam_stitch(g, 0, style="leather_cord", color=[0.2, 0.1, 0.05], spacing=0.02)
+    assert e.scene.garments[0].seams[0].stitch == {"style": "leather_cord", "color": [0.2, 0.1, 0.05], "spacing": 0.02}
+    for bad in ({"style": "nope"}, {"style": "thread", "diameter": 1.0}, {"style": "thread", "pattern": "knot"},
+                {"style": "none", "color": [1, 0, 0]}):
+        with pytest.raises(CommandError):
+            e.set_seam_stitch(g, 0, **bad)
+    with pytest.raises(CommandError):
+        e.set_seam_stitch(g, 99)
+    e.set_seam_stitch(g, 0, style="none")
+    assert e.scene.garments[0].seams[0].stitch is None
+    e.undo()
+    assert e.scene.garments[0].seams[0].stitch["style"] == "leather_cord"
+
+
+def test_fasteners_add_move_restyle_and_remove():
+    e, g = tunic()
+    styles = e.list_fastener_styles()
+    assert set(styles["kinds"]) == {"rivet", "grommet", "stud", "spike"}
+    r = e.add_fastener(g, "front", [0.3, 0.3], kind="grommet")
+    assert r["fastener"]["name"] == "grommet_1" and r["fastener"]["style"] == "steel_grommet"
+    r = e.add_fastener(g, "front", [0.1, 0.2], kind="rivet", style="copper_rivet", to=["back", 0.1, 0.2])
+    assert r["fastener"]["to"] == ["back", 0.1, 0.2]
+    assert e.add_fastener(g, "back", [5.0, 0.3], kind="stud")["warnings"]  # off the panel: says so
+    with pytest.raises(CommandError):
+        e.add_fastener(g, "front", [0.2, 0.2], kind="stud", to=["back", 0.1, 0.1])  # only a rivet joins layers
+    with pytest.raises(CommandError):
+        e.add_fastener(g, "front", [0.2, 0.2], kind="bolt")
+    with pytest.raises(CommandError):
+        e.add_fastener(g, "front", [0.2, 0.2], name="grommet_1")
+    f = e.set_fastener(g, "grommet_1", at=[0.25, 0.35], kind="spike")["fastener"]
+    assert f["at"] == [0.25, 0.35] and f["kind"] == "spike" and f["style"] == "black_spike"
+    e.set_fastener(g, "rivet_1", to=[])
+    assert e._fastener(g, "rivet_1").to is None
+    assert [f["name"] for f in e.remove_fastener(g, "stud_1")["fasteners"]] == ["grommet_1", "rivet_1"]
+    assert len(e.describe_pattern(g)["fasteners"]) == 2
+    with pytest.raises(CommandError):
+        e.remove_fastener(g, "stud_1")
+    e.undo()
+    assert len(e.scene.garments[0].fasteners) == 3
+
+
+def test_a_grommet_punches_its_hole_in_the_cloth():
+    import numpy as np
+
+    e, g = tunic()
+    e.add_fastener(g, "front", [0.3, 0.25], kind="grommet", diameter=0.04)
+    gar = e.scene.garments[0]
+    gm = build_garment(gar.panels, gar.seams, gar.resolution, gar.tacks, gar.fasteners)
+    front = gm.rest[gm.vertex_panel == 0]
+    centres = gm.rest[gm.triangles[gm.tri_panel == 0]].mean(1)
+    half = 0.45 * 0.04 / 2  # the opening: a square 0.45 of the grommet's diameter across
+    assert np.abs(centres - [0.3, 0.25]).max(1).min() > half  # no cloth over it
+    assert np.abs(front - [0.3, 0.25]).max(1).min() > half * 0.99
+
+
+def test_fasteners_follow_their_panel_through_transforms_renames_copies_and_removal():
+    e, g = tunic()
+    e.add_fastener(g, "front", [0.1, 0.2])
+    e.add_fastener(g, "back", [0.2, 0.2], to=["front", 0.4, 0.2])
+    e.transform_panel(g, "front", flip="u")  # about the outline's centre u = 0.3
+    gar = e.scene.garments[0]
+    assert (gar.fasteners[0].u, gar.fasteners[0].v) == pytest.approx((0.5, 0.2))
+    assert gar.fasteners[1].to[1:] == pytest.approx((0.2, 0.2))
+    e.set_panel(g, "front", name="chest")
+    gar = e.scene.garments[0]
+    assert gar.fasteners[0].panel == "chest" and gar.fasteners[1].to[0] == "chest"
+    e.duplicate_panel(g, "chest", "chest2", mirror="u")
+    gar = e.scene.garments[0]
+    copy = [f for f in gar.fasteners if f.panel == "chest2"]
+    assert len(copy) == 1 and copy[0].u == pytest.approx(-0.5)  # mirrored with its panel
+    w = e.remove_panel(g, "chest")["warnings"]
+    assert any("fastener" in x for x in w)
+    assert [f.panel for f in e.scene.garments[0].fasteners] == ["chest2"]  # the rivet tied to chest went too

@@ -944,7 +944,7 @@ class MainWindow(QMainWindow):
         group = QButtonGroup(self)
         group.setExclusive(True)
         for i, (tid, icon_name, label, key, hint) in enumerate(PATTERN_TOOLS):
-            if i in (3, 6):  # draw tools, then sewing and details
+            if i in (3, 6, 11):  # draw tools, then sewing and details, then hardware
                 rule = QFrame()
                 rule.setObjectName("tabGroup")
                 rule.setFixedHeight(1)
@@ -1004,10 +1004,50 @@ class MainWindow(QMainWindow):
             box.valueChanged.connect(lambda _v, k=key: self._pattern_number(k))
             lay.addWidget(box)
             self.pattern_numbers[key] = box
+        from ..cloth.stitching import FASTENER_STYLES, STITCH_STYLES
+
+        # a picked seam's stitching, and the fastener style (of the picked fastener, or for the Fastener tool)
+        self.pattern_stitch = QComboBox()
+        self.pattern_stitch.setToolTip("How the picked seam is stitched: thread, twine, leather cord, wire, chain... "
+                                       "Plain shows no stitches")
+        self.pattern_stitch.addItem("Plain seam", "")
+        for st in STITCH_STYLES.values():
+            self.pattern_stitch.addItem(st.label, st.name)
+        self.pattern_stitch.activated.connect(self._set_pattern_stitch)
+        self.pattern_fastener = QComboBox()
+        self.pattern_fastener.setToolTip("Fastener style: of the picked fastener, or what the Fastener tool (B) puts on")
+        for st in FASTENER_STYLES.values():
+            self.pattern_fastener.addItem(st.label, st.name)
+        self.pattern_fastener.activated.connect(self._set_pattern_fastener)
+        for combo in (self.pattern_stitch, self.pattern_fastener):
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            combo.setVisible(False)
+            lay.addWidget(combo)
         lay.addStretch(1)
         self.pattern_numbers_strip = strip  # always there, so the window never jumps while you pick
         self.pattern.selectionChanged.connect(self._fill_pattern_numbers)
+        self.pattern.toolChanged.connect(lambda _t: self._fill_pattern_numbers())
         return strip
+
+    def _picked_fastener(self):
+        g = self.pattern.current()
+        name = self.pattern.selected_fastener
+        return next((f for f in g.fasteners if f.name == name), None) if g is not None and name else None
+
+    def _set_pattern_stitch(self, _index: int = 0) -> None:
+        g, seam = self.pattern.garment, self.pattern.selected_seam
+        if g and seam is not None:
+            self.send("set_seam_stitch", garment=g, index=seam, style=self.pattern_stitch.currentData() or "none")
+
+    def _set_pattern_fastener(self, _index: int = 0) -> None:
+        from ..cloth.stitching import FASTENER_STYLES
+
+        name = self.pattern_fastener.currentData()
+        self.pattern.fastener_style = name
+        f = self._picked_fastener()
+        if f is not None and self.pattern.garment:
+            self.send("set_fastener", garment=self.pattern.garment, name=f.name, kind=FASTENER_STYLES[name].kind,
+                      style=name)  # fmt: skip
 
     def _picked_pattern(self):
         """(panel object, edge or None, point or None) picked in the pattern window."""
@@ -1026,28 +1066,52 @@ class MainWindow(QMainWindow):
 
     def _fill_pattern_numbers(self) -> None:
         from ..cloth.edit import edge_lengths
+        from ..cloth.stitching import fastener_style
 
         p, edge, point = self._picked_pattern()
-        show = {"u": point is not None, "v": point is not None, "length": edge is not None and point is None}
+        fast = self._picked_fastener()
+        seam = self.pattern.selected_seam
+        g = self.pattern.current()
+        if g is None or seam is None or seam >= len(g.seams):
+            seam = None
+        show = {"u": point is not None or fast is not None, "v": point is not None or fast is not None,
+                "length": edge is not None and point is None and fast is None}  # fmt: skip
         for key, box in self.pattern_numbers.items():
             box.setVisible(show[key])
             box.blockSignals(True)
             if show[key]:
                 if key == "length":
                     box.setValue(edge_lengths(p)[edge] * 100)
+                elif fast is not None:
+                    box.setValue((fast.u if key == "u" else fast.v) * 100)
                 else:
                     box.setValue(p.outline[point][0 if key == "u" else 1] * 100)
             box.blockSignals(False)
-        if point is not None:
+        self.pattern_stitch.setVisible(seam is not None and fast is None)
+        if seam is not None:
+            self.pattern_stitch.setCurrentIndex(max(0, self.pattern_stitch.findData((g.seams[seam].stitch or {}).get("style", ""))))
+        self.pattern_fastener.setVisible(fast is not None or self.pattern.tool == "fastener")
+        style = fastener_style(fast).name if fast is not None else self.pattern.fastener_style
+        self.pattern_fastener.setCurrentIndex(max(0, self.pattern_fastener.findData(style)))
+        if fast is not None:
+            self.pattern_pick_label.setText(f"{fast.name} on {fast.panel}")
+        elif self.pattern.tool == "fastener" and edge is None:
+            self.pattern_pick_label.setText("New fasteners:")
+        elif point is not None:
             self.pattern_pick_label.setText(f"{p.name} point {point}")
         elif edge is not None:
-            self.pattern_pick_label.setText(f"{p.name} edge {edge}")
+            self.pattern_pick_label.setText(f"{p.name} edge {edge}" + (f" · seam {seam}" if seam is not None else ""))
         else:
             self.pattern_pick_label.setText("Pick a point (Edit Points) or an edge for exact numbers")
 
     def _pattern_number(self, key: str) -> None:
         p, edge, point = self._picked_pattern()
         g = self.pattern.garment
+        fast = self._picked_fastener()
+        if fast is not None and g and key in ("u", "v"):
+            at = [self.pattern_numbers["u"].value() / 100, self.pattern_numbers["v"].value() / 100]
+            self.send("set_fastener", garment=g, name=fast.name, at=at)
+            return
         if p is None or not g:
             return
         if key in ("u", "v") and point is not None:
