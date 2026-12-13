@@ -107,3 +107,25 @@ def test_still_camera_hands_over_to_unbiased_paths():
     assert r.u_samples == 0
     with pytest.raises(RuntimeError):
         Renderer(sc, device=DEV).render_unbiased(1)
+
+
+def test_splat_peeling_cuts_coverage_noise():
+    """N3d: the camera ray composites translucent splats by coverage instead of picking one at random,
+    so the cached 1-spp frame of the hybrid scene (translucent splat sheet) is less noisy, and the
+    converged cached image doesn't move."""
+    from orrunrender import metrics as M
+
+    s = S.hybrid(48, 32)
+    ref = Renderer(s, device=DEV).render(512, seed=99)
+    r = Renderer(s, device=DEV, cache=True)
+    for _ in range(32):
+        r.update_cache(1)
+    errs = []
+    for k in range(3):
+        r.reset()
+        errs.append(M.flip(r.render(1, seed=20 + k, chunk=1), ref))
+    plain = [M.flip(Renderer(s, device=DEV).render(1, seed=40 + k, chunk=1), ref) for k in range(3)]
+    assert np.mean(errs) < 0.8 * np.mean(plain)
+    r.reset()
+    conv = r.render(128, seed=5)
+    assert abs(float(conv.mean()) / float(ref.mean()) - 1) < 0.12  # the cache's own bias (N3c: -8% here)
