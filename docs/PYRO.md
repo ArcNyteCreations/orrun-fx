@@ -105,7 +105,7 @@ upres trained on our own sims, NanoVDB quantized caches, and art direction with 
    domain wind; cloth samples the gas velocity. Mesh colliders (characters) and ZOZO cloth in gas come later.
 4. **Preset nodes (built):** twelve presets, Gas Domain/Source/Pyro Preset/Gas Solver nodes, MCP commands,
    app panels and palette entries.
-5. **Look (built):** `export_gas_sequence` writes `gas_####.vdb` + `pyro.json`; `orrunfx-blender <folder>` runs
+5. **Look (built):** `export_baked_gas` (File > Export > Smoke and Fire Sequence: copies the VDBs the bake process wrote, nothing steps in the app) or `export_gas_sequence` (steps the open scene) writes `gas_####.vdb` + `pyro.json`; `orrunfx-blender <folder>` runs
    `render/blender_pyro.py`: soot as a warm grey forward-scattering volume, fire as Cycles blackbody emission at the
    simulated temperature (air temperature added back) scaled by `flame`. The `pyro-look` workflow simulates
    campfire, explosion and smoke column at detail 2 on the RTX 4090 (RunPod fallback) and renders 1080p stills.

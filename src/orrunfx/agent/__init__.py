@@ -53,7 +53,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
-    "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence"),
+    "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
     "history": ("undo", "redo", "get_history"),
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
     "markers": ("add_marker", "remove_marker", "list_markers"),

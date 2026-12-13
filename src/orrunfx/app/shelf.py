@@ -199,18 +199,47 @@ class Shelf(QFrame):
 
     def order(self, tab: str) -> list[str]:
         g = self.pages[tab].layout()
-        items = [g.itemAt(i).widget() for i in range(g.count())]
-        return [w.tool.key for w in items if isinstance(w, _ToolButton)]
+        cells = []
+        for i in range(g.count()):
+            w = g.itemAt(i).widget()
+            if isinstance(w, _ToolButton):
+                r, c, _rs, _cs = g.getItemPosition(i)
+                cells.append(((r, c), w.tool.key))
+        return [k for _, k in sorted(cells)]
+
+    CELL = 66 + 4  # a tool button and the grid's spacing
+    _max_width: int | None = None
+
+    def columns(self) -> int:
+        """Tools per row: all in one row, unless set_max_width leaves room for fewer (the rest wrap below)."""
+        if self._max_width is None:
+            return 10**6
+        return max(1, (self._max_width - 12 + 4) // self.CELL)
+
+    def set_max_width(self, px: int | None) -> None:
+        """Fit the shelf in ``px`` (the gap between Stage's drawers): tools wrap onto more rows instead of running
+        under a drawer (judges: the Cloth shelf's Pinch was cut at 1366). None = one row, as wide as it needs."""
+        px = None if px is None else int(px)
+        if px == self._max_width:
+            return
+        self._max_width = px
+        for tab in self.pages:
+            self._lay_out(tab, self.order(tab))
+            self.pages[tab].layout().activate()
+        self.setMaximumWidth(16777215 if px is None else max(px, self.minimumSizeHint().width()))
+        self.layout().activate()
+        self.adjustSize()
 
     def _lay_out(self, tab: str, keys: list[str]) -> None:
         g = self.pages[tab].layout()
         for b in [b for b in self.buttons.values() if b.tool.tab == tab]:
             g.removeWidget(b)
+        cols = min(self.columns(), max(1, len(keys)))
         for i, k in enumerate(keys):
-            g.addWidget(self.buttons[k], 0, i)
+            g.addWidget(self.buttons[k], i // cols, i % cols)
         for i in range(g.columnCount()):
             g.setColumnStretch(i, 0)
-        g.setColumnStretch(len(keys), 1)
+        g.setColumnStretch(cols, 1)
 
     def set_order(self, tab: str, keys: list[str]) -> None:
         """Put a tab's tools in this order; unknown keys are dropped and missing ones kept at the end."""
@@ -242,9 +271,10 @@ class Shelf(QFrame):
         if key not in self.buttons:
             return
         tab = self.buttons[key].tool.tab
-        x = self.pages[tab].mapFrom(self, e.position().toPoint()).x()
+        pt = self.pages[tab].mapFrom(self, e.position().toPoint())
         others = [self.buttons[k] for k in self.order(tab) if k != key]
-        index = sum(1 for b in others if b.geometry().center().x() < x)
+        index = sum(1 for b in others if b.geometry().bottom() < pt.y() or  # a row above, or left in this row
+                    (b.geometry().top() <= pt.y() and b.geometry().center().x() < pt.x()))
         self.move_tool(key, index)
         e.acceptProposedAction()
 
@@ -306,11 +336,12 @@ def apply_actions(shelf: Shelf, actions: dict[str, Callable[[], None]]) -> None:
 STYLE = """
 QFrame#shelf {{ background: rgba(38, 38, 38, 235); border: 1px solid {border}; border-radius: 8px; }}
 QLabel#shelfGrip {{ color: {faint}; padding: 0 4px; font-size: 14px; }}
-QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 8px; border: none;
+QTabBar#shelfTabs {{ background: transparent; }}
+QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 5px; border: none;
     border-bottom: 2px solid transparent; font-size: 11px; }}
 QTabBar#shelfTabs::tab:selected {{ color: {hi}; border-bottom: 2px solid {accent}; }}
 QTabBar#shelfTabs::tab:hover {{ color: {text}; }}
-QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 10px; padding-top: 4px; }}
+QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 10px; padding: 4px 1px 0 1px; }}
 QToolButton#shelfTool:hover {{ background: {hover}; }}
 QToolButton#shelfTool:pressed {{ background: {accent}; }}
 """

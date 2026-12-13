@@ -2092,11 +2092,16 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now
         scene_file = p.with_suffix(".scene.json")
+        gas_dir = _gas_dir(p)
         if fresh or not p.exists() or not _same_scene(scene_file, self.scene):
             p.unlink(missing_ok=True)  # another scene's frames must not be continued
+            shutil.rmtree(gas_dir, ignore_errors=True)  # nor its smoke
         self.scene.save(scene_file)
         cmd = [sys.executable, *(["--simworker"] if getattr(sys, "frozen", False) else ["-m", "orrunfx.core.simworker"]),
                "--scene", str(scene_file), "--cache", str(p), "--end", str(end)]
+        if self.scene.gas_domains:  # the cache holds no gas: the bake writes each frame's VDB beside it
+            gas_dir.mkdir(parents=True, exist_ok=True)
+            cmd += ["--gas-dir", str(gas_dir)]
         if memory_limit_gb:
             cmd += ["--rss-limit", str(int(memory_limit_gb * (1 << 30)))]
         last: dict = {}
@@ -2119,7 +2124,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self._invalidate()  # the next step in this process carries on from the baked cache's checkpoint
         frames = len(self.recorder.frames) if self.recorder else 0
         ckpt = self.recorder.last_checkpoint() if self.recorder else None
-        out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None}
+        out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None,
+               "gas_frames": len(self._baked_gas_frames())}
         if code == 0 and "done" in last:
             return {"status": "done", **out}
         if self._bake_cancelled:
@@ -2133,6 +2139,63 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     _bake_proc: subprocess.Popen | None = None
     _bake_cancelled = False
+
+    def _baked_gas_frames(self) -> dict[int, Path]:
+        """Frame -> VDB file the last bake wrote beside the scene's cache (empty without a bake or smoke)."""
+        rec = self.recorder
+        d = _gas_dir(Path(rec.path)) if rec is not None and getattr(rec, "path", None) else None
+        if d is None or not d.is_dir() or not _same_scene(Path(rec.path).with_suffix(".scene.json"), self.scene):
+            return {}  # an edited scene's old smoke would not match the domain written into pyro.json
+        out = {}
+        for f in d.glob("gas_*.vdb"):
+            try:
+                out[int(f.stem[4:])] = f
+            except ValueError:
+                continue
+        return dict(sorted(out.items()))
+
+    @_guarded(mutates=False)
+    def export_baked_gas(self, folder: str, start: int = 1, end: int = 0, every: int = 1) -> dict:
+        """Copy the baked smoke and fire frames ``start``..``end`` (0 = the last baked; every ``every``-th) into
+        ``folder`` as ``gas_####.vdb`` plus ``pyro.json``, the input for ``orrunfx-blender``. Reads what ``bake``
+        wrote, so this process's own sim never steps (unlike export_gas_sequence). Bake a scene with gas first."""
+        import json
+
+        _check(V.check_int, start, "start", 0, 10**6)
+        _check(V.check_int, end, "end", 0, 10**6)
+        _check(V.check_int, every, "every", 1, 10**4)
+        if not self.scene.gas_domains:
+            raise CommandError("the scene has no gas domain")
+        baked = self._baked_gas_frames()
+        if not baked:
+            raise CommandError("no baked smoke or fire: bake first")
+        last = max(baked)
+        end = min(end or last, last)
+        start = max(start, min(baked))
+        if end < start:
+            raise CommandError(f"no baked frames between {start} and {end} (baked: {min(baked)} to {last})")
+        picked = [f for f in baked if start <= f <= end and ((f - start) % every == 0 or f == end)]
+        if not picked:
+            raise CommandError(f"no baked frames between {start} and {end}: bake again")
+        out = _path(folder)
+        files = []
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+            for f in picked:
+                dst = out / f"gas_{f:04d}.vdb"
+                tmp = dst.with_name(dst.name + ".part")
+                shutil.copyfile(baked[f], tmp)
+                tmp.replace(dst)
+                files.append({"frame": f, "file": dst.name})
+            d = self.scene.gas_domains[0]
+            manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
+                        "voxel_size": d.voxel_size, "ambient": d.ambient, "fps": self.scene.settings.fps,
+                        "burns": _burns(baked[picked[-1]]), "frames": files}
+            (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        except OSError as e:
+            raise CommandError(f"could not write to {out}: {e.strerror or e}") from None
+        return {"folder": str(out), "manifest": "pyro.json", "frames": [x["frame"] for x in files],
+                "bytes": sum((out / x["file"]).stat().st_size for x in files)}
 
     def cancel_bake(self) -> bool:
         """Stop a running bake now (safe from any thread). The cache keeps every frame and checkpoint written so
@@ -2274,6 +2337,21 @@ def _sim_part(d: dict) -> dict:
     return {k: d.get(k) for k in keys}
 
 
+def _gas_dir(cache: Path) -> Path:
+    """Where a bake writes its smoke and fire VDBs: beside its frame cache (``shot.orc`` -> ``shot.gas/``)."""
+    return cache.with_suffix(".gas")
+
+
+def _burns(vdb: Path) -> bool:
+    """Whether a gas VDB holds a flame grid (fire, not only smoke)."""
+    from ..gas.vdb import read_vdb
+
+    try:
+        return "flame" in read_vdb(vdb)
+    except Exception:  # noqa: BLE001 - only says how Blender shades it
+        return False
+
+
 def _same_scene(path: Path, scene: Scene) -> bool:
     """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
     try:
@@ -2385,7 +2463,7 @@ COMMANDS = [
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
-    "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
+    "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,

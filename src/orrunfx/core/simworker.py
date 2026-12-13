@@ -2,10 +2,12 @@
 """Bake worker: runs a simulation in its own process, so a solver crash or running out of memory can never
 take the app (and the artist's open scene) down with it.
 
-    python -m orrunfx.core.simworker --scene S.json --cache C.orc --end N [--rss-limit B] [--reserve B]
+    python -m orrunfx.core.simworker --scene S.json --cache C.orc --end N [--rss-limit B] [--reserve B] [--gas-dir D]
 
 It builds the scene, carries on from the last checkpoint in the frame cache when there is one, and steps to
 frame N, writing every frame (and a checkpoint at most every CHECKPOINT_SECONDS) to the crash-safe cache.
+With ``--gas-dir`` it also writes each frame's smoke and fire as ``gas_####.vdb`` there (the frame cache holds
+no gas): File > Export > Smoke and Fire Sequence copies them, so the app never steps its own sim to export.
 It prints one JSON object per line on stdout:
 
     {"frame": f, "end": N}                       after each frame
@@ -40,6 +42,7 @@ def run(argv: list[str] | None = None) -> int:
     p.add_argument("--rss-limit", type=int, default=None)
     p.add_argument("--reserve", type=int, default=None)
     p.add_argument("--checkpoint-seconds", type=float, default=None)
+    p.add_argument("--gas-dir", default=None)
     a = p.parse_args(argv)
 
     from . import commands as C
@@ -63,6 +66,15 @@ def run(argv: list[str] | None = None) -> int:
         while e.sim.frame < a.end:
             e.step(1)
             frame = e.sim.frame
+            gas = e.sim.solvers.get("gas") if a.gas_dir else None
+            if gas is not None:
+                try:
+                    gas.write_vdb(os.path.join(a.gas_dir, f"gas_{frame:04d}.vdb"))  # atomic: never half a file
+                except OSError as ex:  # disk full: stop like the memory guard, so baking again carries on
+                    e.recorder.record(e.sim, checkpoint=True)
+                    e.recorder.close()
+                    _say(stopped=f"could not write smoke frame {frame} ({ex.strerror or ex})", frame=frame)
+                    return EXIT_STOPPED
             if frame == crash_at:
                 os.abort()  # like a segfault in a solver: no cleanup runs
             _say(frame=frame, end=a.end)
