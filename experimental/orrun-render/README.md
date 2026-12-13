@@ -124,6 +124,46 @@ scene `town` (B8): a night street with 400 lamps among houses and a splat bush. 
 error than picking by power at 4 samples, 3.4x at 16, 3.6x at 64 (about 20% more time per sample),
 unbiased to 0.1%.
 
+**Sampler fix (with hair).** Two faults found while building the hair furnace. (1) N2a shuffled each
+use's sample index with a nested (Owen) scramble, as Burley 2020 and Cycles do; two uses of one pixel then
+see the same Sobol point under two nested scrambles, tied by a fixed bijection per pixel. The index is now
+shuffled by a plain random permutation inside each aligned block of 16 points (PBRT's padded Sobol, made
+progressive), and each dimension's scramble seed is hashed on its own. CPU, 48x48: Cornell box 10-18%
+less error at 4-64 samples than N2a, the splat room unchanged. (2) The subsurface walk seeded its own
+random stream with `wp.rand_init(wp.randi(rng))`; Warp's `randi` returns the caller's new state and
+`rand_init` takes one more step of the same chain, so the walk replayed the numbers the path used after
+it. Every child stream now starts off the chain (`rand_init(seed, offset)`).
+
+## What the hair phase adds: fibres as capsules with a microfacet hair BSDF
+
+Hair comes in the hair thread's splat format (`orrunfx.hair.splats`, loaded with
+`orrunrender.hair.load_hair_splats`): a Gaussian whose `hair` row (melanin, redness, roughness, radial
+roughness, cuticle tilt) is not NaN is one fibre segment, intersected as an exact capsule in the same BVH
+as the splats and meshes, so every hit knows its offset `h` across the fibre. Shading is the microfacet
+hair model of Huang, Hullin and Hanika (EGSR 2022), ported for round fibres from Cycles'
+`bsdf_principled_hair_huang.h` (Apache-2.0), with the same melanin-to-absorption mapping as Principled
+Hair and our own GGX glass albedo table for its energy correction (`scripts/hair_energy_table.py`).
+Camera rays use the near-field form (only the part of the fibre the pixel sees); later bounces use the
+far field. The spectral renderer turns each melanin's RGB coefficients into a power law in wavelength.
+
+Measured against Cycles' own version, four changes, each with a test:
+- **Energy.** Cycles' sampler accepts microfacet samples that leave on the wrong side of their mesonormal
+  (its masking term squares the cosine), so white hair gained up to 7% at grazing angles. Rejected here:
+  white fibres keep 99.1-99.9% of their light at every angle and roughness tested.
+- **TRRT+ evaluation.** Cycles evaluates the tail of internal bounces with a series that disagrees with
+  its own sampler by up to 4x for white hair, so light sampling and BSDF sampling see different hair and
+  MIS blends two images. Ours evaluates the sampler's own path weight.
+- **Measure.** Cycles weights the R, TT and TRT integrands by the tilted mesonormal's projected area
+  (and TT/TRT by cos ratios that are only equal for an untilted smooth fibre), the sampler by the
+  fibre's projected width; ours use the width everywhere. Light and BSDF sampling now agree within ~2%
+  (a faithful port of Cycles' code: up to 2x apart at 60 degrees).
+- **Quadrature.** Cycles integrates over `h` with fixed Simpson nodes and a 1/cos(gamma) weight that
+  peaks at the fibre's edges; ours integrates over gamma with one jittered node per stratum (unbiased).
+
+Gates: a white furnace of 24 crossing fibres comes back within 0.5% (`tests/test_hair.py`, bench
+`furnace_hair_1.0`); bench scene `groom` (20,000 curly strands, 160,000 capsules on a head) against
+Cycles' Principled Hair (Huang) on the same curves.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
