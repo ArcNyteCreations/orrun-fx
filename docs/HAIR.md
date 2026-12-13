@@ -445,8 +445,15 @@ Gates (tests/hair/test_hair_wet.py):
 
 Known limits: the water is not pushed aside by the hair and does not lose the water the hair carries away.
 
-**Still to come in H7:** ZOZO two-way cloth, as a second pass against the hair's volume as an animated collision
-mesh. It will be done after talking to the cloth engine thread.
+**H7c-2 for ZOZO, hair side (built).** ZOZO runs whole frames and needs its colliders when its session is built,
+so hair pushes back on it over the whole shot in two passes. Pass 1 runs the cloth with the hair one way. The
+hair's volume is then baked for every frame (`bake_hair_hull object path frames`, `hair/hull.py`). Pass 2 reruns
+ZOZO with that hull as one more animated collider.
+The hull is a closed icosphere shell with one topology for every frame and no zero-area triangles. It is
+star-shaped about the body's centre: each vertex sits just outside the farthest fibre point within 12 degrees of
+its direction, and never inside the scalp.
+Still to come, from the cloth thread when it resumes: a per-frame points field on MeshCollider and the ZOZO
+keying that reads it.
 
 ### H8: fur at film density
 

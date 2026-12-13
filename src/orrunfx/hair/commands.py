@@ -12,7 +12,7 @@ import json
 
 import numpy as np
 
-HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats")
+HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats", "bake_hair_hull")
 
 
 def _err(msg: str):
@@ -137,3 +137,50 @@ class HairCommands:
             raise _err(str(e)) from None
         except OSError as e:
             raise _err(f"could not write {p}: {e.strerror or e}") from None
+
+    def bake_hair_hull(self, object: str, path: str, frames: int = 24, subdiv: int = 3) -> dict:
+        """Run the shot from the start for ``frames`` frames and write a Hair Object's volume as a closed mesh
+        with one topology and points per frame (.npz: triangles, times, points (frames + 1, V, 3)): the hair
+        as an animated collider for a cloth solver that needs its colliders up front (ZOZO's second pass, so a
+        hood rests on the hair; docs/HAIR.md H7c-2). The shell is star-shaped about the body's centre."""
+        import numpy as np
+
+        from ..core.commands import _path
+        from .hull import hair_hull
+
+        names = [h.name for h in self.scene.hair]
+        if object not in names:
+            raise _err(f"no Hair Object {object!r}; hair objects: {names}")
+        p = _path(path)
+        if p.suffix != ".npz":
+            raise _err(f"path must end in .npz, got {p.name!r}")
+        frames = int(frames)
+        if not 1 <= frames <= 10_000:
+            raise _err("frames must be 1..10,000")
+        self.reset()
+        sim = self._ensure_sim()
+        hair = sim.solvers.get("hair")
+        if hair is None or object not in hair.solvers:
+            raise _err(f"Hair Object {object!r} is not in a Hair Solver")
+        fs = hair.solvers[object]
+        fps = float(self.scene.settings.fps)
+        recs = [(0.0, hair.points(object))]
+        for f in range(frames):
+            self.step(1)
+            recs.append(((f + 1) / fps, hair.points(object)))
+        roots = fs._P0[:, 0]
+        b = fs.body
+        if b is not None:
+            centre = np.asarray(b.origin) + b.voxel * (np.asarray(b.values.shape) - 1) / 2.0
+        else:
+            centre = roots.mean(0)
+        body_r = 0.98 * float(np.linalg.norm(roots - centre, axis=1).min())
+        tri, out = hair_hull(recs, centre, body_r, subdiv=int(subdiv))
+        try:
+            np.savez_compressed(p, triangles=tri, times=np.array([t for t, _ in out]),
+                                points=np.stack([x for _, x in out]))
+        except OSError as e:
+            raise _err(f"could not write {p}: {e.strerror or e}") from None
+        return {"path": str(p), "frames": len(out), "vertices": int(out[0][1].shape[0]), "triangles": len(tri),
+                "centre": [float(c) for c in centre]}
+
