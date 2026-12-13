@@ -341,6 +341,10 @@ it, found and replayed like any snap. The engine command `drag(object, where, po
 one from the current frame and simulates the run again up to that frame with it in. Tests:
 `tests/cloth/test_pins_drag.py`.
 
+`Seam.open` rips part of a seam: `(start, end)` stretches, shares 0..1 of the seam's length along edge `a` from
+its start corner, are left unsewn on both solvers (their seam pairs are dropped; no pattern point moves), and the
+seam's stitches stop either side of each stretch. Tests: `tests/cloth/test_seam_rip.py`.
+
 Fold lines (`Panel.folds`) take an optional sixth value, the angle at the line's end: the fold angle then runs
 from the first to the second along the line. Such a crease is not developable, so the flat parts beside it rest
 slightly bent too.

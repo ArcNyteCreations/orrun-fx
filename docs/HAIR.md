@@ -367,8 +367,30 @@ the origin matches the one at the origin to 0.5 mm.
 Known limit: a fibre with no root at all (only in tests) drifts slowly in the float32 banded solve, because a
 free rod's bending matrix is near singular; rooted fibres are not affected.
 
+**H7c, cloth over hair, one way (built).** Couple the cloth solver into the hair solver
+(`set_coupling cloth hair one_way`). At every handover the cloth hands over its garments and straps as one mesh
+(`surface()` on both cloth adapters, read only: points, velocities, triangles, collision thickness; ZOZO's
+velocity is the change between its last two frames). Between handovers the mesh moves on with those velocities.
+After each fibre substep (`hair/cloth_contact.py`), every free fibre point near the cloth is checked:
+
+- *Crossing.* A ray from where the point started the substep, carried along with the cloth's own motion there (a
+  cloth sweeping past a still point crosses it too), to where it is now. A crossing puts the point back on the
+  side it came from.
+- *Thickness.* Otherwise the point keeps its side, and is held half the cloth's thickness plus its own radius
+  plus 0.3 mm off it. Folds and layers never flip a point's side.
+- *Velocity.* The point takes the cloth's velocity along the normal and loses `friction` (0.3) of the rest.
+
+Gates (tests/hair/test_hair_cloth.py): a sheet rising at 0.5 m/s through hanging fibres sweeps them up and
+lets no free point through until it reaches the roots. A 60 cm square dropped over a head of 25 cm hair drapes
+over it; under 5% of the fibre points hanging beside it end up through it (about a third without the contact).
+
+Known limit (one way): the cloth presses down to the skin, where real cloth would rest on the hair. Where cloth
+and scalp leave no room, a few fibres slip out. H7c-2 makes it two-way: on the VBD cloth a lagged per-vertex
+force from the hair (the cloth thread adds the hook); on ZOZO, which runs whole frames, a second pass against the
+hair's volume as an animated collision mesh.
+
 **Still to come in H7**, each after talking to the thread that owns the solver:
-- H7c: cloth on top of hair, both ways (a hood over a head, a saddle on a mane);
+- H7c-2: cloth resting on hair, both ways (a hood over a head, a saddle on a mane);
 - H7d: wet hair from the liquid solver (water clumps fibres and adds weight; drying lets them go), and fire
   from the gas solver singeing and shortening fibres.
 

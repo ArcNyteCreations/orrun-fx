@@ -12,6 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QToolTip, QWidget
 
+from .stage.glass import colour
 from .theme import TOKENS
 
 LABEL_STEPS = (1, 2, 5, 10, 12, 24, 48, 96, 120, 240, 480, 960, 1200, 2400, 4800, 9600)
@@ -110,7 +111,7 @@ class TimelineWidget(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
         t = TOKENS
-        p.fillRect(self.rect(), QColor(t["bg.input"]))
+        p.fillRect(self.rect(), colour(t["bg.track"]))  # a glass text bed in Stage, the input dark in Classic
 
         # playback range: everything outside it is dimmed
         xa, xb = self.x_of(self.range_in), self.x_of(self.range_out)

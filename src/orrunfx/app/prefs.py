@@ -139,7 +139,7 @@ SETTINGS: tuple[Setting, ...] = (
     S("interface.start_screen", "interface", "bool", True, group="startup"),
     S("interface.error_seconds", "interface", "int", 12, 3, 120, 1, "s", group="messages"),
     # -- themes ------------------------------------------------------------------------------------------------
-    S("theme.preset", "themes", "choice", "classic", choices=("classic", "high_contrast")),  # S0 adds "stage"
+    S("theme.preset", "themes", "choice", "classic", choices=("classic", "stage", "high_contrast")),  # classic = the layout's own
     S("theme.colours", "themes", "map", {}),  # token -> #rrggbb, over the preset
     # -- viewport ----------------------------------------------------------------------------------------------
     S("viewport.msaa", "viewport", "choice", 8, choices=(0, 2, 4, 8, 16), group="quality"),

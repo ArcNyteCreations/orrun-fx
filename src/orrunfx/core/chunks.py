@@ -123,6 +123,8 @@ class ChunkTable:
         if isinstance(points, wp.array):
             if len(points) != self.n:
                 raise ValueError(f"{len(points)} points for a table of {self.n}")
+            if points.device != self.lo.device:  # a kernel reading another device's memory crashes the process
+                raise ValueError(f"points are on {points.device}, the chunk table on {self.lo.device}")
             self.lo.fill_(wp.vec3(np.inf, np.inf, np.inf))
             self.hi.fill_(wp.vec3(-np.inf, -np.inf, -np.inf))
             wp.launch(_k_bounds, self.n, [points, self.chunk, self.lo, self.hi], device=self.device)

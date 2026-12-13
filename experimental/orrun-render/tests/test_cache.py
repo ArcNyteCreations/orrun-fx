@@ -1,0 +1,65 @@
+"""N3: surface-glued radiance cache (orrunrender.cache)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import warp as wp
+
+from orrunrender.bench import scenes as S
+from orrunrender.cache import GluedCache, tri_cell
+from orrunrender.render import Renderer
+
+DEV = "cpu"
+
+
+@wp.kernel
+def _cells(x: wp.array(dtype=wp.vec3), res: int, out: wp.array(dtype=int)):
+    t = wp.tid()
+    out[t] = tri_cell(x[t], wp.vec3(0.0, 0.0, 0.0), wp.vec3(1.0, 0.0, 0.0), wp.vec3(0.0, 1.0, 0.0), res)
+
+
+def test_cells_cover_the_triangle():
+    """Every point of a triangle maps to one of its res (res + 1) / 2 cells, as the update walks them."""
+    res = 5
+    rng = np.random.default_rng(1)
+    uv = rng.random((4000, 2))
+    uv = np.where(uv.sum(1, keepdims=True) > 1, 1 - uv, uv)
+    pts = np.c_[uv, np.zeros(len(uv))].astype(np.float32)
+    out = wp.zeros(len(pts), dtype=int, device=DEV)
+    wp.launch(_cells, dim=len(pts), inputs=[wp.array(pts, dtype=wp.vec3, device=DEV), res, out], device=DEV)
+    cells = out.numpy()
+    i, j = cells // res, cells % res
+    assert ((i + j) <= res - 1).all()
+    assert len(np.unique(cells)) == res * (res + 1) // 2
+
+
+def test_layout_sizes_cells_by_area():
+    v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0], [4, 0, 0], [0, 4, 0]], float)
+    t = np.array([[0, 1, 2], [3, 4, 5]])
+    c = GluedCache(v, t, 2, 3, np.array([1, 2, 0]), wp.get_device(DEV), cells=1000)
+    res = c.data.tri_res.numpy()
+    assert res[1] == pytest.approx(4 * res[0], abs=1)  # 16x the area, 4x the resolution
+    # both sides of every valid cell, plus Gaussians: two-sided surfel and blob 2, closed shell 1
+    expect = 2 * sum(r * (r + 1) // 2 for r in res) + 2 + 1 + 2
+    assert c.n_threads == expect
+
+
+def test_cached_render_matches_path_tracing():
+    """Paths that end in the cache past their first hit give the same image as full paths (cornell box
+    after 64 cache frames, within 3%: the cache stores each cell's light at one point)."""
+    s = S.cornell(32, 32)
+    ref = Renderer(s, device=DEV).render(512, seed=3)
+    r = Renderer(s, device=DEV, cache=True)
+    for _ in range(64):
+        r.update_cache(rays=2)
+    img = r.render(256, seed=4)
+    np.testing.assert_allclose(img.mean((0, 1)), ref.mean((0, 1)), rtol=0.03)
+
+
+def test_cache_needs_cache_flag_and_rgb():
+    s = S.cornell(8, 8)
+    with pytest.raises(RuntimeError):
+        Renderer(s, device=DEV).update_cache()
+    with pytest.raises(NotImplementedError):
+        Renderer(s, device=DEV, spectral=True, cache=True)

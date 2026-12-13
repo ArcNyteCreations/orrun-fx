@@ -475,8 +475,10 @@ def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
     body (or for roots on another skin) the root's ribbon normal stands in, so raise angles count from it."""
     from .field import vertex_normals
 
+    if not len(st):
+        return np.zeros((0, 3))
     N0 = st.normal.reshape(len(st), -1, 3)[:, 0].astype(np.float64)
-    if body is None or not len(st):
+    if body is None:
         return N0
     tri, uvw = np.asarray(st.root_tri), np.asarray(st.root_uvw, np.float64)
     ok = np.all((tri >= 0) & (tri < len(body.P)), axis=1)
@@ -504,7 +506,7 @@ def _sim_cook(ctx, inputs, p, v2: bool):
     params = FibreParams(gravity=tuple(p["gravity"]), wind=tuple(p["wind"]), drag=float(p["drag"]),
                          damping=float(p["damping"]), hold=float(p["hold"]), substeps=int(p["substeps"]),
                          iterations=int(p["iterations"]), friction=float(p["friction"]),
-                         youngs_scale=float(p["stiffness"]))
+                         youngs_scale=float(p["stiffness"]), sleep=bool(p.get("sleep", False)))
     if v2 and "hair_friction" in p:
         from .contact import ContactParams
 
@@ -609,6 +611,30 @@ def _hair_sim_v2(ctx, inputs, p):
     return _sim_cook(ctx, inputs, p, v2=True)
 
 
+def _v3_spec():
+    from ..core.nodegraph import NODE_VERSIONS
+
+    v2 = NODE_VERSIONS["hair_sim"][2]
+    params = {**v2.params, "sleep": ParamSpec("Sleep when still", toggle=True,
+                                              help="Still fibres stop being solved until their root, the body, "
+                                                   "gravity or the wind moves; off = solve every fibre every step")}
+    return params, {**v2.defaults, "sleep": True}
+
+
+_V3_PARAMS, _V3_DEFAULTS = _v3_spec()
+
+
+@node("hair_sim", "Fibre Solver", "hair", "hair",
+      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[Socket("fibres", "geometry")], time_dependent=True, version=3,
+      upgrade=lambda p: {**p, "sleep": True}, params=_V3_PARAMS, defaults=_V3_DEFAULTS)
+def _hair_sim_v3(ctx, inputs, p):
+    """As version 2, and still fibres sleep: a fibre whose points have all moved slower than 1 mm/s for 0.5 s
+    skips its solve until its root, the body, gravity or the wind moves (docs/SPARSE_SOLVERS.md). With hair
+    contact on, fibres never sleep (a neighbour can push a sleeper). Versions 1 and 2 never sleep."""
+    return _sim_cook(ctx, inputs, p, v2=True)
+
+
 @node("hair_scales", "Scale Layering", "hair", "hair",
       inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
       outputs=[Socket("fibres", "geometry")],
@@ -630,6 +656,8 @@ def _hair_scales(ctx, inputs, p):
     if fib.count("prim") == 0:
         return {"fibres": fib}
     st = Strands.from_geometry(fib)
+    if not len(st):  # no fibres among the prims (a mesh wired in): nothing to layer
+        return {"fibres": fib}
     skin_n = _root_skin_normals(st, inputs.get("body"), ctx)
     out, rep = layer_scales(st, skin_n, gap=float(p["gap"]) * 1e-3, max_lift=float(p["max_lift"]),
                             min_width=float(p["min_width"]))

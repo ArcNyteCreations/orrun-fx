@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware"])
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "stage"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -442,6 +442,20 @@ def a_window(r, w):
                                 {"light": "matcap", "matcap": r.choice(MC.NAMES)},
                                 {"cavity": r.random() < 0.5}, {"outline": r.random() < 0.5},
                                 {"tint": r.random() < 0.5}]))
+    elif op == "stage":  # Stage layout on/off, its drawers and verbs (design system S0)
+        if w.stage is None or r.random() < 0.2:
+            w.set_layout("classic" if w.stage is not None else "stage")
+        elif r.random() < 0.15:  # the rail's fold for unbuilt verbs, or the X on an open drawer
+            if w.stage_open and r.random() < 0.5:
+                w.stage.drawers[r.choice(w.stage_open)].close_btn.click()
+            else:
+                w.stage.more_btn.click()
+        elif r.random() < 0.5:
+            w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
+        else:
+            b = w.stage.verb_buttons[r.choice(list(w.stage.verb_buttons))]
+            if b.isEnabled():
+                b.click()
     elif op == "shader_check":  # library-material spheres in front of the scene (View > Shading)
         w.act_shader_check.toggle()
     elif op == "field_physical":  # Simulate > Make Physical Parts from Field, on whatever is selected
@@ -828,7 +842,10 @@ def check_consistent(w):
         owner = d.parent()
         while owner is not None and owner is not w:  # floating tab groups sit in a Qt group window
             owner = owner.parent()
-        assert owner is w and d.widget() is not None, f"panel {d.objectName()} came loose from the window"
+        body = d.widget() if d.widget() is not None else getattr(d, "stage_body", None)  # Stage: in a drawer
+        assert owner is w and body is not None, f"panel {d.objectName()} came loose from the window"
+        in_drawer = getattr(d, "stage_body", None) is not None  # Activity has no drawer: it may float in Stage
+        assert w.stage is None or not in_drawer or body.window() is w, f"panel {d.objectName()} left the Stage drawers"
     # the cooked scene matches a fresh cook of the graph
     fresh = G.Graph(graph).cook()
     assert [b.name for b in fresh.rigid_boxes] == [b.name for b in scene.rigid_boxes]

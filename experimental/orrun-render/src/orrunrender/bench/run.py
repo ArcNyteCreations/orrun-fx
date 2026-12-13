@@ -329,10 +329,13 @@ def main(argv: list[str] | None = None) -> int:
 
         w, h = (int(v) for v in a.rt_res.lower().split("x"))
         reps = []
-        for name in ("skin", "hybrid", "cornell"):
-            reps.append(RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames,
-                                   converged_spp=a.rt_converged_spp, device=a.device))
-            print(reps[-1].as_dict(), flush=True)
+        for name in ("skin", "hybrid", "cornell", "lamps"):
+            refs: dict = {}
+            for cache in (False, True):  # N3: the same scene with the glued radiance cache
+                reps.append(RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames,
+                                       converged_spp=a.rt_converged_spp, device=a.device, cache=cache,
+                                       refs=refs))
+                print(reps[-1].as_dict(), flush=True)
         report["realtime"] = [r.as_dict() for r in reps]
         report["realtime_md"] = RT.report_md(reps)
     (out / "report.json").write_text(json.dumps(report, indent=1))

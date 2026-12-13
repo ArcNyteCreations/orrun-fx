@@ -123,7 +123,8 @@ NAMES: dict[str, str] = {
     "setting.system.threads": "CPU Threads",
     "setting.system.undo_steps": "Undo Steps",
     "setting.system.undo_memory_mb": "Undo Memory Limit",
-    "choice.theme.preset.classic": "Classic",
+    "choice.theme.preset.classic": "The layout's own (Classic or Stage)",
+    "choice.theme.preset.stage": "Stage",
 }
 
 TIPS: dict[str, str] = {

@@ -21,6 +21,8 @@ from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
+from .pattern import check_open, in_open
+
 PATTERNS = ("running", "saddle", "backstitch", "whip", "cross", "blanket", "zigzag", "lace")
 KINDS = ("thread", "twine", "cord", "sinew", "wire", "chain")
 
@@ -337,15 +339,32 @@ def stitch_layout(gm, panels, seams) -> list[StitchRun]:
             "H": (pb, _inset(gm, pb, pts_h, tan_h, st.inset)),
         }
         placed = {key: _anchors(gm, p, uv) for key, (p, uv) in holes.items()}
-        for thread in _threads(st.pattern, n):
-            if len(thread) < 2:
-                continue
-            tri = np.array([placed[h].tri[k] for h, k, _ in thread])
-            w = np.array([placed[h].w[k] for h, k, _ in thread])
-            side = np.array([placed[h].side[k] for h, k, _ in thread])
-            over = np.array([o for _, _, o in thread], float)
-            runs.append(StitchRun(si, st, Anchors(tri, w, side), over))
+        ripped = check_open(getattr(s, "open", None), f"seam {si}")
+        at = {"A": shares, "B": shares, "H": half}
+        for whole in _threads(st.pattern, n):
+            # a ripped stretch has no stitches: the thread breaks into the pieces either side of it
+            keep = [not (ripped and in_open([at[h][k]], ripped)[0]) for h, k, _ in whole]
+            pieces, cur = [], []
+            for item, k in zip(whole, keep, strict=True):
+                if k:
+                    cur.append(item)
+                elif cur:
+                    pieces.append(cur)
+                    cur = []
+            pieces.append(cur)
+            for thread in pieces:
+                if len(thread) < 2:
+                    continue
+                runs.append(_run(si, st, placed, thread))
     return runs
+
+
+def _run(si: int, st: StitchStyle, placed: dict, thread) -> StitchRun:
+    tri = np.array([placed[h].tri[k] for h, k, _ in thread])
+    w = np.array([placed[h].w[k] for h, k, _ in thread])
+    side = np.array([placed[h].side[k] for h, k, _ in thread])
+    over = np.array([o for _, _, o in thread], float)
+    return StitchRun(si, st, Anchors(tri, w, side), over)
 
 
 def stitch_curves(runs: list[StitchRun], x: np.ndarray, thickness: float = 0.001) -> list[np.ndarray]:

@@ -105,10 +105,19 @@ fn transform_points<'py>(
 fn any_out_of_range(py: Python<'_>, verts: PyReadonlyArray1<'_, i64>, n_points: i64) -> bool {
     let v: ArrayView1<i64> = verts.as_array();
     match v.as_slice() {
+        // branch-free min/max per block (the compiler vectorises it), blocks in parallel
         Some(s) => py.detach(|| {
-            s.par_iter()
-                .with_min_len(PAR_MIN)
-                .any(|&x| x < 0 || x >= n_points)
+            let bad = |b: &[i64]| {
+                let (lo, hi) = b
+                    .iter()
+                    .fold((i64::MAX, i64::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+                lo < 0 || hi >= n_points
+            };
+            if s.len() < PAR_MIN {
+                bad(s)
+            } else {
+                s.par_chunks(PAR_MIN * 4).any(bad)
+            }
         }),
         None => v.iter().any(|&x| x < 0 || x >= n_points),
     }

@@ -195,8 +195,9 @@ Cycles' Principled Hair (Huang) on the same curves.
   Radiance follows Cycles exactly: sphere lamps P / (4 pi r^2 pi), area lamps P / (area pi) from the front
   only, the sun E / (pi sin^2(angle/2)).
 - **How:** point, spot and area lamps become emissive meshes in a BVH of their own, so a ray picks up their
-  light where it crosses one and goes on. As in Cycles, lamps never block rays or cast shadows, and the
-  scene's own emissive meshes still do. A spot multiplies its light by Cycles' smoothstep cone. The sun is
+  light where it crosses one and goes on. As in Cycles, lamps never block rays or cast shadows and
+  camera rays don't see them (reflections do), while the scene's own emissive meshes still do. Scenes
+  without lamps compile without the lamp code (`wp.static`), so they don't pay for it. A spot multiplies its light by Cycles' smoothstep cone. The sun is
   a cone of directions that next-event estimation samples directly (MIS with BSDF rays that reach it).
 - **Gates:** floor irradiance under each lamp matches the closed form (`tests/test_lamps.py`). The `lamps`
   bench scene has a spot, a rectangle, an ellipse, a point and a sun around metal and plastic balls. On
@@ -206,6 +207,27 @@ Cycles' Principled Hair (Huang) on the same curves.
 - **Shared look:** `apply_look` turns `orrunfx.look` lights into lamps (`lamp_from_look`).
 - **Next for lamps:** sample sphere lamps by solid angle, as Cycles does; today they are sampled by
   triangle, which is noisier. Lamp colour temperature and area-lamp spread are not mapped yet.
+
+## What N3a adds: radiance caches glued to the surfaces
+
+- **`orrunrender.cache`**: irradiance is cached on the surfaces themselves. Every Gaussian owns an
+  entry, and every triangle owns a grid of cells in its own barycentric coordinates, sized by area
+  (about 262k cells per scene), with two sides each. An entry is addressed by the primitive it belongs
+  to, so deforming skin, a draping garment or an animated mesh carries its lighting along. There is no
+  world-space grid to rebuild and no light leaking through thin parts.
+- **`Renderer(cache=True)` + `update_cache()`** once per frame: each entry and side sends next-event
+  estimation plus one cosine ray that reads the cache where it lands (bounces build up over frames), into
+  a moving average. Camera paths shade their first hit fully, then end in the cache at the next diffuse
+  hit, and also right where a subsurface walk comes out of the skin. Glossy, glass, metal and hair keep
+  tracing. RGB only (it is the viewport's).
+- **Measured on CPU (cornell, 32-64 px):** the cached image is within 1.5% of full path tracing (a cell's
+  light is taken at one point). Per-frame FLIP drops a little (cornell 0.39 to 0.35). At 1 sample per
+  pixel, most of the per-frame noise is direct light and the skin walk, which the cache doesn't touch
+  yet. A random point per cell was tried and dropped: cells straddle places no camera sees (the hidden
+  side of a lamp under a ceiling) and that leaked light (+12%).
+- **Real-time harness:** every scene now runs with and without the cache at 1080p on the 4090 (`--realtime`,
+  frame time includes the cache update). Next (N3b): cache what the camera sees on skin surfels, with
+  the walk run per surfel instead of per pixel, plus a denoiser for direct light.
 
 ## Compositing in Blender: multilayer EXR with Blender's passes
 

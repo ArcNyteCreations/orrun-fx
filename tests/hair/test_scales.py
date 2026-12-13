@@ -116,3 +116,14 @@ def test_narrowed_scales_export_narrow(tmp_path, path):
     else:
         res = e.export_hair("layers", str(tmp_path / path))
         assert res["ribbons"] == 200
+
+
+def test_scale_layering_passes_a_mesh_through():
+    """A mesh wired into Scale Layering (no fibres among its prims) comes out unchanged instead of failing
+    (UI monkey, issue 193)."""
+    e = Engine()
+    e.create_node("grid", "body", {})
+    e.create_node("hair_scales", "sc", {})
+    e.connect("body", "geometry", "sc", "fibres")
+    e.connect("body", "geometry", "sc", "body")
+    assert e.geometry("sc").count("prim") == e.geometry("body").count("prim")

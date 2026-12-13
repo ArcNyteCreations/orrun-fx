@@ -220,3 +220,67 @@ def grow_biarticular(plan, existing: list[Muscle] | None = None) -> list[Muscle]
         if _side(m.name) == ".L" and mirror_name(m.insertion_joint) in specs:
             mirrored.append(_mirror(m))
     return out + mirrored
+
+
+def fit_two_joint_for(ch, lim=None) -> list[str]:
+    """For a character whose muscles were drawn, not grown (the full human): every muscle that
+    crosses exactly two moving limb joints, one beyond the other (a hamstring over hip and knee,
+    the calf over knee and ankle), gets the tendon and fibre shares that make it couple them by
+    the same rule as ``grow_biarticular``: full stretch ``COUPLE`` of the way to the corner that
+    stretches it most, each joint keeping its whole range while the other rests where it rests
+    mid-range. Only ever tightens a muscle. Changes ``ch.muscles`` in place; returns the names."""
+    from .body_build import _sided
+    from .limits import JointLimits
+
+    lim = lim or JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
+    sk = ch.skeleton
+    dof_joints = {int(j) for j in lim._dof_joint}
+    first = {}
+    for k, j in enumerate(lim._dof_joint):
+        first.setdefault(int(j), k)
+    items = [
+        (m.name, [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)])
+        for m in ch.muscles
+    ]
+    paths = lim._paths_from(items)
+    out = []
+    for i, m in enumerate(ch.muscles):
+        span = sorted(set(paths.span[i]) & dof_joints, key=lambda j: len(lim._anc[j]))
+        if len(span) < 2 or not all(_sided(sk.joints[j]) for j in span):
+            continue
+        # the upper joint and the next one down; any further ones must hang below that (the
+        # ankle's two joints under a calf)
+        up, low = span[0], span[1]
+        if up not in lim._anc[low] or any(low not in lim._anc[j] for j in span[2:]):
+            continue
+        kp, kj = first[up], first[low]
+        lo_p, hi_p, lo_j, hi_j = lim.range_lo[kp], lim.range_hi[kp], lim.range_lo[kj], lim.range_hi[kj]
+
+        one = lim._paths_from([items[i]])
+
+        def L(a, b, one=one, kp=kp, kj=kj):
+            q = np.zeros((1, lim.D))
+            q[0, kp], q[0, kj] = a, b
+            return float(lim._lengths(one, q)[0, 0])
+
+        L0 = L(0.0, 0.0)
+        up_end = hi_p if L(hi_p, 0.0) > L(lo_p, 0.0) else lo_p
+        tight_low = hi_j if L(0.0, hi_j) > L(0.0, lo_j) else lo_j
+        if (lo_p >= 0.0 or hi_p <= 0.0) and up_end != 0.0:
+            continue  # stretched by folding a hinge that rests at one end (see grow_biarticular)
+        if L(up_end, tight_low) <= L0 * 1.004:
+            continue
+        Lmax = L(COUPLE * up_end, COUPLE * tight_low)
+        if lo_p < 0.0 < hi_p:
+            Lmax = max(Lmax, L(0.0, tight_low))
+        if lo_j < 0.0 < hi_j:
+            Lmax = max(Lmax, L(up_end, 0.0))
+        stiff = float(np.clip((FIBRE_MAX * L0 - Lmax) / ((FIBRE_MAX - 1.0) * L0), 0.0, STIFF_MAX))
+        now = 1.0 - (m.fibre_fraction if m.fibre_fraction is not None else 1.0 - m.tendon_fraction)
+        if stiff <= now + 1e-6:
+            continue
+        tf = min(stiff, TENDON_MAX)
+        m.tendon_fraction = tf
+        m.fibre_fraction = None if stiff <= tf else 1.0 - stiff
+        out.append(m.name)
+    return out

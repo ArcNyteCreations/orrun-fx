@@ -704,7 +704,7 @@ class PatternEditor(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor(TOKENS["node.back"]))
+        p.fillRect(self.rect(), _canvas_colour())
         self._draw_grid(p)
         g = self.current()
         if g is None:
@@ -1074,3 +1074,10 @@ class PatternEditor(QWidget):
         p.drawLine(QPointF(x0 + px, y - 4), QPointF(x0 + px, y + 4))
         label = f"{metres * 100:g} cm" if metres < 1 else f"{metres:g} m"
         p.drawText(QPointF(x0 + px + 8, y + 4), label)
+
+
+def _canvas_colour():
+    """node.canvas as a QColor (it may carry alpha: the Stage drawers frost the shot behind it)."""
+    from .stage.glass import colour
+
+    return colour(TOKENS["node.canvas"])

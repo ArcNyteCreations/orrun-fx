@@ -959,6 +959,11 @@ class ClothSolver:
     def triangles(self, name: str) -> np.ndarray:
         return self.objects[name]["triangles"]
 
+    def surface(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Every garment and strap as one mesh for other solvers to collide with (hair under a hood), read
+        only: points (V, 3), velocities (V, 3), triangles (F, 3) and each triangle's collision thickness (F,)."""
+        return cloth_surface(self.objects, self.state_0.particle_q.numpy(), self.state_0.particle_qd.numpy())
+
     def body_transforms(self) -> np.ndarray:
         return self.state_0.body_q.numpy()
 
@@ -1025,3 +1030,23 @@ class ClothSolver:
 
 
 __all__ = ["BACKENDS", "BackendUnavailable", "ClothSolver", "Hardware", "backend_available"]
+
+
+def cloth_surface(objects: dict, x: np.ndarray, v: np.ndarray):
+    """Garments and straps of a cloth solver's ``objects`` concatenated into one mesh (see ``surface``); snap
+    triangles, hardware, colliders and helper objects (names starting "__") are left out."""
+    P, V, T, H = [], [], [], []
+    off = 0
+    for name, o in objects.items():
+        if o.get("kind") not in ("garment", "strap") or name.startswith("__"):
+            continue
+        s, c = o["start"], o["count"]
+        tri = np.asarray(o["triangles"], np.int64)
+        P.append(np.asarray(x[s:s + c], np.float64))
+        V.append(np.asarray(v[s:s + c], np.float64))
+        T.append(tri + off)
+        H.append(np.full(len(tri), float(o["thickness"])))
+        off += c
+    if not P:
+        return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3), np.int64), np.zeros(0)
+    return np.concatenate(P), np.concatenate(V), np.concatenate(T), np.concatenate(H)

@@ -38,6 +38,8 @@ from ..muscles import bone_segments, round_cone_sdf
 FIBRE_MAX = 1.65  # belly length ratio at full stretch (automuscle grows muscles within 0.55-1.65)
 BONE_TOL = 0.0005  # metres a bone may sit deeper in its neighbour than at rest
 BONE_SAMPLES = (0.35, 0.65, 1.0)  # along a moving bone
+MIDLINE = 0.005  # metres from the body's midline (x = 0)
+ARTICULAR = 0.15  # bone within this share of a segment's length from its joint is joint surface
 CHUNK = 4096
 
 
@@ -76,9 +78,13 @@ class JointLimits:
         fibre_max: float = FIBRE_MAX,
         engine: str = "warp",
         device: str | None = None,
+        soft_tissue: bool | None = None,
     ):
         """``engine``: "warp" (kernels on ``device``, the CPU by default) or "numpy" (the
-        reference the kernels are tested against)."""
+        reference the kernels are tested against). ``soft_tissue``: the flesh-on-flesh stop
+        (``rig.flesh_limits``); by default on for a character with a body build
+        (``rig.body_build``) and off for an average body, which reaches every template range
+        anyway (and costs a few milliseconds a pose on the CPU)."""
         if engine not in ("warp", "numpy"):
             raise ValueError(f"unknown engine {engine!r}")
         self.ch = ch
@@ -117,20 +123,36 @@ class JointLimits:
             self.lig.slack = slack
             self.lig.limit_len = slack * (1 + np.array([li.give for li in ligs]))
             self.lig.stiffness = np.array([li.stiffness for li in ligs])
-        self.mus = self._paths_from(
-            [
-                (
-                    f"muscle:{m.name}",
-                    [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)],
-                )
-                for m in (ch.muscles if muscles else [])
-            ]
-        )
-        if muscles and len(ch.muscles):
-            L0 = self._lengths(self.mus, np.zeros((1, self.D)))[0]
-            ff = np.array(
-                [1.0 - m.tendon_fraction if m.fibre_fraction is None else m.fibre_fraction for m in ch.muscles]
+        mus = list(ch.muscles if muscles else [])
+        self.unfit_muscles: list[str] = []
+
+        def paths(ms):
+            return self._paths_from(
+                [
+                    (
+                        f"muscle:{m.name}",
+                        [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)],
+                    )
+                    for m in ms
+                ]
             )
+
+        self.mus = paths(mus)
+        if mus:
+            # a muscle that a single joint, turned alone within its template range, stretches past
+            # full stretch even if all of it were fibre has a path that cuts through bone where
+            # the real one wraps round it (or a girdle that should turn along): it cannot stop that
+            # joint, so it is left out of the stop and named in ``unfit_muscles``
+            L0 = self._lengths(self.mus, np.zeros((1, self.D)))[0]
+            Lmax = self._lengths(self.mus, self._single_dof_poses()).max(0)
+            fit = (Lmax - L0) / np.maximum(L0, 1e-9) <= self.fibre_max - 1.0 + 1e-9
+            if not fit.all():
+                self.unfit_muscles = [m.name for m, f in zip(mus, fit, strict=True) if not f]
+                mus = [m for m, f in zip(mus, fit, strict=True) if f]
+                self.mus = paths(mus)
+        if mus:
+            L0 = self._lengths(self.mus, np.zeros((1, self.D)))[0]
+            ff = np.array([1.0 - m.tendon_fraction if m.fibre_fraction is None else m.fibre_fraction for m in mus])
             self.mus.tendon = (1 - ff) * L0  # tendon and aponeurosis do not stretch
             self.mus.belly0 = ff * L0
         self._bones = self._bone_pairs() if bones else []
@@ -139,6 +161,20 @@ class JointLimits:
             # glides there); only bone that is clear at rest can meet bone
             pen0 = self._bone_pen(np.zeros((1, self.D)))[0]
             keep = pen0 < -BONE_TOL
+            # nor bone at the joint itself (a humeral head in its socket, the condyles): it turns
+            # about the joint centre on cartilage, and a rig's joint centre is never exactly the
+            # one the bones were drawn around, so it would grind in from the first degrees
+            from .autoligament import main_children
+
+            mc = main_children(ch)
+            pos = self.bind[:, :3, 3]
+            near = []
+            for j, _p, samples, radii, _rows in self._bones:
+                c = mc.get(sk.joints[j])
+                reach = np.linalg.norm(pos[sk.index(c)] - pos[j]) if c else 0.0
+                x = np.einsum("ab,sb->sa", self.bind[j], samples)[:, :3]
+                near.append(np.linalg.norm(x - pos[j], axis=1) - radii < ARTICULAR * reach)
+            keep &= ~np.concatenate(near)
             at = 0
             bones = []
             for j, p, samples, radii, rows in self._bones:
@@ -148,6 +184,17 @@ class JointLimits:
                     bones.append((j, p, samples[m], radii[m], rows))
             self._bones = bones
         self._kernels = None
+        self.soft = None
+        if soft_tissue is None:
+            from .body_build import build_of
+
+            soft_tissue = build_of(ch) != (0.0, 0.0)
+        if soft_tissue and (ch.muscles or getattr(ch, "organs", None)):
+            from .flesh_limits import SoftTissue
+
+            self.soft = SoftTissue(self, ch)
+            if not self.soft.C:
+                self.soft = None
         if engine == "warp":
             from .limits_wp import LimitKernels
 
@@ -189,6 +236,16 @@ class JointLimits:
         z = np.zeros(C)
         return _Paths([n for n, _ in items], joints, offs, npts, z.copy(), z.copy(), z.copy(), z.copy(), z.copy(), span)
 
+    def _single_dof_poses(self, steps: int = 9) -> np.ndarray:
+        """Every degree of freedom turned alone across its template range."""
+        rows = []
+        for k in range(self.D):
+            for a in np.linspace(self.range_lo[k], self.range_hi[k], steps):
+                q = np.zeros(self.D)
+                q[k] = a
+                rows.append(q)
+        return np.array(rows) if rows else np.zeros((1, self.D))
+
     def _bone_pairs(self):
         """(child joint, parent joint, child samples (S, 4) bind-frame homogeneous, radii (S,),
         parent rows [(a4, b4, ra, rb)]) for every moving joint whose parent has bones."""
@@ -202,6 +259,11 @@ class JointLimits:
         for j in sorted(moving):
             p = int(self.parents[j])
             if p < 0 or j not in by_joint or p not in by_joint:
+                continue
+            # a trunk joint (both bones on the midline: spine, neck, head, jaw) bends through
+            # discs the rig lumps into one joint, and its bone shapes (vertebrae, ribs) overlap
+            # across them: its stops are its ligaments
+            if abs(self.bind[j, 0, 3]) < MIDLINE and abs(self.bind[p, 0, 3]) < MIDLINE:
                 continue
             samples, radii = [], []
             for a, b, ra, rb in by_joint[j]:
@@ -294,6 +356,8 @@ class JointLimits:
         for j, p, samples, *_ in self._bones:
             out += [f"bone:{self.sk.joints[j]}/{self.sk.joints[p]}"] * len(samples)
         out += [f"range:{j}.{d}" for j, d in self.dofs]
+        if self.soft is not None:
+            out += list(self.soft.names)
         return out
 
     def spans(self) -> list[set[int]]:
@@ -301,19 +365,28 @@ class JointLimits:
         for j, _p, samples, *_ in self._bones:
             out += [{j}] * len(samples)
         out += [{int(j)} for j in self._dof_joint]
+        if self.soft is not None:
+            out += [set(sp) for sp in self.soft.spans]
         return out
 
     def values(self, pose, cols=None) -> np.ndarray:
         """(N, C) or (C,): 1 is the limit, above is past it. Columns follow ``names``; ``cols``
         picks some of them."""
         Q, single = self._Q(pose)
-        if self._kernels is not None:
-            v = self._kernels.values(Q, cols)
+        C0 = len(self.names) - (self.soft.C if self.soft is not None else 0)
+        if cols is None:
+            base = self._kernels.values(Q) if self._kernels is not None else self._values_numpy(Q)
+            v = base if self.soft is None else np.concatenate([base, self.soft.values(Q)], 1)
             return v[0] if single else v
-        if cols is not None:
-            v = self._values_numpy(Q)[:, np.asarray(cols, np.int64)]
-            return v[0] if single else v
-        v = self._values_numpy(Q)
+        cols = np.asarray(cols, np.int64)
+        hard, soft = cols[cols < C0], cols[cols >= C0] - C0
+        v = np.zeros((len(Q), len(cols)))
+        if len(hard):
+            v[:, cols < C0] = (
+                self._kernels.values(Q, hard) if self._kernels is not None else self._values_numpy(Q)[:, hard]
+            )
+        if len(soft):
+            v[:, cols >= C0] = self.soft.values(Q, soft)
         return v[0] if single else v
 
     def _values_numpy(self, Q: np.ndarray) -> np.ndarray:
@@ -469,6 +542,62 @@ class JointLimits:
             "min_cause": cause(lo - 1),
             "max_cause": cause(hi + 1),
         }
+
+    def reach_cone(
+        self,
+        joint: str,
+        dofs: tuple[str, str] | None = None,
+        pose: dict | None = None,
+        rays: int = 72,
+        step: float = 1.0,
+        reach: float = 200.0,
+        shrink: float = 0.0,
+    ) -> dict:
+        """The reach of a ball joint (a shoulder, a hip) as a cone: two of its degrees of freedom
+        (default its first two, the swing) taken as a plane around the rest of ``pose``, and on
+        each of ``rays`` directions in that plane how far the joint swings before the first
+        structure reaches its limit, and which one. Between two rays the cone keeps the nearer
+        reach of the two (and ``shrink`` degrees less), so it holds no pose that tears a band or
+        drives bone into bone (``cone_holds`` tests a pose). The twist, if any, stays as posed."""
+        spec_dofs = [d for (j, d) in self.dofs if j == joint]
+        a, b = dofs if dofs is not None else tuple(spec_dofs[:2])
+        ka, kb = self._index[(joint, a)], self._index[(joint, b)]
+        q0 = self.vector(pose)
+        az = np.linspace(0.0, 360.0, rays, endpoint=False)
+        r = np.arange(step, reach + step, step)
+        dirs = np.stack([np.cos(np.radians(az)), np.sin(np.radians(az))], 1)  # (rays, 2)
+        Q = np.repeat(q0[None], rays * len(r), 0)
+        Q[:, ka] += (dirs[:, None, 0] * r[None]).reshape(-1)
+        Q[:, kb] += (dirs[:, None, 1] * r[None]).reshape(-1)
+        v = self.values(Q).reshape(rays, len(r), -1)
+        bad = (v > 1.0 + 1e-6).any(2)
+        first = np.where(bad.any(1), bad.argmax(1), len(r))
+        radius = np.where(first > 0, r[np.maximum(first - 1, 0)], 0.0)
+        cause = [self.names[int(v[i, first[i]].argmax())] if first[i] < len(r) else None for i in range(rays)]
+        return {
+            "joint": joint,
+            "dofs": (a, b),
+            "centre": (float(q0[ka]), float(q0[kb])),
+            "azimuth": az,
+            "radius": radius,
+            "cause": cause,
+            "shrink": float(shrink),
+        }
+
+    @staticmethod
+    def cone_holds(cone: dict, qa, qb) -> np.ndarray:
+        """Whether angles (``qa``, ``qb``) of the cone's two degrees of freedom lie inside it:
+        within the nearer reach of the two rays either side, less the cone's shrink."""
+        da = np.asarray(qa, np.float64) - cone["centre"][0]
+        db = np.asarray(qb, np.float64) - cone["centre"][1]
+        rad = np.hypot(da, db)
+        ang = np.degrees(np.arctan2(db, da)) % 360.0
+        az, R = cone["azimuth"], cone["radius"]
+        w = 360.0 / len(az)
+        i0 = np.floor(ang / w).astype(np.int64) % len(az)
+        i1 = (i0 + 1) % len(az)
+        lim = np.minimum(R[i0], R[i1]) - cone["shrink"]
+        return rad <= lim
 
     def passive_torque(self, pose, eps: float = 0.25) -> np.ndarray:
         """Torque (N m) each stretched ligament puts on every degree of freedom, (D,) or (N, D):

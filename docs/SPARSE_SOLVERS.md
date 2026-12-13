@@ -42,13 +42,13 @@ the 4090 gate runs listed in each PR.
 | Solver | What it wastes today | Measured | Fix | PR |
 | --- | --- | --- | --- | --- |
 | Rigid (Newton XPBD), incl. fracture pieces, glue, joints, debris | Solves and collides every body every substep, settled or not | 128 boxes, settled pile: 34.8 ms a frame, the same as while they fall (37.6 ms) | Sleeping islands: still bodies become kinematic, the broad phase drops sleeper pairs, glue skips sleeper bonds | done |
-| Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Two-level index (VDB-style 16³-tile blocks), dilation over active coordinates only, upload only when the tile set changes | done |
+| Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Flat device map over the active tiles' box only (two-level VDB-style blocks on the host), dilation over active coordinates only | done (fixed Dec 13: the first two-level device lookup cost 29 %) |
 | SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical) | done |
 | SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
 | Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | done |
 | Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
 | Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Solver sleeps once every sheet is still; wakes when a collider comes near | done |
-| Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | Hair PR |
+| Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | done |
 | Muscle rods (splatchar MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | done |
 | Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
 
@@ -84,6 +84,18 @@ step returns after driving the mirrors, and `reaction_forces` gives the last res
 
 Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
 
+## Hair sleeping
+
+`hair/solver.py`, Fibre Solver node version 3 (versions 1 and 2 never sleep, so old scenes replay as saved).
+Sleep is per fibre, inside the one-thread-per-fibre kernel: a fibre whose points have all moved slower
+than 1 mm/s for 0.5 s stops and returns at once on later substeps. It wakes when its root moves or turns,
+when the body moves, or when gravity, the wind or the air drag changes. Nothing sleeps with hair-hair contact on (a
+neighbour can push a sleeper through the grid), with cloth over the hair, or with a gas wind field driving the fibres (it changes per
+point; waking on it is later work, as are sleeping clumps).
+
+Gate (CPU, 20k resting guides): 387 ms a frame before, 1.2 ms asleep. Results match exactly until the
+first fibre sleeps.
+
 ## Rigid sleeping
 
 `solvers/rigid_sleep.py`. A body is quiet when its speed is under 2 cm/s and 0.1 rad/s at the end of a
@@ -113,17 +125,28 @@ sleeping exactly; reset wakes everything; old files load with sleep off.
 
 ## Gas tile index
 
-`gas/grid.py`. The tiles were always sparse; the index was not. Now it has two levels like OpenVDB: a coarse map
-with one int per block of 16 x 16 x 16 tiles (128 voxels a side), and for each block that holds an active tile a
-4,096-entry slot table. Tile bookkeeping (`wanted_tiles`, the one-tile pad, `set_tiles`) works on the active
-tiles' coordinates only; the dense `binary_dilation` over the whole domain is gone. Slots are still handed out in
-domain (C) order, so results are bit-identical to the dense index (same hash of every field after 30 steps).
+`gas/grid.py`. The tiles were always sparse; the index was not. On the host, tile slots now sit in two levels
+like OpenVDB: a coarse map with one int per block of 16 x 16 x 16 tiles (128 voxels a side), and for each block
+that holds an active tile a 4,096-entry slot table. Tile bookkeeping (`wanted_tiles`, the one-tile pad,
+`set_tiles`) works on the active tiles' coordinates only; the dense `binary_dilation` over the whole domain is
+gone. Slots are still handed out in domain (C) order, so results are bit-identical to the dense index (same hash
+of every field after 30 steps).
+
+Kernels see one flat map over the box round the active tiles (with a quarter-size margin, so a growing plume
+rebuilds it rarely; changes in between are written in place). **Lesson (Dec 13):** the first version looked
+tiles up in kernels through both levels. That second, dependent read, and even a uniform branch between a flat
+and a two-level lookup, made every gas step 23-29 % slower (pod crash gate on the 4090: pass 1 48 -> 55-59 s
+per half second; CPU bench 1.09 -> 1.40 s a step). The voxel lookup runs for every neighbour of every voxel
+in every kernel, so it must stay a single read. With the box map: 1.14-1.20 s against 1.08-1.10 s for the old
+domain-wide map (machine noise is about 5 %), and the same hash. The cost of the box: smoke at far corners of
+one huge domain makes the box big (still exact); a town with many separate fires should use a gas domain per
+region (activity regions, below).
 
 | Same plume (CPU, dx 0.1 m) | Index before | Index after | Bookkeeping before | Bookkeeping after |
 | --- | ---: | ---: | ---: | ---: |
 | 4 m domain | 0.0 MB | 0.1 MB | 0.9 ms | 0.9 ms |
 | 100 m domain | 7.8 MB | 0.1 MB | 55 ms | 0.9 ms |
-| 1 km domain | 7.8 GB (could not run) | 2.0 MB | n/a | 1.0 ms |
+| 1 km domain | 7.8 GB (could not run) | 2.0 MB (host) + the plume's box | n/a | 1.0 ms |
 
 Left for later: the pressure solve's sealed-pocket check labels the active tiles' bounding box (fine for one
 fire, wasteful for two far apart), and the coarse map itself is dense (2 MB per km³ at 10 cm; a 10 km world
