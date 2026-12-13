@@ -17,3 +17,10 @@
   yourself, and fix it in its own small PR, so parallel PRs don't fix the same bug three times.
 - **Never change a shipped node's behaviour or the scene format in place.** Add a node version or a format
   migration instead, and add an old file to `tests/data/scenes/` (docs/SCENE_FORMAT.md).
+- **Don't merge main into your branch just to catch up.** Main doesn't require branches to be up to date, so a
+  catch-up merge only re-runs the whole suite on main's changes (2026-12-12 audit: 29% of PR test time).
+  Merge main only to fix a real conflict, or when your change needs something that just landed on main.
+- **Push once per finished step, not every small commit.** Each push starts a full CI run and cancels the last
+  one (17% of PR test time was cancelled runs). Batch commits locally, run the tests you touched, push once.
+- On PRs the audio, ZOZO and Blender jobs run only when code they test changes (`where` job in tests.yml).
+  If a new module is imported by audio, cloth/solvers or render code, add it to that job's pattern there.
