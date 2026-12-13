@@ -127,6 +127,8 @@ WORKSPACES = tuple(w.name for w in WS.WORKSPACES)  # table and docs: workspaces.
 # Panels each workspace shows until the user rearranges it (then their layout is kept).
 WORKSPACE_DOCKS = {w.name: w.docks for w in WS.enabled()}
 # character creation commands of the shared character core (docs/WORKSPACES.md "Creating characters")
+PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points")
+AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
                 "create_character_batch", "reroll_character", "promote_character", "publish_character")
@@ -1091,6 +1093,14 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.pattern_layer)
         bl.addWidget(icon_button("mod_mirror", "Mirror the selected panel: a linked left/right copy",
                                  self._mirror_pattern_panel))  # fmt: skip
+        self.pattern_autosew = icon_button("mod_cloth", "Auto sew: sew each free edge to the edge across from it, from where "
+                                 "the panels sit on the body and their lengths (place them on the body first). "
+                                 "One undo step", self._auto_sew)  # fmt: skip
+        self.pattern_trace = icon_button("import", "Trace panels from a picture: a scanned or photographed pattern, or a "
+                                 "garment laid flat on a plain background, becomes panels with curved edges",
+                                 lambda _=False: self._trace_pattern())  # fmt: skip
+        bl.addWidget(self.pattern_autosew)
+        bl.addWidget(self.pattern_trace)
         # place on body: shows the arrangement points in 3D (click one to put the selected panel there);
         # the arrow lists them by body part
         self.pattern_place = icon_button(
@@ -1405,6 +1415,34 @@ class MainWindow(QMainWindow):
         while new in names:
             new, i = f"{base}_mirror{i}", i + 1
         self.send("duplicate_panel", garment=g, panel=panel, name=new, mirror="u")
+
+    def _auto_sew(self) -> None:
+        g = self.pattern.garment
+        if not g:
+            self.notice("Pick a garment to sew")
+            return
+        self.send("auto_sew", garment=g, apply=True, min_score=AUTO_SEW_MIN)
+
+    def _trace_pattern(self, path: str | None = None, width: float | None = None) -> None:
+        """Pick a picture and its real width, then trace its pieces into the shown garment (or a new one)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Trace panels from a picture", "",
+                                                  "Pictures (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)")  # fmt: skip
+            if not path:
+                return
+        if width is None:
+            width, ok = QInputDialog.getDouble(self, "Picture width", "How wide the whole picture is, in metres:",
+                                               1.0, 0.01, 20.0, 3)  # fmt: skip
+            if not ok:
+                return
+        g = self.pattern.garment
+        if not g:
+            names = {o.name for o in self.engine.scene.garments}
+            i = 1
+            while f"garment{i}" in names:
+                i += 1
+            g = f"garment{i}"
+        self.send("trace_pattern", garment=g, image=str(path), width=float(width))
 
     def _refresh_pattern(self) -> None:
         scene = self.engine.scene
@@ -3654,9 +3692,20 @@ class MainWindow(QMainWindow):
                 else:  # an agent steps the scene itself; re-cooking here would move frames under it
                     self._clear_cache()
             self.notice(f"{'Undid' if name == 'undo' else 'Redid'} {plain_step(label)}")
-        if name in PATTERN_COMMANDS and isinstance(result, dict) and result.get("warnings"):
+        if name in PATTERN_COMMANDS and name not in ("auto_sew", "trace_pattern") and isinstance(result, dict) \
+                and result.get("warnings"):
             self.notice("  ·  ".join(result["warnings"]), 8000)
-        if name in PATTERN_COMMANDS and name != "describe_pattern":
+        if name == "auto_sew" and isinstance(result, dict):
+            n = result.get("added", 0)
+            said = (f"Sewed {n} seam{'s' * (n != 1)} (Ctrl+Z undoes)" if n else "Auto sew found nothing to sew")
+            self.notice("  ·  ".join([said, *result.get("notes", []), *result.get("warnings", [])]), 8000)
+        if name == "trace_pattern" and isinstance(result, dict):
+            said = f"Traced {len(result.get('panels', []))} panels into {result.get('garment')}"
+            self.notice("  ·  ".join([said, *result.get("warnings", [])]), 8000)
+            if result.get("garment"):
+                self.pattern.set_garment(result["garment"])
+        if name in PATTERN_COMMANDS and name not in PATTERN_READS and not (
+                name == "auto_sew" and isinstance(result, dict) and not result.get("added")):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
