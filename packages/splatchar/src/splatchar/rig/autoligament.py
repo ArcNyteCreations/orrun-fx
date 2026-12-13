@@ -92,9 +92,19 @@ def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
         if _side(name) == ".R" and mirror_name(name) in specs:
             continue
         pname = sk.joints[p]
-        if specs.get(pname) is None or _radius(specs[pname]) is None:
+        # the bone before the joint: the parent's, or past a helper joint with no bone of its own
+        # (a human's wrist hangs on a twist joint, its ankle on a foot joint at the same place)
+        k = p
+        while k >= 0 and (
+            specs.get(sk.joints[k]) is None
+            or _radius(specs[sk.joints[k]]) is None
+            or np.linalg.norm(pos[k] - pos[i]) < 0.01
+        ):
+            k = sk.parents[k]
+        if k < 0:
             continue
         J, P = pos[i], pos[p]
+        D = pos[k]  # where the bone before the joint comes from
         C = pos[sk.index(plan.main_child[name])]
         # degrees of freedom turn about axes in the joint's bind frame; offsets are stored in
         # each joint's bind frame (a body plan's frames are world-aligned, a human's are not)
@@ -103,10 +113,10 @@ def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
         def wax(dof, Rj=Rj):
             return Rj @ np.asarray(dof.axis, np.float64)
 
-        d_in = _unit(J - P)  # parent bone direction, into the joint
+        d_in = _unit(J - D)  # parent bone direction, into the joint
         d_out = _unit(C - J)  # moving bone direction
-        r = float(_radius(spec) or _radius(specs[pname]))
-        rp = float(_radius(specs[pname]))
+        rp = float(_radius(specs[sk.joints[k]]))
+        r = float(_radius(spec) or rp)
         # radial directions around the joint, perpendicular to the moving bone
         e1 = _unit(np.cross(d_out, [0.0, 0.0, 1.0] if abs(d_out[2]) < 0.9 else [1.0, 0.0, 0.0]))
         e2 = np.cross(d_out, e1)
