@@ -260,8 +260,14 @@ def cache_nodes_kernel(verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int,
     else:
         acc = _acc_node_cells(cd, acc, t, i, j, res, side)
         m = nd_mate[node]
-        if m >= 0:  # inside an edge: the triangle across it adds its cells, so the edge has no seam
+        mt = int(-1)
+        if m >= 0:
             mt = nd_tri[m]
+            nt = _tri_n(verts, tris, t)
+            nm = _tri_n(verts, tris, mt)
+            if wp.dot(nt, nm) < crease_cos * wp.length(nt) * wp.length(nm):  # folded since the build
+                mt = -1
+        if mt >= 0:  # inside an edge: the triangle across it adds its cells, so the edge has no seam
             mij = nd_ij[m]
             mi = mij / 4096
             acc = _acc_node_cells(cd, acc, mt, mi, mij - mi * 4096, cd.tri_res[mt], side)
@@ -386,8 +392,6 @@ class GluedCache:
         nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-30)
         edges: dict[tuple[int, int], list[tuple[int, int]]] = {}
         for t in range(len(tris)):
-            if res[t] < 2:
-                continue
             for e in range(3):
                 u, w = int(tris[t, e]), int(tris[t, (e + 1) % 3])
                 edges.setdefault((min(u, w), max(u, w)), []).append((t, e))
@@ -400,7 +404,7 @@ class GluedCache:
         pairs = [(a, b) for lst in edges.values() if len(lst) == 2 for a, b in [lst]]
         for (ta, ea), (tb, eb) in pairs:
             r = int(res[ta])
-            if r != int(res[tb]) or float(nrm[ta] @ nrm[tb]) < CREASE_COS:
+            if r < 2 or r != int(res[tb]) or float(nrm[ta] @ nrm[tb]) < CREASE_COS:
                 continue
             same = int(tris[ta, ea]) == int(tris[tb, eb])  # both edges run from the same vertex
             for k in range(1, r):

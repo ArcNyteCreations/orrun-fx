@@ -1148,10 +1148,10 @@ def deposit(c: wp.vec3, bounce: int, src: int, group: int, pix: int, npix: int,
 
 def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: bool = False,
                         LAMPS: bool = True):
-    SMOOTH = CACHE  # N7 smooth cache read at the camera's hit (cache.node_weights)
     """render_kernel specialised for one scene's features: code for hair, subsurface and render
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
+    SMOOTH = CACHE  # N7 smooth cache read at the camera's hit (cache.node_weights)
     @wp.kernel(module="unique")
     def render_kernel(
         mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
@@ -1481,7 +1481,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             # N3b: the cache knows what light leaves this bit of skin; no walk per pixel
                             if wp.static(CACHE):
                                 cse = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
-                                if cse >= 0 and cache.lcnt[cse] > 0.0:
+                                # (camera hits only: the entries learn the light leaving them toward the camera)
+                                if cse >= 0 and cache.lcnt[cse] > 0.0 and bounce == 0:
                                     lv = cache.l[cse]
                                     if wp.static(SMOOTH):  # N7: the camera sees the smooth (node) read
                                         if bounce == 0 and h.kind == 1:
@@ -1557,7 +1558,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             if cache.cnt[cr] >= 4.0:
                                 ratio = 0.0  # no light has reached this spot yet: nothing to scale
                                 if cache.su[cr] > 0.0:
-                                    ratio = cache.ss[cr] / cache.su[cr]
+                                    ratio = wp.min(cache.ss[cr] / cache.su[cr], 1.0)
                                 cei = cache.ei[cr]
                                 if wp.static(SMOOTH):
                                     # N7: a triangle's cells are read through its lattice nodes, linearly,
@@ -2181,7 +2182,7 @@ def cache_sss_kernel(
     cache: CacheData, s_prim: wp.array(dtype=int), s_cell: wp.array(dtype=int),
     seed: int, walks: int, alpha_min: float, cam_pos: wp.vec3,
 ):
-    """N3b: the light leaving each subsurface entry. A walk starts at the entry (seen head-on), wanders
+    """N3b: the light leaving each subsurface entry. A walk starts at the entry (seen from the camera, N7), wanders
     inside, and where it comes out the irradiance cache says what light falls there; the entry keeps a
     moving average. Camera rays that hit skin then read this instead of walking per pixel."""
     tid = wp.tid()
@@ -2242,7 +2243,8 @@ def cache_sss_kernel(
     lo = wp.vec3(0.0)
     # N7: entered as the camera sees it. Light leaving skin depends on the view angle (a thin ear lets
     # less through at a grazing view than head-on), and the viewport only shows each entry from the
-    # camera, so the entry walks in from the camera's direction (head-on where the camera can't see it)
+    # camera, so the entry walks in from the camera's direction (head-on where it faces away from the
+    # camera; no visibility test: a hidden entry facing the camera is entered at the camera's angle too)
     wv = cam_pos - x
     wv = wv / wp.max(wp.length(wv), 1.0e-30)
     if wp.dot(wv, n) <= 0.0:

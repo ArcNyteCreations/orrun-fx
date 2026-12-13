@@ -358,8 +358,10 @@ references), the floor came from what the camera reads straight off the cache:
   read: single update rays that find the bright gap above the two-sided lamp. More update rays per entry fix it
   (1 / 4 / 8 rays: 0.131 / 0.099 / 0.097, image mean +3.5% / -0.9% / -0.2%); the smooth read only helps once
   they are gone (4 rays: 0.099 smooth vs 0.103 per cell). Pooling each frame's samples over neighbouring cells
-  made it worse (0.158, +6.6%: it spreads the gap's light out of the gap) and was dropped. The bench sweeps
-  2 and 4 rays per entry, so the 4090 shows what they cost per frame.
+  made it worse (0.158, +6.6%: it spreads the gap's light out of the gap) and was dropped. The bench's
+  denoised sweep now runs 2 and 4 rays per entry (each with its cache floor), so the 4090 shows what they cost
+  per frame; it replaces N6's passes / hot-cut / feedback rows (N6 settled them: 6 passes at 1080p, the others
+  changed little), keeping only a 5-pass row.
 
 Tried, no gain or worse (measured): pooling update samples over neighbouring cells; a view-angle slope per skin
 entry (linear in cos, learned from random views: too noisy, 0.0975). Tracing one more bounce from the camera's

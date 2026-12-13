@@ -109,7 +109,8 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
             cache_warm: int = 32, refs: dict | None = None, denoise: bool | dict = False,
             lead_in: int = 8, label: str = "", floor: bool | None = None) -> RealtimeReport:
     """``denoise``: True or a dict of orrunrender.denoise.Denoiser settings (N6). ``still_frames=0`` skips
-    the still camera. With ``cache`` (N3) every frame first updates the glued radiance cache (``cache_rays`` per entry
+    the still camera. ``floor``: measure the cache floor (64 cached frames of the still view, no denoiser);
+    None = only for a cached, undenoised run with a still camera; True needs ``cache``. With ``cache`` (N3) every frame first updates the glued radiance cache (``cache_rays`` per entry
     and side) and the frame time includes it; the cache is warmed up for ``cache_warm`` frames first,
     as it would be while the scene loads. ``refs``: a dict shared between calls on the same scene and
     settings, so the converged references are rendered once (cache on and off see the same views)."""
@@ -168,7 +169,7 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
             if ("moving", i) not in refs:
                 refs[("moving", i)] = _converged(scene, cam, converged_spp, device)
             rep.moving_flip.append(M.flip(img, refs[("moving", i)]))
-    floor = bool(cache and not denoise) if floor is None else bool(floor and cache)
+    floor = bool(cache and not denoise and still_frames > 0) if floor is None else bool(floor and cache)
     if still_frames <= 0 and not floor:
         return rep
     # still camera: accumulate one path per pixel per frame
