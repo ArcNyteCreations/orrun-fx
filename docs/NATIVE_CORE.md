@@ -56,6 +56,8 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `morton_order` (4M points) | sorting particles so index chunks are compact in space | 344 vs 1147 ms |
 | `morton_codes` (4M points) | LOD octree cells | 273 vs 672 ms |
 | `lod_cluster` (4M points, one level) | LOD nodes: mean and bounding sphere per cell | 108 vs 383 ms |
+| `pack_splats` / `unpack_splats` (1M splats) | compact splat records (`core/splatstore.py`) | 33 vs 223 ms / 11 vs 119 ms |
+| `quantize_chunks` / `dequantize_chunks` (1M points) | 16-bit positions per chunk box | 3.9 vs 50 ms / 2.0 vs 28 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
 owners (sum) or shuffled owners (min).
@@ -165,6 +167,41 @@ cut into chunks of 65,536 elements (`CHUNK`), so no Warp array nears its 2^31 li
 
 The sparse-solver work (docs/SPARSE_SOLVERS.md) maps its sleep flags onto chunk state and its view-driven
 activation onto chunk relevance.
+
+## Compact splats
+
+A splatchar `SplatSet` keeps each splat in float64: binding, rotation, scales, opacity, albedo, roughness,
+specular and a normal, 184 bytes. Ten billion of those would be 1.8 TB. `core/splatstore.py` keeps world-space
+splats in 32 bytes (float32 positions) or 26 bytes (16-bit positions in the chunk's box), 5.75x to 7x less:
+
+| Field | Encoding | Bytes |
+| --- | --- | ---: |
+| position | float32, or uint16 steps of the chunk's box (`lod.quantize`'s encoding) | 12 / 6 |
+| rotation | smallest three: 2-bit index of the largest component, 3 x 10 bits | 4 |
+| scale | float16 of log(sigma); a zero (a surfel's normal axis) stays exactly 0 | 6 |
+| albedo | float16, linear ACEScg | 6 |
+| material | uint16 (`look/` index) | 2 |
+| opacity | uint8 of 0..1 | 1 |
+| flags | shell (bits 0-1), kind (bits 2-4) | 1 |
+
+`SplatStore.pack(...)` sorts each block in Z-order (`morton_order`) into CHUNK-row chunks, the same chunks as
+`lod.SplatLOD` level 0, so its 16-bit positions are bit for bit what `lod.quantize` gives the renderer. Hair
+fibres (kind 3) are a block of their own, with the renderer's five hair parameters as float16 beside them.
+Positions are never float16. `from_splatset(splats, rest, posed)` poses a SplatSet with splatchar's own `pose`
+and packs the result; the SplatSet and its binding format are not changed. `store.lod()` builds a SplatLOD from
+the packed splats. Sims never read the store.
+
+The round-trip gate (`tests/core/test_splatstore.py`): rotation within 0.3 degrees (worst case about 0.28),
+scale within 0.4 % for sigma from 0.12 um to 3 km (0.8 % below), albedo within 1 part in 2048, opacity within 1/510,
+positions exact (float32) or within half a step of the chunk box (2.3 um for a 30 cm chunk, 15 um for a
+2 m one; skin's mean free path is about 300 um). A plain splat image of the packed splats stays within 0.5 % of the original, and a SplatLOD
+built from them keeps the same tree (float32 positions), coverage within 2 % and mean colour within 0.002.
+
+The kernels round float16 by hand (to nearest, ties to even, straight from float64, like numpy's cast), and
+decoding a log scale reads a table of exp for all 65536 half values that numpy builds, so the twins give the
+same bits without comparing two `exp` implementations. Packing still takes a `log` on each side; the two can
+differ in the last bit of a float64, which changes the float16 only when it lands within that bit of a halfway
+point (about one scale in 2^40).
 
 ## Copy-on-write geometry
 
