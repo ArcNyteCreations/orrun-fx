@@ -132,6 +132,16 @@ class FluidBlock:
     # becomes as many particles as its mass makes, from that time on (a block smaller than a particle + rows =
     # an emitter only). Added with a default (no rows), so older files load unchanged.
     emit: tuple = ()
+    # hot liquid that cools and hardens (FS3, solvers/sph_fluid.py): a structural material that melts ("none" = the
+    # liquid never freezes) and its start temperature [K] (0 = no heat); heat leaves through the free surface to
+    # air at ambient [K] by convection [W/(m^2 K)] and radiation (emissivity), and by contact [W/(m^2 K)] into
+    # the tank walls and floor (at ambient). Added with defaults (no heat), so older files load unchanged.
+    material: str = "none"
+    temperature: float = 0.0
+    ambient: float = 293.15
+    convection: float = 10.0
+    emissivity: float = 0.3
+    contact: float = 2000.0
 
 
 @dataclass

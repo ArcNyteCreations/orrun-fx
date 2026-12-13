@@ -204,8 +204,47 @@ the shader samples them trilinearly (one band per traced field).
   makes no drops or grains. Command `field_acid`. Measured: a bath eats every wetted face by acid_rate x
   strength x time and nothing above the level; sprayed for 8 s, aluminium goes deeper than steel, steel
   goes its acid_rate x time (within 15%), and titanium barely marks.
-- Not yet: the poured metal does not cool or freeze back to solid (FS3), the fluid solver holds one liquid (a
-  melt and a water tank cannot share a scene), and eroded grains stay points (no sediment solver).
+- Not yet: the fluid solver holds one liquid (a melt and a water tank cannot share a scene), and eroded grains
+  stay points (no sediment solver). Cooling and freezing came with FS3.
+
+**FS3 (built): welds, hardening, ice, morphs** (`fields/fuse.py`, tests/core/test_field_fuse.py).
+- *Welds.* **Field Weld** (`field_weld`, inputs A and B, time-dependent) joins two parts by a round seam (exact
+  circular fillet) of radius s x min(2 sqrt(alpha t), half the thinner part's thickness): alpha = k / (rho c) of
+  the softer metal, t the time since they touched, s a smoothstep of the contact temperature from 0.6 of the
+  melting point (forge welding starts) to the melting point. The contact temperature is the effusivity-weighted
+  mean of the two parts' temperatures (e = sqrt(k rho c)). The parts are taken to stay at their temperatures
+  while they touch (no weld pool). Materials gained `conductivity` [W/(m K)]. Measured: two 2 cm steel plates in
+  a T, 0.5 mm apart, at 1,500 K for 2 s mesh as one closed piece whose seam lies on its circle within one cell;
+  at 600 K the gap stays open.
+- *Hot liquid cools and sets.* A Fluid Block or Liquid From Points with **Hardens as** (a metal, or ice for
+  water) and a **Temperature** carries enthalpy per particle in the SPH solver (latent heat holds it at the
+  melting point while it freezes). Heat moves between particles by Cleary and Monaghan's SPH conduction; a
+  particle short of neighbours (walls count as full) is open to the air by its share of a flat surface's
+  shortfall and loses heat by convection and radiation there; particles on the floor and walls lose it by
+  contact (W/(m^2 K), walls at the air temperature). A particle that has given up half its latent heat is solid
+  and stays where it set, a wall for the liquid still moving. Measured: a 12 mm aluminium pool on a 600 W/(m^2 K)
+  floor (Biot 0.04) is half set at the lumped energy balance's time within 10%, and its latent heat is gone at
+  t1 + t2 within 10% of L.
+- *Set liquid becomes a part.* **Field From Liquid** (`field_harden`) turns frozen particles (wired points with
+  mass and `frozen` time, or the rows `field_harden_from_sim(node, seconds)` writes after simulating a private
+  copy of the shot) into a solid part frame by frame: the particles are spread on a grid (cubic spline, two
+  spacings) and the surface is placed where the solid holds exactly the mass at the solid's density, so metal
+  shrinks as it sets (liquid aluminium 2,375 kg/m^3 to 2,700). Stored in the same band tiles. Measured: volume
+  within 1% of mass / density, one closed piece.
+- *Ice.* **Field Ice** (`field_ice`, optional water input) coats a part colder than 0 C in ice as thick as the
+  one-phase Stefan solution gives (s = 2 lambda sqrt(alpha_ice t), lambda e^lambda^2 erf lambda = Ste / sqrt(pi)),
+  or a set thickness; wired water points cap it at their mass over the area they wet (Gaussian spread). The coat
+  is the part's distance moved out by the local thickness, kept in band tiles over an offset of the part; its
+  faces belong to a shape of its own (recipe `band` gained `owner`) tagged with the new material `ice` (look
+  `ice`). Measured: a 12.9 mm coat (10 min at -20 C) on a statue of a rounded plinth, a ball and a ring follows
+  the statue's surface within 0.12 mm at 2 mm band cells.
+- *Morphs.* **Field Morph** (`field_morph`, key Amount to animate) is the new recipe kind `morph`:
+  (1 - t) a + t b - shift, with shift found by bisection on a grid so the volume is (1 - t) V_a + t V_b.
+  Measured: ball to bar and ball to cube within 0.05% of the volume at t = 0.25, 0.5, 0.75 (up to 15% off
+  without keeping it). The live field view falls back to the mesh for morphs (no GPU op yet).
+- Not yet: welds from the simulation's own contacts and temperatures (today the node is told when and how hot),
+  the liquid setting against field parts as moulds (FS4 colliders), and frozen particles giving their shape to
+  the field while the shot plays (the command bakes it).
 
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field

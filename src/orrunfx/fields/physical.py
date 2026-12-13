@@ -47,6 +47,10 @@ def _alone(f: FieldModel, part: str) -> tuple[dict, str]:
         if k not in memo:
             n = nodes[k]
             kids = list(n.get("children", ())) + ([n["child"]] if "child" in n else [])
+            if n["kind"] == "subtract":  # what a cut leaves is the base's: a cutter's shapes hold no material there
+                kids = kids[:1]
+            if n["kind"] == "band" and n.get("owner"):  # a coat (ice) is its owner shape's, not the part under it
+                kids = [n["owner"]]
             memo[k] = owner.get(k) == part if k in owner else any(has_mine(c) for c in kids)
         return memo[k]
 
