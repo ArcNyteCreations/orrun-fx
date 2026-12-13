@@ -51,6 +51,8 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `any_out_of_range` | `Geometry.add_prims` | 1.1 vs 3.1 ms |
 | `segment_first` | Attribute Promote "first" | 3.5 vs 15.4 ms |
 | `segment_reduce` sum / min / max | Attribute Promote | sum 21.9 vs 63.6 ms, min 106 vs 343 ms |
+| `chunk_bounds` (4M points, 64K chunks) | `ChunkTable.update_bounds` from host data | 6.8 vs 30.4 ms |
+| `morton_order` (4M points) | sorting particles so index chunks are compact in space | 344 vs 1147 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
 owners (sum) or shuffled owners (min).
@@ -85,6 +87,26 @@ one frame and writes the last checkpoint back: the run carries on **bit for bit*
 characters). A solver that keeps its state in another process (ZOZO) sets `checkpointable = False`; such a
 sim records frames but restarts from frame 0 after a crash. An object can define `after_restore()` for state
 it derives from its arrays.
+
+## Chunks
+
+`src/orrunfx/core/chunks.py` is the scale core's unit of work, memory and visibility. Per-element arrays are
+cut into chunks of 65,536 elements (`CHUNK`), so no Warp array nears its 2^31 limit:
+
+- **`ChunkTable`**: per chunk, on the device, vec3 bounds (a Warp kernel from device points, or the compiled
+  `chunk_bounds` from host points), a state byte (`ASLEEP`, `AWAKE`, `DIRTY`, with a version counter bumped by
+  `mark_dirty`) and a relevance byte (`DORMANT`, `INFLUENCING`, `IN_VIEW`) set from camera frustums plus an
+  influence margin. Solvers launch over `awake_ids()`. Gas uses one 16^3 block per chunk (`from_bounds`).
+- **`ChunkedArray` + `MemoryBudget`**: host data chunk by chunk under a RAM budget (default half the free
+  RAM). Least recently used chunks go to a scratch spill file and come back when read; `pin` keeps the ones in
+  view. A full disk keeps chunks in RAM and sets `warning`; nothing is lost.
+- **`plan_memory`**: before a big job, says whether it fits in RAM, VRAM and free disk, with a plain reason when
+  it doesn't (lower the detail, simulate a smaller region, free disk).
+- **`native.morton_order`**: Z-order sort, so chunks of sorted particles are compact boxes (SPH collider
+  BVH and view relevance per chunk).
+
+The sparse-solver work (docs/SPARSE_SOLVERS.md) maps its sleep flags onto chunk state and its view-driven
+activation onto chunk relevance.
 
 ## Phases
 
