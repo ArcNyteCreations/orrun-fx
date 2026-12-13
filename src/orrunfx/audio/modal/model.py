@@ -64,14 +64,18 @@ class ModalModel:
             path, frequencies=self.frequencies, damping=self.damping, shapes=self.shapes,
             surface_points=self.surface_points, surface_normals=self.surface_normals, mass=self.mass,
             centroid=self.centroid, size=self.size, thickness=self.thickness, two_sided=self.two_sided,
-            material=np.array([m.name, m.youngs, m.poisson, m.density, m.alpha, m.beta, m.source, m.eta], dtype=object),
+            # plain arrays only: a cache file is loaded without pickle (review 2026-12-13, SEC-6)
+            material_name=np.str_(m.name), material_source=np.str_(m.source),
+            material_values=np.array([m.youngs, m.poisson, m.density, m.alpha, m.beta, m.eta], dtype=np.float64),
         )  # fmt: skip
 
     @classmethod
     def load(cls, path) -> "ModalModel":
-        d = np.load(path, allow_pickle=True)
-        n, E, nu, rho, a, b, src, eta = d["material"].tolist()
-        mat = AcousticMaterial(n, float(E), float(nu), float(rho), float(a), float(b), src, float(eta))
+        # never allow_pickle: an .npz with object arrays runs code when it loads (review 2026-12-13, SEC-6). Files
+        # from before this change kept the material as an object array: they fail here and are solved again.
+        d = np.load(path, allow_pickle=False)
+        E, nu, rho, a, b, eta = (float(x) for x in d["material_values"])
+        mat = AcousticMaterial(str(d["material_name"]), E, nu, rho, a, b, str(d["material_source"]), eta)
         return cls(mat, d["frequencies"], d["damping"], d["shapes"], d["surface_points"], d["surface_normals"],
                    float(d["mass"]), d["centroid"], float(d["size"]),
                    float(d["thickness"]) if "thickness" in d else 0.0,

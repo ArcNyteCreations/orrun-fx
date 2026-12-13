@@ -158,3 +158,25 @@ def test_phase2_gate_write_speed(tmp_path):
         seconds = time.perf_counter() - start
     gbs = 8 * P.nbytes / seconds / 1e9
     check_speed(gbs >= 1.0, f"frame cache wrote {gbs:.2f} GB/s (gate 1.0 GB/s)")
+
+
+def test_a_crafted_size_is_an_error_not_a_crash(tmp_path):
+    """SEC-14 (review 2026-12-13): the Rust reader allocated whatever size a record's header claimed, so a crafted
+    cache aborted the whole app (an allocation failure is not a Python exception)."""
+    from orrunfx.core import framecache as fc
+    from orrunfx.core import native
+
+    if not native.available():
+        pytest.skip("the compiled core is not installed")
+    path = tmp_path / "evil.orc"
+    head = fc._header({"codec": "zstd", "dtype": "<f4", "frame": 1, "name": "P", "part": 0, "parts": 1,
+                       "raw": 1 << 50, "row0": 0, "rows": 1, "shape": [1], "shuffle": 1})
+    with open(path, "wb") as f:
+        for rec in (fc._record(fc.KIND_ARRAY, head, b"\x28\xb5\x2f\xfd" + b"\0" * 12),
+                    fc._record(fc.KIND_COMMIT, fc._header({"frame": 1}), b"")):
+            for b in rec:
+                f.write(b)
+    r = fc.open_reader(path, use_native=True)
+    assert r.frames() == [1]
+    with pytest.raises(ValueError, match="damaged or crafted"):
+        r.read_array(1, "P")

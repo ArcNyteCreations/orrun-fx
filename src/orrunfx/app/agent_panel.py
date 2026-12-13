@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..agent import paths as agent_paths
 from ..core.commands import CommandError
 from ..mcp.live import CALL_TIMEOUT, LiveServer
 from .theme import TOKENS
@@ -76,6 +77,10 @@ class AgentLink(QObject):
         """Run on the server thread: never call it from the UI thread (it waits for the UI)."""
         if not self.enabled:
             raise CommandError(PAUSED)
+        try:
+            agent_paths.check_args(name, args)  # agents never reach ~/.ssh or system folders (review 2026-12-13)
+        except agent_paths.AgentPathError as e:
+            raise CommandError(str(e)) from None
         fut: Future = Future()
         self.request.emit(name, args, fut)
         return fut.result(timeout=CALL_TIMEOUT)

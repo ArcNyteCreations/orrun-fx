@@ -30,6 +30,8 @@ const KIND_COMMIT: u8 = 2;
 const KIND_META: u8 = 3;
 const FIXED: usize = 4 + 4 + 4 + 8; // magic, kind + pad, header_len, payload_len
 const MAX_HEADER: u32 = 1 << 20;
+// zstd turns a 128 KiB block of one byte into a few bytes; real cache parts stay far below this ratio
+const MAX_ZSTD_RATIO: usize = 1 << 16;
 
 fn io_err(e: std::io::Error, path: &std::path::Path) -> PyErr {
     PyIOError::new_err(format!("{}: {e}", path.display()))
@@ -130,7 +132,9 @@ fn scan(file: &mut File) -> std::io::Result<(Vec<Found>, u64)> {
         let kind = fixed[4];
         let hlen = u32::from_le_bytes(fixed[8..12].try_into().unwrap());
         let plen = u64::from_le_bytes(fixed[12..20].try_into().unwrap());
-        let end = at + FIXED as u64 + hlen as u64 + plen + 4;
+        // checked: a crafted payload length must not wrap past the file's end
+        let end = (at + FIXED as u64 + hlen as u64 + 4).checked_add(plen);
+        let Some(end) = end else { break };
         if !(KIND_ARRAY..=KIND_META).contains(&kind) || hlen > MAX_HEADER || end > len {
             break;
         }
@@ -463,11 +467,33 @@ impl CacheReader {
         name: &str,
     ) -> PyResult<Bound<'py, PyArray1<u8>>> {
         let e = self.entry(frame, name)?;
-        let total: usize = e.parts.iter().map(|p| p.raw).sum();
+        // The header's sizes come from the file: check them before allocating, so a crafted or damaged file is
+        // an error, never an allocation abort that takes the app down (review 2026-12-13, SEC-14).
+        let mut total: usize = 0;
+        for p in &e.parts {
+            let max = if p.codec == "zstd" {
+                (p.payload_len as usize).saturating_mul(MAX_ZSTD_RATIO)
+            } else {
+                p.payload_len as usize
+            };
+            if p.raw > max {
+                return Err(PyValueError::new_err(format!(
+                    "{name} at frame {frame}: a part claims {} bytes from {} stored bytes (damaged or crafted file)",
+                    p.raw, p.payload_len
+                )));
+            }
+            total = total.checked_add(p.raw).ok_or_else(|| {
+                PyValueError::new_err(format!("{name} at frame {frame}: the parts' sizes overflow"))
+            })?;
+        }
         let path = self.path.clone();
         let out = py
             .detach(|| -> std::io::Result<Vec<u8>> {
-                let mut out = vec![0u8; total];
+                let mut out: Vec<u8> = Vec::new();
+                out.try_reserve_exact(total).map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::OutOfMemory, "not enough memory for this array")
+                })?;
+                out.resize(total, 0);
                 let mut slices: Vec<&mut [u8]> = Vec::with_capacity(e.parts.len());
                 let mut rest: &mut [u8] = &mut out;
                 for p in &e.parts {

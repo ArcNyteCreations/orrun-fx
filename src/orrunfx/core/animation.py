@@ -288,11 +288,17 @@ class Expression:
 
     def _eval(self, n, env, ch):
         if isinstance(n, ast.Constant):
-            return n.value
+            # whole numbers become floats: Python ints have no size limit, so ((9**999)**999)**99 used to run for
+            # minutes and fill the RAM instead of overflowing (review 2026-12-13, SEC-10)
+            return float(n.value) if type(n.value) is int else n.value
         if isinstance(n, ast.Name):
             return env[n.id] if n.id in env else CONSTANTS[n.id]
         if isinstance(n, ast.BinOp):
             a, b = self._eval(n.left, env, ch), self._eval(n.right, env, ch)
+            if isinstance(a, str) or isinstance(b, str):  # 'ab' * 10**9 is a 2 GB string, not a number
+                raise AnimationError(f"expression {self.text!r}: arithmetic on text; quoted text only goes into ch()")
+            if type(a) is int:
+                a = float(a)
             if isinstance(n.op, ast.Pow) and abs(b) > 1000:
                 raise AnimationError(f"expression {self.text!r}: power {b} is too large")
             return _BIN[type(n.op)](a, b)
