@@ -388,3 +388,15 @@ def test_round5_fixes(stage, app):
         QTest.qWait(50)
     assert "Lens" in w.stage_open, "an add shows the new object's settings"
     assert st._note == ""
+
+
+def test_folded_soon_verbs_are_named(stage, app):
+    """Judge round 6: the folded "6 more" row says which verbs are coming, without opening it."""
+    chrome = stage.stage
+    soon = [n for n, b in chrome.verb_buttons.items() if not b.ready]
+    assert soon and all(n in chrome.soon_label.text() for n in soon)
+    assert not chrome.soon_label.isHidden()
+    chrome.show_soon(True)
+    assert chrome.soon_label.isHidden()
+    chrome.show_soon(False)
+    assert not chrome.soon_label.isHidden()

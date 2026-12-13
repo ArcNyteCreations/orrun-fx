@@ -246,6 +246,13 @@ class StageChrome(QObject):
         self.more_btn.clicked.connect(lambda on: self.show_soon(on))
         self.more_btn.setVisible(bool(soon))
         rl.addWidget(self.more_btn)
+        # folded, the row still names what is coming, so nobody has to open it to find out
+        self.soon_label = QLabel(" · ".join(soon))
+        self.soon_label.setObjectName("stageSoon")
+        self.soon_label.setFont(ui_font("size.xs"))
+        self.soon_label.setWordWrap(True)
+        self.soon_label.setContentsMargins(TOKENS["space.2"], 0, TOKENS["space.2"], 0)
+        rl.addWidget(self.soon_label)
         self.show_soon(False)
         # title pill: menus, scene name, saved state, cache, search and the drawers
         self.pill = GlassFrame("chrome", host, trim=True)
@@ -415,6 +422,7 @@ class StageChrome(QObject):
         self.more_btn.setText("fewer" if on else f"{sum(not b.ready for b in self.verb_buttons.values())} more")
         self.more_btn.hint = "" if on else "soon"
         self.more_btn.update()
+        self.soon_label.setVisible(not on and bool(self.soon_label.text()))
         for b in self.verb_buttons.values():
             if not b.ready:
                 b.setVisible(on)

@@ -236,7 +236,7 @@ QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent.soft"]}
     border-left: 2px solid {t["accent"]}; }}
 QToolTip {{ border: 1px solid {t["border.glass"]}; }}
 QLabel#stageScene {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
-QLabel#stageSaved, QLabel#stageCook {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}
+QLabel#stageSaved, QLabel#stageCook, QLabel#stageSoon {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}
 QLabel#stageCache {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.dim"]}; }}
 QToolButton#stageFrame {{ font-family: {t["font.mono"]}; }}
 /* drawers: glass slots over the shot; the panels inside drop their own fills so the shot glows through */
