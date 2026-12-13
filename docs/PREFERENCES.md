@@ -39,11 +39,11 @@ default in a new release reaches everyone who never changed it. Each save keeps 
 
 ## Crash recovery
 
-With Auto Save on, each window keeps `autosave-<process>-<window>.json` in the Auto Save folder: the engine rewrites it
-atomically after every change and, while simulating, every *Save While Simulating Every* seconds. A clean close
-deletes it. At the next start, a copy whose process is gone is a crash: with *Offer Recovery After a Crash* on, the app
-asks to bring it back (`Engine.recover_autosave`, undoable). Declined copies are kept as `declined-*.json`; File >
-Recover Auto Save opens any of them.
+Autosave and the recover-after-crash prompt are `app/recovery.py` (one implementation; see its docstring). The
+preferences drive it: **Auto Save** off sets `ORRUNFX_AUTOSAVE=0` (live: the session copy is deleted, so it is never
+offered as a crash); the **Auto Save** folder sets `ORRUNFX_AUTOSAVE_DIR` (live: the copy moves); **Offer Recovery
+After a Crash** decides whether the app asks at start; **Save While Simulating Every** is `Engine.autosave_seconds`.
+A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 
 ## Settings
 
@@ -55,7 +55,7 @@ Recover Auto Save opens any of them.
 | Interface | Animate Panels | `interface.animate_panels` | True |  | live |
 | Interface | Show Start Screen | `interface.start_screen` | True |  | live |
 | Interface | Error Message Time | `interface.error_seconds` | 12 | 3–120 s | live |
-| Themes | Theme | `theme.preset` | orrun_dark | orrun_dark, high_contrast | live |
+| Themes | Theme | `theme.preset` | classic | classic, high_contrast (stage with S0) | live |
 | Themes | Custom Colours | `theme.colours` | {} |  | live |
 | Viewport | Anti-Aliasing Samples | `viewport.msaa` | 8 | 0, 2, 4, 8, 16 | live |
 | Viewport | Supersampling | `viewport.supersample` | True |  | live |

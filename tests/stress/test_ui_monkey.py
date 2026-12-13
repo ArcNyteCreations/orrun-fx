@@ -404,16 +404,14 @@ def a_window(r, w):
                           folder=str(Path(tempfile.gettempdir()) / "orrunfx-monkey-wedge"), show=False)
             if r.random() < 0.5:
                 run.cancel()
-    elif op == "prefs":  # Preferences change live (and back), Recover Auto Save on a missing file
-        pick = r.choice(["set", "reset", "recover"])
+    elif op == "prefs":  # Preferences change live (and back)
+        pick = r.choice(["set", "set", "reset"])
         p = w.prefs
-        if pick == "recover":
-            w.recover_auto_save(str(Path(tempfile.gettempdir()) / "orrunfx-monkey-no-such-autosave.json"))
-        elif pick == "reset":
+        if pick == "reset":
             p.reset_all()
         else:
             key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs", "system.device",
-                                                                "theme.colours", "components.home")])
+                                                                "theme.colours", "components.home", "save.auto_save")])
             s = p.setting(key)
             if s.kind == "bool":
                 p.set(key, not p.get(key))

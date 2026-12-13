@@ -339,7 +339,7 @@ FACTORY = dict(TOKENS)  # the tokens as shipped; every theme starts from these
 
 # Theme presets: token overrides over FACTORY. Each must pass CONTRAST_PAIRS (tests/app/test_prefs.py).
 THEMES: dict[str, dict] = {
-    "orrun_dark": {},
+    "classic": {},  # the factory set (Blender's look)
     "high_contrast": {  # orrun-fx: black surfaces, white text, bright outlines and a yellow focus ring
         "bg.app": "#000000", "bg.header": "#0d0d0d", "bg.panel": "#121212", "bg.raised": "#1e1e1e",
         "bg.input": "#000000", "bg.button": "#3a3a3a", "bg.button.hover": "#4d4d4d", "bg.tool": "#0d0d0d",
@@ -353,7 +353,7 @@ THEMES: dict[str, dict] = {
 SCALED = ("size.xs", "size.sm", "size.md", "size.lg", "space.1", "space.2", "space.3", "radius", "radius.area")
 
 
-def build_tokens(theme: str = "orrun_dark", colours: dict | None = None, scale: float = 1.0) -> dict:
+def build_tokens(theme: str = "classic", colours: dict | None = None, scale: float = 1.0) -> dict:
     """The tokens for a theme preset, the user's own colours over it, and sizes times the resolution scale."""
     t = dict(FACTORY)
     t.update(THEMES.get(theme, {}))
@@ -363,6 +363,11 @@ def build_tokens(theme: str = "orrun_dark", colours: dict | None = None, scale: 
     for k in SCALED:
         t[k] = max(1, round(FACTORY[k] * scale))
     return t
+
+
+def use_theme(name: str) -> list[str]:
+    """Wear a theme preset as shipped (no custom colours, scale 1)."""
+    return set_tokens(build_tokens(name))
 
 
 def set_tokens(t: dict) -> list[str]:

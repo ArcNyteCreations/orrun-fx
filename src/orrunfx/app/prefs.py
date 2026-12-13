@@ -139,7 +139,7 @@ SETTINGS: tuple[Setting, ...] = (
     S("interface.start_screen", "interface", "bool", True, group="startup"),
     S("interface.error_seconds", "interface", "int", 12, 3, 120, 1, "s", group="messages"),
     # -- themes ------------------------------------------------------------------------------------------------
-    S("theme.preset", "themes", "choice", "orrun_dark", choices=("orrun_dark", "high_contrast")),
+    S("theme.preset", "themes", "choice", "classic", choices=("classic", "high_contrast")),  # S0 adds "stage"
     S("theme.colours", "themes", "map", {}),  # token -> #rrggbb, over the preset
     # -- viewport ----------------------------------------------------------------------------------------------
     S("viewport.msaa", "viewport", "choice", 8, choices=(0, 2, 4, 8, 16), group="quality"),
@@ -214,12 +214,12 @@ def default_folder(key: str) -> Path:
     """Where a path setting points while it is empty."""
     from . import errors
 
-    state = (Path(os.environ["LOCALAPPDATA"]) if sys.platform == "win32" and os.environ.get("LOCALAPPDATA")
-             else Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")) / "orrun-fx"
     if key == "paths.logs":
         return errors.log_dir()
     if key == "paths.autosave":
-        return state / "autosave"
+        from .recovery import autosave_dir
+
+        return autosave_dir()
     if key == "components.home":
         from ..components.store import components_home
 
@@ -453,9 +453,9 @@ class Preferences:
             return []
         out = []
         for s in self.settings.values():
-            hay = " ".join([s.key, label(s.key), N.tip(s.key), label(f"section.{s.section}"),
-                            label(f"group.{s.section}.{s.group}") if s.group else "",
-                            " ".join(label(f"{s.key}.{o}") for o in s.options())]).lower()
+            hay = " ".join([s.key, label(f"setting.{s.key}"), N.tip(s.key), N.section(s.section),
+                            N.group(s.section, s.group) if s.group else "",
+                            " ".join(N.choice(s.key, o) for o in s.options())]).lower()
             if all(re.search(r"\b" + re.escape(w), hay) for w in words):
                 out.append(s)
         return out

@@ -52,16 +52,16 @@ def window(app, prefs=None, **kw):
 def test_every_setting_has_a_section_name_and_help():
     for s in P.SETTINGS:
         assert s.section in P.SECTIONS and s.kind in P.KINDS, s.key
-        assert N.label(s.key) != s.key, f"{s.key} has no name in prefs_names.py"
+        assert N.setting(s.key) != f"setting.{s.key}", f"{s.key} has no name in prefs_names.py"
         assert N.tip(s.key), f"{s.key} has no help line"
         if s.group:
-            assert N.label(f"group.{s.section}.{s.group}") != f"group.{s.section}.{s.group}", s.key
+            assert N.group(s.section, s.group) != f"group.{s.section}.{s.group}", s.key
         if s.kind == "choice" and s.choices_fn is None:
             for o in s.choices:
-                assert N.label(f"{s.key}.{o}") != f"{s.key}.{o}", f"{s.key} choice {o!r} has no name"
+                assert N.choice(s.key, o) != f"choice.{s.key}.{o}", f"{s.key} choice {o!r} has no name"
         assert s.check(s.default) == s.default, f"{s.key}'s default fails its own check"
     for sec in P.SECTIONS:
-        assert N.label(f"section.{sec}") != f"section.{sec}"
+        assert N.section(sec) != f"section.{sec}"
 
 
 def test_checks_clamp_and_refuse():
@@ -181,9 +181,9 @@ def test_evict_keeps_the_playhead_and_frame_zero():
 def test_theme_presets_pass_contrast_and_scale():
     for name in T.THEMES:
         assert T.contrast_failures(T.build_tokens(name)) == [], name
-    t = T.build_tokens("orrun_dark", scale=2.0)
+    t = T.build_tokens("classic", scale=2.0)
     assert t["size.sm"] == 2 * T.FACTORY["size.sm"] and t["space.2"] == 2 * T.FACTORY["space.2"]
-    t = T.build_tokens("orrun_dark", {"accent": "#ff00ff", "size.sm": "#000000", "nope": "#123456"})
+    t = T.build_tokens("classic", {"accent": "#ff00ff", "size.sm": "#000000", "nope": "#123456"})
     assert t["accent"] == "#ff00ff" and t["size.sm"] == T.FACTORY["size.sm"] and "nope" not in t
     assert T.contrast_failures({**T.FACTORY, "text.dim": "#333333"})
 
@@ -306,49 +306,6 @@ def test_frame_cache_limit_drops_far_frames(app):
         w.close()
 
 
-def test_autosave_and_crash_recovery(app, tmp_path):
-    prefs = P.Preferences()
-    prefs.set("paths.autosave", str(tmp_path))
-    w = window(app, prefs)
-    try:
-        mine = PA.autosave_file(prefs, w.prefs_link.window_no)
-        assert mine.name == f"autosave-{os.getpid()}-{w.prefs_link.window_no}.json"
-        wait(app, lambda: mine.exists() and not w.busy)
-        w.engine.create_object("rigid_box", name="crate")  # a change rewrites the recovery copy
-        assert "crate" in mine.read_text()
-        # a copy left by a process that is gone is offered at start; this app's own copy is not
-        dead = tmp_path / "autosave-999999-1.json"
-        dead.write_text(mine.read_text())
-        assert PA.leftover_autosaves(prefs) == [dead]
-        w2 = window(app, prefs)
-        asked = []
-        got = PA.recover_on_start(w2, prefs, ask=lambda f, t: asked.append(f) or True)
-        assert got == dead and asked == [dead]
-        wait(app, lambda: "crate" in w2.engine.scene.object_names() and not w2.busy)
-        assert not dead.exists()  # recovered: its copy is gone
-        assert "Recovered" in w2.notice_label.text()
-        w2.close()
-        # declined: kept under another name and not offered again
-        dead.write_text(mine.read_text())
-        assert PA.recover_on_start(w, prefs, ask=lambda f, t: False) is None
-        assert not dead.exists() and list(tmp_path.glob("declined-*.json"))
-        prefs.set("save.auto_save", False)
-        wait(app, lambda: not w.busy)
-        assert not mine.exists()  # turning it off removes the copy
-    finally:
-        w.close()
-
-
-def test_clean_close_removes_the_recovery_copy(app, tmp_path):
-    prefs = P.Preferences()
-    prefs.set("paths.autosave", str(tmp_path))
-    w = window(app, prefs)
-    mine = PA.autosave_file(prefs, w.prefs_link.window_no)
-    wait(app, lambda: mine.exists() and not w.busy)
-    w.close()
-    assert not mine.exists()
-
-
 def test_paths_default_folders(tmp_path):
     p = P.Preferences()
     assert PA.folder(p, "paths.logs") == P.default_folder("paths.logs")
@@ -375,6 +332,28 @@ def test_before_app_sets_threads_device_and_vsync(monkeypatch):
         QSurfaceFormat.setDefaultFormat(old)
 
 
-def test_pid_alive():
-    assert PA.pid_alive(os.getpid())
-    assert not PA.pid_alive(999999)
+def test_auto_save_preferences_drive_recovery(app, tmp_path, monkeypatch):
+    """Save & Load and File Paths drive recovery.py (one autosave implementation, PR 180)."""
+    from orrunfx.app import recovery as R
+
+    for var in ("ORRUNFX_AUTOSAVE", "ORRUNFX_AUTOSAVE_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(PA, "_set_dir", False)
+    w = window(app)
+    p = w.prefs
+    try:
+        first = w.start_autosave(tmp_path / "a")  # what __main__ does at start
+        wait(app, lambda: first.exists())
+        p.set("paths.autosave", str(tmp_path / "b"))  # live move: the old copy goes, a new one starts there
+        assert not first.exists() and w.autosave_path == R.session_file(tmp_path / "b")
+        assert R.autosave_dir() == tmp_path / "b" and PA.folder(p, "paths.autosave") == tmp_path / "b"
+        wait(app, lambda: w.autosave_path.exists())
+        moved = w.autosave_path
+        p.set("save.auto_save", False)  # live off: deleted, so it is never offered as a crash
+        assert not moved.exists() and w.autosave_path is None and not R.enabled()
+        p.set("save.auto_save", True)
+        assert R.enabled() and w.autosave_path == moved
+        p.set("paths.autosave", "")  # emptied: the default folder again
+        assert "ORRUNFX_AUTOSAVE_DIR" not in os.environ
+    finally:
+        w.close()

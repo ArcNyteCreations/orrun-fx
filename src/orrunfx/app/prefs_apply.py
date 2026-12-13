@@ -10,8 +10,6 @@ setting is ever a placeholder.
 from __future__ import annotations
 
 import os
-import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +35,7 @@ def before_app(prefs: P.Preferences) -> None:
     if prefs.get("components.home"):
         os.environ["ORRUNFX_COMPONENTS_HOME"] = str(folder(prefs, "components.home"))
     _device(prefs.get("system.device"))
+    _autosave_env(prefs)
     try:
         from .gl_viewport import install_default_format
 
@@ -45,63 +44,30 @@ def before_app(prefs: P.Preferences) -> None:
         pass
 
 
+_set_dir = False
+
+
+def _autosave_env(prefs: P.Preferences) -> None:
+    """recovery.enabled() and autosave_dir() read these (an ORRUNFX_AUTOSAVE_DIR set outside the app still wins
+    while the folder preference is empty)."""
+    if prefs.get("save.auto_save"):
+        os.environ.pop("ORRUNFX_AUTOSAVE", None)
+    else:
+        os.environ["ORRUNFX_AUTOSAVE"] = "0"
+    global _set_dir
+    if prefs.get("paths.autosave"):
+        os.environ["ORRUNFX_AUTOSAVE_DIR"] = str(Path(prefs.get("paths.autosave")).expanduser())
+        _set_dir = True
+    elif _set_dir:  # emptied: back to the default folder (only undo what we set)
+        os.environ.pop("ORRUNFX_AUTOSAVE_DIR", None)
+        _set_dir = False
+
+
 def _device(value: str) -> None:
     if value == "auto":
         os.environ.pop("ORRUNFX_DEVICE", None)
     else:
         os.environ["ORRUNFX_DEVICE"] = value
-
-
-# -- crash recovery ------------------------------------------------------------------------------------------------
-def pid_alive(pid: int) -> bool:
-    """Is a process with this id running? (os.kill(pid, 0) would kill it on Windows.)"""
-    if pid <= 0:
-        return False
-    if sys.platform == "win32":
-        import ctypes
-
-        k = ctypes.windll.kernel32
-        h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not h:
-            return False
-        code = ctypes.c_ulong()
-        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
-        k.CloseHandle(h)
-        return bool(ok) and code.value == 259  # STILL_ACTIVE
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-_windows = iter(range(1, 1 << 30))
-
-
-def autosave_file(prefs: P.Preferences, window_no: int) -> Path:
-    """A window's recovery copy: autosave-<process>-<window>.json, so two apps, or two windows of one, never
-    write over each other's."""
-    return folder(prefs, "paths.autosave") / f"autosave-{os.getpid()}-{window_no}.json"
-
-
-def leftover_autosaves(prefs: P.Preferences) -> list[Path]:
-    """Recovery copies left by apps that are no longer running (a crash or a kill), newest first."""
-    d = folder(prefs, "paths.autosave")
-    out = []
-    try:
-        files = list(d.glob("autosave-*.json"))
-    except OSError:
-        return []
-    for f in files:
-        try:
-            pid = int(f.stem.split("-")[1])
-        except (ValueError, IndexError):
-            continue
-        if pid != os.getpid() and not pid_alive(pid):
-            out.append(f)
-    return sorted(out, key=lambda f: f.stat().st_mtime, reverse=True)
 
 
 # -- the window ------------------------------------------------------------------------------------------------
@@ -129,8 +95,6 @@ class Link:
         self.frame_bytes: dict[int, int] = {}
         self.evicted = 0
         self._tooltip_filter = None
-        self.pending_recovery: Path | None = None
-        self.window_no = next(_windows)
         self.appliers = {
             "interface.scale": self._theme, "theme.preset": self._theme, "theme.colours": self._theme,
             "interface.tooltips": self._tooltips, "interface.mouse_hints": self._mouse_hints,
@@ -175,15 +139,6 @@ class Link:
         fn = self.appliers.get(key)
         if fn is not None:
             fn(value)
-
-    def recovered(self) -> None:
-        """The start-up recovery worked: its copy is not needed any more (this app keeps its own)."""
-        f, self.pending_recovery = self.pending_recovery, None
-        if f is not None:
-            try:
-                f.unlink()
-            except OSError:
-                pass
 
     def closing(self) -> None:
         """The window closes cleanly: the recovery copy is not needed (Blender keeps quit.blend; the scene
@@ -317,17 +272,17 @@ class Link:
 
     # -- saving -------------------------------------------------------------------------------------------------
     def _autosave(self, _v=None) -> None:
+        """Auto Save and its folder drive recovery.py (PR 180): at start through ORRUNFX_AUTOSAVE(_DIR), which
+        __main__'s start_autosave() reads; live by moving or stopping this window's session file."""
+        _autosave_env(self.prefs)
+        if self._starting:
+            return  # the app starts autosave itself (start_autosave); test windows never do
         w = self.w
-        # a window with no preferences file (tests, scripts) writes no recovery copy unless given a folder
-        wanted = self.prefs.get("save.auto_save") and (self.prefs.path is not None or self.prefs.get("paths.autosave"))
-        if wanted:
-            path = autosave_file(self.prefs, self.window_no)
-            if w.engine.autosave_path != path:
-                if w.engine.autosave_path is not None:
-                    w.send("disable_autosave")  # the copy in the old folder goes
-                w.send("enable_autosave", path=str(path))
-        elif w.engine.autosave_path is not None:
-            w.send("disable_autosave")
+        if w.autosave_path is not None:  # off, or moving: the old copy goes, so it is never offered as a crash
+            w.engine.disable_autosave(delete=True)
+            w.autosave_path = None
+        if self.prefs.get("save.auto_save"):
+            w.start_autosave(folder(self.prefs, "paths.autosave"))
 
     def _sim_interval(self, s: float) -> None:
         self.w.engine.autosave_seconds = float(s)
@@ -361,34 +316,3 @@ class Link:
 
 def attach(window, prefs: P.Preferences) -> Link:
     return Link(window, prefs)
-
-
-def recover_on_start(window, prefs: P.Preferences, ask=None) -> Path | None:
-    """After a crash: offer the newest leftover recovery copy. ``ask(path, saved_at) -> bool`` (a dialog in the app,
-    a stub in tests). Returns the file recovered from, or None."""
-    if not prefs.get("save.recover_prompt"):
-        return None
-    files = leftover_autosaves(prefs)
-    if not files:
-        return None
-    f = files[0]
-    saved = time.localtime(f.stat().st_mtime)
-    if ask is None:
-        from PySide6.QtWidgets import QMessageBox
-
-        r = QMessageBox.question(window, "Recover Last Session",
-                                 f"Orrun FX did not close cleanly. Recover the scene saved at "
-                                 f"{time.strftime('%H:%M on %d %b', saved)}?",
-                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        yes = r == QMessageBox.Yes
-    else:
-        yes = ask(f, saved)
-    if not yes:  # kept under another name (File > Recover Auto Save still finds it), so it isn't offered again
-        try:
-            f.rename(f.with_name(f"declined-{time.strftime('%Y%m%d-%H%M%S', saved)}-{f.stem}.json"))
-        except OSError:
-            pass
-        return None
-    window.prefs_link.pending_recovery = f  # deleted once the scene is back (Link.recovered)
-    window.send("recover_autosave", path=str(f))
-    return f

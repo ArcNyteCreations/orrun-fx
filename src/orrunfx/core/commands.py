@@ -1827,29 +1827,6 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         engine.enable_autosave(p)
         return engine
 
-    @_guarded(mutates=True)
-    def recover_autosave(self, path: str) -> dict:
-        """Bring back the scene from a crash-recovery copy (enable_autosave). Undo goes back to what was open."""
-        p = _path(path)
-        try:
-            data = json.loads(retry_sharing(p.read_text, "utf-8"))
-        except OSError as e:
-            raise CommandError(f"could not read {p}: {e.strerror or e}") from None
-        except (ValueError, RecursionError) as e:
-            raise CommandError(f"{p.name} is not a valid autosave: {str(e)[:200]}") from None
-        if not isinstance(data, dict) or data.get("orrunfx_autosave") != 1:
-            raise CommandError(f"{p.name} is not an orrun-fx autosave")
-        scene = _check(scene_from_data, data.get("scene"))
-        self._adopt(scene)
-        self._checkpoint(f"recover {p.name}")
-        self.scene = scene
-        self._invalidate()
-        frame = data.get("frame")
-        out = self.describe_scene()
-        out["recovered_frame"] = frame if isinstance(frame, int) and not isinstance(frame, bool) and frame >= 0 else 0
-        out["saved_at"] = data.get("saved_at")
-        return out
-
     def _after_change(self) -> None:
         if self.autosave_path is not None:
             self._write_autosave()

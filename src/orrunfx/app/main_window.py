@@ -599,11 +599,7 @@ class MainWindow(QMainWindow):
         self.menus_btn.menu().aboutToShow.connect(self._fill_menus_btn)
         self.menus_btn.hide()
         h.addWidget(self.menus_btn)
-        self.act_recover = QAction("Recover Auto Save…", self)
-        self.act_recover.setToolTip("Bring back the scene from a crash-recovery copy")
-        self.act_recover.triggered.connect(lambda: self.recover_auto_save())
-        self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, self.act_recover,
-                                       None, self.act_new_character,
+        self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.act_new_character,
                                        self.act_import_character, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
@@ -1886,21 +1882,6 @@ class MainWindow(QMainWindow):
 
         return folder(self.prefs, key)
 
-    def recover_auto_save(self, path: str | None = None) -> None:
-        """File > Recover > Auto Save: bring back a crash-recovery copy (Blender's File > Recover)."""
-        if not path:
-            path, _ = QFileDialog.getOpenFileName(self, "Recover Auto Save", str(self._folder("paths.autosave")),
-                                                  "Orrun FX auto save (*.json)")
-        if not path:
-            return
-        self.stop()
-        self.cancel_cook()
-        self.preset = None
-        self.scene_path = None  # Ctrl+S asks for a name: never save over the recovery copy
-        self._clear_cache()
-        self.send("recover_autosave", path=path)
-        self.send("build")
-
     def save_scene_quick(self) -> None:
         """Ctrl+S: save over the scene's own file, or ask for one the first time."""
         if self.scene_path:
@@ -2859,11 +2840,11 @@ class MainWindow(QMainWindow):
     # -- worker results -----------------------------------------------------------------------
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
-        if name in ("new_scene", "load_scene", "recover_autosave", "create_object", "delete_object", "set_param", "set_tank",
+        if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
             self._refresh_scene()
-        if name in ("new_scene", "load_scene", "recover_autosave", "add_marker", "remove_marker", "undo", "redo", "set_param",
+        if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
                     "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
@@ -2883,9 +2864,6 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
-        if name == "recover_autosave":
-            self.prefs_link.recovered()
-            self.notice(f"Recovered the scene (it had cooked to frame {result['recovered_frame']}); save it with Ctrl+S")
         if name == "import_character":
             self.character_info[result["name"]] = result
             self._refresh_scene()

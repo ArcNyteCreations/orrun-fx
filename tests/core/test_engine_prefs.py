@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Engine settings the Preferences drive: undo limits, save versions, autosave interval, recovery, device."""
+"""Engine settings the Preferences drive: undo limits, save versions, autosave interval, compute device."""
 
 import json
 
@@ -42,20 +42,6 @@ def test_save_versions_keep_older_copies(tmp_path):
     assert names(tmp_path / "shot.orrun1") == {"a", "b"}  # the save before
     assert names(tmp_path / "shot.orrun2") == {"a"}  # and the one before that
     assert not (tmp_path / "shot.orrun3").exists()
-
-
-def test_recover_autosave_brings_the_scene_back(tmp_path):
-    a = Engine()
-    a.create_object("rigid_box", name="keepme")
-    a.enable_autosave(tmp_path / "autosave-1.json")
-    b = Engine()
-    out = b.recover_autosave(str(tmp_path / "autosave-1.json"))
-    assert "keepme" in b.scene.object_names() and out["recovered_frame"] == 0
-    b.undo()
-    assert "keepme" not in b.scene.object_names()  # undo goes back to what was open
-    (tmp_path / "bad.json").write_text("{}")
-    with pytest.raises(CommandError):
-        b.recover_autosave(str(tmp_path / "bad.json"))
 
 
 def test_autosave_interval_is_a_setting():
