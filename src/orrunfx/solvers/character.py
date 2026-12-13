@@ -114,9 +114,21 @@ class _Run:
     triangles: np.ndarray | None = None  # (T, 3) body mesh triangles
     near: np.ndarray | None = None  # (V, K) sheet particles that carry each body vertex (sheet skins only)
     near_w: np.ndarray | None = None  # (V, K) their weights
+    splat_order: np.ndarray | None = None  # Z-order of the posed splats (splat_store), found once
 
 
 SHEET_NEIGHBOURS = 4
+
+
+def _rest_splat_points(ch, s) -> np.ndarray:
+    """Where a character's splats sit in its rest pose (float32), for their Z-order: a SplatSet's binding
+    point on its rest triangle, or a sheet splat's rest centroid plus its rest offset."""
+    if hasattr(s, "triangle"):
+        p = np.einsum("nk,nki->ni", np.asarray(s.barycentric, float), np.asarray(ch.body.points, float)[s.triangle])
+    else:
+        rest = np.asarray(ch.sheet.rest, float)
+        p = np.einsum("nk,nki->ni", np.asarray(s.weights, float), rest[s.particles]) + np.asarray(s.rest_delta, float)
+    return np.ascontiguousarray(p, np.float32)
 
 
 def _carry_by_sheet(run: _Run) -> None:
@@ -444,13 +456,50 @@ class CharacterSolver:
     def surfels(self, name: str) -> dict[str, np.ndarray]:
         """The character's skin surfels posed on its simulated skin: ``centres`` (N, 3) world metres,
         ``normals`` (N, 3), ``radii`` (N, 2) metres along the disc's two axes, ``albedo`` (N, 3) linear,
-        ``opacity`` (N,). Empty arrays when the package has no splats."""
+        ``opacity`` (N,). Empty arrays when the package has no splats. What draws them reads
+        ``splat_store`` instead (32 bytes a splat)."""
+        posed = self._posed_splats(name)
+        if posed is None:
+            z = np.zeros((0, 3))
+            return {"centres": z, "normals": z, "radii": np.zeros((0, 2)), "albedo": z, "opacity": np.zeros(0)}
+        from splatchar.splats import quat_to_matrix
+
+        pos, quat, scale, s = posed
+        return {"centres": pos, "normals": quat_to_matrix(quat)[:, :, 2], "radii": scale[:, :2],
+                "albedo": np.asarray(s.albedo, float), "opacity": np.asarray(s.opacity, float)}  # fmt: skip
+
+    def splat_store(self, name: str, positions: str = "f32"):
+        """The posed splats as a compact ``core.splatstore.SplatStore`` (docs/NATIVE_CORE.md "Compact splats"),
+        or None when the package has no splats. The viewport, the frame cache and the renderer's file read
+        this. Rows keep one Z-order, that of the rest pose: the same in every frame and after a resume, so row i
+        is the same splat all through a cache (a skin barely reorders as it moves, and sorting every frame
+        would cost more than packing)."""
+        posed = self._posed_splats(name)
+        if posed is None:
+            return None
+        from ..core import native
+        from ..core.splatstore import SplatStore
+
+        pos, quat, scale, s = posed
+        run = self._run(name)
+        if run.splat_order is None or len(run.splat_order) != len(pos):
+            run.splat_order = native.morton_order(_rest_splat_points(run.ch, s))
+        o = run.splat_order
+        extra = getattr(s, "extra", None) or {}
+        kind = np.asarray(extra["kind"])[o] if "kind" in extra else None
+        store = SplatStore.pack(pos[o], scale[o], quat[o], np.asarray(s.albedo)[o], np.asarray(s.opacity)[o],
+                                kind=kind, positions=positions, sort=False)
+        for b in store.blocks():  # order maps each stored splat back to the SplatSet's row
+            b.order = o[b.order]
+        return store
+
+    def _posed_splats(self, name: str):
+        """(positions with the character's offset, wxyz rotations, scales, the SplatSet), or None."""
         run = self._run(name)
         s = run.ch.splats
         if s is None or len(s) == 0:
-            z = np.zeros((0, 3))
-            return {"centres": z, "normals": z, "radii": np.zeros((0, 2)), "albedo": z, "opacity": np.zeros(0)}
-        from splatchar.splats import SplatSet, pose, quat_to_matrix
+            return None
+        from splatchar.splats import SplatSet, pose
 
         pts = run.flesh.points()
         if isinstance(s, SplatSet):
@@ -459,8 +508,7 @@ class CharacterSolver:
             from splatchar.sheet import pose_sheet_splats
 
             pos, quat, scale, _ = pose_sheet_splats(run.ch.sheet, pts, run.flesh.normals(), s)
-        return {"centres": pos + run.offset, "normals": quat_to_matrix(quat)[:, :, 2], "radii": scale[:, :2],
-                "albedo": np.asarray(s.albedo, float), "opacity": np.asarray(s.opacity, float)}  # fmt: skip
+        return pos + run.offset, quat, scale, s
 
     def _run(self, name: str) -> _Run:
         run = next((r for r in self.runs if r.obj.name == name), None)

@@ -158,6 +158,36 @@ def test_surfels_ride_the_simulated_skin(tmp_path):
     assert np.allclose(np.linalg.norm(posed["normals"], axis=1), 1.0, atol=1e-6)
     moved = np.linalg.norm(posed["centres"] - rest["centres"], axis=1)
     assert moved.max() > 0.05 and np.median(moved) < moved.max()  # the forearm moved, the upper arm less
+
+    # the compact store the viewport, frame cache and renderer read, checked against the float path above
+    from orrunfx.app.character_view import surfel_arrays
+    from orrunfx.core.cache import CacheRecorder, read_splats
+
+    store = solver.splat_store("a")
+    assert len(store) == made["splats"] and store.bytes_per_splat == 32
+    d = surfel_arrays(store)
+    order = store.surface.order  # stored (Z) order -> the solver's rows
+    np.testing.assert_array_equal(d["centres"], posed["centres"][order].astype(np.float32))
+    cos = np.einsum("ij,ij->i", d["normals"], posed["normals"][order])
+    assert np.degrees(np.arccos(np.clip(cos, -1, 1))).max() < 0.3
+    np.testing.assert_allclose(d["radii"], posed["radii"][order].mean(axis=1), rtol=4e-3)
+    np.testing.assert_allclose(d["albedo"], posed["albedo"][order], rtol=1e-3, atol=1e-4)
+    assert np.array_equal(solver.splat_store("a").surface.order, order)  # one Z-order, kept frame to frame
+    rec = CacheRecorder(tmp_path / "rec.orc")
+    rec.record(e.sim)
+    rec.close()
+    back = read_splats(tmp_path / "rec.orc", e.sim.frame, "a")
+    assert back is not None and len(back) == len(store)
+    assert back.surface.records.tobytes() == store.surface.records.tobytes()
+    np.testing.assert_array_equal(back.surface.positions, store.surface.positions)
+    assert "splats" not in rec.frames[0]  # frame dicts read from disk leave them out (USD export never uses them)
+    e2 = Engine()  # a fresh solver (as after a crash and resume) stores the splats in the same rows
+    e2.new_scene()
+    e2.set_settings(device="cpu")
+    e2.create_object("character", "a", package=made["path"], position=[1.0, 0.0, 0.0], output="surfels")
+    e2.build()
+    e2.step(3)
+    assert np.array_equal(e2.sim.solvers["character"].splat_store("a").surface.order, order)
     skin, _ = solver.skin("a")
     assert skin[:, 0].min() > 0.9  # position moved the whole character 1 m along x
 

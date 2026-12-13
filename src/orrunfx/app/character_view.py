@@ -17,7 +17,7 @@ from functools import lru_cache
 import numpy as np
 
 # Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None,
-#              "surfels": {"centres", "normals", "radii", "albedo"} | None, "source": "core" | "package"}
+#              "surfels": core.splatstore.SplatStore | None, "source": "core" | "package"}
 
 
 def triangulate_faces(counts, indices) -> np.ndarray:
@@ -71,10 +71,8 @@ def gather(engine) -> dict[str, dict]:
                                      "triangles": triangulate_faces(*faces)}  # fmt: skip
             except Exception:  # noqa: BLE001 - a character that fails to pose draws nothing
                 pass
-            try:
-                s = solver.surfels(c.name) if hasattr(solver, "surfels") else None
-                if s is not None:
-                    entry["surfels"] = {k: np.asarray(s[k], np.float32) for k in ("centres", "normals", "radii", "albedo")}
+            try:  # the compact store (32 bytes a splat): the GL viewport decodes its records on the GPU
+                entry["surfels"] = solver.splat_store(c.name) if hasattr(solver, "splat_store") else None
             except Exception:  # noqa: BLE001
                 pass
         out[c.name] = entry
@@ -92,9 +90,23 @@ def gather(engine) -> dict[str, dict]:
     return out
 
 
+def surfel_arrays(store) -> dict[str, np.ndarray]:
+    """A SplatStore's splats decoded for drawing on the CPU (the viewport without OpenGL): ``centres``,
+    ``normals`` (each splat's local z), ``radii`` (mean of its two disc axes) and ``albedo``, float32."""
+    parts = [b.unpack() for b in store.blocks()]
+    if not parts:
+        z = np.zeros((0, 3), np.float32)
+        return {"centres": z, "normals": z, "radii": np.zeros(0, np.float32), "albedo": z}
+    u = {k: np.concatenate([p[k] for p in parts]) for k in ("center", "scale", "rot", "color")}
+    w, x, y, z = u["rot"].T
+    normals = np.stack([2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)], axis=1)
+    return {"centres": u["center"], "normals": normals.astype(np.float32),
+            "radii": u["scale"][:, :2].mean(axis=1), "albedo": u["color"]}
+
+
 def bounds(characters: dict[str, dict]) -> tuple[np.ndarray, np.ndarray] | None:
     pts = [c["mesh"]["points"] for c in characters.values() if c.get("mesh")]
-    pts += [c["surfels"]["centres"] for c in characters.values() if c.get("surfels")]
+    pts += [b.points() for c in characters.values() if c.get("surfels") for b in c["surfels"].blocks()]
     pts = [p for p in pts if len(p)]
     if not pts:
         return None
