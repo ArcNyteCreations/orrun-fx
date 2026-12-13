@@ -114,6 +114,12 @@ class FieldModel:
     def gradient(self, p: np.ndarray) -> np.ndarray:
         return self.recipe().gradient(np.asarray(p, np.float64).reshape(-1, 3))
 
+    def marks(self, p: np.ndarray) -> np.ndarray | None:
+        """Scorch and soot strength (0 to 1) of Field Damage marks at each point, or None if it has none."""
+        if not any(n["kind"] == "damage" and n.get("marks") for n in self._nodes.values()):
+            return None
+        return self.recipe().marks(np.asarray(p, np.float64).reshape(-1, 3))
+
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         lo, hi = self.recipe().bounds()
         return np.asarray(lo, np.float64), np.asarray(hi, np.float64)

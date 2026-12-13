@@ -30,6 +30,7 @@ from ..audio.commands import (
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
+from ..fields.commands import FIELD_COMMANDS, FieldCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
@@ -270,7 +271,7 @@ def _validate_box(kind: str, values: dict) -> None:
         raise CommandError(f"hi {list(hi)} must be above lo {list(lo)} on every axis")
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, CharacterCommands, VisionCommands,
+class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, CharacterCommands, VisionCommands,
              HealthCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -2175,6 +2176,8 @@ for _name in PATTERN_COMMANDS:
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
+for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
+    setattr(Engine, _name, _guarded(mutates=_name != "field_damage_list")(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
@@ -2190,6 +2193,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
+    *FIELD_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip
