@@ -332,3 +332,75 @@ def apply_app_theme(app=None) -> None:
     # Fusion puts stock icons on OK/Cancel; Blender-style dialogs have plain text buttons
     app.setStyleSheet(stylesheet() + "\nQDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }\n")
     app.setProperty("orrunfx_theme", True)
+
+
+# -- live themes (Preferences > Themes and Interface > Resolution Scale) --------------------------------------------
+FACTORY = dict(TOKENS)  # the tokens as shipped; every theme starts from these
+
+# Theme presets: token overrides over FACTORY. Each must pass CONTRAST_PAIRS (tests/app/test_prefs.py).
+THEMES: dict[str, dict] = {
+    "orrun_dark": {},
+    "high_contrast": {  # orrun-fx: black surfaces, white text, bright outlines and a yellow focus ring
+        "bg.app": "#000000", "bg.header": "#0d0d0d", "bg.panel": "#121212", "bg.raised": "#1e1e1e",
+        "bg.input": "#000000", "bg.button": "#3a3a3a", "bg.button.hover": "#4d4d4d", "bg.tool": "#0d0d0d",
+        "bg.tab": "#000000", "bg.tab.active": "#1e1e1e", "bg.hover": "#2a2a2a", "bg.card": "#0d0d0d",
+        "border": "#8a8a8a", "border.strong": "#bdbdbd", "border.focus": "#ffd400",
+        "text": "#ffffff", "text.hi": "#ffffff", "text.dim": "#e6e6e6", "text.faint": "#cfcfcf",
+        "text.link": "#a8c8ff", "text.disabled": "#8f8f8f", "accent": "#2f6fd6",
+    },
+}  # fmt: skip
+
+SCALED = ("size.xs", "size.sm", "size.md", "size.lg", "space.1", "space.2", "space.3", "radius", "radius.area")
+
+
+def build_tokens(theme: str = "orrun_dark", colours: dict | None = None, scale: float = 1.0) -> dict:
+    """The tokens for a theme preset, the user's own colours over it, and sizes times the resolution scale."""
+    t = dict(FACTORY)
+    t.update(THEMES.get(theme, {}))
+    for k, v in (colours or {}).items():
+        if k in FACTORY and isinstance(FACTORY[k], str) and FACTORY[k].startswith("#"):
+            t[k] = v
+    for k in SCALED:
+        t[k] = max(1, round(FACTORY[k] * scale))
+    return t
+
+
+def set_tokens(t: dict) -> list[str]:
+    """Change TOKENS in place (every module that imported it sees the new values); the keys that changed."""
+    changed = [k for k, v in t.items() if TOKENS.get(k) != v]
+    TOKENS.update(t)
+    return changed
+
+
+def refresh_app_theme(app=None) -> None:
+    """Put the current TOKENS on the whole application again (after set_tokens)."""
+    from PySide6.QtWidgets import QApplication
+
+    app = app or QApplication.instance()
+    if app is None:
+        return
+    app.setProperty("orrunfx_theme", False)
+    apply_app_theme(app)
+    for w in app.topLevelWidgets():
+        if w.styleSheet():  # windows that set the stylesheet themselves (MainWindow) get the new one
+            w.setStyleSheet(stylesheet())
+        w.update()
+
+
+def contrast_failures(t: dict) -> list[str]:
+    """CONTRAST_PAIRS a token set fails (for custom colours: the page warns, as tests do for presets)."""
+    def lum(hexcol: str) -> float:
+        c = [int(hexcol[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+    out = []
+    for fg, bg, need in CONTRAST_PAIRS:
+        a, b = t.get(fg, ""), t.get(bg, "")
+        if not (a.startswith("#") and b.startswith("#") and len(a) == 7 and len(b) == 7):
+            continue
+        hi, lo = sorted((lum(a), lum(b)), reverse=True)
+        ratio = (hi + 0.05) / (lo + 0.05)
+        if ratio < need:
+            out.append(f"{fg} on {bg}: {ratio:.2f}:1, needs {need}:1")
+    return out

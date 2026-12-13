@@ -31,6 +31,10 @@ _FACES = [
     ((0, 2, 6, 4), (0, 0, -1)), ((1, 5, 7, 3), (0, 0, 1)),
 ]  # fmt: skip
 _LIGHT = np.array([0.35, -0.5, 0.8]) / np.linalg.norm([0.35, -0.5, 0.8])
+ORBIT_STEP = 0.008  # radians per pixel of mouse at orbit speed 1
+PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
+ZOOM_STEP = 0.9  # distance factor per wheel notch at zoom speed 1
+NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": False, "alt_orbit": True}
 HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
 
@@ -134,6 +138,7 @@ class ViewportControls:
         self.show_bodies = True
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
+        self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
         self.arrange_points: list[dict] = []
         self.on_arrange = None  # on_arrange(point name)
@@ -364,6 +369,22 @@ class ViewportControls:
         self.update()
         return True
 
+    def zoom_wheel(self, e) -> None:
+        """Wheel zoom: speed, direction and zoom-to-mouse from Preferences > Navigation."""
+        notches = e.angleDelta().y() / 120.0
+        if self.nav["invert_zoom"]:
+            notches = -notches
+        factor = ZOOM_STEP ** (notches * self.nav["zoom"])
+        if self.nav["zoom_to_mouse"]:
+            # the point under the mouse at the target's depth stays under the mouse (Blender's Zoom to Mouse)
+            o, d = self._ray(e.position())
+            f = self.camera.basis()[0]
+            depth = self.camera.distance / max(float(d @ f), 1e-3)
+            p = o + d * depth
+            self.camera.target = p + (self.camera.target - p) * factor
+        self.camera.distance *= factor
+        self.update()
+
     def mousePressEvent(self, e):
         if self._groom_adjust is not None:  # a click ends F / Shift+F: left keeps, right cancels
             self._end_groom_adjust(keep=e.button() == Qt.LeftButton)
@@ -372,7 +393,7 @@ class ViewportControls:
             self.groom_stroke = None
             self.update()
             return
-        alt = e.modifiers() & Qt.AltModifier
+        alt = e.modifiers() & Qt.AltModifier and self.nav["alt_orbit"]
         if self._handle_drag is not None:  # any other button during a drag cancels it
             if e.button() != Qt.LeftButton:
                 self.cancel_handle_drag()
@@ -479,11 +500,12 @@ class ViewportControls:
         d = e.position() - last
         self._drag = (mode, e.position())
         if mode == "orbit":
-            self.camera.yaw -= d.x() * 0.008
-            self.camera.pitch = min(1.5, max(-0.2, self.camera.pitch + d.y() * 0.008))
+            k = ORBIT_STEP * self.nav["orbit"]
+            self.camera.yaw -= d.x() * k
+            self.camera.pitch = min(1.5, max(-0.2, self.camera.pitch + d.y() * k))
         else:
             _, r, u = self.camera.basis()
-            k = self.camera.distance * 0.0015
+            k = self.camera.distance * PAN_STEP * self.nav["pan"]
             self.camera.target += (-d.x() * r + d.y() * u) * k
         self.update()
 
@@ -1002,8 +1024,7 @@ class Viewport(ViewportControls, QWidget):
 
     # -- interaction -----------------------------------------------------------------------
     def wheelEvent(self, e):
-        self.camera.distance *= 0.9 ** (e.angleDelta().y() / 120.0)
-        self.update()
+        self.zoom_wheel(e)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():

@@ -278,9 +278,10 @@ class MainWindow(QMainWindow):
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
 
     def __init__(self, engine: Engine | None = None, end_frame: int = 240, preset_spacing: float = 0.05,
-                 settings: QSettings | None = None):
+                 settings: QSettings | None = None, prefs=None):
         """settings: where workspace layouts are kept between sessions (the app passes the user's;
-        None keeps them for this window only, as tests want)."""
+        None keeps them for this window only, as tests want). prefs: the user's Preferences (app/prefs.py;
+        None = factory defaults kept in memory only)."""
         super().__init__()
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
@@ -371,6 +372,11 @@ class MainWindow(QMainWindow):
         self.show_mouse_hints("viewport")
         self._base_state = self.saveState(LAYOUT_VERSION)  # every workspace's default starts from this
         self._restore_settings()
+        from . import prefs_apply
+        from .prefs import Preferences
+
+        self.prefs = prefs if prefs is not None else Preferences()
+        self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
 
     # -- actions (menus, shortcuts and the palette share them) ------------------------------
     def _act(self, text, slot, shortcut=None, icon_name=None, checkable=False, checked=False, tip="") -> QAction:
@@ -591,7 +597,11 @@ class MainWindow(QMainWindow):
         self.menus_btn.menu().aboutToShow.connect(self._fill_menus_btn)
         self.menus_btn.hide()
         h.addWidget(self.menus_btn)
-        self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.act_new_character,
+        self.act_recover = QAction("Recover Auto Save…", self)
+        self.act_recover.setToolTip("Bring back the scene from a crash-recovery copy")
+        self.act_recover.triggered.connect(lambda: self.recover_auto_save())
+        self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, self.act_recover,
+                                       None, self.act_new_character,
                                        self.act_import_character, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
@@ -1786,7 +1796,7 @@ class MainWindow(QMainWindow):
         self.send("new_scene")
 
     def open_scene(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open Scene", "", SCENE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open Scene", str(self._folder("paths.scenes")), SCENE_FILTER)
         if path:
             self.open_path(path)
 
@@ -1799,6 +1809,27 @@ class MainWindow(QMainWindow):
         self._clear_cache()
         self.scene_path = path
         self.send("load_scene", path=path)
+        self.send("build")
+
+    def _folder(self, key: str):
+        """A folder from Preferences > File Paths (its default while empty)."""
+        from .prefs_apply import folder
+
+        return folder(self.prefs, key)
+
+    def recover_auto_save(self, path: str | None = None) -> None:
+        """File > Recover > Auto Save: bring back a crash-recovery copy (Blender's File > Recover)."""
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Recover Auto Save", str(self._folder("paths.autosave")),
+                                                  "Orrun FX auto save (*.json)")
+        if not path:
+            return
+        self.stop()
+        self.cancel_cook()
+        self.preset = None
+        self.scene_path = None  # Ctrl+S asks for a name: never save over the recovery copy
+        self._clear_cache()
+        self.send("recover_autosave", path=path)
         self.send("build")
 
     def save_scene_quick(self) -> None:
@@ -1815,7 +1846,9 @@ class MainWindow(QMainWindow):
         self.notice(f"Saved {Path(path).name}", 4000)
 
     def save_scene(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As", self.scene_path or "scene.orrun", SCENE_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As",
+                                              self.scene_path or str(self._folder("paths.scenes") / "scene.orrun"),
+                                              SCENE_FILTER)
         if path:
             self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
@@ -1858,7 +1891,7 @@ class MainWindow(QMainWindow):
             self.start_screen.deleteLater()
         s = self.settings
         focus = s.value("start/focus") if s is not None else None
-        show = str(s.value("start/show", "true")).lower() != "false" if s is not None else True
+        show = self.prefs.get("interface.start_screen")
         presets = [(k, p.label, p.description) for k, p in PRESETS.items()]
         scr = SS.StartScreen(self, presets, SS.recent_scenes(s), self.pc_checks() if checks is None else checks,
                              focus, show, __version__, self._backdrop())
@@ -1898,12 +1931,12 @@ class MainWindow(QMainWindow):
 
     def _start_closed(self) -> None:
         scr = self.start_screen
-        if scr is not None and self.settings is not None:
-            self.settings.setValue("start/show", "true" if scr.show_at_start.isChecked() else "false")
+        if scr is not None:
+            self.prefs.set("interface.start_screen", scr.show_at_start.isChecked())
 
     def maybe_show_start_screen(self):
         """At startup: the start screen unless the user turned it off."""
-        if self.settings is None or str(self.settings.value("start/show", "true")).lower() != "false":
+        if self.prefs.get("interface.start_screen"):
             return self.show_start_screen()
         return None
 
@@ -2107,10 +2140,9 @@ class MainWindow(QMainWindow):
         v.set_solid(**kw)
         if v.shading != "solid":
             self.set_shading("solid")
-        if self.settings is not None:
-            for key, val in (("light", v.solid_light), ("matcap", v.matcap), ("tint", v.matcap_tint),
-                             ("cavity", v.cavity), ("outline", v.outline)):
-                self.settings.setValue(f"viewport/solid_{key}", val)
+        for key, val in (("solid_light", v.solid_light), ("matcap", v.matcap), ("matcap_tint", v.matcap_tint),
+                         ("cavity", v.cavity), ("outline", v.outline)):
+            self.prefs.set(f"viewport.{key}", val)  # kept between sessions (Preferences > Lights & MatCaps)
         light = {k: lab for k, lab, _ in self.SOLID_LIGHTS}[v.solid_light]
         extra = [x for x, on in (("cavity", v.cavity), ("outline", v.outline)) if on]
         self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
@@ -2132,17 +2164,6 @@ class MainWindow(QMainWindow):
         else:
             self.notice("Shader Check on: one sphere per library material, in front of the scene" if on
                         else "Shader Check off", 2500)
-
-    def _restore_solid(self, s) -> None:
-        def flag(key, default):
-            val = s.value(f"viewport/solid_{key}", default)
-            return val in (True, "true", "1", 1) if not isinstance(val, bool) else val
-
-        light = s.value("viewport/solid_light", "studio")
-        name = s.value("viewport/solid_matcap", MC.DEFAULT)
-        self.viewport.set_solid(light=light if light in self.viewport.SOLID_LIGHTS else "studio",
-                                matcap=name if name in MC.MATCAPS else MC.DEFAULT, tint=flag("tint", False),
-                                cavity=flag("cavity", False), outline=flag("outline", False))
 
     def shading_menu(self) -> QMenu:
         """Z over the viewport: the shading choice at the mouse, as Blender's pie offers it."""
@@ -2533,8 +2554,6 @@ class MainWindow(QMainWindow):
     def _restore_settings(self) -> None:
         """Workspace layouts and the last workspace, from the previous session."""
         s = self.settings
-        if s is not None:
-            self._restore_solid(s)
         if s is not None and s.value("viewport/shading") in ("solid", "lit", "debug"):
             self.set_shading(s.value("viewport/shading"))
         if s is None or int(s.value("layout_version", 0) or 0) != LAYOUT_VERSION:
@@ -2771,11 +2790,11 @@ class MainWindow(QMainWindow):
     # -- worker results -----------------------------------------------------------------------
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
-        if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
+        if name in ("new_scene", "load_scene", "recover_autosave", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
             self._refresh_scene()
-        if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
+        if name in ("new_scene", "load_scene", "recover_autosave", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
                     "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
@@ -2795,6 +2814,9 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
+        if name == "recover_autosave":
+            self.prefs_link.recovered()
+            self.notice(f"Recovered the scene (it had cooked to frame {result['recovered_frame']}); save it with Ctrl+S")
         if name == "import_character":
             self.character_info[result["name"]] = result
             self._refresh_scene()
@@ -2841,6 +2863,7 @@ class MainWindow(QMainWindow):
 
     def _on_frame(self, snap: Snapshot) -> None:
         self.frames[snap.frame] = snap
+        self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
@@ -3052,7 +3075,8 @@ class MainWindow(QMainWindow):
     # -- render menu: what the viewport shows, saved as pictures --------------------------------------
     def save_viewport_image(self, path: str | None = None) -> str | None:
         if not path:
-            path, _ = QFileDialog.getSaveFileName(self, "Save Viewport Image", "viewport.png", "PNG image (*.png)")
+            path, _ = QFileDialog.getSaveFileName(self, "Save Viewport Image",
+                                                  str(self._folder("paths.renders") / "viewport.png"), "PNG image (*.png)")
         if not path:
             return None
         ok = self.view_thumbnail().save(path)
@@ -3064,7 +3088,8 @@ class MainWindow(QMainWindow):
         from pathlib import Path
 
         if not folder:
-            folder = QFileDialog.getExistingDirectory(self, "Render Flipbook: pick a folder")
+            folder = QFileDialog.getExistingDirectory(self, "Render Flipbook: pick a folder",
+                                                      str(self._folder("paths.renders")))
         if not folder:
             return []
         lo, hi = self.slider.range_in, self.slider.range_out
@@ -4094,10 +4119,13 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.save_settings()
+        self.prefs_link.closing()
         self.stop_agent_link()
         self.stop()
         self.thread.quit()
         self.thread.wait(5000)
+        if self.engine.autosave_path is not None:  # closed cleanly: the crash-recovery copy is not needed
+            self.engine.disable_autosave()
         super().closeEvent(e)
 
 

@@ -456,6 +456,21 @@ class FilmPipeline:
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_COMPARE_FUNC, GL.GL_LEQUAL)
         self.f_shadow = self._fbo(depth=self.t_shadow)
 
+    def set_quality(self, msaa: int | None = None, shadow: int | None = None) -> None:
+        """Preferences > Viewport: change the MSAA samples or the shadow map size now (GL context current)."""
+        if msaa is not None:
+            LOOK["msaa"] = int(msaa)
+            self.samples = msaa_samples(int(GL.glGetIntegerv(GL.GL_MAX_SAMPLES)))
+            if self.size != (0, 0):
+                self._make_msaa(*self.size)
+        if shadow is not None:
+            LOOK["shadow_size"] = int(shadow)
+            n = min(int(shadow), int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE)))
+            if n != self.shadow_n:
+                GL.glDeleteFramebuffers(1, [self.f_shadow])
+                GL.glDeleteTextures([self.t_shadow])
+                self._make_shadow(n)
+
     def resize(self, w: int, h: int) -> None:
         if (w, h) == self.size:
             return

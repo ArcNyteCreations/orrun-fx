@@ -72,7 +72,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
 
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
-PREVIEW_AFTER = {"new_scene", "load_scene", "create_object", "delete_object", "set_param", "undo", "redo",
+PREVIEW_AFTER = {"new_scene", "load_scene", "recover_autosave", "create_object", "delete_object", "set_param", "undo", "redo",
                  "translate_object", *PATTERN_COMMANDS}
 # commands that change what the current frame shows without a rebuild: send that frame at once
 LIVE = {"set_character_sliders": lambda a: a.get("final") is False}
