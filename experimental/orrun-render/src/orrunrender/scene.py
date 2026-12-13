@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .principled import Principled
 from .skin import SkinParams
 
 CUTOFF_SIGMA = 3.0
@@ -52,6 +53,10 @@ class Material:
     # emitter's light is filed under ("" = none), as Blender's light groups
     name: str = ""
     lightgroup: str = ""
+    # Principled BSDF v2 (orrunrender.principled), base colour = ``albedo``; None = the R1 surface
+    # (Lambertian, or the random walk when ``subsurface`` > 0). With a Principled BSDF, ``subsurface`` is
+    # the node's Subsurface Weight and ``subsurface_radius`` its Radius x Scale.
+    bsdf: Principled | None = None
 
     @property
     def is_emissive(self) -> bool:
@@ -110,6 +115,12 @@ class Gaussians:
     # in degrees; a row of NaN = not a hair. Hair rows are capsules: local x = tangent, scales = (half
     # length, radius, radius), shaded with the Huang 2022 hair BSDF (orrunrender.hair).
     hair: np.ndarray | None = None
+    # Principled surfaces on splats (cloth surfels): (n,) index into Scene.materials whose ``bsdf`` shades
+    # this Gaussian, with the Gaussian's own albedo as base colour; -1 = the R1 surface. Hair ignores it.
+    material: np.ndarray | None = None
+    # (n,) 1 = this surfel is one face of a closed shell (seen from its front only, +z out), as the cloth
+    # writer's orrun:shell; 0 = two-sided. Surfels with subsurface are always one-sided.
+    shell: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         self.positions = np.asarray(self.positions, dtype=np.float64).reshape(-1, 3)
@@ -127,6 +138,10 @@ class Gaussians:
                              else np.broadcast_to(np.asarray(self.object_index, dtype=np.int64), (n,)).copy())
         if n and (self.object_index.min() < 0 or self.object_index.max() >= len(self.object_names)):
             raise ValueError("Gaussian object_index must index object_names")
+        self.shell = (np.zeros(n, dtype=np.int64) if self.shell is None
+                      else np.broadcast_to(np.asarray(self.shell, dtype=np.int64), (n,)).copy())
+        self.material = (np.full(n, -1, dtype=np.int64) if self.material is None
+                         else np.broadcast_to(np.asarray(self.material, dtype=np.int64), (n,)).copy())
         if self.skin is not None:
             self.skin = np.broadcast_to(np.asarray(self.skin, dtype=np.float64), (n, 6)).copy()
             ok = ~np.isnan(self.skin[:, 0])
@@ -196,6 +211,8 @@ class Gaussians:
             *Gaussians._merge_objects(parts),
             hair=None if all(p.hair is None for p in parts) else np.concatenate(
                 [p.hair if p.hair is not None else np.full((len(p), 5), np.nan) for p in parts]),
+            material=np.concatenate([p.material for p in parts]),
+            shell=np.concatenate([p.shell for p in parts]),
         )
 
     @staticmethod
@@ -262,7 +279,7 @@ class Scene:
     def add_material(self, albedo=(0.8, 0.8, 0.8), emission=(0.0, 0.0, 0.0), blackbody_k: float = 0.0,
                      subsurface: float = 0.0, subsurface_radius=(1.0, 0.2, 0.1), subsurface_ior: float = 1.4,
                      subsurface_roughness: float = 1.0, skin: SkinParams | None = None, name: str = "",
-                     lightgroup: str = "") -> int:
+                     lightgroup: str = "", bsdf: Principled | None = None) -> int:
         """A blackbody emitter: ``emission=(L, L, L)`` sets its luminance, ``blackbody_k`` its temperature.
         ``subsurface`` > 0 makes (that share of) the surface a random-walk subsurface material."""
         if not 0.0 <= subsurface <= 1.0:
@@ -274,7 +291,7 @@ class Scene:
         self.materials.append(Material(tuple(map(float, albedo)), tuple(map(float, emission)), float(blackbody_k),
                                        float(subsurface), tuple(map(float, subsurface_radius)),
                                        float(subsurface_ior), float(subsurface_roughness), skin, str(name),
-                                       str(lightgroup)))
+                                       str(lightgroup), bsdf))
         return len(self.materials) - 1
 
     def add_mesh(self, name: str, vertices, triangles, material: int = 0) -> Mesh:
@@ -308,7 +325,8 @@ class Scene:
         arrays: dict[str, np.ndarray] = {}
         meta = {
             "camera": self.camera.__dict__,
-            "materials": [{**m.__dict__, "skin": None if m.skin is None else m.skin.__dict__}
+            "materials": [{**m.__dict__, "skin": None if m.skin is None else m.skin.__dict__,
+                           "bsdf": None if m.bsdf is None else m.bsdf.__dict__}
                           for m in self.materials],
             "unit_scale": self.unit_scale,
             "environment_lightgroup": self.environment_lightgroup,
@@ -330,6 +348,10 @@ class Scene:
                 arrays["g_skin"] = g.skin
             if g.hair is not None:
                 arrays["g_hair"] = g.hair
+            if (g.material >= 0).any():
+                arrays["g_mat"] = g.material
+            if (g.shell > 0).any():
+                arrays["g_shell"] = g.shell
             arrays["g_obj"] = g.object_index
             meta["gaussian_objects"] = g.object_names
         np.savez_compressed(path.with_suffix(".npz"), **arrays)
@@ -347,7 +369,8 @@ class Scene:
                                 float(m.get("subsurface", 0.0)), tuple(m.get("subsurface_radius", (1.0, 0.2, 0.1))),
                                 float(m.get("subsurface_ior", 1.4)), float(m.get("subsurface_roughness", 1.0)),
                                 SkinParams(**m["skin"]) if m.get("skin") else None,
-                                str(m.get("name", "")), str(m.get("lightgroup", "")))
+                                str(m.get("name", "")), str(m.get("lightgroup", "")),
+                                _principled(m.get("bsdf")))
                        for m in meta["materials"]],
             environment_lightgroup=str(meta.get("environment_lightgroup", "")),
             unit_scale=float(meta.get("unit_scale", 1.0)),
@@ -363,8 +386,16 @@ class Scene:
                                         arrays["g_sss_r"] if "g_sss_r" in arrays else None, float(ior), float(rough),
                                         arrays["g_skin"] if "g_skin" in arrays else None,
                                         arrays["g_obj"] if "g_obj" in arrays else None, meta.get("gaussian_objects"),
-                                        arrays["g_hair"] if "g_hair" in arrays else None)
+                                        arrays["g_hair"] if "g_hair" in arrays else None,
+                                        arrays["g_mat"] if "g_mat" in arrays else None,
+                                        arrays["g_shell"] if "g_shell" in arrays else None)
         return scene
+
+
+def _principled(d: dict | None) -> Principled | None:
+    if not d:
+        return None
+    return Principled(**{k: tuple(v) if isinstance(v, list) else v for k, v in d.items()})
 
 
 def _check_skin(p: SkinParams) -> None:
