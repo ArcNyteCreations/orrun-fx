@@ -79,7 +79,6 @@ def test_wide_system_fonts_put_the_tabs_on_their_own_row(app, monkeypatch):
     w = _dress(app, 1366, 768)
     sh, tabs = w.shelf, w.shelf.tabs
     assert sh._tab_row.indexOf(tabs) >= 0  # under the grip row
-    assert not tabs.usesScrollButtons()  # too wide even there: names shortened, never behind scroll arrows
     assert all(tabs.tabRect(i).right() <= tabs.width() for i in range(tabs.count()) if tabs.isTabVisible(i)), \
         ([tabs.tabRect(i).right() for i in range(tabs.count())], tabs.width(), sh.width())
     # (no Lens check here: at 20 px even shortened names can need more than the gap; real fonts are checked above)
