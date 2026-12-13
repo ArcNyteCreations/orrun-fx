@@ -60,6 +60,9 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `pack_splats` / `unpack_splats` (1M splats) | compact splat records (`core/splatstore.py`) | 33 vs 223 ms / 11 vs 119 ms |
 | `quantize_chunks` / `dequantize_chunks` (1M points) | 16-bit positions per chunk box | 3.9 vs 50 ms / 2.0 vs 28 ms |
 | `concat_bytes` / `concat_offset_i64` (4 x 1M x 3 float64; used from 32 MB, below it numpy is as quick) | `Geometry.merge` | 6 vs 25 ms |
+| `lod_select` (one camera, budget 200k; 10B-element tables) | `PointLOD.select`, `MeshLOD.select` | points (152,588 chunks) 6 vs 380 ms; meshes (610,352 chunks) 14 vs 3,020 ms |
+| `mesh_levels` (2M triangles, one bucket) | `meshstream.bucket_levels` vertex clustering | 0.28 vs 2.7 s (whole bucket 1.2 vs 3.4 s) |
+| `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
 
 Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
 owners (sum) or shuffled owners (min).
@@ -246,6 +249,32 @@ with colour 9.6 s to build, 0.3 s to open from the LOD cache in a new session.
 Measured (4-CPU cloud container, uniform points, spill forced): 20M points 6.9 s streamed vs 9.9 s for the in-RAM
 `PointLOD.build`; 50M points 18.3 s with peak extra RAM 3.6 GB (four 8M buckets in flight) for a 1.2 GB
 float64 source on disk; select + gather of a 200k-point view 4 ms.
+
+### Streamed splats
+
+`stream.build_splats(points, scale, rot, color, opacity, material, shell, kind)` builds `SplatLOD`'s levels out
+of core, bucket by bucket as `stream.build` (buckets of 2M splats; any input may be a spilled map). Each bucket is a
+`PointLOD` with radius 3 sigma plus `lod.splat_levels` (the same rules as `SplatLOD`, exact over each node's
+leaves). The folder is an `orrunfx.stream/1` folder with meta `kind: "splats"` and, per level, beside `P`/`R`:
+`L{l}.center.f32` (3, the opacity x area weighted centre the covariance is about; `P` is the plain mean that
+`R` bounds), `L{l}.scale.f32` (3, sigma), `L{l}.rot.f32` (4, wxyz), `L{l}.opacity.f32`, `L{l}.Cd.f16` (weighted
+albedo), `L{l}.material.i32`, `L{l}.shell.u8`; each is in meta `attrs` with its width and dtype. Hair splats
+(kind 3) never merge with the surface: they are a second stream in `hair/` (root meta `hair: "hair"`); the root
+`meta.json` is written last, so it commits both. With no surface splats the root has `n: 0` and empty files.
+`stream.open_splats(folder)` maps one (`.surface`, `.hair`: PointLODs whose level `attrs` are those files;
+`SplatStream.gather(selection)` gives `SplatLOD.gather`'s dict); `stream.make_splats(...)` goes through the LOD
+cache. A set that fits one bucket gives `SplatLOD`'s nodes and attributes exactly (tests/core/test_splatstream.py).
+Measured (4 CPUs): 2M splats 7.9 s, 10M 22 s with 4.4 GB peak extra RAM (constant in n: ~900 B per splat of a
+bucket, four buckets in flight at most, fewer when RAM is short).
+
+### Select at 10 billion
+
+`lod_select` (Rust) picks the level per chunk with the same binary search over the error bound as the numpy
+twin, but judges far chunks in blocks: a tree over chunk ranges (Morton order, so ranges are compact in space)
+keeps, per block, the largest top-level error in pixels and the node count at the top level. A block whose worst
+chunk already fits takes the top level everywhere in one step; that is exact, so the levels and bound are the
+twin's bits. Each search step costs what is near the camera, not the scene; the halves of big subtrees run on
+the thread pool, and the GIL is released.
 
 ## Chunks
 
