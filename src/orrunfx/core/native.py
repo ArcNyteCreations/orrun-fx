@@ -161,17 +161,52 @@ def morton_order(points, lo=None, hi=None, use_native: bool | None = None) -> np
     """A permutation (int64) that sorts points in Z-order inside lo..hi (default: their bounds), so that
     fixed-size index chunks of the sorted points are compact in space. Ties keep index order."""
     p = _points3(points)
+    lo, hi = _box(p, lo, hi)
+    if (available() if use_native is None else use_native):
+        return _core.morton_order(p, lo, hi)
+    return np.argsort(morton_codes(p, lo, hi, use_native=False), kind="stable").astype(np.int64)
+
+
+def _box(p: np.ndarray, lo, hi):
     if lo is None or hi is None:
         finite = p[np.isfinite(p).all(axis=1)]
         lo = finite.min(axis=0) if len(finite) else np.zeros(3)
         hi = finite.max(axis=0) if len(finite) else np.ones(3)
-    lo = [float(x) for x in lo]
-    hi = [float(x) for x in hi]
+    return [float(x) for x in lo], [float(x) for x in hi]
+
+
+def morton_codes(points, lo=None, hi=None, use_native: bool | None = None) -> np.ndarray:
+    """The 63-bit Z-order code (uint64) of each point inside lo..hi: 21 bits per axis, x in the lowest bit.
+    Points sharing ``code >> 3 * L`` share an octree cell L levels above the finest."""
+    p = _points3(points)
+    lo, hi = _box(p, lo, hi)
     if (available() if use_native is None else use_native):
-        return _core.morton_order(p, lo, hi)
+        return _core.morton_codes(p, lo, hi)
     w = np.asarray(hi) - np.asarray(lo)
     scale = np.where(w > 0, _LEVELS / np.where(w > 0, w, 1.0), 0.0)
     q = np.floor((p.astype(np.float64) - np.asarray(lo)) * scale)
     q = np.where(np.isnan(q) | (q < 0), 0.0, np.minimum(q, _LEVELS - 1.0)).astype(np.uint64)
-    code = _spread(q[:, 0]) | (_spread(q[:, 1]) << np.uint64(1)) | (_spread(q[:, 2]) << np.uint64(2))
-    return np.argsort(code, kind="stable").astype(np.int64)
+    return _spread(q[:, 0]) | (_spread(q[:, 1]) << np.uint64(1)) | (_spread(q[:, 2]) << np.uint64(2))
+
+
+def lod_cluster(points, radius, first, use_native: bool | None = None):
+    """LOD nodes from runs of leaves (run i = first[i]:first[i + 1], the last to the end): (centres (m, 3)
+    float32, the mean summed in float64; radii (m,) float32, the largest |leaf - centre| + leaf radius, one
+    float32 step up so rounding never shrinks it; counts (m,) int64)."""
+    p = _points3(points)
+    r = np.ascontiguousarray(radius, dtype=np.float32).ravel()
+    f = np.ascontiguousarray(first, dtype=np.int64).ravel()
+    n = len(p)
+    if len(r) != n:
+        raise ValueError("one radius per point")
+    if not len(f) or f[0] != 0 or (np.diff(f) <= 0).any() or f[-1] >= n:
+        raise ValueError("first must start at 0 and rise, inside the points")
+    if (available() if use_native is None else use_native):
+        return _core.lod_cluster(p, r, f)
+    cnt = np.diff(np.append(f, n))
+    p64 = p.astype(np.float64)
+    c = (np.add.reduceat(p64, f, axis=0) / cnt[:, None].astype(np.float64)).astype(np.float32)
+    d = p64 - np.repeat(c, cnt, axis=0).astype(np.float64)
+    reach = np.sqrt(d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2]) + r.astype(np.float64)
+    rad = np.nextafter(np.maximum.reduceat(reach, f).astype(np.float32), np.float32(np.inf))
+    return c, rad, cnt.astype(np.int64)
