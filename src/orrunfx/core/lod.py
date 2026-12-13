@@ -106,8 +106,8 @@ class PointLOD:
             raise ValueError("max_error_px must be above 0")
         px_per_unit = height_px / (2.0 * math.tan(fov_y / 2.0))
         box = getattr(self, "_box64", None)
-        if box is None or box[0].shape[0] != self.k:
-            box = self._box64 = (np.asarray(self.lo, np.float64), np.asarray(self.hi, np.float64))
+        if box is None or box[2] is not self.lo or box[3] is not self.hi:
+            box = self._box64 = (np.asarray(self.lo, np.float64), np.asarray(self.hi, np.float64), self.lo, self.hi)
         lvl, tau = native.lod_select(self.max_error, self.nodes, box[0], box[1], eye, px_per_unit, max_error_px,
                                      budget, visible)
         return Selection(self, lvl, tau)
@@ -265,6 +265,15 @@ def _majority(
         return np.zeros(m, dtype=np.int64)
     lo = int(v.min())
     k = int(v.max()) - lo + 1
+    if m * k >= 1 << 62:  # (owner, value) won't pack into one int64: rows of pairs
+        keys, inv = np.unique(np.stack([owner, v], axis=1), axis=0, return_inverse=True)
+        node, val, inv = keys[:, 0], keys[:, 1], inv.ravel()
+        tot = np.bincount(inv, weights=weight, minlength=len(keys))
+        order = np.lexsort((val, -tot, node))
+        best = order[np.r_[True, np.diff(node[order]) != 0]]
+        out = np.zeros(m, dtype=np.int64)
+        out[node[best]] = val[best]
+        return out
     if m * k <= max(4 * len(v), 1 << 16):  # few distinct values (materials, shells): a dense table per node
         tot = np.bincount(owner * k + (v - lo), weights=weight, minlength=m * k).reshape(m, k)
         return tot.argmax(axis=1) + lo  # argmax takes the first of equals: the smallest value

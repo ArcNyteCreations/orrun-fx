@@ -253,8 +253,8 @@ class _Writer:
             self._f(f"L{lev}.R.f32").write(np.ascontiguousarray(lv.R, "<f4").tobytes())
             for name, kind in self.kinds.items():
                 v = np.asarray(la[name])
-                if kind == "u8":
-                    v = np.clip(v, 0, 255)
+                if kind in _INT_RANGE and len(v) and (v.min() < _INT_RANGE[kind][0] or v.max() > _INT_RANGE[kind][1]):
+                    raise ValueError(f"{name} must be in {_INT_RANGE[kind]} to be stored as {kind}")
                 self._f(f"L{lev}.{name}.{kind}").write(np.ascontiguousarray(v, _DTYPES[kind]).tobytes())
             if lev:
                 first = np.arange(len(lv), dtype=np.int64) if lv.first is None else lv.first
@@ -323,6 +323,7 @@ def _check_attrs(attrs: dict | None, n: int) -> dict:
 
 _DTYPES = {"f16": "<f2", "f32": "<f4", "i32": "<i4", "u8": "|u1"}
 _SUFFIX = {v: k for k, v in _DTYPES.items()}
+_INT_RANGE = {"i32": (-(1 << 31), (1 << 31) - 1), "u8": (0, 255)}
 HALF_ATTRS = {"Cd", "Alpha", "N"}  # colours and directions: float16 is plenty for drawing
 
 
@@ -460,7 +461,10 @@ def save(lod: PointLOD, folder: str | Path) -> Path:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for f in sorted(Path(src).iterdir(), key=lambda p: p.name == "meta.json"):  # meta.json last
-        shutil.copyfile(f, folder / f.name)
+        if f.is_dir():  # a splat stream's hair/
+            shutil.copytree(f, folder / f.name, dirs_exist_ok=True)
+        else:
+            shutil.copyfile(f, folder / f.name)
     return folder
 
 
@@ -931,24 +935,26 @@ def _split_hair(kind, n: int) -> tuple[np.ndarray, np.ndarray]:
     """(surface rows, hair rows) of a per-splat kind, rising, read span by span (spilled when big)."""
     from .lod import HAIR_KIND
 
-    sp = rows.spans(n)
-    nh = np.zeros(len(sp), np.int64)
-    index = {a: i for i, (a, _) in enumerate(sp)}
+    nh: dict[int, tuple[int, int]] = {}  # span start -> (span end, hair in it): the spans rows.run really used
 
     def count(a: int, b: int) -> None:
-        nh[index[a]] = int((np.asarray(kind[a:b]) == HAIR_KIND).sum())
+        nh[a] = (b, int((np.asarray(kind[a:b]) == HAIR_KIND).sum()))
 
     rows.run(count, n)
-    th = np.concatenate([[0], np.cumsum(nh)])
-    ts = np.concatenate([[0], np.cumsum([b - a for a, b in sp] - nh)])
-    surf, hair = spill.empty(int(ts[-1]), np.int64), spill.empty(int(th[-1]), np.int64)
+    off: dict[int, tuple[int, int]] = {}  # span start -> (first hair slot, first surface slot)
+    th = ts = 0
+    for a in sorted(nh):
+        off[a] = (th, ts)
+        b, h = nh[a]
+        th, ts = th + h, ts + (b - a - h)
+    surf, hair = spill.empty(ts, np.int64), spill.empty(th, np.int64)
 
     def fill(a: int, b: int) -> None:
-        i = index[a]
         h = np.asarray(kind[a:b]) == HAIR_KIND
         r = np.arange(a, b, dtype=np.int64)
-        hair[th[i]:th[i + 1]] = r[h]
-        surf[ts[i]:ts[i + 1]] = r[~h]
+        x, y = off[a]
+        hair[x:x + int(h.sum())] = r[h]
+        surf[y:y + int((~h).sum())] = r[~h]
 
     rows.run(fill, n)
     return surf, hair
@@ -980,19 +986,22 @@ def build_splats(points, scale, rot, color, opacity, material=None, shell=None, 
     scratch = folder is None
     folder = Path(folder) if folder is not None else _scratch_folder()
     folder.mkdir(parents=True, exist_ok=True)
-    surf, hair = (None, None) if kind is None else _split_hair(kind, n)
-    parts = [(folder, surf)] + ([(folder / HAIR_FOLDER, hair)] if hair is not None and len(hair) else [])
     try:
+        surf, hair = (None, None) if kind is None else _split_hair(kind, n)
+        parts = [(folder, surf)] + ([(folder / HAIR_FOLDER, hair)] if hair is not None and len(hair) else [])
+        # bucket both parts first, so progress knows the total
+        groups = [group(_rows_of(points, ids), per_bucket) if ids is None or len(ids) else None for _, ids in parts]
+        total = sum(len(g[1]) - 1 for g in groups if g is not None)
         # hair first, so the root meta.json (the commit of the whole stream) is the last file written
-        done = [0]
-        for sub, ids in reversed(parts):
+        done = [0, total]
+        for (sub, ids), grp in reversed(list(zip(parts, groups, strict=True))):
             sub.mkdir(parents=True, exist_ok=True)
             extra = {"kind": SPLAT_KIND, "hair": HAIR_FOLDER if sub == folder and len(parts) > 1 else None}
             m = n if ids is None else len(ids)
             w = _Writer(sub, m, widths, SPLAT_FILES, extra)
             try:
                 if m:
-                    _fill_splats(w, src, points, ids, per_bucket, chunk, progress, cancel, done)
+                    _fill_splats(w, src, points, ids, grp, chunk, progress, cancel, done)
             except BaseException:
                 w.abort()
                 raise
@@ -1013,10 +1022,10 @@ def build_splats(points, scale, rot, color, opacity, material=None, shell=None, 
     return out
 
 
-def _fill_splats(w: _Writer, src: dict, points, ids, per_bucket: int, chunk: int, progress, cancel, done) -> None:
+def _fill_splats(w: _Writer, src: dict, points, ids, grp, chunk: int, progress, cancel, done) -> None:
     from .lod import splat_levels, splat_radius
 
-    idx, starts, _ = group(_rows_of(points, ids), per_bucket)
+    idx, starts, _ = grp
     nb = len(starts) - 1
     if cancel is not None and cancel.is_set():
         raise Cancelled("streamed splat LOD build cancelled")
@@ -1050,7 +1059,7 @@ def _fill_splats(w: _Writer, src: dict, points, ids, per_bucket: int, chunk: int
                 w.add(*futs.pop(j).result())
                 done[0] += 1
                 if progress is not None:
-                    progress(done[0], None)
+                    progress(done[0], done[1])
         finally:
             for f in futs.values():
                 f.cancel()

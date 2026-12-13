@@ -190,7 +190,7 @@ def bucket_levels(C: np.ndarray, P, box, chunk: int):
     codes = native.morton_codes(PU.astype(np.float32), lo3.astype(np.float32), (lo3 + side).astype(np.float32))
     so = np.argsort(codes, kind="stable")
     sc = codes[so]
-    if native.available():
+    if native.has("mesh_levels"):
         more, err = native.mesh_levels(sc, so, inv, PU, chunk, DEPTH)
         return order, levels + more, err, lo, hi, starts
     more, err = _levels_np(sc, so, inv, PU, chunk_id, starts, k, m)

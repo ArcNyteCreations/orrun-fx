@@ -10,7 +10,7 @@
 //!   drop collapsed triangles, one copy per chunk, mean corners, the error per chunk).
 //! - `unique_pairs`: each (a, b) pair once as (min, max), sorted (the viewport's edge list).
 //!
-//! Every float is summed and compared in the twin's order, so both give the same bits (tests/core/test_native.py).
+//! Every float is summed and compared in the twin's order, so both give the same bits (tests/core/test_native_lod.py).
 
 use numpy::ndarray::{Array1, Array2, Array3};
 use numpy::{

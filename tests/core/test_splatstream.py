@@ -122,3 +122,21 @@ def test_bad_rows_are_refused():
         stream.build_splats(p, s[:50], q, c, a)
     with pytest.raises(ValueError):
         stream.build_splats(p[:0], s[:0], q[:0], c[:0], a[:0])
+
+
+def test_hair_split_between_one_and_two_spans_and_save(tmp_path):
+    """300k splats run as one job but are two row spans: the hair split must use the job's own spans."""
+    data = splats(300_000, seed=5, hair_every=4)
+    seen = []
+    got = stream.build_splats(*data, chunk=65536, folder=tmp_path / "s", progress=lambda d, t: seen.append((d, t)))
+    assert len(got.hair.order) == 75_000 and len(got.surface.order) == 225_000
+    assert seen and all(isinstance(t, int) for _, t in seen) and seen[-1][0] == seen[-1][1]
+    stream.save(got.surface, tmp_path / "copy")
+    again = stream.open_splats(tmp_path / "copy")
+    assert again.hair is not None and len(again.hair.order) == 75_000
+
+
+def test_ids_out_of_storage_range_are_refused(tmp_path):
+    p, s, q, c, a, mat, _, kind = splats(2000)
+    with pytest.raises(ValueError, match="shell"):
+        stream.build_splats(p, s, q, c, a, mat, np.full(2000, 300), kind, folder=tmp_path / "a")

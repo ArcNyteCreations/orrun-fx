@@ -93,7 +93,7 @@ def test_mesh_levels_same_bits_as_twin(chunk, monkeypatch):
     P = np.asarray(geo.P, np.float32)
     box = (P.min(0).astype(np.float64), P.max(0).astype(np.float64))
     a = meshstream.bucket_levels(C, P, box, chunk)
-    monkeypatch.setattr(meshstream.native, "available", lambda: False)
+    monkeypatch.setattr(meshstream.native, "has", lambda name: False)
     b = meshstream.bucket_levels(C, P, box, chunk)
     assert np.array_equal(a[0], b[0]) and np.array_equal(a[2], b[2])
     assert len(a[1]) == len(b[1]) > 2

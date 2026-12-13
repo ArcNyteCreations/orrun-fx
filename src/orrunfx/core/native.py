@@ -280,12 +280,17 @@ def lod_cluster(points, radius, first, use_native: bool | None = None):
 
 
 # -- LOD selection and mesh levels (docs/NATIVE_CORE.md "Streamed results") ------------------------------
+def has(name: str) -> bool:
+    """True when the compiled core is in use and has kernel ``name`` (an older wheel may lack new ones)."""
+    return _core is not None and hasattr(_core, name)
+
+
 def lod_select(max_error, nodes, lo, hi, eye, ppu: float, max_error_px: float, budget: int | None = None,
                visible=None, use_native: bool | None = None) -> tuple[np.ndarray, float]:
     """(level per chunk, error bound used): ``PointLOD.select``'s choice for one view. ``max_error``/``nodes``
     (levels, k), ``lo``/``hi`` (k, 3) float64 chunk boxes, ``ppu`` pixels per unit at distance 1. Level -1 =
     not drawn (``visible`` False). Over ``budget`` nodes, the bound rises (binary search) until it fits."""
-    if (available() if use_native is None else use_native):
+    if (has("lod_select") if use_native is None else use_native):
         vis = None if visible is None else np.ascontiguousarray(visible, dtype=bool)
         lvl, tau = _core.lod_select(np.ascontiguousarray(max_error, np.float64), np.ascontiguousarray(nodes, np.int64),
                                     np.ascontiguousarray(lo, np.float64), np.ascontiguousarray(hi, np.float64),
@@ -341,7 +346,7 @@ def unique_pairs(a, b, use_native: bool | None = None) -> np.ndarray:
     b = np.ascontiguousarray(b, dtype=np.int64).ravel()
     if len(a) != len(b):
         raise ValueError("a and b need the same length")
-    if (available() if use_native is None else use_native):
+    if (has("unique_pairs") if use_native is None else use_native):
         return _core.unique_pairs(a, b)
     return np.unique(np.sort(np.stack([a, b], axis=1), axis=1), axis=0).reshape(-1, 2)
 
