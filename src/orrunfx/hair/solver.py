@@ -639,7 +639,8 @@ class FibreSolver:
         self._world = world
         field = self.air_field
         for _ in range(p.substeps):
-            sleep_on = p.sleep and self.heat is None
+            sleep_on = (p.sleep and self.heat is None
+                        and getattr(self, "wet", None) is None)
             body_moved = int(b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
                                                 or not np.array_equal(self.body_rot, self._body_old[1])))
             if field is not None:
