@@ -18,6 +18,7 @@ use rayon::prelude::*;
 
 mod cache;
 mod chunks;
+mod concat;
 mod splats;
 
 /// Below this many points a parallel loop costs more than it saves.
@@ -303,6 +304,8 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(splats::unpack_splats, m)?)?;
     m.add_function(wrap_pyfunction!(splats::quantize_chunks, m)?)?;
     m.add_function(wrap_pyfunction!(splats::dequantize_chunks, m)?)?;
+    m.add_function(wrap_pyfunction!(concat::concat_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())

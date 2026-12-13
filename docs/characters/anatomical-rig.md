@@ -619,6 +619,34 @@ Open: in-between frames blend Euler angles and can leave the limits (blend in DO
 as a versioned change since it alters playback); scale/mirror-paste keys, per-control rows, muscle
 channels, settle-after-release, playblast, posed-skin onion ghosts, blend slider and cross-body poses.
 
+**Built in A7 part 2** (PR 261): in-betweens blend in degree-of-freedom space and are projected inside the
+limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23 ms CPU).
+
+**Built in A7 part 3** (splatchar/rig/control.py, core/liveflesh.py, app/dope_sheet.py, app/rig_lens.py):
+
+- True mirror for any skeleton: `control.mirror_map` finds the midplane from the left/right joints
+  (`.L/.R`, `l_/r_`, `_l/_r`, `Left/Right`) and, for each degree of freedom, its partner and sign by turning
+  it 20 degrees and matching the reflected turn. Biped, quadruped, centaur exact (0 error); Z-Anatomy human
+  2e-6 (MHR is not quite symmetric). `control.mirror(lim, q, "flip" | "left" | "right")`. Mirror (left onto
+  right) and a new Flip (swap sides; a spine lean or twist turns the other way) in the Pose section.
+- Keys: `char_rig_copy_key(..., mirror=True)` pastes a key mirrored (Dope Sheet menu "Paste mirrored at the
+  playhead"); `char_rig_move_keys`, `char_rig_scale_keys` (around a pivot, rounded to whole frames with `fps`) and `char_rig_delete_keys`, each
+  one undo step. Dope Sheet: Shift+click selects several keys, drag moves them, Alt+drag stretches their
+  timing around the playhead, Delete removes them, "Select all keys" in the menu.
+- Pose library: `char_rig_apply_pose(..., amount=, source=)`: a Blend slider (0-100 %) blends in DOF space
+  from the frame's pose toward the library pose; `source` reads another character's library (cross-body:
+  joints of the same name take its angles, the rest keep theirs, result projected inside this body's limits;
+  gate: six random poses from a big quadruped onto a small, long one, 0 violations).
+- Live flesh moved to its own process (`--liveflesh` / `python -m orrunfx.core.liveflesh`, one per app,
+  rebuilt per body, crash-isolated). On a thread it waited for Python's lock at each of about 70 small Warp
+  kernels while the window drew: 45 ms poses took 130-440 ms and a released pose up to 2 s. In its own
+  process: 44 ms per pose on the CPU (biped), released pose settled in 63-77 ms (gate 0.5 s). It runs on the scene's
+  device (`ORRUNFX_DEVICE`, else the GPU).
+
+Still open: per-control rows, muscle channels, playblast, posed-skin onion ghosts. In this container the
+viewport's software OpenGL takes about 0.4 s to draw the posed body, so the 16 ms drag gate can only be
+measured on a real GPU.
+
 Gate A7:
 
 | Check | Threshold |

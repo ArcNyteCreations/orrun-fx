@@ -829,7 +829,7 @@ def a_pose(r, w):
     g = next((g for g in w.viewport.handles if getattr(g, "rig", False)), None)
     if g is None:
         return
-    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "cancel"])
+    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -841,27 +841,37 @@ def a_pose(r, w):
     elif op == "cancel":
         w._cancel_handle(g)
     else:
-        {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror}[op]()
+        {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror, "flip": w.rig.flip}[op]()
 
 
 def a_dope(r, w):
-    """Animate a character (A7): Dope Sheet key moves, copies and deletes, onion skins, live flesh, the pose
-    library."""
+    """Animate a character (A7): Dope Sheet key moves, copies, mirrored pastes and deletes, several keys moved,
+    stretched and deleted at once, onion skins, live flesh, the pose library (blended, and other bodies')."""
     chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
     if not chars:
         return
     w.selected = w.viewport.selected = r.choice(chars)
     w._fill_props()
     d = w.dope
-    op = r.choice(["move", "copy", "delete", "seek", "onion", "flesh", "save", "apply", "remove"])
-    if op in ("move", "copy", "delete") and d.keys:
+    op = r.choice(["move", "copy", "mirror", "delete", "many", "seek", "onion", "flesh", "save", "apply", "remove"])
+    if op in ("move", "copy", "mirror", "delete") and d.keys:
         k = r.choice(d.keys)
-        d.selected = k["time"]
+        d.selected, d.extra = k["time"], []
         if op == "delete":
             d.delete_selected()
         else:
             w.slider.setValue(r.randint(0, w.slider.maximum()))
-            d.to_playhead(k, copy=op == "copy")
+            d.to_playhead(k, copy=op != "move", mirror=op == "mirror")
+    elif op == "many" and d.keys:
+        d.select_all()
+        times = d.selection()
+        if r.random() < 0.2:
+            d.delete_selected()
+        elif r.random() < 0.5:
+            w._graph_edit("char_rig_move_keys", name=d.name, times=times, by=r.choice([-1, 1]) * r.randint(1, 12) / d.fps)
+        else:
+            w._graph_edit("char_rig_scale_keys", name=d.name, times=times, factor=r.uniform(0.3, 2.5),
+                          pivot=w.slider.value() / d.fps)
     elif op == "seek":
         d.on_seek(r.randint(0, w.slider.maximum()))
     elif op == "onion":
@@ -872,8 +882,11 @@ def a_dope(r, w):
         names = w.rig.poses()  # (a package in the repo's test data never gets a library file)
         if op == "save":
             w.rig.save_pose(r.choice(["a", "b", "reach"]))
+        elif op == "apply" and (names or w.rig.other_poses()):
+            label, source = r.choice([(n, None) for n in names] + w.rig.other_poses())
+            w.rig.apply_pose(label, r.choice([1.0, r.random()]), source)
         elif names:
-            (w.rig.apply_pose if op == "apply" else w.rig.delete_pose)(r.choice(names))
+            w.rig.delete_pose(r.choice(names))
 
 
 def a_metal_sheet(r, w):

@@ -14,6 +14,9 @@ results as the serial walk in ``nodegraph._Run``, but:
   ``timings`` holds seconds per node, for ``profile_graph`` and the ``orrunfx-graph`` command.
 * **Memory for huge graphs.** ``retain="targets"`` frees a node's value once everything that reads it has
   cooked, so a long chain over billions of points holds a few values at a time, not one per node.
+* **Results that outlive the process.** With ``disk=`` (a ``nodecache.NodeCache``), a node the memory cache
+  misses is looked up on disk before it is planned to cook, and slow pure geometry nodes are written there
+  after they cook, so a restart, another process or ``orrunfx-graph`` reuses them (core/nodecache.py).
 
 Only node types known to be thread safe run on the pool (``PARALLEL_MODULES``, or ``parallel_safe``); others
 run on the calling thread, one at a time, in a safe order. Nothing here imports Qt or Warp.
@@ -31,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from . import nodegraph as G
+from .nodecache import NodeCache, fully_keyed, goes_to_disk
 
 # modules whose node cooks are pure numpy / Rust work on their own copies: safe to run side by side
 PARALLEL_MODULES = {"orrunfx.core.geo_nodes"}
@@ -85,7 +89,8 @@ class Evaluator:
 
     def __init__(self, graph: G.Graph, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
                  workers: int | None = None, retain: str = "all", cancel: threading.Event | None = None,
-                 on_node: Callable[[str, float, bool], None] | None = None, res: G.Cooked | None = None):
+                 on_node: Callable[[str, float, bool], None] | None = None, res: G.Cooked | None = None,
+                 disk: NodeCache | None = None):
         if retain not in ("all", "targets"):
             raise ValueError("retain must be 'all' or 'targets'")
         self.g = graph
@@ -100,6 +105,10 @@ class Evaluator:
         self.wall = 0.0
         self.plan: list[str] = []
         self._ups_memo: dict[str, list[str]] = {}
+        self.disk = disk
+        self._keyed: dict[str, bool] = {}
+        self.from_disk: list[str] = []  # nodes this pass read from the disk cache (they count as reused)
+        self.to_disk: list[str] = []  # nodes queued for writing to it
 
     # -- planning --------------------------------------------------------------------------------
     @property
@@ -131,8 +140,11 @@ class Evaluator:
                 if x not in seen:
                     seen.add(x)
                     todo.append(x)
+        keyed = self._keyed
         for k in G._topo(list(targets), ups):
             self.run_.key(k)
+            # the key says all about the result only when every node upstream is fully keyed (no asset or plugin)
+            keyed[k] = fully_keyed(self.g.type_of(k)) and all(keyed.get(u, False) for u in ups[k])
 
     def _make_plan(self, targets: list[str]) -> list[str]:
         """The nodes this pass touches, in the serial walk's order: depth first from each target, inputs before
@@ -152,11 +164,25 @@ class Evaluator:
                     continue
                 state[k] = 1
                 stack.append((k, True))
-                if self.keys[k] in self.cache:
+                if self.keys[k] in self.cache or self._load(k):
                     continue
                 # push in reverse so the first input is visited first, as in the serial walk
                 stack += [(u, False) for u in reversed(self._ups(k)) if u not in state]
         return plan
+
+    def _disk_ok(self, k: str) -> bool:
+        return self.disk is not None and self._keyed.get(k, False) and goes_to_disk(self.g.type_of(k))
+
+    def _load(self, k: str) -> bool:
+        """Fill the memory cache from the disk cache for node ``k`` if it is there."""
+        if not self._disk_ok(k) or not self.disk.has(self.keys[k]):
+            return False
+        out = self.disk.get(self.keys[k])
+        if out is None:
+            return False
+        self.cache[self.keys[k]] = out
+        self.from_disk.append(k)
+        return True
 
     # -- running ---------------------------------------------------------------------------------
     def run(self, targets: Iterable[str]) -> dict[str, dict]:
@@ -216,6 +242,8 @@ class Evaluator:
             timings[k] = sec
             if ok:
                 values[k] = out
+                if self._disk_ok(k) and self.disk.put(self.keys[k], out, sec, slot=f"{k}@{self.run_.frame}"):
+                    self.to_disk.append(k)
                 if self.on_node is not None:
                     self.on_node(k, sec, False)
                 finish(k)
@@ -283,6 +311,7 @@ class Evaluator:
         reused = set(self.res.reused)
         return {"wall_s": self.wall, "busy_s": busy, "critical_path_s": max(crit.values(), default=0.0),
                 "workers": self.workers, "cooked": len(self.res.cooked), "reused": len(self.res.reused),
+                "from_disk": len(self.from_disk),
                 "nodes": sorted(({"node": k, "type": self.g.type_of(k).name, "s": round(s, 6),
                                   "reused": k in reused} for k, s in self.timings.items()),
                                 key=lambda d: -d["s"])}

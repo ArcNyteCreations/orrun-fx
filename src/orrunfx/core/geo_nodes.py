@@ -13,7 +13,7 @@ import math
 import numpy as np
 
 from ..scene.scene import RigidBox
-from . import native
+from . import native, rows
 from . import params as P
 from .geometry import CLASSES, Geometry, GeometryError, pattern_mask
 from .nodegraph import Bundle, GraphError, Socket, node
@@ -205,7 +205,7 @@ def _attribute_create(ctx, inputs, p):
         a[...] = value
     else:
         mask = g.select(cls, p["group"])
-        a[mask] = value
+        rows.fill(a, mask, value)
         if not existed and typ == "float" and name in ("pscale", "density") and not mask.all():
             a[~mask] = 1.0 if name == "pscale" else 1000.0  # sensible values outside the group
     return {"geometry": g}
@@ -228,18 +228,30 @@ def _attribute_randomize(ctx, inputs, p):
     mask = g.select(cls, p["group"])
     idx = np.nonzero(mask)[0]
     lo, hi = np.asarray(p["min"])[:size], np.asarray(p["max"])[:size]
-    u = _hash_uniform(idx, p["seed"], size)
     a = g.add_attrib(cls, name, "float", size) if not g.has_attrib(cls, name) else g.attrib(cls, name)
     info = next(i for i in g.attrib_info(cls) if i.name == name)
     if (info.type, info.size) != ("float", size):
         raise GraphError(f"node {ctx.node_id!r}: {name!r} is {info.type}[{info.size}], not {p['type']}")
-    vals = lo + u * (hi - lo)
-    a[idx if len(idx) < len(mask) else slice(None)] = vals[:, 0] if size == 1 else vals
+    full = len(idx) == len(mask)
+
+    def part(s: int, e: int) -> None:  # span by span across threads (core/rows.py); same numbers as one piece
+        vals = lo + _hash_rows(idx[s:e], p["seed"], size) * (hi - lo)
+        a[slice(s, e) if full else idx[s:e]] = vals[:, 0] if size == 1 else vals
+
+    rows.run(part, len(idx))
     return {"geometry": g}
 
 
 def _hash_uniform(idx: np.ndarray, seed: int, size: int) -> np.ndarray:
-    """Uniform [0, 1) numbers keyed by (seed, element number, component): stable and machine independent."""
+    """Uniform [0, 1) numbers keyed by (seed, element number, component): stable and machine independent.
+    Huge inputs are hashed span by span across threads (core/rows.py)."""
+    idx = np.asarray(idx)
+    out = np.empty((len(idx), size))
+    rows.run(lambda s, e: out.__setitem__(slice(s, e), _hash_rows(idx[s:e], seed, size)), len(idx))
+    return out
+
+
+def _hash_rows(idx: np.ndarray, seed: int, size: int) -> np.ndarray:
     with np.errstate(over="ignore"):  # wrapping uint64 arithmetic is the point (splitmix64)
         x = (idx.astype(np.uint64)[:, None] * np.uint64(size) + np.arange(size, dtype=np.uint64)[None, :])
         x = x ^ np.uint64((int(seed) * 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF)
@@ -356,12 +368,25 @@ def _group_create(ctx, inputs, p):
     if mode == "all":
         m = np.ones(n, dtype=bool)
     elif mode == "bounding box":
-        pts = _element_positions(g, cls)
-        m = np.all((pts >= np.asarray(p["lo"])) & (pts <= np.asarray(p["hi"])), axis=1)
+        lo, hi = np.asarray(p["lo"]), np.asarray(p["hi"])
+        if cls == "prim":
+            pts = _element_positions(g, cls)
+            m = np.all((pts >= lo) & (pts <= hi), axis=1)
+        else:  # points and vertices span by span across threads (core/rows.py): small temporaries
+            P, vp = g.P, (g.vertex_point if cls == "vertex" else None)
+            m = np.empty(n, dtype=bool)
+
+            def part(s: int, e: int) -> None:
+                q = P[s:e] if vp is None else P[vp[s:e]]
+                m[s:e] = np.all((q >= lo) & (q <= hi), axis=1)
+
+            rows.run(part, n)
     elif mode == "numbers":
         m = pattern_mask(p["numbers"], n)
     elif mode == "random":
-        m = _hash_uniform(np.arange(n), p["seed"], 1)[:, 0] < p["fraction"]
+        m = np.empty(n, dtype=bool)
+        rows.run(lambda s, e: m.__setitem__(slice(s, e), _hash_rows(np.arange(s, e), p["seed"], 1)[:, 0]
+                                            < p["fraction"]), n)
     else:
         a = g.attrib(cls, p["attribute"])
         if a.dtype == object:

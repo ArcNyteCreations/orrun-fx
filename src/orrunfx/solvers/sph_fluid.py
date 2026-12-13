@@ -694,14 +694,18 @@ class SPHFluidSolver:
                         half += w if l > 0 else 0.0
         self.deficit = half / s
 
-    e = property(lambda self: self._e[: self.n])
+    e = property(lambda self: self._live(self._e))
 
     # the live particles: views of the first n entries (n grows as emitted liquid is born)
-    x = property(lambda self: self._x[: self.n])
-    v = property(lambda self: self._v[: self.n])
-    a = property(lambda self: self._a[: self.n])
-    rho = property(lambda self: self._rho[: self.n])
-    p = property(lambda self: self._p[: self.n])
+    def _live(self, buf: wp.array) -> wp.array:
+        # Warp refuses an empty slice (0:0): no live particles is an empty array of the same type
+        return buf[: self.n] if self.n else wp.empty(0, dtype=buf.dtype, device=self.device)
+
+    x = property(lambda self: self._live(self._x))
+    v = property(lambda self: self._live(self._v))
+    a = property(lambda self: self._live(self._a))
+    rho = property(lambda self: self._live(self._rho))
+    p = property(lambda self: self._live(self._p))
 
     def _lattice_kernel_sum(self) -> float:
         s, k = 0.0, int(math.ceil(self.h / self.spacing))
@@ -885,7 +889,7 @@ class SPHFluidSolver:
                       device=d)
             wp.copy(self._e, self._e2, count=self.n)
         wp.launch(k_integrate, self.n, [self.x, self.v, self.a, dt, self.vmax, self.lo, self.hi, self.radius, self.e,
-                                        self.pin, self._held[: self.n]], device=d)
+                                        self.pin, self._live(self._held)], device=d)
         for src, cols in self._colliders.items():
             f, t, k = self._reactions[src]
             bvh, use = self._collider_bvh(src, cols)
@@ -908,7 +912,7 @@ class SPHFluidSolver:
         for m in self._meshes.values():
             wp.launch(k_mesh_collide, self.n, [self.x, self.v, m.mesh.id, self.radius, m.friction], device=d)
         if self.heat and (self._colliders or self._meshes):
-            wp.launch(k_hold, self.n, [self.x, self.v, self.e, self.pin, self._held[: self.n]], device=d)
+            wp.launch(k_hold, self.n, [self.x, self.v, self.e, self.pin, self._live(self._held)], device=d)
 
     def _collider_bvh(self, src: str, cols: BoxColliders) -> tuple[int, int]:
         """A BVH over the colliders' bounds, refit every substep, so each particle visits only the colliders it

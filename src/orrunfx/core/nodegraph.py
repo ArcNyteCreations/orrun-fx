@@ -1158,15 +1158,16 @@ class Graph:
 
     # -- cooking ---------------------------------------------------------------------------------
     def cook(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
-             workers: int | None = None) -> Cooked:
+             workers: int | None = None, disk=None) -> Cooked:
         """Cook the Output node at ``frame`` and assemble the scene. ``cache`` (key -> outputs) is reused and
         pruned. Simulations start from the scene cooked at their start frame. Independent branches cook in
-        parallel (``workers``, default ``ORRUNFX_GRAPH_WORKERS`` or up to 8; core/evaluator.py)."""
+        parallel (``workers``, default ``ORRUNFX_GRAPH_WORKERS`` or up to 8; core/evaluator.py). ``disk``, a
+        ``nodecache.NodeCache``, keeps slow geometry nodes' results across restarts (core/nodecache.py)."""
         from .evaluator import Evaluator
 
         cache = cache if cache is not None else {}
         res = Cooked()
-        ev = Evaluator(self, cache, frame, fps, workers=workers, res=res)
+        ev = Evaluator(self, cache, frame, fps, workers=workers, res=res, disk=disk)
         outputs = self.of_type("output")
         if outputs:
             self._assemble(ev.run(outputs[:1])[outputs[0]]["solvers"], res)
@@ -1178,13 +1179,13 @@ class Graph:
         return res
 
     def evaluate(self, node_id: str, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
-                 workers: int | None = None) -> dict:
+                 workers: int | None = None, disk=None) -> dict:
         """Cook one node (and what feeds it) whether or not it reaches the Output: ``{output name: value}``.
         For inspecting any node (the spreadsheet, the viewport's display flag). ``cache`` is added to, not pruned."""
         from .evaluator import Evaluator
 
         self._node(node_id)
-        ev = Evaluator(self, cache, frame, fps, workers=workers)
+        ev = Evaluator(self, cache, frame, fps, workers=workers, disk=disk)
         out = ev.run([node_id])[node_id]
         ev.store()
         return out

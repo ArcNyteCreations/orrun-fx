@@ -149,4 +149,9 @@ def _private_asset_library(tmp_path_factory):
     library in the real home folder of the machine running the tests (the PC runners use Tora's)."""
     if not os.environ.get("ORRUNFX_ASSET_DIR"):
         os.environ["ORRUNFX_ASSET_DIR"] = str(tmp_path_factory.mktemp("asset-library"))
+    # the disk node cache: never the real user cache folder, and off unless a run asks for it
+    # (ORRUNFX_NODE_CACHE=1 runs the whole suite through it), so cooked/reused stay as each test expects
+    if not os.environ.get("ORRUNFX_NODE_CACHE_DIR"):
+        os.environ["ORRUNFX_NODE_CACHE_DIR"] = str(tmp_path_factory.mktemp("node-cache"))
+    os.environ.setdefault("ORRUNFX_NODE_CACHE", "0")
     yield
