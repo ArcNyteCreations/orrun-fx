@@ -1796,10 +1796,14 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             self._write_autosave()
 
     def _write_autosave(self) -> None:
+        from .. import __version__
+        from ..scene import fileformat
         from ..scene.scene import atomic_write_text
 
+        # the scene carries its format header like a saved file, so recovering it never re-runs migrations
+        # meant for older files (a headerless scene reads as format 0)
         doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.sim.frame if self.sim else 0,
-               "scene": self.scene.to_dict()}
+               "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
         try:
             atomic_write_text(self.autosave_path, json.dumps(doc, separators=(",", ":"), allow_nan=False))
         except OSError:
