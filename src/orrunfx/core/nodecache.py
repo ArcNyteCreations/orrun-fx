@@ -43,6 +43,7 @@ import struct
 import sys
 import threading
 import time
+import weakref
 import zlib
 from pathlib import Path
 
@@ -57,12 +58,21 @@ SUFFIX = ".onc"
 DEFAULT_BUDGET_GB = 20.0
 _DISK_TYPES: set[str] = {"field_to_mesh"}
 _DISK_MODULES = {"orrunfx.core.geo_nodes"}
+# node types whose cook reads only parameters and inputs, so their content key says all about their result;
+# a node goes to disk only when every node upstream of it is one of these (an asset's definition or a plugin's
+# code is not in the key, so a node fed by one is kept in memory only)
+_KEYED_MODULES = {"orrunfx.core.geo_nodes", "orrunfx.core.field_nodes", "orrunfx.core.nodegraph"}
 
 
 def disk_cacheable(type_name: str) -> None:
     """Let this node type's geometry go to the disk cache: its cook must depend only on its parameters and
     inputs (no files, clocks, global random state or scene objects read on the side)."""
     _DISK_TYPES.add(type_name)
+
+
+def fully_keyed(t) -> bool:
+    """A node type whose result depends only on its content key (parameters and inputs' keys)."""
+    return t.name in _DISK_TYPES or getattr(t.cook, "__module__", None) in _KEYED_MODULES
 
 
 def goes_to_disk(t) -> bool:
@@ -304,6 +314,8 @@ class NodeCache:
         self._wake = threading.Condition(self._lock)
         self._background = background
         self.settle = max(0.0, float(settle_seconds))
+        self.rescan_seconds = 10.0
+        self._scanned = 0.0
         self._writer: threading.Thread | None = None
         self._scan()
 
@@ -317,20 +329,33 @@ class NodeCache:
             self._error(e)
             return
         now = time.time()
-        for sub in os.scandir(self.root):
-            if not sub.is_dir():
+        found: dict[str, list] = {}
+        try:
+            subs = [d.path for d in os.scandir(self.root) if d.is_dir()]
+        except OSError as e:
+            self._error(e)
+            subs = []
+        for sub in subs:
+            try:
+                entries = list(os.scandir(sub))
+            except OSError:  # one unreadable folder: skip it, keep the rest
                 continue
-            for e in os.scandir(sub.path):
+            for e in entries:
                 try:
-                    st = e.stat()
                     if e.name.endswith(".tmp"):
-                        if now - st.st_mtime > 60:
+                        if now - e.stat().st_mtime > 60:
                             os.unlink(e.path)
                     elif e.name.endswith(SUFFIX):
-                        self._index[e.name[:-len(SUFFIX)]] = [st.st_size, st.st_mtime]
-                        self._bytes += st.st_size
+                        st = e.stat()
+                        found[e.name[:-len(SUFFIX)]] = [st.st_size, st.st_mtime]
                 except OSError:
                     continue
+        with self._lock:
+            for stem, v in found.items():
+                if stem not in self._index:
+                    self._index[stem] = v
+                    self._bytes += v[0]
+            self._scanned = time.monotonic()
 
     def stem(self, key: str) -> str:
         return hashlib.sha1(f"{self.salt}|{key}".encode()).hexdigest()
@@ -344,11 +369,18 @@ class NodeCache:
 
     # -- reading -------------------------------------------------------------------------------------------
     def has(self, key: str) -> bool:
+        """Whether a file for ``key`` is known. Files other processes wrote are picked up by a rescan of the
+        folder at most every ``rescan_seconds`` (no file system call per node on the cook path)."""
         stem = self.stem(key)
         with self._lock:
-            if stem in self._index:
-                return True
-        return self._path(stem).exists()  # another process may have written it
+            if stem in self._index or stem in self._pending:
+                return stem in self._index
+            stale = time.monotonic() - self._scanned > self.rescan_seconds
+        if stale:
+            self._scan()
+            with self._lock:
+                return stem in self._index
+        return False
 
     def get(self, key: str) -> dict[str, Geometry] | None:
         """The outputs cooked for ``key``, or None (a damaged file is deleted and counts as a miss)."""
@@ -375,15 +407,15 @@ class NodeCache:
             pass
         with self._lock:
             self.stats["hits"] += 1
-            if stem not in self._index:
+            if stem in self._index:
+                self._index[stem][1] = now
+            else:
                 try:
                     size = path.stat().st_size
+                    self._index[stem] = [size, now]
+                    self._bytes += size
                 except OSError:
-                    size = 0
-                self._index[stem] = [size, now]
-                self._bytes += size
-            else:
-                self._index[stem][1] = now
+                    pass
         return out
 
     # -- writing -------------------------------------------------------------------------------------------
@@ -419,6 +451,7 @@ class NodeCache:
                 if self._writer is None:
                     self._writer = threading.Thread(target=self._run, name="orrunfx-nodecache", daemon=True)
                     self._writer.start()
+                    _live.add(self)
                 self._wake.notify_all()
                 return True
         self._write(stem, outputs, size)
@@ -455,12 +488,12 @@ class NodeCache:
                     self.stats["skipped"] += 1
                     self.last_error = f"not written: {free >> 20} MB free on the cache disk"
                 return
-            path.parent.mkdir(exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)  # the folder may have been deleted meanwhile
             n = write_file(path, outputs)
             with self._lock:
-                if stem not in self._index:
-                    self._bytes += n
+                self._forget(stem)  # another process may have written it first: count it once
                 self._index[stem] = [n, time.time()]
+                self._bytes += n
                 self.stats["writes"] += 1
         except Exception as e:  # noqa: BLE001  (a cache write never fails a cook: the value is just not kept)
             with self._lock:
@@ -514,8 +547,10 @@ class NodeCache:
                     self.stats["evicted"] += 1
 
     def clear(self) -> int:
-        """Delete every file (in use ones are skipped). Returns the number deleted."""
+        """Delete every cache file in the folder, from any process (files in use are skipped). Returns the
+        number deleted."""
         self.flush()
+        self._scan()
         n = 0
         with self._lock:
             stems = list(self._index)
@@ -546,12 +581,14 @@ def shared(root: str | Path | None = None) -> NodeCache | None:
         c = _shared.get(path)
         if c is None:
             c = _shared[path] = NodeCache(path)
-            if len(_shared) == 1:
-                atexit.register(_flush_shared)
         return c
 
 
-def _flush_shared() -> None:
+_live: weakref.WeakSet = weakref.WeakSet()  # caches with a writer thread
+
+
+@atexit.register
+def _flush_at_exit() -> None:
     """At exit: write what is still waiting (a few seconds at most; the rest is cooked again next time)."""
-    for c in list(_shared.values()):
+    for c in list(_live):
         c.flush(timeout=5.0)

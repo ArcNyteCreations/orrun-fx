@@ -34,7 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from . import nodegraph as G
-from .nodecache import NodeCache, goes_to_disk
+from .nodecache import NodeCache, fully_keyed, goes_to_disk
 
 # modules whose node cooks are pure numpy / Rust work on their own copies: safe to run side by side
 PARALLEL_MODULES = {"orrunfx.core.geo_nodes"}
@@ -106,6 +106,7 @@ class Evaluator:
         self.plan: list[str] = []
         self._ups_memo: dict[str, list[str]] = {}
         self.disk = disk
+        self._keyed: dict[str, bool] = {}
         self.from_disk: list[str] = []  # nodes this pass read from the disk cache (they count as reused)
         self.to_disk: list[str] = []  # nodes queued for writing to it
 
@@ -139,8 +140,11 @@ class Evaluator:
                 if x not in seen:
                     seen.add(x)
                     todo.append(x)
+        keyed = self._keyed
         for k in G._topo(list(targets), ups):
             self.run_.key(k)
+            # the key says all about the result only when every node upstream is fully keyed (no asset or plugin)
+            keyed[k] = fully_keyed(self.g.type_of(k)) and all(keyed.get(u, False) for u in ups[k])
 
     def _make_plan(self, targets: list[str]) -> list[str]:
         """The nodes this pass touches, in the serial walk's order: depth first from each target, inputs before
@@ -166,9 +170,12 @@ class Evaluator:
                 stack += [(u, False) for u in reversed(self._ups(k)) if u not in state]
         return plan
 
+    def _disk_ok(self, k: str) -> bool:
+        return self.disk is not None and self._keyed.get(k, False) and goes_to_disk(self.g.type_of(k))
+
     def _load(self, k: str) -> bool:
         """Fill the memory cache from the disk cache for node ``k`` if it is there."""
-        if self.disk is None or not goes_to_disk(self.g.type_of(k)):
+        if not self._disk_ok(k) or not self.disk.has(self.keys[k]):
             return False
         out = self.disk.get(self.keys[k])
         if out is None:
@@ -235,7 +242,7 @@ class Evaluator:
             timings[k] = sec
             if ok:
                 values[k] = out
-                if self.disk is not None and goes_to_disk(self.g.type_of(k)):
+                if self._disk_ok(k):
                     if self.disk.put(self.keys[k], out, sec, slot=f"{k}@{self.run_.frame}"):
                         self.to_disk.append(k)
                 if self.on_node is not None:

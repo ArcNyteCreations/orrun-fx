@@ -59,7 +59,8 @@ command-line run gets them back instead of cooking again.
 - **What goes to disk.** Nodes whose outputs are all geometry and whose type is pure: every node in
   `core/geo_nodes.py`, Field to Mesh, and types added with `nodecache.disk_cacheable(name)` (the cook may read
   only its parameters and inputs). A node is written when its cook took at least 0.05 s
-  (`ORRUNFX_NODE_CACHE_MIN_S`). Objects, fields, solvers and assets stay in memory only.
+  (`ORRUNFX_NODE_CACHE_MIN_S`). Objects, fields, solvers and assets stay in memory only, and so does any node
+  with an asset or a plugin node upstream (their definitions are not in the key, so they could change under it).
 - **Lookup.** The memory cache first; on a miss the evaluator checks disk *while planning*, so a hit also skips
   everything upstream of it. A disk hit counts as reused.
 - **Names.** File name = SHA-1 of the node's content key plus a fingerprint of the code (orrunfx and splatchar
@@ -71,8 +72,11 @@ command-line run gets them back instead of cooking again.
 - **Out of core.** Arrays of 16 MB or more are memory-mapped read-only rather than read: a huge value costs no RAM
   until a node reads it. Values come back copy-on-write, so a node that changes one gets its own copy.
 - **Bounded.** 20 GB by default (`ORRUNFX_NODE_CACHE_GB`); least recently used files are deleted first. Several
-  processes can share the folder.
-- **Background writes.** One writer thread; cooks never wait for the disk.
+  processes can share the folder; files another process wrote are picked up by a rescan (at most every 10 s,
+  so the cook path makes no file system call per node).
+- **Background writes.** One writer thread; cooks never wait for the disk. A value waits 1 s and a newer value
+  of the same node at the same frame replaces it, so dragging a slider writes only where it stops. At exit,
+  waiting values get up to 5 s.
 
 Where: `ORRUNFX_NODE_CACHE_DIR`, else `%LOCALAPPDATA%\orrun-fx\nodes` (Windows), `~/Library/Caches/orrun-fx/nodes`
 (macOS), `$XDG_CACHE_HOME/orrun-fx/nodes` or `~/.cache/orrun-fx/nodes` (Linux). `ORRUNFX_NODE_CACHE=0` turns it

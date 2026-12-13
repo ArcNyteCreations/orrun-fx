@@ -115,6 +115,15 @@ def cook(graph: G.Graph, nodes: list[str], frames: list[float], fps: float = 24.
             journal.unlink()
     cache: dict = {}
     summaries = []
+    try:
+        _cook_frames(graph, nodes, frames, fps, workers, out, retain, log, disk, done, journal, cache, summaries)
+    finally:
+        if disk is not None:
+            disk.flush()  # also after an error: what cooked before it is on disk for the next run
+    return summaries
+
+
+def _cook_frames(graph, nodes, frames, fps, workers, out, retain, log, disk, done, journal, cache, summaries):
     for f in frames:
         if set(nodes) <= done.get(f, set()):  # every node asked for is on disk for this frame
             continue
@@ -147,9 +156,6 @@ def cook(graph: G.Graph, nodes: list[str], frames: list[float], fps: float = 24.
         if log is not None:
             log(row)
         summaries.append(row)
-    if disk is not None:
-        disk.flush()  # a command line run ends here: what it cooked is on disk for the next one
-    return summaries
 
 
 def profile(graph: G.Graph, nodes: list[str], frame: float = 0.0, fps: float = 24.0,
@@ -194,8 +200,12 @@ def main(argv: list[str] | None = None) -> int:
             from . import nodecache
 
             t = time.perf_counter()
-            disk = None if a.no_node_cache else (nodecache.NodeCache(a.node_cache) if a.node_cache
-                                                 else nodecache.shared())
+            try:
+                disk = None if a.no_node_cache else (nodecache.NodeCache(a.node_cache) if a.node_cache
+                                                     else nodecache.shared())
+            except OSError as e:  # an unusable cache folder: cook without it
+                print(f"orrunfx-graph: node cache off ({e})", file=sys.stderr)
+                disk = None
             rows = cook(g, a.node, frames_of(a.frames), fps, a.workers, a.out, a.resume,
                         "targets" if a.low_memory else "all", log=lambda r: print(json.dumps(r), flush=True),
                         disk=disk)

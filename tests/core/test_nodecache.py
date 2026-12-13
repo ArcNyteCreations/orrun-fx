@@ -231,3 +231,39 @@ def test_a_drag_writes_only_where_it_stops(tmp_path):
     assert c.flush(timeout=30)
     assert [c.has(f"k{i}") for i in range(5)] == [False] * 4 + [True] and c.has("other")
     assert c.stats["writes"] == 2 and c.info()["queued"] == 0
+
+
+def test_a_node_fed_by_an_asset_or_plugin_stays_in_memory(tmp_path, monkeypatch):
+    """An asset's definition or a plugin's code is not in the content key, so nothing downstream of one may
+    come back from disk after a restart (it could have changed under the same key)."""
+    g, end = _chain()
+    monkeypatch.setattr(NC, "_KEYED_MODULES", {"orrunfx.core.field_nodes"})  # grid counts as a plugin here
+    ev = Evaluator(g, {}, disk=_cache(tmp_path))
+    ev.run([end])
+    assert ev.to_disk == []
+
+
+def test_an_unreadable_folder_is_skipped(tmp_path, monkeypatch):
+    c = _cache(tmp_path)
+    c.put("k", {"geometry": _geo()})
+    real = os.scandir
+
+    def scandir(p):
+        if os.path.basename(p) == c.stem("k")[:2]:
+            raise PermissionError("no access")
+        return real(p)
+
+    monkeypatch.setattr(NC.os, "scandir", scandir)
+    c2 = _cache(tmp_path)  # starts, without that folder's files
+    assert c2.info()["files"] == 0 and c2.put("k2", {"geometry": _geo()})
+
+
+def test_files_from_another_process_are_found_and_cleared(tmp_path):
+    a, b = _cache(tmp_path), _cache(tmp_path)
+    b.put("k", {"geometry": _geo()})
+    assert not a.has("k")  # a scanned before b wrote: found at the next rescan
+    a.rescan_seconds = 0.0
+    assert a.has("k")
+    c = _cache(tmp_path)
+    b.put("k2", {"geometry": _geo()})
+    assert c.clear() == 2 and not any((tmp_path / "nc").rglob("*.onc"))
