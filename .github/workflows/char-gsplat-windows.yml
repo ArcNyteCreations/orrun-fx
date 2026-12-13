@@ -38,7 +38,7 @@ jobs:
     outputs:
       target: ${{ steps.pick.outputs.target }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - id: pick
         env:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
@@ -65,7 +65,7 @@ jobs:
       # kept between runs on the PC so PyTorch (about 2.5 GB) downloads once
       ENV_DIR: ${{ github.workspace }}/../../_char_gsplat_env
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           clean: false
       - run: nvidia-smi --query-gpu=name,utilization.gpu,memory.used --format=csv

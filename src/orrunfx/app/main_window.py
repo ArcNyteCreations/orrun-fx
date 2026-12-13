@@ -306,14 +306,6 @@ class ScrubSpinBox(QDoubleSpinBox):
         return super().eventFilter(obj, e)
 
 
-def badge(text: str, colour: str) -> QLabel:
-    b = QLabel(text)
-    b.setObjectName("badge")
-    c = QColor(colour)
-    b.setStyleSheet(f"background: rgba({c.red()},{c.green()},{c.blue()},40); color: {colour};")
-    return b
-
-
 def _fmt_value(v) -> str:
     if isinstance(v, (list, tuple)):
         return "(" + ", ".join(f"{x:.3g}" for x in v) + ")"
@@ -4981,6 +4973,8 @@ class MainWindow(QMainWindow):
 
     def _field_gesture(self, kind: str, fd: dict) -> None:
         """A field tool released: one undoable engine command (the scene refresh follows its answer)."""
+        import numpy as np  # the stroke of the last branch below (ruff F821 found it missing)
+
         self.viewport.field_label = None
         frame = float(self.slider.value())
         ray = {"origin": fd["origin"], "direction": fd["direction"]}

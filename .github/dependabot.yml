@@ -1,0 +1,39 @@
+# Dependabot keeps the pins current (backlog B37/B38): the action SHAs in .github/workflows (and the repo's
+# composite actions), uv.lock, and the compiled core's Cargo.lock. Monthly and grouped, so each ecosystem
+# opens at most one PR a month; each PR runs the normal CI. Security updates still come at once.
+# cooldown: a release must be a week old before it is proposed, so a hijacked release is usually pulled
+# before it reaches CI (Dependabot PRs are same-repo branches and can reach the PC runners).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: cargo
+    directories: ["/native/orrunfx-core", "/native/orrunfx-core/fuzz"]
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      rust:
+        patterns: ["*"]
+    open-pull-requests-limit: 2

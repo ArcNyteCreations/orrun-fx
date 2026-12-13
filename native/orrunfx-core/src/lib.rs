@@ -367,3 +367,36 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<cache::CacheReader>()?;
     Ok(())
 }
+
+/// Pure-Rust entry points for the libFuzzer targets in `fuzz/` (backlog B39). Not part of the Python API.
+#[doc(hidden)]
+pub mod fuzzing {
+    /// Scan a frame cache held in memory, as `CacheReader` scans a file: damaged or hostile bytes must end
+    /// the scan cleanly, never panic or allocate more than the bytes can back.
+    pub fn cache_scan(bytes: &[u8]) -> usize {
+        match crate::cache::scan(&mut std::io::Cursor::new(bytes)) {
+            Ok((found, keep)) => {
+                assert!(keep <= bytes.len() as u64, "commit end past the end of the data");
+                found.len()
+            }
+            Err(_) => 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod fuzzing_tests {
+    #[test]
+    fn cache_scan_survives_garbage_and_truncation() {
+        assert_eq!(super::fuzzing::cache_scan(b""), 0);
+        assert_eq!(super::fuzzing::cache_scan(&[0xff; 64]), 0);
+        // a fixed header that claims a huge payload must stop the scan, not allocate it
+        let mut b = Vec::new();
+        b.extend_from_slice(b"ORC1");
+        b.extend_from_slice(&[1, 0, 0, 0]);
+        b.extend_from_slice(&2u32.to_le_bytes());
+        b.extend_from_slice(&u64::MAX.to_le_bytes());
+        b.extend_from_slice(b"{}");
+        assert_eq!(super::fuzzing::cache_scan(&b), 0);
+    }
+}
