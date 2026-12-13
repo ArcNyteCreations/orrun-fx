@@ -61,6 +61,8 @@ def _problems(old: dict, now: dict) -> tuple[list[str], dict]:
             gone = [s for s in was[side] if s not in cur[side]]
             if gone:
                 bad.append(f"{key}: {side} {gone} were removed")
+    for key in sorted(set(old) - set(now)):
+        bad.append(f"{key}: this shipped node type version was removed; old scenes that use it would no longer cook")
     return bad, merged
 
 
@@ -77,7 +79,8 @@ def test_shipped_nodes_keep_their_parameters_defaults_and_sockets():
 
 def test_the_check_catches_an_in_place_change():
     now = _now()
-    key = next(k for k, v in now.items() if v["params"])
+    key = next(k for k, v in now.items()
+               if any(q not in G.ADDED_PARAMS.get(k.split("@")[0], ()) for q in v["params"]))
     p = next(iter(now[key]["params"]))
     changed = json.loads(json.dumps(now))
     changed[key]["params"][p] = "something else"
@@ -87,6 +90,9 @@ def test_the_check_catches_an_in_place_change():
     assert any("'ghost' was removed" in b for b in _problems(removed, now)[0])
     fewer = json.loads(json.dumps(now))
     name = key.split("@")[0]
-    extra = next((q for q in now[key]["params"] if q not in G.ADDED_PARAMS.get(name, ())), None)
+    extra = next(q for q in now[key]["params"] if q not in G.ADDED_PARAMS.get(name, ()))
     del fewer[key]["params"][extra]
     assert any("not in ADDED_PARAMS" in b for b in _problems(fewer, now)[0])
+    retired = json.loads(json.dumps(now))
+    retired["ghost_node@1"] = now[key]
+    assert any("ghost_node@1: this shipped node type version was removed" in b for b in _problems(retired, now)[0])

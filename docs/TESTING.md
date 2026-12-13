@@ -22,6 +22,15 @@ Every PR runs three short sessions plus targeted bursts (rapid undo/redo, 60 nod
 
 Bugs it found when it was added: a property field for an object that a queued undo had removed, a stale selection after a node edit, fast repeated adds picking the same name, the viewport drawing a scene the worker was changing, and `create_object` changing the graph and then reporting failure when the solver was cut off from the Output.
 
+**Coverage of new actions.** `tests/stress/test_monkey_coverage.py` lists every `self.act_*`, `self.*_btn` and
+`self.*_buttons` the app assigns and fails when the monkey test doesn't name one. Add a monkey step that presses a
+new action (menu actions without a dialog go into `MENU_ACTIONS`), or an `exempt` entry with a reason in
+`tests/stress/monkey_exempt.json`. Its `baseline` list (actions from before the check) may only shrink.
+
+**Waiting in UI tests.** Wait with `orrunfx_testing.wait_until(cond, timeout, pump=app.processEvents)`, not a
+copied `time.time() < end` loop: its timeout scales with `ORRUNFX_WAIT_SCALE` and its failure says what it waited
+for. `tests/test_wait_loops.py` rejects new copies.
+
 ## What runs where (CI)
 
 To keep pull requests to about 10 minutes:
@@ -206,6 +215,16 @@ pytest tests/golden --update-goldens
   leftover back on launch (`tests/app/test_recovery.py`). The autosave's scene carries
   the format header, so recovering never re-runs migrations meant for older files.
 * Undo restores exactly the previous scene; save then load is identical.
+* No solver drifts over a long run (`tests/physics/test_long_run_drift.py`): a bouncing body never gains energy and a
+  resting one doesn't creep (480 frames), a dam break keeps its particles and volume and never gains energy, gas
+  keeps its mass in a still closed box, a hanging strap loses energy, settles and doesn't stretch. Rising hot
+  smoke is the known exception: MacCormack advection is not conservative, and at 5 cm voxels the total dips to
+  about 64% before recovering, so that test only bounds the drift.
+* Index arrays for Warp and Newton are cast with `orrunfx.core.limits.index32`, which refuses an index or a
+  length past int32 instead of wrapping (`tests/core/test_limits.py` rejects raw `.astype(np.int32)` casts of
+  mesh indices).
+* Shipped node types keep their parameters, defaults and sockets (`tests/core/test_node_contract.py`), and engine
+  code never imports the Qt app (`tests/test_layering.py`).
 
 ### What these tests found and fixed (December 2026)
 

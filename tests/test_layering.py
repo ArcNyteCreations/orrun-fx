@@ -64,8 +64,8 @@ def test_engine_code_never_imports_the_app():
             found[mod] = hits
     new = {m: h - KNOWN.get(m, set()) for m, h in found.items() if h - KNOWN.get(m, set())}
     assert not new, f"engine code imports the Qt app (move the shared part out of orrunfx/app): {new}"
-    fixed = {m for m in KNOWN if m not in found or not (KNOWN[m] & found[m])}
-    assert not fixed, f"these no longer import the app: delete them from KNOWN in {Path(__file__).name}: {fixed}"
+    fixed = {m: KNOWN[m] - found.get(m, set()) for m in KNOWN if KNOWN[m] - found.get(m, set())}
+    assert not fixed, f"these imports are gone: delete them from KNOWN in {Path(__file__).name}: {fixed}"
 
 
 def test_nothing_imports_the_isolated_renderer():
