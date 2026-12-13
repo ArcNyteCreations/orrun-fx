@@ -69,6 +69,13 @@ Gotchas seen by earlier threads:
   "not slow", installer only when packaging changes. Audio, ZOZO and Blender jobs run only when their code
   changes (`where` job in tests.yml; add new modules there when audio/cloth/render code imports them). Main and
   nightly run everything. Docs-only PRs skip tests.
+- Test impact selection (`src/orrunfx/cloud/impact.py`, docs/TESTING.md): main's Linux 3.13 run saves which
+  test files ran each function to the Actions cache; PRs run only those. The full suite runs on shared files
+  (pyproject, tests.yml, root conftest), native/ changes, or a module used by more than 80% of test files
+  (`SHARED_FRACTION`, raised from 50% on 2026-12-13 because three in four PRs still ran everything).
+- The CI doctor (`ci_doctor.py`) re-runs outside failures once and cancels jobs stuck past their usual time,
+  but never before 60 minutes. Every job has its own `timeout-minutes` (Linux tests: 60). A re-run uses the
+  PR's own tests.yml, so a PR opened before a CI fix needs main merged in once to pick it up.
 - GPU: labels on the PR start GPU jobs: `renderer-bench` (Orrun Render bench), `char-gpu` (character/rig GPU
   tests). They run on the owner's 4090 PC runner when idle, else a RunPod 4090 pod. Each pod job costs roughly
   $0.10-$1. Don't add GPU labels to every push.
