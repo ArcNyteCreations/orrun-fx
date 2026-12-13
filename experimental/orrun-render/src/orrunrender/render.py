@@ -32,7 +32,7 @@ import warp as wp
 
 from . import hair as hair_mod
 from . import principled as principled_mod
-from .cache import ALPHA_MIN, CREASE_COS, CacheData, GluedCache, cache_entry, cache_nodes_kernel, node_weights
+from .cache import ALPHA_MIN, CREASE_COS, CacheData, GluedCache, cache_entry, cache_nodes_kernel, node_weights, splat_smooth_e
 from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
@@ -717,6 +717,7 @@ def gbuf_alloc(npix: int, device, on: bool) -> GBuf:
     return g
 
 
+CACHE_RAYS = 4  # N8: update rays per cache entry and side each frame (4 settles cornell's lamp-gap speckles)
 STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
 SSS_MIN_ALPHA = 0.2
@@ -1236,7 +1237,11 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             gb.pos[pix] = xp
                             gb.nrm[pix] = gnp
                             gb_pos = 0
-                    c = wp.cw_mul(g_albedo[gp], cache.e[cp]) * (tpk * ap / PI)
+                    cep = cache.e[cp]
+                    if wp.static(SMOOTH):  # N8: smooth read over the neighbouring surfels
+                        if cache.g_k > 0:
+                            cep = splat_smooth_e(cache, gp, cp, xp, d, g_pos, g_rt, g_inv_s)
+                    c = wp.cw_mul(g_albedo[gp], cep) * (tpk * ap / PI)
                     radiance += c
                     if wp.static(PASSES):
                         deposit(c, 1, PASS_EMIT, -1, pix, npix, passes, lg)
@@ -2318,11 +2323,12 @@ class Renderer:
     wavelengths per path and accumulates CIE XYZ; ``image(space)`` then gives linear sRGB or ACEScg."""
 
     def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
-                 cache: bool = False, cache_cells: int | None = None):
+                 cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True):
         wp.init()
+        self._src = scene  # the caller's scene: its camera is the one rendered, even when moved later
         lamp_geo = scene.with_lamp_geometry()
         scene = lamp_geo.scene  # point, spot and area lamps are emissive meshes from here on
-        self.scene = scene
+        self._scene = scene
         self.spectral = bool(spectral)
         self.device = wp.get_device(device)
         dev = self.device
@@ -2520,6 +2526,8 @@ class Renderer:
             kw = {} if cache_cells is None else {"cells": int(cache_cells)}
             self.cache = GluedCache(verts, tris, self.lamp_base, self.n_gaussians, surfel, dev, **kw)
             self.cache_data = self.cache.data
+            if splat_smooth and g is not None and len(g):  # N8: neighbours for the splat smooth read
+                self.cache.set_splats(pos, rt, g.scales[:, 0], surfel, dev)
             if self.has_sss:
                 mat_s = (self.mat_sss.numpy() > 0) | (self.mat_skb.numpy()[:, 2] > 0)
                 tri_s = mat_s[mats[:self.lamp_base]] if self.lamp_base else np.zeros(0, bool)
@@ -2611,6 +2619,16 @@ class Renderer:
         self.samples = 0
         self.seconds = 0.0
 
+    @property
+    def scene(self) -> Scene:
+        """The uploaded scene. With lamps it is a copy (lamps as meshes), so its cameras follow the caller's
+        scene: moving ``scene.camera`` there moves the view here too (N8: before, a scene with lamps kept
+        rendering the camera it was built with)."""
+        s = self._scene
+        if s is not self._src:
+            s.camera, s.camera_prev, s.camera_next = self._src.camera, self._src.camera_prev, self._src.camera_next
+        return s
+
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True) -> np.ndarray | None:
         """Adds ``spp`` samples per pixel and returns the running mean as an (h, w, 3) float32 image,
         row 0 at the top."""
@@ -2683,7 +2701,7 @@ class Renderer:
                   inputs=[self.accum, self.u_sum, k / ((k + n) * max(self.samples, 1)), 1.0 / (k + n), self._blend_buf])
         return self._blend_buf.numpy().reshape(self.height, self.width, 3).astype(np.float64)
 
-    def update_cache(self, rays: int = 1, seed: int | None = None) -> float:
+    def update_cache(self, rays: int = CACHE_RAYS, seed: int | None = None) -> float:
         """One frame of N3 cache updates (``rays`` NEE + cosine rays per entry and side); returns seconds.
         Call it once per viewport frame; the cache follows moving and deforming surfaces by itself."""
         if self.cache is None:

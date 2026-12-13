@@ -284,7 +284,9 @@ def report_md(report: dict) -> str:
 
 # N6: denoiser settings tried beside the default on the bench (filter width grows with resolution)
 # N7: denoised rows with more cache-update rays per entry (frame time includes them), each with its cache floor
-RT_DENOISE_SWEEP = [(f" rays {k}", {}, k) for k in (2, 4)] + [(" p5", {"passes": 5}, 1)]
+# N8: defaults are now rays 4, history 8, no feedback, splat smooth read; the rows show what each change does
+RT_DENOISE_SWEEP = [(" rays 1", {}, 1, {}), (" N7 history", {"max_history": 32, "feedback": True}, 4, {}),
+                    (" no splat smooth", {}, 4, {"splat_smooth": False})]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -345,10 +347,13 @@ def main(argv: list[str] | None = None) -> int:
                                        refs=refs))
                 print(reps[-1].as_dict(), flush=True)
             # N6 denoiser: the default settings, then a small sweep (cheap: same references, no still camera)
-            for label, kw, rays in [("", {}, 1)] + RT_DENOISE_SWEEP:
+            for label, kw, rays, rkw in [("", {}, 4, {})] + RT_DENOISE_SWEEP:
+                if rkw and name not in ("hybrid",):
+                    continue  # the splat smooth read only matters where there are splats
                 rep = RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames, converged_spp=a.rt_converged_spp,
                                  device=a.device, cache=True, refs=refs, denoise=kw or True, label=label,
-                                 still_frames=0, scored_frames=3, cache_rays=rays, floor=rays > 1)
+                                 still_frames=0, scored_frames=3, cache_rays=rays, floor=not label,
+                                 renderer_kw=rkw)
                 (reps if not label else sweep).append(rep)
                 print(rep.as_dict(), flush=True)
         report["realtime"] = [r.as_dict() for r in reps]

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import metrics as M
-from .render import STILL_CACHE_WEIGHT, Renderer
+from .render import CACHE_RAYS, STILL_CACHE_WEIGHT, Renderer
 from .scene import Camera, Scene
 
 TARGET_FPS = 30.0
@@ -105,15 +105,17 @@ def _converged(scene: Scene, camera: Camera, spp: int, device: str | None) -> np
 
 def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, frames: int = 60,
             orbit_degrees: float = 20.0, scored_frames: int = 3, converged_spp: int = 1024,
-            still_frames: int = 256, device: str | None = None, cache: bool = False, cache_rays: int = 1,
+            still_frames: int = 256, device: str | None = None, cache: bool = False, cache_rays: int = CACHE_RAYS,
             cache_warm: int = 32, refs: dict | None = None, denoise: bool | dict = False,
-            lead_in: int = 8, label: str = "", floor: bool | None = None) -> RealtimeReport:
+            lead_in: int = 8, label: str = "", floor: bool | None = None,
+            renderer_kw: dict | None = None) -> RealtimeReport:
     """``denoise``: True or a dict of orrunrender.denoise.Denoiser settings (N6). ``still_frames=0`` skips
     the still camera. ``floor``: measure the cache floor (64 cached frames of the still view, no denoiser);
     None = only for a cached, undenoised run with a still camera; True needs ``cache``. With ``cache`` (N3) every frame first updates the glued radiance cache (``cache_rays`` per entry
     and side) and the frame time includes it; the cache is warmed up for ``cache_warm`` frames first,
     as it would be while the scene loads. ``refs``: a dict shared between calls on the same scene and
-    settings, so the converged references are rendered once (cache on and off see the same views)."""
+    settings, so the converged references are rendered once (cache on and off see the same views).
+    ``renderer_kw``: extra Renderer settings (e.g. ``splat_smooth=False``)."""
     refs = {} if refs is None else refs
     if denoise and not cache:
         raise ValueError("denoise needs cache=True (the cached frame writes the denoiser's G-buffer)")
@@ -125,7 +127,7 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
     if lead:  # the same orbit, started lead frames earlier at the same angular speed
         step = orbit_degrees / max(frames - 1, 1)
         cams = orbit(scene.camera, frames + 2 * lead, step * (frames + 2 * lead - 1))[:frames + lead]
-    r = Renderer(scene, device=device, cache=cache)
+    r = Renderer(scene, device=device, cache=cache, **(renderer_kw or {}))
     rep = RealtimeReport(name + (" +cache" if cache else "") + (" +denoise" if denoise else "") + label, width, height,
                          str(r.device), converged_spp=converged_spp)
     dn = None
