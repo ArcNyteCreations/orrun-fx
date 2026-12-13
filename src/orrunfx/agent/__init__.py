@@ -41,7 +41,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
                 "remove_fastener", "add_tack", "remove_tack"),
     "hair": ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats"),
-    "destruction": ("add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical",
+    "destruction": ("add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
                     "destruction_sound"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "export_cache"),

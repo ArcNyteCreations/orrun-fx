@@ -374,7 +374,7 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical"])
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware"])
     if op == "resize":
         w.resize(r.randint(640, 1800), r.randint(480, 1100))
     elif op == "workspace":
@@ -454,6 +454,14 @@ def a_window(r, w):
             w.selected_node = "monkey_part"
         if "monkey_part_monkey_part" not in w.engine.scene.object_names():  # a second run would clash names
             w.act_field_physical.trigger()
+    elif op == "field_hardware":  # Simulate > Make Cloth Hardware from Field, on whatever is selected
+        g = w.engine.scene.graph or {"nodes": {}}
+        if "monkey_clasp" not in g["nodes"] and r.random() < 0.5:
+            w.send("create_node", type="field_box", name="monkey_clasp",
+                   params={"size": [0.04, 0.005, 0.03], "center": [0, 0, 1]})
+        elif "monkey_clasp" in g["nodes"] and r.random() < 0.5:
+            w.selected_node = "monkey_clasp"
+        w.act_field_hardware.trigger()
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "character":  # import the test character (once per name), or pick one in the Character area

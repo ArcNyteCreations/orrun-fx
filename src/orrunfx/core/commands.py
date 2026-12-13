@@ -1048,6 +1048,63 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
                             "vertices": len(m.points), "held": len(m.weld_points)} for m in model.metal_sheets],
                 "joints": [j.name for j in model.joints], "skipped": model.skipped, "notes": model.notes}
 
+    @_guarded(mutates=True)
+    def field_to_hardware(self, node: str = "", name: str = "", attach="back", resolution: int = 128,
+                          collision_tris: int = 480, add: bool = True, detail: bool = False) -> dict:
+        """Turn a field model into a cloth hardware piece (docs/FIELD_MODELING.md, F3d): a closed mesh in metres
+        with its origin at ``attach`` (the middle of its back, front, top, bottom, left or right side, its
+        centre, or a point [x, y, z]; back = +y), placed there in the scene as Hardware (shape "mesh", name
+        ``name``, default the node's) unless ``add`` is false. Its physical material is the cloth rigid
+        material of its parts (Field Material nodes); the answer also gives each triangle's look (render
+        material) and a closed collision copy under ``collision_tris`` triangles (the arrays themselves with
+        ``detail``). With no ``node`` it lists the nodes that output a field."""
+        import numpy as np
+
+        from ..fields.hardware import to_hardware
+        from ..fields.model import FieldError, FieldModel
+        from ..scene.scene import Hardware
+
+        graph = self.scene.graph or {"nodes": {}}
+        if not node:
+            fields = sorted(n for n, d in graph["nodes"].items() if str(d.get("type", "")).startswith("field_")
+                            and d.get("type") not in ("field_to_mesh",))
+            return {"nodes": fields}
+        if node not in graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        if not isinstance(resolution, int) or not 16 <= resolution <= 600:
+            raise CommandError("resolution must be a whole number from 16 to 600")
+        if not isinstance(collision_tris, int) or not 12 <= collision_tris <= 100_000:
+            raise CommandError("collision_tris must be from 12 to 100000")
+        try:
+            f = G.Graph(graph).evaluate(node).get("field")
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+        if not isinstance(f, FieldModel):
+            raise CommandError(f"node {node!r} does not output a field")
+        try:
+            hw = to_hardware(f, resolution=resolution, attach=attach, collision_tris=collision_tris)
+        except FieldError as e:
+            raise CommandError(str(e)) from None
+        name = str(name or node)
+        if add:
+            if name in set(self.scene.object_names()) | set(graph["nodes"]):
+                raise CommandError(f"{name!r} is already taken; give a name")
+            self._checkpoint(f"hardware from {node}")
+            self.scene.add(Hardware(name=name, position=tuple(float(x) for x in hw.attach), shape="mesh",
+                                    material=hw.material, points=tuple(map(tuple, hw.points.tolist())),
+                                    triangles=tuple(map(tuple, hw.triangles.tolist()))))
+            self._invalidate()
+        counts = np.bincount(hw.material_index, minlength=len(hw.looks))
+        out = {"name": name if add else "", "material": hw.material, "attach": hw.attach.tolist(),
+               "vertices": len(hw.points), "triangles": len(hw.triangles), "looks": hw.looks,
+               "triangles_per_look": counts.tolist(), "collision_triangles": len(hw.collision_triangles),
+               "notes": hw.notes}
+        if detail:
+            out.update(points=hw.points.tolist(), triangles_list=hw.triangles.tolist(),
+                       material_index=hw.material_index.tolist(), collision_points=hw.collision_points.tolist(),
+                       collision_triangles_list=hw.collision_triangles.tolist())
+        return out
+
     @_guarded(mutates=False)
     def destruction_sound(self, seconds: float, out_dir: str = "", room: str = "", max_modes: int = 24,
                           floor: bool = True, floor_material: str = "concrete") -> dict:
@@ -2117,7 +2174,7 @@ COMMANDS = [
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
-    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "destruction_sound",
+    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip
