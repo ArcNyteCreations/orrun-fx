@@ -39,7 +39,21 @@ NAMES = {
     "blend_tip": "How far Apply moves from this frame's pose toward the library pose",
     "room": "room",
     "onion": "Onion skins",
-    "onion_tip": "Show the poses of the keys before (cyan) and after (magenta) this frame as faint bones",
+    "onion_tip": "Show the poses of the keys before (cyan) and after (magenta) this frame: faint bones, and the "
+                 "posed skin when Live flesh is on",
+    "onion_count": "Keys each side",
+    "onion_count_tip": "How many keys before and after this frame the onion skins show",
+    "muscles": "Muscles",
+    "muscle_pick_tip": "A muscle of the joint picked last (or of the whole body): key its activation by hand",
+    "muscle_value": "Activation",
+    "muscle_value_tip": "How hard the muscle works at this frame: 0 relaxed, 100 % fully on (a clench)",
+    "muscle_key": "Key muscle",
+    "muscle_key_tip": "Key this muscle's activation at this frame (a row in the Dope Sheet, a curve in Curves)",
+    "from_motion": "Effort from motion",
+    "from_motion_tip": "Work every muscle's effort out of the motion (gravity, speed, held weight); keyed muscles "
+                       "hold their values and the others make up the difference",
+    "playblast": "Playblast",
+    "playblast_tip": "Play the shot frame by frame with the posed skin (no sim) and save it as numbered pictures",
     "flesh": "Live flesh",
     "flesh_tip": "Show the body's muscles, fat and skin following the pose while you drag (no cook needed)",
     "flesh_wait": "Live flesh is getting ready…",
@@ -56,6 +70,8 @@ NAMES = {
 }
 ONION_ALPHA = 0.55
 FLESH_TRIES = 2  # live flesh failures in a row before it gives up on a body
+GHOST_CACHE = 32  # onion-skin meshes kept per body
+ONION_MAX = 3  # keys each side the onion skins can show
 
 
 def token_for(margin: float) -> str:
@@ -171,7 +187,10 @@ class RigControls:
         self.dragging = False
         self._start: dict[str, np.ndarray] = {}
         self.onion = False
+        self.onion_count = 1  # keys each side
         self.ghosts: list[tuple[str, dict[str, np.ndarray]]] = []  # (token, joint positions) per neighbour key
+        self.ghost_poses: list[tuple[str, dict, float]] = []  # (token, euler, key time) for the skin ghosts
+        self.joint: str | None = None  # the control picked last (the Muscles section lists its muscles)
         self.flesh_on = True
         self.flesh: LiveFlesh | None = None
         self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
@@ -187,8 +206,15 @@ class RigControls:
 
     def set_onion(self, on: bool) -> None:
         self.onion = bool(on)
+        if not self.onion:
+            self._set_ghost_meshes([])
         self.w._refresh_handles()
+        self._show_flesh()
         self.w.viewport.update()
+
+    def set_onion_count(self, n: int) -> None:
+        self.onion_count = max(1, min(ONION_MAX, int(n)))
+        self.set_onion(self.onion)
 
     def set_flesh(self, on: bool) -> None:
         self.flesh_on = bool(on)
@@ -254,16 +280,23 @@ class RigControls:
         """The poses of the nearest keys before and after the playhead (none on that side: nothing)."""
         from splatchar.rig import control
 
+        from ..solvers.character import pose_at
+
         t = self.time()
-        keys = sorted(obj.get("keys", []), key=lambda k: k["time"])
-        before = [k for k in keys if k["time"] < t - 1e-6][-1:]
-        after = [k for k in keys if k["time"] > t + 1e-6][:1]
-        out = []
+        n = self.onion_count
+        times = sorted({round(float(k["time"]), 6) for k in obj.get("keys", [])})
+        before = [x for x in times if x < t - 1e-6][-n:]
+        after = [x for x in times if x > t + 1e-6][:n]
+        c = self.w.engine.scene.find(self.name)
+        out, self.ghost_poses = [], []
         for token, ks in (("rig.onion.before", before), ("rig.onion.after", after)):
-            for k in ks:
-                q = control.dofs_of(self.lim, k["pose"])
+            for x in ks:
+                # the pose as it plays at that key (per-joint keys: other joints between their own keys)
+                euler = {j: list(v) for j, v in pose_at(c, x, self.lim).items()}
+                q = control.dofs_of(self.lim, euler)
                 _, tr = self.lim.world(q[None])
                 out.append((token, {n: tr[0, i] + self.offset for i, n in enumerate(self.lim.sk.joints)}))
+                self.ghost_poses.append((token, control.euler_of(self.lim, q), x))
         return out
 
     def _update(self) -> None:
@@ -299,7 +332,14 @@ class RigControls:
                 self.flesh.close()
             self.flesh = LiveFlesh(self.name, obj, self._flesh_ready)
             self.w.notice(NAMES["flesh_wait"], 3000)
-        self.flesh.request(control_euler(self.lim, self.q))
+        import dataclasses
+
+        c = self.w.engine.scene.find(self.name)
+        snap = dataclasses.replace(c) if c is not None else None  # the thread reads a copy, never the scene
+        fps = float(self.w.engine.scene.settings.fps)
+        self.flesh.request(control_euler(self.lim, self.q), snap, self.time(), fps)
+        if self.onion:  # no neighbouring keys: an empty request clears the last ghosts
+            self.flesh.request_ghosts(self.ghost_poses, snap, fps)
 
     def _flesh_ready(self) -> None:
         """Called on the UI thread when the live flesh has a new mesh."""
@@ -309,7 +349,13 @@ class RigControls:
         vp = self.w.viewport
         if mesh is not None:
             vp.live_characters = {self.name: {"mesh": mesh, "surfels": None, "source": "pose"}}
-            vp.update()
+        self._set_ghost_meshes(self.flesh.ghosts if self.onion else [])
+        vp.update()
+
+    def _set_ghost_meshes(self, ghosts: list) -> None:
+        vp = getattr(self.w, "viewport", None)
+        if vp is not None:
+            vp.live_ghosts = list(ghosts)
 
     def _clear_flesh(self) -> None:
         """Stop the live flesh (its thread and solver go) and give the viewport back the cooked frame."""
@@ -317,8 +363,9 @@ class RigControls:
             self.flesh.close()
             self.flesh = None
         vp = getattr(self.w, "viewport", None)
-        if vp is not None and getattr(vp, "live_characters", None):
+        if vp is not None and (getattr(vp, "live_characters", None) or getattr(vp, "live_ghosts", None)):
             vp.live_characters = {}
+            vp.live_ghosts = []
             vp.update()
 
     # ---------------------------------------------------------------- dragging
@@ -334,6 +381,7 @@ class RigControls:
 
         if part not in self.positions or self.lim is None:
             return
+        self.joint = self.turns.get(part, part)
         if not self.dragging:
             self.dragging = True
             self._start = {k: np.asarray(v, float).copy() for k, v in self.positions.items()}
@@ -451,6 +499,45 @@ class RigControls:
                 self.w.notice(f"Pose not removed: {e}", 5000)
             self.w._fill_props()
 
+    # ---------------------------------------------------------------- muscle channels
+    def muscles(self) -> list[str]:
+        """The muscles of the joint picked last (all of them when none is), keyed ones first."""
+        if not self.name:
+            return []
+        try:
+            info = self.w.engine.char_rig_muscles(self.name, self.joint)
+            if not info["muscles"] and self.joint:
+                info = self.w.engine.char_rig_muscles(self.name)
+        except Exception:  # noqa: BLE001 - a package without muscles: nothing to key
+            return []
+        keyed = [m for m in info["keyed"] if m in info["muscles"]]
+        return keyed + [m for m in info["muscles"] if m not in keyed]
+
+    def muscle_value(self, muscle: str) -> float:
+        from ..solvers.character import activation_at
+
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        if c is None or not muscle:
+            return 0.0
+        try:
+            fps = float(self.w.engine.scene.settings.fps)
+            return float(activation_at(c, self.time(), fps, wait=False).get(muscle, 0.0))  # never solves here
+        except Exception:  # noqa: BLE001 - A3 could not work this body out: show relaxed
+            return 0.0
+
+    def key_muscle(self, muscle: str, value: float) -> None:
+        if self.name and muscle:
+            self.w._graph_edit("char_rig_muscle_key", name=self.name, muscle=muscle, time=self.time(),
+                               value=max(0.0, min(1.0, float(value))))
+
+    def set_from_motion(self, on: bool) -> None:
+        if self.name:
+            self.w._graph_edit("set_param", name=self.name, param="activation", value="motion" if on else "keys")
+
+    def from_motion(self) -> bool:
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        return c is not None and c.activation == "motion"
+
     def limits_list(self, n: int = 5) -> list[tuple[str, float, str]]:
         """The joints nearest their limits: (joint, margin, why)."""
         rows = sorted(self.room.items(), key=lambda kv: kv[1])[:n]
@@ -470,8 +557,10 @@ class LiveFlesh:
     muscle and fat field, no dynamics), so the skin it shows is the same body the cook makes, minus slide
     and jiggle. It runs in the app's live flesh process (``core.liveflesh``), so it never waits on the
     window and a crash there never closes the app; a thread here talks to it. ``request`` keeps only the
-    newest pose; when its mesh comes back ``ready`` is called on the UI thread. Nothing here touches the
-    scene or undo."""
+    newest pose; when its mesh comes back ``ready`` is called on the UI thread. ``ghosts`` asks for the onion
+    skins' posed skins too (after the live pose, each kept by its pose so scrubbing does not pose it again).
+    Muscle activation (keyed channels, or the motion's effort) is worked out here, off the UI thread, from a
+    copy of the scene character. Nothing here touches the scene or undo."""
 
     def __init__(self, name: str, obj: dict, ready):
         import threading
@@ -495,6 +584,9 @@ class LiveFlesh:
         self._bridge = _Bridge()
         self._bridge.done.connect(ready)
         self._want = None
+        self._ghost_want: list | None = None
+        self.ghosts: list[tuple[str, dict]] = []  # (token, mesh) of the onion skins asked for last
+        self._ghost_cache: dict = {}
         self._cv = threading.Condition()
         self._stop = False
         self._thread = threading.Thread(target=self._run, name=f"live-flesh-{name}", daemon=True)
@@ -504,10 +596,18 @@ class LiveFlesh:
         return (name, obj["package"], tuple(obj.get("position", (0.0, 0.0, 0.0))), obj.get("flesh", {})) == (
             self.name, self.package, self.position, self.flesh_settings)
 
-    def request(self, euler: dict) -> None:
+    def request(self, euler: dict, character=None, time: float = 0.0, fps: float = 24.0) -> None:
+        """Pose to ``euler``; ``character`` (a copy of the scene Character) and ``time`` give the muscles'
+        activation at that time."""
         with self._cv:
             self.asked += 1
-            self._want = (self.asked, dict(euler))
+            self._want = (self.asked, dict(euler), (character, float(time), float(fps)))
+            self._cv.notify()
+
+    def request_ghosts(self, ghosts: list[tuple[str, dict, float]], character=None, fps: float = 24.0) -> None:
+        """Onion skins: (token, euler, time) each; posed after the live pose."""
+        with self._cv:
+            self._ghost_want = [(tok, dict(e), (character, float(t), float(fps))) for tok, e, t in ghosts]
             self._cv.notify()
 
     def close(self) -> None:
@@ -519,24 +619,52 @@ class LiveFlesh:
         except (RuntimeError, TypeError):
             pass
 
+    def _pose_ghosts(self, proc, build, ghosts) -> None:
+        out = []
+        for token, euler, act_at in ghosts:
+            sig = _ghost_sig(euler, act_at)
+            mesh = self._ghost_cache.get(sig)
+            if mesh is None:
+                pts, tris, _ms = proc.pose(build, euler, _activation(*act_at))
+                mesh = {"points": pts, "triangles": tris}
+                if len(self._ghost_cache) >= GHOST_CACHE:
+                    self._ghost_cache.pop(next(iter(self._ghost_cache)))
+                self._ghost_cache[sig] = mesh
+            out.append((token, mesh))
+        self.ghosts = out
+
     def _run(self) -> None:
         import time
 
         from ..core.liveflesh import FleshError, shared
 
         proc = shared()
-        key = (self.name, self.package, self.position, repr(sorted(self.flesh_settings.items())), self.device)
         build = (self.name, self.package, self.position, self.flesh_settings, self.device)
         failures = 0
         while True:
             with self._cv:
-                while self._want is None and not self._stop:
+                while self._want is None and self._ghost_want is None and not self._stop:
                     self._cv.wait()
                 if self._stop:
                     return
-                (n, euler), self._want = self._want, None
+                if self._want is None:
+                    ghosts, self._ghost_want = self._ghost_want, None
+                    want = None
+                else:
+                    want, self._want = self._want, None
+            if want is None:
+                try:
+                    self._pose_ghosts(proc, build, ghosts)
+                except FleshError as e:
+                    self.error = str(e)
+                    continue
+                if self._stop:
+                    return
+                self._bridge.done.emit()
+                continue
+            n, euler, act_at = want
             try:
-                pts, tris, ms = proc.pose(key, build, euler)
+                pts, tris, ms = proc.pose(build, euler, _activation(*act_at))
             except FleshError as e:
                 self.error = str(e)
                 failures += 1
@@ -551,6 +679,33 @@ class LiveFlesh:
             if self._stop:
                 return
             self._bridge.done.emit()
+
+
+def _activation(character, time: float, fps: float) -> dict | None:
+    if character is None:
+        return None
+    from ..solvers.character import activation_at
+
+    try:
+        return activation_at(character, time, fps) or None
+    except Exception:  # noqa: BLE001 - a body A3 cannot work out: pose with relaxed muscles
+        return None
+
+
+def _ghost_sig(euler: dict, act_at) -> tuple:
+    character, t, fps = act_at
+    pose = tuple(sorted((j, tuple(round(float(x), 6) for x in v)) for j, v in euler.items()))
+    muscles = repr(sorted((character.muscles or {}).items())) if character is not None else ""
+    mode = getattr(character, "activation", "keys")
+    motion = ()
+    if mode == "motion" and character is not None:  # the effort at a key depends on every key (accelerations)
+        from ..solvers.character import motion_signature
+
+        try:
+            motion = motion_signature(character, fps)
+        except OSError:
+            motion = ("?",)
+    return pose, muscles, mode, round(t, 6) if mode == "motion" or muscles else 0.0, motion
 
 
 def _flesh_device() -> str:

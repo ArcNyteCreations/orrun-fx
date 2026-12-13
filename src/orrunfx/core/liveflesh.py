@@ -8,12 +8,16 @@ drew and the engine keyed the pose, so a 45 ms pose took 0.1 to 0.4 s and a rele
 show. In its own process it never waits on the app, and a crash in it never takes the app down.
 
 ``FleshProcess`` (app side) starts ``python -m orrunfx.core.liveflesh`` (the installed app:
-``--liveflesh``); one process serves every character posed in a session, rebuilding when the body changes.
+``--liveflesh``); one process serves every character posed in a session. It holds the last ``HOLD`` bodies
+built (the Pose tool's, the onion ghosts', a playblast's characters), so posing them in turn never rebuilds.
 Messages are length-prefixed pickles over its stdin and stdout (``livesim._send`` / ``_recv``):
 
-    ("build", name, package, position, flesh, device) -> ("ok", triangles, device) or ("error", message)
-    ("pose", euler)                                    -> ("mesh", points float32 (V, 3), ms) or ("error", message)
-    ("quit",)                                          -> the process ends
+    ("build", name, package, position, flesh, device)  -> ("ok", triangles, device) or ("error", message)
+    ("pose", euler, activation, key)                    -> ("mesh", points float32 (V, 3), ms) or ("error", message)
+    ("quit",)                                           -> the process ends
+
+``pose`` poses the held body ``key`` (``body_key`` of its build: (name, package, position, flesh repr, device))
+with muscle ``activation`` ({muscle: 0..1}, or None).
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ import numpy as np
 from .livesim import _recv, _send
 
 TIER = "crowd"  # the skinned muscle and fat field, no dynamics: one step is settled
+HOLD = 4  # bodies the process keeps built (least recently posed goes first)
 
 
 class FleshError(RuntimeError):
@@ -44,8 +49,7 @@ class FleshProcess:
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
         self.log: list[bytes] = []
-        self.built: tuple | None = None  # the body the process holds
-        self.tris = None  # its skin triangles
+        self.held: dict[tuple, np.ndarray] = {}  # the bodies the process holds -> skin triangles (oldest first)
         self.device = "cpu"
 
     def _start(self) -> None:
@@ -58,7 +62,7 @@ class FleshProcess:
         err = self.proc.stderr
         self.log = []
         threading.Thread(target=lambda: self.log.extend(err), name="live-flesh-log", daemon=True).start()
-        self.built = None
+        self.held = {}
 
     @property
     def alive(self) -> bool:
@@ -81,34 +85,39 @@ class FleshProcess:
             self.kill()
             raise FleshError(f"the live flesh process stopped ({type(e).__name__}): {tail.strip() or e}") from None
 
-    def _build(self, key: tuple, build: tuple) -> tuple:
+    def _build(self, build: tuple) -> tuple:
+        key = body_key(*build)
         reply = self._call(("build", *build))
         if reply[0] != "ok":
-            self.built = None
+            self.held.pop(key, None)
             raise FleshError(reply[1])
-        self.built, self.tris, self.device = key, reply[1], reply[2]
+        _hold(self.held, key, reply[1])
+        self.device = reply[2]
         return reply[1], reply[2]
 
-    def build(self, key: tuple, name: str, package: str, position, flesh: dict, device: str) -> tuple:
+    def build(self, name: str, package: str, position, flesh: dict, device: str) -> tuple:
         """Make the process hold this body (no work when it already does): (triangles, device it runs on)."""
         with self.lock:
-            return self._build(key, (name, package, tuple(position), dict(flesh), device))
+            return self._build((name, package, tuple(position), dict(flesh), device))
 
-    def pose(self, key: tuple, build: tuple, euler: dict) -> tuple:
-        """Pose body ``key`` (built from ``build`` = (name, package, position, flesh, device) first when the
-        process holds another one, as when two bodies are posed in turn): (points, triangles, ms). One locked
-        step, so another caller can never swap the body between the build and the pose."""
+    def pose(self, build: tuple, euler: dict, activation: dict | None = None) -> tuple:
+        """Pose the body ``build`` = (name, package, position, flesh, device) (built first when the process does
+        not hold it) with muscle ``activation``: (points, triangles, ms). One locked step, so another caller can
+        never drop the body between the build and the pose."""
+        key = body_key(*build)
         with self.lock:
-            if self.built != key:
-                self._build(key, build)
-            reply = self._call(("pose", euler))
+            if key not in self.held:
+                self._build(build)
+            tris = self.held[key]
+            _hold(self.held, key, tris)
+            reply = self._call(("pose", euler, activation, key))
             if reply[0] != "mesh":
                 raise FleshError(str(reply[1]))
-            return reply[1], self.tris, float(reply[2])
+            return reply[1], tris, float(reply[2])
 
     def kill(self) -> None:
         p, self.proc = self.proc, None
-        self.built = None
+        self.held = {}
         if p is None:
             return
         if p.poll() is None:
@@ -156,6 +165,20 @@ def shared() -> FleshProcess:
         return _SHARED
 
 
+def body_key(name: str, package: str, position, flesh: dict, device: str) -> tuple:
+    """The key a body is held by, on both sides."""
+    return (name, package, tuple(float(x) for x in position), repr(sorted(dict(flesh).items())), device)
+
+
+def _hold(held: dict, key, value) -> None:
+    """Most recently used last; past HOLD the oldest goes. Both sides run this on the same requests, so the
+    app's list always matches what the process holds."""
+    held.pop(key, None)
+    held[key] = value
+    while len(held) > HOLD:
+        held.pop(next(iter(held)))
+
+
 # ---------------------------------------------------------------------------------------------- worker side
 def _build(name: str, package: str, position, flesh: dict, device: str):
     from ..scene.scene import Character, Scene
@@ -175,7 +198,7 @@ def serve(inp=None, out=None) -> int:
         os.dup2(2, 1)  # every print (ours, Warp's) goes to stderr from now on
         sys.stdout = sys.stderr
     inp = inp or sys.stdin.buffer
-    solver, built = None, None
+    solvers: dict[tuple, object] = {}
     while True:
         try:
             msg = _recv(inp)
@@ -187,26 +210,30 @@ def serve(inp=None, out=None) -> int:
         try:
             if op == "build":
                 name, package, position, flesh, device = msg[1:]
-                key = (name, package, tuple(position), repr(sorted(flesh.items())), device)
-                if key != built:
-                    solver, built = None, None
+                key = body_key(name, package, position, flesh, device)
+                solver = solvers.get(key)
+                if solver is None:
                     with _scoped(device):
                         solver = _build(name, package, position, flesh, device)
-                    built = key
-                tris = np.asarray(solver.skin_mesh(built[0])[1], np.int32)
-                _send(out, ("ok", tris, built[4]))
+                tris = np.asarray(solver.skin_mesh(key[0])[1], np.int32)
+                _hold(solvers, key, solver)
+                _send(out, ("ok", tris, device))
             elif op == "pose":
-                if solver is None:
+                euler, act, key = (*msg[1:], None, None)[:3]
+                key = key if key is not None else (next(reversed(solvers)) if solvers else None)
+                if key not in solvers:
                     raise RuntimeError("no body built yet")
                 from splatchar.flesh.pose import world_from_spec
 
+                solver = solvers[key]
+                _hold(solvers, key, solver)
                 t0 = time.perf_counter()
                 run = solver.runs[0]
-                with _scoped(built[4]):
-                    run.world = world_from_spec(run.ch, msg[1])
-                    run.flesh.set_pose(run.world)
+                with _scoped(key[4]):
+                    run.world = world_from_spec(run.ch, euler)
+                    run.flesh.set_pose(run.world, act or None)
                     run.flesh.step_frame()
-                    pts = np.asarray(solver.skin_mesh(built[0])[0], np.float32)
+                    pts = np.asarray(solver.skin_mesh(key[0])[0], np.float32)
                 _send(out, ("mesh", pts, 1000.0 * (time.perf_counter() - t0)))
             else:
                 _send(out, ("error", f"unknown request {op!r}"))

@@ -116,7 +116,7 @@ SHEET_METAL = (0.62, 0.64, 0.68)  # bare sheet metal, a cool grey
 
 _MESH_FS = """#version 330 core
 in vec3 n; in vec3 wpos; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
-uniform vec3 base; uniform vec3 eye; uniform vec3 light;
+uniform vec3 base; uniform vec3 eye; uniform vec3 light; uniform float veil;  // veil: see-through share (onion skins)
 """ + _SOLID_COMMON + """
 void main() {
     vec3 N = normalize(n), V = normalize(eye - wpos), L = normalize(light);
@@ -127,14 +127,14 @@ void main() {
     N = normalize(N - 2.0 * min(dot(N, Ng), 0.0) * Ng + 1e-6 * Ng);
     vec3 Nv = normalize(viewRot * N);
     gnormal = vec4(Nv, 1.0);
-    if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0); return; }
+    if (lighting != 0) { color = vec4(solid_other(Nv, base), 1.0 - veil); return; }
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 48.0) * 0.35;
     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.25;
     vec3 c = base * (0.18 + 0.32 * hemi + 0.65 * diff) + spec + rim * vec3(0.6, 0.7, 1.0);
-    color = vec4(c, 1.0);
+    color = vec4(c, 1.0 - veil);
 }"""
 
 SPLAT_BOX_UNIT = 7  # texture unit of the 16-bit positions' chunk boxes (clear of the matcap and film units)
@@ -235,6 +235,7 @@ void main() {
 
 
 LIGHT = (0.35, -0.5, 0.8)  # Solid and Debug: a fixed studio light
+GHOST_VEIL = 0.78  # onion-skin skins: how much of the scene shows through
 
 
 def _compile(vs: str, fs: str) -> int:
@@ -790,6 +791,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._draw_tank(vp)
         if self.show_bodies:
             self._draw_selection(vp)
+        self._draw_ghosts(vp, eye)
         self._draw_overlay_lines(vp)
         self._draw_seam_lines()
         self._draw_arrange_points()
@@ -911,6 +913,46 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 store = c.get("surfels")
                 for block in store.blocks() if store else ():
                     self._draw_splat_block(block)
+
+    def _draw_ghosts(self, vp, eye) -> None:
+        """Onion skins of the posed skin (the Pose tool's neighbouring keys): see-through, tinted, front faces
+        only, and never written to the depth or normal buffers (so outlines and handles ignore them)."""
+        ghosts = getattr(self, "live_ghosts", None)
+        if not ghosts:
+            return
+        p = self.p_mesh
+        GL.glUseProgram(p)
+        self._mat(p, "viewProj", vp)
+        self._mat(p, "model", np.eye(4))
+        GL.glUniform3f(self._u(p, "eye"), *eye)
+        GL.glUniform3f(self._u(p, "light"), *LIGHT)
+        GL.glUniform1f(self._u(p, "veil"), GHOST_VEIL)
+        GL.glBindVertexArray(self.vao_char)
+        GL.glDepthMask(GL.GL_FALSE)
+        GL.glColorMaski(1, GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE)
+        GL.glEnable(GL.GL_CULL_FACE)
+        GL.glCullFace(GL.GL_BACK)
+        try:
+            for i, (token, m) in enumerate(ghosts):
+                pts = np.ascontiguousarray(m["points"], np.float32)
+                key = ("ghost", i)
+                cached = self._normals_cache.get(key)
+                if cached is None or cached[0] is not m["points"]:
+                    cached = (m["points"], CV.vertex_normals(pts, m["triangles"]))
+                    self._normals_cache[key] = cached
+                tris = np.ascontiguousarray(m["triangles"], np.uint32)
+                for loc, data in ((0, pts), (1, np.ascontiguousarray(cached[1], np.float32))):
+                    GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_char[loc])
+                    GL.glBufferData(GL.GL_ARRAY_BUFFER, data.nbytes, data, GL.GL_STREAM_DRAW)
+                GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
+                GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, tris.nbytes, tris, GL.GL_STREAM_DRAW)
+                GL.glUniform3f(self._u(p, "base"), *_rgb(token))
+                GL.glDrawElements(GL.GL_TRIANGLES, tris.size, GL.GL_UNSIGNED_INT, None)
+        finally:
+            GL.glDisable(GL.GL_CULL_FACE)
+            GL.glColorMaski(1, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE)
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glUniform1f(self._u(p, "veil"), 0.0)
 
     def _draw_splat_block(self, block) -> None:
         """One SplatBlock of the compact store, its records uploaded as they are (the shader decodes them)."""

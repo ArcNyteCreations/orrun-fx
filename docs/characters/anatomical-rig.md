@@ -643,9 +643,38 @@ limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23
   process: 44 ms per pose on the CPU (biped), released pose settled in 63-77 ms (gate 0.5 s). It runs on the scene's
   device (`ORRUNFX_DEVICE`, else the GPU).
 
-Still open: per-control rows, muscle channels, playblast, posed-skin onion ghosts. In this container the
-viewport's software OpenGL takes about 0.4 s to draw the posed body, so the 16 ms drag gate can only be
-measured on a real GPU.
+**Built in A7 part 4** (solvers/character.py, character/commands.py, app/dope_sheet.py, app/playblast.py,
+core/liveflesh.py, splatchar/rig/drag_gate.py):
+
+- Per-control rows: the Dope Sheet groups the joints into controls (limbs: chains of turning joints that do not
+  branch, found on any skeleton by `rig_limbs`, such as "clavicle (left) to hand (left)"); click a limb's name to
+  open its joints' rows. A drag, copy or delete in a limb's row moves only that limb's part of the keys
+  (`joints=` on `char_rig_move_key(s)`, `char_rig_copy_key`, `char_rig_scale_keys`, `char_rig_delete_key(s)`).
+  That needs per-joint keys, new in scene format 4 (`blend: "channels"`: each joint goes between the keys that
+  name it). Characters start with whole-pose keys ("limits": a joint a key leaves out is at rest, which hand-
+  and agent-written keys rely on); the first limb edit turns them into per-joint keys in the same undo step, every
+  key naming every joint, so playback does not change (tested on random keys, 1e-9 degrees). After that the Pose
+  tool keys whole poses (every turning joint, at rest too).
+- Muscle channels: `Character.muscles` holds hand-keyed activations (core/animation.py keys in seconds);
+  `char_rig_muscle_key`, `char_rig_muscle_keys`, `char_rig_muscle_delete_key`, `char_rig_muscles(joint=)`,
+  `char_rig_activation(start, end)`. `activation: "motion"` adds A3's effort worked out from the keyed motion
+  (once per edit, frames 0 to the last key plus 12; the biped takes 1 s for 40 frames on a CPU), keyed muscles
+  held. The character solver and the live flesh pass each frame's activations to the flesh. The Lens has a
+  Muscles section (the muscles of the joint dragged last, an Activation slider, Key muscle, Effort from
+  motion); a keyed muscle gets a Dope Sheet row (its curve and a dot per key) and a channel in Curves.
+- Posed-skin onion ghosts: with Live flesh on, the onion skins of 1 to 3 keys each side are the posed skin
+  (from the live flesh process, which now holds up to 4 bodies, each ghost kept by its pose so scrubbing does
+  not pose it again), drawn see-through and tinted in the GL viewport; bones stay drawn. The software viewport
+  draws the bones only.
+- Playblast (Lens button, `MainWindow.playblast`): the shot frame by frame, each character posed by the live
+  flesh process at the crowd tier with its activations (or the cooked frames, `source="cache"`), saved as
+  numbered PNGs with `playblast.json` under Preferences > File Paths > Renders.
+- Drag gate: `splatchar.rig.drag_gate` times one drag update part by part (IK, reach colours, crowd-tier flesh)
+  on the full human; `test_drag_update_gate_on_cuda` runs it on the 4090 pod (warns over 16 ms). CPU here: IK 7 ms,
+  reach 1.7 ms, flesh 43 ms (full human, 127 joints). Drawing is the viewport's cost and is not in it.
+
+Still open: drawing time of the posed body during a drag on a real GPU (the 16 ms gate counts the draw too),
+breakdown and hold marks, selection sets, tangent handles and an Euler filter in Curves.
 
 Gate A7:
 

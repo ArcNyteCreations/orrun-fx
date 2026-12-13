@@ -507,9 +507,16 @@ class Character:
     "background" fewer substeps, "crowd" the skinned field without dynamics, "far" plain skinning. ``flesh`` overrides single solver settings (see
     char_flesh_settings). ``position`` moves the whole character. ``output`` picks the final look,
     the posed mesh or the posed surfels; both stay available. One way: other objects do not push it.
-    ``blend`` is how poses go between keys: "limits" (in the joints' own degrees of freedom, brought back
-    inside the body's anatomical limits) or "euler" (each Euler angle on its own, scenes before format 3;
-    an in-between can leave the limits).
+    ``blend`` is how poses go between keys: "limits" (format 3 on: every key is a whole pose, a joint a key
+    leaves out is at rest; in the joints' degrees of freedom, kept inside the body's limits), "channels"
+    (format 4 on: each joint goes between the keys that name it, so one limb's keys can be retimed on their
+    own; a "limits" character turns into one losslessly, every key naming every joint, the first time a
+    limb's keys are edited alone), or "euler" (each Euler angle on its own, scenes before format 3; an
+    in-between can leave the limits).
+    ``muscles`` are hand-keyed muscle channels: ``{muscle: [[time s, activation 0..1, interpolation], ...]}``
+    (core/animation.py keys, in seconds). ``activation`` is where the muscles' effort comes from: "keys"
+    (only the keyed channels, the rest relaxed) or "motion" (anatomical rig A3 works it out from the motion,
+    the keyed channels hold their values and the rest make up the difference).
     """
 
     name: str
@@ -519,11 +526,16 @@ class Character:
     flesh: dict[str, Any] = field(default_factory=dict)
     position: Vec3 = (0.0, 0.0, 0.0)
     output: str = "mesh"  # the final look: "mesh" (Cycles, Substance, cloth) or "surfels" (splat renderer)
-    blend: str = "limits"  # in-betweens: "limits" (DOF space, kept inside the body's limits) or "euler" (format < 3)
+    # in-betweens: "limits" (whole poses: a joint a key leaves out is at rest), "channels" (per joint, format 4: a
+    # character turns to it, losslessly, the first time one limb's keys are edited on their own) or "euler"
+    blend: str = "limits"
+    muscles: dict[str, list[list]] = field(default_factory=dict)  # hand-keyed activation channels (seconds)
+    activation: str = "keys"  # "keys" (only the keyed channels) or "motion" (A3 from the motion, keys kept)
     solver: str = "character"
 
 
-POSE_BLENDS = ("limits", "euler")
+POSE_BLENDS = ("channels", "limits", "euler")
+ACTIVATION_SOURCES = ("keys", "motion")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
 
@@ -951,4 +963,10 @@ def character_from_dict(d: dict[str, Any]) -> Character:
     d["flesh"] = dict(d.get("flesh", {}))
     if d.get("blend", "limits") not in POSE_BLENDS:
         raise ValueError(f"character blend must be one of {POSE_BLENDS}, got {d['blend']!r}")
+    if d.get("activation", "keys") not in ACTIVATION_SOURCES:
+        raise ValueError(f"character activation must be one of {ACTIVATION_SOURCES}, got {d['activation']!r}")
+    if "muscles" in d:
+        from ..core.animation import check_keys
+
+        d["muscles"] = {str(m): check_keys(k) for m, k in dict(d["muscles"]).items()}
     return Character(**d)

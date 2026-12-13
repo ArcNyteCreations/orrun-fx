@@ -50,6 +50,7 @@ def test_dope_sheet_rows_and_room(engine):
     assert info["joints"] == ["upperarm.L", "lowerarm.L"]  # skeleton order
     first, second = info["keys"]
     assert first["joints"] == ["upperarm.L"] and set(second["joints"]) == {"upperarm.L", "lowerarm.L"}
+    assert info["limbs"] == [{"name": info["limbs"][0]["name"], "joints": ["upperarm.L", "lowerarm.L"]}]
     assert 0.0 <= second["room"] <= 1.0 and set(second["joint_room"]) == set(second["joints"])
     if second["room"] < 1.0:  # the tightest joint is named, with its cause in plain words
         assert second["tightest"] and second["why"]
