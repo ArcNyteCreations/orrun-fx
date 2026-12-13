@@ -10,7 +10,7 @@ Two modes, both at a given resolution (1080p by default) and one path per pixel 
 
 No denoiser yet, so today's per-frame FLIP is raw path-traced noise. N3's glued radiance cache
 (``cache=True``) ends camera paths past their first hit; with it the still camera shows
-STILL_CACHE_WEIGHT cached frames, then hands over to full paths (Renderer.render_unbiased).
+STILL_CACHE_WEIGHT (2) cached frames, then hands over to full paths (Renderer.render_unbiased).
 """
 
 from __future__ import annotations
@@ -110,6 +110,8 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
     rep = RealtimeReport(name + (" +cache" if cache else ""), width, height, str(r.device),
                          converged_spp=converged_spp)
     r.render(1)  # compile and warm up outside the timings
+    if cache:
+        r.render_unbiased(1)  # the still camera's full-path kernel too (its first call compiled in the timing)
     step = (lambda: r.update_cache(cache_rays)) if cache else (lambda: None)  # noqa: E731
     for _ in range(cache_warm if cache else 0):
         step()
