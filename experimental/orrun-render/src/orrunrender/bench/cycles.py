@@ -191,9 +191,62 @@ def _surfel_material(bpy, g):
     return mat
 
 
+def _hair_curves(bpy, g):
+    """Hair capsules as Cycles curves: one straight two-point curve per segment, radius = capsule radius,
+    shaded by Principled Hair with the Huang model and the same melanin, redness, roughness and tilt."""
+    hr = g.is_hair
+    rot = g.rotation_matrices()[hr]
+    ax = rot[:, :, 0] * g.scales[hr, 0:1]
+    p = g.positions[hr]
+    pts = np.stack([p - ax, p + ax], axis=1).reshape(-1, 3)
+    n = int(hr.sum())
+    cv = bpy.data.hair_curves.new("orrun_hair")
+    cv.add_curves([2] * n)
+    cv.position_data.foreach_set("vector", pts.astype(np.float32).ravel())
+    rad = cv.attributes.get("radius") or cv.attributes.new("radius", "FLOAT", "POINT")
+    rad.data.foreach_set("value", np.repeat(g.scales[hr, 1], 2).astype(np.float32))
+    rows = g.hair[hr]
+    for i, key in enumerate(("orrun_melanin", "orrun_redness", "orrun_rough")):
+        a = cv.attributes.new(key, "FLOAT", "CURVE")
+        a.data.foreach_set("value", rows[:, i].astype(np.float32))
+    a = cv.attributes.new("orrun_tilt", "FLOAT", "CURVE")
+    a.data.foreach_set("value", np.radians(rows[:, 4]).astype(np.float32))
+
+    mat = bpy.data.materials.new("orrun_hair")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    hb = nt.nodes.new("ShaderNodeBsdfHairPrincipled")
+    hb.model = "HUANG"
+    hb.parametrization = "MELANIN"
+    hb.inputs["IOR"].default_value = 1.55
+    hb.inputs["Tint"].default_value = (1.0, 1.0, 1.0, 1.0)
+    for name, val in (("Random Color", 0.0), ("Random Roughness", 0.0), ("Aspect Ratio", 1.0),
+                      ("Reflection", 1.0), ("Transmission", 1.0), ("Secondary Reflection", 1.0)):
+        if name in hb.inputs:
+            hb.inputs[name].default_value = val
+    for key, inp in (("orrun_melanin", "Melanin"), ("orrun_redness", "Melanin Redness"),
+                     ("orrun_rough", "Roughness"), ("orrun_tilt", "Offset")):
+        at = nt.nodes.new("ShaderNodeAttribute")
+        at.attribute_type = "GEOMETRY"
+        at.attribute_name = key
+        nt.links.new(at.outputs["Fac"], hb.inputs[inp])
+    nt.links.new(hb.outputs[0], out.inputs["Surface"])
+    cv.materials.append(mat)
+    return cv
+
+
 def _surfel_mesh(bpy, g):
-    if not np.all(g.is_surfel):
+    if not np.all(g.is_surfel | g.is_hair):
         raise ValueError("Cycles benchmark scenes can hold only 2D surfels (round 3D Gaussians have no Cycles equivalent)")
+    if not np.any(g.is_surfel):
+        return None
+    keep = g.is_surfel
+    from ..scene import Gaussians  # noqa: PLC0415
+
+    g = Gaussians(g.positions[keep], g.scales[keep], g.rotations[keep], g.opacities[keep], g.albedos[keep],
+                  g.subsurface[keep], g.subsurface_radius[keep], g.subsurface_ior, g.subsurface_roughness)
     rot = g.rotation_matrices()
     n = len(g)
     k = DISC_SEGMENTS
@@ -277,8 +330,13 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
         sc.collection.objects.link(bpy.data.objects.new(mesh.name, me))
     if scene.gaussians is not None and len(scene.gaussians):
         me = _surfel_mesh(bpy, scene.gaussians)
-        me.materials.append(_surfel_material(bpy, scene.gaussians))
-        sc.collection.objects.link(bpy.data.objects.new("orrun_surfels", me))
+        if me is not None:
+            me.materials.append(_surfel_material(bpy, scene.gaussians))
+            sc.collection.objects.link(bpy.data.objects.new("orrun_surfels", me))
+        if np.any(scene.gaussians.is_hair):
+            sc.collection.objects.link(bpy.data.objects.new("orrun_hair", _hair_curves(bpy, scene.gaussians)))
+            sc.cycles_curves.shape = "THICK"
+            sc.cycles_curves.subdivisions = 0
 
     import mathutils  # noqa: PLC0415
 
