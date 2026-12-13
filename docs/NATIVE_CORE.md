@@ -187,8 +187,61 @@ cooked array never changes; one build at a time, and builds of clouds no longer 
 viewports call `stream_overlay()` each paint for the display and template clouds: it picks at most 200,000
 points or LOD nodes for the camera (nearest chunks finest), gathered on a worker thread while the last points
 stay drawn, and repaints on a timer until they land. Frame All uses the exact box. If a build fails (full
-disk), the cloud falls back to its first 2M points with a warning in the log. Object clouds (a 3-vector
-`scale`, drawn as boxes) and meshes are not streamed yet.
+disk), the cloud falls back to its first 2M points with a warning in the log. The camera's frustum leaves out
+chunks it can't see (`lod.frustum_visible`), so the budget goes to what is in view.
+
+**Attributes on nodes.** `stream.build(..., attrs={"Cd": colours})` (and `PointLOD.build(attrs=)`) carries
+per-point rows to every level as the mean over each node's points, stored as `L{l}.<name>.f16` for colours
+and directions (`Cd`, `Alpha`, `N`) and `.f32` for the rest (meta `attrs`: name -> width and dtype). `Selection.gather_attrs(names)` returns them for the gathered nodes (`count` = leaves under a
+node). A streamed cloud with `Cd` is drawn in its colours (crosses grouped by rounded colour); so is a normal
+cloud.
+
+**Object clouds** (a 3-vector `scale`) over 200,000 objects stream too: radius |scale| (worked out in the
+background build), `scale` as a float32 attribute, frustum test grown by the chunk's largest radius;
+real boxes where a node is one object, a cube as big as the node's sphere for coarser nodes, at most 50,000
+boxes per camera.
+
+### Streamed meshes
+
+`src/orrunfx/core/meshstream.py` does the same for a mesh over 2M points or 2M triangles (Field to Mesh of a
+town, a big scan):
+
+1. `Tris` numbers the fan triangles of the closed polygons (as `Geometry.triangles`) and makes any span of them
+   on demand from the polygon arrays (a running sum per polygon, spilled when huge).
+2. The triangles' centres go through `stream.group`: compact buckets of about 2M triangles.
+3. Per bucket: triangles in Z-order of their centres, cut into chunks of 16,384 (finer than points, so a camera
+   close to a big surface spends its budget near itself). Coarser levels are **vertex clustering** on the octree
+   of the whole mesh's bounding cube: at depth d each corner moves to the mean of the bucket's corners in its
+   cell, triangles whose corners share a cell vanish, repeats in a chunk go. A depth is kept as a level when it
+   at least halves the triangles (about 4x per level on a surface), down to none. A chunk's error at a level is
+   the farthest any of its corners moved (made non-decreasing over levels), so `PointLOD.select` works
+   unchanged (budget in triangles). Level 0 is the triangles as they are.
+4. Levels are appended to `L{l}.T.f32` (three float32 corners per triangle), padded to 22 levels by repeating a
+   bucket's coarsest one. **Folder format `orrunfx.meshstream/1`**: `meta.json` last (`n` triangles, `chunk`,
+   `levels`, `chunks`, `level_tris`, `bounds`), `order.npy` (level-0 triangle -> source triangle in `Tris`
+   numbering, for per-face attributes later), `lo.npy`/`hi.npy`, `max_error.npy`, `nodes.npy` (triangles per
+   level and chunk). `meshstream.open_mesh(folder)` maps one.
+
+A cell split between two buckets has one corner position per bucket, so a seam can open by at most the error of
+the levels on either side, which the selection keeps under a pixel. The viewport draws at most 1M triangles per
+camera with flat normals worked out off the UI thread; Frame All uses the whole box; the software viewport draws
+a sample of the triangles' wires. A failed build falls back to the old drawing (faces among the first 2M points).
+
+### The LOD cache (kept across restarts)
+
+A finished viewport build (points, objects or mesh) is moved, with one rename, into a folder named by the
+content key of its source under the LOD cache folder (`ORRUNFX_LOD_CACHE_DIR`, default `lod` beside the disk
+node cache folder; `ORRUNFX_LOD_CACHE=0` turns it off; `ORRUNFX_LOD_CACHE_GB`, default 20). The next session
+opens it instead of building. The key is a blake2b of the source arrays hashed span by span on the row pool, or,
+for an array memory-mapped from a disk node cache file, that file's name and offset (already a content key: no
+hashing of gigabytes). Least recently used folders go when the cache is over budget (folders open in this
+process stay); a folder that won't open is deleted and built again; unfinished builds (`tmp-<pid>-...`) of dead
+processes are swept. If the cache folder can't be used (no room, read-only) or one build is bigger than the
+whole budget, the build goes to the scratch folder as before. `node_cache_info` / `clear_node_cache` (MCP) report and clear it under `lod`.
+
+Measured (4-CPU cloud container): mesh build of a 10M-triangle wavy grid 10.5 s (levels 10M, 2.8M, 745k,
+188k, ...), select + gather of 1M triangles 7-14 ms; content key of 20M points + colour 0.16 s; a 20M-point cloud
+with colour 9.6 s to build, 0.3 s to open from the LOD cache in a new session.
 
 Measured (4-CPU cloud container, uniform points, spill forced): 20M points 6.9 s streamed vs 9.9 s for the in-RAM
 `PointLOD.build`; 50M points 18.3 s with peak extra RAM 3.6 GB (four 8M buckets in flight) for a 1.2 GB
