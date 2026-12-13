@@ -13,6 +13,7 @@ import math
 import numpy as np
 
 from ..scene.scene import RigidBox
+from . import native
 from . import params as P
 from .geometry import CLASSES, Geometry, GeometryError, pattern_mask
 from .nodegraph import Bundle, GraphError, Socket, node
@@ -302,34 +303,26 @@ def _attribute_promote(ctx, inputs, p):
 
 
 def _reduce(values: np.ndarray, method: str, owner: np.ndarray, n: int) -> np.ndarray:
+    """Promote values to n owners: average, sum, min, max or first (the compiled core when installed)."""
     shape = (n, *values.shape[1:])
-    if values.dtype == object:
-        out = np.empty(n, dtype=object)
-        out[:] = ""
-        first = np.full(n, -1)
-        for i in range(len(owner) - 1, -1, -1):
-            first[owner[i]] = i
+    if values.dtype == object or method not in ("average", "sum", "min", "max"):  # "first"
+        first = native.segment_first(owner, n)
         ok = first >= 0
-        out[ok] = values[first[ok]]
-        return out
-    vals = values.astype(np.float64)
-    if method in ("average", "sum"):
+        if values.dtype == object:
+            out = np.empty(n, dtype=object)
+            out[:] = ""
+            out[ok] = values[first[ok]]
+            return out
         out = np.zeros(shape)
-        np.add.at(out, owner, vals)
+        out[ok] = values.astype(np.float64)[first[ok]]
+    elif method in ("average", "sum"):
+        out = native.segment_reduce(values, owner, n, "sum")
         if method == "average":
             cnt = np.bincount(owner, minlength=n).astype(float)
-            out /= np.maximum(cnt, 1).reshape(-1, *([1] * (vals.ndim - 1)))
-    elif method in ("min", "max"):
-        out = np.full(shape, np.inf if method == "min" else -np.inf)
-        (np.minimum if method == "min" else np.maximum).at(out, owner, vals)
-        out[~np.isfinite(out)] = 0.0
+            out /= np.maximum(cnt, 1).reshape(-1, *([1] * (values.ndim - 1)))
     else:
-        out = np.zeros(shape)
-        first = np.full(n, -1)
-        for i in range(len(owner) - 1, -1, -1):
-            first[owner[i]] = i
-        ok = first >= 0
-        out[ok] = vals[first[ok]]
+        out = native.segment_reduce(values, owner, n, method)
+        out[~np.isfinite(out)] = 0.0
     return out.astype(values.dtype) if np.issubdtype(values.dtype, np.integer) and method != "average" else out
 
 
@@ -419,21 +412,24 @@ def _transform_geometry(ctx, inputs, p):
     g = _need(inputs, ctx).copy()
     m = g.select("point", p["group"])
     R = _rotation(p["rotate"])
-    S = np.diag(p["scale"])
-    M = R @ S
-    piv = np.asarray(p["pivot"])
-    P_ = g.P.copy()
-    P_[m] = (P_[m] - piv) @ M.T + piv + np.asarray(p["translate"])
-    g.attribs["point"]["P"] = P_
+    scale = np.asarray(p["scale"], dtype=np.float64)
+    # the compiled core when installed (core/native.py); a mask that selects everything is dropped there
+    g.attribs["point"]["P"] = native.transform_points(g.P, R @ np.diag(scale), p["pivot"], p["translate"], m)
     for vec in ("v", "N"):
         if g.has_attrib("point", vec) and g.attrib("point", vec).shape[1:] == (3,):
-            a = g.attrib("point", vec).copy()
-            a[m] = a[m] @ R.T
-            if vec == "N":
-                inv = np.where(np.asarray(p["scale"]) == 0, 0.0, 1.0 / np.where(np.asarray(p["scale"]) == 0, 1, p["scale"]))
-                a[m] = a[m] @ np.diag(inv)
-                ln = np.linalg.norm(a[m], axis=1, keepdims=True)
-                a[m] = np.where(ln > 0, a[m] / np.where(ln > 0, ln, 1), a[m])
+            if vec == "v":
+                g.attribs["point"][vec] = native.transform_points(g.attrib("point", vec), R, mask=m)
+                continue
+            # version 1 rotates normals, then divides by the scale (n' = S^-1 R n), then unit length. Exact
+            # for uniform scale; the correct R S^-1 n for non-uniform scale needs a node version 2
+            # (docs/SCENE_FORMAT.md: a shipped node never changes in place)
+            inv = np.where(scale == 0, 0.0, 1.0 / np.where(scale == 0, 1.0, scale))
+            a = native.transform_points(g.attrib("point", vec), np.diag(inv) @ R, mask=m)
+            sel = a if m.all() else a[m]
+            ln = np.linalg.norm(sel, axis=1, keepdims=True)
+            sel = np.divide(sel, ln, out=sel, where=ln > 0)
+            if not m.all():
+                a[m] = sel
             g.attribs["point"][vec] = a
     return {"geometry": g}
 

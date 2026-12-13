@@ -37,6 +37,12 @@ if importlib.util.find_spec("splatchar") is not None:
     hidden += h
     datas += collect_data_files("splatchar", includes=["data/*.json", "data/NOTICE.md"])
     hidden += collect_submodules("splatchar", filter=lambda n: not n.startswith("splatchar.mcp_server"))
+# The compiled core (native/orrunfx-core): a small Rust extension; without it the app uses numpy twins.
+if importlib.util.find_spec("orrunfx_core") is not None:
+    d, b, h = collect_all("orrunfx_core")
+    datas += d
+    binaries += b
+    hidden += h
 hidden += collect_submodules("orrunfx") + collect_submodules("mcp", filter=lambda n: not n.startswith("mcp.cli")) + ["OpenGL.platform.win32", "OpenGL.arrays.numpymodule", "manifold3d"]
 
 icon = os.path.join(here, "build", "orrunfx.ico")
