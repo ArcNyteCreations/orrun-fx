@@ -363,6 +363,15 @@ class Geometry:
             raise GeometryError(f"no {cls} group {name!r}; {cls} groups are: {have}")
         return self.groups[cls][name]
 
+    def _read_group(self, cls: str, name: str) -> np.ndarray:
+        """A group mask to read, never copied (``group`` takes it for writing, copying a shared mask). Reading
+        an input's groups must not change the input: other nodes may read it at the same time."""
+        check_class(cls, GROUP_CLASSES)
+        if name not in self.groups[cls]:
+            self.group(cls, name)  # raises with the groups there are
+        d = self.groups[cls]
+        return d.read(name) if isinstance(d, _CowDict) else d[name]
+
     def set_group(self, cls: str, name: str, mask) -> np.ndarray:
         check_class(cls, GROUP_CLASSES)
         check_name(name, "group")
@@ -388,7 +397,7 @@ class Geometry:
         for word in group.split():
             neg = word.startswith("!")
             m = _pattern(word[1:] if neg else word, n) if (word.lstrip("!")[:1].isdigit()) else \
-                self.group(cls, word[1:] if neg else word)  # fmt: skip
+                self._read_group(cls, word[1:] if neg else word)  # fmt: skip
             out |= ~m if neg else m
         return out
 
@@ -498,15 +507,15 @@ class Geometry:
         for (c, name), i in infos.items():
             if c == "detail":
                 src = next(g for g in geos if name in g.attribs["detail"])  # first input that has it wins
-                out.attribs[c][name] = src.attribs[c][name].copy()
+                out.attribs[c][name] = src.read(c, name).copy()
                 continue
             out.attribs[c][name] = np.concatenate(
-                [g.attribs[c][name] if name in g.attribs[c] else _blank(i.type, i.size, g.count(c)) for g in geos])
+                [g.read(c, name) if name in g.attribs[c] else _blank(i.type, i.size, g.count(c)) for g in geos])
         for c in GROUP_CLASSES:
             names = {k for g in geos for k in g.groups[c]}
             for k in names:
                 out.groups[c][k] = np.concatenate(
-                    [g.groups[c][k] if k in g.groups[c] else np.zeros(g.count(c), dtype=bool) for g in geos])
+                    [g._read_group(c, k) if k in g.groups[c] else np.zeros(g.count(c), dtype=bool) for g in geos])
         return out
 
     # -- reading out ------------------------------------------------------------------------------------

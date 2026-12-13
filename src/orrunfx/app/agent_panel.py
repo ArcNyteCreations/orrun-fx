@@ -34,7 +34,7 @@ from .theme import TOKENS
 PAUSED = "the artist has paused agents in the orrun-fx app (Agent panel); ask them to turn agents back on"
 # commands that only read: they never stop playback or clear the cooked frames
 READ_PREFIXES = ("get_", "describe_", "list_")
-READS = {"graph_status", "save_scene", "export_cache", "start_recording", "add_marker", "remove_marker",
+READS = {"graph_status", "profile_graph", "save_scene", "export_cache", "start_recording", "add_marker", "remove_marker",
          "list_markers", "set_node_layout", "step", "build", "reset", "capture_view", "scene_image", "contact_sheet",
          "compare_images", "graph_image", "dump_ui"}
 

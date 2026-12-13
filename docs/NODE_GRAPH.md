@@ -8,7 +8,7 @@ graph  ──cook──▶  scene (tank, objects, coupling)  ──build──�
 
 ![A row of boxes made with Array and Randomize nodes](screenshots/app-procedural-graph.png)
 
-Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_graph`, `graph_status`, `create_node`, `delete_node`, `get_node`, `set_node_param`, `connect`, `disconnect`, `set_node_layout`.
+Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_graph`, `graph_status`, `profile_graph`, `create_node`, `delete_node`, `get_node`, `set_node_param`, `connect`, `disconnect`, `set_node_layout`.
 
 ## Decisions
 
@@ -69,3 +69,6 @@ device pixel ratio, so they stay visible on a 4K screen (core-profile OpenGL onl
 3. **Error states.** Done for badges: a broken node is named and the nodes after it marked ([Flags and badges](#flags-and-badges)). Next: accept some edits that break a node instead of refusing them.
 4. **Subgraphs and assets.** Group nodes, expose parameters, save as a reusable preset node (the "spell" presets).
 5. **Per-pair coupling and constraints** as relation wires between objects, not only between solvers.
+
+Cooking runs on the parallel evaluator (independent branches on a thread pool, no recursion limit, cancel and
+timings) and works headless with `orrunfx-graph cook|profile`: see [GRAPH_EVALUATOR.md](GRAPH_EVALUATOR.md).
