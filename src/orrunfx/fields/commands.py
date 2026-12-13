@@ -12,7 +12,8 @@ import numpy as np
 
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
                   "field_damage_remove", "field_damage_from_sim",
-                  "field_pull", "field_bevel", "field_slot", "field_loopcut")  # fmt: skip
+                  "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
+                  "field_reorder")  # fmt: skip
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -349,6 +350,31 @@ class FieldGestureCommands:
 
         self._edit(f"loop cut {shape}", change)
         return got
+
+
+    def field_shapes(self, node: str, frame: float = 0.0) -> dict:
+        """The Shapes list of a field node: every shape node that went into it, in order, each with its node
+        type, whether it adds material or cuts it, and the Field Boolean (and input) it is wired into."""
+        from . import shapes as SH
+
+        return {"node": node, "shapes": SH.rows(self._gesture_field(node, frame), self.scene.graph)}
+
+    def field_reorder(self, boolean: str, order: list) -> dict:
+        """Put the fields wired into a Field Boolean's B input in ``order`` (their node names, each once): each
+        is combined in turn, so the order decides which cutter owns a face where two overlap. One undo step."""
+        from . import shapes as SH
+        from .model import FieldError
+
+        try:
+            SH.reorder(self.scene.graph, boolean, list(order))
+        except FieldError as e:
+            raise _err(str(e)) from None
+
+        def change(g):
+            g.data["links"][:] = SH.reorder(g.data, boolean, list(order))
+
+        self._edit(f"reorder {boolean}", change)
+        return {"boolean": boolean, "order": list(order)}
 
 
 def _insert_after(g, node: str, new: str, inp: str) -> None:

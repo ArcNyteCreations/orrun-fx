@@ -128,3 +128,15 @@ def test_the_pull_tool_drags_a_face_out_in_the_viewport(app, window):
     wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the capsule cutter, added to "cut"
     window.set_tool("select")
     assert v.tool == "select"
+
+
+def test_hiding_and_soloing_shapes_changes_only_the_view(app, window):
+    window.toggle_flag("cut", "display")
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    window.set_shape_view("cut", hidden={"port"})
+    assert window.viewport.overlay_field.field.shapes() == ["hull"]
+    window.set_shape_view("cut", solo="port")
+    assert window.viewport.overlay_field.field.shapes() == ["port"]
+    window.set_shape_view("cut", hidden=set(), solo=None)
+    assert sorted(window.viewport.overlay_field.field.shapes()) == ["hull", "port"]
+    assert window.engine.field("cut").shapes() == ["hull", "port"]  # the scene never changed

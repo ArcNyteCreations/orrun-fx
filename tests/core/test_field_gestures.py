@@ -90,3 +90,29 @@ def test_loop_cut_splits_a_box_in_two_that_pull_apart():
     e.field_pull("cut", [0.45, 0.2, 3.0], DOWN, 0.1)  # pull only the second half up
     assert e.get_node(out["new"])["params"]["size"][2] == pytest.approx(0.5)
     assert e.get_node(out["node"])["params"]["size"][2] == pytest.approx(0.4)
+
+
+def test_the_shapes_list_names_every_shape_and_reorders_cutters():
+    from orrunfx.fields import shapes as SH
+
+    e = engine()
+    e.create_node("field_sphere", "dimple", {"radius": 0.1, "center": [0.4, 0.0, 0.7]})
+    e.connect("dimple", "field", "cut", "b")
+    got = e.field_shapes("cut")["shapes"]
+    assert [(r["name"], r["adds"], r["boolean"], r["input"]) for r in got] == [
+        ("hull", True, "cut", "a"), ("port", False, "cut", "b"), ("dimple", False, "cut", "b")]
+    assert got[0]["type"] == "field_box"
+    e.field_reorder("cut", ["dimple", "port"])
+    assert [r["name"] for r in e.field_shapes("cut")["shapes"]] == ["hull", "dimple", "port"]
+    with pytest.raises(CommandError, match="once"):
+        e.field_reorder("cut", ["port"])
+    e.undo()
+    assert [r["name"] for r in e.field_shapes("cut")["shapes"]] == ["hull", "port", "dimple"]
+    # view only: hiding the port fills the hole; solo shows the cutter alone; hiding the body leaves nothing
+    f = e.field("cut")
+    bore = np.array([[0.0, -0.25, 0.5]])
+    assert f.distance(bore)[0] > 0
+    assert SH.view(f, hidden={"port"}).distance(bore)[0] < 0
+    assert SH.view(f, solo="port").distance(bore)[0] < 0 and SH.view(f, solo="port").shapes() == ["port"]
+    with pytest.raises(Exception, match="hidden"):
+        SH.view(f, hidden={"hull"})

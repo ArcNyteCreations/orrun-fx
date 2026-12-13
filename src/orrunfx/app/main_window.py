@@ -1438,6 +1438,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_field_drag = self._field_gesture_preview
         self.viewport.on_field_gesture = self._field_gesture
         self.field_tool_settings = {"width": 0.01, "depth": 0.01}  # Slot: metres
+        self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
         self.viewport.on_add = self._on_add
         self.viewport.on_arrange = self._place_panel
@@ -2604,6 +2605,18 @@ class MainWindow(QMainWindow):
         extra = [x for x, on in (("cavity", v.cavity), ("outline", v.outline)) if on]
         self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
                     + (f", {' and '.join(extra)}" if extra else ""), 2000)
+
+    def set_shape_view(self, node: str, hidden=None, solo: str | None = "") -> None:
+        """The Shapes list's view-only state for a field node: ``hidden`` shape names, ``solo`` one shape (None
+        ends solo; "" leaves it). The scene and its outputs keep every shape."""
+        h, so = self.shape_view.get(node, (set(), None))
+        h = set(h if hidden is None else hidden)
+        so = so if solo == "" else solo
+        if h or so:
+            self.shape_view[node] = (h, so)
+        else:
+            self.shape_view.pop(node, None)
+        self._refresh_flags()
 
     def set_live_fields(self, on: bool | None = None) -> None:
         """Live Field View (F4): trace the displayed field node on the GPU instead of showing its mesh (None
@@ -4359,7 +4372,13 @@ class MainWindow(QMainWindow):
         from .gl_field import live_field
 
         try:
-            return live_field(node, self.engine.field(node, frame=frame, graph=graph))
+            f = self.engine.field(node, frame=frame, graph=graph)
+            hidden, solo = self.shape_view.get(node, (set(), None))
+            if f is not None and (hidden or solo):  # the Shapes list's solo and hide: the view only
+                from ..fields.shapes import view
+
+                f = view(f, hidden, solo)
+            return live_field(node, f)
         except Exception as e:  # noqa: BLE001 - the mesh is still shown
             self._log("error", f"live field view: {e}", {})
             return None

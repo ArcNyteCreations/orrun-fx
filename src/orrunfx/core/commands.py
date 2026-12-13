@@ -2298,7 +2298,7 @@ for _name in PATTERN_COMMANDS:
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
-    setattr(Engine, _name, _guarded(mutates=_name != "field_damage_list")(getattr(Engine, _name)))
+    setattr(Engine, _name, _guarded(mutates=_name not in ("field_damage_list", "field_shapes"))(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
