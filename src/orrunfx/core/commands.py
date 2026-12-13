@@ -949,17 +949,19 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         except FieldError as e:
             raise CommandError(str(e)) from None
         taken = set(self.scene.object_names()) | set(graph["nodes"])
-        clash = [b.name for b in model.breakables if b.name in taken]
+        clash = [b.name for b in (*model.breakables, *model.metal_sheets) if b.name in taken]
         clash += [j.name for j in model.joints if any(x.name == j.name for x in self.scene.joints)]
         if clash:
             raise CommandError(f"names already in the scene: {clash}; give a prefix")
         self._checkpoint(f"physical parts from {node}")
-        for b in model.breakables:
+        for b in (*model.breakables, *model.metal_sheets):
             self.scene.add(b)
         self.scene.joints += model.joints
         self._invalidate()
         return {"parts": [{"name": b.name, "material": b.material, "pieces": b.pieces, "triangles": len(b.triangles),
                            "grain": b.grain} for b in model.breakables],
+                "sheets": [{"name": m.name, "material": m.material, "thickness": m.thickness,
+                            "vertices": len(m.points), "held": len(m.weld_points)} for m in model.metal_sheets],
                 "joints": [j.name for j in model.joints], "skipped": model.skipped, "notes": model.notes}
 
     @_guarded(mutates=False)

@@ -73,6 +73,8 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
                            friction=0.5, look="pine", interior="oak_split", cross_grain=0.08, fibre=10.0),
         StructuralMaterial("steel", 7850.0, 2.0e11, 0.29, 6.0e8, 6.0e8, 3.6e8, "ductile", "voronoi", "steel",
                            yield_stress=3.5e8, friction=0.4, look="brushed_steel", interior="steel_torn"),
+        StructuralMaterial("spring_steel", 7850.0, 2.05e11, 0.29, 1.5e9, 1.5e9, 9.0e8, "ductile", "voronoi", "steel",
+                           yield_stress=1.2e9, friction=0.4, look="brushed_steel", interior="steel_torn"),
         StructuralMaterial("plasterboard", 700.0, 2.0e9, 0.20, 1.0e6, 3.0e6, 1.0e6, "brittle", "concrete", "plastic",
                            friction=0.6, look="plaster", interior="gypsum"),
         StructuralMaterial("sheet_steel", 7850.0, 2.0e11, 0.29, 4.0e8, 4.0e8, 2.4e8, "ductile", "voronoi", "steel",

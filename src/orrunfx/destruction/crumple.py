@@ -46,6 +46,9 @@ SHEETS = {
     "sheet_steel": SheetMaterial("sheet_steel", 7850.0, 200e9, 0.29, 250e6, 0.25, "steel", 400e6),
     "aluminium": SheetMaterial("aluminium", 2700.0, 69e9, 0.33, 95e6, 0.15, "aluminium", 110e6),
     "titanium": SheetMaterial("titanium", 4500.0, 110e9, 0.34, 830e6, 0.20, "titanium", 900e6),
+    # solid parts modeled with fields that are thin enough to bend (docs/FIELD_MODELING.md, F3c)
+    "steel": SheetMaterial("steel", 7850.0, 200e9, 0.29, 350e6, 0.20, "steel", 600e6),
+    "spring_steel": SheetMaterial("spring_steel", 7850.0, 205e9, 0.29, 1200e6, 0.08, "steel", 1500e6),
 }
 
 
@@ -192,11 +195,16 @@ def _hull_push(p: wp.vec3, xf: wp.transform, planes: wp.array[wp.vec4], pr: wp.v
 def _collide(x: wp.array[wp.vec3], x_prev: wp.array[wp.vec3], inv_m: wp.array[float], origin: wp.vec3, floor: float,
              pad: float,
              mu: float, n_box: int, box_q: wp.array[wp.transform], planes: wp.array[wp.vec4], prange: wp.array[wp.vec2i],
-             box_qd: wp.array[wp.spatial_vector], dt: float, acc_f: wp.array[wp.vec3], acc_t: wp.array[wp.vec3]):
+             box_qd: wp.array[wp.spatial_vector], dt: float, acc_f: wp.array[wp.vec3], acc_t: wp.array[wp.vec3],
+             ignore: wp.array[wp.vec2i]):
     i = wp.tid()
     if inv_m[i] == 0.0:
         return
     p = x[i]
+    ign = ignore[i]
+    n_hit = n_box
+    if ign[0] == -2:
+        n_hit = 0  # started inside three or more solids: joined to all of them
     # ground
     if p[2] < floor + pad:
         move = p - x_prev[i]
@@ -206,7 +214,9 @@ def _collide(x: wp.array[wp.vec3], x_prev: wp.array[wp.vec3], inv_m: wp.array[fl
         if tl > 0.0:
             tang = tang * (wp.max(tl - mu * pen, 0.0) / tl)
         p = wp.vec3(x_prev[i][0] + tang[0], x_prev[i][1] + tang[1], floor + pad)
-    for k in range(n_box):
+    for k in range(n_hit):
+        if k == ign[0] or k == ign[1]:
+            continue  # the sheet started inside this solid: it is joined to it, not hitting it
         push = _hull_push(p + origin, box_q[k], planes, prange[k], pad)
         pl = wp.length(push)
         if pl > 0.0:
@@ -227,6 +237,26 @@ def _collide(x: wp.array[wp.vec3], x_prev: wp.array[wp.vec3], inv_m: wp.array[fl
             wp.atomic_add(acc_f, k, fb)
             wp.atomic_add(acc_t, k, wp.cross(r, fb))
     x[i] = p
+
+
+@wp.kernel
+def _embedded(x: wp.array[wp.vec3], origin: wp.vec3, pad: float, n_box: int, box_q: wp.array[wp.transform],
+              planes: wp.array[wp.vec4], prange: wp.array[wp.vec2i], ignore: wp.array[wp.vec2i]):
+    """The solids each vertex starts inside (a tang in its grip, a blade through its guard): up to two by index,
+    -2 for three or more."""
+    i = wp.tid()
+    a = int(-1)
+    b = int(-1)
+    for k in range(n_box):
+        if a != -2 and wp.length(_hull_push(x[i] + origin, box_q[k], planes, prange[k], pad)) > 0.0:
+            if a < 0:
+                a = k
+            elif b < 0:
+                b = k
+            else:
+                a = -2
+                b = -2
+    ignore[i] = wp.vec2i(a, b)
 
 
 @wp.kernel
@@ -450,6 +480,9 @@ class CrumpleSheets:
         self.weld_force = wp.zeros(len(weld_v), dtype=float, device=device)
         self.weld_event = wp.full(len(weld_v), -1, dtype=wp.int32, device=device)
         self.step_count = 0
+        self.ignore = wp.full(max(n0, 1), wp.vec2i(-1, -1), dtype=wp.vec2i, device=device)
+        self._x_start = wp.array(x.astype(np.float32), dtype=wp.vec3, device=device)
+        self._embed_pending = True
         self.set_boxes(None)
 
     # -- colliders --------------------------------------------------------------------------------------
@@ -497,6 +530,8 @@ class CrumpleSheets:
         self.weld_event.fill_(-1)
         self.step_count = 0
         self.acc_steps = 0
+        self.ignore.fill_(wp.vec2i(-1, -1))
+        self._embed_pending = True
 
     # -- stepping ---------------------------------------------------------------------------------------
     def step(self, dt: float) -> None:
@@ -519,9 +554,17 @@ class CrumpleSheets:
                 wp.launch(_welds, self.weld_v.shape[0], [self.weld_v, self.weld_target, self.weld_limit,
                                                          self.weld_broken, self.x, self.inv_m, dt, self.weld_force,
                                                          self.weld_event, self.step_count], device=d)
-        wp.launch(_collide, self.count, [self.x, self.x_prev, self.inv_m, wp.vec3(*[float(c) for c in self.origin]),
+        origin = wp.vec3(*[float(c) for c in self.origin])
+        if self._embed_pending and self.n_box:  # once the colliders are known: who starts inside what
+            # a margin of a few millimetres more: points right beside a solid they are joined to (the blade just
+            # above its guard) would otherwise push it away for good
+            wp.launch(_embedded, self.count, [self._x_start, origin, 3.0 * pad + 0.002, self.n_box, self.box_q, self.planes,
+                                              self.prange, self.ignore], device=d)
+            self._embed_pending = False
+        wp.launch(_collide, self.count, [self.x, self.x_prev, self.inv_m, origin,
                                          self.floor_local, pad, self.friction, self.n_box,
-                                         self.box_q, self.planes, self.prange, self.box_qd, dt, self.acc_f, self.acc_t],
+                                         self.box_q, self.planes, self.prange, self.box_qd, dt, self.acc_f, self.acc_t,
+                                         self.ignore],
                    device=d)
         if len(self.quads):
             wp.launch(_yield_bend, len(self.quads), [self.quad, self.rest_ang, self.theta_y, self.x, self.b_plastic,

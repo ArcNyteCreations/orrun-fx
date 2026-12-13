@@ -543,6 +543,13 @@ class MetalSheet:
     velocity: Vec3 = (0.0, 0.0, 0.0)
     solver: str = "metal"
     sound_material: str = "auto"
+    # shape "mesh": a modeled mid-surface (``points`` and ``triangles`` in its own coordinates, any shape, not
+    # only flat; Field to Physical makes these from thin metal parts), with ``weld_points`` the vertex ids held
+    # in place (``welded`` and ``size`` are for plates only)
+    shape: str = "plate"
+    points: tuple[Vec3, ...] = ()
+    triangles: tuple[tuple[int, int, int], ...] = ()
+    weld_points: tuple[int, ...] = ()
 
 
 @dataclass
