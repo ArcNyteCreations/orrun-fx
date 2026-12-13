@@ -539,6 +539,44 @@ def _material(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 
 
+# -- inner structure (FS5) --------------------------------------------------------------------------
+@node("field_inside", "Field Inside", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"kind": ParamSpec("Inside", choices=("rings", "layers", "ribs", "rebar", "core"),
+                                help="rings: wood growth rings round the pith; layers: stone bedding; ribs: a "
+                                     "hollow hull with ribs across it; rebar: steel bars cast in; core: a core "
+                                     "along the middle (a cable)"),
+              "axis": ParamSpec("Axis", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True,
+                                help="Rings: along the pith; layers: across the bedding; ribs, bars, core: along "
+                                     "them. 0 0 0 = along the part's longest side"),
+              "spacing": _len("Spacing", "Ring width, layer thickness, from one rib or bar to the next (ribs: "
+                                         "0 = a hollow chamber with no ribs)", 0.0, (0.001, 0.5)),
+              "size": _len("Size", "Rib thickness, bar or core diameter", 0.0, (0.002, 0.1)),
+              "wall": _len("Wall", "Ribs: the hull's wall thickness; rebar: concrete cover over the bars", 0.0,
+                           (0.002, 0.1)),
+              "origin": ParamSpec("Offset", **_V, help="Moves the pith, the first layer or the core off the "
+                                                       "part's middle"),
+              "material": ParamSpec("Material", choices=_material_choices(),
+                                    help="What rebar and cores are made of (rings, layers and ribs are the part's "
+                                         "own material)")},
+      defaults={"kind": "rings", "axis": (0.0, 0.0, 0.0), "spacing": 0.004, "size": 0.012, "wall": 0.03,
+                "origin": (0.0, 0.0, 0.0), "material": "steel"})  # fmt: skip
+def _inside(ctx, inputs, p):
+    """What a part is like inside (FS5): wood growth rings, stone layers, a hollow hull with ribs, steel bars
+    cast in concrete, a core in a cable. Breaks, cuts and melting show it on their new faces (rings and layers
+    are the ``inside`` point value: a ring or layer boundary at every whole number), and it acts physically:
+    rings guide wood cracks, and Field to Physical joins rebar to the broken concrete with the bond strength
+    of ribbed bars, so the pieces hang on it. Rings and layers need a Field Material node upstream."""
+    from ..fields import inside as I
+
+    f = _need(ctx, inputs)
+    try:
+        return {"field": I.apply(f, ctx.node_id, p["kind"], axis=[float(v) for v in p["axis"]],
+                                 spacing=float(p["spacing"]), size=float(p["size"]), wall=float(p["wall"]),
+                                 origin=[float(v) for v in p["origin"]], material=p["material"])}
+    except FieldError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+
+
 # -- lasting damage (FS1) ---------------------------------------------------------------------------
 _DAMAGE_MEMO: dict = {}  # (input field, edits, active set) -> damaged field: playback reuses it, and its meshes
 
@@ -910,6 +948,11 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
             mats = np.array([tags[q]["material"] if q else "" for q in parts], dtype=object)
             g.set_attrib("prim", "part", parts[owner], type="string")
             g.set_attrib("prim", "material", mats[owner], type="string")
+        from ..fields.inside import point_values
+
+        ins = point_values(f, V)
+        if ins is not None:  # ring or layer number per point (0 on parts without one): shows on cut faces
+            g.set_attrib("point", "inside", ins[:, None])
         marks = f.marks(V[Q].mean(axis=1))
         if marks is not None:
             g.set_attrib("prim", "scorch", (marks if quads else np.repeat(marks, 2))[:, None])

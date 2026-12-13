@@ -84,7 +84,9 @@ class Breakable:
     ``impact`` (a world point) if given. ``detail`` roughens the broken faces (share of a piece's size).
     Neighbouring pieces are glued (``glue``) with the material's strength times ``strength``; the glue
     breaks where the forces in the shot exceed it. ``anchored`` glues the pieces resting on the ground
-    or the tank floor to it.
+    or the tank floor to it. ``inside`` (JSON, in metres in its own turned frame) is a pattern inside the solid that its
+    broken faces show: wood rings round a pith or stone layers (fields/inside.py, FS5); wood rings also guide
+    where it cracks.
     """
 
     name: str
@@ -114,6 +116,7 @@ class Breakable:
     anchored: bool = True
     solver: str = "rigid"
     sound_material: str = "auto"
+    inside: str = ""  # rings or layers (JSON): {"kind", "origin", "axis", "spacing"}
 
 
 @dataclass

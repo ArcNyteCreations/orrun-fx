@@ -55,9 +55,13 @@ class FractureSettings:
     detail_size: float = 0.0  # edge length of the detail mesh [m]; 0 = a sixth of the average piece size
     padding: float = 0.002  # collision proxies are pulled in this far [m]
     min_volume: float = 0.0  # pieces smaller than this [m^3] are merged into a neighbour; 0 = 1e-4 of the solid
+    # wood growth rings (world): pith point, pith direction, ring width [m]. Pieces then split along rays from
+    # the pith and along ring boundaries, as logs check and split (FS5)
+    rings: tuple[float, ...] | None = None
 
     def key(self) -> str:
-        return json.dumps(self.__dict__, sort_keys=True, default=list)
+        d = {k: v for k, v in self.__dict__.items() if not (k == "rings" and v is None)}  # older keys stay
+        return json.dumps(d, sort_keys=True, default=list)
 
 
 @dataclass
@@ -192,6 +196,8 @@ def seed_points(v: np.ndarray, f: np.ndarray, s: FractureSettings, style: str, r
 
     if style == "glass":
         return _glass_seeds(v, f, n, impact, rng, s.impact_focus)
+    if style == "wood" and s.rings is not None and n > 1:
+        return ring_seeds(v, f, s.rings, n, rng)
     if style == "concrete":
         n_main = max(1, int(round(n * 0.7)))
         main = _sample_inside(v, f, n_main, rng, weight)
@@ -205,6 +211,46 @@ def seed_points(v: np.ndarray, f: np.ndarray, s: FractureSettings, style: str, r
         small = small[winding_inside(small, v, f)]
         return np.concatenate([main, small])
     return _sample_inside(v, f, n, rng, weight)
+
+
+def ring_seeds(v: np.ndarray, f: np.ndarray, rings, n: int, rng) -> np.ndarray:
+    """Seeds on a polar grid round the pith (FS5): every sector shares the same rays, so neighbours in one band
+    are split by a plane through the pith (a radial split, the way logs check), and the bands sit so the
+    plane between two neighbours along a ray falls on a ring boundary (a ring shake). Slices along the pith
+    break the pieces across the grain (wood's squashed metric keeps them long)."""
+    o, a, w = np.asarray(rings[:3], float), _orthonormal(rings[3:6]), float(rings[6])
+    e1 = _orthonormal(np.cross(a, [1.0, 0.0, 0.0]) if abs(a[0]) < 0.9 else np.cross(a, [0.0, 1.0, 0.0]))
+    e2 = np.cross(a, e1)
+    d = v - o
+    t = d @ a
+    x, y = d @ e1, d @ e2
+    r = np.hypot(x, y)
+    rmin, rmax = float(r.min()), float(r.max())
+    pith_in = bool(winding_inside((o + 0.5 * (t.min() + t.max()) * a)[None], v, f)[0])
+    if pith_in:  # the pith runs through the solid (a log): bands from the pith out
+        rmin = 0.0
+    n_ax = max(1, int(round(n / 12)))
+    per = n / n_ax
+    nb = max(1, int(round(per / 6)))
+    n_th = max(2, int(round(per / nb)))
+    # bands on whole rings: boundaries rmin' + k * m * w, seeds half a band either side of each boundary
+    m = max(1, int(round((rmax - rmin) / nb / w)))
+    band = m * w
+    r0 = np.floor(rmin / w) * w
+    radii = r0 + (np.arange(nb) + 0.5) * band
+    th = np.arctan2(y, x)
+    if not pith_in:  # the pith is outside the part (a board): only the angles the part covers
+        c = np.angle(np.mean(np.exp(1j * th)))
+        rel = np.angle(np.exp(1j * (th - c)))
+        lo_t, hi_t = c + rel.min(), c + rel.max()
+        angles = lo_t + (np.arange(n_th) + 0.5) / n_th * (hi_t - lo_t)
+    else:
+        angles = rng.uniform(0, 2 * np.pi) + 2 * np.pi * np.arange(n_th) / n_th
+    t_lo, t_hi = float(t.min()), float(t.max())
+    ts = t_lo + (np.arange(n_ax) + 0.5) / n_ax * (t_hi - t_lo)
+    R, A, T = np.meshgrid(radii, angles, ts, indexing="ij")
+    pts = (o + T.reshape(-1, 1) * a + (R * np.cos(A)).reshape(-1, 1) * e1 + (R * np.sin(A)).reshape(-1, 1) * e2)
+    return pts
 
 
 def _glass_seeds(v, f, n, impact, rng, focus) -> np.ndarray:
@@ -449,7 +495,9 @@ def fracture(vertices, faces, material_style: str, s: FractureSettings) -> Fract
     m = np.eye(3)
     if style in ("wood", "stone"):
         c, e1, _, e3 = _plate_frame(v)
-        if s.grain is not None:
+        if style == "wood" and s.rings is not None:  # rings: cells stretch along the pith, so cuts meet it
+            axis = _orthonormal(s.rings[3:6])
+        elif s.grain is not None:
             axis = _orthonormal(s.grain)
         else:
             axis = e1 if style == "wood" else np.array([0.0, 0.0, 1.0])
