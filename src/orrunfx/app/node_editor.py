@@ -577,6 +577,7 @@ class NodeView(QGraphicsView):
         if (e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_Q, Qt.Key_W, Qt.Key_R)
                 and not e.modifiers() and self.selected_nodes()):
             e.accept()
+            return True
         elif e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_F, Qt.Key_Home) and not e.modifiers():
             e.accept()  # F and Home frame the graph here, not the shot
         return super().event(e)
