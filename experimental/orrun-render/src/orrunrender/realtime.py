@@ -8,7 +8,11 @@ Two modes, both at a given resolution (1080p by default) and one path per pixel 
 - **still**: the camera stops and frames accumulate (what you see when you let go). We record how FLIP
   against the converged image falls with the number of frames, and how long it takes to reach 0.05.
 
-No denoiser yet, so today's per-frame FLIP is raw path-traced noise. N3's glued radiance cache
+N6 (``denoise=True``, needs ``cache``): every moving frame goes through orrunrender.denoise (temporal
+reprojection + edge-aware spatial filter) and the time includes it. The history needs a few frames of
+motion, so the orbit starts ``lead_in`` frames earlier at the same speed (unscored); ``cut_flip`` scores
+the very first frame after a cut (no history: spatial filter only), for information.
+Without it, per-frame FLIP is the raw 1-spp frame. N3's glued radiance cache
 (``cache=True``) ends camera paths past their first hit; with it the still camera shows
 STILL_CACHE_WEIGHT (2) cached frames, then hands over to full paths (Renderer.render_unbiased).
 """
@@ -29,6 +33,7 @@ from .scene import Camera, Scene
 TARGET_FPS = 30.0
 FRAME_MAX_FLIP = 0.10
 STILL_FLIP = 0.05
+CACHE_FLOOR_FRAMES = 64
 
 
 @dataclass
@@ -43,6 +48,9 @@ class RealtimeReport:
     still_flip: list[float] = field(default_factory=list)
     still_ms_to_target: float | None = None  # wall time until the accumulated still frame hits STILL_FLIP
     converged_spp: int = 0
+    cut_flip: float | None = None  # N6: first denoised frame after a cut (no history), not part of the gate
+    ref_noise_flip: float | None = None  # FLIP between the two halves of the still reference (its own noise)
+    cache_floor_flip: float | None = None  # many cached frames, still camera: the cache's bias, no noise
 
     @property
     def median_ms(self) -> float:
@@ -68,6 +76,8 @@ class RealtimeReport:
                 "moving_flip": self.moving_flip, "worst_moving_flip": self.worst_moving_flip,
                 "still_frames": self.still_frames, "still_flip": self.still_flip,
                 "still_ms_to_target": self.still_ms_to_target, "converged_spp": self.converged_spp,
+                "cut_flip": self.cut_flip, "ref_noise_flip": self.ref_noise_flip,
+                "cache_floor_flip": self.cache_floor_flip,
                 "pass": self.passes}
 
 
@@ -96,19 +106,32 @@ def _converged(scene: Scene, camera: Camera, spp: int, device: str | None) -> np
 def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, frames: int = 60,
             orbit_degrees: float = 20.0, scored_frames: int = 3, converged_spp: int = 1024,
             still_frames: int = 256, device: str | None = None, cache: bool = False, cache_rays: int = 1,
-            cache_warm: int = 32, refs: dict | None = None) -> RealtimeReport:
-    """With ``cache`` (N3) every frame first updates the glued radiance cache (``cache_rays`` per entry
+            cache_warm: int = 32, refs: dict | None = None, denoise: bool | dict = False,
+            lead_in: int = 8, label: str = "") -> RealtimeReport:
+    """``denoise``: True or a dict of orrunrender.denoise.Denoiser settings (N6). ``still_frames=0`` skips
+    the still camera. With ``cache`` (N3) every frame first updates the glued radiance cache (``cache_rays`` per entry
     and side) and the frame time includes it; the cache is warmed up for ``cache_warm`` frames first,
     as it would be while the scene loads. ``refs``: a dict shared between calls on the same scene and
     settings, so the converged references are rendered once (cache on and off see the same views)."""
     refs = {} if refs is None else refs
+    if denoise and not cache:
+        raise ValueError("denoise needs cache=True (the cached frame writes the denoiser's G-buffer)")
+    lead = int(lead_in) if denoise else 0
     scene = copy.copy(scene)
     scene.camera = copy.copy(scene.camera)
     scene.camera.width, scene.camera.height = int(width), int(height)
     cams = orbit(scene.camera, frames, orbit_degrees)
+    if lead:  # the same orbit, started lead frames earlier at the same angular speed
+        step = orbit_degrees / max(frames - 1, 1)
+        cams = orbit(scene.camera, frames + 2 * lead, step * (frames + 2 * lead - 1))[:frames + lead]
     r = Renderer(scene, device=device, cache=cache)
-    rep = RealtimeReport(name + (" +cache" if cache else ""), width, height, str(r.device),
-                         converged_spp=converged_spp)
+    rep = RealtimeReport(name + (" +cache" if cache else "") + (" +denoise" if denoise else "") + label, width, height,
+                         str(r.device), converged_spp=converged_spp)
+    dn = None
+    if denoise:
+        from .denoise import Denoiser  # noqa: PLC0415
+
+        dn = Denoiser(r, **(denoise if isinstance(denoise, dict) else {}))
     r.render(1)  # compile and warm up outside the timings
     if cache:
         r.render_unbiased(1)  # the still camera's full-path kernel too (its first call compiled in the timing)
@@ -116,22 +139,54 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
     for _ in range(cache_warm if cache else 0):
         step()
     scored = set(np.linspace(0, frames - 1, scored_frames).round().astype(int).tolist()) if scored_frames else set()
-    for i, cam in enumerate(cams):
+    if dn is not None and scored_frames:  # a cut: the first frame with no history (information only)
+        scene.camera = cams[lead]
+        r.reset()
+        step()
+        r.render(1, seed=10_000, chunk=1, _image=False)
+        dn.reset()
+        img = dn()
+        if ("moving", 0) not in refs:
+            refs[("moving", 0)] = _converged(scene, cams[lead], converged_spp, device)
+        rep.cut_flip = M.flip(img, refs[("moving", 0)])
+        dn.reset()
+    for k, cam in enumerate(cams):
+        i = k - lead  # frame index in the scored orbit; negative = lead-in
         scene.camera = cam
         r.reset()
         t0 = time.perf_counter()
         step()
-        img = r.render(1, seed=i, chunk=1)
+        if dn is None:
+            img = r.render(1, seed=k, chunk=1)
+        else:
+            r.render(1, seed=k, chunk=1, _image=False)
+            img = dn()
+        if i < 0:
+            continue
         rep.frame_ms.append(1000.0 * (time.perf_counter() - t0))
         if i in scored:
             if ("moving", i) not in refs:
                 refs[("moving", i)] = _converged(scene, cam, converged_spp, device)
             rep.moving_flip.append(M.flip(img, refs[("moving", i)]))
+    if still_frames <= 0:
+        return rep
     # still camera: accumulate one path per pixel per frame
-    scene.camera = cams[len(cams) // 2]
-    if "still" not in refs:
-        refs["still"] = _converged(scene, scene.camera, converged_spp, device)
+    scene.camera = cams[lead + frames // 2]
+    if "still" not in refs:  # two independent halves: their FLIP is the reference's own noise
+        half = max(converged_spp // 2, 1)
+        sa = copy.copy(scene)
+        a = Renderer(sa, device=device).render(half, seed=99)
+        b = Renderer(sa, device=device).render(half, seed=98)
+        refs["still"] = 0.5 * (a + b)
+        refs["ref_noise"] = M.flip(a, b)
     ref = refs["still"]
+    rep.ref_noise_flip = refs.get("ref_noise")
+    if cache and not denoise:  # the cache's own floor: many cached frames (cache still updating), no motion
+        r.reset()
+        for n in range(CACHE_FLOOR_FRAMES):
+            step()
+            r.render(1, seed=5000 + n, chunk=1, _image=False)
+        rep.cache_floor_flip = M.flip(r.image(), ref)
     r.reset()
     checkpoints = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024}
     total_ms = 0.0
@@ -153,10 +208,15 @@ def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, fram
 
 def report_md(reports: list[RealtimeReport]) -> str:
     lines = ["| Scene | Resolution | Median frame | fps (target >= 30) | Worst moving-frame FLIP (target <= 0.10) | "
-             "Still: time to FLIP 0.05 |", "| --- | --- | --- | --- | --- | --- |"]
+             "Still: time to FLIP 0.05 | First frame after a cut | Cache floor | Reference noise |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    f3 = lambda v: "" if v is None else f"{v:.3f}"  # noqa: E731
     for r in reports:
         worst = "n/a" if r.worst_moving_flip is None else f"{r.worst_moving_flip:.3f}"
         still = "not reached" if r.still_ms_to_target is None else f"{r.still_ms_to_target / 1000:.2f} s"
+        if not r.still_frames:
+            still = "not run"
         lines.append(f"| {r.scene} | {r.width}x{r.height} | {r.median_ms:.1f} ms | {r.fps:.1f} "
-                     f"{'pass' if r.passes else 'not yet'} | {worst} | {still} |")
+                     f"{'pass' if r.passes else 'not yet'} | {worst} | {still} | "
+                     f"{f3(r.cut_flip)} | {f3(r.cache_floor_flip)} | {f3(r.ref_noise_flip)} |")
     return "\n".join(lines) + "\n"
