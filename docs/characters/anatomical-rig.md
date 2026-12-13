@@ -412,6 +412,45 @@ Gate A3:
 | Torque residual (requested minus produced) | < 5 % where muscles can produce it |
 | 2,000 muscles, one frame, CPU | < 3 ms |
 
+**A3 first cut (built): `rig.activation.Activation`.**
+
+- Segment masses come from the anatomy's own volumes (muscles at their home bone, bones, organs),
+  scaled to the body mass (`measurements["mass_kg"]`, else BMI 22 at its height). Joint torques
+  come by virtual work, `tau_k = -sum m (g - a) . dc/dq_k`, with held weights and outside forces
+  as `Load`s and accelerations by finite differences. Moment arms are measured on each muscle's
+  own path (`-dL/dq`).
+- Strength is cross-section (drawn volume over belly length) times 0.6 MPa. A floor applies:
+  every joint must hold 5 times what hangs below it held straight out (a shoulder flexes with about
+  55 N m, five times a straight arm's weight). Where it cannot, only its one-joint muscles are made
+  stronger. A stronger two-joint muscle would become the cheap way to turn one joint while its
+  antagonist cancels the other.
+- The split solves the whole body per frame: least squares on torque, least effort (`sum a^2`),
+  a pull to the last frame and at most 0.1 change per frame. No joint is asked for more than
+  90 % of what its muscles can give. Projected accelerated gradient, warm-started, matches a
+  reference bounded least-squares solve. `brace` sets a co-contraction floor per joint; `keyed`
+  fixes chosen muscles.
+
+Measured (biped, curl with the arm at the side, 4-core CPU):
+
+| Check | Result | Gate |
+| --- | --- | --- |
+| 10 kg curl: biceps / brachialis | 1.0 / 0.02 | both >= 0.5: biceps yes, brachialis NO |
+| 10 kg curl: triceps (one-joint / long head) | 0.01 / 0.02 | <= 0.15: met |
+| Empty slow curl: biceps | 0.12 | <= 0.25: met |
+| Largest change per frame | 0.055 | <= 0.1: met |
+| Torque residual | 4.7 % (10 kg), 0.7 % (empty) | < 5 %: met |
+| One frame, 130 muscles | 9 ms | 2,000 muscles < 3 ms: NOT met |
+
+Why the brachialis stays off: the weight held in front asks the shoulder for about 19 N m of
+flexion. The biped's shoulder muscles each also twist or abduct it, so the cheapest torque comes
+from the biceps, which then covers the elbow on its own. The least-squares optimum has the same
+answer (checked against a reference solve), so this is how the biped's muscles are laid out, not
+the solver. On the full human the atlas paths are the problem: straight lines through the elbow
+give the brachialis and brachioradialis negative (extensor) moment arms at 90 degrees, and give
+the triceps arms under 1 cm. Their paths need to wrap their bones (field contact, A9) before A3's
+gate can run on the human. Speed: the per-frame moment arms (2 x D forward kinematics) dominate,
+and they move to a Warp kernel with the soft-tissue stop.
+
 ### A4. Hydrostats and membranes
 
 Tentacles, trunks and tongues: a rod body whose radius comes from constant volume, with three muscle
