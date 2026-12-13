@@ -19,7 +19,7 @@ def piece(**kw) -> Hardware:
 def test_render_mesh_prefers_the_fine_copy():
     h = piece()
     pts, tri = hardware_render_mesh(h)
-    assert len(tri) >= 12 and pts.shape[1] == 3
+    assert len(tri) == 12 and pts.shape == (8, 3)
     fine_v = np.asarray(h.points) * 1.01
     fine = piece(render_points=tuple(map(tuple, fine_v.tolist())), render_triangles=h.triangles)
     assert np.allclose(hardware_render_mesh(fine)[0], fine_v)
