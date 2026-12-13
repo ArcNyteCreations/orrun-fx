@@ -91,6 +91,23 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
 ### Destruction, pyro, liquids - `docs/DESTRUCTION.md`, `docs/PYRO.md`, `docs/GATES.md`
 - No thread at handoff. Pod-heavy gates (`pyro-look`, `pod-crash-gate`) are by hand only.
 
+### Unified material field - design only, no code ([design doc](https://claude.ai/artifact/BeJ5ZJMD4xpeUZvkmnwiLU))
+- One adaptive field per object (shape, matter, spectral light, motion) in a sparse tree of 8x8x8-cell bricks,
+  read and written by the modeler, every solver and the renderer. Splats, quads, particles and strands are
+  throwaway views made from bricks. Nothing approved to build; no phase started. Do not start one before Thursday.
+- Phases, one PR each: U0 measure baseline (bytes per element, conversion times), U1 brick store on
+  orrunfx.stream/1, U2 views from bricks, U3 solvers write back (replace FS2/pyro/destruction bridges),
+  U4 renderer reads the field, U5 neural detail codes, U6 field language (emit Warp first, MLIR later).
+- Decided by Tora: U0 sets the bytes-per-element target (no fixed 64 B); the "physics as compression" test waits for U0.
+- U1 must support: instance references (forests: one tree, many instances), user-defined custom channels
+  (for example mana density and flow for invented flora), and edits stored as non-destructive layers.
+- U4 also draws the viewport straight from bricks (solid, x-ray, lit); at 30 fps on a 4090, splats are dropped
+  except as a weak-GPU fallback and export format. Seam rules and "no pop when entering the shot" rules are in the doc.
+- Nature: plants grow from botany rules (port Infinigen's BSD-3 rules, no Blender dependency) on top of FS6 Field
+  Grow; spectral leaf light from PROSPECT-D/PRO; Poly Haven CC0 scans as inputs and gate reference; erosion and an
+  ecosystem node. Invented flora: growth can follow any channel, invented pigments, mana drives emission.
+- AI stays optional: every control is a plain tool; neural detail codes are compression only, with a no-neural setting.
+
 ### Paused or frozen
 - Sound (paused until about Dec 26), Preferences window, neural cloth, painter, InsideOut (frozen).
 
