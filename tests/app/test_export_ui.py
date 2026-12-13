@@ -114,3 +114,10 @@ def test_a_solver_node_lens_shows_what_it_simulates_and_the_shot_settings(app):
     rows[0].click()
     assert w.selected == "box1"
     w.close()
+
+
+def test_a_typed_name_gets_the_file_type():
+    assert EX.with_suffix("/a/smoke", "OpenVDB volume (*.vdb)") == "/a/smoke.vdb"
+    assert EX.with_suffix("/a/smoke.VDB", "OpenVDB volume (*.vdb)") == "/a/smoke.VDB"
+    assert EX.with_suffix("/a/h.usda", "Numpy splats, one frame (*.npz)") == "/a/h.usda.npz"
+    assert EX.with_suffix("", "OpenVDB volume (*.vdb)") == ""

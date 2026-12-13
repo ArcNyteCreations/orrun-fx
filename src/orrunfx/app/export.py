@@ -90,7 +90,8 @@ def export(w, kind: str, path: str | None = None) -> bool:
     if not path:
         start = str(Path(w.scene_path).with_name(default)) if getattr(w, "scene_path", None) else \
             str(w._folder("paths.renders") / default)
-        path, _ = QFileDialog.getSaveFileName(w, N[kind].rstrip("…"), start, filt)
+        path, chosen = QFileDialog.getSaveFileName(w, N[kind].rstrip("…"), start, filt)
+        path = with_suffix(path, chosen or filt)
     if not path:
         return False
     args: dict = {"path": path}
@@ -104,9 +105,22 @@ def export(w, kind: str, path: str | None = None) -> bool:
 
         if node_type(g["type"], g.get("version")).time_dependent and not str(path).endswith(".npz"):
             args.update(start=int(w.slider.range_in), end=int(w.slider.range_out))  # a simulated groom: the range
-    w._exporting = (kind, path)
+    w._exporting = command  # its failure is said as "Export failed" (only this command's, not an agent's)
     w.send(command, **args)
     return True
+
+
+def with_suffix(path: str, chosen_filter: str) -> str:
+    """A typed name without the file type gets the chosen filter's ("smoke" -> "smoke.vdb"); a name whose type
+    the filter does not list gets it too (Qt's own dialog does not add it)."""
+    import re
+
+    if not path:
+        return path
+    exts = re.findall(r"\*(\.\w+)", chosen_filter.split(";;")[0])
+    if exts and Path(path).suffix.lower() not in exts:
+        return path + exts[0]
+    return path
 
 
 def done_text(name: str, result) -> str | None:

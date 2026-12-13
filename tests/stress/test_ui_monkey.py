@@ -400,7 +400,13 @@ def a_window(r, w):
 
         EX.refresh(w)
         kind = r.choice(list(EX.KINDS))
-        EX.export(w, kind, str(Path(tempfile.gettempdir()) / f"monkey_export_{kind}.usda"))
+        EX.export(w, kind, str(Path(tempfile.gettempdir()) / f"monkey_{EX.KINDS[kind][1]}"))
+        if w.selected_node and r.random() < 0.3:  # a solver's Lens: click what it simulates to select it
+            from PySide6.QtWidgets import QPushButton
+
+            rows = [b for b in w.params.findChildren(QPushButton) if "  ·  " in b.text()]
+            if rows:
+                r.choice(rows).click()
     elif op == "bake":  # Bake (a separate process); short, so the run stays quick; a second press is refused
         w.bake(end=r.randint(1, 3))
         if r.random() < 0.3:

@@ -1063,15 +1063,19 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glDrawArrays(GL.GL_LINES, 0, len(data))
         GL.glEnable(GL.GL_DEPTH_TEST)
 
+    def _drop_cached(self, name: str) -> None:
+        got = self._gl_cache.pop(name, None) if hasattr(self, "_gl_cache") else None
+        if got is not None:
+            GL.glDeleteVertexArrays(1, [got[1]])
+            GL.glDeleteBuffers(len(got[2]), list(got[2]))
+
     def _cached(self, name: str, owner, arrays: tuple, index=None):
         """A VAO with ``arrays`` at locations 0, 1... (and ``index`` as its element buffer), uploaded once while
         ``owner`` (a cooked result) stays the same object: a still mesh costs nothing per repaint."""
         got = self._gl_cache.get(name)
         if got is not None and got[0] is owner:
             return got[1], got[3]
-        if got is not None:
-            GL.glDeleteVertexArrays(1, [got[1]])
-            GL.glDeleteBuffers(len(got[2]), list(got[2]))
+        self._drop_cached(name)
         vao = GL.glGenVertexArrays(1)
         GL.glBindVertexArray(vao)
         bufs = []
@@ -1174,6 +1178,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             return
         m = self.overlay_display
         if m is None or not len(m.tris):
+            self._drop_cached("overlay_faces")  # a big mesh left the view: free its GPU copy (and the mesh)
             return
         p = prog or self.p_mesh
         GL.glUseProgram(p)
@@ -1213,6 +1218,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             for pts, col in O.shade_fibres(seg, rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
         m = self.overlay_display
+        if m is None or not len(m.edges) or self.traced_field() is not None:
+            self._drop_cached("overlay_wires")
         if m is None:
             return
         if len(m.fibres):  # hair: shaded by fibre direction (Kajiya-Kay), coloured by its pigment

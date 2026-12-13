@@ -3630,7 +3630,7 @@ class MainWindow(QMainWindow):
         self.pending = max(0, self.pending - 1)
         from .export import done_text
 
-        said = done_text(name, result)
+        said = done_text(name, result) if origin == "UI" else None
         if said:
             self._exporting = None
             self.notice(said, 8000)
@@ -3726,7 +3726,7 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str) -> None:
         self.pending = max(0, self.pending - 1)
-        if getattr(self, "_exporting", None) and message.startswith("export_"):
+        if getattr(self, "_exporting", None) and message.startswith(self._exporting + ":"):
             self._exporting = None
             self.notice(f"Export failed: {message.split(':', 1)[-1].strip()}", 12000)
         if message.startswith("set_character_sliders:") and self._slider_sends:
