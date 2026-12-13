@@ -1025,7 +1025,7 @@ def build_splats(points, scale, rot, color, opacity, material=None, shell=None, 
 
 
 def _fill_splats(w: _Writer, src: dict, points, ids, grp, chunk: int, progress, cancel, done) -> None:
-    from .lod import splat_levels, splat_radius
+    from .lod import native_splat_levels, splat_levels, splat_radius
 
     idx, starts, _ = grp
     nb = len(starts) - 1
@@ -1048,7 +1048,10 @@ def _fill_splats(w: _Writer, src: dict, points, ids, grp, chunk: int, progress, 
 
     todo = [j for j in range(nb) if starts[j + 1] > starts[j]]
     biggest = int(np.diff(starts).max()) if nb else 1
-    nw = _workers(biggest, SPLAT_BYTES_PER_ROW_NATIVE if native.has("splat_levels") else SPLAT_BYTES_PER_ROW)
+    probe = {k: np.asarray(v[:1]) for k, v in src.items()}  # dtypes and widths only
+    probe["color"] = probe.pop("Cd")
+    fast = native_splat_levels(np.asarray(points[:1], np.float32), probe)
+    nw = _workers(biggest, SPLAT_BYTES_PER_ROW_NATIVE if fast else SPLAT_BYTES_PER_ROW)
     with ThreadPoolExecutor(max_workers=nw) as pool:
         futs = {}
         try:

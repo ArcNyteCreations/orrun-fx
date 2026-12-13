@@ -89,6 +89,9 @@ fn leaf_cov(s: &[f32], q: &[f32]) -> [f64; 6] {
 #[inline]
 fn area(s: [f64; 3]) -> f64 {
     let (mut a, mut b, mut c) = (s[0], s[1], s[2]);
+    if a.is_nan() || b.is_nan() || c.is_nan() {
+        return f64::NAN; // np.sort puts NaN last, so the twin's area is NaN too
+    }
     if a > b {
         std::mem::swap(&mut a, &mut b);
     }
@@ -186,11 +189,31 @@ fn det3(m: &[[f64; 3]; 3]) -> f64 {
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
 }
 
+/// A splat's weight from a x area: a fully transparent one still gets a tiny share (the twin's 1e-30).
+#[inline]
+fn weight(aa: f64) -> f64 {
+    if aa > 0.0 {
+        aa
+    } else {
+        1e-30
+    }
+}
+
+/// NaN stays NaN (np.maximum), unlike f64::max.
+#[inline]
+fn nan_max(x: f64, lo: f64) -> f64 {
+    if x.is_nan() {
+        x
+    } else {
+        x.max(lo)
+    }
+}
+
 /// Weighted majority of `vals` over one node (ties: the smallest value). `dense` (values - lo, range < len)
 /// is a scratch table, left zeroed; `touched` its used slots.
 fn majority(
     vals: &[i64],
-    wts: &[f64],
+    aa: &[f64],
     lo: i64,
     dense: &mut [f64],
     touched: &mut Vec<usize>,
@@ -198,7 +221,8 @@ fn majority(
 ) -> i64 {
     if !dense.is_empty() {
         touched.clear();
-        for (&v, &w) in vals.iter().zip(wts) {
+        for (&v, &x) in vals.iter().zip(aa) {
+            let w = weight(x);
             let k = (v - lo) as usize;
             if dense[k] == 0.0 {
                 touched.push(k);
@@ -217,7 +241,7 @@ fn majority(
         return best as i64 + lo;
     }
     pairs.clear();
-    pairs.extend(vals.iter().copied().zip(wts.iter().copied()));
+    pairs.extend(vals.iter().copied().zip(aa.iter().map(|&x| weight(x))));
     pairs.sort_by_key(|p| p.0); // stable: the weights of one value add in leaf order
     let (mut best, mut bw) = (0i64, f64::NEG_INFINITY);
     let mut i = 0;
@@ -234,6 +258,15 @@ fn majority(
         }
     }
     best
+}
+
+/// Dense majority tables (material, shell; kept zeroed), touched slots, sorted pairs.
+type Scratch = (Vec<f64>, Vec<f64>, Vec<usize>, Vec<(i64, f64)>);
+
+thread_local! {
+    /// Per worker thread: dense majority tables (material, shell; kept zeroed), touched slots, sorted pairs.
+    static SCRATCH: std::cell::RefCell<Scratch> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new(), Vec::new())) };
 }
 
 struct Out {
@@ -314,10 +347,6 @@ pub fn splat_levels<'py>(
                 let s = &ss[3 * o..3 * o + 3];
                 a * area([s[0] as f64, s[1] as f64, s[2] as f64])
             })
-            .collect();
-        let wts: Vec<f64> = aa
-            .par_iter()
-            .map(|&x| if x > 0.0 { x } else { 1e-30 })
             .collect();
         let mat: Vec<i64> = ord.par_iter().map(|&o| ms[o as usize]).collect();
         let shl: Vec<i64> = ord.par_iter().map(|&o| shs[o as usize]).collect();
@@ -424,7 +453,7 @@ pub fn splat_levels<'py>(
                         let mut col = [0.0; 3];
                         for k in a..b {
                             let o = ord[k] as usize;
-                            let wk = wts[k];
+                            let wk = weight(aa[k]);
                             w += wk;
                             for j in 0..3 {
                                 mu[j] += ps[3 * o + j] as f64 * wk;
@@ -438,7 +467,7 @@ pub fn splat_levels<'py>(
                         let mut cc = [0.0; 6];
                         for k in a..b {
                             let o = ord[k] as usize;
-                            let wk = wts[k];
+                            let wk = weight(aa[k]);
                             let cv = leaf_cov(&ss[3 * o..3 * o + 3], &qs[4 * o..4 * o + 4]);
                             let d = [
                                 ps[3 * o] as f64 - mu[0],
@@ -468,50 +497,71 @@ pub fn splat_levels<'py>(
             #[allow(clippy::type_complexity)]
             let rows: Vec<([f32; 3], [f32; 3], [f32; 3], [f32; 4], f32, i32, i32)> = (0..m)
                 .into_par_iter()
-                .map_init(
-                    || {
-                        (
-                            vec![0.0f64; mk.unwrap_or(0)],
-                            vec![0.0f64; sk.unwrap_or(0)],
-                            Vec::new(),
-                            Vec::new(),
-                        )
-                    },
-                    |(dm, ds, touched, pairs), i| {
-                        let mo = &moms[i];
-                        let (ev, mut vec) = eigh3(mo.c);
-                        if det3(&vec) < 0.0 {
-                            for r in vec.iter_mut() {
-                                r[0] = -r[0];
+                .map(|i| {
+                    let mo = &moms[i];
+                    let (ev, mut vec) = eigh3(mo.c);
+                    if det3(&vec) < 0.0 {
+                        for r in vec.iter_mut() {
+                            r[0] = -r[0];
+                        }
+                    }
+                    let sn = [
+                        nan_max(ev[0], 0.0).sqrt(),
+                        nan_max(ev[1], 0.0).sqrt(),
+                        nan_max(ev[2], 0.0).sqrt(),
+                    ];
+                    let an = nan_max(area(sn), 1e-30);
+                    let (a, b) = (f[i] as usize, end(i));
+                    let mut lk = 0.0;
+                    for &x in &aa[a..b] {
+                        let cover = (x / an).clamp(0.0, 1.0);
+                        let cover = if cover.is_nan() || x.is_nan() {
+                            f64::NAN
+                        } else {
+                            cover.min(1.0 - 1e-12)
+                        };
+                        lk += (-cover).ln_1p();
+                    }
+                    let q = quat(&vec);
+                    let (mmaj, smaj) = SCRATCH.with(|sc| {
+                        let sc = &mut *sc.borrow_mut();
+                        // the tables stay zeroed between uses, so growing keeps them right
+                        for (t, k) in [(&mut sc.0, mk), (&mut sc.1, sk)] {
+                            let k = k.unwrap_or(0);
+                            if t.len() < k {
+                                t.resize(k, 0.0);
                             }
                         }
-                        let sn = [
-                            ev[0].max(0.0).sqrt(),
-                            ev[1].max(0.0).sqrt(),
-                            ev[2].max(0.0).sqrt(),
-                        ];
-                        let an = area(sn).max(1e-30);
-                        let (a, b) = (f[i] as usize, end(i));
-                        let mut lk = 0.0;
-                        for &x in &aa[a..b] {
-                            let cover = (x / an).clamp(0.0, 1.0);
-                            let cover = if x.is_nan() { f64::NAN } else { cover };
-                            lk += (-cover.min(1.0 - 1e-12)).ln_1p();
-                        }
-                        let q = quat(&vec);
-                        let mmaj = majority(&mat[a..b], &wts[a..b], mlo, dm, touched, pairs);
-                        let smaj = majority(&shl[a..b], &wts[a..b], slo, ds, touched, pairs);
+                        let (dm, ds, touched, pairs) = (&mut sc.0, &mut sc.1, &mut sc.2, &mut sc.3);
                         (
-                            [mo.mu[0] as f32, mo.mu[1] as f32, mo.mu[2] as f32],
-                            [mo.col[0] as f32, mo.col[1] as f32, mo.col[2] as f32],
-                            [sn[0] as f32, sn[1] as f32, sn[2] as f32],
-                            [q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32],
-                            (1.0 - lk.exp()).clamp(0.0, 1.0) as f32,
-                            mmaj as i32,
-                            smaj as i32,
+                            majority(
+                                &mat[a..b],
+                                &aa[a..b],
+                                mlo,
+                                &mut dm[..mk.unwrap_or(0)],
+                                touched,
+                                pairs,
+                            ),
+                            majority(
+                                &shl[a..b],
+                                &aa[a..b],
+                                slo,
+                                &mut ds[..sk.unwrap_or(0)],
+                                touched,
+                                pairs,
+                            ),
                         )
-                    },
-                )
+                    });
+                    (
+                        [mo.mu[0] as f32, mo.mu[1] as f32, mo.mu[2] as f32],
+                        [mo.col[0] as f32, mo.col[1] as f32, mo.col[2] as f32],
+                        [sn[0] as f32, sn[1] as f32, sn[2] as f32],
+                        [q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32],
+                        (1.0 - lk.exp()).clamp(0.0, 1.0) as f32,
+                        mmaj as i32,
+                        smaj as i32,
+                    )
+                })
                 .collect();
             let mut o = Out {
                 center: Vec::with_capacity(3 * m),

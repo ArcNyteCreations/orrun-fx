@@ -265,14 +265,15 @@ albedo), `L{l}.material.i32`, `L{l}.shell.u8`; each is in meta `attrs` with its 
 `stream.open_splats(folder)` maps one (`.surface`, `.hair`: PointLODs whose level `attrs` are those files;
 `SplatStream.gather(selection)` gives `SplatLOD.gather`'s dict); `stream.make_splats(...)` goes through the LOD
 cache. A set that fits one bucket gives `SplatLOD`'s nodes and attributes exactly (tests/core/test_splatstream.py).
-Measured (4 CPUs, random splats): 10M splats 5.9 s with 1.7 GB peak extra RAM using the compiled
+Measured (4 CPUs, random splats): 10M splats 5.6-5.9 s with 1.7-2.1 GB peak extra RAM using the compiled
 `splat_levels` (numpy twin: 21 s, 4.2 GB). RAM is constant in n: ~300 B per splat of a bucket (900 B with the
 twin), four buckets in flight at most, fewer when RAM is short.
 
 ### Splat levels
 
-`lod.splat_levels` runs in the compiled core (`splatlod.rs`) when every float input is float32 or float16 (what
-`SplatLOD` and the stream pass; float64 inputs take the numpy twin). It reads the splats once, through the LOD
+`lod.splat_levels` runs in the compiled core (`splatlod.rs`) when every float input is float32 or float16 and the
+albedo is (n, 3) (`lod.native_splat_levels`: what `SplatLOD` and the stream pass; other inputs take the numpy
+twin, and the stream sizes its workers for the twin's RAM then). It reads the splats once, through the LOD
 order, for the finest coarse level; each coarser level is a union of finer nodes (Morton prefixes), so its
 weight, centre, albedo and covariance come from its children (parallel-axis rule: C = sum W_c (C_c + d_c
 d_c^T) / W with d_c the child's centre minus the node's). A level that is not such a union reads the leaves.
@@ -284,7 +285,7 @@ It is not bit for bit the twin: sums run in another order and the 3x3 eigen solv
 tolerance (tests/core/test_native_splatlod.py): centre and albedo within 1e-6 relative, opacity within 1e-6,
 scales within 1e-5 of the node's largest, the Gaussian (R diag(s^2) R^T) within 1e-5 of the largest variance
 (axes may differ in sign, or anywhere in a plane of equal scales: the same Gaussian), material and shell
-exact (ties go to the smaller value in both). On random sets the float32 outputs came out equal to the twin's
+exact (ties go to the smaller value in both); NaN opacity or shape stays NaN, as in the twin. On random sets the float32 outputs came out equal to the twin's
 except the axes' last bits.
 
 ### Select at 10 billion

@@ -13,7 +13,13 @@ import pytest
 from orrunfx_testing import check_speed
 
 from orrunfx.core import native
-from orrunfx.core.lod import PointLOD, _matrix_from_quat, splat_levels, splat_radius
+from orrunfx.core.lod import (
+    PointLOD,
+    _matrix_from_quat,
+    native_splat_levels,
+    splat_levels,
+    splat_radius,
+)
 
 needs_native = pytest.mark.skipif(not native.has("splat_levels"), reason="compiled core with splat_levels not installed")
 
@@ -116,14 +122,33 @@ def test_levels_that_are_not_unions_read_the_leaves():
     same(*both(lod, p, at))
 
 
-def test_float64_inputs_take_the_twin(monkeypatch):
+@pytest.mark.parametrize("change", ["float64", "rgba", "grey"])
+def test_other_inputs_take_the_twin(monkeypatch, change):
     p, at = splats(3000, seed=2)
-    at["scale"] = at["scale"].astype(np.float64)
+    if change == "float64":
+        at["scale"] = at["scale"].astype(np.float64)
+    elif change == "rgba":
+        at["color"] = np.concatenate([at["color"], at["color"][:, :1]], 1)
+    else:
+        at["color"] = at["color"][:, 0]
     lod = PointLOD.build(p, splat_radius(at["scale"]), 4096)
     called = []
     monkeypatch.setattr(native, "splat_levels", lambda *a, **k: called.append(1))
-    splat_levels(lod, p, at)
+    assert not native_splat_levels(p, at)
+    assert len(splat_levels(lod, p, at)) == len(lod.levels)
     assert not called
+
+
+@needs_native
+def test_nan_stays_nan_as_in_twin():
+    p, at = splats(5000, seed=5)
+    at["opacity"][17] = np.nan  # a part without opacity (SplatStore fills NaN)
+    lod = PointLOD.build(p, splat_radius(at["scale"]), 4096)
+    a, b = both(lod, p, at)
+    for x, y in zip(a, b):
+        assert np.array_equal(np.isnan(x["opacity"]), np.isnan(y["opacity"]))
+        ok = ~np.isnan(y["opacity"])
+        np.testing.assert_allclose(x["opacity"][ok], y["opacity"][ok], rtol=0, atol=1e-6)
 
 
 @needs_native
