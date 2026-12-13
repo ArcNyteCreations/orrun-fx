@@ -463,7 +463,7 @@ one row of every per-splat array, so shading is unchanged, and no BVH nears Warp
   slower rays (the 32k-capsule groom renders 1.7x faster), and the BVH needs about a quarter of the nodes. One
   chunk renders as fast as before S2. Cut into 16-1000 chunks, a frame costs 1.3-1.6x (rays start a second
   traversal per chunk box they cross; visiting chunks nearest-first did not help on CPU). Swapping 1% of the
-  chunks takes 55-90 ms against a full 1M build of 1.2-3.4 s. The 4090 numbers (frame ms per chunk count, full
+  chunks takes 55-90 ms against 1.1-3.4 s to upload and build the 1M set from scratch. The 4090 numbers (frame ms per chunk count, full
   rebuild against swap) come from the `renderer-bench` run (`bench/chunks.py`).
 - **Not yet:** kernels reading the 20-byte compact records directly (today ~184 B of float arrays per splat
   plus the BVH); the glued cache on swapped chunks; the compiled core's `hair/` sub-stream.
