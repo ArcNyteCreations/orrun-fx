@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
-                  "field_damage_remove")  # fmt: skip
+                  "field_damage_remove", "field_damage_from_sim")  # fmt: skip
 
 
 def _err(msg: str):
@@ -175,3 +175,48 @@ class FieldCommands:
         keep = [e for i, e in enumerate(edits) if i not in drop]
         self.set_node_param(node, "edits", D.dump(keep))
         return {"node": node, "removed": len(edits) - len(keep), "edits": len(keep)}
+
+    def field_damage_from_sim(self, node: str, seconds: float = 2.0, write: bool = True) -> dict:
+        """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and keep what it did to the
+        parts of a Field Damage node's field that went to simulation with field_to_physical (a breakable named
+        after each part, with or without a prefix): dents where they were hit (metals, and wood crushed), holes
+        where a bullet (a body under 3 cm, over 80 m/s) hit, scorch where a piece burned, each from the frame
+        it happened. ``write`` adds them to the node (one undo step); off, it only reports them."""
+        from . import damage as D
+        from .sim_damage import damage_from_sim
+
+        edits = self._damage_node(node)
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 60:
+            raise _err("seconds must be above 0 and at most 60")
+        base = self._damaged_field(node, None)
+        names = [b.name for b in self.scene.breakables]
+        parts, missing = {}, []
+        for part in sorted(base.tags):
+            hit = [n for n in names if n == part or n.endswith("_" + part)]
+            if len(hit) == 1:
+                parts[hit[0]] = part
+            else:
+                missing.append(part)
+        if not parts:
+            raise _err(f"no breakable in the scene comes from {node!r}'s parts ({', '.join(sorted(base.tags)) or 'none'})"
+                       "; run field_to_physical on the part first")
+        try:
+            got = damage_from_sim(self.scene, parts, float(seconds), field_of=lambda _p: base)
+        except (ValueError, KeyError) as e:
+            raise _err(str(e)) from None
+        new = []
+        for part in sorted(got.edits):
+            for e in got.edits[part]:
+                try:
+                    new.append(D.check_edit(e, len(edits) + len(new)))
+                except Exception as err:  # noqa: BLE001 - a degenerate hit is reported, not fatal
+                    got.skipped.append(f"{part}: {err}")
+        if len(edits) + len(new) > D.MAX_EDITS:
+            raise _err(f"{len(new)} new edits would pass {D.MAX_EDITS} on {node!r}; remove some first")
+        if write and new:
+            self.set_node_param(node, "edits", D.dump([*edits, *new]))
+        kinds = {k: sum(1 for e in new if e["kind"] == k) for k in D.KINDS}
+        return {"node": node, "written": bool(write and new), "parts": sorted(set(parts.values())),
+                "not_simulated": missing, "hits": got.hits, "dents": kinds["dent"], "holes": kinds["cut"],
+                "scorch": kinds["scorch"], "edits": len(edits) + (len(new) if write else 0),
+                "notes": got.skipped[:20]}

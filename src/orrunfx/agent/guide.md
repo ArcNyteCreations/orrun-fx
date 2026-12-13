@@ -425,6 +425,9 @@ field_damage_list(node="hits")
 
 `field_damage_remove(node="hits", index=0)` takes one back (no index: all of it). Keep holes at least two
 cells wide at the meshing resolution.
+After `field_to_physical` on the damaged part, `field_damage_from_sim(node="hits", seconds=2.0)` simulates
+the shot and keeps what it did: dents where metal or wood was hit, holes where a bullet went in, scorch where
+wood burned (`write=False` only reports them).
 
 ## Good practice
 

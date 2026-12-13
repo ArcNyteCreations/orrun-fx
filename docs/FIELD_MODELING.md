@@ -165,9 +165,29 @@ field's Lipschitz bound is measured from the dents' stretch. A hole's wall keeps
 Gate (tests/core/test_field_damage.py, run alone as a speed test): 1,000 9 mm holes and 50 dents on a 1 m
 plate 2 cm thick re-mesh at 256 cells in 2.7 s on a 4-core container, the damage costs under 1 MB, and holes
 clear of other holes and dents are within 0.31 cell of the bullet's size (9 mm holes are 2.2 cells across;
-under two cells dual contouring cannot hold a hole). Still to come in FS1b: the rigid, destruction and metal
-solvers writing dents, holes and scorch from their impacts and fire; splats (F5) and field colliders (FS4) see
-damage when they land, since both read the same field.
+under two cells dual contouring cannot hold a hole). Splats (F5) and field colliders (FS4) see damage when
+they land, since both read the same field.
+
+**FS1b (built):** `field_damage_from_sim(node, seconds)` simulates the shot on a private copy and writes what
+it did to the parts of a Field Damage node's field that went to simulation with Field to Physical (matched by
+name: a breakable called after the part, with or without a prefix), each edit in the part's rest frame from the
+frame it happened. Hits come from the contact finding the sound engine uses (`events_from_motion`):
+- **dents** on ductile parts (metals: yield stress, or 0.6 of the tensile strength) and wood (crushed across
+  the grain at a quarter of its crushing strength). The energy a hit takes out along its normal (half impulse
+  times closing speed) is shared between the two sides by how soft they are, and pushes in a dish of volume
+  E / flow stress, 0.15 deep per radius, no wider than half the smaller body (then deeper, up to half its
+  radius). Brittle parts break instead. Touches under 0.5 m/s and dents under 0.1 mm leave nothing.
+- **holes** where a small fast body hits (calibre under 3 cm, over 80 m/s: rigid bodies are capped at
+  100 m/s). Its line is its centre and velocity at the start of the step it hit in, because a bullet crosses
+  its path inside one frame. It goes through when its kinetic energy beats shearing a plug out of the wall
+  (0.6 x ultimate strength over the plug's side, pi d t, across half the thickness); otherwise it leaves a blind
+  hole that deep.
+- **scorch** on every piece that caught fire, from the frame it lit, stronger the deeper it charred.
+
+Tests (tests/destruction/test_field_sim_damage.py): a 1.7 kg steel hammer at 12 m/s dents a steel block on
+top, under where it landed; a 44 g slug at 95 m/s (199 J against about 127 J for the plug) goes through 15 mm
+of pine; a pine plank over a match is scorched from the frame it lit. Not yet: metal shells (their dents
+already live in the crumple solver's mesh), hits on wood weakening its glue, char lightening pieces.
 
 | Phase | What | Gate |
 | --- | --- | --- |
