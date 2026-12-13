@@ -159,3 +159,52 @@ def test_a_bypassed_unwired_field_node_shows_no_geometry():
     e.create_node("field_curve", "fc")
     e.set_node_flag("fc", "bypass", True)
     assert e.geometry("fc").count("point") == 0
+
+
+def test_overlay_streams_a_huge_cloud_per_camera(monkeypatch):
+    """A cloud over MAX_DRAW_POINTS is drawn from a streamed LOD (never its first N points): a near camera
+    gets the points near it, and the camera's crosses stay inside the budget."""
+    from orrunfx.core import stream
+
+    stream.forget()
+    monkeypatch.setattr(O, "MAX_DRAW_POINTS", 50_000)
+    rng = np.random.default_rng(4)
+    P = rng.random((120_000, 3)) * 10.0
+    m = O.build(Geometry.from_points(P), "scatter")
+    assert m.stream is not None and not len(m.points) and not len(m.crosses)
+    assert m.stream.wait(60) and m.stream.error is None
+    fov = np.radians(40)
+    assert O.refresh_stream(m, (5, 5, 40), fov, 400, budget=5_000, wait=True) == "changed"
+    assert 0 < len(m.crosses) <= 5_000
+    np.testing.assert_allclose(m.points, [P.min(0), P.max(0)], rtol=1e-6)  # Frame All sees the true box
+    assert O.refresh_stream(m, (5, 5, 40), fov, 400, budget=5_000) == "same"
+    # off the UI thread: pending until the gather lands, the old crosses stay drawn meanwhile
+    old = m.crosses
+    assert O.refresh_stream(m, (5, 5, 30), fov, 400, budget=5_000) == "pending" and m.crosses is old
+    m.stream_pick.result(30)
+    assert O.refresh_stream(m, (5, 5, 30), fov, 400, budget=5_000) == "changed" and m.crosses is not old
+    # close to a corner: the nearest chunks are drawn finest, every drawn point is a real input point there
+    O.refresh_stream(m, (0.2, 0.2, 0.2), fov, 1080, budget=80_000, wait=True)  # chunks are 65,536 points
+    near = m.crosses[np.linalg.norm(m.crosses - 0.2, axis=1) < 1.0]
+    exact = {tuple(x) for x in P.astype(np.float32)[np.linalg.norm(P - 0.2, axis=1) < 1.0]}
+    assert len(near) and sum(tuple(x) in exact for x in near) >= 0.9 * len(near)
+    assert O.refresh_stream(None, (0, 0, 0), fov, 10) == "none"
+    stream.forget()
+
+
+def test_overlay_stream_falls_back_and_keeps_object_boxes(monkeypatch):
+    from orrunfx.core import stream
+
+    stream.forget()
+    monkeypatch.setattr(O, "MAX_DRAW_POINTS", 1_000)
+    P = np.random.default_rng(5).random((3_000, 3))
+    m = O.build(Geometry.from_points(P), "cloud")
+    m.stream.wait(60)
+    m.stream.lod, m.stream.error = None, OSError("disk full")  # as if the build had failed
+    assert O.refresh_stream(m, (0, 0, 5), 0.7, 300) == "failed"
+    assert len(m.points) == 1_000 and len(m.crosses) == 1_000  # the old first-points drawing
+    assert O.refresh_stream(m, (0, 0, 5), 0.7, 300) == "same"
+    g = Geometry.from_points(P)
+    g.set_attrib("point", "scale", np.full((3_000, 3), 0.1))
+    assert O.build(g, "objects").stream is None  # instances keep their wire boxes
+    stream.forget()

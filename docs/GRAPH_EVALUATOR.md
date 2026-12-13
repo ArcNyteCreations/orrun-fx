@@ -186,8 +186,9 @@ spills only when RAM is short.
 
 ## Not yet (next phases)
 
-- A streaming view of a node's output for the viewport and renderer (`chunks.ChunkedArray` over spilled arrays,
-  LOD per chunk), so a spilled result is drawn without reading it whole.
+- Done since: huge or spilled point results are drawn through a streamed LOD (`core/stream.py`,
+  docs/NATIVE_CORE.md "Streamed results"). Still to do: huge meshes (triangles on spans, a mesh LOD) and keeping
+  a streamed LOD next to the disk node cache so a restart doesn't rebuild it.
 - Spans for `Geometry.triangles` and the topology builders (`add_prims`), and Merge on spans for spilled inputs.
 - Running the field and hair nodes on the pool once each is checked thread safe.
 - A Rust scheduler only if profiles show scheduling cost; today the cost is in the nodes, not the scheduler

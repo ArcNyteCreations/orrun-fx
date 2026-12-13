@@ -1126,6 +1126,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         return self.overlay_field
 
     def _draw_overlay_lines(self, vp):
+        self.stream_overlay()  # huge clouds: this camera's points from their streamed LOD
         cross = max(self.camera.distance * 0.012, 1e-4)
         r, g, b = _rgb("geo.template")
         for t in self.overlay_templates:

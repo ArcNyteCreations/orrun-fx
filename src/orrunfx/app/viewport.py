@@ -203,11 +203,41 @@ class ViewportControls:
         self.overlay_field = None
         self.live_fields = True  # View > Live Field View: off shows every field as its mesh
         self.overlay_templates: list = []
+        self._stream_poll = None  # QTimer while a huge cloud's streamed LOD builds (repaint when it is ready)
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
         self.on_handle = None  # set by the window: on_handle(gizmo, part, args, final)
         self.on_handle_cancel = None  # set by the window: the drag was cancelled (Esc / right-click)
         self._handle_drag = None  # (handles_view.Drag, last args, virtual mouse, last real mouse)
         self.setMouseTracking(True)  # hover lights up handle parts
+
+    def stream_overlay(self) -> str:
+        """Pick huge displayed or template clouds' points for the current camera (geo_overlay.refresh_stream,
+        gathered off the UI thread). While a build or a pick is pending, repaint on a timer until it lands;
+        builds of clouds no longer shown are cancelled. Returns ``pending`` or ``done``."""
+        from ..core import stream
+        from . import geo_overlay as O
+
+        shown = [m for m in (self.overlay_display, *self.overlay_templates) if m is not None]
+        streamed = [m for m in shown if m.stream is not None]
+        stream.keep_only([m.stream for m in streamed])
+        if not streamed and self._stream_poll is None:
+            return "done"
+        h = max(1, int(self.height() * self.devicePixelRatioF()))
+        eye = self.camera.eye()
+        states = [O.refresh_stream(m, eye, self.camera.fov, h) for m in streamed]
+        pending = "pending" in states
+        if pending and self._stream_poll is None:
+            from PySide6.QtCore import QTimer
+
+            self._stream_poll = QTimer(self)
+            self._stream_poll.setInterval(100)
+            self._stream_poll.timeout.connect(self.update)
+            self._stream_poll.start()
+        elif not pending and self._stream_poll is not None:
+            self._stream_poll.stop()
+            self._stream_poll.deleteLater()
+            self._stream_poll = None
+        return "pending" if pending else "done"
 
     SHADINGS = ("solid", "lit", "debug")
 
@@ -1086,6 +1116,7 @@ class Viewport(ViewportControls, QWidget):
     def _draw_overlay(self, p, w, h) -> None:
         from . import geo_overlay as O
 
+        self.stream_overlay()  # huge clouds: this camera's points from their streamed LOD
         cross = max(self.camera.distance * 0.012, 1e-4)
         tc = QColor(TOKENS["geo.template"])
         tc.setAlphaF(0.45)
