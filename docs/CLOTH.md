@@ -414,6 +414,21 @@ buckle, badge, clasp; pick the field model and its side in Properties) on the cl
 so it rides along (`place_hardware`, one undo step; the solver collides with its light copy, renders use the fine
 mesh and its looks). Pins and tacks show on the flat pattern too (a ring with a dot; a dashed thread).
 
+**Auto sew, trace and look (C4).** `auto_sew(garment)` proposes seams: every free edge is laid in 3D as the
+garment starts and paired with the one across from it, facing it (the other edge lies past this panel's edge,
+not beside it), with a matching length (a longer one gathers, up to `max_ratio`); seams over the top of the body
+(shoulders, a hood's middle) count when both edges point the same way, side by side, equally far apart at both
+ends. Two cut-in curves (an armhole and a neckline) or two edges whose ends meet but whose middles part (a waist
+ring) are never paired. A pair is swapped for two when that sews more for less (a sleeve's cap takes the front and
+back armholes that would otherwise look alike to each other). Results are best first with a score and a reason;
+`apply=True` sews those at `min_score` or more as one undo step; panels not yet placed apart fall back to length
+alone and say so. Checked against the outfit program's own seams (`tests/cloth/test_autosew.py`): tops, skirts,
+trousers and the gate tunic exact; collars and hoods with many short neck edges only partly.
+`trace_pattern(garment, image, width)` traces a picture's pieces (background = the border's colour; `threshold`,
+`detail`, `min_area`) into panels named `traced1...` largest first, laid out as in the picture, each edge a line
+or a cubic Bézier cut at the corners; holes inside a piece are reported, not traced. `pattern_image(garment)`
+draws the pattern for an agent (numbered edges, seams S0..., suggestions dashed ?0..., a 10 cm grid).
+
 **Grading (sizes).** `add_size(garment, name, scale=[su, sv])` adds a size as a scaled copy of the size shown
 (the first one makes the present cut the base, "M" unless `base=` says otherwise); `set_size` cuts every panel
 in that size, `remove_size` drops one. The outline is always the active size, so meshing and the solvers never

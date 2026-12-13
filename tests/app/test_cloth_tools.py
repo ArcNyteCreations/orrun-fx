@@ -282,3 +282,58 @@ def test_hardware_tool_puts_a_field_piece_on_the_cloth(app, window):
     click_vertex(app, w, int(mid[len(mid) // 2]))
     hw = [o for o in w.engine.scene.object_names() if o.startswith("badge_")]
     assert hw and any(a.target == hw[0] for a in w.engine.scene.attachments)
+
+
+def test_auto_sew_and_trace_buttons(app, window, tmp_path, monkeypatch):
+    """C4: Auto sew sews the tunic again after its seams are gone; Trace makes panels from a picture."""
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    w = window
+    n = len(garment(w).seams)
+    for i in range(n - 1, -1, -1):
+        w.send("remove_seam", garment="tunic", index=i)
+    settle(app, w)
+    w.pattern_autosew.click()
+    settle(app, w)
+    assert len(garment(w).seams) == n and "Sewed" in w.notice_label.text()
+    img = QImage(400, 200, QImage.Format_RGB32)
+    img.fill(QColor(250, 250, 250))
+    p = QPainter(img)
+    p.fillRect(40, 40, 120, 120, QColor(30, 30, 30))
+    p.end()
+    img.save(str(tmp_path / "piece.png"))
+    import orrunfx.app.main_window as MW
+
+    asked = []
+    monkeypatch.setattr(MW.QFileDialog, "getOpenFileName", lambda *a, **k: (asked.append("file"), (str(tmp_path / "piece.png"), ""))[1])
+    monkeypatch.setattr(MW.QInputDialog, "getDouble", lambda *a, **k: (asked.append("width"), (1.0, True))[1])
+    w.pattern_trace.click()  # the button asks for the picture and its width
+    settle(app, w)
+    assert asked == ["file", "width"]
+    assert [p.name for p in garment(w).panels][-1] == "traced1"
+    assert "Traced 1 panels" in w.notice_label.text()
+
+
+def test_pattern_bar_never_cuts_its_fields():
+    """At 1366 px the pattern bar cut Size and Fabric to a few letters (after C4 added two buttons): its buttons
+    drop to a second row when the fields would not fit, and come back when there is room."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(end_frame=4)
+    bar = w.pattern_bar
+    bar.resize(400, 60)
+    bar.reflow()  # a hidden dock gets no resize events
+    assert bar.two_rows
+    bar.resize(bar.needed() + 20, 60)
+    bar.reflow()
+    assert not bar.two_rows
+    bar.resize(bar.needed() - 20, 60)
+    bar.reflow()
+    assert bar.two_rows and bar.rows[1].count() == len(bar.actions) + 1  # the buttons and a stretch
+    w.close()

@@ -95,7 +95,7 @@ from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
 from .timeline import TimelineWidget
 from .viewport import Viewport
-from .widgets import Area, AreaHeader, EditorFocus, PropPanel, icon_button, join
+from .widgets import Area, AreaHeader, EditorFocus, PropPanel, ReflowBar, icon_button, join
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
@@ -128,6 +128,8 @@ WORKSPACES = tuple(w.name for w in WS.WORKSPACES)  # table and docs: workspaces.
 # Panels each workspace shows until the user rearranges it (then their layout is kept).
 WORKSPACE_DOCKS = {w.name: w.docks for w in WS.enabled()}
 # character creation commands of the shared character core (docs/WORKSPACES.md "Creating characters")
+PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points")
+AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
                 "create_character_batch", "reroll_character", "promote_character", "publish_character")
@@ -632,11 +634,15 @@ class MainWindow(QMainWindow):
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
+        self.act_field_collider = A("Use Field As Collider", self.field_to_collider, None, "mod_physics",
+                                    tip="Liquid, smoke and cloth collide with the selected field node's shape "
+                                        "directly (no mesh), and see its damage and melting as the shot plays")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
-                                               self.act_field_physical, self.act_field_hardware])
+                                               self.act_field_physical, self.act_field_hardware,
+                                               self.act_field_collider])
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
                                 tip="Save the viewport as it looks now as a PNG")
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
@@ -1070,12 +1076,9 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(body)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        # a slim bar over the window: which garment, the selected panel's fabric, mirror, frame
-        bar = QFrame()
-        bar.setObjectName("toolbar")
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(6, 3, 6, 3)
-        bl.setSpacing(4)
+        # a slim bar over the window: which garment, the selected panel's fabric, mirror, frame (the buttons
+        # drop to a second row when the window is too narrow for the fields: ReflowBar)
+        actions: list = []
         self.pattern_garment = QComboBox()
         self.pattern_garment.setToolTip("The garment shown in the pattern window")
         self.pattern_garment.currentTextChanged.connect(lambda n: n and self.pattern.set_garment(n))
@@ -1101,12 +1104,15 @@ class MainWindow(QMainWindow):
                                      "the base size move every size, edits at another size change only that one")
         self.pattern_size.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.pattern_size.activated.connect(self._set_pattern_size)
-        bl.addWidget(self.pattern_garment, 1)
-        bl.addWidget(self.pattern_size)
-        bl.addWidget(self.pattern_fabric, 1)
-        bl.addWidget(self.pattern_layer)
-        bl.addWidget(icon_button("mod_mirror", "Mirror the selected panel: a linked left/right copy",
+        actions.append(icon_button("mod_mirror", "Mirror the selected panel: a linked left/right copy",
                                  self._mirror_pattern_panel))  # fmt: skip
+        self.pattern_autosew = icon_button("mod_cloth", "Auto sew: sew each free edge to the edge across from it, from where "
+                                 "the panels sit on the body and their lengths (place them on the body first). "
+                                 "One undo step", self._auto_sew)  # fmt: skip
+        self.pattern_trace = icon_button("import", "Trace panels from a picture: a scanned or photographed pattern, or a "
+                                 "garment laid flat on a plain background, becomes panels with curved edges",
+                                 lambda _=False: self._trace_pattern())  # fmt: skip
+        actions += [self.pattern_autosew, self.pattern_trace]
         # place on body: shows the arrangement points in 3D (click one to put the selected panel there);
         # the arrow lists them by body part
         self.pattern_place = icon_button(
@@ -1117,16 +1123,20 @@ class MainWindow(QMainWindow):
         self.pattern_place_menu.aboutToShow.connect(self._fill_place_menu)
         self.pattern_place.setMenu(self.pattern_place_menu)
         self.pattern_place.toggled.connect(self._show_arrange_points)
-        bl.addWidget(self.pattern_place)
+        actions.append(self.pattern_place)
         snap = icon_button("snap_grid", "Snap to the grid while drawing and dragging (corners always snap; "
                            "hold Ctrl to place freely)", checkable=True)  # fmt: skip
         snap.setChecked(True)
         snap.toggled.connect(lambda on: setattr(self.pattern, "snap_grid", on))
-        bl.addWidget(snap)
+        actions.append(snap)
         self.pattern_snap = snap
-        bl.addWidget(icon_button("zoom_all", "Frame the pattern  (Home)",
-                                 lambda: (setattr(self.pattern, "auto_frame", True), self.pattern.frame_all())))
-        outer.addWidget(bar)
+        actions.append(icon_button("zoom_all", "Frame the pattern  (Home)",
+                                   lambda: (setattr(self.pattern, "auto_frame", True), self.pattern.frame_all())))
+        fields = [self.pattern_garment, self.pattern_size, self.pattern_fabric, self.pattern_layer]
+        self.pattern_layer.setMaximumWidth(self.pattern_layer.fontMetrics().horizontalAdvance("Layer 20") + 40)
+        self.pattern_bar = ReflowBar(fields, actions, stretch=(self.pattern_garment, self.pattern_size,
+                                                               self.pattern_fabric))
+        outer.addWidget(self.pattern_bar)
         outer.addWidget(self._build_pattern_numbers())
         row = QWidget()
         lay = QHBoxLayout(row)
@@ -1421,6 +1431,34 @@ class MainWindow(QMainWindow):
         while new in names:
             new, i = f"{base}_mirror{i}", i + 1
         self.send("duplicate_panel", garment=g, panel=panel, name=new, mirror="u")
+
+    def _auto_sew(self) -> None:
+        g = self.pattern.garment
+        if not g:
+            self.notice("Pick a garment to sew")
+            return
+        self.send("auto_sew", garment=g, apply=True, min_score=AUTO_SEW_MIN)
+
+    def _trace_pattern(self, path: str | None = None, width: float | None = None) -> None:
+        """Pick a picture and its real width, then trace its pieces into the shown garment (or a new one)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Trace panels from a picture", "",
+                                                  "Pictures (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)")  # fmt: skip
+            if not path:
+                return
+        if width is None:
+            width, ok = QInputDialog.getDouble(self, "Picture width", "How wide the whole picture is, in metres:",
+                                               1.0, 0.01, 20.0, 3)  # fmt: skip
+            if not ok:
+                return
+        g = self.pattern.garment
+        if not g:
+            names = {o.name for o in self.engine.scene.garments}
+            i = 1
+            while f"garment{i}" in names:
+                i += 1
+            g = f"garment{i}"
+        self.send("trace_pattern", garment=g, image=str(path), width=float(width))
 
     def _refresh_pattern(self) -> None:
         scene = self.engine.scene
@@ -3626,6 +3664,18 @@ class MainWindow(QMainWindow):
             name, k = f"{node}_hw{k}", k + 1
         self.send("field_to_hardware", node=node, name=name)
 
+    def field_to_collider(self) -> None:
+        """Simulate > Use Field As Collider, on the selected field node (FS4)."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (liquid, smoke and cloth will collide with it)")
+            return
+        name, k = f"{node}_collider", 2
+        while name in self.engine.scene.object_names() or name in g["nodes"]:
+            name, k = f"{node}_collider{k}", k + 1
+        self.send("field_collider", node=node, name=name)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         from .export import done_text
@@ -3648,13 +3698,13 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical", "field_to_hardware") or name in PATTERN_COMMANDS or name in RIG_EDITS:
+                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
                     "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
-                    "field_to_hardware") or name in PATTERN_COMMANDS:
+                    "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo"):
@@ -3665,9 +3715,20 @@ class MainWindow(QMainWindow):
                 else:  # an agent steps the scene itself; re-cooking here would move frames under it
                     self._clear_cache()
             self.notice(f"{'Undid' if name == 'undo' else 'Redid'} {plain_step(label)}")
-        if name in PATTERN_COMMANDS and isinstance(result, dict) and result.get("warnings"):
+        if name in PATTERN_COMMANDS and name not in ("auto_sew", "trace_pattern") and isinstance(result, dict) \
+                and result.get("warnings"):
             self.notice("  ·  ".join(result["warnings"]), 8000)
-        if name in PATTERN_COMMANDS and name != "describe_pattern":
+        if name == "auto_sew" and isinstance(result, dict):
+            n = result.get("added", 0)
+            said = (f"Sewed {n} seam{'s' * (n != 1)} (Ctrl+Z undoes)" if n else "Auto sew found nothing to sew")
+            self.notice("  ·  ".join([said, *result.get("notes", []), *result.get("warnings", [])]), 8000)
+        if name == "trace_pattern" and isinstance(result, dict):
+            said = f"Traced {len(result.get('panels', []))} panels into {result.get('garment')}"
+            self.notice("  ·  ".join([said, *result.get("warnings", [])]), 8000)
+            if result.get("garment"):
+                self.pattern.set_garment(result["garment"])
+        if name in PATTERN_COMMANDS and name not in PATTERN_READS and not (
+                name == "auto_sew" and isinstance(result, dict) and not result.get("added")):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
@@ -3679,6 +3740,9 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made hardware {result['name']} ({result['material']}, {result['triangles']:,} triangles)"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "field_collider" and isinstance(result, dict) and result.get("name"):
+            self._scene_changed(self.slider.value())
+            self.notice(f"{result['node']} is now a collider ({result['name']}) for liquid, smoke and cloth", 8000)
         if name == "import_character":
             self.character_info[result["name"]] = result
             self._refresh_scene()

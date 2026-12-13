@@ -1,0 +1,73 @@
+# Handoff: taking over Orrun FX work (Dec 13 to Thursday Dec 17, 2026)
+
+This folder is for a collaborator who drives Orrun FX with **their own** Claude account while the owner (Tora,
+GitHub `ToraEch`) waits for a usage reset on Thursday. Until now the work ran as many parallel Claude Code
+threads inside one Claude project. The threads, the chat and the project memory don't carry over to another
+account, so everything needed to continue is written down here.
+
+Never share the owner's login. You work under your own GitHub and Claude accounts, as a collaborator on the repo.
+
+## Read in this order
+
+1. **This file**: what the project is, what to do first.
+2. [RULES.md](RULES.md): the owner's standing rules and decisions. Follow them like CLAUDE.md.
+3. [TRACKS.md](TRACKS.md): every roadmap track, its state, its open PR and its next step.
+4. [SETUP.md](SETUP.md): access, the cloud environment setup script, secrets, CI and auto-merge mechanics,
+   local test gotchas.
+5. [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md): text to paste into your Claude project's instructions.
+6. [notes/](notes/): the last phase handoffs written by the threads (renderer, rig, sparse solvers, Stage UI).
+   Each says the state, numbers, lessons and what is next.
+7. Repo docs you'll need per area: `CLAUDE.md`, `REVIEW.md`, `docs/AGENT_WORKFLOW.md`, `docs/TESTING.md`,
+   `docs/ROADMAP.md`, and the area doc named in TRACKS.md.
+
+## What Orrun FX is
+
+A free, open (GPL-3.0-or-later) Houdini-class simulation and VFX app for a film: Python + NVIDIA Warp solvers
+(rigid, SPH liquid, sparse smoke/fire, VBD and ZOZO cloth, destruction, hair, muscle flesh), a node graph, a Qt
+desktop app with its own "Stage" UI, an MCP server so AI agents can drive it, a Rust compiled core for hot paths
+and huge out-of-core scenes, anatomical characters (`packages/splatchar`), and an isolated experimental path
+tracer, Orrun Render (`experimental/orrun-render`). Blender is used only for compositing.
+
+The north star: bold over familiar, and future-proof for a "living town" scene (about 10 billion splats or
+polygons, live sims, a rigged character interacting) without ever losing hours of work to a crash.
+
+## Repositories
+
+| Repo | State | You need |
+|---|---|---|
+| `ToraEch/orrun-fx` | **Active.** All work happens here. Public. | Write access |
+| `ToraEch/insideout` | Frozen (old Blender add-on; character generation moved into orrun-fx). | Read only, optional |
+| `ToraEch/Anatomical-splat-character` | Archived; fully imported into `orrun-fx/packages/splatchar` with history. | Read only, optional |
+
+## Steps for Tora (the owner), before the handoff
+
+1. **Add the collaborator** on GitHub: orrun-fx > Settings > Collaborators > Add people, role **Write**.
+   (Optional: Read on insideout. The archived repo can stay as it is.)
+2. **Know what Write access means here**, and decide you're fine with it:
+   - Their branches are same-repo branches, so CI runs them with the repo's secrets. GPU jobs rent RunPod pods
+     on your RunPod key and prepaid credit, and some jobs run on your PC runners (the job guard lets through
+     same-repo PRs of `ToraEch/orrun-fx`, whoever pushed them).
+   - Someone with Write can write a workflow that reads repo secrets. Only add someone you trust with your
+     RunPod key. If in doubt, rotate `RUNPOD_API_KEY` and `GH_RUNNER_PAT` after Thursday.
+   - Main is protected by required checks only (no reviews), and auto-merge is on, so their green PRs merge
+     without you. That is the project rule ("never wait on Tora for PRs").
+3. **Don't send any secret values.** The collaborator doesn't need the RunPod key or any token on their machine:
+   CI uses the repo secrets. If they ever need one, set it yourself in the repo's Actions secrets, or share it
+   through a password manager's share feature, never in chat, email, an issue or a commit.
+4. **Share your private Claude docs** they may want (design docs are linked in TRACKS.md as claude.ai artifact
+   links, which only you can open). Optional: the code and repo docs are enough to continue.
+5. **Tell them about open decisions** (end of TRACKS.md) so they don't start work you haven't approved.
+6. On Thursday: check merged PRs, and take back over from TRACKS.md plus their notes (ask them to append a
+   short "what changed" section to this folder before handing back).
+
+## Steps for the collaborator
+
+1. Accept the GitHub invite. Connect your GitHub to Claude (claude.ai/connect-github) and install the Claude
+   GitHub App on the repo if your org needs it.
+2. Create a Claude project with `ToraEch/orrun-fx` as its repository. Paste
+   [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md) into the project instructions.
+3. Set up your cloud environment as in [SETUP.md](SETUP.md) (setup script with the log-trimming hook; network
+   allowlist).
+4. Pick tracks from [TRACKS.md](TRACKS.md). Start each phase in a fresh thread, give it the track's section and
+   its note from `notes/`, and keep at most about 6 threads running at once.
+5. Before handing back: append to `docs/handoff/CHANGES.md` (one line per merged PR, and any new decision).

@@ -1071,9 +1071,10 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _cached(self, name: str, owner, arrays: tuple, index=None):
         """A VAO with ``arrays`` at locations 0, 1... (and ``index`` as its element buffer), uploaded once while
-        ``owner`` (a cooked result) stays the same object: a still mesh costs nothing per repaint."""
+        ``owner`` (a tuple of the arrays it came from) holds the same objects: a still mesh costs nothing per
+        repaint, and a streamed LOD that swaps its arrays uploads again."""
         got = self._gl_cache.get(name)
-        if got is not None and got[0] is owner:
+        if got is not None and len(got[0]) == len(owner) and all(a is b for a, b in zip(got[0], owner, strict=True)):
             return got[1], got[3]
         self._drop_cached(name)
         vao = GL.glGenVertexArrays(1)
@@ -1100,7 +1101,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _thick(self, pts: np.ndarray, rgba, width: float, depth: bool = True, keep=None) -> None:
         """Lines ``width`` logical pixels wide (times the screen's pixel ratio, so they read at 4K). ``keep``
-        = (name, owner): the segments stay on the GPU while owner is the same object (a cooked wireframe)."""
+        = (name, owner arrays): the segments stay on the GPU while those arrays are the same objects."""
         if len(pts) < 2:
             return
         if getattr(self, "p_wide", None):
@@ -1176,6 +1177,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             pixel = 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
             self.field_pass.draw(live, vp, eye, light, _rgb("geo.display"), pixel, self.vao_cube, self._u)
             return
+        self.stream_overlay()  # a huge mesh: this camera's triangles from its streamed LOD
         m = self.overlay_display
         if m is None or not len(m.tris):
             self._drop_cached("overlay_faces")  # a big mesh left the view: free its GPU copy (and the mesh)
@@ -1188,7 +1190,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if light is not None:
             GL.glUniform3f(self._u(p, "light"), *light)
         # normals and buffers once per cooked result, not per repaint (0.57 s of normals on a 2M-tri mesh)
-        vao, count = self._cached("overlay_faces", m, (m.points, O.normals(m)), m.tris)
+        nrm = O.shading_normals(m)  # a streamed mesh swaps its arrays per camera: the arrays are the key
+        vao, count = self._cached("overlay_faces", (m.points, m.tris, nrm), (m.points, nrm), m.tris)
         GL.glBindVertexArray(vao)
         GL.glUniform3f(self._u(p, "base"), *_rgb("geo.display"))
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
@@ -1229,7 +1232,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("geo.wire")
         if self.traced_field() is None:  # a traced field has no mesh wires (its preview mesh is coarser)
-            self._thick(m.edges, (r, g, b, 0.9), 1.0, keep=("overlay_wires", m))
+            self._thick(m.edges, (r, g, b, 0.9), 1.0, keep=("overlay_wires", (m.edges,)))
         r, g, b = _rgb("select")
         fp = getattr(self, "field_preview", None)
         if fp is not None and len(fp) >= 2:  # the draw-cut outline being dragged out on a face
@@ -1241,7 +1244,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         r, g, b = _rgb("text")
         self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
-        self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
+        if len(m.crosses) and len(m.cross_rgb) == len(m.crosses):  # points with a colour (Cd)
+            for pts, col in O.colour_groups(m.crosses, m.cross_rgb):
+                self._thick(O.crosses(pts, cross), (*col, 1.0), 1.5)
+        else:
+            self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
         self._thick(m.boxes, (r, g, b, 0.95), 1.5)
 
     def _draw_handles(self):

@@ -375,10 +375,19 @@ one multilayer OpenEXR the way Cycles does, so Blender's compositor (and Nuke) c
 scene-linear Rec.709 or ACEScg (`--space acescg`, chromaticities tagged), ZIP, float32, channels
 `ViewLayer.<Pass>.<channel>`.
 
-- Light: `Combined`, `DiffDir`, `DiffInd`, `DiffCol`, `Emit`, `Env`, filed inside the path tracer (both
-  RGB and spectral), so `DiffCol * (DiffDir + DiffInd) + Emit + Env = Combined` holds exactly. Subsurface
-  light counts as diffuse (Blender 4 and later). Glossy and transmission passes arrive with materials that
-  have those lobes.
+- Light: `Combined`, `DiffDir`, `DiffInd`, `DiffCol`, `GlossDir`, `GlossInd`, `GlossCol`, `TransDir`,
+  `TransInd`, `TransCol`, `Emit`, `Env`, filed inside the path tracer (both RGB and spectral), so
+  `sum(Col * (Dir + Ind)) + Emit + Env = Combined` holds exactly. The split follows Cycles
+  (`light_passes.h`): direct light on the first surface by each closure's share of the BSDF, later bounces
+  by the shares of the direction the path took. Diffuse = Lambert, sheen, subsurface (Blender 4 and
+  later); glossy = coat, metal, specular, glass reflection and Principled Hair; transmission = glass
+  refraction. Colour passes are Cycles' closure weight x albedo estimate (its own tables). Gate (CPU,
+  `test_passes_agree_with_cycles`, Blender 5.3, 512 spp): on the five Principled balls every colour pass
+  is within 0.4% of Cycles and every Col x (Dir + Ind) within 1.4%, except the glass ball's glossy light
+  (+5%; its GlossInd moves 5-10% between our own seeds at 512 spp: caustic noise). Hair GlossCol is within
+  1-5% of Cycles (the hair gate itself is still open).
+  `orrunrender.bench.cycles.render_passes` gets Cycles' passes (through compositor File Output nodes:
+  Blender 5's headless render writes only Combined into its own EXR).
 - Light groups: `Combined_<group>` from `Material.lightgroup` and `Scene.environment_lightgroup`.
 - The bookkeeping is off in plain renders (`Renderer(passes=False)`, the default), so the real-time
   path pays nothing for it.
@@ -390,6 +399,48 @@ scene-linear Rec.709 or ACEScg (`--space acescg`, chromaticities tagged), ZIP, f
 - Tested in Blender 5.3's own compositor (bpy, CPU): every pass shows up as an Image node socket, and the
   Cryptomatte node's matte for an object equals our coverage exactly. Blender cannot read deep EXR, so
   there is no deep output.
+
+## What S1 adds: splat sets far bigger than memory, streamed from disk
+
+The compiled core keeps a huge point or splat result on disk as an `orrunfx.stream/1` folder (main repo,
+docs/NATIVE_CORE.md "Streamed results"): Z-order chunks, and per chunk a chain of coarser levels whose nodes
+carry a known error. `orrunrender.streamed` reads it with numpy alone (memory maps; only the per-chunk tables
+are read up front, about 50 MB at ten billion splats), picks a level per chunk for the camera and a splat
+budget, and hands the chosen nodes to the renderer as ordinary Gaussians:
+
+    from orrunrender.streamed import streamed_gaussians
+    g, sel = streamed_gaussians(folder, scene.camera, max_error_px=1.0, budget=16_000_000)
+    scene.add_gaussians(g)
+
+- **Nodes.** Level 0 is the splats themselves. A splat stream (`meta.kind == "splats"`, written by the compiled
+  core's coming `stream.build_splats`; names agreed: `center`, `scale`, `rot`, `opacity`, `Cd`, `material`,
+  `shell`) gives each coarse node SplatLOD's moment-matched Gaussian with coverage-keeping opacity; a flat one
+  (thinnest axis under 5% of the widest) becomes a surfel. A plain point stream gives isotropic nodes of sigma
+  = radius / 3, coloured by `Cd` when present. `material_map` maps the stream's look/ material numbers to scene
+  materials.
+- **Coarse nodes are widened to keep their area.** A Gaussian of peak opacity 1 covers 2 pi s1 s2 (its
+  integral); the solid patch it stands for, a uniform disc with the same second moments, covers 4 pi s1 s2
+  (a ball, from any side, 5 pi s^2). Unwidened, tiled coarse nodes let light through at their seams: the
+  image came out +2.2% to +7.9% bright at 2-4 px error on the test scenes. Widened by sqrt 2 in plane (flat)
+  or sqrt 2.5 (round): +0.2% at 2 px, -0.7% to +2.1% at 4 px. Tried first: plain moment matching (above),
+  and a fixed 1.4-1.6x (fits one error level, not the other).
+- **Picking levels.** The coarsest level whose error, projected from the chunk's nearest point, is under
+  `max_error_px`. A path tracer also needs what the camera can't see (shadows, bounce light), so chunks
+  outside the view pyramid stay in, at `offscreen` (8) times the error. Over `budget`, the bound rises for
+  every chunk (binary search). `ChunkCache` keeps decoded (chunk, level) blocks between frames under a byte
+  budget, so a moving camera reads only chunks whose level changed.
+- **Measured (4-CPU cloud container, plain point streams of a 2 km terrain, 1080p camera, budget 8M):**
+  30M points: select 1 ms, gather 0.9-1.3 s, peak RAM 2.86 GB; 120M points (5.7 GB on disk): select 2 ms,
+  gather 0.8-1.1 s, peak RAM 2.93 GB. Four times the source, same memory: what is held is the budget, not
+  the scene. Select grows with the chunk count (about 150 ms at ten billion splats).
+- **Gates** (`tests/test_streamed.py`, fixture written by Orrun FX's own `stream.build` + `lod.SplatLOD`,
+  `tests/data/make_stream_v1.py`): level 0 decodes to the source splats bit for bit (float16 colour to
+  1e-3); budget and error bound respected; off-screen chunks kept coarse; a render at 2 px error with 36%
+  fewer splats is within 1% brightness of the full render and within 2.5x its noise.
+- **Not yet (S2):** the cut becomes one Gaussian set and one BVH per frame, so a moving camera rebuilds it.
+  Next: a BVH per resident chunk under a top-level BVH over chunk boxes (chunks swap in and out without a
+  rebuild, and no array nears Warp's 2^31 cap), and the kernels reading the 20-byte compact records directly
+  (about 6x less GPU memory per splat than today's float arrays, so the budget grows to match).
 
 ## Use
 

@@ -223,6 +223,7 @@ def read_file(path: Path, verify_bytes: int = 64 << 20, mmap_bytes: int = 16 << 
             at = start + i["offset"]
             if mm is not None and i["nbytes"] >= mmap_bytes:
                 a = np.frombuffer(mm, dtype=dt, count=n, offset=at)  # read-only: the map is
+                _remember(a, f"{path.name}@{at}")
             else:
                 f.seek(at)
                 buf = bytearray(i["nbytes"])
@@ -260,6 +261,34 @@ def read_file(path: Path, verify_bytes: int = 64 << 20, mmap_bytes: int = 16 << 
 
 
 # -- the cache ---------------------------------------------------------------------------------------
+# -- content keys of mapped arrays ----------------------------------------------------------------------------
+# A big array read from a cache file is named by that file (whose name is already a content key) and its offset,
+# so a streamed LOD of it (core/stream.py) is found again after a restart without hashing gigabytes.
+_mapped: dict[int, tuple[weakref.ref, str]] = {}
+_mapped_lock = threading.Lock()
+
+
+def _remember(a: np.ndarray, name: str) -> None:
+    with _mapped_lock:
+        for k in [k for k, (r, _) in _mapped.items() if r() is None]:
+            del _mapped[k]
+        _mapped[id(a)] = (weakref.ref(a), name)
+
+
+def array_key(a: np.ndarray) -> str | None:
+    """A content key of ``a`` when it is (a view of) an array mapped from a cache file, else None."""
+    a = np.asarray(a)
+    root = a
+    while isinstance(root.base, np.ndarray):
+        root = root.base
+    with _mapped_lock:
+        hit = _mapped.get(id(root))
+    if hit is None or hit[0]() is not root:
+        return None
+    off = a.__array_interface__["data"][0] - root.__array_interface__["data"][0]
+    return f"{hit[1]}+{off}:{a.shape}:{a.strides}:{a.dtype.str}"
+
+
 def default_dir() -> Path:
     """``ORRUNFX_NODE_CACHE_DIR``, else the user's cache folder (never a synced folder)."""
     env = os.environ.get("ORRUNFX_NODE_CACHE_DIR")

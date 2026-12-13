@@ -214,12 +214,14 @@ def test_engine_commands(tmp_path, monkeypatch):
 
     monkeypatch.setenv("ORRUNFX_NODE_CACHE", "0")
     e = Engine()
-    assert e.node_cache_info() == {"enabled": False}
+    info = e.node_cache_info()
+    assert info["enabled"] is False and info["lod"]["dir"] and "entries" in info["lod"]
     monkeypatch.setenv("ORRUNFX_NODE_CACHE", "1")
     monkeypatch.setenv("ORRUNFX_NODE_CACHE_DIR", str(tmp_path / "engine-nc"))
     info = e.node_cache_info()
     assert info["enabled"] and info["folder"] == str(tmp_path / "engine-nc")
-    assert e.clear_node_cache()["enabled"]
+    cleared = e.clear_node_cache()
+    assert cleared["enabled"] and cleared["lod"]["entries"] == 0
 
 
 def test_a_drag_writes_only_where_it_stops(tmp_path):

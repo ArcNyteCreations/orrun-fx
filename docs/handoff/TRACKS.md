@@ -1,0 +1,101 @@
+# Tracks: state, open PRs, next steps (as of Dec 13, 2026, 9:40 AM Pacific)
+
+Times below are Pacific. "Open PR" means ready with auto-merge on at handoff time; check `gh api
+repos/ToraEch/orrun-fx/pulls?state=open` for the live list. Several of the owner's threads were still finishing
+work when this was written: they open their PRs themselves, so look for new PRs with the titles below before
+starting the same work (one writer per area).
+
+## In flight at handoff
+
+| Track | Work | PR / state | Next step after it lands |
+|---|---|---|---|
+| Compiled core | Out-of-core splat LOD writer (`stream.build_splats`), Rust `lod_select` chunk tree, Rust mesh clustering and edge dedupe | **PR 290** open | `splat_levels` to Rust (thread "Speed up splat level building in Rust" was in flight; look for its PR) |
+| Compiled core | `splat_levels` in Rust (eigh/reduceat per level; numpy does ~450k splats/s on 4 CPUs) | In flight, no PR yet | Mesh bucket prep to Rust, per-face/point attrs on streamed meshes, GL buffer reuse |
+| Renderer | S2: trace streamed chunks directly (per-chunk BVH under a top-level BVH, compact 20-B records) | In flight ("Renderer: Trace streamed chunks directly") | Hybrid sphere red -12% (N9 open item), 4090 bench numbers for N9 |
+| Field modeling | FS5 inner structure (wood rings, layers, ribs, rebar, cores) | **PR 289** open | FS6 growth |
+| Field modeling | FS6: rust, ice and frost growing on fields | In flight ("Poly: Grow rust, ice and frost on fields") | FS leftovers (see below), then F5-F8 |
+| Hair | H8 film-density fur from guides | **PR 287** open | H8b in flight |
+| Hair | H8b: Groom tool in Stage (shelf Groom tab, smooth brush, Shift+LMB smooth) | In flight ("Splat+Poly: Add the Groom tool to Stage"), stacked on PR 287's branch | Hair track then done (H1-H8) |
+| Stage UI | File > Export menu, solver Lens, Ctrl+K runs, big-mesh repaint on the GPU | **PR 286** open | Export Smoke and Fire **sequence** (needs a cache-safe design); post-merge screenshots |
+| Cloth | C4: auto sewing, image to pattern (trace), pattern picture | **PR 285** open | Smaller items: hardware in software viewport, export all sizes, keymap Esc rows, sleeveless armhole pairing, collars/hoods in auto-sew |
+| Rig | A8 part 1: BVH import, own walking rig, retarget to any skeleton | **PR 282** open | A8 part 2 (app side: BVH import as keys, mapping in Pose Lens); speed gate missed (1000 quad frames 5.6 s, limit checks dominate -> GPU limits) |
+| Unified field | Design doc "Beyond fields and splats" (one material field per object, phases U0-U6) | Design only, **waiting on the owner** | Nothing approved to build. Don't start U0 without the owner's go |
+
+Merged today and done: N9 young cache (PR 284), S1 splat streaming (283), streamed meshes (281), Glossy and
+Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
+
+## Per track: where to read, what's next
+
+### Compiled core (Rust) - `docs/NATIVE_CORE.md`, `docs/PERFORMANCE.md`
+- Rust crate builds a wheel; `native.has(name)` gives an old-wheel fallback. Streamed folders: `orrunfx.stream/1`
+  (points/splats) and `orrunfx.meshstream/1`; spec in NATIVE_CORE.md "Streamed results". LOD cache under the
+  node cache (`ORRUNFX_LOD_CACHE*`). Disk node cache and crash-safe checkpoints already exist (PRs 190, 265).
+- Measured: 10B-scale tables select 6 ms (points) / 14 ms (mesh) in Rust; splats 10M build 22 s, ~900 B/splat
+  per bucket peak.
+- Next: splat_levels in Rust; mesh bucket prep in Rust; streamed mesh attributes; GL buffer reuse; frustum
+  aspect in compare mode.
+
+### Orrun Render - `experimental/orrun-render/`, notes `notes/renderer-*.md`
+- **Isolation rule:** stays separate (own package `orrunrender`, own `renderer-*` workflows, nothing imports it,
+  not wired into the app) until the owner promotes it. Thread prefix "Renderer:".
+- Real-time path tracing for the viewport: 1080p, 1 spp + skin-glued light cache + GPU denoiser. All cached
+  scenes > 30 fps on the 4090; the moving-camera quality gate (FLIP <= 0.10) is close, see notes/renderer-n8/n9.
+- Offline: spectral, random-walk SSS through splats, biophysical skin, hair BSDF, Principled v2, multilayer EXR
+  with Blender pass names, Cryptomatte, light groups, Glossy/Transmission passes.
+- Benches: `renderer-bench` label on a PR runs on the 4090 (or a pod). Phase PRs auto-merge (squash) on green.
+- Next: S2 (in flight), hybrid sphere colour, N9 4090 numbers. **After Thursday only:** Open4DGS importer
+  (check MIT vs AGPL parts first) and a study of its compact per-splat motion format; adopt OpenUSD
+  `UsdVol.ParticleField` for splat import/export there. Don't integrate NVIDIA ovrtx (closed licence).
+- Don't retry (measured failures): cache as a per-path control variate, clamping cache-update rays, mean-of-ratios
+  view weighting. Details in the notes.
+
+### Field modeling - `docs/FIELD_MODELING.md`
+- F1-F4/F4b built (fields in the graph, profiles/greebles, real materials, live GPU view and BoxCutter-style
+  tools in Stage). FS1-FS4 built (damage, melting/erosion/pour/acid, welds/morph/ice/harden, field colliders),
+  FS5 in PR 289, FS6 in flight. Field tools appear as a shelf "Fields" tab in Model while a field node is selected.
+- Left after FS6: welds from sim contacts, rigid bodies vs fields (Newton SDF shape), ZOZO vs fields, moulds that
+  warm up, bars that bend/yield, stirrups, stripes on field meshes in viewport. Then F5 splat output, F6 clean
+  quads (measured gate), F7 GPU meshing/adaptive cells, F8 sculpting.
+- Gotcha: splatchar lives in `packages/splatchar` (`pip install -e packages/splatchar`), not the archived repo.
+
+### Anatomical rig and animation - `docs/characters/anatomical-rig.md`, `docs/ANIMATION.md`, notes `notes/rig-*.md`
+- Muscles as rods, real ligaments and joint limits, body build limits motion, activation from motion, IK control
+  rig in Stage, Dope Sheet/onion skins/pose library/live flesh, scene format 4 (per-joint channels). 4090 drag
+  end to end 8.7 ms (gate 16 ms passed).
+- Speed warnings are **parked** (owner: rabbit hole); range of motion is the core.
+- Next: A8 part 2 (app side), GPU limit checks for batch retarget, then A9 layered body query (hair thread waits
+  on `BodyQuery.query` / `body_query_point` and channel `piloerection:<region>`), A10 wounds. Open: knee >95 deg
+  hamstring/calf flip, heavy-body gate via skin contact.
+
+### Hair - `docs/HAIR.md`
+- H1-H7 built (groom fields, strands sim on the shared sim clock, air drag, gas wind, wet/singe), H8 in PR 287,
+  H8b in flight. Done after that.
+
+### Stage UI - `docs/UI_DESIGN.md`, `docs/WORKSPACES.md`, notes `notes/stage-ui*.md`
+- Stage is the only UI. The design system is a private Claude doc of the owner's (ask to share); the repo side is
+  `theme.py` TOKENS, `app/stage/`, `app/names.py`, `app/stage_model.py`, `test_ui_lint`,
+  `test_stage_consistency`.
+- Next: Export gas sequence; Classic dead-code cleanup; any bugs from the next deep judge round (only after a big
+  UI change).
+- Local GL tests: see SETUP.md.
+
+### Cloth - `docs/CLOTH.md`, `docs/GARMENT_PARITY.md`
+- VBD (fast) + ZOZO (our own patched build, core backend). Pattern window C1-C3 merged, C4 in PR 285. The cloth
+  engine (solvers) and the pattern UI are separate areas; don't change solvers from UI work.
+- Paused: live neural drape preview (Orrun Drape, `docs/NEURAL_CLOTH.md`).
+
+### Sparse solvers - `docs/SPARSE_SOLVERS.md`, note `notes/sparse-solvers.md`
+- Paused at handoff. Next steps when resumed: one clean 4090 pod-crash-gate run on a normal pod (by hand) to
+  confirm the gas fix in raw seconds; ZOZO frame skip; SPH hash grid sized by particles; gas domain per region.
+
+### Destruction, pyro, liquids - `docs/DESTRUCTION.md`, `docs/PYRO.md`, `docs/GATES.md`
+- No thread at handoff. Pod-heavy gates (`pyro-look`, `pod-crash-gate`) are by hand only.
+
+### Paused or frozen
+- Sound (paused until about Dec 26), Preferences window, neural cloth, painter, InsideOut (frozen).
+
+## Open decisions (the owner's call; don't decide them for Tora)
+- Unified field: whether to start U0 (measure the baseline). The "physics as compression" test waits for U0.
+- Merge queue on main: needs an org-owned repo (and a $4/mo Team plan for 60 jobs). Left as "maybe".
+- Leaner-workflow evaluation: tokens per PR compared with the Dec 12 baseline (in progress on the owner's side).
+- When to promote Orrun Render into the app (hero gate R8 / blind A/B by the owner).

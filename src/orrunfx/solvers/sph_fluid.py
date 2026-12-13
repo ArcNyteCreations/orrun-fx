@@ -18,7 +18,8 @@ import math
 import numpy as np
 import warp as wp
 
-from ..coupling.interfaces import BoxColliders, ForceBatch, MeshColliders
+from ..coupling.field_sdf import field_query, k_field_push, push_args
+from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch, MeshColliders
 from ..scene.scene import Scene
 
 # Fast or bit-exact re-runs on GPU is chosen per scene; core/determinism.py sets this module's option.
@@ -274,6 +275,24 @@ def k_mesh_collide(x: wp.array[wp.vec3], v: wp.array[wp.vec3], mesh: wp.uint64, 
         if lt > 1.0e-9:
             vt = vt * (slow / lt)
         v[i] = vs + vt
+
+
+@wp.kernel
+def k_field_heat(
+    x: wp.array[wp.vec3], e: wp.array[float], reach: float, area: float, h_wall: float, mass: float, dt: float,
+    tm: float, c: float, c_l: float, lat: float, count: int, vols: wp.array[wp.uint64], xf: wp.array[wp.transform],
+    lo: wp.array[wp.vec3], hi: wp.array[wp.vec3], band: wp.array[float], temp: wp.array[float],
+):
+    """Liquid against a field mould (FS4): a particle touching a part with a temperature gives it heat by
+    contact, ``h_wall`` over its share of the wall (``area``), as the tank walls take it."""
+    i = wp.tid()
+    for b in range(count):
+        if temp[b] <= 0.0:
+            continue
+        h = field_query(vols[b], xf[b], lo[b], hi[b], band[b], x[i])
+        if h[0] < reach and h[0] < band[b] and wp.length_sq(wp.vec3(h[1], h[2], h[3])) > 0.5:  # touching, not "clear"
+            ti = temp_of(e[i], tm, c, c_l, lat)
+            e[i] = e[i] - dt * area * h_wall * (ti - temp[b]) / mass
 
 
 @wp.func
@@ -592,6 +611,7 @@ class SPHFluidSolver:
         self._inf_mass: dict[str, wp.array] = {}
         self._out: dict[str, ForceBatch] = {}
         self._meshes: dict[str, MeshColliders] = {}  # deforming bodies (characters), one way
+        self._fields: dict[str, FieldColliders] = {}  # field parts (FS4), one way
         self._bvh: dict[str, tuple] = {}  # per collider source: bounds and their BVH
         self._radius: dict[int, tuple] = {}
 
@@ -911,7 +931,17 @@ class SPHFluidSolver:
             self._reactions[src] = (f, t, k + 1)
         for m in self._meshes.values():
             wp.launch(k_mesh_collide, self.n, [self.x, self.v, m.mesh.id, self.radius, m.friction], device=d)
-        if self.heat and (self._colliders or self._meshes):
+        for fc in self._fields.values():
+            wp.launch(k_field_push, self.n, [self.x, self.v, self.radius + fc.thickness, fc.friction, *push_args(fc)],
+                      device=d)
+            if self.heat:
+                m = self.mat
+                wp.launch(k_field_heat, self.n,
+                          [self.x, self.e, self.radius + fc.thickness + 0.5 * self.spacing, self.spacing * self.spacing,
+                           self.h_wall, self.mass, dt, m.melting_point, m.specific_heat, self.c_liq, m.latent_heat,
+                           fc.count, fc.volumes, fc.transform, fc.lower, fc.upper, fc.band, fc.temperature],
+                          device=d)
+        if self.heat and (self._colliders or self._meshes or self._fields):
             wp.launch(k_hold, self.n, [self.x, self.v, self.e, self.pin, self._live(self._held)], device=d)
 
     def _collider_bvh(self, src: str, cols: BoxColliders) -> tuple[int, int]:
@@ -987,6 +1017,9 @@ class SPHFluidSolver:
     def set_colliders(self, source: str, colliders: BoxColliders | MeshColliders) -> None:
         if isinstance(colliders, MeshColliders):
             self._meshes[source] = colliders
+            return
+        if isinstance(colliders, FieldColliders):
+            self._fields[source] = colliders
             return
         self._colliders[source] = colliders
         if source not in self._reactions:
