@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Still garments and straps sleep in the VBD cloth solver (docs/SPARSE_SOLVERS.md)."""
+
+import time
+
+import numpy as np
+
+from orrunfx.core.simulation import Simulation
+from orrunfx.scene.scene import (
+    Attachment,
+    Garment,
+    Panel,
+    RigidBox,
+    Scene,
+    Settings,
+    Tank,
+)
+
+
+def curtains(sleep: bool, n: int = 2, box: bool = False, z: float = 0.6) -> Scene:
+    s = Scene(settings=Settings(device="cpu", sleep=sleep, cloth_backend="vbd"), tank=Tank((-2, -2, 0), (2, 2, 4)))
+    for i in range(n):
+        outline = [(0.0, 0.0), (0.3, 0.0), (0.3, 0.3), (0.0, 0.3)]
+        s.garments.append(Garment(f"c{i}", [Panel("p", outline, position=(-1.5 + 0.6 * i, 0.0, z),
+                                                  rotation=(90.0, 0.0, 0.0), material="cotton")],
+                                  resolution=0.05, sew_time=0.0))
+        s.attachments.append(Attachment(f"c{i}", "p:2"))
+    if box:  # a box on the floor beside the first curtain, and one far away
+        s.rigid_boxes.append(RigidBox("near", (-1.35, 0.25, 0.05), (0.05, 0.05, 0.05), density=300.0))
+        s.rigid_boxes.append(RigidBox("far", (1.5, 1.5, 0.05), (0.05, 0.05, 0.05), density=300.0))
+        s.coupling.append({"source": "rigid", "target": "cloth", "mode": "lagged"})
+    return s
+
+
+def pts(sim):
+    return sim.solvers["cloth"].state_0.particle_q.numpy().copy()
+
+
+def test_identical_until_a_piece_sleeps():
+    a, b = Simulation(curtains(True)), Simulation(curtains(False))
+    for _ in range(4):
+        a.step(1)
+        b.step(1)
+        assert not any(a.solvers["cloth"].asleep.values())
+        np.testing.assert_array_equal(pts(a), pts(b))
+
+
+def test_hanging_curtains_sleep_where_they_hang_and_cost_less():
+    a, b = Simulation(curtains(True, n=4)), Simulation(curtains(False, n=4))
+    a.step(16)
+    b.step(16)
+    assert all(a.solvers["cloth"].asleep.values())
+    np.testing.assert_allclose(pts(a), pts(b), atol=3e-3)
+
+    from orrunfx_testing import check_speed
+
+    def t(sim):
+        t0 = time.perf_counter()
+        sim.step(6)
+        return time.perf_counter() - t0
+
+    asleep, awake = t(a), t(b)
+    check_speed(asleep * 1.5 < awake, f"4 still curtains: {asleep:.2f} s asleep vs {awake:.2f} s awake for 6 frames")
+
+
+def test_a_collider_moving_nearby_wakes_sleeping_cloth():
+    """Boxes at rest let the curtain sleep; one moving far away leaves it asleep; one moving beside it wakes it
+    at the next handover."""
+    a = Simulation(curtains(True, n=1, box=True, z=0.15))
+    a.step(30)
+    c = a.solvers["cloth"]
+    r = a.solvers["rigid"]
+    assert c.asleep["c0"]
+
+    def push(body):
+        qd = r.state_0.body_qd.numpy()
+        qd[body, :3] = (0.0, -1.0, 0.0)
+        r.state_0.body_qd.assign(qd)
+        r.sleep.reset()
+        a.step(1)
+
+    push(1)
+    assert c.asleep["c0"], "a box moving 3 m away does not wake it"
+    push(0)
+    assert not c.asleep["c0"]

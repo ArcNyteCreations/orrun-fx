@@ -41,7 +41,8 @@ from .params import ParamSpec
 
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
-ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",)}  # added with a default that keeps old
+ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity",), "hair_roots": ("even",),
+                "hair_sim": ("hair_friction", "hair_volume", "hair_squash")}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas")
 
@@ -1038,7 +1039,8 @@ class Graph:
             except GraphError as e:
                 raise GraphError(f"node {k!r}: {e}") from None
             for p in ADDED_PARAMS.get(n["type"], ()):
-                n.setdefault("params", {}).setdefault(p, _plain(t.defaults[p]))
+                if p in t.defaults:  # an older version of the node may not have it
+                    n.setdefault("params", {}).setdefault(p, _plain(t.defaults[p]))
             if set(n.get("params", {})) != set(t.params):
                 raise GraphError(f"node {k!r}: parameters {sorted(n.get('params', {}))} do not match {sorted(t.params)}")
             for p, v in n["params"].items():

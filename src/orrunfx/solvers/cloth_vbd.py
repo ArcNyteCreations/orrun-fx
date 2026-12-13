@@ -36,8 +36,9 @@ import warp as wp
 from ..cloth import materials as mats
 from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
+from ..cloth.pattern import check_path, nearest_in_panel, parse_point, path_at
 from ..cloth.pattern import build_garment, euler_matrix, lay_strap, place, strap_length, strip_mesh
-from ..coupling.interfaces import BoxColliders, ForceBatch
+from ..coupling.interfaces import BoxColliders, ForceBatch, moving_near
 from ..gas.grid import GridView
 from ..gas.grid import velocity as gas_velocity
 from ..cloth.hardware import hardware_boxes, mesh_surface
@@ -318,6 +319,7 @@ class ClothSolver:
         self.objects: dict[str, dict] = {}
         self.attachment_records: list[tuple[int, int, tuple]] = []  # (particle, body, body-local point)
         self._springs: list[tuple[int, int]] = []
+        self._timed: list[dict] = []  # pins that let go, or follow a path (drags)
         self._spring_rest: list[float] = []  # where each seam spring ends up (a laced seam keeps its gap)
         if any(sn.solver == self.name for sn in scene.snaps):
             raise ValueError("snaps need the zozo cloth backend")
@@ -379,6 +381,8 @@ class ClothSolver:
         self.observables = None
         if self.mirror_ids and self.model.particle_count:
             self.observables = self.solver.observables({self.solver.ObservableKind.CONTACT_F}, contacts=self.contacts)
+        self.sleep_on = bool(getattr(scene.settings, "sleep", False))
+        self._flags0 = self.model.particle_flags.numpy().copy() if self.model.particle_count else None
         self.reset()
 
     def _mirror_names(self) -> list[str]:
@@ -492,6 +496,7 @@ class ClothSolver:
         if g.pressure:
             raise ValueError(f"garment {g.name!r}: inflation pressure needs the zozo cloth backend")
         gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+        cut_uv = gm.rest.copy()  # pattern metres as cut, for "panel@u,v" points
         if g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
             # VBD's rest shape is fixed at build: the garment starts already shrunk (ZOZO shrinks it while sewing)
             gm.rest = gm.rest * np.array([g.shrink_weft, g.shrink_warp])
@@ -520,6 +525,7 @@ class ClothSolver:
             self._springs.append((int(a) + start, int(c) + start))
             self._spring_rest.append(0.0 if rest is None else float(rest[i]))
         self.objects[g.name]["seam_pairs"] = gm.seam_pairs + start
+        self.objects[g.name]["cut_uv"] = cut_uv
 
     def _add_strap(self, b, s: Strap) -> None:
         m = strip_mesh(s.width, strap_length(s), s.resolution, s.holes)
@@ -541,6 +547,15 @@ class ClothSolver:
                 near = v <= v.min() + length + 1e-9 if where == "start" else v >= v.max() - length - 1e-9
                 ids |= set(np.nonzero(near)[0].tolist())
             return [o["start"] + i for i in sorted(ids)]
+        pt = parse_point(where)
+        if pt is not None:  # a point inside a panel: its nearest vertex
+            if pt[0] not in o.get("panel_ranges", {}):
+                raise ValueError(f"garment {obj!r} has no panel {pt[0]!r}")
+            lo, hi = o["panel_ranges"][pt[0]]
+            uv = o.get("cut_uv", o["rest_uv"])
+            tris = np.asarray(o["triangles"])
+            tris = tris[np.all((tris >= lo) & (tris < hi), axis=1)]
+            return [o["start"] + nearest_in_panel(uv, tris, np.arange(lo, hi), pt[1:], f"garment {obj!r}: {where!r}")]
         parts = where.split(":")
         if len(parts) == 2 and parts[1].startswith("@") and parts[0] in o.get("panel_ranges", {}):
             # a line across the panel at this share of the way along its u (0 = its left end, 1 = its right)
@@ -555,7 +570,7 @@ class ClothSolver:
             d = np.abs(u - (u.min() + share * (u.max() - u.min())))
             return [o["start"] + lo + int(i) for i in np.nonzero(d <= d.min() + 0.006)[0]]
         if len(parts) not in (2, 3) or parts[0] not in o["edges"]:
-            raise ValueError(f"garment {obj!r}: where must be 'panel:edge', 'panel:edge:k' or 'panel:@share', got {where!r}")
+            raise ValueError(f"garment {obj!r}: where must be 'panel:edge', 'panel:edge:k', 'panel:@share' or 'panel@u,v', got {where!r}")
         edge_list = o["edges"][parts[0]]
         e = int(parts[1])
         if not 0 <= e < len(edge_list):
@@ -568,8 +583,25 @@ class ClothSolver:
     def _attach(self, b, a: Attachment) -> None:
         ids = self.select(a.object, a.where, a.length)
         still_body = any(m.name == a.target and m.solver == self.name for m in self.scene.mesh_colliders)
+        path = check_path(a.path, a.release, f"attachment {a.object} {a.where}")
+        if path is not None:
+            if a.target != "world":
+                raise ValueError(f"attachment {a.object} {a.where}: a path pulls to world positions; its target must be 'world'")
+            # a drag: a kinematic handle per attachment, moved along the path; the pin is off until the path starts
+            body = b.add_body(xform=wp.transform(wp.vec3(*path_at(path, 0.0)), wp.quat_identity()), is_kinematic=True,
+                              label=f"__drag_{len(self._timed)}")  # fmt: skip
+            k = math.inf if a.stiffness is None else float(a.stiffness)
+            first = b.attachment_particle_body_count
+            for i in ids:
+                b.add_attachment_particle_body(i, body, body_point=(0.0, 0.0, 0.0), stiffness=k, enabled=False)
+            self._timed.append({"att": list(range(first, first + len(ids))), "ids": ids, "body": body, "path": path,
+                                "release": a.release, "on": None})  # fmt: skip
+            return
+        if a.release is not None and a.release <= 0:
+            raise ValueError(f"attachment {a.object} {a.where}: release must be after 0 s")
+        timed = a.release is not None
         if a.target == "world" or still_body:  # VBD's mesh bodies never move (a moving one needs zozo)
-            if a.stiffness is None:
+            if a.stiffness is None and not timed:
                 for i in ids:
                     b.particle_mass[i] = 0.0
                     b.particle_flags[i] = int(b.particle_flags[i]) & ~int(newton.ParticleFlags.ACTIVE)
@@ -588,11 +620,49 @@ class ClothSolver:
                 f"attachment target {a.target!r} is not 'world', hardware of this solver, or a collider coupled into it"
             )
         k = math.inf if a.stiffness is None else float(a.stiffness)
+        first = b.attachment_particle_body_count
         for i in ids:
             p = np.array(b.particle_q[i], float)
             local = xf[1].T @ (p - xf[0])
             b.add_attachment_particle_body(i, body, body_point=tuple(local.tolist()), stiffness=k)
             self.attachment_records.append((i, body, tuple(local.tolist())))
+        if timed:  # lets go at its release time
+            self._timed.append({"att": list(range(first, first + len(ids))), "ids": ids, "body": None, "path": None,
+                                "release": a.release, "on": True})  # fmt: skip
+
+    def _drive_timed(self, dt: float) -> None:
+        """Pins that let go at their release time, and drag handles moved along their paths: a drag's pin
+        switches on when its path starts, holding the points where they are then around the handle."""
+        t = self.time
+        m = self.model
+        enabled = m.attachment_particle_body_enabled.numpy()
+        changed = False
+        q = qd = None
+        for tp in self._timed:
+            path = tp["path"]
+            on = (path is None or t >= path[0, 0]) and (tp["release"] is None or t < tp["release"])
+            if path is not None and on:
+                if q is None:
+                    q, qd = self.state_0.body_q.numpy(), self.state_0.body_qd.numpy()
+                if not tp["on"]:  # starts now: the points keep their spread around the handle
+                    x = self.state_0.particle_q.numpy()[tp["ids"]]
+                    pts = m.attachment_particle_body_body_point.numpy()
+                    pts[tp["att"]] = x - x.mean(axis=0)
+                    m.attachment_particle_body_body_point.assign(pts)
+                pos = path_at(path, t)
+                q[tp["body"], :3] = pos
+                q[tp["body"], 3:] = (0.0, 0.0, 0.0, 1.0)
+                qd[tp["body"]] = 0.0
+                qd[tp["body"], :3] = (pos - path_at(path, t - dt)) / dt
+            if bool(on) != bool(tp["on"]):
+                enabled[tp["att"]] = on
+                tp["on"] = on
+                changed = True
+        if changed:
+            m.attachment_particle_body_enabled.assign(enabled)
+        if q is not None:
+            self.state_0.body_q.assign(q)
+            self.state_0.body_qd.assign(qd)
 
     def _recolor_with_springs(self, b) -> None:
         """VBD colors only triangles and bending edges; seam springs must not join two same-color particles."""
@@ -624,7 +694,90 @@ class ClothSolver:
         self._acc_f.zero_()
         self._acc_t.zero_()
         self._acc_steps = {k: 0 for k in self.mirror_ids}
+        if self._timed:  # pins back to how they start: drags off, timed pins on
+            en = self.model.attachment_particle_body_enabled.numpy()
+            for tp in self._timed:
+                tp["on"] = None if tp["path"] is not None else True
+                en[tp["att"]] = tp["path"] is None
+            self.model.attachment_particle_body_enabled.assign(en)
         self.solver.reset(self.state_0)
+        self._sleep_reset()
+
+    # -- sleeping garments (docs/SPARSE_SOLVERS.md) ----------------------------------------------
+    SLEEP_SPEED = 2.0e-3  # m/s: every vertex of a piece slower than this counts as still
+    QUIET_TIME = 0.5  # s still before a piece sleeps
+
+    def _sleep_reset(self) -> None:
+        self.asleep = {n: False for n in self.objects}
+        self._quiet = {n: 0.0 for n in self.objects}
+        self._last_reaction = {}
+        self.frames_asleep = 0
+        if getattr(self, "_flags0", None) is not None:
+            self.model.particle_flags.assign(self._flags0)
+
+    def _wake_all(self) -> None:
+        if self._flags0 is not None:
+            self.model.particle_flags.assign(self._flags0)
+        for n in self.asleep:
+            self.asleep[n] = False
+            self._quiet[n] = 0.0
+
+    def _all_asleep(self) -> bool:
+        return bool(self.sleep_on and self.objects and not self.hardware and all(self.asleep.values()))
+
+    def end_frame(self, frame_dt: float) -> None:
+        """Once a frame (host, between frames): a garment or strap that has been still for QUIET_TIME falls asleep,
+        with every piece its bounds touch: its vertices are made inactive, which VBD treats as fixed and Newton's
+        collision leaves out. Anything moving in this solver (a collider mirror, hardware) or a moving piece
+        reaching it wakes it at the next frame. Moving air (a gas field) keeps everything awake."""
+        if not self.sleep_on or self.sewing or not self.objects or self._flags0 is None:
+            return
+        self.frames_asleep += sum(self.asleep.values())
+        x = self.state_0.particle_q.numpy()
+        v = self.state_0.particle_qd.numpy()
+        names = list(self.objects)
+        rng = [(self.objects[n]["start"], self.objects[n]["start"] + self.objects[n]["count"]) for n in names]
+        speed = np.array([np.linalg.norm(v[a:b], axis=1).max() if b > a else 0.0 for a, b in rng])
+        lo = np.array([x[a:b].min(0) for a, b in rng]) - 0.01
+        hi = np.array([x[a:b].max(0) for a, b in rng]) + 0.01
+        moving_world = getattr(self, "_gas_field", None) is not None
+        if self.model.body_count:  # hardware solved here (mirrors of other solvers' colliders wake at handovers)
+            qd = self.state_0.body_qd.numpy()
+            own = np.ones(len(qd), bool)
+            own[[i for ids in self.mirror_ids.values() for i in ids]] = False
+            moving_world |= bool((np.linalg.norm(qd[own, :3], axis=1) > self.SLEEP_SPEED).any()
+                                 or (np.linalg.norm(qd[own, 3:], axis=1) > 10 * self.SLEEP_SPEED).any())
+        for i, n in enumerate(names):
+            if not self.asleep[n]:
+                self._quiet[n] = self._quiet[n] + frame_dt if speed[i] < self.SLEEP_SPEED else 0.0
+        # pieces whose bounds touch share an island; it sleeps (or wakes) as one
+        k = len(names)
+        touch = ((lo[:, None] <= hi[None]) & (lo[None] <= hi[:, None])).all(2)
+        from scipy.sparse.csgraph import connected_components
+
+        _, label = connected_components(touch, directed=False)
+        flags = None
+        for isl in np.unique(label):
+            members = [names[i] for i in range(k) if label[i] == isl]
+            if moving_world or any(not self.asleep[m] and self._quiet[m] < self.QUIET_TIME for m in members):
+                want = False
+            else:
+                want = True
+            for m in members:
+                if self.asleep[m] == want:
+                    continue
+                flags = self.model.particle_flags.numpy() if flags is None else flags
+                a, b = self.objects[m]["start"], self.objects[m]["start"] + self.objects[m]["count"]
+                if want:
+                    flags[a:b] = self._flags0[a:b] & ~int(newton.ParticleFlags.ACTIVE)
+                    v[a:b] = 0.0
+                else:
+                    flags[a:b] = self._flags0[a:b]
+                    self._quiet[m] = 0.0
+                self.asleep[m] = want
+        if flags is not None:
+            self.model.particle_flags.assign(flags)
+            self.state_0.particle_qd.assign(v)
 
     @property
     def sewing(self) -> bool:
@@ -651,11 +804,15 @@ class ClothSolver:
             self.model.set_gravity((0.0, 0.0, 0.0) if self._sewing else self.gravity)
         self._sew()
         self.time += dt
+        if self._timed:
+            self._drive_timed(dt)
         self._tau += dt
         if self._all_mirrors.shape[0]:
             wp.launch(_drive_mirrors, self._all_mirrors.shape[0],
                       [self._all_mirrors, self._tau, self._base_q, self._base_qd, self.state_0.body_q, self.state_0.body_qd],
                       device=self.device)  # fmt: skip
+        if self._all_asleep():
+            return  # every piece sleeps and nothing near moves (checked each frame): nothing to solve
         self.state_0.clear_forces()
         field = getattr(self, "_gas_field", None)
         if self.air_drag > 0 and self.model.tri_count and field is not None:
@@ -686,6 +843,8 @@ class ClothSolver:
     def stats(self) -> dict:
         x = self.state_0.particle_q.numpy()
         out = {"backend": self.backend, "sewing": self.sewing, "objects": {}, "hardware": {}}
+        if self.sleep_on:
+            out["sleep"] = {"asleep": sorted(n for n, a in self.asleep.items() if a), "frames_asleep": self.frames_asleep}
         for name, o in self.objects.items():
             p = x[o["start"] : o["start"] + o["count"]]
             out["objects"][name] = {
@@ -718,6 +877,11 @@ class ClothSolver:
             return
         if colliders.count != ids.shape[0]:
             raise ValueError(f"{source}: expected {ids.shape[0]} colliders, got {colliders.count}")
+        if self.sleep_on and any(self.asleep.values()):
+            # a collider moving towards sleeping cloth wakes it at this handover, not at the frame's end
+            x = self.state_0.particle_q.numpy()
+            if moving_near(colliders, (x.min(0), x.max(0)), self.SLEEP_SPEED, 2.0 / self.scene.settings.fps):
+                self._wake_all()
         # the source solver may live on another device (e.g. animated colliders on the CPU, cloth on CUDA)
         q = colliders.transform if colliders.transform.device == ids.device else colliders.transform.to(ids.device)
         qd = colliders.velocity if colliders.velocity.device == ids.device else colliders.velocity.to(ids.device)
@@ -729,11 +893,17 @@ class ClothSolver:
         if ids is None:
             return None
         n = ids.shape[0]
-        out = ForceBatch(wp.zeros(n, dtype=wp.vec3, device=self.device), wp.zeros(n, dtype=wp.vec3, device=self.device))
         steps = self._acc_steps.get(source, 0)
+        last = getattr(self, "_last_reaction", {}).get(source)
+        if steps == 0 and self._all_asleep() and last is not None:
+            return last  # nothing moved: a sleeping garment still rests on what it rested on
+        out = ForceBatch(wp.zeros(n, dtype=wp.vec3, device=self.device), wp.zeros(n, dtype=wp.vec3, device=self.device))
         wp.launch(_gather_reactions, n, [ids, 1.0 / max(steps, 1), self._acc_f, self._acc_t, out.force, out.torque],
                   device=self.device)  # fmt: skip
         self._acc_steps[source] = 0
+        if not hasattr(self, "_last_reaction"):
+            self._last_reaction = {}
+        self._last_reaction[source] = out
         return out
 
     # -- data out ---------------------------------------------------------------------------

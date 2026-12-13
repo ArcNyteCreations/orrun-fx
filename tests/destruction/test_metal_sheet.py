@@ -116,3 +116,23 @@ def test_dent_makes_a_crumple_sound(tmp_path):
     rep = r["sheets"]["hull"]
     assert "crumple.wav" in rep["files"] and rep["snaps"] > 0
     assert (tmp_path / "sheet_hull" / "crumple.wav").stat().st_size > 1000
+
+
+def test_a_still_plate_sleeps_and_a_falling_block_wakes_it_before_it_lands():
+    """docs/SPARSE_SOLVERS.md: once every sheet is still the metal solver stops stepping; a block falling from
+    far above leaves it asleep until it comes near, then the plate is awake to take the hit."""
+    s = Scene()
+    s.metal_sheets.append(MetalSheet("plate", position=(0, 0, 0.6), size=(0.6, 0.6), resolution=0.06, welded="all"))
+    s.rigid_boxes.append(RigidBox("ram", position=(0, 0, 5.0), half_extents=(0.08, 0.08, 0.08), density=7800.0))
+    sim = Simulation(s)
+    metal = sim.solvers["metal"]
+    sim.step(16)
+    assert metal.asleep, "the block 4 m up does not keep the plate awake"
+    awake = Simulation(Scene.from_dict({**s.to_dict(), "settings": {**s.to_dict()["settings"], "sleep": False}}))
+    sim.step(14)  # the block lands at about 0.95 s
+    awake.step(30)
+    assert metal.frames_asleep > 0
+    np.testing.assert_allclose(sim.solvers["rigid"].body_transforms()[0, :3],
+                               awake.solvers["rigid"].body_transforms()[0, :3], atol=0.01)
+    assert metal.stats()["sheets"]["plate"]["max_fold"] == pytest.approx(
+        awake.solvers["metal"].stats()["sheets"]["plate"]["max_fold"], rel=0.2, abs=1e-3)

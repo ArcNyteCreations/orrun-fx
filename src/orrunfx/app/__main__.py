@@ -119,6 +119,16 @@ def self_test(report_path: str) -> int:
         return {"warp": wp.__version__, "cuda": bool(wp.is_cuda_available()),
                 "gpu": str(wp.get_cuda_device()) if wp.is_cuda_available() else None}
 
+    def native_core():
+        """Which geometry kernels run: the compiled core (native/orrunfx-core) or its numpy twins."""
+        import numpy as np
+
+        from ..core import native
+
+        out = native.transform_points(np.ones((4, 3)), np.eye(3), translate=(1.0, 0.0, 0.0))
+        assert float(out[0, 0]) == 2.0
+        return {"compiled": native.available(), "version": native.version()}
+
     def simulate():
         from ..core.commands import Engine
 
@@ -194,6 +204,7 @@ def self_test(report_path: str) -> int:
 
     check("components", components)
     check("warp", warp)
+    check("native_core", native_core)
     check("simulate", simulate)
     check("simulate_gpu", simulate_gpu)
     check("character", character)
@@ -293,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.version:
         print(f"orrun-fx {__version__}")
         return 0
+    prefs = load_prefs()
     from ..components import activate
 
     activate()  # point the solvers at installed and bundled components (ZOZO, Steam Audio...)
@@ -307,10 +319,6 @@ def main(argv: list[str] | None = None) -> int:
 
     from .main_window import MainWindow
 
-    if QApplication.instance() is None:
-        from .gl_viewport import install_default_format
-
-        install_default_format()  # before the app exists: vsync and a depth buffer for every GL window
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("orrun-fx")
     preload_native_libraries()
@@ -329,13 +337,15 @@ def main(argv: list[str] | None = None) -> int:
     from .main_window import layout_from
 
     qs = QSettings("orrun-fx", "orrun-fx")
-    w = MainWindow(settings=qs, layout=args.layout or layout_from(qs))  # Stage for a new install
+    if not prefs.path.exists():
+        prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
+    w = MainWindow(settings=qs, prefs=prefs, layout=args.layout or layout_from(qs))  # Stage for a new install
     from . import errors
+    from .prefs_apply import folder
 
-    errors.install(w)  # every uncaught error: a toast with Details, and the rotating log
-    w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change
-    will_start = not args.scene and not args.components and (
-        str(qs.value("start/show", "true")).lower() != "false")
+    errors.install(w, folder(prefs, "paths.logs"))  # every uncaught error: a toast with Details, and the rotating log
+    w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change (Preferences > Save & Load)
+    will_start = not args.scene and not args.components and bool(prefs.get("interface.start_screen"))
     if args.scene:
         w.open_path(args.scene)
     elif not will_start:  # the start screen picks the scene; loading a sample behind it only flashes it later
@@ -350,7 +360,8 @@ def main(argv: list[str] | None = None) -> int:
     w.show()
     from PySide6.QtCore import QTimer
 
-    QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
+    if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash
+        QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
     start = None
     if not args.scene and not args.components:
         start = w.maybe_show_start_screen()
@@ -359,6 +370,19 @@ def main(argv: list[str] | None = None) -> int:
     elif start is None:
         offer_first_run(w)  # with the start screen up, its "This PC" card offers setup instead of a second window
     return app.exec()
+
+
+def load_prefs():
+    """The user's preferences (app/prefs.py), with what must be set before Qt and numpy start applied."""
+    from .prefs import Preferences, default_path
+    from .prefs_apply import before_app
+
+    prefs = Preferences(default_path())
+    report = prefs.load()
+    for why in report.skipped:
+        print(f"preferences: {why}", file=sys.stderr)
+    before_app(prefs)
+    return prefs
 
 
 def apply_shading(w, spec: str) -> None:

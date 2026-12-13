@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "orrunfx-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Orrun FX compiled core: CPU geometry kernels called from Python (docs/NATIVE_CORE.md)"
+publish = false
+
+[lib]
+name = "orrunfx_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+# abi3-py311: one wheel per OS for every Python from 3.11 on
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
+numpy = "0.30"
+rayon = "1.12"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 import numpy as np
 import warp as wp
 
+from .contact import ContactParams, HairGrid
 from .kinds import KINDS
 from .strands import Strands
 
@@ -335,6 +336,7 @@ class FibreParams:
     gap: float = 0.3e-3  # m kept between a fibre and the skin (plus its radius)
     dftl: float = 0.0  # Mueller's follow-the-leader velocity correction; it biases resting fibres (jitter), so off
     youngs_scale: float = 1.0  # multiply every kind's Young's modulus (art direction)
+    hair_contact: ContactParams | None = None  # hair touching hair (grid volume and friction); None = off
 
 
 class FibreSolver:
@@ -413,6 +415,10 @@ class FibreSolver:
         self.body_rot = np.array([0.0, 0.0, 0.0, 1.0])
         self._body_old = (self.body_pos.copy(), self.body_rot.copy())
         self.time = 0.0
+        hc = self.p.hair_contact
+        self.grid = HairGrid(hc, self.mass, rad.ravel(), seg, d) if hc is not None and hc.on else None
+        if self.grid is not None:
+            self.grid.measure(self.x)
 
     @staticmethod
     def _rest_bend(P: np.ndarray, n0: np.ndarray) -> np.ndarray:
@@ -485,6 +491,8 @@ class FibreSolver:
                 int(b is not None), wp.vec3(*self.body_pos), wp.quat(*self.body_rot),
                 wp.vec3(*self._body_old[0]), wp.quat(*self._body_old[1]), float(p.gap), float(p.friction)])
             self._body_old = (self.body_pos.copy(), self.body_rot.copy())
+            if self.grid is not None:
+                self.grid.apply(self.x, self.v, h)
         self.time += dt
 
     def points(self) -> np.ndarray:

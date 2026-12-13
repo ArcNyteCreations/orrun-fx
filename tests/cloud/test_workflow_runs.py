@@ -135,7 +135,9 @@ def test_docs_only_prs_skip_tests_but_still_report_required_checks():
         assert all(st["if"].startswith(gate) or st["if"] == "failure()" for st in jobs[name]["steps"])
     assert "'ubuntu-latest'" in jobs["test-windows"]["runs-on"]
     for name in ("zozo", "blender", "audio"):  # single-name jobs may simply be skipped
-        assert jobs[name]["if"] == gate
+        assert jobs[name]["if"].startswith(gate)  # (and on PRs also when their code is untouched)
+
+
 def test_pod_install_picks_up_new_dev_dependencies():
     # The prebuilt image lags behind pyproject.toml until gpu-image rebuilds it; --no-deps made
     # pods fail on a dependency added in between (pyyaml, December 2026).

@@ -43,14 +43,46 @@ the 4090 gate runs listed in each PR.
 | --- | --- | --- | --- | --- |
 | Rigid (Newton XPBD), incl. fracture pieces, glue, joints, debris | Solves and collides every body every substep, settled or not | 128 boxes, settled pile: 34.8 ms a frame, the same as while they fall (37.6 ms) | Sleeping islands: still bodies become kinematic, the broad phase drops sleeper pairs, glue skips sleeper bonds | done |
 | Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Two-level index (VDB-style 16³-tile blocks), dilation over active coordinates only, upload only when the tile set changes | done |
-| SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical). Hash grid sized by particles, not by tank | SPH PR |
+| SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical) | done |
 | SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
-| Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | Cloth PR |
+| Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | done |
 | Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
-| Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Per-sheet sleep, wake on contact | Metal PR |
+| Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Solver sleeps once every sheet is still; wakes when a collider comes near | done |
 | Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | Hair PR |
-| Muscle rods (splatchar MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | Muscle PR |
+| Muscle rods (splatchar MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | done |
 | Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
+
+## Muscle sleeping
+
+`splatchar.flesh.muscle_sim.MuscleSim`. When the pose (bone transforms) and the activations are the same as
+last frame and every knot has moved slower than 5 mm/s for 0.25 s, the sim sleeps: `set_pose` and
+`step_frame` return at once and the knots stay where they are. Any pose or activation change wakes it in
+the same call, before the solve. A full body keeps 2-3 mm/s of contact jitter forever, so the speed limit
+sits above that. `MuscleSimSettings(sleep=False)` turns it off.
+
+Gate (CPU, full body, 710 muscles, 7,810 knots, held pose): 181 ms a frame before, 0.008 ms asleep; the knots
+differ from a never-sleeping run by at most 0.45 mm (the jitter it stops).
+## Metal sheet sleeping
+
+`solvers/metal_shell.py`. When every vertex of every sheet has moved slower than 1 mm/s for 0.5 s the
+metal solver sleeps: `step` returns at once and the dents stay as they are. `set_colliders` wakes it when
+any collider moving faster than 1 mm/s will reach the sheets' bounds within two frames
+(`coupling.interfaces.moving_near`), so the sheet is awake before the hit, not after. A block falling from
+4 m leaves a plate asleep until it is close; the landing matches a never-sleeping run (block within 1 cm,
+fold within 20 %).
+
+Gate (CPU, 8 welded plates at 3 cm, still): 4,363 ms a frame before, 0.1 ms asleep.
+
+## Cloth (VBD) sleeping
+
+`solvers/cloth_vbd.py`. Each garment, strap or curtain whose particles have all moved slower than 2 mm/s for
+0.5 s sleeps together with every piece whose bounds touch it (one island): its particles lose
+`ParticleFlags.ACTIVE`, which VBD treats as fixed, and their velocity is zeroed. A gas field in the scene or
+moving hardware of its own keeps a piece awake. Any collider that will reach the cloth within two frames
+(`moving_near`) wakes everything before the contact. When every piece sleeps and there is no hardware, the
+step returns after driving the mirrors, and `reaction_forces` gives the last result.
+
+Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
 
 ## Rigid sleeping
 
@@ -96,6 +128,25 @@ domain (C) order, so results are bit-identical to the dense index (same hash of 
 Left for later: the pressure solve's sealed-pocket check labels the active tiles' bounding box (fine for one
 fire, wasteful for two far apart), and the coarse map itself is dense (2 MB per km³ at 10 cm; a 10 km world
 needs a third level).
+
+## SPH colliders
+
+`solvers/sph_fluid.py`. With 8 or more colliders, their bounds go into a `wp.Bvh` refit every substep, and each
+particle walks only the colliders whose bounds hold it, lowest index first (`_next_collider`), which is the
+order of the old loop over all of them, so results are bit-identical (tests compare both paths on boxes and on
+glass shards). The bounds must hold every point a particle counts as touching: for a fracture piece that is
+its hull with every face moved out by the particle radius, whose sharp corners reach much further than the
+radius (`padded_radius`; a plain radius pad was not exact).
+
+| 3,240 particles, CPU, fluid steps per frame | Before | After |
+| --- | ---: | ---: |
+| 1 box | 148 ms | 148 ms |
+| 100 boxes away from the water | 246 ms | 154 ms |
+| 400 boxes away from the water | 450 ms | 163 ms |
+
+Left for later: the hash grid's table is sized by the tank (one cell per smoothing length per axis), which only
+matters for town-sized tanks; it waits for the compiled core's particle chunks (sorted by cell) so the neighbour
+search and the collider walk can both use chunk bounds.
 
 ## View- and influence-driven activation (living town)
 

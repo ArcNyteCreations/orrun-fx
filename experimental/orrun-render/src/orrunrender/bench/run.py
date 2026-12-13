@@ -57,7 +57,7 @@ SKIN_MAX_DE = 1.0  # N1: biophysical skin vs Mitsuba's volumetric path tracer on
 
 def furnace_case(kind: str, albedo: float, res: int, spp: int, device: str | None) -> dict:
     scene = S.furnace(kind, albedo, res, res)
-    if kind == "surfel":
+    if kind in ("surfel", "hair"):
         scene.max_bounces = 256  # light trapped inside the surfel shell needs many bounces to come back out
     r = Renderer(scene, device=device)
     img = r.render(spp)
@@ -75,11 +75,15 @@ def furnace_case(kind: str, albedo: float, res: int, spp: int, device: str | Non
             "spp": spp, "seconds": r.stats.seconds}
 
 
+SPP_CAP = {"groom": 4096}  # 160,000 hair capsules: keep the bench inside its time budget
+
+
 def compare_case(name: str, res: int, ref_spp: int, seconds: float, device: str | None, cycles_device: str,
                  out: Path) -> dict:
     from . import cycles  # noqa: PLC0415  (needs bpy)
 
     scene = S.SCENES[name](width=res, height=res)
+    ref_spp = min(ref_spp, SPP_CAP.get(name, ref_spp))
     ref = cycles.render(scene, spp=ref_spp, device=cycles_device, seed=1)
     r = Renderer(scene, device=device)
     r.render(1)  # compile and warm up outside the timings
@@ -277,8 +281,8 @@ def report_md(report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orrunrender-bench", description=__doc__.split("\n")[0])
-    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town"],
-                    choices=["cornell", "hybrid", "skin", "town"])
+    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town", "groom", "materials"],
+                    choices=["cornell", "hybrid", "skin", "town", "groom", "materials"])
     ap.add_argument("--res", type=int, default=256)
     ap.add_argument("--ref-spp", type=int, default=16384)
     ap.add_argument("--seconds", type=float, default=1.0, help="equal-time budget per renderer (0 skips it)")
@@ -301,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
     report = {"machine": f"{platform.node()} {platform.platform()} py{sys.version.split()[0]}",
               "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "compare": [], "furnace": [],
               "spectral": [], "subsurface": []}
-    for kind, alb in (("mesh", 0.8), ("mesh", 1.0), ("gaussian", 0.8), ("gaussian", 1.0), ("surfel", 1.0)):
+    for kind, alb in (("mesh", 0.8), ("mesh", 1.0), ("gaussian", 0.8), ("gaussian", 1.0), ("surfel", 1.0),
+                      ("hair", 1.0), ("metal", 1.0), ("glass", 1.0), ("plastic", 1.0), ("coat", 1.0), ("sheen", 1.0)):
         report["furnace"].append(furnace_case(kind, alb, 64, a.furnace_spp, a.device))
         print(report["furnace"][-1], flush=True)
     if not a.no_cycles:

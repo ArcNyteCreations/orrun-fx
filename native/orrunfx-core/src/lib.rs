@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Orrun FX compiled core: CPU geometry kernels for the node graph (docs/NATIVE_CORE.md).
+//!
+//! Rules every kernel keeps:
+//! - It has a numpy twin in `orrunfx.core.native` that gives the SAME bits: same operations in the same
+//!   order, no fused multiply-add. tests/core/test_native.py compares the two.
+//! - Long loops run with the GIL released (`py.detach`), so the UI keeps drawing while geometry cooks.
+//! - Inputs are checked here and bad input raises ValueError; nothing panics across the boundary.
+
+use numpy::ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use numpy::{
+    IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
+};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use rayon::prelude::*;
+
+/// Below this many points a parallel loop costs more than it saves.
+const PAR_MIN: usize = 16_384;
+
+fn rows3(a: &ArrayView2<f64>, what: &str) -> PyResult<usize> {
+    if a.ncols() != 3 {
+        return Err(PyValueError::new_err(format!(
+            "{what} must have 3 columns, not {}",
+            a.ncols()
+        )));
+    }
+    Ok(a.nrows())
+}
+
+/// out = (p - pivot) @ m.T + offset for every row (or only rows where mask is true; others are copied).
+/// numpy twin: native._transform_np. `offset` is pivot + translate, added once, as the twin does.
+#[pyfunction]
+#[pyo3(signature = (p, m, pivot, offset, mask=None))]
+fn transform_points<'py>(
+    py: Python<'py>,
+    p: PyReadonlyArray2<'py, f64>,
+    m: [[f64; 3]; 3],
+    pivot: [f64; 3],
+    offset: [f64; 3],
+    mask: Option<PyReadonlyArray1<'py, bool>>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let a = p.as_array();
+    let n = rows3(&a, "points")?;
+    if let Some(k) = &mask {
+        if k.len() != n {
+            return Err(PyValueError::new_err(format!(
+                "mask has {} entries for {n} points",
+                k.len()
+            )));
+        }
+    }
+    let owned;
+    let src: &[f64] = match a.as_slice() {
+        Some(s) => s,
+        None => {
+            owned = a.as_standard_layout().into_owned();
+            owned.as_slice().expect("standard layout")
+        }
+    };
+    let msk: Option<&[bool]> = match &mask {
+        Some(k) => Some(
+            k.as_slice()
+                .map_err(|_| PyValueError::new_err("mask must be contiguous"))?,
+        ),
+        None => None,
+    };
+    let mut out = vec![0.0f64; n * 3];
+    py.detach(|| {
+        let f = |(i, (q, s)): (usize, (&mut [f64], &[f64]))| {
+            if let Some(k) = msk {
+                if !k[i] {
+                    q.copy_from_slice(s);
+                    return;
+                }
+            }
+            let x = s[0] - pivot[0];
+            let y = s[1] - pivot[1];
+            let z = s[2] - pivot[2];
+            for r in 0..3 {
+                // the twin's order: ((x*m0 + y*m1) + z*m2) + offset
+                q[r] = ((x * m[r][0] + y * m[r][1]) + z * m[r][2]) + offset[r];
+            }
+        };
+        if n >= PAR_MIN {
+            out.par_chunks_mut(3)
+                .zip(src.par_chunks(3))
+                .with_min_len(PAR_MIN / 4)
+                .enumerate()
+                .for_each(f);
+        } else {
+            out.chunks_mut(3).zip(src.chunks(3)).enumerate().for_each(f);
+        }
+    });
+    Ok(Array2::from_shape_vec((n, 3), out)
+        .expect("n x 3")
+        .into_pyarray(py))
+}
+
+/// True when any vertex refers to a point outside 0..n_points.
+#[pyfunction]
+fn any_out_of_range(py: Python<'_>, verts: PyReadonlyArray1<'_, i64>, n_points: i64) -> bool {
+    let v: ArrayView1<i64> = verts.as_array();
+    match v.as_slice() {
+        Some(s) => py.detach(|| {
+            s.par_iter()
+                .with_min_len(PAR_MIN)
+                .any(|&x| x < 0 || x >= n_points)
+        }),
+        None => v.iter().any(|&x| x < 0 || x >= n_points),
+    }
+}
+
+fn owner_slice<'a>(owner: &'a PyReadonlyArray1<'_, i64>) -> PyResult<&'a [i64]> {
+    owner
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("owner must be contiguous"))
+}
+
+fn bad_owner(w: i64, n_out: usize) -> PyErr {
+    PyValueError::new_err(format!("owner {w} is outside 0..{n_out}"))
+}
+
+/// Index of the first element of each owner, or -1 where an owner has none.
+#[pyfunction]
+fn segment_first<'py>(
+    py: Python<'py>,
+    owner: PyReadonlyArray1<'py, i64>,
+    n_out: usize,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let o = owner_slice(&owner)?;
+    let first = py
+        .detach(|| {
+            let mut first = vec![-1i64; n_out];
+            for (i, &w) in o.iter().enumerate() {
+                if w < 0 || w as usize >= n_out {
+                    return Err(w);
+                }
+                let f = &mut first[w as usize];
+                if *f < 0 {
+                    *f = i as i64;
+                }
+            }
+            Ok(first)
+        })
+        .map_err(|w| bad_owner(w, n_out))?;
+    Ok(Array1::from_vec(first).into_pyarray(py))
+}
+
+/// Reduce rows of `values` (m, k) into n_out rows by owner: "sum", "min" or "max", in element order
+/// (the same order np.add.at / np.minimum.at use, so sums give the same bits).
+/// Rows no element reaches stay 0 for sum and +inf / -inf for min / max, as the numpy twin leaves them.
+#[pyfunction]
+fn segment_reduce<'py>(
+    py: Python<'py>,
+    values: PyReadonlyArray2<'py, f64>,
+    owner: PyReadonlyArray1<'py, i64>,
+    n_out: usize,
+    op: &str,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let v = values.as_array();
+    let o = owner_slice(&owner)?;
+    if v.nrows() != o.len() {
+        return Err(PyValueError::new_err(format!(
+            "{} values for {} owners",
+            v.nrows(),
+            o.len()
+        )));
+    }
+    let k = v.ncols();
+    let (init, kind) = match op {
+        "sum" => (0.0, 0u8),
+        "min" => (f64::INFINITY, 1u8),
+        "max" => (f64::NEG_INFINITY, 2u8),
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "op must be sum, min or max, not {op:?}"
+            )))
+        }
+    };
+    let vals = v
+        .as_slice()
+        .ok_or_else(|| PyValueError::new_err("values must be C-contiguous"))?;
+    let out = py
+        .detach(|| {
+            let mut out = vec![init; n_out * k];
+            for (i, &w) in o.iter().enumerate() {
+                if w < 0 || w as usize >= n_out {
+                    return Err(w);
+                }
+                let dst = &mut out[w as usize * k..w as usize * k + k];
+                let src = &vals[i * k..i * k + k];
+                for c in 0..k {
+                    dst[c] = match kind {
+                        0 => dst[c] + src[c],
+                        // np.minimum / np.maximum: a NaN wins
+                        1 => {
+                            if src[c].is_nan() || src[c] < dst[c] {
+                                src[c]
+                            } else {
+                                dst[c]
+                            }
+                        }
+                        _ => {
+                            if src[c].is_nan() || src[c] > dst[c] {
+                                src[c]
+                            } else {
+                                dst[c]
+                            }
+                        }
+                    };
+                }
+            }
+            Ok(out)
+        })
+        .map_err(|w| bad_owner(w, n_out))?;
+    Ok(Array2::from_shape_vec((n_out, k), out)
+        .expect("n x k")
+        .into_pyarray(py))
+}
+
+#[pymodule]
+fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add_function(wrap_pyfunction!(transform_points, m)?)?;
+    m.add_function(wrap_pyfunction!(any_out_of_range, m)?)?;
+    m.add_function(wrap_pyfunction!(segment_first, m)?)?;
+    m.add_function(wrap_pyfunction!(segment_reduce, m)?)?;
+    Ok(())
+}

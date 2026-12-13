@@ -102,4 +102,4 @@ def test_usd_is_loaded_on_the_main_thread_before_the_worker():
 
     entry.preload_native_libraries()  # never raises, with or without USD
     src = Path(entry.__file__).read_text()
-    assert src.index("preload_native_libraries()\n") < src.index("w = MainWindow(settings=")
+    assert src.index("preload_native_libraries()\n") < src.index("w = MainWindow(settings=qs")

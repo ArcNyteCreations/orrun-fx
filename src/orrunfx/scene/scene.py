@@ -172,7 +172,7 @@ class Panel:
     path: list[tuple[float, float]] | None = None
     holes: list[tuple[float, float, float]] | None = None  # (u, v, size): square holes, e.g. for a prong
     curves: list[tuple[float, float, float, float, float]] | None = None  # (edge, c1u, c1v, c2u, c2v): Bézier edges
-    folds: list[tuple[float, float, float, float, float]] | None = None  # (u0, v0, u1, v1, degrees): fold lines
+    folds: list[tuple[float, ...]] | None = None  # (u0, v0, u1, v1, degrees[, degrees at the end]): fold lines
     darts: list[tuple[float, float, float, float]] | None = None  # (edge, at, width, depth): sewn-shut wedges
     layer: int | None = None  # None: the garment's layer
     inner_darts: list[tuple[float, float, float, float]] | None = None  # (u, v, width, length): sewn-shut diamonds
@@ -328,8 +328,12 @@ class Attachment:
     """Pins part of a garment or strap to something.
 
     ``where``: for a strap "start" or "end"; for a garment "panel:edge"
-    (an outline edge, e.g. "front:2") or "panel:edge:k" for one point, or "panel:@s" for the line
+    (an outline edge, e.g. "front:2") or "panel:edge:k" for one point, "panel@u,v" for the point of the
+    panel nearest (u, v) in pattern metres (e.g. "front@0.12,0.30"), or "panel:@s" for the line
     across the panel at share s (0 to 1) of the way along its u (a belt held where it passes a buckle).
+    ``release``: the time [s] the pin lets go (None: never). ``path``: [(t, x, y, z), ...] world
+    positions the pinned point (the middle of the pinned points) is drawn to (a drag): free before the
+    first key, linear between keys, held at the last until ``release``. Target "world" only.
     ``target``: "world" (fixed in space), a Hardware name, or a collider
     object such as an AnimatedBox or RigidBox (the body drives the cloth).
     ``stiffness`` in N/m; ``None`` is a hard pin.
@@ -349,6 +353,8 @@ class Attachment:
     # collider targets, one point only: slide the pinned point to this position in the target's own frame
     # while sewing (a waistband drawn onto the body, each point to its own place)
     slide_to: Vec3 | None = None
+    release: float | None = None
+    path: list[tuple[float, float, float, float]] | None = None
 
 
 @dataclass
@@ -683,7 +689,7 @@ class Scene:
             gas_domains=[GasDomain(**fix(x)) for x in data.get("gas_domains", [])],
             gas_sources=[GasSource(**fix(x)) for x in data.get("gas_sources", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
-            attachments=[Attachment(**{k: _tup(v) for k, v in x.items()}) for x in data.get("attachments", [])],
+            attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],
             coupling=list(data.get("coupling", [])),
             markers=[dict(m) for m in data.get("markers", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
@@ -768,6 +774,13 @@ def atomic_write_text(path: Path, text: str) -> None:
 
 def _tup(v):
     return tuple(v) if isinstance(v, list) else v
+
+
+def attachment_from_dict(d: dict) -> Attachment:
+    a = Attachment(**{k: _tup(v) for k, v in d.items() if k != "path"})
+    if d.get("path") is not None:
+        a.path = [tuple(float(c) for c in key) for key in d["path"]]
+    return a
 
 
 def panel_from_dict(d: dict) -> Panel:

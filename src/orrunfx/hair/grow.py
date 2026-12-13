@@ -43,9 +43,50 @@ class Roots:
         return len(self.ids)
 
 
-def scatter_roots(points, tris, count: int, seed: int = 0, density=None, length=None, normals=None) -> Roots:
+def _thin_evenly(pos: np.ndarray, keep: int) -> np.ndarray:
+    """Indices of ``keep`` of the candidate points, removing the most crowded one at a time (sample
+    elimination): what is left is evenly spaced, like scales in rows or feathers in tracts."""
+    import heapq
+
+    from scipy.spatial import cKDTree
+
+    n = len(pos)
+    if keep >= n:
+        return np.arange(n)
+    tree = cKDTree(pos)
+    k = min(9, n)
+    dist, nb = tree.query(pos, k, workers=1)
+    alive = np.ones(n, bool)
+    near = dist[:, 1].copy()
+    heap = list(zip(near.tolist(), range(n), strict=True))
+    heapq.heapify(heap)
+    users: list[list[int]] = [[] for _ in range(n)]  # who lists i as a neighbour
+    for i in range(n):
+        for j in nb[i, 1:]:
+            users[j].append(i)
+    left = n
+    while left > keep and heap:
+        d, i = heapq.heappop(heap)
+        if not alive[i] or d != near[i]:
+            continue
+        alive[i] = False
+        left -= 1
+        for u in users[i]:  # their nearest neighbour may have been i: find the nearest still alive
+            if not alive[u]:
+                continue
+            cand = [(dist[u, m], nb[u, m]) for m in range(1, k) if alive[nb[u, m]]]
+            nd = min(cand)[0] if cand else float(tree.query(pos[u], k=min(n, 64), workers=1)[0][-1])
+            if nd != near[u]:
+                near[u] = nd
+                heapq.heappush(heap, (nd, u))
+    return np.flatnonzero(alive)
+
+
+def scatter_roots(points, tris, count: int, seed: int = 0, density=None, length=None, normals=None,
+                  even: bool = False) -> Roots:
     """``count`` follicles spread over the triangles by area times density. ``density`` and ``length``
-    are optional per-point maps (0..1 and a length multiplier); ``normals`` per-point skin normals."""
+    are optional per-point maps (0..1 and a length multiplier); ``normals`` per-point skin normals. ``even``
+    spaces them evenly (four times as many random candidates, thinned to ``count``) instead of at random."""
     p = np.asarray(points, np.float64)
     tris = np.asarray(tris, np.int64)
     a, b, c = p[tris[:, 0]], p[tris[:, 1]], p[tris[:, 2]]
@@ -57,11 +98,15 @@ def scatter_roots(points, tris, count: int, seed: int = 0, density=None, length=
         z = np.zeros((0, 3))
         return Roots(z, z, np.zeros((0, 3), np.int64), z, np.zeros(0, np.int64), np.zeros(0))
     rng = np.random.Generator(np.random.PCG64(seed))
-    face = rng.choice(len(tris), size=count, p=weight / weight.sum())
-    r1, r2 = rng.random(count), rng.random(count)
+    draw = count * 4 if even else count
+    face = rng.choice(len(tris), size=draw, p=weight / weight.sum())
+    r1, r2 = rng.random(draw), rng.random(draw)
     s = np.sqrt(r1)
     w = np.stack([1 - s, s * (1 - r2), s * r2], 1)
     pos = np.einsum("nk,nkd->nd", w, p[tris[face]])
+    if even:
+        kept = _thin_evenly(pos, count)
+        face, w, pos = face[kept], w[kept], pos[kept]
     if normals is None:
         from .field import vertex_normals
         normals = vertex_normals(p, tris)

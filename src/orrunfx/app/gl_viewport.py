@@ -287,16 +287,16 @@ def gl_format() -> QSurfaceFormat:
     f.setProfile(QSurfaceFormat.CoreProfile)
     f.setDepthBufferSize(24)
     f.setSamples(4)
-    f.setSwapInterval(1)  # vsync: present whole frames, never a torn one
+    f.setSwapInterval(QSurfaceFormat.defaultFormat().swapInterval())  # vsync (on unless Preferences turn it off)
     f.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
     return f
 
 
-def install_default_format() -> None:
+def install_default_format(vsync: bool = True) -> None:
     """Make gl_format() the default for every window (call before QApplication), so the top-level
-    window that shows the viewport also swaps with vsync."""
+    window that shows the viewport also swaps with vsync (Preferences > Viewport > Vertical Sync)."""
     f = QSurfaceFormat.defaultFormat()
-    f.setSwapInterval(1)
+    f.setSwapInterval(1 if vsync else 0)
     f.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
     f.setDepthBufferSize(max(f.depthBufferSize(), 24))
     QSurfaceFormat.setDefaultFormat(f)
@@ -808,7 +808,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 ft = np.ascontiguousarray(ftris, np.uint32)
                 GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
                 GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, ft.nbytes, ft, GL.GL_STREAM_DRAW)
-                base = rgb if prog is not None else tuple(min(1.0, x ** (1 / 2.2)) for x in rgb)  # film is linear
+                base = rgb if p != self.p_mesh else tuple(min(1.0, x ** (1 / 2.2)) for x in rgb)  # film is linear
                 GL.glUniform3f(self._u(p, "base"), *base)
                 GL.glDrawElements(GL.GL_TRIANGLES, ft.size, GL.GL_UNSIGNED_INT, None)
 
@@ -1242,10 +1242,27 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glBindVertexArray(self.vao_parts)
             GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, len(pos))
 
+    def set_film_quality(self, msaa: int | None = None, shadow: int | None = None) -> None:
+        """MSAA samples and shadow map size for Lit, live (Preferences > Viewport). Before the GL context exists
+        the values wait in LOOK and the pipeline is made with them."""
+        from .gl_film import LOOK
+
+        if msaa is not None:
+            LOOK["msaa"] = int(msaa)
+        if shadow is not None:
+            LOOK["shadow_size"] = int(shadow)
+        if self.film is None or not self.isValid():
+            return
+        self.makeCurrent()
+        try:
+            self.film.set_quality(msaa, shadow)
+        finally:
+            self.doneCurrent()
+        self.update()
+
     # -- interaction (same controls as the software viewport) ------------------------------
     def wheelEvent(self, e):
-        self.camera.distance *= 0.9 ** (e.angleDelta().y() / 120.0)
-        self.update()
+        self.zoom_wheel(e)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():

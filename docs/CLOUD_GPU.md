@@ -75,13 +75,14 @@ Needs Python 3.12+, Git for Windows (for bash) and an NVIDIA driver. The PC has 
 | Runner | Folder | Extra label | Used for |
 | --- | --- | --- | --- |
 | `obelisk` | `C:\actions-runner` | `local-gpu` | GPU tests and renders (one at a time on the 4090) |
-| `obelisk-2` | `C:\actions-runner-2` | `pc-ci` | CPU CI jobs, to cut the hosted-runner queue |
+| `obelisk-2` | `C:\actions-runner-2` | `pc-ci` | CPU CI jobs, only when the hosted runners are full |
 
 Only `obelisk` carries `local-gpu`, so the GPU routing never sees two free 4090s.
 
-`tests.yml` sends its Windows test jobs to `obelisk-2` when it is online, idle and has nothing queued
-(`runpod.py pick-ci`); otherwise they run on GitHub's `windows-latest`, so a busy or switched-off PC never
-holds them up. On the PC, Python comes from uv (no MSI installer, no admin).
+`tests.yml` runs its Windows test jobs on GitHub's `windows-latest` first (the Pro plan allows 40 hosted jobs
+at once). `obelisk-2` is a last resort (`runpod.py pick-ci`, Tora 2026-12-13): it takes a Windows test job only when
+hosted jobs have already waited over 2 minutes for a slot and the PC runner is idle with nothing queued. GPU jobs
+still use the local 4090 first. On the PC, Python comes from uv (no MSI installer, no admin).
 
 **Security (public repo).** A job on these runners runs as Tora's Windows account. Fork pull
 requests never route to them (`gpu-tests` checks the PR's head repo), but a fork PR can edit the

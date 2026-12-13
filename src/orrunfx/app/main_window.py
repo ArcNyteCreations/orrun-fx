@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..cloth import tools as CT
 from ..cloth.commands import PATTERN_COMMANDS
 from ..cloth.materials import library as fabric_library
 from ..core import animation as A
@@ -78,6 +79,7 @@ from .worker import SimWorker, Snapshot
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset")
+TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
@@ -296,10 +298,10 @@ class MainWindow(QMainWindow):
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
 
     def __init__(self, engine: Engine | None = None, end_frame: int = 240, preset_spacing: float = 0.05,
-                 settings: QSettings | None = None, layout: str | None = None):
+                 settings: QSettings | None = None, prefs=None, layout: str | None = None):
         """settings: where workspace layouts are kept between sessions (the app passes the user's;
-        None keeps them for this window only, as tests want). layout: "stage" or "classic" (default: see
-        layout_from)."""
+        None keeps them for this window only, as tests want). prefs: the user's Preferences (app/prefs.py;
+        None = factory defaults kept in memory only). layout: "stage" or "classic" (default: see layout_from)."""
         super().__init__()
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
@@ -327,6 +329,9 @@ class MainWindow(QMainWindow):
         self.workspace = "Layout"
         self._workspace_states: dict[str, object] = {}
         self.settings = settings
+        self.cloth_tool: str | None = None  # the active 3D cloth tool (cloth.tools), None for the toolbar's
+        self.cloth_settings: dict[str, dict[str, float]] = {}  # each cloth tool's own settings
+        self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
         self._fitting = False
         self.character_show = "mesh"  # how characters show in the viewport: mesh, surfels or compare
@@ -394,6 +399,11 @@ class MainWindow(QMainWindow):
         self.show_mouse_hints("viewport")
         self._base_state = self.saveState(LAYOUT_VERSION)  # every workspace's default starts from this
         self._restore_settings()
+        from . import prefs_apply
+        from .prefs import Preferences
+
+        self.prefs = prefs if prefs is not None else Preferences()
+        self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
         self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._classic_state = None
@@ -514,9 +524,13 @@ class MainWindow(QMainWindow):
         self.view_menu.aboutToShow.connect(self._fill_view_menu)
         self.act_autocook = A("Auto-cook", lambda on: self.autocook_btn.setChecked(on), None, "file_refresh",
                               checkable=True, checked=True, tip="Re-simulate after each edit")
+        self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
+                                    tip="Turn the selected field node's material parts into breakables of their "
+                                        "real materials, joined where they touch (Field Material tags the parts)")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_cancel,
-                                               None, self.act_autocook, self.loop_btn, self.realtime_btn])
+                                               None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
+                                               self.act_field_physical])
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
                                 tip="Save the viewport as it looks now as a PNG")
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
@@ -1351,6 +1365,10 @@ class MainWindow(QMainWindow):
         return bar
 
     def set_tool(self, tool: str) -> None:
+        if getattr(self, "cloth_tool", None):  # leaving a cloth tool: its settings leave Properties
+            self.cloth_tool = None
+            self._cloth_first = None
+            self._fill_props()
         self.viewport.tool = tool
         self.tool_buttons[tool].setChecked(True)
         hints = {"select": "Click an object to select it", "move": "Drag an object to move its start position "
@@ -1358,6 +1376,90 @@ class MainWindow(QMainWindow):
                  "groom": "Drag on the skin to groom: the selected Groom Strokes node's brush (comb, part, length, "
                           "density, puff, clump) is used. Each stroke is one undo step"}
         self.notice(hints[tool], 4000)
+
+    # -- 3D cloth tools (shelf Cloth tab; defined once in cloth.tools) ---------------------------------------
+    def set_cloth_tool(self, key: str) -> None:
+        """Make a 3D cloth tool the left mouse button's job (Simulate just cooks). Esc or another tool ends it."""
+        t = CT.tool(key)
+        if t.kind == "action":
+            self.cook_to(self.slider.range_out)
+            return
+        self.cloth_tool = key
+        self._cloth_first = None
+        self.viewport.tool = "cloth"
+        for b in self.tool_buttons.values():  # the left toolbar's tools give way while a cloth tool is on
+            b.setAutoExclusive(False)
+            b.setChecked(False)
+            b.setAutoExclusive(True)
+        self.cloth_settings.setdefault(key, CT.defaults(key))
+        self.notice(t.tip, 6000)
+        self._fill_props()
+
+    def _cloth_garment(self, name: str):
+        return next((g for g in self.engine.scene.garments if g.name == name), None)
+
+    def _on_cloth(self, hit: dict) -> None:
+        """A click on the cloth with a cloth tool: work out the pattern point there and do the tool's job."""
+        from . import cloth_view as CV
+
+        key = getattr(self, "cloth_tool", None)
+        g = self._cloth_garment(hit["garment"])
+        gm = CV.garment_mesh(g) if g is not None else None
+        if key is None or gm is None or hit["tri"] >= len(gm.triangles):
+            self.notice("Click a garment's cloth (straps take pins from Properties)")
+            return
+        loc = CT.locate(g, gm, hit["tri"], hit["bary"])
+        opts = self.cloth_settings.get(key, CT.defaults(key))
+        if key == "cloth_pin":
+            stiff = float(opts.get("stiffness", 0.0)) or None
+            self.send("attach", object=g.name, where=loc["where"], stiffness=stiff)
+            self.notice(f"Pinned {g.name} at {loc['where']} (was free). Ctrl+Z lets it go", 6000)
+        elif key == "cloth_rip":
+            if "seam" not in loc or loc.get("edge_distance", 1.0) > 0.08:
+                self.notice("Seam rip: click on a seam (a sewn edge)")
+                return
+            s = g.seams[loc["seam"]]
+            self.send("remove_seam", garment=g.name, index=loc["seam"])
+            self.notice(f"Ripped seam {loc['seam']}: {s.a}:{s.a_edge} and {s.b}:{s.b_edge} were sewn, now apart. "
+                        "Ctrl+Z sews it again", 6000)  # fmt: skip
+        elif key in ("cloth_tack", "cloth_fold"):
+            first = getattr(self, "_cloth_first", None)
+            if first is None or first[0] != g.name:
+                self._cloth_first = (g.name, loc)
+                self.notice(f"{CT.tool(key).label}: now click the second point", 6000)
+                self.viewport.update()
+                return
+            a = first[1]
+            self._cloth_first = None
+            if key == "cloth_tack":
+                if a["where"] == loc["where"]:
+                    self.notice("Tack: pick a different point")
+                    return
+                self.send("add_tack", garment=g.name, a=a["where"], b=loc["where"])
+                self.notice(f"Tacked {a['where']} to {loc['where']}. Ctrl+Z unpicks it", 6000)
+            else:
+                if a["panel"] != loc["panel"]:
+                    self.notice("Fold line: both points must be on the same panel")
+                    return
+                self.send("add_fold", garment=g.name, panel=loc["panel"], start=[round(x, 5) for x in a["uv"]],
+                          end=[round(x, 5) for x in loc["uv"]], angle=float(opts.get("angle", 180.0)))
+                self.notice(f"Fold line on {loc['panel']} at {opts.get('angle', 180.0):g} deg. Ctrl+Z removes it", 6000)
+        self.viewport.update()
+
+    def _fill_tool_props(self) -> None:
+        """The active cloth tool's own settings (never another tool's), at the top of Properties."""
+        t = CT.tool(self.cloth_tool)
+        panel = PropPanel(f"Tool: {t.label}")
+        if not t.settings:
+            hint = QLabel(f"{t.label} has no settings yet.")
+            hint.setObjectName("faint")
+            panel.body_layout.addWidget(hint)
+        else:
+            vals = self.cloth_settings.setdefault(t.key, CT.defaults(t.key))
+            specs = {st.key: P.ParamSpec(st.label, st.unit, st.lo, st.hi, help=st.tip, step=1.0, decimals=1)
+                     for st in t.settings}  # fmt: skip
+            self._rows(panel, "tool", TOOL_OWNER + t.key, dict(vals), [st.key for st in t.settings], specs)
+        self.params_layout.addWidget(panel)
 
     def _on_pick(self, name: str | None) -> None:
         if name:
@@ -1892,7 +1994,7 @@ class MainWindow(QMainWindow):
         self.send("new_scene")
 
     def open_scene(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open Scene", "", SCENE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open Scene", str(self._folder("paths.scenes")), SCENE_FILTER)
         if path:
             self.open_path(path)
 
@@ -1908,6 +2010,12 @@ class MainWindow(QMainWindow):
         self.send("load_scene", path=path)
         self.send("build")
 
+    def _folder(self, key: str):
+        """A folder from Preferences > File Paths (its default while empty)."""
+        from .prefs_apply import folder
+
+        return folder(self.prefs, key)
+
     def save_scene_quick(self) -> None:
         """Ctrl+S: save over the scene's own file, or ask for one the first time."""
         if self.scene_path:
@@ -1922,7 +2030,9 @@ class MainWindow(QMainWindow):
         self.notice(f"Saved {Path(path).name}", 4000)
 
     def save_scene(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As", self.scene_path or "scene.orrun", SCENE_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Save Scene As",
+                                              self.scene_path or str(self._folder("paths.scenes") / "scene.orrun"),
+                                              SCENE_FILTER)
         if path:
             self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
@@ -1965,7 +2075,7 @@ class MainWindow(QMainWindow):
             self.start_screen.deleteLater()
         s = self.settings
         focus = s.value("start/focus") if s is not None else None
-        show = str(s.value("start/show", "true")).lower() != "false" if s is not None else True
+        show = self.prefs.get("interface.start_screen")
         presets = [(k, p.label, p.description) for k, p in PRESETS.items()]
         scr = SS.StartScreen(self, presets, SS.recent_scenes(s), self.pc_checks() if checks is None else checks,
                              focus, show, __version__, self._backdrop())
@@ -2007,12 +2117,12 @@ class MainWindow(QMainWindow):
 
     def _start_closed(self) -> None:
         scr = self.start_screen
-        if scr is not None and self.settings is not None:
-            self.settings.setValue("start/show", "true" if scr.show_at_start.isChecked() else "false")
+        if scr is not None:
+            self.prefs.set("interface.start_screen", scr.show_at_start.isChecked())
 
     def maybe_show_start_screen(self):
         """At startup: the start screen unless the user turned it off."""
-        if self.settings is None or str(self.settings.value("start/show", "true")).lower() != "false":
+        if self.prefs.get("interface.start_screen"):
             return self.show_start_screen()
         return None
 
@@ -2220,10 +2330,9 @@ class MainWindow(QMainWindow):
         v.set_solid(**kw)
         if v.shading != "solid":
             self.set_shading("solid")
-        if self.settings is not None:
-            for key, val in (("light", v.solid_light), ("matcap", v.matcap), ("tint", v.matcap_tint),
-                             ("cavity", v.cavity), ("outline", v.outline)):
-                self.settings.setValue(f"viewport/solid_{key}", val)
+        for key, val in (("solid_light", v.solid_light), ("matcap", v.matcap), ("matcap_tint", v.matcap_tint),
+                         ("cavity", v.cavity), ("outline", v.outline)):
+            self.prefs.set(f"viewport.{key}", val)  # kept between sessions (Preferences > Lights & MatCaps)
         light = {k: lab for k, lab, _ in self.SOLID_LIGHTS}[v.solid_light]
         extra = [x for x, on in (("cavity", v.cavity), ("outline", v.outline)) if on]
         self.notice(f"Solid: {v.matcap + ' MatCap' if v.solid_light == 'matcap' else light}"
@@ -2245,17 +2354,6 @@ class MainWindow(QMainWindow):
         else:
             self.notice("Shader Check on: one sphere per library material, in front of the scene" if on
                         else "Shader Check off", 2500)
-
-    def _restore_solid(self, s) -> None:
-        def flag(key, default):
-            val = s.value(f"viewport/solid_{key}", default)
-            return val in (True, "true", "1", 1) if not isinstance(val, bool) else val
-
-        light = s.value("viewport/solid_light", "studio")
-        name = s.value("viewport/solid_matcap", MC.DEFAULT)
-        self.viewport.set_solid(light=light if light in self.viewport.SOLID_LIGHTS else "studio",
-                                matcap=name if name in MC.MATCAPS else MC.DEFAULT, tint=flag("tint", False),
-                                cavity=flag("cavity", False), outline=flag("outline", False))
 
     def shading_menu(self) -> QMenu:
         """Z over the viewport: the shading choice at the mouse, as Blender's pie offers it."""
@@ -2651,8 +2749,6 @@ class MainWindow(QMainWindow):
     def _restore_settings(self) -> None:
         """Workspace layouts and the last workspace, from the previous session."""
         s = self.settings
-        if s is not None:
-            self._restore_solid(s)
         if s is not None and s.value("viewport/shading") in ("solid", "lit", "debug"):
             self.set_shading(s.value("viewport/shading"))
         if s is None or int(s.value("layout_version", 0) or 0) != LAYOUT_VERSION:
@@ -2891,18 +2987,28 @@ class MainWindow(QMainWindow):
         self.slider.update()
 
     # -- worker results -----------------------------------------------------------------------
+    def field_to_physical(self) -> None:
+        """Simulate > Make Physical Parts from Field, on the selected field node."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (its Field Material parts become physical parts)")
+            return
+        self.send("field_to_physical", node=node)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
+                    "field_to_physical") or name in PATTERN_COMMANDS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro") or name in PATTERN_COMMANDS:
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical") or name in PATTERN_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo"):
@@ -2919,6 +3025,10 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
+        if name == "field_to_physical" and isinstance(result, dict):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
+                        + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
         if name == "import_character":
             self.character_info[result["name"]] = result
             self._refresh_scene()
@@ -2965,6 +3075,7 @@ class MainWindow(QMainWindow):
 
     def _on_frame(self, snap: Snapshot) -> None:
         self.frames[snap.frame] = snap
+        self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
@@ -3177,7 +3288,8 @@ class MainWindow(QMainWindow):
     # -- render menu: what the viewport shows, saved as pictures --------------------------------------
     def save_viewport_image(self, path: str | None = None) -> str | None:
         if not path:
-            path, _ = QFileDialog.getSaveFileName(self, "Save Viewport Image", "viewport.png", "PNG image (*.png)")
+            path, _ = QFileDialog.getSaveFileName(self, "Save Viewport Image",
+                                                  str(self._folder("paths.renders") / "viewport.png"), "PNG image (*.png)")
         if not path:
             return None
         ok = self.view_thumbnail().save(path)
@@ -3189,7 +3301,8 @@ class MainWindow(QMainWindow):
         from pathlib import Path
 
         if not folder:
-            folder = QFileDialog.getExistingDirectory(self, "Render Flipbook: pick a folder")
+            folder = QFileDialog.getExistingDirectory(self, "Render Flipbook: pick a folder",
+                                                      str(self._folder("paths.renders")))
         if not folder:
             return []
         lo, hi = self.slider.range_in, self.slider.range_out
@@ -3222,6 +3335,7 @@ class MainWindow(QMainWindow):
             "cancel": self.cancel_cook, "solid": lambda: self.set_shading("solid"),
             "lit": lambda: self.set_shading("lit"), "debug": lambda: self.set_shading("debug"),
             "frame": self.frame_all,
+            **{k: (lambda k=k: self.set_cloth_tool(k)) for k in CT.TOOL_KEYS},
         })  # fmt: skip
         self.shelf.hideRequested.connect(lambda: self.set_shelf_visible(False))
         self.shelf.floatToggled.connect(self.set_shelf_floating)
@@ -3229,6 +3343,7 @@ class MainWindow(QMainWindow):
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
         self.viewport.on_groom = self._on_groom
+        self.viewport.on_cloth = self._on_cloth
         self.viewport.on_groom_brush = self._on_groom_brush
         self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:
@@ -3239,7 +3354,7 @@ class MainWindow(QMainWindow):
         self.shelf.orderChanged.connect(self._save_shelf_order)
         self.shelf.setVisible(self._shelf_wanted(getattr(self, "workspace", "Layout")))
 
-    SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View"}
+    SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View", "Cloth": "Cloth"}
     SHELF_HIDDEN_IN = ("Review",)  # the shelf starts hidden here: Review is for watching
 
     def _shelf_wanted(self, workspace: str) -> bool:
@@ -3356,6 +3471,8 @@ class MainWindow(QMainWindow):
 
     def _fill_props(self) -> None:
         self._clear_params()
+        if getattr(self, "cloth_tool", None):
+            self._fill_tool_props()
         if self.selected and self.selected not in self.engine.scene.object_names():
             self.selected = None  # removed by a command (undo, a node edit, a new scene)
             self.viewport.selected = None
@@ -4053,6 +4170,9 @@ class MainWindow(QMainWindow):
         return c
 
     def _edit(self, name, key, axis, value) -> None:
+        if name.startswith(TOOL_OWNER):  # a tool setting: kept in the window, used at the next click
+            self.cloth_settings.setdefault(name[len(TOOL_OWNER):], {})[key] = float(value)
+            return
         settings = name == "__settings__"
         node = name[len(NODE_OWNER):] if name.startswith(NODE_OWNER) else None
         try:  # the field may belong to an object or node that a queued command (undo, delete) just removed
@@ -4226,7 +4346,11 @@ class MainWindow(QMainWindow):
         if mode not in LAYOUTS or mode == self.layout_mode and (mode == "stage") == (self.stage is not None):
             return
         self.layout_mode = mode
-        use_theme(mode)
+        link = getattr(self, "prefs_link", None)
+        if link is not None:  # the theme preset and the user's colours and scale, worn by this layout
+            link._theme()
+        else:
+            use_theme(mode)
         apply_app_theme()
         self.setStyleSheet(stylesheet())
         if mode == "stage":
@@ -4411,6 +4535,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.save_settings()
+        self.prefs_link.closing()
         self.stop_agent_link()
         self.stop()
         self.thread.quit()

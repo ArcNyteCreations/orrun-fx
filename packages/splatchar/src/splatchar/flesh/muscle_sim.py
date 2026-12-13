@@ -59,6 +59,11 @@ class MuscleSimSettings:
     muscle_candidates: int = 64  # most other-muscle knots one knot checks
     cull_refresh: int = 1  # frames between candidate refreshes
     gravity: tuple[float, float, float] = (0.0, 0.0, 0.0)  # the modelled rest shape already holds gravity sag
+    # a held pose sleeps: once the pose and activation stay the same and every knot is slower than sleep_speed
+    # for quiet_time, frames cost nothing until the pose or activation changes (orrun-fx docs/SPARSE_SOLVERS.md)
+    sleep: bool = True
+    sleep_speed: float = 5.0e-3  # m/s (a full body at rest keeps ~2-3 mm/s of contact jitter; 0.1 mm a frame)
+    quiet_time: float = 0.25  # s
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -450,6 +455,10 @@ class MuscleSim:
         self._posed = False
         self._world = field.rest_world
         self._act: dict[str, float] = {}
+        self.asleep = False
+        self._held = False  # this frame's pose and activation equal the last frame's
+        self._quiet = 0.0
+        self.frames_asleep = 0
 
     # ---- driving
     def set_activation(self, activation: dict[str, float] | None) -> None:
@@ -464,6 +473,12 @@ class MuscleSim:
     def set_pose(self, world: np.ndarray, activation: dict[str, float] | None = None) -> None:
         """Targets for the next frame: posed joint world matrices (J, 4, 4)."""
         world = np.asarray(world, np.float64)
+        self._held = self._posed and np.array_equal(world, self._world) and dict(activation or {}) == self._act
+        if self._held and self.asleep:
+            return  # nothing to do: every target is what it was
+        self.asleep = False
+        if not self._held:
+            self._quiet = 0.0
         kin = self.field.kinematic_knots(world).reshape(-1, 3).astype(np.float32)
         ba, bb, _ = self.field.bone_rows(world)
         if self._posed:
@@ -590,10 +605,21 @@ class MuscleSim:
 
     def step_frame(self) -> None:
         """All substeps of one frame."""
+        s = self.settings
+        if self.asleep:
+            self.frames_asleep += 1
+            self.frame += 1
+            return
         if self.P:
-            for sub in range(max(int(self.settings.substeps), 1)):
+            for sub in range(max(int(s.substeps), 1)):
                 self.step(sub)
         self.frame += 1
+        if s.sleep and self._held and self.P:
+            fastest = float(np.sqrt((self.v.numpy().astype(np.float64) ** 2).sum(1).max()))
+            self._quiet = self._quiet + 1.0 / s.fps if fastest < s.sleep_speed else 0.0
+            if self._quiet >= s.quiet_time:
+                self.asleep = True
+                self.v.zero_()
 
     def posed(self):
         """The posed muscle field with the simulated knots (``PosedField``)."""
@@ -603,6 +629,9 @@ class MuscleSim:
         self._posed = False
         self.v.zero_()
         self.frame = 0
+        self.asleep = False
+        self._held = False
+        self._quiet = 0.0
 
     # ---- results
     def knots(self) -> np.ndarray:

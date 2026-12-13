@@ -38,6 +38,12 @@ manifold3d (Apache-2.0, exact mesh cuts for fracture) and
 fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
+Compiled into Orrun FX's own core, so not in the list: the Rust crates of the compiled core
+(`native/orrunfx-core`: PyO3 and rayon, MIT or Apache-2.0; rust-numpy, BSD-2-Clause). They are built into
+the small `orrunfx-core` wheel and frozen into `orrunfx.exe`; nothing is downloaded at run time. Building it
+needs a Rust toolchain (rustup) and maturin; without it the app uses the numpy twins
+([NATIVE_CORE.md](NATIVE_CORE.md)).
+
 Only for training, so not in the list: PyTorch (BSD-3-Clause), which `orrunfx-drape train` uses to train
 Orrun Drape, our own drape network (`pip install -e .[train]`, see [NEURAL_CLOTH.md](NEURAL_CLOTH.md)). The app
 runs the trained network with numpy, so users never download PyTorch for it. The weights are ours; they get

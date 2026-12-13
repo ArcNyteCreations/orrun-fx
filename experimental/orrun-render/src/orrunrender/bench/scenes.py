@@ -7,7 +7,8 @@ Each function returns a Scene that both Orrun Render and Cycles render. R1 adds:
 - ``hybrid``   B7-lite: splat surfels in a mesh room, lit by a mesh light; the surfels and meshes
   shadow and hide each other (target 6). Cycles renders the surfels as disc meshes whose shader mixes a
   Transparent BSDF by the same Gaussian alpha, so both renderers should agree.
-R2 adds ``chart`` (B2, spectral colour). R3 adds:
+R2 adds ``chart`` (B2, spectral colour). The hair phase adds ``groom``: curly hair (capsule splats with the
+Huang hair BSDF) on a head, against Cycles' Principled Hair (Huang model) on the same curves. R3 adds:
 - ``skin``     B4: subsurface "skin" on a head-sized sphere and a thin ear-like ellipsoid lit from behind,
   so light shows through the thin part. ``kind="mesh"`` is the polygon reference (both renderers);
   ``kind="surfel"`` is the same shapes as closed shells of 2D surfels (ours; Cycles gets disc meshes).
@@ -19,6 +20,7 @@ import math
 
 import numpy as np
 
+from ..principled import Principled
 from ..scene import Camera, Gaussians, Scene, box, quad, quat_from_axis_angle, uv_sphere
 
 
@@ -98,6 +100,15 @@ def _quat_z_to(v) -> np.ndarray:
     return quat_from_axis_angle(axis, math.acos(c))
 
 
+PRINCIPLED_FURNACE = {
+    "metal": Principled(metallic=1.0, roughness=0.6),
+    "glass": Principled(transmission_weight=1.0, roughness=0.4),
+    "plastic": Principled(roughness=0.4),
+    "coat": Principled(roughness=0.5, coat_weight=1.0, coat_roughness=0.2),
+    "sheen": Principled(roughness=0.7, sheen_weight=1.0, sheen_roughness=0.5),
+}
+
+
 def furnace(kind: str = "mesh", albedo: float = 0.8, width: int = 64, height: int = 64) -> Scene:
     s = Scene(camera=Camera(position=(0, -3, 0), target=(0, 0, 0), fov_deg=40, width=width, height=height),
               environment=(1.0, 1.0, 1.0), max_bounces=32)
@@ -106,11 +117,123 @@ def furnace(kind: str = "mesh", albedo: float = 0.8, width: int = 64, height: in
         s.add_mesh("sphere", *uv_sphere((0, 0, 0), 0.8, 48, 96), m)
     elif kind == "surfel":
         s.add_gaussians(sphere_surfels((0, 0, 0), 0.8, 6000, (albedo,) * 3, opacity=1.0))
+    elif kind == "hair":
+        # a tuft of crossing white fibres: light bounces between them, and must all come back out
+        rng = np.random.default_rng(5)
+        strands = []
+        for _ in range(24):
+            a = rng.normal(size=3)
+            a /= np.linalg.norm(a)
+            c = rng.uniform(-0.3, 0.3, 3)
+            t = np.linspace(-0.9, 0.9, 9)[:, None]
+            strands.append(c + t * a)
+        s.add_gaussians(strand_capsules(strands, 0.04, melanin=0.0 if albedo >= 1.0 else 0.5))
+    elif kind in PRINCIPLED_FURNACE:
+        # Principled BSDF (orrunrender.principled) on a white sphere: energy-conserving lobes give back the sky
+        m = s.add_material((albedo,) * 3, bsdf=PRINCIPLED_FURNACE[kind])
+        s.add_mesh("sphere", *uv_sphere((0, 0, 0), 0.8, 48, 96), m)
     elif kind == "gaussian":
         # one opaque round 3D Gaussian: every ray that stops on it sees a convex shape lit by a white sky
         s.add_gaussians(Gaussians([[0, 0, 0]], [[0.3, 0.3, 0.3]], [[1, 0, 0, 0]], [1.0], [[albedo] * 3]))
     else:
         raise ValueError(f"unknown furnace kind {kind!r}")
+    return s
+
+
+def strand_capsules(strands, radius: float, melanin: float = 0.5, redness: float = 0.3, roughness: float = 0.3,
+                    tilt_deg: float = 2.0, object_name: str = "hair") -> Gaussians:
+    """Hair splats (the orrunfx.hair.splats layout) from polylines: one capsule per segment, local x along
+    the segment, scales = (half length, radius, radius)."""
+    pos, rot, sc = [], [], []
+    for pts in strands:
+        pts = np.asarray(pts, np.float64)
+        a, b = pts[:-1], pts[1:]
+        d = b - a
+        ln = np.linalg.norm(d, axis=1)
+        x = d / ln[:, None]
+        ref = np.where(np.abs(x[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])
+        y = np.cross(ref, x)
+        y /= np.linalg.norm(y, axis=1, keepdims=True)
+        z = np.cross(x, y)
+        pos.append(0.5 * (a + b))
+        rot.append(_quat_from_frames(x, y, z))
+        sc.append(np.column_stack([0.5 * ln, np.full(len(ln), radius), np.full(len(ln), radius)]))
+    pos, rot, sc = np.concatenate(pos), np.concatenate(rot), np.concatenate(sc)
+    n = len(pos)
+    hair = np.tile([melanin, redness, roughness, roughness, tilt_deg], (n, 1))
+    from ..hair import sigma_rgb  # noqa: PLC0415
+
+    preview = np.exp(-4.0 * sigma_rgb(hair))
+    return Gaussians(pos, sc, rot, np.ones(n), preview, object_names=[object_name], hair=hair)
+
+
+def _quat_from_frames(x, y, z) -> np.ndarray:
+    """(w, x, y, z) quaternions of rotation matrices with columns x, y, z."""
+    m = np.stack([x, y, z], axis=2)
+    tr = m[:, 0, 0] + m[:, 1, 1] + m[:, 2, 2]
+    q = np.zeros((len(m), 4))
+    for i in range(len(m)):
+        r = m[i]
+        if tr[i] > 0:
+            k = 2.0 * math.sqrt(1.0 + tr[i])
+            q[i] = (0.25 * k, (r[2, 1] - r[1, 2]) / k, (r[0, 2] - r[2, 0]) / k, (r[1, 0] - r[0, 1]) / k)
+        elif r[0, 0] > r[1, 1] and r[0, 0] > r[2, 2]:
+            k = 2.0 * math.sqrt(1.0 + r[0, 0] - r[1, 1] - r[2, 2])
+            q[i] = ((r[2, 1] - r[1, 2]) / k, 0.25 * k, (r[0, 1] + r[1, 0]) / k, (r[0, 2] + r[2, 0]) / k)
+        elif r[1, 1] > r[2, 2]:
+            k = 2.0 * math.sqrt(1.0 + r[1, 1] - r[0, 0] - r[2, 2])
+            q[i] = ((r[0, 2] - r[2, 0]) / k, (r[0, 1] + r[1, 0]) / k, 0.25 * k, (r[1, 2] + r[2, 1]) / k)
+        else:
+            k = 2.0 * math.sqrt(1.0 + r[2, 2] - r[0, 0] - r[1, 1])
+            q[i] = ((r[1, 0] - r[0, 1]) / k, (r[0, 2] + r[2, 0]) / k, (r[1, 2] + r[2, 1]) / k, 0.25 * k)
+    return q / np.linalg.norm(q, axis=1, keepdims=True)
+
+
+def curly_groom(strands: int = 20000, segments: int = 8, seed: int = 11, head=(0.0, 0.0, 1.0),
+                head_radius: float = 0.5) -> list[np.ndarray]:
+    """Polylines for a curly groom on the upper half of a head sphere: each strand leaves the scalp along
+    the normal, droops under gravity and curls around its own direction."""
+    rng = np.random.default_rng(seed)
+    out = []
+    head = np.asarray(head, np.float64)
+    for _ in range(strands):
+        while True:
+            v = rng.normal(size=3)
+            v /= np.linalg.norm(v)
+            if v[2] > -0.15:
+                break
+        root = head + head_radius * v
+        length = rng.uniform(0.22, 0.38)
+        side = np.cross(v, [0.0, 0.0, 1.0])
+        side = side / np.linalg.norm(side) if np.linalg.norm(side) > 1e-6 else np.array([1.0, 0.0, 0.0])
+        up = np.cross(side, v)
+        phase = rng.uniform(0, 2 * math.pi)
+        turns = rng.uniform(1.0, 2.5)
+        amp = rng.uniform(0.015, 0.03)
+        t = np.linspace(0.0, 1.0, segments + 1)[:, None]
+        dirn = v[None, :] * (1.0 - t * 0.6) + np.array([0.0, 0.0, -1.0]) * (t * 0.9)
+        dirn /= np.linalg.norm(dirn, axis=1, keepdims=True)
+        spine = root + np.cumsum(np.concatenate([[[0, 0, 0]], dirn[:-1] * (length / segments)]), axis=0)
+        ang = phase + 2 * math.pi * turns * t[:, 0]
+        curl = amp * (np.cos(ang)[:, None] * side + np.sin(ang)[:, None] * up) * np.minimum(1.0, 4.0 * t)
+        out.append(spine + curl)
+    return out
+
+
+def groom(width: int = 128, height: int = 128, strands: int = 20000, max_bounces: int = 8, melanin: float = 0.45,
+          redness: float = 0.35, roughness: float = 0.3) -> Scene:
+    """Hair gate scene: a curly brown groom (``strands`` x 8 capsule splats) on a grey head sphere, key light
+    from the upper side and a dim sky, so both the highlight (R), the coloured glow (TT/TRT) and multiple
+    scattering between fibres show."""
+    s = Scene(camera=Camera(position=(0.0, -2.6, 1.25), target=(0.0, 0.0, 0.95), fov_deg=40, width=width,
+                            height=height), environment=(0.08, 0.09, 0.11), max_bounces=max_bounces)
+    grey = s.add_material((0.5, 0.45, 0.4), name="head")
+    light = s.add_material(emission=(25.0, 24.0, 22.0), name="key")
+    s.add_mesh("head", *uv_sphere((0.0, 0.0, 1.0), 0.5, 32, 64), grey)
+    s.add_mesh("floor", *quad((-3, -3, 0), (6, 0, 0), (0, 6, 0)), grey)
+    s.add_mesh("key", *quad((-1.6, -1.2, 2.2), (0, 0.8, 0), (0.8, 0, 0)), light)
+    radius = 0.004 if strands >= 5000 else 0.004 * math.sqrt(5000 / max(strands, 1))
+    s.add_gaussians(strand_capsules(curly_groom(strands), radius, melanin, redness, roughness))
     return s
 
 
@@ -237,7 +360,31 @@ def skin(width: int = 128, height: int = 128, kind: str = "mesh", max_bounces: i
     return s
 
 
-SCENES = {"cornell": cornell, "furnace": furnace, "hybrid": hybrid, "chart": chart, "skin": skin}
+def materials(width: int = 192, height: int = 128, max_bounces: int = 8) -> Scene:
+    """Principled BSDF gate: five balls (gold metal, rough glass, coated red plastic, blue fabric with sheen,
+    tinted rough metal) on a grey floor under one area light and a dim sky."""
+    s = Scene(camera=Camera(position=(0, -6.5, 1.6), target=(0, 0, 0.55), width=width, height=height, fov_deg=55),
+              environment=(0.15, 0.16, 0.2), max_bounces=max_bounces)
+    s.materials = []
+    floor = s.add_material((0.45, 0.45, 0.45))
+    lamp = s.add_material((0.0, 0.0, 0.0), emission=(10.0, 10.0, 10.0))
+    s.add_mesh("floor", np.array([[-6, -6, 0], [6, -6, 0], [6, 6, 0], [-6, 6, 0]], float),
+               np.array([[0, 1, 2], [0, 2, 3]]), floor)
+    s.add_mesh("lamp", np.array([[-1.2, -1.5, 4], [1.2, -1.5, 4], [1.2, 0.9, 4], [-1.2, 0.9, 4]], float),
+               np.array([[0, 2, 1], [0, 3, 2]]), lamp)
+    balls = [((1.0, 0.77, 0.34), Principled(metallic=1.0, roughness=0.25)),
+             ((1.0, 1.0, 1.0), Principled(transmission_weight=1.0, roughness=0.15)),
+             ((0.6, 0.08, 0.07), Principled(roughness=0.45, coat_weight=1.0, coat_roughness=0.05)),
+             ((0.12, 0.2, 0.5), Principled(roughness=0.8, sheen_weight=1.0, sheen_roughness=0.4)),
+             ((0.55, 0.57, 0.6), Principled(metallic=1.0, roughness=0.55, specular_tint=(0.9, 0.7, 0.5)))]
+    for k, (col, b) in enumerate(balls):
+        m = s.add_material(col, bsdf=b, name=f"ball{k}")
+        s.add_mesh(f"ball{k}", *uv_sphere((-2.6 + 1.3 * k, 0, 0.55), 0.55, 32, 64), m)
+    return s
+
+
+SCENES = {"cornell": cornell, "furnace": furnace, "hybrid": hybrid, "chart": chart, "skin": skin, "groom": groom,
+          "materials": materials}
 # town (N2b) is registered after its definition below
 
 

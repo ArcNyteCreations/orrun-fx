@@ -50,6 +50,7 @@ class FractureSettings:
     impact_focus: float = 1.0  # how strongly pieces crowd round the impact (0 = evenly spread)
     grain: tuple[float, float, float] | None = None  # wood: grain direction; stone: bedding plane normal
     anisotropy: float = 0.0  # 0: the style's own (wood 5, stone 3)
+    fibre: float = 0.0  # wood with a grain: broken faces get fibres this many times longer than wide (0 = none)
     detail: float = 0.0  # interior detail: noise height as a share of the piece size (0 = flat cuts)
     detail_size: float = 0.0  # edge length of the detail mesh [m]; 0 = a sixth of the average piece size
     padding: float = 0.002  # collision proxies are pulled in this far [m]
@@ -667,6 +668,9 @@ def _rough(parts, s: FractureSettings, detail_size: float, piece_size: float):
         fall = np.clip(d / width, 0.0, 1.0)
         fall = fall * fall * (3 - 2 * fall)
         x = v[vids] / scale
+        if s.fibre > 0 and s.grain is not None:  # fibres: noise that changes slowly along the grain
+            g = _orthonormal(s.grain)
+            x = x - (1.0 - 1.0 / s.fibre) * np.outer(x @ g, g)
         push = np.stack([fbm(x, s.seed * 7919 + 11 * k) for k in range(3)], axis=1)
         along = np.einsum("ij,ij->i", push, nrm)  # the same for n and -n: both sides of a crack agree
         moved = v.copy()

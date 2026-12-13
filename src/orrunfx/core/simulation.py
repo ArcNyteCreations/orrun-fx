@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import warp as wp
 
@@ -13,9 +15,13 @@ from ..scene.scene import AnimatedBox, Scene
 
 
 def default_device(requested: str | None = None) -> str:
+    """The scene's own device, else ORRUNFX_DEVICE (Preferences > System > Compute Device), else the best one."""
     wp.init()
     if requested:
         return requested
+    env = os.environ.get("ORRUNFX_DEVICE", "").strip()
+    if env == "cpu" or (env.startswith("cuda") and env in {str(d) for d in wp.get_cuda_devices()}):
+        return env  # a GPU that is gone (unplugged, other PC) falls through to the best one
     return "cuda:0" if wp.is_cuda_available() else "cpu"
 
 

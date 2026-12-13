@@ -50,8 +50,10 @@ def _skin(ctx, g: Geometry):
               "group": ParamSpec("Prim group", text=True, max_len=512,
                                  help="Only grow on these faces (a scalp, a mane line); empty for all"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
-                                help="Same seed, same follicles, on every machine")},
-      defaults={"count": 20_000, "density": "", "length": "", "group": "", "seed": 0})
+                                help="Same seed, same follicles, on every machine"),
+              "even": ParamSpec("Even spacing", toggle=True,
+                                help="Space follicles evenly instead of at random: scales in rows, feather tracts")},
+      defaults={"count": 20_000, "density": "", "length": "", "group": "", "seed": 0, "even": False})
 def _hair_roots(ctx, inputs, p):
     """Follicles spread over the skin by area (and a density map). Each point records its skin triangle
     (root_tri), where in it (root_uvw), the skin normal (N), a stable id and a length scale."""
@@ -72,7 +74,7 @@ def _hair_roots(ctx, inputs, p):
                 raise GraphError(f"node {ctx.node_id!r}: the skin has no number point attribute {name!r}")
             maps[key] = a
     r = scatter_roots(g.P, tris, int(p["count"]), seed=int(p["seed"]), density=maps.get("density"),
-                      length=maps.get("length"))
+                      length=maps.get("length"), even=bool(p["even"]))
     out = Geometry.from_points(r.positions)
     out.set_attrib("point", "N", r.normals)
     out.set_attrib("point", "root_tri", r.tri, type="int")
@@ -464,7 +466,8 @@ ACT_PARAMS = ("raise", "curl", "curl_direction")  # hair_sim v2: may change over
 
 
 def _upgrade_sim_v1(p: dict) -> dict:
-    return {**p, "raise": 0.0, "curl": 0.0, "curl_direction": 0.0}
+    return {**p, "raise": 0.0, "curl": 0.0, "curl_direction": 0.0, "hair_friction": 0.0, "hair_volume": 0.0,
+            "hair_squash": 0.25}
 
 
 def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
@@ -502,6 +505,11 @@ def _sim_cook(ctx, inputs, p, v2: bool):
                          damping=float(p["damping"]), hold=float(p["hold"]), substeps=int(p["substeps"]),
                          iterations=int(p["iterations"]), friction=float(p["friction"]),
                          youngs_scale=float(p["stiffness"]))
+    if v2 and "hair_friction" in p:
+        from .contact import ContactParams
+
+        params.hair_contact = ContactParams(friction=float(p["hair_friction"]), volume=float(p["hair_volume"]),
+                                            squash=float(p["hair_squash"]))
     act = tuple(float(p[k]) for k in ACT_PARAMS) if v2 else ()
     key = (tuple(sorted((k, str(v)) for k, v in p.items() if not (v2 and k in ACT_PARAMS))), _fingerprint(fib),
            _fingerprint(body))
@@ -579,10 +587,18 @@ def _sim_cook(ctx, inputs, p, v2: bool):
               "curl": ParamSpec("Curl", "1/m", -1000.0, 1000.0, 0.0, 50.0, 0.5,
                                 help="Curvature the fibres curl to along their length (tendrils); 10 = a 10 cm circle"),
               "curl_direction": ParamSpec("Curl direction", "°", -360.0, 360.0, -180.0, 180.0, 5.0,
-                                          help="Which way to curl, about the root: 0 away from the skin, 180 toward it")},
+                                          help="Which way to curl, about the root: 0 away from the skin, 180 toward it"),
+              "hair_friction": ParamSpec("Hair friction", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+                                         help="Fibres touching fibres drag each other along: clumps and manes move "
+                                              "as a mass (0 = off)"),
+              "hair_volume": ParamSpec("Hair volume", "1/s²", 0.0, 1e6, 0.0, 5000.0, 50.0, 0,
+                                       help="How hard packed fibres push apart, so hair keeps its body (0 = off)"),
+              "hair_squash": ParamSpec("Hair squash", "", 0.0, 10.0, 0.0, 1.0, 0.05, 2,
+                                       help="How much denser than groomed hair may pack before it pushes back")},
       defaults={"start": 0, "hold": 1.0, "stiffness": 1.0, "damping": 1.0, "drag": 2.0, "wind": (0.0, 0.0, 0.0),
                 "gravity": (0.0, 0.0, -9.81), "friction": 0.3, "substeps": 8, "iterations": 4, "voxel": 0.0,
-                "raise": 0.0, "curl": 0.0, "curl_direction": 0.0})
+                "raise": 0.0, "curl": 0.0, "curl_direction": 0.0, "hair_friction": 0.0, "hair_volume": 0.0,
+                "hair_squash": 0.25})
 def _hair_sim_v2(ctx, inputs, p):
     """Simulates guide fibres from the start frame on: they bend like their material, hold their groom,
     never stretch, and rest on and slide over the body (wired into "body"; it may move, and its rigid
@@ -591,3 +607,33 @@ def _hair_sim_v2(ctx, inputs, p):
     which change the fibres' rest shape so they move there by physics, and turns ribbon normals with the fibres
     (a feather vane stays flat on its rachis)."""
     return _sim_cook(ctx, inputs, p, v2=True)
+
+
+@node("hair_scales", "Scale Layering", "hair", "hair",
+      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[Socket("fibres", "geometry")],
+      params={"gap": ParamSpec("Gap", "mm", 0.0, 10.0, 0.0, 2.0, 0.05, 2,
+                               help="Room left between a scale and the one it lies on"),
+              "max_lift": ParamSpec("Max lift", "°", 0.0, 89.0, 0.0, 89.0, 1.0, 1,
+                                    help="A scale never rises past this; one that would have to is counted crowded"),
+              "min_width": ParamSpec("Min width", "", 0.1, 1.0, 0.1, 1.0, 0.05, 2,
+                                     help="How far a scale may narrow where its neighbour sits right beside it")},
+      defaults={"gap": 0.2, "max_lift": 60.0, "min_width": 0.5})
+def _hair_scales(ctx, inputs, p):
+    """Overlapping scales that never pass through each other: each scale whose plate reaches over the next one
+    lies on top of it and rises about its hinge just enough to clear it, and scales that sit side by side narrow
+    to fit. Put it after the groom, or after posing or the Fibre Solver, so it re-layers every frame. Other
+    fibre kinds pass through. Writes width_scale and crowded (1 where a scale hit Max lift) per fibre."""
+    from .scales import layer_scales
+
+    fib = _need(inputs, ctx, "fibres")
+    if fib.count("prim") == 0:
+        return {"fibres": fib}
+    st = Strands.from_geometry(fib)
+    skin_n = _root_skin_normals(st, inputs.get("body"), ctx)
+    out, rep = layer_scales(st, skin_n, gap=float(p["gap"]) * 1e-3, max_lift=float(p["max_lift"]),
+                            min_width=float(p["min_width"]))
+    crowded = np.zeros(len(st), np.float32)
+    crowded[rep["crowded_fibres"]] = 1.0
+    out.prim_extra["crowded"] = crowded
+    return {"fibres": out.to_geometry()}

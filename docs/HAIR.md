@@ -267,8 +267,37 @@ Gates (`tests/hair/test_creatures.py`):
 - a straight fibre curled to k has a discrete curvature of exactly k (0.1%), with its lengths kept;
 - an animated Raise rises steadily in one simulation.
 
-**H6b, next.** Scales: overlapping plates that slide over each other and never pass through. Manes: long heavy
-clumps. Feather barbs as splats (they need the renderer's ribbon flag).
+**H6b, scales that never pass through each other (built).** The **Scale Layering** node (`hair_scales`,
+`hair/scales.py`) goes after the groom, or after posing or the Fibre Solver, and re-layers every frame. Other
+kinds pass through it.
+
+- Every scale is a flat plate hinged at its root. A plate that reaches over the next one lies on top of it. The
+  order comes from one "upstream" potential, solved by least squares over neighbours so that its gradient
+  follows the plates' directions. That makes the order global, with no cycles.
+- Plates are settled downstream first. Each one rises about its hinge to the smallest angle (step, then bisect)
+  at which its outline clears every plate under it by **Gap**, and every plate under it stays below it. Plates
+  only rise; they never sink into the skin and never bend.
+- Scales that sit side by side, where no hinge angle could clear them at the roots, narrow to the room they
+  have. The limit is **Min width** (default 0.5), and the result is written as `width_scale`, which the USD and
+  splat writers read. A scale that would have to pass **Max lift** (60°) stops there and is marked `crowded`.
+- **Even spacing** on Hair Roots (new parameter; old files keep random roots) thins four times as many random
+  candidates down to the count, removing the most crowded first. Real scales and feather tracts grow in rows,
+  not at random.
+
+Gate (`tests/hair/test_scales.py`, a 20 × 20 cm patch of 300 scales):
+- the groom alone has crossing plates;
+- after layering, no plate crosses another (triangle against triangle), with none crowded and no lift above 15°;
+- bent onto a cylinder of radius 10 cm and of 5 cm (concave, which crowds them: 238 and 87 crossings), there
+  are 0 crossings, with lifts at most 14°;
+- roots and lengths are kept.
+
+A 10 cm sphere with 400 scales also comes out with 0 crossings at rest. Squashing it 15% toward its centre
+leaves 4 plates crowded, where the flow converges at a pole, and 3 crossings. That pose is beyond what skin
+does. Speed is about 1 s for 300 scales and 9 s for 600 on the CPU (plain Python loops), so a Warp port is
+needed before film counts.
+
+**Still to do in H6.** Manes as long heavy clumps move to H7, because a clump that holds together needs the
+hair-hair grid. Feather barbs as splats wait for the renderer's ribbon flag.
 
 The original plan for H6 listed: feathers (rachis plus vane that stays flat until ruffled, barbs as splats),
 quills and spines (near-rigid, hinged, piloerection from the rig), scales (overlapping, sliding, never through),
@@ -278,11 +307,44 @@ within 2°; vanes are within 5° of flat at rest.
 
 ### H7: the world touches the hair
 
-Hair-hair volume and friction (a velocity grid), wind and gas velocity, cloth on top of hair (hood over a head, a saddle on a mane, both ways),
-wet hair from the liquid solver (water clumps fibres and adds weight, drying lets them go),
-fire from the gas solver singes and shortens fibres. Gate: a hood pressed on hair leaves no
-fibre through the cloth; wet clumping raises mean clump tightness by ≥ 3× and dries back;
-fibres in a 600 °C gas region lose length.
+**H7a, hair touching hair (built).** The Fibre Solver has three new parameters: **Hair friction**, **Hair
+volume** and **Hair squash**. At their defaults (0, 0, 0.25) they are off, and old files behave as before
+(`ADDED_PARAMS`). They run a grid pass after every substep (`hair/contact.py`, `HairGrid`). Hair-on-hair contact
+is a crowd effect, so it is done on a grid, not pair by pair. Petrovic et al. 2005 and McAdams et al. 2009 are
+background for the approach only.
+
+- Points spread their mass, momentum and hair volume onto the grid. The cells sit on a fixed lattice, so they
+  are the same cells every substep.
+- **Friction** moves each point's velocity toward the grid's local velocity. This keeps momentum exactly and
+  only ever removes energy. Clumps and manes move as a mass.
+- **Volume:** each point remembers how packed hair was around it in the groom, measured with the same
+  interpolation, so a groom at rest has no excess at all. Where hair now packs denser than that by more than
+  Squash, points are pushed down the gradient of the excess. The excess is measured in units of the groom's
+  typical packing and capped, so a lone tip cannot blow up. Packing is measured against the groom, not as an
+  absolute fill, because each guide stands for many render hairs.
+- The pass changes velocities only. The next substep's solve moves the points, so lengths, bending and body
+  contact stay exact.
+
+Gates (`tests/hair/test_hair_contact.py`):
+- the friction pass keeps momentum and never adds energy;
+- with contact off, results are bit-identical;
+- falling hair (no hold, 1,500 guides): packing at the 95th percentile is under 1.3× the groom (measured 1.21
+  against 1.42 with contact off). The densest 1% is at least 15% lower (1.32 against 1.66), and the median stays
+  above 0.75 (0.88), so the hair is not blown apart;
+- mane clumps in a 4 m/s wind spread at most 80% as much with friction 0.3 (measured 74%: 12.3 mm against
+  16.6 mm). Raising friction to 0.5 gives no more, because what is left is spread finer than a 12.5 mm cell.
+
+Cost: the grid pass adds about 40 to 60% to a CPU step. Volume above about 5,000 overshoots, so the UI's soft
+range stops there.
+
+**Still to come in H7**, each after talking to the thread that owns the solver:
+- H7b: wind and gas velocity from the smoke/fire solver;
+- H7c: cloth on top of hair, both ways (a hood over a head, a saddle on a mane);
+- H7d: wet hair from the liquid solver (water clumps fibres and adds weight; drying lets them go), and fire
+  from the gas solver singeing and shortening fibres.
+
+The gates planned for those are: a hood pressed on hair leaves no fibre through the cloth; wet clumping raises
+mean clump tightness by at least 3× and dries back; fibres in a 600 °C gas region lose length.
 
 ### H8: fur at film density
 

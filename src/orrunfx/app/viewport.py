@@ -31,6 +31,10 @@ _FACES = [
     ((0, 2, 6, 4), (0, 0, -1)), ((1, 5, 7, 3), (0, 0, 1)),
 ]  # fmt: skip
 _LIGHT = np.array([0.35, -0.5, 0.8]) / np.linalg.norm([0.35, -0.5, 0.8])
+ORBIT_STEP = 0.008  # radians per pixel of mouse at orbit speed 1
+PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
+ZOOM_STEP = 0.9  # distance factor per wheel notch at zoom speed 1
+NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": False, "alt_orbit": True}
 HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
 
@@ -116,6 +120,7 @@ class ViewportControls:
         self.on_pick = self.on_move = self.on_add = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
+        self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
         self.groom_stroke: list | None = None  # the stroke being drawn
         self.groom_invert = False  # Ctrl held while stroking: shorten, thin, unclump
         # the brush the Groom tool draws with: groom_brush() -> (radius m, strength); on_groom_brush(radius,
@@ -134,6 +139,7 @@ class ViewportControls:
         self.show_bodies = True
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
+        self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
         self.arrange_points: list[dict] = []
         self.on_arrange = None  # on_arrange(point name)
@@ -364,6 +370,22 @@ class ViewportControls:
         self.update()
         return True
 
+    def zoom_wheel(self, e) -> None:
+        """Wheel zoom: speed, direction and zoom-to-mouse from Preferences > Navigation."""
+        notches = e.angleDelta().y() / 120.0
+        if self.nav["invert_zoom"]:
+            notches = -notches
+        factor = ZOOM_STEP ** (notches * self.nav["zoom"])
+        if self.nav["zoom_to_mouse"]:
+            # the point under the mouse at the target's depth stays under the mouse (Blender's Zoom to Mouse)
+            o, d = self._ray(e.position())
+            f = self.camera.basis()[0]
+            depth = self.camera.distance / max(float(d @ f), 1e-3)
+            p = o + d * depth
+            self.camera.target = p + (self.camera.target - p) * factor
+        self.camera.distance *= factor
+        self.update()
+
     def mousePressEvent(self, e):
         if self._groom_adjust is not None:  # a click ends F / Shift+F: left keeps, right cancels
             self._end_groom_adjust(keep=e.button() == Qt.LeftButton)
@@ -372,7 +394,7 @@ class ViewportControls:
             self.groom_stroke = None
             self.update()
             return
-        alt = e.modifiers() & Qt.AltModifier
+        alt = e.modifiers() & Qt.AltModifier and self.nav["alt_orbit"]
         if self._handle_drag is not None:  # any other button during a drag cancels it
             if e.button() != Qt.LeftButton:
                 self.cancel_handle_drag()
@@ -479,11 +501,12 @@ class ViewportControls:
         d = e.position() - last
         self._drag = (mode, e.position())
         if mode == "orbit":
-            self.camera.yaw -= d.x() * 0.008
-            self.camera.pitch = min(1.5, max(-0.2, self.camera.pitch + d.y() * 0.008))
+            k = ORBIT_STEP * self.nav["orbit"]
+            self.camera.yaw -= d.x() * k
+            self.camera.pitch = min(1.5, max(-0.2, self.camera.pitch + d.y() * k))
         else:
             _, r, u = self.camera.basis()
-            k = self.camera.distance * 0.0015
+            k = self.camera.distance * PAN_STEP * self.nav["pan"]
             self.camera.target += (-d.x() * r + d.y() * u) * k
         self.update()
 
@@ -546,6 +569,11 @@ class ViewportControls:
                 self.groom_stroke = [hit]
                 self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
             return
+        if self.tool == "cloth":  # a 3D cloth tool (cloth.tools): the window does the job at the hit
+            hit = self.cloth_pick(o, d)
+            if hit is not None and self.on_cloth:
+                self.on_cloth(hit)
+            return
         if self.tool == "add":
             at = self.floor_point(e.position())
             if at is not None and self.on_add:
@@ -577,6 +605,22 @@ class ViewportControls:
                 off[2] = 0.0
                 self.ghost = (name, off)
         self.update()
+
+    def cloth_pick(self, o, d) -> dict | None:
+        """The garment cloth a ray first meets: {garment, tri, bary, point}, or None."""
+        from ..cloth.tools import ray_hit
+
+        best = None
+        for name, c in self.cloth().items():
+            if c.get("kind") != "garment" or name in self.hidden:
+                continue
+            h = ray_hit(c["points"], c["triangles"], o, d)
+            if h is not None and (best is None or h[2] < best[2]):
+                best = (name, h[0], h[1], h[2])
+        if best is None:
+            return None
+        return {"garment": best[0], "tri": best[1], "bary": best[2],
+                "point": np.asarray(o, float) + best[3] * np.asarray(d, float)}  # fmt: skip
 
     def skin_hit(self, o, d) -> np.ndarray | None:
         """Where a ray first meets the faces of the displayed or template geometry (the skin a groom grows
@@ -1013,8 +1057,7 @@ class Viewport(ViewportControls, QWidget):
 
     # -- interaction -----------------------------------------------------------------------
     def wheelEvent(self, e):
-        self.camera.distance *= 0.9 ** (e.angleDelta().y() / 120.0)
-        self.update()
+        self.zoom_wheel(e)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():

@@ -13,6 +13,7 @@ import functools
 import inspect
 import json
 import os
+import shutil
 import threading
 import time
 import zlib
@@ -33,6 +34,7 @@ from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
 from ..cloth import materials
+from ..cloth.pattern import check_path
 from ..scene.scene import (
     AnimatedBox,
     Attachment,
@@ -99,6 +101,15 @@ UNDO_LIMIT = 200
 
 MAX_SCENE_BYTES = 64 * 1024 * 1024
 AUTOSAVE_SIM_SECONDS = 5.0
+
+
+def _rotate_versions(p: Path, keep: int) -> None:
+    """scene.orrun -> scene.orrun1 -> scene.orrun2 ... (Blender's Save Versions), keeping ``keep`` copies."""
+    for i in range(keep, 1, -1):
+        older = p.with_name(f"{p.name}{i - 1}")
+        if older.exists():
+            os.replace(older, p.with_name(f"{p.name}{i}"))
+    shutil.copy2(p, p.with_name(f"{p.name}1"))
 
 
 class CommandError(ValueError):
@@ -278,6 +289,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._valid: set = set()  # objects already validated (see validate.validate_scene)
         self.autosave_path: Path | None = None
         self._autosaved_at = 0.0
+        self.autosave_seconds = AUTOSAVE_SIM_SECONDS  # while simulating, at most this often (Preferences)
+        self.undo_limit = UNDO_LIMIT  # steps Undo keeps (Preferences > System)
+        self.undo_memory = 0  # bytes the undo history may use, 0 = no limit
+        self.save_versions = 0  # older copies save_scene keeps (scene.orrun1, .orrun2...), Preferences
         # who is changing the scene: "" for the artist, "Agent" while the app runs an agent's command, so
         # the shared undo history says which steps an agent made ("Agent: set density")
         self.actor = ""
@@ -292,8 +307,28 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
     def _checkpoint(self, label: str) -> None:
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
                            self._before if self._before is not None else _freeze(self.scene)))
-        del self._undo[:-UNDO_LIMIT]
+        self._trim_undo()
         self._redo.clear()
+
+    def _trim_undo(self) -> None:
+        """Keep the newest undo_limit steps, and no more than undo_memory bytes of them (the newest step always
+        stays, however big)."""
+        del self._undo[:-max(1, self.undo_limit)]
+        if self.undo_memory > 0:
+            total = sum(len(d) for _, d in self._undo)
+            while len(self._undo) > 1 and total > self.undo_memory:
+                total -= len(self._undo.pop(0)[1])
+
+    def set_undo_limits(self, steps: int | None = None, memory_mb: float | None = None) -> dict:
+        """How far Undo reaches: ``steps`` (1..10000) and ``memory_mb`` (0 = no limit). Trims at once."""
+        if steps is not None:
+            self.undo_limit = _check(V.check_int, steps, "steps", 1, 10_000)
+        if memory_mb is not None:
+            if isinstance(memory_mb, bool) or not isinstance(memory_mb, (int, float)) or not 0 <= memory_mb <= 2**20:
+                raise CommandError("memory_mb must be a number from 0 to 1048576")
+            self.undo_memory = int(memory_mb * 2**20)
+        self._trim_undo()
+        return {"undo_steps": self.undo_limit, "undo_memory_mb": self.undo_memory / 2**20, "held": len(self._undo)}
 
     # -- the node graph ---------------------------------------------------------------
     def _adopt(self, scene: Scene) -> None:
@@ -330,7 +365,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             raise CommandError(str(e)) from None
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
                            self._before if self._before is not None else _freeze(self.scene)))
-        del self._undo[:-UNDO_LIMIT]
+        self._trim_undo()
         self._redo.clear()
         # Publish a new scene object instead of changing the old one in place: the UI thread may be
         # drawing the old one right now, and must never see it half changed.
@@ -721,10 +756,12 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
 
     @_guarded(mutates=True)
     def attach(
-        self, object: str, where: str, target: str = "world", stiffness: float | None = None, length: float = 0.0
+        self, object: str, where: str, target: str = "world", stiffness: float | None = None, length: float = 0.0,
+        release: float | None = None,
     ) -> list[dict]:
-        """Pin part of a strap ("start" / "end") or garment ("panel:edge" or "panel:edge:k") to
-        "world", a hardware piece, or a collider (rigid_box / animated_box). stiffness in N/m; omit for a hard pin.
+        """Pin part of a strap ("start" / "end") or garment ("panel:edge", "panel:edge:k" or a point inside a
+        panel "panel@u,v" in metres) to "world", a hardware piece, or a collider (rigid_box / animated_box).
+        stiffness in N/m; omit for a hard pin. release: the time [s] it lets go (omit: never).
         length (straps): also pin the strap within this distance of the end (a riveted patch, not a hinge)."""
         obj = self._find(object)
         if not isinstance(obj, Garment | Strap):
@@ -732,9 +769,51 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         if target != "world":
             self._find(target)
         self._checkpoint(f"attach {object} {where} to {target}")
-        self.scene.attachments.append(Attachment(object, where, target, stiffness, length))
+        if release is not None and release <= 0:
+            raise CommandError("release must be after 0 s")
+        self.scene.attachments.append(Attachment(object, where, target, stiffness, length, release=release))
         self._invalidate()
         return [asdict(a) for a in self.scene.attachments]
+
+    @_guarded(mutates=True)
+    def drag(self, object: str, where: str, points: list, stiffness: float | None = None,
+             release: float | None = None) -> dict:  # fmt: skip
+        """Drag a point of cloth: pull ``where`` ("panel@u,v", "panel:edge:k", a strap's "start"/"end") of
+        a garment or strap through ``points``, world positions [x, y, z] one frame apart from the current
+        frame (or [t, x, y, z] at times in seconds). stiffness in N/m (omit: it follows the path firmly);
+        release: when it lets go (omit: it holds at the last point). The run is simulated again up to the
+        current frame with the drag in it (on ZOZO a pin cannot be added to a running simulation)."""
+        obj = self._find(object)
+        if not isinstance(obj, Garment | Strap):
+            raise CommandError(f"{object!r} is not a garment or strap")
+        frame = self.sim.frame if self.sim is not None else 0
+        fps = self.scene.settings.fps
+        try:
+            rows = [[float(c) for c in p] for p in points]
+        except (TypeError, ValueError):
+            raise CommandError("points is a list of [x, y, z] (or [t, x, y, z]) positions") from None
+        if not rows or any(len(r) not in (3, 4) for r in rows) or len({len(r) for r in rows}) > 1:
+            raise CommandError("points is a list of [x, y, z] (or [t, x, y, z]) positions, all the same kind")
+        if len(rows[0]) == 3:
+            rows = [[(frame + k) / fps, *r] for k, r in enumerate(rows)]
+        a = Attachment(object, where, "world", stiffness, release=release, path=[tuple(r) for r in rows])
+        try:
+            check_path(a.path, release, f"drag {object} {where}")
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+        self._checkpoint(f"drag {object} {where}")
+        self.scene.attachments.append(a)
+        self._invalidate()
+        if frame:  # back to where the run was, now with the drag in it
+            if self.recorder:
+                self.recorder.clear()
+            sim = self._ensure_sim()
+            for _ in range(frame):
+                sim.step()
+                if self.recorder:
+                    self.recorder.record(sim)
+                progress.report(_ + 1, frame, f"frame {sim.frame} (again, with the drag)")
+        return {"attachment": asdict(a), "frame": frame}
 
     @_guarded(mutates=True)
     def detach(self, object: str, where: str | None = None) -> list[dict]:
@@ -917,6 +996,54 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._invalidate()
         return {"parts": [b.name for b in model.breakables], "joints": [j.name for j in model.joints],
                 "skipped": model.skipped, "notes": model.notes}
+
+    @_guarded(mutates=True)
+    def field_to_physical(self, node: str, prefix: str | None = None, resolution: int = 128, pieces: int = 24,
+                          joint: str = "fixed", joint_strength: float = 0.0) -> dict:
+        """Turn a field model into simulation objects (docs/FIELD_MODELING.md, F3): each part tagged by a Field
+        Material node becomes a breakable of its real material (wood splinters along its grain, glass shatters,
+        steel stays whole for now), meshed at ``resolution`` cells along the part's longest side. Where parts
+        overlap the stiffer material keeps the overlap. Parts that touch are joined by a ``joint`` joint ("none"
+        for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name (unset: the node's
+        name and an underscore, so parts never clash with the material nodes they are named after)."""
+        from ..fields.model import FieldError, FieldModel
+        from ..fields.physical import to_physical
+
+        graph = self.scene.graph
+        if not graph or node not in graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        prefix = f"{node}_" if prefix is None else str(prefix)
+        if not isinstance(resolution, int) or not 16 <= resolution <= 600:
+            raise CommandError("resolution must be a whole number from 16 to 600")
+        if not isinstance(pieces, int) or not 1 <= pieces <= 5000:
+            raise CommandError("pieces must be from 1 to 5000")
+        if joint not in ("none", "fixed", "weld", "glue", "bolt", "nail", "ball", "hinge"):
+            raise CommandError("joint must be none, fixed, weld, glue, bolt, nail, ball or hinge")
+        try:
+            out = G.Graph(graph).evaluate(node)
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+        f = out.get("field")
+        if not isinstance(f, FieldModel):
+            raise CommandError(f"node {node!r} does not output a field")
+        try:
+            model = to_physical(f, prefix=prefix, resolution=resolution, pieces=pieces, joint=joint,
+                                joint_strength=float(joint_strength))
+        except FieldError as e:
+            raise CommandError(str(e)) from None
+        taken = set(self.scene.object_names()) | set(graph["nodes"])
+        clash = [b.name for b in model.breakables if b.name in taken]
+        clash += [j.name for j in model.joints if any(x.name == j.name for x in self.scene.joints)]
+        if clash:
+            raise CommandError(f"names already in the scene: {clash}; give a prefix")
+        self._checkpoint(f"physical parts from {node}")
+        for b in model.breakables:
+            self.scene.add(b)
+        self.scene.joints += model.joints
+        self._invalidate()
+        return {"parts": [{"name": b.name, "material": b.material, "pieces": b.pieces, "triangles": len(b.triangles),
+                           "grain": b.grain} for b in model.breakables],
+                "joints": [j.name for j in model.joints], "skipped": model.skipped, "notes": model.notes}
 
     @_guarded(mutates=False)
     def destruction_sound(self, seconds: float, out_dir: str = "", room: str = "", max_modes: int = 24,
@@ -1668,6 +1795,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         """Save the scene as JSON. The write is atomic: a crash mid-save keeps the old file."""
         p = _path(path)
         try:
+            if self.save_versions > 0 and p.exists():
+                _rotate_versions(p, self.save_versions)
             self.scene.save(p)
         except OSError as e:
             raise CommandError(f"could not save {p}: {e.strerror or e}") from None
@@ -1721,7 +1850,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             if self.recorder:
                 self.recorder.record(sim)
             progress.report(_ + 1, frames, f"frame {sim.frame}")
-            if self.autosave_path is not None and time.monotonic() - self._autosaved_at > AUTOSAVE_SIM_SECONDS:
+            if self.autosave_path is not None and time.monotonic() - self._autosaved_at > self.autosave_seconds:
                 self._write_autosave()
         return self.get_scene_stats()
 
@@ -1929,7 +2058,7 @@ for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
-    "get_object", "set_param", "translate_object", "get_param", "attach", "detach", "list_materials", "import_character", "plan_outfit",
+    "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "export_cache",
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node",
@@ -1940,7 +2069,7 @@ COMMANDS = [
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
-    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "destruction_sound",
+    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "destruction_sound",
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip
