@@ -226,6 +226,21 @@ class Fastener:
 
 
 @dataclass
+class Fray:
+    """Loose threads hanging off part of a panel edge: what is left where a stitched seam was ripped.
+    Edge ``edge`` of ``panel`` frays from share ``start`` to ``end`` of its length; ``stitch`` is the
+    ripped seam's stitch (its style, colour and spacing), None for plain thread; threads hang ``length``
+    m past the edge. Drawn and rendered only (the cloth itself is unchanged)."""
+
+    panel: str
+    edge: int
+    start: float = 0.0
+    end: float = 1.0
+    stitch: dict | None = None
+    length: float = 0.006
+
+
+@dataclass
 class Tack:
     """Stitches one point of a garment to another, as Marvelous Designer's tack: a cuff turned back, a
     cape's corner caught up, a drape held in a fold. ``a`` and ``b`` are "panel:edge:k" (point k along
@@ -262,6 +277,7 @@ class Garment:
     # sit this far apart, as thick wool over a shirt does. 0: the solver's thin default
     contact_offset: float = 0.0
     fasteners: list[Fastener] = field(default_factory=list)  # rivets, grommets, studs, spikes
+    frays: list[Fray] = field(default_factory=list)  # loose threads where seams were ripped (drawn only)
 
 
 @dataclass
@@ -845,6 +861,7 @@ def garment_from_dict(d: dict) -> Garment:
     d["seams"] = [s if isinstance(s, Seam) else Seam(**s) for s in d.get("seams", [])]
     d["tacks"] = [t if isinstance(t, Tack) else Tack(**t) for t in d.get("tacks", [])]
     d["fasteners"] = [f if isinstance(f, Fastener) else fastener_from_dict(f) for f in d.get("fasteners", [])]
+    d["frays"] = [f if isinstance(f, Fray) else Fray(**f) for f in d.get("frays", [])]
     return Garment(**d)
 
 

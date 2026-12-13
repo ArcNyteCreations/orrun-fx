@@ -1336,6 +1336,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "cloth_tool", None):  # leaving a cloth tool: its settings leave Properties
             self.cloth_tool = None
             self._cloth_first = None
+            self.viewport.cloth_mark = None
             self._fill_props()
         self.viewport.tool = tool
         self.tool_buttons[tool].setChecked(True)
@@ -1354,6 +1355,8 @@ class MainWindow(QMainWindow):
             return
         self.cloth_tool = key
         self._cloth_first = None
+        self.viewport.cloth_mark = None
+        self.viewport.cloth_kind = t.kind
         self.viewport.tool = "cloth"
         for b in self.tool_buttons.values():  # the left toolbar's tools give way while a cloth tool is on
             b.setAutoExclusive(False)
@@ -1380,39 +1383,88 @@ class MainWindow(QMainWindow):
         opts = self.cloth_settings.get(key, CT.defaults(key))
         if key == "cloth_pin":
             stiff = float(opts.get("stiffness", 0.0)) or None
-            self.send("attach", object=g.name, where=loc["where"], stiffness=stiff)
-            self.notice(f"Pinned {g.name} at {loc['where']} (was free). Ctrl+Z lets it go", 6000)
+            where = CT.where(loc)
+            self.send("attach", object=g.name, where=where, stiffness=stiff)
+            self.notice(f"Pinned {g.name} at {where} (was free). Ctrl+Z lets it go", 6000)
         elif key == "cloth_rip":
             if "seam" not in loc or loc.get("edge_distance", 1.0) > 0.08:
                 self.notice("Seam rip: click on a seam (a sewn edge)")
                 return
             s = g.seams[loc["seam"]]
-            self.send("remove_seam", garment=g.name, index=loc["seam"])
-            self.notice(f"Ripped seam {loc['seam']}: {s.a}:{s.a_edge} and {s.b}:{s.b_edge} were sewn, now apart. "
-                        "Ctrl+Z sews it again", 6000)  # fmt: skip
+            fray = float(opts.get("fray", 0.6)) / 100.0
+            self.send("rip_seam", garment=g.name, index=loc["seam"], fray=fray > 0, fray_length=fray or 0.006)
+            self.notice(f"Ripped seam {loc['seam']}: {s.a}:{s.a_edge} and {s.b}:{s.b_edge} were sewn, now apart"
+                        f"{' and frayed' if fray > 0 else ''}. Ctrl+Z sews it again", 6000)  # fmt: skip
         elif key in ("cloth_tack", "cloth_fold"):
             first = getattr(self, "_cloth_first", None)
             if first is None or first[0] != g.name:
                 self._cloth_first = (g.name, loc)
-                self.notice(f"{CT.tool(key).label}: now click the second point", 6000)
+                self.viewport.cloth_mark = hit["point"]
+                self.notice(f"{CT.tool(key).label}: now click the second point (Esc cancels)", 6000)
                 self.viewport.update()
                 return
             a = first[1]
             self._cloth_first = None
+            self.viewport.cloth_mark = None
             if key == "cloth_tack":
-                if a["where"] == loc["where"]:
+                wa, wb = CT.where(a), CT.where(loc)
+                if wa == wb:
                     self.notice("Tack: pick a different point")
                     return
-                self.send("add_tack", garment=g.name, a=a["where"], b=loc["where"])
-                self.notice(f"Tacked {a['where']} to {loc['where']}. Ctrl+Z unpicks it", 6000)
+                self.send("add_tack", garment=g.name, a=wa, b=wb)
+                self.notice(f"Tacked {wa} to {wb}. Ctrl+Z unpicks it", 6000)
             else:
                 if a["panel"] != loc["panel"]:
                     self.notice("Fold line: both points must be on the same panel")
                     return
+                ang, end = float(opts.get("angle", 90.0)), float(opts.get("end_angle", opts.get("angle", 90.0)))
                 self.send("add_fold", garment=g.name, panel=loc["panel"], start=[round(x, 5) for x in a["uv"]],
-                          end=[round(x, 5) for x in loc["uv"]], angle=float(opts.get("angle", 180.0)))
-                self.notice(f"Fold line on {loc['panel']} at {opts.get('angle', 180.0):g} deg. Ctrl+Z removes it", 6000)
+                          end=[round(x, 5) for x in loc["uv"]], angle=ang, end_angle=None if end == ang else end)
+                what = f"{ang:g} deg" if end == ang else f"{ang:g} to {end:g} deg"
+                self.notice(f"Fold line on {loc['panel']} at {what}. Ctrl+Z removes it", 6000)
         self.viewport.update()
+
+    def _on_cloth_drag(self, hit: dict, points: list, seconds: list) -> None:
+        """Drag released: the grabbed cloth point follows the mouse's path, one frame per frame of hand time."""
+        from . import cloth_view as CV
+
+        g = self._cloth_garment(hit["garment"])
+        gm = CV.garment_mesh(g) if g is not None else None
+        if gm is None or hit["tri"] >= len(gm.triangles):
+            return
+        loc = CT.locate(g, gm, hit["tri"], hit["bary"])
+        opts = self.cloth_settings.get("cloth_drag", CT.defaults("cloth_drag"))
+        path = CT.drag_points(points, seconds, self.engine.scene.settings.fps)
+        stiff = float(opts.get("stiffness", 0.0)) or None
+        rel = float(opts.get("release", 0.0))
+        release = None
+        if rel > 0:
+            frame = self.engine.sim.frame if self.engine.sim is not None else 0
+            release = (frame + len(path) - 1) / self.engine.scene.settings.fps + rel
+        where = CT.where(loc)
+        self.send("drag", object=g.name, where=where, points=path, stiffness=stiff, release=release)
+        moved = sum((a - b) ** 2 for a, b in zip(path[-1], path[0], strict=True)) ** 0.5
+        self.notice(f"Dragged {g.name} at {where} {moved * 100:.0f} cm over {len(path)} frames; simulating again. "
+                    "Ctrl+Z takes the pull back", 6000)  # fmt: skip
+
+    def _on_cloth_stroke(self, hits: list) -> None:
+        """A Pinch stroke: the cloth under it is caught point to point (tacks before the run, snaps during it)."""
+        from . import cloth_view as CV
+
+        g = self._cloth_garment(hits[0]["garment"])
+        gm = CV.garment_mesh(g) if g is not None else None
+        if gm is None:
+            return
+        locs = [CT.locate(g, gm, h["tri"], h["bary"]) for h in hits if h["tri"] < len(gm.triangles)]
+        opts = self.cloth_settings.get("cloth_pinch", CT.defaults("cloth_pinch"))
+        pts = CT.stroke_points(locs, float(opts.get("spacing", 2.0)) / 100.0)
+        if len(pts) < 2:
+            self.notice("Pinch: brush a longer stroke across the cloth")
+            return
+        stiff = float(opts.get("stiffness", 0.0)) or None
+        self.send("pinch", garment=g.name, points=pts, stiffness=stiff)
+        self.notice(f"Pinched {g.name}: {len(pts) - 1} catch(es) along the stroke. Ctrl+Z lets the whole stroke go",
+                    6000)  # fmt: skip
 
     def _fill_tool_props(self) -> None:
         """The active cloth tool's own settings (never another tool's), at the top of Properties."""
@@ -2183,6 +2235,12 @@ class MainWindow(QMainWindow):
             return
         if self.wedge_run is not None:
             self.wedge_run.cancel()
+            return
+        vp = self.viewport
+        if getattr(self, "_cloth_first", None) is not None or vp.cloth_drag is not None or vp.cloth_stroke is not None:
+            self._cloth_first, vp.cloth_mark = None, None  # Esc drops a cloth tool's half-done job
+            vp.cloth_drag = vp.cloth_stroke = None
+            vp.update()
             return
         if self.start_screen is not None and self.start_screen.isVisible():
             self.start_screen.close_screen()
@@ -3290,6 +3348,8 @@ class MainWindow(QMainWindow):
         self.viewport.on_drop = self._on_tool_drop
         self.viewport.on_groom = self._on_groom
         self.viewport.on_cloth = self._on_cloth
+        self.viewport.on_cloth_drag = self._on_cloth_drag
+        self.viewport.on_cloth_stroke = self._on_cloth_stroke
         self.viewport.on_groom_brush = self._on_groom_brush
         self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:

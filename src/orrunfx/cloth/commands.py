@@ -24,7 +24,7 @@ PATTERN_COMMANDS = (
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
     "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
     "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
-    "remove_fastener", "add_tack", "remove_tack",
+    "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch",
 )  # fmt: skip
 
 
@@ -64,7 +64,11 @@ class PatternCommands:
             warns = fn(g, att, snaps) or []
             _check_trims(g)
             if g.panels:
-                build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+                gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+                if getattr(g, "frays", None):
+                    from .stitching import fray_layout
+
+                    fray_layout(gm, g.panels, g.frays)
             _check_materials(g)
         except E.EditError as e:
             raise _err(str(e)) from None
@@ -100,6 +104,7 @@ class PatternCommands:
             "seams": E.seam_report(g),
             "tacks": [{"a": t.a, "b": t.b} for t in g.tacks],
             "fasteners": [_describe_fastener(f) for f in g.fasteners],
+            "frays": [dataclasses.asdict(f) for f in getattr(g, "frays", None) or ()],
         }
 
     # -- panels --------------------------------------------------------------------------
@@ -358,11 +363,14 @@ class PatternCommands:
         return self._panel_result(garment, panel, self._pattern_edit(
             garment, f"hole in {panel}", lambda g, *_: E.add_hole(g, panel, at, size)))
 
-    def add_fold(self, garment: str, panel: str, start: list[float], end: list[float], angle: float = 180.0) -> dict:
+    def add_fold(self, garment: str, panel: str, start: list[float], end: list[float], angle: float = 180.0,
+                 end_angle: float | None = None) -> dict:  # fmt: skip
         """Add an internal line from start to end ([u, v]) that the mesh follows, resting folded by ``angle``
-        degrees (the part left of the line turns towards the panel's front; 0 is a plain internal line)."""
+        degrees (the part left of the line turns towards the panel's front; 0 is a plain internal line).
+        end_angle: the fold's angle at its end, running evenly from ``angle`` at the start (a fold that
+        fades out, a collar that opens); omit for the same angle all along."""
         return self._panel_result(garment, panel, self._pattern_edit(
-            garment, f"fold line on {panel}", lambda g, *_: E.add_fold(g, panel, start, end, angle)))
+            garment, f"fold line on {panel}", lambda g, *_: E.add_fold(g, panel, start, end, angle, end_angle)))
 
     def add_notch(self, garment: str, panel: str, edge: int, at: float = 0.5) -> dict:
         """Mark a notch at share ``at`` of an edge, to line seams up by (it does not change the cloth)."""
@@ -397,6 +405,102 @@ class PatternCommands:
         out = self._panel_result(garment, None, self._pattern_edit(garment, f"remove seam {index}", fn))
         out["seams"] = E.seam_report(self._garment(garment))
         return out
+
+    def rip_seam(self, garment: str, index: int, fray: bool = True, fray_length: float = 0.006) -> dict:
+        """Rip seam number ``index`` open (Seam Rip tool): the seam goes, and with ``fray`` both edges keep
+        loose threads where its stitches were (``fray_length`` m past the edge; drawn and rendered, the
+        cloth is unchanged). Undo puts the seam back."""
+        from ..scene.scene import Fray
+
+        def fn(g, *_):
+            if not isinstance(index, int) or not 0 <= index < len(g.seams):
+                raise E.EditError(f"the garment has {len(g.seams)} seams; there is no seam {index!r}")
+            s = g.seams.pop(index)
+            if fray:
+                if not 0 < float(fray_length) <= 0.05:
+                    raise E.EditError("fray_length is in metres, more than 0 and at most 0.05")
+                st = copy.deepcopy(s.stitch)
+                g.frays = [*g.frays, Fray(s.a, s.a_edge, stitch=st, length=float(fray_length)),
+                           Fray(s.b, s.b_edge, stitch=copy.deepcopy(st), length=float(fray_length))]  # fmt: skip
+            return []
+
+        out = self._panel_result(garment, None, self._pattern_edit(garment, f"rip seam {index}", fn))
+        out["seams"] = E.seam_report(self._garment(garment))
+        out["frays"] = [dataclasses.asdict(f) for f in self._garment(garment).frays]
+        return out
+
+    def remove_fray(self, garment: str, index: int | None = None) -> dict:
+        """Tidy loose threads away: fray number ``index`` (as describe_pattern lists them), or all of them."""
+
+        def fn(g, *_):
+            if index is None:
+                g.frays = []
+            elif not isinstance(index, int) or not 0 <= index < len(g.frays):
+                raise E.EditError(f"the garment has {len(g.frays)} frayed edges; there is no fray {index!r}")
+            else:
+                g.frays = [f for i, f in enumerate(g.frays) if i != index]
+            return []
+
+        out = self._panel_result(garment, None, self._pattern_edit(garment, "tidy frays", fn))
+        out["frays"] = [dataclasses.asdict(f) for f in self._garment(garment).frays]
+        return out
+
+    def pinch(self, garment: str, points: list[str], stiffness: float | None = None) -> dict:
+        """Pinch the cloth along a brush stroke: each point ("panel@u,v" in pattern metres, or "panel:edge:k")
+        is caught to the next, gathering the cloth between them into a tuck. Before the run starts they are
+        tacks; during a run they are snaps that shut now (ZOZO), and the run is simulated again up to the
+        current frame with them in it. A whole stroke is one undo step."""
+        from ..scene.scene import Snap, Tack
+
+        pts = [str(p) for p in points or ()]
+        if len(pts) < 2:
+            raise _err("a pinch needs at least two points")
+        pairs = [(a, b) for a, b in zip(pts, pts[1:], strict=False) if a != b]
+        if not pairs:
+            raise _err("a pinch needs two different points")
+        frame = self.sim.frame if self.sim is not None else 0
+        if frame:
+            from ..core.simulation import resolve_cloth_backend
+
+            if resolve_cloth_backend(self.scene) != "zozo":
+                raise _err("a pinch during a run is a snap, and snaps are solved on ZOZO only: go to frame 0 to "
+                           "pinch with tacks before the run, or switch the cloth backend to zozo")  # fmt: skip
+        if frame == 0:
+            def fn(g, *_):
+                kw = {} if stiffness is None else {"stiffness": float(stiffness)}
+                g.tacks = [*g.tacks, *(Tack(a, b, **kw) for a, b in pairs)]
+                return []
+
+            out = self._panel_result(garment, None, self._pattern_edit(garment, f"pinch {garment}", fn))
+            out.update(kind="tacks", added=len(pairs), frame=0)
+            return out
+        from .pattern import build_garment, resolve_point
+
+        g = self._garment(garment)
+        gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+        try:
+            for p in {*pts}:
+                resolve_point(gm, g.panels, p)
+        except (ValueError, KeyError) as e:
+            raise _err(str(e)) from None
+        now = frame / self.scene.settings.fps
+        taken = set(self.scene.object_names())
+        snaps, k = [], 0
+        for a, b in pairs:
+            while f"{garment}_pinch{k}" in taken:
+                k += 1
+            name = f"{garment}_pinch{k}"
+            taken.add(name)
+            kw = {} if stiffness is None else {"stiffness": float(stiffness)}
+            snaps.append(Snap(name, garment, a, garment, b, engage_time=now, **kw))
+        self._checkpoint(f"pinch {garment}")
+        for sn in snaps:
+            self.scene.add(sn)
+        self._invalidate()
+        self._run_again(frame, "with the pinch")
+        warns: list[str] = []
+        return {"garment": garment, "kind": "snaps", "added": len(snaps), "snaps": [s.name for s in snaps],
+                "frame": frame, "warnings": warns}
 
     def flip_seam(self, garment: str, index: int) -> dict:
         """Turn a seam's direction around (fixes a twisted seam: describe_pattern marks those "twisted?")."""

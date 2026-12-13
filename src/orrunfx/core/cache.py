@@ -362,6 +362,23 @@ class CacheRecorder:
                     "            point3f[] points.timeSamples = {",
                     *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in c[i])}]," for f, c in zip(frames, curves, strict=True)],
                     "            }", "        }"]  # fmt: skip
+        loose = [tr.loose(f["cloth"][g.name]) for f in frames]
+        for i, fp in enumerate(tr.frays):  # loose threads where a seam was ripped: one curve each, 4 points
+            st = fp.style
+            n = len(fp.length)
+            out += [f'        def BasisCurves "fray_{i:03d}" (',
+                    f'            customData = {{string orrunfx = "fray"; string kind = "{st.kind}"; string style = {_str(st.name)}}}',
+                    "        )", "        {",
+                    '            uniform token type = "linear"',
+                    f"            int[] curveVertexCounts = [{', '.join('4' for _ in range(n))}]",
+                    f"            float[] widths = [{st.diameter:g}]",
+                    '            uniform token widths:interpolation = "constant"',
+                    f"            color3f[] primvars:displayColor = [({_v(st.color)})]",
+                    '            uniform token primvars:displayColor:interpolation = "constant"',
+                    "            point3f[] points.timeSamples = {",
+                    *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in c[i].reshape(-1, 3))}],"
+                      for f, c in zip(frames, loose, strict=True)],
+                    "            }", "        }"]  # fmt: skip
         fidents = _unique_idents([f"fastener_{fp.fastener.name}" for fp in tr.fasteners])
         for j, fp in enumerate(tr.fasteners):
             st = fp.style

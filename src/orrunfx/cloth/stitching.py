@@ -463,6 +463,65 @@ def fastener_meshes(places: list[FastenerPlace], x: np.ndarray, thickness: float
     return out
 
 
+# -- frays (loose threads where a seam was ripped) --------------------------------------------
+@dataclass
+class FrayPlace:
+    """Threads hanging off a ripped edge: each from its old hole (``hole``) over the edge (``edge``)."""
+
+    style: StitchStyle
+    hole: Anchors
+    edge: Anchors
+    length: np.ndarray  # (n,) m past the edge, varied a little thread by thread
+    over: np.ndarray  # (n,) +1 / -1: the face the thread was on
+
+
+def fray_layout(gm, panels, frays) -> list[FrayPlace]:
+    """Place each ``scene.Fray``'s threads on a built garment: one per old stitch hole along its part of the edge."""
+    index = {p.name: i for i, p in enumerate(panels)}
+    out = []
+    for f in frays or ():
+        if f.panel not in index:
+            raise ValueError(f"fray names unknown panel {f.panel!r}")
+        pi = index[f.panel]
+        edges = gm.panel_edges[pi]
+        if not 0 <= f.edge < len(edges):
+            raise ValueError(f"fray: panel {f.panel!r} has no edge {f.edge}")
+        lo, hi = sorted((float(f.start), float(f.end)))
+        lo, hi = max(0.0, lo), min(1.0, hi)
+        if hi - lo < 1e-6:
+            continue
+        st = resolve_stitch(f.stitch) or STITCH_STYLES["thread"]
+        uv = gm.rest[np.asarray(edges[f.edge])]
+        length = float(np.linalg.norm(np.diff(uv, axis=0), axis=1).sum()) * (hi - lo)
+        n = max(1, int(round(length / st.spacing)))
+        shares = lo + (hi - lo) * (np.arange(n) + 0.5) / n
+        pts, tan = _edge_at(uv, shares)
+        holes = _inset(gm, pi, pts, tan, st.inset)
+        rim = _inset(gm, pi, pts, tan, min(st.inset, 0.0005) * 0.5)
+        k = np.arange(n)
+        wobble = 0.55 + 0.45 * np.abs(np.sin(k * 12.9898 + f.edge * 78.233))  # a ragged, repeatable spread
+        out.append(FrayPlace(st, _anchors(gm, pi, holes), _anchors(gm, pi, rim), float(f.length) * wobble,
+                             np.where(k % 2 == 0, 1.0, -1.0)))  # fmt: skip
+    return out
+
+
+def fray_curves(places: list[FrayPlace], x: np.ndarray, thickness: float = 0.001) -> list[np.ndarray]:
+    """Each loose thread as 4 points: its hole, the edge, then curling off past the edge and drooping."""
+    out = []
+    for f in places:
+        h, n, _ = f.hole.frame(x)
+        e, _, _ = f.edge.frame(x)
+        lift = (0.5 * thickness + 0.5 * f.style.diameter) * f.over[:, None]
+        away = e - h
+        away /= np.maximum(np.linalg.norm(away, axis=1), 1e-12)[:, None]
+        L = f.length[:, None]
+        p0, p1 = h + n * lift, e + n * lift
+        p2 = e + away * (0.5 * L) + n * (lift + 0.15 * L * f.over[:, None])
+        p3 = e + away * L - n * (0.25 * L)  # the free end droops
+        out += list(np.stack([p0, p1, p2, p3], 1))
+    return out
+
+
 @dataclass
 class Trims:
     """A garment's stitches and fasteners, placed once; ``curves``/``meshes`` read them off any frame."""
@@ -470,9 +529,21 @@ class Trims:
     runs: list[StitchRun]
     fasteners: list[FastenerPlace]
     thickness: float
+    frays: list[FrayPlace] = ()  # type: ignore[assignment]
 
     def curves(self, x: np.ndarray) -> list[np.ndarray]:
+        """Each stitch thread (one per ``runs`` entry)."""
         return stitch_curves(self.runs, x, self.thickness)
+
+    def loose(self, x: np.ndarray) -> list[np.ndarray]:
+        """Each frayed edge's loose threads, (n, 4, 3) per ``frays`` entry."""
+        out, curves = [], fray_curves(list(self.frays), x, self.thickness)
+        k = 0
+        for f in self.frays:
+            n = len(f.length)
+            out.append(np.asarray(curves[k:k + n]).reshape(n, 4, 3))
+            k += n
+        return out
 
     def meshes(self, x: np.ndarray):
         return fastener_meshes(self.fasteners, x, self.thickness)
@@ -487,11 +558,13 @@ def garment_trims(g, gm=None) -> Trims:
     fasteners = getattr(g, "fasteners", ()) or ()
     gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, fasteners)
     thick = max(mats.sheet(p.material).thickness for p in g.panels)
-    return Trims(stitch_layout(gm, g.panels, g.seams), fastener_layout(gm, g.panels, fasteners), thick)
+    return Trims(stitch_layout(gm, g.panels, g.seams), fastener_layout(gm, g.panels, fasteners), thick,
+                 fray_layout(gm, g.panels, getattr(g, "frays", ()) or ()))  # fmt: skip
 
 
 def has_trims(g) -> bool:
-    return bool(getattr(g, "fasteners", None)) or any(getattr(s, "stitch", None) for s in g.seams)
+    return (bool(getattr(g, "fasteners", None)) or bool(getattr(g, "frays", None))
+            or any(getattr(s, "stitch", None) for s in g.seams))  # fmt: skip
 
 
 def seam_rest(g, gm, contact_gap: float) -> np.ndarray | None:
