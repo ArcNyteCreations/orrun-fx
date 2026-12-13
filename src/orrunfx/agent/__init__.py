@@ -48,7 +48,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence"),
     "history": ("undo", "redo", "get_history"),
-    "images": ("capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
+    "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
     "markers": ("add_marker", "remove_marker", "list_markers"),
     "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",
