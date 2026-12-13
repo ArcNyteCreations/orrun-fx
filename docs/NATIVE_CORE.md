@@ -75,8 +75,16 @@ frame cache file (`src/orrunfx/core/framecache.py`, Rust side `native/orrunfx-co
 - **Full disk:** recording stops with `recording_error` in the scene stats; the sim keeps running and every
   committed frame stays readable.
 
-Next for this file: solver checkpoints in the same records, so a recovered run resumes from its last frame
-instead of re-simulating from the start.
+**Solver checkpoints** (`src/orrunfx/core/checkpoint.py`) go into the same file: while recording to a file,
+the whole sim state is saved with a frame at most every `CHECKPOINT_SECONDS` (30 s). A checkpoint walks the
+scheduler, coupler and every solver (and the Orrun FX, Newton and splatchar objects they hold) and keeps every
+Warp array, numpy array and plain number by its attribute path, so solvers need no checkpoint code. Arrays
+that did not change since the last checkpoint are not written again. `Engine.recover` builds the sim, cooks
+one frame and writes the last checkpoint back: the run carries on **bit for bit** as if it never stopped
+(tested on rigid bodies with sleeping islands, SPH, VBD cloth, metal sheets, gas with growing tiles, and
+characters). A solver that keeps its state in another process (ZOZO) sets `checkpointable = False`; such a
+sim records frames but restarts from frame 0 after a crash. An object can define `after_restore()` for state
+it derives from its arrays.
 
 ## Phases
 

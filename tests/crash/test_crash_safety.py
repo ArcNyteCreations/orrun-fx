@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from orrunfx.core.commands import Engine
@@ -98,8 +99,14 @@ def test_kill_mid_recording_keeps_every_recorded_frame(tmp_path):
     assert max(logged, default=1) <= frames[-1] <= max(logged, default=1) + 1  # at most the frame in flight lost
     out = e.export_cache(str(tmp_path / "cache.usda"))
     assert out["frames"] == len(frames)
-    e.step(1)  # recording goes on into the same file
-    assert len(e.recorder.frames) >= 2
+    before = [f["points"].copy() for f in e.recorder.frames]
+    e.step(1)  # carries on from the last checkpoint, into the same file
+    assert e.resumed_from is not None and e.resumed_from >= frames[-1] - 1
+    assert e.sim.frame == e.resumed_from + 1
+    for i, p in enumerate(before[: e.resumed_from + 1]):  # frames up to the checkpoint stay as recorded
+        np.testing.assert_array_equal(e.recorder.frames[i]["points"], p)
+    if e.sim.frame < len(before):  # a frame recorded after the checkpoint comes out the same again
+        np.testing.assert_array_equal(e.recorder.frames[e.sim.frame]["points"], before[e.sim.frame])
     e.disable_autosave()
 
 

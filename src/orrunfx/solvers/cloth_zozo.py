@@ -398,6 +398,8 @@ def _snap_rest(shape: np.ndarray, arms: np.ndarray) -> tuple[np.ndarray, np.ndar
 class ZozoClothSolver:
     """Same objects and data-out API as ``ClothSolver``, solved by ZOZO."""
 
+    checkpointable = False  # its state lives in the ZOZO solver process (core/checkpoint.py)
+
     backend = "zozo"
 
     def __init__(

@@ -28,6 +28,7 @@ class CacheRecorder:
         self.faces: dict = {}  # character name -> (face_counts, face_indices) or None
         self.path = Path(path) if path is not None else None
         self._writer = None
+        self._ckpt = None  # what the last checkpoint wrote (unchanged arrays are not written again)
         self._frames: list[dict] = []
         if self.path is not None:
             from .framecache import open_writer
@@ -60,13 +61,29 @@ class CacheRecorder:
 
         self._writer = open_writer(self.path, codec=self._codec)
         self._statics_written = None
+        self._ckpt = None
         self.error = None
 
     def close(self) -> None:
         if self._writer is not None:
             self._writer.close()
 
-    def record(self, sim) -> None:
+    def last_checkpoint(self):
+        """(frame, arrays, scalars) of the newest checkpoint in the file, or None."""
+        if self.path is None or not self.path.exists():
+            return None
+        from .checkpoint import checkpoints, load
+        from .framecache import open_reader
+
+        r = open_reader(self.path)
+        frames = checkpoints(r)
+        if not frames:
+            return None
+        return (frames[-1], *load(r, frames[-1]))
+
+    def record(self, sim, checkpoint: bool = False) -> None:
+        """Keep this frame. ``checkpoint`` (file recordings only) also saves the whole sim state with it, so a
+        crash can carry on from here (core/checkpoint.py)."""
         self.fps = sim.scene.settings.fps
         f = {"frame": sim.frame}
         if "rigid" in sim.solvers:
@@ -95,7 +112,7 @@ class CacheRecorder:
         if self._writer is not None:
             if self.error is None:
                 try:
-                    self._write_disk(f)
+                    self._write_disk(f, sim if checkpoint else None)
                 except OSError as e:  # disk full or gone: keep what is committed, never stop the sim
                     self.error = f"recording stopped at frame {f['frame']}: {e.strerror or e}"
         elif self._frames and self._frames[-1]["frame"] == f["frame"]:
@@ -104,7 +121,7 @@ class CacheRecorder:
             self._frames.append(f)
 
     # -- the file -------------------------------------------------------------------------------------
-    def _write_disk(self, f: dict) -> None:
+    def _write_disk(self, f: dict, sim=None) -> None:
         w = self._writer
         statics = _flatten_statics(self.faces, getattr(self, "sheet_faces", {}), getattr(self, "cloth_faces", {}))
         if not _same(statics, getattr(self, "_statics_written", None)):
@@ -115,6 +132,12 @@ class CacheRecorder:
             self._statics_written = statics
         for name, a in _flatten(f).items():
             w.write_array(f["frame"], name, a)
+        if sim is not None:
+            if self._ckpt is None:
+                from .checkpoint import CheckpointWriter
+
+                self._ckpt = CheckpointWriter()
+            self._ckpt.write(w, f["frame"], sim)
         w.commit(f["frame"])
 
     def _load_statics(self) -> None:
@@ -596,7 +619,7 @@ class _DiskFrames:
         if isinstance(i, slice):
             return [self[k] for k in range(*i.indices(len(self)))]
         f = self._ids[i]
-        return _unflatten(f, {n: self._r.read_array(f, n) for n in self._r.names(f)})
+        return _unflatten(f, {n: self._r.read_array(f, n) for n in self._r.names(f) if not n.startswith("ckpt/")})
 
     def __iter__(self):
         for k in range(len(self)):

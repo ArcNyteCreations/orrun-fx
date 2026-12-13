@@ -8,7 +8,7 @@
     python crash_worker.py sim <autosave path> <ready file>
         simulates with autosave on, forever
     python crash_worker.py record <autosave path> <ready file>
-        simulates with autosave on, recording every frame to <autosave>.orc, logging each recorded frame
+        simulates with autosave on, recording every frame (and a checkpoint) to <autosave>.orc, logging each recorded frame
 """
 
 from __future__ import annotations
@@ -60,6 +60,9 @@ def main() -> None:
         while True:
             e.step(1)
     elif mode == "record":
+        import orrunfx.core.commands as C
+
+        C.CHECKPOINT_SECONDS = 0.0  # a checkpoint with every frame, to be killed mid-write
         e = Engine()
         e.new_scene("heavy_splash", spacing=0.1, device="cpu")
         e.enable_autosave(path)

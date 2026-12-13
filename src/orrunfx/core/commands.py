@@ -64,6 +64,7 @@ from . import nodegraph as G
 from . import params as P
 from . import progress
 from . import validate as V
+from . import checkpoint as sim_checkpoint
 from .cache import CacheRecorder
 from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
@@ -99,6 +100,7 @@ UNDO_LIMIT = 200
 
 MAX_SCENE_BYTES = 64 * 1024 * 1024
 AUTOSAVE_SIM_SECONDS = 5.0
+CHECKPOINT_SECONDS = 30.0  # while recording to a file: save the whole sim state at most this often (core/checkpoint.py)
 
 
 class CommandError(ValueError):
@@ -273,6 +275,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self.sim: Simulation | None = None
         self.recorder: CacheRecorder | None = None
         self._resume_recording = False
+        self._checkpointed_at = time.monotonic()
+        self.resumed_from: int | None = None  # the checkpoint frame a recovered sim carried on from
         self._undo: list[tuple[str, bytes]] = []  # (label, frozen scene before the change)
         self._redo: list[tuple[str, bytes]] = []
         self._before: bytes | None = None  # frozen scene at the start of the running command
@@ -1764,7 +1768,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
                 raise CommandError(f"the {' and '.join(bad)} simulation became unstable (NaN) at frame {frame}; "
                                    "check for overlapping objects or extreme settings")
             if self.recorder:
-                self.recorder.record(sim)
+                ckpt = (self.recorder.path is not None and time.monotonic() - self._checkpointed_at > CHECKPOINT_SECONDS
+                        and not sim_checkpoint.supports(sim))
+                self.recorder.record(sim, checkpoint=ckpt)
+                if ckpt:
+                    self._checkpointed_at = time.monotonic()
             progress.report(_ + 1, frames, f"frame {sim.frame}")
             if self.autosave_path is not None and time.monotonic() - self._autosaved_at > AUTOSAVE_SIM_SECONDS:
                 self._write_autosave()
@@ -1860,6 +1868,21 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         engine.enable_autosave(p)
         return engine
 
+    def _resume_from_checkpoint(self) -> bool:
+        try:
+            last = self.recorder.last_checkpoint()
+            if last is None:
+                return False
+            frame, arrays, scalars = last
+            sim_checkpoint.resume(self.sim, arrays, scalars)
+        except (sim_checkpoint.CheckpointError, OSError, ValueError, KeyError):
+            # a checkpoint from another scene or version: start the sim over (the recorded frames stay)
+            self._invalidate()
+            self.sim = Simulation(self.scene)
+            return False
+        self.resumed_from = frame
+        return True
+
     def _after_change(self) -> None:
         if self.autosave_path is not None:
             self._write_autosave()
@@ -1901,10 +1924,14 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
             except (ValueError, TypeError, NotImplementedError) as e:  # solver refused this scene
                 raise CommandError(f"cannot build the simulation: {e}") from None
             if self.recorder:
-                if not self._resume_recording:  # a recovered cache keeps its frames until the sim restarts
+                resumed = False
+                if self._resume_recording:  # a recovered cache keeps its frames; carry on from its last checkpoint
+                    resumed = self._resume_from_checkpoint()
+                else:
                     self.recorder.clear()
                 self._resume_recording = False
-                self.recorder.record(self.sim)
+                if not resumed:
+                    self.recorder.record(self.sim)
         return self.sim
 
 
