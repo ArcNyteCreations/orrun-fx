@@ -128,4 +128,4 @@ def test_splat_peeling_cuts_coverage_noise():
     assert np.mean(errs) < 0.8 * np.mean(plain)
     r.reset()
     conv = r.render(128, seed=5)
-    assert abs(float(conv.mean()) / float(ref.mean()) - 1) < 0.12  # the cache's own bias (N3c: -8% here)
+    assert abs(float(conv.mean()) / float(ref.mean()) - 1) < 0.03  # was -8% before surfel updates started above
