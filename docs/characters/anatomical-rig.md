@@ -530,6 +530,25 @@ Pose panel (selection sets, mirror pose, reset, IK/FK switch), and the muscle ac
 (colours muscles by activation). AI can drive it through `char_rig_*` commands, but every action has a
 button: the UI stands alone.
 
+**A6 part 1 (built): `rig.control`.** IK in degree-of-freedom space for any skeleton: a `Goal`
+puts a joint's point at a target or aims a joint's axis at one; `solve` moves the joints above
+each goal (`chain`) by damped least squares (finite-difference Jacobian, one batched forward
+kinematics per step) and takes only steps the anatomy allows: the longest of 1, 1/2, ... 1/256 of
+the step that passes `JointLimits.allowed`, or the nearest allowed pose to the full or half step
+(sliding along a limit). When it stalls short of the target it restarts from up to four other
+poses and keeps the best. `two_bone` (arm, leg, with a light pole goal on the elbow or knee),
+`spline` (spine, neck, tail, tentacle along a curve), `look_at`. `reach` gives each joint its
+margin, a colour (steel grey with room, amber from margin 0.35, red at the limit) and the cause in
+plain words ("hamstring long (left) fully stretched", "bone of the lowerarm (left) meets the
+upperarm (left)"). Commands `rig_ik` and `rig_reach` (Engine `char_rig_ik`, `char_rig_reach`)
+work on a package and return the pose both per degree of freedom and as the scene keys' XYZ Euler.
+Rather than a separate FABRIK solver, multi-bone chains use the same solver with one goal per joint.
+
+Measured (biped, 4-core CPU): reachable hand targets from random allowed poses reached within
+0.1 mm from rest, 0 limit violations (gate 1 mm / 0); 20-90 ms per solve (interactive dragging
+warm-starts from the last frame; a Warp version comes with the levers kernel). Next: the Stage UI
+(controls on the body, Pose panel, reach colours on the controls) and keys.
+
 Gate A6:
 
 | Check | Threshold |

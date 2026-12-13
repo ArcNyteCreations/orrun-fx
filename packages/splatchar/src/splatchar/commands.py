@@ -687,3 +687,79 @@ from .create import commands as _create_commands  # noqa: E402,F401  registers c
 from .family import commands as _family_commands  # noqa: E402,F401  registers family traits commands
 from .model import commands as _model_commands  # noqa: E402,F401  registers field modeling commands
 from .paint import commands as _paint_commands  # noqa: E402,F401  registers paint commands
+
+
+# ------------------------------------------------------------------ control rig (A6)
+def _dof_euler(lim, q) -> dict[str, list[float]]:
+    """Per joint that moved: its degrees of freedom as joint-local XYZ Euler degrees (the scene's
+    PoseKey form, rotation = Rz Ry Rx)."""
+    from .rig.limits import _rodrigues
+
+    out: dict[str, list[float]] = {}
+    for j in sorted({int(x) for x in lim._dof_joint}):
+        ks = np.flatnonzero(lim._dof_joint == j)
+        if not np.any(q[ks]):
+            continue
+        R = np.eye(3)
+        for k in ks:
+            R = R @ _rodrigues(lim._dof_axis[k], np.radians([q[k]]))[0]
+        ay = -np.arcsin(np.clip(R[2, 0], -1.0, 1.0))
+        ax = np.arctan2(R[2, 1], R[2, 2])
+        az = np.arctan2(R[1, 0], R[0, 0])
+        out[lim.sk.joints[j]] = [round(float(np.degrees(a)), 4) for a in (ax, ay, az)]
+    return out
+
+
+@command
+def rig_ik(path: str, goals: str, pose: str = "") -> dict:
+    """Solve the control rig: goals as JSON [{"joint", "target": [x, y, z], "offset"?, "aim"?, "weight"?,
+    "chain"?, "pole"?}] (world metres; "aim" points that joint-local direction at the target; "pole" draws the
+    limb's middle joint toward a point), starting from ``pose`` ({joint: {dof: degrees}}). The pose never breaks an
+    anatomical limit; a target out of reach ends at the closest pose the body allows. Returns the pose (per
+    degree of freedom and as XYZ Euler per joint for scene keys), each goal's error in metres, and reach."""
+    from .package import read_character
+    from .rig import control
+    from .rig.limits import JointLimits
+
+    ch = read_character(path)
+    lim = JointLimits(ch)
+    gs: list = []
+    for g in _json(goals, []):
+        if g.get("pole") is not None:
+            gs += control.two_bone(g["joint"], g["target"], pole=g["pole"], offset=g.get("offset", (0, 0, 0)))
+            continue
+        gs.append(
+            control.Goal(
+                g["joint"], tuple(g["target"]), offset=tuple(g.get("offset", (0, 0, 0))),
+                aim=tuple(g["aim"]) if g.get("aim") is not None else None,
+                weight=float(g.get("weight", 1.0)), chain=int(g.get("chain", 2)),
+            )
+        )  # fmt: skip
+    if not gs:
+        raise ValueError("give at least one goal")
+    r = control.solve_controls(lim, gs, lim.vector(_json(pose, {})))
+    return {
+        "pose": lim.as_pose(r.q),
+        "euler": _dof_euler(lim, r.q),
+        "error_m": [round(e, 6) for e in r.error],
+        "allowed": r.allowed,
+        "moved": r.moved,
+        "reach": {j: {"margin": round(v["margin"], 3), "why": v["why"]} for j, v in control.reach(lim, r.q).items()},
+    }
+
+
+@command
+def rig_reach(path: str, pose: str = "") -> dict:
+    """How close each joint is to what the body can do at ``pose`` ({joint: {dof: degrees}}): margin (1 = rest,
+    0 = at the limit), a colour (grey with room, amber, red at the limit) and the nearest limit in plain words."""
+    from .package import read_character
+    from .rig import control
+    from .rig.limits import JointLimits
+
+    ch = read_character(path)
+    lim = JointLimits(ch)
+    out = control.reach(lim, lim.vector(_json(pose, {})))
+    return {
+        j: {"margin": round(v["margin"], 3), "colour": [round(c, 3) for c in v["colour"]], "why": v["why"]}
+        for j, v in out.items()
+    }
