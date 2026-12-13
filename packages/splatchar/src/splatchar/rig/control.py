@@ -334,9 +334,9 @@ def other_side(joint: str) -> str | None:
             return joint[: -len(b)] + a
     for a, b in (("l_", "r_"), ("L_", "R_"), ("Left", "Right"), ("left", "right")):
         if joint.startswith(a):
-            return b + joint[len(a):]
+            return b + joint[len(a) :]
         if joint.startswith(b):
-            return a + joint[len(b):]
+            return a + joint[len(b) :]
     return None
 
 

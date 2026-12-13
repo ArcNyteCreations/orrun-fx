@@ -183,8 +183,10 @@ def test_mirror_is_exact_on_any_symmetric_skeleton(plan):
     assert np.abs(((t[0] - root) @ M.T + root)[other] - t[1]).max() < 1e-9
     # left onto right: a symmetric pose (its flip is itself), the left side and the centre untouched
     s = C.mirror(lim, q, "left")
-    assert np.allclose(C.mirror(lim, s)[[k for k, (j, _) in enumerate(lim.dofs) if C.other_side(j)]],
-                       s[[k for k, (j, _) in enumerate(lim.dofs) if C.other_side(j)]])
+    assert np.allclose(
+        C.mirror(lim, s)[[k for k, (j, _) in enumerate(lim.dofs) if C.other_side(j)]],
+        s[[k for k, (j, _) in enumerate(lim.dofs) if C.other_side(j)]],
+    )
     keep = [k for k, (j, _) in enumerate(lim.dofs) if C.other_side(j) is None or C.is_left(j)]
     assert np.array_equal(s[keep], q[keep])
     with pytest.raises(ValueError):
