@@ -57,6 +57,17 @@ def test_smooth_paths_unit():
     core = np.linalg.norm(pos[:, :2] - [-0.025, 0.0], axis=1) < 0.01  # well inside the brush
     spread = lambda Q: np.var((Q[core, -1] - Q[core, 0])[:, :2], axis=0).sum()
     assert spread(out) < 0.5 * spread(P)
+    # chunked (bounded memory) gives the same result; a negative strength smooths the same as a positive one
+    import orrunfx.hair.smooth as SM
+
+    old, SM.CHUNK = SM.CHUNK, 7
+    try:
+        chunked, _ = smooth_paths(P, pos, nrm, [stroke])
+    finally:
+        SM.CHUNK = old
+    assert np.allclose(chunked, out, atol=1e-12)
+    neg, _ = smooth_paths(P, pos, nrm, [Stroke(stroke.points, 0.02, -1.0, brush="smooth")])
+    assert np.allclose(neg, out, atol=1e-12)
     # a smooth stroke with no strength, or another brush, changes nothing
     same, t0 = smooth_paths(P, pos, nrm, [Stroke(stroke.points, 0.02, 0.0, brush="smooth"),
                                           Stroke(stroke.points, 0.02, 1.0, brush="comb")])

@@ -1841,8 +1841,8 @@ class MainWindow(QMainWindow):
             return
         self.cancel_cook()
         args = {"invert": True} if invert else {}  # Ctrl: shorten, thin back, unclump, comb the other way
-        if smooth:  # Shift: this stroke smooths, whatever the node's brush
-            args["brush"] = "smooth"
+        if smooth:  # Shift: this stroke smooths, whatever the node's brush (smoothing has no inverse)
+            args = {"brush": "smooth"}
         self.send("groom_stroke", node=node, points=points, **args)
 
     def _on_move(self, name: str, offset: list[float]) -> None:
@@ -2729,13 +2729,19 @@ class MainWindow(QMainWindow):
             vp.cloth_drag = vp.cloth_stroke = None
             vp.update()
             return
+        if vp.groom_stroke is not None or vp._groom_adjust is not None:
+            vp.groom_stroke = None  # Esc cancels a groom stroke being drawn or an F / Shift+F adjust
+            if vp._groom_adjust is not None:
+                vp._end_groom_adjust(keep=False)
+            vp.update()
+            return
         if self.start_screen is not None and self.start_screen.isVisible():
             self.start_screen.close_screen()
         elif self.palette.isVisible():
             self.palette.hide()
         elif self.cooking is not None or getattr(self, "_baking", None) is not None:
             self.cancel_cook()
-        elif vp.tool == "groom" and vp.groom_stroke is None:  # Esc puts the brush down: back to Select
+        elif vp.tool == "groom":  # Esc with nothing in progress puts the brush down: back to Select
             self.set_tool("select")
         else:
             self.stop()

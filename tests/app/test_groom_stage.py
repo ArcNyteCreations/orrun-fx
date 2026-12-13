@@ -68,7 +68,13 @@ def test_groom_verb_opens_its_workspace_and_tool(app, stage):
     assert w.workspace == "Groom" and w.stage_open == ["Find", "Lens"]
     assert w.viewport.tool == "groom", "the brush is in hand on entering Groom"
     assert w.shelf.isVisible() and w.shelf.current_tab() == "Groom"
-    w.escape()  # Esc with no stroke puts the brush down
+    w.viewport.groom_stroke = [[0, 0, 0.1]]
+    w.escape()  # Esc while drawing cancels the stroke and keeps the brush
+    assert w.viewport.groom_stroke is None and w.viewport.tool == "groom"
+    w.viewport.start_groom_adjust("radius")
+    w.escape()  # Esc during F cancels the adjust and keeps the brush
+    assert w.viewport._groom_adjust is None and w.viewport.tool == "groom"
+    w.escape()  # Esc with nothing in progress puts the brush down
     assert w.viewport.tool == "select"
     w.set_tool("groom")
     w._stage_verb("Model")  # leaving Groom never leaves the brush stuck on
@@ -88,9 +94,10 @@ def test_shelf_brush_and_shift_smooth(app, stage):
     w.set_groom_brush("part")
     stroke = [[0.0, -0.05, 0.09], [0.0, 0.05, 0.09]]
     w._on_groom(stroke)
-    w._on_groom(stroke, smooth=True)  # Shift: smooth whatever the node's brush
+    w._on_groom(stroke, invert=True, smooth=True)  # Shift: smooth whatever the node's brush (Ctrl ignored)
     wait(app, lambda: not w.busy and w.pending == 0)
-    assert list(w.engine.geometry(node).attribs["prim"]["stroke"]) == ["part", "smooth"]
+    prims = w.engine.geometry(node).attribs["prim"]
+    assert list(prims["stroke"]) == ["part", "smooth"] and prims["strength"][1] > 0
     # the viewport passes Shift through: a stroke begun with Shift held arrives as a smooth stroke
     got = []
     vp = w.viewport
