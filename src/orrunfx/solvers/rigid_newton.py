@@ -381,7 +381,7 @@ class NewtonRigidSolver:
         np.maximum.at(sp, k[m], speed[m])
         return Regions(lo, hi, sp)
 
-    def set_relevance(self, levels) -> None:
+    def set_relevance(self, levels, policy: str = "freeze") -> None:
         """Freeze dormant islands (kinematic, still; velocity kept) and thaw relevant ones. None thaws all."""
         n = self.model.body_count
         if not n:

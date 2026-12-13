@@ -12,6 +12,8 @@ frame), spread evenly through the frame, so it never changes the other solvers' 
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from ..scene.scene import HairObject, Scene
@@ -25,6 +27,8 @@ def _divisor_at_least(n: int, total: int) -> int:
 
 
 class HairSolver:
+    offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
+
     def __init__(self, name: str = "hair"):
         self.name = name
         self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
@@ -58,6 +62,7 @@ class HairSolver:
             self.solvers[h.name] = FibreSolver(got[0], p, body=got[1], device=device)
         self._calls = 0
         self._acc = 0.0
+        self._activity_reset()
 
     def want(self) -> int:
         """Steps per frame the hair asks for (its most demanding object)."""
@@ -75,9 +80,68 @@ class HairSolver:
         if self._calls % self._every(dt):
             return
         h, self._acc = self._acc, 0.0
-        for s in self.solvers.values():
+        for name, s in self.solvers.items():
+            if name in self.frozen:
+                self.frozen_steps += 1
+                if self._policy == "catch_up":
+                    self._missed[name] = self._missed.get(name, 0.0) + h
+                continue
             s.set_air_field(self._field)
             s.step(h)
+
+    # -- activity regions (core/activity.py) ------------------------------------------------------------
+    def _activity_reset(self) -> None:
+        self.frozen: set[str] = set()  # objects dormant off screen: not stepped, state kept
+        self._missed: dict[str, float] = {}  # seconds missed under policy catch_up
+        self._policy = "freeze"
+        self.frozen_steps = 0
+        self.catch_up_steps = 0
+
+    @property
+    def missed(self) -> float:
+        return max(self._missed.values(), default=0.0)
+
+    def regions(self):
+        """One region per hair object: its fibres' box and fastest point."""
+        from ..core.activity import Regions
+
+        if not self.solvers:
+            return Regions.empty()
+        lo, hi, sp = [], [], []
+        for s in self.solvers.values():
+            P = s.points().reshape(-1, 3)
+            lo.append(P.min(0))
+            hi.append(P.max(0))
+            sp.append(float(np.linalg.norm(s.velocities().reshape(-1, 3), axis=1).max(initial=0.0)))
+        return Regions(np.array(lo), np.array(hi), np.array(sp))
+
+    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+        names = list(self.solvers)
+        self.frozen = set() if levels is None else {n for n, lv in zip(names, levels, strict=True) if int(lv) == 0}
+        self._policy = policy
+        if policy != "catch_up":
+            self._missed = {}
+        return False  # never part of a frame graph (graph_safe is False)
+
+    def catch_up(self, budget: float) -> float:
+        """Objects relevant again after catch_up: up to ``budget`` seconds of their missed time, at the step
+        their substeps ask for (between frames). Returns the most time still missed."""
+        for name, t_missed in list(self._missed.items()):
+            if name in self.frozen:
+                continue
+            t = min(t_missed, budget)
+            steps = max(1, math.ceil(t * self.fps * self.want() - 1e-9))
+            s = self.solvers[name]
+            s.set_air_field(self._field)
+            for _ in range(steps):
+                s.step(t / steps)
+            self.catch_up_steps += steps
+            left = t_missed - t
+            if left > 1e-12:
+                self._missed[name] = left
+            else:
+                del self._missed[name]
+        return self.missed
 
     def reset(self) -> None:
         for h in self.objects:
@@ -87,6 +151,7 @@ class HairSolver:
             self.solvers[h.name].cloth = s.cloth
         self._calls = 0
         self._acc = 0.0
+        self._activity_reset()
 
     # -- coupling ----------------------------------------------------------------
     def set_velocity_field(self, source: str, field) -> None:
@@ -181,4 +246,5 @@ class HairSolver:
                          **self._heat_stats(s), **self._wet_stats(s),
                          "tip_offset": np.round(tip.mean(0), 5).tolist(),
                          "max_speed": float(np.linalg.norm(s.velocities(), axis=2).max(initial=0.0))}
-        return {"objects": out}
+        return {"objects": out, "frozen": sorted(self.frozen), "frozen_steps": self.frozen_steps,
+                "catch_up_steps": self.catch_up_steps}

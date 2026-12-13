@@ -168,12 +168,13 @@ class Simulation:
             for _ in range(frames):
                 self.scheduler.step_frame()
 
-    def set_views(self, view_projs, lookahead: float | None = None, always=()) -> bool:
+    def set_views(self, view_projs, lookahead: float | None = None, always=(), policies=None) -> bool:
         """Simulate only where it matters to these views (4x4 view-projection matrices, OpenGL clip space):
         busy regions that are out of view and cannot reach the view within ``lookahead`` seconds freeze until
-        they can (docs/SPARSE_SOLVERS.md). ``always`` names solvers never frozen. An empty list runs
-        everything again. Ignored in repeatable runs; returns whether the views take effect."""
-        return self.activity.set_views(view_projs, lookahead, always)
+        they can (docs/SPARSE_SOLVERS.md). ``always`` names solvers never frozen; ``policies`` picks what a solver's
+        dormant regions do instead of freezing (``{"gas": "proxy", "fluid": "catch_up"}``, core/activity.py). An
+        empty list runs everything again. Ignored in repeatable runs; returns whether the views take effect."""
+        return self.activity.set_views(view_projs, lookahead, always, policies)
 
     def close(self) -> None:
         """Release solver resources held outside Python (e.g. a ZOZO solver process)."""

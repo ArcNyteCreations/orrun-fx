@@ -196,6 +196,7 @@ class CharacterSolver:
     name = "character"
     substeps = 0  # time-driven: advance_to
     frame_end = True  # also advanced at each frame's end, so a cached frame holds that frame's skin
+    offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
 
     def __init__(self):
         self.runs: list[_Run] = []
@@ -204,6 +205,7 @@ class CharacterSolver:
         self.mesh: wp.Mesh | None = None
         self._boxes: dict[str, BoxColliders] = {}
         self._out: dict[str, ForceBatch] = {}
+        self._activity_reset()
 
     def build(self, scene: Scene, device: str) -> None:
         from splatchar.flesh.solver import FleshSettings, FleshSolver
@@ -301,8 +303,11 @@ class CharacterSolver:
     def advance_to(self, t: float) -> None:
         """Run flesh frames until each character has reached time ``t`` (whole frames, at the scene's fps)."""
         target = math.floor(t * self.fps + FPS_TOLERANCE)
+        self._target = target
         moved = False
         for run in self.runs:
+            if run.obj.name in self.frozen or run.obj.name in self._behind:
+                continue  # dormant off screen, or catching up between frames (catch_up)
             while run.frame < target:
                 run.frame += 1
                 self._pose(run, run.frame / self.fps)
@@ -314,7 +319,79 @@ class CharacterSolver:
     def step(self, dt: float) -> None:  # pragma: no cover - time-driven, never stepped by substeps
         raise RuntimeError("the character solver is driven by advance_to")
 
+    # -- activity regions (core/activity.py) ------------------------------------------------------------
+    def _activity_reset(self) -> None:
+        self.frozen: set[str] = set()  # characters dormant off screen: their flesh is not run, its frame waits
+        self._behind: set[str] = set()  # relevant again under catch_up, still running the frames they missed
+        self._policy = "freeze"
+        self._target = 0
+        self.frozen_frames = 0
+        self.catch_up_frames = 0
+
+    @property
+    def missed(self) -> float:
+        late = [self._target - r.frame for r in self.runs if r.obj.name in self._behind]
+        return max(late, default=0) / self.fps
+
+    def regions(self):
+        """One region per character: its skin's box and fastest skin point."""
+        from ..core.activity import Regions
+
+        if not self.runs:
+            return Regions.empty()
+        lo, hi, sp = [], [], []
+        for r in self.runs:
+            p = r.flesh.points() + r.offset
+            lo.append(p.min(0))
+            hi.append(p.max(0))
+            sp.append(float(np.linalg.norm(r.flesh.v.numpy(), axis=1).max(initial=0.0)))
+        return Regions(np.array(lo), np.array(hi), np.array(sp))
+
+    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+        """Dormant characters stop running their flesh. Relevant again, they either jump to the pose of now and
+        settle in one frame (freeze: nobody saw the jump, a look-ahead before it is in view) or run the frames
+        they missed, a few per frame (catch_up)."""
+        names = [r.obj.name for r in self.runs]
+        frozen = set() if levels is None else {n for n, lv in zip(names, levels, strict=True) if int(lv) == 0}
+        thawed = self.frozen - frozen
+        self.frozen, self._policy = frozen, policy
+        self.frozen_frames += len(frozen)
+        if policy == "catch_up":
+            self._behind |= thawed
+            return False
+        self._behind.clear()
+        moved = False
+        for run in self.runs:
+            if run.obj.name in thawed and run.frame < self._target:
+                run.frame = self._target
+                self._pose(run, run.frame / self.fps)
+                run.flesh.step_frame()
+                moved = True
+        if moved:
+            self._refit()
+        return False  # time-driven: never in a frame graph
+
+    def catch_up(self, budget: float) -> float:
+        """Run up to ``budget`` seconds of missed frames for characters relevant again (catch_up)."""
+        most = max(1, round(budget * self.fps))
+        moved = False
+        for run in self.runs:
+            if run.obj.name not in self._behind or run.obj.name in self.frozen:
+                continue
+            for _ in range(min(most, self._target - run.frame)):
+                run.frame += 1
+                self._pose(run, run.frame / self.fps)
+                run.flesh.step_frame()
+                self.catch_up_frames += 1
+                moved = True
+            if run.frame >= self._target:
+                self._behind.discard(run.obj.name)
+        if moved:
+            self._refit()
+        return self.missed
+
     def reset(self) -> None:
+        self._activity_reset()
         for run in self.runs:
             run.flesh.reset()
             run.frame = 0
@@ -395,7 +472,7 @@ class CharacterSolver:
                                "particles": s["particles"], "triangles": tris,
                                "surfels": len(r.ch.splats) if r.ch.splats is not None else 0,
                                "max_slide_m": s["max_slide_m"], "kinetic_energy": s["kinetic_energy"]}  # fmt: skip
-        return {"characters": out}
+        return {"characters": out, "frozen": sorted(self.frozen), "catching_up": sorted(self._behind)}
 
 
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
