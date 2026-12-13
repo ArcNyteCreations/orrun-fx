@@ -56,18 +56,33 @@ class OrbitCamera:
         self.distance = 2.5
         self.fov = math.radians(40.0)
 
+    def _key(self) -> tuple:
+        return (self.yaw, self.pitch, self.distance, *np.asarray(self.target, float).tolist())
+
     def eye(self) -> np.ndarray:
+        key = self._key()
+        memo = self.__dict__.get("_eye")
+        if memo is not None and memo[0] == key:
+            return memo[1].copy()
         cp = math.cos(self.pitch)
         # view direction: positive pitch looks down at the scene from above
         d = np.array([cp * math.cos(self.yaw), cp * math.sin(self.yaw), -math.sin(self.pitch)])
-        return self.target - d * self.distance
+        e = self.target - d * self.distance
+        self._eye = (key, e.copy())
+        return e
 
     def basis(self):
+        # kept until the camera moves: drawing asks for it once per handle shape (hundreds on a posed body)
+        key = self._key()
+        memo = self.__dict__.get("_basis")
+        if memo is not None and memo[0] == key:
+            return tuple(v.copy() for v in memo[1])
         f = self.target - self.eye()
         f /= np.linalg.norm(f)
         r = np.cross(f, [0.0, 0.0, 1.0])
         r /= np.linalg.norm(r)
         u = np.cross(r, f)
+        self._basis = (key, (f.copy(), r.copy(), u.copy()))
         return f, r, u
 
     def project(self, p: np.ndarray, w: int, h: int):

@@ -145,3 +145,61 @@ def test_a_damaged_pose_library_is_never_wiped(engine, package):
         e.char_rig_save_pose("hero", "new", 1.0)  # ...but a save refuses to overwrite it
     assert path.read_text(encoding="utf-8") == good[: len(good) // 2]
     path.unlink()
+
+
+def _twisty(e):
+    """Two allowed keys whose plain Euler in-betweens leave the body's limits (found by a seeded search)."""
+    from splatchar.rig import control
+
+    from orrunfx.solvers.character import rig_limits
+
+    lim = rig_limits(e.get_object("hero")["package"])
+    rng = np.random.default_rng(1)
+    Q = lim.project(rng.normal(0.0, 50.0, (60, lim.D)))
+    for i in range(0, len(Q), 2):
+        ea, eb = control.euler_of(lim, Q[i]), control.euler_of(lim, Q[i + 1])
+        mid = {j: 0.5 * (np.asarray(ea.get(j, (0, 0, 0))) + np.asarray(eb.get(j, (0, 0, 0)))) for j in set(ea) | set(eb)}
+        if not lim.allowed(control.dofs_of(lim, mid)):
+            return lim, Q[i], Q[i + 1]
+    pytest.skip("no Euler in-between left the limits")
+
+
+def test_in_betweens_stay_inside_the_limits(engine):
+    """Format 3: in-betweens blend the joints' degrees of freedom and come back inside the body's limits
+    (old Euler blending left them on a third of random key pairs); keyed frames are the keys themselves."""
+    from orrunfx.solvers.character import pose_at
+
+    e = engine
+    lim, qa, qb = _twisty(e)
+    e.char_rig_key("hero", 0.5, lim.as_pose(qa))
+    e.char_rig_key("hero", 1.0, lim.as_pose(qb))
+    c = e.scene.find("hero")
+    assert c.blend == "limits"
+    for t in np.linspace(0.5, 1.0, 11):
+        q = lim.vector(e.char_rig_pose("hero", float(t))["pose"])
+        assert lim.allowed(q), t
+    assert np.allclose(lim.vector(e.char_rig_pose("hero", 1.0)["pose"]), qb, atol=1e-4)
+    # the same keys blended the old way leave the limits somewhere along the way
+    e.set_param("hero", "blend", "euler")
+    from splatchar.rig import control
+
+    c = e.scene.find("hero")
+    assert any(not lim.allowed(control.dofs_of(lim, {j: list(v) for j, v in pose_at(c, float(t)).items()}))
+               for t in np.linspace(0.5, 1.0, 11))
+
+
+def test_older_scenes_keep_euler_blending(engine, tmp_path):
+    """A format 2 scene loads with blend "euler", so it plays as it was saved; new characters get "limits"."""
+    import json
+    from pathlib import Path
+
+    old = Path(__file__).parent.parent / "data" / "scenes" / "format2-character-euler-blend.orrun"
+    e = Engine()
+    e.load_scene(str(old))
+    assert e.scene.find("hero").blend == "euler"
+    assert engine.scene.find("hero").blend == "limits"
+    with pytest.raises((CommandError, ValueError)):
+        engine.set_param("hero", "blend", "slerp")
+    p = tmp_path / "s.orrun"
+    e.save_scene(str(p))
+    assert json.loads(p.read_text())["characters"][0]["blend"] == "euler"

@@ -82,9 +82,9 @@ def _moving(lim, goals: list[Goal]) -> np.ndarray:
     return np.array(sorted(dofs), np.int64)
 
 
-def _points(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
+def _points(lim, Q: np.ndarray, goals: list[Goal], W=None) -> np.ndarray:
     """(N, G, 3) the goals' points (for an aim, the point 1 m along the aim from the joint)."""
-    R, t = lim.world(Q)
+    R, t = lim.world(Q) if W is None else W
     out = []
     for g in goals:
         j = lim.sk.index(g.joint)
@@ -95,9 +95,9 @@ def _points(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
     return np.stack(out, 1)
 
 
-def _targets(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
+def _targets(lim, Q: np.ndarray, goals: list[Goal], W=None) -> np.ndarray:
     """(N, G, 3) where each goal's point should be."""
-    _, t = lim.world(Q)
+    _, t = lim.world(Q) if W is None else W
     out = []
     for g in goals:
         tgt = np.broadcast_to(np.asarray(g.target, np.float64), (len(Q), 3))
@@ -111,7 +111,19 @@ def _targets(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
 
 def _error(lim, Q, goals) -> np.ndarray:
     """(N, G) distance of each goal's point from where it should be."""
-    return np.linalg.norm(_points(lim, Q, goals) - _targets(lim, Q, goals), axis=2)
+    W = _world(lim, Q, goals)  # one forward kinematics for both
+    return np.linalg.norm(_points(lim, Q, goals, W) - _targets(lim, Q, goals, W), axis=2)
+
+
+def _world(lim, Q: np.ndarray, goals: list[Goal]):
+    """Forward kinematics of just the goals' chains (the root down to each goal's joint)."""
+    return lim.world(Q, joints=[lim.sk.index(g.joint) for g in goals])
+
+
+def _free_columns(lim, free: np.ndarray):
+    """The limit columns the free degrees of freedom can change (a structure only changes when a joint it
+    spans turns); None with nothing free."""
+    return lim.columns_of({int(j) for j in lim._dof_joint[free]}) if len(free) else None
 
 
 def solve(lim, goals: list[Goal], q0=None, iters: int = ITERS, tol: float = TOL, starts: int = SEEDS) -> Result:
@@ -143,6 +155,7 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
     if not lim.allowed(q):
         q = np.asarray(lim.project(q), np.float64).reshape(-1)
     free = _moving(lim, goals)
+    cols = _free_columns(lim, free)  # q is allowed: a step that turns only free dofs can break only these
     w = np.repeat(np.sqrt([g.weight for g in goals]), 3)
     h = 0.05  # degrees, for the finite-difference Jacobian
     it = 0
@@ -153,7 +166,8 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
         idx = np.arange(len(free))
         Q[1 + 2 * idx, free] += h
         Q[2 + 2 * idx, free] -= h
-        P = _points(lim, Q, goals) - _targets(lim, Q, goals)  # (N, G, 3) error vectors
+        W = _world(lim, Q, goals)
+        P = _points(lim, Q, goals, W) - _targets(lim, Q, goals, W)  # (N, G, 3) error vectors
         e = -P[0].reshape(-1)
         if np.linalg.norm(P[0], axis=1).max() < tol or not len(free):
             break
@@ -169,9 +183,21 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
         C[:, free] += fr[:, None] * dq[None]
         C[:, free] = np.clip(C[:, free], lim.range_lo[free], lim.range_hi[free])
         # and, sliding along a limit, the nearest allowed poses to the full and half steps
-        P2 = np.asarray(lim.project(C[:2]), np.float64).reshape(2, -1)
-        C = np.concatenate([C, P2])
-        ok = np.asarray(lim.allowed(C)).reshape(-1)
+        if cols is None:
+            P2 = np.asarray(lim.project(C[:2]), np.float64).reshape(2, -1)
+            C = np.concatenate([C, P2])
+            ok = np.asarray(lim.allowed(C)).reshape(-1)
+        else:
+            ok_c = (lim.values(C, cols) <= 1.0 + 1e-6).all(1)
+            # an allowed step projects onto itself; projected poses may turn other joints too, so they are
+            # checked whole
+            P2, ok_p = C[:2].copy(), ok_c[:2].copy()
+            out = ~ok_c[:2]
+            if out.any():
+                P2[out] = np.asarray(lim.project(C[:2][out]), np.float64).reshape(int(out.sum()), -1)
+                ok_p[out] = np.asarray(lim.allowed(P2[out])).reshape(-1)
+            C = np.concatenate([C, P2])
+            ok = np.concatenate([ok_c, ok_p])
         if not ok.any():
             break
         cand = C[ok]

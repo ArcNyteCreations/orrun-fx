@@ -19,6 +19,7 @@ through :func:`character_frames` (ZOZO: the whole shot, deforming; VBD: a charac
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -34,24 +35,105 @@ def _smooth(t: float) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
-def pose_at(c: Character, t: float) -> dict[str, np.ndarray]:
-    """The character's pose at time ``t``: ``{joint: [x, y, z] degrees}`` blended smoothly between keys."""
+def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
+    """The character's pose at time ``t``: ``{joint: [x, y, z] degrees}`` blended smoothly between keys.
+
+    ``blend == "limits"`` (scene format 3 on) blends the joints' own degrees of freedom and brings an
+    in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
+    the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
+    Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
+    when the caller has them."""
     if not c.keys:
         return {}
     keys = c.keys
     if t <= keys[0].time:
-        return {j: np.asarray(v, float) for j, v in keys[0].pose.items()}
+        return _blend(c, keys[0], keys[0], 0.0, lim)
     if t >= keys[-1].time:
-        return {j: np.asarray(v, float) for j, v in keys[-1].pose.items()}
+        return _blend(c, keys[-1], keys[-1], 0.0, lim)
     i = next(i for i in range(1, len(keys)) if keys[i].time >= t)
     a, b = keys[i - 1], keys[i]
     w = _smooth((t - a.time) / (b.time - a.time))
+    return _blend(c, a, b, w, lim)
+
+
+def _blend(c: Character, a, b, w: float, lim) -> dict[str, np.ndarray]:
     out = {}
     for j in set(a.pose) | set(b.pose):
         va = np.asarray(a.pose.get(j, (0.0, 0.0, 0.0)), float)
         vb = np.asarray(b.pose.get(j, (0.0, 0.0, 0.0)), float)
         out[j] = (1.0 - w) * va + w * vb
-    return out
+    if getattr(c, "blend", "euler") != "limits":
+        return out
+    if lim is None:
+        lim = rig_limits(c.package)
+        if lim is None:  # no package to read limits from: Euler blend
+            return out
+    limited = _limited_blend(lim, a, b, w)
+    # joints the rig turns come from the limited blend; one at rest is listed only if a key names it
+    return {**out, **{j: v for j, v in limited.items() if j in out or v.any()}}
+
+
+def _limited_blend(lim, a, b, w: float) -> dict[str, np.ndarray]:
+    """Euler of every joint with degrees of freedom: the keys blended in DOF space, projected into limits.
+    Keyed frames go the same way, so a key the rig cannot make exactly (or past a limit) does not pop."""
+    from splatchar.rig import control
+
+    qa = _key_dofs(lim, a)
+    q = qa if w <= 0.0 else (1.0 - w) * qa + w * _key_dofs(lim, b)
+    if not lim.allowed(q):
+        q = lim.project(q)
+    e = control.euler_of(lim, q)
+    zero = np.zeros(3)
+    return {name: np.asarray(e[name], float) if name in e else zero.copy() for name in _dof_joint_names(lim)}
+
+
+def _key_dofs(lim, key) -> np.ndarray:
+    """A key's degree-of-freedom vector, kept on the limits object per key content (keys are re-read often)."""
+    from splatchar.rig import control
+
+    memo = lim.__dict__.setdefault("_orrun_key_dofs", {})
+    sig = tuple(sorted((j, tuple(float(x) for x in v)) for j, v in key.pose.items()))
+    q = memo.get(sig)
+    if q is None:
+        if len(memo) > 512:
+            memo.clear()
+        q = memo[sig] = control.dofs_of(lim, {j: list(v) for j, v in key.pose.items()})
+    return q
+
+
+def _dof_joint_names(lim) -> list[str]:
+    names = lim.__dict__.get("_orrun_dof_names")
+    if names is None:
+        names = lim._orrun_dof_names = [lim.sk.joints[j] for j in sorted({int(x) for x in lim._dof_joint})]
+    return names
+
+
+def rig_limits(package: str):
+    """The joint limits of a character package (built once per package file version and kept: a full human
+    takes seconds). None when the package cannot be read."""
+    import os
+
+    path = os.path.abspath(package)
+    try:
+        key = (path, os.path.getmtime(path))
+    except OSError:
+        return None
+    with _LIMITS_LOCK:  # the sim thread and the UI ask for it; build each once
+        lim = _LIMITS.pop(key, None)
+        if lim is None:
+            from splatchar.package import read_character
+            from splatchar.rig.limits import JointLimits
+
+            lim = JointLimits(read_character(path))
+        _LIMITS[key] = lim  # most recently used last
+        while len(_LIMITS) > LIMITS_KEPT:
+            _LIMITS.pop(next(iter(_LIMITS)))
+    return lim
+
+
+LIMITS_KEPT = 32  # packages whose limits stay built (a crowd of different bodies)
+_LIMITS_LOCK = threading.RLock()
+_LIMITS: dict = {}
 
 
 def load_character(c: Character):

@@ -25,6 +25,7 @@ Every `.orrun` file starts with its format:
 | 0 | Files before versions (up to Dec 2026) |
 | 1 | `format` header; every node stores its type `version` |
 | 2 | `settings.sleep` (still parts sleep, [SPARSE_SOLVERS.md](SPARSE_SOLVERS.md)); older files load with it off |
+| 3 | `characters[].blend`: in-betweens blend the joints' degrees of freedom and stay inside the body's limits (`"limits"`); older files load with `"euler"` (each Euler angle on its own, as they played) |
 
 ## Node versions
 

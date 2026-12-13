@@ -122,8 +122,8 @@ class CharacterCommands:
 
         obj = self._rig_character(name)
         c = self._find(name)
-        euler = {j: [float(x) for x in v] for j, v in pose_at(c, float(time)).items()}
         lim = _rig_limits(obj["package"])
+        euler = {j: [float(x) for x in v] for j, v in pose_at(c, float(time), lim).items()}
         q = control.dofs_of(lim, euler)
         keyed = any(abs(k.time - float(time)) < 1e-6 for k in c.keys)
         return {"name": name, "time": float(time), "keyed": keyed, "pose": lim.as_pose(q), "euler": euler}
@@ -327,13 +327,15 @@ def _write_library(package: str, lib: dict) -> None:
     os.replace(tmp, p)
 
 
-@functools.lru_cache(maxsize=4)
 def _rig_limits(package: str):
-    """The joint limits of a character package (built once per package and kept: a full human takes seconds)."""
-    from splatchar.package import read_character
-    from splatchar.rig.limits import JointLimits
+    """The joint limits of a character package (built once per package file version and kept)."""
+    from ..core.commands import CommandError
+    from ..solvers.character import rig_limits
 
-    return JointLimits(read_character(package))
+    lim = rig_limits(package)
+    if lim is None:
+        raise CommandError(f"no character package at {package!r}")
+    return lim
 
 
 for _name, _fn in _SPLAT.items():
