@@ -143,8 +143,10 @@ class BandStore:
     @staticmethod
     def load(path) -> BandStore:
         with np.load(Path(path)) as z:
-            return BandStore(float(z["cell"]), {tuple(int(v) for v in k): t.astype(np.float32)
-                                                 for k, t in zip(z["keys"], z["tiles"], strict=True)})
+            return BandStore(
+                float(z["cell"]),
+                {tuple(int(v) for v in k): t.astype(np.float32) for k, t in zip(z["keys"], z["tiles"], strict=True)},
+            )
 
 
 def get(sid: str) -> BandStore:
