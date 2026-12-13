@@ -125,3 +125,64 @@ def test_the_melt_node_plays_the_torch_over_the_shot():
         e.field_torch("melt", [0, 0, 0.3], [0, 0, 0])
     with pytest.raises(CommandError, match="not a Field Melt node"):
         e.field_torch("bar", [0, 0, 0.3], [0, 0, -1])
+
+
+# -- erosion -----------------------------------------------------------------------------------------------------
+SANDSTONE = structural("sandstone")
+
+
+def cliff():
+    return FieldModel.build("cliff", {"kind": "box", "size": [0.4, 0.3, 0.4]})  # top face at z = 0.2
+
+
+def test_a_sweeping_water_jet_wears_a_groove_that_follows_it():
+    """The gate: a jet swept diagonally across sandstone cuts a groove along its path (deepest under the
+    nozzle's line at each point, nothing beyond the ends), the grains weigh what the stone lost, and the band
+    stays far under 300 MB at 2 mm cells."""
+    jets = M.parse_jets(json.dumps([{"at": [-0.1, -0.05, 0.6], "at_end": [0.1, 0.05, 0.6], "direction": [0, 0, -1],
+                                     "speed": 40.0, "radius": 0.006, "start": 0.0, "end": 10.0}]))
+    store, grains, masses, _ = M.erode_at(cliff(), jets, SANDSTONE, 24 * 10, 24, 0.002)
+    assert store.nbytes() < 300e6 and len(store.tiles) < 400
+    f = M.banded(cliff(), store.register(), 0.0)
+    r = f.recipe()
+
+    def depth(x, y):
+        col = np.stack([np.full(400, x), np.full(400, y), np.linspace(0.16, 0.2, 400)], 1)
+        inside = col[r.distance(col) < 0, 2]
+        return 0.2 - inside.max()
+
+    for x in (-0.06, 0.0, 0.06):
+        on_path = 0.5 * x  # the nozzle's line: y = x / 2
+        ys = np.linspace(on_path - 0.02, on_path + 0.02, 21)
+        prof = [depth(x, y) for y in ys]
+        assert max(prof) > 0.002  # a groove at least 2 mm deep
+        assert abs(ys[int(np.argmax(prof))] - on_path) <= 0.004  # centred on the path
+    assert depth(-0.15, -0.075) < 0.0005 and depth(0.15, 0.075) < 0.0005  # nothing past the ends
+    lo, hi = np.array([-0.15, -0.1, 0.15]), np.array([0.15, 0.1, 0.205])
+    lost = (solid_volume(cliff(), lo, hi) - solid_volume(f, lo, hi)) * SANDSTONE.density
+    assert masses.sum() == pytest.approx(lost, rel=0.05)
+    assert len(grains) == len(masses) > 10
+
+
+def test_granite_barely_wears_and_steel_does_not():
+    jet = M.WaterJet((0.0, 0.0, 0.6), (0, 0, -1), 0.0, 0.006, 40.0)
+    soft = M.erode(cliff(), jet, SANDSTONE, 2.0, 0.002).melted_mass
+    hard = M.erode(cliff(), jet, structural("stone"), 2.0, 0.002).melted_mass
+    assert soft > 20 * hard
+    with pytest.raises(FieldError, match="does not wear"):
+        M.erode(cliff(), jet, STEEL, 1.0, 0.002)
+
+
+def test_the_erode_node_and_field_jet_command():
+    e = Engine()
+    e.create_node("field_box", "rock", {"size": [0.4, 0.3, 0.4]})
+    e.create_node("field_erode", "wear", {})
+    e.connect("rock", "field", "wear", "field")
+    e.field_jet("wear", [-0.05, 0, 0.6], [0, 0, -1], speed=40.0, radius=0.006, start=0.0, end=2.0,
+                at_end=[0.05, 0, 0.6])
+    f = e.field("wear", 48)
+    assert f.recipe().nodes[f.root]["kind"] == "band"
+    with pytest.raises(CommandError, match="needs an end"):
+        e.field_jet("wear", [0, 0, 0.6], [0, 0, -1], at_end=[0.1, 0, 0.6])
+    with pytest.raises(CommandError, match="not a Field Erode node"):
+        e.field_jet("rock", [0, 0, 0.6], [0, 0, -1])

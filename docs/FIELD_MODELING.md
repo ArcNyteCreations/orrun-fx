@@ -162,8 +162,18 @@ torches (at, direction, power, radius, start, end), runs them one frame at a tim
 playing does) and outputs the banded field plus a drops point cloud (mass, birth, temperature); commands
 `field_torch` and `field_melt_report`. Measured (tests/core/test_field_melt.py): melted mass = energy / energy
 per kg within 0.3%; solid lost (1 mm grid count) = liquid made within 0.6%; a 1 m bar at 2 mm cells under a
-minute of torch keeps a band of a few hundred KB. Still to come: drops into the fluid solver, gas-solver heat
-as a source, erosion by water and acid, the band on the GPU trace (it shows the mesh for now).
+minute of torch keeps a band of a few hundred KB.
+
+**FS2 erosion.** The same band, driven by a water jet's stagnation pressure: wear speed = erodibility x
+(pressure - critical pressure), new on the structural materials (sandstone added; brick, concrete, stone; a look
+calibration: a 20 m/s jet cuts sandstone at about a millimetre a second, granite fifty times slower). The
+**Field Erode** node holds jets (at, direction, speed, radius, start, end, and at_end to sweep the nozzle) and
+outputs the worn field plus sediment grains of the same mass; command `field_jet`. Only vertices within reach of
+the deepest front so far are touched, so a deep pit keeps a thin band. Measured: a jet swept diagonally across
+sandstone cuts a groove centred on its path (within 4 mm) and nothing past its ends; grains weigh what the stone
+lost (within 5% on a 1 mm count); sandstone wears over 20 times faster than granite. Still to come: drops into
+the fluid solver (it needs a particle emitter), gas-solver heat as a source, acid, the band on the GPU trace (it
+shows the mesh for now).
 
 **F4 (built so far, in Solid shading):**
 - **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field

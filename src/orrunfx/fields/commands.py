@@ -14,7 +14,7 @@ FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "fie
                   "field_damage_remove", "field_damage_from_sim",
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
                   "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
-                  "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report")  # fmt: skip
+                  "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report", "field_jet")  # fmt: skip
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -216,6 +216,38 @@ class FieldCommands:
         heat = [*heat, h]
         self.set_node_param(node, "heat", json.dumps(heat))
         return {"node": node, "index": len(heat) - 1, "sources": len(heat)}
+
+    def field_jet(self, node: str, at: list, direction: list, speed: float = 20.0, radius: float = 0.006,
+                  start: float = 0.0, end: float | None = None, at_end: list | None = None) -> dict:
+        """Aim a water jet at a part on a Field Erode node: ``speed`` m/s from a nozzle at ``at`` along
+        ``direction``, a spot of ``radius`` (m), from ``start`` to ``end`` seconds; with ``at_end`` the nozzle
+        sweeps in a line from at to at_end over that time and cuts a groove that follows it. One undo step."""
+        import json
+
+        from . import melt as M
+        from .model import FieldError
+
+        g = self.scene.graph or {"nodes": {}}
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        if g["nodes"][node]["type"] != "field_erode":
+            raise _err(f"{node!r} is not a Field Erode node; add one after the part (create_node field_erode) "
+                       "and wire the part's field into it")
+        jets = json.loads(g["nodes"][node]["params"].get("jets", "[]") or "[]")
+        j = {"at": at, "direction": direction, "speed": speed, "radius": radius, "start": start}
+        if end is not None:
+            j["end"] = end
+        if at_end is not None:
+            if end is None:
+                raise _err("a sweeping jet (at_end) needs an end time")
+            j["at_end"] = at_end
+        try:
+            M.parse_jets(json.dumps([j]))
+        except (FieldError, TypeError) as e:
+            raise _err(str(e)) from None
+        jets = [*jets, j]
+        self.set_node_param(node, "jets", json.dumps(jets))
+        return {"node": node, "index": len(jets) - 1, "jets": len(jets)}
 
     def field_melt_report(self, node: str, frame: float = 0.0) -> dict:
         """How much a Field Melt node has melted by ``frame``: liquid mass (kg), drops, band tiles and memory."""

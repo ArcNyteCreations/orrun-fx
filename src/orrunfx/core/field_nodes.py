@@ -610,9 +610,45 @@ def _melt(ctx, inputs, p):
     g.set_attrib("point", "temperature", np.full(len(drops), mat.melting_point))
     if not store.tiles:
         return {"field": f, "drops": g}
-    reach = float(max((np.abs(t).max() for t in store.tiles.values()), default=0.0))
-    return {"field": f.cached(("melt", store.register()), lambda: M.banded(f, store.register(), reach, ctx.node_id)),
-            "drops": g}
+    sid = store.register()
+    reach = float(max(np.abs(t).max() for t in store.tiles.values()))
+    return {"field": f.cached(("melt", sid), lambda: M.banded(f, sid, reach, ctx.node_id)), "drops": g}
+
+
+@node("field_erode", "Field Erode", "field", "field", inputs=[FIELD_IN],
+      outputs=[FIELD_OUT, Socket("grains", "geometry")],
+      params={"jets": ParamSpec("Jets", text=True, max_len=1_000_000,
+                                help="Water jets (JSON list): at, direction, speed (m/s), radius (m), start / end "
+                                     "(s) and at_end to sweep the nozzle in a line"),
+              "cell": _len("Band cell", "Size of the thin band's cells: the smallest worn detail", 1e-4,
+                           (0.0005, 0.02)),
+              "material": ParamSpec("Material", text=True, max_len=64,
+                                    help="What wears (a structural material name); empty = the part's own "
+                                         "material from its Field Material node, else sandstone")},
+      defaults={"jets": "[]", "cell": 0.002, "material": ""}, time_dependent=True)  # fmt: skip
+def _erode(ctx, inputs, p):
+    """Erosion (FS2): a water jet wears the part where it hits, through the same thin band of tiles as melting,
+    at a rate set by the jet's pressure and the material (sandstone wears, granite barely does); a moving
+    nozzle cuts a groove that follows it. The worn stone leaves as sediment grains of the same mass (the grains
+    output: points with mass and time)."""
+    from ..destruction.materials import structural
+    from ..fields import melt as M
+
+    f = _need(ctx, inputs)
+    try:
+        jets = M.parse_jets(p["jets"])
+        name = p["material"].strip() or next((t["material"] for t in f.tags.values()), "sandstone")
+        store, grains, masses, times = M.erode_at(f, jets, structural(name), ctx.frame, ctx.fps, float(p["cell"]))
+    except (FieldError, KeyError) as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    g = Geometry.from_points(grains)
+    g.set_attrib("point", "mass", masses)
+    g.set_attrib("point", "birth", times)
+    if not store.tiles:
+        return {"field": f, "grains": g}
+    sid = store.register()
+    reach = float(max(np.abs(t).max() for t in store.tiles.values()))
+    return {"field": f.cached(("erode", sid), lambda: M.banded(f, sid, reach, ctx.node_id)), "grains": g}
 
 
 # -- output ---------------------------------------------------------------------------------------
