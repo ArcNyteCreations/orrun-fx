@@ -23,6 +23,7 @@ bone: it is a placement node, not anatomy.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -241,6 +242,35 @@ class MuscleState:
     belly_ratio: float  # belly length / rest belly length
     radius_scale: float  # peak radius / rest peak radius
     volume: float  # of the drawn shape, should equal rest_volume
+
+
+class _States(Mapping):
+    """``PosedField.muscles``: {name: MuscleState}, built when first read (a posed frame while dragging a
+    control never reads it, and 700 states cost more than the rest of the pose)."""
+
+    def __init__(self, names, *columns):
+        self._names, self._cols, self._d = names, columns, None
+
+    def _dict(self) -> dict:
+        if self._d is None:
+            L, L0, belly, rscale, vol = self._cols
+            self._d = {
+                n: MuscleState(n, float(L[i]), float(L0[i]), float(belly[i]), float(rscale[i]), float(vol[i]))
+                for i, n in enumerate(self._names)
+            }
+        return self._d
+
+    def __getitem__(self, name):
+        return self._dict()[name]
+
+    def __iter__(self):
+        return iter(self._dict())
+
+    def __len__(self):
+        return len(self._dict())
+
+    def __repr__(self):
+        return repr(self._dict())
 
 
 class MuscleField:
@@ -466,12 +496,7 @@ class MuscleField:
         T_len = self._m_tf * self._m_L0
         belly = (L - T_len) / np.maximum(self._m_L0 - T_len, 1e-9)
         rscale = _profile_peak(r_t, self._m_valid) / np.maximum(_profile_peak(rT, self._m_valid), 1e-12)
-        states = {
-            m.name: MuscleState(
-                m.name, float(L[i]), float(self._m_L0[i]), float(belly[i]), float(rscale[i]), float(vol[i])
-            )
-            for i, m in enumerate(ms)
-        }
+        states = _States([m.name for m in ms], L, self._m_L0, belly, rscale, vol)
         v = self._m_valid
         a = np.concatenate([ba, op[self._o_ia], pts[:, :-1][v]])
         b = np.concatenate([bb, op[self._o_ib], pts[:, 1:][v]])
@@ -540,7 +565,7 @@ class PosedField:
     rb: np.ndarray  # (M,)
     k: np.ndarray  # (M,) smooth-union radius with everything before the row
     owner: list[str]  # muscle name or "bone:<joint>" per row
-    muscles: dict[str, MuscleState]
+    muscles: Mapping[str, MuscleState]  # built when first read
     knots: np.ndarray | None = None  # (M, T, 3) round-cone ends of each muscle
     knot_radii: np.ndarray | None = None  # (M, T)
 

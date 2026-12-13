@@ -8,6 +8,8 @@ match the reference to round-off. Runs on the CPU or a CUDA device.
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 import warp as wp
 
@@ -302,6 +304,16 @@ class LimitKernels:
         self.tol = float(lim_tol(lim))
         self.C = self.C_paths + self.S + D
         self._cap = 0
+        self._lock = threading.Lock()
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state.pop("_lock", None)
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._lock = threading.Lock()
 
     def _ensure(self, N: int):
         if N <= self._cap:
@@ -314,7 +326,12 @@ class LimitKernels:
         self.out = wp.zeros((N, self.C), dtype=wp.float64, device=dv)
 
     def values(self, Q: np.ndarray, cols: np.ndarray | None = None) -> np.ndarray:
-        """(N, C) values, or (N, len(cols)) for some columns only."""
+        """(N, C) values, or (N, len(cols)) for some columns only. One call at a time (the buffers are
+        shared: a limits object is shared between the UI and the sim thread), and the result is the caller's."""
+        with self._lock:
+            return np.array(self._values(Q, cols))
+
+    def _values(self, Q: np.ndarray, cols: np.ndarray | None = None) -> np.ndarray:
         Q = np.ascontiguousarray(Q, np.float64)
         N = len(Q)
         if N == 0:

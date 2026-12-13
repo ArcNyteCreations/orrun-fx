@@ -156,9 +156,11 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
         q = np.asarray(lim.project(q), np.float64).reshape(-1)
     free = _moving(lim, goals)
     cols = _free_columns(lim, free)  # q is allowed: a step that turns only free dofs can break only these
-    w = np.repeat(np.sqrt([g.weight for g in goals]), 3)
+    wg = np.array([g.weight for g in goals])
+    w = np.repeat(np.sqrt(wg), 3)
     h = 0.05  # degrees, for the finite-difference Jacobian
     it = 0
+    errs = None  # the goals' errors at q, once known
     while it < iters:
         it += 1
         # residual and Jacobian (per free DOF, by central differences: one batched FK)
@@ -169,7 +171,8 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
         W = _world(lim, Q, goals)
         P = _points(lim, Q, goals, W) - _targets(lim, Q, goals, W)  # (N, G, 3) error vectors
         e = -P[0].reshape(-1)
-        if np.linalg.norm(P[0], axis=1).max() < tol or not len(free):
+        errs = np.linalg.norm(P[0], axis=1)
+        if errs.max() < tol or not len(free):
             break
         J = ((P[1::2] - P[2::2]) / (2 * h)).reshape(len(free), -1).T  # (3G, F) metres per degree
         Jw, ew = J * w[:, None], e * w
@@ -202,12 +205,12 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
             break
         cand = C[ok]
         err = _error(lim, cand, goals)
-        best = int(np.argmin((err**2 * np.array([g.weight for g in goals])).sum(1)))
-        now = (_error(lim, q[None], goals) ** 2 * np.array([g.weight for g in goals])).sum()
-        if (err[best] ** 2 * np.array([g.weight for g in goals])).sum() >= now - 1e-14:
+        best = int(np.argmin((err**2 * wg).sum(1)))
+        if (err[best] ** 2 * wg).sum() >= (errs**2 * wg).sum() - 1e-14:
             break  # pressed against a limit (or at the closest reach): nothing better is allowed
-        q = cand[best]
-    errs = _error(lim, q[None], goals)[0]
+        q, errs = cand[best], err[best]
+    if errs is None:
+        errs = _error(lim, q[None], goals)[0]
     moved = sorted({lim.dofs[k][0] for k in free})
     return Result(q, [float(x) for x in errs], bool(lim.allowed(q)), it, moved)
 
