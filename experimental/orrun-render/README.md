@@ -375,10 +375,19 @@ one multilayer OpenEXR the way Cycles does, so Blender's compositor (and Nuke) c
 scene-linear Rec.709 or ACEScg (`--space acescg`, chromaticities tagged), ZIP, float32, channels
 `ViewLayer.<Pass>.<channel>`.
 
-- Light: `Combined`, `DiffDir`, `DiffInd`, `DiffCol`, `Emit`, `Env`, filed inside the path tracer (both
-  RGB and spectral), so `DiffCol * (DiffDir + DiffInd) + Emit + Env = Combined` holds exactly. Subsurface
-  light counts as diffuse (Blender 4 and later). Glossy and transmission passes arrive with materials that
-  have those lobes.
+- Light: `Combined`, `DiffDir`, `DiffInd`, `DiffCol`, `GlossDir`, `GlossInd`, `GlossCol`, `TransDir`,
+  `TransInd`, `TransCol`, `Emit`, `Env`, filed inside the path tracer (both RGB and spectral), so
+  `sum(Col * (Dir + Ind)) + Emit + Env = Combined` holds exactly. The split follows Cycles
+  (`light_passes.h`): direct light on the first surface by each closure's share of the BSDF, later bounces
+  by the shares of the direction the path took. Diffuse = Lambert, sheen, subsurface (Blender 4 and
+  later); glossy = coat, metal, specular, glass reflection and Principled Hair; transmission = glass
+  refraction. Colour passes are Cycles' closure weight x albedo estimate (its own tables). Gate (CPU,
+  `test_passes_agree_with_cycles`, Blender 5.3, 512 spp): on the five Principled balls every colour pass
+  is within 0.4% of Cycles and every Col x (Dir + Ind) within 1.4%, except the glass ball's glossy light
+  (+5%; its GlossInd moves 5-10% between our own seeds at 512 spp: caustic noise). Hair GlossCol is within
+  1-5% of Cycles (the hair gate itself is still open).
+  `orrunrender.bench.cycles.render_passes` gets Cycles' passes (through compositor File Output nodes:
+  Blender 5's headless render writes only Combined into its own EXR).
 - Light groups: `Combined_<group>` from `Material.lightgroup` and `Scene.environment_lightgroup`.
 - The bookkeeping is off in plain renders (`Renderer(passes=False)`, the default), so the real-time
   path pays nothing for it.
