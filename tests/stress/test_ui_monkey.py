@@ -610,7 +610,7 @@ def a_pattern(r, w):
     ed = w.pattern
     for _ in range(r.randint(1, 6)):
         ed.set_tool(r.choice([t[0] for t in TOOLS]))
-        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims", "cloth3d"])
+        op = r.choice(["click", "drag", "double", "key", "wheel", "fabric", "mirror", "place", "trims", "cloth3d", "size"])
         a = rand_point(r, ed)
         if op == "click":
             QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, a)
@@ -637,6 +637,9 @@ def a_pattern(r, w):
             w._set_pattern_stitch()
             w.pattern_fastener.setCurrentIndex(r.randrange(w.pattern_fastener.count()))
             w._set_pattern_fastener()
+        elif op == "size" and w.pattern_size.isEnabled():  # grading: add a size up or down, or switch size
+            w.pattern_size.setCurrentIndex(r.randrange(w.pattern_size.count()))
+            w._set_pattern_size()
         elif op == "cloth3d":  # a 3D cloth tool from the shelf's Cloth tab, then clicks on the 3D view
             from orrunfx.cloth.tools import CLOTH_TOOLS
 

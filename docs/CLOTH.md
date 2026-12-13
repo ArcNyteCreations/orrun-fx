@@ -398,6 +398,22 @@ fold can fade or open along its length). The active tool's own settings show at 
 half-done job, and every action is one undo step that says what changed. Commands: `drag`, `attach`, `pinch`,
 `add_tack`, `rip_seam`, `remove_fray`, `add_fold(end_angle=)`.
 
+Keys in the 3D view, live in the Cloth workspace or while a cloth tool is on (app/keymap.py `viewport.cloth`,
+the tools' own `shortcut`): D Drag, P Pin, C Pinch, T Tack, U Seam Rip, K Fold Line. Seam Rip's **Rip length**
+(cm, 0 = the whole seam) unpicks only that stretch around the click (`rip_seam(start=, end=)` adds to
+`Seam.open`; stretches merge, and a seam open all along goes). **Hardware** puts a piece modeled as a field (a
+buckle, badge, clasp; pick the field model and its side in Properties) on the cloth where you click, pinned to it
+so it rides along (`place_hardware`, one undo step; the solver collides with its light copy, renders use the fine
+mesh and its looks). Pins and tacks show on the flat pattern too (a ring with a dot; a dashed thread).
+
+**Grading (sizes).** `add_size(garment, name, scale=[su, sv])` adds a size as a scaled copy of the size shown
+(the first one makes the present cut the base, "M" unless `base=` says otherwise); `set_size` cuts every panel
+in that size, `remove_size` drops one. The outline is always the active size, so meshing and the solvers never
+see sizes: each panel keeps, per size, its points' offsets from the base (`Panel.grade`; `Garment.sizes`, base
+first, and `Garment.size`). Edits at the base size move every size along; edits at another size change only that
+size; points added or removed stay in step in every size. The pattern window's Size picker switches sizes and adds
+the next size up or down (4% wider, 2% longer a step).
+
 **Hero shots.** `export_cache(path, hero=True)` adds, for each garment, what a close-up needs (`cloth/hero.py`):
 a closed thick shell ("hero": the sheet pushed out and in by half its render thickness, rolled half-round hems on
 free edges, a seam ridge where the seam allowance lifts the cloth, pattern UVs in `primvars:st` with one UDIM tile

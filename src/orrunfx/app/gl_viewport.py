@@ -1239,7 +1239,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
             return
-        if self.groom_key(e):
+        if self.groom_key(e) or self.cloth_key(e):
             return
         if e.key() == Qt.Key_F:
             self.frame_all()
