@@ -301,6 +301,23 @@ def refract_angle(inc: wp.vec3, n: wp.vec3, cos_t: float, inv_eta: float) -> wp.
 
 
 @wp.func
+def hair_albedo(f: HairFrame) -> wp.vec4:
+    """Cycles' bsdf_hair_huang_albedo, the hair's colour for the GlossCol pass: a smooth fibre's
+    reflection plus everything that gets out after absorption, at the hit's offset h."""
+    wmi = wp.vec3(f.h, 0.0, wp.sqrt(wp.max(1.0 - f.h * f.h, 0.0)))
+    fc = fresnel_ct(wp.dot(wmi, f.wi), f.eta)
+    fr = fc[0]
+    wt = refract_angle(f.wi, wmi, fc[1], 1.0 / f.eta)
+    a = exp4(f.sigma * (2.0 * fc[1] / wp.max(1.0 - wt[1] * wt[1], 1.0e-6)))
+    out = wp.vec4(0.0)
+    for k in range(4):
+        den = 1.0 - fr * a[k]
+        if den > 0.0:
+            out[k] = (a[k] - 2.0 * fr * a[k] + fr) / den
+    return out
+
+
+@wp.func
 def reflect(inc: wp.vec3, n: wp.vec3) -> wp.vec3:
     return inc - 2.0 * n * wp.dot(inc, n)
 

@@ -425,3 +425,52 @@ def render(scene: Scene, spp: int = 256, device: str = "GPU", seed: int = 0, tim
         px = px.reshape(h, w, img.channels)[::-1, :, :3].copy()
         bpy.data.images.remove(img)
     return CyclesResult(px, seconds, int(spp), used)
+
+
+
+# Blender's pass names (multilayer EXR) and the Render Layers node's socket for each
+PASSES = {"DiffDir": ("diffuse_direct", "Diffuse Direct"), "DiffInd": ("diffuse_indirect", "Diffuse Indirect"),
+          "DiffCol": ("diffuse_color", "Diffuse Color"), "GlossDir": ("glossy_direct", "Glossy Direct"),
+          "GlossInd": ("glossy_indirect", "Glossy Indirect"), "GlossCol": ("glossy_color", "Glossy Color"),
+          "TransDir": ("transmission_direct", "Transmission Direct"),
+          "TransInd": ("transmission_indirect", "Transmission Indirect"),
+          "TransCol": ("transmission_color", "Transmission Color"), "Emit": ("emit", "Emission"),
+          "Env": ("environment", "Environment"), "Combined": (None, "Image")}
+PASS_NAMES = tuple(k for k in PASSES if k != "Combined")
+
+
+def render_passes(scene: Scene, spp: int = 256, device: str = "GPU", seed: int = 0) -> dict[str, np.ndarray]:
+    """Cycles' light and colour passes (Blender's names: ``PASS_NAMES`` and ``Combined``), each (h, w, 3)
+    float32 with row 0 at the top: the reference for ``orrunrender.aov``. Blender 5's headless render
+    writes only Combined into its own EXR, so each pass goes out through a compositor File Output node
+    (one plain EXR each, read back with OpenEXR)."""
+    import OpenEXR  # noqa: PLC0415
+
+    bpy, sc, _used = build(scene, spp, device, seed)
+    vl = sc.view_layers[0]
+    for prop, _sock in PASSES.values():
+        if prop:
+            setattr(vl, f"use_pass_{prop}", True)
+    sc.render.compositor_device = "CPU"
+    tree = bpy.data.node_groups.new("orrun_passes", "CompositorNodeTree")
+    sc.compositing_node_group = tree
+    rl = tree.nodes.new("CompositorNodeRLayers")
+    out = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, (_prop, sock) in PASSES.items():
+            fo = tree.nodes.new("CompositorNodeOutputFile")
+            fo.format.media_type = "IMAGE"
+            fo.format.file_format = "OPEN_EXR"
+            fo.format.color_depth = "32"
+            fo.format.color_mode = "RGB"
+            fo.directory = tmp + os.sep
+            fo.file_name = name
+            fo.file_output_items.new("RGBA", "_")
+            tree.links.new(rl.outputs[sock], fo.inputs[0])
+        bpy.ops.render.render(write_still=False)
+        for name in PASSES:
+            path = next(os.path.join(tmp, f) for f in os.listdir(tmp) if f.startswith(name + "_"))
+            with OpenEXR.File(path, separate_channels=True) as f:
+                ch = f.channels()
+                out[name] = np.stack([ch[c].pixels for c in "RGB"], axis=-1).astype(np.float32)  # EXR rows: top first
+    return out
