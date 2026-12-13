@@ -64,3 +64,32 @@ def test_baking_an_empty_scene_says_why(app):
     w.bake()
     assert w._baking is None and "Nothing to bake" in w.notice_label.text()
     w.close()
+
+
+def test_esc_cancels_a_bake_and_keeps_the_frames(app, tmp_path, monkeypatch):
+    e = Engine()
+    e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    w = MainWindow(engine=e, end_frame=2000)
+    w.resize(1200, 800)
+    w.show()
+    app.processEvents()
+    monkeypatch.setattr(e, "autosave_path", tmp_path / "auto.json", raising=False)
+    w.bake()
+    assert not w.cancel_btn.isHidden(), "a running bake shows Cancel"
+    wait(app, lambda: getattr(e, "_bake_proc", None) is not None)
+    w.escape()  # judges r12: Esc, Stop and Reset all ignored a bake
+    wait(app, lambda: w._baking is None and not w.busy)
+    assert "Bake cancelled" in w.notice_label.text(), w.notice_label.text()
+    assert w.cancel_btn.isHidden() and w.bake_btn.isEnabled()
+    w.close()
+
+
+def test_cancel_bake_without_a_bake_does_nothing():
+    assert Engine().cancel_bake() is False
+
+
+def test_undo_words_never_show_code_keys():
+    from orrunfx.app.main_window import plain_step
+
+    assert plain_step("set light.half_extents") == "light: half extents"
+    assert plain_step("move box1") == "move box1"

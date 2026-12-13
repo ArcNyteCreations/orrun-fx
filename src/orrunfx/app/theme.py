@@ -253,7 +253,9 @@ QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}
 QFrame#stageDrawer QFrame#propTabs {{ background: rgba(4, 7, 11, 0.28); border-right: 1px solid {t["border"]}; }}
 QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["accent"]}; }}
 QFrame#stageDrawer QDoubleSpinBox, QFrame#stageDrawer QSpinBox, QFrame#stageDrawer QLineEdit,
-QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border"]}; }}
+QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border.strong"]}; }}
+QFrame#stageDrawer QDoubleSpinBox:focus, QFrame#stageDrawer QSpinBox:focus, QFrame#stageDrawer QLineEdit:focus,
+QFrame#stageDrawer QComboBox:focus {{ background: {t["accent.soft"]}; border: 1px solid {t["border.focus"]}; }}
 """
 
 

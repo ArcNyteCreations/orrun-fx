@@ -387,8 +387,9 @@ class StageChrome(QObject):
         self.saved_label.setToolTip(
             "Ctrl+S saves" if not saved else "Everything is saved"
         )
-        self.cache_label.setText("" if cached is None else f"cached to {cached}")
-        self.cache_label.setVisible(cached is not None)
+        # one fixed-width slot, always there, so the pill never shifts while frames cook (judges r12)
+        self.cache_label.setText("no cache" if cached is None else f"cached to {cached}")
+        self.cache_label.setMinimumWidth(self.cache_label.fontMetrics().horizontalAdvance("cached to 0000") + 4)
         self._fit(self.pill)
 
     def set_selection(self, name: str | None) -> None:
@@ -449,6 +450,9 @@ class StageChrome(QObject):
         c, glyph = state_mark(state)
         self.cook_label.setText(f"<span style='color:{c}'>{glyph}</span> {word}")
         self.frame_btn.setText(f"{frame} / {end}")
+        fm = self.frame_btn.fontMetrics()  # digits change every frame: keep the slot wide enough for 4 + 4
+        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000 / 0000") + 20)
+        self.cook_label.setMinimumWidth(self.cook_label.fontMetrics().horizontalAdvance("■ Cooking to 0000") + 4)
         self._fit(self.status)
 
     # -- placement -----------------------------------------------------------------------------------

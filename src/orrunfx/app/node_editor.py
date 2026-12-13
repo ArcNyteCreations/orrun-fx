@@ -368,8 +368,9 @@ class NodeView(QGraphicsView):
         self._syncing = False
         r = self.scene().itemsBoundingRect().adjusted(-400, -300, 400, 300)
         self.setSceneRect(r)
-        if not self.user_view:
-            self.frame_all()
+        shown = self.mapToScene(self.viewport().rect()).boundingRect()
+        if not self.user_view and not shown.contains(self.scene().itemsBoundingRect()):
+            self.frame_all()  # only when something is out of view: adding a node never makes the view jump
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -431,6 +432,21 @@ class NodeView(QGraphicsView):
                 k = min(max(s, 0.75), 1.2)
                 self.scale(k, k)
                 self.centerOn(r.center())
+
+    def frame_selected(self) -> None:
+        """F: centre the selected nodes (Houdini/Blender habit), zooming out only if they do not fit."""
+        items = [self.items_by_id[k] for k in self.selected_nodes()]
+        if not items:
+            self.frame_all()
+            return
+        r = items[0].sceneBoundingRect()
+        for i in items[1:]:
+            r = r.united(i.sceneBoundingRect())
+        r = r.adjusted(-40, -40, 40, 40)
+        shown = self.mapToScene(self.viewport().rect()).boundingRect()
+        if r.width() > shown.width() or r.height() > shown.height():
+            self.fitInView(r, Qt.KeepAspectRatio)
+        self.centerOn(r.center())
 
     def _on_selection(self) -> None:
         if self._syncing:
@@ -541,9 +557,12 @@ class NodeView(QGraphicsView):
             self.scale(f, f)
 
     def keyPressEvent(self, e):
-        if e.key() in (Qt.Key_Home, Qt.Key_F):
+        if e.key() == Qt.Key_Home or (e.key() == Qt.Key_F and not self.selected_nodes()):
             self.user_view = False
             self.frame_all()
+        elif e.key() == Qt.Key_F:
+            self.user_view = True
+            self.frame_selected()
         elif e.key() in (Qt.Key_Q, Qt.Key_W, Qt.Key_R) and not e.modifiers() and self.selected_nodes():
             flag = {Qt.Key_Q: "bypass", Qt.Key_W: "template", Qt.Key_R: "display"}[e.key()]
             for k in self.selected_nodes()[:1] if flag == "display" else self.selected_nodes():
@@ -558,7 +577,8 @@ class NodeView(QGraphicsView):
         if (e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_Q, Qt.Key_W, Qt.Key_R)
                 and not e.modifiers() and self.selected_nodes()):
             e.accept()
-            return True
+        elif e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_F, Qt.Key_Home) and not e.modifiers():
+            e.accept()  # F and Home frame the graph here, not the shot
         return super().event(e)
 
     def focusNextPrevChild(self, _next: bool) -> bool:

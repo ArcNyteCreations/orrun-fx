@@ -257,3 +257,27 @@ def test_window_builds_a_row_of_boxes_with_nodes(app, window):
     window.delete_selected()
     wait(app, lambda: not window.busy and "array1" not in window.engine.scene.graph["nodes"])
     assert "heavy.001" not in window.engine.scene.object_names() and "heavy" in window.engine.scene.object_names()
+
+
+def test_f_centres_the_selected_node(view, app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    view.resetTransform()
+    view.scale(1.5, 1.5)
+    item = view.items_by_id["output"]
+    item.setSelected(True)
+    view.centerOn(view.items_by_id["light"])
+    QTest.keyClick(view, Qt.Key_F)
+    app.processEvents()
+    shown = view.mapToScene(view.viewport().rect()).boundingRect()
+    assert shown.contains(item.sceneBoundingRect().center())
+    assert abs(shown.center().x() - item.sceneBoundingRect().center().x()) < 60
+
+
+def test_adding_a_node_in_view_does_not_move_the_view(view, engine, app):
+    before = view.transform().m11()
+    g = engine.describe_graph()
+    view.set_graph(g)
+    app.processEvents()
+    assert view.transform().m11() == before

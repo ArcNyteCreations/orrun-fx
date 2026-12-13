@@ -456,3 +456,27 @@ def test_ctrl_space_folds_the_drawers_and_back(stage):
     assert w.stage_open == []
     w.toggle_maximize()
     assert w.stage_open == ["Lens", "Timeline"]
+
+
+def test_past_the_cache_the_status_says_not_cooked(stage):
+    w = stage
+    w.frames = {0: None, 1: None, 2: None}
+    w.slider.setValue(40)
+    w._stage_sync()
+    assert "Not cooked yet" in w.stage.cook_label.text() and "frame 2" in w.stage.cook_label.text()
+    w.frames = {}
+
+
+def test_the_title_pill_keeps_its_width_while_frames_cook(stage):
+    w = stage
+    w.stage.set_scene("untitled", False, None)
+    a = w.stage.pill.width()
+    w.stage.set_scene("untitled", False, 120)
+    assert w.stage.pill.width() == a
+
+
+def test_lens_fields_show_focus(stage):
+    from orrunfx.app.theme import TOKENS
+
+    assert "QFrame#stageDrawer QDoubleSpinBox:focus" in stage.styleSheet() + QApplication.instance().styleSheet()
+    assert TOKENS["border.focus"]
