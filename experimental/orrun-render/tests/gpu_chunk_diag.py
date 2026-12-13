@@ -30,5 +30,6 @@ if __name__ == "__main__":
     for case in sorted(CASES):
         for leaf in (4,):
             code = textwrap.dedent(CASES[case]).replace("LEAF", str(leaf))
-            p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=900)
-            print(f"DIAG {case} leaf={leaf} rc={p.returncode}\n{p.stdout[-1500:]}\n{p.stderr[-1500:]}", flush=True)
+            print(f"DIAG {case} leaf={leaf}", flush=True)
+            p = subprocess.run([sys.executable, "-c", code], timeout=900)
+            print(f"DIAG rc={p.returncode}", flush=True)

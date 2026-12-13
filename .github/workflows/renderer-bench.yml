@@ -137,7 +137,7 @@ jobs:
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - name: TEMP S2 chunk diagnostic
         working-directory: experimental/orrun-render
-        run: '"$VPY" tests/gpu_chunk_diag.py; exit 1'
+        run: '"$VPY" tests/gpu_chunk_diag.py; ORRUNRENDER_GPU=1 "$VPY" -m pytest -v -p no:cacheprovider --timeout=900 tests/test_chunks.py; exit 1'
       - name: Renderer tests on CUDA
         env:
           ORRUNRENDER_GPU: "1"

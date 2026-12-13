@@ -220,8 +220,8 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
         more = int(1)
         while more == 1:
             cb = chunks_after(gbvh, o, d, h.t * TIE_SLACK, done)
-            for k in range(8):
-                if k < cb.n:
+            for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+                if k < 8:
                     c = cb.c[k]
                     h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
             more = 0
@@ -299,8 +299,8 @@ def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g
         more = int(1)
         while more == 1:
             cb = chunks_after(gbvh, o, d, tmax, done)
-            for k in range(8):
-                if k < cb.n:
+            for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+                if k < 8:
                     c = cb.c[k]
                     pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
             more = 0
@@ -345,8 +345,8 @@ def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist
         more = int(1)
         while more == 1:
             cb = chunks_after(gbvh, o, d, dist, done)
-            for k in range(8):
-                if k < cb.n:
+            for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+                if k < 8:
                     c = cb.c[k]
                     tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
             more = 0
