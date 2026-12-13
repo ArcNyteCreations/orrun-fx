@@ -484,6 +484,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._grab_backdrop(ratio)
         if self.shader_check:
             self._label_shader_check(h)
+        if self.field_label and self.field_drag is not None:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.TextAntialiasing)
+            self.paint_field_label(painter)
+            painter.end()
 
     def _grab_backdrop(self, ratio: float) -> None:
         """Hand the Stage glass a small copy of this frame (1/16 size), made on the GPU from the frame just

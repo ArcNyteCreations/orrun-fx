@@ -116,7 +116,9 @@ def test_the_pull_tool_drags_a_face_out_in_the_viewport(app, window):
     QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
     assert v.field_drag is not None and v.field_drag["shape"] == "hull"
     QTest.mouseMove(v, c + QPoint(0, -60))
+    assert v.field_label is not None and "mm" in v.field_label[0]  # live dimensions beside the cursor
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(0, -60))
+    assert v.field_label is None
     wait(app, lambda: window.engine.get_node("hull")["params"]["size"] != before)
     after = window.engine.get_node("hull")["params"]["size"]
     assert sum(after) > sum(before)  # one side grew outward
@@ -124,6 +126,7 @@ def test_the_pull_tool_drags_a_face_out_in_the_viewport(app, window):
     window.set_field_tool("slot")
     QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
     QTest.mouseMove(v, c + QPoint(-80, 0))
+    assert v.field_label is not None and v.field_label[0].startswith("Slot\nL ")
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(-80, 0))
     wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the capsule cutter, added to "cut"
     window.set_tool("select")
@@ -161,6 +164,8 @@ def test_the_draw_cut_tool_drags_a_box_out_and_cuts_it(app, window):
     QTest.mouseMove(v, c + QPoint(40, 30))
     assert v.field_preview is not None and len(v.field_preview) == 4
     assert "Cut box" in window.status_left.text() and "30.0 mm deep" in window.status_left.text()
+    assert v.field_label[0].startswith("Cut box\n")
+    v.grab()  # the tag paints without error
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(40, 30))
     assert v.field_preview is None
     wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the outline, cut by "cut" itself
@@ -201,5 +206,6 @@ def test_the_panel_line_tool_cuts_along_a_drag(app, window):
     QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
     for k in range(1, 5):
         QTest.mouseMove(v, c + QPoint(5 * k, -15 * k))  # up the screen: back across the top face
+    assert v.field_label[0].startswith("Panel line\nL ") and not v.field_label[0].startswith("Panel line\nL 0.0")
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(20, -60))
     wait(app, lambda: any(x["type"] == "field_groove" for x in window.engine.scene.graph["nodes"].values()))

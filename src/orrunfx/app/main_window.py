@@ -4318,13 +4318,17 @@ class MainWindow(QMainWindow):
             return
         if kind is None:  # cancelled
             self.viewport.field_preview = None
+            self.viewport.field_label = None
             self._preview_pending = None
             self.status_left.setText("Field tool cancelled")
             self._refresh_flags()
             return
         live = self.viewport.overlay_field
         if kind == "edgebevel":  # the bevel itself appears on release; the radius shows while dragging
-            self.status_left.setText(f"Bevel edge: {fd['amount'] * 1000:.1f} mm radius")
+            self._field_dims(fd, f"Bevel edge\nR {fd['amount'] * 1000:.1f} mm")
+            return
+        if live is not None and kind in ("slot", "loopcut", "panel"):
+            self._stroke_dims(kind, fd, live.field)
             return
         if live is None or kind not in ("pull", "bevel") or not fd["amount"]:
             return
@@ -4338,8 +4342,53 @@ class MainWindow(QMainWindow):
         except FieldError as e:
             self.status_left.setText(str(e))
             return
-        self.status_left.setText(f"{self.FIELD_TOOLS[kind][0]} {what}: {fd['amount'] * 1000:.1f} mm")
+        self._field_dims(fd, f"{self.FIELD_TOOLS[kind][0]} {what}\n{fd['amount'] * 1000:+.1f} mm"
+                         if kind == "pull" else f"{self.FIELD_TOOLS[kind][0]} {what}\nR {fd['amount'] * 1000:.1f} mm")
         self._preview_handle(node, values, float(self.slider.value()))
+
+    def _field_dims(self, fd: dict, text: str) -> None:
+        """Live dimensions of a field tool drag: a tag beside the cursor, and the same words in the status bar."""
+        self.viewport.field_label = (text, fd.get("cursor", fd.get("press", (0, 0))))
+        self.status_left.setText(text.replace("\n", ": ", 1).replace("\n", ", "))
+        self.viewport.update()
+
+    def _stroke_dims(self, kind: str, fd: dict, field) -> None:
+        """Slot, loop cut and panel line: how long the stroke is on the surface (metres along the part)."""
+        import numpy as np
+
+        from ..fields import gestures as GS
+        from ..fields.model import FieldError
+
+        st = self.field_tool_settings
+        try:
+            if "start_hit" not in fd:
+                fd["start_hit"] = GS.hit(field, fd["origin"], fd["direction"])[0]
+                fd["stroke_len"], fd["last_hit"], fd["rays_seen"] = 0.0, fd["start_hit"], 1
+            if kind == "panel":  # add only the rays new since last time
+                for o, d in fd.get("rays", [])[fd["rays_seen"]:]:
+                    try:
+                        q = GS.hit(field, o, d)[0]
+                    except FieldError:
+                        continue
+                    fd["stroke_len"] += float(np.linalg.norm(q - fd["last_hit"]))
+                    fd["last_hit"] = q
+                fd["rays_seen"] = len(fd.get("rays", []))
+                length = fd["stroke_len"]
+            elif fd.get("end") is not None:
+                length = float(np.linalg.norm(GS.hit(field, *fd["end"])[0] - fd["start_hit"]))
+            else:
+                return
+        except FieldError:
+            return
+        mm = lambda v: f"{v * 1000:.1f}"
+        if kind == "slot":
+            text = f"Slot\nL {mm(length)} mm\nW {mm(st['width'])}  D {mm(st['depth'])} mm"
+        elif kind == "panel":
+            text = (f"Panel {'loop' if st['panel_loop'] else 'line'}\nL {mm(length)} mm\n"
+                    f"W {mm(st['panel_width'])}  D {mm(st['panel_depth'])} mm")
+        else:
+            text = f"Loop cut\nstroke {mm(length)} mm"
+        self._field_dims(fd, text)
 
     def _draw_args(self, fd: dict) -> dict:
         st = self.field_tool_settings
@@ -4368,11 +4417,12 @@ class MainWindow(QMainWindow):
         mm = lambda v: f"{v * 1000:.1f}"  # noqa: E731
         size = (f"⌀ {mm(got['width'])}" if a["shape"] in ("circle", "ngon")
                 else f"{mm(got['width'])} × {mm(got['height'])}")
-        self.status_left.setText(f"{a['mode'].title()} {a['shape']}: {size} mm, {mm(a['depth'])} mm "
-                                 f"{'high' if a['mode'] in ('join', 'make') else 'deep'}")
+        self._field_dims(fd, f"{a['mode'].title()} {a['shape']}\n{size} mm\n{mm(a['depth'])} mm "
+                             f"{'high' if a['mode'] in ('join', 'make') else 'deep'}")
 
     def _field_gesture(self, kind: str, fd: dict) -> None:
         """A field tool released: one undoable engine command (the scene refresh follows its answer)."""
+        self.viewport.field_label = None
         frame = float(self.slider.value())
         ray = {"origin": fd["origin"], "direction": fd["direction"]}
         if kind == "pull":

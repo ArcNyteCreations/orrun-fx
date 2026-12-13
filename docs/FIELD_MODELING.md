@@ -206,11 +206,12 @@ live number, so there is nothing to repair. The scope:
 - **Panel lines** (built): `field_panel_line` and the Panel Line tool cut a groove that follows a stroke
   from point to point, or that runs right round the part, square to the stroke (Loop). The groove is a Field
   Groove guided by thin walls or by a plane.
-- Still to build:
-  - live dimensions for every tool (Draw Cut, Pull, Bevel and Bevel Edge show theirs already);
-  - tracing Field Outline n-gons and lassos (profile kind) on the GPU.
-- Gate: model a sci-fi panel and a gun receiver in a timed scripted session, with a step count close to the same
-  models made with BoxCutter.
+- **Live dimensions** (built): every tool drag shows a small tag beside the cursor (and the status bar): the
+  cut's size and depth, pull distance, bevel radius, and slot, loop cut and panel line length measured on the
+  surface.
+- Still to build: tracing Field Outline n-gons and lassos (profile kind) and grooves on the GPU.
+- Gate (passes, tests/core/test_f4b_gate.py): a sci-fi panel in 12 steps and a gun receiver in 9, each meshed
+  closed, in a timed scripted session, close to the step count of the same models made with BoxCutter.
 
   Pull and Bevel preview live while you drag. Still to come in F4: the Shapes list on Stage, and a home
   for the tools in Stage's Model verb (this is UI thread work).

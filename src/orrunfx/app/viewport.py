@@ -127,6 +127,8 @@ class ViewportControls:
         self.field_draw_shape = "box"  # the draw-cut tool's shape: box | circle | ngon | lasso
         self.field_preview = None  # world points of the outline being drawn (a closed loop), or None
         self.field_drag = None
+        # live dimensions: (text, (x, y) widget pixels) drawn beside the cursor while a field tool drags, or None
+        self.field_label = None
         self.on_field_drag = self.on_field_gesture = None
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
@@ -722,6 +724,34 @@ class ViewportControls:
             self._tool_drag = (name, start, e.position())
             self.ghost = (name, np.zeros(3))
 
+    def paint_field_label(self, p) -> None:
+        """The live dimensions of a field tool drag (BoxCutter-style): a small glass tag beside the cursor."""
+        lab = self.field_label
+        if not lab or self.field_drag is None:
+            return
+        text, (x, y) = lab
+        from PySide6.QtGui import QFont, QFontMetricsF
+
+        f = QFont(self.font())
+        f.setFamily("monospace")
+        f.setStyleHint(QFont.Monospace)
+        f.setPointSizeF(max(8.0, f.pointSizeF()))
+        p.setFont(f)
+        fm = QFontMetricsF(f)
+        lines = text.split("\n")
+        tw = max(fm.horizontalAdvance(t) for t in lines) + 12
+        th = fm.height() * len(lines) + 6
+        bx = min(max(4.0, x + 18), self.width() - tw - 4)
+        by = min(max(4.0, y + 14), self.height() - th - 4)
+        bg = QColor(TOKENS["bg.panel"])
+        bg.setAlpha(215)
+        p.setPen(QPen(QColor(TOKENS["line.cyber"]), 1))
+        p.setBrush(QBrush(bg))
+        p.drawRect(QRectF(bx, by, tw, th))
+        p.setPen(QColor(TOKENS["text"]))
+        for i, t in enumerate(lines):
+            p.drawText(QRectF(bx + 6, by + 3 + i * fm.height(), tw, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, t)
+
     def _field_move(self, e):
         """A field tool drag: pull and bevel read how far the mouse went (metres at the surface's depth; up
         pulls out, Shift for a tenth), slot and loop cut follow the ray to where the stroke ends."""
@@ -730,6 +760,7 @@ class ViewportControls:
         dx, dy = e.position().x() - x0, e.position().y() - y0
         unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.height())
         fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
+        fd["cursor"] = (e.position().x(), e.position().y())
         if fd["kind"] == "panel":  # a panel line: the stroke's rays, one every few pixels
             rays = fd.setdefault("rays", [[fd["origin"], fd["direction"]]])
             last = fd.setdefault("last_px", fd["press"])
@@ -950,6 +981,7 @@ class Viewport(ViewportControls, QWidget):
             self._draw_overlay(p, w, h)
             self._draw_axes(p, h)
             p.restore()
+        self.paint_field_label(p)
         p.end()
 
     def _segments(self, p, pts: np.ndarray, w, h, colour: QColor, width: float) -> None:
