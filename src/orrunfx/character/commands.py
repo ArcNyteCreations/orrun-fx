@@ -28,7 +28,7 @@ GROUP_OF_MODULE = {"appearance": "char_look", "paint": "char_look", "model": "ch
 SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key", "char_rig_keys", "char_rig_move_key", "char_rig_delete_key",
                   "char_rig_copy_key", "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_poses", "char_rig_save_pose", "char_rig_apply_pose", "char_rig_delete_pose",
                   "char_rig_muscles", "char_rig_muscle_key", "char_rig_muscle_keys", "char_rig_muscle_delete_key",
-                  "char_rig_activation")
+                  "char_rig_activation", "char_rig_bvh_limbs", "char_rig_import_bvh")
 
 
 def _splat_commands() -> dict:
@@ -146,11 +146,76 @@ class CharacterCommands:
         if not lim.allowed(q):
             q = lim.project(q).reshape(-1)
         euler = _key_pose(lim, q, self._find(name).blend == "channels")
+        there = next((k for k in obj.get("keys", []) if abs(k["time"] - float(time)) <= KEY_SNAP), None)
+        root = self._rig_root_at(name, time, there)
         keys = [k for k in obj.get("keys", []) if abs(k["time"] - float(time)) > KEY_SNAP]
-        keys = sorted([*keys, {"time": float(time), "pose": euler}], key=lambda k: k["time"])
+        keys = sorted([*keys, {"time": float(time), "pose": euler, **root}], key=lambda k: k["time"])
         self.set_param(name, "keys", keys)
         return {"name": name, "time": float(time), "keys": len(keys), "pose": lim.as_pose(q)}
 
+
+    # ------------------------------------------------------------------ motion capture (A8)
+    def char_rig_bvh_limbs(self, name: str, path: str, unit: float | str = "auto", up: str = "auto") -> dict[str, Any]:
+        """Read the BVH file at ``path`` and answer its limbs (``source``) and character ``name``'s (``target``),
+        each with its joints, and the automatic ``mapping`` that char_rig_import_bvh uses unless told otherwise:
+        {target limb: [source limb, gait phase 0..1]} (legs to legs and arms to arms by side; extra leg pairs
+        follow a source pair a quarter or half a step later). Also the clip's frames, fps, seconds, and the
+        ``unit`` (metres per file unit) and ``up`` axis "auto" settled on."""
+        from ..core.commands import CommandError
+        from .motion_import import bvh_limbs
+
+        lim = _rig_limits(self._rig_character(name)["package"])
+        try:
+            return {"name": name, "path": str(path), **bvh_limbs(lim, path, unit, up)}
+        except (ValueError, FileNotFoundError, OSError, KeyError, IndexError, TypeError) as e:
+            raise CommandError(f"{type(e).__name__}: {e}") from None
+
+    def char_rig_import_bvh(self, name: str, path: str, start: float = 0.0, mapping: dict | None = None,
+                            unit: float | str = "auto", up: str = "auto", every: int = 1, place: bool = True,
+                            replace: bool = True) -> dict[str, Any]:  # fmt: skip
+        """Put the motion capture in the BVH file at ``path`` onto character ``name`` as pose keys from ``start``
+        (s): retargeted limb by limb onto the character's own skeleton (any body plan: a human walk drives a
+        quadruped's four legs), planted feet kept planted, every pose inside the body's anatomical limits. One key
+        every ``every`` scene frames, each with the body's ``root`` (where it has walked to and its heading).
+        ``mapping`` overrides the automatic limb mapping (see char_rig_bvh_limbs): {target limb: [source limb,
+        phase]}, a limb mapped to null stays as the rig leaves it. ``place``: start where the character stands,
+        facing its way (false: the file's own place and heading). ``replace``: keys already inside the clip's
+        span go (false: refuse if any is there). ``unit`` metres per file unit and ``up`` axis ("auto": guessed).
+        One undo step. Answers the keys made, foot slide per planted limb (mm), limit violations and timings."""
+        from ..core.commands import CommandError
+        from .motion_import import bvh_keys
+
+        obj = self._rig_character(name)
+        c = self._find(name)
+        if float(start) < 0 or not np.isfinite(float(start)):
+            raise CommandError("start: seconds, 0 or more")
+        lim = _rig_limits(obj["package"])
+        fps = float(self.scene.settings.fps)
+        try:
+            out = bvh_keys(lim, obj["package"], path, fps, unit=unit, up=up, mapping=mapping, start=float(start),
+                           every=int(every), place=bool(place), whole=c.blend == "channels")  # fmt: skip
+        except (ValueError, FileNotFoundError, OSError, KeyError, IndexError, TypeError) as e:
+            raise CommandError(f"{type(e).__name__}: {e}") from None
+        new = out["keys"]
+        if not new:
+            raise CommandError("the file has no frames")
+        a, b = new[0]["time"] - KEY_SNAP, new[-1]["time"] + KEY_SNAP
+        keys = list(obj.get("keys", []))
+        inside = [k for k in keys if a <= k["time"] <= b]
+        if inside and not replace:
+            raise CommandError(f"{len(inside)} keys already sit between {new[0]['time']:g} and {new[-1]['time']:g} s; "
+                               "pass replace true or another start")  # fmt: skip
+        kept = [k for k in keys if not (a <= k["time"] <= b)]
+        blend = None
+        if c.blend == "euler":  # an older shot: its other keys would play differently in the limits blend
+            if kept:
+                raise CommandError(f"{name!r} blends Euler angles (an older shot): set its blend to 'limits' first")
+            blend = "limits"  # nothing else to change: imported motion plays inside the limits
+        n = self._rig_keys_edit(name, [*kept, *[dict(k) for k in new]], blend=blend)
+        for k in new:  # here, on the worker: the Dope Sheet's room per key is then ready when the window asks
+            _key_reach(lim, k["pose"])
+        return {"name": name, "start": float(start), "end": new[-1]["time"], "keys": n, "imported": len(new),
+                **{k: v for k, v in out["info"].items() if k != "keys"}}  # fmt: skip
 
     # ------------------------------------------------------------------ animating (A7)
     def char_rig_keys(self, name: str) -> dict[str, Any]:
@@ -171,7 +236,7 @@ class CharacterCommands:
         for k in ordered:
             # per-joint keys: a key holds every joint it names (a joint keyed back to rest too)
             pose = {j: v for j, v in k["pose"].items() if (j in turned if channels else any(abs(float(x)) > 1e-6 for x in v))}
-            r = control.reach(lim, control.dofs_of(lim, k["pose"]))
+            r = _key_reach(lim, k["pose"])
             # room the pose used up beyond rest (a knee resting at its range end is fine there)
             room = {j: (1.0 if v["margin"] >= rest.get(j, 0.0) - 0.02 else v["margin"]) for j, v in r.items()}
             tight = min(room, key=room.get) if room else None
@@ -204,6 +269,16 @@ class CharacterCommands:
         obj.keys, obj.blend = fresh.keys, fresh.blend
         self._invalidate()
         return len(keys)
+
+    def _rig_root_at(self, name: str, time: float, replaced: dict | None = None) -> dict:
+        """``{"root": ...}`` for a key made at ``time`` by a pose edit, so pose edits never bend the walk's root
+        track: the root of the key it replaces, else where the track has the body then; ``{}`` without a track."""
+        if replaced is not None and replaced.get("root") is not None:
+            return {"root": list(replaced["root"])}
+        from ..solvers.character import root_at
+
+        root = root_at(self._find(name), float(time))
+        return {} if root is None else {"root": [round(float(x), 6) for x in root]}
 
     def _rig_key_at(self, name: str, time: float) -> tuple[list[dict], dict]:
         from ..core.commands import CommandError
@@ -257,8 +332,9 @@ class CharacterCommands:
                 names = set(lim.sk.joints)
                 keep = {o if (o := control.other_side(j)) in names else j for j in key["pose"]}
                 pose = {j: v for j, v in pose.items() if j in keep}
+        root = self._rig_root_at(name, to, next((k for k in keys if abs(k["time"] - float(to)) <= KEY_SNAP), None))
         keys = [k for k in keys if abs(k["time"] - float(to)) > KEY_SNAP]
-        n = self._rig_keys_edit(name, [*keys, {"time": float(to), "pose": pose}])
+        n = self._rig_keys_edit(name, [*keys, {"time": float(to), "pose": pose, **root}])
         return {"name": name, "time": float(to), "keys": n}
 
     def _rig_retime(self, name: str, times: list[float], when, snap: float = 0.0) -> dict[str, Any]:
@@ -375,7 +451,7 @@ class CharacterCommands:
                 k["pose"] = {j: v for j, v in k["pose"].items() if j not in js}
         if not pieces:
             raise CommandError(f"no key at those times names {sorted(js)}")
-        keys = [k for k in keys if k["pose"]]
+        keys = [k for k in keys if k["pose"] or k.get("root") is not None]  # an emptied key keeps the walk's root
         landed = []
         if when is not None:
             for t, part in pieces:
@@ -391,7 +467,7 @@ class CharacterCommands:
             for (_t, part), to in zip(pieces, landed, strict=True):
                 there = next((k for k in keys if abs(k["time"] - to) < KEY_SNAP), None)
                 if there is None:
-                    keys.append({"time": to, "pose": dict(part)})
+                    keys.append({"time": to, "pose": dict(part), **self._rig_root_at(name, to)})
                 else:
                     there["pose"] = {**{j: v for j, v in there["pose"].items() if j not in js}, **part}
         if blend == "limits":
@@ -604,6 +680,32 @@ def _key_pose(lim, q, whole: bool) -> dict[str, list[float]]:
     if whole:
         out = {j: out.get(j, [0.0, 0.0, 0.0]) for j in _dof_joint_names(lim)}
     return out
+
+
+KEY_REACH_MEMO = 32768  # keys' reach kept per rig (least used go first): a Dope Sheet refresh of an imported clip is quick
+
+
+def _key_reach(lim, pose: dict) -> dict:
+    """control.reach of a key's pose, kept on ``lim`` by the pose's values (Euler to degrees of freedom is the slow
+    part, and a refresh asks again for every key that did not change)."""
+    from collections import OrderedDict
+
+    from splatchar.rig import control
+
+    memo = lim.__dict__.setdefault("_orrun_key_reach", OrderedDict())
+    sig = tuple(sorted((j, tuple(float(x) for x in v)) for j, v in pose.items()))
+    hit = memo.get(sig)
+    if hit is None:
+        hit = control.reach(lim, control.dofs_of(lim, pose))
+        memo[sig] = hit
+        while len(memo) > KEY_REACH_MEMO:
+            memo.popitem(last=False)
+    else:
+        try:
+            memo.move_to_end(sig)
+        except KeyError:  # another thread dropped it meanwhile
+            pass
+    return hit
 
 
 def rig_limbs(lim) -> list[tuple[str, list[str]]]:

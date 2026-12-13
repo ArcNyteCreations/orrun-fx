@@ -80,7 +80,7 @@ from .dope_sheet import DopeSheet
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
 RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
-             "char_rig_muscle_keys", "char_rig_muscle_delete_key")
+             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh")
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -3751,6 +3751,15 @@ class MainWindow(QMainWindow):
             frames = result["frames"]
             self.notice(f"Imported {result['name']}: {result['triangles']:,} triangles, "
                         + (f"{frames} frames" if frames > 1 else "rest pose"))
+        if name == "char_rig_bvh_limbs":
+            self.rig.motion_read(result)
+        if name == "char_rig_import_bvh" and isinstance(result, dict) and "imported" in result:
+            fps = float(self.engine.scene.settings.fps)
+            slide = max(result.get("foot_slide_mm", {}).values(), default=0.0)
+            end = round(result["end"] * fps)
+            past = f" · ends at frame {end}, past the shot's end" if end > self.end_frame else ""
+            self.notice(f"Imported {result['imported']} keys onto {result['name']} · feet slide {slide:.0f} mm at most · "
+                        f"{result['limit_violations']} poses past the limits{past}", 8000)  # fmt: skip
         if name in CREATE_EDITS:
             self._on_create_done(name, result)
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):

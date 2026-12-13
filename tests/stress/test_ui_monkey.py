@@ -916,7 +916,7 @@ def a_dope(r, w):
     w._fill_props()
     d = w.dope
     op = r.choice(["move", "copy", "mirror", "delete", "many", "seek", "onion", "flesh", "save", "apply", "remove",
-                   "limb", "muscle", "motion", "ghosts", "playblast"])
+                   "limb", "muscle", "motion", "ghosts", "playblast", "mocap"])
     if op == "limb" and d.limbs:  # a limb's row: open it, and move or delete that limb's part of a key
         i = r.randrange(len(d.limbs))
         if len(d.limbs[i]["joints"]) > 1:
@@ -948,6 +948,21 @@ def a_dope(r, w):
         return
     if op == "ghosts":
         w.rig.set_onion_count(r.randint(1, 3))
+        return
+    if op == "mocap":  # motion capture (A8): read a BVH, change a limb's mapping, import every few frames
+        name = w.selected
+        if w.rig.motion_for(name) is None or r.random() < 0.3:
+            w.rig.pick_motion(name, str(Path(__file__).parent.parent / "data" / "motion" / "biped_walk.bvh"))
+        m = w.rig.motion_for(name)
+        if m is None:
+            return
+        if m["target"] and r.random() < 0.5:
+            t = r.choice(m["target"])["key"]
+            w.rig.map_limb(t, r.choice([None, *[s["key"] for s in m["source"]]]), r.choice([0.0, 0.25, 0.5]))
+        if r.random() < 0.2:
+            w.rig.auto_map()
+        w.slider.setValue(r.randint(0, w.slider.maximum()))
+        w.rig.import_motion(r.choice([1, 2, 4]))
         return
     if op == "playblast":  # a short one, sometimes stopped part way
         import tempfile

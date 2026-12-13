@@ -47,6 +47,22 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
     "delete_pose_tip": "Remove the chosen pose from the library",
     "pose_name": "Pose name",
     "no_poses": "No saved poses yet",
+    "motion": "Motion capture",
+    "motion_pick": "Import motion…",
+    "motion_pick_tip": "Read a BVH motion capture file and show how its limbs map onto this body (any body plan: "
+                       "a human walk can drive four or six legs)",
+    "motion_none": "No motion read yet",
+    "motion_follows": "follows",
+    "motion_nothing": "Nothing",
+    "motion_phase_tip": "How far behind its source limb this one steps, as a share of a step cycle (a dog's front "
+                        "legs: 25%)",
+    "motion_auto": "Auto",
+    "motion_auto_tip": "Put the mapping back to the automatic one (legs to legs, arms to arms, by side)",
+    "motion_every": "Key every",
+    "motion_every_tip": "One key every this many frames (1: every frame, the closest to the capture)",
+    "motion_import": "Import",
+    "motion_import_tip": "Key the motion onto this body from the playhead: feet stay planted and every pose stays "
+                         "inside the body's limits (one undo step; keys already there are replaced)",
 }
 
 EXPORT = {  # File > Export (app/export.py)

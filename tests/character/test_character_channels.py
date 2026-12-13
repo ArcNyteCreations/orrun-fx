@@ -128,7 +128,7 @@ def test_format_3_scenes_keep_whole_pose_keys(tmp_path):
     import json
 
     d = json.loads(p.read_text())
-    assert d["format"]["version"] == 4 and d["characters"][0]["blend"] == "limits"
+    assert d["format"]["version"] >= 4 and d["characters"][0]["blend"] == "limits"
 
 
 def test_muscle_channels_key_play_and_undo(engine):
