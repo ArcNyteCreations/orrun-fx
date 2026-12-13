@@ -491,14 +491,16 @@ impl CacheReader {
         let path = self.path.clone();
         let out = py
             .detach(|| -> std::io::Result<Vec<u8>> {
-                let mut out: Vec<u8> = Vec::new();
-                out.try_reserve_exact(total).map_err(|_| {
+                // probe first: an allocation the system refuses is an error here, not an abort; then a zeroed
+                // allocation, whose pages are only mapped when written, so memory is spent only on bytes that
+                // really decompress (a part that comes out short is an error below)
+                Vec::<u8>::new().try_reserve_exact(total).map_err(|_| {
                     std::io::Error::new(
                         std::io::ErrorKind::OutOfMemory,
                         "not enough memory for this array",
                     )
                 })?;
-                out.resize(total, 0);
+                let mut out = vec![0u8; total];
                 let mut slices: Vec<&mut [u8]> = Vec::with_capacity(e.parts.len());
                 let mut rest: &mut [u8] = &mut out;
                 for p in &e.parts {

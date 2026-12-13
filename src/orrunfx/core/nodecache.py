@@ -245,6 +245,8 @@ def read_file(path: Path, verify_bytes: int = 64 << 20, mmap_bytes: int = 16 << 
                 raise BadFile(f"array {i.get('name', i['role'])!r} damaged")
             a = a.reshape(i["shape"])
             if "strings" in i:
+                if a.size and (a.dtype.kind not in "iu" or a.min() < 0 or a.max() >= len(i["strings"])):
+                    raise BadFile("string indices out of range")
                 a = np.array(i["strings"], dtype=object)[a] if a.size else np.empty(a.shape, dtype=object)
             return a
 

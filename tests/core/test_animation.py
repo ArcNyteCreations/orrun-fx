@@ -230,3 +230,8 @@ def test_hostile_expressions_fail_fast_with_a_plain_error(text):
     two ran for minutes before the fix; CI's per-test timeout catches a regression)."""
     with pytest.raises(A.AnimationError):
         A.parse(text).evaluate({"F": 1, "T": 0.0, "FPS": 24, "value": 0.0}, lambda c: 0.0)
+
+
+def test_whole_number_arguments_stay_whole():
+    """round(x, 2) must keep working after the SEC-10 fix (an int ndigits, not 2.0)."""
+    assert A.parse("round(F / 7, 2)").evaluate({"F": 10, "T": 0.0, "FPS": 24, "value": 0.0}, lambda c: 0.0) == 1.43

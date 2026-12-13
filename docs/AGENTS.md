@@ -37,8 +37,9 @@ file only you can read (`%LOCALAPPDATA%\orrun-fx\live.json` on Windows, `~/.loca
 elsewhere). `orrunfx-mcp` reads it, so the same config line works for Claude and Hermes. Calls join the same
 queue as your own clicks, one at a time.
 
-Agents may not point a file command at a hidden folder or file (`~/.ssh`, `~/.config`, `~/.bashrc`...), a
-system folder or the Windows AppData tree (temp is fine): the call is refused with the reason
+Agents may not point any tool at a hidden folder or file (`~/.ssh`, `~/.config`, `~/.bashrc`...), a system
+folder, the Windows AppData tree or `~/Library` on macOS (temp is fine), nor climb out of the working folder with
+`..`: every argument that looks like a path is checked, list items too, and the call is refused with the reason
 (`orrunfx/agent/paths.py`). Project folders, Documents and temp work as before; the artist's own file dialogs are
 not limited.
 

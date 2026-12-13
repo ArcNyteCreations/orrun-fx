@@ -27,7 +27,13 @@ def test_normal_places_stay_open(tmp_path):
     for ok in ["~/Documents/shot1.orrun", str(tmp_path / "out" / "frame.exr"),
                str(Path(tempfile.gettempdir()) / "x.orc"), "relative/shot.orrun", "", None, 3]:
         assert P.refusal(ok) is None, ok
-    P.check_args("set_param", {"value": "~/.ssh/x"})  # only file and folder arguments are checked
+    P.check_args("set_expression", {"expression": "F/.5 + ch(\"a/.b\")"})  # free text is not a path
+    P.check_args("create_node", {"type": "box", "pos": [0, 1]})
+    with pytest.raises(P.AgentPathError):  # any argument that holds a path, a node's file parameter included
+        P.check_args("set_param", {"node": "import1", "param": "file", "value": "~/.ssh/x"})
+    with pytest.raises(P.AgentPathError):  # and each item of a list
+        P.check_args("acoustics_bake", {"sources": [str(tmp_path / "a.wav"), "~/.config/b.wav"]})
+    assert P.refusal("renders/../../.ssh/x") and P.refusal("projects/.git/config")
 
 
 def test_a_symlink_into_a_hidden_folder_is_refused(tmp_path):
@@ -60,11 +66,19 @@ def test_mcp_tools_refuse_them_and_change_nothing(tmp_path, monkeypatch):
     assert tool(path=str(tmp_path / "shot.orrun")) == {"ok": True}
 
 
-def test_the_live_link_refuses_them_before_the_app_sees_the_call(tmp_path):
-    from orrunfx.app.agent_panel import AgentLink
-    from orrunfx.core.commands import CommandError
+def test_the_live_link_refuses_them_for_every_tool(tmp_path):
+    """Commands and the app's extra tools (capture_view writes a PNG wherever it is told) alike."""
+    from orrunfx.mcp.live import LiveServer
 
-    link = AgentLink.__new__(AgentLink)  # dispatch only reads .enabled before the check
-    link.enabled = True
-    with pytest.raises(CommandError, match="hidden"):
-        link.dispatch("save_scene", {"path": str(tmp_path / ".ssh" / "authorized_keys")})
+    seen = []
+    srv = LiveServer(lambda n, a: seen.append(n), port=0, path=tmp_path / "live.json",
+                     extra={"capture_view": lambda width=0, path="": seen.append(path)})
+    try:
+        bad = str(tmp_path / ".ssh" / "authorized_keys")
+        for name, args in (("save_scene", {"path": bad}), ("capture_view", {"path": bad})):
+            out = srv.call(name, args)
+            assert not out["ok"] and "hidden" in out["error"]
+        assert seen == []
+        assert srv.call("capture_view", {"path": str(tmp_path / "view.png")})["ok"]
+    finally:
+        srv.httpd.server_close()
