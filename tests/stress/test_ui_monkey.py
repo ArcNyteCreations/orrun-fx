@@ -381,11 +381,13 @@ def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
                    "create", "start", "menus", "shelf",
-                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_pick",
+                   "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
+            for _ in range(r.randint(0, 3)):  # arrows nudge during G (Shift fine); the Lens follows live
+                w.viewport.nudge_grab(r.choice(list(w.viewport.NUDGE)), fine=r.random() < 0.5)
             w.viewport.end_grab(keep=r.random() < 0.5)
     elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
         m = w.node_view.add_menu()
@@ -472,6 +474,19 @@ def a_window(r, w):
                 w.stage.more_btn.click()
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
+        elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
+            k = r.choice(["f6", "shift_f6", "f10", "palette", "quick"])
+            if k in ("f6", "shift_f6"):
+                w.cycle_area(back=k == "shift_f6")
+            elif k == "f10":
+                w.open_menus()
+                w.stage_menu.hide()
+            elif k == "palette":
+                w.open_palette()
+                w.open_palette()
+            else:
+                w.show_quick_start()
+                w.quick_start.close()
         else:
             b = w.stage.verb_buttons[r.choice(list(w.stage.verb_buttons))]
             if b.isEnabled():
@@ -496,6 +511,14 @@ def a_window(r, w):
         elif "monkey_clasp" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_clasp"
         w.act_field_hardware.trigger()
+    elif op == "field_collider":  # Simulate > Use Field As Collider (FS4), on whatever is selected
+        g = w.engine.scene.graph or {"nodes": {}}
+        if "monkey_mould" not in g["nodes"] and r.random() < 0.5:
+            w.send("create_node", type="field_box", name="monkey_mould",
+                   params={"size": [0.3, 0.3, 0.05], "center": [0, 0, 0.5]})
+        elif "monkey_mould" in g["nodes"] and r.random() < 0.5:
+            w.selected_node = "monkey_mould"
+        w.act_field_collider.trigger()
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))

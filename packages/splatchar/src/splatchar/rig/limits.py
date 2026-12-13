@@ -29,6 +29,7 @@ order of ``JointLimits.dofs``.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -41,6 +42,7 @@ BONE_SAMPLES = (0.35, 0.65, 1.0)  # along a moving bone
 MIDLINE = 0.005  # metres from the body's midline (x = 0)
 ARTICULAR = 0.15  # bone within this share of a segment's length from its joint is joint surface
 CHUNK = 4096
+MEMO = 4  # single poses whose full limit values are kept (rest, the dragged pose and its last steps)
 
 
 @dataclass
@@ -375,21 +377,51 @@ class JointLimits:
     # ------------------------------------------------------------ evaluation
     @property
     def names(self) -> list[str]:
+        return list(self._names())
+
+    def _names(self) -> list[str]:
+        """``names``, built once (the structures never change after construction). Not to be changed."""
+        out = self.__dict__.get("_names_memo")
+        if out is not None:
+            return out
         out = list(self.lig.names) + list(self.mus.names)
         for j, p, samples, *_ in self._bones:
             out += [f"bone:{self.sk.joints[j]}/{self.sk.joints[p]}"] * len(samples)
         out += [f"range:{j}.{d}" for j, d in self.dofs]
         if self.soft is not None:
             out += list(self.soft.names)
+        self.__dict__["_names_memo"] = out
         return out
 
     def spans(self) -> list[set[int]]:
+        return [set(sp) for sp in self._spans()]
+
+    def _spans(self) -> list[set[int]]:
+        """``spans``, built once. Not to be changed."""
+        out = self.__dict__.get("_spans_memo")
+        if out is not None:
+            return out
         out = list(self.lig.span) + list(self.mus.span)
         for j, _p, samples, *_ in self._bones:
             out += [{j}] * len(samples)
         out += [{int(j)} for j in self._dof_joint]
         if self.soft is not None:
             out += [set(sp) for sp in self.soft.spans]
+        self.__dict__["_spans_memo"] = out
+        return out
+
+    def _joint_columns(self):
+        """Every (column, joint) a structure spans, sorted by joint then column, and the joints in the order the
+        per-column walk meets them (``margin``'s order). Built once."""
+        out = self.__dict__.get("_jc_memo")
+        if out is None:
+            pairs = [(c, j) for c, sp in enumerate(self._spans()) for j in sp]
+            pc = np.array([c for c, _ in pairs], np.int64)
+            pj = np.array([j for _, j in pairs], np.int64)
+            o = np.lexsort((pc, pj))
+            pc, pj = pc[o], pj[o]
+            order = list(dict.fromkeys(j for _, j in pairs))  # as the per-column loop met them
+            out = self.__dict__["_jc_memo"] = (pc, pj, np.array(order, np.int64))
         return out
 
     def columns_of(self, joints) -> np.ndarray:
@@ -401,14 +433,16 @@ class JointLimits:
         if out is None:
             if len(memo) > 64:
                 memo.clear()
-            out = memo[key] = np.array([c for c, sp in enumerate(self.spans()) if not key.isdisjoint(sp)], np.int64)
+            out = memo[key] = np.array([c for c, sp in enumerate(self._spans()) if not key.isdisjoint(sp)], np.int64)
         return out
 
     def values(self, pose, cols=None) -> np.ndarray:
         """(N, C) or (C,): 1 is the limit, above is past it. Columns follow ``names``; ``cols``
         picks some of them."""
         Q, single = self._Q(pose)
-        C0 = len(self.names) - (self.soft.C if self.soft is not None else 0)
+        C0 = len(self._names()) - (self.soft.C if self.soft is not None else 0)
+        if cols is None and single:
+            return self._pose_values(Q[0])
         if cols is None:
             base = self._kernels.values(Q) if self._kernels is not None else self._values_numpy(Q)
             v = base if self.soft is None else np.concatenate([base, self.soft.values(Q)], 1)
@@ -423,6 +457,44 @@ class JointLimits:
         if len(soft):
             v[:, cols >= C0] = self.soft.values(Q, soft)
         return v[0] if single else v
+
+    def _pose_values(self, q: np.ndarray) -> np.ndarray:
+        """Every column for one pose, kept for the last ``MEMO`` poses. A pose near a kept one (a drag step, a
+        key) recomputes only the columns whose structures span a joint that turned: the rest cannot change."""
+        q = np.ascontiguousarray(q, np.float64)
+        with self.__dict__.setdefault("_memo_lock", threading.RLock()):  # look up, compute and keep as one step
+            return self._pose_values_locked(q).copy()
+
+    def _pose_values_locked(self, q: np.ndarray) -> np.ndarray:
+        key = q.tobytes()
+        memo = self.__dict__.setdefault("_vmemo", [])
+        for i, (k, _, v) in enumerate(memo):
+            if k == key:
+                memo.insert(0, memo.pop(i))
+                return v
+        near = min(memo, key=lambda m: int(np.count_nonzero(m[1] != q))) if memo else None
+        C = len(self._names())
+        v = None
+        if near is not None:
+            changed = np.flatnonzero(~(near[1] == q))  # NaN counts as turned
+            cols = self.columns_of({int(j) for j in self._dof_joint[changed]})
+            if len(cols) <= C // 2:
+                v = near[2].copy()
+                if len(cols):
+                    v[cols] = self.values(q[None], cols)[0]
+        if v is None:
+            base = self._kernels.values(q[None]) if self._kernels is not None else self._values_numpy(q[None])
+            # a copy: on the CPU the kernels hand back a view of a buffer the next call overwrites
+            v = np.array((base if self.soft is None else np.concatenate([base, self.soft.values(q[None])], 1))[0])
+        memo.insert(0, (key, q.copy(), v))
+        del memo[MEMO:]
+        return v
+
+    def __getstate__(self):
+        state = dict(self.__dict__)  # a lock cannot be copied; kept values are rebuilt on demand
+        state.pop("_memo_lock", None)
+        state.pop("_vmemo", None)
+        return state
 
     def _values_numpy(self, Q: np.ndarray) -> np.ndarray:
         out = []
@@ -454,14 +526,19 @@ class JointLimits:
         v = self.values(pose)
         if v.ndim != 1:
             raise ValueError("margin takes one pose")
-        names, spans = self.names, self.spans()
+        names = self._names()
         k = int(np.argmax(v))
+        # per joint the column with the least margin (the first such column on a tie), joints in the order
+        # their first column comes
+        pc, pj, order = self._joint_columns()
+        m = 1 - v[pc]
+        o = np.lexsort((pc, m, pj))
+        first = o[np.r_[True, pj[o][1:] != pj[o][:-1]]] if len(o) else o
+        best = {int(pj[i]): i for i in first}
         per: dict[str, tuple[float, str]] = {}
-        for c, (val, sp) in enumerate(zip(v, spans, strict=True)):
-            for j in sp:
-                name = self.sk.joints[j]
-                if name not in per or 1 - val < per[name][0]:
-                    per[name] = (float(1 - val), names[c])
+        for j in order:
+            i = best[int(j)]
+            per[self.sk.joints[int(j)]] = (float(m[i]), names[int(pc[i])])
         return {"margin": float(1 - v[k]), "cause": names[k], "joints": per}
 
     def project(self, pose, grid: int = 17, rounds: int = 2):
@@ -608,7 +685,8 @@ class JointLimits:
         bad = (v > 1.0 + 1e-6).any(2)
         first = np.where(bad.any(1), bad.argmax(1), len(r))
         radius = np.where(first > 0, r[np.maximum(first - 1, 0)], 0.0)
-        cause = [self.names[int(v[i, first[i]].argmax())] if first[i] < len(r) else None for i in range(rays)]
+        names = self._names()
+        cause = [names[int(v[i, first[i]].argmax())] if first[i] < len(r) else None for i in range(rays)]
         return {
             "joint": joint,
             "dofs": (a, b),

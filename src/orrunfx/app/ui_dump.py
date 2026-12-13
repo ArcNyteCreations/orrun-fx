@@ -19,10 +19,13 @@ from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMenu,
     QPlainTextEdit,
     QTabBar,
     QTextEdit,
+    QTreeWidget,
+    QTreeWidgetItemIterator,
     QWidget,
 )
 
@@ -76,18 +79,67 @@ def describe(w: QWidget) -> str | None:
     return None
 
 
-def _menu_lines(menu: QMenu) -> list[str]:
+ROWS_MAX = 40
+
+
+def _row_lines(w: QWidget, root: QWidget | None, depth: int) -> list[str]:
+    """The visible rows of a tree or list (Find, Ctrl+K results): text, selected, click point."""
+    pad = "  " * depth
+    rows: list[tuple[str, int, object]] = []
+    if isinstance(w, QTreeWidget):
+        it = QTreeWidgetItemIterator(w)
+        while it.value() is not None and len(rows) < ROWS_MAX:
+            item, d, p = it.value(), 0, it.value().parent()
+            while p is not None:
+                d, p = d + 1, p.parent()
+            if not item.isHidden() and all(not a.isHidden() and a.isExpanded() for a in _ancestors(item)):
+                rows.append((item.text(0), d, item))
+            it += 1
+        rect = w.visualItemRect
+    else:
+        rows = [(w.item(i).text(), 0, w.item(i)) for i in range(w.count()) if not w.item(i).isHidden()][:ROWS_MAX]
+        rect = w.visualItemRect
+    name = w.accessibleName() or w.objectName() or ("tree" if isinstance(w, QTreeWidget) else "list")
+    more = " (first {ROWS_MAX}; scroll for more)".format(ROWS_MAX=ROWS_MAX) if len(rows) >= ROWS_MAX else ""
+    out = [pad + f"rows {_clip(name)!r} ({len(rows)} shown){more}:"]
+    for text, d, item in rows:
+        flags = []
+        if item.isSelected():
+            flags.append("selected")
+        if not (item.flags() & Qt.ItemIsSelectable):
+            flags.append("heading")
+        at = ""
+        if root is not None:
+            g = w.viewport().mapToGlobal(rect(item).center()) - root.mapToGlobal(root.rect().topLeft())
+            at = f" @{g.x()},{g.y()}"
+        fl = (" [" + ",".join(flags) + "]") if flags else ""
+        out.append(pad + "  " + "  " * d + f"row {_clip(text)!r}{fl}{at}")
+    return out
+
+
+def _ancestors(item):
+    p = item.parent()
+    while p is not None:
+        yield p
+        p = p.parent()
+
+
+def _menu_lines(menu: QMenu, root: QWidget | None = None) -> list[str]:
     out = [f"menu {_clip(menu.title() or menu.objectName())!r} open:"]
     for a in menu.actions():
         if a.isSeparator() or not a.isVisible():
             continue
         flags = "" if a.isEnabled() else " [disabled]"
         sc = a.shortcut().toString()
-        out.append(f"  item {_clip(a.text().replace('&', ''))!r}{' ' + sc if sc else ''}{flags}")
+        at = ""
+        if root is not None:
+            g = menu.mapToGlobal(menu.actionGeometry(a).center()) - root.mapToGlobal(root.rect().topLeft())
+            at = f" @{g.x()},{g.y()}"
+        out.append(f"  item {_clip(a.text().replace('&', ''))!r}{' ' + sc if sc else ''}{flags}{at}")
     return out
 
 
-def dump(root: QWidget, max_lines: int = 400) -> dict:
+def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
     """Visible widgets under root grouped by their panel, plus open popups and the focused widget."""
     lines: list[str] = [f"window {_clip(root.windowTitle())!r} {root.width()}x{root.height()}"]
     seen = 0
@@ -98,6 +150,10 @@ def dump(root: QWidget, max_lines: int = 400) -> dict:
             if not child.isVisible() or len(lines) >= max_lines:
                 continue
             name = child.objectName()
+            if isinstance(child, QTreeWidget | QListWidget):  # rows, named or not (before the panel rule)
+                lines.extend(_row_lines(child, root if coords else None, depth)[: max(0, max_lines - len(lines))])
+                seen += 1
+                continue
             line = describe(child)
             if line is None and name and not name.startswith("qt_") and child.children():
                 # a named container is a panel: print it so the lines under it have a home (dropped if empty)
@@ -108,6 +164,9 @@ def dump(root: QWidget, max_lines: int = 400) -> dict:
                     lines.pop()
                 continue
             if line is not None:
+                if coords:
+                    g = child.mapToGlobal(child.rect().center()) - root.mapToGlobal(root.rect().topLeft())
+                    line += f" @{g.x()},{g.y()}"
                 lines.append("  " * depth + line)
                 seen += 1
             if not isinstance(child, QAbstractSpinBox | QComboBox):  # their inner editors repeat the value
@@ -117,7 +176,7 @@ def dump(root: QWidget, max_lines: int = 400) -> dict:
     app = QApplication.instance()
     popup = app.activePopupWidget() if app else None
     if isinstance(popup, QMenu):
-        lines += _menu_lines(popup)
+        lines += _menu_lines(popup, root if coords else None)
     elif popup is not None:
         lines.append(f"popup {popup.metaObject().className()} {_clip(popup.objectName())!r}")
     modal = app.activeModalWidget() if app else None

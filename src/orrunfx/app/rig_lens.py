@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .rig_controls import NAMES
+from .names import RIG as NAMES
 from .widgets import PropPanel
 
 

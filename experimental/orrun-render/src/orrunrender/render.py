@@ -717,6 +717,9 @@ def gbuf_alloc(npix: int, device, on: bool) -> GBuf:
     return g
 
 
+YOUNG_CNT = 8  # N9: update paths go on past cache entries with fewer updates than this (0 = off)
+SPREAD_MIN_OPACITY = 0.99  # N9: surfels at least this opaque are lit where the camera sees them
+YOUNG_DEPTH = 4  # ... for at most this many extra bounces
 CACHE_RAYS = 4  # N8: update rays per cache entry and side each frame (4 settles cornell's lamp-gap speckles)
 STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
@@ -2091,10 +2094,13 @@ def cache_update_kernel(
     mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
     env: wp.vec3, lamps: Lamps, cache: CacheData,
     u_prim: wp.array(dtype=int), u_cell: wp.array(dtype=int), u_side: wp.array(dtype=int),
-    seed: int, rays: int, alpha_min: float,
+    seed: int, rays: int, alpha_min: float, young_cnt: int, view_w: int, cam_pos: wp.vec3,
 ):
     """One frame of N3 cache updates: per entry and side, ``rays`` x (NEE + one cosine ray that reads the
-    cache where it lands), blended into the entry's moving average."""
+    cache where it lands), blended into the entry's moving average. N9: the cosine path traces on (NEE +
+    another bounce, up to YOUNG_DEPTH) past young entries and through the layer gaps of opaque splat
+    surfaces; with ``view_w`` the rays start at a point spread over the entry (disc or cell), weighted
+    by how visible that point is toward the camera (one point per update, or per ray with view_w 2)."""
     tid = wp.tid()
     p = u_prim[tid]
     side = u_side[tid]
@@ -2102,6 +2108,12 @@ def cache_update_kernel(
     n = wp.vec3(0.0, 0.0, 1.0)
     skip = int(-1)
     k = int(0)
+    ta = wp.vec3(0.0)
+    tb = wp.vec3(0.0)
+    tc = wp.vec3(0.0)
+    ci = float(0.0)
+    cj = float(0.0)
+    cres = float(1.0)
     if p >= 0:
         a = verts[tris[p, 0]]
         b = verts[tris[p, 1]]
@@ -2110,8 +2122,15 @@ def cache_update_kernel(
         cell = u_cell[tid]
         i = cell // res
         j = cell - i * res
+        ta = a
+        tb = b
+        tc = c
+        ci = float(i)
+        cj = float(j)
+        cres = float(res)
         # the cell's lower-left third point, not a random point: cells straddle what no camera path
         # reaches (the hidden side of a lamp just under a ceiling), and averaging those in leaks light
+        # (N9: with view_w the rays spread over the cell instead and count by what the camera sees)
         x = a + (b - a) * ((float(i) + 0.3333333) / float(res)) + (c - a) * ((float(j) + 0.3333333) / float(res))
         n = wp.normalize(wp.cross(b - a, c - a))
         k = cache.tri_off[p] + cell
@@ -2138,7 +2157,72 @@ def cache_update_kernel(
     ei = wp.vec3(0.0)
     su = float(0.0)
     ss = float(0.0)
+    wsum = float(0.0)
+    # N9: a two-sided surfel is lit as the camera sees it. Overlapping discs on a curved splat surface
+    # shade each other: where a disc lies under its neighbours, light and the view are both partly
+    # blocked (the reference sees a splat sphere 41% darker than a mesh sphere). So each ray starts at a
+    # point spread over the disc like its opacity, and counts by how much of that point the discs above
+    # it leave visible (transmittance along the normal, a few disc sizes): the entry holds the light at
+    # the visible part of the disc, not at a point lifted above its neighbours (N3c, PR 232).
+    spread = int(0)
+    ax = wp.vec3(0.0)
+    ay = wp.vec3(0.0)
+    reach = float(0.0)
+    near0 = float(0.0)
+    if skip >= 0 and view_w != 0:
+        # opaque discs only: on the translucent sheet of the hybrid scene this made the sheet 10% dark
+        # (measured; the overlap shading is a property of closed opaque splat surfaces)
+        if g_surfel[skip] == 1 and g_op[skip] >= SPREAD_MIN_OPACITY:
+            spread = 1
+            rts = g_rt[skip]
+            iss = g_inv_s[skip]
+            ax = wp.vec3(rts[0, 0], rts[0, 1], rts[0, 2]) / wp.max(iss[0], 1.0e-12)
+            ay = wp.vec3(rts[1, 0], rts[1, 1], rts[1, 2]) / wp.max(iss[1], 1.0e-12)
+            reach = 4.0 * CUTOFF_SIGMA / wp.max(wp.min(iss[0], iss[1]), 1.0e-12)
+            near0 = 0.5 * reach
+    if p >= 0 and view_w != 0:
+        spread = 2
+        reach = 3.0 * wp.max(wp.length(tb - ta), wp.length(tc - ta)) / cres
+    wr = float(1.0)
     for _r in range(rays):
+        er = wp.vec3(0.0)
+        eir = wp.vec3(0.0)
+        sur = float(0.0)
+        ssr = float(0.0)
+        # one point (and one visibility ray) per entry and frame, shared by its rays (view_w 2: one per
+        # ray): the moving average spreads the points over the frames, and costs less
+        if spread == 1 and (_r == 0 or view_w == 2):
+            gu = wp.randn(rng)
+            gv = wp.randn(rng)
+            for _t in range(4):  # keep the point on the disc (inside the cutoff)
+                if gu * gu + gv * gv >= CUTOFF_M2:
+                    gu = wp.randn(rng)
+                    gv = wp.randn(rng)
+            if gu * gu + gv * gv >= CUTOFF_M2:
+                gu = 0.0
+                gv = 0.0
+            origin = x + ax * gu + ay * gv
+            # (a floor keeps an entry that is covered everywhere at its plain average)
+            wv = cam_pos - origin  # seen from the camera (head-on where the side faces away), as N7's skin
+            wv = wv / wp.max(wp.length(wv), 1.0e-30)
+            if wp.dot(wv, n) <= 0.0:
+                wv = n
+            wr = wp.max(transmittance(mesh, gbvh, origin, wv, reach, skip, g_pos, g_rt, g_inv_s, g_op, g_surfel), 1.0e-3)
+        if spread == 2 and (_r == 0 or view_w == 2):
+            # a point spread evenly over the cell (cells on the diagonal are half squares), weighted by
+            # whether a triangle or splat within a few cell sizes hides it from the camera: a ceiling cell half
+            # over the 5 mm gap above a lamp holds the light of its visible half, not of the gap (N9)
+            fu = wp.randf(rng)
+            fv = wp.randf(rng)
+            if ci + cj >= cres - 1.0 and fu + fv > 1.0:
+                fu = 1.0 - fu
+                fv = 1.0 - fv
+            origin = ta + (tb - ta) * ((ci + fu) / cres) + (tc - ta) * ((cj + fv) / cres) + n * RAY_EPS
+            wv = cam_pos - origin
+            wv = wv / wp.max(wp.length(wv), 1.0e-30)
+            if wp.dot(wv, n) <= 0.0:
+                wv = n
+            wr = wp.max(transmittance(mesh, gbvh, origin, wv, reach, -1, g_pos, g_rt, g_inv_s, g_op, g_surfel), 1.0e-3)
         ul = wp.vec4(wp.randf(rng), wp.randf(rng), wp.randf(rng), wp.randf(rng))
         ls = sample_lamp(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
                          tri_area, tri_light_pmf, tri_mat, lamps)
@@ -2148,29 +2232,89 @@ def cache_update_kernel(
                                g_pos, g_rt, g_inv_s, g_op, g_surfel)
             un = lamp_le(ls, mat_emit, lamps) * (cos_x / ls.pdf)
             lum = 0.2126 * un[0] + 0.7152 * un[1] + 0.0722 * un[2]
-            su += lum
-            ss += lum * tr
+            sur = lum
+            ssr = lum * tr
             if tr > 0.0:
-                e += un * tr
-        dd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
-        h = trace(mesh, gbvh, origin, dd, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
-        if h.kind == 0:
-            ei += env * PI
-        else:
-            xh = origin + h.t * dd
+                er = un * tr
+        # the cosine ray reads the cache where it lands. N9: while that entry is young (fewer than
+        # young_cnt updates) its light is still too dark (bounces arrive one update at a time, and the
+        # running mean keeps the early dark reads for ~30 frames), so the path goes on instead: NEE
+        # there and one more cosine bounce, up to YOUNG_DEPTH times. Every entry ages together, so this
+        # only costs while the cache warms up (and for entries that were just reset); the layer gaps of
+        # opaque splat surfaces below keep tracing every frame. cnt and e of other entries are read while
+        # this launch writes them (as before N9): a path may see an entry one update older or newer.
+        po = origin
+        pskip = skip
+        pn = n
+        thr = wp.vec3(1.0)
+        near = near0
+        for depth in range(YOUNG_DEPTH + 1):
+            dd = onb_cosine(pn, wp.randf(rng), wp.randf(rng))
+            h = trace(mesh, gbvh, po, dd, pskip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
+            if h.kind == 0:
+                eir += wp.cw_mul(thr, env) * PI
+                break
+            xh = po + h.t * dd
             ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel)
-            if ce >= 0:
-                dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
-                ei += wp.cw_mul(dif, cache.e[ce])
-    e = (e + ei) / float(rays)
-    ei = ei / float(rays)
+            if ce < 0:
+                break
+            dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
+            # N9: a surfel hit just over a surfel (a neighbour overlapping it) is the gap between the
+            # layers of one splat surface, which the neighbour's cached sides don't hold (its inner side is
+            # the dark inside of the shape): trace on through the layers there too
+            layer = int(0)
+            if spread == 1 and h.kind == 2 and h.t < near:
+                if g_surfel[h.prim] == 1:
+                    layer = 1
+            if (cache.cnt[ce] >= float(young_cnt) and layer == 0) or depth == YOUNG_DEPTH:
+                eir += wp.cw_mul(thr, wp.cw_mul(dif, cache.e[ce]))
+                break
+            thr = wp.cw_mul(thr, dif)
+            if wp.max(wp.max(thr[0], thr[1]), thr[2]) <= 0.0:
+                break
+            nh = h.normal
+            if wp.dot(nh, dd) > 0.0:
+                nh = -nh
+            pn = nh
+            pskip = int(-1)
+            po = xh + nh * RAY_EPS
+            near = float(0.0)
+            if h.kind == 2:
+                pskip = h.prim
+                po = xh
+                if layer == 1:
+                    ish = g_inv_s[h.prim]
+                    near = 2.0 * CUTOFF_SIGMA / wp.max(wp.min(ish[0], ish[1]), 1.0e-12)
+                elif g_surfel[h.prim] == 1:  # as above: start above the overlapping neighbours
+                    ish = g_inv_s[h.prim]
+                    po = xh + nh * (0.1 / wp.max(wp.min(ish[0], ish[1]), 1.0e-12))
+            uh = wp.vec4(wp.randf(rng), wp.randf(rng), wp.randf(rng), wp.randf(rng))
+            lh = sample_lamp(uh, po, po, wp.vec3(0.0), nh, light_tri, lt, n_lights, verts, tris,
+                             tri_area, tri_light_pmf, tri_mat, lamps)
+            cos_h = wp.dot(nh, lh.wi)
+            if lh.pdf > 0.0 and cos_h > 0.0:
+                trh = transmittance(mesh, gbvh, lh.o, lh.wi, lh.dist * (1.0 - 1.0e-4), pskip,
+                                    g_pos, g_rt, g_inv_s, g_op, g_surfel)
+                if trh > 0.0:
+                    eir += wp.cw_mul(thr, lamp_le(lh, mat_emit, lamps)) * (cos_h * trh / lh.pdf)
+        e += er * wr
+        ei += eir * wr
+        su += sur * wr
+        ss += ssr * wr
+        wsum += wr
+    # moving averages of the weighted sums and of the weight, kept as their ratio: an update whose
+    # points were all hidden counts for little instead of as much as one that saw the disc (N9)
     idx = 2 * k + side
     cnt = cache.cnt[idx] + 1.0
     w = wp.max(1.0 / cnt, alpha_min)
-    cache.e[idx] = cache.e[idx] * (1.0 - w) + e * w
-    cache.ei[idx] = cache.ei[idx] * (1.0 - w) + ei * w
-    cache.su[idx] = cache.su[idx] * (1.0 - w) + su / float(rays) * w
-    cache.ss[idx] = cache.ss[idx] * (1.0 - w) + ss / float(rays) * w
+    inv = 1.0 / float(rays)
+    old = cache.wt[idx] * (1.0 - w)
+    den = old + wsum * inv * w
+    cache.e[idx] = (cache.e[idx] * old + (e + ei) * (inv * w)) / den
+    cache.ei[idx] = (cache.ei[idx] * old + ei * (inv * w)) / den
+    cache.su[idx] = (cache.su[idx] * old + su * (inv * w)) / den
+    cache.ss[idx] = (cache.ss[idx] * old + ss * (inv * w)) / den
+    cache.wt[idx] = den
     cache.cnt[idx] = cnt
 
 
@@ -2323,8 +2467,11 @@ class Renderer:
     wavelengths per path and accumulates CIE XYZ; ``image(space)`` then gives linear sRGB or ACEScg."""
 
     def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
-                 cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True):
+                 cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True,
+                 young_cnt: int = YOUNG_CNT, view_weighted: int = 1):
         wp.init()
+        self.view_weighted = int(view_weighted)  # N9: cache entries lit where the camera sees them (2: a point per ray)
+        self.young_cnt = int(young_cnt)  # N9: cache updates trace on past younger entries (0 = off)
         self._src = scene  # the caller's scene: its camera is the one rendered, even when moved later
         lamp_geo = scene.with_lamp_geometry()
         scene = lamp_geo.scene  # point, spot and area lamps are emissive meshes from here on
@@ -2715,7 +2862,7 @@ class Renderer:
                 self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
                 self.mat_pidx, self.g_mat, self.pmats, wp.vec3(*self.scene.environment), self.lamps,
                 c.data, c.u_prim, c.u_cell, c.u_side, int(c.frames if seed is None else seed) + 7919, int(rays),
-                float(ALPHA_MIN)])
+                float(ALPHA_MIN), int(self.young_cnt), int(self.view_weighted), wp.vec3(*self.scene.camera.basis()[0])])
         if c.sss_threads:
             wp.launch(cache_sss_kernel, dim=c.sss_threads, device=self.device, inputs=[
                 self.mesh.id, self.verts, self.tris, self.tri_mat, self.mat_albedo,
