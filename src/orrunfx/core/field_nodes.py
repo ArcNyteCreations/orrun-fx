@@ -430,6 +430,40 @@ def _material(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 
 
+# -- lasting damage (FS1) ---------------------------------------------------------------------------
+_DAMAGE_MEMO: dict = {}  # (input field, edits, active set) -> damaged field: playback reuses it, and its meshes
+
+
+@node("field_damage", "Field Damage", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"edits": ParamSpec("Damage", text=True, max_len=16_000_000,
+                                 help="The damage so far (JSON): bullet holes, cuts, dents and scorch marks, each "
+                                      "from its frame on. The damage tools and simulations add to it")},
+      defaults={"edits": "[]"}, time_dependent=True)
+def _damage(ctx, inputs, p):
+    """Lasting damage on a part: bullet holes, gouges and blade or chisel cuts taken away, dents pushed in with
+    a raised lip, scorch and soot marks (the ``scorch`` face attribute). Each edit appears from its frame on,
+    so a shot plays it back; every later mesh, splat and collider made from the field sees it. Thousands of
+    holes stay cheap: each is a few numbers, exact at any resolution."""
+    from ..fields import damage as D
+
+    f = _need(ctx, inputs)
+    try:
+        edits = D.parse(p["edits"])
+    except FieldError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    on = D.active(edits, ctx.frame)
+    if not on:
+        return {"field": f}
+    key = (f.key(), ctx.node_id, p["edits"], tuple(on))
+    hit = _DAMAGE_MEMO.get(key)
+    if hit is None:
+        hit = _build(ctx, D.recipe_node(f.root, [edits[i] for i in on]), [f])["field"]
+        if len(_DAMAGE_MEMO) >= 8:
+            _DAMAGE_MEMO.pop(next(iter(_DAMAGE_MEMO)))
+        _DAMAGE_MEMO[key] = hit
+    return {"field": hit}
+
+
 # -- output ---------------------------------------------------------------------------------------
 @node("field_to_mesh", "Field to Mesh", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
       params={"resolution": ParamSpec("Resolution", "", 8, 600, 16, 400, 1, 0, integer=True,
@@ -460,8 +494,11 @@ def _to_mesh(ctx, inputs, p):
                                  [f, box])
         except FieldError as e:
             raise GraphError(f"node {ctx.node_id!r}: {e}") from None
-    return {"geometry": field_geometry(f, int(round(p["resolution"])), sharp=p["sharp"],
-                                       quads=p["faces"] == "quads", lo=lo, hi=hi, who=ctx.node_id)}
+    res = int(round(p["resolution"]))
+    # made once per field: a damaged part playing back meshes only when its damage changes
+    key = ("mesh", res, p["sharp"], p["faces"], None if lo is None else (tuple(lo), tuple(hi)), ctx.node_id)
+    return {"geometry": f.cached(key, lambda: field_geometry(f, res, sharp=p["sharp"], quads=p["faces"] == "quads",
+                                                             lo=lo, hi=hi, who=ctx.node_id))}
 
 
 def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads: bool = False, lo=None, hi=None,
@@ -497,6 +534,9 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
             mats = np.array([tags[q]["material"] if q else "" for q in parts], dtype=object)
             g.set_attrib("prim", "part", parts[owner], type="string")
             g.set_attrib("prim", "material", mats[owner], type="string")
+        marks = f.marks(V[Q].mean(axis=1))
+        if marks is not None:
+            g.set_attrib("prim", "scorch", (marks if quads else np.repeat(marks, 2))[:, None])
     return g
 
 

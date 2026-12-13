@@ -24,7 +24,7 @@ PATTERN_COMMANDS = (
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
     "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
     "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
-    "remove_fastener", "add_tack", "remove_tack",
+    "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware",
 )  # fmt: skip
 
 
@@ -54,6 +54,7 @@ class PatternCommands:
     def _pattern_edit(self, garment: str, label: str, fn) -> list[str]:
         """Run fn(garment copy, attachments copy, snaps copy) -> warnings; check the result meshes; commit."""
         from ..core.commands import _check_materials
+        from . import grading
         from .pattern import build_garment
 
         old = self._garment(garment)
@@ -62,11 +63,18 @@ class PatternCommands:
         snaps = copy.deepcopy(self.scene.snaps)
         try:
             warns = fn(g, att, snaps) or []
+            grading.after_edit(old, g)  # sizes stay in step (an edit at a non-base size changes only that size)
             _check_trims(g)
             if g.panels:
-                build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+                gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+                if getattr(g, "frays", None):
+                    from .stitching import fray_layout
+
+                    fray_layout(gm, g.panels, g.frays)
             _check_materials(g)
         except E.EditError as e:
+            raise _err(str(e)) from None
+        except grading.GradingError as e:
             raise _err(str(e)) from None
         except (ValueError, KeyError, IndexError, TypeError) as e:
             raise _err(f"the pattern would not make cloth: {e}") from None
@@ -100,6 +108,8 @@ class PatternCommands:
             "seams": E.seam_report(g),
             "tacks": [{"a": t.a, "b": t.b} for t in g.tacks],
             "fasteners": [_describe_fastener(f) for f in g.fasteners],
+            "frays": [dataclasses.asdict(f) for f in getattr(g, "frays", None) or ()],
+            "grading": _grading().describe(g),
         }
 
     # -- panels --------------------------------------------------------------------------
@@ -358,11 +368,14 @@ class PatternCommands:
         return self._panel_result(garment, panel, self._pattern_edit(
             garment, f"hole in {panel}", lambda g, *_: E.add_hole(g, panel, at, size)))
 
-    def add_fold(self, garment: str, panel: str, start: list[float], end: list[float], angle: float = 180.0) -> dict:
+    def add_fold(self, garment: str, panel: str, start: list[float], end: list[float], angle: float = 180.0,
+                 end_angle: float | None = None) -> dict:  # fmt: skip
         """Add an internal line from start to end ([u, v]) that the mesh follows, resting folded by ``angle``
-        degrees (the part left of the line turns towards the panel's front; 0 is a plain internal line)."""
+        degrees (the part left of the line turns towards the panel's front; 0 is a plain internal line).
+        end_angle: the fold's angle at its end, running evenly from ``angle`` at the start (a fold that
+        fades out, a collar that opens); omit for the same angle all along."""
         return self._panel_result(garment, panel, self._pattern_edit(
-            garment, f"fold line on {panel}", lambda g, *_: E.add_fold(g, panel, start, end, angle)))
+            garment, f"fold line on {panel}", lambda g, *_: E.add_fold(g, panel, start, end, angle, end_angle)))
 
     def add_notch(self, garment: str, panel: str, edge: int, at: float = 0.5) -> dict:
         """Mark a notch at share ``at`` of an edge, to line seams up by (it does not change the cloth)."""
@@ -396,6 +409,198 @@ class PatternCommands:
 
         out = self._panel_result(garment, None, self._pattern_edit(garment, f"remove seam {index}", fn))
         out["seams"] = E.seam_report(self._garment(garment))
+        return out
+
+    def rip_seam(self, garment: str, index: int, fray: bool = True, fray_length: float = 0.006,
+                 start: float | None = None, end: float | None = None) -> dict:  # fmt: skip
+        """Rip seam number ``index`` open (Seam Rip tool). With ``start``/``end`` (shares 0..1 of the seam along
+        its first edge) only that stretch is unpicked and the rest stays sewn; without, the whole seam goes.
+        With ``fray`` the ripped edges keep loose threads where its stitches were (``fray_length`` m past the
+        edge; drawn and rendered, the cloth is unchanged). Undo sews it again."""
+        from ..scene.scene import Fray
+        from .pattern import check_open
+
+        def fn(g, *_):
+            if not isinstance(index, int) or not 0 <= index < len(g.seams):
+                raise E.EditError(f"the garment has {len(g.seams)} seams; there is no seam {index!r}")
+            if fray and not 0 < float(fray_length) <= 0.05:
+                raise E.EditError("fray_length is in metres, more than 0 and at most 0.05")
+            s = g.seams[index]
+            whole = start is None and end is None
+            lo, hi = (0.0, 1.0) if whole else (float(0.0 if start is None else start), float(1.0 if end is None else end))
+            try:
+                check_open([(lo, hi)], f"seam {index}")
+            except ValueError as e:
+                raise E.EditError(str(e)) from None
+            ranges = _union([*(s.open or ()), (lo, hi)])
+            if ranges == [(0.0, 1.0)]:
+                g.seams.pop(index)  # open all along: the seam is gone
+            else:
+                s.open = ranges
+            if fray:
+                st = copy.deepcopy(s.stitch)
+                blo, bhi = (1.0 - hi, 1.0 - lo) if s.reverse else (lo, hi)
+                g.frays = [*g.frays, Fray(s.a, s.a_edge, lo, hi, stitch=st, length=float(fray_length)),
+                           Fray(s.b, s.b_edge, blo, bhi, stitch=copy.deepcopy(st), length=float(fray_length))]  # fmt: skip
+            return []
+
+        what = f"rip seam {index}" + ("" if start is None and end is None else f" {start or 0:.2f}-{1 if end is None else end:.2f}")
+        out = self._panel_result(garment, None, self._pattern_edit(garment, what, fn))
+        out["seams"] = E.seam_report(self._garment(garment))
+        out["frays"] = [dataclasses.asdict(f) for f in self._garment(garment).frays]
+        return out
+
+    def remove_fray(self, garment: str, index: int | None = None) -> dict:
+        """Tidy loose threads away: fray number ``index`` (as describe_pattern lists them), or all of them."""
+
+        def fn(g, *_):
+            if index is None:
+                g.frays = []
+            elif not isinstance(index, int) or not 0 <= index < len(g.frays):
+                raise E.EditError(f"the garment has {len(g.frays)} frayed edges; there is no fray {index!r}")
+            else:
+                g.frays = [f for i, f in enumerate(g.frays) if i != index]
+            return []
+
+        out = self._panel_result(garment, None, self._pattern_edit(garment, "tidy frays", fn))
+        out["frays"] = [dataclasses.asdict(f) for f in self._garment(garment).frays]
+        return out
+
+    def pinch(self, garment: str, points: list[str], stiffness: float | None = None) -> dict:
+        """Pinch the cloth along a brush stroke: each point ("panel@u,v" in pattern metres, or "panel:edge:k")
+        is caught to the next, gathering the cloth between them into a tuck. Before the run starts they are
+        tacks; during a run they are snaps that shut now (ZOZO), and the run is simulated again up to the
+        current frame with them in it. A whole stroke is one undo step."""
+        from ..scene.scene import Snap, Tack
+
+        pts = [str(p) for p in points or ()]
+        if len(pts) < 2:
+            raise _err("a pinch needs at least two points")
+        pairs = [(a, b) for a, b in zip(pts, pts[1:], strict=False) if a != b]
+        if not pairs:
+            raise _err("a pinch needs two different points")
+        frame = self.sim.frame if self.sim is not None else 0
+        if frame:
+            from ..core.simulation import resolve_cloth_backend
+
+            if resolve_cloth_backend(self.scene) != "zozo":
+                raise _err("a pinch during a run is a snap, and snaps are solved on ZOZO only: go to frame 0 to "
+                           "pinch with tacks before the run, or switch the cloth backend to zozo")  # fmt: skip
+        if frame == 0:
+            def fn(g, *_):
+                kw = {} if stiffness is None else {"stiffness": float(stiffness)}
+                g.tacks = [*g.tacks, *(Tack(a, b, **kw) for a, b in pairs)]
+                return []
+
+            out = self._panel_result(garment, None, self._pattern_edit(garment, f"pinch {garment}", fn))
+            out.update(kind="tacks", added=len(pairs), frame=0)
+            return out
+        from .pattern import build_garment, resolve_point
+
+        g = self._garment(garment)
+        gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+        try:
+            for p in {*pts}:
+                resolve_point(gm, g.panels, p)
+        except (ValueError, KeyError) as e:
+            raise _err(str(e)) from None
+        now = frame / self.scene.settings.fps
+        taken = set(self.scene.object_names())
+        snaps, k = [], 0
+        for a, b in pairs:
+            while f"{garment}_pinch{k}" in taken:
+                k += 1
+            name = f"{garment}_pinch{k}"
+            taken.add(name)
+            kw = {} if stiffness is None else {"stiffness": float(stiffness)}
+            snaps.append(Snap(name, garment, a, garment, b, engage_time=now, **kw))
+        self._checkpoint(f"pinch {garment}")
+        for sn in snaps:
+            self.scene.add(sn)
+        self._invalidate()
+        self._run_again(frame, "with the pinch")
+        warns: list[str] = []
+        return {"garment": garment, "kind": "snaps", "added": len(snaps), "snaps": [s.name for s in snaps],
+                "frame": frame, "warnings": warns}
+
+    # -- hardware from fields ----------------------------------------------------------------------
+    def place_hardware(self, garment: str, where: str, node: str, attach: str = "back", name: str = "",
+                       at: list[float] | None = None, stiffness: float | None = None, resolution: int = 96) -> dict:  # fmt: skip
+        """Put a piece of hardware modeled as a field (a buckle, a badge, a clasp: node ``node``, see
+        field_to_hardware) on the garment at point ``where`` ("panel@u,v" or "panel:edge:k"): its ``attach`` side
+        (back, front, top, bottom, left, right, centre) sits on the cloth there (``at``, world; default the
+        point's start position) and the cloth is pinned to it (``stiffness`` N/m, omit for a hard pin), so it
+        rides on the garment. One undo step."""
+        from ..core.commands import _check_materials, hardware_piece
+        from ..core import nodegraph as G
+        from ..fields.hardware import to_hardware
+        from ..fields.model import FieldError, FieldModel
+        from ..scene.scene import Attachment
+        from .pattern import build_garment, resolve_point
+
+        g = self._garment(garment)
+        graph = self.scene.graph or {"nodes": {}}
+        if node not in graph["nodes"]:
+            raise _err(f"no node {node!r}; field_to_hardware() lists the field nodes")
+        try:
+            gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+            v = resolve_point(gm, g.panels, where)
+        except (ValueError, KeyError, IndexError) as e:
+            raise _err(str(e)) from None
+        pos = gm.positions[v] if at is None else at
+        if len(pos) != 3:
+            raise _err("at is a world point [x, y, z]")
+        try:
+            f = G.Graph(graph).evaluate(node).get("field")
+        except G.GraphError as e:
+            raise _err(str(e)) from None
+        if not isinstance(f, FieldModel):
+            raise _err(f"node {node!r} does not output a field")
+        try:
+            hw = to_hardware(f, resolution=int(resolution), attach=attach)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        taken = set(self.scene.object_names()) | set(graph["nodes"])
+        name = str(name) if name else next(f"{node}_{k}" for k in range(1, 10_000) if f"{node}_{k}" not in taken)
+        if name in taken:
+            raise _err(f"{name!r} is already taken; give a name")
+        piece = hardware_piece(hw, name, [float(x) for x in pos])
+        try:
+            _check_materials(piece)
+        except ValueError as e:
+            raise _err(str(e)) from None
+        self._checkpoint(f"place {name} on {garment}")
+        self.scene.add(piece)
+        self.scene.attachments.append(Attachment(garment, where, name, None if stiffness is None else float(stiffness)))
+        self._invalidate()
+        return {"name": name, "garment": garment, "where": where, "position": [float(x) for x in pos],
+                "material": hw.material, "looks": list(hw.looks), "triangles": len(hw.triangles),
+                "collision_triangles": len(hw.collision_triangles), "notes": list(hw.notes)}
+
+    # -- grading (sizes) ---------------------------------------------------------------------------
+    def add_size(self, garment: str, name: str, scale: list[float] | None = None, copy: str | None = None,
+                 base: str = "M") -> dict:  # fmt: skip
+        """Grade the pattern: add size ``name`` as a copy of ``copy`` (default the size cut now) scaled by ``scale``
+        [su, sv] about each panel's centre (e.g. [1.04, 1.02] one size up). The first size added makes the present
+        cut the base size ``base``. Then set_size switches; moving points at a size changes only that size, at
+        the base size every size moves along."""
+        out = self._panel_result(garment, None, self._pattern_edit(
+            garment, f"add size {name}", lambda g, *_: _grading().add_size(g, name, scale, copy, base)))
+        out["grading"] = _grading().describe(self._garment(garment))
+        return out
+
+    def set_size(self, garment: str, name: str) -> dict:
+        """Cut every panel of the garment in size ``name`` (the cloth is meshed and simulated in that size)."""
+        out = self._panel_result(garment, None, self._pattern_edit(
+            garment, f"size {name}", lambda g, *_: _grading().set_size(g, name)))
+        out["grading"] = _grading().describe(self._garment(garment))
+        return out
+
+    def remove_size(self, garment: str, name: str) -> dict:
+        """Remove a size (not the base). With only the base left the garment is ungraded again."""
+        out = self._panel_result(garment, None, self._pattern_edit(
+            garment, f"remove size {name}", lambda g, *_: _grading().remove_size(g, name)))
+        out["grading"] = _grading().describe(self._garment(garment))
         return out
 
     def flip_seam(self, garment: str, index: int) -> dict:
@@ -603,6 +808,23 @@ def _outside(g, f) -> list[str]:
         if not _inside(np.array([[u, v]]), outline_polygon(p.outline, p.curves))[0]:
             out.append(f"fastener {f.name!r} sits off panel {pn!r} at ({u:.3f}, {v:.3f}): it goes to the nearest edge")
     return out
+
+
+def _union(ranges) -> list[tuple[float, float]]:
+    """Overlapping or touching (start, end) stretches merged, in order."""
+    out: list[list[float]] = []
+    for a, b in sorted((float(a), float(b)) for a, b in ranges):
+        if out and a <= out[-1][1] + 1e-9:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(round(a, 6), round(b, 6)) for a, b in out]
+
+
+def _grading():
+    from . import grading
+
+    return grading
 
 
 def _check_trims(g) -> None:

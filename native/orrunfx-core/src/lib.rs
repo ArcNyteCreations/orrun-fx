@@ -105,10 +105,19 @@ fn transform_points<'py>(
 fn any_out_of_range(py: Python<'_>, verts: PyReadonlyArray1<'_, i64>, n_points: i64) -> bool {
     let v: ArrayView1<i64> = verts.as_array();
     match v.as_slice() {
+        // branch-free min/max per block (the compiler vectorises it), blocks in parallel
         Some(s) => py.detach(|| {
-            s.par_iter()
-                .with_min_len(PAR_MIN)
-                .any(|&x| x < 0 || x >= n_points)
+            let bad = |b: &[i64]| {
+                let (lo, hi) = b
+                    .iter()
+                    .fold((i64::MAX, i64::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+                lo < 0 || hi >= n_points
+            };
+            if s.len() < PAR_MIN {
+                bad(s)
+            } else {
+                s.par_chunks(PAR_MIN * 4).any(bad)
+            }
         }),
         None => v.iter().any(|&x| x < 0 || x >= n_points),
     }
@@ -231,6 +240,8 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(segment_reduce, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::chunk_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(chunks::morton_order, m)?)?;
+    m.add_function(wrap_pyfunction!(chunks::morton_codes, m)?)?;
+    m.add_function(wrap_pyfunction!(chunks::lod_cluster, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())

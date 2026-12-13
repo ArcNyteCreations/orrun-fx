@@ -99,8 +99,8 @@ def test_a_tool_shows_only_its_own_settings_in_properties(app, window):
     w.set_cloth_tool("cloth_fold")
     assert w.viewport.tool == "cloth" and w.cloth_tool == "cloth_fold"
     assert "Tool: Fold Line" in str(labels()) and "Fold angle" in labels() and "Stiffness" not in labels()
-    w.set_cloth_tool("cloth_rip")  # no settings: says so in one line
-    assert "Seam Rip has no settings yet." in labels() and "Fold angle" not in labels()
+    w.set_cloth_tool("cloth_tack")  # no settings: says so in one line
+    assert "Tack has no settings yet." in labels() and "Fold angle" not in labels()
     w.set_tool("select")
     assert w.cloth_tool is None and w.viewport.tool == "select"
     assert not any(t.startswith("Tool:") for t in labels())
@@ -123,27 +123,79 @@ def test_seam_rip_pin_tack_and_fold_by_clicking_the_cloth(app, window):
     w.set_cloth_tool("cloth_rip")
     click_vertex(app, w, side[len(side) // 2])
     assert len(garment(w).seams) == n_seams - 1
+    assert {f.panel for f in garment(w).frays} == {"front", "back"}  # both ripped edges keep loose threads
     w.undo()
     settle(app, w)
-    assert len(garment(w).seams) == n_seams  # Ctrl+Z sews it again
+    assert len(garment(w).seams) == n_seams and not garment(w).frays  # Ctrl+Z sews it again
     w.set_cloth_tool("cloth_pin")
     click_vertex(app, w, side[3])
     pins = [a for a in w.engine.scene.attachments if a.object == "tunic"]
-    assert pins and pins[-1].where.startswith("front:")
+    assert pins and pins[-1].where.startswith("front:")  # on the edge: the edge's point
+    mid = np.flatnonzero(gm.vertex_panel == 0)
+    click_vertex(app, w, int(mid[len(mid) // 2]))
+    pins = [a for a in w.engine.scene.attachments if a.object == "tunic"]
+    assert pins[-1].where.startswith("front@")  # anywhere inside the panel: the point itself
     hem = gm.panel_edges[0][0]
     w.set_cloth_tool("cloth_tack")
     click_vertex(app, w, hem[2])
-    assert not garment(w).tacks  # the first click only marks
+    assert not garment(w).tacks and w.viewport.cloth_mark is not None  # the first click only marks
+    assert len(w.viewport.cloth_preview()) == 6  # a cross on it
     click_vertex(app, w, hem[-3])
+    assert w.viewport.cloth_mark is None
     (t,) = garment(w).tacks
     assert t.a.startswith("front:") and t.b.startswith("front:") and t.a != t.b
     w.set_cloth_tool("cloth_fold")
     w._edit("__tool__:cloth_fold", "angle", None, 150.0)
-    mid = np.flatnonzero(gm.vertex_panel == 0)
+    w._edit("__tool__:cloth_fold", "end_angle", None, 30.0)
     click_vertex(app, w, int(mid[len(mid) // 3]))
     click_vertex(app, w, int(mid[2 * len(mid) // 3]))
     (fold,) = garment(w).panels[0].folds
-    assert fold[4] == pytest.approx(150.0)
+    assert fold[4:] == pytest.approx((150.0, 30.0))  # a fold that opens out along its length
+
+
+def drag_mouse(app, w, pts, steps=6):
+    """Press on the first 3D point, move through the rest, release (screen points from the camera)."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    vp = w.viewport
+    xy, _ = vp.camera.project(np.asarray(pts, float), vp.width(), vp.height())
+    q = [QPointF(float(x), float(y)) for x, y in xy]
+
+    def send(kind, at, buttons):
+        ev = QMouseEvent(kind, at, vp.mapToGlobal(at), Qt.LeftButton, buttons, Qt.NoModifier)
+        QApplication.sendEvent(vp, ev)
+
+    send(QMouseEvent.MouseButtonPress, q[0], Qt.LeftButton)
+    for a, b in zip(q, q[1:], strict=False):
+        for k in range(1, steps + 1):
+            send(QMouseEvent.MouseMove, a + (b - a) * (k / steps), Qt.LeftButton)
+            time.sleep(0.01)
+    send(QMouseEvent.MouseButtonRelease, q[-1], Qt.NoButton)
+    settle(app, w)
+
+
+def test_pinch_stroke_and_drag(app, window):
+    w = window
+    gm = CV.garment_mesh(garment(w))
+    mid = np.flatnonzero(gm.vertex_panel == 0)
+    n_tacks = len(garment(w).tacks)
+    w.set_cloth_tool("cloth_pinch")
+    assert w.viewport.cloth_kind == "stroke"
+    a, b = gm.positions[mid[len(mid) // 3]], gm.positions[mid[2 * len(mid) // 3]]
+    drag_mouse(app, w, [a, b])
+    added = garment(w).tacks[n_tacks:]
+    assert len(added) >= 1 and all("@" in t.a and "@" in t.b for t in added)  # caught point to point
+    w.undo()
+    settle(app, w)
+    assert len(garment(w).tacks) == n_tacks  # the whole stroke is one undo step
+    w.set_cloth_tool("cloth_drag")
+    assert w.viewport.cloth_kind == "drag"
+    p0 = gm.positions[mid[len(mid) // 2]]
+    drag_mouse(app, w, [p0, p0 + [0.0, 0.0, 0.15]])
+    (dr,) = [a for a in w.engine.scene.attachments if a.path]
+    assert dr.object == "tunic" and len(dr.path) >= 2
+    assert dr.path[-1][3] - dr.path[0][3] > 0.05  # pulled up
 
 
 def test_locate_finds_the_panel_point_and_the_seam_under_a_hit():
@@ -160,3 +212,73 @@ def test_locate_finds_the_panel_point_and_the_seam_under_a_hit():
     assert loc["panel"] == "front" and loc["edge_distance"] == pytest.approx(0.0, abs=1e-9)
     assert loc["seam"] == 2 and loc["where"] == f"front:1:{loc['k']}"
     assert loc["uv"] == pytest.approx(list(gm.rest[v]))
+
+
+def test_cloth_tool_keys_are_the_keymap_rows_and_live_only_in_cloth(app, window):
+    from orrunfx.app import keymap as KM
+
+    rows = {k.keys for k in KM.KEYMAP if k.context == "viewport.cloth" and k.action.endswith(("Tool", "Brush"))}
+    assert rows == {t.shortcut for t in CT.CLOTH_TOOLS if t.shortcut}  # one list: the tools' own shortcuts
+    w = window
+    w.set_tool("select")
+    w.viewport.setFocus()
+    QTest.keyClick(w.viewport, Qt.Key_P)
+    assert w.cloth_tool == "cloth_pin"  # the Cloth workspace: P picks Pin
+    QTest.keyClick(w.viewport, Qt.Key_C)
+    assert w.cloth_tool == "cloth_pinch" and w.viewport.cloth_kind == "stroke"
+    w.set_tool("select")
+    w.set_workspace("Layout")
+    QTest.keyClick(w.viewport, Qt.Key_P)
+    assert w.cloth_tool is None  # elsewhere the letters stay free
+
+
+def test_pins_and_tacks_show_on_the_flat_pattern(app, window):
+    w = window
+    w.send("add_tack", garment="tunic", a="front@0.2,0.3", b="front@0.4,0.3")
+    w.send("attach", object="tunic", where="back@0.3,0.2")
+    settle(app, w)
+    w.pattern.update()
+    app.processEvents()
+    pts = w.pattern.pattern_points(garment(w))
+    (a, b), = pts["tacks"]
+    assert abs((b - a)[0] - 0.2) < 0.03 and abs((b - a)[1]) < 0.03  # the two tacked points, 20 cm apart
+    assert len(pts["pins"]) == 1 and not pts["pins"][0][1]
+    w.pattern.grab()  # draws without raising
+
+
+def test_size_picker_adds_and_switches_sizes(app, window):
+    w = window
+    assert w.pattern_size.currentText() == "One size"
+    w.pattern_size.setCurrentText(w.SIZE_UP)
+    w._set_pattern_size()
+    settle(app, w)
+    w._refresh_pattern()
+    g = garment(w)
+    assert g.sizes == ["M", "L"] and g.size == "L" and w.pattern_size.currentText() == "L"
+    w.pattern_size.setCurrentText("M")
+    w._set_pattern_size()
+    settle(app, w)
+    assert garment(w).size == "M"
+
+
+def test_hardware_tool_puts_a_field_piece_on_the_cloth(app, window):
+    pytest.importorskip("splatchar")
+    from PySide6.QtWidgets import QComboBox
+
+    w = window
+    w.send("create_node", type="field_box", name="plate",
+           params={"size": [0.05, 0.004, 0.04], "center": [0, 0, 1.0], "corner_radius": 0.002})
+    w.send("create_node", type="field_material", name="badge", params={"material": "aluminium"})
+    w.send("connect", source="plate", output="field", target="badge", input="field")
+    settle(app, w)
+    w.set_cloth_tool("cloth_hardware")
+    box = w.params.findChild(QComboBox, "tool_choice_node")
+    assert box is not None and "badge" in [box.itemText(i) for i in range(box.count())]
+    box.setCurrentText("badge")
+    assert w.cloth_settings["cloth_hardware"]["node"] == "badge"
+    assert w.cloth_settings["cloth_hardware"]["attach"] == "back"
+    gm = CV.garment_mesh(garment(w))
+    mid = np.flatnonzero(gm.vertex_panel == 0)
+    click_vertex(app, w, int(mid[len(mid) // 2]))
+    hw = [o for o in w.engine.scene.object_names() if o.startswith("badge_")]
+    assert hw and any(a.target == hw[0] for a in w.engine.scene.attachments)

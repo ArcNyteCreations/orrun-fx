@@ -252,6 +252,68 @@ def quat_from_axis_angle(axis, angle: float) -> np.ndarray:
     return np.array([math.cos(angle / 2), *(axis * s)])
 
 
+LAMP_KINDS = ("point", "spot", "area", "sun")
+SUN_MIN_HALF_ANGLE = 0.002  # radians: smaller suns are widened to this (float32 cone test)
+
+
+@dataclass
+class Lamp:
+    """A Blender light, in Blender's units and conventions, so a Cycles scene maps one to one.
+
+    - ``power``: Blender's Power in watts for point, spot and area lamps; for the sun its Strength
+      (irradiance, W/m^2). Radiance follows Cycles: a point or spot lamp of radius r is a sphere of
+      radiance P / (4 pi r^2 pi), an area lamp a one-sided emitter of radiance P / (area pi), the sun a
+      disc of radiance E / (pi sin^2(angle / 2)).
+    - ``rotation``: the lamp object's rotation (unit quaternion w, x, y, z). Like Blender, spot, area and
+      sun lamps shine along their local -Z; an area lamp's local X and Y carry ``size``.
+    - ``radius``: point and spot lamps (Blender's Radius, ``shadow_soft_size``), at least 1 mm here.
+      Soft falloff is off (Cycles' ``use_soft_falloff = False``: a true sphere light).
+    - ``spot_size`` (full cone angle) and ``spot_blend`` as Blender; ``angle`` = the sun's angular
+      diameter in radians; ``shape`` = "rectangle" or "ellipse" for area lamps.
+    """
+    kind: str = "point"
+    power: float = 10.0
+    color: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rotation: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
+    radius: float = 0.1
+    size: tuple[float, float] = (1.0, 1.0)
+    shape: str = "rectangle"
+    spot_size: float = math.radians(45.0)
+    spot_blend: float = 0.15
+    angle: float = math.radians(0.526)
+    name: str = ""
+    lightgroup: str = ""
+
+    def __post_init__(self) -> None:
+        if self.kind not in LAMP_KINDS:
+            raise ValueError(f"lamp kind must be one of {LAMP_KINDS}")
+        if self.shape not in ("rectangle", "ellipse"):
+            raise ValueError("area lamp shape must be 'rectangle' or 'ellipse'")
+        if self.power < 0 or min(self.color) < 0:
+            raise ValueError("lamp power and colour must be non-negative")
+
+    def matrix(self) -> np.ndarray:
+        """3x3 rotation: columns = the lamp's local X, Y, Z in world space."""
+        q = np.asarray(self.rotation, dtype=np.float64)
+        return quat_to_matrix(q[None] / np.linalg.norm(q))[0]
+
+    @property
+    def direction(self) -> np.ndarray:
+        """Where the lamp shines (local -Z)."""
+        return -self.matrix()[:, 2]
+
+
+@dataclass
+class LampGeometry:
+    """What the renderer makes of a scene's lamps (``Scene.with_lamp_geometry``): the scene with point,
+    spot and area lamps as emissive meshes, plus what plain emissive triangles can't say."""
+    scene: Scene
+    one_sided: set[int]                 # materials that emit from their front (winding) side only
+    spot: dict[int, tuple]              # material -> (direction, cos half angle, spot_smooth, centre)
+    sun: dict | None                    # dir (towards the sun), cos, pdf, radiance rgb, lightgroup
+
+
 @dataclass
 class Scene:
     camera: Camera = field(default_factory=Camera)
@@ -265,13 +327,73 @@ class Scene:
     # previous and next frame's cameras, for the Vector (motion) pass; None = camera did not move
     camera_prev: Camera | None = None
     camera_next: Camera | None = None
+    lamps: list[Lamp] = field(default_factory=list)
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
         names = {m.lightgroup for m in self.materials if m.lightgroup and m.is_emissive}
         if self.environment_lightgroup and max(self.environment) > 0:
             names.add(self.environment_lightgroup)
+        names |= {la.lightgroup for la in self.lamps if la.lightgroup and la.power > 0}
         return sorted(names)
+
+    def add_lamp(self, kind: str = "point", **kw) -> Lamp:
+        """A Blender-style lamp (see ``Lamp``); at most one sun."""
+        lamp = Lamp(kind, **kw)
+        if kind == "sun" and any(la.kind == "sun" for la in self.lamps):
+            raise ValueError("only one sun lamp is supported")
+        self.lamps.append(lamp)
+        return lamp
+
+    def with_lamp_geometry(self) -> LampGeometry:
+        """A copy of the scene whose point, spot and area lamps are emissive meshes (spheres, rectangles,
+        ellipses) that emit what the Cycles lamp emits, plus the sun's parameters."""
+        if not self.lamps:
+            return LampGeometry(self, set(), {}, None)
+        sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
+                   self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
+                   self.camera_next, [la for la in self.lamps if la.kind == "sun"])
+        one_sided: set[int] = set()
+        spot: dict[int, tuple] = {}
+        sun = None
+        for i, la in enumerate(self.lamps):
+            name = la.name or f"lamp{i}"
+            col = np.asarray(la.color, dtype=np.float64) * la.power
+            R = la.matrix()
+            if la.kind == "sun":
+                half = max(la.angle / 2.0, SUN_MIN_HALF_ANGLE)
+                one_minus_cos = 2.0 * math.sin(half / 2.0) ** 2
+                sun = {"dir": -la.direction, "cos": math.cos(half), "pdf": 1.0 / (2.0 * math.pi * one_minus_cos),
+                       "rgb": col / (math.pi * math.sin(half) ** 2), "lightgroup": la.lightgroup}
+                continue
+            if la.kind in ("point", "spot"):
+                r = max(la.radius, 1e-3)
+                v, t = uv_sphere(la.position, r, rings=16, segments=32)
+                area = _mesh_area(v, t)  # the tessellated sphere keeps the lamp's power
+            else:
+                sx, sy = la.size
+                if la.shape == "ellipse":
+                    k = 96
+                    ang = 2.0 * math.pi * np.arange(k) / k
+                    loc = np.stack([0.5 * sx * np.cos(ang), 0.5 * sy * np.sin(ang), np.zeros(k)], 1)
+                    loc = np.concatenate([np.zeros((1, 3)), loc])
+                    t = np.array([[0, 1 + (j + 1) % k, 1 + j] for j in range(k)])
+                    area = math.pi * sx * sy / 4.0
+                else:
+                    loc = np.array([[-sx / 2, -sy / 2, 0], [-sx / 2, sy / 2, 0], [sx / 2, sy / 2, 0],
+                                    [sx / 2, -sy / 2, 0.0]])
+                    t = np.array([[0, 1, 2], [0, 2, 3]])  # winding normal = local -Z, where it shines
+                    area = sx * sy
+                v = loc @ R.T + np.asarray(la.position, dtype=np.float64)
+            mi = sc.add_material(albedo=(0.0, 0.0, 0.0), emission=tuple(col / (math.pi * area)),
+                                 name=name, lightgroup=la.lightgroup)
+            one_sided.add(mi)
+            if la.kind == "spot":
+                cos_half = math.cos(la.spot_size / 2.0)
+                smooth = 1.0 / ((1.0 - cos_half) * la.spot_blend) if la.spot_blend > 0 else 1e30
+                spot[mi] = (la.direction, cos_half, smooth, np.asarray(la.position, dtype=np.float64))
+            sc.add_mesh(name, v, t, mi)
+        return LampGeometry(sc, one_sided, spot, sun)
 
     def material_name(self, i: int) -> str:
         return self.materials[i].name or f"material{i}"
@@ -334,6 +456,8 @@ class Scene:
             "environment": list(self.environment),
             "max_bounces": self.max_bounces,
             "gaussians": self.gaussians is not None,
+            "lamps": [{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()}
+                      for la in self.lamps],
         }
         for i, m in enumerate(self.meshes):
             arrays[f"mesh{i}_v"] = m.vertices
@@ -377,6 +501,8 @@ class Scene:
             environment=tuple(meta["environment"]),
             max_bounces=int(meta["max_bounces"]),
         )
+        scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else v for k, v in la.items()})
+                       for la in meta.get("lamps", [])]
         for i, m in enumerate(meta["meshes"]):
             scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"])
         if meta["gaussians"]:
@@ -449,3 +575,19 @@ def uv_sphere(center, radius: float, rings: int = 32, segments: int = 64) -> tup
     for j in range(segments):
         tris.append([a + j, last, a + (j + 1) % segments])
     return np.array(verts), np.array(tris)
+
+
+def quat_shining(direction) -> tuple[float, float, float, float]:
+    """The rotation (w, x, y, z) that turns a lamp's local -Z (where Blender lamps shine) to ``direction``."""
+    b = np.asarray(direction, dtype=np.float64)
+    b = b / np.linalg.norm(b)
+    a = np.array([0.0, 0.0, -1.0])
+    axis = np.cross(a, b)
+    s, c = np.linalg.norm(axis), float(np.dot(a, b))
+    if s < 1e-9:
+        return (1.0, 0.0, 0.0, 0.0) if c > 0 else (0.0, 1.0, 0.0, 0.0)
+    return tuple(float(x) for x in quat_from_axis_angle(axis / s, math.atan2(s, c)))
+
+
+def _mesh_area(v: np.ndarray, t: np.ndarray) -> float:
+    return float(0.5 * np.linalg.norm(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), axis=1).sum())

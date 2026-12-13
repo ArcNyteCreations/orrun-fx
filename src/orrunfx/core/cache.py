@@ -109,6 +109,10 @@ class CacheRecorder:
             names += [s.name for s in getattr(sim.scene, "straps", []) if getattr(s, "solver", "cloth") == "cloth"]
             f["cloth"] = {n: c.positions(n).astype(np.float32).copy() for n in names if n in c.objects}
             self.cloth_faces = {n: c.triangles(n) for n in f["cloth"]}
+            if hasattr(c, "hardware_names"):  # hardware pieces' poses (x, y, z, qx, qy, qz, qw)
+                hw = {n: np.asarray(c.hardware_transform(n), float).copy() for n in c.hardware_names()}
+                if hw:
+                    f["hardware"] = hw
         if self._writer is not None:
             if self.error is None:
                 try:
@@ -214,6 +218,7 @@ class CacheRecorder:
         out += self._debris_usda()
         out += self._sheets_usda(scene, idents)
         out += self._cloth_usda(scene, idents)
+        out += self._hardware_usda(scene, idents)
         if any("points" in f for f in self.frames):
             fluid = scene.fluids[0]
             width = fluid.spacing
@@ -339,6 +344,60 @@ class CacheRecorder:
                "        }"]  # fmt: skip
         return out
 
+    def _hardware_usda(self, scene, used: list[str]) -> list[str]:
+        """Each hardware piece the cloth solver moved: an Xform keyed with its pose, holding its render Mesh
+        ("geo": the fine render_* mesh when it has one) in its own frame. Its looks bind per face through
+        GeomSubsets to placeholder Materials under /World/Looks (customData look = the look name), for a
+        renderer or Blender to resolve."""
+        pieces = [h for h in getattr(scene, "hardware", []) if any(h.name in f.get("hardware", {}) for f in self.frames)]
+        if not pieces:
+            return []
+        idents = _unique_idents(list(used) + [h.name for h in pieces])[len(used):]
+        looks = sorted({lk for h in pieces for lk in h.looks})
+        look_ids = dict(zip(looks, _unique_idents(looks), strict=True))
+        out: list[str] = []
+        if looks:
+            out += ['    def Scope "Looks"', "    {"]
+            for lk in looks:
+                out += [f'        def Material "{look_ids[lk]}" (', f"            customData = {{string look = {_str(lk)}}}",
+                        "        )", "        {", "        }"]  # fmt: skip
+            out.append("    }")
+        for ident, h in zip(idents, pieces, strict=True):
+            pts, tri = hardware_render_mesh(h)
+            frames = [f for f in self.frames if h.name in f.get("hardware", {})]
+            bind = ['            prepend apiSchemas = ["MaterialBindingAPI"]'] if h.looks else []
+            out += [f'    def Xform "{ident}" (',
+                    f'        customData = {{string orrunfx = "hardware"; string material = {_str(h.material)}}}',
+                    "    )", "    {",
+                    "        double3 xformOp:translate.timeSamples = {",
+                    *[f"            {f['frame']}: ({_p(f['hardware'][h.name][:3])})," for f in frames],
+                    "        }",
+                    "        quatf xformOp:orient.timeSamples = {",
+                    *[f"            {f['frame']}: ({_q(f['hardware'][h.name][3:])})," for f in frames],
+                    "        }",
+                    '        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]',
+                    '        def Mesh "geo" (', *bind, "        )", "        {",
+                    f"            int[] faceVertexCounts = [{', '.join('3' for _ in range(len(tri)))}]",
+                    f"            int[] faceVertexIndices = [{', '.join(str(int(i)) for i in tri.ravel())}]",
+                    f"            point3f[] points = [{', '.join(f'({_p(x)})' for x in pts)}]",
+                    '            uniform token subdivisionScheme = "none"']  # fmt: skip
+            if len(h.looks) == 1 and not h.face_look:
+                out.append(f"            rel material:binding = </World/Looks/{look_ids[h.looks[0]]}>")
+            elif h.looks:
+                fl = np.asarray(h.face_look, int)
+                out.append('            uniform token subsetFamily:materialBind:familyType = "partition"')
+                for k, lk in enumerate(h.looks):
+                    idx = np.flatnonzero(fl == k)
+                    if not len(idx):
+                        continue
+                    out += [f'            def GeomSubset "look_{k}" (', '                prepend apiSchemas = ["MaterialBindingAPI"]',
+                            f"                customData = {{string look = {_str(lk)}}}", "            )", "            {",
+                            '                uniform token elementType = "face"', '                uniform token familyName = "materialBind"',
+                            f"                int[] indices = [{', '.join(str(int(i)) for i in idx)}]",
+                            f"                rel material:binding = </World/Looks/{look_ids[lk]}>", "            }"]  # fmt: skip
+            out += ["        }", "    }"]
+        return out
+
     def _trims_usda(self, g, frames: list[dict]) -> list[str]:
         from ..cloth.stitching import garment_trims
 
@@ -361,6 +420,23 @@ class CacheRecorder:
                     '            uniform token primvars:displayColor:interpolation = "constant"',
                     "            point3f[] points.timeSamples = {",
                     *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in c[i])}]," for f, c in zip(frames, curves, strict=True)],
+                    "            }", "        }"]  # fmt: skip
+        loose = [tr.loose(f["cloth"][g.name]) for f in frames]
+        for i, fp in enumerate(tr.frays):  # loose threads where a seam was ripped: one curve each, 4 points
+            st = fp.style
+            n = len(fp.length)
+            out += [f'        def BasisCurves "fray_{i:03d}" (',
+                    f'            customData = {{string orrunfx = "fray"; string kind = "{st.kind}"; string style = {_str(st.name)}}}',
+                    "        )", "        {",
+                    '            uniform token type = "linear"',
+                    f"            int[] curveVertexCounts = [{', '.join('4' for _ in range(n))}]",
+                    f"            float[] widths = [{st.diameter:g}]",
+                    '            uniform token widths:interpolation = "constant"',
+                    f"            color3f[] primvars:displayColor = [({_v(st.color)})]",
+                    '            uniform token primvars:displayColor:interpolation = "constant"',
+                    "            point3f[] points.timeSamples = {",
+                    *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in c[i].reshape(-1, 3))}],"
+                      for f, c in zip(frames, loose, strict=True)],
                     "            }", "        }"]  # fmt: skip
         fidents = _unique_idents([f"fastener_{fp.fastener.name}" for fp in tr.fasteners])
         for j, fp in enumerate(tr.fasteners):
@@ -466,6 +542,21 @@ class CacheRecorder:
             out.append("    }")
             body += len(fr.pieces)
         return out
+def hardware_render_mesh(h) -> tuple[np.ndarray, np.ndarray]:
+    """A hardware piece's mesh for renders, in its own frame: render_* when set, else its surface."""
+    if getattr(h, "render_points", ()) and getattr(h, "render_triangles", ()):
+        return np.asarray(h.render_points, float), np.asarray(h.render_triangles, int)
+    if h.shape == "mesh":  # its own closed surface: no tet fill (that needs pytetwild, ZOZO only)
+        from ..cloth.hardware import mesh_surface
+
+        v, f = mesh_surface(h)
+        return np.asarray(v, float), np.asarray(f, int)
+    from ..solvers.cloth_zozo import hardware_mesh
+
+    v, f, _ = hardware_mesh(h)
+    return np.asarray(v, float), np.asarray(f, int)
+
+
 def _skin_prim(name: str, ident: str, frames: list[dict], faces) -> list[str]:
     """A character's skin: an animated Mesh with the body's faces, or Points for a meshless skin sheet."""
     pts = [f"            {f['frame']}: [{', '.join(f'({_p(x)})' for x in f['skins'][name])}]," for f in frames]
@@ -528,7 +619,7 @@ __all__ = ["CacheRecorder", "np"]
 
 # -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
 STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
-_GROUPS = ("skins", "sheets", "cloth")
+_GROUPS = ("skins", "sheets", "cloth", "hardware")
 
 
 def _flatten(f: dict) -> dict[str, np.ndarray]:

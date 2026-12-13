@@ -14,6 +14,9 @@ import inspect
 import json
 import os
 import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -30,6 +33,7 @@ from ..audio.commands import (
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
+from ..fields.commands import FIELD_COMMANDS, FieldCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
@@ -270,7 +274,20 @@ def _validate_box(kind: str, values: dict) -> None:
         raise CommandError(f"hi {list(hi)} must be above lo {list(lo)} on every axis")
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, CharacterCommands, VisionCommands,
+def hardware_piece(hw, name: str, position=None):
+    """A scene Hardware piece from a field's ``fields.hardware`` result: the solver collides with the light copy,
+    renders take the fine mesh and its looks. ``position`` (world) puts its attach point there (default: where
+    the field model has it)."""
+    at = hw.attach if position is None else position
+    return Hardware(name=name, position=tuple(float(x) for x in at), shape="mesh",
+                    material=hw.material, points=tuple(map(tuple, hw.collision_points.tolist())),
+                    triangles=tuple(map(tuple, hw.collision_triangles.tolist())),
+                    looks=tuple(hw.looks), face_look=tuple(int(i) for i in hw.material_index),
+                    render_points=tuple(map(tuple, hw.points.tolist())),
+                    render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
+
+
+class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, CharacterCommands, VisionCommands,
              HealthCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -305,6 +322,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._geo_lock = threading.Lock()
 
     # -- undo -----------------------------------------------------------------------
+    def undo_top(self):
+        """The newest undo step (an opaque token), or None: equal tokens mean the scene has not changed."""
+        return self._undo[-1] if self._undo else None
+
     def _checkpoint(self, label: str) -> None:
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
                            self._before if self._before is not None else _freeze(self.scene)))
@@ -805,16 +826,22 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         self._checkpoint(f"drag {object} {where}")
         self.scene.attachments.append(a)
         self._invalidate()
-        if frame:  # back to where the run was, now with the drag in it
-            if self.recorder:
-                self.recorder.clear()
-            sim = self._ensure_sim()
-            for _ in range(frame):
-                sim.step()
-                if self.recorder:
-                    self.recorder.record(sim)
-                progress.report(_ + 1, frame, f"frame {sim.frame} (again, with the drag)")
+        self._run_again(frame, "with the drag")  # back to where the run was, now with the drag in it
         return {"attachment": asdict(a), "frame": frame}
+
+    def _run_again(self, frame: int, why: str) -> None:
+        """Simulate the run again from the start up to ``frame``, re-recording it: for something a running
+        solver cannot take mid-run (a drag, a pinch's snaps). Nothing when ``frame`` is 0."""
+        if not frame:
+            return
+        if self.recorder:
+            self.recorder.clear()
+        sim = self._ensure_sim()
+        for i in range(frame):
+            sim.step()
+            if self.recorder:
+                self.recorder.record(sim)
+            progress.report(i + 1, frame, f"frame {sim.frame} (again, {why})")
 
     @_guarded(mutates=True)
     def detach(self, object: str, where: str | None = None) -> list[dict]:
@@ -1047,6 +1074,66 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
                 "sheets": [{"name": m.name, "material": m.material, "thickness": m.thickness,
                             "vertices": len(m.points), "held": len(m.weld_points)} for m in model.metal_sheets],
                 "joints": [j.name for j in model.joints], "skipped": model.skipped, "notes": model.notes}
+
+    @_guarded(mutates=True)
+    def field_to_hardware(self, node: str = "", name: str = "", attach="back", resolution: int = 128,
+                          collision_tris: int = 480, add: bool = True, detail: bool = False) -> dict:
+        """Turn a field model into a cloth hardware piece (docs/FIELD_MODELING.md, F3d): a closed mesh in metres
+        with its origin at ``attach`` (the middle of its back, front, top, bottom, left or right side, its
+        centre, or a point [x, y, z]; back = +y), placed there in the scene as Hardware (shape "mesh", name
+        ``name``, default the node's) unless ``add`` is false. Its physical material is the cloth rigid
+        material of its parts (Field Material nodes); the answer also gives each triangle's look (render
+        material) and a closed collision copy under ``collision_tris`` triangles (the arrays themselves with
+        ``detail``). With no ``node`` it lists the nodes that output a field."""
+        import numpy as np
+
+        from ..fields.hardware import to_hardware
+        from ..fields.model import FieldError, FieldModel
+        from ..scene.scene import Hardware
+
+        graph = self.scene.graph or {"nodes": {}}
+        if not node:
+            fields = sorted(n for n, d in graph["nodes"].items() if str(d.get("type", "")).startswith("field_")
+                            and d.get("type") not in ("field_to_mesh",))
+            return {"nodes": fields}
+        if node not in graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        if not isinstance(resolution, int) or not 16 <= resolution <= 600:
+            raise CommandError("resolution must be a whole number from 16 to 600")
+        if not isinstance(collision_tris, int) or not 12 <= collision_tris <= 100_000:
+            raise CommandError("collision_tris must be from 12 to 100000")
+        try:
+            f = G.Graph(graph).evaluate(node).get("field")
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
+        if not isinstance(f, FieldModel):
+            raise CommandError(f"node {node!r} does not output a field")
+        try:
+            hw = to_hardware(f, resolution=resolution, attach=attach, collision_tris=collision_tris)
+        except FieldError as e:
+            raise CommandError(str(e)) from None
+        name = str(name or node)
+        if add:
+            if name in set(self.scene.object_names()) | set(graph["nodes"]):
+                raise CommandError(f"{name!r} is already taken; give a name")
+            self._checkpoint(f"hardware from {node}")
+            piece = hardware_piece(hw, name)
+            try:
+                _check_materials(piece)
+            except ValueError as e:
+                raise CommandError(str(e)) from None
+            self.scene.add(piece)
+            self._invalidate()
+        counts = np.bincount(hw.material_index, minlength=len(hw.looks))
+        out = {"name": name if add else "", "material": hw.material, "attach": hw.attach.tolist(),
+               "vertices": len(hw.points), "triangles": len(hw.triangles), "looks": hw.looks,
+               "triangles_per_look": counts.tolist(), "collision_triangles": len(hw.collision_triangles),
+               "notes": hw.notes}
+        if detail:
+            out.update(points=hw.points.tolist(), triangles_list=hw.triangles.tolist(),
+                       material_index=hw.material_index.tolist(), collision_points=hw.collision_points.tolist(),
+                       collision_triangles_list=hw.collision_triangles.tolist())
+        return out
 
     @_guarded(mutates=False)
     def destruction_sound(self, seconds: float, out_dir: str = "", room: str = "", max_modes: int = 24,
@@ -1898,6 +1985,60 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, Charac
         return {"recording": True, **({"path": str(p)} if p else {})}
 
     @_guarded(mutates=False)
+    def bake(self, end: int, path: str = "", fresh: bool = False, memory_limit_gb: float = 0.0) -> dict:
+        """Simulate to frame ``end`` in a separate process, writing every frame to a crash-safe frame cache.
+
+        A solver crash or running out of memory stops only the bake, never the app: the cache keeps every
+        frame and checkpoint written so far, and baking again carries on from the last checkpoint (``fresh``
+        starts over). The bake process stops itself, after a checkpoint, before RAM or GPU memory runs out, or
+        when it uses more than ``memory_limit_gb``. Afterwards export_cache writes the baked frames.
+        Returns status "done", "stopped" (memory, with the reason), "failed" (the sim refused, with the error)
+        or "crashed" (the process died), plus the frames in the cache."""
+        _check(V.check_int, end, "end", 1, V.MAX_STEP_FRAMES)
+        if not self.scene.object_names():
+            raise CommandError("scene is empty")
+        p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
+                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / "bake.orc")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if self.recorder is not None and self.recorder.path == p:
+            self.recorder.close()  # the bake process writes this file now
+        scene_file = p.with_suffix(".scene.json")
+        if fresh or not p.exists() or not _same_scene(scene_file, self.scene):
+            p.unlink(missing_ok=True)  # another scene's frames must not be continued
+        self.scene.save(scene_file)
+        cmd = [sys.executable, *(["--simworker"] if getattr(sys, "frozen", False) else ["-m", "orrunfx.core.simworker"]),
+               "--scene", str(scene_file), "--cache", str(p), "--end", str(end)]
+        if memory_limit_gb:
+            cmd += ["--rss-limit", str(int(memory_limit_gb * (1 << 30)))]
+        last: dict = {}
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_worker_env())
+        err_tail: list[str] = []
+        threading.Thread(target=lambda: err_tail.extend(proc.stderr), daemon=True).start()
+        for line in proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            last = msg
+            if "frame" in msg and "end" in msg:
+                progress.report(msg["frame"], msg["end"], f"baking frame {msg['frame']}")
+        code = proc.wait()
+        self.recorder = CacheRecorder(p, resume=True) if p.exists() else None
+        self._resume_recording = self.recorder is not None
+        self._invalidate()  # the next step in this process carries on from the baked cache's checkpoint
+        frames = len(self.recorder.frames) if self.recorder else 0
+        ckpt = self.recorder.last_checkpoint() if self.recorder else None
+        out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None}
+        if code == 0 and "done" in last:
+            return {"status": "done", **out}
+        if "stopped" in last:
+            return {"status": "stopped", "reason": last["stopped"], **out}
+        if "error" in last:
+            return {"status": "failed", "error": last["error"], **out}
+        tail = "".join(err_tail[-20:]).strip()
+        return {"status": "crashed", "exit_code": code, "log": tail[-2000:], **out}
+
+    @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
         """Write recorded frames as USD (.usda): rigid bodies as xforms, fluid as points, each character's
         simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
@@ -2025,6 +2166,22 @@ def _sim_part(d: dict) -> dict:
     return {k: d.get(k) for k in keys}
 
 
+def _same_scene(path: Path, scene: Scene) -> bool:
+    """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
+    try:
+        return Scene.load(path).to_dict() == scene.to_dict()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _worker_env() -> dict:
+    """The bake process imports this same orrunfx, even when it runs from a source checkout."""
+    src = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
 def _path(path: Any) -> Path:
     if isinstance(path, os.PathLike):
         path = os.fspath(path)
@@ -2103,12 +2260,14 @@ for _name in PATTERN_COMMANDS:
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
+for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
+    setattr(Engine, _name, _guarded(mutates=_name != "field_damage_list")(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
-    "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "export_cache",
+    "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
@@ -2117,7 +2276,8 @@ COMMANDS = [
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
-    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "destruction_sound",
+    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
+    *FIELD_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip

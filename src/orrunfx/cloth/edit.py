@@ -392,11 +392,23 @@ def add_hole(garment, panel: str, at, size: float) -> list[str]:
     return []
 
 
-def add_fold(garment, panel: str, start, end, angle: float = 180.0) -> list[str]:
-    """An internal line the mesh follows, resting folded by ``angle`` degrees (0: a plain internal line)."""
+def add_fold(garment, panel: str, start, end, angle: float = 180.0, end_angle: float | None = None) -> list[str]:
+    """An internal line the mesh follows, resting folded by ``angle`` degrees (0: a plain internal line);
+    with ``end_angle`` the angle runs evenly from ``angle`` at the start to it at the end."""
     p = garment.panels[panel_index(garment, panel)]
-    p.folds = [*(p.folds or ()), (*_uv(start, "start"), *_uv(end, "end"), float(angle))]
+    for a in (angle, end_angle):
+        if a is not None and not -180.0 <= float(a) <= 180.0:
+            raise EditError("a fold angle is from -180 to 180 degrees")
+    row = (*_uv(start, "start"), *_uv(end, "end"), float(angle))
+    if end_angle is not None and float(end_angle) != float(angle):
+        row = (*row, float(end_angle))
+    p.folds = [*(p.folds or ()), row]
     return []
+
+
+def ref_panel(where: str) -> str:
+    """The panel a garment point names: "panel:edge:k", "panel:edge" or "panel@u,v"."""
+    return where.partition("@")[0] if "@" in where and ":" not in where else where.partition(":")[0]
 
 
 def add_notch(garment, panel: str, edge: int, at: float) -> list[str]:
@@ -457,7 +469,10 @@ def rename_panel(garment, panel: str, new: str, attachments=(), snaps=()) -> lis
         s.b = new if s.b == panel else s.b
 
     def fix(w: str) -> str:
-        head, sep, rest = w.partition(":")
+        if "@" in w and ":" not in w:
+            head, sep, rest = w.partition("@")
+        else:
+            head, sep, rest = w.partition(":")
         return f"{new}{sep}{rest}" if head == panel and sep else w
 
     for a in attachments:
@@ -478,6 +493,9 @@ def rename_panel(garment, panel: str, new: str, attachments=(), snaps=()) -> lis
             f.panel = new
         if f.to is not None and f.to[0] == panel:
             f.to = (new, f.to[1], f.to[2])
+    for f in getattr(garment, "frays", None) or ():
+        if f.panel == panel:
+            f.panel = new
     return []
 
 
@@ -492,7 +510,7 @@ def remove_panel(garment, panel: str, attachments, snaps) -> list[str]:
         warns.append(f"removed {n_seams - len(garment.seams)} seam(s) of {panel!r}")
 
     def on(w: str) -> bool:
-        return w.partition(":")[0] == panel
+        return ref_panel(w) == panel
 
     garment.tacks = [t for t in garment.tacks if not (on(t.a) or on(t.b))]
     attachments[:] = [a for a in attachments if not (a.object == garment.name and on(a.where))]
@@ -507,6 +525,8 @@ def remove_panel(garment, panel: str, attachments, snaps) -> list[str]:
     if gone:
         garment.fasteners = [f for f in fs if f.name not in gone]
         warns.append(f"removed fastener(s) {', '.join(gone)} of {panel!r}")
+    if getattr(garment, "frays", None):
+        garment.frays = [f for f in garment.frays if f.panel != panel]
     return warns
 
 
@@ -548,7 +568,8 @@ def seam_report(garment) -> list[dict]:
         if s.reverse != same_winding:
             status = "twisted?"
         out.append({"index": i, "a": s.a, "a_edge": s.a_edge, "b": s.b, "b_edge": s.b_edge, "reverse": s.reverse,
-                    "a_length": round(la, 5), "b_length": round(lb, 5), "status": status})  # fmt: skip
+                    "a_length": round(la, 5), "b_length": round(lb, 5), "status": status,
+                    **({"open": [list(r) for r in s.open]} if getattr(s, "open", None) else {})})  # fmt: skip
     return out
 
 
@@ -615,4 +636,22 @@ def transform_panel(garment, panel: str, matrix, about=(0.0, 0.0), offset=(0.0, 
             f.u, f.v = tr(f.u, f.v)
         if f.to is not None and f.to[0] == panel:
             f.to = (panel, *tr(f.to[1], f.to[2]))
+
+    def move(w: str) -> str:  # tacks at points inside the panel go along (edge points follow by themselves)
+        if "@" in w and ":" not in w and w.partition("@")[0] == panel:
+            u, v = (float(t) for t in w.partition("@")[2].split(","))
+            return f"{panel}@{_fmt(*tr(u, v))}"
+        return w
+
+    for t in garment.tacks:
+        t.a, t.b = move(t.a), move(t.b)
     return []
+
+
+def _fmt(u: float, v: float) -> str:
+    return f"{u:.5g},{v:.5g}"
+
+
+def point_ref(panel: str, u: float, v: float) -> str:
+    """A point inside a panel as a garment point ref, "panel@u,v" (pattern metres)."""
+    return f"{panel}@{_fmt(float(u), float(v))}"

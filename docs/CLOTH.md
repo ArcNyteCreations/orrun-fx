@@ -309,6 +309,14 @@ cloth's thickness plus its own radius. `garment_trims(g)` gives `curves(x)` and 
 positions. The USD cache writes each garment as an Xform with its cloth Mesh (`geo`), one `BasisCurves` per thread
 (widths = the thread's diameter, displayColor, and kind, style, pattern and emission in customData, for Blender's
 curve bevel or a renderer's hair/curve primitive) and one Mesh per fastener (metal name in customData).
+Hardware pieces are written as Xforms whose translate and orient follow the solver frame by frame, each holding
+a Mesh `geo`: the piece's `render_points`/`render_triangles` when set (the fine surface from Field to Hardware),
+else the solver's surface. A piece with `looks` gets one GeomSubset per look (familyName `materialBind`) bound to a
+placeholder Material under `/World/Looks/<look>` (customData `look`), which the renderer fills from its look list.
+
+Another solver can push on the cloth: `ClothSolver.set_surface_forces(source, forces)` (VBD) adds one force per
+cloth vertex (newtons, in the order of the garment and strap surfaces) every step until cleared with `None`; forces
+from several sources add up. Hair uses it for two-way contact. ZOZO cannot take outside forces mid-run and refuses.
 
 The stitch also sets how the seam behaves. A style with a `gap` (leather cord and chain lace by default, or
 any style given `gap`) holds the two edges that far apart instead of closing them: on ZOZO each seam pair gets
@@ -332,6 +340,10 @@ simulation, the drag is a ghost handle (keyed hardware nothing collides with) an
 it, found and replayed like any snap. The engine command `drag(object, where, points, stiffness, release)` adds
 one from the current frame and simulates the run again up to that frame with it in. Tests:
 `tests/cloth/test_pins_drag.py`.
+
+`Seam.open` rips part of a seam: `(start, end)` stretches, shares 0..1 of the seam's length along edge `a` from
+its start corner, are left unsewn on both solvers (their seam pairs are dropped; no pattern point moves), and the
+seam's stitches stop either side of each stretch. Tests: `tests/cloth/test_seam_rip.py`.
 
 Fold lines (`Panel.folds`) take an optional sixth value, the angle at the line's end: the fold angle then runs
 from the first to the second along the line. Such a crease is not developable, so the flat parts beside it rest
@@ -382,12 +394,33 @@ punches its own hole for lacing; a rivet with `to` joins two layers. Fasteners m
 flipped, turned, renamed, copied or mirrored, and go with it when it is deleted.
 
 **3D cloth tools.** The shelf's Cloth tab (shown in the Cloth workspace) holds the 3D tools, defined once as data
-in `cloth/tools.py` so the shelf and later the Stage ring read the same list: Simulate, Pin (click the cloth near an
-edge to hold that point; Stiffness 0 is a hard pin), Seam Rip (click a seam to unpick it), Tack (click two points
-near the edges to stitch them together) and Fold Line (click two points on one panel; Fold angle). The active
-tool's own settings show at the top of Properties. Every click is one undo step and says what changed. Pins and
-tacks take outline points today; any point on the cloth, dragging, a pinch brush, fraying and fold lines whose angle
-varies come with the cloth engine's next contract.
+in `cloth/tools.py` so the shelf and later the Stage ring read the same list: Simulate; Drag (grab the cloth and
+pull: on release the run is simulated again up to the current frame with the pull in it, one key per frame of hand
+time; Stiffness, Let go after); Pin (click anywhere: on an edge it takes the edge's point "panel:edge:k", inside a
+panel the point itself "panel@u,v"; Stiffness 0 is a hard pin); Pinch (brush a stroke: the cloth under it is caught
+point to point every Spacing cm, as tacks before the run and as snaps that shut now during it, ZOZO; the whole
+stroke is one undo step); Tack (two clicks, anywhere); Seam Rip (click a seam: it goes, and both edges keep loose
+threads in the seam's stitch, Fray length; `Garment.frays`, drawn in 2D and 3D and written to USD as BasisCurves
+`fray_NNN`, the cloth itself unchanged); and Fold Line (two clicks on one panel; Fold angle and Angle at end, so a
+fold can fade or open along its length). The active tool's own settings show at the top of Properties, Esc drops a
+half-done job, and every action is one undo step that says what changed. Commands: `drag`, `attach`, `pinch`,
+`add_tack`, `rip_seam`, `remove_fray`, `add_fold(end_angle=)`.
+
+Keys in the 3D view, live in the Cloth workspace or while a cloth tool is on (app/keymap.py `viewport.cloth`,
+the tools' own `shortcut`): D Drag, P Pin, C Pinch, T Tack, U Seam Rip, K Fold Line. Seam Rip's **Rip length**
+(cm, 0 = the whole seam) unpicks only that stretch around the click (`rip_seam(start=, end=)` adds to
+`Seam.open`; stretches merge, and a seam open all along goes). **Hardware** puts a piece modeled as a field (a
+buckle, badge, clasp; pick the field model and its side in Properties) on the cloth where you click, pinned to it
+so it rides along (`place_hardware`, one undo step; the solver collides with its light copy, renders use the fine
+mesh and its looks). Pins and tacks show on the flat pattern too (a ring with a dot; a dashed thread).
+
+**Grading (sizes).** `add_size(garment, name, scale=[su, sv])` adds a size as a scaled copy of the size shown
+(the first one makes the present cut the base, "M" unless `base=` says otherwise); `set_size` cuts every panel
+in that size, `remove_size` drops one. The outline is always the active size, so meshing and the solvers never
+see sizes: each panel keeps, per size, its points' offsets from the base (`Panel.grade`; `Garment.sizes`, base
+first, and `Garment.size`). Edits at the base size move every size along; edits at another size change only that
+size; points added or removed stay in step in every size. The pattern window's Size picker switches sizes and adds
+the next size up or down (4% wider, 2% longer a step).
 
 **Hero shots.** `export_cache(path, hero=True)` adds, for each garment, what a close-up needs (`cloth/hero.py`):
 a closed thick shell ("hero": the sheet pushed out and in by half its render thickness, rolled half-round hems on

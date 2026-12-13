@@ -304,6 +304,29 @@ def _surfel_mesh(bpy, g):
     return me
 
 
+def _lamp(bpy, la, name: str):
+    """A Blender light object matching an orrunrender Lamp (same units, rotation and conventions)."""
+    ld = bpy.data.lights.new(name, la.kind.upper())
+    ld.color = tuple(la.color)
+    ld.energy = float(la.power)
+    if la.kind in ("point", "spot"):
+        ld.shadow_soft_size = max(float(la.radius), 1e-3)
+        ld.use_soft_falloff = False  # a true sphere light, as ours
+    if la.kind == "spot":
+        ld.spot_size = float(la.spot_size)
+        ld.spot_blend = float(la.spot_blend)
+    if la.kind == "area":
+        ld.shape = "ELLIPSE" if la.shape == "ellipse" else "RECTANGLE"
+        ld.size, ld.size_y = map(float, la.size)
+    if la.kind == "sun":
+        ld.angle = float(la.angle)
+    ob = bpy.data.objects.new(name, ld)
+    ob.location = tuple(la.position)
+    ob.rotation_mode = "QUATERNION"
+    ob.rotation_quaternion = tuple(la.rotation)
+    return ob
+
+
 def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit: float = 0.0):
     bpy = _bpy()
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -365,6 +388,9 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
             sc.collection.objects.link(bpy.data.objects.new("orrun_hair", _hair_curves(bpy, scene.gaussians)))
             sc.cycles_curves.shape = "THICK"
             sc.cycles_curves.subdivisions = 0
+
+    for i, la in enumerate(scene.lamps):
+        sc.collection.objects.link(_lamp(bpy, la, la.name or f"lamp{i}"))
 
     import mathutils  # noqa: PLC0415
 

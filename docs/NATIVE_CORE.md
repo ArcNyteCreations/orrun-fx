@@ -53,6 +53,8 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `segment_reduce` sum / min / max | Attribute Promote | sum 21.9 vs 63.6 ms, min 106 vs 343 ms |
 | `chunk_bounds` (4M points, 64K chunks) | `ChunkTable.update_bounds` from host data | 6.8 vs 30.4 ms |
 | `morton_order` (4M points) | sorting particles so index chunks are compact in space | 344 vs 1147 ms |
+| `morton_codes` (4M points) | LOD octree cells | 273 vs 672 ms |
+| `lod_cluster` (4M points, one level) | LOD nodes: mean and bounding sphere per cell | 108 vs 383 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
 owners (sum) or shuffled owners (min).
@@ -88,6 +90,46 @@ characters). A solver that keeps its state in another process (ZOZO) sets `check
 sim records frames but restarts from frame 0 after a crash. An object can define `after_restore()` for state
 it derives from its arrays.
 
+## Baking in a separate process, and the memory guard
+
+`Engine.bake(end, path, fresh, memory_limit_gb)` (also an MCP command) runs the simulation in its own
+process (`core/simworker.py`; the installed app runs a copy of itself with `--simworker`). It streams every
+frame and checkpoint to the crash-safe frame cache, so:
+
+- **a solver crash** (a segfault, an access violation, a CUDA fault) ends only the bake. The app and the
+  open scene stay up, the result says `crashed` with the log tail, and baking again carries on from the last
+  checkpoint, bit for bit;
+- **running out of memory** never happens silently. `core/memguard.py` checks once a frame for free RAM
+  (keeps 1 GB or 5% free), the bake's own size (`memory_limit_gb`) and free GPU memory (keeps 512 MB). When
+  one runs short, the bake writes a checkpoint and stops with the reason (`stopped`), so you can free memory
+  and bake on;
+- a changed scene bakes from the start, never on top of another scene's frames.
+
+`export_cache` writes the baked frames, and `step` in the app carries on from the bake's last checkpoint.
+
+## Level of detail
+
+`src/orrunfx/core/lod.py` builds LOD for point and splat sets (4M points in 1.8 s). Points are sorted in
+Z-order and cut into chunks. Each coarser level groups the points of an octree cell, never across a chunk,
+taking the next cell size that at least halves the nodes, until each chunk is one node. A node is its points'
+mean, with the smallest sphere about it that holds every point's own sphere (radius = the node's error,
+exact over the leaves).
+
+`PointLOD.select(eye, fov_y, height_px, max_error_px, budget, visible)` gives each chunk the coarsest level
+whose error, projected from the chunk's nearest point, stays under the pixel bound. Over budget, it raises
+the bound (binary search) until it fits. `select_views` splits one budget over several views by weight
+(hero ~70%), and `visible` comes from `ChunkTable.set_views`. `Selection.gather()` returns the points and
+radii to draw. **Simulation never reads LOD**: solvers keep every point. LOD only picks what is drawn and
+streamed, so culling never starves a sim.
+
+`SplatLOD` adds what the renderer draws for a coarse node, weighted by opacity x footprint area: mean colour
+(band 0 only), a moment-matched Gaussian (the children's covariances plus the spread of their centres, stored
+as scale + wxyz rotation), opacity that keeps coverage, `1 - prod(1 - a_i A_i / A_node)`, and material and
+shell by weighted majority. Hair fibres (surfel kind 3) get their own LOD and never merge with surface splats.
+`quantize(selection)` packs positions per chunk as uint16 against the chunk's float32 box
+(`q = round((p - lo) / max(hi - lo, 1e-9) * 65535)`, decoded `lo + q (hi - lo) / 65535`) and radii as uint16
+of `r / max(hi - lo)`; `dequantize` is the reference decoder. 400k splats build in about 3 s.
+
 ## Chunks
 
 `src/orrunfx/core/chunks.py` is the scale core's unit of work, memory and visibility. Per-element arrays are
@@ -119,8 +161,8 @@ a whole town of models and live sims, with a character being rigged that interac
 | 0 | Python fixes: numpy fast paths (Transform, `add_prims`, promote) | 20 nodes on 1M points: 9.25 s before, 1.5 s after. The CI version (250k points) went from 1.09 s to 0.41 s |
 | 1 | This crate, its fallback, parity tests, and CI on Linux and Windows | each kernel at least 1.5x its numpy twin; same bits; wheel under 2 MB |
 | 2 | Scale core: crash-safe frame cache (done above), solver checkpoints and resume, data in 64K-element chunks (no array near Warp's 2^31 limit), copy-on-write attribute columns, streaming disk to RAM to VRAM under a memory budget | kill anywhere loses at most one frame; cache write at least 1 GB/s; the 1M chain in 0.5 s or less |
-| 3 | Level of detail and the viewport: chunk bounds and a cluster hierarchy, per-view LOD budgets, render culling that never touches sim data, then the wgpu/Vulkan viewport after a 4090 spike (ported pass by pass from `gl_film.py`, see the UI and renderer threads) | per-view frame time on the town scene; FLIP gate against the GL viewport |
-| 4 | Solvers in their own processes with a memory budget guard, so one solver crash or out-of-memory never takes down the app | kill a solver mid-step, the app and the scene survive |
+| 3 | Level of detail (data side done: `core/lod.py`) and the viewport: chunk bounds and a cluster hierarchy, per-view LOD budgets, render culling that never touches sim data, then the wgpu/Vulkan viewport after a 4090 spike (ported pass by pass from `gl_film.py`, see the UI and renderer threads) | per-view frame time on the town scene; FLIP gate against the GL viewport |
+| 4 | Solvers in their own processes with a memory budget guard, so one solver crash or out-of-memory never takes down the app. First part done: `bake` in a worker process with the memory guard (above) | kill a solver mid-step, the app and the scene survive (tests/crash/test_bake.py) |
 | 5 | Big sims on one GPU: simulate coarse and carry fine detail (splats bound to coarse sim cells, moved only where seen), sleeping by activity not visibility, out-of-core chunks | town scene sims on one 4090 within its VRAM |
 | 6 | CPU algorithms picked by profiling (field mesher, pattern triangulation, fracture preparation, splat sorting) and the gas host loop as Warp graphs | each at least 3x on its own benchmark |
 

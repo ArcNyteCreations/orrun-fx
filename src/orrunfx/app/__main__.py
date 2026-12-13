@@ -41,6 +41,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--then-start", action="store_true", help="with --components: open the app too, setup on top")
     p.add_argument("--install-components", metavar="IDS", help='"required", "all" or ids joined by commas')
     p.add_argument("--report", metavar="PATH", help="where --install-components writes its JSON report")
+    p.add_argument("--layout", choices=("stage", "classic"),
+                   help="open in this layout (Stage: the shot fills the window; Classic: Blender-style areas)")
     p.add_argument("--shading", metavar="MODE",
                    help='start in this viewport shading: solid, lit, debug or "matcap[:NAME]" (Solid with a matcap, '
                         'cavity and outline: what the AI judges and test captures use)')
@@ -298,6 +300,13 @@ def install_components(which: str, report_path: str | None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ensure_streams()
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["--simworker"]:  # the installed app bakes sims in a copy of itself (Engine.bake)
+        from ..components import activate
+        from ..core import simworker
+
+        activate()
+        return simworker.run(raw[1:])
     args = parse(argv)
     if args.version:
         print(f"orrun-fx {__version__}")
@@ -332,18 +341,21 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import QSettings
 
     # layouts, shading, recent scenes and the start screen choice are kept between sessions
+    from .main_window import layout_from
+
     qs = QSettings("orrun-fx", "orrun-fx")
     if not prefs.path.exists():
         prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
-    w = MainWindow(settings=qs, prefs=prefs)
+    w = MainWindow(settings=qs, prefs=prefs, layout=args.layout or layout_from(qs))  # Stage for a new install
     from . import errors
     from .prefs_apply import folder
 
     errors.install(w, folder(prefs, "paths.logs"))  # every uncaught error: a toast with Details, and the rotating log
     w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change (Preferences > Save & Load)
+    will_start = not args.scene and not args.components and bool(prefs.get("interface.start_screen"))
     if args.scene:
         w.open_path(args.scene)
-    else:
+    elif not will_start:  # the start screen picks the scene; loading a sample behind it only flashes it later
         w.load_preset("fluid_tank_gate", spacing=0.05)
     if not args.no_agents:
         try:

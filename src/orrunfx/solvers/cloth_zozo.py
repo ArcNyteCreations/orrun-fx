@@ -626,6 +626,7 @@ class ZozoClothSolver:
         raw = np.asarray(fixed.vertex(True), np.float64)
         self._locate(raw)
         self._x = self._full(raw)
+        self._v = np.zeros_like(self._x)
 
     def _full(self, raw: np.ndarray) -> np.ndarray:
         """Our vertex order from ZOZO's output plus the still colliders, which ZOZO keeps out of it."""
@@ -1006,7 +1007,9 @@ class ZozoClothSolver:
             got = self.session.get.vertex(target)
             if got is None:
                 raise RuntimeError(f"ZOZO wrote no frame {target}: " + " | ".join(self.session.get.log.stderr()[-5:]))
+            x_prev = self._x
             self._x = self._full(np.asarray(got[0], np.float64))
+            self._v = (self._x - x_prev) * (self.fps / max(target - self._frame, 1))  # ZOZO keeps no velocity
             self._frame = target
             if self._snaps_engaging():
                 self._replay()
@@ -1166,6 +1169,16 @@ class ZozoClothSolver:
         self._x = self._full(np.asarray(got[0], np.float64))
         self._frame, self._t = frame, t
 
+    def set_surface_forces(self, source: str, forces) -> None:
+        """ZOZO runs whole frames and takes no outside forces while it runs: pushes from another solver (hair)
+        are refused. Run that solver first and bring it in as a moving MeshCollider instead (two passes)."""
+        if forces is None or len(forces) == 0:
+            return
+        raise NotImplementedError(
+            f"{source} -> cloth: the zozo cloth backend cannot take forces from another solver while it runs; "
+            "use backend 'vbd' for a two-way rule, or bake that solver first and collide with it as a mesh body"
+        )
+
     def snap_gap(self, name: str) -> float:
         """How far apart a snap's two halves are now [m]."""
         s = self._snap[name]
@@ -1251,6 +1264,15 @@ class ZozoClothSolver:
 
     def triangles(self, name: str) -> np.ndarray:
         return self.objects[name]["triangles"]
+
+    def surface(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Garments and straps as one mesh for other solvers to collide with, read only (see ClothSolver.surface);
+        velocities are the change between ZOZO's last two frames."""
+        from .cloth_vbd import cloth_surface
+
+        v = getattr(self, "_v", None)
+        return cloth_surface(self.objects, self._x, v if v is not None and v.shape == self._x.shape else
+                             np.zeros_like(self._x))
 
     def max_stretch(self, name: str) -> float:
         from .cloth_vbd import ClothSolver

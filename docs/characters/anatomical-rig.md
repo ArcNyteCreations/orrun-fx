@@ -230,8 +230,8 @@ Gate A2b:
 | `project(pose)` for 10,000 random poses of a 50-joint creature, CPU | every result allowed; time: see part 1 |
 | Grown ligaments on all six templates: taut at the template ranges | within 5 degrees |
 
-**Part 1 (built): ligaments, two-joint muscles, `JointLimits`.** Part 2 (next): the soft-tissue stop
-from body build, the human ranges against published data and the shoulder reach cone.
+**Part 1 (built): ligaments, two-joint muscles, `JointLimits`.** Part 2 (built, below): the
+soft-tissue stop from body build, the human ranges against published data and the shoulder reach cone.
 
 - `rig.autoligament.grow_ligaments(plan)`: for every degree of freedom and each way it turns, the band
   that tightens fastest toward that end among four kinds: a capsule band wrapping a via on the end of
@@ -277,6 +277,102 @@ The 50 ms batch target was set before measuring and is far off on the CPU: 10,00
 structures is 6 million path evaluations per look, and the projection needs a few dozen looks. The
 interactive case (one pose while posing, a few ms) is what A6 and A7 need; batches (A8 retargeting a
 long clip) will run the same kernels on the GPU.
+
+**Part 2 (built): body build, the soft-tissue stop, the reach cone, the full human.**
+
+- `rig.body_build.apply_build(ch, weight, fitness)` (each -1 to +1) changes what is under the skin:
+  weight adds fat by region (+1: 4.5 cm trunk, 3.5 cm girdle/upper arm/thigh/shin, 2 cm forearm and
+  foot, 1 cm head and neck, about a BMI 40 body) and swells the trunk cavities 10 %; -1 keeps a quarter
+  of the fat. Fitness +1 thickens every muscle (radius x1.4 plus 1 cm, 6 mm on forearms and shins:
+  about 2 cm on a bodybuilder's upper arm) and halves the fat; -1 thins muscle 15 %. The build is
+  stored in `Character.measurements` and `neutral(ch)` undoes it exactly (tested), so a second build
+  always starts from the average body. Regions work on both skeleton namings (`thigh.L`, `l_upleg`).
+- `rig.flesh_limits.SoftTissue`, the fourth stop, columns `soft_tissue:<joint>`. The flesh is a cloud
+  of spheres (organ points, bone points, seven knots on every muscle, posed with the muscle's path
+  and fattening as its belly shortens). For each moving joint, the spheres of the segment beyond it
+  (and its children) are paired with those of the two segments before it, keeping pairs that are
+  apart at rest but come within 8 cm while the joint turns through its range (a forearm meets the
+  biceps only near full flexion), at most 12 per sphere. Only flesh on the outside of its segment
+  takes part (judged in slices along the segment, all round it): fat is under the skin, a femur
+  deep in the thigh carries none, and viscera sit inside the trunk wall. The flesh a build adds counts
+  only as far as the two outsides face each other: side by side on one skin, or two layers stacked
+  the same way (an oblique on an oblique), it does not fold. A pair's value is its overlap past what
+  the average body reaches anywhere in the template (calibrated per pair, every degree of freedom
+  that moves it swept alone, and the joint's own with its main child at five angles) over what it can
+  squash (half its fat, 12 % of its muscle). Flesh a build already presses together at rest is that
+  body's own shape there, so every build stands at rest.
+- On by default for a character with a build, off for an average body (which reaches every template
+  range by construction); `JointLimits(ch, soft_tissue=True)` forces it.
+- `JointLimits.reach_cone(joint)`: a ball joint's two swing degrees of freedom as a plane around the
+  pose; on 72 rays, how far it swings before the first structure stops it and which one; between two
+  rays it keeps the nearer reach. `cone_holds(cone, a, b)` tests a pose.
+- `rig.autoligament.grow_ligaments_for(ch)` grows ligaments on any character, the full human
+  included (its joints have rotated bind frames: offsets now go into each joint's own frame), and
+  gives the plan's own ligaments on every template (tested).
+
+Measured, part 2 (4-core container CPU; full human = Z-Anatomy body on MHR, 710 muscles, 127 joints,
+grown ligaments, muscle and bone stops off, see the note below):
+
+| Check | Result |
+| --- | --- |
+| Human template ranges vs published adult norms: elbow / hip, knee bent / knee | 145 / 115 / 135 degrees vs 140-150 / 120 / 135-140: within 15 % |
+| Human, thin and average build: elbow / hip (knee 90) / knee | 145 / 115 / 135, each stopped by a ligament (gate: thin limited by ligament or bone) |
+| Human, heavy (weight +1) vs thin: elbow / hip / knee | 10 / 12 / 0 degrees less, `soft_tissue` (gate 15: NOT MET, see below) |
+| Human, muscular (fitness +1) vs average: elbow / hip / knee | 8 / 21 / 2 degrees less, `soft_tissue` (gate 8 on the elbow: met) |
+| Biped, heavy / muscular vs thin: hip (knee 90) | 10 / 17 degrees less; its arms are too thin to fold flesh onto flesh |
+| Soft-tissue check per pose, full human (45 joints, 28k pairs) | 6.3 ms, 0.14 ms per joint (gate < 1 ms per joint: met) |
+| Shoulder reach cone, full human, 72 rays | 15 to 160 degrees; 0 of 434 random poses inside break a limit (gate: met) |
+| Same, biped shoulder and hip | 0 of 161 and 0 of 195 |
+| Building the soft-tissue stop, full human | about 30 s (calibration); 1 to 3 s on the templates |
+
+Open from part 2:
+
+- **Heavy build loses 10 to 12 degrees, not 15.** The model is honest about where fat meets fat
+  (only outsides facing each other), and published ranges for obese bodies vary widely; tuning the fat amounts or squash further
+  only to pass the gate would be fitting the test. A skin-surface contact (the posed skin sheet,
+  A9) will replace the sphere cloud and settle it.
+- ~~Bone stop on the full human is too early~~: fixed in part 3 below.
+- The soft-tissue stop runs in numpy (about 1.6 ms a pose on the centaur): 10,000 poses take 16 s, so
+  big batches (A8) need it in a Warp kernel like the other stops.
+
+**Part 3 (built): every stop on the full human.** With bone contact on, the human stopped far too
+early (elbow 68, knee 54, shoulder flexion 10 degrees) and the wrist and ankle had no ligaments.
+
+- **Joint surfaces are not stops.** Bone within 15 % of a segment's length from its joint (a humeral
+  head in its socket, the condyles) turns on cartilage, and a rig's joint centre is never exactly the
+  one the bones were drawn around (MHR's knee centre sits about 3 cm in front of the drawn tibia), so
+  it ground in from the first degrees. Only bone further out can meet bone.
+- **Trunk joints bend through discs.** A joint with both bones on the midline (spine, neck, head,
+  jaw) lumps several vertebrae and ribs into one joint whose bone shapes overlap at the discs: its
+  stops are its ligaments.
+- **Ligaments past helper joints.** The human's wrist hangs on a twist joint and its ankle on a foot
+  joint at the same place; the bone before the joint is now found past them.
+- **Drawn muscles that cannot fit.** A muscle that one joint alone, within its template range,
+  stretches past full stretch even if it were all fibre has a straight path that cuts through bone
+  where the real one wraps round it (or a girdle that should turn along): 16 on the human (teres
+  major, quadratus femoris, pectoralis minor strips, anterior digastric, rectus capitis lateralis).
+  `JointLimits` leaves them out of the stop and lists them in `unfit_muscles`.
+- **`rig.biarticular.fit_two_joint_for(ch)`**: the drawn muscles that cross two limb joints get
+  tendon and fibre shares by part 1's coupling rule (152 on the human: hamstrings, rectus femoris,
+  gracilis, sartorius, the long forearm and leg muscles). It only ever tightens a muscle.
+
+Measured, part 3 (full human, every stop on, average build):
+
+| Motion | Result | Published adult range |
+| --- | --- | --- |
+| Elbow flexion | 145 (ligament, biceps) | 140-150 |
+| Hip flexion, knee bent 90 / straight | 115 (capsule) / 86 (semimembranosus) | 120 / 80-90 straight-leg raise |
+| Knee flexion | 128 (tibia meets femur behind the knee) | 135-140 |
+| Shoulder flexion | 160 (glenohumeral; no scapula turn yet) | 165-180 |
+| Wrist flexion / extension | 75 / 65 (ligaments) | 75-80 / 70-75 |
+| Ankle dorsiflexion, knee bent / straight | 17.5 / 13.5 (soleus, plantaris) | about 20 / 10-15 |
+| Spine and neck, every degree of freedom | full template ranges (ligaments) | |
+
+Open from part 3: the ankle couples only 4 degrees to the knee (the gate's 10 was met on the biped),
+because the human's soleus is attached across the knee in the atlas data and so is fitted as a
+two-joint muscle; the shoulder needs the scapula to turn with the arm (scapulohumeral rhythm, A6)
+before 180 degrees of elevation; `zanatomy_body` does not yet grow ligaments and fit two-joint
+muscles itself (call `grow_ligaments_for` and `fit_two_joint_for`).
 
 ### A3. Activation from motion
 

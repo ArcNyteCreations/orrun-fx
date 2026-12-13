@@ -474,8 +474,51 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                                      (*_rgb("vp.outline"), 0.85))
             self._paint_overlays(*view)
         GL.glBindVertexArray(0)
+        if getattr(self, "backdrop_sink", None) is not None:
+            self._grab_backdrop(ratio)
         if self.shader_check:
             self._label_shader_check(h)
+
+    def _grab_backdrop(self, ratio: float) -> None:
+        """Hand the Stage glass a small copy of this frame (1/16 size), made on the GPU from the frame just
+        drawn: two scaled blits and a tiny read-back, never a second render. At most ~8 times a second."""
+        import time
+
+        now = time.monotonic()
+        wait = 0.12 - (now - getattr(self, "_backdrop_t", 0.0))
+        if wait > 0:  # too soon after the last copy: come back once, so the glass never keeps a stale frame
+            if not getattr(self, "_backdrop_missed", False):
+                self._backdrop_missed = True
+                from PySide6.QtCore import QTimer
+
+                QTimer.singleShot(int(wait * 1000) + 10, self.update)
+            return
+        self._backdrop_t, self._backdrop_missed = now, False
+        try:
+            from PySide6.QtOpenGL import QOpenGLFramebufferObject
+
+            W, H = max(16, int(self.width() * ratio)), max(16, int(self.height() * ratio))
+            sizes = [(W, H), (max(4, W // 4), max(4, H // 4)), (max(2, W // 16), max(2, H // 16))]
+            fbos = getattr(self, "_backdrop_fbos", None)
+            if fbos is None or (fbos[0].width(), fbos[0].height()) != sizes[0]:
+                fbos = [QOpenGLFramebufferObject(w, h) for w, h in sizes]
+                self._backdrop_fbos = fbos
+            src, src_size = self.defaultFramebufferObject(), sizes[0]
+            for fbo, size, filt in zip(fbos, sizes, (GL.GL_NEAREST, GL.GL_LINEAR, GL.GL_LINEAR)):
+                GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, src)
+                GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, fbo.handle())
+                GL.glBlitFramebuffer(0, 0, *src_size, 0, 0, *size, GL.GL_COLOR_BUFFER_BIT, filt)
+                src, src_size = fbo.handle(), size
+            # toImage reads through GL_READ_FRAMEBUFFER: bind the small target for both, or it reads a corner
+            # of the middle one (a magnified, stale-looking crop: why the frost showed almost nothing)
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbos[-1].handle())
+            img = fbos[-1].toImage()
+        except Exception:  # noqa: BLE001 - no blits on this GL: the glass keeps its static frost
+            self.backdrop_sink = None
+            return
+        finally:
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.defaultFramebufferObject())
+        self.backdrop_sink(img)
 
     def _label_shader_check(self, h):
         """Material names under Shader Check's spheres (each view in Compare)."""
@@ -983,6 +1026,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self._thick(m.edges, (r, g, b, 0.9), 1.0)
         r, g, b = _rgb("select")
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
+        self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)  # a cloth drag, pinch or first click
         r, g, b = _rgb("text")
         self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
@@ -1238,7 +1282,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
             return
-        if self.groom_key(e):
+        if self.groom_key(e) or self.cloth_key(e):
             return
         if e.key() == Qt.Key_F:
             self.frame_all()
@@ -1267,4 +1311,4 @@ def gl_available() -> bool:
     return bool(ok)
 
 
-__all__ = ["GLViewport", "gl_available", "look_at", "perspective", "ctypes"]
+__all__ = ["GLViewport", "ctypes", "gl_available", "look_at", "perspective"]

@@ -475,8 +475,10 @@ def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
     body (or for roots on another skin) the root's ribbon normal stands in, so raise angles count from it."""
     from .field import vertex_normals
 
+    if not len(st):
+        return np.zeros((0, 3))
     N0 = st.normal.reshape(len(st), -1, 3)[:, 0].astype(np.float64)
-    if body is None or not len(st):
+    if body is None:
         return N0
     tri, uvw = np.asarray(st.root_tri), np.asarray(st.root_uvw, np.float64)
     ok = np.all((tri >= 0) & (tri < len(body.P)), axis=1)
@@ -654,6 +656,8 @@ def _hair_scales(ctx, inputs, p):
     if fib.count("prim") == 0:
         return {"fibres": fib}
     st = Strands.from_geometry(fib)
+    if not len(st):  # no fibres among the prims (a mesh wired in): nothing to layer
+        return {"fibres": fib}
     skin_n = _root_skin_normals(st, inputs.get("body"), ctx)
     out, rep = layer_scales(st, skin_n, gap=float(p["gap"]) * 1e-3, max_lift=float(p["max_lift"]),
                             min_width=float(p["min_width"]))
@@ -694,10 +698,13 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
                                        help="Push where hair packs tighter than its groom"),
               "hair_squash": ParamSpec("Hair squash", "", 0.0, 10.0, 0.0, 2.0, 0.05,
                                        help="How much tighter than the groom hair may pack before it pushes"),
+              "represents": ParamSpec("Hairs per guide", "", 1.0, 1e5, 1.0, 1000.0, 1.0, 0,
+                                      help="How many real hairs each simulated guide stands for: what the hair "
+                                           "pushes on other solvers (a hood resting on it) is that many hairs' worth"),
               "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
                                  help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
       defaults={"hold": 1.0, "stiffness": 1.0, "damping": 1.0, "air": 1.0, "wind": (0.0, 0.0, 0.0), "substeps": 8,
-                "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "voxel": 0.0})
+                "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "represents": 1.0, "voxel": 0.0})
 def _hair_object(ctx, inputs, p):
     """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
     wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body"."""

@@ -182,10 +182,116 @@ Cycles' Principled Hair (Huang) on the same curves.
 - **Shared look** (`orrunrender.look`): `material_from_look` / `apply_look` read `orrunfx.look` materials
   (objects or their dicts, so nothing imports the app). This covers ACEScg to Rec.709, Radius x Scale, and
   emission x strength. `read_cloth_surfels` reads the cloth writer's USD surfels (`orrun:material` fabric
-  names become Principled materials, and `orrun:shell` marks one-sided shell surfels). Lamps and
-  gradient/HDRI worlds are not mapped yet; `apply_look` lists them.
+  names become Principled materials, and `orrun:shell` marks one-sided shell surfels). Lamps map
+  since the lamps phase; gradient/HDRI worlds are not mapped yet, and `apply_look` lists them.
 - **Kernels per scene:** the path tracer is compiled per feature set (hair, subsurface, light passes,
   Principled), so a scene pays only for what it uses.
+
+## What the lamps phase adds: Blender's four lamp kinds
+
+- **`Scene.add_lamp`** (`orrunrender.scene.Lamp`) takes Blender's lamps in Blender's units: point and spot
+  (watts, radius, spot size and blend), area (watts, rectangle or ellipse) and sun (strength in W/m^2,
+  angular diameter). Rotation is the lamp object's quaternion; spot, area and sun shine along local -Z.
+  Radiance follows Cycles exactly: sphere lamps P / (4 pi r^2 pi), area lamps P / (area pi) from the front
+  only, the sun E / (pi sin^2(angle/2)).
+- **How:** point, spot and area lamps become emissive meshes in a BVH of their own, so a ray picks up their
+  light where it crosses one and goes on. As in Cycles, lamps never block rays or cast shadows and
+  camera rays don't see them (reflections do), while the scene's own emissive meshes still do. Scenes
+  without lamps compile without the lamp code (`wp.static`), so they don't pay for it. A spot multiplies its light by Cycles' smoothstep cone. The sun is
+  a cone of directions that next-event estimation samples directly (MIS with BSDF rays that reach it).
+- **Gates:** floor irradiance under each lamp matches the closed form (`tests/test_lamps.py`). The `lamps`
+  bench scene has a spot, a rectangle, an ellipse, a point and a sun around metal and plastic balls. On
+  CPU, each lamp alone is within 0.3% of Cycles and all five together within 0.06%.
+- **Bug fixed on the way:** the light tree could be handed negative power for one-sided emitters; it now
+  always gets |power|.
+- **Shared look:** `apply_look` turns `orrunfx.look` lights into lamps (`lamp_from_look`).
+- **Next for lamps:** sample sphere lamps by solid angle, as Cycles does; today they are sampled by
+  triangle, which is noisier. Lamp colour temperature and area-lamp spread are not mapped yet.
+
+## What N3a adds: radiance caches glued to the surfaces
+
+- **`orrunrender.cache`**: irradiance is cached on the surfaces themselves. Every Gaussian owns an
+  entry, and every triangle owns a grid of cells in its own barycentric coordinates, sized by area
+  (about 262k cells per scene), with two sides each. An entry is addressed by the primitive it belongs
+  to, so deforming skin, a draping garment or an animated mesh carries its lighting along. There is no
+  world-space grid to rebuild and no light leaking through thin parts.
+- **`Renderer(cache=True)` + `update_cache()`** once per frame: each entry and side sends next-event
+  estimation plus one cosine ray that reads the cache where it lands (bounces build up over frames), into
+  a moving average. Camera paths shade their first hit fully, then end in the cache at the next diffuse
+  hit, and also right where a subsurface walk comes out of the skin. Glossy, glass, metal and hair keep
+  tracing. RGB only (it is the viewport's).
+- **Measured on CPU (cornell, 32-64 px):** the cached image is within 1.5% of full path tracing (a cell's
+  light is taken at one point). Per-frame FLIP drops a little (cornell 0.39 to 0.35). At 1 sample per
+  pixel, most of the per-frame noise is direct light and the skin walk, which the cache doesn't touch
+  yet. A random point per cell was tried and dropped: cells straddle places no camera sees (the hidden
+  side of a lamp under a ceiling) and that leaked light (+12%).
+- **Real-time harness:** every scene now runs with and without the cache at 1080p on the 4090 (`--realtime`,
+  frame time includes the cache update). Next (N3b): cache what the camera sees on skin surfels, with
+  the walk run per surfel instead of per pixel, plus a denoiser for direct light.
+
+## What N3b adds: skin reads its light from the cache
+
+- Every subsurface entry (skin surfel, skin mesh cell) also caches the light **leaving** it. Each frame
+  a random walk starts at the entry, wanders inside, and where it comes out the irradiance cache says
+  what light falls there; the entry keeps a moving average. A camera ray that hits skin reads this
+  instead of walking, so skin's cost moves from per pixel to per entry, and its noise is averaged over
+  frames in place on the skin.
+- **CPU, skin scene 64 px:** one frame's FLIP falls from 0.25 to 0.12 (gate 0.10); after 96 cache frames the
+  converged colour is within about 2% per channel of full path tracing (entries walk from a head-on
+  view, so view-dependent entry is approximated). The noise left in a frame is direct light on the
+  non-skin surfaces.
+
+## What N3c adds: the camera's hit reads light and shadow from the cache
+
+- **Glued ratio estimator.** Every entry also keeps, as moving averages, how much direct light reaches
+  it unshadowed and shadowed. At the camera's first hit on a diffuse surface, direct light is that
+  shadowed/unshadowed ratio times 4 unshadowed light samples, with no shadow ray, so the shading
+  stays per pixel and only the visibility comes from the cache. Indirect light is read straight from
+  the entry, and the path ends there.
+- **CPU, 96x64, 16 warm-up frames:** moving-frame FLIP for skin falls from 0.32 to 0.13, cornell from
+  0.39 to 0.22, hybrid from 0.31 to 0.27 (gate 0.10). The cost is a bias of a few percent. Cells
+  straddling a hidden bright spot (around a lamp under a ceiling) show as speckles, and a still camera
+  doesn't converge past the cache. Next: a still camera fades from the cache to unbiased accumulation.
+
+## What the still camera adds (after N3c)
+
+When the view stops, the cache's few-percent bias should not stay on screen. `Renderer.render_unbiased`
+adds full paths that never read the cache, kept apart from the cached frames, and `image()` blends:
+the cached image counts as `STILL_CACHE_WEIGHT` (8) full paths per pixel, so its bias fades as
+8 / (8 + n). The real-time harness shows 8 cached frames (no cache updates while nothing moves),
+then full paths.
+
+- **CPU, 64x40, FLIP per still frame (plain / with the hand-over):** skin 0.33 / 0.12 at frame 1,
+  0.11 / 0.105 at frame 8, then within 0.002 of plain (0.035 / 0.036 at 128). Cornell 0.38 / 0.19 at
+  frame 1, 0.18 / 0.15 at 8, 0.094 / 0.094 at 128. Brightness at 128 frames within 0.3% of the
+  reference.
+- **Tried and dropped (measured):** the cache as a control variate on each full path (record what the
+  cached kernel would return along the same prefix, add mean(full - cached)) is unbiased but gave
+  no less noise: the variance of (full - cached) equalled the full path's own on skin and was larger
+  on cornell, because the path's tail is independent of the cache's mean. Weights estimated from the
+  image itself (per pixel, 9x9 windows, per image, relative or trimmed) either biased the blend dark
+  by 3% (they pick the cache where the paths are noisy, which is also where it is wrong) or never
+  let go of the cache.
+
+## What N3d adds: splat peeling at the camera
+
+A camera ray used to pick one splat at random by its opacity, so translucent sheets and the soft edges
+of every splat came out as coverage noise. With the cache, the camera ray now composites the splats in
+front of it, nearest first: each adds its coverage x its cached light, and the ray goes on with the
+light that gets through (up to `PEEL_LAYERS` = 8). It stops at the first splat the cache can't shade
+(hair, subsurface, Principled) and path-traces on from there.
+
+- **CPU, hybrid 96x64:** cached 1-spp FLIP 0.294 -> 0.218 (plain path tracing 0.336). The converged
+  cached image doesn't move (bias -8.0% before and after: that is N3c's own bias on this scene, and
+  a still camera hands over to full paths anyway).
+- **Surfel cache fix (same phase):** the cache updated a two-sided surfel from its centre, which on
+  any convex splat surface sits just under its overlapping neighbours, so they shadowed it (the lit
+  top of the hybrid splat sphere read 80% dark: the scene's -8%). Updates now start a tenth of the
+  surfel's size above it: hybrid cached bias -8.0% -> +0.06%, 1-spp FLIP 0.218 -> 0.123, cached
+  128 spp FLIP 0.179 -> 0.086.
+- **Cornell speckles (measured, not fixed):** they are rare cache-update rays into the 5 mm gap
+  between the two-sided mesh light and the ceiling, whose light is ~6% of the image. Clamping those
+  rays biased the image by 4-6%, so nothing was changed; real lamps (one-sided, hidden) have no gap.
 
 ## Compositing in Blender: multilayer EXR with Blender's passes
 

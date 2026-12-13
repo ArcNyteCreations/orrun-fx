@@ -12,6 +12,7 @@ F frames the scene.
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
@@ -121,6 +122,15 @@ class ViewportControls:
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
+        # how the active cloth tool is used (cloth.tools kind): click | two_clicks | drag | stroke
+        self.cloth_kind = "click"
+        # on_cloth_drag(hit, points [[x, y, z]...], seconds): Drag released; on_cloth_stroke(hits): a Pinch stroke
+        self.on_cloth_drag = None
+        self.on_cloth_stroke = None
+        self.on_cloth_key = None  # on_cloth_key("D") -> True when it picked a cloth tool (keymap viewport.cloth)
+        self.cloth_drag: tuple | None = None  # (hit, plane normal, [points], [times]) while dragging cloth
+        self.cloth_stroke: list | None = None  # hits along a Pinch stroke being drawn
+        self.cloth_mark: np.ndarray | None = None  # a two-click tool's first point, until the second click
         self.groom_stroke: list | None = None  # the stroke being drawn
         self.groom_invert = False  # Ctrl held while stroking: shorten, thin, unclump
         # the brush the Groom tool draws with: groom_brush() -> (radius m, strength); on_groom_brush(radius,
@@ -394,6 +404,10 @@ class ViewportControls:
             self.groom_stroke = None
             self.update()
             return
+        if (self.cloth_drag is not None or self.cloth_stroke is not None) and e.button() == Qt.RightButton:
+            self.cloth_drag = self.cloth_stroke = None  # a right-click cancels a cloth drag or stroke
+            self.update()
+            return
         alt = e.modifiers() & Qt.AltModifier and self.nav["alt_orbit"]
         if self._handle_drag is not None:  # any other button during a drag cancels it
             if e.button() != Qt.LeftButton:
@@ -423,6 +437,18 @@ class ViewportControls:
 
     def mouseReleaseEvent(self, e):
         self._drag = None
+        if self.cloth_drag is not None or self.cloth_stroke is not None:
+            if e.button() != Qt.LeftButton:
+                return
+            drag, stroke = self.cloth_drag, self.cloth_stroke
+            self.cloth_drag = self.cloth_stroke = None
+            self.update()
+            if drag is not None and len(drag[2]) >= 2 and self.on_cloth_drag:
+                hit, _, pts, times = drag
+                self.on_cloth_drag(hit, [[float(v) for v in q] for q in pts], [t - times[0] for t in times])
+            if stroke is not None and len(stroke) >= 2 and self.on_cloth_stroke:
+                self.on_cloth_stroke(stroke)
+            return
         if self.groom_stroke is not None:
             if e.button() != Qt.LeftButton:
                 return
@@ -460,6 +486,25 @@ class ViewportControls:
             o, d = self._ray(e.position())
             self.groom_hover = self.skin_hit(o, d)
             self.update()
+        if self.cloth_drag is not None:
+            hit, normal, pts, times = self.cloth_drag
+            o, d = self._ray(e.position())
+            den = float(np.dot(d, normal))
+            if abs(den) > 1e-9:
+                t = float(np.dot(hit["point"] - o, normal)) / den
+                if t > 0:
+                    pts.append(np.asarray(o, float) + t * np.asarray(d, float))
+                    times.append(time.monotonic())
+                    self.update()
+            return
+        if self.cloth_stroke is not None:
+            o, d = self._ray(e.position())
+            hit = self.cloth_pick(o, d)
+            if (hit is not None and hit["garment"] == self.cloth_stroke[0]["garment"]
+                    and np.linalg.norm(hit["point"] - self.cloth_stroke[-1]["point"]) > self.camera.distance * 0.004):
+                self.cloth_stroke.append(hit)
+                self.update()
+            return
         if self.groom_stroke is not None:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
             o, d = self._ray(e.position())
@@ -571,8 +616,17 @@ class ViewportControls:
             return
         if self.tool == "cloth":  # a 3D cloth tool (cloth.tools): the window does the job at the hit
             hit = self.cloth_pick(o, d)
-            if hit is not None and self.on_cloth:
+            if hit is None:
+                return
+            if self.cloth_kind == "drag":  # pull the point on a plane facing the camera through it
+                view = self.camera.eye() - hit["point"]
+                view /= max(np.linalg.norm(view), 1e-12)
+                self.cloth_drag = (hit, view, [hit["point"].copy()], [time.monotonic()])
+            elif self.cloth_kind == "stroke":
+                self.cloth_stroke = [hit]
+            elif self.on_cloth:
                 self.on_cloth(hit)
+            self.update()
             return
         if self.tool == "add":
             at = self.floor_point(e.position())
@@ -657,6 +711,13 @@ class ViewportControls:
             out.append(np.stack([c[:-1], c[1:]], 1).reshape(-1, 3))
         return np.concatenate(out).astype(np.float32)
 
+    def cloth_key(self, e) -> bool:
+        """A plain letter that picks a 3D cloth tool (cloth.tools shortcuts); the window decides when they apply."""
+        if self.on_cloth_key is None or e.modifiers() & ~Qt.KeypadModifier:
+            return False
+        text = e.text().upper()
+        return bool(text) and len(text) == 1 and bool(self.on_cloth_key(text))
+
     def groom_key(self, e) -> bool:
         """The Groom tool's keys (app/keymap.py, viewport.groom): F radius, Shift+F strength, Esc cancels."""
         if self.tool != "groom":
@@ -695,6 +756,25 @@ class ViewportControls:
             return np.zeros((0, 3), np.float32)
         pts = np.asarray(self.groom_stroke, np.float32)
         return np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3)
+
+    def cloth_preview(self) -> np.ndarray:
+        """What a cloth tool is doing, as line pairs: the drag from the grabbed point to the mouse, a Pinch
+        stroke, and a cross on a two-click tool's first point."""
+        out = []
+        if self.cloth_drag is not None:
+            pts = np.asarray(self.cloth_drag[2], np.float32)
+            if len(pts) >= 2:
+                out.append(np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3))
+                out.append(np.stack([pts[0], pts[-1]]))  # straight from the cloth to where it is pulled
+        if self.cloth_stroke and len(self.cloth_stroke) >= 2:
+            pts = np.asarray([h["point"] for h in self.cloth_stroke], np.float32)
+            out.append(np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3))
+        if self.cloth_mark is not None:
+            c = np.asarray(self.cloth_mark, np.float32)
+            r = max(self.camera.distance * 0.01, 1e-3)
+            for ax in np.eye(3, dtype=np.float32):
+                out.append(np.stack([c - r * ax, c + r * ax]))
+        return np.concatenate(out).astype(np.float32) if out else np.zeros((0, 3), np.float32)
 
     def ghost_offset(self, name: str) -> np.ndarray | None:
         return self.ghost[1] if self.ghost and self.ghost[0] == name else None
@@ -796,6 +876,7 @@ class Viewport(ViewportControls, QWidget):
             self._segments(p, O.crosses(m.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
+        self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)
         self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["text"]), 1.0)
         self._draw_handles(p, w, h)
 
@@ -1070,7 +1151,7 @@ class Viewport(ViewportControls, QWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
             return
-        if self.groom_key(e):
+        if self.groom_key(e) or self.cloth_key(e):
             return
         if e.key() == Qt.Key_F:
             self.frame_all()

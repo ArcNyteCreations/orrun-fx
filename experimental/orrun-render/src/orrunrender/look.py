@@ -7,18 +7,20 @@ Render never imports the app (it stays separate until it is promoted).
 
 What maps today: every material input Orrun Render's Principled BSDF has (``orrunrender.principled``),
 subsurface (weight, Radius x Scale), emission (colour x strength), the working space (ACEScg colours are
-converted to linear Rec.709, the renderer's space) and a constant world. Not yet: lamps (sun, point,
-spot, area) and gradient/HDRI worlds; ``apply_look`` lists what it skipped.
+converted to linear Rec.709, the renderer's space), a constant world and the lamps (sun, point, spot,
+area, as ``orrunrender.scene.Lamp``: Blender's units). Not yet: gradient/HDRI worlds; ``apply_look``
+lists what it skipped.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, is_dataclass
 
 import numpy as np
 
 from .principled import Principled
-from .scene import Gaussians, Material, Scene
+from .scene import Gaussians, Lamp, Material, Scene, quat_shining
 
 # orrunfx.look.REC709_TO_ACESCG (Bradford D65 -> D60), inverted here to bring ACEScg colours back
 _REC709_TO_ACESCG = np.array([[0.613097, 0.339523, 0.047379],
@@ -64,8 +66,29 @@ def material_from_look(m, working_space: str = "Rec709") -> Material:
                     name=str(d.get("name", "")), bsdf=Principled(**kw))
 
 
+def lamp_from_look(li, working_space: str = "Rec709") -> Lamp:
+    """An ``orrunfx.look.Light`` (or its dict) as an Orrun Render lamp. The look's ``size`` is the radius
+    of a point or spot lamp, the edge of a square area lamp and the sun's angular diameter in degrees."""
+    d = _as_dict(li)
+    kind = str(d.get("kind", "point"))
+    size = float(d.get("size", 0.25))
+    kw = dict(kind=kind, power=float(d.get("power", 1000.0)), color=_rgb(d.get("color", (1.0, 1.0, 1.0)), working_space),
+              position=tuple(map(float, d.get("position", (0.0, 0.0, 3.0)))),
+              rotation=quat_shining(d.get("direction", (0.0, 0.0, -1.0))), name=str(d.get("name", "")))
+    if kind in ("point", "spot"):
+        kw["radius"] = size
+    if kind == "spot":
+        kw["spot_size"] = math.radians(float(d.get("spot_angle", 45.0)))
+        kw["spot_blend"] = float(d.get("spot_blend", 0.15))
+    if kind == "area":
+        kw["size"] = (size, size)
+    if kind == "sun":
+        kw["angle"] = math.radians(size)
+    return Lamp(**kw)
+
+
 def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict[str, int], list[str]]:
-    """Adds the look's materials to ``scene`` and sets its world. ``names``: physical material names to
+    """Adds the look's materials and lamps to ``scene`` and sets its world. ``names``: physical material names to
     resolve (default: the look's own materials). A ``Look`` object resolves names as the app does (scene
     override, then its library, then neutral grey); a dict only knows its own "materials". Returns
     (name -> material index, notes on what was not applied)."""
@@ -93,7 +116,7 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
     else:
         notes.append(f"world {w.get('kind')!r}: not supported yet; environment left unchanged")
     for li in d.get("lights", []) or []:
-        notes.append(f"light {li.get('name', '?')!r} ({li.get('kind')}): lamps are not supported yet")
+        scene.lamps.append(lamp_from_look(li, space))
     if float(d.get("exposure", 0.0)) != 0.0:
         notes.append("exposure: apply it when viewing (the renderer outputs scene-linear radiance)")
     return index, notes

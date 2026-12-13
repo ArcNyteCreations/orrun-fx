@@ -100,9 +100,9 @@ jobs:
           echo "::add-mask::$GH_RUNNER_TOKEN"
           export GH_RUNNER_TOKEN
           IMAGE=$(python -m orrunfx.cloud.runpod pick-image)
-          GPU=$(python -m orrunfx.cloud.runpod pick-gpu --est-minutes 20)
+          GPU=$(python -m orrunfx.cloud.runpod pick-gpu --est-minutes 60)
           POD_ID=$(python -m orrunfx.cloud.runpod start-runner \
-            --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --wait-online 300 --gpu "$GPU" --minutes 50 --image "$IMAGE")
+            --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --wait-online 300 --gpu "$GPU" --minutes 100 --image "$IMAGE")
           echo "Started pod $POD_ID ($GPU, $IMAGE)"
       - if: steps.pick.outputs.target == 'cloud'
         env:
@@ -114,7 +114,7 @@ jobs:
     needs: start
     if: needs.start.outputs.target == 'local' || needs.start.outputs.target == 'cloud'
     runs-on: [self-hosted, "${{ needs.start.outputs.label }}"]
-    timeout-minutes: 60
+    timeout-minutes: 95  # tests ~13 min + bench ~45 min on a 4090; the pod lives 100 min
     defaults:
       run:
         shell: bash

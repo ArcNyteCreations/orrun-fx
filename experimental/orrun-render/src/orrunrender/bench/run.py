@@ -281,8 +281,8 @@ def report_md(report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orrunrender-bench", description=__doc__.split("\n")[0])
-    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town", "groom", "materials"],
-                    choices=["cornell", "hybrid", "skin", "town", "groom", "materials"])
+    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town", "groom", "materials", "lamps"],
+                    choices=["cornell", "hybrid", "skin", "town", "groom", "materials", "lamps"])
     ap.add_argument("--res", type=int, default=256)
     ap.add_argument("--ref-spp", type=int, default=16384)
     ap.add_argument("--seconds", type=float, default=1.0, help="equal-time budget per renderer (0 skips it)")
@@ -329,10 +329,13 @@ def main(argv: list[str] | None = None) -> int:
 
         w, h = (int(v) for v in a.rt_res.lower().split("x"))
         reps = []
-        for name in ("skin", "hybrid", "cornell"):
-            reps.append(RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames,
-                                   converged_spp=a.rt_converged_spp, device=a.device))
-            print(reps[-1].as_dict(), flush=True)
+        for name in ("skin", "hybrid", "cornell", "lamps"):
+            refs: dict = {}
+            for cache in (False, True):  # N3: the same scene with the glued radiance cache
+                reps.append(RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames,
+                                       converged_spp=a.rt_converged_spp, device=a.device, cache=cache,
+                                       refs=refs))
+                print(reps[-1].as_dict(), flush=True)
         report["realtime"] = [r.as_dict() for r in reps]
         report["realtime_md"] = RT.report_md(reps)
     (out / "report.json").write_text(json.dumps(report, indent=1))

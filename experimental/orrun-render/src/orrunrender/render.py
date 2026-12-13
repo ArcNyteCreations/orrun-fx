@@ -32,6 +32,8 @@ import warp as wp
 
 from . import hair as hair_mod
 from . import principled as principled_mod
+from .cache import ALPHA_MIN, CacheData, GluedCache, cache_entry
+from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
 from .principled import PMat, closures_eval, closures_sample, closures_setup
@@ -110,7 +112,8 @@ def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: 
 def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
           g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
           g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int) -> Hit:
-    """Nearest accepted hit before ``tmax``. With ``leaving`` = 1 (subsurface walks) a surfel only counts
+    """Nearest accepted hit before ``tmax`` (a splat is accepted with probability = its opacity there;
+    ``leaving`` = 2 accepts any splat above PEEL_EPS instead). With ``leaving`` = 1 (subsurface walks) a surfel only counts
     when the ray crosses it from its back to its front, i.e. leaves the shell: a skin of overlapping
     surfels is several discs deep, and a walk must not stop at the next disc behind the one it entered."""
     h = Hit()
@@ -148,11 +151,17 @@ def trace(mesh: wp.uint64, gbvh: wp.uint64, o: wp.vec3, d: wp.vec3, skip_g: int,
             continue
         if tm[0] > t_min and tm[0] < h.t and tm[1] < CUTOFF_M2:
             alpha = g_op[gi] * wp.exp(-0.5 * tm[1])
-            rs = wp.rand_init(seed, gi)
-            if wp.randf(rs) < alpha:
-                h.t = tm[0]
-                h.kind = 2
-                h.prim = gi
+            if leaving == 2:  # peeling (N3d): the nearest splat that covers anything at all
+                if alpha > PEEL_EPS:
+                    h.t = tm[0]
+                    h.kind = 2
+                    h.prim = gi
+            else:
+                rs = wp.rand_init(seed, gi)
+                if wp.randf(rs) < alpha:
+                    h.t = tm[0]
+                    h.kind = 2
+                    h.prim = gi
     return h
 
 
@@ -222,14 +231,22 @@ class LightPick:
 def light_weight(x: wp.vec3, n: wp.vec3, li: int, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
                  tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float)) -> float:
     """How much light triangle ``li`` is likely to send to point ``x`` (normal ``n``): its power over the
-    squared distance, cut to a tenth when it is behind the surface. Never zero, so nothing is missed."""
-    c = (verts[tris[li, 0]] + verts[tris[li, 1]] + verts[tris[li, 2]]) / 3.0
+    squared distance, cut to a tenth when it is behind the surface. Zero only for a one-sided emitter
+    (negative ``tri_light_pmf``) that faces away from x, which cannot light x at all."""
+    a = verts[tris[li, 0]]
+    b = verts[tris[li, 1]]
+    c = (a + b + verts[tris[li, 2]]) / 3.0
     v = c - x
     d2 = wp.max(wp.dot(v, v), tri_area[li])
     hemi = float(1.0)
     if wp.dot(v, n) <= 0.0:
         hemi = 0.1
-    return tri_light_pmf[li] * hemi / d2
+    pmf = tri_light_pmf[li]
+    if pmf < 0.0:  # one-sided emitter (lamp): nothing reaches x from behind it
+        pmf = -pmf
+        if wp.dot(wp.cross(b - a, verts[tris[li, 2]] - a), v) >= 0.0:
+            return 0.0
+    return pmf * hemi / d2
 
 
 @wp.struct
@@ -310,9 +327,12 @@ def pick_light(u: float, x: wp.vec3, n: wp.vec3, light_tri: wp.array(dtype=int),
     total = float(0.0)
     for k in range(n_lights):
         total += light_weight(x, n, light_tri[k], verts, tris, tri_area, tri_light_pmf)
+    lp.tri = light_tri[n_lights - 1]
+    lp.pmf = 0.0
+    if total <= 0.0:
+        return lp
     target = u * total
     acc = float(0.0)
-    lp.tri = light_tri[n_lights - 1]
     lp.pmf = light_weight(x, n, lp.tri, verts, tris, tri_area, tri_light_pmf) / total
     for k in range(n_lights):
         w = light_weight(x, n, light_tri[k], verts, tris, tri_area, tri_light_pmf)
@@ -350,7 +370,208 @@ def light_pmf(x: wp.vec3, n: wp.vec3, li: int, light_tri: wp.array(dtype=int), l
     total = float(0.0)
     for k in range(n_lights):
         total += light_weight(x, n, light_tri[k], verts, tris, tri_area, tri_light_pmf)
+    if total <= 0.0:
+        return 0.0
     return light_weight(x, n, li, verts, tris, tri_area, tri_light_pmf) / total
+
+
+@wp.struct
+class Lamps:
+    """Lamps (orrunrender.scene.Lamp) beyond plain emissive triangles. Point, spot and area lamps are
+    emissive meshes; per material, ``spot_a`` = (beam direction, cos of half the cone; < -1.5 = no spot)
+    and ``spot_b`` = (lamp centre, Cycles' spot_smooth). The sun is a cone of directions: ``sun_dir``
+    points at it, ``sun_cos`` = cos of its half angle, ``sun_rgb`` its radiance (spectral: emit4 of
+    sun_kind, sun_c, sun_k), ``sun_pdf`` = 1 / its solid angle, ``p_sun`` the chance NEE picks it.
+    Lamp meshes live in their own BVH: a ray picks up their light where it crosses them (front side)
+    and goes on, as Cycles' lights do."""
+    spot_a: wp.array(dtype=wp.vec4)
+    spot_b: wp.array(dtype=wp.vec4)
+    sun_on: int
+    sun_dir: wp.vec3
+    sun_cos: float
+    sun_pdf: float
+    p_sun: float
+    sun_rgb: wp.vec3
+    sun_kind: int
+    sun_c: wp.vec3
+    sun_k: float
+    sun_lg: int
+    mesh: wp.uint64   # the point/spot/area lamp triangles, kept out of the scene BVH (Cycles: lamps
+    base: int         # neither block rays nor cast shadows); their global triangle index = face + base
+    n: int
+
+
+@wp.struct
+class LampSample:
+    o: wp.vec3     # shadow ray origin
+    wi: wp.vec3
+    dist: float
+    pdf: float     # solid-angle pdf including the pick; 0 = no sample
+    m: int         # emitting material, -1 = the sun
+    f: float       # spot falloff (1 for everything else)
+
+
+@wp.func
+def spot_factor(lamps: Lamps, m: int, x: wp.vec3) -> float:
+    """Cycles' spot cone: smoothstep((cos angle to the beam - cos half angle) * spot_smooth), the angle
+    taken from the lamp centre to the receiver."""
+    a = lamps.spot_a[m]
+    if a[3] < -1.5:
+        return 1.0
+    b = lamps.spot_b[m]
+    v = wp.normalize(x - wp.vec3(b[0], b[1], b[2]))
+    t = (wp.dot(v, wp.vec3(a[0], a[1], a[2])) - a[3]) * b[3]
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+    return t * t * (3.0 - 2.0 * t)
+
+
+@wp.func
+def sample_cone(axis: wp.vec3, cos_max: float, u1: float, u2: float) -> wp.vec3:
+    cos_t = 1.0 - u1 * (1.0 - cos_max)
+    sin_t = wp.sqrt(wp.max(0.0, 1.0 - cos_t * cos_t))
+    phi = 2.0 * PI * u2
+    a = wp.vec3(1.0, 0.0, 0.0)
+    if wp.abs(axis[0]) > 0.9:
+        a = wp.vec3(0.0, 1.0, 0.0)
+    t = wp.normalize(wp.cross(a, axis))
+    b = wp.cross(axis, t)
+    return t * (sin_t * wp.cos(phi)) + b * (sin_t * wp.sin(phi)) + axis * cos_t
+
+
+@wp.func
+def sample_lamp(ul: wp.vec4, origin: wp.vec3, back: wp.vec3, n_side: wp.vec3, n_pick: wp.vec3,
+                light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int, verts: wp.array(dtype=wp.vec3),
+                tris: wp.array(dtype=int, ndim=2), tri_area: wp.array(dtype=float),
+                tri_light_pmf: wp.array(dtype=float), tri_mat: wp.array(dtype=int), lamps: Lamps) -> LampSample:
+    """One next-event sample: the sun (chance p_sun) or an emissive triangle picked by ``pick_light`` at
+    (origin, n_pick). The shadow ray starts at ``back`` instead of ``origin`` when the light lies behind
+    ``n_side`` (refraction through a mesh; pass n_side = 0 to never switch)."""
+    ls = LampSample()
+    ls.pdf = 0.0
+    ls.f = 1.0
+    ls.m = -1
+    ls.o = origin
+    u = ul[2]
+    ps = float(0.0)
+    use_sun = int(0)
+    if lamps.sun_on != 0:
+        ps = lamps.p_sun
+        if u < ps:
+            use_sun = 1
+            u = u / ps
+        else:
+            u = wp.min((u - ps) / (1.0 - ps), 0.99999994)
+    if use_sun == 1:
+        wi = sample_cone(lamps.sun_dir, lamps.sun_cos, ul[0], ul[1])
+        if wp.dot(wi, n_side) < 0.0:
+            ls.o = back
+        ls.wi = wi
+        ls.dist = 1.0e20
+        ls.pdf = ps * lamps.sun_pdf
+        return ls
+    if n_lights == 0:
+        return ls
+    lpick = pick_light(u, origin, n_pick, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf)
+    if lpick.pmf <= 0.0:
+        return ls
+    li = lpick.tri
+    a = verts[tris[li, 0]]
+    b = verts[tris[li, 1]]
+    c = verts[tris[li, 2]]
+    r1 = wp.sqrt(ul[0])
+    r2 = ul[1]
+    y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
+    if wp.dot(y - origin, n_side) < 0.0:
+        ls.o = back
+    wi = y - ls.o
+    dist = wp.length(wi)
+    if dist <= 0.0:
+        return ls
+    wi = wi / dist
+    nl = wp.normalize(wp.cross(b - a, c - a))
+    cos_l = wp.dot(nl, wi)
+    if tri_light_pmf[li] < 0.0:
+        if cos_l >= 0.0:  # behind a one-sided lamp
+            return ls
+    cos_l = wp.abs(cos_l)
+    if cos_l <= 1.0e-8:
+        return ls
+    m = tri_mat[li]
+    f = spot_factor(lamps, m, ls.o)
+    if f <= 0.0:
+        return ls
+    ls.wi = wi
+    ls.dist = dist
+    ls.m = m
+    ls.f = f
+    ls.pdf = lpick.pmf * (1.0 - ps) / tri_area[li] * dist * dist / cos_l
+    return ls
+
+
+@wp.func
+def sample_tri(ul: wp.vec4, origin: wp.vec3, back: wp.vec3, n_side: wp.vec3, n_pick: wp.vec3,
+               light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int, verts: wp.array(dtype=wp.vec3),
+               tris: wp.array(dtype=int, ndim=2), tri_area: wp.array(dtype=float),
+               tri_light_pmf: wp.array(dtype=float), tri_mat: wp.array(dtype=int), lamps: Lamps) -> LampSample:
+    """``sample_lamp`` for scenes without lamps (emissive triangles only): less code in the kernel."""
+    ls = LampSample()
+    ls.pdf = 0.0
+    ls.f = 1.0
+    ls.m = -1
+    ls.o = origin
+    if n_lights == 0:
+        return ls
+    lpick = pick_light(ul[2], origin, n_pick, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf)
+    if lpick.pmf <= 0.0:
+        return ls
+    li = lpick.tri
+    a = verts[tris[li, 0]]
+    b = verts[tris[li, 1]]
+    c = verts[tris[li, 2]]
+    r1 = wp.sqrt(ul[0])
+    r2 = ul[1]
+    y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
+    if wp.dot(y - origin, n_side) < 0.0:
+        ls.o = back
+    wi = y - ls.o
+    dist = wp.length(wi)
+    if dist <= 0.0:
+        return ls
+    wi = wi / dist
+    cos_l = wp.abs(wp.dot(wp.normalize(wp.cross(b - a, c - a)), wi))
+    if cos_l <= 1.0e-8:
+        return ls
+    ls.wi = wi
+    ls.dist = dist
+    ls.m = tri_mat[li]
+    ls.pdf = lpick.pmf / tri_area[li] * dist * dist / cos_l
+    return ls
+
+
+@wp.func
+def lamp_le(ls: LampSample, mat_emit: wp.array(dtype=wp.vec3), lamps: Lamps) -> wp.vec3:
+    if ls.m < 0:
+        return lamps.sun_rgb
+    return mat_emit[ls.m] * ls.f
+
+
+@wp.func
+def sun_mis(bounce: int, pdf_bsdf: float, lamps: Lamps) -> float:
+    """MIS weight of a BSDF ray that reached the sun (power heuristic against its NEE pdf)."""
+    if bounce == 0:
+        return 1.0
+    pl = lamps.p_sun * lamps.sun_pdf
+    return pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pl * pl)
+
+
+@wp.func
+def lamp_lg(m: int, mat_lg: wp.array(dtype=int), lamps: Lamps) -> int:
+    if m < 0:
+        return lamps.sun_lg
+    return mat_lg[m]
 
 
 def build_light_tree(centroids: np.ndarray, lo: np.ndarray, hi: np.ndarray, power: np.ndarray, n_tris: int,
@@ -420,6 +641,10 @@ SSS_MAX_STEPS = 256
 # RGB renders of biophysical skin use one wavelength per channel, chosen to best match the spectral
 # render's sRGB over the skin presets (worst error 8% red, 10% green, 18% blue on very dark skin).
 # Spectral renders are the reference: they use the real coefficients at each hero wavelength.
+RATIO_SAMPLES = 4  # N3c: unshadowed light samples per camera hit
+PEEL_LAYERS = 8  # N3d: splats the camera ray composites before it path-traces on
+PEEL_EPS = 1.0e-3  # ... counting only splats that cover more than this
+STILL_CACHE_WEIGHT = 8  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
 SSS_MIN_ALPHA = 0.2
 SSS_GUIDED_FRACTION = 0.5  # Cycles' heuristic for isotropic scattering: 1 - max(0.5, |g|^(1/8))
@@ -848,7 +1073,8 @@ def deposit(c: wp.vec3, bounce: int, src: int, group: int, pix: int, npix: int,
         lg[group * npix + pix] = lg[group * npix + pix] + c
 
 
-def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
+def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: bool = False,
+                        LAMPS: bool = True):
     """render_kernel specialised for one scene's features: code for hair, subsurface and render
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
@@ -872,7 +1098,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
         g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3), hair_e: wp.array(dtype=float, ndim=3),
         mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
         p_spec: wp.array(dtype=wp.vec3), p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3),
-        p_tab: wp.array(dtype=float),
+        p_tab: wp.array(dtype=float), lamps: Lamps, cache: CacheData,
     ):
         pix = wp.tid()
         px = pix % width
@@ -893,15 +1119,76 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
             skip = int(-1)
             pdf_bsdf = float(0.0)
             n_prev = wp.vec3(0.0, 0.0, 1.0)
+            peeled = int(0)
+            # N3d splat peeling: the camera ray composites the splats in front, nearest first, each with
+            # its own coverage x its cached light, instead of picking one at random by opacity (the
+            # coverage noise of translucent and soft-edged splats); it stops at the first splat the
+            # cache can't shade (hair, subsurface, Principled), or once less than 1% gets through
+            if wp.static(CACHE):
+                tpk = float(1.0)
+                for _layer in range(PEEL_LAYERS):
+                    hp = trace(mesh, gbvh, o, d, skip, 0, g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 2)
+                    if hp.kind != 2:
+                        break
+                    gp = hp.prim
+                    if g_surfel[gp] == 3 or g_sss[gp] > 0.0 or g_skb[gp][2] > 0.0:
+                        break
+                    if wp.static(MAT):
+                        if g_mat[gp] >= 0:
+                            break
+                    xp = o + hp.t * d
+                    cp = cache_entry(cache, 2, gp, xp, d, hp.normal, verts, tris, g_rt, g_surfel)
+                    if cp < 0:
+                        break
+                    if cache.cnt[cp] < 4.0:
+                        break
+                    tmp = gaussian_t_m2(o, d, g_pos[gp], g_rt[gp], g_inv_s[gp], g_surfel[gp])
+                    ap = wp.min(g_op[gp] * wp.exp(-0.5 * tmp[1]), 1.0)
+                    c = wp.cw_mul(g_albedo[gp], cache.e[cp]) * (tpk * ap / PI)
+                    radiance += c
+                    if wp.static(PASSES):
+                        deposit(c, 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                    tpk = tpk * (1.0 - ap)
+                    o = xp
+                    skip = gp
+                    if tpk < 0.01:
+                        peeled = 1
+                        break
+                beta = beta * tpk
             for bounce in range(max_bounces + 2):
+                if peeled == 1:
+                    break
                 h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
                 ul = sample4(si, stream_seed(pix, seed, 1 + 2 * bounce), dirs)  # light point (dims 0-1, the stratified pair), light pick
                 ub = sample4(si, stream_seed(pix, seed, 2 + 2 * bounce), dirs)  # BSDF direction (2), subsurface choice
+                if wp.static(LAMPS):
+                    if lamps.n > 0 and bounce > 0:  # lamp meshes add their light where a ray crosses one; not to camera rays (Cycles)
+                        tl = float(1.0e30)
+                        if h.kind != 0:
+                            tl = h.t
+                        lq = wp.mesh_query_ray(lamps.mesh, o, d, tl)
+                        if lq.result and wp.dot(lq.normal, d) < 0.0:
+                            lp = lq.face + lamps.base
+                            lm = tri_mat[lp]
+                            c = wp.cw_mul(beta, mat_emit[lm]) * spot_factor(lamps, lm, o)
+                            if bounce > 0:
+                                cos_l = wp.abs(wp.dot(lq.normal, d))
+                                pdf_l = (1.0 - lamps.p_sun * float(lamps.sun_on)) * light_pmf(o, n_prev, lp, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[lp] * lq.t * lq.t / wp.max(cos_l, 1.0e-8)
+                                c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
+                            radiance += c
+                            if wp.static(PASSES):
+                                deposit(c, bounce, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
                 if h.kind == 0:
                     c = wp.cw_mul(beta, env)
                     radiance += c
                     if wp.static(PASSES):
                         deposit(c, bounce, PASS_ENV, env_lg, pix, npix, passes, lg)
+                    if wp.static(LAMPS):
+                        if lamps.sun_on != 0 and bounce > 0 and wp.dot(d, lamps.sun_dir) >= lamps.sun_cos:
+                            c = wp.cw_mul(beta, lamps.sun_rgb) * sun_mis(bounce, pdf_bsdf, lamps)
+                            radiance += c
+                            if wp.static(PASSES):
+                                deposit(c, bounce, PASS_EMIT, lamps.sun_lg, pix, npix, passes, lg)
                     break
                 x = o + h.t * d
                 albedo = wp.vec3(0.0)
@@ -912,7 +1199,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                         c = wp.cw_mul(beta, le)
                         if bounce > 0:
                             cos_l = wp.abs(wp.dot(h.normal, d))
-                            pdf_l = light_pmf(o, n_prev, h.prim, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
+                            pdf_l = (1.0 - lamps.p_sun * float(lamps.sun_on)) * light_pmf(o, n_prev, h.prim, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
                             c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
                         radiance += c
                         if wp.static(PASSES):
@@ -932,6 +1219,28 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                 if h.kind == 2:
                     cur_skip = h.prim
                     origin = x
+                # N3 glued cache: past the first hit, a diffuse surface gives its cached light and the path ends
+                if wp.static(CACHE):
+                    if bounce >= 1:
+                        ce = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                        dif = albedo
+                        if wp.static(MAT):
+                            cpid = int(-1)
+                            if h.kind == 1:
+                                cpid = mat_pidx[tri_mat[h.prim]]
+                            elif g_mat[h.prim] >= 0:
+                                cpid = mat_pidx[g_mat[h.prim]]
+                            if cpid >= 0:
+                                cpm = pmats[cpid]
+                                if cpm.metallic > 0.5 or cpm.transmission > 0.5 or cpm.roughness < 0.4:
+                                    ce = -1
+                                dif = albedo * (1.0 - cpm.metallic)
+                        if ce >= 0:
+                            c = wp.cw_mul(wp.cw_mul(beta, dif), cache.e[ce]) * (1.0 / PI)
+                            radiance += c
+                            if wp.static(PASSES):
+                                deposit(c, 2, PASS_INDIRECT, -1, pix, npix, passes, lg)
+                            break
                 # hair capsule: Huang 2022 near-field microfacet hair (orrunrender.hair), pdf 1 for MIS as Cycles
                 if wp.static(HAIR):
                     if h.kind == 2:
@@ -944,32 +1253,18 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                             hq = g_hair2[h.prim]
                             sig_h = wp.vec4(hp[0], hp[1], hp[2], hp[0])
                             fr = hair_frame(wp.vec3(rtm[0, 0], rtm[0, 1], rtm[0, 2]), n, -d, cov, sig_h, hp[3], hq[2])
-                            if n_lights > 0:
-                                lpick = pick_light(ul[2], origin, wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
-                                                   tri_area, tri_light_pmf)
-                                li = lpick.tri
-                                a = verts[tris[li, 0]]
-                                b = verts[tris[li, 1]]
-                                c = verts[tris[li, 2]]
-                                r1 = wp.sqrt(ul[0])
-                                r2 = ul[1]
-                                y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
-                                wi = y - origin
-                                dist = wp.length(wi)
-                                wi = wi / dist
-                                nl = wp.normalize(wp.cross(b - a, c - a))
-                                cos_l = wp.abs(wp.dot(nl, wi))
-                                if cos_l > 1.0e-8:
-                                    pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
-                                    tr = transmittance(mesh, gbvh, origin, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                            if n_lights > 0 or lamps.sun_on != 0:
+                                ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, origin, wp.vec3(0.0), wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
+                                                     tri_area, tri_light_pmf, tri_mat, lamps)
+                                if ls.pdf > 0.0:
+                                    tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), cur_skip,
                                                        g_pos, g_rt, g_inv_s, g_op, g_surfel)
                                     if tr > 0.0:
-                                        fv = hair_eval(fr, wi, hair_e, wp.randi(rng))
-                                        w = pdf_l * pdf_l / (pdf_l * pdf_l + 1.0)
-                                        le = mat_emit[tri_mat[li]]
-                                        c = wp.cw_mul(wp.cw_mul(beta, wp.vec3(fv[0], fv[1], fv[2])), le) * (tr * w / pdf_l)
+                                        fv = hair_eval(fr, ls.wi, hair_e, wp.randi(rng))
+                                        w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + 1.0)
+                                        c = wp.cw_mul(wp.cw_mul(beta, wp.vec3(fv[0], fv[1], fv[2])), lamp_le(ls, mat_emit, lamps)) * (tr * w / ls.pdf)
                                         radiance += c
-                                        deposit(c, bounce + 1, PASS_EMIT, mat_lg[tri_mat[li]], pix, npix, passes, lg)
+                                        deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
                             hs = hair_sample(fr, ub, hair_e, wp.randi(rng))
                             if hs.ok == 0:
                                 break
@@ -988,6 +1283,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                 # Principled BSDF v2 (orrunrender.principled): NEE over every closure, then one closure is
                 # sampled; picking the subsurface closure hands over to the random walk below
                 force_sss = int(0)
+                walked = int(0)
                 if wp.static(MAT):
                     pid = int(-1)
                     sssw = float(0.0)
@@ -1010,37 +1306,23 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                         n_pick = n
                         if pm.transmission > 0.0:
                             n_pick = wp.vec3(0.0)
-                        if n_lights > 0:
-                            lpick = pick_light(ul[2], origin, n_pick, light_tri, lt, n_lights, verts, tris,
-                                               tri_area, tri_light_pmf)
-                            li = lpick.tri
-                            a = verts[tris[li, 0]]
-                            b = verts[tris[li, 1]]
-                            c = verts[tris[li, 2]]
-                            r1 = wp.sqrt(ul[0])
-                            r2 = ul[1]
-                            y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
-                            o_l = origin
-                            if h.kind == 1 and wp.dot(y - x, n) < 0.0:
-                                o_l = x - n * RAY_EPS
-                            wi = y - o_l
-                            dist = wp.length(wi)
-                            wi = wi / dist
-                            nl = wp.normalize(wp.cross(b - a, c - a))
-                            cos_l = wp.abs(wp.dot(nl, wi))
-                            if cos_l > 1.0e-8:
-                                ev = closures_eval(cl, wi)
+                        if n_lights > 0 or lamps.sun_on != 0:
+                            n_side = wp.vec3(0.0)
+                            if h.kind == 1:
+                                n_side = n
+                            ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - n * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
+                                                 tri_area, tri_light_pmf, tri_mat, lamps)
+                            if ls.pdf > 0.0:
+                                ev = closures_eval(cl, ls.wi)
                                 if ev.f[0] + ev.f[1] + ev.f[2] + ev.f[3] > 0.0:
-                                    pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
-                                    tr = transmittance(mesh, gbvh, o_l, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                                    tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), cur_skip,
                                                        g_pos, g_rt, g_inv_s, g_op, g_surfel)
                                     if tr > 0.0:
-                                        w = pdf_l * pdf_l / (pdf_l * pdf_l + ev.pdf * ev.pdf)
-                                        le = mat_emit[tri_mat[li]]
-                                        c = wp.cw_mul(wp.cw_mul(beta, wp.vec3(ev.f[0], ev.f[1], ev.f[2])), le) * (tr * w / pdf_l)
+                                        w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + ev.pdf * ev.pdf)
+                                        c = wp.cw_mul(wp.cw_mul(beta, wp.vec3(ev.f[0], ev.f[1], ev.f[2])), lamp_le(ls, mat_emit, lamps)) * (tr * w / ls.pdf)
                                         radiance += c
                                         if wp.static(PASSES):
-                                            deposit(c, bounce + 1, PASS_EMIT, mat_lg[tri_mat[li]], pix, npix, passes, lg)
+                                            deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
                         bs = closures_sample(cl, ub)
                         if bs.ok == 0:
                             break
@@ -1088,6 +1370,15 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                 if wp.static(SSS):
                     if sss_w > 0.0:
                         if ub[2] < sss_w or force_sss == 1:
+                            # N3b: the cache knows what light leaves this bit of skin; no walk per pixel
+                            if wp.static(CACHE):
+                                cse = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                                if cse >= 0 and cache.lcnt[cse] > 0.0:
+                                    c = wp.cw_mul(beta, cache.l[cse])
+                                    radiance += c
+                                    if wp.static(PASSES):
+                                        deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                                    break
                             wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                             if wp.length_sq(wo) == 0.0:
                                 break
@@ -1119,40 +1410,73 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                             x = wk.x
                             n = wk.n
                             albedo = wp.vec3(1.0)
+                            walked = 1
                             origin = x + n * RAY_EPS
                             cur_skip = int(-1)
                             if wk.kind == 2:
                                 origin = x
                                 cur_skip = wk.prim
+                            # N3: where the walk comes out, the cache already holds the light falling there
+                            if wp.static(CACHE):
+                                ngx = n
+                                if wk.kind == 1:
+                                    ta = verts[tris[wk.prim, 0]]
+                                    ngx = wp.normalize(wp.cross(verts[tris[wk.prim, 1]] - ta, verts[tris[wk.prim, 2]] - ta))
+                                cx = cache_entry(cache, wk.kind, wk.prim, x, -n, ngx, verts, tris, g_rt, g_surfel)
+                                if cx >= 0:
+                                    c = wp.cw_mul(beta, cache.e[cx]) * (1.0 / PI)
+                                    radiance += c
+                                    if wp.static(PASSES):
+                                        deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                                    break
+                # N3c glued ratio estimator: at the camera's hit, direct light = the cache's shadowed/unshadowed
+                # ratio for this spot x several unshadowed light samples (no shadow ray)
+                ratio = float(-1.0)
+                if wp.static(CACHE):
+                    if bounce == 0 and walked == 0:
+                        cr = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                        if cr >= 0:
+                            if cache.cnt[cr] >= 4.0:
+                                ratio = 0.0  # no light has reached this spot yet: nothing to scale
+                                if cache.su[cr] > 0.0:
+                                    ratio = cache.ss[cr] / cache.su[cr]
+                    if ratio >= 0.0 and (n_lights > 0 or lamps.sun_on != 0):
+                        cd_acc = wp.vec3(0.0)
+                        for kk in range(RATIO_SAMPLES):
+                            ulk = wp.vec4(wp.mod(ul[0] + float(kk) * 0.7548777, 1.0), wp.mod(ul[1] + float(kk) * 0.5698403, 1.0),
+                                          wp.mod(ul[2] + float(kk) * 0.6180340, 1.0), ul[3])
+                            lsk = wp.static(sample_lamp if LAMPS else sample_tri)(ulk, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
+                                                                                tri_area, tri_light_pmf, tri_mat, lamps)
+                            cos_k = wp.dot(n, lsk.wi)
+                            if lsk.pdf > 0.0 and cos_k > 0.0:
+                                pdf_bk = cos_k / PI
+                                wk2 = lsk.pdf * lsk.pdf / (lsk.pdf * lsk.pdf + pdf_bk * pdf_bk)
+                                cd_acc += lamp_le(lsk, mat_emit, lamps) * (cos_k / PI * wk2 / lsk.pdf)
+                        c = wp.cw_mul(wp.cw_mul(beta, albedo), cd_acc) * (ratio / float(RATIO_SAMPLES))
+                        radiance += c
+                        if wp.static(PASSES):
+                            deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                    if ratio >= 0.0:  # and the cached indirect light here: the path ends at the camera's hit
+                        c = wp.cw_mul(wp.cw_mul(beta, albedo), cache.ei[cr]) * (1.0 / PI)
+                        radiance += c
+                        if wp.static(PASSES):
+                            deposit(c, 2, PASS_INDIRECT, -1, pix, npix, passes, lg)
+                        break
                 # next-event estimation on an emissive triangle
-                if n_lights > 0:
-                    lpick = pick_light(ul[2], origin, n, light_tri, lt, n_lights, verts, tris,
-                                       tri_area, tri_light_pmf)
-                    li = lpick.tri
-                    a = verts[tris[li, 0]]
-                    b = verts[tris[li, 1]]
-                    c = verts[tris[li, 2]]
-                    r1 = wp.sqrt(ul[0])
-                    r2 = ul[1]
-                    y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
-                    wi = y - origin
-                    dist = wp.length(wi)
-                    wi = wi / dist
-                    cos_x = wp.dot(n, wi)
-                    nl = wp.normalize(wp.cross(b - a, c - a))
-                    cos_l = wp.abs(wp.dot(nl, wi))
-                    if cos_x > 0.0 and cos_l > 1.0e-8:
-                        pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
-                        tr = transmittance(mesh, gbvh, origin, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                if (n_lights > 0 or lamps.sun_on != 0) and ratio < 0.0:
+                    ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
+                                         tri_area, tri_light_pmf, tri_mat, lamps)
+                    cos_x = wp.dot(n, ls.wi)
+                    if ls.pdf > 0.0 and cos_x > 0.0:
+                        tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), cur_skip,
                                            g_pos, g_rt, g_inv_s, g_op, g_surfel)
                         if tr > 0.0:
                             pdf_b = cos_x / PI
-                            w = pdf_l * pdf_l / (pdf_l * pdf_l + pdf_b * pdf_b)
-                            le = mat_emit[tri_mat[li]]
-                            c = wp.cw_mul(wp.cw_mul(beta, albedo), le) * (cos_x / PI * tr * w / pdf_l)
+                            w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + pdf_b * pdf_b)
+                            c = wp.cw_mul(wp.cw_mul(beta, albedo), lamp_le(ls, mat_emit, lamps)) * (cos_x / PI * tr * w / ls.pdf)
                             radiance += c
                             if wp.static(PASSES):
-                                deposit(c, bounce + 1, PASS_EMIT, mat_lg[tri_mat[li]], pix, npix, passes, lg)
+                                deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
                 # cosine-sampled diffuse bounce (f cos / pdf = albedo)
                 nd = onb_cosine(n, ub[0], ub[1])
                 pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
@@ -1229,6 +1553,16 @@ def emit4(kind: int, c: wp.vec3, k: float, temp: float, lam: wp.vec4, d65: wp.ar
 
 
 @wp.func
+def lamp_le4(ls: LampSample, mat_ekind: wp.array(dtype=int), mat_ec: wp.array(dtype=wp.vec3),
+             mat_ek: wp.array(dtype=float), mat_et: wp.array(dtype=float), lamps: Lamps, lam: wp.vec4,
+             d65: wp.array(dtype=float)) -> wp.vec4:
+    if ls.m < 0:
+        return emit4(lamps.sun_kind, lamps.sun_c, lamps.sun_k, 0.0, lam, d65)
+    m = ls.m
+    return emit4(mat_ekind[m], mat_ec[m], mat_ek[m], mat_et[m], lam, d65) * ls.f
+
+
+@wp.func
 def xyz_of(c: wp.vec4, lam: wp.vec4, cmf: wp.array(dtype=wp.vec3)) -> wp.vec3:
     """XYZ estimate of one hero-wavelength sample: mean over the four of L * cmf / pdf (pdf = 1/470 nm)."""
     xyz = wp.vec3(0.0)
@@ -1248,7 +1582,7 @@ def hair_pigment4(lam: wp.vec4, a: float, k: float) -> wp.vec4:
                    a * wp.pow(lam[3] / 560.0, -k))
 
 
-def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
+def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, LAMPS: bool = True):
     """render_spectral_kernel specialised for one scene's features: code for hair, subsurface and render
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
@@ -1275,7 +1609,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool)
         g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3), hair_e: wp.array(dtype=float, ndim=3),
         mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
         p_spec: wp.array(dtype=wp.vec3), p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3),
-        p_tab: wp.array(dtype=float),
+        p_tab: wp.array(dtype=float), lamps: Lamps,
     ):
         """Like render_kernel, but every path carries four wavelengths (hero-wavelength sampling) and the
         result is CIE XYZ."""
@@ -1305,11 +1639,36 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool)
                 h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
                 ul = sample4(si, stream_seed(pix, seed, 1 + 2 * bounce), dirs)  # light point (dims 0-1, the stratified pair), light pick
                 ub = sample4(si, stream_seed(pix, seed, 2 + 2 * bounce), dirs)  # BSDF direction (2), subsurface choice
+                if wp.static(LAMPS):
+                    if lamps.n > 0 and bounce > 0:  # (Cycles: lamps are not seen by camera rays) lamp meshes (see the RGB kernel)
+                        tl = float(1.0e30)
+                        if h.kind != 0:
+                            tl = h.t
+                        lq = wp.mesh_query_ray(lamps.mesh, o, d, tl)
+                        if lq.result and wp.dot(lq.normal, d) < 0.0:
+                            lp = lq.face + lamps.base
+                            lm = tri_mat[lp]
+                            c4 = wp.cw_mul(beta, emit4(mat_ekind[lm], mat_ec[lm], mat_ek[lm], mat_et[lm], lam, d65))
+                            c4 = c4 * spot_factor(lamps, lm, o)
+                            if bounce > 0:
+                                cos_l = wp.abs(wp.dot(lq.normal, d))
+                                pdf_l = (1.0 - lamps.p_sun * float(lamps.sun_on)) * light_pmf(o, n_prev, lp, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[lp] * lq.t * lq.t / wp.max(cos_l, 1.0e-8)
+                                c4 = c4 * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
+                            radiance += c4
+                            if wp.static(PASSES):
+                                deposit(xyz_of(c4, lam, cmf), bounce, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
                 if h.kind == 0:
                     c4 = wp.cw_mul(beta, emit4(env_kind, env_c, env_k, 0.0, lam, d65))
                     radiance += c4
                     if wp.static(PASSES):
                         deposit(xyz_of(c4, lam, cmf), bounce, PASS_ENV, env_lg, pix, npix, passes, lg)
+                    if wp.static(LAMPS):
+                        if lamps.sun_on != 0 and bounce > 0 and wp.dot(d, lamps.sun_dir) >= lamps.sun_cos:
+                            c4 = wp.cw_mul(beta, emit4(lamps.sun_kind, lamps.sun_c, lamps.sun_k, 0.0, lam, d65))
+                            c4 = c4 * sun_mis(bounce, pdf_bsdf, lamps)
+                            radiance += c4
+                            if wp.static(PASSES):
+                                deposit(xyz_of(c4, lam, cmf), bounce, PASS_EMIT, lamps.sun_lg, pix, npix, passes, lg)
                     break
                 x = o + h.t * d
                 albedo = wp.vec4(0.0)
@@ -1320,7 +1679,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool)
                         c4 = wp.cw_mul(beta, le)
                         if bounce > 0:
                             cos_l = wp.abs(wp.dot(h.normal, d))
-                            pdf_l = light_pmf(o, n_prev, h.prim, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
+                            pdf_l = (1.0 - lamps.p_sun * float(lamps.sun_on)) * light_pmf(o, n_prev, h.prim, light_tri, lt, n_lights, verts, tris, tri_area, tri_light_pmf) / tri_area[h.prim] * h.t * h.t / wp.max(cos_l, 1.0e-8)
                             c4 = c4 * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l))
                         radiance += c4
                         if wp.static(PASSES):
@@ -1352,33 +1711,18 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool)
                             hq = g_hair2[h.prim]
                             sig_h = hq[0] * hair_pigment4(lam, EU_A, EU_K) + hq[1] * hair_pigment4(lam, PH_A, PH_K)
                             fr = hair_frame(wp.vec3(rtm[0, 0], rtm[0, 1], rtm[0, 2]), n, -d, cov, sig_h, hp[3], hq[2])
-                            if n_lights > 0:
-                                lpick = pick_light(ul[2], origin, wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
-                                                   tri_area, tri_light_pmf)
-                                li = lpick.tri
-                                a = verts[tris[li, 0]]
-                                b = verts[tris[li, 1]]
-                                c = verts[tris[li, 2]]
-                                r1 = wp.sqrt(ul[0])
-                                r2 = ul[1]
-                                y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
-                                wi = y - origin
-                                dist = wp.length(wi)
-                                wi = wi / dist
-                                nl = wp.normalize(wp.cross(b - a, c - a))
-                                cos_l = wp.abs(wp.dot(nl, wi))
-                                if cos_l > 1.0e-8:
-                                    pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
-                                    tr = transmittance(mesh, gbvh, origin, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                            if n_lights > 0 or lamps.sun_on != 0:
+                                ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, origin, wp.vec3(0.0), wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
+                                                     tri_area, tri_light_pmf, tri_mat, lamps)
+                                if ls.pdf > 0.0:
+                                    tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), cur_skip,
                                                        g_pos, g_rt, g_inv_s, g_op, g_surfel)
                                     if tr > 0.0:
-                                        fv = hair_eval(fr, wi, hair_e, wp.randi(rng))
-                                        w = pdf_l * pdf_l / (pdf_l * pdf_l + 1.0)
-                                        lm = tri_mat[li]
-                                        le = emit4(mat_ekind[lm], mat_ec[lm], mat_ek[lm], mat_et[lm], lam, d65)
-                                        c4 = wp.cw_mul(wp.cw_mul(beta, fv), le) * (tr * w / pdf_l)
+                                        fv = hair_eval(fr, ls.wi, hair_e, wp.randi(rng))
+                                        w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + 1.0)
+                                        c4 = wp.cw_mul(wp.cw_mul(beta, fv), lamp_le4(ls, mat_ekind, mat_ec, mat_ek, mat_et, lamps, lam, d65)) * (tr * w / ls.pdf)
                                         radiance += c4
-                                        deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
+                                        deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
                             hs = hair_sample(fr, ub, hair_e, wp.randi(rng))
                             if hs.ok == 0:
                                 break
@@ -1419,38 +1763,23 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool)
                         n_pick = n
                         if pm.transmission > 0.0:
                             n_pick = wp.vec3(0.0)
-                        if n_lights > 0:
-                            lpick = pick_light(ul[2], origin, n_pick, light_tri, lt, n_lights, verts, tris,
-                                               tri_area, tri_light_pmf)
-                            li = lpick.tri
-                            a = verts[tris[li, 0]]
-                            b = verts[tris[li, 1]]
-                            c = verts[tris[li, 2]]
-                            r1 = wp.sqrt(ul[0])
-                            r2 = ul[1]
-                            y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
-                            o_l = origin
-                            if h.kind == 1 and wp.dot(y - x, n) < 0.0:
-                                o_l = x - n * RAY_EPS
-                            wi = y - o_l
-                            dist = wp.length(wi)
-                            wi = wi / dist
-                            nl = wp.normalize(wp.cross(b - a, c - a))
-                            cos_l = wp.abs(wp.dot(nl, wi))
-                            if cos_l > 1.0e-8:
-                                ev = closures_eval(cl, wi)
+                        if n_lights > 0 or lamps.sun_on != 0:
+                            n_side = wp.vec3(0.0)
+                            if h.kind == 1:
+                                n_side = n
+                            ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - n * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
+                                                 tri_area, tri_light_pmf, tri_mat, lamps)
+                            if ls.pdf > 0.0:
+                                ev = closures_eval(cl, ls.wi)
                                 if ev.f[0] + ev.f[1] + ev.f[2] + ev.f[3] > 0.0:
-                                    pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
-                                    tr = transmittance(mesh, gbvh, o_l, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                                    tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), cur_skip,
                                                        g_pos, g_rt, g_inv_s, g_op, g_surfel)
                                     if tr > 0.0:
-                                        w = pdf_l * pdf_l / (pdf_l * pdf_l + ev.pdf * ev.pdf)
-                                        lm = tri_mat[li]
-                                        le = emit4(mat_ekind[lm], mat_ec[lm], mat_ek[lm], mat_et[lm], lam, d65)
-                                        c4 = wp.cw_mul(wp.cw_mul(beta, ev.f), le) * (tr * w / pdf_l)
+                                        w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + ev.pdf * ev.pdf)
+                                        c4 = wp.cw_mul(wp.cw_mul(beta, ev.f), lamp_le4(ls, mat_ekind, mat_ec, mat_ek, mat_et, lamps, lam, d65)) * (tr * w / ls.pdf)
                                         radiance += c4
                                         if wp.static(PASSES):
-                                            deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
+                                            deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
                         bs = closures_sample(cl, ub)
                         if bs.ok == 0:
                             break
@@ -1538,35 +1867,20 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool)
                             if wk.kind == 2:
                                 origin = x
                                 cur_skip = wk.prim
-                if n_lights > 0:
-                    lpick = pick_light(ul[2], origin, n, light_tri, lt, n_lights, verts, tris,
-                                       tri_area, tri_light_pmf)
-                    li = lpick.tri
-                    a = verts[tris[li, 0]]
-                    b = verts[tris[li, 1]]
-                    c = verts[tris[li, 2]]
-                    r1 = wp.sqrt(ul[0])
-                    r2 = ul[1]
-                    y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
-                    wi = y - origin
-                    dist = wp.length(wi)
-                    wi = wi / dist
-                    cos_x = wp.dot(n, wi)
-                    nl = wp.normalize(wp.cross(b - a, c - a))
-                    cos_l = wp.abs(wp.dot(nl, wi))
-                    if cos_x > 0.0 and cos_l > 1.0e-8:
-                        pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
-                        tr = transmittance(mesh, gbvh, origin, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                if n_lights > 0 or lamps.sun_on != 0:
+                    ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
+                                         tri_area, tri_light_pmf, tri_mat, lamps)
+                    cos_x = wp.dot(n, ls.wi)
+                    if ls.pdf > 0.0 and cos_x > 0.0:
+                        tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), cur_skip,
                                            g_pos, g_rt, g_inv_s, g_op, g_surfel)
                         if tr > 0.0:
                             pdf_b = cos_x / PI
-                            w = pdf_l * pdf_l / (pdf_l * pdf_l + pdf_b * pdf_b)
-                            lm = tri_mat[li]
-                            le = emit4(mat_ekind[lm], mat_ec[lm], mat_ek[lm], mat_et[lm], lam, d65)
-                            c4 = wp.cw_mul(wp.cw_mul(beta, albedo), le) * (cos_x / PI * tr * w / pdf_l)
+                            w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + pdf_b * pdf_b)
+                            c4 = wp.cw_mul(wp.cw_mul(beta, albedo), lamp_le4(ls, mat_ekind, mat_ec, mat_ek, mat_et, lamps, lam, d65)) * (cos_x / PI * tr * w / ls.pdf)
                             radiance += c4
                             if wp.static(PASSES):
-                                deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
+                                deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pix, npix, passes, lg)
                 nd = onb_cosine(n, ub[0], ub[1])
                 pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
                 beta = wp.cw_mul(beta, albedo)
@@ -1586,10 +1900,233 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool)
 
 
 @functools.lru_cache(maxsize=None)
-def kernel_for(spectral: bool, hair: bool, sss: bool, passes: bool, mat: bool = False):
+def kernel_for(spectral: bool, hair: bool, sss: bool, passes: bool, mat: bool = False, cache: bool = False,
+               lamps: bool = True):
     """The path-tracing kernel for one combination of features (compiled once, then cached)."""
-    make = _make_render_spectral_kernel if spectral else _make_render_kernel
-    return make(bool(hair), bool(sss), bool(passes), bool(mat))
+    if spectral:
+        if cache:
+            raise NotImplementedError("the glued cache is RGB only for now (the real-time viewport)")
+        return _make_render_spectral_kernel(bool(hair), bool(sss), bool(passes), bool(mat), bool(lamps))
+    return _make_render_kernel(bool(hair), bool(sss), bool(passes), bool(mat), bool(cache), bool(lamps))
+
+
+@wp.func
+def surface_diffuse(kind: int, prim: int, tri_mat: wp.array(dtype=int), mat_albedo: wp.array(dtype=wp.vec3),
+                    g_albedo: wp.array(dtype=wp.vec3), mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int),
+                    pmats: wp.array(dtype=PMat)) -> wp.vec3:
+    """The diffuse colour the cache update shades a hit with (Principled: base x (1 - metallic) x
+    (1 - transmission)); mirrors and glass give their light through the camera path instead."""
+    alb = wp.vec3(0.0)
+    pid = int(-1)
+    if kind == 1:
+        m = tri_mat[prim]
+        alb = mat_albedo[m]
+        pid = mat_pidx[m]
+    else:
+        alb = g_albedo[prim]
+        if g_mat[prim] >= 0:
+            pid = mat_pidx[g_mat[prim]]
+    if pid >= 0:
+        pm = pmats[pid]
+        alb = alb * ((1.0 - pm.metallic) * (1.0 - pm.transmission))
+    return alb
+
+
+@wp.kernel
+def cache_update_kernel(
+    mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
+    tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
+    mat_albedo: wp.array(dtype=wp.vec3), mat_emit: wp.array(dtype=wp.vec3),
+    light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int,
+    gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+    g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
+    mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
+    env: wp.vec3, lamps: Lamps, cache: CacheData,
+    u_prim: wp.array(dtype=int), u_cell: wp.array(dtype=int), u_side: wp.array(dtype=int),
+    seed: int, rays: int, alpha_min: float,
+):
+    """One frame of N3 cache updates: per entry and side, ``rays`` x (NEE + one cosine ray that reads the
+    cache where it lands), blended into the entry's moving average."""
+    tid = wp.tid()
+    p = u_prim[tid]
+    side = u_side[tid]
+    x = wp.vec3(0.0)
+    n = wp.vec3(0.0, 0.0, 1.0)
+    skip = int(-1)
+    k = int(0)
+    if p >= 0:
+        a = verts[tris[p, 0]]
+        b = verts[tris[p, 1]]
+        c = verts[tris[p, 2]]
+        res = cache.tri_res[p]
+        cell = u_cell[tid]
+        i = cell // res
+        j = cell - i * res
+        # the cell's lower-left third point, not a random point: cells straddle what no camera path
+        # reaches (the hidden side of a lamp just under a ceiling), and averaging those in leaks light
+        x = a + (b - a) * ((float(i) + 0.3333333) / float(res)) + (c - a) * ((float(j) + 0.3333333) / float(res))
+        n = wp.normalize(wp.cross(b - a, c - a))
+        k = cache.tri_off[p] + cell
+    else:
+        g = -1 - p
+        rt = g_rt[g]
+        x = g_pos[g]
+        n = wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])
+        skip = g
+        k = cache.g_base + g
+    if side == 1:
+        n = -n
+    origin = x + n * RAY_EPS
+    if skip >= 0:
+        origin = x
+        if g_surfel[skip] == 1:
+            # a two-sided surfel's centre sits just under its overlapping neighbours on any convex
+            # surface (a splat sphere), so rays from it would be shadowed by them (hybrid: the lit top
+            # of the splat sphere read 80% dark): start a little above, a tenth of its size
+            isg = g_inv_s[skip]
+            origin = x + n * (0.1 / wp.max(wp.min(isg[0], isg[1]), 1.0e-12))
+    rng = wp.rand_init(seed, tid)
+    e = wp.vec3(0.0)
+    ei = wp.vec3(0.0)
+    su = float(0.0)
+    ss = float(0.0)
+    for _r in range(rays):
+        ul = wp.vec4(wp.randf(rng), wp.randf(rng), wp.randf(rng), wp.randf(rng))
+        ls = sample_lamp(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
+                         tri_area, tri_light_pmf, tri_mat, lamps)
+        cos_x = wp.dot(n, ls.wi)
+        if ls.pdf > 0.0 and cos_x > 0.0:
+            tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), skip,
+                               g_pos, g_rt, g_inv_s, g_op, g_surfel)
+            un = lamp_le(ls, mat_emit, lamps) * (cos_x / ls.pdf)
+            lum = 0.2126 * un[0] + 0.7152 * un[1] + 0.0722 * un[2]
+            su += lum
+            ss += lum * tr
+            if tr > 0.0:
+                e += un * tr
+        dd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
+        h = trace(mesh, gbvh, origin, dd, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
+        if h.kind == 0:
+            ei += env * PI
+        else:
+            xh = origin + h.t * dd
+            ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel)
+            if ce >= 0:
+                dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
+                ei += wp.cw_mul(dif, cache.e[ce])
+    e = (e + ei) / float(rays)
+    ei = ei / float(rays)
+    idx = 2 * k + side
+    cnt = cache.cnt[idx] + 1.0
+    w = wp.max(1.0 / cnt, alpha_min)
+    cache.e[idx] = cache.e[idx] * (1.0 - w) + e * w
+    cache.ei[idx] = cache.ei[idx] * (1.0 - w) + ei * w
+    cache.su[idx] = cache.su[idx] * (1.0 - w) + su / float(rays) * w
+    cache.ss[idx] = cache.ss[idx] * (1.0 - w) + ss / float(rays) * w
+    cache.cnt[idx] = cnt
+
+
+@wp.kernel
+def cache_sss_kernel(
+    mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
+    tri_mat: wp.array(dtype=int), mat_albedo: wp.array(dtype=wp.vec3),
+    gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+    g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
+    mat_sss_r: wp.array(dtype=wp.vec3), mat_sss_ior: wp.array(dtype=float), mat_sss_rough: wp.array(dtype=float),
+    g_sss_r: wp.array(dtype=wp.vec3), g_sss_ior: float, g_sss_rough: float,
+    mat_ska: wp.array(dtype=wp.vec4), mat_skb: wp.array(dtype=wp.vec3), g_ska: wp.array(dtype=wp.vec4),
+    g_skb: wp.array(dtype=wp.vec3), skin_ta: wp.array(dtype=wp.vec3), skin_tb: wp.array(dtype=wp.vec3),
+    cache: CacheData, s_prim: wp.array(dtype=int), s_cell: wp.array(dtype=int),
+    seed: int, walks: int, alpha_min: float,
+):
+    """N3b: the light leaving each subsurface entry. A walk starts at the entry (seen head-on), wanders
+    inside, and where it comes out the irradiance cache says what light falls there; the entry keeps a
+    moving average. Camera rays that hit skin then read this instead of walking per pixel."""
+    tid = wp.tid()
+    p = s_prim[tid]
+    x = wp.vec3(0.0)
+    n = wp.vec3(0.0, 0.0, 1.0)
+    kind = int(1)
+    prim = p
+    k = int(0)
+    albedo = wp.vec3(0.0)
+    rad = wp.vec3(1.0)
+    ior = float(1.4)
+    rough = float(1.0)
+    ska = wp.vec4(0.0)
+    skb = wp.vec3(0.0)
+    if p >= 0:
+        a = verts[tris[p, 0]]
+        b = verts[tris[p, 1]]
+        c = verts[tris[p, 2]]
+        res = cache.tri_res[p]
+        cell = s_cell[tid]
+        i = cell // res
+        j = cell - i * res
+        x = a + (b - a) * ((float(i) + 0.3333333) / float(res)) + (c - a) * ((float(j) + 0.3333333) / float(res))
+        n = wp.normalize(wp.cross(b - a, c - a))
+        k = cache.tri_off[p] + cell
+        mi = tri_mat[p]
+        albedo = mat_albedo[mi]
+        rad = mat_sss_r[mi]
+        ior = mat_sss_ior[mi]
+        rough = mat_sss_rough[mi]
+        ska = mat_ska[mi]
+        skb = mat_skb[mi]
+    else:
+        prim = -1 - p
+        kind = 2
+        rt = g_rt[prim]
+        x = g_pos[prim]
+        n = wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])
+        k = cache.g_base + prim
+        albedo = g_albedo[prim]
+        rad = g_sss_r[prim]
+        ior = g_sss_ior
+        rough = g_sss_rough
+        ska = g_ska[prim]
+        skb = g_skb[prim]
+    rng = wp.rand_init(seed, tid)
+    sig = wp.vec4(1.0 / rad[0], 1.0 / rad[1], 1.0 / rad[2], 1.0 / rad[0])
+    a4 = wp.vec4(vdh_alpha(albedo[0]), vdh_alpha(albedo[1]), vdh_alpha(albedo[2]), vdh_alpha(albedo[0]))
+    epi4 = wp.vec4(0.0)
+    if skb[2] > 0.0:  # biophysical skin, RGB preview (as the camera kernel)
+        c0 = skin_coef(SKIN_RGB_NM[0], ska, skb, skin_ta, skin_tb)
+        c1 = skin_coef(SKIN_RGB_NM[1], ska, skb, skin_ta, skin_tb)
+        c2 = skin_coef(SKIN_RGB_NM[2], ska, skb, skin_ta, skin_tb)
+        sig = wp.vec4(c0[1], c1[1], c2[1], c0[1])
+        a4 = wp.vec4(c0[2], c1[2], c2[2], c0[2])
+        epi4 = wp.vec4(c0[0], c1[0], c2[0], c0[0]) * skb[0]
+    lo = wp.vec3(0.0)
+    for _w in range(walks):
+        wo = sss_entry(n, n, ior, rough, wp.randf(rng), wp.randf(rng))
+        if wp.length_sq(wo) == 0.0:
+            continue
+        p_in = x - n * wp.min(RAY_EPS, 0.01 / max4(sig))
+        skip_in = int(-1)
+        if kind == 2:
+            p_in = x
+            skip_in = prim
+        t_in = exp4(-epi4 / wp.max(wp.abs(wp.dot(wo, n)), 0.2))
+        wk = sss_walk(mesh, gbvh, g_pos, g_rt, g_inv_s, g_op, g_surfel, p_in, n, wo, skip_in,
+                      sig, a4, wp.vec4(t_in[0], t_in[1], t_in[2], 0.0), wp.randi(rng))
+        if wk.ok == 0:
+            continue
+        t_out = exp4(-epi4 / wp.max(wp.abs(wp.dot(wk.d, wk.n)), 0.2))
+        ngx = wk.n
+        if wk.kind == 1:
+            ta = verts[tris[wk.prim, 0]]
+            ngx = wp.normalize(wp.cross(verts[tris[wk.prim, 1]] - ta, verts[tris[wk.prim, 2]] - ta))
+        cx = cache_entry(cache, wk.kind, wk.prim, wk.x, -wk.n, ngx, verts, tris, g_rt, g_surfel)
+        if cx >= 0:
+            bw = wp.vec3(wk.beta[0] * t_out[0], wk.beta[1] * t_out[1], wk.beta[2] * t_out[2])
+            lo += wp.cw_mul(bw, cache.e[cx]) * (1.0 / PI)
+    lo = lo / float(walks)
+    idx = 2 * k
+    cnt = cache.lcnt[idx] + 1.0
+    w = wp.max(1.0 / cnt, alpha_min)
+    cache.l[idx] = cache.l[idx] * (1.0 - w) + lo * w
+    cache.lcnt[idx] = cnt
 
 
 def _skin_arrays(skins, unit_scale: float) -> tuple[np.ndarray, np.ndarray]:
@@ -1629,8 +2166,11 @@ class Renderer:
     ``spectral=False`` (R1) renders linear Rec.709 RGB, like Cycles. ``spectral=True`` (R2) carries four
     wavelengths per path and accumulates CIE XYZ; ``image(space)`` then gives linear sRGB or ACEScg."""
 
-    def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False):
+    def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
+                 cache: bool = False, cache_cells: int | None = None):
         wp.init()
+        lamp_geo = scene.with_lamp_geometry()
+        scene = lamp_geo.scene  # point, spot and area lamps are emissive meshes from here on
         self.scene = scene
         self.spectral = bool(spectral)
         self.device = wp.get_device(device)
@@ -1642,7 +2182,22 @@ class Renderer:
             mats = np.zeros(1, dtype=np.int32)
         self.verts = wp.array(verts.astype(np.float32), dtype=wp.vec3, device=dev)
         self.tris = wp.array(tris.astype(np.int32), dtype=int, device=dev)
-        self.mesh = wp.Mesh(points=self.verts, indices=wp.array(tris.astype(np.int32).ravel(), dtype=int, device=dev))
+        # lamp triangles (appended last by with_lamp_geometry) get their own BVH, see Lamps
+        is_lamp = np.isin(mats, sorted(lamp_geo.one_sided))
+        self.lamp_base = int(len(tris) - is_lamp.sum())
+        if not is_lamp[self.lamp_base:].all():
+            raise AssertionError("lamp triangles must come last")
+        scene_tris = tris[:self.lamp_base]
+        if len(scene_tris) == 0:  # a scene of lamps only: the far-away dummy triangle again
+            verts = np.concatenate([verts, [[1e6, 1e6, 1e6], [1e6 + 1e-3, 1e6, 1e6], [1e6, 1e6 + 1e-3, 1e6]]])
+            n0 = len(verts) - 3
+            scene_tris = np.array([[n0, n0 + 1, n0 + 2]])
+            self.verts = wp.array(verts.astype(np.float32), dtype=wp.vec3, device=dev)
+        self.mesh = wp.Mesh(points=self.verts, indices=wp.array(scene_tris.astype(np.int32).ravel(), dtype=int, device=dev))
+        lamp_tris = tris[self.lamp_base:] if is_lamp.any() else scene_tris
+        self.lamp_mesh = wp.Mesh(points=self.verts, indices=wp.array(lamp_tris.astype(np.int32).ravel(), dtype=int,
+                                                                     device=dev))
+        self.n_lamp_tris = int(is_lamp.sum())
         e1 = verts[tris[:, 1]] - verts[tris[:, 0]]
         e2 = verts[tris[:, 2]] - verts[tris[:, 0]]
         area = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
@@ -1661,7 +2216,9 @@ class Renderer:
         self.n_lights = int((power > 0).sum())
         self.tri_mat = wp.array(mats.astype(np.int32), dtype=int, device=dev)
         self.tri_area = wp.array(np.maximum(area, 1e-20).astype(np.float32), dtype=float, device=dev)
-        self.tri_pmf = wp.array(pmf, dtype=float, device=dev)
+        # one-sided emitters (lamps) are marked by a negative pmf (see light_weight); the tree keeps |pmf|
+        signed = np.where(is_lamp, -pmf, pmf).astype(np.float32)
+        self.tri_pmf = wp.array(signed, dtype=float, device=dev)
         self.mat_albedo = wp.array(albedo, dtype=wp.vec3, device=dev)
         self.mat_emit = wp.array(emit, dtype=wp.vec3, device=dev)
         self.light_tri = wp.array(light_idx.astype(np.int32), dtype=int, device=dev)
@@ -1805,10 +2362,61 @@ class Renderer:
         # features this scene uses: the kernel is compiled without the others (see _make_render_kernel)
         self.has_sss = bool((self.mat_sss.numpy() > 0).any() or (skb[:, 2] > 0).any() or (g_sss > 0).any()
                             or (gskb[:, 2] > 0).any())
+        self.lamps = self._upload_lamps(lamp_geo, dev, gidx)
+        # N3 glued radiance cache (orrunrender.cache), for the real-time viewport
+        self.use_cache = bool(cache)
+        if self.use_cache:
+            kw = {} if cache_cells is None else {"cells": int(cache_cells)}
+            self.cache = GluedCache(verts, tris, self.lamp_base, self.n_gaussians, surfel, dev, **kw)
+            self.cache_data = self.cache.data
+            if self.has_sss:
+                mat_s = (self.mat_sss.numpy() > 0) | (self.mat_skb.numpy()[:, 2] > 0)
+                tri_s = mat_s[mats[:self.lamp_base]] if self.lamp_base else np.zeros(0, bool)
+                g_s = (((g_sss > 0) | (gskb[:, 2] > 0)) & (surfel != 3))[:self.n_gaussians]
+                self.cache.set_subsurface(tri_s, g_s, dev)
+        else:
+            self.cache = None
+            self.cache_data = cache_disabled(dev)
         self.kernel = kernel_for(self.spectral, self.n_hair > 0, self.has_sss, bool(self.use_passes),
-                                 self.n_principled > 0)
+                                 self.n_principled > 0, self.use_cache,
+                                 bool(lamp_geo.one_sided or lamp_geo.sun is not None))
+        self.lamps_on = bool(lamp_geo.one_sided or lamp_geo.sun is not None)
+        # still camera with the cache: full (uncached) paths, kept apart (render_unbiased)
+        self.u_sum = wp.zeros(npix if self.use_cache else 1, dtype=wp.vec3, device=dev)
+        self.u_samples = 0
         self.samples = 0
         self.seconds = 0.0
+
+    def _upload_lamps(self, geo, dev, gidx: dict) -> Lamps:
+        n = len(self.scene.materials)
+        sa = np.zeros((n, 4), dtype=np.float32)
+        sa[:, 3] = -2.0
+        sb = np.zeros((n, 4), dtype=np.float32)
+        for m, (direction, cos_half, smooth, centre) in geo.spot.items():
+            sa[m] = (*direction, cos_half)
+            sb[m] = (*centre, min(smooth, 1e30))
+        la = Lamps()
+        la.spot_a = wp.array(sa, dtype=wp.vec4, device=dev)
+        la.spot_b = wp.array(sb, dtype=wp.vec4, device=dev)
+        sun = geo.sun
+        la.sun_on = int(sun is not None)
+        if sun is None:
+            sun = {"dir": (0.0, 0.0, 1.0), "cos": 1.0, "pdf": 0.0, "rgb": (0.0, 0.0, 0.0), "lightgroup": ""}
+        la.sun_dir = wp.vec3(*map(float, sun["dir"]))
+        la.sun_cos = float(sun["cos"])
+        la.sun_pdf = float(sun["pdf"])
+        la.p_sun = 0.5 if self.n_lights > 0 else 1.0
+        rgb = np.asarray(sun["rgb"], dtype=np.float64)
+        la.sun_rgb = wp.vec3(*map(float, rgb))
+        la.sun_kind, la.sun_c, la.sun_k = 0, wp.vec3(0.0), 0.0
+        if rgb.max() > 0:
+            c, k = sp.emitter_spectrum_params(rgb)
+            la.sun_kind, la.sun_c, la.sun_k = 1, wp.vec3(*map(float, c[0])), float(k[0] * sp.d65_norm())
+        la.sun_lg = int(gidx.get(sun["lightgroup"], -1))
+        la.mesh = self.lamp_mesh.id
+        la.base = self.lamp_base
+        la.n = self.n_lamp_tris
+        return la
 
     def _upload_spectral(self, dev) -> None:
         mats = self.scene.materials
@@ -1842,6 +2450,8 @@ class Renderer:
         self.cmf = wp.array(cmf.astype(np.float32), dtype=wp.vec3, device=dev)
 
     def reset(self) -> None:
+        self.u_sum.zero_()
+        self.u_samples = 0
         self.accum.zero_()
         self.passes.zero_()
         self.lg.zero_()
@@ -1862,7 +2472,7 @@ class Renderer:
                         self.height, int(self.scene.max_bounces), self.samples + done, n, int(seed), self.accum,
                         self.passes, self.lg, self.mat_lg, self.env_lg, self.use_passes, self.sobol_dirs,
                         self.g_hair, self.g_hair2, self.hair_e, self.mat_pidx, self.g_mat, self.pmats, self.p_spec,
-                        self.p_coat, self.p_sheen, self.p_tab]
+                        self.p_coat, self.p_sheen, self.p_tab, self.lamps]
             if self.spectral:
                 wp.launch(self.kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
@@ -1881,12 +2491,69 @@ class Renderer:
                     self.mat_sss, self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough,
                     self.g_sss, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
                     self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
-                    wp.vec3(*self.scene.environment), *cam_args])
+                    wp.vec3(*self.scene.environment), *cam_args, self.cache_data])
             done += n
         wp.synchronize_device(self.device)
         self.seconds += time.perf_counter() - t0
         self.samples += spp
         return self.image()
+
+    def render_unbiased(self, spp: int = 1, seed: int = 0, chunk: int = 16) -> np.ndarray:
+        """Still camera with the cache: adds ``spp`` full paths per pixel that never read the cache
+        (as cache=False), kept apart from the cached samples; ``image()`` hands over from the cached
+        image to them (_still_blend), so a still view converges to the unbiased image instead of
+        stopping at the cache's bias. The cache needs no updates while the view is still."""
+        if self.cache is None:
+            raise RuntimeError("render_unbiased needs a Renderer made with cache=True")
+        kern, accum, n0 = self.kernel, self.accum, self.samples
+        self.kernel = kernel_for(False, self.n_hair > 0, self.has_sss, False, self.n_principled > 0, False,
+                                 self.lamps_on)
+        self.accum, self.samples = self.u_sum, self.u_samples
+        try:
+            self.render(spp, seed=seed, chunk=chunk)
+            self.u_samples = self.samples
+        finally:
+            self.kernel, self.accum, self.samples = kern, accum, n0
+        return self.image()
+
+    def _still_blend(self, cached: np.ndarray) -> np.ndarray:
+        """The still frame: the cached image counts as STILL_CACHE_WEIGHT full paths per pixel, so it
+        hides the noise of the first full paths and its bias fades as K / (K + n). Measured on CPU
+        (README, "Still camera"): a control variate on the cache gave no less noise, and weights
+        estimated from the image itself were biased or never let go of the cache."""
+        n = self.u_samples
+        u = self.u_sum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / n
+        if self.samples == 0:
+            return u
+        k = float(STILL_CACHE_WEIGHT)
+        return (cached * k + u * n) / (k + n)
+
+    def update_cache(self, rays: int = 1, seed: int | None = None) -> float:
+        """One frame of N3 cache updates (``rays`` NEE + cosine rays per entry and side); returns seconds.
+        Call it once per viewport frame; the cache follows moving and deforming surfaces by itself."""
+        if self.cache is None:
+            raise RuntimeError("this Renderer was made without cache=True")
+        c = self.cache
+        t0 = time.perf_counter()
+        if c.n_threads:
+            wp.launch(cache_update_kernel, dim=c.n_threads, device=self.device, inputs=[
+                self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
+                self.mat_albedo, self.mat_emit, self.light_tri, self.light_tree, self.n_lights,
+                self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                self.mat_pidx, self.g_mat, self.pmats, wp.vec3(*self.scene.environment), self.lamps,
+                c.data, c.u_prim, c.u_cell, c.u_side, int(c.frames if seed is None else seed) + 7919, int(rays),
+                float(ALPHA_MIN)])
+        if c.sss_threads:
+            wp.launch(cache_sss_kernel, dim=c.sss_threads, device=self.device, inputs=[
+                self.mesh.id, self.verts, self.tris, self.tri_mat, self.mat_albedo,
+                self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
+                self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
+                c.data, c.s_prim, c.s_cell, int(c.frames if seed is None else seed) + 104729, int(rays),
+                float(ALPHA_MIN)])
+        wp.synchronize_device(self.device)
+        c.frames += 1
+        return time.perf_counter() - t0
 
     def render_for(self, seconds: float, seed: int = 0, chunk: int = 4) -> np.ndarray:
         """Renders until ``seconds`` of wall time have passed (equal-time comparisons)."""
@@ -1899,6 +2566,8 @@ class Renderer:
         """The running mean, (h, w, 3) float32, row 0 at the top, in linear ``srgb`` (Rec.709),
         ``acescg`` or ``xyz``."""
         img = self.accum.numpy().reshape(self.height, self.width, 3).astype(np.float64) / max(self.samples, 1)
+        if self.u_samples:
+            img = self._still_blend(img)
         xyz = img if self.spectral else img @ sp.SRGB_TO_XYZ.T
         if not self.spectral and space == "srgb":
             return img.astype(np.float32)

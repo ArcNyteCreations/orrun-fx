@@ -704,7 +704,7 @@ class PatternEditor(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor(TOKENS["node.back"]))
+        p.fillRect(self.rect(), _canvas_colour())
         self._draw_grid(p)
         g = self.current()
         if g is None:
@@ -717,6 +717,7 @@ class PatternEditor(QWidget):
                 self._draw_panel(p, g, panel)
             self._draw_seams(p, g)
             self._draw_fasteners(p, g)
+            self._draw_pins_and_tacks(p, g)
             if self.tool in ("points", "curve"):
                 for panel in g.panels:
                     self._draw_handles(p, panel)
@@ -776,7 +777,7 @@ class PatternEditor(QWidget):
             p.setPen(QPen(QColor("#ffffff"), 1.2))
             p.drawPolyline(self._qpoly([l0, tip, l1]))
         # fold and internal lines
-        for u0, v0, u1, v1, ang in panel.folds or ():
+        for u0, v0, u1, v1, *_ang in panel.folds or ():  # (degrees) or (degrees at start, at end)
             p.setPen(QPen(QColor("#e8e8e8"), 1.0, Qt.DashLine))
             p.drawLine(self.to_screen(u0 + off[0], v0 + off[1]), self.to_screen(u1 + off[0], v1 + off[1]))
         for r in getattr(panel, "inner_darts", None) or ():
@@ -800,6 +801,26 @@ class PatternEditor(QWidget):
             inward = sign * np.array([-tan[1], tan[0]])
             p.setPen(QPen(QColor("#ffffff"), 2.0))
             p.drawLine(self.to_screen(*m), self.to_screen(*(m + inward * 10 / self.scale)))
+        # frayed edges (a ripped seam's loose threads): short ragged ticks out of the edge, in the thread's colour
+        for fr in [f for f in getattr(g, "frays", None) or () if f.panel == panel.name]:
+            if not 0 <= fr.edge < n:
+                continue
+            from ..cloth.stitching import STITCH_STYLES, resolve_stitch
+
+            st = resolve_stitch(fr.stitch) or STITCH_STYLES["thread"]
+            ep = self._edge_poly(panel, fr.edge, pts, curves)
+            seg = np.linalg.norm(np.diff(ep, axis=0), axis=1)
+            arc = np.concatenate([[0], np.cumsum(seg)])
+            p.setPen(QPen(QColor.fromRgbF(*[min(1.0, x ** (1 / 2.2)) for x in st.color]), 1.2))
+            count = max(2, int(arc[-1] * (fr.end - fr.start) * self.scale / 7))
+            for j in range(count):
+                s_ = (fr.start + (fr.end - fr.start) * (j + 0.5) / count) * arc[-1]
+                k = int(np.clip(np.searchsorted(arc, s_) - 1, 0, len(seg) - 1))
+                m = ep[k] + (ep[k + 1] - ep[k]) * ((s_ - arc[k]) / max(seg[k], 1e-12))
+                tan = (ep[k + 1] - ep[k]) / max(seg[k], 1e-12)
+                out = -sign * np.array([-tan[1], tan[0]])
+                ln = (4 + 4 * abs(math.sin(j * 12.9898))) / self.scale
+                p.drawLine(self.to_screen(*m), self.to_screen(*(m + out * ln + tan * 0.3 * ln)))
         # hovered or selected edge
         for target, colour, width in ((self.selected_edge, TOKENS["active"], 3.0),
                                       ((self.hover["panel"], self.hover["edge"]) if self.hover and self.hover.get("kind") == "edge"
@@ -916,6 +937,65 @@ class PatternEditor(QWidget):
             p.setPen(QPen(col, width, Qt.SolidLine, Qt.RoundCap))
             for a, b in zip(mid - half, mid + half, strict=True):
                 p.drawLine(self.to_screen(*a), self.to_screen(*b))
+
+    def pattern_points(self, g) -> dict:
+        """Where the garment's tacks and pins sit in the 2D window: {"tacks": [(a, b)], "pins": [(xy, path?)]},
+        pattern points plus each panel's window offset (refs that do not resolve are left out)."""
+        from ..cloth.pattern import resolve_point
+        from . import cloth_view as CV
+
+        out = {"tacks": [], "pins": []}
+        gm = CV.garment_mesh(g)
+        if gm is None:
+            return out
+        names = [q.name for q in g.panels]
+
+        def at(ref: str):
+            try:
+                v = resolve_point(gm, g.panels, ref)
+            except (ValueError, KeyError, IndexError):
+                return None
+            name = names[int(gm.vertex_panel[v])]
+            if name not in self._layouts:
+                return None
+            return np.asarray(gm.rest[v], float) + np.asarray(self._layouts[name], float)
+
+        for t in g.tacks:
+            a, b = at(t.a), at(t.b)
+            if a is not None and b is not None:
+                out["tacks"].append((a, b))
+        for a in getattr(self.scene, "attachments", None) or ():
+            if a.object == g.name and a.where not in ("start", "end"):
+                xy = at(a.where) if a.where.count(":") != 1 else None  # "panel:edge" (a whole edge) is drawn by its seam
+                if xy is not None:
+                    out["pins"].append((xy, bool(getattr(a, "path", None))))
+        return out
+
+    def _draw_pins_and_tacks(self, p: QPainter, g) -> None:
+        """Tacks as a dashed thread between their two points, pins as a ring with a dot (a drag: a ring with an
+        arrow notch), so what the 3D tools did shows on the flat pattern too."""
+        pts = self.pattern_points(g)
+        col = QColor(TOKENS["select"])
+        p.setBrush(Qt.NoBrush)
+        for a, b in pts["tacks"]:
+            qa, qb = self.to_screen(*a), self.to_screen(*b)
+            p.setPen(QPen(col, 1.4, Qt.DashLine))
+            p.drawLine(qa, qb)
+            p.setPen(QPen(col, 1.6))
+            for q in (qa, qb):
+                p.drawLine(QPointF(q.x() - 3, q.y() - 3), QPointF(q.x() + 3, q.y() + 3))
+                p.drawLine(QPointF(q.x() - 3, q.y() + 3), QPointF(q.x() + 3, q.y() - 3))
+        for xy, dragged in pts["pins"]:
+            q = self.to_screen(*xy)
+            p.setPen(QPen(token_colour("vp.outline", 220), 3.0))
+            p.drawEllipse(q, 5.0, 5.0)
+            p.setPen(QPen(col, 1.6))
+            p.drawEllipse(q, 5.0, 5.0)
+            p.setBrush(col)
+            p.drawEllipse(q, 1.6, 1.6)
+            p.setBrush(Qt.NoBrush)
+            if dragged:  # a drag: a short arrow out of the ring
+                p.drawLine(QPointF(q.x() + 5, q.y() - 5), QPointF(q.x() + 10, q.y() - 10))
 
     def _draw_fasteners(self, p: QPainter, g) -> None:
         from ..cloth.stitching import fastener_style
@@ -1054,3 +1134,10 @@ class PatternEditor(QWidget):
         p.drawLine(QPointF(x0 + px, y - 4), QPointF(x0 + px, y + 4))
         label = f"{metres * 100:g} cm" if metres < 1 else f"{metres:g} m"
         p.drawText(QPointF(x0 + px + 8, y + 4), label)
+
+
+def _canvas_colour():
+    """node.canvas as a QColor (it may carry alpha: the Stage drawers frost the shot behind it)."""
+    from .stage.glass import colour
+
+    return colour(TOKENS["node.canvas"])

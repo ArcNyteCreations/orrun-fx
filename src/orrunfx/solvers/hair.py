@@ -84,6 +84,7 @@ class HairSolver:
             s = self.solvers[h.name]
             fibres, body = self._grooms[h.name]
             self.solvers[h.name] = type(s)(fibres, s.p, body=body, device=self.device)
+            self.solvers[h.name].cloth = s.cloth
         self._calls = 0
         self._acc = 0.0
 
@@ -91,6 +92,28 @@ class HairSolver:
     def set_velocity_field(self, source: str, field) -> None:
         """Feel a gas solver's moving air (coupling rule mode "field")."""
         self._field = field
+
+    def set_surface(self, source: str, surface) -> None:
+        """A cloth solver's garments as one mesh (``surface()``: points, velocities, triangles, thickness): the
+        fibres stay on their side of it and slide under it (coupling rule cloth -> hair, one_way or lagged)."""
+        from ..hair.cloth_contact import ClothContact
+
+        for s in self.solvers.values():
+            if s.cloth is None:
+                s.cloth = ClothContact(self.device)
+            s.cloth.set_surface(*surface)
+
+    def surface_forces(self, source: str) -> np.ndarray | None:
+        """Two-way (rule cloth <-> hair, lagged): the mean force (N) the fibres pressed on each of the cloth's
+        surface points since the last handover, summed over the hair objects, indexed like ``surface()``."""
+        out = None
+        for h in self.objects:
+            s = self.solvers[h.name]
+            f = s.cloth.forces() if s.cloth is not None else None
+            if f is not None:
+                f = f * float(h.represents)  # each guide pushes for the real hairs it stands for
+                out = f if out is None else out + f
+        return out
 
     def graph_safe(self) -> bool:
         return False  # steps on some handovers only (host-side counting)
@@ -110,10 +133,24 @@ class HairSolver:
             rgb = np.asarray(cd, np.float32).reshape(P.shape[0], P.shape[1], 3)[:, :-1].reshape(-1, 3)
         else:
             rgb = np.tile(np.float32([0.35, 0.22, 0.12]), (len(seg) // 2, 1))
+        heat = self.solvers[name].heat
+        if heat is not None:  # singed stretches darken toward char
+            from ..hair.heat import charred_colour
+
+            c = heat.chars(P.shape[0], P.shape[1])
+            rgb = charred_colour(rgb, (0.5 * (c[:, 1:] + c[:, :-1])).reshape(-1)).astype(np.float32)
         return np.ascontiguousarray(seg), rgb
 
     def state_arrays(self) -> list:
         return [a for s in self.solvers.values() for a in (s.x, s.v)]
+
+    @staticmethod
+    def _heat_stats(s) -> dict:
+        if s.heat is None:
+            return {"singed_points": 0, "max_char": 0.0, "max_fibre_temperature": 0.0}
+        c, T = s.heat.char.numpy(), s.heat.T.numpy()
+        return {"singed_points": int((c > 0.05).sum()), "max_char": float(c.max(initial=0.0)),
+                "max_fibre_temperature": float(T.max(initial=0.0))}
 
     def stats(self) -> dict:
         out = {}
@@ -121,6 +158,8 @@ class HairSolver:
             P = s.points()
             tip = P[:, -1] - P[:, 0]
             out[name] = {"fibres": int(s.S), "points": int(s.S * s.n), "air": self._field is not None,
+                         "cloth_pushes": s.cloth.hits if s.cloth is not None else 0,
+                         **self._heat_stats(s),
                          "tip_offset": np.round(tip.mean(0), 5).tolist(),
                          "max_speed": float(np.linalg.norm(s.velocities(), axis=2).max(initial=0.0))}
         return {"objects": out}
