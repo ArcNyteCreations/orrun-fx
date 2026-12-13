@@ -258,8 +258,16 @@ class Shelf(QFrame):
                         self._tab_row.takeAt(0)
                     self._top.insertWidget(1, tabs)
 
+        def squeeze(on: bool) -> None:  # last resort: Qt shortens the tab names to fit ("Simul…"), tooltips say all
+            tabs.setUsesScrollButtons(not on)
+            tabs.setElideMode(Qt.ElideRight if on else Qt.ElideNone)
+            for i in range(tabs.count()):
+                tabs.setTabToolTip(i, tabs.tabText(i) if on else "")
+            tabs.updateGeometry()
+
         compact(False)
         own_row(False)
+        squeeze(False)
         if px is None:
             return
         others = self.grip.sizeHint().width() + self.float_btn.sizeHint().width() + \
@@ -268,6 +276,8 @@ class Shelf(QFrame):
             compact(True)
         if tabs.sizeHint().width() + others > px:  # still too wide (wider system fonts): tabs on their own row
             own_row(True)
+            if tabs.sizeHint().width() + 6 + 12 > px:
+                squeeze(True)
 
     def _lay_out(self, tab: str, keys: list[str]) -> None:
         g = self.pages[tab].layout()
