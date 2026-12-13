@@ -773,7 +773,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 ft = np.ascontiguousarray(ftris, np.uint32)
                 GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
                 GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, ft.nbytes, ft, GL.GL_STREAM_DRAW)
-                base = rgb if prog is not None else tuple(min(1.0, x ** (1 / 2.2)) for x in rgb)  # film is linear
+                base = rgb if p != self.p_mesh else tuple(min(1.0, x ** (1 / 2.2)) for x in rgb)  # film is linear
                 GL.glUniform3f(self._u(p, "base"), *base)
                 GL.glDrawElements(GL.GL_TRIANGLES, ft.size, GL.GL_UNSIGNED_INT, None)
 
