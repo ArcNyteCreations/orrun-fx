@@ -403,6 +403,12 @@ field_to_physical(node="sw_sword", prefix="phys_", resolution=160, pieces=12)
 add_joint(name="sw_hand", a="phys_sw_grip", b="world", kind="fixed", point=[0, 0, 0.93])
 ```
 
+Wood parts burn when a gas domain shares the scene: a fire near them lights them and they feed it.
+A modeled piece a garment carries (a buckle, a clasp, a sheathed knife) goes to the cloth solver as hardware
+instead: `field_to_hardware(node="clasp", name="clasp_hw", attach="back")` places a closed mesh there with
+its cloth material and returns each triangle's look and a light collision copy; `field_to_hardware()` lists
+the field nodes. Give it enough `resolution` that thin parts span two cells (it warns when they don't).
+
 ## Good practice
 
 - Keep objects inside the tank and above its floor at frame 0; overlapping starts explode.
