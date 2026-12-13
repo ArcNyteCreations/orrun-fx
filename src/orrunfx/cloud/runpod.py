@@ -273,14 +273,14 @@ def local_runner_online(
                for r in _github_runners(repo, pat, transport))
 
 
-def local_queue(repo: str, label: str, pat: str, transport: Transport = _urllib_transport) -> int:
-    """How many jobs are queued waiting for a runner with ``label``."""
+def _queued_jobs(repo: str, token: str, transport: Transport = _urllib_transport) -> list[dict]:
+    """Every job of ``repo`` that is waiting for a runner (runs queued or in progress can hold one)."""
     headers = {
-        "Authorization": f"Bearer {pat}",
+        "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    count = 0
+    jobs: list[dict] = []
     for status in ("queued", "in_progress"):  # a run in progress can still hold a queued job
         code, raw = transport("GET", f"{GITHUB_API}/repos/{repo}/actions/runs?status={status}&per_page=100",
                               headers, None)
@@ -291,15 +291,42 @@ def local_queue(repo: str, label: str, pat: str, transport: Transport = _urllib_
                                        headers, None)
             if code != 200:
                 raise RunPodError(f"GitHub jobs API -> HTTP {code}")
-            count += sum(1 for j in json.loads(raw_jobs).get("jobs", [])
-                         if j.get("status") == "queued" and label in j.get("labels", []))
+            jobs += [j for j in json.loads(raw_jobs).get("jobs", []) if j.get("status") == "queued"]
+    return jobs
+
+
+def local_queue(repo: str, label: str, pat: str, transport: Transport = _urllib_transport) -> int:
+    """How many jobs are queued waiting for a runner with ``label``."""
+    return sum(1 for j in _queued_jobs(repo, pat, transport) if label in j.get("labels", []))
+
+
+# A hosted job still queued after this long means GitHub's hosted runners are all taken (plan limit).
+HOSTED_WAIT_SECONDS = 120
+
+
+def hosted_backlog(repo: str, token: str, transport: Transport = _urllib_transport, *,
+                   now: float | None = None, wait_seconds: float = HOSTED_WAIT_SECONDS) -> int:
+    """How many jobs for GitHub's hosted runners have waited longer than ``wait_seconds`` for one."""
+    now = time.time() if now is None else now
+    count = 0
+    for j in _queued_jobs(repo, token, transport):
+        if "self-hosted" in j.get("labels", []):
+            continue
+        created = j.get("created_at")
+        if not created:
+            continue
+        t = _dt.datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+        if now - t > wait_seconds:
+            count += 1
     return count
 
 
-def pick_ci_runner(*, free: bool, queued: int, label: str = "pc-ci", fallback: str = "windows-latest") -> str:
-    """``runs-on`` (as JSON) for a CPU CI job: the PC's spare runner when it is idle with nothing
-    queued for it, otherwise GitHub's hosted runner, so a job never waits on a busy or switched-off PC."""
-    if free and queued == 0:
+def pick_ci_runner(*, free: bool, queued: int, hosted_backlog: int = 0, label: str = "pc-ci",
+                   fallback: str = "windows-latest") -> str:
+    """``runs-on`` (as JSON) for a CPU CI job. GitHub's hosted runner first (Pro: 40 at once); the PC's
+    spare runner only as a last resort: when hosted jobs are already stuck waiting for a slot AND the PC
+    is idle with nothing queued for it, so a job never waits on a busy or switched-off PC either."""
+    if hosted_backlog > 0 and free and queued == 0:
         return json.dumps(["self-hosted", label])
     return json.dumps(fallback)
 
@@ -482,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--approved", action="store_true", help="Tora approved a long faster-card run")
     m = sub.add_parser("pick-image", help="print the pod image to use (prebuilt if pullable)")
     m.add_argument("--image", default=PREBUILT_IMAGE)
-    c = sub.add_parser("pick-ci", help="print runs-on JSON for a CPU CI job: the PC's spare runner if idle")
+    c = sub.add_parser("pick-ci", help="print runs-on JSON for a CPU CI job: hosted first, the PC's spare runner as last resort")
     c.add_argument("--repo", required=True)
     c.add_argument("--label", default="pc-ci")
     c.add_argument("--fallback", default="windows-latest")
@@ -515,18 +542,23 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if a.cmd == "pick-ci":
-        # No PAT (fork PRs never get secrets) or any API error: GitHub's runner. Never the PC by default.
+        # Hosted runner by default. No PAT (fork PRs never get secrets) or any API error: hosted runner.
+        # The PC is only a last resort when hosted jobs are already waiting for a free slot.
         pat = os.environ.get("GH_RUNNER_PAT", "")
-        free, queued = False, 0
+        free, queued, backlog = False, 0, 0
         if pat:
             try:
-                free = local_runner_free(a.repo, a.label, pat)
-                if free:
-                    queued = local_queue(a.repo, a.label, os.environ.get("GH_ACTIONS_TOKEN") or pat)
-            except (RunPodError, OSError) as exc:
-                print(f"::warning::could not check the PC runner ({exc}); using {a.fallback}", file=sys.stderr)
+                token = os.environ.get("GH_ACTIONS_TOKEN") or pat
+                backlog = hosted_backlog(a.repo, token)
+                if backlog:
+                    free = local_runner_free(a.repo, a.label, pat)
+                    if free:
+                        queued = local_queue(a.repo, a.label, token)
+            except (RunPodError, OSError, ValueError) as exc:
+                print(f"::warning::could not check the runners ({exc}); using {a.fallback}", file=sys.stderr)
                 free = False
-        print(pick_ci_runner(free=free, queued=queued, label=a.label, fallback=a.fallback))
+        print(pick_ci_runner(free=free, queued=queued, hosted_backlog=backlog, label=a.label,
+                             fallback=a.fallback))
         return 0
 
     if a.cmd == "pick-gpu":

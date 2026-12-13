@@ -27,8 +27,9 @@ permissions:
 
 jobs:
   where:
-    # Windows tests go to the spare runner on Tora's PC (label pc-ci) when it is idle with nothing queued,
-    # otherwise to GitHub's windows-latest, so they never wait on a busy or switched-off PC. Fork PRs get
+    # Windows tests run on GitHub's windows-latest first. The spare runner on Tora's PC (label pc-ci) is a last
+    # resort: only when hosted jobs are already stuck waiting for a slot and the PC is idle with nothing queued,
+    # so they never wait on a busy or switched-off PC either. Fork PRs get
     # no secrets, so they always stay on GitHub's runners.
     # It also skips every test job for a pull request that only touches docs or notes (*.md, docs/,
     # LICENSE). A skipped job counts as passed for branch protection, so such PRs merge in a minute.
