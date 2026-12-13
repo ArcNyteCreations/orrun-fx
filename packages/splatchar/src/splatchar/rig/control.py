@@ -1,0 +1,294 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Control rig for animators (A6): IK that stays inside the body's anatomical limits.
+
+Any skeleton, any body plan. Poses are joint angles in the order of ``JointLimits.dofs`` (degrees),
+the same channels keyframes and the Curves editor animate. A control is a ``Goal``: put a point of
+a joint at a target (a hand, a foot, a paw, a tail tip), point an axis of a joint at a target (a
+head or an eye looking at something), with a weight. ``solve`` moves the degrees of freedom of the
+joints above each goal (``chain`` of them) by damped least squares on the goals' errors, and takes
+only steps that keep every anatomical limit (``JointLimits``: ligaments, muscles at full stretch,
+bone on bone, flesh): it starts from the nearest allowed pose and halves a step that would break a
+limit, so a solved pose never breaks a knee. A target out of reach ends at the closest pose the
+body allows.
+
+Helpers build the usual controls on top of goals:
+
+- ``two_bone``: an arm or leg reaching for a target, with an optional pole (the elbow or knee
+  points toward it).
+- ``spline``: a chain (spine, neck, tail, tentacle) laid along a curve.
+- ``look_at``: a joint's axis aimed at a point.
+
+``reach`` tells the animator how close each joint is to what the body can do: a colour from
+neutral through amber to red, and the cause in plain words, with no units to read.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+ITERS = 60
+TOL = 1e-4  # metres: a goal this close is reached
+DAMP = 0.02  # metres: damping of the least-squares step (keeps steps sane near full reach)
+MAX_STEP = 15.0  # degrees per iteration per degree of freedom
+HALVINGS = 8  # a step that breaks a limit is halved at most this many times
+SEEDS = 4  # other starting poses tried when the descent stalls short of the targets
+
+NEUTRAL = (0.62, 0.66, 0.70)  # steel grey, plenty of room
+AMBER = (0.96, 0.66, 0.18)
+RED = (0.93, 0.24, 0.21)
+WARN = 0.35  # margin below which a control turns amber, reaching red at the limit
+
+
+@dataclass
+class Goal:
+    """Put ``offset`` (metres, in ``joint``'s frame) at ``target`` (world), or, with ``aim`` set,
+    point ``aim`` (a direction in ``joint``'s frame) at ``target``. ``chain`` joints with degrees
+    of freedom, from the goal's joint upward, may move for it (the goal's joint itself only for an
+    aim)."""
+
+    joint: str
+    target: tuple[float, float, float]
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    aim: tuple[float, float, float] | None = None
+    weight: float = 1.0
+    chain: int = 2
+
+
+@dataclass
+class Result:
+    q: np.ndarray  # (D,) degrees, in the order of JointLimits.dofs
+    error: list[float]  # per goal, metres (an aim: metres at 1 m along the aim)
+    allowed: bool
+    iterations: int
+    moved: list[str] = field(default_factory=list)  # the joints that could move
+
+
+def _moving(lim, goals: list[Goal]) -> np.ndarray:
+    """Indices into the DOF vector the goals may move."""
+    has = {int(j) for j in lim._dof_joint}
+    dofs: set[int] = set()
+    for g in goals:
+        j = lim.sk.index(g.joint)
+        n = g.chain
+        if g.aim is None:
+            j = int(lim.parents[j])  # a point on a joint is placed by the joints above it
+        while j >= 0 and n > 0:
+            if j in has:
+                dofs.update(int(k) for k in np.flatnonzero(lim._dof_joint == j))
+                n -= 1
+            j = int(lim.parents[j])
+    return np.array(sorted(dofs), np.int64)
+
+
+def _points(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
+    """(N, G, 3) the goals' points (for an aim, the point 1 m along the aim from the joint)."""
+    R, t = lim.world(Q)
+    out = []
+    for g in goals:
+        j = lim.sk.index(g.joint)
+        local = np.asarray(g.aim if g.aim is not None else g.offset, np.float64)
+        if g.aim is not None:
+            local = local / max(np.linalg.norm(local), 1e-12)
+        out.append(np.einsum("nab,b->na", R[:, j], local) + t[:, j])
+    return np.stack(out, 1)
+
+
+def _targets(lim, Q: np.ndarray, goals: list[Goal]) -> np.ndarray:
+    """(N, G, 3) where each goal's point should be."""
+    _, t = lim.world(Q)
+    out = []
+    for g in goals:
+        tgt = np.broadcast_to(np.asarray(g.target, np.float64), (len(Q), 3))
+        if g.aim is not None:
+            j = lim.sk.index(g.joint)
+            d = tgt - t[:, j]
+            tgt = t[:, j] + d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
+        out.append(tgt)
+    return np.stack(out, 1)
+
+
+def _error(lim, Q, goals) -> np.ndarray:
+    """(N, G) distance of each goal's point from where it should be."""
+    return np.linalg.norm(_points(lim, Q, goals) - _targets(lim, Q, goals), axis=2)
+
+
+def solve(lim, goals: list[Goal], q0=None, iters: int = ITERS, tol: float = TOL, starts: int = SEEDS) -> Result:
+    """The allowed pose nearest ``q0`` (default rest) that brings the goals closest to their
+    targets, moving only the joints the goals name (``Goal.chain``). When the descent from ``q0``
+    stalls against a limit short of the targets, it starts again from up to ``starts`` other
+    poses (the free joints' mid-range, then spread poses) and keeps the best."""
+    q = np.zeros(lim.D) if q0 is None else np.asarray(lim.vector(q0) if isinstance(q0, dict) else q0, np.float64)
+    best = _descend(lim, goals, q.copy(), iters, tol)
+    if max(best.error) <= tol or starts <= 0:
+        return best
+    free = _moving(lim, goals)
+    rng = np.random.default_rng(0)
+    lo, hi = lim.range_lo[free], lim.range_hi[free]
+    seeds = [(lo + hi) / 2] + [lo + rng.uniform(0.15, 0.85, len(free)) * (hi - lo) for _ in range(starts - 1)]
+    w = np.array([g.weight for g in goals])
+    for s in seeds:
+        qs = q.copy()
+        qs[free] = s
+        r = _descend(lim, goals, qs, iters, tol)
+        if r.allowed and (np.square(r.error) * w).sum() < (np.square(best.error) * w).sum():
+            best = r
+        if max(best.error) <= tol:
+            break
+    return best
+
+
+def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> Result:
+    if not lim.allowed(q):
+        q = np.asarray(lim.project(q), np.float64).reshape(-1)
+    free = _moving(lim, goals)
+    w = np.repeat(np.sqrt([g.weight for g in goals]), 3)
+    h = 0.05  # degrees, for the finite-difference Jacobian
+    it = 0
+    while it < iters:
+        it += 1
+        # residual and Jacobian (per free DOF, by central differences: one batched FK)
+        Q = np.repeat(q[None], 1 + 2 * len(free), 0)
+        idx = np.arange(len(free))
+        Q[1 + 2 * idx, free] += h
+        Q[2 + 2 * idx, free] -= h
+        P = _points(lim, Q, goals) - _targets(lim, Q, goals)  # (N, G, 3) error vectors
+        e = -P[0].reshape(-1)
+        if np.linalg.norm(P[0], axis=1).max() < tol or not len(free):
+            break
+        J = ((P[1::2] - P[2::2]) / (2 * h)).reshape(len(free), -1).T  # (3G, F) metres per degree
+        Jw, ew = J * w[:, None], e * w
+        # damped least squares in degrees: (J^T J + lambda^2 I) dq = J^T e, lambda in metres/degree
+        lam = DAMP * np.radians(1.0)
+        dq = np.linalg.solve(Jw.T @ Jw + lam**2 * np.eye(len(free)), Jw.T @ ew)
+        dq *= min(1.0, MAX_STEP / max(float(np.abs(dq).max()), 1e-12))  # scaled, not clipped: same direction
+        # the longest step (1, 1/2, 1/4, ...) that keeps every limit; one batched check
+        fr = 0.5 ** np.arange(HALVINGS + 1)
+        C = np.repeat(q[None], len(fr), 0)
+        C[:, free] += fr[:, None] * dq[None]
+        C[:, free] = np.clip(C[:, free], lim.range_lo[free], lim.range_hi[free])
+        # and, sliding along a limit, the nearest allowed poses to the full and half steps
+        P2 = np.asarray(lim.project(C[:2]), np.float64).reshape(2, -1)
+        C = np.concatenate([C, P2])
+        ok = np.asarray(lim.allowed(C)).reshape(-1)
+        if not ok.any():
+            break
+        cand = C[ok]
+        err = _error(lim, cand, goals)
+        best = int(np.argmin((err**2 * np.array([g.weight for g in goals])).sum(1)))
+        now = (_error(lim, q[None], goals) ** 2 * np.array([g.weight for g in goals])).sum()
+        if (err[best] ** 2 * np.array([g.weight for g in goals])).sum() >= now - 1e-14:
+            break  # pressed against a limit (or at the closest reach): nothing better is allowed
+        q = cand[best]
+    errs = _error(lim, q[None], goals)[0]
+    moved = sorted({lim.dofs[k][0] for k in free})
+    return Result(q, [float(x) for x in errs], bool(lim.allowed(q)), it, moved)
+
+
+# ------------------------------------------------------------------ controls built on goals
+def two_bone(end: str, target, pole=None, offset=(0.0, 0.0, 0.0), pole_weight: float = 1e-4) -> list[Goal]:
+    """An arm or leg: ``end`` (a hand, a foot) reaches ``target`` moving the two limb joints above
+    it; with ``pole`` the middle joint (elbow, knee) is drawn toward that point, lightly, so it
+    picks the side the bend goes to without pulling the end off its target."""
+    goals = [Goal(end, tuple(target), offset=tuple(offset), chain=2)]
+    if pole is not None:
+        goals.append(Goal(end, tuple(pole), weight=pole_weight, chain=0))
+    return goals
+
+
+def _pole_goals(lim, goals: list[Goal]) -> list[Goal]:
+    """Resolve a pole goal (chain=0) onto the middle joint of the limb above its end."""
+    out = []
+    for g in goals:
+        if g.chain == 0 and g.aim is None:
+            j = lim.sk.index(g.joint)
+            has = {int(x) for x in lim._dof_joint}
+            p = int(lim.parents[j])
+            while p >= 0 and p not in has:
+                p = int(lim.parents[p])
+            # the middle joint's own point is placed by the joint above it
+            out.append(Goal(lim.sk.joints[p], g.target, weight=g.weight, chain=1))
+        else:
+            out.append(g)
+    return out
+
+
+def spline(joints: list[str], curve, weight: float = 1.0) -> list[Goal]:
+    """A chain (spine, neck, tail, tentacle) along a curve: ``curve`` (K, 3) points; each joint
+    after the first goes to the point at its share of the curve's length (by the chain's rest
+    proportions this is the same as by arc length when the curve is as long as the chain)."""
+    curve = np.asarray(curve, np.float64)
+    seg = np.linalg.norm(np.diff(curve, axis=0), axis=1)
+    s = np.r_[0.0, np.cumsum(seg)]
+    goals = []
+    n = len(joints)
+    for i, j in enumerate(joints[1:], start=1):
+        x = s[-1] * i / (n - 1)
+        k = min(int(np.searchsorted(s, x, side="right")) - 1, len(seg) - 1)
+        t = (x - s[k]) / max(seg[k], 1e-12)
+        goals.append(Goal(j, tuple(curve[k] + t * (curve[k + 1] - curve[k])), weight=weight, chain=1))
+    return goals
+
+
+def look_at(joint: str, target, aim=(0.0, 0.0, 1.0), chain: int = 1, weight: float = 1.0) -> Goal:
+    """Point ``aim`` (a direction in ``joint``'s frame) at ``target``; ``chain`` joints from
+    ``joint`` up may turn (a head alone, or head and neck)."""
+    return Goal(joint, tuple(target), aim=tuple(aim), chain=chain, weight=weight)
+
+
+def solve_controls(lim, goals: list[Goal], q0=None, **kw) -> Result:
+    """``solve`` with pole goals (from ``two_bone``) resolved onto their limbs' middle joints."""
+    return solve(lim, _pole_goals(lim, goals), q0, **kw)
+
+
+# ------------------------------------------------------------------ reach: what the animator sees
+def _nice(name: str) -> str:
+    name = name.replace("__", " ").replace("_", " ")
+    for side, word in ((".L", " (left)"), (".R", " (right)")):
+        if name.endswith(side):
+            name = name[: -len(side)] + word
+    return name
+
+
+def plain_words(cause: str) -> str:
+    """A limit's cause as an animator would say it (no units, no internal names)."""
+    kind, _, what = cause.partition(":")
+    if kind == "range":
+        joint, _, dof = what.rpartition(".")
+        return f"{_nice(joint)} at the end of its {_nice(dof)}"
+    if kind == "bone":
+        a, _, b = what.partition("/")
+        return f"bone of the {_nice(a)} meets the {_nice(b)}"
+    nice = _nice(what)
+    if kind == "muscle":
+        return f"{nice} fully stretched"
+    if kind == "ligament":
+        return f"{nice} ligament taut"
+    if kind == "soft_tissue":
+        return f"flesh pressing at the {nice}"
+    return nice
+
+
+def colour(margin: float) -> tuple[float, float, float]:
+    """Neutral with room to spare, through amber, to red at the limit."""
+    if margin >= WARN:
+        return NEUTRAL
+    s = 1.0 - max(margin, 0.0) / WARN  # 0 at WARN, 1 at the limit
+    a, b = (NEUTRAL, AMBER) if s < 0.5 else (AMBER, RED)
+    f = s * 2 if s < 0.5 else s * 2 - 1
+    return tuple(float(x + f * (y - x)) for x, y in zip(a, b, strict=True))
+
+
+def reach(lim, q) -> dict[str, dict]:
+    """Per joint with degrees of freedom: ``margin`` (1 = rest, 0 = at the limit), ``colour``
+    (RGB 0-1) and ``why`` (the nearest limit in plain words, empty while there is room)."""
+    m = lim.margin(q)
+    out = {}
+    for joint, (marg, cause) in m["joints"].items():
+        out[joint] = {
+            "margin": marg,
+            "colour": colour(marg),
+            "why": plain_words(cause) if marg < WARN else "",
+        }
+    return out

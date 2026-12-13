@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Anatomical rig A6: control rig, IK inside the anatomical limits."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from splatchar.rig import build_plan
+from splatchar.rig import control as C
+from splatchar.rig.limits import JointLimits
+
+
+@pytest.fixture(scope="module")
+def biped():
+    ch = build_plan("biped").character
+    return ch, JointLimits(ch)
+
+
+def _at(lim, q, joint):
+    return lim.world(np.asarray(q, np.float64)[None])[1][0, lim.sk.index(joint)]
+
+
+def test_reachable_targets_within_a_millimetre(biped):
+    """Gate A6: a reachable target (the hand of a random allowed pose) is reached within 1 mm,
+    from rest, with no limit broken"""
+    _, lim = biped
+    rng = np.random.default_rng(1)
+    for _ in range(6):
+        q = np.zeros(lim.D)
+        for d in ("flex", "abduct", "twist"):
+            k = lim._index[("upperarm.L", d)]
+            q[k] = rng.uniform(lim.range_lo[k], lim.range_hi[k])
+        q[lim._index[("lowerarm.L", "flex")]] = rng.uniform(10, 120)
+        q = np.asarray(lim.project(q)).reshape(-1)
+        r = C.solve_controls(lim, C.two_bone("hand.L", _at(lim, q, "hand.L")))
+        assert r.allowed
+        assert r.error[0] < 0.001
+        assert r.moved == ["lowerarm.L", "upperarm.L"]
+
+
+def test_out_of_reach_stops_at_the_closest_allowed_pose(biped):
+    _, lim = biped
+    target = np.array([3.0, -1.0, 2.0])
+    r = C.solve(lim, C.two_bone("hand.L", target))
+    assert r.allowed
+    rest = np.linalg.norm(_at(lim, np.zeros(lim.D), "hand.L") - target)
+    assert r.error[0] < rest - 0.2  # it reached toward the target as far as the arm goes
+
+
+def test_pole_picks_the_side_the_elbow_goes(biped):
+    _, lim = biped
+    shoulder = _at(lim, np.zeros(lim.D), "upperarm.L")
+    target = shoulder + np.array([0.25, -0.25, -0.1])
+    ups = []
+    for pole in (shoulder + [0.3, 0.0, 0.6], shoulder + [0.3, 0.0, -0.6]):
+        r = C.solve_controls(lim, C.two_bone("hand.L", target, pole=pole))
+        assert r.allowed and r.error[0] < 0.005
+        ups.append(_at(lim, r.q, "lowerarm.L")[2])
+    assert ups[0] > ups[1] + 0.03  # the elbow went toward each pole
+
+
+def test_look_at(biped):
+    _, lim = biped
+    head = _at(lim, np.zeros(lim.D), "head")
+    target = head + np.array([0.6, -1.0, 0.2])  # ahead, to the left, a little up
+    r = C.solve(lim, [C.look_at("head", target, aim=(0.0, -1.0, 0.0), chain=2)])
+    assert r.allowed
+    R, t = lim.world(r.q[None])
+    j = lim.sk.index("head")
+    aim = R[0, j] @ np.array([0.0, -1.0, 0.0])
+    want = (target - t[0, j]) / np.linalg.norm(target - t[0, j])
+    assert np.degrees(np.arccos(np.clip(aim @ want, -1, 1))) < 2.0
+
+
+def test_spline_lays_a_serpent_along_a_curve():
+    ch = build_plan("serpent").character
+    lim = JointLimits(ch)
+    names = [j for j in lim.sk.joints if j.startswith("body")]
+    pos = np.array([_at(lim, np.zeros(lim.D), j) for j in names])
+    # bend the rest line into a gentle arc in its ground plane, same length
+    L = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(pos, axis=0), axis=1))]
+    d = (pos[-1] - pos[0]) / np.linalg.norm(pos[-1] - pos[0])
+    side = np.cross(d, [0.0, 0.0, 1.0])
+    ang = 0.8 * L / L[-1]
+    rad = L[-1] / 0.8
+    curve = pos[0] + rad * (np.sin(ang)[:, None] * d + (1 - np.cos(ang))[:, None] * side)
+    r = C.solve(lim, C.spline(names, curve), iters=80)
+    assert r.allowed
+    assert np.mean(r.error) < 0.02
+
+
+def test_reach_colours_and_plain_words(biped):
+    _, lim = biped
+    rest = C.reach(lim, np.zeros(lim.D))
+    assert rest["lowerarm.L"]["colour"] == C.NEUTRAL or rest["lowerarm.L"]["margin"] < C.WARN
+    q = np.zeros(lim.D)
+    q[lim._index[("upperarm.L", "flex")]] = 30.0
+    q[lim._index[("lowerarm.L", "flex")]] = 129.0  # nearly closed
+    q = np.asarray(lim.project(q)).reshape(-1)
+    near = C.reach(lim, q)["lowerarm.L"]
+    assert near["margin"] < C.WARN
+    assert near["colour"] != C.NEUTRAL
+    assert near["why"] and ":" not in near["why"] and "_" not in near["why"]
+    assert C.plain_words("muscle:hamstring_long.L") == "hamstring long (left) fully stretched"
+    assert C.plain_words("range:lowerarm.L.flex") == "lowerarm (left) at the end of its flex"
+
+
+def test_rig_commands_on_a_package(tmp_path, biped):
+    import json
+
+    from splatchar.commands import COMMANDS
+    from splatchar.package import publish
+    from splatchar.skinning import euler_xyz
+
+    ch, lim = biped
+    path = str(publish(ch, str(tmp_path), note="biped").path)
+    q = np.zeros(lim.D)
+    q[lim._index[("upperarm.L", "flex")]] = 50.0
+    q[lim._index[("upperarm.L", "abduct")]] = 20.0
+    q[lim._index[("lowerarm.L", "flex")]] = 60.0
+    goal = [{"joint": "hand.L", "target": _at(lim, q, "hand.L").tolist()}]
+    out = COMMANDS["rig_ik"](path, json.dumps(goal))
+    assert out["allowed"] and out["error_m"][0] < 0.001
+    # the scene-key Euler of each moved joint is the same rotation as its degrees of freedom
+    from splatchar.rig.limits import _rodrigues
+
+    got = lim.vector(out["pose"])
+    for joint, e in out["euler"].items():
+        R = np.eye(3)
+        for k in np.flatnonzero(lim._dof_joint == lim.sk.index(joint)):
+            R = R @ _rodrigues(lim._dof_axis[k], np.radians([got[k]]))[0]
+        assert np.allclose(euler_xyz(e), R, atol=1e-5)
+    reach = COMMANDS["rig_reach"](path, json.dumps(out["pose"]))
+    assert set(reach["lowerarm.L"]) == {"margin", "colour", "why"}
