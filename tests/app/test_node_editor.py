@@ -281,3 +281,21 @@ def test_adding_a_node_in_view_does_not_move_the_view(view, engine, app):
     view.set_graph(g)
     app.processEvents()
     assert view.transform().m11() == before
+
+
+def test_framing_keeps_node_words_readable(app):
+    """Framing a big graph stops at MIN_FRAME (at 75 % node words were 7-9 px) and centres the selected node."""
+    e = Engine()
+    for i in range(12):
+        e.create_node("grid", f"g{i}", {"size": [2, 2, 0], "rows": 4, "columns": 4})
+    e.set_node_layout({f"g{i}": [i * 400.0, 0.0] for i in range(12)})
+    v = NodeView()
+    v.resize(400, 300)
+    v.set_graph(e.describe_graph())
+    v.show()
+    app.processEvents()
+    v.select_node("g11")
+    v.frame_all()
+    assert abs(v.transform().m11() - v.MIN_FRAME) < 1e-6
+    centre = v.mapToScene(v.viewport().rect().center())
+    assert v.items_by_id["g11"].sceneBoundingRect().adjusted(-60, -60, 60, 60).contains(centre)

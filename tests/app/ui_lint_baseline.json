@@ -20,7 +20,7 @@
  },
  "main_window.py": {
   "colour": 4,
-  "spacing": 9
+  "spacing": 8
  },
  "node_editor.py": {
   "colour": 5

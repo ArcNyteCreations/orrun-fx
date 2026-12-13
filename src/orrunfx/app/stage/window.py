@@ -396,7 +396,7 @@ class StageChrome(QObject):
         if baked:
             text = f"baked {baked}" if cached is None else f"{text} · baked {baked}"
         self.cache_label.setText(text)
-        self.cache_label.setToolTip(f"{baked} frames baked to the cache file (File > Export Cache)" if baked else "")
+        self.cache_label.setToolTip(f"{baked} frames baked to the cache file (File > Export > Cache)" if baked else "")
         self.cache_label.setMinimumWidth(self.cache_label.fontMetrics().horizontalAdvance("cached to 0000") + 4)
         self._fit(self.pill)
 

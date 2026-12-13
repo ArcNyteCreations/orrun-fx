@@ -38,7 +38,7 @@ import re
 import sys
 from pathlib import Path
 
-SHARED_FRACTION = 0.5
+SHARED_FRACTION = 0.8  # Tora 2026-12-13: at 0.5 three in four PRs ran everything (core modules)
 SHARED_FILES = re.compile(
     r"^(pyproject\.toml|setup\.cfg|\.github/workflows/tests\.yml|tests/conftest\.py|tests/orrunfx_testing\.py"
     r"|tests/orrunfx_strategies\.py|src/orrunfx/__init__\.py)$"

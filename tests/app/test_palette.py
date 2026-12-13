@@ -26,6 +26,9 @@ def test_subsequence_matching():
 def test_word_starts_and_prefixes_rank_higher():
     assert fuzzy_score("dam", "Dam break") > fuzzy_score("dam", "Load a medium")
     assert fuzzy_score("fr", "Front view") > fuzzy_score("fr", "Step one frame")
+    # a run of the typed letters beats the same letters scattered over word starts (judges r12 #15)
+    assert fuzzy_score("dam", "Load preset: Dam break") > fuzzy_score("dam", "Draw cut mode: make")
+    assert fuzzy_score("dam", "Load preset: Dam break") > fuzzy_score("dam", "Add campfire (smoke and fire)")
 
 
 def test_rank_keeps_order_for_ties_and_limits():

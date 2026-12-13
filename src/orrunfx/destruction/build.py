@@ -52,9 +52,20 @@ def material_of(br: Breakable) -> StructuralMaterial:
     return structural(br.material, density=br.density) if br.density else m
 
 
+def inside_of(br: Breakable) -> dict | None:
+    """The breakable's inner pattern (rings, layers) in the world, or None."""
+    if not br.inside:
+        return None
+    from ..fields.inside import moved, parse
+
+    return moved(parse(br.inside), _rotation(br.rotation), np.asarray(br.position, float))
+
+
 def settings_of(br: Breakable) -> F.FractureSettings:
     m = material_of(br)
-    return F.FractureSettings(pieces=int(br.pieces), style=br.style, seed=int(br.seed),
+    spec = inside_of(br)
+    rings = tuple([*spec["origin"], *spec["axis"], spec["spacing"]]) if spec and spec["kind"] == "rings" else None
+    return F.FractureSettings(rings=rings, pieces=int(br.pieces), style=br.style, seed=int(br.seed),
                               anisotropy=m.fibre, fibre=m.fibre,
                               impact=None if br.impact is None else tuple(float(x) for x in br.impact),
                               impact_focus=float(br.impact_focus),
@@ -79,6 +90,14 @@ def check(br: Breakable) -> None:
         raise ValueError(f"breakable {br.name!r}: detail must be from 0 to 0.5")
     if br.shape == "mesh":
         local_mesh(br)
+    if br.inside:
+        from ..fields.inside import parse
+        from ..fields.model import FieldError
+
+        try:
+            parse(br.inside)
+        except FieldError as e:
+            raise ValueError(f"breakable {br.name!r}: {e}") from None
 
 
 def break_up(br: Breakable) -> F.Fracture:
@@ -95,6 +114,34 @@ class BuiltBreakable:
     bonds: range  # indices into the solver's bond list
 
 
+# Rings guide wood cracks (FS5): a crack on a plane through the pith (a radial split, as logs check) and one
+# along a ring boundary (a ring shake, through the weak earlywood) open before others across the grain. Look
+# calibration, not measured: tension across the grain differs by direction by tens of percent in tables.
+RADIAL_SPLIT = 0.8
+RING_SHAKE = 0.6
+
+
+def _ring_weakness(rings: dict, fc) -> float:
+    o, a = np.asarray(rings["origin"], float), np.asarray(rings["axis"], float)
+    a = a / np.linalg.norm(a)
+    d = np.asarray(fc.centre, float) - o
+    radial = d - (d @ a) * a
+    rl = float(np.linalg.norm(radial))
+    if rl < 1e-9:
+        return 1.0
+    rhat = radial / rl
+    that = np.cross(a, rhat)
+    n = np.asarray(fc.normal, float)
+    k = 1.0
+    if float(n @ that) ** 2 > 0.75:  # the crack plane holds the pith's axis and the ray to it
+        k = RADIAL_SPLIT
+    elif float(n @ rhat) ** 2 > 0.75:  # the crack runs round the pith: weak where it is on a ring boundary
+        x = rl / float(rings["spacing"])
+        if abs(x - round(x)) < 0.25:
+            k = RING_SHAKE
+    return k
+
+
 def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | None) -> list[Bond]:
     """Glue between touching pieces, and between the ground and the pieces resting on it."""
     if not br.glue:
@@ -106,15 +153,19 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
     grain = None
     if br.grain is not None and m.cross_grain < 1.0 and np.linalg.norm(br.grain) > 0:
         grain = np.asarray(br.grain, float) / np.linalg.norm(br.grain)
+    spec = inside_of(br)
+    rings = spec if spec is not None and spec["kind"] == "rings" and m.cross_grain < 1.0 else None
     for fc in fr.facets:
         a = fc.area
         pull, slide = 1.0, 1.0
+        if rings is not None:
+            pull = _ring_weakness(rings, fc)
         if grain is not None:
             # wood: a crack whose face runs along the fibres (normal across the grain) splits them apart at
             # cross_grain of the strength; one across the fibres snaps them, at full strength, and its faces
             # slide past each other only by tearing fibres (2.5 times the along-grain shear)
             c = float(np.dot(fc.normal, grain)) ** 2
-            pull = m.cross_grain + (1.0 - m.cross_grain) * c
+            pull *= m.cross_grain + (1.0 - m.cross_grain) * c
             slide = 1.0 + 1.5 * c
         out.append(Bond(first_body + fc.a, first_body + fc.b, fc.centre, fc.normal,
                         tension=m.tensile * a * k * pull, compression=m.compressive * a * k,
