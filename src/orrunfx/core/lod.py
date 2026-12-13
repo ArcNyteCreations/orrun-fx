@@ -283,15 +283,20 @@ def _majority(
 ) -> np.ndarray:
     """Per node, the value with the most weight (ties: the smallest value)."""
     v = np.asarray(values, dtype=np.int64)
-    pair = np.unique(np.stack([owner, v], axis=1), axis=0, return_inverse=True)
-    keys, inv = pair[0], pair[1].ravel()
-    tot = np.bincount(inv, weights=weight, minlength=len(keys))
-    order = np.lexsort(
-        (keys[:, 1], -tot, keys[:, 0])
-    )  # by node, most weight first, smallest value first
-    best = order[np.r_[True, np.diff(keys[order, 0]) != 0]]
+    if not len(v):
+        return np.zeros(m, dtype=np.int64)
+    lo = int(v.min())
+    k = int(v.max()) - lo + 1
+    if m * k <= max(4 * len(v), 1 << 16):  # few distinct values (materials, shells): a dense table per node
+        tot = np.bincount(owner * k + (v - lo), weights=weight, minlength=m * k).reshape(m, k)
+        return tot.argmax(axis=1) + lo  # argmax takes the first of equals: the smallest value
+    keys, inv = np.unique(owner * k + (v - lo), return_inverse=True)  # (owner, value) as one int64
+    tot = np.bincount(inv.ravel(), weights=weight, minlength=len(keys))
+    node, val = keys // k, keys % k + lo
+    order = np.lexsort((val, -tot, node))  # by node, most weight first, smallest value first
+    best = order[np.r_[True, np.diff(node[order]) != 0]]
     out = np.zeros(m, dtype=np.int64)
-    out[keys[best, 0]] = keys[best, 1]
+    out[node[best]] = val[best]
     return out
 
 
@@ -346,67 +351,15 @@ class SplatLOD:
         )
 
 
+def splat_radius(scale) -> np.ndarray:
+    """A splat's bounding radius for the LOD: it reaches 3 sigma along its longest axis."""
+    return (3.0 * np.asarray(scale, np.float64).max(axis=1)).astype(np.float32)
+
+
 class _SplatSet:
     def __init__(self, p: np.ndarray, attrs: dict, chunk: int):
-        scale = attrs["scale"].astype(np.float64)
-        radius = 3.0 * scale.max(axis=1)  # a splat reaches 3 sigma
-        self.lod = PointLOD.build(p, radius.astype(np.float32), chunk)
-        o = self.lod.order
-        P = p[o].astype(np.float64)
-        S = scale[o]
-        Rm = _matrix_from_quat(attrs["rot"][o].astype(np.float64))
-        cov = np.einsum("nij,nj,nkj->nik", Rm, S * S, Rm)
-        col = attrs["color"][o].astype(np.float64)
-        a = np.clip(attrs["opacity"][o].astype(np.float64), 0.0, 1.0)
-        area = _area(S)
-        w = a * area
-        w = np.where(w > 0, w, 1e-30)  # a fully transparent node still gets a shape
-        mat, shell = attrs["material"][o], attrs["shell"][o]
-        self.attrs: list[dict] = []
-        for lv in self.lod.levels:
-            if lv.first is None:
-                self.attrs.append(
-                    {
-                        "center": P.astype(np.float32),
-                        "color": col.astype(np.float32),
-                        "scale": S.astype(np.float32),
-                        "rot": attrs["rot"][o].astype(np.float32),
-                        "opacity": a.astype(np.float32),
-                        "material": mat.astype(np.int32),
-                        "shell": shell.astype(np.int32),
-                    }
-                )
-                continue
-            f, m = lv.first, len(lv)
-            owner = np.repeat(np.arange(m), lv.count)
-            W = np.add.reduceat(w, f)
-            mu = np.add.reduceat(P * w[:, None], f, axis=0) / W[:, None]
-            d = P - mu[owner]
-            C = (
-                np.add.reduceat(
-                    (cov + d[:, :, None] * d[:, None, :]) * w[:, None, None], f, axis=0
-                )
-                / W[:, None, None]
-            )
-            ev, vec = np.linalg.eigh(C)  # ascending; columns are the axes
-            vec[np.linalg.det(vec) < 0, :, 0] *= -1  # a proper rotation
-            s_node = np.sqrt(np.maximum(ev, 0.0))
-            a_node = _area(s_node)
-            cover = np.clip(a * area / np.maximum(a_node[owner], 1e-30), 0.0, 1.0)
-            keep = np.exp(np.add.reduceat(np.log1p(-np.minimum(cover, 1 - 1e-12)), f))
-            self.attrs.append(
-                {
-                    "center": mu.astype(np.float32),
-                    "color": (
-                        np.add.reduceat(col * w[:, None], f, axis=0) / W[:, None]
-                    ).astype(np.float32),
-                    "scale": s_node.astype(np.float32),
-                    "rot": _quat_from_matrix(vec).astype(np.float32),
-                    "opacity": np.clip(1.0 - keep, 0.0, 1.0).astype(np.float32),
-                    "material": _majority(mat, w, owner, m).astype(np.int32),
-                    "shell": _majority(shell, w, owner, m).astype(np.int32),
-                }
-            )
+        self.lod = PointLOD.build(p, splat_radius(attrs["scale"]), chunk)
+        self.attrs = splat_levels(self.lod, p, attrs)
 
     def gather(self, sel: Selection) -> dict:
         """Every attribute of the selected nodes, in chunk order."""
@@ -420,6 +373,69 @@ class _SplatSet:
             k: (np.concatenate(v) if v else self.attrs[0][k][:0])
             for k, v in parts.items()
         }
+
+
+def splat_levels(lod: PointLOD, p: np.ndarray, attrs: dict) -> list[dict]:
+    """Per level of ``lod`` (built on ``p``), what each node draws as (SplatLOD's rules): center, color, scale,
+    rot, opacity, material, shell. Exact over each node's leaves (core/stream.py writes these out of core)."""
+    scale = np.asarray(attrs["scale"], np.float64)
+    o = lod.order
+    P = p[o].astype(np.float64)
+    S = scale[o]
+    Rm = _matrix_from_quat(np.asarray(attrs["rot"])[o].astype(np.float64))
+    cov = np.einsum("nij,nj,nkj->nik", Rm, S * S, Rm)
+    col = np.asarray(attrs["color"])[o].astype(np.float64)
+    a = np.clip(np.asarray(attrs["opacity"])[o].astype(np.float64), 0.0, 1.0)
+    area = _area(S)
+    w = a * area
+    w = np.where(w > 0, w, 1e-30)  # a fully transparent node still gets a shape
+    mat, shell = np.asarray(attrs["material"])[o], np.asarray(attrs["shell"])[o]
+    out: list[dict] = []
+    for lv in lod.levels:
+        if lv.first is None:
+            out.append(
+                {
+                    "center": P.astype(np.float32),
+                    "color": col.astype(np.float32),
+                    "scale": S.astype(np.float32),
+                    "rot": np.asarray(attrs["rot"])[o].astype(np.float32),
+                    "opacity": a.astype(np.float32),
+                    "material": mat.astype(np.int32),
+                    "shell": shell.astype(np.int32),
+                }
+            )
+            continue
+        f, m = lv.first, len(lv)
+        owner = np.repeat(np.arange(m), lv.count)
+        W = np.add.reduceat(w, f)
+        mu = np.add.reduceat(P * w[:, None], f, axis=0) / W[:, None]
+        d = P - mu[owner]
+        C = (
+            np.add.reduceat(
+                (cov + d[:, :, None] * d[:, None, :]) * w[:, None, None], f, axis=0
+            )
+            / W[:, None, None]
+        )
+        ev, vec = np.linalg.eigh(C)  # ascending; columns are the axes
+        vec[np.linalg.det(vec) < 0, :, 0] *= -1  # a proper rotation
+        s_node = np.sqrt(np.maximum(ev, 0.0))
+        a_node = _area(s_node)
+        cover = np.clip(a * area / np.maximum(a_node[owner], 1e-30), 0.0, 1.0)
+        keep = np.exp(np.add.reduceat(np.log1p(-np.minimum(cover, 1 - 1e-12)), f))
+        out.append(
+            {
+                "center": mu.astype(np.float32),
+                "color": (
+                    np.add.reduceat(col * w[:, None], f, axis=0) / W[:, None]
+                ).astype(np.float32),
+                "scale": s_node.astype(np.float32),
+                "rot": _quat_from_matrix(vec).astype(np.float32),
+                "opacity": np.clip(1.0 - keep, 0.0, 1.0).astype(np.float32),
+                "material": _majority(mat, w, owner, m).astype(np.int32),
+                "shell": _majority(shell, w, owner, m).astype(np.int32),
+            }
+        )
+    return out
 
 
 # -- 16-bit positions per chunk (renderer thread's encoding) ---------------------------------------------

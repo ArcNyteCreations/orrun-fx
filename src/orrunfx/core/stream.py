@@ -65,7 +65,7 @@ def bucket_rows() -> int:
 BUCKET_BYTES_PER_ROW = 110  # measured peak RAM of PointLOD.build per point (8M points: ~0.9 GB)
 
 
-def _workers(per_bucket: int = BUCKET_ROWS) -> int:
+def _workers(per_bucket: int = BUCKET_ROWS, bytes_per_row: int = BUCKET_BYTES_PER_ROW) -> int:
     """Buckets built at once: ``ORRUNFX_STREAM_WORKERS``, else up to 4, fewer when free RAM (less the spill
     reserve) can't hold them: peak RAM stays a few buckets whatever the point count."""
     v = os.environ.get("ORRUNFX_STREAM_WORKERS", "").strip()
@@ -75,7 +75,7 @@ def _workers(per_bucket: int = BUCKET_ROWS) -> int:
     except ValueError:
         pass
     avail, total = spill.ram()
-    room = max(0, avail - spill.reserve(total)) // max(1, per_bucket * BUCKET_BYTES_PER_ROW)
+    room = max(0, avail - spill.reserve(total)) // max(1, per_bucket * bytes_per_row)
     return int(max(1, min(4, rows.workers(), room // 2)))  # each in flight may have one result waiting
 
 
@@ -219,11 +219,14 @@ def _spread(box) -> bool:
 class _Writer:
     """Appends each bucket's levels to raw files, in bucket order."""
 
-    def __init__(self, folder: Path, n: int, attrs: dict | None = None):
+    def __init__(self, folder: Path, n: int, attrs: dict | None = None, kinds: dict | None = None,
+                 meta: dict | None = None):
         self.folder = folder
         self.n = n
         self.attrs = dict(attrs or {})  # name -> width
-        self.kinds = {k: _attr_kind(k) for k in self.attrs}  # name -> file suffix (f16 or f32)
+        # name -> file suffix (f16, f32, i32, u8); by default f16 for colours and directions, else f32
+        self.kinds = {k: (kinds or {}).get(k) or _attr_kind(k) for k in self.attrs}
+        self.meta = dict(meta or {})  # extra meta.json fields (e.g. kind "splats")
         self.files: dict[str, object] = {}
         self.lens = np.zeros(LEVELS, np.int64)
         self.max_error: list[np.ndarray] = []
@@ -239,15 +242,20 @@ class _Writer:
             f = self.files[name] = open(self.folder / name, "wb")  # noqa: SIM115 - closed in close()
         return f
 
-    def add(self, ids: np.ndarray, start: int, lod: PointLOD) -> None:
+    def add(self, ids: np.ndarray, start: int, lod: PointLOD, level_attrs: list[dict] | None = None) -> None:
+        """``level_attrs`` (one dict per level of ``lod``) replaces the levels' own ``attrs`` (splats)."""
         self.order[start:start + len(ids)] = ids[lod.order]
         top = len(lod.levels) - 1
         for lev in range(LEVELS):
             lv = lod.levels[min(lev, top)]
+            la = lv.attrs if level_attrs is None else level_attrs[min(lev, top)]
             self._f(f"L{lev}.P.f32").write(np.ascontiguousarray(lv.P, "<f4").tobytes())
             self._f(f"L{lev}.R.f32").write(np.ascontiguousarray(lv.R, "<f4").tobytes())
             for name, kind in self.kinds.items():
-                self._f(f"L{lev}.{name}.{kind}").write(np.ascontiguousarray(lv.attrs[name], _DTYPES[kind]).tobytes())
+                v = np.asarray(la[name])
+                if kind == "u8":
+                    v = np.clip(v, 0, 255)
+                self._f(f"L{lev}.{name}.{kind}").write(np.ascontiguousarray(v, _DTYPES[kind]).tobytes())
             if lev:
                 first = np.arange(len(lv), dtype=np.int64) if lv.first is None else lv.first
                 self._f(f"L{lev}.count.i64").write(np.ascontiguousarray(lv.count, "<i8").tobytes())
@@ -274,15 +282,28 @@ class _Writer:
         if isinstance(self.order, np.memmap):
             self.order.flush()
             del self.order
-        nodes = np.concatenate(self.nodes, axis=1)
-        np.save(self.folder / "max_error.npy", np.concatenate(self.max_error, axis=1))
+        for lev in range(LEVELS):  # every level file exists, even with no points (an empty splat surface)
+            for name in [f"L{lev}.P.f32", f"L{lev}.R.f32"] + [f"L{lev}.{k}.{v}" for k, v in self.kinds.items()] \
+                    + ([f"L{lev}.count.i64", f"L{lev}.first.i64"] if lev else []):
+                (self.folder / name).touch()
+        if self.nodes:
+            nodes = np.concatenate(self.nodes, axis=1)
+            max_error = np.concatenate(self.max_error, axis=1)
+            lo, hi = np.concatenate(self.lo).astype(np.float32), np.concatenate(self.hi).astype(np.float32)
+        else:
+            nodes, max_error = np.zeros((LEVELS, 0), np.int64), np.zeros((LEVELS, 0))
+            lo = hi = np.zeros((0, 3), np.float32)
+        np.save(self.folder / "max_error.npy", max_error)
         np.save(self.folder / "nodes.npy", nodes)
-        np.save(self.folder / "lo.npy", np.concatenate(self.lo).astype(np.float32))
-        np.save(self.folder / "hi.npy", np.concatenate(self.hi).astype(np.float32))
+        np.save(self.folder / "lo.npy", lo)
+        np.save(self.folder / "hi.npy", hi)
+        if not self.n:
+            np.save(self.folder / "order.npy", np.zeros(0, np.int64))
         meta = {"format": FORMAT, "n": int(self.n), "chunk": int(chunk), "levels": LEVELS,
                 "chunks": int(nodes.shape[1]), "level_nodes": [int(x) for x in self.lens],
                 "bounds": [list(map(float, box[0])), list(map(float, box[1]))],
-                "attrs": {k: {"width": int(w), "dtype": _DTYPES[self.kinds[k]]} for k, w in self.attrs.items()}}
+                "attrs": {k: {"width": int(w), "dtype": _DTYPES[self.kinds[k]]} for k, w in self.attrs.items()},
+                **self.meta}
         tmp = self.folder / "meta.json.tmp"
         tmp.write_text(json.dumps(meta, indent=1))
         os.replace(tmp, self.folder / "meta.json")  # the commit: a folder without meta.json is unfinished
@@ -300,7 +321,7 @@ def _check_attrs(attrs: dict | None, n: int) -> dict:
     return out
 
 
-_DTYPES = {"f16": "<f2", "f32": "<f4"}
+_DTYPES = {"f16": "<f2", "f32": "<f4", "i32": "<i4", "u8": "|u1"}
 _SUFFIX = {v: k for k, v in _DTYPES.items()}
 HALF_ATTRS = {"Cd", "Alpha", "N"}  # colours and directions: float16 is plenty for drawing
 
@@ -629,7 +650,7 @@ def _folder_bytes(d: Path) -> int:
     total = 0
     for f in os.scandir(d):
         try:
-            total += f.stat().st_size
+            total += _folder_bytes(Path(f.path)) if f.is_dir() else f.stat().st_size  # a splat stream's hair/
         except OSError:
             pass
     return total
@@ -871,3 +892,189 @@ def forget() -> None:
         for _, v in _views.values():
             v.cancel()
         _views.clear()
+
+
+# -- Gaussian splats out of core -------------------------------------------------------------------------
+# lod.SplatLOD's levels, built bucket by bucket like build(): each bucket's PointLOD (radius 3 sigma) plus what
+# each node draws as (lod.splat_levels: opacity x area weighted centre and albedo, moment-matched scale/rot,
+# coverage-keeping opacity, majority material and shell). Hair fibres (kind HAIR_KIND) never merge with the
+# surface: they are a second stream in the sub-folder ``hair``. File names agreed with the renderer.
+SPLAT_KIND = "splats"
+SPLAT_FILES = {"center": "f32", "scale": "f32", "rot": "f32", "opacity": "f32", "Cd": "f16", "material": "i32",
+               "shell": "u8"}
+HAIR_FOLDER = "hair"
+SPLAT_BYTES_PER_ROW = 900  # measured peak RAM of one splat bucket per splat (float64 covariances, majority)
+
+
+class SplatStream:
+    """A streamed splat LOD: ``surface`` and ``hair`` (each a PointLOD whose levels carry SPLAT_FILES as
+    ``attrs``, or None when there are none), and ``folder``. ``gather(sel)`` gives every attribute of a
+    selection's nodes (the same dict as ``SplatLOD.surface.gather``, ``color`` as float32)."""
+
+    def __init__(self, folder: Path, surface: PointLOD | None, hair: PointLOD | None):
+        self.folder, self.surface, self.hair = folder, surface, hair
+
+    @staticmethod
+    def gather(sel) -> dict:
+        out = sel.gather_attrs(list(SPLAT_FILES))
+        out["color"] = np.asarray(out.pop("Cd"), np.float32)
+        for k in ("opacity", "material", "shell"):  # one value per node, as SplatLOD gives them
+            out[k] = np.asarray(out[k]).reshape(-1).astype(np.float32 if k == "opacity" else np.int32)
+        return out
+
+
+def _rows_of(a, ids):
+    return a if ids is None else _Rows(a, ids)
+
+
+def _split_hair(kind, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """(surface rows, hair rows) of a per-splat kind, rising, read span by span (spilled when big)."""
+    from .lod import HAIR_KIND
+
+    sp = rows.spans(n)
+    nh = np.zeros(len(sp), np.int64)
+    index = {a: i for i, (a, _) in enumerate(sp)}
+
+    def count(a: int, b: int) -> None:
+        nh[index[a]] = int((np.asarray(kind[a:b]) == HAIR_KIND).sum())
+
+    rows.run(count, n)
+    th = np.concatenate([[0], np.cumsum(nh)])
+    ts = np.concatenate([[0], np.cumsum([b - a for a, b in sp] - nh)])
+    surf, hair = spill.empty(int(ts[-1]), np.int64), spill.empty(int(th[-1]), np.int64)
+
+    def fill(a: int, b: int) -> None:
+        i = index[a]
+        h = np.asarray(kind[a:b]) == HAIR_KIND
+        r = np.arange(a, b, dtype=np.int64)
+        hair[th[i]:th[i + 1]] = r[h]
+        surf[ts[i]:ts[i + 1]] = r[~h]
+
+    rows.run(fill, n)
+    return surf, hair
+
+
+def build_splats(points, scale, rot, color, opacity, material=None, shell=None, kind=None,
+                 chunk: int | None = None, folder: str | Path | None = None, per_bucket: int | None = None,
+                 progress=None, cancel: threading.Event | None = None, _open: bool = True) -> SplatStream | None:
+    """lod.SplatLOD of n splats, out of core, into ``folder`` (default a scratch folder removed when the result
+    is freed): ``points`` (n, 3), ``scale`` (n, 3) sigma, ``rot`` (n, 4) wxyz, ``color`` (n, w) albedo,
+    ``opacity`` (n,), ``material``/``shell``/``kind`` (n,) ints. Any of them may be spilled maps bigger than RAM.
+    The folder is an ``orrunfx.stream/1`` folder with meta ``kind`` "splats"; hair splats go to ``hair/``.
+    ``progress(done, total)`` counts buckets of both; ``cancel`` stops between buckets."""
+    from .chunks import CHUNK
+
+    chunk = CHUNK if chunk is None else int(chunk)
+    n = len(points)
+    if n == 0:
+        raise ValueError("no splats")
+    src = {"scale": scale, "rot": rot, "Cd": color, "opacity": opacity, "material": material, "shell": shell}
+    for k, v in src.items():
+        if v is not None and len(v) != n:
+            raise ValueError(f"{k} needs one row per splat ({n}), got {len(v)}")
+    for k in ("material", "shell"):
+        if src[k] is None:
+            src[k] = np.broadcast_to(np.int64(0), (n,))
+    widths = {"center": 3, "scale": 3, "rot": 4, "opacity": 1, "Cd": _width(color), "material": 1, "shell": 1}
+    per_bucket = per_bucket or max(1, bucket_rows() // 4)
+    scratch = folder is None
+    folder = Path(folder) if folder is not None else _scratch_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    surf, hair = (None, None) if kind is None else _split_hair(kind, n)
+    parts = [(folder, surf)] + ([(folder / HAIR_FOLDER, hair)] if hair is not None and len(hair) else [])
+    try:
+        # hair first, so the root meta.json (the commit of the whole stream) is the last file written
+        done = [0]
+        for sub, ids in reversed(parts):
+            sub.mkdir(parents=True, exist_ok=True)
+            extra = {"kind": SPLAT_KIND, "hair": HAIR_FOLDER if sub == folder and len(parts) > 1 else None}
+            m = n if ids is None else len(ids)
+            w = _Writer(sub, m, widths, SPLAT_FILES, extra)
+            try:
+                if m:
+                    _fill_splats(w, src, points, ids, per_bucket, chunk, progress, cancel, done)
+            except BaseException:
+                w.abort()
+                raise
+            if m:
+                box = (np.concatenate(w.lo).min(0), np.concatenate(w.hi).max(0))
+            else:
+                box = (np.zeros(3), np.zeros(3))
+            w.close(chunk, box)
+    except BaseException:
+        if scratch:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
+    if not _open:
+        return None
+    out = open_splats(folder)
+    if scratch:
+        weakref.finalize(out, _remove_later, str(folder))
+    return out
+
+
+def _fill_splats(w: _Writer, src: dict, points, ids, per_bucket: int, chunk: int, progress, cancel, done) -> None:
+    from .lod import splat_levels, splat_radius
+
+    idx, starts, _ = group(_rows_of(points, ids), per_bucket)
+    nb = len(starts) - 1
+    if cancel is not None and cancel.is_set():
+        raise Cancelled("streamed splat LOD build cancelled")
+
+    def make(j: int):
+        a, b = int(starts[j]), int(starts[j + 1])
+        rows_ = np.asarray(idx[a:b])
+        if ids is not None:
+            rows_ = np.asarray(ids[rows_])  # positions in the part -> source rows (both rise)
+        p = np.asarray(points[rows_], dtype=np.float32)
+        at = {k: np.asarray(v[rows_]) for k, v in src.items()}
+        at["color"] = at.pop("Cd")
+        lod = PointLOD.build(p, splat_radius(at["scale"]), chunk)
+        lv = splat_levels(lod, p, at)
+        for d in lv:
+            d["Cd"] = d.pop("color")
+        return rows_, a, lod, lv
+
+    todo = [j for j in range(nb) if starts[j + 1] > starts[j]]
+    biggest = int(np.diff(starts).max()) if nb else 1
+    nw = _workers(biggest, SPLAT_BYTES_PER_ROW)
+    with ThreadPoolExecutor(max_workers=nw) as pool:
+        futs = {}
+        try:
+            for i, j in enumerate(todo):
+                for jj in todo[i:i + nw + 1]:
+                    if jj not in futs:
+                        futs[jj] = pool.submit(make, jj)
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("streamed splat LOD build cancelled")
+                w.add(*futs.pop(j).result())
+                done[0] += 1
+                if progress is not None:
+                    progress(done[0], None)
+        finally:
+            for f in futs.values():
+                f.cancel()
+
+
+def open_splats(folder: str | Path) -> SplatStream:
+    """A streamed splat LOD saved in ``folder`` (levels memory mapped)."""
+    folder = Path(folder)
+    meta = json.loads((folder / "meta.json").read_text())
+    if meta.get("kind") != SPLAT_KIND:
+        raise ValueError(f"{folder}: not a streamed splat folder")
+    surface = open_lod(folder, meta) if meta["n"] else None
+    hair = open_lod(folder / meta["hair"]) if meta.get("hair") else None
+    return SplatStream(folder, surface, hair)
+
+
+def make_splats(points, scale, rot, color, opacity, material=None, shell=None, kind=None, progress=None,
+                cancel: threading.Event | None = None) -> tuple[SplatStream, bool]:
+    """(SplatStream, came from the cache): the LOD cache's copy when it has one, else built and kept there."""
+    parts = [points, scale, rot, color, opacity, material, shell, kind]
+    key = content_key(SPLAT_KIND, *parts, cancel=cancel) if cache_enabled() else None
+    est = len(points) * 2 * (40 + 4 * (3 + 3 + 4 + 1 + 1) + 2 * _width(color) + 1)
+
+    def build_into(folder):
+        return build_splats(*parts, folder=folder, progress=progress, cancel=cancel, _open=folder is None)
+
+    return cached(key, est, build_into, open_splats)
