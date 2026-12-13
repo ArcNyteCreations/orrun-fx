@@ -1035,6 +1035,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _draw_handles(self):
         """Parameter handles on top of everything: thick lines, and dots as zero-length square-capped lines."""
+        self.follow_handles()
         for g in self.handles:
             for sh in g.shapes(self.camera, max(1, self.height())):
                 rgba = (*_rgb(sh.token), sh.alpha)

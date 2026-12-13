@@ -51,6 +51,7 @@ def key_buttons(w):
 def test_key_button_keys_and_unkeys_the_current_frame(app, window):
     w, b = window, box(window)
     w.select(b)
+    w.toggle_drawer("Lens", True)  # the selected thing's settings
     app.processEvents()
     assert key_buttons(w), "number fields of an object get keyframe buttons"
     w.go_to(10)

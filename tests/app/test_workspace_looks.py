@@ -7,11 +7,11 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QSettings, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
 
-from orrunfx.app import shelf as SH  # noqa: E402
-from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.app import shelf as SH
+from orrunfx.app.main_window import MainWindow
 
 
 @pytest.fixture(scope="module")
@@ -31,59 +31,27 @@ def ini(tmp_path):
     return QSettings(str(tmp_path / "o.ini"), QSettings.IniFormat)
 
 
-def test_fx_puts_the_network_beside_the_viewport_and_layout_gets_it_back(app):
-    w = make(app)
-    try:
-        assert w.dockWidgetArea(w.node_dock) == Qt.BottomDockWidgetArea
-        w.set_workspace("FX")
-        app.processEvents()
-        assert w.dockWidgetArea(w.node_dock) == Qt.RightDockWidgetArea
-        assert w.node_dock.isVisible() and w.params_dock.isVisible() and not w.outliner_dock.isVisible()
-        assert w.dockWidgetArea(w.spreadsheet_dock) == Qt.BottomDockWidgetArea
-        assert w.node_dock.geometry().top() > w.params_dock.geometry().top()  # parameters over the network
-        assert w.shelf.tabs.tabText(w.shelf.tabs.currentIndex()) == "Simulate"
-        w.set_workspace("Layout")
-        app.processEvents()
-        assert w.dockWidgetArea(w.node_dock) == Qt.BottomDockWidgetArea and w.outliner_dock.isVisible()
-        assert w.shelf.tabs.tabText(w.shelf.tabs.currentIndex()) == "Create"
-    finally:
-        w.close()
-
-
-def test_fx_default_does_not_leak_into_a_fresh_layout(app, tmp_path):
-    s = ini(tmp_path)
-    w = make(app, s)
-    w.set_workspace("FX")
-    w.close()  # saves FX as the last workspace, Layout's state was saved when leaving it
-    s.remove("workspaces/Layout")
-    w2 = make(app, s)
-    try:
-        assert w2.workspace == "FX"
-        w2.set_workspace("Layout")
-        app.processEvents()
-        assert w2.dockWidgetArea(w2.node_dock) == Qt.BottomDockWidgetArea
-    finally:
-        w2.close()
-
-
 def test_review_is_for_watching(app, tmp_path):
     w = make(app, ini(tmp_path))
     try:
         w.set_shading("solid")
         w.loop_btn.setChecked(False)
-        assert w.shelf_visible()
+        w.set_workspace("FX")
+        assert w.shelf_visible()  # Simulate's tools float over the shot
         w.set_workspace("Review")
         app.processEvents()
         assert not w.shelf_visible() and w.viewport.shading in ("lit", "solid")
         assert w.loop_btn.isChecked() and w.realtime_btn.isChecked()
         assert not any(d.isVisible() for d in w.docks())
         w.set_shelf_visible(True)  # remembered for Review only
-        w.set_workspace("Layout")
+        w.set_workspace("FX")
         assert w.shelf_visible()
         w.set_shelf_visible(False)
         w.set_workspace("Review")
         assert w.shelf_visible()
-        w.set_workspace("Layout")
+        w.set_workspace("FX")
+        assert not w.shelf_visible()
+        w.set_workspace("Layout")  # Model: the Add button is its tools, quiet at rest
         assert not w.shelf_visible()
     finally:
         w.close()

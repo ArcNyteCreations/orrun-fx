@@ -77,7 +77,9 @@ def settle(app, w, timeout=600):
     end = time.time() + timeout
     while w.busy or w.pending:
         if time.time() >= end:
-            pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered")
+            activity = [w.log.item(i).text() for i in range(max(0, w.log.count() - 15), w.log.count())]
+            pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered; "
+                        f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
         app.processEvents()
         time.sleep(0.01)
     pump(app)
@@ -442,10 +444,8 @@ def a_window(r, w):
                                 {"light": "matcap", "matcap": r.choice(MC.NAMES)},
                                 {"cavity": r.random() < 0.5}, {"outline": r.random() < 0.5},
                                 {"tint": r.random() < 0.5}]))
-    elif op == "stage":  # Stage layout on/off, its drawers and verbs (design system S0)
-        if w.stage is None or r.random() < 0.2:
-            w.set_layout("classic" if w.stage is not None else "stage")
-        elif r.random() < 0.15:  # the rail's fold for unbuilt verbs, or the X on an open drawer
+    elif op == "stage":  # Stage (the only layout): its drawers and verbs
+        if r.random() < 0.15:  # the rail's fold for unbuilt verbs, or the X on an open drawer
             if w.stage_open and r.random() < 0.5:
                 w.stage.drawers[r.choice(w.stage_open)].close_btn.click()
             else:
@@ -566,8 +566,16 @@ def a_panels(r, w):
     """Rearrange panels the way a user drags them around: float, move, re-dock, tab, split, close, reopen."""
     d = r.choice(docks(w))
     op = r.choice(["float", "move", "redock", "tabify", "split", "hide", "show", "size", "window", "minimize",
-                   "state"])  # fmt: skip
-    if op == "float":
+                   "state", "header"])  # fmt: skip
+    if op == "header":  # the panel's own title-bar buttons: put back, close, or a double-click on the title
+        pick = r.choice(["dock", "close", "dblclick"])
+        if pick == "dock" and d.dock_btn.isVisible():
+            d.dock_btn.click()
+        elif pick == "close" and d.isVisible():
+            d.close_btn.click()
+        elif pick == "dblclick" and d.titleBarWidget() is not None and d.isVisible():
+            QTest.mouseDClick(d.titleBarWidget(), Qt.LeftButton)
+    elif op == "float":
         d.setFloating(not d.isFloating())
     elif op == "move":  # drag a floating panel somewhere, even half off screen
         if not d.isFloating():
@@ -872,7 +880,10 @@ def run_monkey(app, w, errors, seed, steps):
         if errors.items:
             break
     w.stop()
-    settle(app, w)
+    try:
+        settle(app, w)
+    except pytest.fail.Exception as e:  # name the seed and the last steps, so a hang can be replayed
+        pytest.fail(f"seed {seed}, after {' → '.join(log[-20:])}: {e}")
     trail = " → ".join(log[-12:])
     assert not errors.items, f"seed {seed}: exception after {trail}\n\n" + "\n".join(errors.items)
     # worker failures from commands the engine refused are fine (they are messages to the user);

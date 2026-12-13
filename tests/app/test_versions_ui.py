@@ -49,6 +49,7 @@ def test_outdated_node_badge_and_upgrade_button(app, scale_v2, tmp_path):  # noq
     assert item.outdated and "version 2 is" in item.toolTip()
     w.node_view.select_node("s")
     w._on_graph_node("s")
+    w.toggle_drawer("Lens", True)
     app.processEvents()
     buttons = [b for b in w.params.findChildren(QToolButton) if b.objectName() == "upgradeButton" and b.isVisible()]
     assert len(buttons) == 1 and buttons[0].text() == "Upgrade to 2"

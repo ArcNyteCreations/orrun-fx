@@ -110,19 +110,15 @@ CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
                 "create_character_batch", "reroll_character", "promote_character", "publish_character")
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
-LAYOUTS = ("stage", "classic")  # Stage = the one-stage layout (design system); Classic = the Blender-style areas
+# Stage: panels with no drawer that a workspace opens beside the shot (the rest: Window menu)
+STAGE_PANELS = {"Character": ("Character", "Create"), "Poly": ("Character",), "Splat": ("Character",)}
+LAYOUTS = ("stage",)  # Stage is the only layout (Classic removed Dec 13)
 
 
-def layout_from(settings, default: str = "stage") -> str:
-    """The layout to open in: ORRUNFX_LAYOUT, else the user's saved choice, else default (the app passes
-    Stage; a window built without a layout, as tests do, keeps Classic)."""
-    import os
-
-    env = os.environ.get("ORRUNFX_LAYOUT", "").strip().lower()
-    if env in LAYOUTS:
-        return env
-    v = str(settings.value("ui/layout", "") or "").lower() if settings is not None else ""
-    return v if v in LAYOUTS else default
+def layout_from(settings=None, default: str = "stage") -> str:
+    """Stage is the only layout (Tora, Dec 13: Classic removed). A "classic" saved by an older build is
+    ignored."""
+    return "stage"
 
 
 LAYOUT_VERSION = 5  # bump when the set of docks changes, so layouts saved by older builds are not restored
@@ -321,12 +317,12 @@ class MainWindow(QMainWindow):
                  settings: QSettings | None = None, prefs=None, layout: str | None = None):
         """settings: where workspace layouts are kept between sessions (the app passes the user's;
         None keeps them for this window only, as tests want). prefs: the user's Preferences (app/prefs.py;
-        None = factory defaults kept in memory only). layout: "stage" or "classic" (default: see layout_from)."""
+        None = factory defaults kept in memory only). layout: ignored (Stage is the only layout)."""
         super().__init__()
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
-        self.layout_mode = layout if layout in LAYOUTS else layout_from(settings, default="classic")
-        use_theme(self.layout_mode)  # Stage and Classic are token sets; build every widget in the right one
+        self.layout_mode = "stage"  # the only layout; `layout` is accepted for old callers and ignored
+        use_theme(self.layout_mode)  # build every widget in the Stage tokens
         apply_app_theme()  # dialogs and popups too, not only this window
         try:  # load USD on the main thread before the worker can (launch deadlock, see __main__); also for tests
             from pxr import Gf, Sdf, Tf, Usd, UsdGeom  # noqa: F401
@@ -429,7 +425,6 @@ class MainWindow(QMainWindow):
         self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
         self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
-        self._classic_state = None
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
         self._stage_timer = QTimer(self)
         self._stage_timer.setInterval(200)
@@ -487,9 +482,6 @@ class MainWindow(QMainWindow):
         self.act_frame = A("Frame All", self.frame_all, None, "zoom_all")
         self.act_max = A("Toggle Maximize Area", lambda: self.toggle_maximize(self.area_under_cursor() or "viewport"),
                          "Ctrl+Space", "fullscreen_enter")  # fmt: skip
-        self.act_stage = A("Stage Layout", lambda on: self.set_layout("stage" if on else "classic"), None,
-                           checkable=True, checked=getattr(self, "layout_mode", "classic") == "stage",
-                           tip="The one-stage layout: the shot fills the window, tools open as drawers")
         self.act_about = A("About orrun-fx", self.about)
         self.act_start_screen = A("Start Screen", lambda: self.show_start_screen(), None, "file_new",
                            tip="New scene, templates, recent scenes and checks of this PC")
@@ -704,7 +696,7 @@ class MainWindow(QMainWindow):
         for a in [*self.preset_actions.values(), None, *soon]:
             self.presets_menu.addSeparator() if a is None else self.presets_menu.addAction(a)
         self.file_menu.insertMenu(self.file_menu.actions()[1], self.presets_menu)
-        self.window_menu = menu("Window", [self.act_stage, None, self.act_max])
+        self.window_menu = menu("Window", [self.act_max])
         menu("Help", [self.act_start_screen, self.act_components, None, self.act_about])
         h.addSpacing(16)
 
@@ -797,17 +789,43 @@ class MainWindow(QMainWindow):
         d.pin_btn = header.add(icon_button("unpinned", f"Pin {name}: keep it open in every workspace", checkable=True))
         d.pin_btn.toggled.connect(lambda on, dock=d: self._set_pinned(dock, on))
         d.max_btn = header.add(icon_button("fullscreen_enter", f"Maximize {name}  (Ctrl+Space)",
-                                           lambda dock=d: self.toggle_maximize(dock)))  # fmt: skip
+                                           lambda _=False, dock=d: self.toggle_maximize(dock)))  # fmt: skip
+        # a floating panel can always go back, and every panel can be closed: our own title bar replaces
+        # Qt's, so these buttons stand in for its float and close buttons (Window menu reopens a panel)
+        d.dock_btn = header.add(icon_button("window", f"Put {name} back in the window",
+                                            lambda _=False, dock=d: dock.setFloating(False)))  # fmt: skip
+        d.dock_btn.setVisible(False)
+        d.topLevelChanged.connect(lambda floating, dock=d: dock.dock_btn.setVisible(floating))
+        d.close_btn = header.add(icon_button("x", f"Close {name}  (Window menu opens it again)",
+                                             lambda _=False, dock=d: dock.hide()))  # fmt: skip
+        header.installEventFilter(self._dock_header_filter(d))
         frame = QFrame()
         frame.setObjectName("area")
         lay = QVBoxLayout(frame)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(body)
         d.setWidget(frame)
-        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+        # closable: the Window menu can open and close it (our title bar draws its own Close button)
+        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable)
         self.addDockWidget(area, d)
         self.window_menu.addAction(d.toggleViewAction())
         return d
+
+    def _dock_header_filter(self, dock):
+        """Double-click a panel's title bar to float it or put it back (Qt's own title bar does this)."""
+        from PySide6.QtCore import QEvent, QObject
+
+        class F(QObject):
+            def eventFilter(self, obj, ev):
+                if ev.type() == QEvent.MouseButtonDblClick:
+                    # after the event: floating rebuilds the title bar's window under it
+                    QTimer.singleShot(0, lambda: dock.setFloating(not dock.isFloating()))
+                    return True
+                return False
+
+        f = F(dock)
+        dock._header_filter = f
+        return f
 
     def _build_docks(self):
         self.window_menu.addSeparator()
@@ -2665,8 +2683,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "ws_menu_btn"):
             self.ws_menu_btn.setText(name)
         saved = self._workspace_states.get(name)
-        if stage:
-            pass  # Stage keeps its drawers; only the tools, shading and pipeline below change
+        if stage:  # the workspace's verb opens its drawers; its own panels (no drawer) open beside the shot
+            verb = next((v for v in STAGE_VERBS if v.workspace == name), None)
+            self.stage_open = list(verb.drawers) if verb is not None else []
+            self._stage_panels(name)
         elif saved is None or not self.restoreState(saved, LAYOUT_VERSION):
             base = getattr(self, "_base_state", None)
             if base is not None:  # docks back to their home areas before this workspace's own arrangement
@@ -2685,7 +2705,7 @@ class MainWindow(QMainWindow):
         for dock in [] if stage else self.pinned_docks():  # pinned areas stay open in every workspace
             dock.show()
         if hasattr(self, "shelf"):
-            self.shelf.setVisible(self._shelf_wanted(name) and not stage)
+            self.shelf.setVisible(self._shelf_wanted(name))
             if name in self.SHELF_TAB:
                 self.shelf.set_tab(self.SHELF_TAB[name])
         if name == "Review":  # watching: the film look, looping in real time
@@ -3003,8 +3023,6 @@ class MainWindow(QMainWindow):
         playing = self.play_timer.isActive()
         e = [
             Entry("Pause" if playing else "Play", "Action", self.toggle_play, "Space"),
-            Entry("Switch to the Classic layout" if self.layout_mode == "stage" else "Switch to the Stage layout",
-                  "Action", lambda: self.set_layout("classic" if self.layout_mode == "stage" else "stage")),
             Entry("Step one frame", "Action", lambda: self.step(1), "."),
             Entry("Previous frame", "Action", self.prev_frame, ","),
             Entry("Jump to start", "Action", self.jump_start, "Shift ←"),
@@ -3602,11 +3620,19 @@ class MainWindow(QMainWindow):
     SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View", "Cloth": "Cloth"}
     SHELF_HIDDEN_IN = ("Review",)  # the shelf starts hidden here: Review is for watching
 
+    STAGE_SHELF_IN = ("Character", "Cloth", "FX")  # Stage: Model's tools are the Add button (quiet at rest)
+
+    def _shelf_key(self, workspace: str) -> str:
+        return f"stage/shelf/{workspace}" if getattr(self, "stage", None) is not None else f"shelf/visible/{workspace}"
+
     def _shelf_wanted(self, workspace: str) -> bool:
-        default = "false" if workspace in self.SHELF_HIDDEN_IN else "true"
+        if getattr(self, "stage", None) is not None:
+            default = "true" if workspace in self.STAGE_SHELF_IN else "false"
+        else:
+            default = "false" if workspace in self.SHELF_HIDDEN_IN else "true"
         if self.settings is None:
             return default == "true"
-        return str(self.settings.value(f"shelf/visible/{workspace}", default)).lower() != "false"
+        return str(self.settings.value(self._shelf_key(workspace), default)).lower() != "false"
 
     def _save_shelf_order(self, tab: str, keys: list) -> None:
         if self.settings is not None:
@@ -3621,7 +3647,7 @@ class MainWindow(QMainWindow):
         if on:
             self.shelf.raise_()
         if self.settings is not None:
-            self.settings.setValue(f"shelf/visible/{self.workspace}", "true" if on else "false")
+            self.settings.setValue(self._shelf_key(self.workspace), "true" if on else "false")
 
     def set_shelf_floating(self, on: bool) -> None:
         """Tear the shelf off into its own small window, or put it back over the viewport."""
@@ -3995,6 +4021,31 @@ class MainWindow(QMainWindow):
         bar.hide()
         return bar
 
+    def _drawer_dock_shown(self, name: str, visible: bool) -> None:
+        """A panel that lives in a drawer was asked for as a dock (Window menu): open its drawer instead."""
+        if not visible or self.stage is None:
+            return
+        QTimer.singleShot(0, lambda: (self._stage_dock(name).setVisible(False), self.toggle_drawer(name, True)))
+
+    def _stage_panels(self, workspace: str) -> None:
+        drawer_docks = {self._stage_dock(n) for n in STAGE_DRAWERS}
+        extras = STAGE_PANELS.get(workspace, ())
+        for dock in self.docks():
+            if dock not in drawer_docks:
+                dock.setVisible(dock.objectName() in extras)
+
+    def _stage_placed(self) -> None:
+        """Stage moved its parts: the handle chips and the shelf find their places again."""
+        self._place_handle_bar()
+        shelf = getattr(self, "shelf", None)
+        if self.stage is None or shelf is None or shelf.parent() is not self.viewport:
+            return
+        slots = self.stage.slots()
+        left = [r for n, r in slots.items() if n in ("Find", "Pattern")]
+        x = (max(r.right() for r in left) + 1 + TOKENS["space.2"]) if left else TOKENS["space.2"]
+        y = self.stage.pill.geometry().bottom() + 1 + TOKENS["space.2"] if hasattr(self.stage, "pill") else 56
+        shelf.move(x, y)
+
     def _place_handle_bar(self) -> None:
         bar = getattr(self, "handle_bar", None)
         if bar is None or not bar.isVisible():
@@ -4100,6 +4151,7 @@ class MainWindow(QMainWindow):
         if gizmo.node not in nodes:
             return
         if final:
+            self.viewport.ghost = None  # the edit below moves the object for real
             self._graph_edit("move_handle", node=gizmo.node, handle=gizmo.name, part=part, frame=frame, **args)
             if gizmo.node in self.engine.scene.graph["nodes"]:  # show which node and values changed
                 self.node_view.flash_node(gizmo.node)
@@ -4113,10 +4165,20 @@ class MainWindow(QMainWindow):
             p = g.params_at(gizmo.node, frame, self.engine.scene.settings.fps)
             spec = H.spec(gizmo.node_type, gizmo.name)
             values = H.drag(spec, p, part, **args)
+            old_origin = H.describe(spec, p)["origin"]
             gizmo.desc = H.describe(spec, {**p, **values})
         except (G.GraphError, H.HandleError) as e:
             self.status_left.setText(str(e))
             return
+        # the object itself follows the mouse, not just the handle (as the move tool's ghost does): a whole
+        # move shifts the drawn object by what the handle moved
+        sc = self.engine.scene
+        drawn = {b.name for b in sc.rigid_boxes} | {f.name for f in sc.fluids}
+        if gizmo.node in drawn and (spec.kind == "move" or part == "center"):
+            import numpy as np
+
+            shift = np.asarray(gizmo.raw["origin"], float) - np.asarray(old_origin, float)
+            self.viewport.ghost = (gizmo.node, shift)
         self._handle_values = values
         self.status_left.setText("  ".join(f"{k} {_fmt_value(v)}" for k, v in values.items()))
         self._preview_handle(gizmo.node, values, frame)
@@ -4124,6 +4186,7 @@ class MainWindow(QMainWindow):
     def _cancel_handle(self, gizmo) -> None:
         """Esc or right-click during a handle drag: drop the preview, change nothing."""
         self._preview_pending, self._handle_values = None, None
+        self.viewport.ghost = None
         self.status_left.setText("Handle drag cancelled")
         self._refresh_flags()  # rebuilds the display overlay and the handles from the unchanged graph
 
@@ -4589,27 +4652,10 @@ class MainWindow(QMainWindow):
 
     # -- Stage layout (design system "Orrun FX design system: Stage", phase S0) -----------------------------
     def set_layout(self, mode: str) -> None:
-        """Switch between the Stage and Classic layouts, now and for the next launch."""
-        if mode not in LAYOUTS or mode == self.layout_mode and (mode == "stage") == (self.stage is not None):
+        """Stage is the only layout: (re)enter it if needed; any other name is ignored."""
+        if mode != "stage" or self.stage is not None:
             return
-        self.layout_mode = mode
-        link = getattr(self, "prefs_link", None)
-        if link is not None:  # the theme preset and the user's colours and scale, worn by this layout
-            link._theme()
-        else:
-            use_theme(mode)
-        apply_app_theme()
-        self.setStyleSheet(stylesheet())
-        if mode == "stage":
-            self._enter_stage()
-        else:
-            self._leave_stage()
-        if hasattr(self, "act_stage"):
-            self.act_stage.blockSignals(True)
-            self.act_stage.setChecked(mode == "stage")
-            self.act_stage.blockSignals(False)
-        if self.settings is not None:
-            self.settings.setValue("ui/layout", mode)
+        self._enter_stage()
 
     def _undo_top(self):
         top = getattr(self.engine, "undo_top", None)
@@ -4629,7 +4675,6 @@ class MainWindow(QMainWindow):
     def _enter_stage(self) -> None:
         if self.maximized is not None:
             self.toggle_maximize()
-        self._classic_state = self.saveState(LAYOUT_VERSION)
         self._classic_margins = self.contentsMargins()
         self.setContentsMargins(0, 0, 0, 0)
         if self.stage is None:
@@ -4637,19 +4682,23 @@ class MainWindow(QMainWindow):
             self.stage_menu.aboutToShow.connect(self._fill_stage_menu)
             self.stage = StageChrome(self.viewport, self._stage_verb, self.toggle_drawer, self._open_selection,
                                      self.open_palette, self.stage_menu)
-            self.stage.on_place = self._place_handle_bar
+            self.stage.on_place = self._stage_placed
             self.stage.add_btn.setMenu(self.add_menu)
             self.stage.undo_btn.clicked.connect(self.undo)
             self.stage.redo_btn.clicked.connect(self.redo)
             self.stage.play_btn.clicked.connect(self.toggle_play)
+            self.stage.cancel_btn.clicked.connect(self.cancel_cook)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))
-        # the panels move into the drawers (docked glass slots over the shot); Classic gets them back on leaving
+        # the panels move into the drawers (docked glass slots over the shot)
         self.stage.animate = False
         for name in STAGE_DRAWERS:
             dock = self._stage_dock(name)
             panel = dock.widget() if dock is not None else self.timeline
             if dock is not None:
                 dock.stage_body = panel
+                if not getattr(dock, "_drawer_hooked", False):  # Window menu / palette: open the drawer
+                    dock.visibilityChanged.connect(lambda vis, n=name: self._drawer_dock_shown(n, vis))
+                    dock._drawer_hooked = True
             else:
                 self.centralWidget().layout().removeWidget(panel)
             self.stage.drawers[name].set_body(panel)
@@ -4662,40 +4711,13 @@ class MainWindow(QMainWindow):
         self.palette.set_glass(self.stage.backdrop)  # Ctrl+K: the same frosted glass as every Stage pane
         if self.palette not in self.stage.backdrop.panels:
             self.stage.backdrop.panels.append(self.palette)
-        if hasattr(self, "shelf"):  # quiet at rest: the verb's shelf moves into the left drawer in a later phase
-            self.shelf.hide()
+        if hasattr(self, "shelf"):  # the verb's tools, floating over the shot beside the left drawers
+            self.shelf.setVisible(self._shelf_wanted(self.workspace))
+        self._stage_panels(self.workspace)
         self._stage_apply()
         self._stage_timer.start()
         self._stage_sync()
         self._update_undo_buttons()
-
-    def _leave_stage(self) -> None:
-        self.palette.set_glass(None)
-        if self.stage is not None:
-            self.stage.show(False)
-        self._stage_timer.stop()
-        self.stage_open = []
-        if self.stage is not None:
-            for name, drawer in self.stage.drawers.items():
-                panel = drawer.set_body(None)
-                dock = self._stage_dock(name)
-                if dock is not None:
-                    dock.setWidget(panel)
-                    dock.stage_body = None
-                else:
-                    self.centralWidget().layout().insertWidget(1, panel)
-        self.timeline.header.title.show()
-        for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar(), self.timeline):
-            if w is not None:
-                w.show()
-        self.setContentsMargins(getattr(self, "_classic_margins", None) or self.contentsMargins())
-        self.stage = None
-        if hasattr(self, "shelf"):
-            self.shelf.setVisible(self._shelf_wanted(self.workspace))
-        if self._classic_state is not None:
-            self.restoreState(self._classic_state, LAYOUT_VERSION)
-        else:
-            self.set_workspace(self.workspace)
 
     def toggle_drawer(self, name: str, on: bool | None = None) -> None:
         """Open or close a Stage drawer (Find, Lens, Timeline, Graph). Drawers are docked and never auto-hide."""
@@ -4719,11 +4741,14 @@ class MainWindow(QMainWindow):
         return True
 
     def _stage_apply(self) -> None:
-        """Show exactly the open drawers; every Classic area stays closed in Stage."""
+        """Show exactly the open drawers. The panels with no drawer (Character, Create, Spreadsheet...) open
+        beside the shot when their workspace asks for them or from the Window menu."""
         if self.stage is None:
             return
-        for dock in self.docks():
-            dock.setVisible(False)
+        for name in STAGE_DRAWERS:
+            dock = self._stage_dock(name)
+            if dock is not None:
+                dock.setVisible(False)  # its body lives in the drawer
         self.stage.set_drawers(set(self.stage_open))
         self.stage.animate = True
         verb = next((v.name for v in STAGE_VERBS if v.workspace == self.workspace), None)
@@ -4760,8 +4785,6 @@ class MainWindow(QMainWindow):
             a = ws.addAction(w.name, lambda n=w.name: self.set_workspace(n))
             a.setCheckable(True)
             a.setChecked(w.name == self.workspace)
-        m.addSeparator()
-        m.addAction(self.act_stage)
 
     def _stage_sync(self) -> None:
         """Copy what the frame shows from the window's own state (one source: nothing is kept twice)."""
@@ -4770,17 +4793,19 @@ class MainWindow(QMainWindow):
         saved = bool(self.scene_path) and self._undo_top() is self._saved_top
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached)
-        self.stage.set_selection(self.selected)
+        picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
+        self.stage.set_selection(picked)
         scene = self.engine.scene
         n_obj = len(scene.object_names())
         caps = {"Find": f"find · {n_obj} object{'' if n_obj == 1 else 's'}",
                 "Pattern": "pattern · 2d panels and seams",
-                "Lens": f"lens · {self.selected or 'nothing selected'}",
+                "Lens": f"lens · {picked or 'nothing selected'}",
                 "Timeline": f"frame {self.slider.value()} · {self.end_frame}",
                 "Graph": f"graph · {len((scene.graph or {}).get('nodes', {}))} nodes"}
         for name, text in caps.items():
             self.stage.drawers[name].set_caption(text)
         frame = self.slider.value()
+        self.stage.set_cancel(self.cooking is not None)
         if self.cooking is not None:
             self.stage.set_status("cooking", f"Cooking to {self.cooking['target']}", frame, self.end_frame)
         elif self.busy:  # a command is queued or running: name it, so no click looks ignored or stuck

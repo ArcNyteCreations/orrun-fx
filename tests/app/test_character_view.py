@@ -119,7 +119,11 @@ def make_viewport(app, show):
 
 
 def colours(img, x0, x1):
-    return {img.pixelColor(x, y).name() for x in range(x0, x1, 3) for y in range(0, img.height(), 3)}
+    """Colours in a vertical strip, leaving out the axis gizmo in the bottom-left corner (its red and green
+    lines blend into warm, skin-like pixels where they antialias, depending on the machine's rasteriser)."""
+    h = img.height()
+    return {img.pixelColor(x, y).name() for x in range(x0, x1, 3) for y in range(0, h, 3)
+            if not (x < 80 and y > h - 80)}
 
 
 def near(c, target, tol=40):
@@ -141,7 +145,13 @@ def test_compare_splits_the_view_and_draws_each_output_on_its_side(app):
     img = v.grab().toImage()
     left, right = colours(img, 0, 400), colours(img, 400, 800)
     skin = QColor.fromRgbF(0.8, 0.5, 0.4).name()
-    assert any(near(c, TOKENS["char.clay"], 70) for c in left) and not any(near(c, skin, 25) for c in left)
+    assert any(near(c, TOKENS["char.clay"], 70) for c in left), sorted(left)[:20]
+    h = img.height()
+    labels = [lab.geometry().adjusted(-2, -2, 2, 2) for lab in v._compare_labels]  # UI text, not the render
+    where = [(x, y, img.pixelColor(x, y).name()) for x in range(0, 400, 3) for y in range(0, h, 3)
+             if not (x < 80 and y > h - 80) and not any(r.contains(x, y) for r in labels)
+             and near(img.pixelColor(x, y).name(), skin, 25)]
+    assert not where, (where[:12], len(where), v.shading, v.solid_light, v.size())
     assert any(near(c, skin, 60) for c in right)
     v.character_show = "mesh"
     v.update_compare_labels()

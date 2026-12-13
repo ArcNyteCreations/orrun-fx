@@ -360,11 +360,26 @@ class ViewportControls:
         x0, vw = self.view_at(pos.x())  # in Compare each half is its own view of the same camera
         return self.camera.ray(pos.x() - x0, pos.y(), max(1, vw), max(1, self.height()))
 
+    def follow_handles(self) -> None:
+        """Put an object's handles on the object where this frame shows it (a sim may have carried it away
+        from its start place). Frozen during a drag, so the handle stays under the mouse."""
+        if self._handle_drag is not None or not self.handles or self.scene is None:
+            return
+        bodies = getattr(self.snapshot, "bodies", None)
+        index = {b.name: i for i, b in enumerate(self.scene.rigid_boxes)}
+        for g in self.handles:
+            i = index.get(g.node)
+            if i is None or bodies is None or i >= len(bodies) or "origin" not in g.raw:
+                g.offset = np.zeros(3)
+                continue
+            g.offset = np.asarray(bodies[i][:3], float) - np.asarray(g.raw["origin"], float)
+
     def _handle_at(self, pos):
         from . import handles_view as HV
 
         if not self.handles:
             return None
+        self.follow_handles()
         x0, vw = self.view_at(pos.x())
         return HV.pick(self.handles, self.camera, max(1, vw), max(1, self.height()), pos.x() - x0, pos.y())
 
@@ -882,6 +897,7 @@ class Viewport(ViewportControls, QWidget):
 
     def _draw_handles(self, p, w, h) -> None:
         """Parameter handles, on top of everything (the software viewport draws in logical pixels)."""
+        self.follow_handles()
         for g in self.handles:
             for s in g.shapes(self.camera, h):
                 c = QColor(TOKENS[s.token])

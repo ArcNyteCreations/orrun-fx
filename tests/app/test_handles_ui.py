@@ -293,3 +293,77 @@ def test_handles_refresh_survives_the_scene_changing_underneath(app, window, mon
     monkeypatch.setattr(cls, "scene", property(scene_swapped, lambda self, v: None), raising=False)
     w._refresh_handles()
     assert [g.node for g in w.viewport.handles] == ["xf"]
+
+
+def test_object_handle_follows_the_object_and_the_box_follows_the_mouse(app):
+    """Tora, Dec 13: dragging a box's handle moved only the handle, and after a sim carried the box away the
+    handle stayed at the start place, so the box could not be grabbed again."""
+    from orrunfx.app.worker import Snapshot
+
+    e = Engine()
+    e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    w = MainWindow(engine=e, end_frame=24)
+    w.resize(1400, 900)
+    w.show()
+    w._refresh_scene()
+    app.processEvents()
+    vp = w.viewport
+    vp.camera.target[:] = [0, 0, 0.5]
+    vp.camera.distance = 3.0
+    w.select("box1")
+    g = vp.handles[0]
+    assert g.name == "position" and g.desc["origin"] == pytest.approx([0, 0, 0.5])
+    # the sim carried the box 0.4 m along x: its handle goes with it
+    vp.snapshot = Snapshot(0, 0.0, bodies=np.array([[0.4, 0.0, 0.5, 0, 0, 0, 1.0]]))
+    vp.follow_handles()
+    assert g.desc["origin"] == pytest.approx([0.4, 0, 0.5])
+    assert g.raw["origin"] == pytest.approx([0, 0, 0.5])
+    # grab the centre where the box is shown and drag: the drawn box moves with the mouse during the drag
+    L = g.unit(vp.camera, vp.height())
+    tip = np.array(g.desc["origin"]) + np.array([0, 0, L])
+    start = screen_of(w, tip)
+    assert HV.pick(vp.handles, vp.camera, vp.width(), vp.height(), start.x(), start.y())[1] == "z"
+    mouse(w, "press", start)
+    end = screen_of(w, tip + np.array([0, 0, 0.2]))
+    for i in range(1, 6):
+        mouse(w, "move", start + (end - start) * i / 5)
+    off = vp.ghost_offset("box1")
+    assert off is not None and off[2] == pytest.approx(0.2, abs=0.03)
+    assert g.desc["origin"][2] == pytest.approx(0.7, abs=0.03)  # the handle stays under the mouse
+    mouse(w, "release", end)
+    wait(app, lambda: not w.busy)
+    assert vp.ghost is None
+    pos = w.engine.get_node("box1")["params"]["position"]
+    assert pos[0] == pytest.approx(0) and pos[2] == pytest.approx(0.7, abs=0.03)  # the start place moved by the drag
+    t0 = time.time()
+    while time.time() - t0 < 0.3:  # let the last preview timer and the rebuild settle before closing
+        app.processEvents()
+    w.close()
+
+
+def test_a_floating_panel_can_go_back_or_close(app):
+    """Tora, Dec 13: the Character panel floated in the middle of the window with no way to close it.
+    Every panel's title bar has Close, a put-back button while floating, and double-click toggles floating."""
+    from PySide6.QtTest import QTest
+
+    w = MainWindow()
+    w.resize(1400, 900)
+    w.show()
+    app.processEvents()
+    d = w.character_dock
+    d.show()
+    d.setFloating(True)
+    app.processEvents()
+    assert d.dock_btn.isVisible() and d.close_btn.isVisible()
+    d.dock_btn.click()
+    app.processEvents()
+    assert not d.isFloating() and not d.dock_btn.isVisible()
+    QTest.mouseDClick(d.titleBarWidget(), Qt.LeftButton)
+    app.processEvents()
+    assert d.isFloating()
+    d.close_btn.click()
+    app.processEvents()
+    assert not d.isVisible()
+    w.params_dock.max_btn.click()  # the header's Maximize fills the window with that panel, not the viewport
+    assert w._max_area is w.params_dock
+    w.close()
