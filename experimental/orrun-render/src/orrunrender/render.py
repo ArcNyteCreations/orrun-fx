@@ -32,6 +32,8 @@ import warp as wp
 
 from . import hair as hair_mod
 from . import principled as principled_mod
+from .cache import ALPHA_MIN, CacheData, GluedCache, cache_entry
+from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
 from .principled import PMat, closures_eval, closures_sample, closures_setup
@@ -1020,7 +1022,7 @@ def deposit(c: wp.vec3, bounce: int, src: int, group: int, pix: int, npix: int,
         lg[group * npix + pix] = lg[group * npix + pix] + c
 
 
-def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
+def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: bool = False):
     """render_kernel specialised for one scene's features: code for hair, subsurface and render
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
@@ -1044,7 +1046,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
         g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3), hair_e: wp.array(dtype=float, ndim=3),
         mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
         p_spec: wp.array(dtype=wp.vec3), p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3),
-        p_tab: wp.array(dtype=float), lamps: Lamps,
+        p_tab: wp.array(dtype=float), lamps: Lamps, cache: CacheData,
     ):
         pix = wp.tid()
         px = pix % width
@@ -1125,6 +1127,28 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                 if h.kind == 2:
                     cur_skip = h.prim
                     origin = x
+                # N3 glued cache: past the first hit, a diffuse surface gives its cached light and the path ends
+                if wp.static(CACHE):
+                    if bounce >= 1:
+                        ce = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                        dif = albedo
+                        if wp.static(MAT):
+                            cpid = int(-1)
+                            if h.kind == 1:
+                                cpid = mat_pidx[tri_mat[h.prim]]
+                            elif g_mat[h.prim] >= 0:
+                                cpid = mat_pidx[g_mat[h.prim]]
+                            if cpid >= 0:
+                                cpm = pmats[cpid]
+                                if cpm.metallic > 0.5 or cpm.transmission > 0.5 or cpm.roughness < 0.4:
+                                    ce = -1
+                                dif = albedo * (1.0 - cpm.metallic)
+                        if ce >= 0:
+                            c = wp.cw_mul(wp.cw_mul(beta, dif), cache.e[ce]) * (1.0 / PI)
+                            radiance += c
+                            if wp.static(PASSES):
+                                deposit(c, 2, PASS_INDIRECT, -1, pix, npix, passes, lg)
+                            break
                 # hair capsule: Huang 2022 near-field microfacet hair (orrunrender.hair), pdf 1 for MIS as Cycles
                 if wp.static(HAIR):
                     if h.kind == 2:
@@ -1289,6 +1313,19 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
                             if wk.kind == 2:
                                 origin = x
                                 cur_skip = wk.prim
+                            # N3: where the walk comes out, the cache already holds the light falling there
+                            if wp.static(CACHE):
+                                ngx = n
+                                if wk.kind == 1:
+                                    ta = verts[tris[wk.prim, 0]]
+                                    ngx = wp.normalize(wp.cross(verts[tris[wk.prim, 1]] - ta, verts[tris[wk.prim, 2]] - ta))
+                                cx = cache_entry(cache, wk.kind, wk.prim, x, -n, ngx, verts, tris, g_rt, g_surfel)
+                                if cx >= 0:
+                                    c = wp.cw_mul(beta, cache.e[cx]) * (1.0 / PI)
+                                    radiance += c
+                                    if wp.static(PASSES):
+                                        deposit(c, bounce + 1, PASS_EMIT, -1, pix, npix, passes, lg)
+                                    break
                 # next-event estimation on an emissive triangle
                 if n_lights > 0 or lamps.sun_on != 0:
                     ls = sample_lamp(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
@@ -1725,10 +1762,112 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool)
 
 
 @functools.lru_cache(maxsize=None)
-def kernel_for(spectral: bool, hair: bool, sss: bool, passes: bool, mat: bool = False):
+def kernel_for(spectral: bool, hair: bool, sss: bool, passes: bool, mat: bool = False, cache: bool = False):
     """The path-tracing kernel for one combination of features (compiled once, then cached)."""
-    make = _make_render_spectral_kernel if spectral else _make_render_kernel
-    return make(bool(hair), bool(sss), bool(passes), bool(mat))
+    if spectral:
+        if cache:
+            raise NotImplementedError("the glued cache is RGB only for now (the real-time viewport)")
+        return _make_render_spectral_kernel(bool(hair), bool(sss), bool(passes), bool(mat))
+    return _make_render_kernel(bool(hair), bool(sss), bool(passes), bool(mat), bool(cache))
+
+
+@wp.func
+def surface_diffuse(kind: int, prim: int, tri_mat: wp.array(dtype=int), mat_albedo: wp.array(dtype=wp.vec3),
+                    g_albedo: wp.array(dtype=wp.vec3), mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int),
+                    pmats: wp.array(dtype=PMat)) -> wp.vec3:
+    """The diffuse colour the cache update shades a hit with (Principled: base x (1 - metallic) x
+    (1 - transmission)); mirrors and glass give their light through the camera path instead."""
+    alb = wp.vec3(0.0)
+    pid = int(-1)
+    if kind == 1:
+        m = tri_mat[prim]
+        alb = mat_albedo[m]
+        pid = mat_pidx[m]
+    else:
+        alb = g_albedo[prim]
+        if g_mat[prim] >= 0:
+            pid = mat_pidx[g_mat[prim]]
+    if pid >= 0:
+        pm = pmats[pid]
+        alb = alb * ((1.0 - pm.metallic) * (1.0 - pm.transmission))
+    return alb
+
+
+@wp.kernel
+def cache_update_kernel(
+    mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
+    tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
+    mat_albedo: wp.array(dtype=wp.vec3), mat_emit: wp.array(dtype=wp.vec3),
+    light_tri: wp.array(dtype=int), lt: LightTree, n_lights: int,
+    gbvh: wp.uint64, g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
+    g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), g_albedo: wp.array(dtype=wp.vec3),
+    mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
+    env: wp.vec3, lamps: Lamps, cache: CacheData,
+    u_prim: wp.array(dtype=int), u_cell: wp.array(dtype=int), u_side: wp.array(dtype=int),
+    seed: int, rays: int, alpha_min: float,
+):
+    """One frame of N3 cache updates: per entry and side, ``rays`` x (NEE + one cosine ray that reads the
+    cache where it lands), blended into the entry's moving average."""
+    tid = wp.tid()
+    p = u_prim[tid]
+    side = u_side[tid]
+    x = wp.vec3(0.0)
+    n = wp.vec3(0.0, 0.0, 1.0)
+    skip = int(-1)
+    k = int(0)
+    if p >= 0:
+        a = verts[tris[p, 0]]
+        b = verts[tris[p, 1]]
+        c = verts[tris[p, 2]]
+        res = cache.tri_res[p]
+        cell = u_cell[tid]
+        i = cell // res
+        j = cell - i * res
+        # the cell's lower-left third point, not a random point: cells straddle what no camera path
+        # reaches (the hidden side of a lamp just under a ceiling), and averaging those in leaks light
+        x = a + (b - a) * ((float(i) + 0.3333333) / float(res)) + (c - a) * ((float(j) + 0.3333333) / float(res))
+        n = wp.normalize(wp.cross(b - a, c - a))
+        k = cache.tri_off[p] + cell
+    else:
+        g = -1 - p
+        rt = g_rt[g]
+        x = g_pos[g]
+        n = wp.vec3(rt[2, 0], rt[2, 1], rt[2, 2])
+        skip = g
+        k = cache.g_base + g
+    if side == 1:
+        n = -n
+    origin = x + n * RAY_EPS
+    if skip >= 0:
+        origin = x
+    rng = wp.rand_init(seed, tid)
+    e = wp.vec3(0.0)
+    for _r in range(rays):
+        ul = wp.vec4(wp.randf(rng), wp.randf(rng), wp.randf(rng), wp.randf(rng))
+        ls = sample_lamp(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
+                         tri_area, tri_light_pmf, tri_mat, lamps)
+        cos_x = wp.dot(n, ls.wi)
+        if ls.pdf > 0.0 and cos_x > 0.0:
+            tr = transmittance(mesh, gbvh, ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), skip,
+                               g_pos, g_rt, g_inv_s, g_op, g_surfel)
+            if tr > 0.0:
+                e += lamp_le(ls, mat_emit, lamps) * (cos_x * tr / ls.pdf)
+        dd = onb_cosine(n, wp.randf(rng), wp.randf(rng))
+        h = trace(mesh, gbvh, origin, dd, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
+        if h.kind == 0:
+            e += env * PI
+        else:
+            xh = origin + h.t * dd
+            ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel)
+            if ce >= 0:
+                dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
+                e += wp.cw_mul(dif, cache.e[ce])
+    e = e / float(rays)
+    idx = 2 * k + side
+    cnt = cache.cnt[idx] + 1.0
+    w = wp.max(1.0 / cnt, alpha_min)
+    cache.e[idx] = cache.e[idx] * (1.0 - w) + e * w
+    cache.cnt[idx] = cnt
 
 
 def _skin_arrays(skins, unit_scale: float) -> tuple[np.ndarray, np.ndarray]:
@@ -1768,7 +1907,8 @@ class Renderer:
     ``spectral=False`` (R1) renders linear Rec.709 RGB, like Cycles. ``spectral=True`` (R2) carries four
     wavelengths per path and accumulates CIE XYZ; ``image(space)`` then gives linear sRGB or ACEScg."""
 
-    def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False):
+    def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
+                 cache: bool = False, cache_cells: int | None = None):
         wp.init()
         lamp_geo = scene.with_lamp_geometry()
         scene = lamp_geo.scene  # point, spot and area lamps are emissive meshes from here on
@@ -1964,8 +2104,17 @@ class Renderer:
         self.has_sss = bool((self.mat_sss.numpy() > 0).any() or (skb[:, 2] > 0).any() or (g_sss > 0).any()
                             or (gskb[:, 2] > 0).any())
         self.lamps = self._upload_lamps(lamp_geo, dev, gidx)
+        # N3 glued radiance cache (orrunrender.cache), for the real-time viewport
+        self.use_cache = bool(cache)
+        if self.use_cache:
+            kw = {} if cache_cells is None else {"cells": int(cache_cells)}
+            self.cache = GluedCache(verts, tris, self.lamp_base, self.n_gaussians, surfel, dev, **kw)
+            self.cache_data = self.cache.data
+        else:
+            self.cache = None
+            self.cache_data = cache_disabled(dev)
         self.kernel = kernel_for(self.spectral, self.n_hair > 0, self.has_sss, bool(self.use_passes),
-                                 self.n_principled > 0)
+                                 self.n_principled > 0, self.use_cache)
         self.samples = 0
         self.seconds = 0.0
 
@@ -2071,12 +2220,31 @@ class Renderer:
                     self.mat_sss, self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough,
                     self.g_sss, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
                     self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
-                    wp.vec3(*self.scene.environment), *cam_args])
+                    wp.vec3(*self.scene.environment), *cam_args, self.cache_data])
             done += n
         wp.synchronize_device(self.device)
         self.seconds += time.perf_counter() - t0
         self.samples += spp
         return self.image()
+
+    def update_cache(self, rays: int = 1, seed: int | None = None) -> float:
+        """One frame of N3 cache updates (``rays`` NEE + cosine rays per entry and side); returns seconds.
+        Call it once per viewport frame; the cache follows moving and deforming surfaces by itself."""
+        if self.cache is None:
+            raise RuntimeError("this Renderer was made without cache=True")
+        c = self.cache
+        t0 = time.perf_counter()
+        if c.n_threads:
+            wp.launch(cache_update_kernel, dim=c.n_threads, device=self.device, inputs=[
+                self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
+                self.mat_albedo, self.mat_emit, self.light_tri, self.light_tree, self.n_lights,
+                self.gbvh.id, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                self.mat_pidx, self.g_mat, self.pmats, wp.vec3(*self.scene.environment), self.lamps,
+                c.data, c.u_prim, c.u_cell, c.u_side, int(c.frames if seed is None else seed) + 7919, int(rays),
+                float(ALPHA_MIN)])
+        wp.synchronize_device(self.device)
+        c.frames += 1
+        return time.perf_counter() - t0
 
     def render_for(self, seconds: float, seed: int = 0, chunk: int = 4) -> np.ndarray:
         """Renders until ``seconds`` of wall time have passed (equal-time comparisons)."""

@@ -8,8 +8,8 @@ Two modes, both at a given resolution (1080p by default) and one path per pixel 
 - **still**: the camera stops and frames accumulate (what you see when you let go). We record how FLIP
   against the converged image falls with the number of frames, and how long it takes to reach 0.05.
 
-No denoiser yet, so today's per-frame FLIP is raw path-traced noise; later phases (caches, denoiser)
-are meant to bring it down.
+No denoiser yet, so today's per-frame FLIP is raw path-traced noise. N3's glued radiance cache
+(``cache=True``) ends camera paths past their first hit; a denoiser is the next step.
 """
 
 from __future__ import annotations
@@ -94,31 +94,47 @@ def _converged(scene: Scene, camera: Camera, spp: int, device: str | None) -> np
 
 def measure(scene: Scene, name: str, width: int = 1920, height: int = 1080, frames: int = 60,
             orbit_degrees: float = 20.0, scored_frames: int = 3, converged_spp: int = 1024,
-            still_frames: int = 256, device: str | None = None) -> RealtimeReport:
+            still_frames: int = 256, device: str | None = None, cache: bool = False, cache_rays: int = 1,
+            cache_warm: int = 32, refs: dict | None = None) -> RealtimeReport:
+    """With ``cache`` (N3) every frame first updates the glued radiance cache (``cache_rays`` per entry
+    and side) and the frame time includes it; the cache is warmed up for ``cache_warm`` frames first,
+    as it would be while the scene loads. ``refs``: a dict shared between calls on the same scene and
+    settings, so the converged references are rendered once (cache on and off see the same views)."""
+    refs = {} if refs is None else refs
     scene = copy.copy(scene)
     scene.camera = copy.copy(scene.camera)
     scene.camera.width, scene.camera.height = int(width), int(height)
     cams = orbit(scene.camera, frames, orbit_degrees)
-    r = Renderer(scene, device=device)
-    rep = RealtimeReport(name, width, height, str(r.device), converged_spp=converged_spp)
+    r = Renderer(scene, device=device, cache=cache)
+    rep = RealtimeReport(name + (" +cache" if cache else ""), width, height, str(r.device),
+                         converged_spp=converged_spp)
     r.render(1)  # compile and warm up outside the timings
+    step = (lambda: r.update_cache(cache_rays)) if cache else (lambda: None)  # noqa: E731
+    for _ in range(cache_warm if cache else 0):
+        step()
     scored = set(np.linspace(0, frames - 1, scored_frames).round().astype(int).tolist()) if scored_frames else set()
     for i, cam in enumerate(cams):
         scene.camera = cam
         r.reset()
         t0 = time.perf_counter()
+        step()
         img = r.render(1, seed=i, chunk=1)
         rep.frame_ms.append(1000.0 * (time.perf_counter() - t0))
         if i in scored:
-            rep.moving_flip.append(M.flip(img, _converged(scene, cam, converged_spp, device)))
+            if ("moving", i) not in refs:
+                refs[("moving", i)] = _converged(scene, cam, converged_spp, device)
+            rep.moving_flip.append(M.flip(img, refs[("moving", i)]))
     # still camera: accumulate one path per pixel per frame
     scene.camera = cams[len(cams) // 2]
-    ref = _converged(scene, scene.camera, converged_spp, device)
+    if "still" not in refs:
+        refs["still"] = _converged(scene, scene.camera, converged_spp, device)
+    ref = refs["still"]
     r.reset()
     checkpoints = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024}
     total_ms = 0.0
     for n in range(1, still_frames + 1):
         t0 = time.perf_counter()
+        step()
         img = r.render(1, seed=1000 + n, chunk=1)
         total_ms += 1000.0 * (time.perf_counter() - t0)
         if n in checkpoints or n == still_frames:
