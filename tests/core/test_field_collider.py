@@ -269,6 +269,8 @@ def test_command_checks_and_scene_round_trip(tmp_path):
         e.field_collider("ball", thickness=-1.0)
     with pytest.raises(CommandError, match="part"):
         e.field_collider("ball", part="blade")
+    with pytest.raises(CommandError, match="too fine"):
+        e.field_collider("ball", cell=1e-5)
     e.field_collider("ball", name="rock", temperature=300.0, position=[0, 0, 1])
     with pytest.raises(CommandError, match="already"):
         e.field_collider("ball", name="rock")
@@ -277,3 +279,9 @@ def test_command_checks_and_scene_round_trip(tmp_path):
     assert back.field_colliders == [FieldCollider("rock", "ball", temperature=300.0, position=(0.0, 0.0, 1.0))]
     e.undo()
     assert not e.scene.field_colliders
+    from orrunfx.core.validate import validate_scene
+
+    e.field_collider("ball", name="rock")
+    e.scene.coupling.append({"source": "field", "target": "metal", "mode": "one_way"})
+    with pytest.raises(ValueError, match="fluid, gas and cloth"):
+        validate_scene(e.scene)

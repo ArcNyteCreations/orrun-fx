@@ -153,7 +153,7 @@ class Simulation:
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
             for dst in ("fluid", "gas", "cloth"):
-                if dst in solvers:
+                if dst in solvers and not (dst == "cloth" and type(solvers[dst]).__name__ == "ZozoClothSolver"):
                     rules.append(CouplingRule.from_dict({"source": "field", "target": dst, "mode": "one_way"}))
         self.solvers = solvers
         self.coupler = Coupler(solvers, rules)

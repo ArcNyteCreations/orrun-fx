@@ -290,7 +290,7 @@ def k_field_heat(
         if temp[b] <= 0.0:
             continue
         h = field_query(vols[b], xf[b], lo[b], hi[b], band[b], x[i])
-        if h[0] < reach:
+        if h[0] < reach and h[0] < band[b] and wp.length_sq(wp.vec3(h[1], h[2], h[3])) > 0.5:  # touching, not "clear"
             ti = temp_of(e[i], tm, c, c_l, lat)
             e[i] = e[i] - dt * area * h_wall * (ti - temp[b]) / mass
 

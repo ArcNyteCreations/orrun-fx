@@ -953,8 +953,10 @@ class ClothSolver:
     def set_colliders(self, source: str, colliders: BoxColliders | FieldColliders) -> None:
         if isinstance(colliders, FieldColliders):  # field parts (FS4): pushed out after every substep
             seen = self._field_version.get(source)
-            if self.sleep_on and seen is not None and seen != colliders.version:
-                self._wake_all()  # the part changed shape (a hole, a dent): what rested on it may fall
+            if self.sleep_on and any(self.asleep.values()) and (
+                    (seen is not None and seen != colliders.version)  # it changed shape (a hole): what rested may fall
+                    or float(np.abs(colliders.velocity.numpy()).max(initial=0.0)) > self.SLEEP_SPEED):  # it moves
+                self._wake_all()
             self._fields[source] = colliders
             self._field_version[source] = colliders.version
             return

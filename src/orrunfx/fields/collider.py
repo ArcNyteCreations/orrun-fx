@@ -81,7 +81,7 @@ class FieldVolume:
     def build(self, f: FieldModel) -> None:
         """Sample the whole part again (new tiles, new volume)."""
         t0 = time.perf_counter()
-        cell, lip = self.cell, max(f.lipschitz(), 1.0)
+        cell = self.cell
         lo, hi = f.bounds()
         pad = self.band + 2.0 * cell
         k0 = np.floor((lo - pad) / (TILE * cell)).astype(np.int64)
@@ -92,7 +92,7 @@ class FieldVolume:
         grid = np.stack(np.meshgrid(*[np.arange(a, b) for a, b in zip(k0, k1, strict=True)], indexing="ij"), -1)
         tiles = grid.reshape(-1, 3)
         centres = (tiles * TILE + (TILE - 1) * 0.5) * cell
-        reach = (TILE - 1) * 0.5 * cell * np.sqrt(3.0) * lip + self.band + cell
+        reach = self._reach(f)
         d = self._cpu(f, centres, chunk=4096)  # culled values are lower bounds, so this keeps too many, never too few
         tiles = tiles[d < reach]
         if len(tiles) * TILE**3 > MAX_VOXELS:
@@ -113,6 +113,10 @@ class FieldVolume:
         self.build_seconds = time.perf_counter() - t0
         self.refilled_tiles = len(self.tiles)
 
+    def _reach(self, f: FieldModel) -> float:
+        """A tile whose centre is nearer the surface than this holds band or inside voxels."""
+        return (TILE - 1) * 0.5 * self.cell * np.sqrt(3.0) * max(f.lipschitz(), 1.0) + self.band + self.cell
+
     def update(self, f: FieldModel) -> str:
         """Make the volume hold ``f``. Returns "same", "local" (only the tiles round changed damage were
         refilled) or "full"."""
@@ -123,13 +127,21 @@ class FieldVolume:
         if boxes is None:
             self.build(f)
             return "full"
-        pick = set()
+        pick, outside = set(), []
+        held = {tuple(t) for t in self.tiles}
         for blo, bhi in boxes:
             a = np.floor(blo / (TILE * self.cell)).astype(np.int64)
             b = np.floor(bhi / (TILE * self.cell)).astype(np.int64)
             for t in np.stack(np.meshgrid(*[np.arange(x, y + 1) for x, y in zip(a, b, strict=True)],
                                           indexing="ij"), -1).reshape(-1, 3):
+                if tuple(t) not in held:
+                    outside.append(t)
                 pick.update(self._groups.get(tuple(t // GROUP), ()))
+        if outside:  # the change reaches tiles never stored: if new surface comes near one, store it too
+            centres = (np.asarray(outside) * TILE + (TILE - 1) * 0.5) * self.cell
+            if (f.distance(centres) < self._reach(f)).any():
+                self.build(f)
+                return "full"
         self._fill(f, np.array(sorted(pick), np.int64))
         self.field = f
         self.build_seconds = time.perf_counter() - t0

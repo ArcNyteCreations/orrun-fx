@@ -554,16 +554,23 @@ class FieldCommands:
                 f = part_field(f, part)
             except FieldError as e:
                 raise _err(str(e)) from None
+        lo, hi = f.bounds()
+        size = float(np.max(hi - lo))
+        if not np.isfinite(size) or size <= 0:
+            raise _err(f"node {node!r} has an empty or endless field: nothing to collide with")
+        from .collider import MAX_VOXELS, RESOLUTION
+
+        c = float(cell) or size / RESOLUTION
+        if float(np.prod((hi - lo) / c + 16)) > 8 * MAX_VOXELS:
+            raise _err(f"cell {c:.4g} m is too fine for a part {size:.3g} m across; give a coarser cell")
         name = name or f"{node}_collider"
         if name in self.scene.object_names():
             raise _err(f"an object is already called {name!r}; give another name")
-        lo, hi = f.bounds()
         self._checkpoint(f"field collider {name}")
         self.scene.add(FieldCollider(name, node, part=part, cell=float(cell), thickness=float(thickness),
                                      friction=float(friction), temperature=float(temperature), position=pos))
         self._invalidate()
-        size = float(np.max(hi - lo))
-        return {"name": name, "node": node, "part": part, "cell": float(cell) or size / 256,
+        return {"name": name, "node": node, "part": part, "cell": c,
                 "bounds": [lo.tolist(), hi.tolist()]}
 
 

@@ -21,6 +21,15 @@ from ..scene.scene import AnimatedBox, FieldCollider, Scene
 from .animated import _quat_from_euler, sample, velocity
 
 
+def contact_reach(scene: Scene) -> float:
+    """How far outside a part's skin its consumers look [m]: a fluid particle's radius plus the half spacing a
+    mould heats over (one spacing), a cloth vertex's radius (taken as 1 cm). The stored band must reach past it,
+    or a lookup there reads "clear" with no normal."""
+    spacing = max((f.spacing for f in scene.fluids), default=0.0)
+    cloth = 0.01 if (scene.garments or scene.straps) else 0.0
+    return max(spacing, cloth)
+
+
 class FieldColliderSolver:
     substeps = 0  # driven by time, not stepped
 
@@ -37,9 +46,11 @@ class FieldColliderSolver:
             raise ValueError("field colliders read their fields from the node graph, and this scene has none")
         self.fps = float(scene.settings.fps)
         self._cache: dict = {}
+        self._cache_size = None
         self._frame = None
         self.refills = {"same": 0, "local": 0, "full": 0}
-        self.volumes = [FieldVolume(self._field(c, 0.0), device, cell=c.cell, band=2.0 * c.thickness)
+        reach = contact_reach(scene)
+        self.volumes = [FieldVolume(self._field(c, 0.0), device, cell=c.cell, band=2.0 * (c.thickness + reach))
                         for c in self.items]
         n = len(self.items)
         vols = self.volumes
@@ -71,6 +82,10 @@ class FieldColliderSolver:
         if not outs:
             raise ValueError(f"field collider {c.name!r}: node {c.node!r} does not output a field")
         f = g.evaluate(c.node, self._cache, frame, self.fps)[outs[0].name]
+        if self._cache_size is None:
+            self._cache_size = len(self._cache)
+        elif len(self._cache) > 4 * self._cache_size + 64:  # time-dependent nodes add entries every frame
+            self._cache.clear()
         if not isinstance(f, FieldModel):
             raise TypeError(f"field collider {c.name!r}: node {c.node!r} gave no field")
         return part_field(f, c.part) if c.part else f
