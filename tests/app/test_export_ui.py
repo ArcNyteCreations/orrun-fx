@@ -81,6 +81,31 @@ def test_export_smoke_as_vdb(app, tmp_path):
     w.close()
 
 
+def test_export_smoke_sequence_from_the_bake_without_stepping_here(app, tmp_path, monkeypatch):
+    e = Engine()
+    w = MainWindow(engine=e, end_frame=3)
+    w.add_pyro("campfire")
+    wait(app, lambda: not w.busy)
+    assert EX.why_not(w, "gas_seq") == "bake first"
+    monkeypatch.setattr(e, "autosave_path", tmp_path / "auto.json", raising=False)
+    w.bake(end=3)
+    wait(app, lambda: w._baking is None and not w.busy)
+    assert w._baked_gas == 3 and EX.why_not(w, "gas_seq") == ""
+    frame = e.sim.frame if e.sim else None
+    out = tmp_path / "seq"
+    monkeypatch.setattr(EX.QFileDialog, "getExistingDirectory", lambda *a, **k: str(out))
+    EX.refresh(w)
+    assert "Smoke and Fire Sequence" in w.notice_label.text()  # the bake notice points at it
+    w.export_actions["gas_seq"].trigger()
+    wait(app, lambda: not w.busy)
+    assert out.exists(), w.notice_label.text()
+    assert sorted(p.name for p in out.iterdir()) == ["gas_0001.vdb", "gas_0002.vdb", "gas_0003.vdb", "pyro.json"]
+    assert (e.sim.frame if e.sim else None) == frame  # the app's own sim did not step to export
+    assert w.notice_label.text().startswith("Exported smoke and fire frames 1-3 (3 files) to seq"), \
+        w.notice_label.text()
+    w.close()
+
+
 def test_hair_export_needs_a_hair_node_and_reports_failure(app, tmp_path):
     w = MainWindow(end_frame=4)
     w.send("create_node", type="groom_fibres", name="groom1")

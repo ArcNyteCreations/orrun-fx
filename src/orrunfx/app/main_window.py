@@ -2457,9 +2457,11 @@ class MainWindow(QMainWindow):
             return
         st, n, ck = result.get("status"), result.get("frames", 0), result.get("checkpoint")
         self._baked_frames = int(n or 0)  # the pill says it next to the frames cooked here (judges r12)
+        self._baked_gas = int(result.get("gas_frames", 0) or 0)  # File > Export > Smoke and Fire Sequence
         self._stage_sync()
         again = f" Bake again to carry on from frame {ck}." if ck is not None else " Bake again to start over."
-        text = {"done": f"Baked {n} frames into the scene's cache. File > Export > Cache saves them as a file",
+        smoke = " (smoke and fire: File > Export > Smoke and Fire Sequence)" if self._baked_gas else ""
+        text = {"done": f"Baked {n} frames into the scene's cache. File > Export > Cache saves them as a file{smoke}",
                 "stopped": f"Bake stopped: {result.get('reason', 'memory is low')}. {n} frames are baked.{again}",
                 "crashed": f"The bake crashed (the app is fine). {n} frames are baked.{again}",
                 "cancelled": f"Bake cancelled. {n} frames are baked.{again}",
@@ -2697,6 +2699,7 @@ class MainWindow(QMainWindow):
     def _clear_cache(self) -> None:
         self.frames.clear()
         self._baked_frames = 0
+        self._baked_gas = 0
         self.slider.cached_to = 0
         self.slider.has_cache = False
         self.slider.update()
@@ -4167,11 +4170,14 @@ class MainWindow(QMainWindow):
         pos = self.shelf.mapToGlobal(self.shelf.rect().topLeft())
         if on:
             self.shelf.setParent(self, Qt.Tool | Qt.WindowStaysOnTopHint)
+            self.shelf.set_max_width(None)  # its own window: one row
             self.shelf.setWindowTitle("Shelf")
             self.shelf.move(pos)
         else:
             self.shelf.setParent(self.viewport)
             self.shelf.move(10, 10)
+            if self.stage is not None:
+                self._stage_placed()  # back between the drawers, wrapped to fit
         self.shelf.show()
         if self.shelf.float_btn.isChecked() != on:
             self.shelf.float_btn.setChecked(on)
@@ -4686,6 +4692,9 @@ class MainWindow(QMainWindow):
         left = [r for n, r in slots.items() if n in ("Find", "Pattern")]
         x = (max(r.right() for r in left) + 1 + TOKENS["space.2"]) if left else TOKENS["space.2"]
         y = self.stage.pill.geometry().bottom() + 1 + TOKENS["space.2"] if hasattr(self.stage, "pill") else 56
+        right = [r.left() for r in slots.values() if r.left() > x]  # the Lens, Graph... drawers on the right
+        room = (min(right) - TOKENS["space.2"] if right else self.viewport.width() - TOKENS["space.2"]) - x
+        shelf.set_max_width(max(room, shelf.CELL + 12))  # tools wrap to a second row rather than run under a drawer
         shelf.move(x, y)
 
     def _place_handle_bar(self) -> None:

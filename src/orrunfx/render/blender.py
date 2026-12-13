@@ -95,7 +95,7 @@ def command(blender: str, cache: str, *, out: str, frames: str = "all", samples:
 
 def main(argv: list[str] | None = None, run=subprocess.run) -> int:
     p = argparse.ArgumentParser(prog="orrunfx-blender", description="Render an orrun-fx cache in Blender Cycles.")
-    p.add_argument("cache", help="a .usda cache from export_cache, or a smoke and fire folder from export_gas_sequence")
+    p.add_argument("cache", help="a .usda cache from export_cache, or a smoke and fire folder from export_baked_gas or export_gas_sequence")
     p.add_argument("--out", default="", help="output images; #### is the frame (default: renders/<cache>_####)")
     p.add_argument("--frames", default="all", help='"all", "12", "1-48", "1-48x2" or "3 4 8"')
     p.add_argument("--samples", type=int, default=256)
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None, run=subprocess.run) -> int:
     a = p.parse_args(argv)
     if Path(a.cache).is_dir():
         if not (Path(a.cache) / "pyro.json").is_file():
-            p.error(f"{a.cache} has no pyro.json (write it with export_gas_sequence)")
+            p.error(f"{a.cache} has no pyro.json (write it with File > Export > Smoke and Fire Sequence, export_baked_gas or export_gas_sequence)")
     elif not Path(a.cache).is_file():
         p.error(f"no cache at {a.cache}")
     if a.no_render and not a.blend:
