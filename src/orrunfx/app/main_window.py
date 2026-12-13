@@ -76,7 +76,8 @@ from .curve_editor import CurveEditor
 from .dope_sheet import DopeSheet
 
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
-RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose")
+RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
+             "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys")
 from .icons import icon
 from .node_editor import NodeView
 from .palette import CommandPalette, Entry

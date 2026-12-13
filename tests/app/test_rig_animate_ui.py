@@ -11,17 +11,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
-from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
-from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import (  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QLineEdit,
     QPushButton,
 )
 
-from orrunfx.app.main_window import MainWindow  # noqa: E402
-from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.app.main_window import MainWindow
+from orrunfx.core.commands import Engine
 
 
 @pytest.fixture(scope="module")
@@ -169,3 +169,105 @@ def test_pose_library_in_the_lens(app, window):
     assert back["upperarm.R"]["flex"] == pytest.approx(50.0, abs=0.05)
     w.rig.delete_pose("wave")
     assert w.rig.poses() == []
+
+
+def test_dope_sheet_moves_and_stretches_many_keys(app, window):
+    """A7 part 3: Shift+click picks several keys; a drag moves them together and Alt+drag stretches their
+    timing around the playhead, each one undo step; Delete removes them all at once."""
+    w = window
+    d = w.dope
+    select(w, "hero")
+    y = 11
+    x12, x24 = round(w.slider.x_of(12)), round(w.slider.x_of(24))
+    QTest.mouseClick(d, Qt.LeftButton, Qt.NoModifier, QPoint(x12, y))
+    QTest.mouseClick(d, Qt.LeftButton, Qt.ShiftModifier, QPoint(x24, y))
+    assert d.selection() == [0.5, 1.0]
+    # drag both six frames later
+    QTest.mousePress(d, Qt.LeftButton, Qt.NoModifier, QPoint(x24, y))
+    x30 = round(w.slider.x_of(30))
+    by = (w.slider.frame_at(x30) - 24) / 24
+    QTest.mouseMove(d, QPoint(x30, y))
+    d.grab()  # paints the landing keys
+    QTest.mouseRelease(d, Qt.LeftButton, Qt.NoModifier, QPoint(x30, y))
+    wait(app, lambda: key_times(w) == pytest.approx([0.5 + by, 1.0 + by]))
+    wait(app, lambda: len(d.keys) == 2 and d.keys[0]["time"] == pytest.approx(0.5 + by))
+    assert d.selection() == pytest.approx([0.5 + by, 1.0 + by])
+    # Alt+drag the later key: the timing stretches around the playhead (frame 0)
+    w.slider.setValue(0)
+    f0, f1 = d.frame_of(d.keys[0]), d.frame_of(d.keys[1])
+    QTest.mousePress(d, Qt.LeftButton, Qt.AltModifier, QPoint(round(w.slider.x_of(f1)), y))
+    xt = round(w.slider.x_of(2 * f1))
+    QTest.mouseMove(d, QPoint(xt, y))
+    QTest.mouseRelease(d, Qt.LeftButton, Qt.AltModifier, QPoint(xt, y))
+    s = w.slider.frame_at(xt) / f1
+    want = [round(s * f0) / 24, round(s * f1) / 24]  # whole frames
+    wait(app, lambda: key_times(w) == pytest.approx(want))
+    wait(app, lambda: [k["time"] for k in d.keys] == pytest.approx(want))
+    assert len(d.selection()) == 2
+    assert w.slider.value() == 0  # stretching does not move the playhead
+    # Delete: both keys, one undo step
+    d.setFocus()
+    QTest.keyClick(d, Qt.Key_Delete)
+    wait(app, lambda: key_times(w) == [])
+    w.send("undo")
+    wait(app, lambda: len(key_times(w)) == 2)
+
+
+def test_paste_mirrored_flip_and_blend(app, window):
+    w = window
+    d = w.dope
+    select(w, "hero")
+    w.rig.set_on(True)
+    w._fill_props()
+    w.slider.setValue(36)
+    d.to_playhead(d.keys[1], copy=True, mirror=True)  # the menu's "Paste mirrored at the playhead"
+    wait(app, lambda: 1.5 in key_times(w))
+    p = w.engine.char_rig_pose("hero", 1.5)["pose"]
+    assert set(p) == {"upperarm.R", "lowerarm.R"}
+    # Flip at frame 12 (the arm raised 40 on the left): the right arm now
+    w.slider.setValue(12)
+    w.rig.load("hero")
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    w._fill_props()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    w.findChild(QPushButton, "rig_flip").click()
+    wait(app, lambda: "upperarm.R" in w.engine.char_rig_pose("hero", 0.5)["pose"])
+    assert w.engine.char_rig_pose("hero", 0.5)["pose"]["upperarm.R"]["flex"] == pytest.approx(40.0, abs=0.05)
+    # blend: a library pose applied halfway
+    for name in w.rig.poses():
+        w.engine.char_rig_delete_pose("hero", name)
+    w.engine.char_rig_save_pose("hero", "up", pose={"upperarm.R": {"flex": 80.0}})
+    w._fill_props()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    from PySide6.QtWidgets import QSlider
+
+    w.findChild(QSlider, "rig_blend").setValue(50)
+    assert w.rig.blend == 0.5
+    w.findChild(QPushButton, "rig_apply_pose").click()
+    wait(app, lambda: abs(w.engine.char_rig_pose("hero", 0.5)["pose"]["upperarm.R"]["flex"] - 60.0) < 0.05)
+    w.rig.delete_pose("up")
+
+
+def test_flesh_settles_after_release(app, window):
+    """Gate A7 "after release: muscles and skin settled" (< 0.5 s on the 4090): the live flesh (its own
+    process) has the released pose's skin; on pull requests the limit only warns."""
+    from orrunfx_testing import assert_fast
+
+    w = window
+    select(w, "hero")
+    w.rig.set_on(True)
+    wait(app, lambda: "hero" in (getattr(w.viewport, "live_characters", None) or {}))
+    g = w.viewport.handles[0]
+    g.hot = "hand.L"
+    for i in range(3):  # warm: the first poses load the flesh step's kernels
+        w._on_handle(g, "hand.L", {"by": [0.0, -0.03 * i, 0.05 * i]}, False)
+        flesh = w.rig.flesh
+        wait(app, lambda flesh=flesh: flesh.done >= flesh.asked)
+    t0 = time.perf_counter()
+    w._on_handle(g, "hand.L", {"by": [0.0, -0.12, 0.18]}, True)
+    flesh, asked = w.rig.flesh, w.rig.flesh.asked
+    wait(app, lambda: flesh.done >= asked)  # the released pose (not an older drag step) is what shows
+    # the skin is settled when its mesh is back from the flesh process (drawing it is the viewport's cost)
+    assert_fast(flesh.done_at - t0, 0.5, "the flesh settling after a release")
+    assert flesh.error is None and flesh.ms > 0
+

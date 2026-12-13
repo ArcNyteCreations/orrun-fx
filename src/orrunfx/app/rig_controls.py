@@ -32,7 +32,11 @@ NAMES = {
     "reset": "Rest pose",
     "reset_tip": "Put the character back in its rest pose at this frame",
     "mirror": "Mirror",
-    "mirror_tip": "Copy the left side's pose to the right side",
+    "mirror_tip": "Copy the left side's pose to the right side, mirrored",
+    "flip": "Flip",
+    "flip_tip": "Swap the left and right sides of the pose (a lean or twist turns the other way)",
+    "blend": "Blend",
+    "blend_tip": "How far Apply moves from this frame's pose toward the library pose",
     "room": "room",
     "onion": "Onion skins",
     "onion_tip": "Show the poses of the keys before (cyan) and after (magenta) this frame as faint bones",
@@ -43,14 +47,15 @@ NAMES = {
     "save_pose": "Save pose",
     "save_pose_tip": "Save this frame's pose in the body's pose library under the name typed",
     "apply_pose": "Apply",
-    "apply_pose_tip": "Key the chosen library pose at this frame (inside the body's limits)",
+    "apply_pose_tip": "Key the chosen library pose at this frame, blended by the slider (inside the body's limits)",
+    "from_body": "from",
     "delete_pose": "Remove",
     "delete_pose_tip": "Remove the chosen pose from the library",
     "pose_name": "Pose name",
     "no_poses": "No saved poses yet",
 }
 ONION_ALPHA = 0.55
-FLESH_TIER = "crowd"  # live flesh: the skinned muscle and fat field, no dynamics (one step is settled)
+FLESH_TRIES = 2  # live flesh failures in a row before it gives up on a body
 
 
 def token_for(margin: float) -> str:
@@ -169,6 +174,7 @@ class RigControls:
         self.ghosts: list[tuple[str, dict[str, np.ndarray]]] = []  # (token, joint positions) per neighbour key
         self.flesh_on = True
         self.flesh: LiveFlesh | None = None
+        self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
 
     # ---------------------------------------------------------------- state
     def set_on(self, on: bool) -> None:
@@ -366,14 +372,20 @@ class RigControls:
             self.key()
 
     def mirror(self) -> None:
-        """The left side's pose onto the right (joint names ending .L / .R, or l_ / r_)."""
+        """The left side's pose onto the right, mirrored (any skeleton: sides by name, signs found by probing)."""
+        self._mirrored("left")
+
+    def flip(self) -> None:
+        """Swap the two sides of the pose."""
+        self._mirrored("flip")
+
+    def _mirrored(self, side: str) -> None:
+        from splatchar.rig import control
+
         if not self.name or self.lim is None:
             return
-        lim, q = self.lim, np.asarray(self.q, float).copy()
-        for k, (joint, dof) in enumerate(lim.dofs):
-            other = _other_side(joint)
-            if other and (other, dof) in lim._index and _is_left(joint):
-                q[lim._index[(other, dof)]] = q[k]
+        lim = self.lim
+        q = control.mirror(lim, self.q, side)
         if not lim.allowed(q):
             q = np.asarray(lim.project(q)).reshape(-1)
         self.q = q
@@ -389,6 +401,29 @@ class RigControls:
         except Exception:  # noqa: BLE001 - a package folder that cannot be read: an empty library
             return []
 
+    def other_poses(self) -> list[tuple[str, str]]:
+        """(pose, character) for the libraries of the scene's other bodies (a pose crosses to this one)."""
+        if not self.name:
+            return []
+        eng, out, seen = self.w.engine, [], set()
+        try:
+            mine = eng.get_object(self.name).get("package")
+        except Exception:  # noqa: BLE001 - removed meanwhile
+            return []
+        for n in eng.scene.object_names():
+            try:
+                obj = eng.get_object(n)
+            except Exception:  # noqa: BLE001, S112 - removed meanwhile
+                continue
+            if obj.get("kind") != "character" or n == self.name or obj.get("package") in (mine, *seen):
+                continue
+            seen.add(obj.get("package"))
+            try:
+                out += [(p, n) for p in eng.char_rig_poses(n)["poses"]]
+            except Exception:  # noqa: BLE001, S112 - a library that cannot be read: none from that body
+                continue
+        return out
+
     def save_pose(self, label: str) -> None:
         """Save the pose the controls show (a file beside the package: not a scene edit, not undo)."""
         if not self.name or self.lim is None or not label.strip():
@@ -401,9 +436,12 @@ class RigControls:
         self.w.notice(f"Saved pose {label.strip()!r}", 3000)
         self.w._fill_props()
 
-    def apply_pose(self, label: str) -> None:
+    def apply_pose(self, label: str, amount: float = 1.0, source: str | None = None) -> None:
         if self.name and label:
-            self.w._graph_edit("char_rig_apply_pose", name=self.name, pose_name=label, time=self.time())
+            args = {"amount": float(amount)} if amount < 1.0 else {}
+            if source and source != self.name:
+                args["source"] = source
+            self.w._graph_edit("char_rig_apply_pose", name=self.name, pose_name=label, time=self.time(), **args)
 
     def delete_pose(self, label: str) -> None:
         if self.name and label:
@@ -430,8 +468,10 @@ class LiveFlesh:
 
     It is the scene's own character solver on a one-character scene at the ``crowd`` tier (the skinned
     muscle and fat field, no dynamics), so the skin it shows is the same body the cook makes, minus slide
-    and jiggle. It is built on a background thread; ``request`` keeps only the newest pose and the thread
-    poses it, then calls ``ready`` on the UI thread. Nothing here touches the scene or undo."""
+    and jiggle. It runs in the app's live flesh process (``core.liveflesh``), so it never waits on the
+    window and a crash there never closes the app; a thread here talks to it. ``request`` keeps only the
+    newest pose; when its mesh comes back ``ready`` is called on the UI thread. Nothing here touches the
+    scene or undo."""
 
     def __init__(self, name: str, obj: dict, ready):
         import threading
@@ -447,7 +487,11 @@ class LiveFlesh:
         self.flesh_settings = dict(obj.get("flesh", {}))
         self.mesh: dict | None = None
         self.error: str | None = None
-        self.ms = 0.0  # time the last pose took
+        self.ms = 0.0  # time the last pose took in the flesh process
+        self.asked = 0  # poses asked for so far
+        self.done = 0  # the newest of them the mesh shows
+        self.done_at = 0.0  # perf_counter time that mesh came back
+        self.device = _flesh_device()
         self._bridge = _Bridge()
         self._bridge.done.connect(ready)
         self._want = None
@@ -462,7 +506,8 @@ class LiveFlesh:
 
     def request(self, euler: dict) -> None:
         with self._cv:
-            self._want = dict(euler)
+            self.asked += 1
+            self._want = (self.asked, dict(euler))
             self._cv.notify()
 
     def close(self) -> None:
@@ -474,61 +519,49 @@ class LiveFlesh:
         except (RuntimeError, TypeError):
             pass
 
-    def _build(self):
-        from ..scene.scene import Character, Scene
-        from ..solvers.character import CharacterSolver
-
-        scene = Scene()
-        scene.characters = [Character(self.name, self.package, tier=FLESH_TIER, position=self.position,
-                                      flesh={k: v for k, v in self.flesh_settings.items() if k != "mode"})]  # fmt: skip
-        solver = CharacterSolver()
-        solver.build(scene, "cpu")
-        return solver
-
     def _run(self) -> None:
         import time
 
-        try:
-            solver = self._build()
-        except Exception as e:  # noqa: BLE001 - no live flesh for this body; the controls still work
-            self.error = str(e)
-            return
-        run = solver.runs[0]
-        from splatchar.flesh.pose import world_from_spec
+        from ..core.liveflesh import FleshError, shared
 
+        proc = shared()
+        key = (self.name, self.package, self.position, repr(sorted(self.flesh_settings.items())), self.device)
+        build = (self.name, self.package, self.position, self.flesh_settings, self.device)
+        failures = 0
         while True:
             with self._cv:
                 while self._want is None and not self._stop:
                     self._cv.wait()
                 if self._stop:
                     return
-                euler, self._want = self._want, None
-            t0 = time.perf_counter()
+                (n, euler), self._want = self._want, None
             try:
-                run.world = world_from_spec(run.ch, euler)
-                run.flesh.set_pose(run.world)
-                run.flesh.step_frame()
-                pts, tris = solver.skin_mesh(self.name)
-            except Exception as e:  # noqa: BLE001
+                pts, tris, ms = proc.pose(key, build, euler)
+            except FleshError as e:
                 self.error = str(e)
-                return
-            self.ms = 1000.0 * (time.perf_counter() - t0)
-            self.mesh = {"points": np.asarray(pts, np.float32), "triangles": np.asarray(tris, np.int32)}
+                failures += 1
+                if failures >= FLESH_TRIES:  # this body keeps failing: stop until it changes
+                    return
+                continue
+            failures = 0
+            self.error, self.device = None, proc.device
+            self.ms = ms
+            self.mesh = {"points": pts, "triangles": tris}
+            self.done, self.done_at = n, time.perf_counter()
             if self._stop:
                 return
             self._bridge.done.emit()
 
 
-def _is_left(joint: str) -> bool:
-    return joint.endswith(".L") or joint.startswith("l_")
+def _flesh_device() -> str:
+    """The live flesh runs where the scene's simulation does (Preferences > System > Compute Device, else the
+    GPU when there is one)."""
+    try:
+        from ..core.simulation import default_device
 
-
-def _other_side(joint: str) -> str | None:
-    if joint.endswith(".L"):
-        return joint[:-2] + ".R"
-    if joint.startswith("l_"):
-        return "r_" + joint[2:]
-    return None
+        return default_device()
+    except Exception:  # noqa: BLE001 - no Warp device answer: the CPU always works
+        return "cpu"
 
 
 __all__ = ["NAMES", "RigControls", "RigGizmo"]
