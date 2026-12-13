@@ -116,8 +116,11 @@ own process. When a solver crashes the process, `step` raises `SimCrashed` with 
 app keeps running; `restart()` carries on from the frame cache's last checkpoint. The memory guard stops play
 after a checkpoint (`stopped` says why). A frame's big arrays skip the pipe: they go through a ring of four
 shared-memory slots (regrown when a frame outgrows them), and the worker never overwrites a slot the app has not
-read. A 1M-point frame takes about 5 ms (19 ms as a pickle through the pipe). The viewport still plays in the
-app's process; switching it over is the next step, with the UI thread.
+read. A 1M-point frame takes about 5 ms (19 ms as a pickle through the pipe). In the app, `SimWorker(engine,
+sim_process=True)` (or `ORRUNFX_SIM_PROCESS=1`) plays through it: any scene edit starts a fresh process from
+frame 0, and a crash emits `simCrashed(frame, resumed_from, log_path)` and carries on from the last checkpoint.
+It is off by default until Stage shows the crash notice. `Engine.cancel_bake()` stops a running bake from any
+thread; baking again carries on from its last checkpoint.
 
 ## Level of detail
 

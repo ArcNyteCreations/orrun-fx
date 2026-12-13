@@ -1992,8 +1992,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         frame and checkpoint written so far, and baking again carries on from the last checkpoint (``fresh``
         starts over). The bake process stops itself, after a checkpoint, before RAM or GPU memory runs out, or
         when it uses more than ``memory_limit_gb``. Afterwards export_cache writes the baked frames.
-        Returns status "done", "stopped" (memory, with the reason), "failed" (the sim refused, with the error)
-        or "crashed" (the process died), plus the frames in the cache."""
+        Returns status "done", "stopped" (memory, with the reason), "failed" (the sim refused, with the error),
+        "cancelled" (cancel_bake) or "crashed" (the process died), plus the frames in the cache."""
         _check(V.check_int, end, "end", 1, V.MAX_STEP_FRAMES)
         if not self.scene.object_names():
             raise CommandError("scene is empty")
@@ -2012,6 +2012,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             cmd += ["--rss-limit", str(int(memory_limit_gb * (1 << 30)))]
         last: dict = {}
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_worker_env())
+        self._bake_proc, self._bake_cancelled = proc, False
         err_tail: list[str] = []
         threading.Thread(target=lambda: err_tail.extend(proc.stderr), daemon=True).start()
         for line in proc.stdout:
@@ -2023,6 +2024,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             if "frame" in msg and "end" in msg:
                 progress.report(msg["frame"], msg["end"], f"baking frame {msg['frame']}")
         code = proc.wait()
+        self._bake_proc = None
         self.recorder = CacheRecorder(p, resume=True) if p.exists() else None
         self._resume_recording = self.recorder is not None
         self._invalidate()  # the next step in this process carries on from the baked cache's checkpoint
@@ -2031,12 +2033,27 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None}
         if code == 0 and "done" in last:
             return {"status": "done", **out}
+        if self._bake_cancelled:
+            return {"status": "cancelled", **out}
         if "stopped" in last:
             return {"status": "stopped", "reason": last["stopped"], **out}
         if "error" in last:
             return {"status": "failed", "error": last["error"], **out}
         tail = "".join(err_tail[-20:]).strip()
         return {"status": "crashed", "exit_code": code, "log": tail[-2000:], **out}
+
+    _bake_proc: subprocess.Popen | None = None
+    _bake_cancelled = False
+
+    def cancel_bake(self) -> bool:
+        """Stop a running bake now (safe from any thread). The cache keeps every frame and checkpoint written so
+        far, so baking again carries on from there. False when no bake is running."""
+        proc = self._bake_proc
+        if proc is None or proc.poll() is not None:
+            return False
+        self._bake_cancelled = True
+        proc.kill()
+        return True
 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
