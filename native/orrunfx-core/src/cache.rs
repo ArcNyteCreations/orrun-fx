@@ -483,7 +483,9 @@ impl CacheReader {
                 )));
             }
             total = total.checked_add(p.raw).ok_or_else(|| {
-                PyValueError::new_err(format!("{name} at frame {frame}: the parts' sizes overflow"))
+                PyValueError::new_err(format!(
+                    "{name} at frame {frame}: the parts' sizes overflow"
+                ))
             })?;
         }
         let path = self.path.clone();
@@ -491,7 +493,10 @@ impl CacheReader {
             .detach(|| -> std::io::Result<Vec<u8>> {
                 let mut out: Vec<u8> = Vec::new();
                 out.try_reserve_exact(total).map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::OutOfMemory, "not enough memory for this array")
+                    std::io::Error::new(
+                        std::io::ErrorKind::OutOfMemory,
+                        "not enough memory for this array",
+                    )
                 })?;
                 out.resize(total, 0);
                 let mut slices: Vec<&mut [u8]> = Vec::with_capacity(e.parts.len());
