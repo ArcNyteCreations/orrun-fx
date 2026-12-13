@@ -1327,6 +1327,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
             # coverage noise of translucent and soft-edged splats); it stops at the first splat the
             # cache can't shade (hair, subsurface, Principled), or once less than 1% gets through
             tpk = float(1.0)
+            gb_px = wp.vec3(0.0)  # N10: coverage-weighted position of the peeled splats
+            gb_pw = float(0.0)
             if wp.static(CACHE):
                 pk = peel_splats(mesh, gbvh, o, d, skip, g_pos, g_rt, g_inv_s, g_op, g_surfel)
                 o0 = o
@@ -1346,6 +1348,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                     ap = pk.a[layer]
                     if gb_done == 0:
                         gb_a += g_albedo[gp] * (tpk * ap)
+                        gb_px += xp * (tpk * ap)
+                        gb_pw += tpk * ap
                         if gb_pos == 1 and tpk * (1.0 - ap) < 0.5:
                             gnp = gaussian_normal(xp, g_pos[gp], g_rt[gp], g_inv_s[gp], g_surfel[gp], d)
                             if wp.dot(gnp, d) > 0.0:
@@ -1395,6 +1399,13 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             if wp.static(PASSES):
                                 deposit(c, bounce, PASS_EMIT, mat_lg[lm], pw_d, pw_g, pix, npix, passes, lg)
                 if h.kind == 0:
+                    if wp.static(CACHE):
+                        # N10: the sky seen through the faint edge of translucent splats (coverage under a
+                        # half) keeps the splats' light, so it must move with them: their position, not
+                        # the sky's (the denoiser's history dragged a splat sheet's soft edge 20 px across
+                        # the sky as the camera turned: the hybrid scene's worst frame)
+                        if gb_done == 0 and gb_pw > 0.0:
+                            gb.pos[pix] = gb_px / gb_pw
                     c = wp.cw_mul(beta, env)
                     radiance += c
                     if wp.static(PASSES):
@@ -2449,6 +2460,11 @@ def cache_update_kernel(
             if wp.max(wp.max(thr[0], thr[1]), thr[2]) <= 0.0:
                 break
             nh = h.normal
+            if h.kind == 2:
+                # N10: trace() gives a normal for triangles only; with the zero normal every path that went
+                # on past a splat (young entries, the layer gaps of a splat sphere) found no light at all,
+                # so the light bouncing between overlapping discs was missing (hybrid sphere red -12%)
+                nh = gaussian_normal(xh, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], dd)
             if wp.dot(nh, dd) > 0.0:
                 nh = -nh
             pn = nh
