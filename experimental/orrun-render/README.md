@@ -284,6 +284,10 @@ light that gets through (up to `PEEL_LAYERS` = 8). It stops at the first splat t
 - **CPU, hybrid 96x64:** cached 1-spp FLIP 0.294 -> 0.218 (plain path tracing 0.336). The converged
   cached image doesn't move (bias -8.0% before and after: that is N3c's own bias on this scene, and
   a still camera hands over to full paths anyway).
+- **One pass (follow-up):** the 4090 bench showed peeling costing time (hybrid +cache 53 ms vs
+  75 ms plain, it had been 24 ms) because each layer was a fresh BVH query. `peel_splats` now
+  collects the 8 nearest splats in one traversal (insertion into a fixed vector): CPU hybrid
+  192x128 frame 123 -> 79 ms, same FLIP (0.123).
 - **Surfel cache fix (same phase):** the cache updated a two-sided surfel from its centre, which on
   any convex splat surface sits just under its overlapping neighbours, so they shadowed it (the lit
   top of the hybrid splat sphere read 80% dark: the scene's -8%). Updates now start a tenth of the
