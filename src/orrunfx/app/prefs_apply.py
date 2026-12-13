@@ -95,6 +95,8 @@ class Link:
         self.frame_bytes: dict[int, int] = {}
         self.evicted = 0
         self._tooltip_filter = None
+        # each live window shortcut's QAction, by its keymap row (found once, from the factory keys)
+        self.key_actions = _key_actions(window)
         self.appliers = {
             "interface.scale": self._theme, "theme.preset": self._theme, "theme.colours": self._theme,
             "interface.tooltips": self._tooltips, "interface.mouse_hints": self._mouse_hints,
@@ -112,6 +114,7 @@ class Link:
             "anim.end_frame": self._end_frame, "anim.loop": lambda v: window.loop_btn.setChecked(v),
             "anim.realtime": lambda v: window.realtime_btn.setChecked(v),
             "anim.auto_cook": lambda v: window.autocook_btn.setChecked(v),
+            "keymap.overrides": self._keymap,
             "nav.orbit_speed": self._nav, "nav.pan_speed": self._nav, "nav.zoom_speed": self._nav,
             "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.alt_orbit": self._nav,
             "components.home": lambda v: None,  # before_app: the components are found at start
@@ -238,6 +241,21 @@ class Link:
         HV.SNAP_ANGLE = self.prefs.get("edit.snap_angle")
         HV.SNAP_SCALE = self.prefs.get("edit.snap_scale")
 
+    def _keymap(self, overrides: dict) -> None:
+        """Rebind the window's shortcuts; a set that clashes is refused (the old keys stay) and the window says why."""
+        from PySide6.QtGui import QKeySequence
+
+        from . import keymap as KM
+
+        problems = KM.override_problems(overrides)
+        if problems:
+            self.w.notice(f"Keymap not changed: {problems[0]}", 8000)
+            return
+        for k in KM.KEYMAP:
+            a = self.key_actions.get(KM.row_id(k))
+            if a is not None:
+                a.setShortcut(QKeySequence(overrides.get(KM.row_id(k), k.keys)))
+
     def _nav(self, _v=None) -> None:
         g = self.prefs.get
         self.w.viewport.nav.update(orbit=g("nav.orbit_speed"), pan=g("nav.pan_speed"), zoom=g("nav.zoom_speed"),
@@ -312,6 +330,25 @@ class Link:
         e = self.w.engine
         if (steps, int(mb * 2**20)) != (e.undo_limit, e.undo_memory):
             self.w.send("set_undo_limits", steps=steps, memory_mb=mb)
+
+
+def _key_actions(window) -> dict:
+    """keymap row id -> the QAction that carries that shortcut (matched by action text and factory key)."""
+    from PySide6.QtGui import QKeySequence
+
+    from . import keymap as KM
+
+    by = {}
+    for a in window.actions():
+        for seq in a.shortcuts():
+            by[(a.text(), seq.toString())] = a
+    out = {}
+    for k in KM.KEYMAP:
+        if KM.rebindable(k):
+            a = by.get((k.action, QKeySequence(k.keys).toString()))
+            if a is not None:
+                out[KM.row_id(k)] = a
+    return out
 
 
 def attach(window, prefs: P.Preferences) -> Link:

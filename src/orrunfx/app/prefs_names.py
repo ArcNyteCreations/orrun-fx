@@ -86,6 +86,7 @@ NAMES: dict[str, str] = {
     "setting.anim.loop": "Loop Playback",
     "setting.anim.realtime": "Real-time Playback",
     "setting.anim.auto_cook": "Auto-cook After Edits",
+    "setting.keymap.overrides": "Changed Keys",
     "setting.nav.orbit_speed": "Orbit Speed",
     "setting.nav.pan_speed": "Pan Speed",
     "setting.nav.zoom_speed": "Zoom Speed",
@@ -114,6 +115,7 @@ NAMES: dict[str, str] = {
 }
 
 TIPS: dict[str, str] = {
+    "setting.keymap.overrides": "Your own keys over the Orrun keymap (Blender's keys, Houdini's in the network)",
     "setting.interface.scale": "Scale text, spacing and controls (for high-DPI screens and reading distance)",
     "setting.interface.tooltips": "Show help when the mouse rests over a control",
     "setting.interface.mouse_hints": "Show what each mouse button does in the area under the mouse",

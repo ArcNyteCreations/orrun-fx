@@ -37,6 +37,14 @@ default in a new release reaches everyone who never changed it. Each save keeps 
 
 `tests/app/test_prefs.py` fails when any of the three is missing, so no setting is ever a placeholder.
 
+## Keymap overrides
+
+`keymap.overrides` maps a row of `app/keymap.py` to the user's key: `"window|Save Scene|Ctrl+S": "Ctrl+Alt+S"` (the
+id is context, action and factory key, so rows that share an action, like Redo on Ctrl+Shift+Z and Ctrl+Y, stay
+apart; `""` unbinds). `keymap.override_problems()` refuses a set that makes a clash, and then the old keys stay.
+Live window shortcuts can be rebound today; keys inside one editor (viewport F, node network Tab) are read by that
+editor's own key handler and stay fixed until it reads the map. The editor on the Preferences page builds on this.
+
 ## Crash recovery
 
 Autosave and the recover-after-crash prompt are `app/recovery.py` (one implementation; see its docstring). The
@@ -77,6 +85,7 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Animation | Loop Playback | `anim.loop` | True |  | live |
 | Animation | Real-time Playback | `anim.realtime` | False |  | live |
 | Animation | Auto-cook After Edits | `anim.auto_cook` | True |  | live |
+| Keymap | Changed Keys | `keymap.overrides` | {} |  | live |
 | Navigation | Orbit Speed | `nav.orbit_speed` | 1.0 | 0.1–5 × | live |
 | Navigation | Pan Speed | `nav.pan_speed` | 1.0 | 0.1–5 × | live |
 | Navigation | Zoom Speed | `nav.zoom_speed` | 1.0 | 0.1–5 × | live |
