@@ -135,6 +135,12 @@ jobs:
           fi
           "$VPY" -m pip install -q -e "experimental/orrun-render[dev,bench]"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - name: TEMP S2 same-machine A/B
+        working-directory: experimental/orrun-render
+        shell: bash
+        run: |
+          git fetch -q --depth=50 origin fbfef56cddc6c2ecb59ca86baf2c9a9ead31295f && git worktree add "$GITHUB_WORKSPACE/.pre" fbfef56cddc6c2ecb59ca86baf2c9a9ead31295f
+          "$VPY" tests/gpu_ab.py; exit 1
       - name: Renderer tests on CUDA
         env:
           ORRUNRENDER_GPU: "1"
