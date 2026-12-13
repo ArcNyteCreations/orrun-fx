@@ -24,7 +24,7 @@ PATTERN_COMMANDS = (
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
     "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
     "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
-    "remove_fastener",
+    "remove_fastener", "add_tack", "remove_tack",
 )  # fmt: skip
 
 
@@ -409,6 +409,37 @@ class PatternCommands:
 
         out = self._panel_result(garment, None, self._pattern_edit(garment, f"flip seam {index}", fn))
         out["seams"] = E.seam_report(self._garment(garment))
+        return out
+
+    # -- tacks ---------------------------------------------------------------------------------
+    def add_tack(self, garment: str, a: str, b: str, stiffness: float | None = None) -> dict:
+        """Stitch point ``a`` of the garment to point ``b`` ("panel:edge:k": point k along an outline edge from
+        its start corner, negative from its end): sewing pulls them together and they stay joined (a cuff
+        turned back, a corner caught up). Returns the tacks."""
+        from ..scene.scene import Tack
+
+        def fn(g, *_):
+            if a == b:
+                raise E.EditError("a tack joins two different points")
+            kw = {} if stiffness is None else {"stiffness": float(stiffness)}
+            g.tacks.append(Tack(str(a), str(b), **kw))
+            return []
+
+        out = self._panel_result(garment, None, self._pattern_edit(garment, f"tack {a} to {b}", fn))
+        out["tacks"] = [{"a": t.a, "b": t.b} for t in self._garment(garment).tacks]
+        return out
+
+    def remove_tack(self, garment: str, index: int) -> dict:
+        """Remove tack number ``index`` (as describe_pattern lists them)."""
+
+        def fn(g, *_):
+            if not isinstance(index, int) or not 0 <= index < len(g.tacks):
+                raise E.EditError(f"the garment has {len(g.tacks)} tacks; there is no tack {index!r}")
+            del g.tacks[index]
+            return []
+
+        out = self._panel_result(garment, None, self._pattern_edit(garment, f"remove tack {index}", fn))
+        out["tacks"] = [{"a": t.a, "b": t.b} for t in self._garment(garment).tacks]
         return out
 
     # -- stitches and fasteners ----------------------------------------------------------------

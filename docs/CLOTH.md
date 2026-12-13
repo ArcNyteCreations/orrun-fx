@@ -360,6 +360,14 @@ Fastener tool (B) puts on rivets, grommets, studs and spikes at their real size 
 punches its own hole for lacing; a rivet with `to` joins two layers. Fasteners move with their panel when it is
 flipped, turned, renamed, copied or mirrored, and go with it when it is deleted.
 
+**3D cloth tools.** The shelf's Cloth tab (shown in the Cloth workspace) holds the 3D tools, defined once as data
+in `cloth/tools.py` so the shelf and later the Stage ring read the same list: Simulate, Pin (click the cloth near an
+edge to hold that point; Stiffness 0 is a hard pin), Seam Rip (click a seam to unpick it), Tack (click two points
+near the edges to stitch them together) and Fold Line (click two points on one panel; Fold angle). The active
+tool's own settings show at the top of Properties. Every click is one undo step and says what changed. Pins and
+tacks take outline points today; any point on the cloth, dragging, a pinch brush, fraying and fold lines whose angle
+varies come with the cloth engine's next contract.
+
 **Hero shots.** `export_cache(path, hero=True)` adds, for each garment, what a close-up needs (`cloth/hero.py`):
 a closed thick shell ("hero": the sheet pushed out and in by half its render thickness, rolled half-round hems on
 free edges, a seam ridge where the seam allowance lifts the cloth, pattern UVs in `primvars:st` with one UDIM tile
