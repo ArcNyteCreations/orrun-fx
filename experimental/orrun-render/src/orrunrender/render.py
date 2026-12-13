@@ -31,8 +31,11 @@ import numpy as np
 import warp as wp
 
 from . import hair as hair_mod
+from . import principled as principled_mod
 from . import skin as skin_mod
 from . import spectral as sp
+from .principled import PMat, closures_eval, closures_sample, closures_setup
+from .principled import c4 as rgb4
 from .hair import capsule_hit, capsule_inside, capsule_normal, hair_eval, hair_frame, hair_sample
 from .scene import CUTOFF_SIGMA, Scene
 
@@ -845,7 +848,7 @@ def deposit(c: wp.vec3, bounce: int, src: int, group: int, pix: int, npix: int,
         lg[group * npix + pix] = lg[group * npix + pix] + c
 
 
-def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool):
+def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
     """render_kernel specialised for one scene's features: code for hair, subsurface and render
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
@@ -867,6 +870,9 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool):
         accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
         mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int, dirs: wp.array(dtype=wp.uint32),
         g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3), hair_e: wp.array(dtype=float, ndim=3),
+        mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
+        p_spec: wp.array(dtype=wp.vec3), p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3),
+        p_tab: wp.array(dtype=float),
     ):
         pix = wp.tid()
         px = pix % width
@@ -979,6 +985,82 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool):
                             skip = cur_skip
                             n_prev = wp.vec3(0.0)
                             continue
+                # Principled BSDF v2 (orrunrender.principled): NEE over every closure, then one closure is
+                # sampled; picking the subsurface closure hands over to the random walk below
+                force_sss = int(0)
+                if wp.static(MAT):
+                    pid = int(-1)
+                    sssw = float(0.0)
+                    if h.kind == 1:
+                        pid = mat_pidx[tri_mat[h.prim]]
+                        sssw = mat_sss[tri_mat[h.prim]]
+                    else:
+                        gm = g_mat[h.prim]
+                        if gm >= 0 and g_surfel[h.prim] != 3:
+                            pid = mat_pidx[gm]
+                            sssw = g_sss[h.prim]
+                    if pid >= 0:
+                        pm = pmats[pid]
+                        back = int(0)
+                        if h.kind == 1:
+                            if wp.dot(h.normal, d) > 0.0:
+                                back = 1
+                        cl = closures_setup(pm, rgb4(albedo), rgb4(p_spec[pid]), rgb4(p_coat[pid]), rgb4(p_sheen[pid]), sssw,
+                                            n, -d, back, p_tab)
+                        n_pick = n
+                        if pm.transmission > 0.0:
+                            n_pick = wp.vec3(0.0)
+                        if n_lights > 0:
+                            lpick = pick_light(ul[2], origin, n_pick, light_tri, lt, n_lights, verts, tris,
+                                               tri_area, tri_light_pmf)
+                            li = lpick.tri
+                            a = verts[tris[li, 0]]
+                            b = verts[tris[li, 1]]
+                            c = verts[tris[li, 2]]
+                            r1 = wp.sqrt(ul[0])
+                            r2 = ul[1]
+                            y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
+                            o_l = origin
+                            if h.kind == 1 and wp.dot(y - x, n) < 0.0:
+                                o_l = x - n * RAY_EPS
+                            wi = y - o_l
+                            dist = wp.length(wi)
+                            wi = wi / dist
+                            nl = wp.normalize(wp.cross(b - a, c - a))
+                            cos_l = wp.abs(wp.dot(nl, wi))
+                            if cos_l > 1.0e-8:
+                                ev = closures_eval(cl, wi)
+                                if ev.f[0] + ev.f[1] + ev.f[2] + ev.f[3] > 0.0:
+                                    pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
+                                    tr = transmittance(mesh, gbvh, o_l, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                                                       g_pos, g_rt, g_inv_s, g_op, g_surfel)
+                                    if tr > 0.0:
+                                        w = pdf_l * pdf_l / (pdf_l * pdf_l + ev.pdf * ev.pdf)
+                                        le = mat_emit[tri_mat[li]]
+                                        c = wp.cw_mul(wp.cw_mul(beta, wp.vec3(ev.f[0], ev.f[1], ev.f[2])), le) * (tr * w / pdf_l)
+                                        radiance += c
+                                        if wp.static(PASSES):
+                                            deposit(c, bounce + 1, PASS_EMIT, mat_lg[tri_mat[li]], pix, npix, passes, lg)
+                        bs = closures_sample(cl, ub)
+                        if bs.ok == 0:
+                            break
+                        beta = wp.cw_mul(beta, wp.vec3(bs.w[0], bs.w[1], bs.w[2]))
+                        if bs.sss == 1:
+                            force_sss = 1
+                        else:
+                            pdf_bsdf = bs.pdf
+                            if bounce >= 3:
+                                p = wp.min(wp.max(beta[0], wp.max(beta[1], beta[2])), 0.95)
+                                if wp.randf(rng) >= p:
+                                    break
+                                beta = beta / p
+                            o = origin
+                            if bs.refract == 1 and h.kind == 1:
+                                o = x - n * RAY_EPS
+                            d = bs.wo
+                            skip = cur_skip
+                            n_prev = n_pick
+                            continue
                 # subsurface: walk inside, then leave through a diffuse exit (weight 1; colour comes from the walk)
                 sss_w = float(0.0)
                 rad = wp.vec3(1.0)
@@ -1005,7 +1087,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool):
                     sss_w = 1.0
                 if wp.static(SSS):
                     if sss_w > 0.0:
-                        if ub[2] < sss_w:
+                        if ub[2] < sss_w or force_sss == 1:
                             wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                             if wp.length_sq(wo) == 0.0:
                                 break
@@ -1166,7 +1248,7 @@ def hair_pigment4(lam: wp.vec4, a: float, k: float) -> wp.vec4:
                    a * wp.pow(lam[3] / 560.0, -k))
 
 
-def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool):
+def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool):
     """render_spectral_kernel specialised for one scene's features: code for hair, subsurface and render
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
@@ -1191,6 +1273,9 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool):
         accum: wp.array(dtype=wp.vec3), passes: wp.array(dtype=wp.vec3), lg: wp.array(dtype=wp.vec3),
         mat_lg: wp.array(dtype=int), env_lg: int, use_passes: int, dirs: wp.array(dtype=wp.uint32),
         g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3), hair_e: wp.array(dtype=float, ndim=3),
+        mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
+        p_spec: wp.array(dtype=wp.vec3), p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3),
+        p_tab: wp.array(dtype=float),
     ):
         """Like render_kernel, but every path carries four wavelengths (hero-wavelength sampling) and the
         result is CIE XYZ."""
@@ -1309,6 +1394,83 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool):
                             skip = cur_skip
                             n_prev = wp.vec3(0.0)
                             continue
+                # Principled BSDF v2 (orrunrender.principled): NEE over every closure, then one closure is
+                # sampled; picking the subsurface closure hands over to the random walk below
+                force_sss = int(0)
+                if wp.static(MAT):
+                    pid = int(-1)
+                    sssw = float(0.0)
+                    if h.kind == 1:
+                        pid = mat_pidx[tri_mat[h.prim]]
+                        sssw = mat_sss[tri_mat[h.prim]]
+                    else:
+                        gm = g_mat[h.prim]
+                        if gm >= 0 and g_surfel[h.prim] != 3:
+                            pid = mat_pidx[gm]
+                            sssw = g_sss[h.prim]
+                    if pid >= 0:
+                        pm = pmats[pid]
+                        back = int(0)
+                        if h.kind == 1:
+                            if wp.dot(h.normal, d) > 0.0:
+                                back = 1
+                        cl = closures_setup(pm, albedo, refl4(p_spec[pid], lam), refl4(p_coat[pid], lam), refl4(p_sheen[pid], lam), sssw,
+                                            n, -d, back, p_tab)
+                        n_pick = n
+                        if pm.transmission > 0.0:
+                            n_pick = wp.vec3(0.0)
+                        if n_lights > 0:
+                            lpick = pick_light(ul[2], origin, n_pick, light_tri, lt, n_lights, verts, tris,
+                                               tri_area, tri_light_pmf)
+                            li = lpick.tri
+                            a = verts[tris[li, 0]]
+                            b = verts[tris[li, 1]]
+                            c = verts[tris[li, 2]]
+                            r1 = wp.sqrt(ul[0])
+                            r2 = ul[1]
+                            y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2)
+                            o_l = origin
+                            if h.kind == 1 and wp.dot(y - x, n) < 0.0:
+                                o_l = x - n * RAY_EPS
+                            wi = y - o_l
+                            dist = wp.length(wi)
+                            wi = wi / dist
+                            nl = wp.normalize(wp.cross(b - a, c - a))
+                            cos_l = wp.abs(wp.dot(nl, wi))
+                            if cos_l > 1.0e-8:
+                                ev = closures_eval(cl, wi)
+                                if ev.f[0] + ev.f[1] + ev.f[2] + ev.f[3] > 0.0:
+                                    pdf_l = lpick.pmf / tri_area[li] * dist * dist / cos_l
+                                    tr = transmittance(mesh, gbvh, o_l, wi, dist * (1.0 - 1.0e-4), cur_skip,
+                                                       g_pos, g_rt, g_inv_s, g_op, g_surfel)
+                                    if tr > 0.0:
+                                        w = pdf_l * pdf_l / (pdf_l * pdf_l + ev.pdf * ev.pdf)
+                                        lm = tri_mat[li]
+                                        le = emit4(mat_ekind[lm], mat_ec[lm], mat_ek[lm], mat_et[lm], lam, d65)
+                                        c4 = wp.cw_mul(wp.cw_mul(beta, ev.f), le) * (tr * w / pdf_l)
+                                        radiance += c4
+                                        if wp.static(PASSES):
+                                            deposit(xyz_of(c4, lam, cmf), bounce + 1, PASS_EMIT, mat_lg[lm], pix, npix, passes, lg)
+                        bs = closures_sample(cl, ub)
+                        if bs.ok == 0:
+                            break
+                        beta = wp.cw_mul(beta, bs.w)
+                        if bs.sss == 1:
+                            force_sss = 1
+                        else:
+                            pdf_bsdf = bs.pdf
+                            if bounce >= 3:
+                                p = wp.min(wp.max(wp.max(beta[0], beta[1]), wp.max(beta[2], beta[3])), 0.95)
+                                if wp.randf(rng) >= p:
+                                    break
+                                beta = beta / p
+                            o = origin
+                            if bs.refract == 1 and h.kind == 1:
+                                o = x - n * RAY_EPS
+                            d = bs.wo
+                            skip = cur_skip
+                            n_prev = n_pick
+                            continue
                 # subsurface: walk inside, then leave through a diffuse exit (weight 1; colour comes from the walk)
                 sss_w = float(0.0)
                 rc = wp.vec3(0.0)
@@ -1338,7 +1500,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool):
                     sss_w = 1.0
                 if wp.static(SSS):
                     if sss_w > 0.0:
-                        if ub[2] < sss_w:
+                        if ub[2] < sss_w or force_sss == 1:
                             wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                             if wp.length_sq(wo) == 0.0:
                                 break
@@ -1424,10 +1586,10 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool):
 
 
 @functools.lru_cache(maxsize=None)
-def kernel_for(spectral: bool, hair: bool, sss: bool, passes: bool):
+def kernel_for(spectral: bool, hair: bool, sss: bool, passes: bool, mat: bool = False):
     """The path-tracing kernel for one combination of features (compiled once, then cached)."""
     make = _make_render_spectral_kernel if spectral else _make_render_kernel
-    return make(bool(hair), bool(sss), bool(passes))
+    return make(bool(hair), bool(sss), bool(passes), bool(mat))
 
 
 def _skin_arrays(skins, unit_scale: float) -> tuple[np.ndarray, np.ndarray]:
@@ -1513,9 +1675,30 @@ class Renderer:
         self.mat_sss = wp.array(np.array([m.subsurface for m in ms], dtype=np.float32), dtype=float, device=dev)
         sss_r = np.array([m.subsurface_radius for m in ms], dtype=np.float64)
         self.mat_sss_r = wp.array(sss_r.astype(np.float32), dtype=wp.vec3, device=dev)
-        self.mat_sss_ior = wp.array(np.array([m.subsurface_ior for m in ms], dtype=np.float32), dtype=float, device=dev)
-        self.mat_sss_rough = wp.array(np.array([m.subsurface_roughness for m in ms], dtype=np.float32), dtype=float,
-                                      device=dev)
+        # Principled materials: their subsurface closure enters through the node's specular IOR and roughness
+        sss_ior = np.array([m.subsurface_ior for m in ms], dtype=np.float32)
+        sss_rough = np.array([m.subsurface_roughness for m in ms], dtype=np.float32)
+        pidx = np.full(len(ms), -1, dtype=np.int32)
+        pms: list = []
+        for i, m in enumerate(ms):
+            if m.bsdf is not None:
+                pidx[i] = len(pms)
+                pms.append(m.bsdf)
+                sss_ior[i] = principled_mod.specular_eta(m.bsdf)
+                sss_rough[i] = m.bsdf.roughness ** 2
+        self.mat_sss_ior = wp.array(sss_ior, dtype=float, device=dev)
+        self.mat_sss_rough = wp.array(sss_rough, dtype=float, device=dev)
+        self.n_principled = len(pms)
+        self.mat_pidx = wp.array(pidx, dtype=int, device=dev)
+        self.pmats = wp.array([principled_mod.pmat(b) for b in pms] or [principled_mod.pmat(None)],
+                              dtype=principled_mod.PMat, device=dev)
+        tints = [np.array([getattr(b, k) for b in pms] or [(1.0, 1.0, 1.0)], dtype=np.float64)
+                 for k in ("specular_tint", "coat_tint", "sheen_tint")]
+        if self.spectral:  # the spectral kernel takes reflectance spectra (sigmoid coefficients)
+            tints = [sp.uplift(t) for t in tints]
+        self.p_spec, self.p_coat, self.p_sheen = (wp.array(t.astype(np.float32), dtype=wp.vec3, device=dev)
+                                                  for t in tints)
+        self.p_tab = wp.array(principled_mod.tables(), dtype=float, device=dev)
         us = float(getattr(scene, "unit_scale", 1.0))
         ska, skb = _skin_arrays([m.skin for m in ms], us)
         self.mat_ska = wp.array(ska, dtype=wp.vec4, device=dev)
@@ -1547,7 +1730,7 @@ class Renderer:
             inv_s = 1.0 / np.where(g.scales > 0, g.scales, 1.0)
             inv_s[surfel == 1, 2] = 0.0
             # surfels with subsurface form a closed, outward-facing shell (the skin): mark them one-sided
-            surfel[(surfel == 1) & (g.subsurface > 0)] = 2
+            surfel[(surfel == 1) & ((g.subsurface > 0) | (g.shell > 0))] = 2
             hr = g.is_hair
             surfel[hr] = 3  # capsules: inv_s carries (half length, radius, radius)
             inv_s[hr] = g.scales[hr]
@@ -1576,6 +1759,10 @@ class Renderer:
             hq[hr, :2] = hair_mod.pigments(rows)
             hq[hr, 2] = rows[:, 4]
         self.n_hair = int(surfel.__eq__(3).sum())
+        gm = np.full(max(n_g, 1), -1, dtype=np.int32)
+        if g is not None and len(g):
+            gm[:n_g] = g.material
+        self.g_mat = wp.array(gm, dtype=int, device=dev)
         self.g_hair = wp.array(hp.astype(np.float32), dtype=wp.vec4, device=dev)
         self.g_hair2 = wp.array(hq.astype(np.float32), dtype=wp.vec3, device=dev)
         self.hair_e = wp.array(hair_mod.energy_table(), dtype=float, device=dev)
@@ -1618,7 +1805,8 @@ class Renderer:
         # features this scene uses: the kernel is compiled without the others (see _make_render_kernel)
         self.has_sss = bool((self.mat_sss.numpy() > 0).any() or (skb[:, 2] > 0).any() or (g_sss > 0).any()
                             or (gskb[:, 2] > 0).any())
-        self.kernel = kernel_for(self.spectral, self.n_hair > 0, self.has_sss, bool(self.use_passes))
+        self.kernel = kernel_for(self.spectral, self.n_hair > 0, self.has_sss, bool(self.use_passes),
+                                 self.n_principled > 0)
         self.samples = 0
         self.seconds = 0.0
 
@@ -1673,7 +1861,8 @@ class Renderer:
             cam_args = [wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), tan_half, self.width,
                         self.height, int(self.scene.max_bounces), self.samples + done, n, int(seed), self.accum,
                         self.passes, self.lg, self.mat_lg, self.env_lg, self.use_passes, self.sobol_dirs,
-                        self.g_hair, self.g_hair2, self.hair_e]
+                        self.g_hair, self.g_hair2, self.hair_e, self.mat_pidx, self.g_mat, self.pmats, self.p_spec,
+                        self.p_coat, self.p_sheen, self.p_tab]
             if self.spectral:
                 wp.launch(self.kernel, dim=self.width * self.height, device=self.device, inputs=[
                     self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,

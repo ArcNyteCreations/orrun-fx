@@ -20,6 +20,7 @@ import math
 
 import numpy as np
 
+from ..principled import Principled
 from ..scene import Camera, Gaussians, Scene, box, quad, quat_from_axis_angle, uv_sphere
 
 
@@ -99,6 +100,15 @@ def _quat_z_to(v) -> np.ndarray:
     return quat_from_axis_angle(axis, math.acos(c))
 
 
+PRINCIPLED_FURNACE = {
+    "metal": Principled(metallic=1.0, roughness=0.6),
+    "glass": Principled(transmission_weight=1.0, roughness=0.4),
+    "plastic": Principled(roughness=0.4),
+    "coat": Principled(roughness=0.5, coat_weight=1.0, coat_roughness=0.2),
+    "sheen": Principled(roughness=0.7, sheen_weight=1.0, sheen_roughness=0.5),
+}
+
+
 def furnace(kind: str = "mesh", albedo: float = 0.8, width: int = 64, height: int = 64) -> Scene:
     s = Scene(camera=Camera(position=(0, -3, 0), target=(0, 0, 0), fov_deg=40, width=width, height=height),
               environment=(1.0, 1.0, 1.0), max_bounces=32)
@@ -118,6 +128,10 @@ def furnace(kind: str = "mesh", albedo: float = 0.8, width: int = 64, height: in
             t = np.linspace(-0.9, 0.9, 9)[:, None]
             strands.append(c + t * a)
         s.add_gaussians(strand_capsules(strands, 0.04, melanin=0.0 if albedo >= 1.0 else 0.5))
+    elif kind in PRINCIPLED_FURNACE:
+        # Principled BSDF (orrunrender.principled) on a white sphere: energy-conserving lobes give back the sky
+        m = s.add_material((albedo,) * 3, bsdf=PRINCIPLED_FURNACE[kind])
+        s.add_mesh("sphere", *uv_sphere((0, 0, 0), 0.8, 48, 96), m)
     elif kind == "gaussian":
         # one opaque round 3D Gaussian: every ray that stops on it sees a convex shape lit by a white sky
         s.add_gaussians(Gaussians([[0, 0, 0]], [[0.3, 0.3, 0.3]], [[1, 0, 0, 0]], [1.0], [[albedo] * 3]))
@@ -346,7 +360,31 @@ def skin(width: int = 128, height: int = 128, kind: str = "mesh", max_bounces: i
     return s
 
 
-SCENES = {"cornell": cornell, "furnace": furnace, "hybrid": hybrid, "chart": chart, "skin": skin, "groom": groom}
+def materials(width: int = 192, height: int = 128, max_bounces: int = 8) -> Scene:
+    """Principled BSDF gate: five balls (gold metal, rough glass, coated red plastic, blue fabric with sheen,
+    tinted rough metal) on a grey floor under one area light and a dim sky."""
+    s = Scene(camera=Camera(position=(0, -6.5, 1.6), target=(0, 0, 0.55), width=width, height=height, fov_deg=55),
+              environment=(0.15, 0.16, 0.2), max_bounces=max_bounces)
+    s.materials = []
+    floor = s.add_material((0.45, 0.45, 0.45))
+    lamp = s.add_material((0.0, 0.0, 0.0), emission=(10.0, 10.0, 10.0))
+    s.add_mesh("floor", np.array([[-6, -6, 0], [6, -6, 0], [6, 6, 0], [-6, 6, 0]], float),
+               np.array([[0, 1, 2], [0, 2, 3]]), floor)
+    s.add_mesh("lamp", np.array([[-1.2, -1.5, 4], [1.2, -1.5, 4], [1.2, 0.9, 4], [-1.2, 0.9, 4]], float),
+               np.array([[0, 2, 1], [0, 3, 2]]), lamp)
+    balls = [((1.0, 0.77, 0.34), Principled(metallic=1.0, roughness=0.25)),
+             ((1.0, 1.0, 1.0), Principled(transmission_weight=1.0, roughness=0.15)),
+             ((0.6, 0.08, 0.07), Principled(roughness=0.45, coat_weight=1.0, coat_roughness=0.05)),
+             ((0.12, 0.2, 0.5), Principled(roughness=0.8, sheen_weight=1.0, sheen_roughness=0.4)),
+             ((0.55, 0.57, 0.6), Principled(metallic=1.0, roughness=0.55, specular_tint=(0.9, 0.7, 0.5)))]
+    for k, (col, b) in enumerate(balls):
+        m = s.add_material(col, bsdf=b, name=f"ball{k}")
+        s.add_mesh(f"ball{k}", *uv_sphere((-2.6 + 1.3 * k, 0, 0.55), 0.55, 32, 64), m)
+    return s
+
+
+SCENES = {"cornell": cornell, "furnace": furnace, "hybrid": hybrid, "chart": chart, "skin": skin, "groom": groom,
+          "materials": materials}
 # town (N2b) is registered after its definition below
 
 

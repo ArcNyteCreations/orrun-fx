@@ -164,6 +164,29 @@ Gates: a white furnace of 24 crossing fibres comes back within 0.5% (`tests/test
 `furnace_hair_1.0`); bench scene `groom` (20,000 curly strands, 160,000 capsules on a head) against
 Cycles' Principled Hair (Huang) on the same curves.
 
+## What the materials phase adds: the Principled BSDF and the shared look
+
+- **Principled BSDF v2** (`orrunrender.principled`), ported from Cycles so a material looks the same in both:
+  sheen (Zeltner 2022 microfibre), coat, F82-tint metal, rough glass, the dielectric specular layer,
+  subsurface (handed to our random walk) and Lambert diffuse, each GGX lobe with Cycles' multiple-scattering
+  energy compensation. Cycles' own albedo tables are converted by `scripts/principled_tables.py`. Works in
+  the RGB and the spectral kernel; on meshes (`Material.bsdf`) and on surfels (`Gaussians.material`, with the
+  splat's colour as base colour).
+- **One change from Cycles:** Cycles' rough-glass evaluation counts refraction pairs that no microfacet can
+  produce (its own TODO), so light sampling through rough glass sees up to 40% more than BSDF sampling
+  carries. Ours checks the pair, and evaluation matches sampling within 3% (`tests/test_principled.py`).
+- **Gates:** white furnace for metal, glass, plastic, coat and sheen in the full renderer within 0.2%; the
+  `materials` bench scene against Cycles. On CPU each ball is within 0.4% of Cycles, and the whole image
+  within 0.05%. The Cycles reference now turns Filter Glossy off: Blender's default of 1.0 blurs glossy
+  lobes after a diffuse bounce, which is a bias.
+- **Shared look** (`orrunrender.look`): `material_from_look` / `apply_look` read `orrunfx.look` materials
+  (objects or their dicts, so nothing imports the app). This covers ACEScg to Rec.709, Radius x Scale, and
+  emission x strength. `read_cloth_surfels` reads the cloth writer's USD surfels (`orrun:material` fabric
+  names become Principled materials, and `orrun:shell` marks one-sided shell surfels). Lamps and
+  gradient/HDRI worlds are not mapped yet; `apply_look` lists them.
+- **Kernels per scene:** the path tracer is compiled per feature set (hair, subsurface, light passes,
+  Principled), so a scene pays only for what it uses.
+
 ## Compositing in Blender: multilayer EXR with Blender's passes
 
 `orrunrender <scene> --passes --out shot` (or `orrunrender.aov.render_layers` + `write_blender_exr`) writes
