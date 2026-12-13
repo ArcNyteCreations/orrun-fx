@@ -99,7 +99,10 @@ def test_renders_cloth_in_fabric_colours_from_both_sides(gl_app, shading):
     e = Engine()
     e.new_scene("cloth_gate")
     e.set_panel("tunic", "front", material="denim")
+    e.set_seam_stitch("tunic", 0, style="leather_cord")  # stitches and fasteners draw in every pass too
+    e.add_fastener("tunic", "front", [0.3, 0.3], kind="stud")
     cloth = CLV.gather(e)
+    assert cloth["tunic"]["stitches"] and cloth["tunic"]["fasteners"]
     vp = GLViewport()
     vp.resize(400, 300)
     vp.show()
