@@ -157,7 +157,9 @@ spilled to disk (docs/GRAPH_EVALUATOR.md "Bigger than RAM"), and keeps its level
 
 1. Bounds of the finite points, span by span on the row pool.
 2. A histogram of the top 21 Morton bits (2^21 octree cells); runs of cells in Z-order become buckets of about
-   8M points (`ORRUNFX_STREAM_BUCKET_ROWS`). A bucket is a compact region.
+   8M points (`ORRUNFX_STREAM_BUCKET_ROWS`). A bucket is a compact region. A bucket over twice that (points
+   crowded into one cell, e.g. a dense site far from a stray point) is grouped again inside its own bounds, up
+   to 3 times (63 bits); identical points are cut by index.
 3. A counting sort of the point indices by bucket (a spilled int64 array; indices rise inside a bucket, so the
    next step reads the source front to back).
 4. One `PointLOD.build` per bucket, a few at once (`ORRUNFX_STREAM_WORKERS`, default up to 4, fewer when free
@@ -181,8 +183,12 @@ live in `<spill folder>/lod/lod-<pid>-...`, are removed when the LOD is freed, a
 
 **The viewport.** A displayed point cloud over 2M points is no longer drawn as its first 2M points:
 `geo_overlay.build` starts `stream.view(P)` in the background (once per cooked array; copy-on-write means a
-cooked array never changes), and both viewports call `stream_overlay()` each paint, which picks at most
-200,000 points or LOD nodes for the camera (nearest chunks finest) and repaints when the build is done.
+cooked array never changes; one build at a time, and builds of clouds no longer shown are cancelled). Both
+viewports call `stream_overlay()` each paint for the display and template clouds: it picks at most 200,000
+points or LOD nodes for the camera (nearest chunks finest), gathered on a worker thread while the last points
+stay drawn, and repaints on a timer until they land. Frame All uses the exact box. If a build fails (full
+disk), the cloud falls back to its first 2M points with a warning in the log. Object clouds (a 3-vector
+`scale`, drawn as boxes) and meshes are not streamed yet.
 
 Measured (4-CPU cloud container, uniform points, spill forced): 20M points 6.9 s streamed vs 9.9 s for the in-RAM
 `PointLOD.build`; 50M points 18.3 s with peak extra RAM 3.6 GB (four 8M buckets in flight) for a 1.2 GB
