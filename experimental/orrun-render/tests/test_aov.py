@@ -54,8 +54,62 @@ def test_light_passes_match_renderer_split(device):
     r = Renderer(s, device=device, passes=True)
     r.render(16)
     lp = r.light_passes()
-    assert lp["indirect"].max() == 0
-    assert lp["direct"].max() > 0
+    assert all(lp[k].max() == 0 for k in ("diff_indirect", "gloss_indirect", "trans_indirect"))
+    assert lp["diff_direct"].max() > 0
+
+
+BALL_ROWS = slice(11, 22)  # S.materials(48, 32): the balls' middle rows
+
+
+def ball_cols(k, w=48):
+    x0 = int(round((k - 2) * 1.3 / 6.5 / (2 * np.tan(np.radians(27.5))) * w + w / 2))
+    return slice(x0 - w // 24, x0 + w // 24)
+
+
+@pytest.mark.parametrize("spectral", [False, True])
+def test_glossy_and_transmission_passes(device, spectral):
+    """Every light pass times its colour pass, plus Emit and Env, is the beauty image; metal is glossy only,
+    glass is glossy reflection + transmission, the plain floor is diffuse only."""
+    L = render_layers(S.materials(48, 32, max_bounces=4), 16, device=device, spectral=spectral)
+    c = L["Combined"][..., :3]
+    rec = sum(L[f"{k}Col"] * (L[f"{k}Dir"] + L[f"{k}Ind"]) for k in ("Diff", "Gloss", "Trans")) + L["Emit"] + L["Env"]
+    assert np.allclose(rec, c, atol=1e-5)
+    mean = lambda name, k: L[name][BALL_ROWS, ball_cols(k)].mean()  # noqa: E731
+    assert mean("GlossCol", 0) > 0.3 and mean("GlossDir", 0) > 0.1 and mean("TransCol", 0) == 0  # gold metal
+    assert mean("TransCol", 1) > 0.4 and mean("TransInd", 1) > 0.05 and mean("GlossCol", 1) > 0  # glass
+    for k in (0, 2, 3, 4):
+        assert L["TransDir"][BALL_ROWS, ball_cols(k)].max() == 0 and L["TransInd"][BALL_ROWS, ball_cols(k)].max() == 0
+    floor = (slice(-4, None), slice(None))
+    assert L["GlossCol"][floor].max() == 0 and L["TransCol"][floor].max() == 0 and L["DiffCol"][floor].min() > 0.4
+
+
+def test_hair_is_glossy(device):
+    """Principled Hair is a glossy closure in Cycles: its light and colour go to the Gloss passes."""
+    s = S.groom(24, 24, strands=1500, max_bounces=2)
+    L = render_layers(s, 4, device=device)
+    assert L["GlossCol"].max() > 0.2 and L["GlossDir"].max() > 0
+    assert L["TransCol"].max() == 0
+
+
+@pytest.mark.cycles
+def test_passes_agree_with_cycles():
+    """Each ball's colour passes within 1% of Cycles' and each light pass x colour within 4% (Filter
+    Glossy off; 512 samples, the rest is noise, mostly caustics through the glass ball)."""
+    pytest.importorskip("bpy")
+    pytest.importorskip("OpenEXR")
+    from orrunrender.bench import cycles
+
+    s = S.materials(96, 64)
+    ref = cycles.render_passes(s, spp=512, device="CPU", seed=1)
+    L = render_layers(s, 512, device="cpu", seed=1)
+    rows = slice(22, 44)
+    for k in range(5):
+        cols = ball_cols(k, 96)
+        for kind in ("Diff", "Gloss", "Trans"):
+            a, b = L[f"{kind}Col"][rows, cols].mean((0, 1)), ref[f"{kind}Col"][rows, cols].mean((0, 1))
+            np.testing.assert_allclose(a, b, rtol=0.01, atol=1e-3, err_msg=f"ball {k} {kind}Col")
+            light = lambda P: (P[f"{kind}Col"] * (P[f"{kind}Dir"] + P[f"{kind}Ind"]))[rows, cols].mean((0, 1))  # noqa: E731
+            np.testing.assert_allclose(light(L), light(ref), rtol=0.04, atol=2e-3, err_msg=f"ball {k} {kind} light")
 
 
 def plane_scene(w=16, h=12):
