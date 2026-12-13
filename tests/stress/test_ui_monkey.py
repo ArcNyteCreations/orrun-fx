@@ -77,7 +77,9 @@ def settle(app, w, timeout=600):
     end = time.time() + timeout
     while w.busy or w.pending:
         if time.time() >= end:
-            pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered")
+            activity = [w.log.item(i).text() for i in range(max(0, w.log.count() - 15), w.log.count())]
+            pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered; "
+                        f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
         app.processEvents()
         time.sleep(0.01)
     pump(app)
@@ -878,7 +880,10 @@ def run_monkey(app, w, errors, seed, steps):
         if errors.items:
             break
     w.stop()
-    settle(app, w)
+    try:
+        settle(app, w)
+    except pytest.fail.Exception as e:  # name the seed and the last steps, so a hang can be replayed
+        pytest.fail(f"seed {seed}, after {' → '.join(log[-20:])}: {e}")
     trail = " → ".join(log[-12:])
     assert not errors.items, f"seed {seed}: exception after {trail}\n\n" + "\n".join(errors.items)
     # worker failures from commands the engine refused are fine (they are messages to the user);
