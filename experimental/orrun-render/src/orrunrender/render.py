@@ -64,7 +64,7 @@ class SplatTree:
     tlas: wp.uint64
     blas: wp.array(dtype=wp.uint64)  # per chunk: its BVH id
     base: wp.array(dtype=int)  # per chunk: its first row
-    n: int  # chunks; with one, the top level is skipped
+    n: int  # chunks
 
 
 @wp.func
@@ -119,6 +119,40 @@ def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: 
     rt = g_rt[skip_g]
     s = g_inv_s[skip_g]
     return capsule_inside(x, g_pos[skip_g], wp.vec3(rt[0, 0], rt[0, 1], rt[0, 2]), s[0], s[1])
+
+
+vec8f = wp.types.vector(length=8, dtype=float)
+vec8i = wp.types.vector(length=8, dtype=int)
+
+
+@wp.struct
+class ChunkBatch:
+    c: vec8i  # chunk ids, ascending
+    n: int
+
+
+@wp.func
+def chunks_after(gbvh: SplatTree, o: wp.vec3, d: wp.vec3, lim: float, done: int) -> ChunkBatch:
+    """The (up to) 8 smallest chunk ids above ``done`` whose box the ray meets before ``lim``. The callers walk
+    the chunks in such batches instead of querying a chunk's BVH inside the top-level query: a BVH query nested
+    in another one crashed on CUDA (illegal address, Warp 1.20) though it ran on CPU."""
+    b = ChunkBatch()
+    b.c = vec8i(2147483647)
+    b.n = 0
+    cq = wp.bvh_query_ray(gbvh.tlas, o, d)
+    c = int(0)
+    while wp.bvh_query_next(cq, c, lim):
+        if c > done and c < b.c[7]:
+            k = int(7)  # insert, keeping c ascending, the largest falls off
+            for _s in range(7):
+                if k > 0:
+                    if b.c[k - 1] > c:
+                        b.c[k] = b.c[k - 1]
+                        k -= 1
+            b.c[k] = c
+            if b.n < 8:
+                b.n += 1
+    return b
 
 
 @wp.func
@@ -179,18 +213,21 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
     t_min = RAY_EPS
     if leaving == 1:
         t_min = 0.0
-    if gbvh.n == 1:  # one chunk: no top level
-        h = trace_chunk(h, gbvh.blas[0], gbvh.base[0], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
-    else:
-        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-        c = int(0)
-        while wp.bvh_query_next(cq, c, h.t * TIE_SLACK):
-            h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, h.t * TIE_SLACK, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return h
 
 
-vec8f = wp.types.vector(length=8, dtype=float)
-vec8i = wp.types.vector(length=8, dtype=int)
 
 
 @wp.struct
@@ -252,13 +289,18 @@ def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g
     q = wp.mesh_query_ray(mesh, o, d, tmax)
     if q.result:
         tmax = q.t
-    if gbvh.n == 1:  # one chunk: no top level
-        pk = peel_splats_chunk(pk, gbvh.blas[0], gbvh.base[0], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
-    else:
-        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-        c = int(0)
-        while wp.bvh_query_next(cq, c, tmax):
-            pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, tmax, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return pk
 
 
@@ -290,13 +332,18 @@ def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist
     if q.result:
         return 0.0
     tr = float(1.0)
-    if gbvh.n == 1:  # one chunk: no top level
-        tr = transmittance_chunk(tr, gbvh.blas[0], gbvh.base[0], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
-    else:
-        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-        c = int(0)
-        while wp.bvh_query_next(cq, c, dist):
-            tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, dist, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return tr
 
 
