@@ -20,6 +20,7 @@ mod cache;
 mod chunks;
 mod concat;
 mod lodsel;
+mod splatlod;
 mod splats;
 
 /// Below this many points a parallel loop costs more than it saves.
@@ -355,6 +356,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lodsel::lod_select, m)?)?;
     m.add_function(wrap_pyfunction!(lodsel::mesh_levels, m)?)?;
     m.add_function(wrap_pyfunction!(lodsel::unique_pairs, m)?)?;
+    m.add_function(wrap_pyfunction!(splatlod::splat_levels, m)?)?;
     m.add_function(wrap_pyfunction!(splats::pack_splats, m)?)?;
     m.add_function(wrap_pyfunction!(splats::unpack_splats, m)?)?;
     m.add_function(wrap_pyfunction!(splats::quantize_chunks, m)?)?;

@@ -63,6 +63,7 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `lod_select` (one camera, budget 200k; 10B-element tables) | `PointLOD.select`, `MeshLOD.select` | points (152,588 chunks) 6 vs 380 ms; meshes (610,352 chunks) 14 vs 3,020 ms |
 | `mesh_levels` (2M triangles, one bucket) | `meshstream.bucket_levels` vertex clustering | 0.28 vs 2.7 s (whole bucket 1.2 vs 3.4 s) |
 | `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
+| `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD, `stream.build_splats`) | 0.17 vs 2.8 s |
 
 Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
 owners (sum) or shuffled owners (min).
@@ -264,8 +265,27 @@ albedo), `L{l}.material.i32`, `L{l}.shell.u8`; each is in meta `attrs` with its 
 `stream.open_splats(folder)` maps one (`.surface`, `.hair`: PointLODs whose level `attrs` are those files;
 `SplatStream.gather(selection)` gives `SplatLOD.gather`'s dict); `stream.make_splats(...)` goes through the LOD
 cache. A set that fits one bucket gives `SplatLOD`'s nodes and attributes exactly (tests/core/test_splatstream.py).
-Measured (4 CPUs): 2M splats 7.9 s, 10M 22 s with 4.4 GB peak extra RAM (constant in n: ~900 B per splat of a
-bucket, four buckets in flight at most, fewer when RAM is short).
+Measured (4 CPUs, random splats): 10M splats 5.9 s with 1.7 GB peak extra RAM using the compiled
+`splat_levels` (numpy twin: 21 s, 4.2 GB). RAM is constant in n: ~300 B per splat of a bucket (900 B with the
+twin), four buckets in flight at most, fewer when RAM is short.
+
+### Splat levels
+
+`lod.splat_levels` runs in the compiled core (`splatlod.rs`) when every float input is float32 or float16 (what
+`SplatLOD` and the stream pass; float64 inputs take the numpy twin). It reads the splats once, through the LOD
+order, for the finest coarse level; each coarser level is a union of finer nodes (Morton prefixes), so its
+weight, centre, albedo and covariance come from its children (parallel-axis rule: C = sum W_c (C_c + d_c
+d_c^T) / W with d_c the child's centre minus the node's). A level that is not such a union reads the leaves.
+Coverage opacity and the majority material/shell depend on the node's own area and weights, so they read three
+slim per-leaf arrays (a x area, material, shell: 24 B a splat) once per level. Nodes run in parallel with the
+GIL released; nothing is (n, 3, 3).
+
+It is not bit for bit the twin: sums run in another order and the 3x3 eigen solve is Jacobi, not LAPACK. The
+tolerance (tests/core/test_native_splatlod.py): centre and albedo within 1e-6 relative, opacity within 1e-6,
+scales within 1e-5 of the node's largest, the Gaussian (R diag(s^2) R^T) within 1e-5 of the largest variance
+(axes may differ in sign, or anywhere in a plane of equal scales: the same Gaussian), material and shell
+exact (ties go to the smaller value in both). On random sets the float32 outputs came out equal to the twin's
+except the axes' last bits.
 
 ### Select at 10 billion
 

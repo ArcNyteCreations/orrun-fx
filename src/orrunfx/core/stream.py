@@ -907,7 +907,9 @@ SPLAT_KIND = "splats"
 SPLAT_FILES = {"center": "f32", "scale": "f32", "rot": "f32", "opacity": "f32", "Cd": "f16", "material": "i32",
                "shell": "u8"}
 HAIR_FOLDER = "hair"
-SPLAT_BYTES_PER_ROW = 900  # measured peak RAM of one splat bucket per splat (float64 covariances, majority)
+# measured peak RAM of one splat bucket per splat: numpy levels (float64 covariances, majority) / compiled levels
+SPLAT_BYTES_PER_ROW = 900
+SPLAT_BYTES_PER_ROW_NATIVE = 300
 
 
 class SplatStream:
@@ -1046,7 +1048,7 @@ def _fill_splats(w: _Writer, src: dict, points, ids, grp, chunk: int, progress, 
 
     todo = [j for j in range(nb) if starts[j + 1] > starts[j]]
     biggest = int(np.diff(starts).max()) if nb else 1
-    nw = _workers(biggest, SPLAT_BYTES_PER_ROW)
+    nw = _workers(biggest, SPLAT_BYTES_PER_ROW_NATIVE if native.has("splat_levels") else SPLAT_BYTES_PER_ROW)
     with ThreadPoolExecutor(max_workers=nw) as pool:
         futs = {}
         try:
