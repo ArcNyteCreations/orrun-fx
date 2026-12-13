@@ -63,6 +63,34 @@ class MeshColliders:
 
 
 @dataclass
+class FieldColliders:
+    """Solid parts given as signed distance fields (docs/FIELD_MODELING.md, FS4): no mesh in between.
+
+    Each collider is a sparse NanoVDB volume (``wp.Volume``) of the part's signed distance in its own frame
+    (metres, negative inside), held only in a narrow band round the surface and through the inside; far
+    outside, every lookup reads ``band`` (clear). ``transform`` places the own frame in the world, ``velocity``
+    is the frame's (linear at its origin, angular), so a consumer turns a point into the own frame, samples
+    distance and gradient with ``coupling.field_sdf.field_query`` and pushes out along the normal.
+    ``version`` goes up whenever a part's shape changes (damage, melting): the volumes are refilled in place,
+    so consumers need do nothing. Immovable: nothing pushes these parts back (one way). ``temperature`` [K]
+    per part is a mould's: liquid touching it gives off heat by contact (0 = no heat exchange).
+    """
+
+    count: int
+    volumes: wp.array  # wp.uint64, one wp.Volume id per part
+    transform: wp.array  # wp.transform, own frame -> world
+    velocity: wp.array  # wp.spatial_vector, world frame
+    lower: wp.array  # wp.vec3, own-frame box of the stored band (outside it a part is never touched)
+    upper: wp.array  # wp.vec3
+    band: wp.array  # float, the distance read outside the stored band
+    temperature: wp.array  # float [K], 0 = no heat exchange
+    thickness: float = 0.0  # contact skin [m] added round every part
+    friction: float = 0.5
+    version: int = 0
+    keep: list | None = None  # the wp.Volume objects (their ids are only valid while these live)
+
+
+@dataclass
 class ForceBatch:
     """World-frame forces and torques about each body's centre of mass.
 
@@ -83,7 +111,7 @@ class ColliderProvider(Protocol):
 
 @runtime_checkable
 class ColliderConsumer(Protocol):
-    def set_colliders(self, source: str, colliders: BoxColliders) -> None: ...
+    def set_colliders(self, source: str, colliders: BoxColliders | MeshColliders | FieldColliders) -> None: ...
 
 
 @runtime_checkable

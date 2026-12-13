@@ -618,11 +618,15 @@ class MainWindow(QMainWindow):
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
+        self.act_field_collider = A("Use Field As Collider", self.field_to_collider, None, "mod_physics",
+                                    tip="Liquid, smoke and cloth collide with the selected field node's shape "
+                                        "directly (no mesh), and see its damage and melting as the shot plays")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
-                                               self.act_field_physical, self.act_field_hardware])
+                                               self.act_field_physical, self.act_field_hardware,
+                                               self.act_field_collider])
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
                                 tip="Save the viewport as it looks now as a PNG")
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
@@ -3605,6 +3609,18 @@ class MainWindow(QMainWindow):
             name, k = f"{node}_hw{k}", k + 1
         self.send("field_to_hardware", node=node, name=name)
 
+    def field_to_collider(self) -> None:
+        """Simulate > Use Field As Collider, on the selected field node (FS4)."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (liquid, smoke and cloth will collide with it)")
+            return
+        name, k = f"{node}_collider", 2
+        while name in self.engine.scene.object_names() or name in g["nodes"]:
+            name, k = f"{node}_collider{k}", k + 1
+        self.send("field_collider", node=node, name=name)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         if name == "bake":
@@ -3621,13 +3637,13 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical", "field_to_hardware") or name in PATTERN_COMMANDS or name in RIG_EDITS:
+                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS:
             self._refresh_scene()
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
                     "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
-                    "field_to_hardware") or name in PATTERN_COMMANDS:
+                    "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo"):
@@ -3652,6 +3668,9 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made hardware {result['name']} ({result['material']}, {result['triangles']:,} triangles)"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "field_collider" and isinstance(result, dict) and result.get("name"):
+            self._scene_changed(self.slider.value())
+            self.notice(f"{result['node']} is now a collider ({result['name']}) for liquid, smoke and cloth", 8000)
         if name == "import_character":
             self.character_info[result["name"]] = result
             self._refresh_scene()

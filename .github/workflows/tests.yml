@@ -79,9 +79,9 @@ jobs:
           # nightly run all of them. A skipped required job counts as passed. Shared test setup runs them all.
           shared='^pyproject\.toml$|^\.github/workflows/tests\.yml$|^tests/conftest\.py$|^tests/orrunfx_testing\.py$|^src/orrunfx/__init__\.py$'
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
-          want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth)/' audio
-          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent)/|zozo|^packages/splatchar/src/splatchar/rig/' zozo
-          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core)/|blender' blender
+          want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields)/' audio
+          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|zozo|^packages/splatchar/src/splatchar/rig/' zozo
+          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core|coupling)/|blender' blender
           grep -E '^(audio|zozo|blender)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@v4
       - name: Test impact map from main
