@@ -252,10 +252,35 @@ class Modal:
     path: list = field(default_factory=list)  # knife: [(name, t, world point)] clicked so far
     steps: int = 8  # spin
     spin_axis: np.ndarray | None = None
+    face: str | None = None  # the field knife: the flat face it cuts (points land on its plane)
+    plane: tuple | None = None  # (point, normal) of that face
 
 
 EDIT_NOTE = ("Edit mode · 1 2 3 4 vertex edge face part · G R S move rotate scale · E I Ctrl+B Ctrl+R extrude inset "
              "bevel loop cut · K knife · M merge · Ctrl+E edge · O proportional · Tab: Object mode")
+
+
+EDGE_RAIL_GAP = 3.0  # px each side of a selected edge to its thin orange rails (the edge itself stays visible)
+
+
+def _offset_line(xy: np.ndarray, d: float, closed: bool) -> list[QPointF]:
+    """A screen polyline moved ``d`` pixels sideways (mitred at the bends, capped at 3x so spikes stay short)."""
+    q = np.asarray(xy, float)
+    n = len(q)
+    if n < 2:
+        return [QPointF(float(a), float(b)) for a, b in q]
+    seg = (np.roll(q, -1, 0) - q) if closed else np.diff(q, axis=0)
+    nrm = np.stack([-seg[:, 1], seg[:, 0]], 1) / np.maximum(np.hypot(seg[:, 0], seg[:, 1]), 1e-9)[:, None]
+    out = []
+    for i in range(n):
+        a = nrm[i - 1] if (closed or i > 0) else nrm[0]
+        b = nrm[i] if (closed or i < len(nrm)) else nrm[-1]
+        m = a + b
+        m = m / max(float(np.hypot(*m)), 1e-9)
+        k = min(3.0, 1.0 / max(float(m @ b), 1e-3))
+        x, y = q[i] + d * k * m
+        out.append(QPointF(float(x), float(y)))
+    return out
 
 
 class EditMode(QObject):
@@ -752,7 +777,8 @@ class EditMode(QObject):
         self._repaint()
 
     def start_knife(self) -> None:
-        """K: click corners and edges to draw a cut across faces; Return cuts, Esc gives up (Blender's knife)."""
+        """K: click on a flat face to draw a cut along it (click the first point again to close a loop, Return cuts an
+        edge-to-edge line), or on a poly cage click corners and edges to cut across faces; Esc gives up."""
         pos = QPointF(self.view.mapFromGlobal(self.view.cursor().pos()))
         self.modal = Modal("knife", [], pos, pos)
         self.view.setFocus()
@@ -760,10 +786,13 @@ class EditMode(QObject):
         self._repaint()
 
     def knife_point(self, pos: QPointF) -> bool:
-        """A knife click: the corner under the cursor, else where on the edge under it."""
+        """A knife click: on a field face, where the click meets that face's plane; on a cage, the corner under
+        the cursor, else where on the edge under it."""
         m = self.modal
         if m is None:
             return False
+        if m.face is not None or (not m.path and self._knife_face(m, pos)):
+            return self._knife_on_face(m, pos)
         name = self.feature_at(pos, "corner")
         if name is not None:
             s = self._resolve_shown(name)
@@ -788,6 +817,48 @@ class EditMode(QObject):
             if d < best:
                 best, at = d, s.pts[i] + u * (s.pts[i + 1] - s.pts[i])
         m.path.append((name, at, at))
+        self._label()
+        return True
+
+    def _knife_face(self, m: Modal, pos: QPointF) -> bool:
+        """Start a field knife when the first click lands on a face of a shape that isn't a poly cage."""
+        name = self.feature_at(pos, "face")
+        f = self.field()
+        if name is None or f is None:
+            return False
+        from ..fields import features as F
+        from ..fields.model import FieldError
+
+        r = f.recipe()
+        try:
+            feat = F.resolve(r, name)
+        except FieldError:
+            return False
+        n = r.nodes.get(feat.owner) or {}
+        role = F.split(name)[1]
+        box_face = n.get("kind") == "box" and not float(n.get("round", 0.0)) and role in F.BOX_FACES
+        if not (box_face or (F.prism(n) and role in ("+z", "-z"))) or feat.refs[0].get("inside"):
+            self.win.notice("Knife: click a flat box face or a knife cut's cap (on a poly cage: corners and edges)",
+                            3000)  # fmt: skip
+            return False
+        m.face, m.plane = name, (np.asarray(feat.point, float), np.asarray(feat.normal, float))
+        return True
+
+    def _knife_on_face(self, m: Modal, pos: QPointF) -> bool:
+        p0, nrm = m.plane
+        o, d = self.view._ray(pos)
+        o, d = np.asarray(o, float), np.asarray(d, float)
+        den = float(d @ nrm)
+        if abs(den) < 1e-9:
+            return False
+        q = o + float((p0 - o) @ nrm) / den * d
+        if len(m.path) >= 3:  # back on the first point: the loop closes and cuts
+            xy, _ = self._project(np.asarray([m.path[0][2]]))
+            if math.hypot(xy[0][0] - pos.x(), xy[0][1] - pos.y()) < 12:
+                m.path.append((m.face, None, m.path[0][2]))
+                self.confirm()
+                return True
+        m.path.append((m.face, None, q))
         self._label()
         return True
 
@@ -1074,6 +1145,8 @@ class EditMode(QObject):
             return True
         if k == Qt.Key.Key_Backspace and m.kind == "knife" and not m.typed and m.path:
             m.path.pop()
+            if not m.path:
+                m.face = m.plane = None
             self._label()
             return True
         if k in (Qt.Key.Key_X, Qt.Key.Key_Y, Qt.Key.Key_Z) and m.kind in ("move", "rotate", "scale", "spin"):
@@ -1192,9 +1265,13 @@ class EditMode(QObject):
             return
         if m.kind == "knife":
             if len(m.path) < 2:
-                self.win.notice("Knife: click at least two corners or edges, then Return", 3000)
+                self.win.notice("Knife: click at least two points, then Return", 3000)
                 return
             self.modal = None
+            if m.face is not None:
+                pts = [[round(float(x), 9) for x in q] for _, _, q in m.path]
+                self._send_op("knife", [m.face], None, path=pts)
+                return
             path = [{"at": n} if p is None else {"at": n, "p": [round(float(x), 9) for x in p]}
                     for n, p, _ in m.path]  # fmt: skip
             self._send_op("knife", [m.path[0][0]], None, path=path)
@@ -1234,6 +1311,8 @@ class EditMode(QObject):
         opts: dict = {}
         if m.kind == "bevel":
             opts = {"profile": m.profile, "segments": int(m.segments)}
+            if m.profile in getattr(self.win, "BEVEL_MODES", ()):  # the next bevel starts with it (Blender keeps it)
+                self.win.field_tool_settings["bevel_mode"] = m.profile
             if m.profile == "curve":
                 opts["shape"] = round(m.shape, 3)
             v = float(max(v, 1e-5))
@@ -1278,7 +1357,9 @@ class EditMode(QObject):
         elif m.kind in ("slide", "cslide"):
             text = f"Edge slide {float(v):+.2f}{typed}"
         elif m.kind == "knife":
-            text = (f"Knife: {len(m.path)} point{'s' if len(m.path) != 1 else ''}  (click corners and edges · "
+            where = ("click on the face · first point again closes a loop" if m.face is not None or not m.path
+                     else "click corners and edges")  # fmt: skip
+            text = (f"Knife: {len(m.path)} point{'s' if len(m.path) != 1 else ''}  ({where} · "
                     "Backspace: undo a point · Return: cut · Esc: cancel)")  # fmt: skip
         elif m.kind == "crease":
             text = f"Crease {float(v):.2f}  (0 smooth, 1 sharp){typed}"
@@ -1606,24 +1687,32 @@ class EditMode(QObject):
                 p.fillRect(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), orange)
             return
         if s.kind == "edge":
-            poly = QPolygonF(pts)
-            p.setPen(QPen(keyline, 7 if not hover else 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            (p.drawPolygon if s.closed else p.drawPolyline)(poly)
-            p.setPen(QPen(orange, 4 if not hover else 2, Qt.PenStyle.SolidLine if not hover else Qt.PenStyle.DashLine, Qt.PenCapStyle.RoundCap))
-            (p.drawPolygon if s.closed else p.drawPolyline)(poly)
+            # two thin rails either side of the edge, never on it: the real edge stays in view to judge how crisp
+            # it is (a thick line over it hid exactly that)
+            style = Qt.PenStyle.SolidLine if not hover else Qt.PenStyle.DashLine
+            for side in (-1.0, 1.0):
+                rail = QPolygonF(_offset_line(xy, side * EDGE_RAIL_GAP, s.closed))
+                for pen_ in (QPen(keyline, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap),
+                             QPen(orange, 1.25, style, Qt.PenCapStyle.FlatCap)):
+                    p.setPen(pen_)
+                    (p.drawPolygon if s.closed else p.drawPolyline)(rail)
             if not hover and not s.closed:  # selected edges get end ticks: a shape cue, not only a colour
-                for q in (pts[0], pts[-1]):
-                    p.fillRect(QRectF(q.x() - 3, q.y() - 3, 6, 6), orange)
+                for a, b in ((xy[0], xy[1]), (xy[-1], xy[-2])):
+                    d = np.asarray(a, float) - np.asarray(b, float)
+                    d = d / max(float(np.hypot(*d)), 1e-9)
+                    nrm = np.array([-d[1], d[0]]) * (EDGE_RAIL_GAP + 3.0)
+                    p.setPen(QPen(orange, 1.25))
+                    p.drawLine(QPointF(*(a + nrm)), QPointF(*(a - nrm)))
             return
         if s.kind == "face":
             if s.closed:
                 poly = QPolygonF(pts)
                 if not hover:
                     p.setBrush(QBrush(_col("edit.select.fill")))
-                p.setPen(QPen(keyline, 5))
+                p.setPen(QPen(keyline, 2.5))
                 p.drawPolygon(poly)
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(orange, 2.5 if not hover else 1.5, Qt.PenStyle.SolidLine if not hover else Qt.PenStyle.DashLine))
+                p.setPen(QPen(orange, 1.25, Qt.PenStyle.SolidLine if not hover else Qt.PenStyle.DashLine))
                 p.drawPolygon(poly)
                 if not hover:  # a dot in the middle (Blender's face dot)
                     c = self._project(s.centre[None])[0][0]

@@ -349,3 +349,58 @@ def test_keys_in_compact_json_still_recook_per_frame_and_bad_keys_are_refused():
     assert e.field("hull_edit", frame=13).bounds()[1][2] > e.field("hull_edit", frame=1).bounds()[1][2] + 0.005
     with pytest.raises(CommandError, match="key's value"):
         e.field_edit_key("hull_edit", 0, 10, [1, 2, 3])
+
+
+def test_field_knife_cuts_a_region_whose_cap_pushes_insets_and_bevels():
+    import time
+
+    from orrunfx.core.commands import CommandError, Engine
+    from orrunfx.fields import features as Fe
+
+    e = Engine()
+    e.create_node("field_box", "crate", {"size": [0.4, 0.3, 0.3], "center": [0, 0, 0.15]})
+    loop = [[-0.15, 0.15, 0.05], [0.15, 0.15, 0.05], [0.15, 0.15, 0.25], [-0.15, 0.15, 0.25], [-0.15, 0.15, 0.05]]
+    t0 = time.perf_counter()
+    o = e.field_edit_op("crate", "knife", "crate.+y", path=loop)
+    n, kid = o["node"], o["row"]["id"]
+    assert o["row"]["status"] == "ok" and e.field(n).recipe().nodes["crate"]["kind"] == "box", "no cage"
+    r = e.field(n).recipe()
+    cap = next(c for c in (f"{kid}.+z", f"{kid}.-z") if Fe.resolve(r, c).normal[1] > 0.99)
+    assert np.isclose(Fe.resolve(r, cap).info["area"], 0.3 * 0.2)
+    assert e.field(n).distance(np.array([[0.0, 0.15, 0.15]]))[0] == pytest.approx(0, abs=1e-9), "flush until pushed"
+    e.field_edit_op(n, "move", cap, -0.02)
+    assert e.field(n).distance(np.array([[0.0, 0.13, 0.15]]))[0] == pytest.approx(0, abs=1e-9), "a 20 mm pocket"
+    assert e.field_edit_op(n, "inset", cap, 0.005, thickness=0.02)["row"]["status"] == "ok"
+    # an open line from edge to edge splits off the smaller side, which can stand proud
+    o = e.field_edit_op(n, "knife", "crate.+z", path=[[-0.1, -0.15, 0.3], [-0.1, 0.15, 0.3]])
+    k2 = o["row"]["id"]
+    pts = np.asarray(e.field(n).recipe().nodes[k2]["points"])
+    assert np.isclose(np.ptp(pts[:, 0]) * np.ptp(pts[:, 1]), 0.1 * 0.3)
+    e.field_edit_op(n, "move", f"{k2}.+z", 0.03)
+    edge = next(x.name for x in Fe.shape_features(e.field(n).recipe(), k2) if x.kind == "edge")
+    assert e.field_edit_op(n, "bevel", edge, 0.005)["row"]["status"] == "ok"
+    assert time.perf_counter() - t0 < 5.0
+    with pytest.raises(CommandError, match="crosses itself"):
+        e.field_edit_op(n, "knife", "crate.-x", path=[[-0.2, -0.1, 0.1], [-0.2, 0.1, 0.2], [-0.2, 0.1, 0.1],
+                                                       [-0.2, -0.1, 0.25], [-0.2, -0.1, 0.1]])  # fmt: skip
+
+
+def test_a_knife_region_survives_the_far_face_growing_and_the_cage_distance_is_exact():
+    from orrunfx.core.commands import Engine
+    from splatchar.model.cage import Cage, MeshField, closest_point_triangle
+
+    e = Engine()
+    e.create_node("field_box", "crate", {"size": [0.4, 0.3, 0.3], "center": [0, 0, 0.15]})
+    loop = [[-0.1, 0.15, 0.1], [0.1, 0.15, 0.1], [0.1, 0.15, 0.2], [-0.1, 0.15, 0.2], [-0.1, 0.15, 0.1]]
+    n = e.field_edit_op("crate", "knife", "crate.+y", path=loop)["node"]
+    e.field_edit_op(n, "move", "crate.-y", 0.005)
+    assert e.field(n).distance(np.array([[0.0, -0.152, 0.15]]))[0] < 0, "no pocket opens on the far face"
+    # the cage's distance is exact (the nearest-centroid search widens until nothing closer can hide)
+    c = Cage.from_dict(e.field_edit_op("crate", "cage", "crate") and e.field(n).recipe().nodes["crate"]["cage"])
+    P, T = c.subdivide(2).triangles()
+    q = np.random.default_rng(3).uniform(P.min(0) - 0.05, P.max(0) + 0.05, (300, 3))
+    best = np.full(len(q), np.inf)
+    for t in T:
+        cp, _, _ = closest_point_triangle(q, *(np.broadcast_to(P[t[i]], q.shape) for i in range(3)))
+        best = np.minimum(best, np.linalg.norm(q - cp, axis=1))
+    assert np.abs(np.abs(MeshField(P, T)(q)) - best).max() < 1e-12

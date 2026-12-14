@@ -3776,7 +3776,14 @@ class MainWindow(QMainWindow):
             *[Entry(f"{kind.title()} the displayed field", "Action", lambda k=kind: self.repeat_displayed_field(k))
               for kind in ("mirror", "array", "radial")],
             Entry("Convert to Cage", "Action", self.displayed_field_to_cage,
-                  hint="Remesh the displayed field to quads and fit a poly cage to it, for box modelling"),
+                  hint="Opt-in free-form editing: a box, cylinder or sphere becomes a clean, fully creased poly cage "
+                       "(other fields are remeshed to quads first)"),
+            *[Entry(label, "Edit", lambda k=k: self._edit_tool(k), keys, hint=hp) for k, label, keys, hp in (
+                ("knife", "Knife", "K", "Cut a face along a line or a closed loop; the cut-out region can be pushed, "
+                                         "inset, extruded or bevelled"),
+                ("bridge", "Bridge Faces", "Ctrl+E", "Poly cage: join two selected faces with a tube"),
+                ("crease", "Crease", "Shift+E", "Poly cage: how sharp the selected edges are (1 sharp, 0 smooth)"),
+                ("proportional", "Proportional Editing", "O", "Poly cage: moves drag the points around them too"))],
             Entry("Import Cage (OBJ)…", "File", lambda: self.import_cage(),
                   hint="A low-poly mesh in as a poly cage; OBJ groups name its faces"),
             Entry(f"Live field view {'off' if self.viewport.live_fields else 'on'}", "View",
@@ -5413,11 +5420,49 @@ class MainWindow(QMainWindow):
         st["panel_loop"] = not st["panel_loop"]
         self.set_field_tool("panel")
 
+    def _edit_tool(self, kind: str) -> None:
+        """A modelling tool from the palette: switches to Edit mode first."""
+        em = self.edit_mode
+        if em.mode != "edit":
+            em.set_mode("edit")
+        if em.mode != "edit":
+            self.notice("Edit mode first (Tab), then pick the tool", 3000)
+            return
+        if kind == "proportional":
+            em.toggle_proportional()
+        elif kind == "bridge":
+            em.one_key("bridge")
+        else:
+            em.start(kind)
+
     def displayed_field_to_cage(self) -> None:
-        """Convert to Cage: remesh the displayed field to quads (F6) and fit a poly cage to it (M2)."""
+        """Convert to Cage (opt-in, free-form): the displayed field's primitives (box, cylinder, sphere...) become
+        clean poly cages fitted exactly (a box: 8 corners, 6 faces, every edge creased); a field with no primitive
+        to convert is remeshed to quads (F6) and a cage fitted to it (M2)."""
         disp = self.engine.scene.graph.get("display")
-        if not disp or self.engine.field(disp) is None:
+        f = self.engine.field(disp) if disp else None
+        if f is None:
             self.notice("Show a field node first (its display flag), then convert it to a cage", 4000)
+            return
+        if self.edit_mode.mode == "edit" and self.edit_mode.selection:
+            self.edit_mode.to_cage()
+            return
+        from ..fields.cage_ops import PROMOTABLE
+
+        from ..fields import features as F
+
+        r = f.recipe()
+        prims = []
+        for k in r.shape_ids():  # the parts that add material and can be placed (not cutters, not mirrored copies)
+            if "/" in k or r.nodes[k]["kind"] not in PROMOTABLE:
+                continue
+            try:
+                if F.placement(r, k)[0] > 0:
+                    prims.append(k)
+            except F.FeatureError:
+                continue
+        if prims:
+            self.send("field_edit_op", node=disp, op="cage", target=prims if len(prims) > 1 else prims[0])
             return
         self.send("field_to_cage", node=disp)
 

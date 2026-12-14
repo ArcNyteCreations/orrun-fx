@@ -261,13 +261,15 @@ class FieldEditCommands:
         pocket), inset (``thickness`` m in from the face's border, then ``value`` m out or in), bevel (an edge,
         radius ``value``, ``profile`` round/chamfer/smooth/curve, ``segments`` 0 = exact, ``shape`` 0-1 for
         curve), loopcut (across a box edge: ``count`` cuts, ``slide`` -1..1), rip (open a blended seam), fill
-        (Grid Fill: close the hole a cutter made), delete (a part). Poly cage ops (M2): move, rotate and scale of
-        faces, edges and corners (``falloff`` {radius, curve, connected}: proportional editing), knife (``path``
-        [{at: corner or edge, t}]), bridge (two faces), slide (an edge loop, ``value`` -1..1), merge (corners,
+        (Grid Fill: close the hole a cutter made), delete (a part), knife on a flat face (``path`` [[x, y, z], ...]
+        on it: back to the first point for a closed loop, else a line from edge to edge; the cut-out region becomes
+        part ``<op id>`` with caps +z/-z, its cap facing out comes back in ``selection``). Poly cage ops (M2, after
+        the op ``cage``): move, rotate and scale of faces, edges and corners (``falloff`` {radius, curve,
+        connected}: proportional editing), knife (``path`` [{at: corner or edge, t}]), bridge (two faces), slide (an edge loop, ``value`` -1..1), merge (corners,
         ``at`` centre/first/last/[x,y,z] instead of a position; a part: by distance ``value``), dissolve (faces, edges or corners), spin
         (a face, ``value`` degrees, ``steps``, ``axis``, ``pivot``), crease (edges, weight 0-1), cage (turn a part
-        into a poly cage). An op a primitive can't express turns its shape into a cage first, in the same undo
-        step (``promoted`` in the result). Ops go into the Field Edit node ``node`` or a new one placed after it;
+        into a clean poly cage: opt-in). An op a primitive can't express is refused ("Convert to Cage first"); the
+        cage is never made by itself (``promoted`` stays empty). Ops go into the Field Edit node ``node`` or a new one placed after it;
         ``at`` inserts at that position (0 = first). Moving a face that an extrude or inset made changes that op's
         depth instead of adding one. An op that can't apply now is refused with the reason. ``target`` may be a
         list of names: one op each, all in one undo step (``ids`` in the result); on a cage the region ops (move,
@@ -299,6 +301,17 @@ class FieldEditCommands:
         ops = ED.parse(g["nodes"][host]["params"].get("ops", "[]")) if host else []
         if op == "knife" and isinstance(options.get("path"), list):
             options["path"] = _knife_ts(f, node, options["path"])
+        # turning the outer face of an extrude turns the block it made (a field can't tilt one face: rake a grip)
+        if op == "rotate" and host and all(ft.kind == "face" for ft in feats):
+            makers = {o["id"]: o for o in ops if o["op"] == "extrude"}
+            if all(ft.owner in makers and F.split(t)[1] == F.split(makers[ft.owner]["target"])[1]
+                   for t, ft in zip(targets, feats, strict=True)):  # fmt: skip
+                if len(targets) == 1 and options.get("pivot") is None:  # hinge on the face it grew from
+                    role = F.split(targets[0])[1]
+                    back = ("-" if role[0] == "+" else "+") + role[1:]
+                    options["pivot"] = [round(float(v), 9) for v in F.resolve(r0, f"{feats[0].owner}.{back}").point]
+                targets = list(dict.fromkeys(ft.owner for ft in feats))
+                feats = [F.resolve(r0, t) for t in targets]
         # moving the face an extrude or inset made: that op gets deeper instead
         if len(targets) == 1 and op == "move" and feats[0].kind == "face" and host and isinstance(value, (int, float)):
             maker = next((i for i, o in enumerate(ops) if o["id"] == feats[0].owner and o["op"] in ("extrude", "inset")),
@@ -330,8 +343,13 @@ class FieldEditCommands:
             _, rep0 = ED.apply(f, probe, f"{node}:probe")
         except FieldError as e:
             raise _err(str(e)) from None
-        want = {ft.owner for ft, rw in zip(feats, rep0, strict=False) if rw.get("needs_cage")}
-        promote = [o for o in owners if o in want and r0.nodes.get(o, {}).get("kind") in _promotable()]
+        want = [ft.owner for ft, rw in zip(feats, rep0, strict=False) if rw.get("needs_cage")]
+        if want:  # the poly cage is opt-in (free-form shapes): never made behind the user's back
+            why = next(rw.get("reason", "") for rw in rep0 if rw.get("needs_cage"))
+            how = ("Convert to Cage first (Alt+E 3, or the search palette) to edit it free-form"
+                   if r0.nodes.get(want[0], {}).get("kind") in _promotable() else "this shape can't be made into a cage")
+            raise _err(f"{why}. {how}")
+        promote: list[str] = []
         on_cage = all(r0.nodes.get(o, {}).get("kind") == "cage" or o in promote for o in owners)
         if on_cage and op in REGION and len(targets) > 1 and len(owners) == 1:
             news = [made(targets[0], feats[0])]
@@ -389,6 +407,11 @@ class FieldEditCommands:
         # what to select next: a cage keeps the names of faces it extrudes or insets (M1 primitives make new ones)
         if op in ("extrude", "inset") and on_cage:
             out["selection"] = list(targets)
+        if op == "knife" and feats[0].kind == "face" and f2 is not None:  # the cut-out region's cap, ready to push
+            r2 = f2.recipe()
+            caps = [f"{out['id']}.{c}" for c in ("+z", "-z")]
+            nn = np.asarray(feats[0].normal, float)
+            out["selection"] = [max(caps, key=lambda c: float(np.asarray(F.resolve(r2, c).normal) @ nn))]
         return out
 
     def field_edit_set(self, node: str, index: int, changes: dict, frame: float = 0.0) -> dict:

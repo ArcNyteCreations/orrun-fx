@@ -9,9 +9,11 @@ a shape a red op made are "blocked by op N".
 
 Ops keep primitives parametric (the M1 tier): moving a face resizes its shape, extrude and inset add a box or
 cylinder on a flat face, bevel cuts or fills an exact sliver along one edge, loop cut splits a box. An edit a
-primitive can't express (moving one corner or edge, a sideways face move, a knife cut) needs the poly cage (M2):
-its row is marked ``needs_cage`` and Edit mode puts a ``cage`` op before it, which turns that shape into a cage
-with the same surface (``fields.cage_ops``). Ops on a cage's faces, edges and corners are Blender's box-modelling
+primitive can't express (moving one corner or edge, a sideways face move) needs the poly cage, which is opt-in:
+its row is marked ``needs_cage`` and the edit is refused until the user converts the shape (a ``cage`` op, which
+turns a primitive into a clean, fully creased cage with the same surface: ``fields.cage_ops``). A knife on a flat
+face stays a field edit: the cut-out region becomes a prism of its own whose cap can be pushed, extruded, inset or
+bevelled like any face. Ops on a cage's faces, edges and corners are Blender's box-modelling
 verbs (``splatchar.model.cage_edit``); ``with`` lists an op's other features (a region extrude, the second face of
 a bridge), ``path`` a knife's points.
 
@@ -47,9 +49,9 @@ STATUS = ("ok", "moved", "red", "blocked", "off", "rolled back")
 TAKES = {"move": ("face", "part", "edge", "corner"), "rotate": ("part", "face", "edge", "corner"),
          "scale": ("part", "face", "edge", "corner"), "extrude": ("face",), "inset": ("face",), "bevel": ("edge",),
          "loopcut": ("edge",), "rip": ("edge",), "fill": ("face", "part"), "delete": ("part",), "cage": ("part",),
-         "knife": ("corner", "edge"), "bridge": ("face",), "slide": ("edge", "corner"), "merge": ("corner", "edge", "face", "part"),
+         "knife": ("corner", "edge", "face"), "bridge": ("face",), "slide": ("edge", "corner"), "merge": ("corner", "edge", "face", "part"),
          "dissolve": ("face", "edge", "corner"), "spin": ("face",), "crease": ("edge",)}  # fmt: skip
-CAGE_ONLY = "needs a poly cage: a box, cylinder or sphere can't express it (Edit mode turns it into one)"
+CAGE_ONLY = "needs a poly cage: a box, cylinder or sphere can't express it"
 
 
 class OpError(FieldError):
@@ -197,6 +199,10 @@ def _check_cage(op: dict, kind: str, k: str, v, i: int) -> None:
         path = op.get("path")
         if not (isinstance(path, list) and 2 <= len(path) <= 1000):
             raise FieldError(f"op {i + 1}: a knife cut needs a path of 2 to 1000 points")
+        if k == "face":  # the field knife: points [x, y, z] on the face, a closed loop when the last is the first
+            for p in path:
+                _vec(p, "path", i)
+            return
         for p in path:
             if not (isinstance(p, dict) and isinstance(p.get("at"), str)):
                 raise FieldError(f"op {i + 1}: each knife point is {{at: corner or edge name, t: 0-1 on an edge}}")
@@ -361,7 +367,12 @@ def _move_face(w: _Work, feat: F.Feature, d: float) -> None:
         n[key] = v
 
     shift = np.zeros(3)
-    if role in F.BOX_FACES and k == "box":
+    if F.prism(n):
+        if role not in ("+z", "-z"):
+            raise OpError(f"{feat.name} is a side of a knife cut: push its cap ({shape}.+z or .-z) instead")
+        grow("depth", delta)
+        shift[2] = 0.5 * delta * (1.0 if role[0] == "+" else -1.0)
+    elif role in F.BOX_FACES and k == "box":
         ax, sgn = "xyz".index(role[1]), (1.0 if role[0] == "+" else -1.0)
         size = [float(v) for v in n["size"]]
         size[ax] += delta
@@ -475,6 +486,9 @@ def _grow_on_face(w: _Work, feat: F.Feature, opid: str, depth: float, inset: flo
     R, t, s = F.frame(src)
     _, off = F.placement(w.r, ref["shape"])
     role = ref["face"]
+    if F.prism(src):
+        _grow_on_cap(w, feat, src, opid, depth, inset)
+        return
     ax, sgn = "xyz".index(role[1]), (1.0 if role[0] == "+" else -1.0)
     he = F.half_extents(src)
     if he is None:
@@ -512,6 +526,211 @@ def _grow_on_face(w: _Work, feat: F.Feature, opid: str, depth: float, inset: flo
         new = {"kind": "cylinder", "radius": float(rad), "height": float(thick), "transform": xf}
     w.put(opid, new, True)
     w.join(opid, opid, cut)
+
+
+# -- the field knife: a cut along a curve on a flat face -----------------------------------------------------
+_CYCLE = {0: (1, 2), 1: (2, 0), 2: (0, 1)}  # the box axes a knife prism's local x, y run along (z: the face's)
+
+
+def _grow_on_cap(w: _Work, feat: F.Feature, src: dict, opid: str, depth: float, inset: float) -> None:
+    """Extrude or inset-and-extrude a knife prism's cap: a new prism of the cap's outline (moved in by ``inset``)."""
+    role = feat.refs[0]["face"]
+    if role not in ("+z", "-z"):
+        raise OpError(f"{feat.name} is a side of a knife cut: extrude or inset its cap instead")
+    R, t, s = F.frame(src)
+    _, off = F.placement(w.r, feat.refs[0]["shape"])
+    sgn = 1.0 if role[0] == "+" else -1.0
+    poly = np.asarray(src["points"], np.float64)
+    if _area(poly) < 0:
+        poly = poly[::-1]
+    if inset:
+        poly = _offset_poly(poly, float(inset) / s, float(inset))
+    tiny = 1e-4 * w.size()
+    d = float(depth)
+    if abs(d) < tiny:
+        thick, centre_off, cut = tiny, -0.5 * tiny, False
+    elif d > 0:
+        thick, centre_off, cut = d, 0.5 * d, False
+    else:
+        thick, centre_off, cut = -d + tiny, -0.5 * (-d) + 0.5 * tiny, True
+    z = sgn * (0.5 * float(src["depth"]) + centre_off / s)
+    xf = copy.deepcopy(src.get("transform") or {})
+    xf["translate"] = [float(v) for v in off + t + s * (R @ np.array([0.0, 0.0, z]))]  # joined at the top
+    new = {"kind": "profile", "mode": "extrude", "points": [[float(a), float(b)] for a, b in poly],
+           "depth": thick / s, "named": True, "transform": xf}  # fmt: skip
+    w.put(opid, new, True)
+    w.join(opid, opid, cut)
+
+
+def _knife(w: _Work, feat: F.Feature, opid: str, path: list[np.ndarray]) -> None:
+    """Cut a flat face along ``path`` (points on it; a closed loop when the last point is back on the first, else
+    an open line from edge to edge). The region the cut fences off becomes a prism of its own (``opid``, caps
+    ``+z``/``-z`` and sides ``s0``...) standing in a matching hole through the shape, so its cap is a face like
+    any other: push it in for a pocket, out for a boss, inset, extrude or bevel it. The rest of the face keeps its
+    name. On a box face an open line splits off the smaller side; on a knife prism's cap the loop must be closed."""
+    ref = feat.refs[0]
+    if ref.get("inside"):
+        raise OpError(f"{feat.name} is the inside of a cut: knife the face it was cut into instead")
+    shape, role = ref["shape"], ref["face"]
+    n = w.r.nodes[shape]
+    R, t, s = F.frame(n)
+    _, off = F.placement(w.r, shape)
+    if n["kind"] == "box" and role in F.BOX_FACES:
+        if float(n.get("round", 0.0)) > 0:
+            raise OpError(f"{shape} has a corner radius: a knife needs a sharp-edged face")
+        ax = "xyz".index(role[1])
+        o0, o1 = _CYCLE[ax]
+        L = np.eye(3)[:, [o0, o1, ax]]  # prism frame in the box's own frame (a rotation: cyclic axes)
+        size = np.asarray(n["size"], np.float64)
+        hx, hy, depth = 0.5 * size[o0], 0.5 * size[o1], float(size[ax])
+        outline = None
+    elif F.prism(n) and role in ("+z", "-z"):
+        L = np.eye(3)
+        depth = float(n["depth"])
+        outline = np.asarray(n["points"], np.float64)
+        hx = hy = 0.0
+    else:
+        raise OpError(f"{feat.name}: the knife cuts flat box faces and the caps of earlier knife cuts")
+    # the path in the prism's 2D frame (on the face plane)
+    loc = np.array([((p - off - t) @ R) / s for p in path]) @ L
+    pts = loc[:, :2]
+    tol = 1e-4 * max(hx, hy, float(np.ptp(pts)) if len(pts) else 0.0, 1e-6)
+    closed = len(pts) >= 4 and float(np.linalg.norm(pts[0] - pts[-1])) <= max(tol, 0.02 * float(np.ptp(pts, 0).max()))
+    if closed:
+        poly = pts[:-1]
+        if len(poly) < 3:
+            raise OpError("a closed knife loop needs at least three points")
+        inside = (lambda q: _in_poly(q, outline)) if outline is not None else (
+            lambda q: abs(q[0]) < hx - tol and abs(q[1]) < hy - tol)  # fmt: skip
+        if not all(inside(q) for q in poly):
+            raise OpError(f"the knife loop runs off {feat.name}: keep it inside the face")
+    else:
+        if outline is not None:
+            raise OpError("on a knife cut's cap the knife draws a closed loop (click the first point again)")
+        poly = _split_rect(pts, hx, hy)
+    _simple(poly)
+    if _area(poly) < 0:
+        poly = poly[::-1]
+    Rw = R @ L
+    xf = {"translate": [float(v) for v in t], "rotate": _euler(Rw)}
+    if s != 1.0:
+        xf["scale"] = s
+    pl = [[round(float(a), 9), round(float(b), 9)] for a, b in poly]
+    # the hole runs from just inside the far face out past the cut face: the far face can still grow (or the
+    # face around the cut be pushed out) without opening or closing the region
+    sgn = 1.0 if role[0] == "+" else -1.0
+    eps = 1e-4 * depth
+    zc = sgn * (1.5 * depth + 0.5 * eps)
+    hx_ = copy.deepcopy(xf)
+    hx_["translate"] = [float(v) for v in t + s * (R @ (L @ np.array([0.0, 0.0, zc])))]
+    w.put(f"{opid}/hole", {"kind": "profile", "mode": "extrude", "points": pl, "depth": 4.0 * depth - eps,
+                           "transform": hx_}, True)  # fmt: skip
+    w.put(opid, {"kind": "profile", "mode": "extrude", "points": pl, "depth": depth, "named": True,
+                 "transform": copy.deepcopy(xf)}, True)  # fmt: skip
+    parent, _ = w.parent_of(shape)
+    w.put(f"{opid}/rest", {"kind": "subtract", "children": [shape, f"{opid}/hole"]}, True)
+    w.put(f"{opid}/u", {"kind": "union", "children": [f"{opid}/rest", opid]}, True)
+    w.replace_child(parent, shape, f"{opid}/u")
+
+
+def _area(p: np.ndarray) -> float:
+    x, y = p[:, 0], p[:, 1]
+    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+
+
+def _in_poly(q, poly: np.ndarray) -> bool:
+    x, y = poly[:, 0], poly[:, 1]
+    x2, y2 = np.roll(x, -1), np.roll(y, -1)
+    hit = ((y > q[1]) != (y2 > q[1])) & (q[0] < (x2 - x) * (q[1] - y) / np.where(y2 == y, 1e-30, y2 - y) + x)
+    return bool(np.count_nonzero(hit) % 2)
+
+
+def _simple(poly: np.ndarray) -> None:
+    """Refuse a knife outline that crosses itself (its prism would be inside out)."""
+    n = len(poly)
+    if n < 3 or abs(_area(poly)) < 1e-14:
+        raise OpError("the knife outline encloses nothing")
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            c, d = poly[j], poly[(j + 1) % n]
+            if cross(a, b, c) * cross(a, b, d) < 0 and cross(c, d, a) * cross(c, d, b) < 0:
+                raise OpError("the knife line crosses itself")
+
+
+def _split_rect(pts: np.ndarray, hx: float, hy: float) -> np.ndarray:
+    """The smaller of the two regions an open line from edge to edge cuts a 2hx x 2hy rectangle into: its ends
+    are carried straight on to the rectangle's edge, the points between must be inside."""
+    if len(pts) < 2:
+        raise OpError("an open knife cut needs at least two points")
+    eps = 1e-6 * max(hx, hy)
+    mid = [np.clip(q, [-hx + eps, -hy + eps], [hx - eps, hy - eps]) for q in pts[1:-1]]
+    if any(np.linalg.norm(a - b) > 1e-3 * max(hx, hy) for a, b in zip(mid, pts[1:-1], strict=True)):
+        raise OpError("the knife line leaves the face: keep the points between its ends on the face")
+
+    def to_edge(p, q):  # from q through p on to the rectangle's edge
+        d = p - q
+        if np.linalg.norm(d) < 1e-15:
+            raise OpError("two knife points are on top of each other")
+        ts = [tt for tt in ((np.sign(d[0]) * hx - q[0]) / d[0] if abs(d[0]) > 1e-15 else np.inf,
+                            (np.sign(d[1]) * hy - q[1]) / d[1] if abs(d[1]) > 1e-15 else np.inf) if tt > 0]
+        return q + min(ts) * d
+
+    a = to_edge(pts[0], pts[1] if len(pts) > 1 else pts[0])
+    b = to_edge(pts[-1], pts[-2])
+    line = [a, *mid, b]
+
+    def per(p):  # position round the rectangle, counter-clockwise from the (-hx, -hy) corner
+        x, y = float(p[0]), float(p[1])
+        if abs(y + hy) <= eps:
+            return x + hx
+        if abs(x - hx) <= eps:
+            return 2 * hx + y + hy
+        if abs(y - hy) <= eps:
+            return 2 * hx + 2 * hy + hx - x
+        return 4 * hx + 2 * hy + hy - y
+
+    corners = [((-hx, -hy), 0.0), ((hx, -hy), 2 * hx), ((hx, hy), 2 * hx + 2 * hy), ((-hx, hy), 4 * hx + 2 * hy)]
+    full = 4 * hx + 4 * hy
+
+    def walk(p_from, p_to):  # corners met going counter-clockwise from p_from to p_to
+        s0, s1 = per(p_from), per(p_to)
+        span = (s1 - s0) % full
+        return [np.array(c) for c, sc in sorted(corners, key=lambda c: (c[1] - s0) % full)
+                if 0 < (sc - s0) % full < span]
+
+    if np.linalg.norm(a - b) < 1e-9:
+        raise OpError("the knife line has to cross the face from one edge to another")
+    left = np.array(line + walk(b, a))
+    right = np.array(line[::-1] + walk(a, b))
+    return left if abs(_area(left)) <= abs(_area(right)) else right
+
+
+def _offset_poly(poly: np.ndarray, d: float, shown: float | None = None) -> np.ndarray:
+    """A counter-clockwise outline moved in by ``d`` (mitred corners); refuses an inset that turns it inside out."""
+    n = len(poly)
+    e = np.roll(poly, -1, 0) - poly
+    nrm = np.stack([e[:, 1], -e[:, 0]], 1) / np.maximum(np.linalg.norm(e, axis=1, keepdims=True), 1e-18)  # outward
+    out = []
+    for i in range(n):
+        p0, n0 = poly[i - 1] - d * nrm[i - 1], nrm[i - 1]
+        p1, n1 = poly[i] - d * nrm[i], nrm[i]
+        A = np.stack([n0, n1])
+        if abs(np.linalg.det(A)) < 1e-9:
+            out.append(poly[i] - d * n1)
+        else:
+            out.append(np.linalg.solve(A, [n0 @ p0, n1 @ p1]))
+    out = np.asarray(out)
+    e2 = np.roll(out, -1, 0) - out
+    if _area(out) <= 0 or np.any(np.einsum("ij,ij->i", e, e2) <= 0):
+        raise OpError(f"an inset of {(d if shown is None else shown) * 1000:g} mm is wider than the face")
+    return out
 
 
 def _convex(w: _Work, E, d, n0, n1) -> bool:
@@ -753,7 +972,7 @@ def apply(f: FieldModel, ops: list[dict], node_id: str, frame: float = 0.0, roll
 def _made_ids(op: dict) -> list[str]:
     if op["op"] == "cage":  # the cage: ops after it on that shape wait on it
         return [op["target"]]
-    if op["op"] in ("extrude", "inset", "bevel"):
+    if op["op"] in ("extrude", "inset", "bevel") or (op["op"] == "knife" and F.kind_of(op["target"]) == "face"):
         return [op["id"]]
     if op["op"] == "loopcut":
         return [op["id"]] + [f"{op['id']}-{k}" for k in range(1, int(op.get("count", 1)) + 1)]
@@ -775,6 +994,9 @@ def _run(w: _Work, op: dict, feat: F.Feature, v, more: list | None = None) -> No
             cage_ops.part_scale(w, feat.owner, v, _pivot(w, feat.owner, op))
             return
         cage_ops.run(w, op, feat, more, v)
+        return
+    if kind == "knife" and feat.kind == "face":
+        _knife(w, feat, op["id"], [np.asarray(p, np.float64) for p in op["path"]])
         return
     if kind in CAGE_OPS or (kind in ("move", "rotate", "scale") and feat.kind in ("edge", "corner")) or \
             (kind in ("rotate", "scale") and feat.kind == "face") or (kind == "move" and isinstance(v, list)

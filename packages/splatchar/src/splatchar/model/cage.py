@@ -402,7 +402,8 @@ def _catmull_clark(c: Cage, left: int = 1):
 class MeshField:
     """Signed distance to a closed, consistently oriented triangle mesh.
 
-    Unsigned distance is exact against the k triangles whose centroids are nearest; the sign
+    Unsigned distance is exact (the k triangles whose centroids are nearest, widened until no other triangle can
+    be closer); the sign
     comes from the angle-weighted pseudo-normal of the closest feature (Baerentzen and Aanaes),
     which is exact for closed oriented meshes.
     """
@@ -439,8 +440,13 @@ class MeshField:
         for t, tri in enumerate(self.T):
             for j in range(3):
                 self.en[t, j] = en_map[_ekey(int(tri[j]), int(tri[(j + 1) % 3]))]
-        self.tree = cKDTree(p.mean(1))
+        cen = p.mean(1)
+        self.tree = cKDTree(cen)
         self.k = min(k, len(self.T))
+        # how far a triangle reaches from its centroid: the bound that makes the k-nearest search exact
+        self.reach = (
+            float(np.sqrt(np.einsum("tij,tij->ti", p - cen[:, None], p - cen[:, None]).max())) if len(p) else 0.0
+        )
 
     def smooth_normal(self, q: np.ndarray) -> np.ndarray:
         """Vertex normals interpolated at the closest point (Phong), for shading without facets."""
@@ -485,8 +491,24 @@ class MeshField:
         return out
 
     def _eval(self, q: np.ndarray) -> np.ndarray:
-        _, cand = self.tree.query(q, k=self.k)
+        """Exact: a point is settled once the nearest triangle found is closer than any unchecked triangle can be
+        (its centroid is at least the k-th centroid distance away, less the largest centroid-to-corner reach);
+        the rest are asked again with four times as many candidates."""
+        out = np.empty(len(q))
+        todo = np.arange(len(q))
+        k = self.k
+        while len(todo):
+            d, kth = self._eval_k(q[todo], k)
+            ok = (np.abs(d) <= kth - self.reach) | (k >= len(self.T))
+            out[todo[ok]] = d[ok]
+            todo = todo[~ok]
+            k = min(4 * k, len(self.T))
+        return out
+
+    def _eval_k(self, q: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
+        dist, cand = self.tree.query(q, k=k)
         cand = cand.reshape(len(q), -1)
+        kth = np.asarray(dist, np.float64).reshape(len(q), -1)[:, -1]
         best = np.full(len(q), np.inf)
         bsign_n = np.zeros((len(q), 3))
         bcp = np.zeros((len(q), 3))
@@ -506,7 +528,7 @@ class MeshField:
             bsign_n[better] = n[better]
             bcp[better] = cp[better]
         s = np.where(np.einsum("ij,ij->i", q - bcp, bsign_n) < 0, -1.0, 1.0)
-        return s * np.sqrt(best)
+        return s * np.sqrt(best), kth
 
 
 def closest_point_triangle(p, a, b, c):

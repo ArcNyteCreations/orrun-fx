@@ -20,6 +20,7 @@ vertex. Faces are drawn through their corners and edge middles on the surface.
 from __future__ import annotations
 
 import json
+import threading
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -114,9 +115,52 @@ class CageView:
         return self.pol * n / max(np.linalg.norm(n), 1e-18)
 
 
+_SUBDIVIDED: dict = {}  # cage text and levels -> its subdivision (the costly part of a view), most recent last
+_SUBDIVIDED_VERTS = 2_000_000  # replaying an op list meets every intermediate cage again: keep them up to this
+_LOCK = threading.Lock()
+
+
+def _subdivided(text: str, levels: int):
+    """(oriented cage, edge map, edges, faces per vertex, subdivided cage, unit normals at its vertices), kept for
+    the last few cages: every op on a cage re-reads it several times, and an edit must show in under 200 ms."""
+    from splatchar.model.cage import Cage
+
+    key = (text, levels)
+    with _LOCK:
+        got = _SUBDIVIDED.pop(key, None)
+        if got is not None:
+            _SUBDIVIDED[key] = got
+            return got
+    if got is None:
+        c = Cage.from_dict(json.loads(text)).oriented()
+        emap = c.edges()
+        vfaces: list[list[int]] = [[] for _ in range(len(c.verts))]
+        for fi, f in enumerate(c.faces):
+            for v in f:
+                vfaces[v].append(fi)
+        sub, _ = c.subdivision(levels)
+        SV = sub.verts
+        nrm = np.zeros_like(SV)
+        by_len: dict[int, list] = {}
+        for f in sub.faces:
+            by_len.setdefault(len(f), []).append(f)
+        for k, fs in by_len.items():  # area-weighted corner normals, one numpy pass per face size
+            Fa = np.asarray(fs, np.int64)
+            p = SV[Fa]
+            for i in range(k):
+                np.add.at(nrm, Fa[:, i], np.cross(p[:, (i + 1) % k] - p[:, i], p[:, i - 1] - p[:, i]))
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-30)
+        got = (c, emap, list(emap), vfaces, sub, nrm)
+    with _LOCK:
+        _SUBDIVIDED[key] = got
+        total = sum(len(g[4].verts) for g in _SUBDIVIDED.values())
+        while total > _SUBDIVIDED_VERTS and len(_SUBDIVIDED) > 1:
+            total -= len(_SUBDIVIDED.pop(next(iter(_SUBDIVIDED)))[4].verts)
+    return got
+
+
 def view(r, shape: str) -> CageView:
     """The CageView of cage ``shape`` in recipe ``r`` (cached on the recipe)."""
-    from splatchar.model.cage import Cage
 
     n = r.nodes.get(shape)
     if n is None:
@@ -128,26 +172,12 @@ def view(r, shape: str) -> CageView:
     got = r._cache.get(key)
     if got is not None:
         return got
-    c = Cage.from_dict(n["cage"]).oriented()
-    names = c.names if c.names is not None else [f"f#{i}" for i in range(len(c.faces))]
-    emap = c.edges()
-    edges = list(emap)
-    vfaces: list[list[int]] = [[] for _ in range(len(c.verts))]
-    for fi, f in enumerate(c.faces):
-        for v in f:
-            vfaces[v].append(fi)
     levels = int(n.get("levels", 2))
-    sub, M = c.subdivision(levels)
+    c, emap, edges, vfaces, sub, nrm = _subdivided(json.dumps(n["cage"], sort_keys=True), levels)
+    names = c.names if c.names is not None else [f"f#{i}" for i in range(len(c.faces))]
     R, t, s = F.frame(n)
     rnd = float(n.get("round", 0.0))
-    # normals of the subdivided surface at its vertices (area weighted), then the rows that name things
     SV = sub.verts
-    nrm = np.zeros_like(SV)
-    for f in sub.faces:
-        p = SV[f]
-        for i in range(len(f)):
-            nrm[f[i]] += np.cross(p[(i + 1) % len(f)] - p[i], p[i - 1] - p[i])
-    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-30)
     rows = len(c.verts) + len(edges) + len(c.faces)
     Pl = SV[:rows] + rnd / max(s, 1e-12) * nrm[:rows]
     cv = CageView(shape, c, list(names), edges, emap, vfaces, R, t, s, off, pol, rnd, np.zeros((0, 3)), np.zeros((0, 3)), sub)

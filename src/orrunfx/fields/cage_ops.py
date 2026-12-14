@@ -116,21 +116,9 @@ def run(w, op: dict, feat: F.Feature, more: list[F.Feature], v) -> None:
 
         _remove(w, shape, need_cut=False)
         return
-    if kind == "bevel":
-        from .edit import _bevel
-
-        if len(feat.info.get("edges", [])) != 1 or "E" not in feat.info:
-            raise _op_error("a bevel on a cage takes one straight edge (select it alone)")
-        cv = CF.view(w.r, shape)
-        fs = cv.efaces[tuple(sorted(feat.info["edges"][0]))]
-        if not all(CF._planar(cv, [f]) for f in fs):
-            raise _op_error(f"{feat.name}: a bevel needs two flat faces; on a curved edge use a crease weight "
-                            "(Shift+E) or a loop cut beside it")  # fmt: skip
-        if fs[0] in fs[1:] or not _sharp(cv, feat.info["edges"][0]):
-            raise _op_error(f"{feat.name} is smooth (not creased): crease it first (Shift+E 1) or set a crease weight")
-        _bevel(w, feat, op["id"], float(v), op.get("profile", "round"), int(op.get("segments", 0)),
-               float(op.get("shape", 0.5)))  # fmt: skip
-        return
+    if kind == "bevel":  # a cage softens an edge with its crease weight: a bevel cut on top would leave the cage
+        raise _op_error(f"{feat.name}: on a poly cage, soften an edge with its crease weight (Shift+E, 0 smooth to "
+                        "1 sharp) or a loop cut beside it; bevel is for field faces (Back to Parametric)")
     cv = CF.view(w.r, shape)
     for m in more:
         if m.owner != shape:

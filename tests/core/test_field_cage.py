@@ -148,11 +148,24 @@ def _hull(size=(0.12, 0.06, 0.04)) -> Engine:
     return e
 
 
-def test_a_corner_move_promotes_the_box_in_one_undo_step_and_keeps_the_part():
+def _caged(size=(0.12, 0.06, 0.04)) -> Engine:
+    """A box turned into a poly cage on purpose (Convert to Cage): the cage is opt-in."""
+    e = _hull(size)
+    e.field_edit_op("hull", "cage", "hull")
+    return e
+
+
+def test_a_corner_move_needs_convert_to_cage_first_and_the_cage_keeps_the_part():
     e = _hull()
     before = e.field("hull").bounds()
-    o = e.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.01])
-    assert o["promoted"] == ["hull"] and o["row"]["status"] == "ok"
+    with pytest.raises(CommandError, match="Convert to Cage first"):
+        e.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.01])
+    assert "hull_edit" not in e.scene.graph["nodes"], "a refused edit leaves nothing behind"
+    c = e.field_edit_op("hull", "cage", "hull")
+    cage = e.field(c["node"]).recipe().nodes["hull"]["cage"]
+    assert len(cage["verts"]) == 8 and len(cage["faces"]) == 6 and len(cage["creases"]) == 12, "clean, all hard"
+    o = e.field_edit_op(c["node"], "move", "hull.+x+y+z", [0, 0, 0.01])
+    assert o["row"]["status"] == "ok"
     ops = e.field_edit_ops(o["node"])
     assert [x["op"] for x in ops["ops"]] == ["cage", "move"] and "cage: hull" in ops["story"]
     f = e.field(o["node"])
@@ -162,25 +175,27 @@ def test_a_corner_move_promotes_the_box_in_one_undo_step_and_keeps_the_part():
     assert np.allclose(F.resolve(r, "hull.+x+y+z").point, [0.06, 0.03, 0.05])
     assert np.isclose(f.bounds()[1][2], before[1][2] + 0.01, atol=1e-3)
     e.undo()
-    assert "hull_edit" not in e.scene.graph["nodes"], "one Ctrl+Z keeps it a box"
+    e.undo()
+    assert "hull_edit" not in e.scene.graph["nodes"], "two Ctrl+Z: the move, then the cage"
 
 
 def test_cage_ops_re_apply_when_the_box_upstream_changes():
-    e = _hull()
-    n = e.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.01])["node"]
+    e = _caged()
+    n = e.field_edit_op("hull_edit", "move", "hull.+x+y+z", [0, 0, 0.01])["node"]
     e.field_edit_op(n, "extrude", "hull.+x", 0.03)
     e.field_edit_op(n, "inset", "hull.+z", -0.004, thickness=0.006)
     e.field_edit_op(n, "loopcut", "hull.-x|hull.-y", count=1)
-    e.field_edit_op(n, "bevel", "hull.+y|hull.-z", 0.003, profile="chamfer")
+    with pytest.raises(CommandError, match="crease weight"):
+        e.field_edit_op(n, "bevel", "hull.+y|hull.-z", 0.003, profile="chamfer")
     e.set_node_param("hull", "size", [0.2, 0.08, 0.05])
     rep = e.field_edit_ops(n)["report"]
-    assert [x["status"] for x in rep] == ["ok"] * 6, rep
+    assert [x["status"] for x in rep] == ["ok"] * 5, rep
     assert np.isclose(F.resolve(e.field(n).recipe(), "hull.+x").point[0], 0.1 + 0.03), "it rode on the longer box"
 
 
 def test_back_to_parametric_blocks_the_ops_that_need_the_cage():
-    e = _hull()
-    n = e.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.01])["node"]
+    e = _caged()
+    n = e.field_edit_op("hull_edit", "move", "hull.+x+y+z", [0, 0, 0.01])["node"]
     e.field_edit_op(n, "extrude", "hull.-x", 0.01)
     e.field_edit_repair(n, 0, "disable")
     rep = e.field_edit_ops(n)["report"]
@@ -189,9 +204,9 @@ def test_back_to_parametric_blocks_the_ops_that_need_the_cage():
 
 
 def test_region_ops_take_several_features_as_one_op():
-    e = _hull()
-    n = e.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.0])["node"] if False else None
-    o = e.field_edit_op("hull", "crease", ["hull.+x|hull.+z", "hull.-x|hull.+z"], 0.0)
+    e = _caged()
+    n = e.field_edit_op("hull_edit", "move", "hull.+x+y+z", [0, 0, 0.0])["node"] if False else None
+    o = e.field_edit_op("hull_edit", "crease", ["hull.+x|hull.+z", "hull.-x|hull.+z"], 0.0)
     ops = e.field_edit_ops(o["node"])["ops"]
     assert [x["op"] for x in ops] == ["cage", "crease"] and ops[1]["with"] == ["hull.-x|hull.+z"]
     o2 = e.field_edit_op(o["node"], "extrude", ["hull.+z", "hull.+x"], 0.01)
@@ -200,8 +215,8 @@ def test_region_ops_take_several_features_as_one_op():
 
 
 def test_knife_bridge_and_dissolve_by_name():
-    e = _hull()
-    n = e.field_edit_op("hull", "knife", "hull.+z|hull.-y", path=[{"at": "hull.+z|hull.-y", "t": 0.25},
+    e = _caged()
+    n = e.field_edit_op("hull_edit", "knife", "hull.+z|hull.-y", path=[{"at": "hull.+z|hull.-y", "t": 0.25},
                                                                   {"at": "hull.+y|hull.+z", "t": 0.75}])["node"]  # fmt: skip
     r = e.field(n).recipe()
     names = r.nodes["hull"]["cage"]["names"]
@@ -259,9 +274,9 @@ def test_features_on_a_cage_draw_on_the_surface_and_pick_back():
 
 
 def test_merge_takes_where_in_at_and_crease_weights_show_on_edges():
-    e = _hull()
+    e = _caged()
     corners = ["hull.+x+y+z", "hull.+x-y+z"]
-    o = e.field_edit_op("hull", "merge", corners, at="first")
+    o = e.field_edit_op("hull_edit", "merge", corners, at="first")
     ops = e.field_edit_ops(o["node"])["ops"]
     assert [x["op"] for x in ops] == ["cage", "merge"] and ops[1]["at"] == "first", "at = where, not a position"
     assert o["row"]["status"] == "ok"
@@ -293,11 +308,11 @@ def test_review_fixes_dissolve_names_merge_kinds_region_move_and_spin_axis():
     with pytest.raises(CE.CageError, match="axis"):
         CE.spin(b, b.names.index("+x"), [0, 1, 0], [0.05, 0, 0.05], 90, 4, "s")
     # merge takes edges; several faces moved by a distance each go along their own normal (the part widens)
-    e = _hull()
-    o = e.field_edit_op("hull", "merge", ["hull.+x|hull.+z"], at="centre")
+    e = _caged()
+    o = e.field_edit_op("hull_edit", "merge", ["hull.+x|hull.+z"], at="centre")
     assert o["row"]["status"] == "ok"
-    e2 = _hull()
-    n = e2.field_edit_op("hull", "crease", "hull.+x|hull.+z", 1.0)["node"]
+    e2 = _caged()
+    n = e2.field_edit_op("hull_edit", "crease", "hull.+x|hull.+z", 1.0)["node"]
     lo0, hi0 = e2.field(n).bounds()
     e2.field_edit_op(n, "move", ["hull.+x", "hull.-x"], 0.01)
     lo, hi = e2.field(n).bounds()
@@ -327,8 +342,8 @@ def test_field_cage_creases_survive_welding_split_points():
 def test_the_display_mesh_of_a_cage_is_its_own_surface_with_sharp_creases():
     from orrunfx.core.field_nodes import cage_surface, preview_geometry
 
-    e = _hull()
-    n = e.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.01])["node"]
+    e = _caged()
+    n = e.field_edit_op("hull_edit", "move", "hull.+x+y+z", [0, 0, 0.01])["node"]
     e.field_edit_op(n, "extrude", "hull.+x", 0.03)
     f = e.field(n)
     g = preview_geometry(f)
@@ -337,8 +352,8 @@ def test_the_display_mesh_of_a_cage_is_its_own_surface_with_sharp_creases():
     # the points lie on the surface the field measures (no mesher error), within the field's own accuracy
     assert np.abs(f.distance(g.P)).max() < 2e-5
     # a box promoted to a cage keeps its creases: every face's points are its own (24 corners, not 8)
-    e2 = _hull()
-    n2 = e2.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.0])["node"]
+    e2 = _caged()
+    n2 = e2.field_edit_op("hull_edit", "move", "hull.+x+y+z", [0, 0, 0.0])["node"]
     g2 = cage_surface(e2.field(n2))
     N = g2.attrib("point", "N")
     assert np.all(np.abs(N).max(axis=1) > 0.999), "flat faces shade flat right up to the crease"

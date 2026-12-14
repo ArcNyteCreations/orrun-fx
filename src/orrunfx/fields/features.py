@@ -157,8 +157,15 @@ def half_extents(n: dict) -> np.ndarray | None:
     return None
 
 
+def prism(n: dict) -> bool:
+    """A knife's cut-out region: an extruded profile whose faces are named (caps +z -z, sides s0...)."""
+    return n["kind"] == "profile" and bool(n.get("named")) and n.get("mode", "extrude") == "extrude"
+
+
 def roles(n: dict) -> tuple[str, ...]:
     k = n["kind"]
+    if prism(n):
+        return ("+z", "-z", *(f"s{i}" for i in range(len(n["points"]))))
     if k == "box":
         return BOX_FACES
     if k in ("cylinder", "cone"):
@@ -184,6 +191,8 @@ def face_ref(r, name: str) -> dict:
 
 
 def _flat(n: dict, role: str) -> bool:
+    if prism(n):
+        return True
     return role in BOX_FACES and (n["kind"] == "box" or (n["kind"] in ("cylinder", "cone") and role[1] == "z"))
 
 
@@ -213,7 +222,10 @@ def face(r, name: str) -> Feature:
         else:
             nrm, pt, u, v = r.face_plane(ref)
         area = 4.0 * float(np.linalg.norm(u) * np.linalg.norm(v))
-        if n["kind"] != "box":
+        if prism(n) and role in ("+z", "-z"):
+            x, y = np.asarray(n["points"], np.float64).T
+            area = 0.5 * abs(float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))) * s * s
+        elif n["kind"] != "box":
             area *= np.pi / 4.0
         return Feature(name, "face", ref["shape"], pt, nrm, [ref], {"u": u, "v": v, "area": area, "flat": True})
     # a curved face: its middle is the shape's centre pushed out along local +x (any point names it)
@@ -341,6 +353,13 @@ def shape_features(r, shape: str) -> list[Feature]:
             for sy in "+-":
                 for sz in "+-":
                     out.append(corner(r, f"{shape}.{sx}x{sy}y{sz}z"))
+    elif prism(n):
+        for cap in ("+z", "-z"):
+            for k in range(len(n["points"])):
+                try:
+                    out.append(edge(r, edge_name(f"{shape}.{cap}", f"{shape}.s{k}")))
+                except FeatureError:
+                    pass
     elif n["kind"] == "cylinder":
         for cap in ("+z", "-z"):
             try:
@@ -353,8 +372,9 @@ def shape_features(r, shape: str) -> list[Feature]:
 def all_features(r, kind: str | None = None) -> list[Feature]:
     out = []
     for s in r.shape_ids():
-        if s.endswith(":bounds") or "/" in s or r.nodes[s]["kind"] in ("halfspace", "edge", "profile", "polyline",
-                                                                       "lattice"):  # fmt: skip
+        n = r.nodes[s]
+        if s.endswith(":bounds") or "/" in s or (n["kind"] in ("halfspace", "edge", "profile", "polyline", "lattice")
+                                                  and not prism(n)):  # fmt: skip
             continue
         try:
             placement(r, s)

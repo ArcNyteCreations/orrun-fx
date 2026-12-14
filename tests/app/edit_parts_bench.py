@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Box-model two benchmark parts on poly cages (BUILD M2 exit test) with keys and clicks only, at the UI scale
-it is given (QT_SCALE_FACTOR=2 for 200 %): a handgun receiver (taper, loop cut, grip, rake, knife-cut
-ejection port, bridged bore, chamfer) and a sci-fi crate (lid and front panels, handle pockets, soft creased
-corners). Run by tests/app/test_edit_cage.py in its own process with the part's name; prints one JSON line:
-the inputs used, the op list's states, the field's bounds, and whether undo walked back to the start.
+"""Model two hard-surface benchmark parts with field edits (BUILD M2 exit test, the judges' default: no poly
+cage) with keys and clicks only, at the UI scale it is given (QT_SCALE_FACTOR=2 for 200 %): a handgun receiver
+(chamfered slide, loop cut, grip, rake, knife-cut ejection port, chamfer, bore) and a sci-fi crate (lid and
+front panels, round corners, a knife-cut handle slot). Run by tests/app/test_edit_parts.py in its own process
+with the part's name; prints one JSON line: the inputs used, the op list's states, the field's bounds, the
+part's kind, and whether undo walked back to the start.
 
-Clicks pick elements (as in Blender); every other input is a key, except one orbit where the far side must be
-seen (Blender needs the same). Element names come from where they are, since cage ops name what they make."""
+Clicks pick elements (as in Blender); every other input is a key, except orbits where another side must be
+seen (Blender needs the same)."""
 
 from __future__ import annotations
 
@@ -112,16 +113,6 @@ def click(w, name, add=False, at=None, kind=None):
     app.processEvents()
 
 
-def knife_click(w, name, at):
-    """A knife click on an edge at a world point (the knife picks edges by itself)."""
-    em, vp = w.edit_mode, w.viewport
-    pos = _screen(w, at)
-    assert em.feature_at(QPointF(pos), "edge") == name, (name, em.feature_at(QPointF(pos), "edge"))
-    inputs.append(f"knife click {name}")
-    QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, pos)
-    app.processEvents()
-
-
 def hover(w, name):
     p = QPointF(_screen(w, _mid(w, name)))
     vp = w.viewport
@@ -140,97 +131,86 @@ def view(w, yaw, pitch, node, label=None):
         inputs.append(label)
 
 
+def knife_on_face(w, face_name, pts, close=True):
+    """K, then clicks at world points on a face; a click back on the first point closes the loop and cuts."""
+    em, vp = w.edit_mode, w.viewport
+    key(vp, Qt.Key_K, label="K")
+    first = _screen(w, pts[0])
+    assert em.feature_at(QPointF(first), "face") == face_name, (face_name, em.feature_at(QPointF(first), "face"))
+    for p in [*pts, pts[0]] if close else pts:
+        inputs.append("knife click")
+        QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, _screen(w, p))
+        app.processEvents()
+    if not close:
+        key(vp, Qt.Key_Return, label="Enter")
+    wait(w)
+
+
+def bevel(w, vp, mm, profile):
+    key(vp, Qt.Key_B, Qt.ControlModifier, label="Ctrl+B")
+    if w.edit_mode.modal is not None and w.edit_mode.modal.profile != profile:
+        key(vp, Qt.Key_C, label="C")
+    typed(vp, mm)
+    key(vp, Qt.Key_Return, label="Enter")
+    wait(w)
+
+
 def receiver(w, vp) -> str:
     w.send("create_node", type="field_box", name="hull", params={"size": [0.18, 0.03, 0.05], "center": [0, 0, 0.025]})
     w.send("set_node_flag", node="hull", flag="display")
     wait(w)
     view(w, 240.0, 25.0, "hull")  # the right (+y) side, the muzzle (+x) and the top
     key(vp, Qt.Key_Tab, label="Tab")
-    # 1. taper the slide: the two top edges in to 70 %
+    # 1. taper the slide: chamfer both top edges 8 mm
     key(vp, Qt.Key_2, label="2")
     click(w, "hull.+y|hull.+z")
     click(w, "hull.+z|hull.-y", add=True, kind="edge")
-    key(vp, Qt.Key_S, label="S")
-    key(vp, Qt.Key_Y, label="Y")
-    typed(vp, "0.7")
-    key(vp, Qt.Key_Return, label="Enter")
-    wait(w)
+    bevel(w, vp, "8", "chamfer")
     # 2. a loop cut round the middle
     key(vp, Qt.Key_R, Qt.ControlModifier, label="Ctrl+R")
-    hover(w, "hull.+y|hull.+z")
+    hover(w, "hull.+y|hull.-z")
     key(vp, Qt.Key_Return, label="Enter")  # Blender: click
     key(vp, Qt.Key_Return, label="Enter")  # Blender: right-click (centred)
     wait(w)
-    # 3. the grip: the rear bottom face down 90 mm, then raked 15 degrees
+    # 3. the grip: the rear bottom face down 90 mm, then raked 15 degrees (R on the extruded face tilts the block)
     view(w, 240.0, -20.0, "hull", label="orbit (middle-drag)")  # from below (the receiver lies on z = 0)
     key(vp, Qt.Key_3, label="3")
     click(w, face(w, [0, 0, -1], lambda c: c[0] < 0))
-    grip = w.edit_mode.selection[0]
     key(vp, Qt.Key_E, label="E")
     typed(vp, "90")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
-    assert w.edit_mode.selection == [grip], w.edit_mode.selection
     key(vp, Qt.Key_R, label="R")
     key(vp, Qt.Key_Y, label="Y")
     typed(vp, "15")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
-    # 4. the ejection port: two knife cuts down the right side, then inset and sink the strip
+    # 4. the ejection port: a knife loop on the right side, sunk 3 mm (the cut region comes selected)
     view(w, 240.0, 15.0, "hull", label="orbit (middle-drag)")
-    for x in (0.02, 0.05):
-        side = face(w, [0, 1, 0], lambda c, x=x: c[0] > x - 0.03 and c[2] > 0.0)
-        top, bot = edge_between(w, side, [0, 0, 1]), edge_between(w, side, [0, 0, -1])
-        ts, bs = w.edit_mode._resolve_shown(top), w.edit_mode._resolve_shown(bot)
-        key(vp, Qt.Key_K, label="K")
-        knife_click(w, top, _on(ts, x))
-        knife_click(w, bot, _on(bs, x))
-        key(vp, Qt.Key_Return, label="Enter")
-        wait(w)
-    port = face(w, [0, 1, 0], lambda c: 0.02 < c[0] < 0.05 and c[2] > 0.0)
-    click(w, port)
-    key(vp, Qt.Key_I, label="I")
-    typed(vp, "4")
-    key(vp, Qt.Key_Return, label="Enter")
-    wait(w)
+    side = face(w, [0, 1, 0], lambda c: c[0] > 0.0)
+    y = 0.015
+    knife_on_face(w, side, [[0.02, y, 0.03], [0.055, y, 0.03], [0.055, y, 0.044], [0.02, y, 0.044]])
     key(vp, Qt.Key_E, label="E")
     typed(vp, "-3")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
-    # 5. chamfer the muzzle's top edge 3 mm
+    # 5. chamfer the muzzle top edge 3 mm
     key(vp, Qt.Key_2, label="2")
-    muzzle = face(w, [1, 0, 0], lambda c: c[2] > 0.0)
+    muzzle = face(w, [1, 0, 0], lambda c: c[0] > 0.05)
     click(w, edge_between(w, muzzle, [0, 0, 1]))
-    key(vp, Qt.Key_B, Qt.ControlModifier, label="Ctrl+B")
-    if w.edit_mode.modal is not None and w.edit_mode.modal.profile != "chamfer":
-        key(vp, Qt.Key_C, label="C")
-    typed(vp, "3")
-    key(vp, Qt.Key_Return, label="Enter")
-    wait(w)
-    # 6. the bore: inset the muzzle and the rear and bridge them
+    bevel(w, vp, "3", "chamfer")
+    # 6. the bore: inset the muzzle 7 mm and sink it 150 mm
     key(vp, Qt.Key_3, label="3")
-    click(w, face(w, [1, 0, 0], lambda c: c[2] > 0.0))
-    view(w, 300.0, 15.0, "hull", label="orbit (middle-drag)")  # round to the rear
-    click(w, face(w, [-1, 0, 0], lambda c: c[2] > 0.0), add=True)
+    click(w, face(w, [1, 0, 0], lambda c: c[0] > 0.05))
     key(vp, Qt.Key_I, label="I")
     typed(vp, "7")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
-    key(vp, Qt.Key_E, Qt.ControlModifier, label="Ctrl+E")
-    assert w.edit_mode.pie is not None and w.edit_mode.pie.isVisible(), "Ctrl+E shows the edge pie"
-    key(w.edit_mode.pie, Qt.Key_1, label="1 (Bridge Faces)")  # the pie has the keyboard while it shows
+    key(vp, Qt.Key_E, label="E")
+    typed(vp, "-150")
+    key(vp, Qt.Key_Return, label="Enter")
     wait(w)
     return "hull"
-
-
-def _on(s, x):
-    """The point of a drawn edge at world x (the knife's click)."""
-    p = s.pts
-    i = int(np.argmin(np.abs(p[:, 0] - x)))
-    j = min(i + 1, len(p) - 1) if (p[min(i + 1, len(p) - 1), 0] - x) * (p[i, 0] - x) <= 0 else max(i - 1, 0)
-    a, b = p[i], p[j]
-    t = 0.0 if abs(b[0] - a[0]) < 1e-12 else (x - a[0]) / (b[0] - a[0])
-    return a + float(np.clip(t, 0, 1)) * (b - a)
 
 
 def crate(w, vp) -> str:
@@ -251,7 +231,7 @@ def crate(w, vp) -> str:
         typed(vp, "-10")
         key(vp, Qt.Key_Return, label="Enter")
         wait(w)
-    # 2. soft corners: the four upright edges creased to 0.6 (one stays hidden: X-ray shows it)
+    # 2. round corners: the four upright edges bevelled 20 mm (one stays hidden: X-ray shows it)
     key(vp, Qt.Key_2, label="2")
     key(vp, Qt.Key_Z, Qt.AltModifier, label="Alt+Z")
     first = True
@@ -259,19 +239,11 @@ def crate(w, vp) -> str:
         click(w, e, add=not first, kind="edge")
         first = False
     key(vp, Qt.Key_Z, Qt.AltModifier, label="Alt+Z")
-    key(vp, Qt.Key_E, Qt.ShiftModifier, label="Shift+E")
-    typed(vp, "0.6")
-    key(vp, Qt.Key_Return, label="Enter")
-    wait(w)
-    # 3. handle pockets in both ends: inset 80 mm, sink 40 mm
+    bevel(w, vp, "20", "round")
+    # 3. a handle slot in the right end: a knife loop, sunk 40 mm
     key(vp, Qt.Key_3, label="3")
-    click(w, "crate.+x")
-    view(w, 300.0, 28.0, "crate", label="orbit (middle-drag)")
-    click(w, "crate.-x", add=True)
-    key(vp, Qt.Key_I, label="I")
-    typed(vp, "80")
-    key(vp, Qt.Key_Return, label="Enter")
-    wait(w)
+    x = 0.3
+    knife_on_face(w, "crate.+x", [[x, -0.08, 0.26], [x, 0.08, 0.26], [x, 0.08, 0.31], [x, -0.08, 0.31]])
     key(vp, Qt.Key_E, label="E")
     typed(vp, "-40")
     key(vp, Qt.Key_Return, label="Enter")
@@ -297,7 +269,7 @@ def main(part: str) -> dict:
     states = [r["status"] for r in data["report"]]
     lo, hi = w.engine.field(en).bounds()
     kinds = {k: v["kind"] for k, v in w.engine.field(en).recipe().nodes.items() if k == node}
-    shot = os.environ.get("ORRUNFX_CAGE_SHOT")
+    shot = os.environ.get("ORRUNFX_PARTS_SHOT")
     if shot:
         w.edit_mode.set_mode("object")
         view(w, 235.0, 22.0, en)
@@ -319,4 +291,4 @@ def main(part: str) -> dict:
 
 if __name__ == "__main__":
     out = main(sys.argv[1])
-    sys.stdout.write("CAGE " + json.dumps(out) + "\n")
+    sys.stdout.write("PARTS " + json.dumps(out) + "\n")
