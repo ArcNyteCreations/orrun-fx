@@ -510,11 +510,11 @@ def _sound_material(ctx, inputs, p):
 
 # -- smoke and fire ------------------------------------------------------------------------------
 _SIDES = {"ground": ("-z",), "open": (), "walls": ("-x", "+x", "-y", "+y", "-z")}
-_DOMAIN_PARAMS = {**P.SPECS["gas_domain"],
+_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k != "advection"},  # version 1
                   "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
-_DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in P.SPECS["gas_domain"]}
+_DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in _DOMAIN_PARAMS if f != "sides"}
 
 
 def _gas_domain_from(name: str, p: dict) -> GasDomain:
@@ -532,14 +532,9 @@ def _gas_domain(ctx, inputs, p):
     return {"objects": Bundle(gas_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
 
 
-_ADVECTION = ParamSpec("Advection", choices=("conservative", "maccormack"),
-                       help="conservative: smoke, heat and fuel keep their mass as they move (default); "
-                            "maccormack: the sharper backtrace of version 1, which loses smoke where it piles up")
-
-
 @node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=2,
       upgrade=lambda p: {**p, "advection": "conservative"},
-      params={**_DOMAIN_PARAMS, "advection": _ADVECTION},
+      params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"]},
       defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative"})
 def _gas_domain_v2(ctx, inputs, p):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Smoke, heat

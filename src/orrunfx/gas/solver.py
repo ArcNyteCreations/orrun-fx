@@ -107,6 +107,8 @@ class GasSolver:
         self.forces: list[Callable[[GasSolver, float], None]] = []  # extra forces (turbulence, fields)
         self.colliders: list[Callable[[GasSolver], None]] = []  # rasterize solids into solid/su/sv/sw
         self.uses_expansion = False
+        self._courant_buf: wp.array | None = None
+        self.last_flux_substeps = 0
         self.time = 0.0
         self.steps = 0
         self.last = {}
@@ -249,9 +251,11 @@ class GasSolver:
         g = self.grid
         if not g.n_active:
             return 1
-        out = wp.zeros(g.n_active, dtype=float, device=self.device)
+        out = self._courant_buf
+        if out is None or out.shape[0] < g.n_active:
+            out = self._courant_buf = wp.zeros(max(g.n_active, 64), dtype=float, device=self.device)
         wp.launch(ops.k_max_courant, g.n_active, [g.view, g["u"], g["v"], g["w"], out], device=self.device)
-        c = float(out.numpy().max()) * dt / g.dx
+        c = float(out.numpy()[: g.n_active].max()) * dt / g.dx
         return max(1, math.ceil(c / max(self.s.courant, 1e-3)))
 
     def _advect_scalars_flux(self, u, v, w, dt: float) -> None:

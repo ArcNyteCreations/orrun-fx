@@ -416,12 +416,19 @@ def k_advect_flux(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float
 @wp.kernel
 def k_max_courant(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
                   out: wp.array(dtype=float)):
-    """Largest |u| + |v| + |w| (low faces, wind included) in each active tile [m/s], one thread per tile: the
-    total Courant number of the flux-form advection is this times dt / dx."""
+    """Largest total face speed of a voxel in each active tile [m/s], one thread per tile: per axis the faster of
+    its low and high face (wind included, as ``face_speed`` sees them), summed over the axes. The total Courant
+    number of the flux-form advection is this times dt / dx."""
     t = wp.tid()
     slot = g.active[t]
+    tc = g.slot_coord[slot]
     m = float(0.0)
     for q in range(512):
-        n = slot * 512 + q
-        m = wp.max(m, wp.abs(u[n] + g.wind[0]) + wp.abs(v[n] + g.wind[1]) + wp.abs(w[n] + g.wind[2]))
+        i = tc[0] * 8 + (q >> 6)
+        j = tc[1] * 8 + ((q >> 3) & 7)
+        k = tc[2] * 8 + (q & 7)
+        sx = wp.max(wp.abs(face_speed(g, u, 0, i, j, k)), wp.abs(face_speed(g, u, 0, i + 1, j, k)))
+        sy = wp.max(wp.abs(face_speed(g, v, 1, i, j, k)), wp.abs(face_speed(g, v, 1, i, j + 1, k)))
+        sz = wp.max(wp.abs(face_speed(g, w, 2, i, j, k)), wp.abs(face_speed(g, w, 2, i, j, k + 1)))
+        m = wp.max(m, sx + sy + sz)
     out[t] = m

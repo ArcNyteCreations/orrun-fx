@@ -4,6 +4,7 @@ only through open sides, stays non-negative and bounded, and old scenes keep Mac
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +13,7 @@ import warp as wp
 
 from orrunfx.core import nodegraph as G
 from orrunfx.core.commands import Engine
-from orrunfx.gas.grid import HI_X, HI_Y, LO_X, LO_Y, LO_Z
+from orrunfx.gas.grid import HI_Y, LO_Y, LO_Z
 from orrunfx.gas.solver import GasSettings, GasSolver
 from orrunfx.scene.scene import Scene
 
@@ -32,9 +33,9 @@ def _solver(closed, wind=(0.0, 0.0, 0.0), dx=0.05, cfl_dt=1 / 48):
 
 
 def test_smoke_leaves_only_through_open_sides_and_never_goes_negative():
-    """Walls and floor closed, open top, a side wind: mass only ever falls (it leaves through the top or the
-    downwind active edge), never grows, values stay in [0, start peak], and a fast wind is substepped."""
-    s, m0, peak = _solver(LO_X | HI_X | LO_Y | HI_Y | LO_Z, wind=(0.0, 0.0, 0.0))
+    """Floor and side walls closed, open top and open x ends, a side wind: mass only ever falls (it leaves through
+    the top or the downwind end), never grows, and values stay in [0, start peak]."""
+    s, m0, peak = _solver(LO_Y | HI_Y | LO_Z, wind=(0.5, 0.0, 0.0))
     last = m0
     for _ in range(96):
         s.step(1 / 48)
@@ -98,3 +99,18 @@ def test_a_maccormack_domain_bakes_as_before_and_conservative_keeps_more_smoke()
         totals[upgrade] = gas.total("density") / m6
     assert totals[True] == pytest.approx(1.0, abs=1e-4)
     assert totals[False] < totals[True]
+
+
+def test_old_files_without_a_graph_keep_maccormack(tmp_path):
+    """A scene saved with objects but no node graph gets its graph rebuilt on load; the domain's migrated
+    advection must survive that."""
+    data = json.loads(OLD.read_text())
+    data["graph"] = None
+    (tmp_path / "old.orrun").write_text(json.dumps(data))
+    e = Engine()
+    e.load_scene(str(tmp_path / "old.orrun"))
+    assert [d.advection for d in e.scene.gas_domains] == ["maccormack"]
+    for advection in ("conservative", "maccormack"):
+        e = Engine()
+        e.create_object(kind="gas_domain", name="air", lo=[0, 0, 0], hi=[1, 1, 1], advection=advection)
+        assert [d.advection for d in e.scene.gas_domains] == [advection]
