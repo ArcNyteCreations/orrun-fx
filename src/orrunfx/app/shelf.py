@@ -386,11 +386,11 @@ QFrame#shelf {{ background: rgba(38, 38, 38, 235); border: 1px solid {border}; b
 QLabel#shelfGrip {{ color: {faint}; padding: 0 4px; font-size: 14px; }}
 QTabBar#shelfTabs {{ background: transparent; }}
 QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 5px; border: none;
-    border-bottom: 2px solid transparent; font-size: 11px; }}
-QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 11px; }}
+    border-bottom: 2px solid transparent; font-size: 12px; }}
+QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 12px; }}
 QTabBar#shelfTabs::tab:selected {{ color: {hi}; border-bottom: 2px solid {accent}; }}
 QTabBar#shelfTabs::tab:hover {{ color: {text}; }}
-QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 10px; padding: 4px 1px 0 1px; }}
+QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 12px; padding: 4px 1px 0 1px; }}
 QToolButton#shelfTool:hover {{ background: {hover}; }}
 QToolButton#shelfTool:pressed {{ background: {accent}; }}
 """
