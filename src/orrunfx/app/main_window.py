@@ -421,6 +421,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
         self.layout_mode = "stage"  # the only layout; `layout` is accepted for old callers and ignored
+        if prefs is not None:  # build in the right Appearance, so icons and menus made now match it
+            from . import theme as _T
+
+            _T.THEME["appearance"] = _T.resolve_appearance(prefs.get("theme.appearance"))
         use_theme(self.layout_mode)  # build every widget in the Stage tokens
         apply_app_theme()  # dialogs and popups too, not only this window
         try:  # load USD on the main thread before the worker can (launch deadlock, see __main__); also for tests
