@@ -18,7 +18,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-REPO = "ToraEch/orrun-fx"
+REPO = "ArcNyteCreations/orrun-fx"
 LIMIT = 120_000  # GitHub's release body takes 125,000 characters
 _PR = re.compile(r"\s*\(#(\d+)\)\s*$")
 _MERGE = re.compile(r"^Merge pull request #(\d+) from \S+$")

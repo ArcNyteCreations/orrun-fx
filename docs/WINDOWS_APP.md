@@ -19,7 +19,7 @@ The icon is drawn by `packaging/make_icon.py` (orrun-fx's own mark: a ringed pla
 
 ## Using it
 
-- Download the installer from the [Releases page](https://github.com/ToraEch/orrun-fx/releases) (release candidates are on the preview channel and are not code-signed yet: SmartScreen asks once, see [RELEASES.md](RELEASES.md)). Builds of every merge are under Actions → windows-app → Artifacts.
+- Download the installer from the [Releases page](https://github.com/ArcNyteCreations/orrun-fx/releases) (release candidates are on the preview channel and are not code-signed yet: SmartScreen asks once, see [RELEASES.md](RELEASES.md)). Builds of every merge are under Actions → windows-app → Artifacts.
 - Double-click a `.orrun` file to open it, or run `orrunfx.exe path\to\scene.orrun`.
 - `orrunfx.exe --version` prints the version. **Help > Check for Updates…** says whether a newer release is out on your channel.
 - **Help > Components…** (or `orrunfx.exe --components`) shows every outside tool, its licence and whether
