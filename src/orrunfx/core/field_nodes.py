@@ -425,6 +425,35 @@ def _edge_bevel(ctx, inputs, p):
     return _build(ctx, {"kind": "union", "children": [root]}, [f], parts)
 
 
+def _keyed_ops(text) -> bool:
+    from ..fields.edit import keyed
+
+    return keyed(text)
+
+
+@node("field_edit", "Field Edit", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"ops": ParamSpec("Edits", text=True, max_len=2_000_000,
+                               help="Edit mode's ops as data, in order: each aims at a named face, edge, corner or "
+                                    "part (hull.+z, hull.+z|hull.-y) and re-applies whenever anything upstream "
+                                    "changes (docs/FIELD_MODELING.md, Edit mode)"),
+              "rollback": ParamSpec("Rollback", "", -1, 2000, -1, 50, 1, 0, integer=True,
+                                    help="Apply only the ops before this one (-1: all of them)")},
+      defaults={"ops": "[]", "rollback": -1}, timed=lambda p: _keyed_ops(p.get("ops")),
+      summary="Hand edits on named features (bevels, extrudes, cuts), redone when the shape upstream changes")
+def _field_edit(ctx, inputs, p):
+    """Hand edits from Edit mode (M1): an ordered list of ops on named features, re-applied on whatever comes
+    in. An op whose feature is gone or no longer fits turns red with the reason; the rest keep working."""
+    from ..fields import edit as ED
+
+    f = _need(ctx, inputs)
+    try:
+        ops = ED.parse(p["ops"])
+        out, _ = ED.apply(f, ops, ctx.node_id, ctx.frame, int(p["rollback"]))
+    except FieldError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    return {"field": out}
+
+
 @node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
       params={"radius": _len("Radius", "Radius of the tube along each line", 1e-5, (0.0005, 0.1)),
               "closed": ParamSpec("Closed", toggle=True, help="Join each line's last point back to its first")},
