@@ -106,7 +106,8 @@ def test_changes_log_from_titles_history_and_decision_files(tmp_path, monkeypatc
     run("config", "user.name", "t")
     for subject in ("Gas sim: sparse pressure (#400)", "a direct commit", "UI design: old title (#319)",
                     "Fix | pipes in titles (#401)"):
-        run("commit", "-q", "--allow-empty", "-m", subject, "--date", "2026-12-14T12:00:00")
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", subject], cwd=g, check=True,
+                       env={**os.environ, "GIT_COMMITTER_DATE": "2026-12-14T12:00:00"})
     rows = cl.merged("HEAD", "2026-12-01", cwd=g)
     assert [(pr, area) for _, pr, area, _ in rows] == [(400, "Gas sim"), (319, "UI design"), (401, "")]
     hist = tmp_path / "h.md"

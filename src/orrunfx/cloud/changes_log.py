@@ -45,7 +45,7 @@ _DECISION = re.compile(r"^(\d{4}-\d{2}-\d{2})-[\w.-]+\.md$")
 def merged(ref: str = "origin/main", since: str = SINCE, cwd: Path = ROOT) -> list[tuple[str, int, str, str]]:
     """(date, PR, area, title) for each PR merged on ``ref``'s first-parent line since ``since``, oldest first."""
     out = subprocess.run(["git", "log", "--first-parent", "--reverse", f"--since={since}", "--date=short",
-                          "--format=%ad%x1f%s%x1f%b%x1e", ref], cwd=cwd, check=True, capture_output=True,
+                          "--format=%cd%x1f%s%x1f%b%x1e", ref], cwd=cwd, check=True, capture_output=True,
                          text=True).stdout
     rows = []
     for rec in out.split("\x1e"):
@@ -101,7 +101,7 @@ def table(prs: list[tuple[str, int, str, str]], decided: list[tuple[str, str]], 
     """The log as markdown, newest first."""
     rows = [(d, f"{pr}", hand[pr][0] if pr in hand else area, hand[pr][1] if pr in hand else text)
             for d, pr, area, text in prs]
-    rows += [(d, "—", "Decision", text) for d, text in decided]
+    rows += [(d, "—", "Decision", text) for d, text in reversed(decided)]
     rows.sort(key=lambda r: r[0], reverse=True)  # stable: a day's rows stay newest first
     head = ("| Date | PR | Track | What changed / decision |\n|---|---|---|---|\n")
     body, n = "", 0
