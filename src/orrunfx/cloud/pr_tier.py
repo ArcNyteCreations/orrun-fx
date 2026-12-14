@@ -1,0 +1,107 @@
+"""The pull-request test tier: what a PR leaves to main and the nightly (docs/TESTING.md "What runs where").
+
+A PR's job is to catch a broken change in minutes, not to prove the release. So pull requests run the quick tier:
+
+* tests whose measured time on main is over ``LIMIT_S`` seconds (the call), and whole modules whose module or
+  class fixture alone takes that long (deselecting only the first test there would hand its setup to the next),
+* the UI stress sessions, soak and huge-scene tests (``STATIC_PREFIXES``; ``ui-stress.yml`` runs 30 seeds on
+  every merge),
+* never ``NEVER_DESELECT`` (the tests that guard CI and the installer list).
+
+Every merge to main and the nightly run the whole suite on both Pythons and both systems, so whatever a PR
+leaves out is caught within one main run, and the release job only tags a commit whose full run passed
+(``orrunfx.cloud.full_runs``).
+
+Times come from main's Linux Python 3.13 job: ``tests/orrunfx_tier.py`` writes every test's setup and call
+seconds when ``ORRUNFX_DURATIONS_OUT`` names a folder; ``build`` merges the workers' files into one map, saved
+in the Actions cache like the impact map. A missing map leaves only the static rules.
+
+CLI::
+
+    python -m orrunfx.cloud.pr_tier build --inputs <folder> --out durations.json
+    python -m orrunfx.cloud.pr_tier heavy --map durations.json [--limit 8]   # ids, one per line
+
+An id ending in ``::`` is a whole module.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+LIMIT_S = 8.0  # owner 2026-12-14: "be aggressive"; the quick tier is about 10 minutes of a 4-core runner
+STATIC_PREFIXES = ("tests/stress/test_ui_monkey.py::", "tests/soak/", "tests/huge/")
+NEVER_DESELECT = ("tests/cloud/", "tests/components/", "tests/stress/test_monkey_coverage.py::")
+
+
+def module_of(nodeid: str) -> str:
+    return nodeid.split("::", 1)[0] + "::"
+
+
+def build(inputs: Path) -> dict:
+    """Merge the per-worker files ({nodeid: {"setup": s, "call": s}}) into one map; the larger time wins."""
+    tests: dict[str, dict[str, float]] = defaultdict(lambda: {"setup": 0.0, "call": 0.0})
+    for f in sorted(inputs.glob("*.json")):
+        for nodeid, t in json.loads(f.read_text(encoding="utf-8")).items():
+            row = tests[nodeid]
+            for when in ("setup", "call"):
+                row[when] = max(row[when], float(t.get(when, 0.0)))
+    return {"version": 1, "tests": {k: {w: round(v, 3) for w, v in t.items()} for k, t in sorted(tests.items())}}
+
+
+def heavy(durations: dict, limit: float = LIMIT_S) -> list[str]:
+    """Test ids (and ``module::`` prefixes) a PR leaves to main: call over ``limit``, or a module whose
+    fixture setup is over ``limit`` (that cost moves to whichever test of the module runs first)."""
+    out: set[str] = set()
+    modules: set[str] = set()
+    for nodeid, t in durations.get("tests", {}).items():
+        if nodeid.startswith(NEVER_DESELECT):
+            continue
+        if t.get("setup", 0.0) > limit:
+            modules.add(module_of(nodeid))
+        elif t.get("call", 0.0) > limit:
+            out.add(nodeid)
+    out = {n for n in out if module_of(n) not in modules}
+    return sorted(modules) + sorted(out)
+
+
+def deselected(nodeid: str, skip: set[str]) -> bool:
+    """True when a PR run leaves this test to main (static rules, then the measured list)."""
+    if nodeid.startswith(NEVER_DESELECT):
+        return False
+    if nodeid.startswith(STATIC_PREFIXES):
+        return True
+    if nodeid in skip or module_of(nodeid) in skip:
+        return True
+    base = nodeid.split("[", 1)[0]  # a parametrised test listed without its parameters
+    return base in skip
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m orrunfx.cloud.pr_tier")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build")
+    b.add_argument("--inputs", type=Path, required=True)
+    b.add_argument("--out", type=Path, required=True)
+    h = sub.add_parser("heavy")
+    h.add_argument("--map", type=Path, required=True)
+    h.add_argument("--limit", type=float, default=LIMIT_S)
+    a = ap.parse_args(argv)
+    if a.cmd == "build":
+        data = build(a.inputs)
+        a.out.write_text(json.dumps(data, indent=0), encoding="utf-8")
+        print(f"{len(data['tests'])} tests timed -> {a.out}")
+        return 0
+    try:
+        data = json.loads(a.map.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0  # no map yet: only the static rules apply
+    for nodeid in heavy(data, a.limit):
+        print(nodeid)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

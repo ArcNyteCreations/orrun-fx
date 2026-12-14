@@ -122,7 +122,7 @@ branch with a track's title before starting the same work (one writer per area).
 - **Safe:** Stage UI, CI/security, Rust hardening, cloth/pattern, hair, rig/animation, gas/sparse solvers, renderer
   core, USD/VDB export, node networks, hands-on modelling.
 
-## Open decisions (the owner's; while the owner is away, a judge round decides and the call is logged in CHANGES.md)
+## Open decisions (the owner's; while the owner is away, a judge round decides and the call is logged as a file in decisions/)
 - Orrun Render promotion (FR7 hero gate, blind A/B).
 - U3, U5, U6 go.
 - Vael's "no manual save, history ribbon" as app-wide work.

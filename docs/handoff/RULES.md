@@ -12,8 +12,13 @@ say so plainly instead of quietly working around it.
   LOD or look work). Hair is real strands. Priority: renderer, node networks, hands-on modelling and rigging,
   characters on bricks. The hold list is in TRACKS.md "Held and dropped".
 - **While the owner is away**, a call that would need them goes to a judge round and its advice is taken; log
-  it in CHANGES.md. Exceptions: the release tag (only when every pre-release blocker is green) and the hand-run
-  4090 gates.
+  it as one file in `docs/handoff/decisions/` (CHANGES.md explains; never edit a shared table). Exception: the
+  release tag (only when every pre-release blocker is green and the full runs passed on that commit).
+- **The owner runs no tests by hand (Dec 14).** Every gate runs in CI (the 4090 runner or nightly); a look check
+  goes to a judge round from rendered images.
+- **CI tiers (Dec 14, 4x speed plan).** PRs run the quick tier; main and the nightly run everything
+  (docs/TESTING.md "What runs where"). Don't add PR-only workarounds for slow tests: they are measured and left
+  to main automatically. A red main is fixed first (one owner per failure, CLAUDE.md).
 - **Bold is the north star.** Don't follow well-trodden paths unless they're the only way. Judge options on
   merit, never by effort.
 - **Never estimate in human dev time** (weeks, months). Past estimates steered the project wrong.

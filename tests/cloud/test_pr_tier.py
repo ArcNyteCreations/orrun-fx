@@ -1,0 +1,131 @@
+"""The PR quick tier and the release gate (orrunfx.cloud.pr_tier, orrunfx.cloud.full_runs, docs/TESTING.md)."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+from orrunfx.cloud import full_runs, pr_tier
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_map_merges_workers_and_keeps_the_larger_time(tmp_path):
+    (tmp_path / "gw0.json").write_text(json.dumps({"tests/a.py::t": {"setup": 0.1, "call": 3.0}}))
+    (tmp_path / "gw1.json").write_text(json.dumps({"tests/a.py::t": {"call": 9.5}, "tests/b.py::u": {"setup": 20}}))
+    m = pr_tier.build(tmp_path)
+    assert m["tests"]["tests/a.py::t"] == {"setup": 0.1, "call": 9.5}
+    assert m["tests"]["tests/b.py::u"] == {"setup": 20.0, "call": 0.0}
+
+
+def test_heavy_lists_slow_calls_and_whole_modules_with_a_slow_fixture():
+    m = {"tests": {
+        "tests/gate.py::first": {"setup": 120, "call": 1},  # module fixture: the whole module goes
+        "tests/gate.py::second": {"setup": 0, "call": 30},
+        "tests/sim.py::long": {"setup": 0, "call": 9},
+        "tests/sim.py::short": {"setup": 0, "call": 2},
+        "tests/cloud/test_x.py::slow_guard": {"setup": 50, "call": 50},  # CI guards always run
+    }}
+    assert pr_tier.heavy(m, limit=8) == ["tests/gate.py::", "tests/sim.py::long"]
+
+
+def test_deselect_rules():
+    skip = {"tests/gate.py::", "tests/sim.py::long"}
+    assert pr_tier.deselected("tests/gate.py::anything", skip)
+    assert pr_tier.deselected("tests/sim.py::long", skip)
+    assert pr_tier.deselected("tests/sim.py::long[cpu]", skip)
+    assert not pr_tier.deselected("tests/sim.py::short", skip)
+    assert pr_tier.deselected("tests/stress/test_ui_monkey.py::test_monkey[1]", set())
+    assert not pr_tier.deselected("tests/stress/test_monkey_coverage.py::test_every_action", set())
+    assert not pr_tier.deselected("tests/components/test_x.py::t", {"tests/components/test_x.py::"})
+
+
+def test_no_map_means_static_rules_only(tmp_path):
+    out = subprocess.run([sys.executable, "-m", "orrunfx.cloud.pr_tier", "heavy", "--map", str(tmp_path / "none.json")],
+                         capture_output=True, text=True, check=True, cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
+    assert out.stdout == ""
+
+
+def test_plugin_deselects_and_records_times(tmp_path):
+    t = tmp_path / "tests"
+    (t / "stress").mkdir(parents=True)
+    (t / "conftest.py").write_text(
+        "def pytest_configure(config):\n"
+        "    from orrunfx_tier import TierPlugin\n"
+        "    config.pluginmanager.register(TierPlugin(), 'orrunfx-tier')\n")
+    (t / "test_a.py").write_text("def test_fast():\n    pass\n\ndef test_heavy():\n    pass\n")
+    (t / "stress" / "test_ui_monkey.py").write_text("def test_monkey():\n    pass\n")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
+           "ORRUNFX_PR_TIER": "1", "ORRUNFX_PR_SKIP": "tests/test_a.py::test_heavy\n",
+           "ORRUNFX_DURATIONS_OUT": str(tmp_path / "d")}
+    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+                          "tests"], capture_output=True, text=True, cwd=tmp_path, env=env)
+    assert "1 passed, 2 deselected" in out.stdout, out.stdout + out.stderr
+    assert "PR tier: 2 heavy tests left" in out.stdout
+    times = json.loads(next((tmp_path / "d").glob("*.json")).read_text())
+    assert set(times) == {"tests/test_a.py::test_fast"}
+
+
+def test_release_gate_needs_every_full_run_green_on_the_commit():
+    sha = "a" * 40
+    runs = [
+        {"name": "tests", "head_sha": sha, "event": "pull_request", "status": "completed", "conclusion": "success"},
+        {"name": "tests", "head_sha": sha, "event": "push", "status": "completed", "conclusion": "failure"},
+        {"name": "tests", "head_sha": sha, "event": "workflow_dispatch", "status": "completed", "conclusion": "success"},
+        {"name": "gpu-tests", "head_sha": sha, "event": "push", "status": "in_progress", "conclusion": None},
+        {"name": "ui-stress", "head_sha": "b" * 40, "event": "push", "status": "completed", "conclusion": "success"},
+    ]
+    assert full_runs.verdict(runs, sha) == {"tests": "passed", "gpu-tests": "running", "ui-stress": "missing"}
+    runs[1]["conclusion"] = "failure"
+    assert full_runs.verdict(runs[:2], sha)["tests"] == "failed"  # a PR run never counts
+
+
+def test_main_and_nightly_still_run_everything_the_pr_tier_leaves_out():
+    wf = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
+    on = wf.get("on", wf.get(True))
+    assert {"push", "schedule", "workflow_dispatch"} <= set(on)
+    for job in ("test", "test-windows"):
+        env = wf["jobs"][job]["env"]
+        assert "pull_request" in env["ORRUNFX_PR_TIER"], job  # the tier is on for PRs only
+    for name in full_runs.REQUIRED.values():
+        won = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        won = won.get("on", won.get(True))
+        assert "push" in won and "workflow_dispatch" in won, name  # full runs on main, and the gate can start one
+
+
+def test_changes_log_from_titles_history_and_decision_files(tmp_path, monkeypatch):
+    from orrunfx.cloud import changes_log as cl
+    g = tmp_path / "repo"
+    g.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=g, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@example.com")
+    run("config", "user.name", "t")
+    for subject in ("Gas sim: sparse pressure (#400)", "a direct commit", "UI design: old title (#319)",
+                    "Fix | pipes in titles (#401)"):
+        run("commit", "-q", "--allow-empty", "-m", subject, "--date", "2026-12-14T12:00:00")
+    rows = cl.merged("HEAD", "2026-12-01", cwd=g)
+    assert [(pr, area) for _, pr, area, _ in rows] == [(400, "Gas sim"), (319, "UI design"), (401, "")]
+    hist = tmp_path / "h.md"
+    hist.write_text("| 2026-12-13 | 319 | UI | Stage judge bugs, the hand-written row |\n")
+    dec = tmp_path / "d"
+    dec.mkdir()
+    (dec / "2026-12-15-ci-tiers.md").write_text("Owner approved CI tiers.\n\nmore text\n")
+    (dec / "README.txt").write_text("ignored")
+    md = cl.table(list(reversed(rows)), cl.decisions(dec), cl.history(hist))
+    lines = md.splitlines()[2:]
+    assert lines[0] == "| 2026-12-15 | — | Decision | Owner approved CI tiers. |"
+    assert "| 401 |  | Fix \\| pipes in titles |" in lines[1]
+    assert "Stage judge bugs, the hand-written row" in md and "old title" not in md
+    assert "(2 older rows" in cl.table(list(reversed(rows)), [], {}, limit=120)
+
+
+def test_changes_log_files_are_not_hand_edited_tables():
+    # every decision file is named by date so the log can sort it; CHANGES.md itself carries no rows
+    from orrunfx.cloud import changes_log as cl
+    for f in cl.DECISIONS.iterdir():
+        assert cl._DECISION.match(f.name), f.name
+    assert not any(line.startswith("| 20") for line in (cl.DECISIONS.parent / "CHANGES.md").read_text().splitlines())

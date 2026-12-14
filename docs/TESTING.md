@@ -18,7 +18,7 @@ The failure message names the seed and the last actions, so it reproduces:
 ORRUNFX_STRESS_SEEDS=37 ORRUNFX_STRESS_STEPS=250 python -m pytest -q tests/stress
 ```
 
-Every PR runs three short sessions plus targeted bursts (rapid undo/redo, 60 nodes, keys hammered while cooking). `ui-stress.yml` runs 30 fresh seeds of 300 actions on Windows and Linux nightly and on every merge to main.
+The sessions and bursts in `test_ui_monkey.py` (rapid undo/redo, 60 nodes, keys hammered while cooking) run on every merge to main and nightly, not on PRs (the PR tier, below); `test_monkey_coverage.py` runs on every PR. `ui-stress.yml` runs 30 fresh seeds of 300 actions on Windows and Linux nightly and on every merge to main.
 
 Bugs it found when it was added: a property field for an object that a queued undo had removed, a stale selection after a node edit, fast repeated adds picking the same name, the viewport drawing a scene the worker was changing, and `create_object` changing the graph and then reporting failure when the solver was cut off from the Output.
 
@@ -33,13 +33,37 @@ for. `tests/test_wait_loops.py` rejects new copies.
 
 ## What runs where (CI)
 
-To keep pull requests to about 10 minutes:
+Pull requests run a **quick tier** that catches a broken change in about 10 minutes; every merge to main and the
+nightly run **everything**, and a release is tagged only on a commit whose full runs passed. Owner 2026-12-14
+(4x speed plan): "be aggressive".
 
-| | Pull request | Merge to main and nightly |
+| | Pull request (quick tier) | Merge to main, nightly, hand-started |
 | --- | --- | --- |
-| Linux tests | test files the change can affect (see below), Python 3.13 | full, Python 3.12 and 3.13 |
-| Windows tests | the same files, Python 3.13, `-m "not slow"` | full, Python 3.12 and 3.13 |
+| Linux tests | test files the change can affect (see below), Python 3.13, quick tier | full, Python 3.12 and 3.13, coverage (80% floor) |
+| Windows tests | the same files, Python 3.13, quick tier | full, Python 3.12 and 3.13 |
+| Timing tests (`serial`) | not run (their limits only warn on PRs) | run alone, limits enforced nightly |
+| Static checks (ruff, ty ratchet, lock, pins) | yes | yes |
+| Compiled core (wheel + core tests) | Linux, only if `native/` or `core` changed | Linux and Windows |
+| Rust checks and fuzz | only if `native/` changed (60 s fuzz) | always (10 min fuzz nightly) |
+| Audio | Linux, only if audio code changed | Linux and Windows |
+| ZOZO, Blender | only if code they test changed | always |
+| UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`) | GPU only with the `gpu` label | every merge and nightly |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | always |
+
+**The quick tier** (`src/orrunfx/cloud/pr_tier.py`, plugin `tests/orrunfx_tier.py`) leaves to main and the
+nightly: `slow` tests, the UI monkey sessions, `tests/soak` and `tests/huge`, every test whose call took over 8 s
+on main, and every module whose module or class fixture took over 8 s (all of it, since the fixture's cost moves
+to whichever of its tests runs first). Times come from main's Linux 3.13 run, which writes each test's setup and
+call seconds (`ORRUNFX_DURATIONS_OUT`) to the Actions cache (`test-durations-*`); the `where` job reads the
+newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops out of the PR tier by itself.
+`tests/cloud/` and `tests/components/` always run. Locally: `ORRUNFX_PR_TIER=1 pytest -m "not slow and not
+serial"` is the PR tier without the measured list.
+
+**What catches what the PR left out.** Main's full run follows every merge (one at a time, newest merge
+waiting); a red main opens the `ci-broken` issue (CI doctor) and is fixed first. The release job runs
+`python -m orrunfx.cloud.full_runs check --sha <tag commit> --dispatch <tag>`: `tests`, `gpu-tests` and
+`ui-stress` must each have passed a full run (push, nightly or hand-started) on exactly that commit. A missing
+one is started on the tag, and the release job fails until it has passed (then re-run the release job).
 
 On pull requests the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes,
 or shared test setup does (`where` job in tests.yml); merges to main and the nightly run them all. A skipped
