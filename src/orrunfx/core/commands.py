@@ -226,7 +226,7 @@ def _guarded(mutates: bool):
             except Exception as e:
                 scene, self.sim, self.recorder, self._undo, self._redo, self._report = state
                 # the old scene object may have been changed in place: rebuild it from the snapshot
-                self.scene = Scene.from_dict(_thaw(before))
+                self.scene = _unfreeze(before)
                 if self.sim is not None:
                     self.sim.scene = self.scene
                 if isinstance(e, CommandError):
@@ -286,6 +286,15 @@ def _freeze(scene: Scene) -> _Snap:
     # tests (ORRUNFX_CHECK_FORKS=1) also keep the graph's text, and _thaw proves nothing changed it since
     check = json.dumps(scene.graph, sort_keys=True) if os.environ.get("ORRUNFX_CHECK_FORKS") == "1" else None
     return _Snap(packed, scene.graph, check)
+
+
+def _unfreeze(snap: _Snap, data: dict | None = None) -> Scene:
+    """The scene of a snapshot (``data`` is ``_thaw(snap)`` when already at hand). Objects are new; the graph is
+    the snapshot's own, shared and not copied: no one changes a published graph in place."""
+    data = _thaw(snap) if data is None else data
+    scene = Scene.from_dict({**data, "graph": None})
+    scene.graph = snap.graph
+    return scene
 
 
 def _thaw(snap: _Snap) -> dict:
@@ -399,13 +408,15 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         return {"undo_steps": self.undo_limit, "undo_memory_mb": self.undo_memory / 2**20, "held": len(self._undo)}
 
     # -- the node graph ---------------------------------------------------------------
-    def _adopt(self, scene: Scene) -> None:
-        """Make a scene's graph its source of truth, building one for scenes that have none."""
+    def _adopt(self, scene: Scene, check: bool = True) -> None:
+        """Make a scene's graph its source of truth, building one for scenes that have none. ``check=False`` skips
+        validating a graph that was live before (an undo step's): validate walks every parameter."""
         if scene.graph is None:
             scene.graph = G.graph_from_scene(scene)
         try:
             g = G.Graph(scene.graph)
-            g.validate()
+            if check:
+                g.validate()
             cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
         except (G.GraphError, KeyError, TypeError, AttributeError, ValueError) as e:
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
@@ -509,8 +520,12 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         """Make the frozen scene ``snap`` the live one; ``now`` is the live scene frozen."""
         data = _thaw(snap)
         changed = _sim_part(data) != _sim_part(_thaw(now))  # view-only edits keep the sim
-        self.scene = Scene.from_dict(data)
-        self._adopt(self.scene)
+        self.scene = _unfreeze(snap, data)
+        if snap.graph is None:
+            self._adopt(self.scene)
+        else:  # the step's graph was live once, so it was checked then: cook it (cache hits), no copy, no re-check
+            self._adopt(self.scene, check=False)
+            self._forked = self.scene.graph  # shared with the undo steps, like an edit's fork
         if changed:  # marker-only changes keep the cooked simulation
             self._invalidate()
         elif self.sim is not None:
