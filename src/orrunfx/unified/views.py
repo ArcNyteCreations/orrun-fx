@@ -21,7 +21,7 @@ made from it on demand, at any level of detail, for a whole store or one region 
 
 **Posing is a deform view.** The store holds the rest pose (agreed with the renderer and the modelling track);
 ``Skin`` (linear blend skinning from bone matrices and per-point weights, the weights read from the store's
-custom channels when wanted) and ``Affine`` move a view's points, normals and splat frames after it is made.
+custom channels when wanted), ``Shell`` (a posed tetrahedral skin shell) and ``Affine`` move a view's points, normals and splat frames after it is made.
 Static objects never pay for it. Instances are the same step: ``splats``/``quads``/... of an assembly make each
 referenced store's view once and place it by every instance transform.
 
@@ -720,6 +720,53 @@ class Skin(Deform):
             return P2, None
         # the blended linear part for normals (inverse transpose is exact for rigid bones; close for blends)
         N2 = np.einsum("nij,nj->ni", M[:, :, :3], np.asarray(N, np.float64))
+        return P2, N2 / np.maximum(np.linalg.norm(N2, axis=1, keepdims=True), 1e-20)
+
+
+class Shell(Deform):
+    """A view carried by a tetrahedral shell (a character's posed skin sheet): ``rest`` (v, 3) and ``posed``
+    (v, 3) shell vertices, ``tets`` (t, 4) vertex ids. Each point is bound once to the rest tet that holds it
+    (the most inside of its nearest tets; points just outside the shell use the nearest and extrapolate) by
+    barycentrics, then follows that tet's posed vertices; normals follow the tet's deformation gradient (inverse
+    transpose). Bind once with ``bind`` and reuse the binding every frame with new ``posed`` vertices."""
+
+    def __init__(self, rest, tets, posed=None, k: int = 8):
+        from scipy.spatial import cKDTree
+
+        self.rest = np.asarray(rest, np.float64).reshape(-1, 3)
+        self.tets = np.asarray(tets, np.int64).reshape(-1, 4)
+        self.posed = self.rest if posed is None else np.asarray(posed, np.float64).reshape(-1, 3)
+        self.k = int(min(k, len(self.tets)))
+        self._tree = cKDTree(self.rest[self.tets].mean(1))
+        self._bound: tuple | None = None
+
+    def bind(self, P: np.ndarray):
+        """(tet id, barycentrics (n, 4)) of rest points ``P``."""
+        P = np.asarray(P, np.float64).reshape(-1, 3)
+        _d, cand = self._tree.query(P, self.k)
+        cand = np.asarray(cand).reshape(len(P), -1)
+        X = self.rest[self.tets[cand]]  # (n, k, 4, 3)
+        T = np.swapaxes(X[:, :, 1:] - X[:, :, :1], -1, -2)  # (n, k, 3, 3) columns are edges
+        b = np.linalg.solve(T + 1e-30 * np.eye(3), (P[:, None, :] - X[:, :, 0])[..., None])[..., 0]
+        bary = np.concatenate([1 - b.sum(-1, keepdims=True), b], -1)  # (n, k, 4)
+        best = bary.min(-1).argmax(1)
+        rows = np.arange(len(P))
+        return cand[rows, best], bary[rows, best]
+
+    def points(self, P, N=None):
+        P = np.asarray(P, np.float64).reshape(-1, 3)
+        if self._bound is None or len(self._bound[0]) != len(P):
+            self._bound = self.bind(P)
+        tid, bary = self._bound
+        Y = self.posed[self.tets[tid]]  # (n, 4, 3)
+        P2 = np.einsum("nk,nki->ni", bary, Y)
+        if N is None:
+            return P2, None
+        X = self.rest[self.tets[tid]]
+        Dr = np.swapaxes(X[:, 1:] - X[:, :1], 1, 2)
+        Dp = np.swapaxes(Y[:, 1:] - Y[:, :1], 1, 2)
+        F = Dp @ np.linalg.inv(Dr)  # deformation gradient per point's tet
+        N2 = np.einsum("nji,nj->ni", np.linalg.inv(F), np.asarray(N, np.float64))  # F^-T n
         return P2, N2 / np.maximum(np.linalg.norm(N2, axis=1, keepdims=True), 1e-20)
 
 

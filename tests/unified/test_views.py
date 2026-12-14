@@ -248,3 +248,18 @@ def test_scaled_instances_and_regions_over_an_assembly(smooth):
                     count=10)
     still = V.Skin(np.eye(4)[None], np.eye(4)[None]).splats(one)
     np.testing.assert_array_equal(still.P, one.P)
+
+
+def test_a_tet_shell_carries_the_view(smooth):
+    from scipy.spatial import Delaunay
+
+    _m, st, _c = smooth
+    sp = V.splats(st, colour=None)
+    lo, hi = sp.P.min(0) - 0.02, sp.P.max(0) + 0.02
+    g = np.stack(np.meshgrid(*[np.linspace(lo[i], hi[i], 6) for i in range(3)], indexing="ij"), -1).reshape(-1, 3)
+    tets = Delaunay(g).simplices
+    rot = np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    sh = V.Shell(g, tets, g @ rot.T * 1.5 + [0.1, 0, 0])  # a rigid turn, scale and shift of the whole shell
+    moved = sh.splats(sp)
+    np.testing.assert_allclose(moved.P, sp.P @ rot.T * 1.5 + [0.1, 0, 0], atol=1e-9)
+    np.testing.assert_allclose(moved.N, sp.N @ rot.T, atol=1e-5)
