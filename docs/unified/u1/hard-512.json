@@ -1,0 +1,89 @@
+{
+ "object": "hard",
+ "resolution": 512,
+ "cell_m": 0.002254613934321506,
+ "machine": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+ "cpus": 4,
+ "build_shape_s": 7.810489959999813,
+ "level_bricks": [
+  13361,
+  2834,
+  636,
+  227,
+  53,
+  24
+ ],
+ "shape_memory_b_per_brick": {
+  "coord": 12.0,
+  "key": 8.0,
+  "sdf": 512.0
+ },
+ "surface_samples": 2259688,
+ "sample_s": 19.272120102000144,
+ "bake_colour_s": 13.236769742999968,
+ "bake_colour": {
+  "samples": 2259688,
+  "outside": 0,
+  "tiles": 10765
+ },
+ "bake_orm_s": 11.658605579999858,
+ "bake_orm": {
+  "samples": 2259688,
+  "outside": 0,
+  "tiles": 10765
+ },
+ "bake_normal_s": 10.367326091000223,
+ "bake_normal": {
+  "samples": 2259688,
+  "outside": 0,
+  "tiles": 10765
+ },
+ "tile_r": 8,
+ "tiles_level0": 10765,
+ "tiles_per_brick": 0.8057031659306938,
+ "memory_b_per_brick": {
+  "coord": 12.0,
+  "key": 8.0,
+  "sdf": 512.0,
+  "facing": 1.0,
+  "tile_first": 4.0,
+  "tile:colour": 51.5650026195644,
+  "tile:orm": 51.5650026195644,
+  "tile:normal": 51.5650026195644
+ },
+ "memory_total_b_per_brick": 691.6950078586932,
+ "disk_b_per_brick": 902.4754135169524,
+ "disk_files_b_per_brick": {
+  "facing.u8": 1.2824638874335754,
+  "sdf.u8": 656.6215103659906,
+  "tile_first.u32": 5.129855549734302,
+  "coord.i32": 15.389566649202903,
+  "orm.bc7": 71.22820148192501,
+  "normal.bc5": 71.22820148192501,
+  "key.u64": 10.259711099468603,
+  "colour.bc7": 71.22820148192501,
+  "meta.json": 0.10770151934735424
+ },
+ "read_sdf_us": 2.1334282149996397,
+ "read_colour_us": 3.6873040499995113,
+ "surface_error_cells": {
+  "mean": 0.0070568593218922615,
+  "p99": 0.03839002922177315
+ },
+ "colour_psnr_db": 52.637619021459116,
+ "memory_total_b": 9241737,
+ "disk_total_b": 12057974,
+ "u0_bricks": 20126,
+ "memory_b_per_u0_brick": 459.1939282520123,
+ "disk_b_per_u0_brick": 599.1242174301898,
+ "memory_b_per_cm2": 326.2411701999735,
+ "meets_memory_target": true,
+ "meets_disk_target": true,
+ "forest": {
+  "instances": 10000,
+  "object_b": 12056535,
+  "instance_b": 52.0,
+  "total_b": 12576535,
+  "copies_b": 120565350000
+ }
+}

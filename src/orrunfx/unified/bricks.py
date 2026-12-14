@@ -61,7 +61,7 @@ DIRS = 6
 _AX = ((1, 2), (0, 2), (0, 1))  # in-plane axes of each facing axis
 _DT = {"u8": "<u1", "u16": "<u2", "f16": "<f2", "f32": "<f4"}
 _CORNERS = np.array([(x, y, z) for z in range(BRICK) for y in range(BRICK) for x in range(BRICK)], np.int64)
-OPS = ("union", "subtract", "intersect", "replace", "paint")
+OPS = ("union", "subtract", "intersect", "replace", "offset", "paint")
 
 
 # -- keys -----------------------------------------------------------------------------------------------------------
@@ -231,10 +231,15 @@ class Layer:
     radius: float = 0.0
     opacity: float = 1.0
     enabled: bool = True
+    tags: dict = field(default_factory=dict)  # free-form (e.g. a sculpt layer's tissue or driver), kept as is
+    bind: dict | None = None  # optional frame the layer follows, e.g. {"bone": name, "rest": 3x4 list}
 
     def meta(self) -> dict:
-        return {"name": self.name, "op": self.op, "blend": self.blend, "radius": self.radius,
-                "opacity": self.opacity, "enabled": self.enabled}
+        out = {"name": self.name, "op": self.op, "blend": self.blend, "radius": self.radius,
+               "opacity": self.opacity, "enabled": self.enabled, "tags": self.tags}
+        if self.bind is not None:
+            out["bind"] = self.bind
+        return out
 
 
 def _smin(a, b, k):
@@ -426,7 +431,8 @@ class BrickStore:
         for ly in self.layers:
             if not ly.enabled or ly.op == "paint":
                 continue
-            e = ly.store._sdf_level(p, min(level, len(ly.store.levels) - 1), ly.store.far())
+            absent = 0.0 if ly.op == "offset" else ly.store.far()  # an offset adds nothing where it has no bricks
+            e = ly.store._sdf_level(p, min(level, len(ly.store.levels) - 1), absent)
             k = ly.radius
             if ly.op == "union":
                 r = _smin(d, e, k) if ly.blend == "smooth" and k > 0 else np.minimum(d, e)
@@ -436,6 +442,8 @@ class BrickStore:
                 r = -_smin(-d, -e, k) if ly.blend == "smooth" and k > 0 else np.maximum(d, e)
             elif ly.op == "replace":
                 r = np.where(ly.store.present(p, level), e, d)
+            elif ly.op == "offset":  # a signed displacement (sculpt)
+                r = d + e
             else:
                 raise ValueError(f"unknown layer op {ly.op!r}")
             d = d + np.float32(ly.opacity) * (r - d) if ly.opacity < 1 else r
@@ -519,6 +527,17 @@ class BrickStore:
         h = 0.5 * self._finest_cell() if h is None else h
         g = np.stack([self.sample_sdf(p + e, level) - self.sample_sdf(p - e, level) for e in np.eye(3) * h], 1)
         return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-20)
+
+    # the field interface the modeler's tools take (``fields.model.FieldModel``: distance, gradient, bounds,
+    # lipschitz), so a brick store meshes, collides and samples like a field model
+    def distance(self, p: np.ndarray) -> np.ndarray:
+        return self.sample_sdf(p).astype(np.float64)
+
+    def gradient(self, p: np.ndarray) -> np.ndarray:
+        """Gradient of ``sample_sdf`` by central differences over half a cell (not normalised)."""
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        h = 0.5 * self._finest_cell()
+        return np.stack([(self.sample_sdf(p + e) - self.sample_sdf(p - e)) / (2 * h) for e in np.eye(3) * h], 1)
 
     def _finest_cell(self) -> float:
         cells = [self.cell] if self.levels else []
@@ -806,9 +825,30 @@ class BrickStore:
              opacity: float = 1.0, name: str = "") -> Layer:
         """Add a shape edit as a layer: ``distance`` (a signed distance function of world points) sampled into
         sparse bricks inside ``bounds``, combined with what is below by ``op``. Nothing below is changed."""
-        if op not in OPS or op == "paint":
-            raise ValueError(f"shape op must be one of {OPS[:-1]}")
+        if op not in ("union", "subtract", "intersect", "replace"):
+            raise ValueError("shape op must be union, subtract, intersect or replace (offset and paint have their own calls)")
         ly = Layer(name or f"{op}-{len(self.layers)}", op, self._layer_store(distance, bounds), blend, radius, opacity)
+        self.layers.append(ly)
+        return ly
+
+    def offset(self, displacement, bounds, opacity: float = 1.0, name: str = "", tags: dict | None = None,
+               bind: dict | None = None) -> Layer:
+        """Add a sculpt layer: ``displacement(p) -> (m,)`` metres added to the distance (negative builds up,
+        positive carves), sampled at the corners of the object's bricks inside ``bounds`` at every level and
+        stored in the layer's own bricks (+-band cells, as the distance). Outside them it adds nothing."""
+        lo, hi = (np.asarray(x, np.float64) for x in bounds)
+        st = BrickStore(self.origin.copy(), self.cell, band=self.band, dense_top=False)
+        levels = []
+        for lv, L in enumerate(self.levels):
+            side = BRICK * self.cell_at(lv)
+            b0 = self.origin + L.coord.astype(np.float64) * side
+            sel = ((b0 + side >= lo) & (b0 <= hi)).all(1)
+            coord = L.coord[sel]
+            d = np.asarray(displacement(self.corners(lv, coord).reshape(-1, 3)), np.float64).reshape(-1, 512)
+            levels.append(Level(coord, self.quantise(d, lv)))
+        st.levels = levels
+        ly = Layer(name or f"offset-{len(self.layers)}", "offset", st, opacity=opacity, tags=dict(tags or {}),
+                   bind=bind)
         self.layers.append(ly)
         return ly
 
@@ -1019,8 +1059,11 @@ def open_store(folder: str | Path) -> BrickStore:
     st = BrickStore(np.asarray(meta["origin"], np.float64), float(meta["cell"]), levels, float(meta["band"]),
                     float(meta["lipschitz"]), bool(meta["dense_top"]), tuple(meta["top"]), tch, vch,
                     name=meta.get("name", ""), folder=folder)
+    for m in meta["layers"]:
+        if m["op"] not in OPS:
+            raise ValueError(f"{folder}: layer op {m['op']!r} is newer than this reader")
     st.layers = [Layer(m["name"], m["op"], open_store(folder / m["path"]), m["blend"], m["radius"], m["opacity"],
-                       m["enabled"]) for m in meta["layers"]]
+                       m["enabled"], dict(m.get("tags", {})), m.get("bind")) for m in meta["layers"]]
     st.refs = [open_store(folder / r) for r in meta["refs"]]
     if meta["instances"]:
         st.inst_xf = np.fromfile(folder / "instances.f32", "<f4").reshape(-1, 3, 4)

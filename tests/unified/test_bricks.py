@@ -248,3 +248,31 @@ def test_material_maps_harness_on_a_cube():
     assert nb["angle_mean_deg"] < 3 and nb["psnr_db"] > 30
     full = r["budget"]["texel-sized"]
     assert full["brick_b"][1] < 1536
+
+
+def test_a_brick_store_meshes_like_a_field_model():
+    from orrunfx.fields.mesh import mesh_field
+    from orrunfx.unified.baseline import reference_field
+
+    model = reference_field("smooth")
+    lo, hi = model.bounds()
+    st = B.BrickStore.from_field(model, float((hi - lo).max()) / 64)
+    V, Q, _cell = mesh_field(st.distance, st.gradient, *st.bounds(), 64, lipschitz=st.lipschitz)
+    assert len(Q) > 1000
+    assert np.abs(model.distance(V)).max() < 0.6 * st.cell  # the mesh of the bricks sits on the model's surface
+
+
+def test_offset_layer_sculpts_and_keeps_tags(tmp_path):
+    st = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.01)
+    bump = lambda p: -0.01 * np.exp(-np.sum((p - [0, 0, 0.3]) ** 2, 1) / 0.05**2)  # noqa: E731
+    st.offset(bump, ((-0.2, -0.2, 0.1), (0.2, 0.2, 0.4)), opacity=0.5, tags={"tissue": "skin"},
+              bind={"bone": "head", "rest": np.eye(3, 4).tolist()})
+    q, _n = surface(3000)
+    want = sphere()(q) + 0.5 * bump(q)
+    assert np.abs(st.sample_sdf(q) - want).max() < 0.1 * st.cell
+    st.layers[0].opacity = 1.0  # a number a cook can animate
+    assert np.abs(st.sample_sdf(q) - (sphere()(q) + bump(q))).max() < 0.1 * st.cell
+    back = B.open_store(B.save(st, tmp_path / "s"))
+    assert back.layers[0].op == "offset" and back.layers[0].tags == {"tissue": "skin"}
+    assert back.layers[0].bind["bone"] == "head"
+    np.testing.assert_array_equal(back.sample_sdf(q), st.sample_sdf(q))

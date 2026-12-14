@@ -1,0 +1,82 @@
+{
+ "object": "hard",
+ "resolution": 512,
+ "cell_m": 0.002254613934321506,
+ "machine": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+ "cpus": 4,
+ "build_shape_s": 8.043024383000102,
+ "level_bricks": [
+  13361,
+  2834,
+  636,
+  227,
+  53,
+  24
+ ],
+ "shape_memory_b_per_brick": {
+  "coord": 12.0,
+  "key": 8.0,
+  "sdf": 512.0
+ },
+ "surface_samples": 8792002,
+ "sample_s": 25.461231922000024,
+ "bake_colour_s": 50.91424419400005,
+ "bake_colour": {
+  "samples": 8792002,
+  "outside": 0,
+  "tiles": 10834
+ },
+ "bake_orm_s": 58.70647124400011,
+ "bake_orm": {
+  "samples": 8792002,
+  "outside": 0,
+  "tiles": 10834
+ },
+ "bake_normal_s": 42.42820882600017,
+ "bake_normal": {
+  "samples": 8792002,
+  "outside": 0,
+  "tiles": 10834
+ },
+ "tile_r": 16,
+ "tiles_level0": 10834,
+ "tiles_per_brick": 0.8108674500411646,
+ "memory_b_per_brick": {
+  "coord": 12.0,
+  "key": 8.0,
+  "sdf": 512.0,
+  "facing": 1.0,
+  "tile_first": 4.0,
+  "tile:colour": 207.58206721053813,
+  "tile:orm": 207.58206721053813,
+  "tile:normal": 207.58206721053813
+ },
+ "memory_total_b_per_brick": 1159.7462016316144,
+ "disk_b_per_brick": 1548.3580570316592,
+ "disk_files_b_per_brick": {
+  "facing.u8": 1.2824638874335754,
+  "sdf.u8": 656.6215103659906,
+  "tile_first.u32": 5.129855549734302,
+  "coord.i32": 15.389566649202903,
+  "orm.bc7": 286.52226629743285,
+  "normal.bc5": 286.52226629743285,
+  "key.u64": 10.259711099468603,
+  "colour.bc7": 286.52226629743285,
+  "meta.json": 0.10815058753087343
+ },
+ "read_sdf_us": 2.498635929999864,
+ "read_colour_us": 6.628891039999871,
+ "surface_error_cells": {
+  "mean": 0.007084118202328682,
+  "p99": 0.036438144743442535
+ },
+ "colour_psnr_db": 55.9339097872671,
+ "memory_total_b": 15495369,
+ "disk_total_b": 20687612,
+ "u0_bricks": 20126,
+ "memory_b_per_u0_brick": 769.9179668091026,
+ "disk_b_per_u0_brick": 1027.9047997615025,
+ "memory_b_per_cm2": 546.9996944557494,
+ "meets_memory_target": true,
+ "meets_disk_target": true
+}
