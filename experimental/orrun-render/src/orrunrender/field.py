@@ -48,15 +48,35 @@ class BrickLevel:
 
     coord: np.ndarray
     sdf: np.ndarray
+    # FR2 surface tiles (orrunrender.field_tiles): per brick a 6-bit facing mask (+x, -x, +y, -y, +z, -z) and the
+    # index of its first tile; ``tiles`` maps a channel name to its stored blocks (or raw texels). None = no tiles.
+    facing: np.ndarray | None = None
+    tile_first: np.ndarray | None = None
+    tiles: dict = field(default_factory=dict)
     key: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self):
         self.coord = np.ascontiguousarray(self.coord, np.int32).reshape(-1, 3)
         self.sdf = np.ascontiguousarray(self.sdf, np.uint8).reshape(-1, BRICK**3)
+        if self.facing is not None:
+            self.facing = np.ascontiguousarray(self.facing, np.uint8).reshape(-1)
+            self.tile_first = np.ascontiguousarray(self.tile_first, np.uint32).reshape(-1)
         self.key = morton(self.coord)
         if len(self.key) > 1 and np.any(np.diff(self.key.astype(np.int64)) <= 0):
             order = np.argsort(self.key, kind="stable")
             self.coord, self.sdf, self.key = self.coord[order], self.sdf[order], self.key[order]
+            if self.facing is not None:  # tile_first points into the tile arrays: it moves with its brick
+                self.facing = self.facing[order]
+                self.tile_first = self.tile_first[order] if self.tile_first is not None else None
+        if self.facing is not None and self.tile_first is None:
+            pop = np.array([bin(i).count("1") for i in range(64)], np.int64)[self.facing]
+            self.tile_first = (np.cumsum(pop) - pop).astype(np.uint32)
+
+    @property
+    def ntiles(self) -> int:
+        if self.facing is None:
+            return 0
+        return int(np.unpackbits(self.facing[:, None], axis=1)[:, 2:].sum())
 
     def __len__(self) -> int:
         return len(self.coord)
@@ -78,6 +98,7 @@ class BrickSet:
     origin: np.ndarray
     levels: list[BrickLevel]
     band: float = BAND
+    channels: dict = field(default_factory=dict)  # FR2: tile channel name -> field_tiles.TileChannel
     _aprons: dict = field(default_factory=dict, init=False, repr=False)
 
     def cell_at(self, level: int) -> float:
@@ -220,12 +241,20 @@ def from_sdf(distance, lo, hi, cell: float, band: float = BAND, lipschitz: float
 def from_arrays(z) -> BrickSet:
     """A brick set from a mapping of arrays (an ``np.load``-ed .npz): ``cell``, ``origin``, ``band`` and per level
     ``L{l}.coord`` / ``L{l}.sdf``, the U1 file names without their dtype suffix."""
+    from . import field_tiles as FT
+
     n = 0
     while f"L{n}.coord" in z:
         n += 1
-    return BrickSet(cell=float(z["cell"]), origin=np.asarray(z["origin"], np.float64),
-                    levels=[BrickLevel(z[f"L{l}.coord"], z[f"L{l}.sdf"]) for l in range(n)],
-                    band=float(z["band"]))
+    channels = FT.channels_from_json(str(z["channels"])) if "channels" in z else {}
+    levels = []
+    for l in range(n):
+        has = f"L{l}.facing" in z
+        levels.append(BrickLevel(z[f"L{l}.coord"], z[f"L{l}.sdf"], z[f"L{l}.facing"] if has else None,
+                                 z[f"L{l}.tile_first"] if has else None,
+                                 {k: np.asarray(z[f"L{l}.{k}"]) for k in channels if f"L{l}.{k}" in z}))
+    return BrickSet(cell=float(z["cell"]), origin=np.asarray(z["origin"], np.float64), levels=levels,
+                    band=float(z["band"]), channels=channels)
 
 
 def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
@@ -233,6 +262,15 @@ def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
     for l, lv in enumerate(bs.levels):
         out[f"{prefix}L{l}.coord"] = lv.coord
         out[f"{prefix}L{l}.sdf"] = lv.sdf
+        if lv.facing is not None:
+            out[f"{prefix}L{l}.facing"] = lv.facing
+            out[f"{prefix}L{l}.tile_first"] = lv.tile_first
+            for k, v in lv.tiles.items():
+                out[f"{prefix}L{l}.{k}"] = np.asarray(v)
+    if bs.channels:
+        from . import field_tiles as FT
+
+        out[f"{prefix}channels"] = np.array(FT.channels_to_json(bs.channels))
     return out
 
 
