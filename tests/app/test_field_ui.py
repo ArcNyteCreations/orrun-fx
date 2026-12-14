@@ -57,17 +57,19 @@ def test_add_menu_has_a_fields_section(app, window):
 
 def test_field_nodes_show_in_the_viewport(app, window):
     w = window
-    w.toggle_flag("cut", "display")  # a field node: its quick preview mesh
+    w.toggle_flag("cut", "display")  # a field node: its brick store, traced; never a mesh
     wait(app, lambda: not w.busy)
     assert w.engine.scene.graph.get("display") == "cut"
-    wait(app, lambda: w.viewport.overlay_display is not None)
-    assert len(w.viewport.overlay_display.tris) > 100
-    w.toggle_flag("hull_mesh", "display")  # the final mesh
+    wait(app, lambda: w.viewport.overlay_field is not None)
+    assert w.viewport.overlay_display is None and len(w.viewport.overlay_field.store.levels[0]) > 20
+    w.viewport.grab()  # the software view draws the bricks' surface cells
+    w.toggle_flag("hull_mesh", "display")  # Field to Mesh: an export mesh, shown as one
     wait(app, lambda: not w.busy)
     assert w.engine.scene.graph.get("display") == "hull_mesh"
+    wait(app, lambda: w.viewport.overlay_display is not None and w.viewport.overlay_field is None)
     w.toggle_flag("port", "template")
     wait(app, lambda: not w.busy)
-    wait(app, lambda: len(w.viewport.overlay_templates) == 1)
+    wait(app, lambda: len(w.viewport.overlay_template_fields) == 1 and not w.viewport.overlay_templates)
 
 
 def test_clicking_a_field_surface_picks_the_node_that_made_it(app, window):

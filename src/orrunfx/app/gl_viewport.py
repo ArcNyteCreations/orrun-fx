@@ -445,7 +445,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self.solid_fx = SolidTargets(_compile, samples=8)  # capped by the GPU
         except Exception as e:  # noqa: BLE001
             self.solid_fx, self.solid_fx_error = None, str(e)
-        try:  # the live field view (F4): field nodes traced exactly on the GPU; without it they show as meshes
+        try:  # the field view: field nodes traced from their brick stores (gl_field)
             from .gl_field import FieldPass
 
             self.field_pass, self.field_pass_error = FieldPass(_compile, _SOLID_COMMON), None
@@ -1300,11 +1300,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _draw_overlay_faces(self, vp, eye, light, prog=None):
         """The displayed node's faces: solid shading, or a film program (shadow depth or lit HDR) in Lit."""
-        if prog is None and self.traced_field() is not None:
-            live = self.overlay_field
-            pixel = 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
-            self.field_pass.draw(live, vp, eye, light, self.mode_colour("geo") or _rgb("geo.display"), pixel,
-                                 self.vao_cube, self._u)
+        if self._draw_field(vp, eye, light, prog):
             return
         self.stream_overlay()  # a huge mesh: this camera's triangles from its streamed LOD
         m = self.overlay_display
@@ -1350,18 +1346,68 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
     def traced_field(self):
-        """The LiveField drawn by tracing right now (Solid and Debug shading), or None."""
-        if self.overlay_field is None or getattr(self, "field_pass", None) is None or not self.live_fields:
+        """The LiveField drawn from its bricks right now (every view mode), or None."""
+        if self.overlay_field is None or getattr(self, "field_pass", None) is None:
             return None
-        if self.shading == "lit" and self.film is not None:
-            return None  # Lit still draws the field's mesh (shadows and the film's materials need it)
-        if self.shading in ("wire", "xray"):
-            return None  # edges and see-through surfaces need the mesh
         return self.overlay_field
+
+    def _field_pixel(self) -> float:
+        return 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
+
+    def _draw_field(self, vp, eye, light, prog=None) -> bool:
+        """The displayed field traced from its bricks in the current view mode (gl_field). False when there is
+        none (the displayed node is a mesh, or the GPU has no field pass)."""
+        live = self.traced_field()
+        if live is None:
+            return False
+        fp, pixel, mode = self.field_pass, self._field_pixel(), self.shading
+        assert fp is not None  # traced_field() is None without a field pass
+        display = _rgb("geo.display")
+        film = self.film if mode == "lit" else None
+        if prog is not None:  # Lit: the film's shadow-map depth pass or its HDR scene pass
+            if film is None:
+                return True
+            fp.draw_lit(live, film, eye, display, pixel, self.vao_cube, self._u, rough=0.5,
+                        shadow=prog == film.p_depth)
+            GL.glUseProgram(prog)
+            return True
+        if mode == "xray":
+            if getattr(self, "_edges_only", False):
+                return True  # one pass draws every layer and its lines (see-through)
+            GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+            fp.draw(live, vp, eye, light, self.mode_colour("geo") or display, pixel, self.vao_cube, self._u, mode=2,
+                    line=VM.wire_colour(), alpha=VM.XRAY_ALPHA, edge_alpha=min(1.0, 2.0 * VM.XRAY_EDGE_ALPHA))
+        elif mode == "wire":
+            GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+            blend = GL.glIsEnabled(GL.GL_BLEND)
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            fp.draw(live, vp, eye, light, display, pixel, self.vao_cube, self._u, mode=1,
+                    line=self.mode_colour("geo") or VM.wire_colour(), edge_alpha=0.3)
+            if not blend:
+                GL.glDisable(GL.GL_BLEND)
+            GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_LINE)
+        else:
+            fp.draw(live, vp, eye, light, self.mode_colour("geo") or display, pixel, self.vao_cube, self._u)
+        return True
+
+    def _draw_template_fields(self, vp) -> None:
+        """Template-flagged field nodes: faint lines from their bricks (Wire's look), over the scene."""
+        fp = getattr(self, "field_pass", None)
+        lives = [t for t in getattr(self, "overlay_template_fields", ()) if t is not None]
+        if fp is None or not lives:
+            return
+        eye = self.camera.eye()
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        for live in lives:
+            fp.draw(live, vp, eye, None, _rgb("geo.template"), self._field_pixel(), self.vao_cube, self._u, mode=1,
+                    line=_rgb("geo.template"), edge_alpha=0.3)
+        GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_overlay_lines(self, vp):
         self.stream_overlay()  # huge clouds: this camera's points from their streamed LOD
         cross = max(self.camera.distance * 0.012, 1e-4)
+        self._draw_template_fields(vp)
         r, g, b = _rgb("geo.template")
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):

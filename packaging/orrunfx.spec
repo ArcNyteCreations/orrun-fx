@@ -45,6 +45,11 @@ if importlib.util.find_spec("orrunfx_core") is not None:
     datas += d
     binaries += b
     hidden += h
+# Qt's software OpenGL (Mesa llvmpipe, MIT): the viewport on PCs without an OpenGL 3.3 driver (app/soft_gl.py loads
+# it from PySide6's folder). Named here so a hook change can never drop it from the installer.
+_pyside = os.path.dirname(importlib.util.find_spec("PySide6").origin)
+if os.path.isfile(os.path.join(_pyside, "opengl32sw.dll")):
+    binaries += [(os.path.join(_pyside, "opengl32sw.dll"), "PySide6")]
 hidden += collect_submodules("orrunfx") + collect_submodules("mcp", filter=lambda n: not n.startswith("mcp.cli")) + ["OpenGL.platform.win32", "OpenGL.arrays.numpymodule", "manifold3d"]
 
 icon = os.path.join(here, "build", "orrunfx.ico")
