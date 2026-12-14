@@ -3,7 +3,6 @@
 
 import math
 import os
-import time
 
 import numpy as np
 import pytest
@@ -14,6 +13,7 @@ from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.app.picking import pick, ray_aabb, ray_obb, ray_plane_z  # noqa: E402
 from orrunfx.app.viewport import OrbitCamera, Viewport  # noqa: E402
@@ -140,11 +140,7 @@ def test_middle_mouse_orbits_without_selecting(vp):
 
 # -- window -----------------------------------------------------------------------------------
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

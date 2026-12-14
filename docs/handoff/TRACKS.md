@@ -19,7 +19,7 @@ starting the same work (one writer per area).
 | Stage UI | File > Export menu, solver Lens, Ctrl+K runs, big-mesh repaint on the GPU | **PR 286** open | Export Smoke and Fire **sequence** (needs a cache-safe design); post-merge screenshots |
 | Cloth | C4: auto sewing, image to pattern (trace), pattern picture | **PR 285** open | Smaller items: hardware in software viewport, export all sizes, keymap Esc rows, sleeveless armhole pairing, collars/hoods in auto-sew |
 | Rig | A8 part 1: BVH import, own walking rig, retarget to any skeleton | **PR 282** open | A8 part 2 (app side: BVH import as keys, mapping in Pose Lens); speed gate missed (1000 quad frames 5.6 s, limit checks dominate -> GPU limits) |
-| Unified field | Design doc "Beyond fields and splats" (one material field per object, phases U0-U6) | Design only, **waiting on the owner** | Nothing approved to build. Don't start U0 without the owner's go |
+| Unified field | Design doc "Beyond fields and splats" (one material field per object, phases U0-U6), `docs/UNIFIED_FIELD.md` | U0 baseline built (owner's go Dec 14) | U1 not approved yet; don't start it without the owner's go |
 
 Merged today and done: N9 young cache (PR 284), S1 splat streaming (283), streamed meshes (281), Glossy and
 Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
@@ -91,10 +91,23 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
 ### Destruction, pyro, liquids - `docs/DESTRUCTION.md`, `docs/PYRO.md`, `docs/GATES.md`
 - No thread at handoff. Pod-heavy gates (`pyro-look`, `pod-crash-gate`) are by hand only.
 
-### Unified material field - design only, no code ([design doc](https://claude.ai/artifact/BeJ5ZJMD4xpeUZvkmnwiLU))
+### Unified material field - `docs/UNIFIED_FIELD.md` ([design doc](https://claude.ai/artifact/BeJ5ZJMD4xpeUZvkmnwiLU))
 - One adaptive field per object (shape, matter, spectral light, motion) in a sparse tree of 8x8x8-cell bricks,
   read and written by the modeler, every solver and the renderer. Splats, quads, particles and strands are
-  throwaway views made from bricks. Nothing approved to build; no phase started. Do not start one before Thursday.
+  throwaway views made from bricks. U0 done (Tora's go, Dec 14); U1 and later not approved yet.
+- U0 measured (`python -m orrunfx.unified.baseline`): a surface brick (8x8x8 cells) holds 32 quads on hard
+  surfaces, 54 on smooth ones, at any resolution. Target it set: a static surface brick with every channel at most
+  1.5 KB in memory (3 B per voxel; the compact splat store costs 1.66 KB a brick on the hard object), at most
+  3.5 KB on disk with LOD, views from bricks under 6 us a splat on 4 CPUs. A dense float16 distance alone is 1 KB a
+  brick, so other channels must be coarser than per voxel.
+- Colour test (Tora asked, Dec 14): colour is a flat layer of 4x4 tiles per brick and facing, not a voxel channel
+  (per voxel needs 6-7x the memory for less accuracy). At a texture's memory it looks like that texture at half
+  resolution; a direct bake should close part of the gap. Until then imported textured props stay mesh + texture.
+- Hold list (Dec 14, so no work is redone if U1-U4 go ahead): don't start splat/mesh LOD work in Rust (splat_levels,
+  mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 waits for U2), new
+  field-solver bridges (welds from sim contacts, rigid bodies or ZOZO vs fields, moulds) or splat-only renderer
+  features after S2. Safe to keep building: Stage UI, CI/security backlog, cloth, hair, rig/animation, gas and
+  sparse solvers, the renderer's core, USD/VDB export.
 - Phases, one PR each: U0 measure baseline (bytes per element, conversion times), U1 brick store on
   orrunfx.stream/1, U2 views from bricks, U3 solvers write back (replace FS2/pyro/destruction bridges),
   U4 renderer reads the field, U5 neural detail codes, U6 field language (emit Warp first, MLIR later).
@@ -112,7 +125,8 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
 - Sound (paused until about Dec 26), Preferences window, neural cloth, painter, InsideOut (frozen).
 
 ## Open decisions (the owner's call; don't decide them for Tora)
-- Unified field: whether to start U0 (measure the baseline). The "physics as compression" test waits for U0.
+- Unified field: whether to start U1 (brick store). U0's numbers are in docs/UNIFIED_FIELD.md; the "physics as
+  compression" test can now run against them.
 - Merge queue on main: needs an org-owned repo (and a $4/mo Team plan for 60 jobs). Left as "maybe".
 - Leaner-workflow evaluation: tokens per PR compared with the Dec 12 baseline (in progress on the owner's side).
 - When to promote Orrun Render into the app (hero gate R8 / blind A/B by the owner).
