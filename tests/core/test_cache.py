@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from orrunfx.core.cache import CacheRecorder, _ident, _q
+from orrunfx.core.cache import CacheRecorder, _ident
 from orrunfx.scene.scene import FluidBlock, RigidBox, Scene
 
 
@@ -41,8 +41,17 @@ def test_record_and_write(tmp_path):
     del pxr
 
 
-def test_quaternion_order():
-    assert _q([0.1, 0.2, 0.3, 0.9]) == "0.9, 0.1, 0.2, 0.3"
+def test_quaternion_order(tmp_path):
+    # Warp stores quaternions as (x, y, z, w); USD's quatf is (w, x, y, z)
+    from pxr import Usd
+
+    sim, rec = FakeSim(scene()), CacheRecorder()
+    sim.solvers["rigid"].body_transforms = lambda: np.array([[0, 0, 0, 0.1, 0.2, 0.3, 0.9]], np.float32)
+    rec.record(sim)
+    rec.write_usda(tmp_path / "q.usda", sim.scene)
+    stage = Usd.Stage.Open(str(tmp_path / "q.usda"))
+    q = stage.GetPrimAtPath("/World/crate_1").GetAttribute("xformOp:orient").Get(0)
+    assert (q.GetReal(), *q.GetImaginary()) == pytest.approx((0.9, 0.1, 0.2, 0.3))
 
 
 def test_identifiers():

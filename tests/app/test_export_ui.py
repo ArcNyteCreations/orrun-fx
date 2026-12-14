@@ -146,3 +146,7 @@ def test_a_typed_name_gets_the_file_type():
     assert EX.with_suffix("/a/smoke.VDB", "OpenVDB volume (*.vdb)") == "/a/smoke.VDB"
     assert EX.with_suffix("/a/h.usda", "Numpy splats, one frame (*.npz)") == "/a/h.usda.npz"
     assert EX.with_suffix("", "OpenVDB volume (*.vdb)") == ""
+    usdc = "USD binary, smaller and faster (*.usdc *.usd)"
+    assert EX.with_suffix("/a/shot.usda", usdc) == "/a/shot.usdc"  # the binary filter swaps a USD suffix
+    assert EX.with_suffix("/a/shot.usd", usdc) == "/a/shot.usd"
+    assert EX.with_suffix("/a/shot.usdc", "USD scene (*.usda)") == "/a/shot.usda"

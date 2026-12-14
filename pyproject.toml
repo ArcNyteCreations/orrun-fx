@@ -23,14 +23,15 @@ dependencies = [
   "praat-parselmouth>=0.4.4",
   "py7zr>=0.22",  # unpacks ComfyUI's portable build (components window)
   "manifold3d>=3.0",  # exact mesh booleans for fracture (destruction; Apache-2.0)
+  "usd-core>=26.3",  # OpenUSD: cache export (core/usd_out.py) and USD import; frozen into orrunfx.exe
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "usd-core", "jsonschema", "pyyaml", "hypothesis>=6.100", "psutil", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "pytest-rerunfailures>=14"]
+dev = ["pytest", "pytest-cov", "jsonschema", "pyyaml", "hypothesis>=6.100", "psutil", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "pytest-rerunfailures>=14"]
 cloud = ["boto3"]
 # what the ZOZO contact solver's Python frontend imports (the solver itself: see docs/CLOTH.md)
 # (its mesh helpers want tetgen / triangle too; Orrun FX builds its own meshes, so they are left out)
-usd = ["usd-core"]
+usd = ["usd-core"]  # kept so `pip install orrunfx[usd]` still works; usd-core is a core dependency now
 # training the drape network (orrunfx-drape train); the app runs the trained network with numpy only
 train = ["torch>=2.4"]
 zozo = ["cbor2", "tqdm", "psutil", "pillow", "pyyaml", "tomli", "ipywidgets", "pythreejs", "pytetwild"]

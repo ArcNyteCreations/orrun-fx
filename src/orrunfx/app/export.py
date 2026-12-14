@@ -13,8 +13,8 @@ from .names import EXPORT as N
 
 # kind -> (dialog filter, default file name, the engine command)
 KINDS = {
-    "cache": ("USD scene (*.usda)", "shot.usda", "export_cache"),
-    "cache_hero": ("USD scene (*.usda)", "shot_closeup.usda", "export_cache"),
+    "cache": ("USD scene (*.usda);;USD binary, smaller and faster (*.usdc *.usd)", "shot.usda", "export_cache"),
+    "cache_hero": ("USD scene (*.usda);;USD binary, smaller and faster (*.usdc *.usd)", "shot_closeup.usda", "export_cache"),
     "gas": ("OpenVDB volume (*.vdb)", "smoke.vdb", "export_gas_vdb"),
     "gas_seq": ("", "smoke_frames", "export_baked_gas"),  # a folder: gas_####.vdb + pyro.json, from the bake
     "hair": ("USD scene (*.usda)", "hair.usda", "export_hair"),
@@ -128,9 +128,15 @@ def with_suffix(path: str, chosen_filter: str) -> str:
     if not path:
         return path
     exts = re.findall(r"\*(\.\w+)", chosen_filter.split(";;")[0])
-    if exts and Path(path).suffix.lower() not in exts:
+    suffix = Path(path).suffix.lower()
+    if exts and suffix not in exts:
+        if suffix in _USD and exts[0] in _USD:  # shot.usda with the binary filter: shot.usdc, not shot.usda.usdc
+            return path[: -len(suffix)] + exts[0]
         return path + exts[0]
     return path
+
+
+_USD = (".usda", ".usdc", ".usd")
 
 
 def done_text(name: str, result) -> str | None:

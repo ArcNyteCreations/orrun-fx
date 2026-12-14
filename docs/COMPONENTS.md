@@ -34,7 +34,8 @@ else reads that list:
 | `clip-vision-vit-h` | CLIP ViT-H/14 image encoder | InsideOut AI texture painting | MIT | optional download into ComfyUI | 2.5 GB |
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
-manifold3d (Apache-2.0, exact mesh cuts for fracture) and
+manifold3d (Apache-2.0, exact mesh cuts for fracture), OpenUSD (`usd-core`, Tomorrow Open Source Technology
+License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc and reads USD files) and
 fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
