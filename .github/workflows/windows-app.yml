@@ -94,6 +94,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}  # uv is a GitHub release: the API call is authenticated
         run: python -m orrunfx.components.cli bundle --out dist/orrunfx/components
+      - name: Licence audit and third-party notices (docs/LICENSING.md; fails on a licence the policy does not allow)
+        run: python packaging/release/notices.py --frozen dist/orrunfx --cargo native/orrunfx-core/Cargo.toml
       - name: Self-test the built app (started like a double-click, with no console)
         shell: pwsh
         run: |
@@ -143,6 +145,10 @@ jobs:
           if (-not (Test-Path "$dir\orrunfx.exe")) { throw "orrunfx.exe was not installed" }
           $assoc = (Get-ItemProperty "HKCU:\Software\Classes\.orrun")."(default)"
           if ($assoc -ne "orrunfx.scene") { throw ".orrun is not associated (got '$assoc')" }
+          # clean machine (PRE_RELEASE 2.5, docs/handoff/CLEAN_MACHINE_TEST.md): no Python, CUDA toolkit or Blender on
+          # PATH, no Python variables; the self-test fails if any module loads from outside the app folder
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          foreach ($v in "PYTHONHOME", "PYTHONPATH", "CUDA_PATH", "BLENDER_PATH") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
           Start-Process -Wait -FilePath "$dir\orrunfx.exe" -ArgumentList "--self-test","$env:RUNNER_TEMP\selftest-installed.json"
           $r = Get-Content "$env:RUNNER_TEMP\selftest-installed.json" | ConvertFrom-Json
           $r | ConvertTo-Json -Depth 5
@@ -150,6 +156,12 @@ jobs:
           if ($r.version -ne "${{ steps.v.outputs.app }}") { throw "the installed app says version $($r.version)" }
           if ($r.checks.components.result."steam-audio".where -ne "bundled") { throw "Steam Audio was not shipped" }
           if ($r.checks.components.result."uv".where -ne "bundled") { throw "uv was not shipped" }
+          if (-not $r.checks.self_contained.ok) { throw "the installed app loaded modules from outside its folder" }
+          if (-not $r.checks.voice_fx.ok) { throw "voice FX did not run in its own process" }
+          # the runner has no GPU: the start screen must say so plainly, and the CPU sim (check 'simulate') ran
+          $pc = ($r.checks.window.result.pc_checks | ForEach-Object { $_ -join ': ' }) -join "`n"
+          if ($r.checks.warp.result.cuda -eq $false -and $pc -notmatch "No CUDA GPU. You can carry on") { throw "no-GPU message missing: $pc" }
+          foreach ($f in "THIRD_PARTY_NOTICES.txt", "LICENSE.txt", "LICENSE-CUDA-EXCEPTION.txt") { if (-not (Test-Path "$dir\$f")) { throw "$f was not installed" } }
       - name: Download ZOZO through the installed app, then check the app loads it
         timeout-minutes: 20
         shell: pwsh

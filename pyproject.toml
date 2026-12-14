@@ -8,7 +8,7 @@ dynamic = ["version"]  # src/orrunfx/__init__.py __version__ (docs/RELEASES.md)
 description = "Node-based simulation and VFX engine built on NVIDIA Warp and Newton"
 readme = "README.md"
 license = "GPL-3.0-or-later"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "LICENSE-CUDA-EXCEPTION.txt"]  # GPLv3 section 7 permission (docs/LICENSING.md)
 requires-python = ">=3.11"
 dependencies = [
   "warp-lang>=1.20",

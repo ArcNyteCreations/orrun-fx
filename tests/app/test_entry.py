@@ -27,9 +27,16 @@ def test_self_test_passes_and_reports(tmp_path):
     report = tmp_path / "report.json"
     assert main(["--self-test", str(report)]) == 0
     r = json.loads(report.read_text(encoding="utf-8"))
-    assert r["ok"] and set(r["checks"]) == {"components", "warp", "native_core", "simulate", "simulate_gpu", "character", "window"}
+    assert r["ok"] and set(r["checks"]) == {"components", "warp", "native_core", "voice_fx", "simulate", "simulate_gpu",
+                                        "character", "window", "self_contained"}
     assert r["checks"]["simulate"]["result"] == {"frame": 2, "objects": 4}
     assert r["checks"]["window"]["result"]["nodes"] == 0  # a fresh window has an empty graph
+    pc = r["checks"]["window"]["result"]["pc_checks"]  # the start screen's lines; the clean-machine test reads them
+    assert pc and all(state in ("ok", "warn", "bad") and text for state, text in pc)
+    if not r["checks"]["warp"]["result"]["cuda"]:
+        assert any("No CUDA GPU. You can carry on" in text for _, text in pc)
+    assert r["checks"]["voice_fx"]["result"]["isolated"]  # Warp is loaded here, so voice FX ran in its own process
+    assert r["checks"]["self_contained"]["result"] == {"skipped": "not the installed app"}
 
 
 def test_self_test_reports_failures(tmp_path, monkeypatch):

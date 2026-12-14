@@ -650,6 +650,18 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         return list(PRESETS)
 
     @_guarded(mutates=False)
+    def api_info(self) -> dict:
+        """Versions an agent or script can check: the app, the command API (major.minor; a command keeps its name
+        and arguments within a major version), the scene file format, and deprecated commands with what replaces
+        them."""
+        from .. import __version__
+        from ..scene.fileformat import FORMAT_VERSION
+        from .api import API_VERSION, DEPRECATED
+
+        return {"app": __version__, "api": API_VERSION, "scene_format": FORMAT_VERSION,
+                "commands": len(COMMANDS), "deprecated": {k: dict(v) for k, v in DEPRECATED.items()}}
+
+    @_guarded(mutates=False)
     def describe_presets(self) -> list[dict]:
         """Every preset with its display label and a one-line description."""
         return [{"name": n, "label": p.label, "description": p.description} for n, p in PRESETS.items()]
@@ -2810,7 +2822,7 @@ for _name in EDIT_COMMANDS:  # Edit mode: each op or repair is one undo step; pi
     setattr(Engine, _name, _guarded(mutates=_name not in EDIT_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
-    "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
+    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
