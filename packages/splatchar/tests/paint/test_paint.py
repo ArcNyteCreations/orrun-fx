@@ -163,22 +163,28 @@ def test_ply_round_trip(tmp_path, prop):
     assert (np.einsum("ni,ni->n", back.normals, sc.normals) > 0.99).mean() > 0.97
 
 
-@pytest.mark.parametrize("header, why", [
-    # a second element and no end_header used to loop forever at EOF (Rust judging round, 2026-12-13)
-    (b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nelement face 1\n", "end_header"),
-    (b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\n", "end_header"),
-    # a count the file can't hold is refused before anything is sized from it
-    (b"ply\nformat binary_little_endian 1.0\nelement vertex 4000000000000\nproperty float x\nend_header\n"
-     b"\0\0\0\0", "vertices"),
-    (b"ply\nformat ascii 1.0\nelement vertex 999999999999\nproperty float x\nend_header\n1\n", "vertices"),
-    (b"ply\nformat binary_little_endian 1.0\nelement vertex -5\nproperty float x\nend_header\n", "vertices"),
-    (b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float128 x\nend_header\n", "type"),
-    (b"ply\nformat ascii 1.0\nelement face 3\nelement vertex 1\nproperty float x\nend_header\n", "first"),
-    (b"ply\nformat xyz 1.0\nelement vertex 1\nproperty float x\nend_header\n0000", "format"),
-    (b"ply\nformat ascii 1.0\nelement vertex\nproperty float x\nend_header\n1", "no count"),
-    (b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float\nend_header\n1", "no name"),
-    (b"ply\nformat ascii 1.0\nelement vertex 1\nproperty\nend_header\n1", "incomplete"),
-])
+@pytest.mark.parametrize(
+    "header, why",
+    [
+        # a second element and no end_header used to loop forever at EOF (Rust judging round, 2026-12-13)
+        (b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nelement face 1\n", "end_header"),
+        (b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\n", "end_header"),
+        # a count the file can't hold is refused before anything is sized from it
+        (
+            b"ply\nformat binary_little_endian 1.0\nelement vertex 4000000000000\nproperty float x\nend_header\n"
+            b"\0\0\0\0",
+            "vertices",
+        ),
+        (b"ply\nformat ascii 1.0\nelement vertex 999999999999\nproperty float x\nend_header\n1\n", "vertices"),
+        (b"ply\nformat binary_little_endian 1.0\nelement vertex -5\nproperty float x\nend_header\n", "vertices"),
+        (b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float128 x\nend_header\n", "type"),
+        (b"ply\nformat ascii 1.0\nelement face 3\nelement vertex 1\nproperty float x\nend_header\n", "first"),
+        (b"ply\nformat xyz 1.0\nelement vertex 1\nproperty float x\nend_header\n0000", "format"),
+        (b"ply\nformat ascii 1.0\nelement vertex\nproperty float x\nend_header\n1", "no count"),
+        (b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float\nend_header\n1", "no name"),
+        (b"ply\nformat ascii 1.0\nelement vertex 1\nproperty\nend_header\n1", "incomplete"),
+    ],
+)
 def test_ply_reader_refuses_hostile_headers(tmp_path, header, why):
     from splatchar.paint.scene import _read_ply
 
@@ -195,8 +201,10 @@ def test_ply_reader_takes_the_smallest_ascii_body(tmp_path):
     p.write_bytes(b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nend_header\n1 2")
     names, n, rec = _read_ply(p)
     assert names == ["x", "y"] and n == 1 and rec["y"][0] == 2.0
-    p.write_bytes(b"ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\n"
-                  b"element face 2\nproperty list uchar int i\nend_header\n")
+    p.write_bytes(
+        b"ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\n"
+        b"element face 2\nproperty list uchar int i\nend_header\n"
+    )
     assert _read_ply(p)[1] == 0
 
 
