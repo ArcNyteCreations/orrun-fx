@@ -86,7 +86,6 @@ def radiation_weights(model: ModalModel, distance: float = 1.0, rho: float = RHO
             model._cache[key] = _shell_radiation(model, distance, rho, c)
         return model._cache[key]
     w = model.omega
-    k = w / c
     An = model.surface_normals  # (s, 3) normal * area
     area = np.linalg.norm(An, axis=1)
     vn = np.einsum("skd,sd->ks", model.shapes, An)  # (k, s) normal displacement * area

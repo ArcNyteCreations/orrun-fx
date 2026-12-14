@@ -367,3 +367,71 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<cache::CacheReader>()?;
     Ok(())
 }
+
+/// Pure-Rust entry points for the libFuzzer targets in `fuzz/` (backlog B39). Not part of the Python API.
+#[doc(hidden)]
+pub mod fuzzing {
+    /// Scan a frame cache held in memory, as `CacheReader` scans a file: damaged or hostile bytes must end
+    /// the scan cleanly, never panic or allocate more than the bytes can back.
+    pub fn cache_scan(bytes: &[u8]) -> usize {
+        match crate::cache::scan(&mut std::io::Cursor::new(bytes)) {
+            Ok((found, keep)) => {
+                assert!(
+                    keep <= bytes.len() as u64,
+                    "commit end past the end of the data"
+                );
+                found.len()
+            }
+            Err(_) => 0,
+        }
+    }
+
+    /// Write `records` (kind, header, payload) as a cache file with valid checksums and scan it back, so the
+    /// fuzzer reaches the header logic instead of stopping at the CRC. The scan must return exactly the
+    /// leading records that are well formed (kind 1-3, header within the cap and valid JSON).
+    pub fn cache_scan_records(records: &[(u8, Vec<u8>, Vec<u8>)]) -> usize {
+        let mut file = Vec::new();
+        for (kind, header, payload) in records {
+            crate::cache::write_record(&mut file, *kind, header, payload).expect("write to memory");
+        }
+        let expected = records
+            .iter()
+            .take_while(|(kind, header, _)| {
+                (1..=3).contains(kind)
+                    && header.len() as u64 <= crate::cache::MAX_HEADER as u64
+                    && serde_json::from_slice::<serde_json::Value>(header).is_ok()
+            })
+            .count();
+        let found = cache_scan(&file);
+        assert_eq!(
+            found, expected,
+            "scan lost or invented a well-formed record"
+        );
+        found
+    }
+}
+
+#[cfg(test)]
+mod fuzzing_tests {
+    #[test]
+    fn cache_scan_survives_garbage_and_truncation() {
+        assert_eq!(super::fuzzing::cache_scan(b""), 0);
+        assert_eq!(super::fuzzing::cache_scan(&[0xff; 64]), 0);
+        // a fixed header that claims a huge payload must stop the scan, not allocate it
+        let mut b = Vec::new();
+        b.extend_from_slice(b"ORC1");
+        b.extend_from_slice(&[1, 0, 0, 0]);
+        b.extend_from_slice(&2u32.to_le_bytes());
+        b.extend_from_slice(&u64::MAX.to_le_bytes());
+        b.extend_from_slice(b"{}");
+        assert_eq!(super::fuzzing::cache_scan(&b), 0);
+    }
+
+    #[test]
+    fn valid_records_scan_back_until_the_first_bad_one() {
+        let ok = (2u8, br#"{"frame": 0}"#.to_vec(), vec![]);
+        let bad_json = (1u8, b"{not json".to_vec(), vec![1, 2, 3]);
+        let rs = [ok.clone(), ok.clone(), bad_json, ok];
+        assert_eq!(super::fuzzing::cache_scan_records(&rs), 2);
+    }
+}

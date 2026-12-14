@@ -61,7 +61,7 @@ def test_debris_is_the_same_every_run():
 
 
 def test_debris_and_dust_go_into_the_cache(tmp_path):
-    pxr = pytest.importorskip("pxr")
+    pytest.importorskip("pxr")
     e = Engine()
     e.new_scene()
     e.create_object("breakable", "wall", position=[0, 0, 0.5], half_extents=[0.6, 0.1, 0.5], pieces=12)
