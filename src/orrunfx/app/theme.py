@@ -175,12 +175,30 @@ TOKENS = {
     # Gamma text roles on the bed: value, key, tertiary (hints, units) and the edge of an editable field
     "text.value": "#f2f7fa", "text.key": "#b6c6cf", "text.tertiary": "#9bb0bc", "field.edge": "#8798a4",
     "signal": "#38e0ff",  # cyan: live data only (playhead, cache range, live readouts)
+    # scrub fields (edit box): a dark bed, a neutral grey fill bar for the value; focus is the amber ring, never cyan
+    "field.bed": "rgba(0, 0, 0, 0.38)", "field.fill": "rgba(235, 245, 255, 0.16)",
+    # selection (phase 3): Stage is white over a dark keyline (bible). Classic leaves sel.line empty: the selection
+    # then wears "active" (Blender's orange, or the user's own active colour) with no keyline
+    "sel.line": "", "sel.keyline": "rgba(0, 0, 0, 0)",
     # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
     # only, and amber means "on or focused" (owner, 2026-12-14).
     "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
     "slab.edge": "rgba(235, 245, 255, 0.22)", "slab.top": "rgba(255, 255, 255, 0.12)", "slab.bottom": "rgba(0, 0, 0, 0.30)",
     "slab.hover": "rgba(255, 255, 255, 0.10)", "slab.hover.edge": "rgba(235, 245, 255, 0.55)",
     "slab.down": "rgba(0, 0, 0, 0.45)", "slab.down.top": "#000000", "slab.down.bottom": "rgba(255, 255, 255, 0.15)",
+    # in-view buttons are obsidian: black volcanic glass, polished. A deep body, a curved reflection of the light
+    # above it, cool bounce light along the bottom, a dark outer keyline and a fine lit edge that fades from the
+    # top-left cut (owner, 2026-12-14: "a little bigger than their font", one corner cut)
+    "obsidian.top": "#151b22", "obsidian.bottom": "#030508",
+    "obsidian.reflect": "rgba(225, 238, 255, 0.20)",  # the curved highlight in the upper part of the face
+    "obsidian.bounce": "rgba(120, 150, 205, 0.16)",  # cool light thrown back up along the bottom
+    "obsidian.keyline": "rgba(0, 0, 0, 0.85)", "obsidian.lit": "rgba(255, 255, 255, 0.75)",
+    "obsidian.edge": "rgba(205, 225, 245, 0.16)", "obsidian.hover.edge": "rgba(235, 245, 255, 0.55)",
+    "obsidian.pad": 5,  # px of face above and below the words (the click target stays MIN_TARGET)
+    # the glass catches light: a soft sheen from the top-left that fades out before the middle
+    "glass.sheen": "rgba(210, 235, 255, 0.12)",
+    "rim.glint": "rgba(255, 255, 255, 0.95)",  # where the light runs along the polished top and left edges
+    "rim.bevel": "rgba(200, 230, 255, 0.20)",  # the rounded edge of the glass, bright at its lip
     "flat.rule": "rgba(235, 245, 255, 0.14)", "flat.hover": "rgba(255, 255, 255, 0.08)",
     "flat.hover.edge": "rgba(235, 245, 255, 0.40)", "flat.down": "rgba(0, 0, 0, 0.45)",
     # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
@@ -188,6 +206,8 @@ TOKENS = {
     "latch.fill": "#3a444c", "latch.mark": "#ff9f2e", "latch.mark.size": 8,
     "focus.ring": "#ff9f2e", "focus.outline": "#ffffff",
     "chamfer.button": 6,  # slab corner cut
+    "chamfer.l": 18,  # the two glass Ls: outer corner, both ends and the inner corner (bible "Layout")
+    "l.arm": 48, "l.leg": 46, "l.leg.icons": 50,  # arm thickness, leg width (sideways words / icons, 1366)
 }
 
 # The node look (node networks N1, render/node_look.py): obsidian cards, family colours, wire colours. One set
@@ -212,7 +232,9 @@ THEMES: dict[str, dict] = {
         "text": "#f2f7fa", "text.dim": "#b6c6cf", "text.faint": "#9bb0bc", "text.link": "#8fd6ff",  # Gamma roles
         "text.disabled": "#8b95a1",  # still reads as off, but legible (judges, round 10)
         # cyan is live data (Gamma, owner 2026-12-14); focus is amber
-        "accent": "#38e0ff", "accent.soft": "rgba(56, 224, 255, 0.22)", "accent.fill": "#0e6f96",
+        "accent": "#38e0ff",  # painted live data only (playheads, cache bars); never a fill or an edge in the QSS
+        # pressed, checked and selected fills are the latched grey; selected rows a quiet white (Gamma phase 2)
+        "accent.soft": "rgba(242, 247, 250, 0.10)", "accent.fill": "#3a444c",
         "active": "#38e0ff", "select": "#2a8fc4",
         # states: each has its own colour and shape
         "state.cooking": "#ffb347", "state.stale": "#b0bac6", "state.asleep": "#b0bac6",
@@ -230,6 +252,7 @@ THEMES: dict[str, dict] = {
         "bg.stage": "#03060a",
         "state.cached": "#41e29a", "state.warning": "#ffd23f", "state.error": "#ff5c60",
         "glass.bed": "rgba(6, 12, 18, 0.88)",
+        "sel.line": "#ffffff", "sel.keyline": "rgba(6, 12, 18, 0.85)",  # selection: white + keyline + brackets
     },
 }
 THEME = {"name": "classic"}
@@ -288,12 +311,12 @@ QTreeWidget::item, QListWidget::item {{ min-height: {row - 4}px; }}
 QMenu {{ background: {t["glass.menu"]}; border: 1px solid {t["rim.outer.shade"]}; border-top: 1px solid {t["rim.outer"]};
     border-radius: 0; padding: 4px; }}
 QMenu::item {{ padding: 5px 24px 5px 10px; border-radius: 0; border-left: 2px solid transparent; }}
-QMenu::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]}; border-left: 2px solid {t["accent"]}; }}
+QMenu::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]}; border-left: 2px solid {t["text.value"]}; }}
 QMenu::tearoff {{ height: 5px; margin: 0 8px 3px 8px; border-top: 1px dashed {t["border.glass"]}; }}
 QFrame#palettePopup {{ background: transparent; border: none; }}
 QFrame#palettePopup QLineEdit {{ background: {t["bg.input"]}; }}
 QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]};
-    border-left: 2px solid {t["accent"]}; }}
+    border-left: 2px solid {t["text.value"]}; }}
 QToolTip {{ border: 1px solid {t["rim.outer"]}; background: {t["glass.fallback"]}; color: {t["text.value"]}; }}
 QLabel#stageScene {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
 QLabel#stageSaved, QLabel#stageCook, QLabel#stageSoon {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}
@@ -311,7 +334,9 @@ QFrame#stageDrawer QFrame#areaHeader {{ background: transparent; border: none; b
 QFrame#stageDrawer QGraphicsView {{ background: transparent; border: none; }}
 QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}
 QFrame#stageDrawer QFrame#propTabs {{ background: rgba(4, 7, 11, 0.28); border-right: 1px solid {t["border"]}; }}
-QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["accent"]}; }}
+QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["text.value"]}; }}
+QMainWindow::separator:hover {{ background: {t["rim.outer"]}; }}
+QFrame#viewportFrame {{ border: none; }}  /* the view is frameless: the shot runs edge to edge (Gamma) */
 QFrame#stageDrawer QTreeWidget::item:selected:!first {{ border-left: none; }}
 QFrame#stageDrawer QDoubleSpinBox, QFrame#stageDrawer QSpinBox, QFrame#stageDrawer QLineEdit,
 QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border.strong"]}; }}
