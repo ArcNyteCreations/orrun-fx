@@ -52,13 +52,25 @@ jobs:
       prskip: ${{ steps.tier.outputs.ids }}
       # PRs and the merge queue split the Linux and Windows tests over parallel runners (GitHub Team: 60 jobs);
       # every shard job reads the same times map (exact cache key), so the split is the same in all of them
-      shards: ${{ github.event_name == 'pull_request' && '[1, 2, 3, 4]' || github.event_name == 'merge_group' && '[1, 2, 3, 4, 5, 6]' || '[1]' }}
-      nshards: ${{ github.event_name == 'pull_request' && '4' || github.event_name == 'merge_group' && '6' || '1' }}
+      # Part counts are repository variables (Settings > Variables), so they follow the runner limit without a PR:
+      # CI_PR_SHARDS (default 2) and CI_QUEUE_SHARDS (default 3; raise both once 60 runners are confirmed). Under a low job cap fewer parts finish sooner.
+      shards: ${{ steps.parts.outputs.list }}
+      nshards: ${{ steps.parts.outputs.n }}
       durkey: ${{ steps.durations.outputs.cache-matched-key }}
       quarantine: ${{ steps.quarantine.outputs.ids }}
       # PRs: only the test files the change can affect ("all" on main/nightly or when unsure; "none" = nothing)
       tests: ${{ steps.impact.outputs.tests || 'all' }}
     steps:
+      - id: parts
+        env:
+          PR_N: ${{ vars.CI_PR_SHARDS || '2' }}
+          QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '3' }}
+        run: |
+          case "${{ github.event_name }}" in pull_request) n=$PR_N ;; merge_group) n=$QUEUE_N ;; *) n=1 ;; esac
+          case "$n" in ''|*[!0-9]*|0) n=1 ;; esac
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          echo "list=[$(seq -s, 1 "$n")]" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
       - id: quarantine
         # tests with an open `flaky` issue (titled "Flaky test: <test id>", opened by the CI doctor) are skipped
         # on pull requests and still run nightly; closing the issue ends it (docs/TESTING.md "Self-healing CI")

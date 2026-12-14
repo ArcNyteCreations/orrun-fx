@@ -60,7 +60,8 @@ newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops o
 serial"` is the PR tier without the measured list.
 
 **Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
-run as 4 parts each, in the merge queue as 6, on main and nightly as one job per Python. Each part keeps whole
+run as 2 parts each, in the merge queue as 3 (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS`; with
+Team's 60 runners set them to 4 and 6), on main and nightly as one job per Python. Each part keeps whole
 modules, balanced by their measured time (`pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
 times map (the `where` job passes the exact cache key), so each test runs in exactly one part. The required
 checks keep their names: `ubuntu-latest / Python 3.13` and `windows-latest / Python 3.13` are small result jobs
