@@ -377,6 +377,7 @@ class StageChrome(QObject):
         self.chip = StageButton("Nothing selected", "The selection. Click to open it in the Lens")
         self.chip.setObjectName("stageSelection")
         self.chip.setMaximumWidth(240)
+        self._chip_full = "Nothing selected"  # the chip may show it shortened when the arm is short of room
         self.chip.clicked.connect(lambda _=False: on_select_chip())
         bl.addWidget(self.chip)
         bl.addWidget(_divider())
@@ -525,7 +526,8 @@ class StageChrome(QObject):
 
     def set_selection(self, name: str | None) -> None:
         text = name or "Nothing selected"
-        if self.chip.text() != text:
+        if self._chip_full != text:
+            self._chip_full = text
             self.chip.setText(text)
             self.chip.setToolTip(f"{text}. Click to open it in the Lens" if name else
                                  "The selection. Click to open it in the Lens")
@@ -763,6 +765,8 @@ class StageChrome(QObject):
         least = MARGIN + leg_w + MARGIN if main_bottom > top - MARGIN else MARGIN
         for w in (self.cam_label, self.cache_label):
             w.setVisible(True)
+        if self.chip.text() != self._chip_full:
+            self.chip.setText(self._chip_full)
         for drop in (None, self.cam_label, self.cache_label):  # shed the least needed readouts first
             if drop is not None:
                 drop.setVisible(False)
@@ -772,6 +776,12 @@ class StageChrome(QObject):
             start = max(least, W - MARGIN - need)
             if W - MARGIN - start >= need:
                 break
+        short = cut + PAD + lay.minimumSize().width() + leg_w + MARGIN - (W - MARGIN - start)
+        if short > 0:  # still short (wide system fonts at 200% zoom): the selection name is shortened, never a button
+            fm = self.chip.fontMetrics()
+            keep = max(fm.horizontalAdvance("Wwww…"), fm.horizontalAdvance(self._chip_full) - short)
+            self.chip.setText(fm.elidedText(self._chip_full, Qt.TextElideMode.ElideRight, keep))
+            lay.invalidate()
         vw = W - MARGIN - start
         leg = self._view_lay.sizeHint()
         vh = arm_h + PAD + leg.height() + cut + PAD

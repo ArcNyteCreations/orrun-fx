@@ -219,6 +219,9 @@ def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_fon
     w = _window(app, 683, 384)
     try:
         st = w.stage
+        st.set_selection("A long selected object name")  # the name shortens before any button is cut
+        for _ in range(3):
+            app.processEvents()
         v = w.viewport
         assert st.compact
         inside = QRegion(v.rect())
@@ -229,7 +232,7 @@ def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_fon
             assert st.main_l.arm.rect().contains(b.geometry()), st.word(b)
             assert b.width() >= T.MIN_TARGET
         for b in (st.chip, st.frame_btn, st.play_btn):
-            assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry())
+            assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry()), (st.word(b), b.geometry())
         assert st.tight and not st.undo_btn.text() and st.undo_btn.toolTip()
     finally:
         w.close()

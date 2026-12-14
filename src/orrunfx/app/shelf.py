@@ -316,6 +316,12 @@ class Shelf(QFrame):
             own_row(True)
             if tabs.sizeHint().width() + 6 + 12 > px:
                 squeeze(True)
+        lay = self.layout()
+        if lay is not None:
+            lay.invalidate()
+        if self.minimumSizeHint().width() > px:  # the style's own tab padding still overruns (Windows CI, PR 340)
+            own_row(True)
+            squeeze(True)
 
     def _lay_out(self, tab: str, keys: list[str]) -> None:
         g = self.pages[tab].layout()
