@@ -285,6 +285,14 @@ class Drawer(GlassFrame):
         return self.isVisible() and not self._closing
 
 
+MODE_ROW = (
+    ("object", "Object", "Object mode: pick, place and move whole objects  (Tab: Edit mode, Ctrl+Tab: the mode pie)"),
+    ("edit", "Edit", "Edit mode: faces, edges, corners and parts of a field model  (Tab)"),
+    ("sculpt", "Sculpt", "Sculpt mode: brushes on a character's field (being built)"),
+    ("rig", "Rig", "Rig mode: hinges, pistons, bones, pose and weights (being built)"),
+)
+
+
 class StageChrome(QObject):
     """The frame parts, as children of the viewport, placed on every resize."""
 
@@ -333,6 +341,20 @@ class StageChrome(QObject):
         self.saved_label.setFont(ui_font("size.xs"))
         al.addWidget(self.saved_label)
         al.addSpacing(_n("space.1"))
+        al.addWidget(_divider())
+        # the modes (hands-on modelling): one latched segment row; Tab toggles Edit, Ctrl+Tab is the pie
+        self.on_mode: Callable[[str], None] | None = None
+        self.mode_buttons: dict[str, StageButton] = {}
+        for key, word, tip in MODE_ROW:
+            b = StageButton(word, tip, checkable=True, kind="slab")
+            b.setObjectName(f"stageMode_{key}")
+            b.setAccessibleName(f"{word} mode")
+            b.clicked.connect(lambda _=False, k=key: self._mode(k))
+            al.addWidget(b)
+            self.mode_buttons[key] = b
+        self.mode_buttons["object"].setChecked(True)
+        for k in ("sculpt", "rig"):  # still being built: clickable, and they say so (never a dead control)
+            self.mode_buttons[k].ready = False
         al.addWidget(_divider())
         self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)", kind="slab")
         self.add_btn.setPopupMode(StageButton.ToolButtonPopupMode.InstantPopup)
@@ -407,6 +429,12 @@ class StageChrome(QObject):
         self.cam_label.setObjectName("stageCam")
         self.cam_label.setFont(ui_font("size.xs", mono=True))
         bl.addWidget(self.cam_label)
+        # the mode word (Edit · 3 faces of hull): only outside Object mode, so the arm says which mode you are in
+        self.mode_label = QLabel("")
+        self.mode_label.setObjectName("stageModeWord")
+        self.mode_label.setFont(ui_font("size.sm", bold=True))
+        self.mode_label.setVisible(False)
+        bl.addWidget(self.mode_label)
         self.chip = StageButton("Nothing selected", "The selection. Click to open it in the Lens")
         self.chip.setObjectName("stageSelection")
         self.chip.setMaximumWidth(240)
@@ -645,11 +673,53 @@ class StageChrome(QObject):
         text = name or "Nothing selected"
         if name and place and place[0]:
             text = f"{name} · {place[0]} of {place[1]}"
+        if self.mode != "object":  # Edit mode owns the chip; the object's name comes back with Object mode
+            self._object_chip = text
+            return
         if self._chip_full != text:
             self._chip_full = text
             self.chip.setText(text)
             self.chip.setToolTip(f"{text}. Click to open it in the Lens" if name else
                                  "The selection. Click to open it in the Lens")
+            self._replace()
+
+    def _mode(self, key: str) -> None:
+        before = self.mode
+        if self.on_mode is not None:
+            self.on_mode(key)
+        if self.mode == before:  # refused (or the same): keep the old latch
+            for k, b in self.mode_buttons.items():
+                b.setChecked(k == before)
+
+    mode = "object"
+
+    def set_mode(self, mode: str, words: str | None = None) -> None:
+        """Latch the mode's button and show the mode word in the view arm (none in Object mode)."""
+        self.mode = mode
+        for k, b in self.mode_buttons.items():
+            b.setChecked(k == mode)
+        word = next((w for k, w, _t in MODE_ROW if k == mode), "") if mode != "object" else ""
+        if self.mode_label.text() != word:
+            self.mode_label.setText(word)
+            self.mode_label.setVisible(bool(word))
+            self._replace()
+        # the chip says what the mode has selected (1 edge of hull); back in Object mode, the object again
+        if mode != "object":
+            if self._object_chip is None:
+                self._object_chip = self._chip_full
+            what = (words or "").split(" · ", 1)[-1] if words and " · " in words else ""
+            self._set_chip(what if what and not what.startswith(("face", "edge", "vertex", "part")) else
+                           f"Nothing selected · {what or 'face'} select")
+        elif self._object_chip is not None:
+            self._set_chip(self._object_chip)
+            self._object_chip = None
+
+    _object_chip: str | None = None
+
+    def _set_chip(self, text: str) -> None:
+        if self._chip_full != text:  # layout shortens the chip from _chip_full when room runs out
+            self._chip_full = text
+            self.chip.setText(text)
             self._replace()
 
     def set_hint(self, text: str, ms: int = 4000) -> None:
@@ -786,6 +856,9 @@ class StageChrome(QObject):
                 b.setText(word)
                 b.hint = "Ctrl K" if b is self.search_btn else ""
             b.setAccessibleName(word)
+            b.updateGeometry()
+        for (_k, word, _tip), b in zip(MODE_ROW, self.mode_buttons.values(), strict=True):
+            b.setText(word[0] if tight else word)  # one letter each; the name stays in the tooltip and for readers
             b.updateGeometry()
         self.scene_label.setMaximumWidth(140 if tight else 16777215)
         if not tight:

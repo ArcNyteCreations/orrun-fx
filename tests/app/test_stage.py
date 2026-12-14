@@ -350,7 +350,7 @@ def test_round5_fixes(stage, app):
     assert len(st.main_l.findChildren(type(st.main_l), "stageDivider")) == 0  # dividers are plain widgets
     from PySide6.QtWidgets import QWidget
 
-    assert len([c for c in st.main_l.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 2
+    assert len([c for c in st.main_l.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 3  # file | modes (M1) | verbs
     w._stage_verb("Model")
     w.toggle_drawer("Find", False)
     w.toggle_drawer("Lens", False)
