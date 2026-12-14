@@ -2891,8 +2891,9 @@ class MainWindow(QMainWindow):
         self.viewport.set_shading(mode)
         mode = self.viewport.shading  # Lit falls back to Solid on GPUs without float targets
         self.shading_buttons[mode].setChecked(True)
-        if getattr(self, "stage", None) is not None:
-            self.stage.set_view_mode(mode)
+        stage = getattr(self, "stage", None)
+        if stage is not None:
+            stage.set_view_mode(mode)
         if self.settings is not None:
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in SHADINGS)[mode]} shading", 2000)
@@ -4772,10 +4773,11 @@ class MainWindow(QMainWindow):
         slots = self.stage.slots()
         left = [r for n, r in slots.items() if n in ("Find", "Pattern")]
         # the tool shelf is horizontal, in the view under the toolbar arm, right of the left drawer (bible)
-        x = (max(r.right() for r in left) + 1 + TOKENS["space.2"]) if left else self.stage.left_x()
+        gap = int(TOKENS["space.2"])
+        x = (max(r.right() for r in left) + 1 + gap) if left else self.stage.left_x()
         y = self.stage.top_y()
         right = [r.left() for n, r in slots.items() if r.left() > x and STAGE_DRAWERS[n][0] == "right"]
-        room = (min(right) - TOKENS["space.2"] if right else self.stage.right_x()) - x
+        room = (min(right) - gap if right else self.stage.right_x()) - x
         shelf.set_compact(self.stage.compact)  # icon tiles at 1366 x 768, like the legs
         shelf.set_max_width(max(room, shelf.CELL + 12))  # tools wrap to a second row rather than run under a drawer
         shelf.move(x, y)
@@ -4786,8 +4788,9 @@ class MainWindow(QMainWindow):
             return
         bar.adjustSize()
         lift = 12
-        if getattr(self, "stage", None) is not None:  # Stage: sit above the selection chip, never over it
-            lift = self.viewport.height() - self.stage.floor_y() + TOKENS["space.2"]
+        stage = getattr(self, "stage", None)
+        if stage is not None:  # Stage: sit above the bottom arm, never over it
+            lift = self.viewport.height() - stage.floor_y() + int(TOKENS["space.2"])
         bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - lift)
         hint = getattr(getattr(self, "stage", None), "hint", None)
         if hint is not None and hint.isVisible():  # the hint line goes above the bar (judges 12-13: it covered it)
@@ -5739,8 +5742,10 @@ class MainWindow(QMainWindow):
             self.toggle_maximize()
         self._classic_margins = self.contentsMargins()
         self.setContentsMargins(0, 0, 0, 0)
-        self.centralWidget().layout().setContentsMargins(0, 0, 0, 0)  # frameless view (Gamma bible "Layout")
-        self.centralWidget().layout().setSpacing(0)
+        central = self.centralWidget().layout() if self.centralWidget() is not None else None
+        if central is not None:  # frameless view (Gamma bible "Layout")
+            central.setContentsMargins(0, 0, 0, 0)
+            central.setSpacing(0)
         if self.stage is None:
             self.stage_menu = QMenu(self)
             self.stage_menu.aboutToShow.connect(self._fill_stage_menu)
@@ -5784,7 +5789,9 @@ class MainWindow(QMainWindow):
             from .stage.glass import LatchMarks
 
             self._latch_marks = LatchMarks(self)
-            QApplication.instance().installEventFilter(self._latch_marks)
+            qapp = QApplication.instance()
+            if qapp is not None:
+                qapp.installEventFilter(self._latch_marks)
         self.stage_open = []
         for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar()):
             if w is not None:

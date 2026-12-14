@@ -72,6 +72,11 @@ DRAWERS = {
     "Graph": ("bottom", "The node network"),
 }
 
+def _n(key: str) -> int:
+    """A size token as an int (TOKENS holds strings and numbers)."""
+    return int(TOKENS[key])
+
+
 MARGIN = 8  # px between a frame part and the window edge (4 px grid)
 COMPACT_W = 1400  # below this width the legs fold to icons (bible "1366 x 768"; the mockup's rule)
 PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little air
@@ -86,7 +91,7 @@ def _divider() -> QWidget:
     """A 1 px glass tick between groups in a bar (file and edit | scene | history | search | drawers)."""
     d = QWidget()
     d.setObjectName("stageDivider")
-    d.setFixedSize(1, TOKENS["size.row"] - 8)
+    d.setFixedSize(1, _n("size.row") - 8)
     d.setStyleSheet(f"background: {TOKENS['rim.outer.shade']};")
     return d
 
@@ -109,11 +114,11 @@ class Drawer(GlassFrame):
         self.setProperty("side", side)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(
-            TOKENS["space.2"], TOKENS["space.2"], TOKENS["space.2"], TOKENS["space.1"]
+            _n("space.2"), _n("space.2"), _n("space.2"), _n("space.1")
         )
-        lay.setSpacing(TOKENS["space.1"])
+        lay.setSpacing(_n("space.1"))
         head = QHBoxLayout()
-        head.setContentsMargins(TOKENS["space.2"], 0, 0, 0)
+        head.setContentsMargins(_n("space.2"), 0, 0, 0)
         self.title = QLabel(name)
         self.title.setObjectName("drawerTitle")
         head.addWidget(self.title)
@@ -206,7 +211,7 @@ class Drawer(GlassFrame):
         self.caption.setText(text.upper())
 
     def _offset(self) -> QPoint:
-        d = TOKENS["space.3"] * 2
+        d = _n("space.3") * 2
         return {"left": QPoint(-d, 0), "right": QPoint(d, 0), "bottom": QPoint(0, d)}[
             self.side
         ]
@@ -232,7 +237,7 @@ class Drawer(GlassFrame):
         self.show()
         self.raise_()
         self._anim.stop()
-        self._anim.setDuration(TOKENS["motion.drawer"])
+        self._anim.setDuration(_n("motion.drawer"))
         self._anim.setStartValue(rect.topLeft() + self._offset())
         self._anim.setEndValue(rect.topLeft())
         self._anim.start()
@@ -246,7 +251,7 @@ class Drawer(GlassFrame):
             return
         self._closing = True
         self._anim.stop()
-        self._anim.setDuration(TOKENS["motion.drawer"] * 3 // 4)
+        self._anim.setDuration(_n("motion.drawer") * 3 // 4)
         self._anim.setStartValue(self.pos())
         self._anim.setEndValue(self.target.topLeft() + self._offset())
         self._anim.start()
@@ -287,28 +292,28 @@ class StageChrome(QObject):
         # -- the main L: toolbar arm and verb leg ----------------------------------------------------
         self.main_l = GlassL("tl", host)
         self.main_l.setObjectName("stageMainL")
-        al = QHBoxLayout(self.main_l.arm)
+        al = self._arm_lay = QHBoxLayout(self.main_l.arm)
         al.setContentsMargins(0, 0, 0, 0)
-        al.setSpacing(TOKENS["space.1"])
+        al.setSpacing(_n("space.1"))
         self.menu_btn = StageButton("☰", "Menus", kind="slab")
         self.menu_btn.setAccessibleName("Menus")
         if menu is not None:
             self.menu_btn.setMenu(menu)
-            self.menu_btn.setPopupMode(StageButton.InstantPopup)
+            self.menu_btn.setPopupMode(StageButton.ToolButtonPopupMode.InstantPopup)
         al.addWidget(self.menu_btn)
         self.scene_label = QLabel("")
         self.scene_label.setObjectName("stageScene")
         self.scene_label.setFont(ui_font("size.md", bold=True))
-        self.scene_label.setContentsMargins(TOKENS["space.2"], 0, 0, 0)
+        self.scene_label.setContentsMargins(_n("space.2"), 0, 0, 0)
         al.addWidget(self.scene_label)
         self.saved_label = QLabel("")
         self.saved_label.setObjectName("stageSaved")
         self.saved_label.setFont(ui_font("size.xs"))
         al.addWidget(self.saved_label)
-        al.addSpacing(TOKENS["space.1"])
+        al.addSpacing(_n("space.1"))
         al.addWidget(_divider())
         self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)", kind="slab")
-        self.add_btn.setPopupMode(StageButton.InstantPopup)
+        self.add_btn.setPopupMode(StageButton.ToolButtonPopupMode.InstantPopup)
         self.add_btn.setProperty("primary", True)  # the bar's one filled action
         al.addWidget(self.add_btn)
         self.undo_btn = StageButton("Undo", "Undo  (Ctrl+Z)", kind="slab")
@@ -328,9 +333,9 @@ class StageChrome(QObject):
             self.drawer_buttons[name] = b
         self._arm_icons = {self.undo_btn: ("Undo", "loop_back"), self.redo_btn: ("Redo", "loop_forwards"),
                            self.search_btn: ("Search", "viewzoom")}
-        ll = QVBoxLayout(self.main_l.leg)
+        ll = self._leg_lay = QVBoxLayout(self.main_l.leg)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(TOKENS["space.1"])
+        ll.setSpacing(_n("space.1"))
         self.verb_buttons: dict[str, StageButton] = {}
         for v in VERBS:  # fixed order; sideways words, icons below COMPACT_W
             b = StageButton(v.name, v.tip, checkable=v.workspace is not None, kind="slab")
@@ -357,13 +362,13 @@ class StageChrome(QObject):
         # folded, the leg still names what is coming (sideways, faint), so nobody has to open it to find out
         self.soon_label = SideLabel(" · ".join(soon))
         self.soon_label.setObjectName("stageSoon")
-        ll.addWidget(self.soon_label, 0, Qt.AlignHCenter)
+        ll.addWidget(self.soon_label, 0, Qt.AlignmentFlag.AlignHCenter)
         # -- the mirrored L: view-info arm and view-mode leg -------------------------------------------
         self.view_l = GlassL("br", host)
         self.view_l.setObjectName("stageViewL")
-        bl = QHBoxLayout(self.view_l.arm)
+        bl = self._bottom_lay = QHBoxLayout(self.view_l.arm)
         bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(TOKENS["space.2"])
+        bl.setSpacing(_n("space.2"))
         self.cam_label = QLabel("")
         self.cam_label.setObjectName("stageCam")
         self.cam_label.setFont(ui_font("size.xs", mono=True))
@@ -399,13 +404,13 @@ class StageChrome(QObject):
         bl.addWidget(self.play_btn)
         self._view_lay = QVBoxLayout(self.view_l.leg)
         self._view_lay.setContentsMargins(0, 0, 0, 0)
-        self._view_lay.setSpacing(TOKENS["space.1"])
+        self._view_lay.setSpacing(_n("space.1"))
         self.view_buttons: dict[str, StageButton] = {}
         # -- the hint line: what the app just did or what the armed tool wants ------------------------
         self.hint = GlassFrame("chrome", host)
         self.hint.setObjectName("stageHint")
         hl = QHBoxLayout(self.hint)
-        hl.setContentsMargins(TOKENS["space.3"], 0, TOKENS["space.3"], 0)
+        hl.setContentsMargins(_n("space.3"), 0, _n("space.3"), 0)
         self.hint_label = QLabel("")
         self.hint_label.setObjectName("stageHintText")
         self.hint_label.setFont(ui_font("size.sm"))
@@ -580,7 +585,7 @@ class StageChrome(QObject):
         self.cook_label.setToolTip(word)
         self.frame_btn.setText(f"{frame:04d} / {end:04d}")
         fm = self.frame_btn.fontMetrics()  # digits change every frame: keep the slot wide enough for 4 + 4
-        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000 / 0000") + 2 * TOKENS["space.3"])
+        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000 / 0000") + 2 * _n("space.3"))
         self.cook_label.setMinimumWidth(min(self.cook_label.sizeHint().width(),
                                             self.cook_label.fontMetrics().horizontalAdvance("■ Cooking to 0000") + 4))
         self.ruler.set_range(frame, end, self._cached)
@@ -642,11 +647,11 @@ class StageChrome(QObject):
         self.place()
 
     def leg_width(self) -> int:
-        return TOKENS["l.leg.icons" if self.compact else "l.leg"]
+        return _n("l.leg.icons" if self.compact else "l.leg")
 
     def top_y(self) -> int:
         """The first free row under the toolbar arm (drawers and the tool shelf start here)."""
-        return MARGIN + TOKENS["l.arm"] + MARGIN
+        return MARGIN + _n("l.arm") + MARGIN
 
     def left_x(self) -> int:
         """The first free column right of the verb leg."""
@@ -658,12 +663,12 @@ class StageChrome(QObject):
 
     def floor_y(self) -> int:
         """The last free row above the bottom arm."""
-        return self.host.height() - MARGIN - TOKENS["l.arm"] - MARGIN
+        return self.host.height() - MARGIN - _n("l.arm") - MARGIN
 
     def slots(self) -> dict[str, QRect]:
         """Where each open drawer sits: fixed slots from the viewport size and which drawers are open."""
         H = self.host.height()
-        row = TOKENS["size.row"]
+        row = _n("size.row")
         top, left, right, floor = self.top_y(), self.left_x(), self.right_x(), self.floor_y()
         open_ = getattr(self, "open", [])
         out: dict[str, QRect] = {}
@@ -712,15 +717,15 @@ class StageChrome(QObject):
 
     def _place_main(self, W: int) -> int:
         """Shape the main L; returns the bottom of its leg (in host coordinates)."""
-        arm_h, leg_w, cut = TOKENS["l.arm"], self.leg_width(), TOKENS["chamfer.l"]
+        arm_h, leg_w, cut = _n("l.arm"), self.leg_width(), _n("chamfer.l")
         room = W - 2 * MARGIN
-        if self.tight != (leg_w + PAD + self.main_l.arm.layout().sizeHint().width() + cut > room):
+        if self.tight != (leg_w + PAD + self._arm_lay.sizeHint().width() + cut > room):
             self._tighten(not self.tight)
-        if self.tight and leg_w + PAD + self.main_l.arm.layout().sizeHint().width() + cut <= room - 200:
+        if self.tight and leg_w + PAD + self._arm_lay.sizeHint().width() + cut <= room - 200:
             self._tighten(False)  # room came back
-        arm_w = min(self.main_l.arm.layout().sizeHint().width(), room - leg_w - PAD - cut)
+        arm_w = min(self._arm_lay.sizeHint().width(), room - leg_w - PAD - cut)
         lw = leg_w + PAD + arm_w + cut
-        leg = self.main_l.leg.layout().sizeHint()
+        leg = self._leg_lay.sizeHint()
         lh = arm_h + PAD + leg.height() + cut + PAD
         self.main_l.shape_to(lw, lh, arm_h, leg_w)
         self.main_l.move(MARGIN, MARGIN)
@@ -729,9 +734,9 @@ class StageChrome(QObject):
         return MARGIN + lh
 
     def _place_view(self, W: int, H: int, main_bottom: int) -> None:
-        arm_h, leg_w, cut = TOKENS["l.arm"], self.leg_width(), TOKENS["chamfer.l"]
+        arm_h, leg_w, cut = _n("l.arm"), self.leg_width(), _n("chamfer.l")
         top = H - MARGIN - arm_h
-        lay = self.view_l.arm.layout()
+        lay = self._bottom_lay
         # the arm starts a fifth in, so the two Ls never close into a frame; it may reach further left only past
         # the verb leg's end (or, narrow, right next to it) when its readouts need the room
         start = int(W * 0.2)
@@ -748,7 +753,7 @@ class StageChrome(QObject):
             if W - MARGIN - start >= need:
                 break
         vw = W - MARGIN - start
-        leg = self.view_l.leg.layout().sizeHint()
+        leg = self._view_lay.sizeHint()
         vh = arm_h + PAD + leg.height() + cut + PAD
         self.view_l.shape_to(vw, vh, arm_h, leg_w)
         self.view_l.move(start, H - MARGIN - vh)
@@ -756,9 +761,9 @@ class StageChrome(QObject):
         self.view_l.leg.setGeometry(vw - leg_w + PAD, cut + PAD, leg_w - 2 * PAD, leg.height())
 
     def _layout_key(self) -> tuple:
-        lays = (self.main_l.arm, self.main_l.leg, self.view_l.arm, self.view_l.leg)
-        return (self.host.width(), self.host.height(), tuple(w.layout().sizeHint().toTuple() for w in lays),
-                self.view_l.arm.layout().minimumSize().width(), self.hint.isVisible(), self.hint.sizeHint().width(),
+        lays = (self._arm_lay, self._leg_lay, self._bottom_lay, self._view_lay)
+        return (self.host.width(), self.host.height(), tuple(lay.sizeHint().toTuple() for lay in lays),
+                self._bottom_lay.minimumSize().width(), self.hint.isVisible(), self.hint.sizeHint().width(),
                 tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)))
 
     def _replace(self) -> None:
@@ -777,8 +782,8 @@ class StageChrome(QObject):
         main_bottom = self._place_main(W)
         self._place_view(W, H, main_bottom)
         self.hint.resize(min(self.hint.sizeHint().width(), max(120, self.right_x() - self.left_x())),
-                         TOKENS["size.row"] + TOKENS["space.2"])
-        hy = self.view_l.y() + self.view_l.height() - TOKENS["l.arm"] - MARGIN - self.hint.height()
+                         _n("size.row") + _n("space.2"))
+        hy = self.view_l.y() + self.view_l.height() - _n("l.arm") - MARGIN - self.hint.height()
         self.hint.move(max(self.left_x(), (W - self.hint.width()) // 2), hy)
         slots = self.slots()
         for n, r in slots.items():

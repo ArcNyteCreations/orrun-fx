@@ -102,13 +102,13 @@ class _ToolButton(QToolButton):
         self._press: QPoint | None = None
 
     def set_compact(self, on: bool) -> None:
-        self.setToolButtonStyle(Qt.ToolButtonIconOnly if on else Qt.ToolButtonTextUnderIcon)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly if on else Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setFixedSize(*((40, 40) if on else (66, 54)))
 
     def focusInEvent(self, e):
         """An icon-only tile says its name when the keyboard reaches it (re-judge: icon controls at 1366)."""
         super().focusInEvent(e)
-        if self.toolButtonStyle() == Qt.ToolButtonIconOnly:
+        if self.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly:
             from PySide6.QtWidgets import QToolTip
 
             QToolTip.showText(self.mapToGlobal(self.rect().bottomLeft()), self.tool.label, self)
