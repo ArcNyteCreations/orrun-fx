@@ -466,6 +466,20 @@ pub mod fuzzing {
         );
         found
     }
+
+    /// Open a frame cache held in memory and read every committed array, as `CacheReader` does with a file:
+    /// hostile bytes must end in an error, never a panic or an allocation the headers can't back.
+    pub fn cache_read(bytes: &[u8]) -> usize {
+        crate::cache::read_all(bytes)
+    }
+
+    pub use crate::cache::FuzzPart;
+
+    /// Array parts with valid checksums and fuzzer-chosen `raw`, `row0`, `shuffle`, codec and payload, written
+    /// as a cache and read back through `CacheReader::read`'s size checks and decoder.
+    pub fn cache_read_records(parts: &[FuzzPart]) -> usize {
+        crate::cache::read_records(parts)
+    }
 }
 
 #[cfg(test)]
@@ -490,5 +504,31 @@ mod fuzzing_tests {
         let bad_json = (1u8, b"{not json".to_vec(), vec![1, 2, 3]);
         let rs = [ok.clone(), ok.clone(), bad_json, ok];
         assert_eq!(super::fuzzing::cache_scan_records(&rs), 2);
+    }
+
+    #[test]
+    fn cache_read_decodes_good_parts_and_refuses_hostile_sizes() {
+        use super::fuzzing::cache_read_records as read;
+        let data: Vec<u8> = (0..64u8).collect();
+        // raw and zstd parts with their true sizes, each committed: both decode
+        assert_eq!(read(&[(0, true, false, 0, 0, 1, data.clone(), true)]), 1);
+        assert_eq!(read(&[(1, false, true, 0, 0, 4, data.clone(), true)]), 1);
+        // a raw part claiming more than it stores, and a zstd part claiming past the ratio cap: refused
+        assert_eq!(read(&[(0, true, false, 65, 0, 1, data.clone(), true)]), 0);
+        assert_eq!(read(&[(0, true, true, u32::MAX, 0, 1, vec![1], true)]), 0);
+        // a zstd part claiming more than it decompresses to, odd and huge shuffles: errors or exact sizes
+        assert_eq!(read(&[(0, true, true, 100, 0, 1, data.clone(), true)]), 0);
+        assert_eq!(read(&[(0, true, true, 0, 0, 255, data.clone(), true)]), 1);
+        assert_eq!(read(&[(0, true, true, 0, 0, 0, data.clone(), true)]), 1);
+        // an uncommitted frame is not read; a continued part (row0 > 0) joins the frame's array
+        assert_eq!(read(&[(0, true, false, 0, 0, 1, data.clone(), false)]), 0);
+        let two = [
+            (2, true, false, 0, 0, 1, data.clone(), false),
+            (2, true, false, 0, 1, 1, data, true),
+        ];
+        assert_eq!(read(&two), 1);
+        // garbage and truncation
+        assert_eq!(super::fuzzing::cache_read(b"ORC1garbage"), 0);
+        assert_eq!(super::fuzzing::cache_read(&[]), 0);
     }
 }
