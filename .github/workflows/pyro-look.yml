@@ -8,6 +8,10 @@ on:
   push:
     branches: [main]  # branches dispatch it by hand: a branch push started 2 pods per thread (2026-12-12)
     paths: ["examples/pyro_look/**", "src/orrunfx/render/blender_pyro.py", ".github/workflows/pyro-look.yml"]
+  # nightly on the local 4090 (it waits for it when busy): nobody runs look gates by hand (owner 2026-12-14);
+  # the stills go to the "Look check: pyro-look" issue for a judge round
+  schedule:
+    - cron: "30 4 * * *"
   workflow_dispatch:
     inputs:
       presets:
@@ -57,7 +61,8 @@ jobs:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
           FORCE_CLOUD: ${{ inputs.force_cloud || false }}
-          RENDER_MINUTES: ${{ inputs.render_minutes || '10' }}
+          # the nightly waits for the local 4090 instead of starting a pod (orrunfx.cloud.runpod.job_kind)
+          RENDER_MINUTES: ${{ github.event_name == 'schedule' && '999' || inputs.render_minutes || '10' }}
           GH_ACTIONS_TOKEN: ${{ github.token }}
           PYTHONPATH: src
         run: |
@@ -193,7 +198,11 @@ jobs:
     timeout-minutes: 10  # download and upload a few MB
     permissions:
       contents: write
+      issues: write  # the look-judge issue
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: pyro-look-${{ github.run_id }}
@@ -210,6 +219,14 @@ jobs:
           for f in *.png; do mv "$f" "pyro-look-$RUN-$f"; done
           gh release upload look-tests -R "$REPO" --clobber *.png
           echo "::notice::Stills: https://github.com/$REPO/releases/tag/look-tests"
+      - name: Post the stills for a judge round (look-judge issue)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+        run: |
+          args=$(cd stills && for f in *.png *.jpg; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done)
+          python3 -m orrunfx.cloud.look_judge post --repo "${{ github.repository }}" --name pyro-look \
+            --sha "${{ github.sha }}" --run "${{ github.run_id }}" --note "campfire, explosion and smoke column read as real fire and smoke: no blocky voxels, banding, NaN or black frames, flames emit light" $args
 
   cleanup:
     needs: [start, look]

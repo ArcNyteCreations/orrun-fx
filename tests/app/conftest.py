@@ -6,6 +6,7 @@ process reached 12-13 GB. Windows that existed before the test (module fixtures)
 from __future__ import annotations
 
 import gc
+import traceback
 
 import pytest
 
@@ -51,6 +52,18 @@ def _free_new_windows():
         app.processEvents()
     del new
     gc.collect()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A failed test's traceback keeps its frames, and with them its windows, models and engines, alive in
+    ``sys.last_exc`` until pytest drops it at the start of the next test. Freed there, after
+    ``_free_new_windows`` already deleted their C++ halves, Qt objects segfaulted the worker (#377). The report
+    is built by now, so the frames' locals are cleared here and everything dies in the teardown below."""
+    report = yield
+    if call.when == "call" and call.excinfo is not None:
+        traceback.clear_frames(call.excinfo.tb)
+    return report
 
 
 def pytest_configure(config):
