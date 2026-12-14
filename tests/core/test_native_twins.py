@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Every compiled kernel has a twin, and code reaches kernels only through wrappers that fall back to it.
+
+``native.TWINS`` lists each kernel of the compiled core with the wrapper that runs it. These tests check that
+every ``_core.<name>`` in the source is listed, that the wheel has nothing unlisted, and that each wrapper still
+works, with the twin's answer, under a core that lacks that one kernel (an older wheel or a partial build gave
+an AttributeError before). Backlog B48.
+"""
+
+from __future__ import annotations
+
+import re
+import types
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from orrunfx.core import framecache, lod, meshstream, native
+
+ROOT = Path(__file__).resolve().parents[2]
+needs_native = pytest.mark.skipif(not native.available(), reason="orrunfx_core (compiled core) not installed")
+
+
+def test_every_kernel_used_in_the_source_has_a_twin():
+    used: dict[str, str] = {}
+    for base in (ROOT / "src", ROOT / "packages"):
+        for f in base.rglob("*.py"):
+            for name in re.findall(r"\b_core\.([A-Za-z_]\w*)", f.read_text(encoding="utf-8")):
+                if not name.startswith("__"):
+                    used.setdefault(name, str(f.relative_to(ROOT)))
+    missing = {n: f for n, f in used.items() if n not in native.TWINS}
+    assert not missing, f"kernels used without an entry in native.TWINS: {missing}"
+
+
+def test_every_twin_entry_names_a_real_wrapper():
+    import importlib
+
+    for kernel, (where, tier) in native.TWINS.items():
+        mod, _, attr = where.rpartition(".")
+        assert callable(getattr(importlib.import_module(mod), attr)), (kernel, where)
+        assert tier in (native.BIT_EXACT, native.CLOSE), (kernel, tier)
+
+
+@needs_native
+def test_the_wheel_has_nothing_unlisted():
+    public = {n for n in dir(native._core) if not n.startswith("_") and n != "orrunfx_core"}
+    assert public == set(native.TWINS), (public ^ set(native.TWINS))
+
+
+# One call per kernel, through its public wrapper. Each returns something comparable.
+G = np.random.default_rng(7)
+P64 = G.normal(size=(300, 3))
+P32 = P64.astype(np.float32)
+OWNER = G.integers(0, 6, 300).astype(np.int64)
+VALS = G.normal(size=(300, 2))
+ROT = G.normal(size=(300, 4)).astype(np.float32)
+SCALE = (G.random((300, 3)) * 0.1 + 1e-3).astype(np.float32)
+ALB = G.random((300, 3)).astype(np.float32)
+OPA = G.random(300).astype(np.float32)
+
+
+def _mesh():
+    r = c = 40
+    u, v = np.meshgrid(np.linspace(0, 10, c), np.linspace(0, 10, r))
+    P = np.stack([u.ravel(), v.ravel(), np.sin(u.ravel()) * np.cos(v.ravel())], 1).astype(np.float32)
+    i = (np.arange(r - 1)[:, None] * c + np.arange(c - 1)[None, :]).ravel()
+    C = np.concatenate([np.stack([i, i + 1, i + c + 1], 1), np.stack([i, i + c + 1, i + c], 1)]).astype(np.int64)
+    box = (P.min(0).astype(np.float64), P.max(0).astype(np.float64))
+    _, levels, err, _, _, _ = meshstream.bucket_levels(C, P, box, 256)
+    return [x for lv in levels for x in lv] + [err]
+
+
+def _splat_levels():
+    at = {"scale": SCALE, "rot": ROT, "color": ALB, "opacity": OPA,
+          "material": OWNER.astype(np.int32) % 3, "shell": np.zeros(300, np.uint8)}
+    pl = lod.PointLOD.build(P32, lod.splat_radius(SCALE), 64)
+    # rot and scale agree as Gaussians, not as numbers (axes up to sign): test_native_splatlod.py compares those
+    keys = ("center", "color", "opacity", "material", "shell")
+    return [lv[k] for lv in lod.splat_levels(pl, P32, at) for k in keys]
+
+
+def _cache(tmp: Path):
+    arrays = {"P": P32, "ids": OWNER}
+    with framecache.open_writer(tmp / "c.orc", codec="raw") as w:
+        for f in range(3):
+            for k, v in arrays.items():
+                w.write_array(f, k, v + f)
+            w.commit(f)
+    r = framecache.open_reader(tmp / "c.orc")
+    return [r.read_array(f, k) for f in r.frames() for k in arrays]
+
+
+def _lod_select():
+    k = 8
+    err = np.cumsum(np.random.default_rng(1).random((3, k)), axis=0)
+    err[0] = 0.0
+    nodes = np.array([[64] * k, [8] * k, [1] * k], np.int64)
+    lo = np.arange(k * 3, dtype=np.float64).reshape(k, 3)
+    return list(native.lod_select(err, nodes, lo, lo + 1.0, (0.0, 0.0, 0.0), 500.0, 1.0, budget=100))
+
+
+CALLS = {
+    "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
+    "unit_rows": lambda t: native.unit_rows(P64.copy()),
+    "any_out_of_range": lambda t: native.any_out_of_range(OWNER, 5),
+    "segment_first": lambda t: native.segment_first(OWNER, 6),
+    "segment_reduce": lambda t: native.segment_reduce(VALS, OWNER, 6, "max"),
+    "segment_reduce_into": lambda t: native.segment_reduce_into(np.zeros((6, 2)), VALS, OWNER, "sum"),
+    "chunk_bounds": lambda t: list(native.chunk_bounds(P32, 7)),
+    "morton_order": lambda t: native.morton_order(P32),
+    "morton_codes": lambda t: native.morton_codes(P32),
+    "lod_cluster": lambda t: list(native.lod_cluster(P32, OPA, np.array([0, 50, 120, 299]))),
+    "lod_select": lambda t: _lod_select(),
+    "mesh_levels": lambda t: _mesh(),
+    "splat_levels": lambda t: _splat_levels(),
+    "unique_pairs": lambda t: native.unique_pairs(OWNER, OWNER[::-1]),
+    "pack_splats": lambda t: native.pack_splats(SCALE, ROT, ALB, OPA),
+    "unpack_splats": lambda t: list(native.unpack_splats(native.pack_splats(SCALE, ROT, ALB, OPA)).values()),
+    "quantize_chunks": lambda t: native.quantize_chunks(P32, P32.min(0)[None], P32.max(0)[None], 300),
+    "dequantize_chunks": lambda t: native.dequantize_chunks(
+        native.quantize_chunks(P32, P32.min(0)[None], P32.max(0)[None], 300), P32.min(0)[None], P32.max(0)[None], 300),
+    "concat_bytes": lambda t: native.concat([P32, P32[:5], P32[:0]]),
+    "concat_offset_i64": lambda t: native.concat_offset([OWNER, OWNER[:9]], [0, 300]),
+    "CacheWriter": _cache,
+    "CacheReader": _cache,
+}
+
+
+def test_every_kernel_has_a_call_here():
+    assert set(CALLS) == set(native.TWINS)
+
+
+def _flat(x):
+    if isinstance(x, (list, tuple)):
+        return [y for v in x for y in _flat(v)]
+    return [np.asarray(x)]
+
+
+@needs_native
+@pytest.mark.parametrize("kernel", sorted(native.TWINS))
+def test_wrapper_falls_back_when_the_wheel_lacks_one_kernel(kernel, monkeypatch, tmp_path):
+    monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)  # the compiled concat at any size
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    want = _flat(CALLS[kernel](tmp_path / "a"))
+    real = native._core
+    partial = types.SimpleNamespace(**{n: getattr(real, n) for n in dir(real) if n != kernel and not n.startswith("__")})
+    monkeypatch.setattr(native, "_core", partial)
+    assert not native.has(kernel)
+    got = _flat(CALLS[kernel](tmp_path / "b"))
+    assert len(got) == len(want)
+    for a, b in zip(want, got, strict=True):
+        assert a.shape == b.shape and a.dtype == b.dtype
+        if native.TWINS[kernel][1] == native.BIT_EXACT:
+            assert np.array_equal(a, b, equal_nan=a.dtype.kind == "f"), kernel
+        else:
+            assert np.allclose(a.astype(np.float64), b.astype(np.float64), rtol=1e-3, atol=1e-5), kernel
+
+
+def test_the_type_stub_names_every_kernel():
+    stub = (ROOT / "native" / "orrunfx-core" / "orrunfx_core.pyi").read_text(encoding="utf-8")
+    named = set(re.findall(r"^(?:def|class) (\w+)", stub, re.MULTILINE))
+    assert named == set(native.TWINS), named ^ set(native.TWINS)

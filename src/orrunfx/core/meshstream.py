@@ -143,29 +143,6 @@ class MeshLOD:
         return np.concatenate(out) if out else np.zeros((0, 3), np.float32)
 
 
-def _canonical(T: np.ndarray) -> np.ndarray:
-    """Each triangle's cluster ids rotated so the smallest comes first (winding kept)."""
-    r = np.argmin(T, axis=1)
-    i = np.arange(len(T))
-    return np.stack([T[i, r], T[i, (r + 1) % 3], T[i, (r + 2) % 3]], axis=1)
-
-
-def _dedupe(ck: np.ndarray, T: np.ndarray, ncl: int, k: int) -> tuple[np.ndarray, np.ndarray]:
-    """Triangles once per chunk, sorted by chunk then cluster ids (one 64-bit key when they fit in it)."""
-    if float(ncl) ** 3 * k < 2.0 ** 63:
-        n = np.uint64(ncl)
-        key = ((ck.astype(np.uint64) * n + T[:, 0].astype(np.uint64)) * n + T[:, 1].astype(np.uint64)) * n \
-            + T[:, 2].astype(np.uint64)
-        _, first = np.unique(key, return_index=True)
-    else:
-        o = np.lexsort((T[:, 2], T[:, 1], T[:, 0], ck))
-        r = np.concatenate([ck[o, None], T[o]], axis=1)
-        keep = np.ones(len(o), bool)
-        keep[1:] = (r[1:] != r[:-1]).any(axis=1)
-        first = o[keep]
-    return ck[first], T[first]
-
-
 def bucket_levels(C: np.ndarray, P, box, chunk: int):
     """The levels of one bucket: ``C`` (m, 3) corner point indices, ``P`` the points, ``box`` the whole mesh's
     (lo, hi). Returns (order of C, [(corners (t, 3, 3) float32, chunk of each triangle)], max_error (levels, k),
@@ -190,49 +167,8 @@ def bucket_levels(C: np.ndarray, P, box, chunk: int):
     codes = native.morton_codes(PU.astype(np.float32), lo3.astype(np.float32), (lo3 + side).astype(np.float32))
     so = np.argsort(codes, kind="stable")
     sc = codes[so]
-    if native.has("mesh_levels"):
-        more, err = native.mesh_levels(sc, so, inv, PU, chunk, DEPTH)
-        return order, levels + more, err, lo, hi, starts
-    more, err = _levels_np(sc, so, inv, PU, chunk_id, starts, k, m)
+    more, err = native.mesh_levels(sc, so, inv, PU, chunk, DEPTH)  # compiled, or its numpy twin
     return order, levels + more, err, lo, hi, starts
-
-
-def _levels_np(sc, so, inv, PU, chunk_id, starts, k: int, m: int):
-    """numpy twin of native.mesh_levels (the compiled kernel gives the same bits)."""
-    levels = []
-    errors = [np.zeros(k)]
-    nu = len(sc)
-    last = m
-    last_clusters = nu
-    for d in range(DEPTH - 1, -1, -1):
-        key = sc >> np.uint64(3 * (DEPTH - d))
-        new = np.empty(nu, bool)
-        new[0] = True
-        np.not_equal(key[1:], key[:-1], out=new[1:])
-        ncl = int(new.sum())
-        if ncl == last_clusters and d:
-            continue  # nothing merged since the last check: same triangles
-        last_clusters = ncl
-        cid = np.empty(nu, np.int64)
-        cid[so] = np.cumsum(new) - 1
-        T = cid[inv]
-        ok = (T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])
-        Tk, ck = _canonical(T[ok]), chunk_id[ok]
-        if len(Tk):
-            ck, Tk = _dedupe(ck, Tk, ncl, k)
-        count = len(Tk)
-        if count * 2 > last and count:
-            continue
-        cnt = np.bincount(cid, minlength=ncl).astype(np.float64)
-        mean = np.stack([np.bincount(cid, PU[:, a], minlength=ncl) for a in range(3)], axis=1) / cnt[:, None]
-        moved = np.sqrt(((PU - mean[cid]) ** 2).sum(axis=1))
-        err = np.maximum.reduceat(moved[inv].max(axis=1), starts[:-1])
-        errors.append(np.maximum(err, errors[-1]))  # a coarser level is never finer than the one before
-        levels.append((mean[Tk].astype(np.float32), ck))
-        last = count
-        if not count:
-            break
-    return levels, np.stack(errors)
 
 
 class _Writer:
