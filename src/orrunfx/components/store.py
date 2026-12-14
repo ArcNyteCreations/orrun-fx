@@ -78,7 +78,11 @@ def write_settings(values: dict, home: Path | None = None) -> None:
     p = settings_path(home)
     p.parent.mkdir(parents=True, exist_ok=True)
     merged = {**read_settings(home), **values}
-    p.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+    # atomic (a torn file lost every setting, the HF token too) and readable by the user only
+    # (review 2026-12-13, PRI-8/9)
+    from ..scene.scene import atomic_write_text
+
+    atomic_write_text(p, json.dumps(merged, indent=2), private=True)
 
 
 def comfyui_dir(home: Path | None = None) -> Path:
@@ -591,8 +595,10 @@ def install(c: Component, emit: Listener | None = None, cancel: threading.Event 
         stored = dest.relative_to(home).as_posix()
     except ValueError:
         stored = str(dest)
-    marker.write_text(json.dumps({"id": c.id, "version": version, "dest": stored, "files": sorted(names)},
-                                 indent=2), encoding="utf-8")
+    from ..scene.scene import atomic_write_text
+
+    atomic_write_text(marker, json.dumps({"id": c.id, "version": version, "dest": stored, "files": sorted(names)},
+                                         indent=2))
     if not keep_cache:
         shutil.rmtree(cache, ignore_errors=True)
     st = status(c, home)

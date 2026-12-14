@@ -109,7 +109,7 @@ class VisionCommands:
                                                                  else []),
              "errors": list(status.get("errors", [])) if isinstance(status, dict) else []}  # fmt: skip
         try:
-            status = self.node_status()["nodes"]
+            status = getattr(self, "node_status")()["nodes"]  # Engine's (this is its mixin)  # noqa: B009
         except Exception:  # noqa: BLE001 - the picture still shows the graph without counts
             status = {}
         return preview.render_graph(g, width=width, path=path, status=status)

@@ -3,6 +3,8 @@ Each edit is one undo step; boxes, notes and dots are layout only and keep the s
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from . import network_edit as NE
 from . import nodegraph as G
 
@@ -22,6 +24,13 @@ def _names(v, what: str) -> list[str]:
 
 
 class NetworkEditCommands:
+    if TYPE_CHECKING:  # provided by core.commands.Engine
+        scene: Any
+
+        def _edit(self, *a: Any, **k: Any) -> Any: ...
+
+        def get_node(self, *a: Any, **k: Any) -> Any: ...
+
     def copy_nodes(self, nodes: list) -> dict:
         """The nodes as a clipboard for paste_nodes: their settings, keys and flags, the wires between them and the
         network boxes wholly inside. Plain JSON (the app keeps it on the system clipboard)."""

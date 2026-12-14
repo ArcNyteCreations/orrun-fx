@@ -224,8 +224,9 @@ def _guarded(mutates: bool):
                 result = method(self, *args, **kwargs)
                 V.validate_scene(self.scene, self._valid)
                 self._after_change()
-                if self.last_broken and isinstance(result, dict):  # kept, but a node no longer cooks: say which
-                    result = {**result, "broken": dict(self.last_broken)}
+                broken = getattr(self, "last_broken", None)  # set by _edit/_adopt inside the call
+                if broken and isinstance(result, dict):  # kept, but a node no longer cooks: say which
+                    result = {**result, "broken": dict(broken)}
                 return result
             except Exception as e:
                 scene, self.sim, self.recorder, self._undo, self._redo, self._report = state
@@ -1499,7 +1500,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def graph_status(self) -> dict:
         """What the last cook did: nodes that ran, nodes reused from the cache, and warnings."""
-        out = {k: list(self._report[k]) for k in ("cooked", "reused", "warnings")}
+        out: dict = {k: list(self._report[k]) for k in ("cooked", "reused", "warnings")}
         if self._report.get("broken"):  # a node that does not cook: the scene keeps the last good cook
             out["broken"] = dict(self._report["broken"])
         return out

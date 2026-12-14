@@ -100,8 +100,8 @@ class BoxItem(QGraphicsItem):
         super().__init__()
         self.box, self.view, self.members = box, view, members
         self.setZValue(-3)
-        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable
-                      | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
         self.base = to_view_rect(box["rect"])  # the stored frame; the drawn one also holds every member
         self._rect = QRectF()
@@ -179,8 +179,8 @@ class BoxItem(QGraphicsItem):
     def tint(self) -> QColor:
         return token(BOX_TINT.get(self.box.get("colour", "none"), "box.title"))
 
-    def paint(self, p: QPainter, *_):
-        p.setRenderHint(QPainter.Antialiasing, False)
+    def paint(self, p: QPainter, option=None, widget=None):
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         tinted = self.box.get("colour", "none") != "none"
         edge = QColor(self.tint()) if tinted else token("box.edge")
         if tinted:
@@ -194,7 +194,7 @@ class BoxItem(QGraphicsItem):
             fill = token("box.bar")
         p.fillRect(self._rect, fill)
         p.setPen(QPen(edge, 1))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(self._rect.adjusted(0.5, 0.5, -0.5, -0.5))
         # the name tab
         t = self.tab_rect()
@@ -204,7 +204,7 @@ class BoxItem(QGraphicsItem):
         p.drawLine(t.topLeft() + QPointF(0.5, 0.5), t.bottomLeft() + QPointF(0.5, 0))
         p.drawLine(t.topRight() + QPointF(-0.5, 0.5), t.bottomRight() + QPointF(-0.5, 0))
         title, count = self.tab_text()
-        p.setRenderHint(QPainter.TextAntialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         f = _label_font(13)
         f.setLetterSpacing(f.SpacingType.AbsoluteSpacing, 1.6)
         p.setFont(f)
@@ -217,8 +217,8 @@ class BoxItem(QGraphicsItem):
         p.drawText(QPointF(x, base), count)
         # fold chevron: ▸ folded, ▾ open
         c = self.fold_rect().center()
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(token("box.count"))
         tri = ([QPointF(c.x() - 3, c.y() - 5), QPointF(c.x() + 4, c.y()), QPointF(c.x() - 3, c.y() + 5)]
                if self.folded else [QPointF(c.x() - 5, c.y() - 3), QPointF(c.x() + 5, c.y() - 3),
@@ -228,7 +228,7 @@ class BoxItem(QGraphicsItem):
             p.setFont(_label_font(12))
             p.setPen(token("box.count"))
             names = ", ".join(m.node["title"] for m in self.members[:4]) + (" …" if len(self.members) > 4 else "")
-            p.drawText(self._rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft, names)
+            p.drawText(self._rect.adjusted(10, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, names)
         else:  # the resize corner
             g = self.grip_rect()
             p.setPen(QPen(token("box.count"), 1))
@@ -242,11 +242,11 @@ class BoxItem(QGraphicsItem):
 
     # -- interaction ------------------------------------------------------------------------------------------
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and self.fold_rect().contains(e.pos()):
+        if e.button() == Qt.MouseButton.LeftButton and self.fold_rect().contains(e.pos()):
             self.view.request("set_network_box", {"box": self.id, "folded": not self.folded})
             e.accept()
             return
-        if e.button() == Qt.LeftButton and not self.folded and self.grip_rect().contains(e.pos()):
+        if e.button() == Qt.MouseButton.LeftButton and not self.folded and self.grip_rect().contains(e.pos()):
             self._resizing = e.scenePos()
             e.accept()
             return
@@ -278,7 +278,7 @@ class BoxItem(QGraphicsItem):
         super().mouseDoubleClickEvent(e)
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionChange and not self._moving:
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange and not self._moving:
             d = value - self.pos()  # dragging the box drags what it holds
             self.base.translate(d)
             self._moving = True
@@ -288,7 +288,7 @@ class BoxItem(QGraphicsItem):
                         m.moveBy(d.x(), d.y())
             finally:
                 self._moving = False
-        elif change == QGraphicsItem.ItemPositionHasChanged:
+        elif change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             for m in self.members:
                 for e in m.edges:
                     e.update_path()
@@ -303,7 +303,7 @@ class NoteItem(QGraphicsItem):
         super().__init__()
         self.note, self.view = note, view
         self.setZValue(-0.5)
-        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable)
+        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         r = to_view_rect(note["rect"])
         self.setPos(r.topLeft())
         self.w = max(r.width(), 120.0)
@@ -340,8 +340,8 @@ class NoteItem(QGraphicsItem):
         p.addRect(QRectF(0, 0, self.w, self.h))
         return p
 
-    def paint(self, p: QPainter, *_):
-        p.setRenderHint(QPainter.Antialiasing)
+    def paint(self, p: QPainter, option=None, widget=None):
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(0, 0, self.w, self.h)
         p.fillRect(r.translated(0, 6).adjusted(2, 0, 2, 0), token("note.shadow"))
         p.fillRect(r, token(f"note.{self.note.get('colour', 'paper')}"))
@@ -353,7 +353,7 @@ class NoteItem(QGraphicsItem):
             c = token("note.text")
             c.setAlphaF(0.55)
             p.setPen(c)
-            p.drawText(r.adjusted(10, 8, -10, -8), Qt.AlignLeft | Qt.AlignTop, "Double-click to write")
+            p.drawText(r.adjusted(10, 8, -10, -8), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, "Double-click to write")
         g = QRectF(self.w - GRIP, self.h - GRIP, GRIP, GRIP)
         c = token("note.text")
         c.setAlphaF(0.35)
@@ -362,8 +362,8 @@ class NoteItem(QGraphicsItem):
             p.drawLine(QPointF(g.right() - k, g.bottom() - 2), QPointF(g.right() - 2, g.bottom() - k))
 
     def edit(self) -> None:
-        self.text.setTextInteractionFlags(Qt.TextEditorInteraction)
-        self.text.setFocus(Qt.MouseFocusReason)
+        self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
+        self.text.setFocus(Qt.FocusReason.MouseFocusReason)
         cur = self.text.textCursor()
         cur.movePosition(cur.MoveOperation.End)
         self.text.setTextCursor(cur)
@@ -371,7 +371,7 @@ class NoteItem(QGraphicsItem):
 
     def _done_editing(self, e) -> None:
         QGraphicsTextItem.focusOutEvent(self.text, e)
-        self.text.setTextInteractionFlags(Qt.NoTextInteraction)
+        self.text.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         txt = self.text.toPlainText()
         if txt != self.note["text"]:
             self.view.request("set_sticky_note", {"note": self.id, "text": txt})
@@ -380,7 +380,7 @@ class NoteItem(QGraphicsItem):
         self.edit()
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and QRectF(self.w - GRIP, self.h - GRIP, GRIP, GRIP).contains(e.pos()):
+        if e.button() == Qt.MouseButton.LeftButton and QRectF(self.w - GRIP, self.h - GRIP, GRIP, GRIP).contains(e.pos()):
             self._resizing = True
             e.accept()
             return
@@ -419,8 +419,8 @@ class DotItem(QGraphicsItem):
         self.edge, self.index = edge, index
         self.setPos(at)
         self.setZValue(0.5)
-        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable
-                      | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
         self.setToolTip("Reroute dot: drag to route the wire, double-click to remove")
 
     def boundingRect(self) -> QRectF:
@@ -431,8 +431,8 @@ class DotItem(QGraphicsItem):
         p.addEllipse(QPointF(0, 0), DOT_R + 3, DOT_R + 3)
         return p
 
-    def paint(self, p: QPainter, *_):
-        p.setRenderHint(QPainter.Antialiasing)
+    def paint(self, p: QPainter, option=None, widget=None):
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         kind = self.edge.type
         c = token(f"wire.{kind}" if f"wire.{kind}" in L.NODE_TOKENS else "wire.other")
         p.setPen(QPen(token("nodecard.select") if self.isSelected() else token("dot.edge"), 1.5))
@@ -440,7 +440,7 @@ class DotItem(QGraphicsItem):
         p.drawEllipse(QPointF(0, 0), DOT_R, DOT_R)
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionHasChanged:
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             self.edge.update_path()
         return super().itemChange(change, value)
 

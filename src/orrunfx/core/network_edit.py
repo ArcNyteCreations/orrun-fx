@@ -284,19 +284,21 @@ def create_wired(g: G.Graph, type_name: str, pos: list[float] | None, source: st
     """Add a node of ``type_name`` and wire it at once: from source.output into its first input of that type,
     and/or from its first matching output into target.input. With both, and a wire between them, the node goes
     on that wire."""
+    if (source is not None and output is None) or (target is not None and input is None):
+        raise G.GraphError("a wire end needs its socket: source with output, target with input")
     node = g.add_node(type_name, name, None, pos)
     t = g.type_of(node)
-    if source is not None and target is not None and any(
+    if source is not None and output is not None and target is not None and input is not None and any(
             (e["from"], e["out"], e["to"], e["in"]) == (source, output, target, input) for e in g.links):
         return node, insert_node(g, node, source, output, target, input)
     made = []
-    if source is not None:
+    if source is not None and output is not None:
         kind = g.type_of(source).output(output).type
         ins = _sockets(t, kind, True)
         if not ins:
             raise G.GraphError(f"{t.label} takes no {kind} input")
         made.append(g.connect(source, output, node, ins[0].name))
-    if target is not None:
+    if target is not None and input is not None:
         kind = g.type_of(target).input(input).type
         outs = _sockets(t, kind, False)
         if not outs:

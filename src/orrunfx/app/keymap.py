@@ -111,6 +111,7 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.model", "Ctrl+R", "Loop Cut", "=", status="planned", owner="Modeling"),
     K("viewport.model", "Ctrl+B", "Bevel", "=", status="planned", owner="Modeling"),
     K("viewport.model", "K", "Knife", "=", status="planned", owner="Modeling"),
+    K("viewport.model", "C", "Bevel Profile: Round / Chamfer (Bevel tools)", "", "", owner="Modeling"),
     K("viewport.model", "1", "Vertex Select", "=", "1", status="planned", owner="Modeling"),
     K("viewport.model", "2", "Edge Select", "=", "2", status="planned", owner="Modeling"),
     K("viewport.model", "3", "Face Select", "=", "3", status="planned", owner="Modeling"),

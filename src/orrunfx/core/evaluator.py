@@ -294,7 +294,7 @@ class Evaluator:
         if failed:
             i = min(failed)
             try:  # the node that broke, for an edit kept broken (commands._edit) and its red node
-                failed[i].node = plan[i]
+                failed[i].node = plan[i]  # ty: ignore[missing-attribute]
             except (AttributeError, TypeError):
                 pass
             raise failed[i]
