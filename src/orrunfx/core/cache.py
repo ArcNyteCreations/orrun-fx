@@ -376,12 +376,12 @@ class CacheRecorder:
             c = w.prim(f"{parent}/fray_{i:03d}", "BasisCurves", custom(orrunfx="fray", kind=st.kind, style=st.name))
             thread(c, st, np.full(len(fp.length), 4))
             w.attr(c, "points", "point3f[]", samples=[(f["frame"], cv[i]) for f, cv in zip(frames, loose, strict=True)])
-        fidents = _unique_idents([f"fastener_{fp.fastener.name}" for fp in tr.fasteners])
-        for j, fp in enumerate(tr.fasteners):
-            st = fp.style
+        fidents = _unique_idents([f"fastener_{fa.fastener.name}" for fa in tr.fasteners])
+        for j, fa in enumerate(tr.fasteners):
+            st = fa.style
             per_frame = [(f["frame"], m[j]) for f, m in zip(frames, meshes, strict=True)]
             m = w.prim(f"{parent}/{fidents[j]}", "Mesh", custom(
-                orrunfx="fastener", kind=fp.fastener.kind, style=st.name, metal=st.metal))
+                orrunfx="fastener", kind=fa.fastener.kind, style=st.name, metal=st.metal))
             _topology(w, m, per_frame[0][1][1])
             w.attr(m, "subdivisionScheme", "uniform token", "none")
             w.attr(m, "primvars:displayColor", "color3f[]", [st.color])
@@ -548,8 +548,10 @@ def _skeletons_usd(w, scene, frames) -> None:
 
 def _quat_xyzw(r: np.ndarray) -> np.ndarray:
     """Rotation matrices (n, 3, 3) as unit quaternions, rows (x, y, z, w)."""
-    out = np.empty((len(r), 4))
-    for n, m in enumerate(np.asarray(r, np.float64)):
+    rs = np.asarray(r, np.float64).reshape(-1, 3, 3)
+    out = np.empty((len(rs), 4))
+    for n in range(len(rs)):
+        m = rs[n]
         t = np.trace(m)
         if t > 0:
             s = 2.0 * np.sqrt(1.0 + t)

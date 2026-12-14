@@ -42,6 +42,7 @@ jobs:
       audio: ${{ steps.files.outputs.audio }}
       zozo: ${{ steps.files.outputs.zozo }}
       blender: ${{ steps.files.outputs.blender }}
+      native: ${{ steps.files.outputs.native }}
       quarantine: ${{ steps.quarantine.outputs.ids }}
       # PRs: only the test files the change can affect ("all" on main/nightly or when unsure; "none" = nothing)
       tests: ${{ steps.impact.outputs.tests || 'all' }}
@@ -61,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            printf 'code=true\naudio=true\nzozo=true\nblender=true\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename')
           # packages/splatchar has its own char-* workflows, and nothing in src/orrunfx imports it yet
@@ -82,12 +83,13 @@ jobs:
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields)/' audio
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|zozo|^packages/splatchar/src/splatchar/rig/' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core|coupling)/|blender' blender
-          grep -E '^(audio|zozo|blender)=' "$GITHUB_OUTPUT" || true
-      - uses: actions/checkout@v4
+          want '^native/|^\.github/workflows/tests\.yml$' native
+          grep -E '^(audio|zozo|blender|native)=' "$GITHUB_OUTPUT" || true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Test impact map from main
         # written by main's Linux 3.13 job (which tests ran which source files); the newest one wins
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: impact-map.json
           key: test-impact-map-none
@@ -140,9 +142,9 @@ jobs:
       SELECTED: ${{ needs.where.outputs.tests != 'all' && needs.where.outputs.tests != 'none' && needs.where.outputs.tests || '' }}
       RUN_TESTS: ${{ needs.where.outputs.code == 'true' && needs.where.outputs.tests != 'none' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         if: needs.where.outputs.code == 'true'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         if: needs.where.outputs.code == 'true'
         with:
           python-version: ${{ matrix.python }}
@@ -151,16 +153,27 @@ jobs:
         if: needs.where.outputs.code == 'true'
         # mirrors sometimes answer 403/5xx for a minute: retry instead of failing the job
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && for i in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 && break; [ "$i" = 3 ] && exit 1; sleep 30; done
+      - uses: ./.github/actions/lock-constraints  # pip installs the versions in uv.lock (B37)
+        if: needs.where.outputs.code == 'true'
       - name: Install
         if: needs.where.outputs.code == 'true'
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
+      - name: Static checks (lockfile, action pins, ruff, type-check ratchet)
+        # backlog B37/B38/B41; runs before torch goes in so ty sees the same packages as the baseline did
+        if: needs.where.outputs.code == 'true' && matrix.python == '3.13'
+        run: |
+          uv lock --check  # uv.lock matches pyproject.toml (re-lock with `uv lock`)
+          python packaging/ci/pin_actions.py --check  # every `uses:` is a full commit SHA
+          python -m pip install -q "ruff==0.17.7" "ty==1.4.0"
+          ruff check src tests packaging --output-format github
+          python packaging/ci/ty_ratchet.py --python "$(python -c "import sys; print(sys.prefix)")"
       - name: PyTorch, CPU build (only the drape network's training tests use it; the app never does)
         if: needs.where.outputs.code == 'true'
         run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Warp kernel cache
         # compiled CPU kernels; Warp keys every module by its source hash, so stale entries are never used
         if: needs.where.outputs.code == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ runner.temp }}/warp-cache
           key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
@@ -189,20 +202,20 @@ jobs:
         shell: bash
       - name: Save test impact map
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('impact-map.json') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: impact-map.json
           key: test-impact-map-${{ github.sha }}-${{ github.run_id }}  # a re-run finds it saved already: fine
       - name: Golden image differences
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: golden-diffs-ubuntu-latest-${{ matrix.python }}
           if-no-files-found: ignore
           path: tests/golden/_out/
       - name: Coverage report
         if: needs.where.outputs.code == 'true' && needs.where.outputs.tests == 'all' && (matrix.python == '3.13')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: coverage
           path: coverage.xml
@@ -230,28 +243,30 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         if: needs.where.outputs.code == 'true'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         if: needs.where.outputs.code == 'true' && (runner.environment == 'github-hosted')
         with:
           python-version: ${{ matrix.python }}
           cache: pip
       # On the PC, setup-python would run Python's MSI installer (admin, registry). uv fetches a standalone
       # Python into the user's cache instead, and the venv lives in the job's temp folder.
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         if: needs.where.outputs.code == 'true' && (runner.environment == 'self-hosted')
       - name: Python ${{ matrix.python }} (PC runner)
         if: needs.where.outputs.code == 'true' && (runner.environment == 'self-hosted')
         run: |
           uv venv --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/py"
           echo "$RUNNER_TEMP/py/Scripts" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/lock-constraints  # pip installs the versions in uv.lock (B37)
+        if: needs.where.outputs.code == 'true'
       - name: Install
         if: needs.where.outputs.code == 'true'
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
       - name: Warp kernel cache
         if: needs.where.outputs.code == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ runner.temp }}/warp-cache
           key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
@@ -275,7 +290,7 @@ jobs:
         run: python -m pytest -q $PYTEST_CI -m "${QUICK}serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
       - name: Golden image differences
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: golden-diffs-windows-${{ matrix.python }}
           if-no-files-found: ignore
@@ -302,28 +317,94 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
           cache: pip
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
+        with:
+          toolchain: "1.100.1"  # = native/orrunfx-core/rust-toolchain.toml (tests/cloud/test_rust_toolchain.py)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: native/orrunfx-core
       - name: Qt system libraries (a few core tests open the window)
         if: runner.os == 'Linux'
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && for i in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 && break; [ "$i" = 3 ] && exit 1; sleep 30; done
+      - uses: ./.github/actions/lock-constraints  # pip installs the versions in uv.lock (B37)
       - name: Build the wheel
-        run: python -m pip install "maturin>=1.9,<2" && maturin build --release -m native/orrunfx-core/Cargo.toml -o dist-native
+        run: python -m pip install "maturin>=1.9,<2" && maturin build --release --locked -m native/orrunfx-core/Cargo.toml -o dist-native
       - name: Install
         run: python -m pip install -e ./packages/splatchar -e ".[dev]" && python -m pip install --no-index --find-links dist-native orrunfx-core
       - name: Core tests with the compiled kernels (and the phase 1 speed gate)
         run: python -m pytest -q --reruns 1 --timeout=600 tests/core tests/test_scene.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: orrunfx-core-${{ runner.os }}
           path: dist-native/*.whl
+
+  rust:
+    # The compiled core as Rust (backlog B39/B40): formatting, clippy with warnings as errors, unit tests,
+    # cargo-deny (RustSec advisories, licences, sources), and libFuzzer on the file readers: 60 s per target
+    # on PRs that touch native/, 10 min on the nightly. A crash input is uploaded as an artifact.
+    name: Compiled core (Rust checks and fuzz)
+    needs: where
+    if: needs.where.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # usually 3-5 minutes on a PR (warm cache); the nightly fuzzes for 10
+    defaults:
+      run:
+        working-directory: native/orrunfx-core
+    env:
+      FUZZ_TOOLCHAIN: nightly-2026-12-13
+      FUZZ_SECONDS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"  # pyo3 links libpython into the test and fuzz binaries
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
+        with:
+          toolchain: "1.100.1"  # = native/orrunfx-core/rust-toolchain.toml (tests/cloud/test_rust_toolchain.py)
+          components: rustfmt, clippy
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
+        with:
+          toolchain: nightly-2026-12-13  # cargo-fuzz needs -Zsanitizer; dated so a nightly can't break CI
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: |
+            native/orrunfx-core
+            native/orrunfx-core/fuzz
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Tools (pinned)
+        run: |
+          command -v cargo-deny >/dev/null && cargo deny --version | grep -qx "cargo-deny 0.22.3" || cargo install cargo-deny --version 0.22.3 --locked
+          command -v cargo-fuzz >/dev/null && cargo fuzz --version | grep -qx "cargo-fuzz 0.13.2" || cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: cargo-deny (advisories, licences, sources)
+        run: cargo deny --locked check
+      - name: Fuzz the file readers
+        run: |
+          for t in $(cargo +"$FUZZ_TOOLCHAIN" fuzz list); do
+            mkdir -p "fuzz/corpus/$t"
+            echo "::group::fuzz $t for ${FUZZ_SECONDS}s"
+            cargo +"$FUZZ_TOOLCHAIN" fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048
+            echo "::endgroup::"
+          done
+      - name: Upload the crashing input
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: fuzz-artifacts
+          path: native/orrunfx-core/fuzz/artifacts
+          if-no-files-found: ignore
+          retention-days: 14
 
   zozo:
     # The ZOZO contact solver is a core cloth backend: build its CPU backend from a pinned commit and run
@@ -339,8 +420,8 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/zozo/target/cpu
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
           cache: pip
@@ -352,7 +433,7 @@ jobs:
           # Orrun FX's own ZOZO build: upstream plus our patches (zozo-release.yml ships the same)
           for p in packaging/zozo/*.patch; do git -C zozo apply --whitespace=nowarn "$GITHUB_WORKSPACE/$p"; done
       - name: Cache ZOZO build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -375,8 +456,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15  # usually 1 minute
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
           cache: pip
@@ -402,13 +483,13 @@ jobs:
     env:
       ORRUNFX_REQUIRE_STEAM: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
           cache: pip
       - name: Cache Steam Audio
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.orrunfx/steamaudio
           key: steamaudio-4.8.1-${{ runner.os }}
@@ -424,7 +505,7 @@ jobs:
     # every finished tests run also wakes it (watchdog, retries, flaky quarantine, the ci-broken issue).
     # A dispatch, not workflow_run (tests/cloud/test_runner_security.py). Fork PRs get a read-only token.
     name: wake the CI doctor
-    needs: [where, test, test-windows, zozo, blender, audio, native-core]
+    needs: [where, test, test-windows, zozo, blender, audio, native-core, rust]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5

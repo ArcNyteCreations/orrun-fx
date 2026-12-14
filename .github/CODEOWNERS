@@ -1,0 +1,11 @@
+# Paths that decide what CI runs, which tests guard the runners, and what goes into releases (backlog B38,
+# security review SEC-8). A PR touching them asks the owner for a review. Branch protection does not
+# require that review (auto-merge rule: never wait on the owner), so this is a notice, not a gate.
+/.github/                     @ToraEch
+/src/orrunfx/cloud/           @ToraEch
+/packaging/runners/           @ToraEch
+/packaging/ci/                @ToraEch
+/docker/                      @ToraEch
+/tests/cloud/                 @ToraEch
+/uv.lock                      @ToraEch
+/native/orrunfx-core/Cargo.lock @ToraEch

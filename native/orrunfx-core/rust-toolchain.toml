@@ -1,0 +1,6 @@
+# The Rust release the compiled core is built, linted and tested with (backlog B39). CI jobs read the same
+# version (tests/cloud/test_rust_toolchain.py keeps them in step). Bump it on purpose, with clippy clean.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -82,10 +82,11 @@ def custom(**values) -> dict:
 class UsdOut:
     """One USD layer being built. Paths are absolute prim paths ("/World/crate/geo")."""
 
-    def __init__(self, default_prim: str, start=None, end=None, fps=None, up_axis="Z", meters_per_unit=1.0):
+    def __init__(self, default_prim: str, start: float | None = None, end: float | None = None,
+                 fps: float | None = None, up_axis: str = "Z", meters_per_unit: float = 1.0):
         self.layer = Sdf.Layer.CreateAnonymous("orrunfx.usda")
         self.layer.defaultPrim = default_prim
-        if start is not None:
+        if start is not None and end is not None:
             self.layer.startTimeCode, self.layer.endTimeCode = float(start), float(end)
         if fps is not None:
             self.layer.timeCodesPerSecond = float(fps)
