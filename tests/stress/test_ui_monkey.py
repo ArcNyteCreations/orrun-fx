@@ -502,7 +502,8 @@ def a_window(r, w):
                 w.show_quick_start()
                 w.quick_start.close()
         elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
-            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover"])
+            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover", "walk",
+                          "tools"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -524,6 +525,10 @@ def a_window(r, w):
                         box.buttons[r.choice(list(box.buttons))].click()
                     else:
                         box.grip.moved.emit(QPoint(r.randint(-50, 2000), r.randint(-50, 1200)))
+            elif k == "walk":  # the bottom arm's ‹ › walk the scene (panels round)
+                r.choice([w.stage.prev_btn, w.stage.next_btn]).click()
+            elif k == "tools":  # the verb leg's foot shows or hides the verb's tools beside the verb
+                w.stage.tool_btn.click()
             elif k == "hover":  # the hover box follows the object under the mouse
                 w.viewport._hover_at(QPointF(r.uniform(0, w.viewport.width()), r.uniform(0, w.viewport.height())))
             else:

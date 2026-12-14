@@ -513,6 +513,8 @@ class StageSelection(QObject):
         self.placement = None
         self._pending = False
         self.enabled = True
+        # marks only, no edit box (1366 x 768 while the Lens shows the same object: never both, panels round)
+        self.box_off = False
 
     # -- what is selected and hovered --------------------------------------------------------------------
     def set_selection(self, names: list[str], kind: str = "", fields: list[FieldDef] | None = None) -> None:
@@ -595,7 +597,7 @@ class StageSelection(QObject):
         target = target_rect(rects)
         free, blocked = self.free(), self.blocked()
         line = None
-        if self.names:
+        if self.names and not self.box_off:
             self.box.adjustSize()
             pl = self._place(target, free, blocked)
             for _ in range(3):  # the near side reorders the box's rows (and may change its height): settle it
