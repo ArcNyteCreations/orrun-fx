@@ -13,7 +13,8 @@ splat fallback for weak GPUs. FR1, FR2 need nothing from U1.
 
 Owner bar for humans (Dec 14): a macro shot of a finger must look photoreal, close enough to see vellus hair. Plan
 doc section "Photoreal humans in extreme close-up" places the work:
-- FR4: the N3b skin exit-light cache on brick facings.
+- FR4: the N3b skin exit-light cache on brick facings; the FR2 judges' real-time firefly clamp (viewport and
+  denoiser input only) and a filmic display transform instead of clipping (EXR stays scene-linear).
 - FR6: the six SkinParams (melanin, eumelanin, blood, oxygenation, epidermis_mm, scatter) as 16-bit surface channels
   in bricks (not 8-bit BC tiles; dermal blood is about 0.002), a bake and a renderer read. Fine relief (ridges ~0.45
   mm apart, 0.05-0.1 mm deep; pores; wrinkles) from low-rate detail recipe channels as a displacement at hit time
