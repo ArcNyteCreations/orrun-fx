@@ -922,7 +922,8 @@ class ClothSolver:
 
     def stats(self) -> dict:
         # a cloth solver holding only hardware (or nothing yet) has no particle array (ui-stress seed 30015)
-        x = self.state_0.particle_q.numpy() if self.model.particle_count else np.zeros((0, 3), np.float32)
+        q = self.state_0.particle_q
+        x = q.numpy() if q is not None else np.zeros((0, 3), np.float32)
         out = {"backend": self.backend, "sewing": self.sewing, "objects": {}, "hardware": {}}
         if self.sleep_on:
             out["sleep"] = {"asleep": sorted(n for n, a in self.asleep.items() if a), "frames_asleep": self.frames_asleep}

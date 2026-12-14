@@ -4558,7 +4558,7 @@ class MainWindow(QMainWindow):
                 # None or a dict and crashed the window (ui-stress seeds 29625, 30015, 27411).
                 lab = QLabel(known.label if known else FALLBACK_LABELS.get(key, key.replace("_", " ").capitalize()))
                 lab.setObjectName("fieldLabel")
-                lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 note = QLabel("auto" if v is None else f"{len(v)} item{'s' * (len(v) != 1)}"
                               if isinstance(v, list | dict) else str(v))
                 note.setObjectName("faint")

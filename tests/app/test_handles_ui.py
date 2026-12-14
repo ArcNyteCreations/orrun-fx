@@ -99,9 +99,7 @@ def test_dragging_the_z_arrow_moves_and_undoes_in_one_step(app, window):
     end = screen_of(w, tip + np.array([0, 0, 0.3]))
     for i in range(1, 6):
         mouse(w, "move", start + (end - start) * i / 5)
-    t0 = time.time()
-    while time.time() - t0 < 0.1:  # the last preview runs once the 30 per second limit allows
-        app.processEvents()
+    preview_settled(app, w)  # the last preview runs once the 30 per second limit allows
     assert w.viewport.overlay_display is not None
     assert w.viewport.overlay_display.points[:, 2].max() == pytest.approx(0.8 + 0.3, abs=0.03)  # live preview
     assert w.engine.get_node("xf")["params"]["translate"] == [0, 0, 0]  # nothing applied yet
@@ -172,10 +170,15 @@ def start_z_drag(app, w, dz=0.3, mods=Qt.NoModifier):
     mouse(w, "press", start)
     for i in range(1, 6):
         mouse(w, "move", start + (end - start) * i / 5, mods=mods)
-    t0 = time.time()
-    while time.time() - t0 < 0.1:
-        app.processEvents()
+    preview_settled(app, w)
     return end
+
+
+def preview_settled(app, w):
+    """Wait until the handle preview held back by the 30-a-second limit has run. A fixed 0.1 s of event pumping
+    ended before that timer fired on a busy Windows runner, and the preview checked was the one before
+    (issues 292, 296)."""
+    wait(app, lambda: getattr(w, "_preview_pending", None) is None and not getattr(w, "_preview_timer_on", False))
 
 
 def test_esc_or_right_click_cancels_a_drag_and_changes_nothing(app, window):

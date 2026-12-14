@@ -336,8 +336,9 @@ def test_a_breakable_wall_from_the_node_menu_shows_its_panels_and_pieces(app, wi
     assert window.engine.get_object(name)["material"] == "glass"
     window.step()
     wait(app, lambda: not window.busy and window.engine.sim is not None and window.engine.sim.frame >= 1)
-    app.processEvents()
-    assert "pieces" in window.status_left.text()
+    # the status line takes the frame's stats a few events after the step answers: one pump of the event loop was
+    # not always enough on a busy runner (issue 124)
+    wait(app, lambda: "pieces" in window.status_left.text(), timeout=30)
 
 
 def test_params_without_a_spec_show_text_and_toggles_not_number_boxes(window):

@@ -262,6 +262,7 @@ def test_an_unreadable_folder_is_skipped(tmp_path, monkeypatch):
 
 def test_files_from_another_process_are_found_and_cleared(tmp_path):
     a, b = _cache(tmp_path), _cache(tmp_path)
+    a.rescan_seconds = float("inf")  # no rescan yet, however slow the runner: 10 s passed on a busy one (issue 275)
     b.put("k", {"geometry": _geo()})
     assert not a.has("k")  # a scanned before b wrote: found at the next rescan
     a.rescan_seconds = 0.0
