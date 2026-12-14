@@ -46,6 +46,8 @@ def test_tests_workflow_keeps_forks_on_github_runners():
     where = data["jobs"]["where"]
     pick = next(st for st in where["steps"] if st.get("id") == "pick")
     assert SAME_REPO in pick["if"]
+    # The PC's guard refuses merge_group, so queue runs never pick the PC (else the queue never lands a PR).
+    assert "github.event_name != 'merge_group' &&" in pick["if"]
     # a skipped pick (fork PR) falls back to GitHub's Windows runner
     assert where["outputs"]["windows"] == "${{ steps.pick.outputs.windows || '\"windows-latest\"' }}"
 

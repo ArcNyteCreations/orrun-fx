@@ -153,7 +153,9 @@ jobs:
           echo "$sel"
       - id: pick
         # Fork PRs never get the PC runner (the PC's job guard refuses them too; see packaging/runners).
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        # Merge queue runs stay on GitHub's runners: the PC's guard refuses merge_group, and the queue's
+        # check is the one that lands code on main, so it runs on the clean hosted image.
+        if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}  # empty on fork PRs, which then stay on GitHub's runners
           GH_ACTIONS_TOKEN: ${{ github.token }}
