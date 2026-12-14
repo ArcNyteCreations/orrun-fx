@@ -64,7 +64,7 @@ def _accessor(g: dict, buffers: list[bytes], i: int) -> np.ndarray:
     rows = np.lib.stride_tricks.as_strided(raw, (a["count"], dtype.itemsize * width), (stride, 1))
     out = np.ascontiguousarray(rows).view(dtype).reshape(a["count"], width)
     if a.get("normalized"):  # e.g. UVs stored as unsigned 8 or 16 bit: 0..max means 0..1
-        return out.astype(np.float64) / np.iinfo(dtype).max
+        return out.astype(np.float64) / float(2 ** (8 * dtype.itemsize) - 1)  # glTF normalizes unsigned types
     return out
 
 
@@ -81,10 +81,31 @@ def _node_matrix(node: dict) -> np.ndarray:
     return m
 
 
+def read_image(path: str | Path) -> np.ndarray:
+    """An image file as (h, w, 3) uint8 RGB, read with Qt (a core dependency)."""
+    from PySide6.QtGui import QImage
+
+    im = QImage(str(path))
+    if im.isNull():
+        raise ValueError(f"{path}: not an image Qt can read")
+    im = im.convertToFormat(QImage.Format.Format_RGB888)
+    h, w = im.height(), im.width()
+    rows = np.frombuffer(im.constBits(), np.uint8, count=im.bytesPerLine() * h).reshape(h, im.bytesPerLine())
+    return rows[:, : w * 3].reshape(h, w, 3).copy()
+
+
+def write_image(path: str | Path, img: np.ndarray) -> None:
+    """(h, w, 3) uint8 RGB to an image file (format from the suffix), with Qt."""
+    from PySide6.QtGui import QImage
+
+    img = np.ascontiguousarray(img, np.uint8)
+    h, w = img.shape[:2]
+    if not QImage(img.data, w, h, 3 * w, QImage.Format.Format_RGB888).save(str(path)):
+        raise OSError(f"could not write {path}")
+
+
 def load_gltf(path: str | Path) -> list[Part]:
     """Every triangle primitive of the default scene that has a base-colour texture, in world space."""
-    from PIL import Image
-
     path = Path(path)
     g = json.loads(path.read_text())
     buffers = [(path.parent / b["uri"]).read_bytes() for b in g["buffers"]]
@@ -96,8 +117,7 @@ def load_gltf(path: str | Path) -> list[Part]:
             return None
         src = g["textures"][info["index"]]["source"]
         if src not in images:
-            with Image.open(path.parent / g["images"][src]["uri"]) as im:
-                images[src] = np.asarray(im.convert("RGB"))
+            images[src] = read_image(path.parent / g["images"][src]["uri"])
         return images[src]
 
     parts: list[Part] = []

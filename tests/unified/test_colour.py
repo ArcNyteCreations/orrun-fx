@@ -6,8 +6,6 @@ import json
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from orrunfx.unified import colour as C
 
 # a unit cube: 6 faces, 4 own corners each (so every face has its own UV square in a 3x2 atlas)
@@ -42,7 +40,7 @@ def test_reader_places_parts_with_node_transforms(tmp_path):
     uv = cube.uv.astype(np.float32).tobytes()
     idx = cube.tris.astype(np.uint16).tobytes()
     (tmp_path / "c.bin").write_bytes(pos + uv + idx)
-    Image.fromarray(cube.texture).save(tmp_path / "c.png")
+    C.write_image(tmp_path / "c.png", cube.texture)
     n = len(cube.points)
     views = [{"buffer": 0, "byteOffset": 0, "byteLength": len(pos)},
              {"buffer": 0, "byteOffset": len(pos), "byteLength": len(uv)},
