@@ -3,8 +3,9 @@
 One adaptive field per object (shape, matter, spectral light, motion) in a sparse tree of 8x8x8-cell bricks,
 read and written by the modeler, every solver and the renderer; splats, quads, particles and strands become
 throwaway views made from bricks. The design is the owner's doc "Beyond fields and splats"; the phases are in
-`docs/handoff/TRACKS.md` ("Unified material field"). U0 is built and U1's colour question
-is measured ("Colour test", "Colour quality"); nothing in the app uses the field yet.
+`docs/handoff/TRACKS.md` ("Unified material field"). U0 is built, U1's colour question
+is measured ("Colour test", "Colour quality"), and the owner approved U1 (Dec 14); nothing in the app uses the
+field yet.
 
 ## U0: the baseline (built)
 
