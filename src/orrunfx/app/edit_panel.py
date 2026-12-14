@@ -48,7 +48,7 @@ def _rgb(key: str) -> str:
     return str(TOKENS[key])
 
 
-def _short(name: str, most: int = 30) -> str:
+def _short(name: str, most: int = 22) -> str:
     """A long feature name (a cage's op-made faces: hull.hull_edit:3#0|hull.hull_edit:6#0) cut in the middle."""
     return name if len(name) <= most else name[: most // 2 - 1] + "…" + name[-(most // 2 - 1):]
 
@@ -259,7 +259,7 @@ class EditPanel(GlassFrame):
         if isinstance(raw, list):  # a part move: no single number
             self.op_row.setVisible(False)
             return
-        self.op_label.setText(f"Op {i + 1} · {OP_WORDS[op['op']]} {op['target']}  ·  {label}"
+        self.op_label.setText(f"Op {i + 1} · {OP_WORDS[op['op']]} {_short(op['target'])}  ·  {label}"
                               + (f"  {spec.unit}" if spec.unit else ""))
         key = (op["id"], op["op"])
         if self.scrub is None or key != self._op_key:
