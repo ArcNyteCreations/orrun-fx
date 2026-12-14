@@ -111,6 +111,12 @@ def test_tiles_bake_read_and_coarser_levels(ball):
     nm = st.sample("normal", q, qn)
     assert np.abs(nm - [128, 128, 255]).max() < 3
     np.testing.assert_allclose(st.sample("colour", q, qn), got, atol=1e-3)
+    # a normal whose main facing has no tile nearby reads its second facing's tile before the coarser level
+    sel = (q[:, 0] > 0.28) & (np.abs(q[:, 1]) < 0.05) & (np.abs(q[:, 2]) < 0.05)  # +x cap, no +y tiles near
+    assert sel.sum() > 20
+    tilt = qn[sel] * [0.5, 0, 0.2] + [0, 1, 0]  # now mostly +y, second axis +x
+    assert (B.facing_of(tilt) == 2).all() and (B.second_facing(tilt) == 0).all()
+    np.testing.assert_allclose(st.sample("colour", q[sel], tilt), got[sel], atol=1e-3)
 
 
 def test_custom_channels(ball):

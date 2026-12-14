@@ -23,7 +23,8 @@ facing order. A tile is r x r texels over the brick's face projection (drop the 
 in ascending order, no mirroring for minus facings), stored as (r/4)^2 GPU blocks row-major by block
 (``blocks.py``: BC7 colour, BC5 normals, BC4 single channels). Baked from surface samples by least squares
 (``colour_quality.Tiles``: the method the colour quality study settled). A point reads the tile of its own brick
-and facing, else the nearest neighbouring brick's tile of that facing, else the next coarser level.
+and facing, else the nearest neighbouring brick's tile of that facing, else the same for the normal's
+second largest axis, else the next coarser level.
 
 **Custom channels** (``add_channel``): any name, dtype (u8, u16, f16, f32), width and rate (1, 2 or 8 cells per
 sample: per voxel, per 2^3 block, per brick), sampled at the centres of their blocks and read trilinearly inside
@@ -91,6 +92,13 @@ def facing_of(n: np.ndarray) -> np.ndarray:
     """Facing (0..5: +x, -x, +y, -y, +z, -z) of normals (m, 3): the main axis and its sign."""
     n = np.asarray(n, np.float64)
     ax = np.argmax(np.abs(n), axis=1)
+    return (2 * ax + (n[np.arange(len(n)), ax] < 0)).astype(np.int64)
+
+
+def second_facing(n: np.ndarray) -> np.ndarray:
+    """The facing of normals' second largest axis (with its sign)."""
+    n = np.asarray(n, np.float64)
+    ax = np.argsort(np.abs(n), axis=1)[:, 1]
     return (2 * ax + (n[np.arange(len(n)), ax] < 0)).astype(np.int64)
 
 
@@ -703,9 +711,11 @@ class BrickStore:
         self._set_tiles(lv, ch, (uk // DIRS).astype(np.int64), (uk % DIRS).astype(np.int64),
                         out.reshape(len(uk), r * r, 3))
 
-    def _tile_read(self, ch: TileChannel, p: np.ndarray, f: np.ndarray, lv: int, own_only: bool = False):
-        """Bilinear tile reads at level ``lv`` (own brick, else nearest neighbour of that facing, else coarser
-        level, else the default) and whether the point's own brick had the tile."""
+    def _tile_read(self, ch: TileChannel, p: np.ndarray, f: np.ndarray, lv: int, own_only: bool = False,
+                   f2: np.ndarray | None = None):
+        """Bilinear tile reads at level ``lv`` (own brick, else nearest neighbour of that facing, else, with
+        ``f2``, the same for the second facing, else coarser level, else the default) and whether the point's
+        own brick had the tile."""
         from .colour_quality import _bilerp
 
         L = self.levels[lv]
@@ -713,9 +723,17 @@ class BrickStore:
         g = (p - self.origin) / side
         b = np.floor(g).astype(np.int64)
         local = g - b
+        f0 = np.asarray(f, np.int64)
+        f = f0.copy()
         ti = L.tile_index(L.find(b), f) if ch.name in L.tiles else np.full(len(p), -1)
         own = ti >= 0
-        if not own_only:
+        for fk in ([f] if f2 is None else [f, np.asarray(f2, np.int64)]):
+            if own_only:
+                break
+            if fk is not f:  # the second facing, for points the first found nowhere at this level
+                left = np.nonzero(ti < 0)[0]
+                f[left] = fk[left]
+                ti[left] = L.tile_index(L.find(b[left]), fk[left]) if ch.name in L.tiles else -1
             miss = np.nonzero(ti < 0)[0]
             if len(miss) and ch.name in L.tiles:
                 offs = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if x or y or z])
@@ -746,7 +764,8 @@ class BrickStore:
         rest = np.nonzero(~got)[0]
         if len(rest):
             if lv + 1 < len(self.levels) and not own_only:
-                out[rest] = self._tile_read(ch, p[rest], f[rest], lv + 1)[0]
+                out[rest] = self._tile_read(ch, p[rest], f0[rest], lv + 1,
+                                            f2=None if f2 is None else np.asarray(f2)[rest])[0]
             else:
                 out[rest] = np.asarray(ch.default, np.float32)[:ch.width]
         return out, own
@@ -759,7 +778,7 @@ class BrickStore:
         ch = self.tile_channels[name]
         f = facing_of(n)
         lv = min(level, len(self.levels) - 1)
-        v, own = self._tile_read(ch, p, f, lv)
+        v, own = self._tile_read(ch, p, f, lv, f2=second_facing(n))
         for ly in self.layers:
             if not ly.enabled or name not in ly.store.tile_channels:
                 continue

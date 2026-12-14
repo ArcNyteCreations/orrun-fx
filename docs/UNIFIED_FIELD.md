@@ -298,8 +298,13 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
   measured; BC4/BC5 with 8-step ends), so the files go to the GPU as they are. Tiles are baked from an even grid
   of surface samples by least squares to the bilinear read, coarser levels from the finer tiles (halved, placed by
   the child's position, children along the facing axis averaged). A read takes the tile of its own brick and
-  facing, else the nearest neighbouring brick's tile of that facing, else the coarser level, else the channel's
+  facing, else the nearest neighbouring brick's tile of that facing, else the same for the normal's second
+  facing, else the coarser level, else the channel's
   default. Each object (each mesh of an imported prop) is its own store, so tiles are never shared.
+  The second facing matters where the field's normal picks a different facing from the mesh normal the bake
+  used (rounded edges): on SciFi Helmet 1.9% of surface hits, which read 7 to 9 dB closer to the textures from the
+  second facing's tile than from the coarser level (colour 25.6 against 17.7 dB on those points; FR2 found the
+  same and reads it this way too).
   **Normal tiles are in the facing frame**, not the texture's tangent frame, since a renderer of the store has no
   UVs or mesh tangents: with `n` the surface normal and `(a_u, a_v)` the facing's in-plane axes (ascending),
   `T = normalize(e_au - (n . e_au) n)`, `B = n x T`; a tile stores `(N . T, N . B)` as `(v + 1) * 127.5`, z
