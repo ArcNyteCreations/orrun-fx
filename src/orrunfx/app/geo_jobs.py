@@ -42,6 +42,8 @@ class GeoJobs:
     def submit(self, kind: str, work: Callable[[], object], apply: Callable[[object], None]) -> None:
         """Run ``work()`` off the UI thread, then ``apply(result)`` on the UI thread unless a newer job of this
         kind came in meanwhile. An exception in ``work`` drops the job (the view keeps what it shows)."""
+        if self._closed:
+            return
         gen = self._gen.get(kind, 0) + 1
         self._gen[kind] = gen
         if self.sync:
@@ -92,5 +94,6 @@ class GeoJobs:
     def close(self) -> None:
         with self._cv:
             self._closed = True
+            self._busy = max(0, self._busy - len(self._waiting))
             self._waiting.clear()
             self._cv.notify()

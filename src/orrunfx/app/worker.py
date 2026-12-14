@@ -132,9 +132,12 @@ class SimWorker(QObject):
         """The sim process for the scene as it is now: any edit since it started restarts it from frame 0."""
         # the scene object and its count of finished edits, not a deep compare of the whole scene every step (B17)
         key = (self.engine.scene, self.engine.changes)
-        if self.live is not None and self.live.alive and self._live_scene is not None and \
-                key[0] is self._live_scene[0] and key[1] == self._live_scene[1]:
-            return self.live
+        if self.live is not None and self.live.alive and self._live_scene is not None and key[1] == self._live_scene[1]:
+            if key[0] is self._live_scene[0]:
+                return self.live
+            if self.engine.scene.to_dict() == self.live.scene_dict:  # a refused edit rolled back to a copy
+                self._live_scene = key
+                return self.live
         self.shutdown()
         rec = self.engine.recorder
         baked = getattr(rec, "path", None) if rec is not None else None
@@ -191,11 +194,14 @@ class SimWorker(QObject):
             except OSError:
                 pass
         try:
+            if self.live is None:  # it died while loading the scene: nothing to carry on from
+                raise SimError("no process")
             snap = self.live.restart()  # carries on from the frame cache's last checkpoint
             resumed = snap.frame
             self.frameReady.emit(snap)
         except (SimCrashed, SimError):
             self.live = None
+            self._give_back()
             resumed = -1
         self.simCrashed.emit(crash.frame, resumed, str(log))
         return {"crashed": True, "frame": crash.frame, "resumed_from": resumed, "log": str(log)}

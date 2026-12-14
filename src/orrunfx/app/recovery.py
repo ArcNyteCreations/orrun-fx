@@ -163,20 +163,24 @@ def adopt_cache(left: Path, autosave: Path) -> bool:
     is replaced. False when there was nothing to move or a move failed (the next bake then starts over)."""
     import shutil
 
-    moved = False
-    for src, dst in zip(cache_files(left), cache_files(autosave), strict=True):
-        if not src.exists():
-            continue
-        try:
+    pairs = [(a, b) for a, b in zip(cache_files(left), cache_files(autosave), strict=True) if a.exists()]
+    done: list[tuple[Path, Path]] = []
+    try:
+        for src, dst in pairs:
             if dst.is_dir():
                 shutil.rmtree(dst)
             else:
                 dst.unlink(missing_ok=True)
             src.replace(dst)
-            moved = True
-        except OSError:
-            return False
-    return moved
+            done.append((src, dst))
+    except OSError:
+        for src, dst in reversed(done):  # all or nothing: never half a cache under this session's names
+            try:
+                dst.replace(src)
+            except OSError:
+                pass
+        return False
+    return bool(done)
 
 
 def discard(left: Leftover) -> None:

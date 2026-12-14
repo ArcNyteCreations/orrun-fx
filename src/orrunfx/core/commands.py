@@ -2441,10 +2441,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         path = self.autosave_path
         if path is None:
             return
-        if self._autosave_ms <= AUTOSAVE_SYNC_MS:
-            self._write_autosave_doc(path, doc)
-            return
         w = self._autosave_writer
+        if self._autosave_ms <= AUTOSAVE_SYNC_MS and (w is None or w.idle()):
+            self._write_autosave_doc(path, doc)  # never under a copy still queued on the thread
+            return
         if w is None:
             w = self._autosave_writer = _LatestWriter(self._write_autosave_doc)
         w.put(path, doc)
@@ -2574,6 +2574,10 @@ class _LatestWriter:
         with self.cv:
             self.item = item
             self.cv.notify_all()
+
+    def idle(self) -> bool:
+        with self.cv:
+            return self.item is None and not self.busy
 
     def flush(self, timeout: float) -> bool:
         with self.cv:

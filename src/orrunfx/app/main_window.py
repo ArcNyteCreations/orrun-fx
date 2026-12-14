@@ -3867,7 +3867,9 @@ class MainWindow(QMainWindow):
         if name == "bake":
             self._bake_finished(result)
         if name in ("drag", "pinch") and self.worker.sim_process and isinstance(result, dict) and result.get("frame"):
-            self._scene_changed(int(result["frame"]))  # the play process runs it again from the start, to this frame
+            self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
+            self.send("build")
+            self.cook_to(int(result["frame"]))
         if name in ("create_object", "create_pyro"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
@@ -4895,7 +4897,10 @@ class MainWindow(QMainWindow):
         field_view = self._field_view_args()
 
         def work():
-            status = engine.node_status(frame)
+            try:
+                status = engine.node_status(frame)
+            except Exception as e:  # noqa: BLE001 - logged on the UI thread; the view keeps what it shows
+                return f"node status: {e}"
 
             def mesh(node):
                 st = status["nodes"].get(node, {})
@@ -4916,6 +4921,9 @@ class MainWindow(QMainWindow):
         self.geo_jobs.submit("flags", work, self._apply_flags)
 
     def _apply_flags(self, result) -> None:
+        if isinstance(result, str):
+            self._log("error", result, {})
+            return
         status, display, live, err, templates = result
         if err:
             self._log("error", f"live field view: {err}", {})
@@ -5494,19 +5502,21 @@ class MainWindow(QMainWindow):
         traced = getattr(self.viewport, "traced_field", lambda: None)() is not None
 
         def work():  # on the geometry thread (B16): the drag never waits on a cook's geometry lock
-            live, _err = self._live_field_of(engine, disp, frame, data, *field_view)
+            live, err = self._live_field_of(engine, disp, frame, data, *field_view)
             if live is not None and traced:
-                return live, None  # traced exactly on the GPU: no mesh to make while dragging
+                return live, None, err  # traced exactly on the GPU: no mesh to make while dragging
             try:
                 geo = engine.geometry(disp, frame=frame, graph=data)
             except (G.GraphError, CommandError, ValueError):
-                return live, False
-            return live, O.build(geo, disp)
+                return live, False, err
+            return live, O.build(geo, disp), err
 
         def apply(result):
+            live, mesh, err = result
+            if err:
+                self._log("error", f"live field view: {err}", {})
             if not self._handle_dragging():
                 return  # the drag ended (or was cancelled) while this cooked
-            live, mesh = result
             self.viewport.overlay_field = live
             if mesh is not False and mesh is not None:
                 self.viewport.overlay_display = mesh
