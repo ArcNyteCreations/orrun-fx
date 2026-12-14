@@ -13,6 +13,11 @@ from orrunfx.cloud import full_runs, pr_tier
 ROOT = Path(__file__).resolve().parents[2]
 
 
+
+def _job_free_env():
+    """The CI job's own tier and shard settings (ORRUNFX_SHARD etc.) must not reach a sub-pytest."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("ORRUNFX_") and k != "PYTEST_ADDOPTS"}
+
 def test_map_merges_workers_and_keeps_the_larger_time(tmp_path):
     (tmp_path / "gw0.json").write_text(json.dumps({"tests/a.py::t": {"setup": 0.1, "call": 3.0}}))
     (tmp_path / "gw1.json").write_text(json.dumps({"tests/a.py::t": {"call": 9.5}, "tests/b.py::u": {"setup": 20}}))
@@ -58,7 +63,7 @@ def test_plugin_deselects_and_records_times(tmp_path):
         "    config.pluginmanager.register(TierPlugin(), 'orrunfx-tier')\n")
     (t / "test_a.py").write_text("def test_fast():\n    pass\n\ndef test_heavy():\n    pass\n")
     (t / "stress" / "test_ui_monkey.py").write_text("def test_monkey():\n    pass\n")
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
+    env = {**_job_free_env(), "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
            "ORRUNFX_PR_TIER": "1", "ORRUNFX_PR_SKIP": "tests/test_a.py::test_heavy\n",
            "ORRUNFX_DURATIONS_OUT": str(tmp_path / "d")}
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
@@ -189,7 +194,7 @@ def test_plugin_shards_run_every_test_exactly_once(tmp_path):
         (t / f"test_m{i}.py").write_text("def test_one():\n    pass\n\ndef test_two():\n    pass\n")
     ran = 0
     for k in (1, 2, 3):
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
+        env = {**_job_free_env(), "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
                "ORRUNFX_SHARD": f"{k}/3", "ORRUNFX_DURATIONS_MAP": str(tmp_path / "missing.json")}
         out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
                              capture_output=True, text=True, cwd=tmp_path, env=env).stdout
