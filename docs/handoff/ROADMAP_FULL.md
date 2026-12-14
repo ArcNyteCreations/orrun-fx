@@ -143,7 +143,7 @@ investigating this now.
   non-destructive layers. **U1 built** (`orrunfx.unified.bricks`): u8 narrow-band distance, levels, BC7/BC5/BC4
   surface tiles, custom channels, layers incl. sculpt offsets, instances (52 B), stream/1 folders (kind
   "bricks"); ~700 B a brick in memory and ~900 B on disk with colour, roughness/metal and normals on U0's
-  objects. ORM is not one BC7 tile (3 dB lost): roughness + metal BC5, occlusion BC4 when wanted. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
+  objects. ORM is not one BC7 tile (1-3 dB lost): roughness + metal BC5, occlusion BC4 when wanted. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
   Poly Haven CC0 scans as gate reference.
 - "Physics as compression" test (idea 2) can now run against U0 numbers.
 - **Hold list** (still in force with U1 approved; held items move into U2 views and U4 renderer): splat/mesh LOD work in Rust, field modeling

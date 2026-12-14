@@ -369,22 +369,37 @@ and mesh. "B per brick" is at brick cell = texel (28 to 36 surface cells a brick
 | normal, adaptive | 6.2 | 65-83 | 38.9 | 18 | 0.92 deg, 25% flat |
 
 At texel-sized tiles (half the bytes): colour 41.4 dB, ORM BC7 32.7, ORM as BC5 + BC4 35.5, normals 1.2
-degrees. FLIGHT_ROWS Raw results: `docs/unified/u1/*-materials.json`.
+degrees.
+
+| Flight Helmet, 0.75 texel tiles | MB | B per brick | PSNR dB | 99% error | Note |
+|---|---:|---:|---:|---:|---|
+| colour, BC7 | 24.5 | 68-87 | 44.4 | 7 | (texture BC7: 52.0 dB at 17.8 MB) |
+| colour, adaptive | 21.3 | 59-75 | 44.4 | 7 | 24% of tiles flat |
+| ORM, BC7 | 24.5 | 68-87 | 39.2 | 15 | (texture BC7: 44.6 dB) |
+| ORM as RGB8 tiles | 73.6 | 203-260 | 40.2 | 13 | |
+| **roughness + metal BC5, occlusion BC4** | **36.8** | **101-130** | **40.0** | **14** | |
+| roughness + metal only, BC5 | 24.5 | 68-87 | 40.3 | 11 | RGB8: 40.4 |
+| normal, BC5 (z rebuilt) | 24.5 | 68-87 | 41.3 | 13 | 0.67 deg mean (texture BC5: 0.29) |
+| normal, adaptive | 18.7 | 51-66 | 41.3 | 13 | 0.72 deg, 37% flat |
+
+Flight Helmet was run at 0.75 texel only (its four 2048 maps are 36M bake points a map; the run needs the
+machine to itself). Raw results: `docs/unified/u1/*-materials.json`.
 
 What it shows:
 
 - **The whole brick fits.** Shape (537 B with its tile table) plus colour, roughness/metal and normals at full
-  quality (0.75 texel) is 765 to 830 B a brick at cell = texel: about half the 1.5 KB target (occlusion as well
-  adds 40 to 50 B). With materials
-  twice as fine as the shape it is 1,450 to 1,710 B, over at the dense end, so there the adaptive tile size is
+  quality (0.75 texel) is 765 to 830 B a brick at cell = texel on SciFi Helmet and 740 to 800 B on Flight
+  Helmet: about half the 1.5 KB target (occlusion as well adds 35 to 50 B). With materials
+  twice as fine as the shape it is 1,350 to 1,710 B, over at the dense end, so there the adaptive tile size is
   needed (it takes 10 to 30% off), or the shape cell is matched to the texture.
 - **ORM should not be one BC7 tile.** BC7 mode 6 puts a block's texels on one colour line, and occlusion,
-  roughness and metal vary independently: 3.3 dB lost against RGB8 tiles (35.0 against 38.3). Roughness and metal
-  as BC5 (two channels, each with its own ends, 16 B a block) plus occlusion as BC4 (8 B) lose 0.4 dB (37.8).
+  roughness and metal vary independently: 3.3 dB lost against RGB8 tiles on SciFi Helmet (35.0 against 38.3), 1 dB
+  on Flight Helmet. Roughness and metal as BC5 (two channels, each with its own ends, 16 B a block) plus occlusion
+  as BC4 (8 B) lose 0.25 to 0.4 dB.
   Occlusion is the one map a path tracer computes for itself, so it can be left out (BC5 alone: 16 B a block);
   prop import keeps it.
-- **Normals in BC5** lose about 0.5 dB against RGB8 tiles and read within 0.9 degrees of the map (the texture in
-  BC5 is 0.4 degrees): the tile re-bake, not the codec, is most of the error, as for colour.
+- **Normals in BC5** lose about 0.4 dB against RGB8 tiles and read within 0.7 to 0.9 degrees of the map (the
+  texture in BC5: 0.3 to 0.4 degrees): the tile re-bake, not the codec, is most of the error, as for colour.
 - **BC7 mode 6 is the floor.** A full BC7 encoder (multi-subset modes) would lift colour and would make a
   three-channel ORM tile workable; it is the first thing to add if tile quality matters more than bake time.
 

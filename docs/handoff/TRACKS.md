@@ -107,7 +107,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   same-size texture re-bake at 46-60% of the texture's memory (about 40-100 B a brick), so textured props can move
   to the field. U1 colour = 4x4 tiles per brick, facing and object, BC7; 0.75 texel for full quality, adaptive
   tile size where memory matters. PBR maps measured in U1: roughness + metal in BC5 (not one BC7 ORM tile, which
-  loses 3 dB), normals in BC5 (0.9 degrees), occlusion BC4 only when wanted (the path tracer computes it).
+  loses 1 to 3 dB), normals in BC5 (0.7-0.9 degrees), occlusion BC4 only when wanted (the path tracer computes it).
 - Hold list (Dec 14; still in force now that U1 is the direction: held work moves into U2 views and U4 renderer): don't start splat/mesh LOD work in Rust (splat_levels,
   mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 waits for U2), new
   field-solver bridges (welds from sim contacts, rigid bodies or ZOZO vs fields, moulds) or splat-only renderer
