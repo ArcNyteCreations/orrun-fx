@@ -324,17 +324,11 @@ def k_centre_component(g: GridView, f: wp.array(dtype=float), axis: int, out: wp
 
 # -- conservative (flux-form) scalar advection ---------------------------------------------------------
 @wp.func
-def neighbour(i: int, j: int, k: int, axis: int, d: int) -> wp.vec3i:
-    if axis == 0:
-        return wp.vec3i(i + d, j, k)
-    if axis == 1:
-        return wp.vec3i(i, j + d, k)
-    return wp.vec3i(i, j, k + d)
-
-
-@wp.func
-def at(g: GridView, f: wp.array(dtype=float), c: wp.vec3i) -> float:
-    return value(g, f, c[0], c[1], c[2])
+def step_of(axis: int, along: int) -> int:
+    """1 when ``axis`` is ``along`` (0 x, 1 y, 2 z), else 0: the voxel offset of one step along ``axis``."""
+    if axis == along:
+        return 1
+    return 0
 
 
 @wp.func
@@ -344,13 +338,15 @@ def face_speed(g: GridView, f: wp.array(dtype=float), axis: int, i: int, j: int,
     A pure function of the face, so the two voxels sharing it get the same number."""
     if outside_kind(g, i, j, k) == 2:
         return 0.0
-    lower = neighbour(i, j, k, axis, -1)
-    if outside_kind(g, lower[0], lower[1], lower[2]) == 2:
+    li = i - step_of(axis, 0)
+    lj = j - step_of(axis, 1)
+    lk = k - step_of(axis, 2)
+    if outside_kind(g, li, lj, lk) == 2:
         return 0.0
     m = index(g, i, j, k)
     if m >= 0:
         return f[m] + g.wind[axis]
-    m = index(g, lower[0], lower[1], lower[2])
+    m = index(g, li, lj, lk)
     if m >= 0:
         return f[m] + g.wind[axis]
     return 0.0
@@ -383,16 +379,17 @@ def face_flux(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w
     c = s * dt * g.inv_dx
     if c == 0.0:
         return 0.0
-    here = wp.vec3i(i, j, k)
-    up = neighbour(i, j, k, axis, -1)
-    upup = neighbour(i, j, k, axis, -2)
+    di = step_of(axis, 0)
+    dj = step_of(axis, 1)
+    dk = step_of(axis, 2)
+    # upwind, its upwind neighbour, and downwind voxel of the face: below it for flow toward +axis
+    fu = value(g, f, i - di, j - dj, k - dk)
+    fuu = value(g, f, i - 2 * di, j - 2 * dj, k - 2 * dk)
+    fd = value(g, f, i, j, k)
     if c < 0.0:
-        up = here
-        here = neighbour(i, j, k, axis, -1)
-        upup = neighbour(i, j, k, axis, 1)
-    fu = at(g, f, up)
-    fd = at(g, f, here)
-    fuu = at(g, f, upup)
+        fd = fu
+        fu = value(g, f, i, j, k)
+        fuu = value(g, f, i + di, j + dj, k + dk)
     return c * (fu + 0.5 * (1.0 - wp.abs(c)) * mc_slope(fu - fuu, fd - fu))
 
 
@@ -403,7 +400,7 @@ def k_advect_flux(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float
     Every face's flux is computed the same way by both voxels that share it, so the total only changes by what
     crosses open sides: the gas keeps its mass (MacCormack's backtrace does not). Stable for a total Courant
     number (sum over the axes) up to 1; ``GasSolver`` substeps to stay under it."""
-    n, i, j, k = voxel_of(g, wp.tid())
+    n, i, j, k = voxel_of(g, wp.tid())  # ty: ignore[invalid-argument-type]  (Warp types tid() as any arity)
     x = src[n]
     x = x + face_flux(g, u, v, w, src, 0, i, j, k, dt) - face_flux(g, u, v, w, src, 0, i + 1, j, k, dt)
     x = x + face_flux(g, u, v, w, src, 1, i, j, k, dt) - face_flux(g, u, v, w, src, 1, i, j + 1, k, dt)
