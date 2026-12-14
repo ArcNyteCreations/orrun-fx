@@ -202,36 +202,32 @@ def test_find_page_and_lens_card_are_as_tall_as_what_they_hold(small, app):
     assert st.drawers["Pattern"].height() >= side - 1, "Pattern needs the room"
 
 
-def test_lens_follows_the_selection_and_stays_when_pinned(wide, app):
-    """Panels round: the Lens shows while something is selected and goes when nothing is, unless the user opened
-    it (pinned); closing it while selected holds until the next selection. It never takes the focus."""
+def test_selecting_never_opens_the_lens_but_an_open_lens_follows(wide, app):
+    """Panels round 2 (owner): the edit box is the answer to a click; the Lens opens only when asked (the box's
+    Lens, the chip, the toolbar), then follows the selection until closed. It never takes the focus."""
     st, w = wide.stage, wide
     w.load_preset("heavy_splash")
     for _ in range(3):
         app.processEvents()
     for n in list(w.stage_open):
         _toggle(w, app, n, False)
-    w.deselect()
-    assert "Lens" not in w.stage_open
     w.viewport.setFocus()
     w.select("block")
     app.processEvents()
-    assert "Lens" in w.stage_open and st.drawers["Lens"].is_open and w.sel_layer.box.isVisible()
+    assert "Lens" not in w.stage_open and w.sel_layer.box.isVisible(), "a click: the edit box only"
+    w.sel_layer.box.buttons["Lens"].click()  # asked for
+    app.processEvents()
+    assert "Lens" in w.stage_open and st.drawers["Lens"].is_open
     assert not st.drawers["Lens"].isAncestorOf(QApplication.focusWidget()), "the focus stays where it was"
-    w._stage_verb("Simulate")  # a verb does not close it: the selection owns it
-    assert "Lens" in w.stage_open
+    w.select("water")  # it follows the selection
+    w._stage_verb("Simulate")  # and a verb does not close it
+    w._stage_sync()
+    assert "Lens" in w.stage_open and "water" in st.drawers["Lens"].caption.text().lower()
     w.deselect()
-    assert "Lens" not in w.stage_open
-    _toggle(w, app, "Lens", True)  # opened by the user: pinned
+    assert "Lens" in w.stage_open, "opened by the user: it stays"
+    _toggle(w, app, "Lens", False)
     w.select("block")
-    w.deselect()
-    assert "Lens" in w.stage_open
-    w.select("water")
-    _toggle(w, app, "Lens", False)  # closed while selected: stays closed for this selection
-    w._fill_props()
     assert "Lens" not in w.stage_open
-    w.select("block")
-    assert "Lens" in w.stage_open
 
 
 def test_at_1366_lens_and_edit_box_never_show_together(small, app):

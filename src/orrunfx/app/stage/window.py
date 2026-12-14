@@ -712,6 +712,7 @@ class StageChrome(QObject):
         return MARGIN + TOKENS["l.arm"] + MARGIN
 
     tooth = 0  # px of the verb's tools flying out beside the leg (MainWindow sets it; 0 when they are hidden)
+    feet: dict[str, int] = {}  # side panel -> px at its foot for its verb's tools (Pattern's cloth tools)
 
     def leg_x(self) -> int:
         """The first column right of the verb leg, where the verb's tools fly out."""
@@ -753,7 +754,7 @@ class StageChrome(QObject):
                 low = floor
                 if bottom is not None and x < bottom.right() + MARGIN and x + w + MARGIN > bottom.left():
                     low = bottom.top() - MARGIN
-                h = max(row * 4, low - top)
+                h = max(row * 4, low - top - self.feet.get(n, 0))
                 fit = self.drawers[n].fit_height()
                 if fit is not None:  # a card as tall as its content, never taller than the side allows
                     h = min(h, max(row * 3, fit))

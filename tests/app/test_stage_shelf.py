@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stage's tool shelf flies out beside the active verb as a tooth of the verb leg (panels round, owner 2026-12-13),
-every tool whole (handoff ui-stage-export: Pinch was cut off); below 1400 px it folds to icon tiles like the legs."""
+"""Stage's tool shelf: with a big panel open (Pattern) the verb's tools sit in a labelled row at its foot; with no
+panel they fly out beside the active verb (panels rounds 1-2, owner 2026-12-13). Every tool stays whole (handoff
+ui-stage-export: Pinch was cut off)."""
 
 import os
 
@@ -32,32 +33,43 @@ def _dress(app, width, height):
 
 
 @pytest.mark.parametrize("size", [(1366, 768), (1440, 900), (1920, 1080)])
-def test_cloth_tools_fly_out_beside_the_verb(app, size):
-    """Panels round (owner): the verb's tools fly out beside the active verb, a tooth of the verb leg, with the
-    Pattern window moved right of them; the leg's foot shows the tools are out."""
+def test_cloth_tools_sit_at_the_pattern_panels_foot(app, size):
+    """Panels round 2 (owner chose Vael's layout): with the Pattern window open, Dress's tools sit in a labelled row
+    at the panel's foot, as if they grew out of it; nothing flies out beside the verb leg."""
     from orrunfx.app.stage.selection import centre_third
 
     w = _dress(app, *size)
     sh, st = w.shelf, w.stage
     assert sh.isVisible() and sh.current_tab() == "Cloth" and sh.flyout
     assert sh.tabs.isHidden() and sh.grip.isHidden(), "the verb picks the tab: no title row"
-    assert sh.x() == st.leg_x() and sh.y() >= st.top_y()
     pattern = st.slots()["Pattern"]
-    assert pattern.left() > sh.geometry().right(), (pattern, sh.geometry())
+    assert pattern.left() == st.leg_x() and st.tooth == 0
+    assert sh.x() == pattern.left() and sh.width() == pattern.width()
+    assert 0 < sh.y() - pattern.bottom() <= 12 and sh.geometry().bottom() <= st.free_floor()
+    assert not sh.compact, "labelled tiles"
     box = QRect(0, 0, sh.width(), sh.height())
     for key, b in sh.buttons.items():
         if b.tool.tab == "Cloth":
             assert box.contains(b.geometry().translated(sh.pages["Cloth"].pos())), key  # every tool whole
-    assert sh.geometry().bottom() <= st.free_floor()
     if size == (1366, 768):
         mid = centre_third(w.viewport.width(), w.viewport.height())
         assert not sh.geometry().intersects(mid) and not pattern.intersects(mid)
-    assert sh.compact == (size[0] < 1400)
     w._stage_sync()
     assert st.tool_btn.isVisible() and st.tool_btn.isChecked()
     st.tool_btn.click()  # the foot hides the tools; the Pattern window takes the room back
     app.processEvents()
-    assert sh.isHidden() and not st.tool_btn.isChecked() and st.slots()["Pattern"].left() == st.leg_x()
+    assert sh.isHidden() and not st.tool_btn.isChecked() and st.slots()["Pattern"].bottom() > pattern.bottom()
+    w.close()
+
+
+def test_tools_fly_out_beside_the_verb_with_no_panel(app):
+    w = _dress(app, 1920, 1080)
+    w._stage_verb("Animate")
+    for _ in range(5):
+        app.processEvents()
+    sh, st = w.shelf, w.stage
+    assert sh.isVisible() and sh.current_tab() == "Rig" and sh.x() == st.leg_x()
+    assert st.tooth == sh.width() + 8 and st.left_x() > sh.geometry().right()
     w.close()
 
 
@@ -74,7 +86,7 @@ def test_flyout_keeps_order_and_drag_reorder(app):
     assert len({b.y() for b in sh.buttons.values() if b.tool.tab == "Cloth"}) == 1 and not sh.tabs.isHidden()
     w.set_shelf_floating(False)  # back beside the verb: a column again
     app.processEvents()
-    assert sh.flyout and len({b.x() for b in sh.buttons.values() if b.tool.tab == "Cloth"}) <= 2
+    assert sh.flyout and sh.width() == w.stage.slots()["Pattern"].width(), "back at the Pattern panel's foot"
     w.set_shelf_floating(True)
     w.set_shelf_floating(False)
     w.close()
