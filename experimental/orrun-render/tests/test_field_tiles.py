@@ -189,3 +189,26 @@ def test_normal_tiles_shade_and_stay_above_the_surface(device, ball):
     inside = img2.mean(2) < 0.99  # the ball (the sky is 1)
     assert np.abs(img - img2)[inside].mean() > 0.005  # the engraving shows
     assert lum[inside].min() > 0.02
+
+
+def test_main_facing_missing_reads_the_second_facing(device):
+    """With no tile of the main facing near (the bake picked facings by the source mesh's normal), the second
+    facing's tile is read, on both sides (and where neither is near, the material's value: ok = 0)."""
+    bs = S.field_sphere((0.0, 0.0, 0.0), 0.4, 1 / 40)
+    p, n = FT.surface_samples(bs, 2)
+    keep = FT.facing_of(n) != 4  # nothing baked for +z
+    FT.bake(bs, FT.TileChannel("colour", "raw", 8, "srgb"), FM.colour, p[keep], n[keep])
+    up = G.FieldUpload([FieldInstance("b", bs, np.eye(3, 4))], device)
+    o, d = rays_at(bs, 4000, seed=4)
+    out = G.shade_rays(up, o, d, device=device)
+    hit = np.isfinite(out["t"])
+    x = o[hit] + d[hit] * out["t"][hit, None]
+    nl = bs.gradient(x)
+    nl /= np.linalg.norm(nl, axis=1, keepdims=True)
+    up_z = FT.facing_of(nl) == 4
+    ref = FT.read(bs, "colour", x, nl)
+    found = ~np.isnan(ref[:, 0])
+    assert (up_z & found).sum() > 20
+    away = FT.second_facing(nl)[1] < 0.97
+    assert np.array_equal(out["ok"][hit] == 1, found)
+    assert np.abs(ref - out["colour"][hit])[found & away].max() < 2e-3

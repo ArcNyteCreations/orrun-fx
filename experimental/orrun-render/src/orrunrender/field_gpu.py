@@ -665,7 +665,11 @@ def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_wo
                 fs.tb = rb.t
                 fs.ub = rb.uv
                 fs.wb = w
-    if fs.ta < 0:
+    if fs.ta < 0:  # no tile of the main facing near: the second facing's (the bake picked it there)
+        if fs.tb < 0:
+            rb = tile_at(fld, inst, b, local, fs.fb)
+            fs.tb = rb.t
+            fs.ub = rb.uv
         if fs.tb < 0:
             return fs
         fs.wb = 1.0

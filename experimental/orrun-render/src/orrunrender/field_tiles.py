@@ -17,8 +17,9 @@ renderer needs on the CPU side; the GPU reads the same layout in :mod:`orrunrend
   perturbed normal N as (v + 1) * 127.5; z is rebuilt (>= 0) per texel, and texels are blended as vectors.
 - **Missing tile.** If the hit's brick has no tile for the facing, the tile of the same facing in the nearest of its
   26 neighbours is read (at the point's position shifted into it, so the read clamps to that tile's edge). With none,
-  the material's own value is used. (The U1 store's reader also tries the next coarser level; the renderer uploads
-  level 0 only.)
+  the second facing's tile is read the same way (the bake chose facings by the source mesh's normal, which can
+  differ from the field's near 45 degrees), and with none of those the material's own value. (The U1 store's
+  reader tries the next coarser level instead of the second facing; the renderer uploads level 0 only.)
 - **Seams.** Where the normal is near 45 degrees between two axes, ``seam`` < 1 blends the second facing's tile in:
   with q = |n_second| / |n_main|, its weight is 0.5 * smoothstep((q - seam) / (1 - seam)), so 0.5 at exactly 45
   degrees and 0 below q = seam. ``seam`` = 1 is a hard pick.

@@ -45,7 +45,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
 - Benches: `renderer-bench` label on a PR runs on the 4090 (or a pod). Phase PRs auto-merge (squash) on green.
 - **Reads the unified field (U4, owner's go Dec 14):** both modes (real-time viewport, film-quality finals) trace
   field bricks directly; splats stay as weak-GPU fallback and export. Phases FR0 harness (CPU reference, PR 348) ->
-  FR1 GPU field hits (done; sharp edges need edge data from U1) -> FR2 BC7 tile materials -> FR3 U1 reader -> FR4 brick-glued caches + motion
+  FR1 GPU field hits (done; sharp edges need edge data from U1) -> FR2 BC7 tile materials (done) -> FR3 U1 reader + edge data -> FR4 brick-glued caches + motion
   vectors -> FR5 viewport from bricks -> FR6 film mode (SSS by distance sign, volumes, EXR) -> FR7 = R8 hero gate.
   Plan doc https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `notes/renderer-field.md`.
 - Next: S2 (in flight), hybrid sphere colour, N9 4090 numbers. **After Thursday only:** Open4DGS importer

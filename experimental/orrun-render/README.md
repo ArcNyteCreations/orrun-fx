@@ -551,6 +551,52 @@ Measured (CPU, 256 px, 256 spp; FLIP against the exact surface as a 512-cell sha
   within 0.1%; furnace error 0.001%.
 - Not yet measured: speed on the 4090 (rays per second, and `wp.Volume` NanoVDB leaves against plain arrays).
 
+## What FR2 adds: materials from the field's surface tiles
+
+A field object has no UVs: its base colour and PBR inputs live in r x r tiles per brick and facing (the main axis
+of the normal and its sign), as the U1 brick store writes them. `orrunrender.field_tiles` holds the CPU side and
+`field_gpu.field_shade` the GPU read; the contract is in `docs/handoff/notes/renderer-field.md`.
+
+- **Channels by name:** `colour` (BC7, sRGB) replaces the material's base colour; `roughmetal` (BC5: roughness,
+  metallic) replaces the Principled values (`add_field` refuses roughmetal tiles on a material without
+  `bsdf=Principled()`); `normal` (BC5, in the facing frame) bends the shading normal; `occlusion` (BC4) is read but
+  applied only with `Renderer(field_ao=True)` (indirect light only, glTF's meaning; a path tracer finds the shape's
+  own occlusion). A store without tiles shades with its material as in FR1.
+- **Decoding:** BC7 (mode 6, the only mode the U1 encoder writes; others are refused), BC5 and BC4 decoders bit-exact
+  to the writer's, run once at load into atlases: colour RGBA8 (as a GPU's BC7 sampler returns it), the rest
+  float16. Reading BC blocks inside the shading kernel (VRAM at the compressed size) is still to be measured on
+  the 4090 for the hero scene.
+- **The read:** bilinear, clamped half a texel inside the tile, in sRGB as the tiles were fitted (3.7 dB better than
+  filtering in linear light on the FR2 bench); facing = the main axis of the smooth field normal. A missing tile
+  falls back to the nearest of the 26 neighbour bricks' tiles of that facing, then the second facing's, then the
+  material (the U1 reader uses the same order, then the coarser level).
+- **Normal tiles** shade with x T + y B + z n, T = the facing's first in-tile axis made normal to n, B = n x T; the
+  result is bent toward the geometric normal just enough that its mirror reflection stays above the surface (no black
+  rims at grazing views), new rays leave from the geometric side, and a diffuse bounce under the surface ends.
+- **Spectral:** each colour texel gets its own Jakob-Hanika spectrum at load (each distinct colour uplifted once);
+  a hit blends the texels' spectra and adds the difference between the sRGB and the linear-light read as three
+  uplifted primaries, so a spectral render's colour equals the RGB render's.
+- **Real-time:** the cache path reads the tiles where it shades (`surface_diffuse`); field cache entries are FR4.
+- `python -m orrunrender.bench.field_materials seams out` measures seams and filtering against an analytic material
+  baked into the U0 objects by the stand-in bake (`field_tiles.bake`, the U1 least-squares method).
+
+Measured (U0 hard and smooth objects, r = 8 at texel = cell, 40k probe rays, analytic colour and engraved normals):
+
+| Facing pick | Bake | Colour PSNR (hard / smooth) | Normal p99 deg (hard / smooth) |
+|---|---|---:|---:|
+| **hard pick (default)** | one facing a sample | **33.99 / 34.35** | **7.27 / 5.87** |
+| blend from q = 0.8 | one facing a sample | 33.99 / 33.40 | 7.27 / 6.78 |
+| blend from q = 0.7 | both facings past q = 0.85 | 33.99 / 34.18 | 7.27 / 5.86 |
+
+- A blend near 45 degrees only pays if the bake also writes both facings there, and then it ties the hard pick
+  (within 0.1 dB), so the hard pick stays and the U1 bake stays one facing a sample.
+- The renderer's reads equal the U1 store's own (`BrickStore.sample`) to float precision on the U1 golden store
+  wherever the main facing has a tile near (97% of surface points); the rest follow the fallback order above, which
+  U1 adopted after measuring it 7 to 9 dB better than the coarser level on SciFi Helmet.
+- GPU reads equal the CPU reference (`field_tiles.read`) to 0.002 in colour and 0.2 degrees in normals; a ball whose
+  tiles hold one colour, roughness and metal renders like the ball whose material holds them (path traced, spectral
+  and cached).
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13

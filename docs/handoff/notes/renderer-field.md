@@ -52,8 +52,9 @@ from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. FR1, FR2 need n
 - Channels by name (agreed with U1): `colour` (bc7, srgb), `roughmetal` (bc5: x roughness, y metal), `occlusion`
   (bc4, optional), `normal` (bc5, facing frame: T = e_au made normal to n, B = n x T; z rebuilt per texel).
 - GPU (`field_gpu.field_shade`): hit carries brick row, in-brick cells and local normal (`Hit.fb/fp/fn`). Missing
-  tile -> nearest of 26 neighbours (packed-key binary search per store); none -> the material's value (U1's reader
-  also tries the coarser level; the renderer uploads level 0 only). Atlases: colour RGBA8, the rest float16, plus
+  tile -> nearest of 26 neighbours (packed-key binary search per store) -> the second facing's tile the same way ->
+  the material's value. U1's reader uses the same order then the coarser level (U1 measured second facing 7-9 dB
+  better than coarser level on SciFi Helmet; PR 354). The renderer uploads level 0 only. Atlases: colour RGBA8, the rest float16, plus
   per-texel spectral coefficients when spectral.
 - Shading: colour replaces base colour, roughmetal the Principled roughness/metallic (`add_field` refuses roughmetal
   tiles on a non-Principled material), normal tiles bend the shading normal (kept valid against the geometric one,
