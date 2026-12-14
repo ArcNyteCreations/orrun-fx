@@ -629,9 +629,20 @@ each capsule as a straight two-point strand.
   swept-sphere union; thin-fibre precision; the tessellation bound and joins; the hair tool's USD (fixture written
   by `orrunfx.hair.usd`, `tests/data/make_hair_usda.py`); a straight Catmull-Rom fibre against the same polyline;
   save/load and Cryptomatte names; vellus placement; and the finger macro shot changing where hairs lie.
-- **Still open for FR8:** the character judges' thin-fibre items, analytic sub-pixel coverage (camera rays that
-  meet a fibre thinner than a pixel) and a fur-lobe level of detail for hairs far below a pixel; a true cubic
-  intersector if the piece count gets heavy (a curly 16-segment head is about 10 pieces a span at 5%).
+- **Fibres thinner than a pixel.** Camera rays point-sample the true fibres, and the hair BSDF covers the rest:
+  Huang's near-field model takes the pixel's footprint across the fibre (`hair_frame`'s coverage, footprint /
+  radius) and integrates over the part of the fibre's width the pixel sees, which becomes the far-field (fur) lobe
+  once the fibre is far below a pixel; later bounces always use the far field. That is the far-below-pixel
+  stand-in: there is no separate LOD primitive.
+- **Tried and dropped: geometric sub-pixel coverage.** Camera rays met pieces widened to half a pixel and took the
+  fibre's light by its coverage, passing on otherwise (patch kept in project files,
+  `orrun-fx/renderer/fr8/coverage-trial.patch`). On sparse fibres it matched point sampling in the mean and cut
+  noise 45% against a dark sky, but it was 7-18% noisier against a bright wall, and review found it biased exactly
+  where FR8 matters: a widened band sinks under the skin a vellus hair lies on (coverage lost at the root), and in
+  dense hair overlapping bands pick the wrong fibre in front. Point sampling stays: it is exact. A dense far pelt
+  as a fibre volume (one aggregate lobe per voxel) is the next step if a scene needs it.
+- **Still open for FR8:** a true cubic intersector if the piece count gets heavy (a curly 16-segment head is about
+  10 pieces a span at 5%).
 
 ## Use
 

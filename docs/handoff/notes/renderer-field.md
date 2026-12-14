@@ -149,6 +149,12 @@ doc section "Photoreal humans in extreme close-up" places the work:
 - Scale-aware offsets (FR3 handed this to FR8): `Hit.eps`; field hits leave at min(RAY_EPS, 0.05 world cell)
   (`field_gpu.EPS_CELLS`, `FieldTree.inst_eps`), and field_trace's tmin per instance is min(tmin, eps / 2).
 - Reference: straight fibres render bit-identical to the old capsules; groom (800 strands) mean within 0.01%.
-- Open: analytic sub-pixel coverage and fur-lobe LOD (character judges), cubic intersector if memory needs it,
+- Sub-pixel coverage: geometric widening (pieces widened to half a pixel for camera rays, coverage-weighted light,
+  stochastic pass-through) was built, measured and DROPPED: unbiased only on sparse fibres; bands sink under skin
+  (vellus loses coverage at the root) and overlapping bands pick the wrong fibre in dense hair; +7-18% noise on
+  bright backgrounds, -45% on dark. Patch: project files orrun-fx/renderer/fr8/coverage-trial.patch. Point
+  sampling stays; Huang's near-field coverage (footprint / radius) is the in-BSDF sub-pixel integration and its far
+  field is the far-below-pixel (fur) lobe.
+- Open: cubic intersector if memory needs it, fibre-volume LOD for dense far pelts (not needed yet),
   vellus look (pale fibres, specular) to be tuned against the owner's macro photos in FR7.
 
