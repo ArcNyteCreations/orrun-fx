@@ -13,7 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolButton
 
 from orrunfx.app import theme as T
-from orrunfx.app.main_window import MainWindow
+from orrunfx.app.main_window import SHADINGS, MainWindow
 from orrunfx.app.stage.components import StageButton
 from orrunfx.app.stage.glass import inset_polygon, l_points, luminance, paint_glass, polygon_path
 from orrunfx.app.stage.window import COMPACT_W
@@ -109,7 +109,7 @@ def test_main_l_holds_toolbar_and_verbs_and_lets_the_shot_through(wide, app):
     assert vl.geometry().right() == v.width() - 9 and vl.geometry().bottom() == v.height() - 9
     for w in (st.cam_label, st.chip, st.cook_label, st.cache_label, st.ruler, st.frame_btn, st.play_btn):
         assert w.parent() is vl.arm and w.isVisible()
-    assert list(st.view_buttons) == ["solid", "lit", "debug"]
+    assert list(st.view_buttons) == [k for k, *_ in SHADINGS]
     assert all(b.parent() is vl.leg for b in st.view_buttons.values())
     # the two Ls never close into a frame around the view: the bottom arm starts a fifth in
     assert vl.x() >= int(v.width() * 0.2) - 1
@@ -199,12 +199,30 @@ def _near(a: QColor, b: QColor, tol: int = 40) -> bool:
     return abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue()) < tol
 
 
-def test_layout_holds_at_200_percent_zoom_on_1366x768(app):
+@pytest.mark.parametrize("wide_font", [False, True], ids=["ui-font", "wide-system-font"])
+def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_font):
     """200 % zoom on a 1366 x 768 screen is a 683 x 384 window: the two Ls still fit, do not overlap, and every
-    toolbar control stays whole on its arm (re-judge, Ingrid)."""
+    toolbar control stays whole on its arm (re-judge, Ingrid). Also with a wider fallback font a size up, as on a
+    machine without Rajdhani (Windows CI ran 1 px over)."""
+    if wide_font:
+        build = T.build_tokens
+
+        def wider(*a, **k):
+            t = build(*a, **k)
+            t["font.ui"] = "DejaVu Sans"
+            t["font.mono"] = "DejaVu Serif"  # no JetBrains Mono either: a wide proportional fallback
+            for k in ("size.xs", "size.sm", "size.md"):
+                if k in t:
+                    t[k] = int(t[k]) + 2
+            return t
+
+        monkeypatch.setattr(T, "build_tokens", wider)
     w = _window(app, 683, 384)
     try:
         st = w.stage
+        st.set_selection("A long selected object name")  # the name shortens before any button is cut
+        for _ in range(3):
+            app.processEvents()
         v = w.viewport
         assert st.compact
         inside = QRegion(v.rect())
@@ -215,7 +233,7 @@ def test_layout_holds_at_200_percent_zoom_on_1366x768(app):
             assert st.main_l.arm.rect().contains(b.geometry()), st.word(b)
             assert b.width() >= T.MIN_TARGET
         for b in (st.chip, st.frame_btn, st.play_btn):
-            assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry())
+            assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry()), (st.word(b), b.geometry())
         assert st.tight and not st.undo_btn.text() and st.undo_btn.toolTip()
     finally:
         w.close()

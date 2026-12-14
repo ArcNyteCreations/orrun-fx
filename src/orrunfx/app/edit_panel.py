@@ -73,7 +73,7 @@ class EditPanel(GlassFrame):
         self.readouts = QLabel("")  # live values: cyan (signal), mono
         self.readouts.setObjectName("editModeReadouts")
         self.readouts.setFont(ui_font("size.sm", mono=True))
-        self.readouts.setTextFormat(Qt.RichText)
+        self.readouts.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.readouts)
         self.op_row = QWidget(self)
         ol = QGridLayout(self.op_row)
@@ -259,7 +259,7 @@ class EditPanel(GlassFrame):
             b.setChecked(i == self.mode.active_op)
             b.setAccessibleName(f"Op {i + 1} {OP_WORDS[op['op']]} {op['target']}, {st}")
             b.clicked.connect(lambda _=False, k=i: self._pick(k))
-            b.setContextMenuPolicy(Qt.CustomContextMenu)
+            b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda _p, k=i: self.repair_menu(k).popup(QCursor.pos()))
             self.rows_lay.addWidget(b)
 
@@ -326,21 +326,21 @@ class EditPanel(GlassFrame):
         op = data["ops"][i] if i < len(data["ops"]) else {}
         m = QMenu(self)
         if row["status"] in ("red", "moved"):
-            m.addAction("Rebind to the nearest feature", lambda: self._send("field_edit_repair", index=i,
+            m.addAction("Rebind to the Nearest Feature", lambda: self._send("field_edit_repair", index=i,
                                                                             action="rebind", frame=self._frame()))
         off = op.get("on", True) is False
         m.addAction("Enable" if off else "Disable",
                     lambda: self._send("field_edit_repair", index=i, action="enable" if off else "disable"))
         if i > 0:
-            m.addAction("Move up", lambda: self._send("field_edit_repair", index=i, action="move", to=i - 1))
+            m.addAction("Move Up", lambda: self._send("field_edit_repair", index=i, action="move", to=i - 1))
         if i < len(data["ops"]) - 1:
-            m.addAction("Move down", lambda: self._send("field_edit_repair", index=i, action="move", to=i + 1))
-        m.addAction("Insert the next op here", lambda: self._set_insert(i))
+            m.addAction("Move Down", lambda: self._send("field_edit_repair", index=i, action="move", to=i + 1))
+        m.addAction("Insert the Next Op Here", lambda: self._set_insert(i))
         if data.get("rollback", -1) == i:
-            m.addAction("Play every op again (clear the rollback)",
+            m.addAction("Clear the Rollback",
                         lambda: self._send("field_edit_repair", index=i, action="clear_rollback"))
         else:
-            m.addAction("Roll back from here (this op and later ones wait)",
+            m.addAction("Roll Back from Here",
                         lambda: self._send("field_edit_repair", index=i, action="rollback"))
         m.addSeparator()
         m.addAction("Remove", lambda: self._send("field_edit_repair", index=i, action="remove"))

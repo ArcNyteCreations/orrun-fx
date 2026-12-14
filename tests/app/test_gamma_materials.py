@@ -182,7 +182,9 @@ def test_focus_is_amber_inside_white(stage_tokens, app):
     img.fill(QColor(T.TOKENS["bg.stage"]))
     b.render(img, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)  # over the stage, not the palette
     b.close()
-    col = [QColor(img.pixel(48, y)) for y in range(0, 6)]
+    # the flat face is only a little taller than its words, centred in the 32 px target: its top edge sits
+    # lower with a taller fallback font (Windows), so look down the whole top half
+    col = [QColor(img.pixel(48, y)) for y in range(0, 16)]
     assert any(c.lightness() > 230 and abs(c.red() - c.blue()) < 20 for c in col)  # white outline
     assert any(c.red() > 200 and c.blue() < 120 for c in col)  # amber ring
 

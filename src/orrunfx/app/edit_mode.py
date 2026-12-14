@@ -30,7 +30,7 @@ MODES = ("object", "edit", "sculpt", "rig")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "rig": "Rig"}
 NOT_READY = {"sculpt": "Sculpt mode is being built (phase M3, after the brick store)",
              "rig": "Rig mode is being built (phase R1: mechanical rigs come next)"}  # fmt: skip
-SELECT_KEYS = {Qt.Key_1: "vertex", Qt.Key_2: "edge", Qt.Key_3: "face", Qt.Key_4: "part"}
+SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
 PICK_PX = 12.0  # how near the cursor an edge or corner must be to be picked (px at 100 %; scales with the UI)
 SNAP_TARGETS = ("increment", "vertex", "edge", "face")
@@ -105,14 +105,14 @@ class EditOverlay(QWidget):
     def __init__(self, viewport: QWidget, mode: "EditMode"):
         super().__init__(viewport)
         self.setObjectName("editOverlay")
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.mode = mode
         self.hide()
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         try:
             self.mode.paint(p, self.width(), self.height())
         finally:
@@ -130,7 +130,7 @@ class PieMenu(QWidget):
         self.title, self.items, self.current = title, items, current
         self.hot = -1
         self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.R = 92
         self.setFixedSize(2 * self.R + 200, 2 * self.R + 80)
 
@@ -158,13 +158,13 @@ class PieMenu(QWidget):
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         f = QFont(self.font())
         f.setPixelSize(max(12, int(TOKENS.get("size.sm", 14))))
         p.setFont(f)
         c = QPointF(self.width() / 2, self.height() / 2)
         p.setPen(QPen(_col("edit.keyline"), 6))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(c, 10, 10)
         p.setPen(QPen(_col("text"), 2))
         p.drawEllipse(c, 10, 10)
@@ -175,7 +175,7 @@ class PieMenu(QWidget):
         tw = p.fontMetrics().horizontalAdvance(self.title) + 16
         p.fillRect(QRectF(c.x() - tw / 2, tr.top(), tw, tr.height()), _col("edit.keyline"))
         p.setPen(_col("text"))
-        p.drawText(tr, Qt.AlignHCenter | Qt.AlignVCenter, self.title)
+        p.drawText(tr, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, self.title)
         p.setFont(f)
         from .stage.glass import paint_obsidian
 
@@ -185,12 +185,12 @@ class PieMenu(QWidget):
             outline = paint_obsidian(p, r, 6.0, hover=i == self.hot, latched=key == self.current)
             if i == self.hot:  # keyboard and mouse aim: the amber focus ring (Gamma), inside the edge
                 p.setPen(QPen(_col("focus.ring"), 2))
-                p.setBrush(Qt.NoBrush)
+                p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(outline)
             if key == self.current:  # latched: the grey fill plus the amber square (Gamma), never colour alone
                 p.fillRect(QRectF(r.left() + 6, r.center().y() - 4, 8, 8), _col("latch.mark"))
             p.setPen(_col("text"))
-            p.drawText(r.adjusted(18, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, f"{i + 1}  {word}")
+            p.drawText(r.adjusted(18, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{i + 1}  {word}")
         p.end()
 
     def mouseMoveEvent(self, e) -> None:
@@ -202,14 +202,14 @@ class PieMenu(QWidget):
     def mousePressEvent(self, e) -> None:
         i = next((i for i in range(len(self.items)) if self._rect(i).contains(e.position())), -1)
         self.close()
-        if i >= 0 and e.button() == Qt.LeftButton:
+        if i >= 0 and e.button() == Qt.MouseButton.LeftButton:
             self.chosen.emit(self.items[i][0])
 
     def keyPressEvent(self, e) -> None:
-        if e.key() == Qt.Key_Escape:
+        if e.key() == Qt.Key.Key_Escape:
             self.close()
             return
-        k = e.key() - Qt.Key_1
+        k = e.key() - Qt.Key.Key_1
         if 0 <= k < len(self.items):
             self.close()
             self.chosen.emit(self.items[k][0])
@@ -555,21 +555,21 @@ class EditMode(QObject):
 
     def click(self, pos: QPointF, mods) -> None:
         name = self.feature_at(pos)
-        if mods & Qt.AltModifier:
+        if mods & Qt.KeyboardModifier.AltModifier:
             if name is None:
                 name = self.feature_at(pos, "edge") if self._sel_kind() == "face" else None
             if name is None:
                 return
-            how = "ring" if mods & Qt.ControlModifier else "loop"
-            self._expand(name, how, add=bool(mods & Qt.ShiftModifier))
+            how = "ring" if mods & Qt.KeyboardModifier.ControlModifier else "loop"
+            self._expand(name, how, add=bool(mods & Qt.KeyboardModifier.ShiftModifier))
             return
         if name is None:
-            if not (mods & (Qt.ShiftModifier | Qt.ControlModifier)):
+            if not (mods & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier)):
                 self.select([])
             return
-        if self.eraser or mods & Qt.ControlModifier:
+        if self.eraser or mods & Qt.KeyboardModifier.ControlModifier:
             self.select([name], "remove")
-        elif mods & Qt.ShiftModifier:
+        elif mods & Qt.KeyboardModifier.ShiftModifier:
             self.select([name], "toggle")
         else:
             self.select([name])
@@ -608,7 +608,7 @@ class EditMode(QObject):
                 continue
             if all(_inside(xy_poly, float(a), float(b)) for a, b in xy):
                 got.append(s.name)
-        how = "remove" if (mods & Qt.ControlModifier or self.eraser) else ("add" if mods & Qt.ShiftModifier else "set")
+        how = "remove" if (mods & Qt.KeyboardModifier.ControlModifier or self.eraser) else ("add" if mods & Qt.KeyboardModifier.ShiftModifier else "set")
         self.select(got, how)
 
     def paint_select(self, pos: QPointF, remove: bool) -> None:
@@ -781,8 +781,8 @@ class EditMode(QObject):
             self._label()
             return
         dx, dy = pos.x() - m.start.x(), pos.y() - m.start.y()
-        fine = 0.1 if mods & Qt.ShiftModifier else 1.0
-        snap = self.snap_on != bool(mods & Qt.ControlModifier)
+        fine = 0.1 if mods & Qt.KeyboardModifier.ShiftModifier else 1.0
+        snap = self.snap_on != bool(mods & Qt.KeyboardModifier.ControlModifier)
         if m.kind == "loopcut":
             if m.stage == 0:
                 m.hover_edge = self.feature_at(pos, "edge")
@@ -896,23 +896,23 @@ class EditMode(QObject):
         if m is None:
             return False
         k, t = e.key(), e.text()
-        if k in (Qt.Key_Escape,):
+        if k in (Qt.Key.Key_Escape,):
             self.cancel_modal()
             return True
-        if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.confirm()
             return True
-        if k in (Qt.Key_X, Qt.Key_Y, Qt.Key_Z) and m.kind in ("move", "rotate", "scale"):
-            ax = {Qt.Key_X: 0, Qt.Key_Y: 1, Qt.Key_Z: 2}[k]
+        if k in (Qt.Key.Key_X, Qt.Key.Key_Y, Qt.Key.Key_Z) and m.kind in ("move", "rotate", "scale"):
+            ax = {Qt.Key.Key_X: 0, Qt.Key.Key_Y: 1, Qt.Key.Key_Z: 2}[k]
             m.axis = None if m.axis == ax else ax
             self.modal_move(m.cursor, e.modifiers())
             return True
-        if k == Qt.Key_G and m.kind == "move":  # G G: slide the loop cut under the selection
+        if k == Qt.Key.Key_G and m.kind == "move":  # G G: slide the loop cut under the selection
             if len(m.targets) == 1 and self._kind_of(m.targets[0]) == "edge":
                 self.modal = None
                 self.start_slide(m.targets[0])
                 return True
-        if k == Qt.Key_C and m.kind == "bevel":
+        if k == Qt.Key.Key_C and m.kind == "bevel":
             m.profile = PROFILE_CYCLE[(PROFILE_CYCLE.index(m.profile) + 1) % len(PROFILE_CYCLE)]
             self._label()
             return True
@@ -925,7 +925,7 @@ class EditMode(QObject):
                 m.typed += t
             self._label()
             return True
-        if k == Qt.Key_Backspace and m.typed:
+        if k == Qt.Key.Key_Backspace and m.typed:
             m.typed = m.typed[:-1]
             self._label()
             return True
@@ -937,7 +937,7 @@ class EditMode(QObject):
             return False
         step = 1 if e.angleDelta().y() > 0 else -1
         if m.kind == "bevel":
-            if e.modifiers() & Qt.ShiftModifier:
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                 m.shape = float(min(1.0, max(0.0, m.shape + 0.05 * step)))
                 m.profile = "curve"
             else:
@@ -1250,14 +1250,14 @@ class EditMode(QObject):
         wire_h = _col("edit.wire.hidden")
         # the mode frame: a thin rule round the view and the mode's word (never the colour alone)
         p.setPen(QPen(_col("edit.select", 0.55), 2))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(QRectF(1, 1, w - 2, h - 2))
         if self.overlays["features"]:
             for s in feats:
                 if s.kind != "edge" or s.owner in self.hidden or s.name in self.hidden:
                     continue
                 self._poly(p, s, QPen(wire if s.visible else wire_h, 1.2 if s.visible else 1.0,
-                                      Qt.SolidLine if s.visible else Qt.DashLine))  # fmt: skip
+                                      Qt.PenStyle.SolidLine if s.visible else Qt.PenStyle.DashLine))  # fmt: skip
         if self.overlays["handles"]:
             for s in feats:
                 if s.kind == "corner" and (s.visible or self.xray) and s.owner not in self.hidden:
@@ -1289,9 +1289,9 @@ class EditMode(QObject):
             self._paint_preview(p)
         if self._drag is not None:
             kind_, _press, pts = self._drag
-            pen = QPen(_col("text"), 1, Qt.DashLine)
+            pen = QPen(_col("text"), 1, Qt.PenStyle.DashLine)
             p.setPen(pen)
-            p.setBrush(QColor(255, 255, 255, 18))
+            p.setBrush(_col("text", 0.07))
             if kind_ == "paint":
                 c = pts[-1]
                 p.drawEllipse(c, self._paint_r, self._paint_r)
@@ -1299,8 +1299,8 @@ class EditMode(QObject):
                 p.drawPolygon(QPolygonF(pts))
         if self.drag_tool == "paint" and self._drag is None and self.modal is None:
             c = QPointF(self.view.mapFromGlobal(self.view.cursor().pos()))
-            p.setPen(QPen(_col("text"), 1, Qt.DashLine))
-            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(_col("text"), 1, Qt.PenStyle.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(c, self._paint_r, self._paint_r)
         if self.overlays["counts"]:
             self._paint_counts(p, feats)
@@ -1325,7 +1325,7 @@ class EditMode(QObject):
         if (z <= 0.01).any():
             return
         pts = [QPointF(float(a), float(b)) for a, b in xy]
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         if s.kind == "corner":
             c = pts[0]
             r = 5.0 if not hover else 6.0
@@ -1340,9 +1340,9 @@ class EditMode(QObject):
             return
         if s.kind == "edge":
             poly = QPolygonF(pts)
-            p.setPen(QPen(keyline, 7 if not hover else 5, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(keyline, 7 if not hover else 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             (p.drawPolygon if s.closed else p.drawPolyline)(poly)
-            p.setPen(QPen(orange, 4 if not hover else 2, Qt.SolidLine if not hover else Qt.DashLine, Qt.RoundCap))
+            p.setPen(QPen(orange, 4 if not hover else 2, Qt.PenStyle.SolidLine if not hover else Qt.PenStyle.DashLine, Qt.PenCapStyle.RoundCap))
             (p.drawPolygon if s.closed else p.drawPolyline)(poly)
             if not hover and not s.closed:  # selected edges get end ticks: a shape cue, not only a colour
                 for q in (pts[0], pts[-1]):
@@ -1355,8 +1355,8 @@ class EditMode(QObject):
                     p.setBrush(QBrush(_col("edit.select.fill")))
                 p.setPen(QPen(keyline, 5))
                 p.drawPolygon(poly)
-                p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(orange, 2.5 if not hover else 1.5, Qt.SolidLine if not hover else Qt.DashLine))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(orange, 2.5 if not hover else 1.5, Qt.PenStyle.SolidLine if not hover else Qt.PenStyle.DashLine))
                 p.drawPolygon(poly)
                 if not hover:  # a dot in the middle (Blender's face dot)
                     c = self._project(s.centre[None])[0][0]
@@ -1380,7 +1380,7 @@ class EditMode(QObject):
                 p.drawLine(QPointF(x, y), QPointF(x + sx * L, y))
                 p.drawLine(QPointF(x, y), QPointF(x, y + sy * L))
         if not hover:
-            p.setPen(QPen(orange, 1, Qt.DotLine))
+            p.setPen(QPen(orange, 1, Qt.PenStyle.DotLine))
             p.drawRect(r)
 
     def _paint_creases(self, p: QPainter) -> None:
@@ -1403,13 +1403,13 @@ class EditMode(QObject):
             s = self._resolve_shown(rep[i].get("resolved", o["target"]) if i < len(rep) else o["target"])
             if s is None:
                 continue
-            self._poly(p, s, QPen(_col("edit.crease"), 1.5, Qt.DashLine))
+            self._poly(p, s, QPen(_col("edit.crease"), 1.5, Qt.PenStyle.DashLine))
 
     def _paint_preview(self, p: QPainter) -> None:
         m = self.modal
         if m is None:
             return
-        pen = QPen(_col("text"), 1.5, Qt.DashLine)
+        pen = QPen(_col("text"), 1.5, Qt.PenStyle.DashLine)
         polys: list[tuple[np.ndarray, bool]] = []
         v: Any = self._final_value(m) if m.kind != "loopcut" else None
         if m.kind == "loopcut":
@@ -1519,9 +1519,9 @@ class EditMode(QObject):
         p.setFont(f)
         fm = p.fontMetrics()
         r = QRectF(x, y, fm.horizontalAdvance(text) + 16, fm.height() + 8)
-        p.fillRect(r, QColor(6, 12, 18, 200))
+        p.fillRect(r, _col("glass.textbed"))
         p.setPen(_col("text"))
-        p.drawText(r, Qt.AlignCenter, text)
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
 
     def _paint_label(self, p: QPainter, text: str, at: QPointF) -> None:
         f = QFont(self.view.font())
@@ -1534,90 +1534,90 @@ class EditMode(QObject):
         th = fm.height() * len(lines) + 8
         x = min(max(4.0, at.x() + 20), self.view.width() - tw - 4)
         y = min(max(4.0, at.y() + 16), self.view.height() - th - 4)
-        p.fillRect(QRectF(x, y, tw, th), QColor(6, 12, 18, 225))
+        p.fillRect(QRectF(x, y, tw, th), _col("glass.textbed"))
         p.setPen(QPen(_col("border.strong"), 1))
         p.drawRect(QRectF(x, y, tw, th))
         for i, t in enumerate(lines):
             p.setPen(_col("text") if i == 0 else _col("text.dim"))
-            p.drawText(QRectF(x + 7, y + 4 + i * fm.height(), tw, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, t)
+            p.drawText(QRectF(x + 7, y + 4 + i * fm.height(), tw, fm.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, t)
 
     # -- events -----------------------------------------------------------------------------------------------
     def eventFilter(self, obj, e) -> bool:
         if obj is not self.view:
             return False
         if self.mode != "edit":  # Object mode: only Tab (Edit mode) and Ctrl+Tab (the mode pie) are ours
-            if e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress) and e.key() == Qt.Key_Tab \
-                    and not e.modifiers() & (Qt.ShiftModifier | Qt.AltModifier):
+            if e.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and e.key() == Qt.Key.Key_Tab \
+                    and not e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.AltModifier):
                 e.accept()
-                if e.type() == QEvent.KeyPress:
-                    self.show_pie() if e.modifiers() & Qt.ControlModifier else self.set_mode("edit")
+                if e.type() == QEvent.Type.KeyPress:
+                    self.show_pie() if e.modifiers() & Qt.KeyboardModifier.ControlModifier else self.set_mode("edit")
                 return True
             return False
         t = e.type()
-        if t == QEvent.TabletPress:
+        if t == QEvent.Type.TabletPress:
             from PySide6.QtGui import QPointingDevice
 
             self.eraser = e.pointerType() == QPointingDevice.PointerType.Eraser
             return False
-        if t == QEvent.ShortcutOverride:
+        if t == QEvent.Type.ShortcutOverride:
             if self._handles_key(e):
                 e.accept()
                 return True
             return False
-        if t == QEvent.KeyPress:
+        if t == QEvent.Type.KeyPress:
             return self._key_press(e)
-        if t == QEvent.Wheel and self.modal is not None:
+        if t == QEvent.Type.Wheel and self.modal is not None:
             return self.modal_wheel(e)
-        if t == QEvent.Wheel and self.drag_tool == "paint" and e.modifiers() & Qt.ControlModifier:
+        if t == QEvent.Type.Wheel and self.drag_tool == "paint" and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._paint_r = float(min(200, max(4, self._paint_r * (1.1 if e.angleDelta().y() > 0 else 0.9))))
             self._repaint()
             return True
-        if t == QEvent.MouseButtonPress:
+        if t == QEvent.Type.MouseButtonPress:
             return self._mouse_press(e)
-        if t == QEvent.MouseMove:
+        if t == QEvent.Type.MouseMove:
             return self._mouse_move(e)
-        if t == QEvent.MouseButtonRelease:
+        if t == QEvent.Type.MouseButtonRelease:
             return self._mouse_release(e)
-        if t == QEvent.Resize and self.overlay is not None:
+        if t == QEvent.Type.Resize and self.overlay is not None:
             self.overlay.setGeometry(self.view.rect())
         return False
 
-    KEYS = {Qt.Key_G, Qt.Key_R, Qt.Key_S, Qt.Key_E, Qt.Key_I, Qt.Key_B, Qt.Key_A, Qt.Key_H, Qt.Key_L, Qt.Key_V,
-            Qt.Key_F, Qt.Key_X, Qt.Key_Delete, Qt.Key_W, Qt.Key_C, Qt.Key_Period, Qt.Key_Z, Qt.Key_Plus,
-            Qt.Key_Minus, Qt.Key_Equal, Qt.Key_Tab, *SELECT_KEYS}  # fmt: skip
+    KEYS = {Qt.Key.Key_G, Qt.Key.Key_R, Qt.Key.Key_S, Qt.Key.Key_E, Qt.Key.Key_I, Qt.Key.Key_B, Qt.Key.Key_A, Qt.Key.Key_H, Qt.Key.Key_L, Qt.Key.Key_V,
+            Qt.Key.Key_F, Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_W, Qt.Key.Key_C, Qt.Key.Key_Period, Qt.Key.Key_Z, Qt.Key.Key_Plus,
+            Qt.Key.Key_Minus, Qt.Key.Key_Equal, Qt.Key.Key_Tab, *SELECT_KEYS}  # fmt: skip
 
     def _handles_key(self, e) -> bool:
         if self.modal is not None:
             return True
         k, mods = e.key(), e.modifiers()
-        if k == Qt.Key_Tab:
-            return not (mods & Qt.ShiftModifier)
-        if k == Qt.Key_Z:
-            return mods == Qt.AltModifier  # Alt+Z X-ray; plain Z stays the shading pie
-        if k == Qt.Key_C and mods & Qt.ControlModifier:
+        if k == Qt.Key.Key_Tab:
+            return not (mods & Qt.KeyboardModifier.ShiftModifier)
+        if k == Qt.Key.Key_Z:
+            return mods == Qt.KeyboardModifier.AltModifier  # Alt+Z X-ray; plain Z stays the shading pie
+        if k == Qt.Key.Key_C and mods & Qt.KeyboardModifier.ControlModifier:
             return False
         if k not in self.KEYS:
             return False
         # only the combinations _key_press uses: every other one stays the window's (Ctrl+1 workspaces, Ctrl+S...)
-        ctrl, shift, alt = bool(mods & Qt.ControlModifier), bool(mods & Qt.ShiftModifier), bool(mods & Qt.AltModifier)
+        ctrl, shift, alt = bool(mods & Qt.KeyboardModifier.ControlModifier), bool(mods & Qt.KeyboardModifier.ShiftModifier), bool(mods & Qt.KeyboardModifier.AltModifier)
         if ctrl + shift + alt > 1:
             return False
         if ctrl:
-            return k in (Qt.Key_B, Qt.Key_R, Qt.Key_L, Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus)
+            return k in (Qt.Key.Key_B, Qt.Key.Key_R, Qt.Key.Key_L, Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus)
         if shift:
-            return k in (Qt.Key_S, Qt.Key_G, Qt.Key_H)
+            return k in (Qt.Key.Key_S, Qt.Key.Key_G, Qt.Key.Key_H)
         if alt:
-            return k in (Qt.Key_A, Qt.Key_H)
-        return k not in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus)
+            return k in (Qt.Key.Key_A, Qt.Key.Key_H)
+        return k not in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus)
 
     def _key_press(self, e) -> bool:
         if self.modal is not None:
             return self.modal_key(e)
-        if self._drag is not None and e.key() == Qt.Key_Escape:
+        if self._drag is not None and e.key() == Qt.Key.Key_Escape:
             self._drag = None
             self._repaint()
             return True
-        if self.drag_tool == "paint" and e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+        if self.drag_tool == "paint" and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.drag_tool = "box"
             self._repaint()
             self.win.notice("Paint select off", 1500)
@@ -1625,8 +1625,8 @@ class EditMode(QObject):
         if not self._handles_key(e):
             return False
         k, mods = e.key(), e.modifiers()
-        ctrl, shift, alt = bool(mods & Qt.ControlModifier), bool(mods & Qt.ShiftModifier), bool(mods & Qt.AltModifier)
-        if k == Qt.Key_Tab:
+        ctrl, shift, alt = bool(mods & Qt.KeyboardModifier.ControlModifier), bool(mods & Qt.KeyboardModifier.ShiftModifier), bool(mods & Qt.KeyboardModifier.AltModifier)
+        if k == Qt.Key.Key_Tab:
             if ctrl:
                 self.show_pie()
             else:
@@ -1635,67 +1635,67 @@ class EditMode(QObject):
         if k in SELECT_KEYS and not ctrl:
             self.set_select_mode(SELECT_KEYS[k])
             return True
-        if k == Qt.Key_G and shift:
+        if k == Qt.Key.Key_G and shift:
             self.similar_menu()
-        elif k == Qt.Key_G and not ctrl:
+        elif k == Qt.Key.Key_G and not ctrl:
             self.start("move")
-        elif k == Qt.Key_R and ctrl:
+        elif k == Qt.Key.Key_R and ctrl:
             self.start("loopcut")
-        elif k == Qt.Key_R:
+        elif k == Qt.Key.Key_R:
             self.start("rotate")
-        elif k == Qt.Key_S and shift:
+        elif k == Qt.Key.Key_S and shift:
             self.snap_pie()
-        elif k == Qt.Key_S:
+        elif k == Qt.Key.Key_S:
             self.start("scale")
-        elif k == Qt.Key_E:
+        elif k == Qt.Key.Key_E:
             self.start("extrude")
-        elif k == Qt.Key_I:
+        elif k == Qt.Key.Key_I:
             self.start("inset")
-        elif k == Qt.Key_B and ctrl:
+        elif k == Qt.Key.Key_B and ctrl:
             self.start("bevel")
-        elif k == Qt.Key_B:
+        elif k == Qt.Key.Key_B:
             self.drag_tool = "box"
             self.win.notice("Box select: drag", 1500)
-        elif k == Qt.Key_A and alt:
+        elif k == Qt.Key.Key_A and alt:
             self.select([])
-        elif k == Qt.Key_A:
+        elif k == Qt.Key.Key_A:
             self.run_select("all")
-        elif k == Qt.Key_H and alt:
+        elif k == Qt.Key.Key_H and alt:
             self.unhide()
-        elif k == Qt.Key_H:
+        elif k == Qt.Key.Key_H:
             self.hide_selected(unselected=shift)
-        elif k == Qt.Key_L and ctrl:
+        elif k == Qt.Key.Key_L and ctrl:
             self.run_select("linked")
-        elif k == Qt.Key_L:
+        elif k == Qt.Key.Key_L:
             pos = QPointF(self.view.mapFromGlobal(self.view.cursor().pos()))
             name = self.feature_at(pos)
             if name is not None:
                 self.select([name], "add")
                 self.run_select("linked")
-        elif k == Qt.Key_G and ctrl:
+        elif k == Qt.Key.Key_G and ctrl:
             return False
-        elif k == Qt.Key_V:
+        elif k == Qt.Key.Key_V:
             self.one_key("rip")
-        elif k == Qt.Key_F:
+        elif k == Qt.Key.Key_F:
             self.one_key("fill")
-        elif k in (Qt.Key_X, Qt.Key_Delete):
+        elif k in (Qt.Key.Key_X, Qt.Key.Key_Delete):
             self.one_key("delete")
-        elif k == Qt.Key_W:
+        elif k == Qt.Key.Key_W:
             self.drag_tool = DRAG_TOOLS[(DRAG_TOOLS.index(self.drag_tool) + 1) % len(DRAG_TOOLS)]
             self.win.notice(f"Drag selects with a {self.drag_tool}" + (" (Ctrl+wheel: size, Esc ends)"
                             if self.drag_tool == "paint" else ""), 2500)  # fmt: skip
             self._repaint()
-        elif k == Qt.Key_C:
+        elif k == Qt.Key.Key_C:
             self.drag_tool = "paint"
             self.win.notice("Paint select: drag over elements (Ctrl+wheel: size; Esc or Return ends)", 3000)
             self._repaint()
-        elif k == Qt.Key_Period:
+        elif k == Qt.Key.Key_Period:
             self.pivot_pie()
-        elif k == Qt.Key_Z and alt:
+        elif k == Qt.Key.Key_Z and alt:
             self.toggle_xray()
-        elif k in (Qt.Key_Plus, Qt.Key_Equal) and ctrl:
+        elif k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal) and ctrl:
             self.run_select("grow")
-        elif k == Qt.Key_Minus and ctrl:
+        elif k == Qt.Key.Key_Minus and ctrl:
             self.run_select("shrink")
         else:
             return False
@@ -1704,22 +1704,22 @@ class EditMode(QObject):
     def _mouse_press(self, e) -> bool:
         mods = e.modifiers()
         if self.modal is not None:
-            if e.button() == Qt.LeftButton:
+            if e.button() == Qt.MouseButton.LeftButton:
                 self.modal.cursor = e.position()
                 self.confirm()
-            elif e.button() == Qt.RightButton:
+            elif e.button() == Qt.MouseButton.RightButton:
                 if self.modal.kind == "loopcut" and self.modal.stage == 1:  # right-click keeps it centred
                     self.modal.slide = 0.0
                     self.confirm()
                 else:
                     self.cancel_modal()
             return True
-        if e.button() == Qt.RightButton and mods & Qt.ControlModifier:
+        if e.button() == Qt.MouseButton.RightButton and mods & Qt.KeyboardModifier.ControlModifier:
             self._drag = ("lasso", e.position(), [e.position()])
             return True
-        if e.button() != Qt.LeftButton:
+        if e.button() != Qt.MouseButton.LeftButton:
             return False
-        if mods & Qt.AltModifier and self.view.nav.get("alt_orbit"):
+        if mods & Qt.KeyboardModifier.AltModifier and self.view.nav.get("alt_orbit"):
             self._press = ("alt", e.position(), mods)  # a click selects a loop; a drag still orbits
             return False
         if self.view._handle_at(e.position()) is not None:
@@ -1727,7 +1727,7 @@ class EditMode(QObject):
         self.view.setFocus()
         if self.drag_tool == "paint":
             self._drag = ("paint", e.position(), [e.position()])
-            self.paint_select(e.position(), remove=bool(mods & Qt.ControlModifier) or self.eraser)
+            self.paint_select(e.position(), remove=bool(mods & Qt.KeyboardModifier.ControlModifier) or self.eraser)
             return True
         self._press = ("click", e.position(), mods)
         return True
@@ -1741,7 +1741,7 @@ class EditMode(QObject):
             kind, press, pts = self._drag
             if kind == "paint":
                 pts.append(pos)
-                self.paint_select(pos, remove=bool(e.modifiers() & Qt.ControlModifier) or self.eraser)
+                self.paint_select(pos, remove=bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier) or self.eraser)
             elif kind == "lasso":
                 pts.append(pos)
             else:

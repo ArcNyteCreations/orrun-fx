@@ -509,7 +509,8 @@ def a_window(r, w):
                 w.show_quick_start()
                 w.quick_start.close()
         elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
-            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover"])
+            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover", "walk",
+                          "tools"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -531,6 +532,10 @@ def a_window(r, w):
                         box.buttons[r.choice(list(box.buttons))].click()
                     else:
                         box.grip.moved.emit(QPoint(r.randint(-50, 2000), r.randint(-50, 1200)))
+            elif k == "walk":  # the bottom arm's ‹ › walk the scene (panels round)
+                r.choice([w.stage.prev_btn, w.stage.next_btn]).click()
+            elif k == "tools":  # the verb leg's foot shows or hides the verb's tools beside the verb
+                w.stage.tool_btn.click()
             elif k == "hover":  # the hover box follows the object under the mouse
                 w.viewport._hover_at(QPointF(r.uniform(0, w.viewport.width()), r.uniform(0, w.viewport.height())))
             else:
@@ -1192,6 +1197,51 @@ MENU_ACTIONS = (
 )
 
 
+def a_node_look(r, w):
+    """Node look (N1): zoom through far, mid and near, scrub a key setting on a near node, hold I for the info
+    card, press P for the preview, and lock the drawer level, as someone reading a network would."""
+    v = w.node_view
+    items = list(v.items_by_id.values())
+    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview", "lock"])
+    if op == "zoom":
+        v.resetTransform()
+        k = r.choice([0.5, 0.7, 1.0, 1.4, 2.0])
+        v.scale(k, k)
+        v._update_lod()
+    elif not items:
+        return
+    elif op in ("scrub", "type"):
+        v.resetTransform()
+        v.scale(1.5, 1.5)
+        v._update_lod()
+        it = r.choice(items)
+        it.setSelected(True)  # a selected near node shows its settings
+        v._fit_near()
+        if not it.lay.params:
+            return
+        name, _label, _row, fr = r.choice(it.lay.params)
+        v.centerOn(it.mapToScene(fr.center()))
+        at = v.mapFromScene(it.mapToScene(fr.center()))
+        if op == "scrub":
+            QTest.mousePress(v.viewport(), Qt.LeftButton, pos=at)
+            QTest.mouseMove(v.viewport(), at + QPoint(r.randint(-120, 120), 0))
+            QTest.mouseRelease(v.viewport(), Qt.LeftButton, pos=at + QPoint(r.randint(-120, 120), 0))
+        else:
+            QTest.mouseClick(v.viewport(), Qt.LeftButton, pos=at)
+            if v._typing is not None:
+                v._typing.setText(r.choice(["2", "-1e9", "abc", "0.5", ""]))
+                v._end_typing(commit=r.random() < 0.8)
+    elif op == "info":
+        it = r.choice(items)
+        v.show_info(it.node["id"])
+        v.viewport().repaint()
+        v.show_info(None)
+    elif op == "preview":
+        v.toggle_preview(r.choice(items).node["id"])
+    else:
+        v.set_lod_lock(r.choice(["far", None, None]))
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -1202,7 +1252,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_edit_mode, 4),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_edit_mode, 4),
 ]  # fmt: skip
 
 

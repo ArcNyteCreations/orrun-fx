@@ -13,11 +13,10 @@ from __future__ import annotations
 
 import math
 import time
-
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
+from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
@@ -141,10 +140,12 @@ class ViewportControls:
     """Display toggles and camera views shared by the software and GPU viewports."""
 
     TOOLS = ("select", "move", "add", "groom", "field")
-    # set by the viewport classes this is mixed into
-    scene: Any
-    snapshot: Any
-    update: Any
+
+    if TYPE_CHECKING:  # set by the window or the widget class this mixes into
+        scene: Any
+        snapshot: Any
+        camera: Any
+        update: Any
 
     def _init_controls(self) -> None:
         self.tool = "select"
@@ -1262,7 +1263,7 @@ class ViewportControls:
         if pts is None:
             return None
         x0, w, _ = self.views()[0]
-        return screen_rect(self.camera, pts, w, max(1, self.height()), x0)
+        return screen_rect(self.camera, pts, w, max(1, cast(QWidget, self).height()), x0)
 
     def frame_object(self, name: str) -> bool:
         """Frame one object (the edit box's Frame); False when it has no shape in this frame."""
@@ -1271,7 +1272,7 @@ class ViewportControls:
             return False
         if self.camera.frame(pts.min(0), pts.max(0)):
             self._framed()
-        self.update()
+        cast(QWidget, self).update()
         return True
 
     def _hover_at(self, pos) -> None:
@@ -1298,7 +1299,7 @@ class ViewportControls:
         if t is None:
             from PySide6.QtCore import QTimer
 
-            t = self._hover_timer = QTimer(self)
+            t = self._hover_timer = QTimer(cast(QObject, self))
             t.setSingleShot(True)
             t.timeout.connect(lambda: self._hover_at(self._hover_pos))
         if not t.isActive():
@@ -1311,7 +1312,7 @@ class ViewportControls:
         if self._hover_name is not None and self.on_hover is not None:
             self._hover_name = None
             self.on_hover(None)
-        super().leaveEvent(e)
+        cast(Any, super()).leaveEvent(e)  # the Qt widget class this mixes into
 
     def painted(self) -> None:
         if self.on_painted is not None:
@@ -1749,7 +1750,7 @@ class Viewport(ViewportControls, QWidget):
             elif selected:  # white over a dark keyline (Stage); Classic's keyline is clear (its orange alone)
                 p.setPen(QPen(sel_colour("sel.keyline"), 4.0))
                 p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
-                p.setBrush(Qt.NoBrush)
+                p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(sel_colour("sel.line"), 2.0))
             else:
                 p.setPen(QPen(QColor(0, 0, 0, 90), 1.0))

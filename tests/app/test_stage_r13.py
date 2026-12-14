@@ -79,20 +79,20 @@ def test_counts_in_drawer_captions_use_plain_grammar():
 
 
 def test_long_node_titles_stay_inside_the_header(app):
-    from PySide6.QtGui import QFont, QFontMetrics, QImage, QPainter
+    from PySide6.QtGui import QFontMetrics, QImage, QPainter
 
     from orrunfx.app.node_editor import FLAG_LETTER, FLAG_W, NODE_W, NodeItem
 
     long = "Attribute Promote From Points To Primitives And Back"
     it = NodeItem({"id": "n", "title": long, "pos": [0, 0], "inputs": [], "outputs": ["geometry"],
                    "flags": {"display": True}, "class": "geometry"})
-    f = QFont()
-    f.setBold(True)
-    fm = QFontMetrics(f)
-    r, title = it.title_layout(fm)
-    assert title.endswith("…") and r.right() <= NODE_W - 2 * FLAG_W
+    from orrunfx.render import node_look as L
+
+    r, title = it.title_layout()
+    fm = QFontMetrics(L.font(L.NODE_TOKENS, L.SIZES["title"], bold=True))
+    assert title.endswith("…") and r.right() <= min(f.left() for f in it.lay.flags.values())
     assert fm.horizontalAdvance(title) <= r.width() + 1
-    assert FLAG_W >= 14 and set(FLAG_LETTER.values()) == {"B", "T", "D"}
+    assert FLAG_W >= 14 and set(FLAG_LETTER.values()) == {"B", "T", "D"} and NODE_W >= 2 * FLAG_W
     img = QImage(200, int(it.h) + 4, QImage.Format_ARGB32)
     img.fill(0)
     p = QPainter(img)
@@ -210,8 +210,8 @@ def test_f6_cycles_areas_and_f10_opens_the_menus(stage, app):
     w = stage
     w.toggle_drawer("Find", True)
     app.processEvents()
-    assert w.cycle_area() == "Find"
-    assert w.stage.drawers["Find"].focused
+    assert w.cycle_area() == "Lens"  # Find is the Lens card's page
+    assert w.stage.drawers["Lens"].focused
     nxt = w.cycle_area()
     assert nxt in w.stage_open or nxt == "viewport"
     from orrunfx.app.keymap import KEYMAP

@@ -114,10 +114,20 @@ def distance(rgb1, rgb2) -> float:
     return float(np.linalg.norm(oklab(rgb1) - oklab(rgb2)))
 
 
+@lru_cache(maxsize=1)
+def _signals() -> tuple:
+    """The signal colours themselves: Stage Dark's cyan and amber. Light deepens the same hues only so they read on
+    pale glass; the stage under a view mode is the same in both, so both appearances keep away from these."""
+    from .theme import build_tokens
+
+    t = build_tokens("stage", appearance="dark")
+    return tuple(str(t[k]) for k in FORBIDDEN)
+
+
 def signal_distance(rgb, tokens: dict | None = None) -> float:
-    """How far a colour is from the nearest chrome signal (OKLab)."""
-    t = tokens or TOKENS
-    return min(distance(rgb, _hex_rgb(str(t[k]))) for k in FORBIDDEN)
+    """How far a colour is from the nearest chrome signal (OKLab). ``tokens`` is kept for callers; the signals
+    are always Stage's own (_signals)."""
+    return min(distance(rgb, _hex_rgb(h)) for h in _signals())
 
 
 def _turn(rgb, degrees: float, lighten: float = 0.0) -> np.ndarray:
@@ -158,7 +168,7 @@ def object_colour(kind: str, index: int, by: str = "object", tokens: dict | None
     """Color mode's flat colour for the ``index``-th object of a solver kind (rgb floats 0..1). Cached on the
     colours it is made from, as the search away from the signals is too slow to run per draw."""
     t = tokens or TOKENS
-    base = str(t.get(SOLVER_TOKEN.get(kind, "solver.anim"), "#b8c4d6"))
+    base = str(t.get(SOLVER_TOKEN.get(kind, "solver.anim"), t["solver.anim"]))
     return _object_colour(base, str(t["signal"]), str(t["latch.mark"]), 0 if by == "solver" else max(0, index))
 
 

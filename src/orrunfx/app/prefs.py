@@ -140,7 +140,7 @@ SETTINGS: tuple[Setting, ...] = (
     S("interface.error_seconds", "interface", "int", 12, 3, 120, 1, "s", group="messages"),
     # -- themes ------------------------------------------------------------------------------------------------
     S("theme.preset", "themes", "choice", "classic", choices=("classic", "stage", "high_contrast")),  # classic = the layout's own
-    S("theme.appearance", "themes", "choice", "dark", choices=("dark", "light", "system")),  # the stage only; glass stays dark
+    S("theme.appearance", "themes", "choice", "dark", choices=("dark", "light", "system")),  # Light: mid stage + pale blue glass
     S("theme.colours", "themes", "map", {}),  # token -> #rrggbb, over the preset
     # -- viewport ----------------------------------------------------------------------------------------------
     S("viewport.msaa", "viewport", "choice", 8, choices=(0, 2, 4, 8, 16), group="quality"),

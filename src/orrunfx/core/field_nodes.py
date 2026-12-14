@@ -58,7 +58,7 @@ def _need(ctx, inputs, name="field") -> FieldModel:
     return f
 
 
-def _shape(name, label, params, defaults, make, doc):
+def _shape(name, label, params, defaults, make, doc, summary=""):
     """Register a shape node: its own sizes plus a centre and rotation."""
     params = {**params, "center": _CENTER, "rotation": _ROT}
     defaults = {**defaults, "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)}
@@ -71,7 +71,7 @@ def _shape(name, label, params, defaults, make, doc):
         return _build(ctx, rn)
 
     cook.__doc__ = doc
-    node(name, label, "field", "field", outputs=[FIELD_OUT], params=params, defaults=defaults)(cook)
+    node(name, label, "field", "field", outputs=[FIELD_OUT], params=params, defaults=defaults, summary=summary)(cook)
 
 
 # -- shapes ---------------------------------------------------------------------------------------
@@ -80,16 +80,19 @@ _shape("field_box", "Field Box",
         "corner_radius": _len("Corner radius", "Rounds every edge and corner (0 keeps them sharp)", 0.0, (0.0, 0.2))},
        {"size": (1.0, 1.0, 1.0), "corner_radius": 0.0},
        lambda p: {"kind": "box", "size": [float(v) for v in p["size"]], "round": float(p["corner_radius"])},
-       "A box with exact sharp or rounded edges.")  # fmt: skip
+       "A box with exact sharp or rounded edges.",
+       summary="A {size} box[, edges rounded {corner_radius}]")  # fmt: skip
 _shape("field_sphere", "Field Sphere", {"radius": _len("Radius", "Radius of the ball")}, {"radius": 0.5},
-       lambda p: {"kind": "sphere", "radius": float(p["radius"])}, "A ball.")
+       lambda p: {"kind": "sphere", "radius": float(p["radius"])}, "A ball.",
+       summary="A ball of radius {radius}")
 _shape("field_cylinder", "Field Cylinder",
        {"radius": _len("Radius", "Radius of the round side"), "height": _len("Height", "Length along its axis (local Z)"),
         "edge_radius": _len("Edge radius", "Rounds the two rims (0 keeps them sharp)", 0.0, (0.0, 0.2))},
        {"radius": 0.25, "height": 1.0, "edge_radius": 0.0},
        lambda p: {"kind": "cylinder", "radius": float(p["radius"]), "height": float(p["height"]),
                   "round": float(p["edge_radius"])},
-       "A capped cylinder along local Z; rotate it to bore along another axis.")  # fmt: skip
+       "A capped cylinder along local Z; rotate it to bore along another axis.",
+       summary="A cylinder of radius {radius}, {height} long")  # fmt: skip
 _shape("field_cone", "Field Cone",
        {"bottom_radius": _len("Bottom radius", "Radius at the bottom (local -Z)", 0.0),
         "top_radius": _len("Top radius", "Radius at the top (0 for a point)", 0.0),
@@ -97,27 +100,31 @@ _shape("field_cone", "Field Cone",
        {"bottom_radius": 0.4, "top_radius": 0.1, "height": 1.0},
        lambda p: {"kind": "cone", "radius1": float(p["bottom_radius"]), "radius2": float(p["top_radius"]),
                   "height": float(p["height"])},
-       "A capped cone or frustum along local Z.")  # fmt: skip
+       "A capped cone or frustum along local Z.",
+       summary="A cone from radius {bottom_radius} to {top_radius}, {height} tall")  # fmt: skip
 _shape("field_torus", "Field Torus",
        {"major_radius": _len("Ring radius", "From the centre to the middle of the tube"),
         "minor_radius": _len("Tube radius", "Radius of the tube")},
        {"major_radius": 0.4, "minor_radius": 0.1},
        lambda p: {"kind": "torus", "major": float(p["major_radius"]), "minor": float(p["minor_radius"])},
-       "A ring in the local XY plane.")  # fmt: skip
+       "A ring in the local XY plane.",
+       summary="A ring of radius {major_radius}, tube {minor_radius}")  # fmt: skip
 _shape("field_capsule", "Field Capsule",
        {"length": _len("Length", "Between the centres of the two round ends (local Z)", 0.0),
         "radius": _len("Radius", "Radius of the body and ends")},
        {"length": 0.6, "radius": 0.15},
        lambda p: {"kind": "capsule", "a": [0.0, 0.0, -0.5 * float(p["length"])],
                   "b": [0.0, 0.0, 0.5 * float(p["length"])], "radius": float(p["radius"])},
-       "A rod with round ends along local Z.")  # fmt: skip
+       "A rod with round ends along local Z.",
+       summary="A rod {length} long with round ends, radius {radius}")  # fmt: skip
 _shape("field_half_space", "Field Half Space",
        {"offset": ParamSpec("Offset", "m", -10_000.0, 10_000.0, -2.0, 2.0, 0.01, 4,
                             help="Moves the cutting plane along its normal")},
        {"offset": 0.0},
        lambda p: {"kind": "halfspace", "normal": [0.0, 0.0, 1.0], "offset": float(p["offset"])},
        "Everything below a plane (local Z up). Use it to slice: intersect, or subtract it. It is endless, so "
-       "Field to Mesh needs set bounds if it is not cut by a bounded shape.")  # fmt: skip
+       "Field to Mesh needs set bounds if it is not cut by a bounded shape.",
+       summary="Everything below a plane[, moved {offset}]")  # fmt: skip
 
 
 # -- operations -----------------------------------------------------------------------------------
@@ -132,7 +139,8 @@ _RADIUS = _len("Radius", "Size of the fillet, chamfer or blend at the seam", 0.0
       params={"mode": ParamSpec("Mode", choices=("union", "subtract", "intersect"),
                                 help="union: join; subtract: cut every B out of A; intersect: keep the overlap"),
               "seam": _BLEND, "radius": _RADIUS},
-      defaults={"mode": "union", "seam": "sharp", "radius": 0.0})
+      defaults={"mode": "union", "seam": "sharp", "radius": 0.0},
+      summary="{mode} of the inputs, {seam} seam[ {radius}]")
 def _boolean(ctx, inputs, p):
     """Join, cut or overlap fields, with a sharp, filleted, chamfered or smooth seam. Each field in B is
     combined with the result in turn, so every cutter gets its own seam. A face cut by B belongs to B."""
@@ -152,7 +160,8 @@ def _boolean(ctx, inputs, p):
       inputs=[Socket("field", "field"), Socket("guide", "field")], outputs=[FIELD_OUT],
       params={"depth": _len("Depth", "How deep the channel cuts in", 1e-5, (0.0005, 0.05)),
               "width": _len("Half width", "Half the channel's width", 1e-5, (0.0005, 0.02))},
-      defaults={"depth": 0.005, "width": 0.002})
+      defaults={"depth": 0.005, "width": 0.002},
+      summary="Cuts grooves {depth} deep and {width} wide")
 def _groove(ctx, inputs, p):
     """Panel lines: cut a channel into the field wherever the guide's surface crosses it. A thin box, a
     plane (half space) or a ring as the guide gives a straight, flat or round panel line."""
@@ -161,44 +170,50 @@ def _groove(ctx, inputs, p):
                         "width": float(p["width"])}, [f, g])
 
 
-def _unary(name, label, params, defaults, make, doc):
+def _unary(name, label, params, defaults, make, doc, summary=""):
     def cook(ctx, inputs, p):
         f = _need(ctx, inputs)
         return _build(ctx, {**make(p), "child": f.root}, [f])
 
     cook.__doc__ = doc
-    node(name, label, "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT], params=params, defaults=defaults)(cook)
+    node(name, label, "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT], params=params, defaults=defaults,
+         summary=summary)(cook)
 
 
 _unary("field_shell", "Field Shell",
        {"thickness": _len("Thickness", "Wall thickness, centred on the surface", 1e-5, (0.0005, 0.05))},
        {"thickness": 0.01}, lambda p: {"kind": "shell", "thickness": float(p["thickness"])},
        "Hollows the solid into a wall of this thickness around its surface. Cut it open with a Field Boolean to "
-       "see inside.")  # fmt: skip
+       "see inside.",
+       summary="Hollows the shape to a {thickness} wall")  # fmt: skip
 _unary("field_offset", "Field Offset",
        {"amount": ParamSpec("Amount", "m", -10.0, 10.0, -0.05, 0.05, 0.001, 4,
                             help="Grows the solid (positive, rounding outer edges) or shrinks it (negative)")},
        {"amount": 0.005}, lambda p: {"kind": "offset", "amount": float(p["amount"])},
-       "Grows or shrinks the solid by a distance everywhere.")  # fmt: skip
+       "Grows or shrinks the solid by a distance everywhere.",
+       summary="Grows the surface by {amount}")  # fmt: skip
 _AXES = {"x": 0, "y": 1, "z": 2}
 _unary("field_mirror", "Field Mirror",
        {"axis": ParamSpec("Axis", choices=tuple(_AXES), help="Mirror across the plane through the origin square "
                                                              "to this axis: the positive side is copied to the negative")},
        {"axis": "x"}, lambda p: {"kind": "mirror", "axis": _AXES[p["axis"]]},
        "Makes the part symmetric: what is on the positive side of the axis appears mirrored on the negative "
-       "side.")  # fmt: skip
+       "side.",
+       summary="Mirrors the shape across {axis}")  # fmt: skip
 _unary("field_array", "Field Array",
        {"count": ParamSpec("Count", "", 1, 256, 1, 32, 1, 0, integer=True, help="How many copies"),
         "step": ParamSpec("Step", **_V, help="Offset from one copy to the next")},
        {"count": 4, "step": (0.3, 0.0, 0.0)},
        lambda p: {"kind": "array", "count": int(round(p["count"])), "step": [float(v) for v in p["step"]]},
-       "Copies in a row (vents, bolts, ribs). Copies may overlap; they join.")  # fmt: skip
+       "Copies in a row (vents, bolts, ribs). Copies may overlap; they join.",
+       summary="{count} copies, {step:pos} apart")  # fmt: skip
 _unary("field_radial", "Field Radial Array",
        {"count": ParamSpec("Count", "", 1, 256, 1, 32, 1, 0, integer=True, help="Copies around the circle"),
         "axis": ParamSpec("Axis", choices=tuple(_AXES), help="The axis they turn around (through the origin)")},
        {"count": 6, "axis": "z"},
        lambda p: {"kind": "radial", "count": int(round(p["count"])), "axis": _AXES[p["axis"]]},
-       "Copies around an axis (bolt circles, turbine blades, spokes).")  # fmt: skip
+       "Copies around an axis (bolt circles, turbine blades, spokes).",
+       summary="{count} copies around {axis}")  # fmt: skip
 _unary("field_displace", "Field Surface Pattern",
        {"pattern": ParamSpec("Pattern", choices=("knurl", "ripples", "bumps"), help="The relief pattern"),
         "amplitude": ParamSpec("Depth", "m", -0.1, 0.1, -0.005, 0.005, 0.0001, 5, help="How far the relief goes"),
@@ -206,14 +221,16 @@ _unary("field_displace", "Field Surface Pattern",
        {"pattern": "knurl", "amplitude": 0.0005, "scale": 0.004},
        lambda p: {"kind": "displace", "pattern": p["pattern"], "amplitude": float(p["amplitude"]),
                   "scale": float(p["scale"])},
-       "A relief on the surface: knurled grips, ripples, bumps.")  # fmt: skip
+       "A relief on the surface: knurled grips, ripples, bumps.",
+       summary="A {pattern} surface, {amplitude} deep")  # fmt: skip
 
 
 @node("field_transform", "Field Transform", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"translate": ParamSpec("Move", **_V), "rotate": _ROT,
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.1, 4.0, 0.01, 3, help="Uniform scale (fields keep exact "
                                                                                   "distances only with one scale)")},
-      defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": 1.0})  # fmt: skip
+      defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": 1.0},
+      summary="Moves by {translate:pos}, turns {rotate:pos}, scales {scale}×")  # fmt: skip
 def _transform(ctx, inputs, p):
     """Moves, turns and scales a whole field (scale first, then rotation, then move)."""
     f = _need(ctx, inputs)
@@ -265,7 +282,8 @@ def _curves(ctx, g: Geometry | None, closed_only=False) -> list[np.ndarray]:
               "corner_radius": _len("Corner radius", "Rounds the slab's edges (extrude only)", 0.0, (0.0, 0.05)),
               "center": _CENTER, "rotation": _ROT},
       defaults={"mode": "extrude", "plane": "XY", "depth": 0.1, "corner_radius": 0.0, "center": (0.0, 0.0, 0.0),
-                "rotation": (0.0, 0.0, 0.0)})  # fmt: skip
+                "rotation": (0.0, 0.0, 0.0)},
+      summary="Turns the outline into a solid ({mode}), {depth} deep")  # fmt: skip
 def _profile(ctx, inputs, p):
     """A solid from a drawn outline: the first line or face of the geometry wire, read in a plane, extruded into
     a slab or revolved like a lathe. Concave outlines work; the outline is closed for you."""
@@ -321,7 +339,8 @@ def outline_points(text: str) -> np.ndarray:
               "corner_radius": _len("Corner radius", "Rounds the slab's edges", 0.0, (0.0, 0.05)),
               "center": _CENTER, "rotation": _ROT},
       defaults={"shape": "box", "size": (0.1, 0.1, 0.02), "sides": 6, "points": "", "corner_radius": 0.0,
-                "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)})  # fmt: skip
+                "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)},
+      summary="A {shape} outline, {size}")  # fmt: skip
 def _outline(ctx, inputs, p):
     """A slab from an outline drawn on a plane (the draw-cut tool's shape, F4b): a box, circle, n-gon or any
     lasso, drawn in local X and Y and as thick as Z, centred on its plane. Cut, join or inset it with the
@@ -354,7 +373,8 @@ def _outline(ctx, inputs, p):
       params={"edits": ParamSpec("Bevels", text=True, max_len=2_000_000,
                                  help="The single-edge bevels as data (the Bevel Edge tool and field_bevel_edge "
                                       "write it): each rounds or chamfers one edge only")},
-      defaults={"edits": "[]"})
+      defaults={"edits": "[]"},
+      summary="Bevels the picked edges")
 def _edge_bevel(ctx, inputs, p):
     """Rounds or chamfers single edges of the field, each on its own, every other edge kept sharp (F4b). An edge
     between box faces or cylinder caps follows them when the shapes change."""
@@ -418,7 +438,8 @@ def _keyed_ops(text) -> bool:
                                     "changes (docs/FIELD_MODELING.md, Edit mode)"),
               "rollback": ParamSpec("Rollback", "", -1, 2000, -1, 50, 1, 0, integer=True,
                                     help="Apply only the ops before this one (-1: all of them)")},
-      defaults={"ops": "[]", "rollback": -1}, timed=lambda p: _keyed_ops(p.get("ops")))
+      defaults={"ops": "[]", "rollback": -1}, timed=lambda p: _keyed_ops(p.get("ops")),
+      summary="Hand edits on named features (bevels, extrudes, cuts), redone when the shape upstream changes")
 def _field_edit(ctx, inputs, p):
     """Hand edits from Edit mode (M1): an ordered list of ops on named features, re-applied on whatever comes
     in. An op whose feature is gone or no longer fits turns red with the reason; the rest keep working."""
@@ -436,7 +457,8 @@ def _field_edit(ctx, inputs, p):
 @node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
       params={"radius": _len("Radius", "Radius of the tube along each line", 1e-5, (0.0005, 0.1)),
               "closed": ParamSpec("Closed", toggle=True, help="Join each line's last point back to its first")},
-      defaults={"radius": 0.005, "closed": False})
+      defaults={"radius": 0.005, "closed": False},
+      summary="A tube of radius {radius} along the curve")
 def _curve(ctx, inputs, p):
     """A round tube along every line of the geometry wire: pipes, cables, rods, and panel lines (use it as the
     guide of a Field Groove, or subtract it for a rounded channel)."""
@@ -459,7 +481,8 @@ def _curve(ctx, inputs, p):
                                 help="Turns each copy about its own Z by a random angle up to this"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
                                 help="Same seed, same spins, on every machine")},
-      defaults={"scale": 1.0, "align": True, "spin": 0.0, "seed": 0})  # fmt: skip
+      defaults={"scale": 1.0, "align": True, "spin": 0.0, "seed": 0},
+      summary="A copy of the shape on each point[, {scale}× size]")  # fmt: skip
 def _copy_to_points(ctx, inputs, p):
     """A copy of the field on every point: greebles, rivets, bolt rows, vents. Reads pscale (size) and N
     (direction, with Align to normal) or rot (Euler degrees, x y z) from the points. Union the result with a
@@ -524,7 +547,8 @@ _shape("field_lattice", "Field Lattice",
        lambda p: {"kind": "lattice", "pattern": p["pattern"], "cell": float(p["cell"]),
                   "thickness": float(p["thickness"])},
        "An endless lattice. Intersect it with a part for infill (keep a Field Shell of the part for its skin), or "
-       "subtract it for a perforated look. Endless, so mesh it inside a part or with set bounds.")  # fmt: skip
+       "subtract it for a perforated look. Endless, so mesh it inside a part or with set bounds.",
+       summary="A {pattern} lattice, {cell} cells, {thickness} walls")  # fmt: skip
 
 
 # -- physical parts (F3) ----------------------------------------------------------------------------
@@ -548,7 +572,8 @@ def _material_choices() -> tuple[str, ...]:
               "grain": ParamSpec("Grain", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True,
                                  help="Wood: the direction the fibres run, in the part's own frame (it turns with the "
                                       "part); stone: across the bedding. 0 0 0 = along the part's longest side")},
-      defaults={"material": "steel", "form": "solid", "thickness": 0.002, "grain": (0.0, 0.0, 0.0)})  # fmt: skip
+      defaults={"material": "steel", "form": "solid", "thickness": 0.002, "grain": (0.0, 0.0, 0.0)},
+      summary="Made of {material}, {form}")  # fmt: skip
 def _material(ctx, inputs, p):
     """Makes the wired field one physical part: a real material (steel, oak, glass, ...), solid or shell, and the
     grain direction for wood. Every shape inside it carries the tag through booleans to its mesh faces
@@ -587,7 +612,8 @@ def _material(ctx, inputs, p):
                                     help="What rebar and cores are made of (rings, layers and ribs are the part's "
                                          "own material)")},
       defaults={"kind": "rings", "axis": (0.0, 0.0, 0.0), "spacing": 0.004, "size": 0.012, "wall": 0.03,
-                "origin": (0.0, 0.0, 0.0), "material": "steel"})  # fmt: skip
+                "origin": (0.0, 0.0, 0.0), "material": "steel"},
+      summary="Fills the inside with {kind} of {material}")  # fmt: skip
 def _inside(ctx, inputs, p):
     """What a part is like inside (FS5): wood growth rings, stone layers, a hollow hull with ribs, steel bars
     cast in concrete, a core in a cable. Breaks, cuts and melting show it on their new faces (rings and layers
@@ -613,7 +639,8 @@ _DAMAGE_MEMO: dict = {}  # (input field, edits, active set) -> damaged field: pl
       params={"edits": ParamSpec("Damage", text=True, max_len=16_000_000,
                                  help="The damage so far (JSON): bullet holes, cuts, dents and scorch marks, each "
                                       "from its frame on. The damage tools and simulations add to it")},
-      defaults={"edits": "[]"}, time_dependent=True)
+      defaults={"edits": "[]"}, time_dependent=True,
+      summary="Dents and cuts from the damage edits")
 def _damage(ctx, inputs, p):
     """Lasting damage on a part: bullet holes, gouges and blade or chisel cuts taken away, dents pushed in with
     a raised lip, scorch and soot marks (the ``scorch`` face attribute). Each edit appears from its frame on,
@@ -656,7 +683,8 @@ def _damage(ctx, inputs, p):
                                              "every drop up to this time on every frame, each with its birth time, "
                                              "so a Liquid From Points node can pour them into the fluid solver")},
       defaults={"heat": "[]", "cell": 0.002, "material": "", "start_temperature": 293.15, "liquid_until": 0.0},
-      time_dependent=True)  # fmt: skip
+      time_dependent=True,
+      summary="Melts where heat is applied, {cell} cells")  # fmt: skip
 def _melt(ctx, inputs, p):
     """Melting (FS2): heat takes material off the part through a thin band of correction tiles over the exact
     shape (memory follows the melted surface only), at the speed the heat can melt the part's material. The
@@ -699,7 +727,8 @@ def _melt(ctx, inputs, p):
               "material": ParamSpec("Material", text=True, max_len=64,
                                     help="What wears (a structural material name); empty = the part's own "
                                          "material from its Field Material node, else sandstone")},
-      defaults={"jets": "[]", "cell": 0.002, "material": ""}, time_dependent=True)  # fmt: skip
+      defaults={"jets": "[]", "cell": 0.002, "material": ""}, time_dependent=True,
+      summary="Wears away under the jets, {cell} cells")  # fmt: skip
 def _erode(ctx, inputs, p):
     """Erosion (FS2): a water jet wears the part where it hits, through the same thin band of tiles as melting,
     at a rate set by the jet's pressure and the material (sandstone wears, granite barely does); a moving
@@ -752,7 +781,8 @@ def _temp(label, default_help, soft=(250.0, 2000.0)):
               "max_radius": _len("Most seam", "Largest seam radius; 0 = half the thinner part's thickness", 0.0,
                                  (0.0, 0.05))},
       defaults={"temperature_a": 1500.0, "temperature_b": 1500.0, "start": 0.0, "material_a": "",
-                "material_b": "", "max_radius": 0.0}, time_dependent=True)  # fmt: skip
+                "material_b": "", "max_radius": 0.0}, time_dependent=True,
+      summary="Welds the two shapes at {temperature_a}")  # fmt: skip
 def _weld(ctx, inputs, p):
     """Two hot parts that touch fuse into one part (FS3): a round seam joins them, growing with time as far as
     the heat soaks from the contact into the metal (2 sqrt(diffusivity x time)), scaled by how close the
@@ -784,7 +814,8 @@ def _weld(ctx, inputs, p):
                                             "both when they match), so mass is kept"),
               "detail": ParamSpec("Volume detail", "", 24, 160, 32, 128, 1, 0, integer=True,
                                   help="Grid cells across used to measure the volume")},
-      defaults={"amount": 0.5, "keep_volume": True, "detail": 72})  # fmt: skip
+      defaults={"amount": 0.5, "keep_volume": True, "detail": 72},
+      summary="Blends one shape {amount} of the way into the other")  # fmt: skip
 def _morph(ctx, inputs, p):
     """Any two fields morph over time (FS3): the shape in between is (1 - amount) A + amount B, smooth all the
     way, moved out or in so its volume stays as A's and B's say (within 1%)."""
@@ -813,7 +844,8 @@ _ICE_MEMO: dict = {}
               "spread": _len("Water spread", "How far each bit of water (the water input) wets around where it "
                              "landed", 1e-4, (0.001, 0.05))},
       defaults={"surface_temperature": 253.15, "start": 0.0, "thickness": 0.0, "cell": 0.002, "spread": 0.004},
-      time_dependent=True)  # fmt: skip
+      time_dependent=True,
+      summary="Ice grows on a {surface_temperature} surface")  # fmt: skip
 def _ice(ctx, inputs, p):
     """Freezing water coats a cold part in ice (FS3) that follows its surface into every hollow: as thick as
     water at 0 C freezes on a part that cold in the time since it got wet (Stefan's solution), or less where
@@ -870,7 +902,8 @@ _GROW_MEMO: dict = {}
                            (0.0005, 0.02))},
       defaults={"growth": "[]", "air_temperature": 283.15, "humidity": 0.6, "surface_temperature": 0.0,
                 "corrosivity": "C3", "cell": 0.002},
-      time_dependent=True)  # fmt: skip
+      time_dependent=True,
+      summary="Growth at {humidity} humidity, {corrosivity} corrosion")  # fmt: skip
 def _grow(ctx, inputs, p):
     """Growth (FS6): rust, ice, frost, moss and crystals grow out of the part over the shot, each a layer of its
     own material (only steel and iron rust; ice grows where it is below freezing and spray or rain hits; frost
@@ -912,7 +945,8 @@ _HARD_MEMO: dict = {}
                                     help="What the liquid hardens into: its solid density sets the volume"),
               "cell": _len("Band cell", "Size of the solid's cells: the smallest detail it keeps", 1e-4,
                            (0.0005, 0.02))},
-      defaults={"points": "[]", "material": "aluminium", "cell": 0.002}, time_dependent=True)  # fmt: skip
+      defaults={"points": "[]", "material": "aluminium", "cell": 0.002}, time_dependent=True,
+      summary="{material} set solid from the liquid")  # fmt: skip
 def _harden(ctx, inputs, p):
     """Liquid that cooled and set becomes a solid part (FS3): poured metal that froze in the fluid solver (a
     fluid with Hardens as set) keeps the shape it set in, with its mass at the solid's density (metal shrinks
@@ -972,7 +1006,8 @@ def _harden(ctx, inputs, p):
                                        "closed)"),
               "bounds_min": ParamSpec("Min", **_V), "bounds_max": ParamSpec("Max", **_V)},
       defaults={"resolution": 128, "sharp": True, "faces": "triangles", "bounds": "auto",
-                "bounds_min": (-1.0, -1.0, -1.0), "bounds_max": (1.0, 1.0, 1.0)})  # fmt: skip
+                "bounds_min": (-1.0, -1.0, -1.0), "bounds_max": (1.0, 1.0, 1.0)},
+      summary="Meshes the shape at {resolution} cells across, {faces}")  # fmt: skip
 def _to_mesh(ctx, inputs, p):
     """Turns a field into a closed polygon mesh. Points get N (the exact normal); faces get shape (the name
     of the field node that made them) and shape_id. Group faces by shape with Group Create or Blast."""

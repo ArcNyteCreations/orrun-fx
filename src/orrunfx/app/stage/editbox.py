@@ -68,8 +68,8 @@ class ScrubField(QWidget):
         self.setAccessibleName(name)
         unit = f" {spec.unit}" if getattr(spec, "unit", "") else ""
         self.setToolTip(f"{name}{unit}. Drag to scrub (Shift fine), arrows step (Shift ×10), Return to type")
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setCursor(QCursor(Qt.SizeHorCursor))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(QCursor(Qt.CursorShape.SizeHorCursor))
         self.setFont(ui_font("size.sm", mono=True))
         self.setMinimumSize(48, MIN_TARGET)
         self._step_timer = QTimer(self)
@@ -117,14 +117,14 @@ class ScrubField(QWidget):
     # -- keyboard ----------------------------------------------------------------------------------------
     def keyPressEvent(self, e) -> None:
         k = e.key()
-        big = 10.0 if e.modifiers() & Qt.ShiftModifier else 1.0
-        if k in (Qt.Key_Up, Qt.Key_Right, Qt.Key_Down, Qt.Key_Left):
-            sign = 1.0 if k in (Qt.Key_Up, Qt.Key_Right) else -1.0
+        big = 10.0 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0
+        if k in (Qt.Key.Key_Up, Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_Left):
+            sign = 1.0 if k in (Qt.Key.Key_Up, Qt.Key.Key_Right) else -1.0
             if self._set(self.value + sign * float(self.spec.step) * big):
                 self._step_timer.start(self.STEP_IDLE_MS)
             e.accept()
             return
-        if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_F2):
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_F2):
             self.start_typing()
             e.accept()
             return
@@ -158,7 +158,7 @@ class ScrubField(QWidget):
         ed = QLineEdit(self)
         ed.setObjectName("scrubFieldEdit")
         ed.setFont(self.font())
-        ed.setAlignment(Qt.AlignCenter)
+        ed.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ed.setValidator(QDoubleValidator(ed))
         ed.setFrame(False)
         ed.setStyleSheet(f"background: {TOKENS['glass.textbed']}; color: {TOKENS['text.value']};")
@@ -170,7 +170,7 @@ class ScrubField(QWidget):
         ed.editingFinished.connect(self._typed)
         self._edit = ed
         ed.show()
-        ed.setFocus(Qt.OtherFocusReason)
+        ed.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _typed(self) -> None:
         ed, self._edit = self._edit, None
@@ -182,24 +182,24 @@ class ScrubField(QWidget):
             v = None
         ed.hide()
         ed.deleteLater()
-        self.setFocus(Qt.OtherFocusReason)
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
         if v is not None and self._set(v):
             self.committed.emit(self.value)
 
     def eventFilter(self, obj, e) -> bool:
-        if obj is self._edit and e.type() == QEvent.KeyPress and e.key() == Qt.Key_Escape:
+        if obj is self._edit and e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
             ed, self._edit = self._edit, None  # Esc: the old value stays
             ed.blockSignals(True)
             ed.hide()
             ed.deleteLater()
-            self.setFocus(Qt.OtherFocusReason)
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
             return True
         return False
 
     # -- mouse -------------------------------------------------------------------------------------------
     def mousePressEvent(self, e) -> None:
-        if e.button() == Qt.LeftButton:
-            self.setFocus(Qt.MouseFocusReason)
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
             self._press = (e.position().x(), self.value)
             self.dragging = False
             e.accept()
@@ -210,7 +210,7 @@ class ScrubField(QWidget):
         dx = e.position().x() - self._press[0]
         if self.dragging or abs(dx) > 3:
             self.dragging = True
-            fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
+            fine = 0.1 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0
             self._set(self._press[1] + round(dx / 4) * float(self.spec.step) * fine)
 
     def mouseReleaseEvent(self, e) -> None:
@@ -228,20 +228,20 @@ class ScrubField(QWidget):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.fillRect(r, colour(TOKENS["field.bed"]))
+        p.fillRect(r, colour(str(TOKENS["field.bed"])))
         f = self.fill()
         if f is not None and f > 0:  # neutral grey, focused or not (owner: cyan is live data only)
-            p.fillRect(QRectF(r.left(), r.top(), r.width() * f, r.height()), colour(TOKENS["field.fill"]))
-        p.setPen(QPen(colour(TOKENS["field.edge"]), 1))
+            p.fillRect(QRectF(r.left(), r.top(), r.width() * f, r.height()), colour(str(TOKENS["field.fill"])))
+        p.setPen(QPen(colour(str(TOKENS["field.edge"])), 1))
         p.drawRect(r)
         if self._edit is None:
-            p.setPen(colour(TOKENS["text.value"]))
+            p.setPen(colour(str(TOKENS["text.value"])))
             p.setFont(self.font())
-            p.drawText(r.adjusted(4, 0, -4, 0), Qt.AlignCenter, self.text())
+            p.drawText(r.adjusted(4, 0, -4, 0), Qt.AlignmentFlag.AlignCenter, self.text())
         if self.hasFocus() or (self._edit is not None):  # focus: amber inside white, as on every control
-            p.setPen(QPen(colour(TOKENS["focus.outline"]), 2))
+            p.setPen(QPen(colour(str(TOKENS["focus.outline"])), 2))
             p.drawRect(r.adjusted(1, 1, -1, -1))
-            p.setPen(QPen(colour(TOKENS["focus.ring"]), 2))
+            p.setPen(QPen(colour(str(TOKENS["focus.ring"])), 2))
             p.drawRect(r.adjusted(3, 3, -3, -3))
         p.end()
 
@@ -256,12 +256,12 @@ class Grip(QWidget):
         self.box = box
         self._grab: QPoint | None = None
         self.setObjectName("editBoxGrip")
-        self.setCursor(QCursor(Qt.SizeAllCursor))
+        self.setCursor(QCursor(Qt.CursorShape.SizeAllCursor))
         self.setToolTip("Drag to move the box")
         self.setFixedSize(20, MIN_TARGET)
 
     def mousePressEvent(self, e) -> None:
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.MouseButton.LeftButton:
             self._grab = e.globalPosition().toPoint() - self.box.pos()
             e.accept()
 
@@ -274,7 +274,7 @@ class Grip(QWidget):
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        c = colour(TOKENS["text.tertiary"])
+        c = colour(str(TOKENS["text.tertiary"]))
         for i in range(3):
             for j in range(2):
                 p.fillRect(QRectF(6 + j * 5, 10 + i * 5, 2, 2), c)
@@ -305,12 +305,12 @@ class EditBox(GlassFrame):
         lay = QVBoxLayout(self)
         rim = int(TOKENS["rim.width"]) + 3
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
-        lay.setSpacing(TOKENS["space.1"])
+        lay.setSpacing(int(TOKENS["space.1"]))
         self._lay = lay
         self.header = QWidget(self)
         hl = QHBoxLayout(self.header)
         hl.setContentsMargins(0, 0, 0, 0)
-        hl.setSpacing(TOKENS["space.1"])
+        hl.setSpacing(int(TOKENS["space.1"]))
         self.grip = Grip(self)
         self.grip.setParent(self.header)
         hl.addWidget(self.grip)
@@ -325,12 +325,12 @@ class EditBox(GlassFrame):
         self.body = QWidget(self)
         self.grid = QGridLayout(self.body)
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(TOKENS["space.1"])
-        self.grid.setVerticalSpacing(TOKENS["space.1"])
-        self.actions = QWidget(self)
-        self._actions_lay = QHBoxLayout(self.actions)
+        self.grid.setHorizontalSpacing(int(TOKENS["space.1"]))
+        self.grid.setVerticalSpacing(int(TOKENS["space.1"]))
+        self.action_row = QWidget(self)
+        self._actions_lay = QHBoxLayout(self.action_row)
         self._actions_lay.setContentsMargins(0, 0, 0, 0)
-        self._actions_lay.setSpacing(TOKENS["space.1"])
+        self._actions_lay.setSpacing(int(TOKENS["space.1"]))
         self.buttons: dict[str, StageButton] = {}
         for word, tip in self.ACTIONS:
             b = StageButton(word, tip)
@@ -371,9 +371,10 @@ class EditBox(GlassFrame):
     def _build(self, fields: list[FieldDef]) -> None:
         while self.grid.count():
             it = self.grid.takeAt(0)
-            if it.widget() is not None:
-                it.widget().hide()
-                it.widget().deleteLater()
+            w = it.widget() if it is not None else None
+            if w is not None:
+                w.hide()
+                w.deleteLater()
         self.fields = {}
         for row, f in enumerate(fields):
             unit = getattr(f.spec, "unit", "")
@@ -434,10 +435,10 @@ class EditBox(GlassFrame):
             for b in order:
                 self._actions_lay.addWidget(b)
             self._actions_lay.addStretch(1)
-        for w in (self.header, self.body, self.actions):
+        for w in (self.header, self.body, self.action_row):
             self._lay.removeWidget(w)
-        parts = [self.actions, self.header, self.body] if self.near == "top" else [self.header, self.body,
-                                                                                   self.actions]
+        parts = [self.action_row, self.header, self.body] if self.near == "top" else [self.header, self.body,
+                                                                                   self.action_row]
         for w in parts:
             self._lay.addWidget(w)
         self._lay.activate()
@@ -447,7 +448,7 @@ class EditBox(GlassFrame):
         """Where the leader meets the box, in the parent's coordinates: on the near edge, level with the main
         action (bible: the main action sits where the leader line meets the box)."""
         g = self.geometry()
-        m = QRectF(self.main.geometry()).translated(QPointF(self.actions.pos()))
+        m = QRectF(self.main.geometry()).translated(QPointF(self.action_row.pos()))
         c = m.center() + QPointF(g.topLeft())
         if self.near == "left":
             return QPointF(g.left(), c.y())
@@ -464,8 +465,8 @@ class HoverBox(GlassFrame):
     def __init__(self, parent: QWidget):
         super().__init__("chrome", parent)
         self.setObjectName("stageHoverBox")
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         lay = QVBoxLayout(self)
         rim = int(TOKENS["rim.width.small"]) + 3
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
@@ -512,6 +513,8 @@ class StageSelection(QObject):
         self.placement = None
         self._pending = False
         self.enabled = True
+        # marks only, no edit box (1366 x 768 while the Lens shows the same object: never both, panels round)
+        self.box_off = False
 
     # -- what is selected and hovered --------------------------------------------------------------------
     def set_selection(self, names: list[str], kind: str = "", fields: list[FieldDef] | None = None) -> None:
@@ -594,7 +597,7 @@ class StageSelection(QObject):
         target = target_rect(rects)
         free, blocked = self.free(), self.blocked()
         line = None
-        if self.names:
+        if self.names and not self.box_off:
             self.box.adjustSize()
             pl = self._place(target, free, blocked)
             for _ in range(3):  # the near side reorders the box's rows (and may change its height): settle it
@@ -644,7 +647,10 @@ def _stack_on_top(ws: list[QWidget]) -> None:
     the view under it, and the view's next frame places them again (a raise each time would never settle)."""
     if not ws:
         return
-    kids = [c for c in ws[0].parentWidget().children() if isinstance(c, QWidget) and c.isVisible()]
+    parent = ws[0].parentWidget()
+    if parent is None:
+        return
+    kids = [c for c in parent.children() if isinstance(c, QWidget) and c.isVisible()]
     if kids[-len(ws):] != ws:
         for w in ws:
             w.raise_()

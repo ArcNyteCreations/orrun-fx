@@ -31,9 +31,53 @@ from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. FR1, FR2 need n
 - Trilinear gradient normals are faceted (smooth object p99 5.3 deg); central difference of the field at half a cell
   is 1.2 deg. FR1 chooses the default by FLIP.
 
-## For FR1 (next thread)
-- Warp kernel version of `field.intersect` as a third primitive in `trace`/`transmittance` (render.py), reuse the S2
-  two-level BVH walk (`chunks_after`) for bricks under instances; upload the 9^3 apron as u8 or f16.
-- Test: Warp result == `field.intersect` on `bricks_u0.npz` (CPU device), FLIP vs a mesh render of the same field,
-  furnace on a field sphere. Also measure `wp.Volume` (NanoVDB, 8^3 leaves) on the 4090 against plain arrays.
+## FR1 done (field in the Warp tracer)
+- `orrunrender.field_gpu`: FieldTree rides inside SplatTree (`gbvh.fld`), so every `trace`/`transmittance`/
+  `peel_splats` sees it with no signature change. Hit kind 3, prim = instance; `hit_mat()` gives its material.
+  Instance TLAS -> per-store brick BVH (batches of 8, no nested BVH queries). Apron f16 in cells + 6 face-neighbour
+  rows per brick (1482 B/brick on device).
+- Normals: smooth (default) = central difference across brick faces, falling back (blended 6-12 deg) to the cell
+  gradient at edges. Smooth object glossy FLIP 0.0078 vs cell 0.0132 vs mesh view 0.0121.
+- **Sharp edges ARE visible** (hard object FLIP 0.029 vs mesh view 0.0008; 71% of it at edges): rounded edges
+  catch light, bore rim jagged, faint stripes on faces at an angle to the grid. Needs edge data in the store (U1).
+  Pictures: project files `orrun-fx/renderer/fr1/`.
+- Cache (real-time) mode: field has no entries until FR4; `cache_update_kernel` traces on through field hits like a
+  young entry. Emissive and subsurface field materials refused (FR6 for SSS).
+- Still to measure on the 4090: field rays/s, and `wp.Volume` (NanoVDB 8^3 leaves) vs plain arrays.
+
+## FR2 done (surface tiles on field hits)
+- `orrunrender.field_tiles`: channel specs, BC7 (mode 6 only, like the U1 encoder; others refused) / BC5 / BC4
+  decoders bit-exact to U1's `blocks.py` (golden `tests/data/bc_u1_golden.npz`), the CPU reference read (`read`),
+  and a stand-in bake (`surface_samples` + `bake`, the U1 least-squares method) so tests have exact values.
+- Channels by name (agreed with U1): `colour` (bc7, srgb), `roughmetal` (bc5: x roughness, y metal), `occlusion`
+  (bc4, optional), `normal` (bc5, facing frame: T = e_au made normal to n, B = n x T; z rebuilt per texel).
+- GPU (`field_gpu.field_shade`): hit carries brick row, in-brick cells and local normal (`Hit.fb/fp/fn`). Missing
+  tile -> nearest of 26 neighbours (packed-key binary search per store) -> the second facing's tile the same way ->
+  the material's value. U1's reader uses the same order then the coarser level (U1 measured second facing 7-9 dB
+  better than coarser level on SciFi Helmet; PR 354). The renderer uploads level 0 only. Atlases: colour RGBA8, the rest float16, plus
+  per-texel spectral coefficients when spectral.
+- Shading: colour replaces base colour, roughmetal the Principled roughness/metallic (`add_field` refuses roughmetal
+  tiles on a non-Principled material), normal tiles bend the shading normal (kept valid against the geometric one,
+  Cycles' ensure_valid_specular_reflection idea); new rays start on the geometric side. Occlusion is read but only
+  applied with `Renderer(field_ao=True)` (indirect only, glTF's meaning), off by default: a path tracer finds the
+  shape's own occlusion.
+- Measured (U0 objects, analytic material, stand-in bake r = 8 at texel = cell; `bench.field_materials seams`):
+  hard facing pick ties every blend+overlap combination within 0.1 dB, blending without an overlap bake loses up to
+  2.8 dB -> `SEAM = 1.0` (hard), no overlap asked of U1. Reading tiles in sRGB (as U1 fits them) beats linear-light
+  reads by 3.7 dB, so the spectral path blends per-texel spectra and adds the sRGB-vs-linear difference as three
+  uplifted primaries (its colour = the RGB read's).
+- Real-time cache mode reads the tiles in `surface_diffuse`; field cache entries still come in FR4.
+
+## Edge data (owner chose "edge data in each brick"; U1 layout at a02778e) -> FR3
+- `L0.edge_cell.u32` (sorted; brick * 512 + z*64 + y*8 + x) and `L0.edge_planes.u8` (10 B: count + convex/concave
+  flag, 3 octahedral planes with offsets in +-2 cells). Inside an edge cell the distance is max (convex) or min
+  (concave) of the planes instead of trilinear. FR3 (the U1 reader + golden file) reads it: the cell walk solves the
+  ray against the planes in edge cells (exact, linear per plane) and takes the active plane's normal, so edges are
+  sharp in hits and normals. U1 measured edge-cell error 0.085 -> 0.009 cell mean on the hard object.
+
+## For FR3 (next thread)
+- U1 golden store: `tests/data/unified/golden-bricks/` on the U1 branch (assembly, refs/00 hard at 48 cells with edge
+  cells, four tile channels, a subtract layer, 2 instances; `expected.npz` with points, distances, normals, reads).
+- Read stream/1 folders with numpy only (no `orrunfx` import); keep `field.from_arrays` as the in-memory form.
+- FR4 caches glue to brick facings: kind 3 in `cache_entry` returns -1 today.
 - Don't retry list (ROADMAP_FULL 2.1) applies to FR4 caches.
