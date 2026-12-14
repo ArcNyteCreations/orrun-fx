@@ -47,10 +47,19 @@ def _middle(p0: wp.vec3d, n0: wp.vec3d, p1: wp.vec3d, n1: wp.vec3d) -> wp.vec3d:
 
 
 @wp.kernel
-def _sweep(verts: wp.array(dtype=wp.int32), start: wp.array(dtype=wp.int32), nbr: wp.array(dtype=wp.int32),
-           w: wp.array(dtype=wp.float64), V: wp.array(dtype=wp.vec3d), N: wp.array(dtype=wp.vec3d),
-           Q: wp.array(dtype=wp.vec3d), S: wp.array(dtype=wp.float64), crease: wp.array(dtype=wp.int32),
-           corner: wp.array(dtype=wp.int32), O: wp.array(dtype=wp.vec3d)):
+def _sweep(
+    verts: wp.array(dtype=wp.int32),
+    start: wp.array(dtype=wp.int32),
+    nbr: wp.array(dtype=wp.int32),
+    w: wp.array(dtype=wp.float64),
+    V: wp.array(dtype=wp.vec3d),
+    N: wp.array(dtype=wp.vec3d),
+    Q: wp.array(dtype=wp.vec3d),
+    S: wp.array(dtype=wp.float64),
+    crease: wp.array(dtype=wp.int32),
+    corner: wp.array(dtype=wp.int32),
+    O: wp.array(dtype=wp.vec3d),
+):
     k = wp.tid()
     i = verts[k]
     v0 = V[i]
@@ -113,6 +122,10 @@ class Sweeper:
         s = wp.array(np.ascontiguousarray(S, np.float64), dtype=wp.float64, device=d)
         for _ in range(iters):
             for c in self.colours:
-                wp.launch(_sweep, dim=len(c), inputs=[c, self.start, self.nbr, self.w, self.V, self.N, q, s,
-                                                     self.crease, self.corner, o], device=d)
+                wp.launch(
+                    _sweep,
+                    dim=len(c),
+                    inputs=[c, self.start, self.nbr, self.w, self.V, self.N, q, s, self.crease, self.corner, o],
+                    device=d,
+                )
         return o.numpy().astype(np.float64)

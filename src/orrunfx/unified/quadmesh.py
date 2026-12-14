@@ -106,7 +106,7 @@ def _edges_of(Q: np.ndarray):
     start = np.r_[0, np.nonzero(np.diff(inv_s))[0] + 1]
     first[inv_s[start]] = face_s[start]
     nxt = start + 1
-    ok = (nxt < len(inv_s))
+    ok = nxt < len(inv_s)
     ok[ok] &= inv_s[nxt[ok]] == inv_s[start[ok]]
     second[inv_s[start[ok]]] = face_s[nxt[ok]]
     return E, inv.reshape(-1, 4), first, second
@@ -142,7 +142,7 @@ def _planes(st: B.BrickStore, gc: np.ndarray):
     pl = np.asarray(L.edge_planes)[j[hit]]
     cnt[hit] = pl[:, 0] & 3
     for k in range(B.EDGE_PLANES):
-        nrm[hit, k] = B.oct_decode(pl[:, 1 + 3 * k:3 + 3 * k])
+        nrm[hit, k] = B.oct_decode(pl[:, 1 + 3 * k : 3 + 3 * k])
     return cnt, nrm
 
 
@@ -364,17 +364,10 @@ def _orient_compat(q0, n0, q1, n1):
     return b * s[:, None]
 
 
-def _orient_sweep(lv: Level, g: _Graph, Q: np.ndarray, curv: float = 0.0) -> None:
+def _orient_sweep(lv: Level, g: _Graph, Q: np.ndarray) -> None:
     for c, src, dst, w in g.sets:
         sug = _orient_compat(Q[src], lv.N[src], Q[dst], lv.N[dst]) * w[:, None]
         acc = _bincount3(src, sug, g.n)[c]
-        if curv and lv.Kdir is not None:
-            k = lv.Kdir[c]
-            kk = np.where((np.abs(_dot(Q[c], k)) >= np.abs(_dot(Q[c], np.cross(lv.N[c], k))))[:, None], k,
-                          np.cross(lv.N[c], k))
-            kk *= np.sign(_dot(Q[c], kk) + 1e-30)[:, None]
-            tot = np.bincount(src, w, g.n)[c]
-            acc += kk * (curv * tot * lv.Kw[c])[:, None]
         q = _unit(_tangent(acc, lv.N[c]))
         bad = np.linalg.norm(acc, axis=1) < 1e-20
         q[bad] = Q[c][bad]
@@ -425,8 +418,9 @@ def _round4(o, q, t, p, s):
 
 def _pos_sweep(lv: Level, g: _Graph, Q: np.ndarray, O: np.ndarray, S: np.ndarray) -> None:
     for c, src, dst, w in g.sets:
-        b0, b1, _, _, _ = _pos_compat(lv.V[src], lv.N[src], Q[src], O[src], lv.V[dst], lv.N[dst], Q[dst], O[dst],
-                                      S[src], S[dst])
+        b0, b1, _, _, _ = _pos_compat(
+            lv.V[src], lv.N[src], Q[src], O[src], lv.V[dst], lv.N[dst], Q[dst], O[dst], S[src], S[dst]
+        )
         sug = (b1 - (b0 - O[src])) * w[:, None]
         tot = np.bincount(src, w, g.n)[c]
         o = _bincount3(src, sug, g.n)[c] / np.maximum(tot, 1e-30)[:, None]
@@ -521,8 +515,10 @@ def orient_global(lv: Level, curv: float = 0.1) -> np.ndarray:
     rows = np.concatenate([i, j, i, j])
     cols = np.concatenate([i, j, j, i])
     vals = np.concatenate([w, w, -w * c, -w * np.conj(c)]).astype(np.complex128)
+
     def angle(v, sel=slice(None)):
         return np.arctan2(_dot(v, e2[sel]), _dot(v, e1[sel]))
+
     tgt = np.zeros(n, np.complex128)
     lam = np.zeros(n)
     if curv and lv.Kdir is not None:
@@ -543,9 +539,13 @@ def orient_global(lv: Level, curv: float = 0.1) -> np.ndarray:
     if len(free):
         Aff = A[free][:, free]
         rhs = b[free] - A[free][:, np.nonzero(fixed)[0]] @ u[fixed]
-        Aff = Aff + coo_matrix((np.full(len(free), 1e-9 * max(float(w.mean()), 1e-30)), (np.arange(len(free)),
-                                                                                         np.arange(len(free)))),
-                               shape=Aff.shape).tocsr()
+        Aff = (
+            Aff
+            + coo_matrix(
+                (np.full(len(free), 1e-9 * max(float(w.mean()), 1e-30)), (np.arange(len(free)), np.arange(len(free)))),
+                shape=Aff.shape,
+            ).tocsr()
+        )
         u[free] = spsolve(Aff.tocsc(), rhs)
     th = np.angle(u) / 4
     return _unit(e1 * np.cos(th)[:, None] + e2 * np.sin(th)[:, None])
@@ -586,7 +586,7 @@ def scale_field(lv: Level, Q: np.ndarray, clamp: float = 0.8) -> np.ndarray:
     gx = (a22 * b1 - a12 * b2) / np.where(np.abs(det) > 1e-30, det, 1e-30)
     gy = (a11 * b2 - a12 * b1) / np.where(np.abs(det) > 1e-30, det, 1e-30)
     # target change of phi along each edge: (J grad theta) . d, from both ends
-    G = (-gy[i] * dx + gx[i] * dy)
+    G = -gy[i] * dx + gx[i] * dy
     # (j's estimate along the same edge, in j's frame)
     dxj, dyj = _dot(d, e1[j]), _dot(d, e2[j])
     G = 0.5 * (G + (-gy[j] * dxj + gx[j] * dyj))
@@ -610,28 +610,25 @@ def _prolong(fine: Level, coarse: Level, X: np.ndarray) -> np.ndarray:
     return X[coarse.members[first]]
 
 
-def solve(levels: list[Level], edge: float, model=None, iters: int = 30, seed: int = 0, curv: float = 0.1,
-          conformal: float = 1.0, kernel: str = "warp"):
+def solve(
+    levels: list[Level],
+    edge: float,
+    model=None,
+    iters: int = 30,
+    seed: int = 0,
+    curv: float = 0.1,
+    conformal: float = 1.0,
+    kernel: str = "warp",
+):
     """Cross field Q, position field O and the quad size S per vertex on the finest level."""
     rng = np.random.default_rng(seed)
     graphs = [_Graph(lv, seed) for lv in levels]
     _curvature(levels[0], model)
     first0 = np.full(len(levels[0].V), -1, np.int64)
     first0[levels[0].members[::-1]] = np.arange(len(levels[0].members))[::-1]
-    f = levels[0]
-    for c in levels[1:]:  # coarse levels: the finest directions averaged in, weighted by their confidence
-        par = c.members[first0]
-        ref = np.zeros((len(c.V), 3))
-        ref[par[::-1]] = f.Kdir[::-1]
-        w = f.Kw * f.area
-        al = _orient_compat(ref[par], c.N[par], f.Kdir, f.N) * w[:, None]
-        acc = _bincount3(par, al, len(c.V))
-        c.Kdir = _unit(_tangent(acc, c.N))
-        c.Kw = np.linalg.norm(acc, axis=1) / np.maximum(np.bincount(par, f.area, len(c.V)), 1e-30)
-        c.Kw[c.crease] = 0
     Q = orient_global(levels[0], curv)
     for _ in range(max(iters // 6, 2)):  # a few extrinsic sweeps polish it across creases
-        _orient_sweep(levels[0], graphs[0], Q, 0.0)
+        _orient_sweep(levels[0], graphs[0], Q)
     # positions run coarse to fine too: each level's orientation is the finest field averaged into it
     Qs = [Q]
     for c in levels[1:]:
@@ -650,8 +647,12 @@ def solve(levels: list[Level], edge: float, model=None, iters: int = 30, seed: i
     Ss = [S0]
     for c in levels[1:]:
         par = c.members[first0]
-        Ss.append(np.exp(np.bincount(par, f0.area * np.log(S0), len(c.V))
-                         / np.maximum(np.bincount(par, f0.area, len(c.V)), 1e-30)))
+        Ss.append(
+            np.exp(
+                np.bincount(par, f0.area * np.log(S0), len(c.V))
+                / np.maximum(np.bincount(par, f0.area, len(c.V)), 1e-30)
+            )
+        )
     top = levels[-1]
     O = top.V + _tangent(rng.normal(size=top.V.shape), top.N) * (0.5 * edge)
     _pin_pos(top, Qs[-1], O, np.arange(len(top.V)), Ss[-1])
@@ -847,7 +848,7 @@ def cleanup(P: np.ndarray, faces: list, crease_cos: float = np.cos(np.radians(CR
     for _ in range(4):  # doublets: a vertex with two edges sits between the same two faces
         ef = _edge_faces(faces)
         nb: dict = {}
-        for (u, v) in ef:
+        for u, v in ef:
             nb.setdefault(u, set()).add(v)
             nb.setdefault(v, set()).add(u)
         done = False
@@ -1041,8 +1042,15 @@ def pair_triangles(P: np.ndarray, faces: list, sharp: set, reach: int = 12) -> l
     return fs.alive()
 
 
-def collapse_bad(P: np.ndarray, faces: list, grad: np.ndarray, pin: np.ndarray, min_angle: float = 12.0,
-                 rounds: int = 3, hard: np.ndarray | None = None) -> tuple[np.ndarray, list]:
+def collapse_bad(
+    P: np.ndarray,
+    faces: list,
+    grad: np.ndarray,
+    pin: np.ndarray,
+    min_angle: float = 12.0,
+    rounds: int = 3,
+    hard: np.ndarray | None = None,
+) -> tuple[np.ndarray, list]:
     """Faces that face backwards, or have a corner sharper than ``min_angle`` degrees, lose their shortest edge
     (its two vertices merge; a pinned vertex stays where it is, two pinned ones merge only if neither is
     ``hard``, e.g. two crease vertices but not two corners). ``grad``: the surface gradient per vertex."""
@@ -1139,8 +1147,17 @@ def _neighbours(faces: list, n: int):
     return e
 
 
-def fit(P: np.ndarray, faces: list, crease: np.ndarray, corner: np.ndarray, cr: _Creases, fn, edge: float,
-        iters: int = 10, snap_tol: float = 0.5) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def fit(
+    P: np.ndarray,
+    faces: list,
+    crease: np.ndarray,
+    corner: np.ndarray,
+    cr: _Creases,
+    fn,
+    edge: float,
+    iters: int = 10,
+    snap_tol: float = 0.5,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Vertices relaxed (tangential umbrella) and put back on the surface; crease vertices slide on the
     creases and corners stay on the corners. Returns (P, on crease, corner)."""
     P = _project(fn, P.copy())
@@ -1337,13 +1354,25 @@ def _compact(P: np.ndarray, polys: list, *flags):
 def _as_array(faces: list) -> np.ndarray:
     F = np.full((len(faces), 4), -1, np.int64)
     for i, f in enumerate(faces):
-        F[i, :len(f)] = f
+        F[i, : len(f)] = f
     return F
 
 
-def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: float | None = None,
-           crease_angle: float = CREASE_ANGLE, iters: int = 30, seed: int = 0, uv: bool = True,
-           conformal: float = 1.0, kernel: str = "warp", subdivide: bool | str = "auto", log=None) -> QuadMesh:
+def remesh(
+    store: B.BrickStore,
+    model=None,
+    *,
+    faces: int | None = None,
+    edge: float | None = None,
+    crease_angle: float = CREASE_ANGLE,
+    iters: int = 30,
+    seed: int = 0,
+    uv: bool = True,
+    conformal: float = 1.0,
+    kernel: str = "warp",
+    subdivide: bool | str = "auto",
+    log=None,
+) -> QuadMesh:
     """Clean quads for ``store`` (with ``model``, the exact field it was made from, when there is one): about
     ``faces`` quads, or quads of edge length ``edge``. With ``subdivide`` the layout is made at twice the edge
     and split once (each face into quads around a centre point), which leaves all quads and three in four
@@ -1414,15 +1443,22 @@ def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: f
     return qm
 
 
-
-
 # -- the gate's measurements ----------------------------------------------------------------------------------------
-GATE = {"quads": 0.95, "valence4": 0.90, "sharp_on_edges": 0.98, "distance_p95": 0.002, "angles_ok": 0.95,
-        "flipped": 0, "degenerate": 0, "uv_stretch_ok": 0.95}
+GATE = {
+    "quads": 0.95,
+    "valence4": 0.90,
+    "sharp_on_edges": 0.98,
+    "distance_p95": 0.002,
+    "angles_ok": 0.95,
+    "flipped": 0,
+    "degenerate": 0,
+    "uv_stretch_ok": 0.95,
+}
 
 
-def quality(qm: QuadMesh, model=None, store: B.BrickStore | None = None, crease_angle: float = CREASE_ANGLE,
-            samples: int = 4) -> dict:
+def quality(
+    qm: QuadMesh, model=None, store: B.BrickStore | None = None, crease_angle: float = CREASE_ANGLE, samples: int = 4
+) -> dict:
     """The F6 gate's numbers for a result: quad and valence-4 shares, how much of the true sharp-edge length
     lies on mesh edges, distance to the true surface (95th percentile, as a share of the part's largest side),
     corner angles in 60-120 degrees, flipped and degenerate faces, UV stretch within 10%."""
@@ -1446,8 +1482,9 @@ def quality(qm: QuadMesh, model=None, store: B.BrickStore | None = None, crease_
     # flipped (facing against the field's gradient) and degenerate (a corner under 5 degrees or no area)
     c = np.stack([V[np.where(F[:, k] >= 0, F[:, k], F[:, 0])] for k in range(4)], 1)
     ctr = np.where(tri[:, None], c[:, :3].mean(1), c.mean(1))
-    fnrm = np.where(tri[:, None], np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]),
-                    np.cross(c[:, 2] - c[:, 0], c[:, 3] - c[:, 1]))
+    fnrm = np.where(
+        tri[:, None], np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]), np.cross(c[:, 2] - c[:, 0], c[:, 3] - c[:, 1])
+    )
     g = np.asarray(fn.gradient(ctr), np.float64) if fn is not None else qm.N[F[:, 0]]
     out["flipped"] = int(np.sum(_dot(fnrm, g) <= 0))
     small = np.zeros(len(F), bool)
@@ -1469,10 +1506,14 @@ def quality(qm: QuadMesh, model=None, store: B.BrickStore | None = None, crease_
     q = c[~tri]
     pts = [V]
     if len(q):
-        pts.append(((1 - uu)[None, :, None] * (1 - vv)[None, :, None] * q[:, None, 0]
-                    + uu[None, :, None] * (1 - vv)[None, :, None] * q[:, None, 1]
-                    + uu[None, :, None] * vv[None, :, None] * q[:, None, 2]
-                    + (1 - uu)[None, :, None] * vv[None, :, None] * q[:, None, 3]).reshape(-1, 3))
+        pts.append(
+            (
+                (1 - uu)[None, :, None] * (1 - vv)[None, :, None] * q[:, None, 0]
+                + uu[None, :, None] * (1 - vv)[None, :, None] * q[:, None, 1]
+                + uu[None, :, None] * vv[None, :, None] * q[:, None, 2]
+                + (1 - uu)[None, :, None] * vv[None, :, None] * q[:, None, 3]
+            ).reshape(-1, 3)
+        )
     if tri.any():
         pts.append(c[tri, :3].mean(1))
     pts = np.concatenate(pts)
@@ -1511,8 +1552,11 @@ def quality(qm: QuadMesh, model=None, store: B.BrickStore | None = None, crease_
         out["sharp_length"] = float(L.sum())
     if qm.uv is not None:
         out.update(uv_stretch(qm))
-    out["pass"] = {k: (out[k] <= v if k in ("distance_p95", "flipped", "degenerate") else out[k] >= v)
-                   for k, v in GATE.items() if k in out}
+    out["pass"] = {
+        k: (out[k] <= v if k in ("distance_p95", "flipped", "degenerate") else out[k] >= v)
+        for k, v in GATE.items()
+        if k in out
+    }
     return out
 
 
@@ -1565,7 +1609,7 @@ def _lscm(V: np.ndarray, T: np.ndarray, nv: int) -> np.ndarray:
     W = np.stack([(x2 - x1) + 1j * (0 - y2), (0 - x2) + 1j * (y2 - 0), x1 + 1j * 0], 1) * s[:, None]
     # complex row r: sum_k W_k (u_k + i v_k) -> real rows [Re, Im]
     m = len(T)
-    rows_re, rows_im, cols, vre, vim = [], [], [], [], []
+    rows_re, cols, vre, vim = [], [], [], []
     for k in range(3):
         rows_re.append(np.arange(m))
         cols.append(T[:, k])
@@ -1575,9 +1619,13 @@ def _lscm(V: np.ndarray, T: np.ndarray, nv: int) -> np.ndarray:
     c = np.concatenate(cols)
     wr, wi = np.concatenate(vre), np.concatenate(vim)
     # unknowns [u (nv), v (nv)]; Re = wr u - wi v ; Im = wi u + wr v
-    A = coo_matrix((np.concatenate([wr, -wi, wi, wr]),
-                    (np.concatenate([r, r, r + m, r + m]), np.concatenate([c, c + nv, c, c + nv]))),
-                   shape=(2 * m, 2 * nv)).tocsr()
+    A = coo_matrix(
+        (
+            np.concatenate([wr, -wi, wi, wr]),
+            (np.concatenate([r, r, r + m, r + m]), np.concatenate([c, c + nv, c, c + nv])),
+        ),
+        shape=(2 * m, 2 * nv),
+    ).tocsr()
     # pin two far-apart vertices
     P = V[:nv]
     a = int(np.argmax(np.linalg.norm(P - P.mean(0), axis=1)))
@@ -1700,12 +1748,9 @@ def _disk(F: np.ndarray, faces: np.ndarray) -> bool:
     bnd = [e for e, c in es.items() if c == 1]
     if not bnd:
         return False
-    adj: dict = {}
-    for u, v in bnd:
-        adj.setdefault(u, []).append(v)
-        adj.setdefault(v, []).append(u)
-    return int(_components(max(adj) + 1, np.asarray(bnd))[np.asarray(list(adj))].tolist().count(0) >= 0) and \
-        len(set(_components(max(adj) + 1, np.asarray(bnd))[np.asarray(list(adj))].tolist())) == 1
+    E = np.asarray(bnd)
+    on = np.unique(E)
+    return len(np.unique(_components(int(on.max()) + 1, E)[on])) == 1
 
 
 def _split_chart(V: np.ndarray, F: np.ndarray, faces: np.ndarray, adj: np.ndarray, normals: np.ndarray) -> list:
@@ -1844,27 +1889,56 @@ def gate_parts() -> dict:
 
     def hull():
         body = b("hull", {"kind": "box", "size": [1.0, 0.6, 0.4], "round": 0.08})
-        b1 = b("bore", {"kind": "cylinder", "radius": 0.09, "height": 1.0, "round": 0.0,
-                        "transform": {"translate": [-0.25, 0, 0]}})
-        b2 = b("bore2", {"kind": "cylinder", "radius": 0.06, "height": 1.0, "round": 0.0,
-                         "transform": {"translate": [0.25, 0.1, 0]}})
-        return b("part", {"kind": "subtract", "children": ["hull", "bore", "bore2"], "blend": "round", "radius": 0.02},
-                 [body, b1, b2])
+        b1 = b(
+            "bore",
+            {
+                "kind": "cylinder",
+                "radius": 0.09,
+                "height": 1.0,
+                "round": 0.0,
+                "transform": {"translate": [-0.25, 0, 0]},
+            },
+        )
+        b2 = b(
+            "bore2",
+            {
+                "kind": "cylinder",
+                "radius": 0.06,
+                "height": 1.0,
+                "round": 0.0,
+                "transform": {"translate": [0.25, 0.1, 0]},
+            },
+        )
+        return b(
+            "part",
+            {"kind": "subtract", "children": ["hull", "bore", "bore2"], "blend": "round", "radius": 0.02},
+            [body, b1, b2],
+        )
 
     def bracket():
-        base = b("base", {"kind": "box", "size": [0.8, 0.5, 0.12], "round": 0.0, "transform": {"translate": [0, 0, -0.19]}})
-        up = b("upright", {"kind": "box", "size": [0.12, 0.5, 0.5], "round": 0.0, "transform": {"translate": [-0.3, 0, 0]}})
+        base = b(
+            "base", {"kind": "box", "size": [0.8, 0.5, 0.12], "round": 0.0, "transform": {"translate": [0, 0, -0.19]}}
+        )
+        up = b(
+            "upright", {"kind": "box", "size": [0.12, 0.5, 0.5], "round": 0.0, "transform": {"translate": [-0.3, 0, 0]}}
+        )
         el = b("l", {"kind": "union", "children": ["base", "upright"], "blend": "chamfer", "radius": 0.05}, [base, up])
-        hole = b("hole", {"kind": "cylinder", "radius": 0.06, "height": 1.0, "round": 0.0,
-                          "transform": {"translate": [0.15, 0, 0]}})
-        return b("part", {"kind": "subtract", "children": ["l", "hole"], "blend": "chamfer", "radius": 0.02}, [el, hole])
+        hole = b(
+            "hole",
+            {"kind": "cylinder", "radius": 0.06, "height": 1.0, "round": 0.0, "transform": {"translate": [0.15, 0, 0]}},
+        )
+        return b(
+            "part", {"kind": "subtract", "children": ["l", "hole"], "blend": "chamfer", "radius": 0.02}, [el, hole]
+        )
 
     def hatch():
         body = b("hatch", {"kind": "box", "size": [0.8, 0.8, 0.16], "round": 0.04})
         g1 = b("line1", {"kind": "box", "size": [0.01, 2, 2], "round": 0.0, "transform": {"translate": [0.15, 0, 0]}})
         g2 = b("line2", {"kind": "box", "size": [2, 0.01, 2], "round": 0.0, "transform": {"translate": [0, -0.2, 0]}})
         lines = b("lines", {"kind": "union", "children": ["line1", "line2"], "blend": "sharp"}, [g1, g2])
-        return b("part", {"kind": "groove", "children": ["hatch", "lines"], "depth": 0.02, "width": 0.012}, [body, lines])
+        return b(
+            "part", {"kind": "groove", "children": ["hatch", "lines"], "depth": 0.02, "width": 0.012}, [body, lines]
+        )
 
     def knob():
         half = [[0.35, -0.15], [0.35, -0.05], [0.25, 0.0], [0.2, 0.15]]
@@ -1887,20 +1961,33 @@ def measure(part: str = "bracket", resolution: int = 400, faces: int = 5000, log
     qm = remesh(st, model, faces=faces)
     t_mesh = time.perf_counter() - t
     q = quality(qm, model, st)
-    q.update(part=part, resolution=resolution, target_faces=faces, store_seconds=t_store, remesh_seconds=t_mesh,
-             steps=qm.stats["seconds"], peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+    q.update(
+        part=part,
+        resolution=resolution,
+        target_faces=faces,
+        store_seconds=t_store,
+        remesh_seconds=t_mesh,
+        steps=qm.stats["seconds"],
+        peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+    )
     if log:
-        log(f"{part}: {q['faces']} faces, quads {q['quads']:.3f}, valence 4 {q['valence4']:.3f}, sharp "
+        log(
+            f"{part}: {q['faces']} faces, quads {q['quads']:.3f}, valence 4 {q['valence4']:.3f}, sharp "
             f"{q['sharp_on_edges']:.3f}, distance p95 {q['distance_p95']:.5f}, angles {q['angles_ok']:.3f}, "
             f"flipped {q['flipped']}, degenerate {q['degenerate']}, uv {q.get('uv_stretch_ok', 0):.3f}; "
-            f"store {t_store:.1f} s + remesh {t_mesh:.1f} s, peak {q['peak_rss_mb']:.0f} MB")
+            f"store {t_store:.1f} s + remesh {t_mesh:.1f} s, peak {q['peak_rss_mb']:.0f} MB"
+        )
     return q
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.unified.quadmesh", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--part", action="append", choices=("hull", "bracket", "hatch", "knob"),
-                    help="gate part (repeat; default all four, each in its own process for its peak memory)")
+    ap.add_argument(
+        "--part",
+        action="append",
+        choices=("hull", "bracket", "hatch", "knob"),
+        help="gate part (repeat; default all four, each in its own process for its peak memory)",
+    )
     ap.add_argument("--resolution", type=int, default=400)
     ap.add_argument("--faces", type=int, default=5000)
     ap.add_argument("--out", type=Path, help="write the JSON here")
@@ -1916,15 +2003,33 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory() as tmp:
             for p in parts:
                 f = Path(tmp) / f"{p}.json"
-                out = subprocess.run([sys.executable, "-m", "orrunfx.unified.quadmesh", "--part", p, "--resolution",
-                                      str(a.resolution), "--faces", str(a.faces), "--out", str(f)],
-                                     capture_output=True, text=True, check=True)
+                out = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "orrunfx.unified.quadmesh",
+                        "--part",
+                        p,
+                        "--resolution",
+                        str(a.resolution),
+                        "--faces",
+                        str(a.faces),
+                        "--out",
+                        str(f),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
                 lines = [x for x in out.stderr.splitlines() if x.startswith(p + ":")]
                 sys.stderr.write("".join(x + "\n" for x in lines))
                 res += json.loads(f.read_text())["parts"]
-    doc = {"machine": {"cpus": __import__("os").cpu_count(), "platform": __import__("platform").platform()},
-           "gate": GATE, "parts": res,
-           "pass": all(all(r["pass"].values()) for r in res)}
+    doc = {
+        "machine": {"cpus": __import__("os").cpu_count(), "platform": __import__("platform").platform()},
+        "gate": GATE,
+        "parts": res,
+        "pass": all(all(r["pass"].values()) for r in res),
+    }
     text = json.dumps(doc, indent=1, default=float)
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)

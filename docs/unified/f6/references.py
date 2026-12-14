@@ -34,15 +34,22 @@ def _as_quadmesh(V: np.ndarray, polys: list, edge: float) -> tuple[QM.QuadMesh, 
         else:
             out += [[f[0], f[k], f[k + 1], -1] for k in range(1, len(f) - 1)]
     F = np.asarray(out, np.int64)
-    return QM.QuadMesh(np.asarray(V, np.float64), F, np.zeros((len(V), 3), np.float32), np.zeros((0, 2), np.int64),
-                       edge), nq / max(len(polys), 1)
+    return QM.QuadMesh(
+        np.asarray(V, np.float64), F, np.zeros((len(V), 3), np.float32), np.zeros((0, 2), np.int64), edge
+    ), nq / max(len(polys), 1)
 
 
 def instant_meshes(V, T, faces):
     import pynanoinstantmeshes as nim
 
-    v, f = nim.remesh(V.astype(np.float32), T.astype(np.uint32), vertex_count=faces // 4, creaseAngle=35.0,
-                      align_to_boundaries=True, deterministic=True)
+    v, f = nim.remesh(
+        V.astype(np.float32),
+        T.astype(np.uint32),
+        vertex_count=faces // 4,
+        creaseAngle=35.0,
+        align_to_boundaries=True,
+        deterministic=True,
+    )
     return v, [list(x[x != np.uint32(0xFFFFFFFF)]) if x.ndim else [x] for x in f]
 
 
@@ -67,8 +74,9 @@ def quadriflow(V, T, faces):
             e.smooth = False
     bm.to_mesh(me)
     bm.free()
-    bpy.ops.object.quadriflow_remesh(target_faces=faces, use_preserve_sharp=True, use_mesh_symmetry=False,
-                                     use_preserve_boundary=True, seed=0)
+    bpy.ops.object.quadriflow_remesh(
+        target_faces=faces, use_preserve_sharp=True, use_mesh_symmetry=False, use_preserve_boundary=True, seed=0
+    )
     m = bpy.context.view_layer.objects.active.data
     v = np.array([x.co[:] for x in m.vertices])
     return v, [list(p.vertices) for p in m.polygons]
@@ -96,9 +104,12 @@ def main() -> int:
             q.update(part=name, tool=tool, seconds=dt, quads=quads, faces=len(polys))
             q["pass"]["quads"] = quads >= QM.GATE["quads"]
             out.append(q)
-            print(f"{name} {tool}: {len(polys)} faces, quads {quads:.3f}, valence 4 {q['valence4']:.3f}, sharp "
-                  f"{q['sharp_on_edges']:.3f}, distance p95 {q['distance_p95']:.5f}, angles {q['angles_ok']:.3f}, "
-                  f"flipped {q['flipped']}, degenerate {q['degenerate']}, {dt:.1f} s", file=sys.stderr)
+            print(
+                f"{name} {tool}: {len(polys)} faces, quads {quads:.3f}, valence 4 {q['valence4']:.3f}, sharp "
+                f"{q['sharp_on_edges']:.3f}, distance p95 {q['distance_p95']:.5f}, angles {q['angles_ok']:.3f}, "
+                f"flipped {q['flipped']}, degenerate {q['degenerate']}, {dt:.1f} s",
+                file=sys.stderr,
+            )
     Path(__file__).with_name("references.json").write_text(json.dumps(out, indent=1, default=float) + "\n")
     return 0
 
