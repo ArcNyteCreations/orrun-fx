@@ -256,8 +256,9 @@ pytest tests/golden --update-goldens
 * No solver drifts over a long run (`tests/physics/test_long_run_drift.py`): a bouncing body never gains energy and a
   resting one doesn't creep (480 frames), a dam break keeps its particles and volume and never gains energy, gas
   keeps its mass in a still closed box, a hanging strap loses energy, settles and doesn't stretch. Rising hot
-  smoke is the known exception: MacCormack advection is not conservative, and at 5 cm voxels the total dips to
-  about 64% before recovering, so that test only bounds the drift.
+  smoke keeps its mass to 1e-4 with conservative advection (the default since Gas Domain version 2); the old
+  MacCormack advection is not conservative (at 5 cm voxels the total dips to about 64% before recovering), so its
+  test only bounds the drift.
 * Index arrays for Warp and Newton are cast with `orrunfx.core.limits.index32`, which refuses an index or a
   length past int32 instead of wrapping (`tests/core/test_limits.py` rejects raw `.astype(np.int32)` casts of
   mesh indices).
