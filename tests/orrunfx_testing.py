@@ -39,3 +39,58 @@ def check_speed(ok: bool, message: str) -> None:
 
 def assert_fast(seconds: float, limit: float, what: str = "it") -> None:
     check_speed(seconds < limit, f"{what} took {seconds:.2f} s (limit {limit:g} s)")
+
+
+# CPU vs CUDA tolerance policy (backlog B42; docs/TESTING.md "CPU and GPU agreement"). Every comparison of a
+# kernel's output across devices, or against a numpy reference, names its kind instead of picking numbers:
+#   exact        integer kernels, index and graph builds, sorts, counts, and "repeatable" mode runs
+#   elementwise  float32 per-element maths: CUDA contracts a*b+c into one FMA and uses its own sqrt/exp
+#   reduction    sums, norms, dot products and atomics: the order of float additions differs by device
+#   solver       a few steps of a simulation that is not chaotic (rigid bodies): about a millimetre
+# Chaotic sims (SPH liquid, smoke, cloth contact) diverge particle by particle: compare what a shot depends on
+# (volume, water level, where bodies end up), as tests/physics/test_cpu_gpu.py does, never raw arrays.
+TOLERANCE: dict[str, tuple[float, float]] = {  # kind -> (rtol, atol)
+    "exact": (0.0, 0.0),
+    "elementwise": (1e-6, 1e-6),
+    "reduction": (1e-4, 1e-5),
+    "solver": (0.0, 1e-3),
+}
+
+
+def assert_close(kind: str, actual, expected, what: str = "values") -> None:
+    """Assert two arrays agree within the tolerance policy for `kind` (TOLERANCE above)."""
+    import numpy as np
+
+    if kind not in TOLERANCE:
+        raise ValueError(f"unknown tolerance kind {kind!r}; one of {sorted(TOLERANCE)}")
+    a, e = np.asarray(actual), np.asarray(expected)
+    if a.shape != e.shape:
+        raise AssertionError(f"{what}: shape {a.shape} != {e.shape}")
+    rtol, atol = TOLERANCE[kind]
+    msg = f"{what} differ beyond the {kind!r} tolerance (rtol={rtol:g}, atol={atol:g})"
+    if kind == "exact":
+        np.testing.assert_array_equal(a, e, err_msg=msg)
+    else:
+        np.testing.assert_allclose(a, e, rtol=rtol, atol=atol, err_msg=msg)
+
+
+def devices() -> list:
+    """Parameters for a test that must pass on every device: "cpu" always, "cuda:0" as a `gpu` test (runs with
+    --gpu on the 4090 or a pod). Use with `on_device`:
+
+        @pytest.mark.parametrize("device", devices())
+        def test_kernel(device):
+            device = on_device(device)
+    """
+    import pytest
+
+    return ["cpu", pytest.param("cuda:0", marks=pytest.mark.gpu, id="cuda")]
+
+
+def on_device(device: str) -> str:
+    """`device`, or skip the test when it is CUDA and no CUDA device is present."""
+    if device.startswith("cuda") and cuda_device() is None:
+        import pytest
+
+        pytest.skip("no CUDA device")
+    return device

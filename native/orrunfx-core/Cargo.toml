@@ -9,7 +9,7 @@ publish = false
 
 [lib]
 name = "orrunfx_core"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]  # rlib: the fuzz targets in fuzz/ link it
 
 [dependencies]
 # abi3-py311: one wheel per OS for every Python from 3.11 on

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from .icons import icon, pixmap
+from .stage.components import StageButton
 from .theme import TOKENS
 
 MIME = "application/x-orrunfx-tool"
@@ -171,10 +172,8 @@ class Shelf(QFrame):
         self.float_btn.setCheckable(True)
         self.float_btn.toggled.connect(self.floatToggled.emit)
         top.addWidget(self.float_btn)
-        self.close_btn = QToolButton()
-        self.close_btn.setObjectName("icon")
-        self.close_btn.setIcon(icon("x", size=14))
-        self.close_btn.setToolTip("Hide the shelf (View > Shelf brings it back)")
+        # the same × as every drawer's close (judges 12-13: the shelf's big X looked like another app's)
+        self.close_btn = StageButton("×", "Hide the shelf (View > Shelf brings it back)")
         self.close_btn.clicked.connect(self.hideRequested.emit)
         top.addWidget(self.close_btn)
         lay.addLayout(top)
@@ -388,7 +387,7 @@ QLabel#shelfGrip {{ color: {faint}; padding: 0 4px; font-size: 14px; }}
 QTabBar#shelfTabs {{ background: transparent; }}
 QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 5px; border: none;
     border-bottom: 2px solid transparent; font-size: 11px; }}
-QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 10px; }}
+QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 11px; }}
 QTabBar#shelfTabs::tab:selected {{ color: {hi}; border-bottom: 2px solid {accent}; }}
 QTabBar#shelfTabs::tab:hover {{ color: {text}; }}
 QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 10px; padding: 4px 1px 0 1px; }}

@@ -278,7 +278,8 @@ def test_round3_fixes(stage, app):
     QTest.qWait(150)
     assert st.hint.isVisible() and "Render preview" in st.hint_label.text()
     w._stage_verb("Model")
-    assert not st.hint.isVisible()
+    # the Render line goes; for a moment the hint says what the verb changed (judges 12-13, Vael)
+    assert not st.hint.isVisible() or st.hint_label.text().startswith("Model:")
     words = [a.text() for a in w.add_menu.actions()]
     assert {"Rigid Box", "Fluid Block", "Metal Sheet", "Breakable Wall", "Smoke and Fire"} <= set(words)
     w.send("create_object", kind="rigid_box", name="boxz", position=[0, 0, 1], half_extents=[0.1] * 3)

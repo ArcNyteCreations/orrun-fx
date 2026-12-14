@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from orrunfx_testing import cuda_device
+from orrunfx_testing import assert_close, cuda_device
 from orrunfx.core.commands import Engine
 
 pytestmark = pytest.mark.gpu
@@ -43,7 +43,7 @@ def _boxes(e):
 def test_rigid_bodies_agree(gpu):
     c, g = _run(_boxes, "cpu", 48), _run(_boxes, gpu, 48)
     pc, pg = c.sim.solvers["rigid"].body_transforms(), g.sim.solvers["rigid"].body_transforms()
-    assert np.abs(pc[:, :3] - pg[:, :3]).max() < 1e-3
+    assert_close("solver", pg[:, :3], pc[:, :3], what="rigid body positions on CPU and GPU")
 
 
 @pytest.mark.parametrize("preset", ["fluid_tank_gate", "heavy_splash", "dam_break"])

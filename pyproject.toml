@@ -66,6 +66,27 @@ markers = [
   "zozo: needs the ZOZO contact solver (ORRUNFX_ZOZO_ROOT); skipped when it is not installed",
 ]
 
+[tool.ruff]
+# Lint gate (backlog B41): tests.yml's Linux 3.13 job runs `ruff check src tests packaging`.
+# packages/ and experimental/ have their own settings and CI.
+target-version = "py311"
+line-length = 120
+extend-exclude = ["packages", "experimental", "mutants"]
+
+[tool.ruff.lint]
+# pyflakes (undefined names, unused imports), syntax errors, and bugbear's likely-bug checks
+select = ["F", "E9", "B"]
+ignore = [
+  "B007",  # unused loop variable: style
+  "B023",  # closure over a loop variable: mostly lambdas used inside the same iteration here
+  "B905",  # zip() without strict=: too many arrays of known equal length
+]
+
+[tool.ty.rules]
+# Type checker settings (backlog B41; ratchet in packaging/ci/ty_ratchet.py, baseline ty-baseline.json).
+# Warp kernel signatures (`x: wp.array(dtype=float)`) are Warp's own type language, not Python types.
+invalid-type-form = "ignore"
+
 [tool.uv.workspace]
 # packages/splatchar: anatomical characters (body field, skin and fat sim, splats), imported with its
 # history from ToraEch/Anatomical-splat-character. The app starts depending on it in phase M2

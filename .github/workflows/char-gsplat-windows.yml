@@ -38,7 +38,7 @@ jobs:
     outputs:
       target: ${{ steps.pick.outputs.target }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - id: pick
         env:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
@@ -65,7 +65,7 @@ jobs:
       # kept between runs on the PC so PyTorch (about 2.5 GB) downloads once
       ENV_DIR: ${{ github.workspace }}/../../_char_gsplat_env
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           clean: false
       - run: nvidia-smi --query-gpu=name,utilization.gpu,memory.used --format=csv
@@ -83,7 +83,8 @@ jobs:
             rm -rf "$ENV_DIR"; $UV venv -q -p 3.10 "$ENV_DIR"
           fi
           $UV pip install -q -p "$VPY" "torch==2.4.*" --index-url https://download.pytorch.org/whl/cu124
-          $UV pip install -q -p "$VPY" "numpy<2" ninja jaxtyping rich typing_extensions packaging
+          # setuptools: torch 2.4's cpp_extension (imported by gsplat's loader) needs it, and uv venvs have none
+          $UV pip install -q -p "$VPY" "numpy<2" ninja jaxtyping rich typing_extensions packaging "setuptools<81"
           $UV pip install -q -p "$VPY" --no-deps --reinstall-package gsplat "gsplat==1.5.3+pt24cu124" --index-url https://docs.gsplat.studio/whl
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - name: gsplat's CUDA kernels load and rasterize

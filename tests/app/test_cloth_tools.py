@@ -324,7 +324,7 @@ def test_pattern_bar_never_cuts_its_fields():
 
     from orrunfx.app.main_window import MainWindow
 
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])  # kept alive for the window
     w = MainWindow(end_frame=4)
     bar = w.pattern_bar
     bar.resize(400, 60)
