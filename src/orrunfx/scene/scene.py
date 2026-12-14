@@ -625,6 +625,9 @@ class GasDomain:
     turbulence: float = 0.0
     turbulence_size: float = 0.25
     drag: float = 1.0  # how hard the gas pushes bodies coupled two-way to it (1 = real air drag)
+    # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
+    # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
+    advection: str = "conservative"
     solver: str = "gas"
 
 

@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 
 
 class FormatError(ValueError):
@@ -80,12 +80,22 @@ def _v4_to_v5(d: dict) -> dict:
     return d
 
 
+def _v5_to_v6(d: dict) -> dict:
+    """Version 6 carries smoke, heat and fuel so they keep their mass (``gas_domains[].advection``
+    ``"conservative"``). Older gas domains keep the MacCormack backtrace, so they bake as they were saved."""
+    for g in d.get("gas_domains") or []:
+        if isinstance(g, dict):
+            g.setdefault("advection", "maccormack")
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
     2: ("character in-betweens keep Euler blending for older shots", _v2_to_v3),
     3: ("characters keep whole-pose keys for older shots", _v3_to_v4),
     4: ("character keys without a root track", _v4_to_v5),
+    5: ("gas domains keep MacCormack advection for older shots", _v5_to_v6),
 }
 
 
