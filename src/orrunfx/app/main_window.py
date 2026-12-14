@@ -70,6 +70,7 @@ from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
+from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
@@ -547,6 +548,11 @@ class MainWindow(QMainWindow):
 
         self.edit_mode = EditMode(self)  # Edit mode on fields (Tab): selection, tools and the Field Edit op list
         self.edit_mode.attach()
+        from .rig_mode import RigMode
+
+        self.rig_mode = RigMode(self)  # Rig mode (R1): joints on the parts, gizmos to pose, Kinematic or Physical
+        self.rig_mode.attach()
+        self.rig_panel = None  # its box, made with the Stage frame
         self.edit_panel = None  # its edit box, made with the Stage frame
         self._update_undo_buttons()
         self._show_pipeline()
@@ -2451,6 +2457,7 @@ class MainWindow(QMainWindow):
         self.dope = DopeSheet(self.slider, self._graph_edit, self.slider.setValue)
         self.dope.resized = self._dope_resized
         self.slider.valueChanged.connect(lambda _v: self.dope.update())
+        self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
         self._dope_seen = None
         bl.addWidget(self.dope)
         area.body_layout.addWidget(body)
@@ -4147,6 +4154,14 @@ class MainWindow(QMainWindow):
         if name in EDIT_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
                                              "load_scene", "new_scene", "connect", "disconnect"):
             self.edit_mode.on_done(name, result)
+        if name in RIG_COMMANDS and name not in RIG_READS:  # Rig mode: the rig or the pose changed the field
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in RIG_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
+                                            "load_scene", "new_scene", "connect", "disconnect"):
+            self.rig_mode.on_done(name, result)
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):
             self._end_cook()
 
@@ -4190,6 +4205,10 @@ class MainWindow(QMainWindow):
             self.node_view.clear_scrubs()  # a refused scrub must not keep showing its value
         if message.split(":", 1)[0] in EDIT_COMMANDS:  # Edit mode: say why the op was refused, in its words
             self.edit_mode.on_failed(message)
+            if origin == "UI":
+                self.notice(message.split(":", 1)[1].strip(), 8000)
+        if message.split(":", 1)[0] in RIG_COMMANDS:  # Rig mode too
+            self.rig_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
         q = getattr(self, "_history_queued", None)
@@ -6411,6 +6430,9 @@ class MainWindow(QMainWindow):
             from .edit_panel import EditPanel
 
             self.edit_panel = EditPanel(self.viewport, self.edit_mode, self.stage)
+            from .rig_panel import RigPanel
+
+            self.rig_panel = RigPanel(self.viewport, self.rig_mode, self.stage)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)

@@ -137,7 +137,7 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
 - **Workflow files are checked before they land** (`tests/cloud/test_workflow_runs.py`): every workflow has a
   name, and expressions only use contexts GitHub allows at that key (for example no `runner.temp` in a job's
   `env`; set it in a step through `$GITHUB_ENV` instead).
-  Try it by hand: `GITHUB_TOKEN=... python -m orrunfx.cloud.ci_doctor tick --repo ToraEch/orrun-fx --dry-run`
+  Try it by hand: `GITHUB_TOKEN=... python -m orrunfx.cloud.ci_doctor tick --repo ArcNyteCreations/orrun-fx --dry-run`
   or `... report --hours 24`.
 
 **One owner per shared failure.** When a failure is not caused by your own change (it fails on main or on

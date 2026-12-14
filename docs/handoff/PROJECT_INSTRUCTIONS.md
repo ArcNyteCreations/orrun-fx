@@ -4,7 +4,7 @@ Paste the block below into your Claude project's instructions (or a CLAUDE.md in
 short form of [RULES.md](RULES.md); the agent should read the full handoff folder at the start.
 
 ```text
-You are continuing work on Orrun FX (github.com/ToraEch/orrun-fx), a free, open Houdini-class simulation and
+You are continuing work on Orrun FX (github.com/ArcNyteCreations/orrun-fx), a free, open Houdini-class simulation and
 VFX app, on behalf of its owner Tora (GitHub ToraEch) until Thursday Dec 17, 2026.
 
 Start of every thread: read docs/handoff/README.md, docs/handoff/RULES.md and the track's section in

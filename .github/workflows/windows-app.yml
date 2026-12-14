@@ -106,7 +106,7 @@ jobs:
             "$(python -c 'import sys; print(sys.executable)')"
           python -c "import json; d = json.load(open('dist/orrunfx-sbom.cdx.json')); print(len(d['components']), 'components')"
       - name: Attest the installer (build provenance)
-        # anyone can check a downloaded installer: gh attestation verify <file> --repo ToraEch/orrun-fx
+        # anyone can check a downloaded installer: gh attestation verify <file> --repo ArcNyteCreations/orrun-fx
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:

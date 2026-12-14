@@ -1473,6 +1473,30 @@
   ],
   "params": {}
  },
+ "rig@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "rig": "{\"bodies\": {}, \"joints\": []}"
+  }
+ },
+ "rig_pose@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "channels": "{}",
+   "mode": "kinematic",
+   "physics": "{}"
+  }
+ },
  "rigid_box@1": {
   "inputs": [],
   "outputs": [
