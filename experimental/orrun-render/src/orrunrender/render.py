@@ -372,6 +372,15 @@ def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist
 
 
 @wp.func
+def hit_ng(h: Hit) -> wp.vec3:
+    """The normal a cache lookup tells the hit's side by: a field hit's geometric normal (the surface actually
+    crossed, FR3), else ``h.normal`` (a triangle's geometric normal)."""
+    if h.kind == 3:
+        return h.fg
+    return h.normal
+
+
+@wp.func
 def hit_mat(h: Hit, tri_mat: wp.array(dtype=int), fld: FieldTree) -> int:
     """The scene material of a triangle (kind 1) or field (kind 3) hit."""
     if h.kind == 3:
@@ -1571,7 +1580,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 # N3 glued cache: past the first hit, a diffuse surface gives its cached light and the path ends
                 if wp.static(CACHE):
                     if bounce >= 1:
-                        ce = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
+                        ce = cache_entry(cache, h.kind, h.prim, x, d, hit_ng(h), verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
                         dif = albedo
                         if wp.static(MAT):
                             cpid = int(-1)
@@ -1741,7 +1750,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         if ub[2] < sss_w or force_sss == 1:
                             # N3b: the cache knows what light leaves this bit of skin; no walk per pixel
                             if wp.static(CACHE):
-                                cse = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
+                                cse = cache_entry(cache, h.kind, h.prim, x, d, hit_ng(h), verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
                                 # (camera hits only: the entries learn the light leaving them toward the camera)
                                 if cse >= 0 and cache.lcnt[cse] > 0.0 and bounce == 0:
                                     lv = cache.l[cse]
@@ -1808,6 +1817,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                 if wk.kind == 1:
                                     ta = verts[tris[wk.prim, 0]]
                                     ngx = wp.normalize(wp.cross(verts[tris[wk.prim, 1]] - ta, verts[tris[wk.prim, 2]] - ta))
+                                if wk.kind == 3:
+                                    ngx = wk.fg
                                 cx = cache_entry(cache, wk.kind, wk.prim, x, -n, ngx, verts, tris, g_rt, g_surfel, wk.fb, wk.fp, wk.fn)
                                 if cx >= 0:
                                     c = wp.cw_mul(beta, cache.e[cx]) * (1.0 / PI)
@@ -1821,7 +1832,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 cei = wp.vec3(0.0)
                 if wp.static(CACHE):
                     if bounce == 0 and walked == 0:
-                        cr = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
+                        cr = cache_entry(cache, h.kind, h.prim, x, d, hit_ng(h), verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
                         if cr >= 0:
                             if cache.cnt[cr] >= 4.0:
                                 ratio = 0.0  # no light has reached this spot yet: nothing to scale
@@ -1910,7 +1921,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 # Indirect": a rare bright path is one white pixel for many frames in a 1-spp image and the denoiser
                 # smears it. Only the cached viewport frame (and so the denoiser's input) is clamped; film renders and
                 # render_unbiased use the plain kernel and stay unbiased.
-                if got_ind == 1 and clamp_ind > 0.0:
+                # (not with render passes: they are deposited unclamped above and must add up to the image)
+                if got_ind == 1 and clamp_ind > 0.0 and use_passes == 0:
                     ind = radiance - rad_d
                     li = 0.2126 * ind[0] + 0.7152 * ind[1] + 0.0722 * ind[2]
                     if li > clamp_ind:
@@ -2714,11 +2726,11 @@ def cache_update_kernel(
                 eir += wp.cw_mul(thr, env) * PI
                 break
             xh = po + h.t * dd
-            ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
+            ce = cache_entry(cache, h.kind, h.prim, xh, dd, hit_ng(h), verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
             if ce < 0 and h.kind != 3:
                 break
-            # FR1: the field has no cache entries yet (FR4 glues them to brick facings): its hits are traced
-            # on like a young entry's, so field-lit light still reaches the cached surfaces
+            # FR4: an outside field hit reads its brick-facing entry like any other; ce < 0 on the field means an
+            # inside hit or a brick with no entries, which is traced on like a young entry's
             dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats, gbvh.fld, h)
             # N9: a surfel hit just over a surfel (a neighbour overlapping it) is the gap between the
             # layers of one splat surface, which the neighbour's cached sides don't hold (its inner side is
@@ -2728,7 +2740,7 @@ def cache_update_kernel(
                 if g_surfel[h.prim] == 1:
                     layer = 1
             if ce < 0:
-                pass  # a field hit: light it below (NEE) and trace on; at the last depth the NEE ends it
+                pass  # a field hit with no entry: light it below (NEE) and trace on; at the last depth the NEE ends it
             elif (cache.cnt[ce] >= float(young_cnt) and layer == 0) or depth == YOUNG_DEPTH:
                 eir += wp.cw_mul(thr, wp.cw_mul(dif, cache.e[ce]))
                 break
@@ -2916,6 +2928,8 @@ def cache_sss_kernel(
         if wk.kind == 1:
             ta = verts[tris[wk.prim, 0]]
             ngx = wp.normalize(wp.cross(verts[tris[wk.prim, 1]] - ta, verts[tris[wk.prim, 2]] - ta))
+        if wk.kind == 3:
+            ngx = wk.fg
         cx = cache_entry(cache, wk.kind, wk.prim, wk.x, -wk.n, ngx, verts, tris, g_rt, g_surfel, wk.fb, wk.fp, wk.fn)
         if cx >= 0:
             bw = wp.vec3(wk.beta[0] * t_out[0], wk.beta[1] * t_out[1], wk.beta[2] * t_out[2])
@@ -3162,6 +3176,7 @@ class Renderer:
         self._f_now = np.array([np.vstack([np.asarray(f.matrix, np.float64)[:3], [0, 0, 0, 1]]) for f in scene.fields]
                                ).reshape(-1, 4, 4)
         self._f_last = self._f_now.copy()
+        self._unbiased = False
         self.field_prev = wp.array(np.tile(np.eye(4, dtype=np.float32), (max(len(scene.fields), 1), 1, 1)),
                                    dtype=wp.mat44, device=dev)
 
@@ -3442,12 +3457,17 @@ class Renderer:
         """FR4: move field instance ``i`` (3x4 or 4x4 local-to-world). Its bricks, tiles and cache entries move with
         it (they are addressed through the brick, not the world), so the cache keeps its light; the next
         ``render`` writes the motion since the last one into the G-buffer (``field_prev``), and the denoiser
-        reprojects through it instead of dropping its history."""
+        reprojects through it instead of dropping its history. Samples accumulated so far show the old place, so they
+        are dropped (``reset``), as ``swap_chunks`` does; the caller's scene gets the new matrix too."""
+        if not 0 <= int(i) < len(self._f_now):
+            raise IndexError(f"field instance {i}: the scene has {len(self._f_now)}")
         m = np.eye(4)
         m[:3, :] = np.asarray(matrix, dtype=np.float64)[:3]
-        self.fields.set_matrix(i, m)
+        self.fields.set_matrix(int(i), m)
         self._f_now[i] = m
-        self._scene.fields[i].matrix = m[:3].copy()
+        for sc in {id(self._scene): self._scene, id(self._src): self._src}.values():
+            sc.fields[i].matrix = m[:3].copy()
+        self.reset()
         if self.cache is not None and self.cache.field is not None:
             self.cache.data.f_m.assign(self._f_now.astype(np.float32))
 
@@ -3458,7 +3478,8 @@ class Renderer:
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True) -> np.ndarray | None:
         """Adds ``spp`` samples per pixel and returns the running mean as an (h, w, 3) float32 image,
         row 0 at the top."""
-        if len(self._f_now):  # FR4: the motion since the last render, for the G-buffer's users (the denoiser)
+        if len(self._f_now) and self.gbuf.on and not self._unbiased:
+            # FR4: the motion since the last cached render (the one that writes the G-buffer the denoiser reads)
             self.field_prev.assign(self.motion_to_prev().astype(np.float32))
             self._f_last = self._f_now.copy()
         cam = self.scene.camera
@@ -3509,11 +3530,13 @@ class Renderer:
         self.kernel = kernel_for(False, self.n_hair > 0, self.has_sss, False, self.n_principled > 0, False,
                                  self.lamps_on)
         self.accum, self.samples = self.u_sum, self.u_samples
+        self._unbiased = True
         try:
             self.render(spp, seed=seed, chunk=chunk, _image=False)
             self.u_samples = self.samples
         finally:
             self.kernel, self.accum, self.samples = kern, accum, n0
+            self._unbiased = False
         return self.image()
 
     def _still_blend(self) -> np.ndarray:

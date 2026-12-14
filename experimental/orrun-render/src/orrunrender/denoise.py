@@ -99,7 +99,8 @@ def temporal_kernel(
         if k >= 0:
             m = to_prev[k]
             xp = wp.transform_point(m, x)
-            tn = wp.transform_vector(m, n)
+            m3 = wp.mat33(m[0, 0], m[0, 1], m[0, 2], m[1, 0], m[1, 1], m[1, 2], m[2, 0], m[2, 1], m[2, 2])
+            tn = wp.transpose(wp.inverse(m3)) * n  # normals by the inverse transpose (scale and shear too)
             if wp.length(tn) > 0.0:
                 np_ = wp.normalize(tn)
     if has_prev != 0:

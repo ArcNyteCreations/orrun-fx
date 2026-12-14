@@ -1415,7 +1415,9 @@ class FieldUpload:
         its box in the instance BVH (refitted). The bricks, their BVH and everything glued to them stay as they are."""
         m = np.eye(4)
         m[:3, :] = np.asarray(matrix, dtype=np.float64)[:3]
-        if abs(np.linalg.det(m[:3, :3])) < 1e-30:
+        if not 0 <= int(i) < self.tree.n:
+            raise IndexError(f"field instance {i}: there are {self.tree.n}")
+        if abs(np.linalg.det(m[:3, :3])) < 1e-12:  # as Scene.add_field
             raise ValueError(f"field instance {i}: the matrix is singular")
         t = self.tree
         inv = t.inst_inv.numpy().copy()
