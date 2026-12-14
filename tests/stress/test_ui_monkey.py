@@ -1227,7 +1227,12 @@ def check_consistent(w):
         assert owner is w and body is not None, f"panel {d.objectName()} came loose from the window"
         in_drawer = getattr(d, "stage_body", None) is not None  # Activity has no drawer: it may float in Stage
         assert w.stage is None or not in_drawer or body.window() is w, f"panel {d.objectName()} left the Stage drawers"
-    # the cooked scene matches a fresh cook of the graph
+    # the cooked scene matches a fresh cook of the graph; an edit the app kept broken (keep_broken_edits, N2)
+    # leaves the last good cook in place and the graph says so: then a fresh cook fails the same way
+    if w.engine.graph_status().get("broken"):
+        with pytest.raises(G.GraphError):
+            G.Graph(graph).cook()
+        return
     fresh = G.Graph(graph).cook()
     assert [b.name for b in fresh.rigid_boxes] == [b.name for b in scene.rigid_boxes]
     assert [f.name for f in fresh.fluids] == [f.name for f in scene.fluids]
