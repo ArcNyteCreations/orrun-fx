@@ -49,6 +49,7 @@ NF = 8  # float channel slots an instance (f_r / f_t0 rows)
 RECIPE_STEPS = 64  # march steps per cell of a displaced brick
 RECIPE_MIN_STEP = 0.02  # cells
 RECIPE_FD_MM = 0.004  # the relief normal's central-difference step
+RIDGE_MM = 0.45  # nominal friction-ridge period, for the footprint fade
 FILTERS = {name: k for k, name in enumerate(FT.FILTERS)}  # FieldTree.filt
 FILTER = FT.FILTER
 
@@ -88,6 +89,7 @@ class FieldTree:
     tex_f3: wp.array(dtype=wp.float16)
     tex_ph: wp.array(dtype=float)
     mm_unit: float  # scene units per millimetre (1e-3 / Scene.unit_scale): skin and recipe values are in mm
+    px_angle: float  # FR6: radians per pixel of the camera (0 = off): relief finer than a pixel's footprint fades
     # FR6 relief displacement (orrunrender.recipe): per brick (depth bound in cells, slope bound); per instance its
     # store's singular points (first, count) into sg_p / sg_n (store-local) and sg_s (spiral sign)
     b_dh: wp.array(dtype=wp.vec2)
@@ -632,17 +634,18 @@ def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: fl
                 ra = recipe_at(fld, inst, b, cf + wp.vec3(0.5, 0.5, 0.5), wp.normalize(gc))
                 cc = fld.inst_cell[inst]
                 kh = fld.mm_unit / cc  # mm -> cells
+                fpk = fld.px_angle / fld.mm_unit  # footprint (mm) per unit of t: fade by the ray's own distance
                 dl = wp.length(d)
                 s0 = t
                 p0 = o + d * s0
-                g0 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(fld, inst, b, ra, p0) * kh
+                g0 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(fld, inst, b, ra, p0, s0 * fpk) * kh
                 found = int(0)
                 for _it in range(RECIPE_STEPS):
                     if found == 0 and s0 < t_exit:
                         s1 = wp.min(s0 + wp.max(wp.abs(g0) / (1.0 + dh[1]), RECIPE_MIN_STEP) / dl, t_exit)
                         p1 = o + d * s1
                         g1 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(
-                            fld, inst, b, ra, p1) * kh
+                            fld, inst, b, ra, p1, s1 * fpk) * kh
                         if (g0 < 0.0) != (g1 < 0.0):
                             lo = s0
                             hi = s1
@@ -651,7 +654,7 @@ def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: fl
                                 mid = 0.5 * (lo + hi)
                                 pm = o + d * mid
                                 gm = _tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf) - recipe_h_at(
-                                    fld, inst, b, ra, pm) * kh
+                                    fld, inst, b, ra, pm, mid * fpk) * kh
                                 if (gm < 0.0) == (glo < 0.0):
                                     lo = mid
                                     glo = gm
@@ -762,7 +765,7 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
                     w = w * w * (3.0 - 2.0 * w)
                     g = g / lc * (1.0 - w) + gs / ls * w
             if best_d == 1 and wp.length(g) > 0.0:  # FR6: the relief-displaced surface (shading = geometry)
-                g = recipe_normal(fld, i, best_b, best_p, wp.normalize(g))
+                g = recipe_normal(fld, i, best_b, best_p, wp.normalize(g), fh.t * fld.px_angle / fld.mm_unit)
                 geo = g
         fh.normal = _to_world(m, g, d)
         fh.ng = _to_world(m, geo, d)
@@ -1156,9 +1159,17 @@ def _slot(fld: FieldTree, inst: int, k: int, tb: int, t: int, f: int, uv: wp.vec
 
 
 @wp.func
-def recipe_h(fld: FieldTree, inst: int, tb: int, t: int, f: int, uv: wp.vec2, pl: wp.vec3, n: wp.vec3) -> float:
+def recipe_fade(s: float, fp: float) -> float:
+    """Amplitude kept of relief of feature size ``s`` (mm) under a footprint ``fp`` (mm): 1 up to s / 2, 0 from 2 s
+    (recipe.fade)."""
+    return 1.0 - _smoothstep(0.5 * s, 2.0 * s, fp)
+
+
+@wp.func
+def recipe_h(fld: FieldTree, inst: int, tb: int, t: int, f: int, uv: wp.vec2, pl: wp.vec3, n: wp.vec3,
+             fp: float) -> float:
     """Relief height h (mm, <= 0) at store-local point ``pl`` with unit local normal ``n``, the recipe tiles read
-    from tile ``t`` (brick row ``tb``, facing ``f``) at in-tile ``uv`` (recipe.height)."""
+    from tile ``t`` (brick row ``tb``, facing ``f``) at in-tile ``uv``, faded under footprint ``fp`` mm (recipe.height)."""
     ph = _slot(fld, inst, 2, tb, t, f, uv)[0]
     rd = _slot(fld, inst, 3, tb, t, f, uv)[0]
     po = _slot(fld, inst, 4, tb, t, f, uv)
@@ -1177,12 +1188,16 @@ def recipe_h(fld: FieldTree, inst: int, tb: int, t: int, f: int, uv: wp.vec2, pl
     h = float(0.0)
     cphi = wp.cos(phi)
     if rd > 0.0:
-        h -= rd * wp.pow(wp.max((1.0 - cphi) * 0.5, 0.0), 1.5)
+        h -= rd * wp.pow(wp.max((1.0 - cphi) * 0.5, 0.0), 1.5) * recipe_fade(RIDGE_MM, fp)
     crest = float(1.0)
     if rd > 0.005:
         crest = _smoothstep(0.55, 0.85, 0.5 * (1.0 + cphi))
-    if po[0] > 0.5 and crest > 0.0:  # pores
+    sp = float(1.0)
+    fpo = float(0.0)
+    if po[0] > 0.5:
         sp = 10.0 / wp.sqrt(po[0])
+        fpo = recipe_fade(sp, fp)
+    if po[0] > 0.5 and crest > 0.0 and fpo > 0.0:  # pores
         rho = 0.5 * po[1]
         q = pm / sp
         c0 = wp.vec3(wp.floor(q[0]), wp.floor(q[1]), wp.floor(q[2]))
@@ -1200,8 +1215,9 @@ def recipe_h(fld: FieldTree, inst: int, tb: int, t: int, f: int, uv: wp.vec2, pl
                     if wp.abs(dn) < 0.5 * sp and r < rho:
                         x = r / rho
                         best = wp.min(best, -rho * (1.0 - x * x) * (1.0 - x * x))
-        h += best * crest
-    if rl[0] > 1.0e-5:  # microrelief: Worley edges, the metric stretched along Langer's lines
+        h += best * crest * fpo
+    frl = recipe_fade(wp.max(rl[1], 1.0e-3), fp)
+    if rl[0] > 1.0e-5 and frl > 0.0:  # microrelief: Worley edges, the metric stretched along Langer's lines
         a = wp.min(wp.sqrt(td[0] * td[0] + td[1] * td[1]), 1.0)
         ang = 0.5 * wp.atan2(td[1], td[0])
         ax = f // 2
@@ -1234,7 +1250,7 @@ def recipe_h(fld: FieldTree, inst: int, tb: int, t: int, f: int, uv: wp.vec2, pl
                         f2 = dd
         e = 0.5 * (f2 - f1) * cs
         w = wp.max(0.06 * cs, rl[0])
-        h -= rl[0] * wp.exp(-(e / w) * (e / w))
+        h -= rl[0] * wp.exp(-(e / w) * (e / w)) * frl
     return h
 
 
@@ -1272,15 +1288,15 @@ def recipe_at(fld: FieldTree, inst: int, b: int, pc: wp.vec3, n: wp.vec3) -> Rec
 
 
 @wp.func
-def recipe_h_at(fld: FieldTree, inst: int, b: int, ra: RecipeAt, pc: wp.vec3) -> float:
+def recipe_h_at(fld: FieldTree, inst: int, b: int, ra: RecipeAt, pc: wp.vec3, fp: float) -> float:
     """h (mm) at in-brick cell coords ``pc`` of brick ``b`` with the cell's recipe context."""
     c = fld.inst_cell[inst]
     pl = fld.b_lo[b] + pc * c
-    return recipe_h(fld, inst, ra.tb, ra.t, ra.f, _uv(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n)
+    return recipe_h(fld, inst, ra.tb, ra.t, ra.f, _uv(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp)
 
 
 @wp.func
-def recipe_normal(fld: FieldTree, inst: int, b: int, pc: wp.vec3, n: wp.vec3) -> wp.vec3:
+def recipe_normal(fld: FieldTree, inst: int, b: int, pc: wp.vec3, n: wp.vec3, fp: float) -> wp.vec3:
     """Unit local normal of the displaced surface d - h = 0 at a hit: n minus the tangential gradient of h (central
     differences, RECIPE_FD_MM)."""
     ra = recipe_at(fld, inst, b, pc, n)
@@ -1292,7 +1308,7 @@ def recipe_normal(fld: FieldTree, inst: int, b: int, pc: wp.vec3, n: wp.vec3) ->
     for k in range(3):
         dk = wp.vec3(0.0)
         dk[k] = e
-        g[k] = (recipe_h_at(fld, inst, b, ra, pc + dk) - recipe_h_at(fld, inst, b, ra, pc - dk)) / (2.0 * RECIPE_FD_MM)
+        g[k] = (recipe_h_at(fld, inst, b, ra, pc + dk, fp) - recipe_h_at(fld, inst, b, ra, pc - dk, fp)) / (2.0 * RECIPE_FD_MM)
     gt = g - n * wp.dot(g, n)
     return wp.normalize(n - gt)
 
@@ -1584,6 +1600,7 @@ class FieldUpload:
         self.tree.seam = float(seam)
         self.tree.ao = 1 if ao else 0
         self.tree.mm_unit = 1.0e-3 / float(unit_scale)
+        self.tree.px_angle = 0.0  # set by the renderer from its camera (relief footprint fade)
         self._keep = []
         stores: dict[int, tuple[int, object, int]] = {}  # id(BrickSet) -> (first row, bvh, store index)
         lo_all, apr_all, nb_all = [], [], []

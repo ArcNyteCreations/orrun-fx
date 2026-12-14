@@ -41,6 +41,7 @@ from . import field_tiles as FT
 CHANNELS = tuple(FT.RECIPE)
 PITCH_MIN_MM = 0.3
 CREST = (0.55, 0.85)
+RIDGE_MM = 0.45  # nominal friction-ridge period, for the footprint fade
 SEED_PORE = 0x9E3779B9
 SEED_CELL = 0x85EBCA6B
 _M32 = np.uint64(0xFFFFFFFF)
@@ -178,9 +179,15 @@ def read_recipe(bs, p: np.ndarray, n: np.ndarray) -> dict:
     return out
 
 
-def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool = False):
+def fade(s, fp):
+    """Amplitude kept of relief of feature size ``s`` (mm) under a pixel footprint ``fp`` (mm): all of it up to s / 2,
+    none from 2 s (finer relief than the pixel would only alias; the renderer fades it, field_gpu.recipe_fade)."""
+    return 1.0 - smoothstep(0.5 * np.asarray(s, np.float64), 2.0 * np.asarray(s, np.float64), fp)
+
+
+def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool = False, fp_mm=0.0):
     """h (mm, <= 0) at store-local points ``p`` (local units = scene units; ``mm_unit`` scene units per mm) with
-    unit local normals ``n``; with ``parts``, also each term."""
+    unit local normals ``n``, faded under a pixel footprint ``fp_mm``; with ``parts``, also each term."""
     p = np.asarray(p, np.float64).reshape(-1, 3)
     n = np.asarray(n, np.float64).reshape(-1, 3)
     v = read_recipe(bs, p, n)
@@ -191,6 +198,12 @@ def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool 
     hp = h_pores(p_mm, n, v["pores"][:, 0], v["pores"][:, 1]) * crest
     t, a = tension_axis(v["tension_dir"], FT.facing_of(n))
     hl = h_relief(p_mm, v["relief"][:, 0], v["relief"][:, 1], t, a)
+    fp = np.broadcast_to(np.asarray(fp_mm, np.float64), (len(p),))
+    if fp.max() > 0:
+        hr = hr * fade(RIDGE_MM, fp)
+        dens = v["pores"][:, 0]
+        hp = hp * np.where(dens > 0.5, fade(10.0 / np.sqrt(np.maximum(dens, 1e-9)), fp), 1.0)
+        hl = hl * fade(np.maximum(v["relief"][:, 1], 1e-3), fp)
     h = hr + hp + hl
     return (h, {"ridge": hr, "pores": hp, "relief": hl}) if parts else h
 

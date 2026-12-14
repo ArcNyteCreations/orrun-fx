@@ -1278,9 +1278,11 @@ PASS_GLOSS_DIR = 4
 PASS_GLOSS_IND = 5
 PASS_TRANS_DIR = 6
 PASS_TRANS_IND = 7
-N_LIGHT_PASSES = 8
+PASS_VOL_DIR = 8  # FR6: light scattered first in a volume (Cycles' VolumeDir / VolumeInd); deposits flag it by wd[0] < 0
+PASS_VOL_IND = 9
+N_LIGHT_PASSES = 10
 LIGHT_PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect",
-                    "trans_direct", "trans_indirect")
+                    "trans_direct", "trans_indirect", "volume_direct", "volume_indirect")
 PASS_INDIRECT = PASS_DIFF_IND  # ``src`` for deposits that are always past the first surface
 
 
@@ -1326,6 +1328,12 @@ def deposit(c: wp.vec3, bounce: int, src: int, group: int, wd: wp.vec3, wg: wp.v
         k = int(1)
         if bounce == 1:
             k = 0
+        if wd[0] < -0.5:  # the path scattered first in a volume
+            i = (PASS_VOL_DIR + k) * npix + pix
+            passes[i] = passes[i] + c
+            if group >= 0:
+                lg[group * npix + pix] = lg[group * npix + pix] + c
+            return
         sp = split3(c, wd, wg)
         i = (PASS_DIFF_DIR + k) * npix + pix
         passes[i] = passes[i] + sp[0]
@@ -1513,8 +1521,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         if bounce == max_bounces + 1:
                             break
                         xs = o + vev.t * d
-                        if bounce == 0:
-                            pw_d = wp.vec3(1.0)
+                        if bounce == 0:  # its light goes to the volume passes (deposit)
+                            pw_d = wp.vec3(-1.0)
                             pw_g = wp.vec3(0.0)
                         if n_lights > 0 or lamps.sun_on != 0:
                             ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, xs, xs, wp.vec3(0.0), wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
@@ -2069,6 +2077,12 @@ def deposit4(c: wp.vec4, lam: wp.vec4, cmf: wp.array(dtype=wp.vec3), bounce: int
         k = int(1)
         if bounce == 1:
             k = 0
+        if wd[0] < -0.5:  # the path scattered first in a volume
+            i = (PASS_VOL_DIR + k) * npix + pix
+            passes[i] = passes[i] + xyz_of(c, lam, cmf)
+            if group >= 0:
+                lg[group * npix + pix] = lg[group * npix + pix] + xyz_of(c, lam, cmf)
+            return
         # split per wavelength (rounding as split3), then to XYZ; the transmission part is what is left
         # of the whole sample's XYZ so the three still add up to it
         a = wp.vec4(snap(wd[0]), snap(wd[1]), snap(wd[2]), snap(wd[3]))
@@ -2216,8 +2230,8 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                         if bounce == max_bounces + 1:
                             break
                         xs = o + vev.t * d
-                        if bounce == 0:
-                            pw_d = wp.vec4(1.0)
+                        if bounce == 0:  # its light goes to the volume passes (deposit4)
+                            pw_d = wp.vec4(-1.0)
                             pw_g = wp.vec4(0.0)
                         if n_lights > 0 or lamps.sun_on != 0:
                             ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, xs, xs, wp.vec3(0.0), wp.vec3(0.0), light_tri, lt, n_lights, verts, tris,
@@ -3453,6 +3467,10 @@ class Renderer:
         cam = self.scene.camera
         pos, right, up, fwd = cam.basis()
         tan_half = math.tan(math.radians(cam.fov_deg) / 2)
+        px = 2.0 * tan_half / max(self.width, 1)
+        if self.fields.tree.px_angle != px:  # FR6: footprint fade of the relief follows the camera
+            self.fields.tree.px_angle = px
+            self.gtree.fld = self.fields.tree
         done = 0
         t0 = time.perf_counter()
         while done < spp:

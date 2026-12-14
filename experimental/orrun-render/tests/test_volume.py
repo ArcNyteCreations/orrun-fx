@@ -99,3 +99,15 @@ def test_grids_must_share_the_lattice():
     d = cube(1.0)
     with pytest.raises(ValueError):
         Volume(d, flame=Grid(d.tiles, d.blocks, d.voxel_size * 2, d.translation))
+
+
+@pytest.mark.parametrize("spectral", [False, True])
+def test_volume_light_passes_add_up(spectral):
+    vol = Volume(cube(0.5), color=(0.8, 0.8, 0.8), blackbody=0.5, temperature=1200.0)
+    sc = look(vol, env=(0.2, 0.2, 0.2), sun=20.0)
+    r = Renderer(sc, device="cpu", spectral=spectral, passes=True)
+    img = r.render(64)
+    lp = r.light_passes()
+    assert np.allclose(sum(lp.values()), img, atol=1e-4 * max(img.max(), 1.0))
+    assert lp["volume_direct"].max() > 0 and lp["volume_indirect"].max() > 0 and lp["emit"].max() > 0
+    assert all(lp[k].max() == 0 for k in ("diff_direct", "gloss_direct", "trans_direct"))

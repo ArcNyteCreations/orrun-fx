@@ -10,10 +10,11 @@ Passes (all averaged over the pixel's samples, like Cycles):
 - ``Combined`` RGBA (A = 1, or the share of samples that hit something with ``transparent=True``,
   which also leaves the sky out, like Blender's transparent film).
 - Light: ``DiffDir``, ``DiffInd``, ``DiffCol``, ``GlossDir``, ``GlossInd``, ``GlossCol``, ``TransDir``,
-  ``TransInd``, ``TransCol``, ``Emit``, ``Env``. Light on the first surface is split by that surface's
+  ``TransInd``, ``TransCol``, ``VolumeDir``, ``VolumeInd`` (FR6: light whose path scattered first in a
+  volume; no colour pass, as Cycles), ``Emit``, ``Env``. Light on the first surface is split by that surface's
   closures as Cycles does (direct light by each closure's share, later bounces by the shares of the
   sampled direction) and divided by the matching colour pass, so
-  ``sum(Col * (Dir + Ind)) + Emit + Env = Combined``. Colours are Cycles' closure weight x albedo:
+  ``sum(Col * (Dir + Ind)) + VolumeDir + VolumeInd + Emit + Env = Combined``. Colours are Cycles' closure weight x albedo:
   diffuse = Lambert, sheen and subsurface (subsurface light is diffuse, as in Blender 4 and later);
   glossy = coat, metal, specular, glass reflection and hair (Principled Hair is glossy in Cycles);
   transmission = glass refraction.
@@ -392,6 +393,8 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
         "TransDir": (split["trans"][0].astype(f), "RGB"),
         "TransInd": (split["trans"][1].astype(f), "RGB"),
         "TransCol": (split["trans"][2].astype(f), "RGB"),
+        "VolumeDir": (light["volume_direct"].astype(f), "RGB"),
+        "VolumeInd": (light["volume_indirect"].astype(f), "RGB"),
         "Emit": (light["emit"].astype(f), "RGB"),
         "Env": (light["env"].astype(f), "RGB"),
     }

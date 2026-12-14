@@ -170,3 +170,26 @@ def test_gpu_relief_hits_lie_on_the_cpu_surface(device):
     gx /= np.linalg.norm(gx, axis=1, keepdims=True)
     g = bs.sample(x) - R.height(bs, x, gx, mm_unit=1.0)
     assert np.abs(g).max() < 3e-3, np.abs(g).max()
+
+
+def test_relief_fades_under_the_pixel_footprint(device):
+    """A far camera (about 0.5 mm a pixel at the ball): the GPU's hits lie on the CPU surface faded by the same footprint,
+    and the relief is shallower than up close; at 3 mm a pixel it is gone (the plain field's hits)."""
+    bs, _, _ = _recipe_ball()
+    xs = np.linspace(-1.5, 1.5, 120)
+    o = np.stack([xs, np.full_like(xs, -10.0), np.full_like(xs, 0.5)], 1)
+    d = np.tile([0.0, 1.0, 0.0], (len(xs), 1))
+    up = G.FieldUpload([FieldInstance("f", bs, np.eye(4)[:3], 0)], device, unit_scale=1e-3)
+    t_near, _, _ = G.trace_rays(up, o, d, device=device)
+    up.tree.px_angle = 0.075
+    t, _, _ = G.trace_rays(up, o, d, device=device)
+    x = o + d * t[:, None]
+    gx = bs.gradient(x)
+    gx /= np.linalg.norm(gx, axis=1, keepdims=True)
+    fp = t * 0.075  # the footprint at the hit (mm)
+    g = bs.sample(x) - R.height(bs, x, gx, mm_unit=1.0, fp_mm=fp)
+    assert np.abs(g).max() < 1e-2, np.abs(g).max()
+    assert (t_near - t).mean() > 0.005  # shallower
+    up.tree.px_angle = 0.5
+    t_far, _, _ = G.trace_rays(up, o, d, device=device)
+    assert np.allclose(bs.sample(o + d * t_far[:, None]), 0.0, atol=2e-3)
