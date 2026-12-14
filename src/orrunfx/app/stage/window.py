@@ -144,6 +144,9 @@ class Drawer(GlassFrame):
         # the edge is the drawer's own margin, so no extra child widget sits over the glass
         self.on_resize: Callable[[int | None], None] | None = None  # set by StageChrome for side drawers
         self.resizable = side in ("left", "right")
+        # a side card shrinks to what it holds (owner, phase 4: an empty Lens was a tall empty slab): fit() gives
+        # the body's content height in px; None = take the whole side
+        self.fit: Callable[[], int] | None = None
         self._drag: tuple[float, int] | None = None
         if self.resizable:
             self.setMouseTracking(True)
@@ -204,6 +207,16 @@ class Drawer(GlassFrame):
             self.body_lay.addWidget(w)
             w.show()
         return old
+
+    def fit_height(self) -> int | None:
+        """The card's height that shows all its content: the body's content plus the title row and caption."""
+        if self.fit is None:
+            return None
+        lay = self.layout()
+        m = lay.contentsMargins()
+        chrome = (m.top() + m.bottom() + self.close_btn.sizeHint().height() + self.caption.sizeHint().height()
+                  + 2 * lay.spacing())
+        return int(self.fit()) + chrome
 
     def set_caption(self, text: str) -> None:
         self.caption.setText(text.upper())
@@ -693,7 +706,11 @@ class StageChrome(QObject):
                 low = floor
                 if bottom is not None and x < bottom.right() + MARGIN and x + w + MARGIN > bottom.left():
                     low = bottom.top() - MARGIN
-                out[n] = QRect(x, top, w, max(row * 4, low - top))
+                h = max(row * 4, low - top)
+                fit = self.drawers[n].fit_height()
+                if fit is not None:  # a card as tall as its content, never taller than the side allows
+                    h = min(h, max(row * 3, fit))
+                out[n] = QRect(x, top, w, h)
         return out
 
     def _bottom_slot(self, n, H, top, left, right, floor, row) -> tuple[int, int, int, int]:
@@ -807,7 +824,8 @@ class StageChrome(QObject):
         lays = (self.main_l.arm, self.main_l.leg, self.view_l.arm, self.view_l.leg)
         return (self.host.width(), self.host.height(), tuple(w.layout().sizeHint().toTuple() for w in lays),
                 self.view_l.arm.layout().minimumSize().width(), self.hint.isVisible(), self.hint.sizeHint().width(),
-                tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)))
+                tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)),
+                tuple(self.drawers[n].fit_height() for n in getattr(self, "open", [])))
 
     def _replace(self) -> None:
         """Re-place only when something that sizes a part changed (status text changes every frame)."""

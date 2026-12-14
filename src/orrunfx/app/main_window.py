@@ -998,6 +998,7 @@ class MainWindow(QMainWindow):
             self.prop_tabs[key] = b
         self.prop_tabs["object"].setChecked(True)
         tl.addStretch(1)
+        self._prop_tabs_frame = tabs
         pl.addWidget(tabs)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1009,6 +1010,7 @@ class MainWindow(QMainWindow):
         self.params_layout.setContentsMargins(8, 8, 8, 8)
         self.params_layout.setSpacing(6)
         scroll.setWidget(self.params)
+        self._params_scroll = scroll
         pl.addWidget(scroll, 1)
         self.params_dock = self._dock("Properties", "properties", props, Qt.RightDockWidgetArea)
         self.params_dock.setMinimumWidth(320)
@@ -4814,6 +4816,33 @@ class MainWindow(QMainWindow):
         shelf.set_max_width(max(room, shelf.CELL + 12))  # tools wrap to a second row rather than run under a drawer
         shelf.move(x, y)
 
+    def _find_fit(self) -> int:
+        """Find's content height: its visible rows (children of collapsed groups do not count)."""
+        tree = self.outliner
+        rows = 0
+
+        def walk(item) -> None:
+            nonlocal rows
+            if item.isHidden():
+                return
+            rows += 1
+            if item.isExpanded():
+                for i in range(item.childCount()):
+                    walk(item.child(i))
+
+        for i in range(tree.topLevelItemCount()):
+            walk(tree.topLevelItem(i))
+        row_h = tree.sizeHintForRow(0) if rows else TOKENS["size.row"]
+        return max(1, rows) * max(row_h, 1) + 2 * tree.frameWidth() + TOKENS["space.2"]
+
+    def _lens_fit(self) -> int:
+        """Lens's content height: its settings at the width they have, or the tab column, whichever is taller."""
+        lay = self.params_layout
+        # the width it will have in its card (the scroll area may not be laid out yet as the card opens)
+        w = max(1, self.stage.drawer_width("Lens") - self._prop_tabs_frame.sizeHint().width() - 4 * TOKENS["space.2"])
+        h = lay.heightForWidth(w) if lay.hasHeightForWidth() else lay.sizeHint().height()
+        return max(h, self._prop_tabs_frame.sizeHint().height()) + 2
+
     def _stage_lift(self, px: int, animate: bool) -> None:
         """A bottom drawer opened or closed: the shot shifts up above it, or back (Gamma phase 4)."""
         self.viewport.set_view_lift(px, animate)
@@ -5803,6 +5832,9 @@ class MainWindow(QMainWindow):
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(self._frame_graph)
             self.stage.drawers["Graph"].add_header_button(self.graph_frame_btn)
+            # Find and Lens are cards as tall as what they hold (owner: an empty Lens was far too big)
+            self.stage.drawers["Find"].fit = self._find_fit
+            self.stage.drawers["Lens"].fit = self._lens_fit
             from .stage.editbox import StageSelection
 
             # selection marks, the edit box and the hover box over the shot (Gamma phase 3)
