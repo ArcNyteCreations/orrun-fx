@@ -14,6 +14,10 @@ like CLAUDE.md.
 Key rules:
 - Bold over familiar; judge options on merit; never estimate in weeks/months. Plan for huge scenes (out-of-core,
   streaming) and crash safety.
+- Locked-in direction (owner, Dec 14): no temporary tech. One unified material field (sparse 8^3 bricks) per
+  object; Orrun Render traces bricks directly, real-time and film quality; splats are import/export only; hair
+  is strands. Priority: renderer, then node networks, hands-on modelling and rigging, characters on bricks.
+  Check new work against "Held and dropped" in docs/handoff/TRACKS.md before starting.
 - Stage is the only UI; follow the design tokens and lint. Screenshots (1366 and 1920) after UI changes.
 - Open PRs ready (not draft) with auto-merge on; never wait on the owner. One PR per phase; fold follow-ups in.
   Stack the next phase on the open PR's branch while CI runs; open it after the base merges. No catch-up merges
@@ -29,6 +33,6 @@ Key rules:
 - GPU jobs use the owner's RunPod credit: ask before any large cloud job; pod-heavy gates only by hand.
 - Never put secrets in chat, commits, issues or logs; the repo is public.
 - Paused: sound, Preferences window, neural cloth, painter, InsideOut. Don't start the Open4DGS importer
-  without the owner's go. Unified-field U1 is approved (Dec 14); U2 and later need their own go.
+  without the owner's go. Unified-field U1 and U2 are approved (Dec 14); U3 and later need their own go.
 - Before handing back, append one line per merged PR and any new decision to docs/handoff/CHANGES.md.
 ```
