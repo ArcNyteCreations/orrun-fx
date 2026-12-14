@@ -895,8 +895,8 @@ class NodeView(QGraphicsView):
             return
         self.lod = lod
         for item in self.items_by_id.values():
+            item.lod = lod  # first: _wants_preview reads the item's level (near -> mid stops its preview)
             item.preview = self._wants_preview(item)
-            item.lod = lod
         self._fit_near()
         self._request_previews()
 

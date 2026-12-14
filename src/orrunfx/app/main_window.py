@@ -1108,8 +1108,7 @@ class MainWindow(QMainWindow):
         self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
         self.node_view.editRequested.connect(self._network_edit)
         self.node_view.clip_provider = lambda ids: self.engine.copy_nodes(ids)
-        self.node_view.paramChanged.connect(
-            lambda k, prm, v: self._graph_edit("set_node_param", name=k, param=prm, value=v))
+        self.node_view.paramChanged.connect(self._node_param_scrubbed)
         self._preview_frame = 0.0  # the frame node previews draw (read on the preview thread, never the slider)
         self.node_view.info_provider = lambda k: self.engine.node_info(k, float(self.slider.value()))
         # node networks N3: levels, subnets, assets in place, help cards, the full view
@@ -2084,6 +2083,20 @@ class MainWindow(QMainWindow):
             self.send(command, **args)
         else:
             self._graph_edit(command, **args)
+
+    def _node_param_scrubbed(self, node: str, param: str, value) -> None:
+        """A scrub field on a near node: like the properties panel, an animated setting is keyed at this frame
+        and one driven by an expression is left alone; any other setting is set."""
+        chan = A.channel_name(param, None)
+        state = self._chan_state(node, chan)
+        if state == "expression":
+            self.node_view.clear_scrubs()
+            self.notice(f"{node}.{chan} is driven by an expression; right-click its field in Properties to edit it")
+            return
+        if state in ("keyed", "animated"):
+            self._anim_edit("set_keyframe", node, chan, frame=float(self.slider.value()), value=value)
+            return
+        self._graph_edit("set_node_param", name=node, param=param, value=value)
 
     def _node_preview(self, node: str):
         """A node's geometry for its preview in the node editor (runs on the preview thread)."""
