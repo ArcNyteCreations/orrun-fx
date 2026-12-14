@@ -115,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{n} of {a.cap} pod slots in use; starting", file=sys.stderr)
     except (RunPodError, urllib.error.URLError, OSError) as e:
         if "slots stayed busy" in str(e):
-            raise SystemExit(f"::error::{e}")
+            raise SystemExit(f"::error::{e}") from e
         print(f"::warning::pod guard could not check pods ({e}); starting anyway", file=sys.stderr)
     return 0
 

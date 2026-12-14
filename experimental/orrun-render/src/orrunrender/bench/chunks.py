@@ -66,7 +66,7 @@ def chunk_bench(n: int = 4_000_000, frames: int = 20, device: str | None = None,
         build = time.perf_counter() - t
         rows.append({"chunks": k, "frame_ms": _frame_ms(r, frames), "upload_build_s": build})
         if k == 1:
-            _r, _n, bvh = next(iter(r._chunks.values()))
+            bvh = next(iter(r._chunks.values())).bvh
             t = time.perf_counter()
             bvh.rebuild()
             wp.synchronize_device(r.device)

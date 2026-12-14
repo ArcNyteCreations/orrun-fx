@@ -10,7 +10,10 @@ from orrunfx.agent import paths as P
 
 
 @pytest.mark.parametrize("bad", ["~/.ssh/authorized_keys", "~/.bashrc", "~/.config/autostart/x.desktop",
-                                 "~/work/../.ssh/id_ed25519.pub", "/etc/cron.d/x", "/usr/lib/python3/x.py"])
+                                 "~/work/../.ssh/id_ed25519.pub",
+                                 # POSIX system roots; on Windows "/etc" is just C:\etc (its own test is below)
+                                 *[pytest.param(p, marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX roots"))
+                                   for p in ("/etc/cron.d/x", "/usr/lib/python3/x.py")]])
 def test_hidden_and_system_paths_are_refused(bad):
     assert P.refusal(bad)
     with pytest.raises(P.AgentPathError, match="agents may not use the path"):

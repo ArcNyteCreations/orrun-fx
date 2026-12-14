@@ -18,7 +18,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-import scipy.sparse as sp
 import scipy.sparse.linalg as sla
 
 from . import fem
@@ -73,13 +72,14 @@ class ModalModel:
     def load(cls, path) -> "ModalModel":
         # never allow_pickle: an .npz with object arrays runs code when it loads (review 2026-12-13, SEC-6). Files
         # from before this change kept the material as an object array: they fail here and are solved again.
-        d = np.load(path, allow_pickle=False)
-        E, nu, rho, a, b, eta = (float(x) for x in d["material_values"])
-        mat = AcousticMaterial(str(d["material_name"]), E, nu, rho, a, b, str(d["material_source"]), eta)
-        return cls(mat, d["frequencies"], d["damping"], d["shapes"], d["surface_points"], d["surface_normals"],
-                   float(d["mass"]), d["centroid"], float(d["size"]),
-                   float(d["thickness"]) if "thickness" in d else 0.0,
-                   bool(d["two_sided"]) if "two_sided" in d else False)  # fmt: skip
+        # "with": the file is closed even when it is refused, so a damaged cache file can be deleted on Windows
+        with np.load(path, allow_pickle=False) as d:
+            E, nu, rho, a, b, eta = (float(x) for x in d["material_values"])
+            mat = AcousticMaterial(str(d["material_name"]), E, nu, rho, a, b, str(d["material_source"]), eta)
+            return cls(mat, d["frequencies"], d["damping"], d["shapes"], d["surface_points"], d["surface_normals"],
+                       float(d["mass"]), d["centroid"], float(d["size"]),
+                       float(d["thickness"]) if "thickness" in d else 0.0,
+                       bool(d["two_sided"]) if "two_sided" in d else False)  # fmt: skip
 
 
 def compute(mesh: TetMesh, material: AcousticMaterial, max_modes: int = 64, max_hz: float = SAMPLE_RATE / 2,

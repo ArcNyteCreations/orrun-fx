@@ -427,7 +427,6 @@ def test_liquid_only_bake_renders(tmp_path):
 
 def test_roundness_tells_balls_and_wheels_from_boxes():
     sphere = ball(0.1, 32)[0]
-    box = box_mesh((0.1, 0.1, 0.1))[0]
     o = bridge.BakedObject("b", *box_mesh((0.1, 0.1, 0.1)), matrices(np.zeros((2, 3))))
     box_pts = bridge._surface_points(o, 4000)[0]
     assert bridge.roundness(sphere, (0, 0, 1)) > 0.95 and bridge.roundness(sphere, (1, 1, 0)) > 0.9
