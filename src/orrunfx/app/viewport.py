@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from . import character_view as CV
 from . import cloth_view as ClothV
 from . import shader_check as SC
-from .stage.glass import colour as token_colour
+from .stage.selection import sel_colour
 from .theme import TOKENS
 
 # Unit cube corners and faces (outward normals), for drawing boxes.
@@ -651,7 +651,7 @@ class ViewportControls:
                 self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
                 self.update()
         if not e.buttons():
-            self._hover_at(e.position())
+            self._hover_soon(e.position())
         if self._tool_drag is not None:
             self._tool_move(e)
             return
@@ -1140,7 +1140,26 @@ class ViewportControls:
             self._hover_name = name
             self.on_hover(name)
 
+    def _hover_soon(self, pos) -> None:
+        """Mouse moves: pick at the last position a moment later, so sweeping the mouse costs one pick, not one
+        per move event."""
+        if self.on_hover is None:
+            return
+        self._hover_pos = pos
+        t = getattr(self, "_hover_timer", None)
+        if t is None:
+            from PySide6.QtCore import QTimer
+
+            t = self._hover_timer = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(lambda: self._hover_at(self._hover_pos))
+        if not t.isActive():
+            t.start(40)
+
     def leaveEvent(self, e):
+        t = getattr(self, "_hover_timer", None)
+        if t is not None:
+            t.stop()
         if self._hover_name is not None and self.on_hover is not None:
             self._hover_name = None
             self.on_hover(None)
@@ -1513,10 +1532,10 @@ class Viewport(ViewportControls, QWidget):
             col = QColor.fromRgbF(*(min(1.0, c * shade) for c in (base.redF(), base.greenF(), base.blueF())), 1.0)
             p.setBrush(QBrush(col))
             if selected:  # white over a dark keyline (Stage); Classic's keyline is clear (its orange alone)
-                p.setPen(QPen(token_colour(TOKENS["sel.keyline"]), 4.0))
+                p.setPen(QPen(sel_colour("sel.keyline"), 4.0))
                 p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
                 p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(token_colour(TOKENS["sel.line"]), 2.0))
+                p.setPen(QPen(sel_colour("sel.line"), 2.0))
             else:
                 p.setPen(QPen(QColor(0, 0, 0, 90), 1.0))
             p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))

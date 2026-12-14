@@ -388,6 +388,10 @@ def test_window_hover_box_and_zoomed_in_parking(app):
         _settle(app)
         assert L.hover == "crate" and L.hover_box.isVisible() and L.hover_box.label.text() == "crate"
         assert "rigid box" in L.hover_box.detail.text()
+        order = list(win.viewport.children())
+        L.sync()
+        L.sync()  # placing again restacks nothing (each raise repaints the view, whose frame places again)
+        assert list(win.viewport.children()) == order
         win.select("crate")  # selected: the edit box takes over
         _settle(app)
         assert not L.hover_box.isVisible()
@@ -400,4 +404,59 @@ def test_window_hover_box_and_zoomed_in_parking(app):
         assert L.box.x() in (free.left(), free.right() - L.box.width() + 1)
     finally:
         win.close()
+        T.use_theme("classic")
+
+
+# -- review fixes ------------------------------------------------------------------------------------------------
+def test_whole_number_fields_send_whole_numbers(app):
+    host = QWidget()
+    box = EditBox(host)
+    box.set_object("wall", "breakable", [FieldDef("pieces", "Pieces", 40, P.spec("breakable", "pieces"))])
+    got = []
+    box.on_edit = lambda *a: got.append(a)
+    f = box.fields[("pieces", None)]
+    f.setFocus()
+    QTest.keyClick(f, Qt.Key_Up)
+    f.flush()
+    assert got == [("wall", "pieces", None, 41)] and isinstance(got[0][3], int)
+    host.close()
+
+
+def test_a_waiting_step_lands_on_its_own_object(app):
+    """Up on A's field, then a new selection within the idle moment: the step goes to A, never to B."""
+    host = QWidget()
+    box = EditBox(host)
+    spec = P.spec("rigid_box", "density")
+    box.set_object("A", "rigid box", [FieldDef("density", "Density", 1000.0, spec)])
+    got = []
+    box.on_edit = lambda *a: got.append(a)
+    f = box.fields[("density", None)]
+    f.setFocus()
+    QTest.keyClick(f, Qt.Key_Up)
+    box.set_object("B", "rigid box", [FieldDef("density", "Density", 500.0, spec)])
+    assert got == [("A", "density", None, 1000.0 + spec.step)]
+    host.close()
+
+
+def test_decimal_steps_do_not_pile_up_float_noise(app):
+    spec = P.ParamSpec("Viscosity", min=0, max=1, soft_min=0, soft_max=0.2, step=0.01, decimals=3)
+    f, got = _field(app, value=0.1, spec=spec)
+    f.setFocus()
+    for _ in range(7):
+        QTest.keyClick(f, Qt.Key_Up)
+    f.flush()
+    assert got == [0.17]
+    f.close()
+
+
+def test_classic_selection_wears_the_active_colour():
+    from orrunfx.app.stage.selection import sel_colour
+
+    T.use_theme("classic")
+    assert sel_colour("sel.line").name() == QColor(T.TOKENS["active"]).name()
+    assert sel_colour("sel.keyline").alpha() == 0
+    T.use_theme("stage")
+    try:
+        assert sel_colour("sel.line").name() == "#ffffff" and sel_colour("sel.keyline").alpha() > 200
+    finally:
         T.use_theme("classic")

@@ -32,6 +32,12 @@ BRACKET_OUT = 4  # brackets sit this far outside the object's box, so they never
 SLIDE = 16  # px steps when a box slides along a side to get clear of a drawer or the shelf
 
 
+def sel_colour(key: str):
+    """The selection's line or keyline colour (sel.line empty: the theme's active colour, as Classic has it)."""
+    v = TOKENS[key] or (TOKENS["active"] if key == "sel.line" else "rgba(0, 0, 0, 0)")
+    return colour(v)
+
+
 def centre_third(w: int, h: int) -> QRect:
     """The middle third of the view both ways: at 1366 x 768 nothing of the frame enters it (re-judge)."""
     return QRect(w // 3, h // 3, w // 3, h // 3)
@@ -167,7 +173,7 @@ def nearest_on(r: QRectF, p: QPointF) -> QPointF:
     return QPointF(min(max(p.x(), r.left()), r.right()), min(max(p.y(), r.top()), r.bottom()))
 
 
-def _crosses(a: QPointF, b: QPointF, r: QRectF) -> bool:
+def crosses(a: QPointF, b: QPointF, r: QRectF) -> bool:
     """Does segment a-b pass through the inside of r (touching its edge is fine)?"""
     inner = QRectF(r).adjusted(1.5, 1.5, -1.5, -1.5)
     if inner.isEmpty():
@@ -189,7 +195,7 @@ def leader(anchor: QPointF, obj: QRectF | None, box: QRectF, others: list[QRectF
     if o.contains(anchor):
         return None
     end = nearest_on(o, anchor)
-    if _crosses(anchor, end, o) or _crosses(anchor, end, box) or any(_crosses(anchor, end, b) for b in others):
+    if crosses(anchor, end, o) or crosses(anchor, end, box) or any(crosses(anchor, end, b) for b in others):
         return None
     if (end - anchor).manhattanLength() < 4:
         return None
@@ -222,8 +228,8 @@ class SelectionMarks(QWidget):
 
     @staticmethod
     def _pens(width: float) -> tuple[QPen, QPen]:
-        key = QPen(colour(TOKENS["sel.keyline"]), width + 2, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
-        line = QPen(colour(TOKENS["sel.line"]), width, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
+        key = QPen(sel_colour("sel.keyline"), width + 2, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
+        line = QPen(sel_colour("sel.line"), width, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
         return key, line
 
     @staticmethod
@@ -255,8 +261,8 @@ class SelectionMarks(QWidget):
                 if many:  # 38 buildings: a dot each, the group bracket carries the rest
                     c = r.center()
                     p.setRenderHint(QPainter.Antialiasing, True)
-                    p.setPen(QPen(colour(TOKENS["sel.keyline"]), 2))
-                    p.setBrush(colour(TOKENS["sel.line"]))
+                    p.setPen(QPen(sel_colour("sel.keyline"), 2))
+                    p.setBrush(sel_colour("sel.line"))
                     p.drawEllipse(c, 3.5, 3.5)
                     p.setRenderHint(QPainter.Antialiasing, False)
                 else:
@@ -270,7 +276,7 @@ class SelectionMarks(QWidget):
             for pen in self._pens(1.0):
                 p.setPen(pen)
                 p.drawLine(a, b)
-            p.setPen(QPen(colour(TOKENS["sel.keyline"]), 1.5))
-            p.setBrush(colour(TOKENS["sel.line"]))
+            p.setPen(QPen(sel_colour("sel.keyline"), 1.5))
+            p.setBrush(sel_colour("sel.line"))
             p.drawEllipse(b, 2.5, 2.5)  # where it meets the brackets
         p.end()

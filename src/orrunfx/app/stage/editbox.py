@@ -29,6 +29,7 @@ from .selection import (
     Placement,
     SelectionMarks,
     centre_third,
+    crosses,
     leader,
     marked,
     place_box,
@@ -82,7 +83,9 @@ class ScrubField(QWidget):
 
     def _clamp(self, v: float) -> float:
         v = min(max(v, float(self.spec.min)), float(self.spec.max))
-        return float(round(v)) if self.spec.integer else v
+        if self.spec.integer:
+            return float(round(v))
+        return round(v, max(int(self.spec.decimals), 0) + 2)  # no 0.11000000000000001 from summed steps
 
     def set_value(self, v: float) -> None:
         """Show a value from outside (undo, the Lens, a sim frame); never while the user is changing it."""
@@ -130,6 +133,12 @@ class ScrubField(QWidget):
             e.accept()
             return
         super().keyPressEvent(e)
+
+    def flush(self) -> None:
+        """Commit a step still waiting for its idle moment (before the field goes away or changes object)."""
+        if self._step_timer.isActive():
+            self._step_timer.stop()
+            self.committed.emit(self.value)
 
     def focusOutEvent(self, e) -> None:
         if self._step_timer.isActive():  # leaving mid-step still keeps the value
@@ -338,6 +347,9 @@ class EditBox(GlassFrame):
         """name: the object the fields and actions act on; None for a many-object selection, which shows only its
         title (multi-select editing is not built: its actions stay off until it is)."""
         keys = tuple((f.key, f.axes) for f in fields)
+        if name != self.name:  # a step still waiting lands on the object it was made on, never the next one
+            for s in self.fields.values():
+                s.flush()
         if name != self.name or keys != self.keys:
             self.name, self.keys = name, keys
             self._build(fields)
@@ -386,6 +398,9 @@ class EditBox(GlassFrame):
 
     def _commit(self, key: str, axis: str | None, value: float) -> None:
         if self.name and self.on_edit is not None:
+            s = self.fields.get((key, axis))
+            if s is not None and s.spec.integer:  # a whole-number value goes out as one (pieces: 41, not 41.0)
+                value = int(round(value))
             self.on_edit(self.name, key, axis, value)
 
     def _act(self, word: str) -> None:
@@ -582,40 +597,57 @@ class StageSelection(QObject):
         if self.names:
             self.box.adjustSize()
             pl = self._place(target, free, blocked)
-            flip = target is not None and target.center().x() > pl.rect.center().x()
-            before = self.box.size()
-            self.box.set_near(pl.near, flip)
-            if self.box.size() != before:  # the action row moved: place again at the new size
+            for _ in range(3):  # the near side reorders the box's rows (and may change its height): settle it
+                flip = target is not None and target.center().x() > pl.rect.center().x()
+                before = self.box.size()
+                self.box.set_near(pl.near, flip)
+                if self.box.size() == before:
+                    break
                 pl = self._place(target, free, blocked)
             self.placement = pl
-            self.box.move(pl.rect.topLeft())
+            if self.box.pos() != pl.rect.topLeft():
+                self.box.move(pl.rect.topLeft())
             self.box.show()
-            self.box.raise_()
             line = leader(self.box.anchor(), target, QRectF(self.box.geometry()))
         else:
             self.placement = None
             self.box.hide()
         hover_rect = self.rect_of(self.hover) if self.hover else None
+        shown = False
         if hover_rect is not None:
             self.hover_box.adjustSize()
             more = [self.box.geometry().adjusted(-8, -8, 8, 8)] if self.box.isVisible() else []
             pl = place_box(hover_rect, self.hover_box.size(), free, blocked + more, gap=HOVER_GAP, cover=2.0)
-            if pl.side != "park":
-                self.hover_box.move(pl.rect.topLeft())
+            # no room beside it, or it would sit on the leader: the brackets alone say what is under the mouse
+            if pl.side != "park" and (line is None or not crosses(line[0], line[1], QRectF(pl.rect))):
+                if self.hover_box.pos() != pl.rect.topLeft():
+                    self.hover_box.move(pl.rect.topLeft())
                 self.hover_box.show()
-                self.hover_box.raise_()
-            else:  # no room beside it: the brackets alone say what is under the mouse
-                self.hover_box.hide()
-        else:
+                shown = True
+        if not shown:
             self.hover_box.hide()
+        _stack_on_top([w for w in (self.box, self.hover_box) if w.isVisible()])
         self.marks.set_marks(rects, hover_rect, line)
         self.marks.show()
-        self.marks.lower()  # under every piece of glass
+        kids = [c for c in self.viewport.children() if isinstance(c, QWidget)]
+        if kids and kids[0] is not self.marks:  # under every piece of glass (restacking repaints: only when needed)
+            self.marks.lower()
 
     def hide(self) -> None:
         self.box.hide()
         self.hover_box.hide()
         self.marks.hide()
+
+
+def _stack_on_top(ws: list[QWidget]) -> None:
+    """Put these parts on top, in this order, only when they are not already: every raise restacks and repaints
+    the view under it, and the view's next frame places them again (a raise each time would never settle)."""
+    if not ws:
+        return
+    kids = [c for c in ws[0].parentWidget().children() if isinstance(c, QWidget) and c.isVisible()]
+    if kids[-len(ws):] != ws:
+        for w in ws:
+            w.raise_()
 
 
 def _near_side(box: QRectF, obj: QRectF | None) -> str:

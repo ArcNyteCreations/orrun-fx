@@ -4671,6 +4671,7 @@ class MainWindow(QMainWindow):
         the object live (judges r12: they only changed after the move)."""
         self.notice(f"Moving {name}   Δ {off[0]:+.3f}  {off[1]:+.3f}  {off[2]:+.3f} m   ·   click or Return places, "
                     "Esc or right-click cancels, arrows nudge (Shift fine), Shift-drag up and down", 600000)
+        self._edit_box_moving(name, off)
         spins = {a: s for (n, k, a), s in getattr(self, "_lens_spins", {}).items()
                  if n == name and k == "position" and a is not None}
         if not spins:
@@ -4703,6 +4704,22 @@ class MainWindow(QMainWindow):
                     except RuntimeError:  # the field was rebuilt
                         pass
         self.notice(f"Moved {name}" if kept else f"Move cancelled: {name} is back where it was", 2500)
+        if not kept:
+            self._edit_box_moving(name, None)
+
+    def _edit_box_moving(self, name: str, off) -> None:
+        """G: the edit box's Position follows the move live, like the Lens (None: back where it was)."""
+        layer = getattr(self, "sel_layer", None)
+        if layer is None or layer.box.name != name:
+            return
+        try:
+            base = list(self.engine.get_object(name)["position"])  # the scene changes only when the move ends
+        except (CommandError, KeyError, TypeError):
+            return
+        for i, a in enumerate("xyz"[: len(base)]):
+            f = layer.box.fields.get(("position", a))
+            if f is not None:
+                f.set_value(base[i] + (float(off[i]) if off is not None else 0.0))
 
     def _choice(self, name, key, value, spec: P.ParamSpec) -> QComboBox:
         c = QComboBox()
@@ -5933,7 +5950,8 @@ class MainWindow(QMainWindow):
         return words, out
 
     def _stage_edit_sync(self) -> None:
-        """The edit box follows the selection and its values (after a pick, an edit, an undo, a new frame)."""
+        """The edit box follows the selection and its values (after a pick, an edit or an undo: whenever the Lens
+        is filled again)."""
         layer = getattr(self, "sel_layer", None)
         if layer is None:
             return
@@ -5972,8 +5990,9 @@ class MainWindow(QMainWindow):
         elif word == "Frame":
             if not self.viewport.frame_object(name):
                 self.notice(f"{name} has no shape in this frame to frame", 3000)
-        elif word == "Hide":
+        elif word == "Hide":  # gone from the view, so no longer selected: its box goes with it
             self.set_hidden(name, True)
+            self.deselect()
             self.notice(f"Hid {name}. Alt+H shows everything", 4000)
 
     def _floating_parts(self) -> list:

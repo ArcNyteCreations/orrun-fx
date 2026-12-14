@@ -31,7 +31,7 @@ from . import matcap as MC
 from . import shader_check as SC
 from .gl_body import BodyBuffers
 from .gl_film import FilmPipeline, light_radius
-from .stage.glass import colour
+from .stage.selection import sel_colour
 from .theme import TOKENS
 from .viewport import OrbitCamera, ViewportControls, quat_to_matrix
 
@@ -1434,11 +1434,11 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         for name, m in self._boxes():
             if name == self.selected:  # Stage: white, with a dark keyline just outside (bible "Selection")
                 pts = (_CUBE_EDGES * 1.02) @ m[:3, :3].T + m[:3, 3]
-                line = colour(TOKENS["sel.line"])
+                line = sel_colour("sel.line")
                 r, g, b = line.redF(), line.greenF(), line.blueF()
                 self._lines(vp, pts, (r, g, b, 0.35), depth=False)
                 self._lines(vp, pts, (r, g, b, 1.0))
-                key = colour(TOKENS["sel.keyline"])
+                key = sel_colour("sel.keyline")
                 outer = (_CUBE_EDGES * 1.035) @ m[:3, :3].T + m[:3, 3]
                 if key.alphaF() > 0:
                     self._lines(vp, outer, (key.redF(), key.greenF(), key.blueF(), key.alphaF()))

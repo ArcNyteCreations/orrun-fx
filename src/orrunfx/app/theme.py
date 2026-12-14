@@ -177,8 +177,9 @@ TOKENS = {
     "signal": "#38e0ff",  # cyan: live data only (playhead, cache range, live readouts)
     # scrub fields (edit box): a dark bed, a neutral grey fill bar for the value; focus is the amber ring, never cyan
     "field.bed": "rgba(0, 0, 0, 0.38)", "field.fill": "rgba(235, 245, 255, 0.16)",
-    # selection (phase 3): Classic keeps Blender's active orange; Stage is white over a dark keyline (bible)
-    "sel.line": "#ffa028", "sel.keyline": "rgba(0, 0, 0, 0)",
+    # selection (phase 3): Stage is white over a dark keyline (bible). Classic leaves sel.line empty: the selection
+    # then wears "active" (Blender's orange, or the user's own active colour) with no keyline
+    "sel.line": "", "sel.keyline": "rgba(0, 0, 0, 0)",
     # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
     # only, and amber means "on or focused" (owner, 2026-12-14).
     "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
