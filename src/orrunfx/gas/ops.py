@@ -320,3 +320,112 @@ def k_centre_component(g: GridView, f: wp.array(dtype=float), axis: int, out: wp
         out[n] = 0.5 * (f[n] + upper_face(g, f, n, i, j + 1, k)) + g.wind[1]
     else:
         out[n] = 0.5 * (f[n] + upper_face(g, f, n, i, j, k + 1)) + g.wind[2]
+
+
+# -- conservative (flux-form) scalar advection ---------------------------------------------------------
+@wp.func
+def step_of(axis: int, along: int) -> int:
+    """1 when ``axis`` is ``along`` (0 x, 1 y, 2 z), else 0: the voxel offset of one step along ``axis``."""
+    if axis == along:
+        return 1
+    return 0
+
+
+@wp.func
+def face_speed(g: GridView, f: wp.array(dtype=float), axis: int, i: int, j: int, k: int) -> float:
+    """Air speed through the low ``axis`` face of voxel (i, j, k), wind included, as the pressure solve saw
+    it (``upper_face``): 0 behind a closed domain wall; at the open edge of the active region, the face below.
+    A pure function of the face, so the two voxels sharing it get the same number."""
+    if outside_kind(g, i, j, k) == 2:
+        return 0.0
+    li = i - step_of(axis, 0)
+    lj = j - step_of(axis, 1)
+    lk = k - step_of(axis, 2)
+    if outside_kind(g, li, lj, lk) == 2:
+        return 0.0
+    m = index(g, i, j, k)
+    if m >= 0:
+        return f[m] + g.wind[axis]
+    m = index(g, li, lj, lk)
+    if m >= 0:
+        return f[m] + g.wind[axis]
+    return 0.0
+
+
+@wp.func
+def mc_slope(a: float, b: float) -> float:
+    """Monotonised-central limited difference of two one-sided differences (0 at an extremum)."""
+    if a * b <= 0.0:
+        return 0.0
+    s = wp.min(wp.min(2.0 * wp.abs(a), 0.5 * wp.abs(a + b)), 2.0 * wp.abs(b))
+    if b < 0.0:
+        return -s
+    return s
+
+
+@wp.func
+def face_flux(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
+              f: wp.array(dtype=float), axis: int, i: int, j: int, k: int, dt: float) -> float:
+    """Amount of ``f`` (in voxel volumes) crossing the low ``axis`` face of voxel (i, j, k) toward +axis in
+    ``dt``: upwind plus a limited Lax-Wendroff correction (second order where smooth, never makes new extremes;
+    Sweby's flux-limited scheme with the MC limiter)."""
+    s = float(0.0)
+    if axis == 0:
+        s = face_speed(g, u, 0, i, j, k)
+    elif axis == 1:
+        s = face_speed(g, v, 1, i, j, k)
+    else:
+        s = face_speed(g, w, 2, i, j, k)
+    c = s * dt * g.inv_dx
+    if c == 0.0:
+        return 0.0
+    di = step_of(axis, 0)
+    dj = step_of(axis, 1)
+    dk = step_of(axis, 2)
+    # upwind, its upwind neighbour, and downwind voxel of the face: below it for flow toward +axis
+    fu = value(g, f, i - di, j - dj, k - dk)
+    fuu = value(g, f, i - 2 * di, j - 2 * dj, k - 2 * dk)
+    fd = value(g, f, i, j, k)
+    if c < 0.0:
+        fd = fu
+        fu = value(g, f, i, j, k)
+        fuu = value(g, f, i + di, j + dj, k + dk)
+    return c * (fu + 0.5 * (1.0 - wp.abs(c)) * mc_slope(fu - fuu, fd - fu))
+
+
+@wp.kernel
+def k_advect_flux(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
+                  src: wp.array(dtype=float), dst: wp.array(dtype=float), dt: float, nonneg: int):
+    """Finite-volume step of a cell-centred scalar: what flows in through a voxel's faces minus what flows out.
+    Every face's flux is computed the same way by both voxels that share it, so the total only changes by what
+    crosses open sides: the gas keeps its mass (MacCormack's backtrace does not). Stable for a total Courant
+    number (sum over the axes) up to 1; ``GasSolver`` substeps to stay under it."""
+    n, i, j, k = voxel_of(g, wp.tid())  # ty: ignore[invalid-argument-type]  (Warp types tid() as any arity)
+    x = src[n]
+    x = x + face_flux(g, u, v, w, src, 0, i, j, k, dt) - face_flux(g, u, v, w, src, 0, i + 1, j, k, dt)
+    x = x + face_flux(g, u, v, w, src, 1, i, j, k, dt) - face_flux(g, u, v, w, src, 1, i, j + 1, k, dt)
+    x = x + face_flux(g, u, v, w, src, 2, i, j, k, dt) - face_flux(g, u, v, w, src, 2, i, j, k + 1, dt)
+    if nonneg != 0:
+        x = wp.max(x, 0.0)
+    dst[n] = x
+
+
+@wp.kernel
+def k_max_courant(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
+                  out: wp.array(dtype=float)):
+    """Largest total face speed of a voxel in each active tile [m/s], one thread per tile: per axis the faster of
+    its low and high face (wind included, as ``face_speed`` sees them), summed over the axes. The total Courant
+    number of the flux-form advection is this times dt / dx."""
+    t = wp.tid()
+    slot = g.active[t]
+    tc = g.slot_coord[slot]
+    m = float(0.0)
+    for q in range(512):
+        i = tc[0] * 8 + (q >> 6)
+        j = tc[1] * 8 + ((q >> 3) & 7)
+        k = tc[2] * 8 + (q & 7)
+        sx = wp.max(wp.abs(face_speed(g, u, 0, i, j, k)), wp.abs(face_speed(g, u, 0, i + 1, j, k)))
+        sy = wp.max(wp.abs(face_speed(g, v, 1, i, j, k)), wp.abs(face_speed(g, v, 1, i, j + 1, k)))
+        sz = wp.max(wp.abs(face_speed(g, w, 2, i, j, k)), wp.abs(face_speed(g, w, 2, i, j, k + 1)))
+        m = wp.max(m, sx + sy + sz)
+    out[t] = m

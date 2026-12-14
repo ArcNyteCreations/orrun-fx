@@ -86,10 +86,11 @@ def _hair_roots(ctx, inputs, p):
     return {"roots": out}
 
 
-BRUSHES = ("comb", "part", "length", "density", "puff", "clump")
+BRUSHES = ("comb", "part", "length", "density", "puff", "clump", "smooth")
 BRUSH_HELP = ("comb: fibres near the stroke point along it; part: they point away from it; length: longer "
               "(strength above 0) or shorter (below 0); density: thins fibres out; puff: lifts them off the skin; "
-              "clump: gathers them into locks (below 0 loosens)")
+              "clump: gathers them into locks (below 0 loosens); smooth: evens out the shapes of neighbouring fibres "
+              "(Shift while stroking; it applies after growth, so it also softens later comb and part strokes)")
 MAX_STROKES = 2000
 MAX_STROKE_POINTS = 4000
 
@@ -238,8 +239,8 @@ def _paths(ctx, p, roots_g, skin, roots, field, k, nseg, lift, volume, strokes, 
         step = reach_fibre / max(nseg, 1)
         for sg in changed:
             s = by_sig.get(sg) or _sig_stroke(sg)
-            if s.brush in ("density", "clump"):
-                continue  # thinning drops roots and clumps are added after growth: no path changes
+            if s.brush in ("density", "clump", "smooth"):
+                continue  # thinning drops roots; clumps and smoothing act after growth: no path changes
             pts = np.asarray(s.points, np.float64)
             d, _, _ = _closest_on_polylines(roots.positions, pts[:-1], pts[1:])
             if s.brush not in ("comb", "part"):  # length, puff: the roots under the brush
@@ -371,6 +372,15 @@ def _groom_fibres(ctx, inputs, p):
                       roots.scale[keep])
         P, N = P[keep], N[keep]
         root_clump = None if root_clump is None else root_clump[keep]
+    if any(s.brush == "smooth" for s in strokes):  # after growth and thinning: even out the shapes under the brush
+        from .grow import SKIN_GAP
+        from .smooth import smooth_paths
+
+        gap = SKIN_GAP + k.radius_at(np.linspace(0.0, 1.0, nseg + 1))[1:]
+        P, touched = smooth_paths(P, roots.positions, roots.normals, strokes, surface, gap)
+        if touched.any():
+            N = N.copy()
+            N[touched] = _skin_normals(field, P[touched])
     clump_size = int(p["clump_size"])
     if root_clump is not None and clump_size <= 1:
         clump_size = 12  # a clump brush on a groom without clumps: locks of about a dozen fibres

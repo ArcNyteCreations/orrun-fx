@@ -119,6 +119,21 @@ Not moving, by decision of this round: the Qt UI (no Rust UI toolkit), node grap
 comes from the sim process, not the language). The phase-3 wgpu viewport is a one-way door: spike GPU-driven
 drawing from Python first.
 
+## Status (updated by the review thread)
+- Phase 1 (B1, B2, B4, B5): PR 314.
+- Phase 2 (B6-B10): PR 321; B9 covers every path-like argument of every agent call.
+- Phase 3: B11 and B13 done. **B12 deferred:** pinning the Hugging Face `requirements.txt` revisions needs
+  huggingface.co, which this environment's network blocks, and those components belong to the paused Sound
+  track. **B14 deferred:** pinning the Actions runner tarball would break pods whenever GitHub retires the
+  pinned runner version; the pod job guard (B2) covers the abuse path.
+- Phase 4: B18 done (atomic settings, markers, splat/hair npz and usda, playblast info; settings.json is
+  user-only, every other atomic write gets the usual file mode, so exports stay readable by other tools).
+  **B17 kept by design:** every finished edit is durable in the autosave (tests/crash/crash_worker.py "edit"
+  mode checks exactly that), and a 40-object scene writes in about 1 ms; making it lazy would trade that
+  guarantee away, so revisit only with a measured big scene. **B15, B16, B19 left for their own threads:** B15 is
+  the sim-process track (Stage side first), B16 touches main_window.py (the Stage bug thread is editing it),
+  B19 is a viewport LOD design.
+
 ## Owner decisions
 **Declined by the owner (2026-12-13), and not to be raised again:** the owner trusts their collaborators and
 won't make these repo-setting changes:

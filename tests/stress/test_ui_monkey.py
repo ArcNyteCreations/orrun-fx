@@ -31,6 +31,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
 from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
+from orrunfx.hair.nodes import BRUSHES
 
 TEST_BODY = Path(__file__).parents[1] / "data" / "insideout" / "TestBody"  # a real InsideOut package
 HAVE_USD = importlib.util.find_spec("pxr") is not None
@@ -614,7 +615,15 @@ def a_window(r, w):
     elif op == "groom":  # the Groom tool: a stroke on whatever is shown (no groom -> a notice)
         w.set_tool("groom")
         pts = [[r.uniform(-0.2, 0.2), r.uniform(-0.2, 0.2), r.uniform(0.7, 1.1)] for _ in range(r.randint(2, 5))]
-        w._on_groom(pts, invert=r.random() < 0.3)
+        if r.random() < 0.4:  # the Groom verb, then a brush picked on the shelf's Groom tab
+            if getattr(w, "stage", None) is not None:
+                w._stage_verb("Groom")
+            else:
+                w.set_workspace("Groom")
+            w.set_groom_brush(r.choice(BRUSHES))
+        w._on_groom(pts, invert=r.random() < 0.3, smooth=r.random() < 0.3)  # Shift: smooth
+        if r.random() < 0.3:
+            w.escape()  # Esc with no stroke puts the brush down
         if r.random() < 0.5:  # F / Shift+F brush adjust, kept or cancelled
             w.viewport.start_groom_adjust(r.choice(["radius", "strength"]))
             w.viewport._end_groom_adjust(keep=r.random() < 0.5)

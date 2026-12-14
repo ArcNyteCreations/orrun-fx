@@ -5,6 +5,7 @@
 //! page; copying blocks in parallel spreads both. Bytes are copied as they are, so the result is bit-identical
 //! to `np.concatenate` (the twin in `orrunfx.core.native.concat`).
 
+use crate::guard;
 use numpy::{PyReadonlyArray1, PyReadwriteArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -31,30 +32,32 @@ pub fn concat_bytes(
     mut out: PyReadwriteArray1<'_, u8>,
     parts: Vec<PyReadonlyArray1<'_, u8>>,
 ) -> PyResult<()> {
-    let srcs: Vec<&[u8]> = parts
-        .iter()
-        .map(|p| {
-            p.as_slice()
-                .map_err(|_| PyValueError::new_err("concat: a part is not contiguous"))
-        })
-        .collect::<PyResult<_>>()?;
-    let dst = out
-        .as_slice_mut()
-        .map_err(|_| PyValueError::new_err("concat: the output is not contiguous"))?;
-    let lens: Vec<usize> = srcs.iter().map(|s| s.len()).collect();
-    if lens.iter().sum::<usize>() != dst.len() {
-        return Err(PyValueError::new_err(
-            "concat: the output's length is not the parts' total",
-        ));
-    }
-    py.detach(|| {
-        let mut jobs: Vec<(&mut [u8], &[u8])> = Vec::new();
-        for (d, s) in parts_of(dst, &lens).into_iter().zip(srcs) {
-            jobs.extend(d.chunks_mut(BLOCK).zip(s.chunks(BLOCK)));
+    guard("concat_bytes", || {
+        let srcs: Vec<&[u8]> = parts
+            .iter()
+            .map(|p| {
+                p.as_slice()
+                    .map_err(|_| PyValueError::new_err("concat: a part is not contiguous"))
+            })
+            .collect::<PyResult<_>>()?;
+        let dst = out
+            .as_slice_mut()
+            .map_err(|_| PyValueError::new_err("concat: the output is not contiguous"))?;
+        let lens: Vec<usize> = srcs.iter().map(|s| s.len()).collect();
+        if lens.iter().sum::<usize>() != dst.len() {
+            return Err(PyValueError::new_err(
+                "concat: the output's length is not the parts' total",
+            ));
         }
-        jobs.into_par_iter().for_each(|(d, s)| d.copy_from_slice(s));
-    });
-    Ok(())
+        py.detach(|| {
+            let mut jobs: Vec<(&mut [u8], &[u8])> = Vec::new();
+            for (d, s) in parts_of(dst, &lens).into_iter().zip(srcs) {
+                jobs.extend(d.chunks_mut(BLOCK).zip(s.chunks(BLOCK)));
+            }
+            jobs.into_par_iter().for_each(|(d, s)| d.copy_from_slice(s));
+        });
+        Ok(())
+    })
 }
 
 /// Like `concat_bytes` for int64 parts, adding `offsets[i]` to every value of part i (vertex and primitive
@@ -66,36 +69,38 @@ pub fn concat_offset_i64(
     parts: Vec<PyReadonlyArray1<'_, i64>>,
     offsets: Vec<i64>,
 ) -> PyResult<()> {
-    if offsets.len() != parts.len() {
-        return Err(PyValueError::new_err("concat: one offset per part"));
-    }
-    let srcs: Vec<&[i64]> = parts
-        .iter()
-        .map(|p| {
-            p.as_slice()
-                .map_err(|_| PyValueError::new_err("concat: a part is not contiguous"))
-        })
-        .collect::<PyResult<_>>()?;
-    let dst = out
-        .as_slice_mut()
-        .map_err(|_| PyValueError::new_err("concat: the output is not contiguous"))?;
-    let lens: Vec<usize> = srcs.iter().map(|s| s.len()).collect();
-    if lens.iter().sum::<usize>() != dst.len() {
-        return Err(PyValueError::new_err(
-            "concat: the output's length is not the parts' total",
-        ));
-    }
-    py.detach(|| {
-        let n = BLOCK / 8;
-        let mut jobs: Vec<(&mut [i64], &[i64], i64)> = Vec::new();
-        for ((d, s), &o) in parts_of(dst, &lens).into_iter().zip(srcs).zip(&offsets) {
-            jobs.extend(d.chunks_mut(n).zip(s.chunks(n)).map(|(a, b)| (a, b, o)));
+    guard("concat_offset_i64", || {
+        if offsets.len() != parts.len() {
+            return Err(PyValueError::new_err("concat: one offset per part"));
         }
-        jobs.into_par_iter().for_each(|(d, s, o)| {
-            for (x, &y) in d.iter_mut().zip(s) {
-                *x = y.wrapping_add(o);
+        let srcs: Vec<&[i64]> = parts
+            .iter()
+            .map(|p| {
+                p.as_slice()
+                    .map_err(|_| PyValueError::new_err("concat: a part is not contiguous"))
+            })
+            .collect::<PyResult<_>>()?;
+        let dst = out
+            .as_slice_mut()
+            .map_err(|_| PyValueError::new_err("concat: the output is not contiguous"))?;
+        let lens: Vec<usize> = srcs.iter().map(|s| s.len()).collect();
+        if lens.iter().sum::<usize>() != dst.len() {
+            return Err(PyValueError::new_err(
+                "concat: the output's length is not the parts' total",
+            ));
+        }
+        py.detach(|| {
+            let n = BLOCK / 8;
+            let mut jobs: Vec<(&mut [i64], &[i64], i64)> = Vec::new();
+            for ((d, s), &o) in parts_of(dst, &lens).into_iter().zip(srcs).zip(&offsets) {
+                jobs.extend(d.chunks_mut(n).zip(s.chunks(n)).map(|(a, b)| (a, b, o)));
             }
+            jobs.into_par_iter().for_each(|(d, s, o)| {
+                for (x, &y) in d.iter_mut().zip(s) {
+                    *x = y.wrapping_add(o);
+                }
+            });
         });
-    });
-    Ok(())
+        Ok(())
+    })
 }
