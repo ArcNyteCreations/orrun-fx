@@ -4,7 +4,7 @@ One adaptive field per object (shape, matter, spectral light, motion) in a spars
 read and written by the modeler, every solver and the renderer; splats, quads, particles and strands become
 throwaway views made from bricks. The design is the owner's doc "Beyond fields and splats"; the phases are in
 `docs/handoff/TRACKS.md` ("Unified material field"). U0 is built and U1's colour question
-is measured ("Colour test"); nothing in the app uses the field yet.
+is measured ("Colour test", "Colour quality"); nothing in the app uses the field yet.
 
 ## U0: the baseline (built)
 
@@ -175,7 +175,99 @@ What it shows:
   A direct bake (reading the texture at each texel's centre) should close part of the gap; colour painted or
   simulated straight into the layer (rust, scorch, paint) has no re-bake at all.
 
-Gate for U1: colour is a flat layer of 4x4 tiles per brick and facing, not a voxel channel. The open part is
+Gate for U1 (colour test): colour is a flat layer of 4x4 tiles per brick and facing, not a voxel channel. The open part was
 closing the last ~4 dB against a same-size texture with a direct bake; until then imported textured props are
 best kept as mesh and texture. Side-by-side pictures (texture, flat layer, per voxel, texture at half size, with
 close-ups) are in the project files (`orrun-fx/unified/colour/`); they are not in the repo.
+
+## Colour quality: closing the gap (measured)
+
+The owner asked what brings the flat layer up to full texture quality without blowing the size and speed budget.
+`python -m orrunfx.unified.colour_quality <prop.gltf>` (`src/orrunfx/unified/colour_quality.py`) measures the
+candidates on the same props and scoring as the colour test: PSNR against the texture at 500,000 fresh random
+surface points, plus bytes, seconds to bake and microseconds to read a point.
+
+- **Direct bake.** Tiles are baked from an even grid of surface points (4 a texel along each side on SciFi
+  Helmet, 2 on Flight Helmet, which has 4x the texels) instead of random points, and fitted by least squares to the
+  bilinear read: the best tile for the reader, not a blurred average.
+- **Block compression.** A 4x4 tile is one GPU block: BC1 (8 bytes) or BC7 (16 bytes). Our BC7 encoder uses
+  only mode 6 (one colour line, 16 steps), so its numbers are a floor: a full BC7 encoder can only do better.
+  ASTC 4x4 is the same 8 bits a texel. With compression, tiles finer than the texture's texel still fit.
+- **Adaptive tile size.** Per brick and facing, 1x1 or 2x2 RGB8, or 4x4 or 8x8 BC1 or BC7, picked to minimise
+  error plus a price per byte (the "lam" sweep in the JSON). Plain areas take one colour; printed text takes 8x8.
+- **Coarse + detail.** A layer with bricks twice as large (BC7) plus a BC1/BC7 detail tile only where it misses.
+- **Palette and patch atlas (VQ).** One 256-colour palette for the prop (1 byte a texel), and a shared atlas of
+  4,096 mean-free 4x4 patches learned from the prop that each tile points into (mean colour + patch number).
+- **Each mesh keeps its own tiles**, as each object keeps its own bricks in the field. The colour test let a
+  prop's meshes share tiles; on Flight Helmet that alone cost 3.4 dB (leather, glass and hose overlap).
+- Points whose own brick has no tile for their facing (0.01 to 0.3% of points: slivers the bake grid missed) read the
+  nearest neighbouring brick's tile. Before this they read an arbitrary tile, which cost several dB on Flight.
+
+"B per brick" is the colour's share of an 8x8x8 surface brick when the brick's cell is one texel (a surface
+brick holds 28 to 36 cells of surface: U0's hard and smooth objects). If colour must be twice as fine as the
+shape, multiply by 4.
+
+| SciFi Helmet (texture 12.6 MB) | MB | B per brick | PSNR dB | 99% error |
+|---|---:|---:|---:|---:|
+| UV texture, BC7 (what a game loads) | 4.2 | 44-56 | 54.9 | 2 |
+| UV texture re-baked, same size (colour test's bar) | 12.6 | 131-169 | 44.3 | 8 |
+| Colour test's flat layer (random-point bake) | 13.2 | 137-177 | 39.1 | 12 |
+| Fitted 4x4 tiles, texel-sized, RGB8 | 13.4 | 140-181 | 41.8 | 8 |
+| Fitted 4x4 tiles, texel-sized, BC7 | 4.5 | 47-60 | 41.6 | 8 |
+| **Fitted 4x4 tiles, 0.75 texel, BC7** | **7.6** | **79-102** | **43.8** | **6** |
+| Fitted 4x4 tiles, 0.5 texel, BC7 | 16.1 | 168-216 | 46.1 | 4 |
+| Fitted 4x4 tiles, 0.75 texel, BC1 | 3.8 | 40-51 | 40.7 | 9 |
+| **Adaptive tile size** (lam 1) | **4.8** | **49-64** | **43.1** | **4** |
+| Adaptive tile size (lam 3) | 3.3 | 34-44 | 42.5 | 5 |
+| Coarse + detail (lam 0.3) | 4.2 | 44-56 | 41.4 | 8 |
+| Palette 256, 0.75 texel | 7.6 | 79-102 | 43.7 | 6 |
+| Patch atlas 4096, 0.75 texel | 2.6 | 27-35 | 40.1 | 12 |
+
+| Flight Helmet (textures 53.5 MB) | MB | B per brick | PSNR dB | 99% error |
+|---|---:|---:|---:|---:|
+| UV textures, BC7 | 17.8 | 49-63 | 52.0 | 3 |
+| UV textures re-baked, same size (colour test's bar) | 53.5 | 146-189 | 41.1 | 10 |
+| Colour test's flat layer (random-point bake, meshes sharing tiles) | 42.2 | 115-149 | 36.5 | 18 |
+| Fitted 4x4 tiles, texel-sized, meshes sharing tiles | 42.8 | 117-151 | 39.1 | 12 |
+| Fitted 4x4 tiles, texel-sized, RGB8 | 43.1 | 118-152 | 42.5 | 9 |
+| **Fitted 4x4 tiles, texel-sized, BC7** | **14.4** | **39-51** | **42.1** | **10** |
+| **Fitted 4x4 tiles, 0.75 texel, BC7** | **24.5** | **67-87** | **44.4** | **7** |
+| Fitted 4x4 tiles, 0.5 texel, BC7 | 52.1 | 142-184 | 45.8 | 6 |
+| Adaptive tile size (lam 0.3) | 17.4 | 48-62 | 42.4 | 9 |
+| Adaptive tile size (lam 3) | 8.2 | 22-29 | 40.5 | 10 |
+| Coarse + detail (lam 0.3) | 11.6 | 32-41 | 41.1 | 11 |
+| Palette 256, 0.75 texel | 24.5 | 67-87 | 41.9 | 11 |
+| Patch atlas 4096, 0.75 texel | 7.9 | 21-28 | 39.9 | 13 |
+
+Raw results, with every row (BC1, averaged bakes, the whole lam sweeps, bake seconds, read microseconds, how often
+each tile size is picked): `docs/unified/colour/*-quality.json`.
+
+What it shows:
+
+- **The gap is closed.** Fitted BC7 tiles at 0.75 texel reach a same-size re-bake of the texture (SciFi 43.8
+  against 44.3, Flight 44.4 against 41.1) at 60% and 46% of the texture's RGB8 memory; at 0.5 texel they beat it
+  on both (46.1 and 45.8 dB) at 1.3x and 1x. That is what any colour taken from a texture into a new layout can reach, so
+  imported textured props no longer have to stay as mesh and texture for colour's sake.
+- **What did it, in order:** the least-squares bake from an even grid (+2.5 to 3 dB over the colour test at the
+  same size); each mesh keeping its own tiles (+3.4 dB on Flight); BC7, which costs only 0.2 to 0.5 dB against
+  RGB8 and pays for tiles finer than the texture. BC1 costs 2 to 4 dB: fine for distant LOD, not for close-ups.
+- **Adaptive tile size** is the most compact way to near-full quality when the bake grid is dense (SciFi: 43.1 dB
+  at 4.8 MB, 38% of the texture; 27 to 57% of tiles need only one colour). On Flight, baked from half as many
+  points per texel, its 8x8 tiles had too few points to fit and it only matched plain BC7 tiles.
+- **What didn't:** the patch atlas (vector quantisation) is small but 3 to 4 dB worse; real props have little
+  exact repetition. The coarse + detail layer is beaten by adaptive tile size at every size. A 256-colour palette
+  matches BC7 on SciFi Helmet (few distinct colours) but is 2.5 dB under it on Flight Helmet and has no hardware
+  filtering; BC7 holds up on both.
+- **Budget.** At brick cell = texel, BC7 colour is about 40 to 100 B of the 1.5 KB a brick (adaptive: 35 to 65 B).
+  Colour twice as fine as the shape is 160 to 400 B, still inside the ~0.5 KB left beside a 1 KB float16 distance.
+  On disk, block-compressed tiles stay as they are (LOD adds a third), well inside 3.5 KB.
+- **Speed.** Reading a point is 0.4 to 0.9 us in numpy here (0.8 to 2 us on Flight Helmet's millions of tiles;
+  adaptive 1.8 and 5.7 us, read in groups by tile size), mostly a binary search for the tile; a brick store
+  indexes its tiles directly. On a GPU, tiles packed in a BC7 texture atlas get
+  hardware decoding and filtering (a 4x4 tile is one block; reads clamp inside it), so colour adds little to the
+  6 us a splat view budget. Baking is a one-off at import: 70 to 150 s per layer for a prop in numpy here.
+- **Not measured:** roughness, metal, normal and occlusion maps (more layers of the same kind, more bytes), and
+  lit renders. Nothing here renders a field: there is no field renderer yet.
+
+Gate for U1, updated: colour is a flat layer of 4x4 tiles per brick, facing and object, baked by least squares
+and stored BC7; 0.75 texel for props that need full texture quality, adaptive tile size where memory matters.
