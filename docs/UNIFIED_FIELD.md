@@ -3,7 +3,8 @@
 One adaptive field per object (shape, matter, spectral light, motion) in a sparse tree of 8x8x8-cell bricks,
 read and written by the modeler, every solver and the renderer; splats, quads, particles and strands become
 throwaway views made from bricks. The design is the owner's doc "Beyond fields and splats"; the phases are in
-`docs/handoff/TRACKS.md` ("Unified material field"). Only U0 is built.
+`docs/handoff/TRACKS.md` ("Unified material field"). U0 is built and U1's colour question
+is measured ("Colour test"); nothing in the app uses the field yet.
 
 ## U0: the baseline (built)
 
@@ -116,3 +117,65 @@ python -m orrunfx.unified.baseline --object hard --resolution 512 --out hard-512
 
 `--particles`, `--fibres` and `--gas-cell` change the counts. On the owner's 4090 PC the bytes stay the same and
 the seconds should be re-measured; nothing here uses the GPU yet.
+
+## Colour test (U1's first gate, measured)
+
+The owner's worry about the field was colour: can it keep a textured prop's colour without UVs, and should that
+be a colour per voxel or a flat colour layer? `python -m orrunfx.unified.colour <prop.gltf>`
+(`src/orrunfx/unified/colour.py`) reads a prop's base-colour textures and measures both against them.
+
+- **Props.** Two free (CC0) Khronos sample models, used as test input only and not in the repo: SciFi Helmet
+  (23k triangles, one 2048 map, 12.6 MB as RGB8) and Flight Helmet (95k triangles, four 2048 maps and one 1024,
+  53.5 MB). Get them from `github.com/KhronosGroup/glTF-Sample-Assets` (`Models/<name>/glTF`).
+- **Stores.** *Per voxel*: RGB in every voxel of each 8x8x8 brick the surface passes through, read trilinearly.
+  *Flat layer*: each brick holds an r x r tile per facing direction the surface takes in it (+x, -x, +y, -y,
+  +z, -z), read bilinearly in the tile of the point's facing. *Fitted layer*: the same with the tile on the
+  plane of the surface's mean normal and sized to it. Sizes are RGB8, the texture's own unit, without mips.
+- **Scoring.** Millions of points spread over the surface by area; the stores are built from one set (about 6
+  points a texel, standing in for a bake) and scored on another against the texture at the same points: PSNR in
+  8-bit sRGB (higher is better; about 40 dB is hard to tell apart by eye) and the 99th percentile error. The
+  texture "re-baked" (its texel grid moved half a texel) is the fair bar: any colour taken from a texture into a
+  new layout pays that once.
+
+| SciFi Helmet (texture 12.6 MB) | MB | PSNR dB | 99% error (of 255) |
+|---|---:|---:|---:|
+| UV texture re-baked, same size | 12.6 | 44.3 | 8 |
+| UV texture at half size | 3.1 | 38.7 | 15 |
+| **Flat layer, 4x4 tiles, texel-sized** | 13.2 | 39.1 (40.1 with 3x the bake points) | 12 |
+| Flat layer, 8x8 tiles, texel-sized | 15.3 | 38.1 | 13 |
+| Fitted layer, texel-sized | 12.7 | 38.3 | 13 |
+| Per voxel, voxel = 2 texels | 20.7 | 33.1 | 31 |
+| Per voxel, voxel = 1 texel | 85.7 | 36.9 | 17 |
+
+| Flight Helmet (textures 53.5 MB) | MB | PSNR dB | 99% error (of 255) |
+|---|---:|---:|---:|
+| UV texture re-baked, same size | 53.5 | 41.1 | 10 |
+| UV texture at half size | 13.4 | 37.5 | 17 |
+| **Flat layer, 4x4 tiles, texel-sized** | 42.2 | 36.5 | 18 |
+| Fitted layer, texel-sized | 40.5 | 32.7 | 33 |
+| Per voxel, voxel = 2 texels | 57.7 | 30.2 | 48 |
+| Per voxel, voxel = 1 texel | 265 | 31.9 | 37 |
+
+Flight Helmet was built from 2.4 points a texel (24M points, the cap); on SciFi Helmet going from 3 to 18 points
+a texel added 2.6 dB to the flat layer (`SciFiHelmet-convergence.json`), so its flat-layer rows are low by about
+that. Raw results: `docs/unified/colour/*.json`.
+
+What it shows:
+
+- **Flat layer, not per voxel.** At a similar size the flat layer is 6 dB better (SciFi: 39 dB at 13 MB against
+  33 dB at 21 MB). Per voxel needs 6 to 7 times the memory for less accuracy, smears small text and mixes the two
+  colours where faces meet at a sharp edge, and its 3D blocks cannot use the GPU's block compression.
+- **Against the UV texture**, the flat layer at the same memory looks like the texture at half its resolution:
+  about 4 dB under a same-size re-bake. The difference shows only in close-ups of the finest detail (printed text,
+  stitching).
+- **Simple tiles win.** 4x4 tiles beat 8x8 (fewer folded surfaces share a tile), and fitting tiles to the surface
+  did not help. A 4x4 RGB tile is exactly one GPU compression block (BC1/BC7), so the layer can be stored
+  compressed 4 to 8 times like a texture.
+- **Where the gap comes from.** Every stored colour here is a re-bake of the texture, sampled at random points.
+  A direct bake (reading the texture at each texel's centre) should close part of the gap; colour painted or
+  simulated straight into the layer (rust, scorch, paint) has no re-bake at all.
+
+Gate for U1: colour is a flat layer of 4x4 tiles per brick and facing, not a voxel channel. The open part is
+closing the last ~4 dB against a same-size texture with a direct bake; until then imported textured props are
+best kept as mesh and texture. Side-by-side pictures (texture, flat layer, per voxel, texture at half size, with
+close-ups) are in the project files (`orrun-fx/unified/colour/`); they are not in the repo.

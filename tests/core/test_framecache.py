@@ -158,3 +158,55 @@ def test_phase2_gate_write_speed(tmp_path):
         seconds = time.perf_counter() - start
     gbs = 8 * P.nbytes / seconds / 1e9
     check_speed(gbs >= 1.0, f"frame cache wrote {gbs:.2f} GB/s (gate 1.0 GB/s)")
+
+
+def test_a_crafted_size_is_an_error_not_a_crash(tmp_path):
+    """SEC-14 (review 2026-12-13): the Rust reader allocated whatever size a record's header claimed, so a crafted
+    cache aborted the whole app (an allocation failure is not a Python exception)."""
+    from orrunfx.core import framecache as fc
+    from orrunfx.core import native
+
+    if not native.available():
+        pytest.skip("the compiled core is not installed")
+    path = tmp_path / "evil.orc"
+    head = fc._header({"codec": "zstd", "dtype": "<f4", "frame": 1, "name": "P", "part": 0, "parts": 1,
+                       "raw": 1 << 50, "row0": 0, "rows": 1, "shape": [1], "shuffle": 1})
+    with open(path, "wb") as f:
+        for rec in (fc._record(fc.KIND_ARRAY, head, b"\x28\xb5\x2f\xfd" + b"\0" * 12),
+                    fc._record(fc.KIND_COMMIT, fc._header({"frame": 1}), b"")):
+            for b in rec:
+                f.write(b)
+    r = fc.open_reader(path, use_native=True)
+    assert r.frames() == [1]
+    with pytest.raises(ValueError, match="damaged or crafted"):
+        r.read_array(1, "P")
+
+
+@pytest.mark.skipif(not native.available(), reason="orrunfx_core not installed")
+@pytest.mark.parametrize("parts", [
+    [(1 << 62, "raw", 16)], [(1 << 40, "raw", 16)], [(1 << 62, "zstd", 16)],
+    [(1 << 63, "raw", 16), (1 << 63, "raw", 16)],  # the sum wraps to 0 without checked arithmetic
+])
+def test_crafted_sizes_never_abort_the_process(tmp_path, parts):
+    """Rust judging round (2026-12-13): these files, with valid CRCs, aborted the whole app (SIGABRT) or raised a
+    PanicException (a BaseException) where the Python twin raised OSError. Run in a subprocess so an abort fails
+    this test instead of killing pytest."""
+    path = tmp_path / "evil.orc"
+    with open(path, "wb") as f:
+        for i, (raw, codec, plen) in enumerate(parts):
+            head = fc._header({"codec": codec, "dtype": "|u1", "frame": 1, "name": "P", "part": i,
+                               "parts": len(parts), "raw": raw, "row0": i, "rows": 1, "shape": [1],
+                               "shuffle": 1})
+            for b in fc._record(fc.KIND_ARRAY, head, b"\0" * plen):
+                f.write(b)
+        for b in fc._record(fc.KIND_COMMIT, fc._header({"frame": 1}), b""):
+            f.write(b)
+    code = textwrap.dedent(f"""
+        from orrunfx.core import framecache as fc
+        try:
+            fc.open_reader({str(path)!r}, use_native=True).read_array(1, "P")
+        except Exception as e:
+            print("refused", type(e).__name__)
+    """)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0 and out.stdout.startswith("refused"), (out.returncode, out.stdout, out.stderr[-500:])
