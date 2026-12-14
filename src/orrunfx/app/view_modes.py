@@ -49,7 +49,7 @@ VIRIDIS = np.array([[0x44, 0x01, 0x54], [0x48, 0x28, 0x78], [0x3E, 0x49, 0x89], 
                     [0xB5, 0xDE, 0x2B], [0xFD, 0xE7, 0x25]], float) / 255.0  # fmt: skip
 
 FORBIDDEN = ("signal", "latch.mark")  # chrome colours a view mode must not look like
-MIN_DISTANCE = 0.1  # OKLab distance kept from them (just-noticeable is about 0.02; 0.1 reads as another colour)
+MIN_DISTANCE = 0.12  # OKLab distance kept from them (just-noticeable is about 0.02; owner 2026-12-14: 0.12)
 
 
 def ramp(t) -> np.ndarray:
@@ -143,7 +143,8 @@ def away_from_signals(rgb, tokens: dict | None = None) -> np.ndarray:
 
 
 # object kind -> the solver token its colour comes from
-SOLVER_TOKEN = {"rigid": "solver.rigid", "fluid": "solver.fluid", "gas": "solver.gas", "cloth": "solver.cloth",
+# (fluid: its own view colour, periwinkle, as solver.fluid sits too near signal cyan; owner 2026-12-14)
+SOLVER_TOKEN = {"rigid": "solver.rigid", "fluid": "vp.color.fluid", "gas": "solver.gas", "cloth": "solver.cloth",
                 "anim": "solver.anim", "character": "char.clay", "metal": "solver.anim", "geo": "geo.display"}
 # per-object shades: hue turns (degrees) and lightness steps, alternated so neighbours differ the most
 _SHADES = ((0, 0.0), (22, -0.12), (-22, 0.1), (40, 0.0), (-40, -0.12), (10, 0.14), (-10, -0.16), (30, 0.07))
@@ -174,7 +175,8 @@ def _object_colour(base_hex: str, signal: str, latch: str, index: int) -> tuple:
 
 
 def wire_colour(tokens: dict | None = None) -> tuple:
-    return tuple(float(x) for x in _hex_rgb(str((tokens or TOKENS)["vp.wire"])))
+    t = tokens or TOKENS
+    return _object_colour(str(t["vp.wire"]), str(t["signal"]), str(t["latch.mark"]), 0)  # kept off the signals too
 
 
 def nodata_colour(tokens: dict | None = None) -> tuple:

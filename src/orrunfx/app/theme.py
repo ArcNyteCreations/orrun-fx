@@ -72,6 +72,7 @@ TOKENS = {
     "vp.outline": "#0a0a0a",  # Solid outline around objects (Blender's shading.object_outline_color)
     # view modes (view_modes.py): Wire's edges and points, Heatmap's grey for objects without the quantity
     "vp.wire": "#c2c2c2", "vp.heat.nodata": "#5c6066",
+    "vp.color.fluid": "#8bb3ff",  # Color mode's fluid: periwinkle, clear of signal cyan (owner, 2026-12-14)
     # ink drawn straight on the stage, no glass under it: the tank's edges (front, back), words under Shader
     # Check's spheres and the groom brush. Each preset derives them from its text roles (STAGE_INK); the Light
     # appearance swaps them for dark ink, while the glass keeps its light text (Gamma phase 5)

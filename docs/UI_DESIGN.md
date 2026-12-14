@@ -61,7 +61,7 @@ Seven modes in the viewport header (Stage: the right leg), in the Z menu at the 
 choice is kept between sessions. A mode is offered only once it draws in both the GPU and the software viewport,
 with a golden image for each (`tests/golden`), a UI monkey-test action and an icon for the folded 1366 leg. View
 mode colours never use the chrome's signal cyan or latch amber (`view_modes.away_from_signals` keeps every colour
-at least 0.1 apart from both in OKLab; `tests/app/test_view_modes.py` checks both appearances).
+at least 0.12 apart from both in OKLab; Color's fluid is periwinkle `vp.color.fluid` #8BB3FF; `tests/app/test_view_modes.py` checks both appearances).
 
 | Mode | For | How |
 | --- | --- | --- |
