@@ -231,3 +231,14 @@ def test_zozo_self_contained_marker_is_dropped(server, home, monkeypatch):
     root = Path(st.dest) / "zozo-win"
     assert (root / "frontend" / "__init__.py").exists() and not (root / ".ppf-selfcontained").exists()
     assert store.status(c).installed  # the marker's file list no longer names the dropped file
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_settings_are_written_whole_and_private(home):
+    """PRI-8/9 (review 2026-12-13): settings.json holds the Hugging Face token; a torn write lost it, and it was
+    readable by every user on the machine."""
+    store.write_settings({"hf_token": "hf_test_not_a_real_token"})
+    p = store.settings_path()
+    assert p.stat().st_mode & 0o077 == 0
+    assert store.read_settings()["hf_token"] == "hf_test_not_a_real_token"
+    assert not [x for x in p.parent.iterdir() if x.name.endswith(".tmp")]
