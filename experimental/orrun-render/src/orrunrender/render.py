@@ -37,6 +37,7 @@ from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
 from .principled import PMat, closures_eval, closures_sample, closures_setup, safe_div4
+from .field_gpu import FieldTree, FieldUpload, field_trace
 from .principled import c4 as rgb4
 from .hair import capsule_hit, capsule_inside, capsule_normal, hair_eval, hair_frame, hair_sample
 from .scene import CUTOFF_SIGMA, Scene
@@ -50,7 +51,7 @@ PI = math.pi
 @wp.struct
 class Hit:
     t: float
-    kind: int  # 0 miss, 1 triangle, 2 Gaussian
+    kind: int  # 0 miss, 1 triangle, 2 Gaussian, 3 field (prim = the field instance)
     prim: int
     normal: wp.vec3  # unit geometric normal (not yet flipped toward the ray)
 
@@ -65,6 +66,7 @@ class SplatTree:
     blas: wp.array(dtype=wp.uint64)  # per chunk: its BVH id
     base: wp.array(dtype=int)  # per chunk: its first row
     n: int  # chunks
+    fld: FieldTree  # FR1: the unified-field instances ride along, so every trace and shadow ray sees them
 
 
 @wp.func
@@ -213,6 +215,12 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
     t_min = RAY_EPS
     if leaving == 1:
         t_min = 0.0
+    fh = field_trace(gbvh.fld, o, d, t_min, h.t)
+    if fh.inst >= 0:
+        h.t = fh.t
+        h.kind = 3
+        h.prim = fh.inst
+        h.normal = fh.normal
     done = int(-1)
     more = int(1)
     while more == 1:
@@ -289,6 +297,7 @@ def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g
     q = wp.mesh_query_ray(mesh, o, d, tmax)
     if q.result:
         tmax = q.t
+    tmax = field_trace(gbvh.fld, o, d, RAY_EPS, tmax).t
     done = int(-1)
     more = int(1)
     while more == 1:
@@ -331,6 +340,8 @@ def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist
     q = wp.mesh_query_ray(mesh, o, d, dist)
     if q.result:
         return 0.0
+    if field_trace(gbvh.fld, o, d, RAY_EPS, dist).inst >= 0:
+        return 0.0
     tr = float(1.0)
     done = int(-1)
     more = int(1)
@@ -345,6 +356,14 @@ def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist
             more = 1
             done = cb.c[7]
     return tr
+
+
+@wp.func
+def hit_mat(h: Hit, tri_mat: wp.array(dtype=int), fld: FieldTree) -> int:
+    """The scene material of a triangle (kind 1) or field (kind 3) hit."""
+    if h.kind == 3:
+        return fld.inst_mat[h.prim]
+    return tri_mat[h.prim]
 
 
 @wp.func
@@ -1466,8 +1485,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                     break
                 x = o + h.t * d
                 albedo = wp.vec3(0.0)
-                if h.kind == 1:
-                    m = tri_mat[h.prim]
+                if h.kind != 2:
+                    m = hit_mat(h, tri_mat, gbvh.fld)
                     le = mat_emit[m]
                     if wp.length_sq(le) > 0.0:
                         c = wp.cw_mul(beta, le)
@@ -1513,8 +1532,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         dif = albedo
                         if wp.static(MAT):
                             cpid = int(-1)
-                            if h.kind == 1:
-                                cpid = mat_pidx[tri_mat[h.prim]]
+                            if h.kind != 2:
+                                cpid = mat_pidx[hit_mat(h, tri_mat, gbvh.fld)]
                             elif g_mat[h.prim] >= 0:
                                 cpid = mat_pidx[g_mat[h.prim]]
                             if cpid >= 0:
@@ -1577,9 +1596,9 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 if wp.static(MAT):
                     pid = int(-1)
                     sssw = float(0.0)
-                    if h.kind == 1:
-                        pid = mat_pidx[tri_mat[h.prim]]
-                        sssw = mat_sss[tri_mat[h.prim]]
+                    if h.kind != 2:
+                        pid = mat_pidx[hit_mat(h, tri_mat, gbvh.fld)]
+                        sssw = mat_sss[hit_mat(h, tri_mat, gbvh.fld)]
                     else:
                         gm = g_mat[h.prim]
                         if gm >= 0 and g_surfel[h.prim] != 3:
@@ -1588,7 +1607,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                     if pid >= 0:
                         pm = pmats[pid]
                         back = int(0)
-                        if h.kind == 1:
+                        if h.kind != 2:
                             if wp.dot(h.normal, d) > 0.0:
                                 back = 1
                         cl = closures_setup(pm, rgb4(albedo), rgb4(p_spec[pid]), rgb4(p_coat[pid]), rgb4(p_sheen[pid]), sssw,
@@ -1598,7 +1617,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             n_pick = wp.vec3(0.0)
                         if n_lights > 0 or lamps.sun_on != 0:
                             n_side = wp.vec3(0.0)
-                            if h.kind == 1:
+                            if h.kind != 2:
                                 n_side = n
                             ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - n * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
                                                  tri_area, tri_light_pmf, tri_mat, lamps)
@@ -1635,7 +1654,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                     break
                                 beta = beta / p
                             o = origin
-                            if bs.refract == 1 and h.kind == 1:
+                            if bs.refract == 1 and h.kind != 2:
                                 o = x - n * RAY_EPS
                             d = bs.wo
                             skip = cur_skip
@@ -1648,8 +1667,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 rough = float(1.0)
                 ska = wp.vec4(0.0)
                 skb = wp.vec3(0.0)
-                if h.kind == 1:
-                    mi = tri_mat[h.prim]
+                if h.kind != 2:
+                    mi = hit_mat(h, tri_mat, gbvh.fld)
                     sss_w = mat_sss[mi]
                     rad = mat_sss_r[mi]
                     ior = mat_sss_ior[mi]
@@ -2039,8 +2058,8 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                     break
                 x = o + h.t * d
                 albedo = wp.vec4(0.0)
-                if h.kind == 1:
-                    m = tri_mat[h.prim]
+                if h.kind != 2:
+                    m = hit_mat(h, tri_mat, gbvh.fld)
                     if mat_ekind[m] != 0:
                         le = emit4(mat_ekind[m], mat_ec[m], mat_ek[m], mat_et[m], lam, d65)
                         c4 = wp.cw_mul(beta, le)
@@ -2114,9 +2133,9 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                 if wp.static(MAT):
                     pid = int(-1)
                     sssw = float(0.0)
-                    if h.kind == 1:
-                        pid = mat_pidx[tri_mat[h.prim]]
-                        sssw = mat_sss[tri_mat[h.prim]]
+                    if h.kind != 2:
+                        pid = mat_pidx[hit_mat(h, tri_mat, gbvh.fld)]
+                        sssw = mat_sss[hit_mat(h, tri_mat, gbvh.fld)]
                     else:
                         gm = g_mat[h.prim]
                         if gm >= 0 and g_surfel[h.prim] != 3:
@@ -2125,7 +2144,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                     if pid >= 0:
                         pm = pmats[pid]
                         back = int(0)
-                        if h.kind == 1:
+                        if h.kind != 2:
                             if wp.dot(h.normal, d) > 0.0:
                                 back = 1
                         cl = closures_setup(pm, albedo, refl4(p_spec[pid], lam), refl4(p_coat[pid], lam), refl4(p_sheen[pid], lam), sssw,
@@ -2135,7 +2154,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             n_pick = wp.vec3(0.0)
                         if n_lights > 0 or lamps.sun_on != 0:
                             n_side = wp.vec3(0.0)
-                            if h.kind == 1:
+                            if h.kind != 2:
                                 n_side = n
                             ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - n * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
                                                  tri_area, tri_light_pmf, tri_mat, lamps)
@@ -2172,7 +2191,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                                     break
                                 beta = beta / p
                             o = origin
-                            if bs.refract == 1 and h.kind == 1:
+                            if bs.refract == 1 and h.kind != 2:
                                 o = x - n * RAY_EPS
                             d = bs.wo
                             skip = cur_skip
@@ -2186,8 +2205,8 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                 rough = float(1.0)
                 ska = wp.vec4(0.0)
                 skb = wp.vec3(0.0)
-                if h.kind == 1:
-                    mi = tri_mat[h.prim]
+                if h.kind != 2:
+                    mi = hit_mat(h, tri_mat, gbvh.fld)
                     sss_w = mat_sss[mi]
                     rc = mat_sss_rc[mi]
                     rk = mat_sss_rk[mi]
@@ -2298,13 +2317,17 @@ def _blend_kernel(a: wp.array(dtype=wp.vec3), b: wp.array(dtype=wp.vec3), wa: fl
 @wp.func
 def surface_diffuse(kind: int, prim: int, tri_mat: wp.array(dtype=int), mat_albedo: wp.array(dtype=wp.vec3),
                     g_albedo: wp.array(dtype=wp.vec3), mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int),
-                    pmats: wp.array(dtype=PMat)) -> wp.vec3:
+                    pmats: wp.array(dtype=PMat), fld: FieldTree) -> wp.vec3:
     """The diffuse colour the cache update shades a hit with (Principled: base x (1 - metallic) x
     (1 - transmission)); mirrors and glass give their light through the camera path instead."""
     alb = wp.vec3(0.0)
     pid = int(-1)
-    if kind == 1:
-        m = tri_mat[prim]
+    if kind == 1 or kind == 3:
+        m = int(0)
+        if kind == 3:
+            m = fld.inst_mat[prim]
+        else:
+            m = tri_mat[prim]
         alb = mat_albedo[m]
         pid = mat_pidx[m]
     else:
@@ -2490,9 +2513,11 @@ def cache_update_kernel(
                 break
             xh = po + h.t * dd
             ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel)
-            if ce < 0:
+            if ce < 0 and h.kind != 3:
                 break
-            dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
+            # FR1: the field has no cache entries yet (FR4 glues them to brick facings): its hits are traced
+            # on like a young entry's, so field-lit light still reaches the cached surfaces
+            dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats, gbvh.fld)
             # N9: a surfel hit just over a surfel (a neighbour overlapping it) is the gap between the
             # layers of one splat surface, which the neighbour's cached sides don't hold (its inner side is
             # the dark inside of the shape): trace on through the layers there too
@@ -2500,7 +2525,9 @@ def cache_update_kernel(
             if spread == 1 and h.kind == 2 and h.t < near:
                 if g_surfel[h.prim] == 1:
                     layer = 1
-            if (cache.cnt[ce] >= float(young_cnt) and layer == 0) or depth == YOUNG_DEPTH:
+            if ce < 0:
+                pass  # a field hit: light it below (NEE) and trace on; at the last depth the NEE ends it
+            elif (cache.cnt[ce] >= float(young_cnt) and layer == 0) or depth == YOUNG_DEPTH:
                 eir += wp.cw_mul(thr, wp.cw_mul(dif, cache.e[ce]))
                 break
             thr = wp.cw_mul(thr, dif)
@@ -2737,8 +2764,15 @@ class Renderer:
 
     def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
                  cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True,
-                 young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None):
+                 young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None,
+                 field_normals: str = "smooth"):
         wp.init()
+        if field_normals not in ("smooth", "cell"):
+            raise ValueError("field_normals is 'smooth' (central difference, the default) or 'cell' (faceted)")
+        for f in scene.fields:  # checked again here: materials can change after add_field
+            fm = scene.materials[f.material]
+            if fm.is_emissive or fm.subsurface > 0 or fm.skin is not None:
+                raise ValueError(f"field {f.name}: field surfaces can't be lights or subsurface yet (FR6)")
         self.view_weighted = int(view_weighted)  # N9: cache entries lit where the camera sees them (2: a point per ray)
         self.young_cnt = int(young_cnt)  # N9: cache updates trace on past younger entries (0 = off)
         self._src = scene  # the caller's scene: its camera is the one rendered, even when moved later
@@ -2880,6 +2914,8 @@ class Renderer:
                 self._add_chunk(row, k, rows["g_lo"][row:row + k], rows["g_hi"][row:row + k],
                                 int((surfel[row:row + k] == 3).sum()))
             row += k
+        # FR1: unified-field instances (their BVHs and bricks); the splat tree carries them to every trace
+        self.fields = FieldUpload(scene.fields, dev, smooth=field_normals == "smooth")
         self._build_tlas()
 
         cam = scene.camera
@@ -3014,6 +3050,7 @@ class Renderer:
         t.blas = wp.array(np.array(blas, dtype=np.uint64), dtype=wp.uint64, device=dev)
         t.base = wp.array(np.array(base, dtype=np.int32), dtype=int, device=dev)
         t.n = len(blas)
+        t.fld = self.fields.tree
         self.gtree = t
         self.n_hair = sum(c.hair for c in items)
 
