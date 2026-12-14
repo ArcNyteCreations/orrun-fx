@@ -4933,7 +4933,7 @@ class MainWindow(QMainWindow):
 
     BEVEL_MODES = ("round", "chamfer", "smooth")
 
-    def set_bevel_mode(self, mode: str | None = None) -> str:
+    def set_bevel_mode(self, mode: str | None = None) -> None:
         """The Bevel and Bevel Edge profile: round, chamfer or smooth (seams only); None switches round and
         chamfer (the C key while either tool is on). Keeps the tool on, or turns Bevel on."""
         st = self.field_tool_settings
@@ -4952,7 +4952,6 @@ class MainWindow(QMainWindow):
             if mode == "smooth" and kind == "edgebevel":
                 kind = "bevel"  # one edge only rounds or chamfers; smooth blends a seam between two shapes
             self.set_field_tool(kind)
-        return mode
 
     def _field_key(self, text: str) -> bool:
         """A plain letter while a field tool is on (keymap viewport.model): C switches the bevel profile."""
@@ -5032,7 +5031,7 @@ class MainWindow(QMainWindow):
             self._refresh_flags()
             return
         live = self.viewport.overlay_field
-        bmode = self.field_tool_settings["bevel_mode"]
+        bmode = str(self.field_tool_settings["bevel_mode"])
         if kind == "edgebevel":  # the bevel itself appears on release; the radius shows while dragging
             self._field_dims(fd, f"Bevel edge ({'chamfer' if bmode == 'chamfer' else 'round'})\n"
                                  f"R {fd['amount'] * 1000:.1f} mm")
