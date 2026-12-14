@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Child process for the kill test (test_kill_app_mid_bake.py): the real app window, offscreen, with autosave on,
+baking a shot until the test kills it and its bake process.
+
+    python app_bake_worker.py <autosave folder> <ready file> <end frame>
+
+<ready file> gets "<frame> <bake pid>" each time the bake reports a frame.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+
+def main() -> None:
+    folder, ready, end = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(end_frame=end)
+    w.autocook_btn.setChecked(False)
+    w.start_autosave(folder)
+    w.load_preset("fluid_tank_gate", spacing=0.1, device="cpu")
+
+    def report(name, done, total, message):
+        proc = w.engine._bake_proc
+        if name == "bake" and proc is not None:
+            tmp = ready.with_suffix(".part")
+            tmp.write_text(f"{done} {proc.pid}")
+            tmp.replace(ready)
+
+    w.worker.progressed.connect(report)
+
+    def start():
+        if w.busy:
+            QTimer.singleShot(50, start)
+            return
+        w.bake(end)
+
+    QTimer.singleShot(50, start)
+    app.exec()
+
+
+if __name__ == "__main__":
+    main()

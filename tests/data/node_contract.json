@@ -366,6 +366,18 @@
    "edits": "[]"
   }
  },
+ "field_edit@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "ops": "[]",
+   "rollback": -1
+  }
+ },
  "field_erode@1": {
   "inputs": [
    "field"

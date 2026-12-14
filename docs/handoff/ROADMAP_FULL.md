@@ -1,4 +1,4 @@
-# Orrun FX: full roadmap, every track (as of Monday Dec 14, 2026, 6:30 AM Pacific)
+# Orrun FX: full roadmap, every track (as of Monday Dec 14, 2026, 10:30 AM Pacific)
 
 The plan for every track: the direction the owner locked in on Dec 14, the priority order, each track's state and
 what comes next, and what is held or dropped. What has to happen before the first pre-release candidate is in
@@ -38,8 +38,14 @@ Live state always wins over this file:
 3. **Hands-on modelling and rigging** (Edit, Sculpt, Rig modes without the agent).
 4. **Characters on bricks** (photoreal humans).
 
-Alongside them: the unified field phases they stand on (U1-U3), the **0.1.0-rc.1 pre-release** work
-([PRE_RELEASE.md](PRE_RELEASE.md)), and the **Gamma UI** build (the approved look).
+Alongside them: the unified field phases they stand on (U1-U3) and the **0.1.0-rc.1 pre-release**
+([PRE_RELEASE.md](PRE_RELEASE.md)).
+
+**rc.1 includes the renderer and the field (owner, Dec 14, 10:19 AM: "or it's not a real app test"; cut chosen
+10:20 AM: "Everything to the finger gate").** So priorities 1 and 4 are pre-release blockers: U1 + U2 in the app,
+Orrun Render FR3-FR9 promoted into the app for viewport and finals, characters on bricks C1-C6, and the FR7 hero
+and finger gates with the owner's blind A/B before the tag. Node networks and hands-on modelling ship in rc.1 as
+far as they have merged by the candidate commit.
 
 ### 0.3 Standing direction (unchanged)
 
@@ -54,22 +60,25 @@ Alongside them: the unified field phases they stand on (U1-U3), the **0.1.0-rc.1
 - **AI helps, never forced:** every control is a plain tool; the agent is optional.
 - **Stage is the only UI**, in the Gamma look. **Only free tools**; every outside tool or model goes in
   `components.toml` + `docs/COMPONENTS.md`. Tools inside Orrun FX get window names, not product names.
-- **Until Orrun Render is promoted** (owner's call at the hero gate), the shipped app renders finals in Cycles
-  through Blender. That is the current path for 0.1.0-rc.1, not a new stopgap; nothing new is built on it.
+- **Orrun Render is promoted into the app for rc.1** after the FR7 gates; until then Cycles via Blender is only a
+  reference for FLIP tests. Nothing new is built on the Cycles path.
 
 ---
 
-## 1. Open PRs (Dec 14, 6:10 AM)
+## 1. Open PRs (Dec 14, 10:30 AM)
 
 | PR | Track | What | Note |
 |---|---|---|---|
-| 354 | Unified field | U1 brick store (shape, sharp edges, BC tiles, layers, instances) | auto-merge; U2 (branch `claude/project-thread-nbemfu`) opens its PR after it |
-| 352 | Node networks | N3 subnets, path bar, assets in place, help cards, Graph full view | scene format 7; second of N2/N3 to merge renumbers to 8 |
-| 353 | Node networks | N2 edit networks fast (copy/paste, insert on wire, boxes, notes, dots) | scene format 7 (see above) |
-| 359 | UI design | Gamma phases 5-7 (Dark/Light, design docs, view modes) | then M1 Edit mode opens its PR |
+| 354 | Unified field | U1 brick store (shape, sharp edges, BC tiles, layers, instances) | U2 (branch `claude/project-thread-nbemfu`) opens its PR after it |
+| 371 | Node networks | N4 for-each, repeat and simulation zones, Bake | |
+| 367 | Rigging | R1 mechanical rigs (Rig mode, joints, linkage solver, Physical mode, skeleton export) | |
+| 368 | CI | Green main for pre-release (#259, #221, flaky triage) | PRE_RELEASE 2.1 |
+| 369 | Hair | Hood rests on the hair's volume (#365) | |
 | 360 | Release | 0.1.0-rc.1 version, tag release workflow, update check, candidate components | PRE_RELEASE 2.3 |
-| 307 | Rig / characters | A8 part 3: UsdSkel in, follow-through for tails and wings, quick long clips | character plan C0 |
-| 324 | CI (Dependabot) | Bump 11 GitHub Actions | actions are pinned by SHA since PR 316; no auto-merge |
+| 324 | CI (Dependabot) | Bump 11 GitHub Actions | no auto-merge |
+
+Merged since this morning: Gamma 5-7 (PR 359), M1 Edit mode (364), A8 part 3 (307), N2 (353), N3 (352, scene
+format 8), crash safety B15-B17, B19 and the kill test (363).
 
 Open CI issues: **#259 "CI broken on main"** (ZOZO CUDA fold test #221; ui-stress monkey seeds; a raw wait loop
 fixed by PR 340), **#221**, and 15 open `flaky` issues (#124, 134, 159, 166, 167, 205, 239, 251, 269, 275, 292,
@@ -89,7 +98,8 @@ Code `experimental/orrun-render/` (package `orrunrender`), notes `docs/handoff/n
 (`renderer-field.md` for the field work). Field plan (Claude doc): https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7.
 The renderer thread owns `RENDERING.md`, the orrun-render README and the renderer notes; this section follows them.
 
-**Isolation rule (owner):** stays separate until promoted. Own package, own `renderer-*` workflows, nothing in
+**Isolation rule (owner):** stays separate until promoted; promotion into the app is now an rc.1 blocker (after the
+FR7 gates). Own package, own `renderer-*` workflows, nothing in
 the app imports it, thread titles start "Renderer:". Phase PRs auto-merge on green. Benches: label
 `renderer-bench` runs on the 4090 or a RunPod pod; never compare times across machines.
 
@@ -168,9 +178,9 @@ networks live in one graph (no separate SOP/DOP contexts).
 | Phase | What | State |
 |---|---|---|
 | N1 | Node look: far/mid/near zoom, a sentence per node, counts and cook ms, info card, socket shapes, wire weight | Done (PR 349) |
-| N2 | Editing speed: copy/paste, insert on wire, wire to empty = add menu, reroutes, boxes, notes, broken edits kept | **PR 353** open |
-| N3 | Network layer: Subnet node, Enter/U, path bar, assets in place, help cards, Graph full view | **PR 352** open |
-| N4 | For-each / repeat / simulation zones + Bake | |
+| N2 | Editing speed: copy/paste, insert on wire, wire to empty = add menu, reroutes, boxes, notes, broken edits kept | Done (PR 353) |
+| N3 | Network layer: Subnet node, Enter/U, path bar, assets in place, help cards, Graph full view | Done (PR 352, scene format 8) |
+| N4 | For-each / repeat / simulation zones + Bake | **PR 371** open |
 | N5 | Forces, gas microsolver nodes, particle operators | |
 | N6 | Bundles and closures, visual kernels | |
 
@@ -184,12 +194,12 @@ Plan (Claude doc): https://claude.ai/artifact/Fotk7inQpeS5NvnXEUg3EH. Modes Obje
 Weights inside Rig). Hand edits are one Field Edit node of operations on named features, re-applied when
 upstream changes. Element selection colour is its own orange token.
 
-Order: M0 bevel tools (Done, PR 350) -> **M1 Edit mode** (built on `claude/project-thread-t9ps36`, owner approved
-the shots; its PR opens after Gamma PR 359 merges) -> R1 mechanical rigs (hinges, pistons, gears) -> M2 poly
+Order: M0 bevel tools (Done, PR 350) -> M1 Edit mode (Done, PR 364) -> **R1 mechanical rigs** (hinges, pistons,
+gears; PR 367 open) -> M2 poly
 cage -> R2a bones and weights -> M3 character sculpt on brick stores (after U1 and character C1; replaces F8) ->
 R2b -> R3 creature plan editor -> M4 power tools.
 
-### 2.5 Characters: photoreal humans on bricks - Active, priority 4
+### 2.5 Characters: photoreal humans on bricks - Active, priority 4, rc.1 blocker
 
 Plan (Claude doc): https://claude.ai/artifact/2HPx6Gji7bPRBf5MeNPWx4 (judge round taken; "Decisions after the judge
 round" section wins). Current code: `packages/splatchar` (MHR skeleton, anatomy SDF body, XPBD skin/fat, family
@@ -203,7 +213,7 @@ traits, creation backend) and the anatomical rig (`docs/characters/`).
 
 | Phase | What | State |
 |---|---|---|
-| C0 | PR 307 (A8 part 3) updated and merged | PR 307 open |
+| C0 | PR 307 (A8 part 3) updated and merged | Done (PR 307) |
 | C1 | Stores + skin channels from traits (waits U1/U2 merge); bytes measured | |
 | C2 | Detail recipe + format note + CPU reference + baked 0.05 mm finger | |
 | C3 | Posing via shell (FR9): fist clench, pores fixed in rest space, knuckle wrinkles | |
@@ -213,7 +223,7 @@ traits, creation backend) and the anatomical rig (`docs/characters/`).
 
 **Dropped:** splatchar Splat S3/S4 (Cycles tracing splat surfaces), splats as a character look, Poly P2-P4 as a
 separate mesh path (characters ship mesh output in 0.1.0-rc.1, then move to bricks). Workspaces W4-W6 are re-planned
-inside the C phases.
+inside the C phases. All of C1-C6 are rc.1 blockers (owner, Dec 14).
 
 ### 2.6 Stage UI and the Gamma look - Active
 
@@ -224,8 +234,8 @@ pale blue glass.
 - Done: Stage S0-S6, Stage-only (PR 223), File > Export (PR 286), judge fixes (PR 319); Gamma phase 1 materials
   (PR 333), phase 2 layout (PR 340), phase 3 selection and edit boxes (PR 356), phase 4 timeline drawer and panels
   (PR 358).
-- **PR 359:** phases 5 Dark/Light, 6 design docs, 7 view modes (Wire, X-ray, Heatmap, Color; Rendered hooks to
-  Orrun Render later).
+- Phases 5 Dark/Light, 6 design docs, 7 view modes (PR 359, merged). The Rendered view mode hooks to Orrun Render
+  at its promotion (rc.1).
 - Next: one deep judge round on the candidate build (after the whole Gamma chain); Classic dead code (B43);
   "Simulate only what's in view (preview)" toggle off by default; Bake wiring for sim-process crash toasts (B15);
   big-mesh repaint cost; Sola's ideas (timeline heat-strip, pre-flight cost check, linked Lens/graph highlights).
@@ -259,7 +269,7 @@ streamed points/meshes/splats (279-302), boundary hardening (322), fuzz targets 
 
 Docs `docs/characters/anatomical-rig.md`, `docs/ANIMATION.md`, notes `docs/handoff/notes/rig-*.md`. Done: A1-A7,
 A8 parts 1-2 (BVH import, retarget, mocap as keys, root track format 5). 4090 drag 8.7 ms (gate 16).
-- **PR 307:** A8 part 3 (UsdSkel import, follow-through, 60 s clip 27 s -> 3.6 s).
+- Done: A8 part 3 (PR 307: UsdSkel import, follow-through, 60 s clip 27 s -> 3.6 s).
 - Next: mapping saved with the character; slide after resampling; root row in Dope Sheet; GPU limit checks; then
   A9 "one body for every solver" (`BodyQuery`), A10 wounds. Open: knee > 95 degrees hamstring/calf flip;
   heavy-body skin contact gate. Speed warnings parked (owner). Flaky: #269, #308.
@@ -267,8 +277,8 @@ A8 parts 1-2 (BVH import, retarget, mocap as keys, root track format 5). 4090 dr
 ### 2.10 Hair, fur, appendages - Done (H1-H8b)
 
 Doc `docs/HAIR.md` (PRs up to 304). Leftovers: Smooth strokes not cached; 2M-fibre GPU limit unmeasured;
-hood-on-hair flaky (#239, #251). Rendering moves to real strands in FR8; hair is not vital before the pre-release
-(owner).
+hood-on-hair flaky (#239, #251). Rendering moves to real strands in FR8, which is now an rc.1 blocker (full cut,
+Dec 14).
 
 ### 2.11 Cloth engine (VBD + ZOZO) and pattern window - Built
 
@@ -280,7 +290,7 @@ export all sizes).
 ### 2.12 Smoke and fire, destruction, gates - Built
 
 Docs `docs/PYRO.md`, `docs/DESTRUCTION.md`, `docs/GATES.md`. Gas: sparse 8^3 tiles, MGPCG, combustion, mass kept
-(Gas Domain v2, PR 334); look approved in Cycles. Destruction D1-D5. Pod crash gate 19/19; pod-heavy gates by hand
+(Gas Domain v2, PR 334); look approved in Cycles, to be re-judged in Orrun Render for rc.1. Destruction D1-D5. Pod crash gate 19/19; pod-heavy gates by hand
 only; the hero crash scene is parked (single-frame tests only).
 - Next (safe): pyro tile bookkeeping, Leapfrog Flow Maps (MIT), shaping operators, upres; destruction leftovers
   (plate tearing, sheet contact, bond filtering, hinge limits). Solver-to-field bridges wait for U3.
@@ -304,9 +314,8 @@ SHA-pinned actions, Rust checks and fuzzing, SBOM/attestations, ruff + ty ratche
 
 ### 2.16 Review backlog (first deep review, Dec 13) - Mostly done
 
-`docs/handoff/BACKLOG.md`. Phases 1-3, 5-7 merged; phase 4 crash-safe writes merged (PR 344). Left: B15 sims in
-their own process by default, B16 UI-thread stalls, B17 autosave throttle, B19 fluid host copies (pre-release
-blockers); B12, B14 deferred; B43, B52 later. Declined by the owner (don't raise again): secrets Environment,
+`docs/handoff/BACKLOG.md`. Phases 1-3, 5-7 merged; phase 4 crash-safe writes merged (PR 344). B15-B17 and B19 merged
+(PR 363, sims in their own process by default, kill test in CI; the 4090 kill run is by hand). B12, B14 deferred; B43, B52 later. Declined by the owner (don't raise again): secrets Environment,
 outside-collaborator workflow approval, separate runner account.
 
 ### 2.17 AI, agents, live link - Built
@@ -356,7 +365,7 @@ sparse solvers, renderer core, USD/VDB export, node networks, hands-on modelling
 
 ## 4. Open decisions (owner's call)
 
-1. Orrun Render promotion (FR7 / R8 hero gate + blind A/B).
+1. FR7 hero and finger gates: the owner's blind A/B decides promotion, which rc.1 now waits on.
 2. U3, U5, U6 go.
 3. Vael's "no manual save, history ribbon" as app-wide work.
 4. Which AI painter route wins the bake-off; sound tinfoil pick; merge queue ("maybe").

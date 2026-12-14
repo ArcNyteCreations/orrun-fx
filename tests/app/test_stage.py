@@ -216,7 +216,7 @@ def test_states_have_colour_and_shape():
 def test_stage_tokens_pass_contrast():
     try:
         T.use_theme("stage")
-        for fg, bg, minimum in T.CONTRAST_PAIRS:
+        for fg, bg, minimum, *_ in T.CONTRAST_PAIRS:
             ratio = contrast(T.TOKENS[fg], T.TOKENS[bg])
             assert ratio >= minimum, (
                 f"Stage: {fg} on {bg}: {ratio:.2f}:1, needs {minimum}:1"
@@ -350,7 +350,7 @@ def test_round5_fixes(stage, app):
     assert len(st.main_l.findChildren(type(st.main_l), "stageDivider")) == 0  # dividers are plain widgets
     from PySide6.QtWidgets import QWidget
 
-    assert len([c for c in st.main_l.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 2
+    assert len([c for c in st.main_l.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 3  # file | modes (M1) | verbs
     w._stage_verb("Model")
     w.toggle_drawer("Find", False)
     w.toggle_drawer("Lens", False)

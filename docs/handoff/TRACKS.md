@@ -1,4 +1,4 @@
-# Tracks: state, open PRs, next steps (as of Dec 14, 2026, 6:30 AM Pacific)
+# Tracks: state, open PRs, next steps (as of Dec 14, 2026, 10:30 AM Pacific)
 
 The short working view for threads. The full plan, with the history of each track, is
 [ROADMAP_FULL.md](ROADMAP_FULL.md); the pre-release candidate is [PRE_RELEASE.md](PRE_RELEASE.md). Times are
@@ -12,7 +12,10 @@ branch with a track's title before starting the same work (one writer per area).
 - **Orrun Render traces bricks directly**, real-time (1080p30 on the 4090) and film quality (replaces Cycles).
 - **Splats are import/export only.** No splat viewport, fallback, storage, LOD or look work. **Hair = strands.**
 - Priority: **1 renderer, 2 node networks, 3 hands-on modelling and rigging, 4 characters on bricks**;
-  alongside: unified field U1-U3, the 0.1.0-rc.1 pre-release, Gamma UI.
+  alongside: unified field U1-U3 and the 0.1.0-rc.1 pre-release.
+- **rc.1 includes the renderer and the field, all the way to the finger gate** (owner, Dec 14, 10:20 AM): U1 + U2
+  in the app, Orrun Render FR3-FR9 promoted into the app, characters on bricks C1-C6, FR7 hero and finger gates
+  before the tag. See PRE_RELEASE.md 2.7.
 - Check new work against "Held and dropped" below before starting a thread.
 
 ## In flight
@@ -22,19 +25,17 @@ branch with a track's title before starting the same work (one writer per area).
 | Renderer | FR3: read U1 stores, edge cells, facing-frame normals, judge asks (cubic magnification, hero tiles, Cycles FLIP per region) | Renderer thread, waits on PR 354 | FR4 brick-glued light caches, denoiser, motion vectors |
 | Unified field | U1 brick store | **PR 354** | U2 PR (branch `claude/project-thread-nbemfu`, built) |
 | Unified field | U2 views from bricks (quads, particles, strands, export splats, deform views, Field Views node) | Built, PR after 354 | U3 needs the owner's go |
-| Node networks | N2 editing speed | **PR 353** | N4 zones (fresh thread) |
-| Node networks | N3 network layer (subnets, path bar, help cards, full view) | **PR 352** | Second of N2/N3 to merge renumbers scene format 7 -> 8 |
-| UI design | Gamma phases 5-7 (Dark/Light, design docs, view modes) | **PR 359** | M1 Edit mode PR; deep judge round on the candidate |
-| Modelling | M1 Edit mode (named-feature edits, Field Edit node) | Built on `claude/project-thread-t9ps36`, owner approved shots; PR after 359 | R1 mechanical rigs |
-| Characters | Plan for photoreal humans on bricks (C0-C6), judge round taken | Plan done; C0 = **PR 307** (A8 part 3) | C1 stores + skin channels after U1/U2 merge |
+| Node networks | N4 for-each, repeat and simulation zones, Bake | **PR 371** | N5 forces, gas microsolver, particle ops |
+| Rigging | R1 mechanical rigs (Rig mode, joints, linkage solver, Physical mode) | **PR 367** | M2 poly cage |
+| Characters | Photoreal humans on bricks; C0 done (PR 307) | Plan done, judge round taken | C1 stores + skin channels after U1/U2 merge (rc.1 blocker) |
+| CI | Green main for pre-release (#259, #221, flaky triage) | **PR 368** | One full run of every workflow on one commit |
 | Release | 0.1.0-rc.1 version, tag release job, update check, candidate components | **PR 360** | Licence audit, notices, clean-machine test |
-| CI | #259 CI broken on main (ZOZO CUDA fold #221, ui-stress monkey seeds) | Open | Pre-release blocker 2.1 |
 
 ## Per track: where to read, what's next
 
 ### Orrun Render (priority 1) - `experimental/orrun-render/`, notes `notes/renderer-*.md`
 - **Isolation rule:** own package `orrunrender`, own `renderer-*` workflows, nothing in the app imports it, until
-  the owner promotes it. Thread prefix "Renderer:". The renderer thread owns `RENDERING.md` and its notes.
+  the owner promotes it (after the FR7 gates; promotion is an rc.1 blocker). Thread prefix "Renderer:". The renderer thread owns `RENDERING.md` and its notes.
 - Field plan https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `notes/renderer-field.md`. Phases: FR0 CPU
   reference (PR 348), FR1 GPU field hits (PR 351), FR2 tile materials (PR 355), **FR3** U1 reader + edge data
   (active), FR4 brick-glued caches + denoiser + motion vectors, FR5 viewport from bricks (no splat fallback),
@@ -56,14 +57,14 @@ branch with a track's title before starting the same work (one writer per area).
   short), U6 field language: each needs the owner's go.
 
 ### Node networks (priority 2) - plan https://claude.ai/artifact/XYKBHWqpATYNxBzzSpPJNh
-- N1 done (PR 349), N2 PR 353, N3 PR 352. Next N4 for-each/repeat/simulation zones + Bake, N5 forces / gas
+- N1-N3 done (PRs 349, 353, 352; scene format 8). N4 in PR 371. Next for-each/repeat/simulation zones + Bake, N5 forces / gas
   microsolver / particle operators, N6 bundles and closures. One graph with nested networks (no contexts).
 - Gotchas: scoped Qt enums in new files (ty ratchet); `tests/app/ui_lint_baseline.json`; menu items in Title Case.
   N1 review fixes are commit 5f76ba3 (branch `claude/project-thread-pc29rd-n1fix`): cherry-pick into the next
   phase branch.
 
 ### Hands-on modelling and rigging (priority 3) - plan https://claude.ai/artifact/Fotk7inQpeS5NvnXEUg3EH
-- Order: M0 (PR 350, done) -> M1 Edit mode (built) -> R1 mechanical rigs -> M2 poly cage -> R2a bones/weights ->
+- Order: M0 (PR 350) and M1 Edit mode (PR 364) done -> R1 mechanical rigs (PR 367) -> M2 poly cage -> R2a bones/weights ->
   M3 character sculpt (after U1 and C1; replaces F8) -> R2b -> R3 creature plan editor -> M4 power tools.
 - The plan doc's "Decisions" section wins over earlier sections. Element selection = its own orange token.
 
@@ -75,7 +76,7 @@ branch with a track's title before starting the same work (one writer per area).
 
 ### Stage UI and Gamma - `docs/UI_DESIGN.md`, `docs/WORKSPACES.md`, notes `notes/stage-ui*.md`
 - Gamma bible (owner approved) https://claude.ai/artifact/An3hbwe3XqMFW4WWgeLUeS. Phases 1-4 merged (PRs 333, 340,
-  356, 358), 5-7 in PR 359. Tokens only from `theme.py`; `test_ui_lint`; names in `app/names.py`.
+  356, 358), 5-7 merged (PR 359). Tokens only from `theme.py`; `test_ui_lint`; names in `app/names.py`.
 - Next: deep judge round on the candidate build, Classic dead code (B43), in-view sim toggle (off by default),
   big-mesh repaint cost. Screenshots after every UI-changing merge (1366 and 1920, 2x for the owner).
 - Local GL tests: see SETUP.md. Run each MainWindow test id in its own process in the container.
@@ -85,13 +86,13 @@ branch with a track's title before starting the same work (one writer per area).
   replaced by M3; field-to-solver bridges wait for U3. Field tools show as a shelf "Fields" tab in Model.
 
 ### Anatomical rig and animation - `docs/characters/anatomical-rig.md`, `docs/ANIMATION.md`, notes `notes/rig-*.md`
-- A1-A8 part 2 done; A8 part 3 in PR 307. Next: mapping saved with the character, GPU limit checks, then A9
+- A1-A8 done (A8 part 3 = PR 307). Next: mapping saved with the character, GPU limit checks, then A9
   layered body query (`BodyQuery.query`, `body_query_point`) and A10 wounds. Open: knee > 95 degrees flip,
   heavy-body gate. Speed warnings parked (owner: rabbit hole).
 
 ### Hair - `docs/HAIR.md`
 - H1-H8b done. Rendering as strands comes with FR8. Leftovers: Smooth strokes not cached, 2M-fibre GPU limit
-  unmeasured, hood-on-hair flaky (#239, #251). Not vital before the pre-release (owner).
+  unmeasured, hood-on-hair flaky (#239, #251). Strand rendering (FR8) is an rc.1 blocker.
 
 ### Cloth - `docs/CLOTH.md`, `docs/GARMENT_PARITY.md`
 - VBD + our ZOZO build; pattern window C1-C4 done. Cloth owns #221 (ZOZO CUDA fold test, a pre-release blocker).

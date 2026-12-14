@@ -29,6 +29,8 @@ Every `.orrun` file starts with its format:
 | 4 | `characters[].blend` may be `"channels"`: each joint goes between the keys that name it (a limb retimed on its own; a character turns into it on its first limb edit, every key naming every joint); `characters[].muscles` (hand-keyed muscle activations, `[[time s, 0..1, interpolation]]` per muscle) and `characters[].activation` (`"keys"` or `"motion"`: effort worked out from the motion). Older files keep their blend, no muscle keys and `"keys"`, so they play as they were saved |
 | 5 | `characters[].keys[].root` may be `[x, y, z, yaw degrees]`: where the key puts the whole skeleton on top of `position` (an imported motion capture walks and turns; straight lines between keys that have one, held outside them). Older keys have none, so the body stays at `position` as it was saved |
 | 6 | `gas_domains[].advection`: `"conservative"` (smoke, heat and fuel keep their mass) or `"maccormack"`; older files load with `"maccormack"`, so their gas bakes as it was saved. Gas Domain and Pyro Preset nodes are version 2 (version 1 keeps MacCormack) |
+| 7 | `graph.boxes` (network boxes: `id`, `title`, `nodes`, `rect` [x, y, w, h], `colour`, `folded`), `graph.notes` (sticky notes: `id`, `text`, `rect`, `colour`) and `graph.links[].via` (reroute dots, [[x, y], ...]); drawing aids that never cook, so older files load unchanged ([NODE_GRAPH.md](NODE_GRAPH.md), "Editing") |
+| 8 | Subnets (node networks N3, [NODE_GRAPH.md](NODE_GRAPH.md#networks-subnets-and-help)): `graph.nets` (`{id: {label, pos, net?, params?, asset?}}`) and a node's optional `net`, the subnet it lives in. Cooking ignores both. Older files have none: every node stays at the top level |
 
 ## Node versions
 

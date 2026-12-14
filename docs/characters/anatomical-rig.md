@@ -780,6 +780,29 @@ slow (Euler to degrees of freedom per key), so each key's room is kept by its va
 during the import. Still open: USD skeletal animation in, tails and wings as follow-through, a mapping saved with
 the character, retarget speed (limit checks on the GPU).
 
+**A8 part 3 (built)**: USD in, follow-through, long clips. `char_rig_import_motion(name, path, ..., prim, follow)`
+and `char_rig_motion_limbs` read BVH or **USD skeletal animation** (a UsdSkel Skeleton with its SkelAnimation,
+the file's first animated skeleton unless `prim` names one; the stage's own `metersPerUnit` and `upAxis` when it
+states them, sampled once per frame at its frames per second); the A8 part 2 commands stay as they were (no
+follow-through) and read USD too. Reference check: our walk written as BVH (Z up, metres) and as UsdSkel (Y up,
+centimetres, joint paths) gives the same keys (roots within 1 mm, poses within 0.5 degrees; the USD file stores
+float quaternions). **Follow-through** (`splatchar.rig.follow`): tails are found on any skeleton (centre chains
+of 3+ joints pointing back from the body), and an arm mapped to `follow` (the default for a target's extra arm
+pairs: a winged biped's human arms drive the pair most like them, arm length over leg height, and its wings
+follow) swings after the body. Each chain joint below the base is a point on a damped spring (6 Hz at the base,
+down to 1 Hz at the tip at follow 1, damping ratio 0.35) pulled to where the keyed pose carries it, damped against
+the carried velocity (a steady walk leaves it in place; a start, turn or stop makes it lag and swing back), each
+segment kept at its rest length, 4 substeps a frame; the swung points are IK goals for the chain's own joints
+(`control.solve_frames`), so every pose stays in limits and the legs are untouched. Numbers (CPU): a quadruped's
+tail swings 4.7 cm after a sudden stop (follow 0.7) and settles to within 2 mm inside 2 s; 0 violations. The Pose Lens lists the
+tails ("swings after the body"), offers Follow-through for arms, and has a Follow slider (default 50%). **Long
+clips**: a 60 s clip (1440 keys) imported in 27 s, 20 of them Euler to degrees of freedom one key at a time; now
+3.6 s (CPU) with batched `control.dofs_of_many`/`euler_of_many`, `JointLimits.margins`/`control.reach_many` (one
+batched limit check) and a vectorised retarget set-up; results identical to the one-at-a-time code (1e-11). The
+solver's per-key pose memo is an LRU of 32768 (was cleared at 512) and is filled during the import too. The rest
+of the 3.6 s is the IK itself (Warp limit checks; faster on the GPU). Still open: a mapping saved with the
+character, the slide after resampling to the scene rate, a root row in the Dope Sheet.
+
 ### A9. One body for every solver
 
 `splatchar.rig.body_query.BodyQuery(...).query(points)` returns, for each point: distance,
