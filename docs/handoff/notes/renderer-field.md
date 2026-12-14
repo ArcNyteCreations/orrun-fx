@@ -143,8 +143,9 @@ doc section "Photoreal humans in extreme close-up" places the work:
   `read_hair_usda` (the hair tool's BasisCurves export), `tessellate` (round cones within 5% of r from the curve),
   `StrandTree`/`StrandUpload` (one BVH, rides in `SplatTree.st`), `vellus()` on a field. Hit kind 4: prim = piece,
   `fn` = curve tangent, `fp.x` = radius. Skip index -2 - piece for rays leaving a fibre (`render.strand_skip`).
-- Splat hair removed from the renderer (Gaussians.hair, surfel 3, capsule code, load_hair_splats). The app still has
-  "Hair as Splats" export (orrunfx.hair.splats, export_hair_splats, groom_small.npz): it feeds nothing now; retire it.
+- Splat hair removed from the renderer (Gaussians.hair, surfel 3, capsule code, load_hair_splats).  The app's
+  "Hair as Splats" export is retired too (export_hair_splats, splats_fixture, groom_small.npz); fibre_gaussians stays
+  as the U0 size measure.
 - Scale-aware offsets (FR3 handed this to FR8): `Hit.eps`; field hits leave at min(RAY_EPS, 0.05 world cell)
   (`field_gpu.EPS_CELLS`, `FieldTree.inst_eps`), and field_trace's tmin per instance is min(tmin, eps / 2).
 - Reference: straight fibres render bit-identical to the old capsules; groom (800 strands) mean within 0.01%.

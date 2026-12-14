@@ -600,7 +600,8 @@ Measured (U0 hard and smooth objects, r = 8 at texel = cell, 40k probe rays, ana
 `Scene.add_strands(strands.Strands(points, counts, widths, hair))` adds round fibres along cubic Catmull-Rom curves
 (the hair tool's own export: `strands.read_hair_usda` reads its `BasisCurves`, widths per point, melanin and
 redness per curve) or straight polylines (`basis="linear"`). There is no hair-splat path any more: `Gaussians`
-has no `hair` rows, `load_splats` leaves a store's hair block out, and a saved scene with hair splats is refused.
+has no `hair` rows, `load_splats` leaves a store's hair block out, and a scene saved with hair splats loads with
+each capsule as a straight two-point strand.
 
 - **Geometry.** Each curve span is cut into round cones (the swept sphere between two end spheres, OptiX's linear
   swept spheres) whose ends lie on the curve with its radius there, so fibres taper and joints share their end
