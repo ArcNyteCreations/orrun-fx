@@ -248,6 +248,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        continue-on-error: true  # a gate that died before rendering left no previews; the steps below then skip
         with:
           name: pod-crash-gate-${{ github.run_id }}
           path: shot
@@ -268,7 +269,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: src
         run: |
-          args=$(cd stills 2>/dev/null && for f in *; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done)
+          args=$(cd stills 2>/dev/null && for f in *; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)  # a glob with no match must not fail the step (bash -e)
           [ -n "$args" ] || exit 0
           python3 -m orrunfx.cloud.look_judge post --repo "${{ github.repository }}" --name pod-crash-gate \
             --sha "${{ github.sha }}" --run "${{ github.run_id }}" \
