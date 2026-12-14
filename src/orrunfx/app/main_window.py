@@ -10,6 +10,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 
 from __future__ import annotations
 
+import html
 import math
 import sys
 import threading
@@ -2784,9 +2785,9 @@ class MainWindow(QMainWindow):
             if result.newer:  # a quiet line at start; failures stay quiet (offline is normal)
                 self.notice(result.message() + " Help > Check for Updates", 20000)
             return
-        text = result.message()
+        text = html.escape(result.message())  # an offline error reads "<urlopen error ...>"
         if result.newer:
-            text += f'<br><br><a href="{result.newer.url}">Open the release page</a>'
+            text += f'<br><br><a href="{html.escape(result.newer.url, quote=True)}">Open the release page</a>'
         box = QMessageBox(QMessageBox.Icon.Information, "Check for Updates", text, QMessageBox.StandardButton.Ok, self)
         box.setTextFormat(Qt.TextFormat.RichText)
         box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)

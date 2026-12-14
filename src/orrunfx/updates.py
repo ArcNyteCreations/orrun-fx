@@ -27,6 +27,8 @@ RELEASES_PAGE = "https://github.com/ToraEch/orrun-fx/releases"
 TAG_PREFIX = "v"
 CHANNELS = ("preview", "stable")
 TIMEOUT = 10  # seconds: a check must never hold the app up
+PER_PAGE = 100
+PAGES = 5  # at most this many pages of releases are read
 USER_AGENT = "orrunfx-update-check"
 
 _SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
@@ -148,12 +150,17 @@ def check(channel: str | None = None, fetch: Callable[[str], Any] = _fetch) -> R
         raise ValueError(f"unknown channel {channel!r}; one of {', '.join(CHANNELS)}")
     if os.environ.get("ORRUNFX_NO_UPDATE_CHECK"):
         return Result(channel, __version__, error="turned off by ORRUNFX_NO_UPDATE_CHECK")
-    try:
-        items = fetch(f"{RELEASES}?per_page=50")
-    except Exception as e:  # noqa: BLE001 (offline, proxy, rate limit, bad JSON: all are "could not check")
-        return Result(channel, __version__, error=f"{type(e).__name__}: {e}"[:200])
-    if not isinstance(items, list):
-        return Result(channel, __version__, error="GitHub sent an unexpected answer")
+    items: list = []
+    for page in range(1, PAGES + 1):  # newest first; ZOZO builds share the list, so read on to the app's own
+        try:
+            got = fetch(f"{RELEASES}?per_page={PER_PAGE}&page={page}")
+        except Exception as e:  # noqa: BLE001 (offline, proxy, rate limit, bad JSON: all are "could not check")
+            return Result(channel, __version__, error=f"{type(e).__name__}: {e}"[:200])
+        if not isinstance(got, list):
+            return Result(channel, __version__, error="GitHub sent an unexpected answer")
+        items += got
+        if len(got) < PER_PAGE or any(_release(i) for i in got if isinstance(i, dict)):
+            break
     return Result(channel, __version__, newest(items, channel))
 
 

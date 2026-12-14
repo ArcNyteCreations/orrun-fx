@@ -64,3 +64,17 @@ def test_check_never_says_up_to_date_when_it_failed(monkeypatch):
     assert not r.error and r.newer is None and "newest on the stable channel" in r.message()
     monkeypatch.setenv("ORRUNFX_NO_UPDATE_CHECK", "1")
     assert U.check("preview", fetch=lambda url: pytest.fail("must not ask GitHub")).error
+
+
+def test_reads_past_a_page_of_zozo_builds(monkeypatch):
+    monkeypatch.delenv("ORRUNFX_NO_UPDATE_CHECK", raising=False)
+    pages = {1: [rel(f"zozo-0.{i}", True) for i in range(U.PER_PAGE)], 2: [rel("v99.0.0-rc.1")] + [rel("zozo-x", True)] * 5}
+    asked = []
+
+    def fetch(url):
+        page = int(url.rsplit("page=", 1)[1])
+        asked.append(page)
+        return pages.get(page, [])
+
+    r = U.check("preview", fetch=fetch)
+    assert asked == [1, 2] and r.newer.tag == "v99.0.0-rc.1"

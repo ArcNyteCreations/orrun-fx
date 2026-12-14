@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("ORRUNFX_NO_UPDATE_CHECK", "1")  # Help > Check for Updates answers without asking GitHub
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -381,7 +382,7 @@ def a_timeline(r, w):
 
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
-                   "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
+                   "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu", "export"])
@@ -661,6 +662,16 @@ def a_window(r, w):
             MW.QFileDialog.getSaveFileName = real
     elif op == "repeatable":
         w.repeat_badge.click()
+    elif op == "updates":  # Help > Check for Updates (offline answer: ORRUNFX_NO_UPDATE_CHECK), then close its box
+        from orrunfx.app import main_window as MW
+
+        w.act_check_updates.trigger()
+        end = time.monotonic() + 2
+        while time.monotonic() < end and not [b for b in w.findChildren(MW.QMessageBox) if b.isVisible()]:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        for b in w.findChildren(MW.QMessageBox):
+            b.close()
     elif op == "components":  # Help > Components: tick things about, never start a download
         d = w.show_components()
         for row in d.rows.values():

@@ -122,7 +122,7 @@ class Link:
             "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.alt_orbit": self._nav,
             "components.home": lambda v: None,  # before_app: the components are found at start
             "updates.channel": lambda v: None,  # read by Help > Check for Updates when it runs
-            "updates.check_on_start": lambda v: None,  # read once at start (MainWindow.check_updates_at_start)
+            "updates.check_on_start": lambda v: None,  # read once in MainWindow.__init__ (installed app only)
             "sim.frame_cache_gb": lambda v: self.trim_frames(),
             "paths.scenes": lambda v: None, "paths.renders": lambda v: None,  # read when a dialog opens
             "paths.autosave": self._autosave, "paths.logs": self._logs,

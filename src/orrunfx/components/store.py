@@ -331,7 +331,7 @@ def check_updates(manifest: Manifest | None = None, online: bool = True) -> dict
     when a release lookup fails, that tool is just skipped."""
     manifest = manifest or load()
     out = {}
-    for c in manifest.for_platform():
+    for c in manifest.for_platform(include_hidden=True):  # a paused tool someone installed still gets updates
         st = status(c)
         if not st.installed or st.where != "user":
             continue

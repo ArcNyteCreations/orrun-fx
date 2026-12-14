@@ -49,5 +49,9 @@ def test_check_for_updates(app, monkeypatch, tmp_path):
         assert len(asked) == 2
         w._update_checked(U.Result("preview", "0.1.0-rc.1", fake_check("preview").newer), False)
         assert "99.0.0-rc.1" in w.notice_label.text()
+        w._update_checked(U.Result("preview", "0.1.0-rc.1", error="URLError: <urlopen error offline>"), True)
+        box = next(b for b in w.findChildren(QMessageBox) if b.isVisible())
+        assert "&lt;urlopen error offline&gt;" in box.text()  # the reason shows; Qt would hide it as a tag
+        box.close()
     finally:
         w.close()
