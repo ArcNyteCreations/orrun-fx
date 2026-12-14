@@ -25,6 +25,10 @@ on:
       extra:
         description: Extra bench arguments (e.g. --no-cycles --no-spectral --rt-scenes field_hall)
         default: ""
+      tests:
+        description: Run the renderer tests on CUDA before the bench
+        type: boolean
+        default: true
       force_cloud:
         description: Skip the local GPU and use RunPod
         type: boolean
@@ -140,6 +144,7 @@ jobs:
           "$VPY" -m pip install -q -e "experimental/orrun-render[dev,bench]"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - name: Renderer tests on CUDA
+        if: github.event_name != 'workflow_dispatch' || inputs.tests
         env:
           ORRUNRENDER_GPU: "1"
         working-directory: experimental/orrun-render

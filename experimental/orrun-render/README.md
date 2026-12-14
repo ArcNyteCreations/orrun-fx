@@ -597,6 +597,33 @@ Measured (U0 hard and smooth objects, r = 8 at texel = cell, 40k probe rays, ana
   tiles hold one colour, roughness and metal renders like the ball whose material holds them (path traced, spectral
   and cached).
 
+## What FR5 adds: the viewport straight from the bricks
+
+`orrunrender.viewport.Viewport` is the frame loop the Stage's Rendered view mode drives: the scene's brick stores
+and its meshes (characters, cloth, sim output) in one renderer, one frame per redraw, 8-bit RGB on the device.
+There is no splat path in it: splats are import/export only (owner, Dec 14), so no store is ever turned into splats
+to be drawn, on any GPU.
+
+- **Levels of detail by footprint** (`Renderer(field_lod=True)`, on in the viewport): every store's coarser levels
+  are uploaded as extra brick rows after all level-0 rows (each level its own BVH and sorted keys; no tiles, no edge
+  records), so level 0's rows, tiles, edges and light-cache layout don't move. A camera ray traces each instance at
+  the level whose cell matches the pixel's footprint where the ray reaches the store's box (`field_trace_lod`),
+  dithered per pixel and frame between the two nearest levels (the denoiser and the still blend average the two),
+  `LOD_PX` = 1 footprint per cell. Shadow and onward rays keep the first hit's footprint, and a ray leaving a coarse
+  hit traces that instance at the same level (never a finer copy of the surface it left).
+- **Coarse hits shade from level 0:** the hit point is looked up in level 0 (its brick, else the nearest of its 26
+  neighbours) and tiles and light-cache entries are read there, so colour, PBR and normal tiles keep full resolution
+  while the silhouette comes from the coarse level (CPU: a 0.4 m ball of 2.5 cm cells seen at 1.5 cells a pixel, every hit reads its tiles).
+- **Only the viewport uses levels:** full paths (`render_unbiased`, the still camera after two frames), render passes
+  and film frames trace level 0, and so do the cache updates.
+- **Frame loop:** moving (camera or `move_field` changed): one cache update, one cached path per pixel, the FR4
+  denoiser with field motion, the display transform. Still: the cached frame for `STILL_CACHE_WEIGHT` frames
+  (denoised, no flash of noise on release), then full paths take over. The frame budget halves the cache's update
+  rays per entry (4 -> 2 -> 1) while moving frames run over 1/30 s and gives them back after 30 fast frames.
+- **Bench:** `field_hall` (a hero brick prop with 4 mm cells at about a pixel, 40 instances of it to 25 m, a mesh
+  figure, mesh walls and floor, sun, area lamp and sky) in `realtime.measure` at 1080p, with and without levels, in
+  the `renderer-bench` workflow (`--rt-scenes field_hall`; dispatch input `extra`).
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13

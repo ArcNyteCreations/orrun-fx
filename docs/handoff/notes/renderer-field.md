@@ -166,7 +166,21 @@ doc section "Photoreal humans in extreme close-up" places the work:
 - Still to measure on the 4090: update cost per field entry (CPU: 0.44 s for 6.6k sites x 4 rays), the moving FLIP gate
   with field scenes, R for 1080p30 on a hero store.
 
-## For FR5 (next)
-- Read stores with `field_store.open_store(...).field_instances(matrix)`; the golden store stays the contract test.
-- The viewport frame goes through `display.display_device` on the device (no float read-back).
-- Don't retry list (ROADMAP_FULL 2.1) applies.
+## FR5 done (viewport straight from the bricks)
+- `viewport.Viewport`: the frame loop the Stage's Rendered mode drives (README "What FR5 adds"). No splat path: a
+  store is never turned into splats to be drawn (owner, Dec 14).
+- Levels of detail (`Renderer(field_lod=True)`, viewport only): coarse levels upload as rows after every store's
+  level 0 (`FieldUpload(lod=True)`: `n_bricks` = level-0 rows, `n_rows` = all; `b_lvl`, per-instance `lv_bvh/lv_base/
+  lv_nb` x `MAX_LEVELS` = 8). `field_trace_lod(fld, o, d, tmin, tmax, lod)`, lod = (footprint at origin, growth per
+  unit t, dither, instance * 64 + level of the hit the ray leaves or -1); the level = floor(log2(footprint at the
+  store's box / (cell x scale x LOD_PX)) + dither). Coarse hits map to the level-0 brick there (else the nearest of
+  26 neighbours) for tiles and cache entries; with none near, the coarse row has no tiles (material) and no entry.
+  `find_brick_lv` = level-aware key lookup (sample_any's diagonal neighbours need it on coarse rows).
+- CPU checks (tests/test_viewport.py): far sphere, a pixel = 3.2 cells: levels 1-2 with mean level = log2(3.2)
+  (dither unbiased); t within 0.7 level-0 cells, normals within 1.3 deg of level 0; footprint under a cell = the
+  same hits as without levels; a coarse-hit ray traced at the self level; coarse hits read level-0 tiles (ok 100%,
+  colour median within 0.01 of the CPU read); cached hall frame with levels vs level 0 within 3% mean; full paths
+  bit-identical with levels on.
+- `bench.scenes.field_hall` + `--rt-scenes field_hall` (rows "+lod" and "level 0", same references).
+- 4090 numbers: see below (renderer-bench dispatch run on RunPod; the PC runners refuse the moved repo until their
+  setup is re-run).
