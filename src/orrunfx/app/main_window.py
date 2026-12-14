@@ -3436,7 +3436,7 @@ class MainWindow(QMainWindow):
             self.node_dock.show()
             self.params_dock.show()
             self.spreadsheet_dock.raise_()
-            QTimer.singleShot(0, self._size_fx)  # sizes stick only once the docks have moved
+            QTimer.singleShot(0, self, self._size_fx)  # sizes stick only once the docks have moved
 
     def _size_fx(self) -> None:
         if self.workspace != "FX" or self.dockWidgetArea(self.node_dock) != Qt.RightDockWidgetArea:
@@ -5701,7 +5701,7 @@ class MainWindow(QMainWindow):
             self._flush_preview()
         elif not getattr(self, "_preview_timer_on", False):
             self._preview_timer_on = True
-            QTimer.singleShot(int(wait * 1000) + 1, self._flush_preview)
+            QTimer.singleShot(int(wait * 1000) + 1, self, self._flush_preview)
 
     def _flush_preview(self) -> None:
         import copy
@@ -6321,7 +6321,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "graph_full_btn"):
             self.graph_full_btn.setText("Drawer" if on else "Full view")
         self.stage.place()
-        QTimer.singleShot(0, self._frame_graph)
+        QTimer.singleShot(0, self, self._frame_graph)
 
     def _frame_graph(self) -> None:
         self.node_view.user_view = False
