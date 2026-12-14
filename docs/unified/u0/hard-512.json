@@ -1,0 +1,358 @@
+{
+ "format": "orrunfx.unified-baseline/1",
+ "object": "hard",
+ "resolution": 512,
+ "cell_m": 0.002254613934321506,
+ "area_cm2": 28327.929900248837,
+ "quads": 643306,
+ "triangles": 1286307,
+ "rows": [
+  {
+   "kind": "quads",
+   "form": "Geometry wire (P, N float64; int64 topology)",
+   "element": "quad",
+   "elements": 643306,
+   "bytes": 57254242,
+   "bytes_per_element": 89.00001243576152,
+   "where": "memory",
+   "note": "643306 points, 89 B per point",
+   "bytes_per_cm2": 2021.123400178178
+  },
+  {
+   "kind": "triangles",
+   "form": "Geometry wire (P float64; int64 topology)",
+   "element": "triangle",
+   "elements": 1286307,
+   "bytes": 57887483,
+   "bytes_per_element": 45.002851574313134,
+   "where": "memory",
+   "note": "",
+   "bytes_per_cm2": 2043.4773456387122
+  },
+  {
+   "kind": "triangles",
+   "form": "meshstream folder (all LOD levels)",
+   "element": "triangle",
+   "elements": 1286307,
+   "bytes": 71739140,
+   "bytes_per_element": 55.771398274284444,
+   "where": "disk",
+   "note": "",
+   "bytes_per_cm2": 2532.452609584078
+  },
+  {
+   "kind": "splats",
+   "form": "splatchar SplatSet (bound, float64)",
+   "element": "splat",
+   "elements": 1286307,
+   "bytes": 236680488,
+   "bytes_per_element": 184.0,
+   "where": "memory",
+   "note": "",
+   "bytes_per_cm2": 8355.022369563296
+  },
+  {
+   "kind": "splats",
+   "form": "SplatStore (f32 positions)",
+   "element": "splat",
+   "elements": 1286307,
+   "bytes": 41161824,
+   "bytes_per_element": 32.0,
+   "where": "memory",
+   "note": "",
+   "bytes_per_cm2": 1453.0473686197038
+  },
+  {
+   "kind": "splats",
+   "form": "SplatStore (q16 positions)",
+   "element": "splat",
+   "elements": 1286307,
+   "bytes": 33444462,
+   "bytes_per_element": 26.000373161305973,
+   "where": "memory",
+   "note": "",
+   "bytes_per_cm2": 1180.617931411438
+  },
+  {
+   "kind": "splats",
+   "form": "orrunfx.stream/1 splat folder (all LOD levels)",
+   "element": "splat",
+   "elements": 1286307,
+   "bytes": 144322165,
+   "bytes_per_element": 112.19884910833883,
+   "where": "disk",
+   "note": "",
+   "bytes_per_cm2": 5094.695076844717
+  },
+  {
+   "kind": "particles",
+   "form": "Geometry wire (P, v, Cd, pscale, age float64; id int64)",
+   "element": "particle",
+   "elements": 1000000,
+   "bytes": 96000008,
+   "bytes_per_element": 96.000008,
+   "where": "memory",
+   "note": ""
+  },
+  {
+   "kind": "particles",
+   "form": "orrunfx.stream/1 point folder (Cd, all LOD levels)",
+   "element": "particle",
+   "elements": 1000000,
+   "bytes": 36476810,
+   "bytes_per_element": 36.47681,
+   "where": "disk",
+   "note": ""
+  },
+  {
+   "kind": "strands",
+   "form": "hair.Strands (float32 points, per fibre ids)",
+   "element": "fibre",
+   "elements": 20000,
+   "bytes": 10080000,
+   "bytes_per_element": 504.0,
+   "where": "memory",
+   "note": "16 points per fibre: 28 B per point + 56 B per fibre (kind counted as pointers)"
+  },
+  {
+   "kind": "strands",
+   "form": "HairSplats (one Gaussian per segment)",
+   "element": "hair Gaussian",
+   "elements": 300000,
+   "bytes": 24600000,
+   "bytes_per_element": 82.0,
+   "where": "memory",
+   "note": ""
+  },
+  {
+   "kind": "strands",
+   "form": "SplatStore hair block (f32 positions)",
+   "element": "hair Gaussian",
+   "elements": 300000,
+   "bytes": 12600000,
+   "bytes_per_element": 42.0,
+   "where": "memory",
+   "note": ""
+  },
+  {
+   "kind": "gas",
+   "form": "TileGrid solver state (28 fields)",
+   "element": "voxel",
+   "elements": 712704,
+   "bytes": 79822848,
+   "bytes_per_element": 112.0,
+   "where": "memory",
+   "note": "112 B per active voxel allocated with slack; index 106992 B"
+  },
+  {
+   "kind": "gas",
+   "form": "VDB file (density, temperature, vec3 vel)",
+   "element": "voxel",
+   "elements": 712704,
+   "bytes": 8164735,
+   "bytes_per_element": 11.45599716011135,
+   "where": "disk",
+   "note": ""
+  }
+ ],
+ "conversions": [
+  {
+   "from": "field",
+   "to": "quads",
+   "seconds": 7.026042644999961,
+   "elements": 643306,
+   "ns_per_element": 10921.773844795418,
+   "note": "narrow-band mesher, exact normals"
+  },
+  {
+   "from": "quads",
+   "to": "triangles",
+   "seconds": 0.5617562879999696,
+   "elements": 1286612,
+   "ns_per_element": 436.616701849485,
+   "note": ""
+  },
+  {
+   "from": "quads",
+   "to": "Geometry wire",
+   "seconds": 0.017195130999994035,
+   "elements": 643306,
+   "ns_per_element": 26.729318551348868,
+   "note": ""
+  },
+  {
+   "from": "triangles",
+   "to": "meshstream folder",
+   "seconds": 2.0275758789999827,
+   "elements": 1286307,
+   "ns_per_element": 1576.2767978406264,
+   "note": "streamed mesh LOD, all levels"
+  },
+  {
+   "from": "triangles",
+   "to": "bound splats (splatchar SplatSet)",
+   "seconds": 5.181314072999953,
+   "elements": 1286307,
+   "ns_per_element": 4028.054012766745,
+   "note": "bind, one splat per triangle"
+  },
+  {
+   "from": "bound splats",
+   "to": "world splats (pose)",
+   "seconds": 8.276243341000054,
+   "elements": 1286307,
+   "ns_per_element": 6434.11202846603,
+   "note": "per frame for skin"
+  },
+  {
+   "from": "world splats",
+   "to": "SplatStore f32",
+   "seconds": 0.30502760100000614,
+   "elements": 1286307,
+   "ns_per_element": 237.1343707217687,
+   "note": ""
+  },
+  {
+   "from": "world splats",
+   "to": "SplatStore q16",
+   "seconds": 0.30250622599999133,
+   "elements": 1286307,
+   "ns_per_element": 235.17420491375026,
+   "note": ""
+  },
+  {
+   "from": "world splats",
+   "to": "splat stream folder",
+   "seconds": 1.2564842849999422,
+   "elements": 1286307,
+   "ns_per_element": 976.8152431728524,
+   "note": "orrunfx.stream/1, all LOD levels"
+  },
+  {
+   "from": "field",
+   "to": "particles (fill)",
+   "seconds": 1.2829803250000396,
+   "elements": 1000000,
+   "ns_per_element": 1282.9803250000396,
+   "note": "rejection sampling of the field"
+  },
+  {
+   "from": "particles",
+   "to": "point stream folder",
+   "seconds": 0.7645073679999541,
+   "elements": 1000000,
+   "ns_per_element": 764.5073679999541,
+   "note": "orrunfx.stream/1 with Cd, all LOD levels"
+  },
+  {
+   "from": "strands",
+   "to": "hair Gaussians",
+   "seconds": 0.18217694500003745,
+   "elements": 300000,
+   "ns_per_element": 607.2564833334582,
+   "note": "one per segment"
+  },
+  {
+   "from": "hair Gaussians",
+   "to": "SplatStore hair block",
+   "seconds": 0.08187106900004437,
+   "elements": 300000,
+   "ns_per_element": 272.90356333348126,
+   "note": ""
+  },
+  {
+   "from": "field",
+   "to": "gas tiles (activate)",
+   "seconds": 0.04482189999998809,
+   "elements": 712704,
+   "ns_per_element": 62.88992344646318,
+   "note": "solver setup + set_tiles"
+  },
+  {
+   "from": "field",
+   "to": "gas density (sample)",
+   "seconds": 0.16314195200004633,
+   "elements": 712704,
+   "ns_per_element": 228.905621408111,
+   "note": ""
+  },
+  {
+   "from": "gas tiles",
+   "to": "VDB (density, temperature, vel)",
+   "seconds": 0.11769253099998878,
+   "elements": 712704,
+   "ns_per_element": 165.13521882855824,
+   "note": ""
+  }
+ ],
+ "gas": {
+  "dx_m": 0.009018455737286024,
+  "active_tiles": 1392,
+  "active_voxels": 712704,
+  "fields": [
+   "cmag",
+   "conf_mask",
+   "cx",
+   "cy",
+   "cz",
+   "density",
+   "expansion",
+   "kind",
+   "pcg_ap",
+   "pcg_p",
+   "pcg_r",
+   "pcg_z",
+   "pressure",
+   "rhs",
+   "solid",
+   "su",
+   "sv",
+   "sw",
+   "temperature",
+   "tmp_a",
+   "tmp_b",
+   "tmp_c",
+   "u",
+   "u2",
+   "v",
+   "v2",
+   "w",
+   "w2"
+  ]
+ },
+ "bricks": {
+  "cell_m": 0.002254613934321506,
+  "bricks": 20126,
+  "voxels": 10304512,
+  "voxels_per_cm2": 363.7580309004324,
+  "quads_per_brick": 31.963927258272882,
+  "mesher_band_bricks": 25111,
+  "band": "bricks whose centre is within half a brick diagonal of the surface",
+  "break_even_bytes_per_voxel": {
+   "quads: Geometry wire (P, N float64; int64 topology)": 5.556230319300904,
+   "triangles: Geometry wire (P float64; int64 topology)": 5.617683108137484,
+   "triangles: meshstream folder (all LOD levels)": 6.961915324083275,
+   "splats: splatchar SplatSet (bound, float64)": 22.968626558928747,
+   "splats: SplatStore (f32 positions)": 3.994543749378913,
+   "splats: SplatStore (q16 positions)": 3.245613377906688,
+   "splats: orrunfx.stream/1 splat folder (all LOD levels)": 14.005725356038209
+  },
+  "break_even_bytes_per_brick": {
+   "quads: Geometry wire (P, N float64; int64 topology)": 2844.789923482063,
+   "triangles: Geometry wire (P float64; int64 topology)": 2876.253751366392,
+   "triangles: meshstream folder (all LOD levels)": 3564.500645930637,
+   "splats: splatchar SplatSet (bound, float64)": 11759.936798171519,
+   "splats: SplatStore (f32 positions)": 2045.2063996820034,
+   "splats: SplatStore (q16 positions)": 1661.7540494882242,
+   "splats: orrunfx.stream/1 splat folder (all LOD levels)": 7170.931382291563
+  }
+ },
+ "machine": {
+  "cpus": 4,
+  "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+  "python": "3.13.18",
+  "numpy": "2.5.3",
+  "native_core": true,
+  "gpu": false
+ }
+}
