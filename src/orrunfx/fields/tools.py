@@ -7,16 +7,16 @@ from __future__ import annotations
 FIELD_TOOLS: dict[str, tuple[str, str, str]] = {
     "pull": ("Pull", "Drag up or down on a face to pull it out or push it in (Shift: fine). The shape that "
                      "made it grows; its other side stays", "empty_arrows"),
-    "bevel": ("Bevel", "Drag away from an edge to round it (Shift: fine): a seam between two shapes, or a "
-                       "box's or cylinder's own edges", "sharpcurve"),
+    "bevel": ("Bevel", "Drag away from an edge to round or chamfer it (C switches; Shift: fine): a seam between "
+                       "two shapes, or a box's or cylinder's own edges", "sharpcurve"),
     "slot": ("Slot", "Drag across a face to cut a slot along the stroke (width and depth in the Lens)", "mesh_plane"),
     "loopcut": ("Loop Cut", "Drag along a box's face: it splits in two along the stroke, so each half "
                             "pulls on its own", "split_horizontal"),
     "draw": ("Draw Cut", "Drag a shape out on a face (box: corner to corner; circle and n-gon: centre to rim; "
                          "lasso: draw round it). On release it cuts, joins, slices, insets or makes a part, as "
                          "set in the tool's settings", "mod_mask"),
-    "edgebevel": ("Bevel Edge", "Drag away from one straight edge to round just that edge (Shift: fine); every "
-                                "other edge stays sharp", "snap_edge"),
+    "edgebevel": ("Bevel Edge", "Drag away from one straight edge to round or chamfer just that edge (C switches; "
+                                "Shift: fine); every other edge stays sharp", "snap_edge"),
     "panel": ("Panel Line", "Drag along the surface to cut a panel line that follows the stroke (or runs right "
                             "round the part, in Loop mode)", "greasepencil"),
     "plug": ("Plug", "Click a face to drop the chosen plug there (vent, bolt, rivet, hole, panel, handle), lined "

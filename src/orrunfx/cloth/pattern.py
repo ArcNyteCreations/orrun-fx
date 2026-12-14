@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.limits import index32
+
 Vec2 = tuple[float, float]
 
 
@@ -494,7 +496,7 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
                 if (min(i, j), max(i, j)) not in have:
                     raise ValueError("meshing lost an inner dart's side; use a finer resolution or a wider dart")
         pairs.append((left, right))
-    return PanelMesh(uv=uv, triangles=tri.astype(np.int32), edges=edges, folds=snapped, darts=pairs)
+    return PanelMesh(uv=uv, triangles=index32(tri, "panel triangles"), edges=edges, folds=snapped, darts=pairs)
 
 
 def strap_polyline(strap) -> np.ndarray:
@@ -588,7 +590,7 @@ def strip_mesh(width: float, length: float, h: float, holes=()) -> PanelMesh:
         [vid(i, nl) for i in range(nw, -1, -1)],
         [vid(0, j) for j in range(nl, -1, -1)],
     ]
-    tris = np.array(tris, np.int32)
+    tris = index32(tris, "strap triangles")
     used = np.zeros(len(uv), bool)
     used[tris.ravel()] = True
     if not used.all():  # drop the points left inside a hole
@@ -991,7 +993,7 @@ def build_garment(panels, seams, h: float, tacks=(), fasteners=()) -> GarmentMes
     return GarmentMesh(
         rest=np.concatenate(rest),
         positions=np.concatenate(pos),
-        triangles=np.concatenate(tris).astype(np.int32),
+        triangles=index32(np.concatenate(tris), "garment triangles"),
         tri_panel=np.concatenate(tri_panel),
         vertex_panel=np.concatenate(vpanel),
         panel_offset=offsets,

@@ -468,6 +468,135 @@ one row of every per-splat array, so shading is unchanged, and no BVH nears Warp
 - **Not yet:** kernels reading the 20-byte compact records directly (today ~184 B of float arrays per splat
   plus the BVH); the glued cache on swapped chunks; the compiled core's `hair/` sub-stream.
 
+## Reading the unified field (U4): what FR0 adds
+
+The owner approved the unified material field (`docs/UNIFIED_FIELD.md`) on Dec 14: one object = a sparse tree of
+8x8x8-cell bricks holding shape, colour and material, which every tool reads. Orrun Render will read bricks
+directly in both of its modes (the real-time viewport and film-quality finals), with splats kept as the weak-GPU
+fallback and export format. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
+thread) is the owner's doc [Orrun Render reads the unified field](https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7);
+the handoff note is `docs/handoff/notes/renderer-field.md`.
+
+FR0 (`orrunrender.field`) is the CPU reference the GPU phases are tested against:
+
+- `BrickSet` holds exactly the arrays of the U1 store contract (per level int32 brick coords in Morton order,
+  8-bit distances at the 8^3 cell corners, x fastest, d = (q / 255 x 2 - 1) x 4 cells, negative inside), so the
+  renderer never imports `orrunfx`. `apron(level)` gives each brick its +1 corners (9^3), taken from the neighbour
+  brick or, where that is absent, from the next coarser level; `sample` and `gradient` read the field anywhere.
+- `from_sdf` builds the stand-in from any distance function (the U1 writer's rules without tiles, layers or
+  instances); FR3 swaps in stores written by U1 itself.
+- `intersect` finds the exact first zero of the trilinear distance along each ray: bricks in entry order, a 3D DDA
+  over cells, cells with one sign skipped, the cubic along the ray split at its extrema and its first bracketed
+  root bisected. `compare` scores hits against true ones (mask, distance and surface error in cells, normal error).
+- Test data: `tests/data/bricks_u0.npz` holds the U0 `hard` and `smooth` objects at 64 cells along their longest
+  side plus 1024 probe rays each with their true hits on the exact field (`tests/data/make_bricks_u0.py`).
+
+Measured (any machine; these are geometry, not times):
+
+| Object | Bricks L0 (bytes, all levels) | Hit mask mismatch | Surface error p99 / max (cells) | Normal p99: trilinear / central difference |
+|---|---:|---:|---:|---:|
+| sphere, 19 cells radius | 137 (91 KB) | 0 | 0.019 / 0.020 | 2.5 deg / - |
+| U0 smooth (two blended balls) | 187 (129 KB) | 0 | 0.023 / 0.031 | 5.3 deg / 1.2 deg |
+| U0 hard (chamfered box with a bore) | 291 (191 KB) | 1.2% | 0.19 / 0.33 | 38.6 deg / 36.9 deg |
+
+- Flat and curved surfaces sit within the 8-bit quantisation (half a step is 0.016 cell).
+- **Sharp edges round off by a fraction of a cell.** Every mismatch on the hard object is a ray grazing an edge by
+  under a quarter cell (the field's edge is rounded, so it misses); hits near edges sit up to a third of a cell off
+  and their normals are the blend of the two faces. Edges never grow. FR1 measures how this looks against the mesh
+  view at the same cell; finer bricks near edges, or sharp-feature data in the brick, are the options if it shows.
+- The trilinear gradient is faceted at cell scale; the central-difference normal (step half a cell) is 4x more
+  accurate on smooth surfaces. FR1 picks the default by FLIP against the mesh render.
+
+## What FR1 adds: the field as a primitive of the path tracer
+
+`Scene.add_field(name, bricks, material, matrix)` puts a brick store (`field.BrickSet`) in the scene under a 3x4
+local-to-world matrix; several instances can share one store, which is uploaded once. `orrunrender.field_gpu`
+traces it next to triangles and splats, in every kernel that traces (path tracing RGB and spectral, the real-time
+cache updates, shadow rays, splat peeling, AOVs and Cryptomatte):
+
+- **Two levels, like S2's splat chunks:** a top-level BVH over instance boxes, then each store's BVH over its
+  level-0 bricks in local space (the ray goes in by the inverse matrix, unnormalised, so `t` is unchanged).
+- **Bricks upload with their apron:** 9^3 corner distances per brick in cells, float16 (1458 B), plus the six
+  face neighbours' rows (24 B). Inside a brick: a 3D DDA over cells, sign-change cells only, the cubic along the
+  ray split at its extrema and bisected, exactly as the CPU reference; hits agree with `field.intersect` to 0.0005
+  cell on the U0 objects.
+- **Normals:** `Renderer(field_normals="smooth")` (the default) takes the central difference half a cell each side,
+  reading across brick faces through the face neighbours, and keeps the hit cell's own normal where the two part
+  by more than 6-12 degrees (a sharp edge the stencil straddles), blended so no seam shows. `"cell"` is the
+  faceted trilinear gradient.
+- Field surfaces can't be lights yet, and subsurface on the field is FR6 (`add_field` refuses both). The real-time
+  cache has no field entries until FR4: field hits are path traced on there (same light, more noise).
+- `python -m orrunrender.bench.field out --mesh-res 512` (from the main repo) renders the U0 objects as bricks and
+  as meshes and scores them.
+
+Measured (CPU, 256 px, 256 spp; FLIP against the exact surface as a 512-cell sharp dual-contouring mesh; the
+"mesh view" is the same mesher at the bricks' own 64 cells):
+
+| Object, material | Mesh view | Bricks, smooth normals | Bricks, cell normals | Two seeds of the reference |
+|---|---:|---:|---:|---:|
+| U0 smooth, diffuse | 0.0036 | 0.0042 | 0.0047 | 0.0006 |
+| U0 smooth, glossy metal | 0.0121 | **0.0078** | 0.0132 | 0.0017 |
+| U0 hard, diffuse | **0.0008** | 0.0291 | 0.0286 | 0.0007 |
+| U0 hard, glossy metal | **0.0061** | 0.0283 | 0.0282 | 0.0047 |
+
+- **Smooth normals hold up and are the default:** on curved surfaces they beat both the faceted normals (1.7x on
+  the glossy highlight) and the mesh view; normal p99 on the smooth object 1.18 vs 5.3 degrees (4.5x).
+- **Sharp edges show.** On the hard object 71% of the bricks' error sits in the 12% of pixels at its edges: the
+  bricks round each edge by up to a third of a cell, and the rounded edge catches light as a thin bright line; the
+  bore's rim is jagged. 2.4% of the object's pixels miss at its silhouette (rays grazing the rounded edge); the
+  bricks never cover a pixel the exact surface doesn't. The rest is faint stripes on flat faces at an angle to the
+  grid, from the 8-bit distances. The mesh view keeps edges sharp because its mesher reads the exact field; the
+  bricks hold only 8-bit samples, so this needs edge data in the store (a U1 question), not a renderer fix.
+- Field ball in the Cornell box vs a 128x256 mesh ball, same seed: FLIP 0.009 (path traced and spectral), mean
+  within 0.1%; furnace error 0.001%.
+- Not yet measured: speed on the 4090 (rays per second, and `wp.Volume` NanoVDB leaves against plain arrays).
+
+## What FR2 adds: materials from the field's surface tiles
+
+A field object has no UVs: its base colour and PBR inputs live in r x r tiles per brick and facing (the main axis
+of the normal and its sign), as the U1 brick store writes them. `orrunrender.field_tiles` holds the CPU side and
+`field_gpu.field_shade` the GPU read; the contract is in `docs/handoff/notes/renderer-field.md`.
+
+- **Channels by name:** `colour` (BC7, sRGB) replaces the material's base colour; `roughmetal` (BC5: roughness,
+  metallic) replaces the Principled values (`add_field` refuses roughmetal tiles on a material without
+  `bsdf=Principled()`); `normal` (BC5, in the facing frame) bends the shading normal; `occlusion` (BC4) is read but
+  applied only with `Renderer(field_ao=True)` (indirect light only, glTF's meaning; a path tracer finds the shape's
+  own occlusion). A store without tiles shades with its material as in FR1.
+- **Decoding:** BC7 (mode 6, the only mode the U1 encoder writes; others are refused), BC5 and BC4 decoders bit-exact
+  to the writer's, run once at load into atlases: colour RGBA8 (as a GPU's BC7 sampler returns it), the rest
+  float16. Reading BC blocks inside the shading kernel (VRAM at the compressed size) is still to be measured on
+  the 4090 for the hero scene.
+- **The read:** bilinear, clamped half a texel inside the tile, in sRGB as the tiles were fitted (3.7 dB better than
+  filtering in linear light on the FR2 bench); facing = the main axis of the smooth field normal. A missing tile
+  falls back to the nearest of the 26 neighbour bricks' tiles of that facing, then the second facing's, then the
+  material (the U1 reader uses the same order, then the coarser level).
+- **Normal tiles** shade with x T + y B + z n, T = the facing's first in-tile axis made normal to n, B = n x T; the
+  result is bent toward the geometric normal just enough that its mirror reflection stays above the surface (no black
+  rims at grazing views), new rays leave from the geometric side, and a diffuse bounce under the surface ends.
+- **Spectral:** each colour texel gets its own Jakob-Hanika spectrum at load (each distinct colour uplifted once);
+  a hit blends the texels' spectra and adds the difference between the sRGB and the linear-light read as three
+  uplifted primaries, so a spectral render's colour equals the RGB render's.
+- **Real-time:** the cache path reads the tiles where it shades (`surface_diffuse`); field cache entries are FR4.
+- `python -m orrunrender.bench.field_materials seams out` measures seams and filtering against an analytic material
+  baked into the U0 objects by the stand-in bake (`field_tiles.bake`, the U1 least-squares method).
+
+Measured (U0 hard and smooth objects, r = 8 at texel = cell, 40k probe rays, analytic colour and engraved normals):
+
+| Facing pick | Bake | Colour PSNR (hard / smooth) | Normal p99 deg (hard / smooth) |
+|---|---|---:|---:|
+| **hard pick (default)** | one facing a sample | **33.99 / 34.35** | **7.27 / 5.87** |
+| blend from q = 0.8 | one facing a sample | 33.99 / 33.40 | 7.27 / 6.78 |
+| blend from q = 0.7 | both facings past q = 0.85 | 33.99 / 34.18 | 7.27 / 5.86 |
+
+- A blend near 45 degrees only pays if the bake also writes both facings there, and then it ties the hard pick
+  (within 0.1 dB), so the hard pick stays and the U1 bake stays one facing a sample.
+- The renderer's reads equal the U1 store's own (`BrickStore.sample`) to float precision on the U1 golden store
+  wherever the main facing has a tile near (97% of surface points); the rest follow the fallback order above, which
+  U1 adopted after measuring it 7 to 9 dB better than the coarser level on SciFi Helmet.
+- GPU reads equal the CPU reference (`field_tiles.read`) to 0.002 in colour and 0.2 degrees in normals; a ball whose
+  tiles hold one colour, roughness and metal renders like the ball whose material holds them (path traced, spectral
+  and cached).
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13

@@ -5,7 +5,7 @@ import os
 import time
 
 import pytest
-from orrunfx_testing import assert_fast
+from orrunfx_testing import assert_fast, wait_until
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
@@ -22,11 +22,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

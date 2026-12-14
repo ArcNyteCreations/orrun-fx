@@ -134,10 +134,16 @@ def _boolean_joining(graph: dict, f: FieldModel, a: str, b: str) -> str | None:
     return None
 
 
+class EdgeOnly(FieldError):
+    """A chamfer aimed at a lone box's or cylinder's own edge: those shapes only round their corners, so the
+    caller chamfers just that one edge instead (a Field Edge Bevel, as the Bevel Edge tool makes)."""
+
+
 def bevel(f: FieldModel, graph: dict, origin, direction, radius: float, mode: str = "round") -> tuple[str, dict, str]:
     """Round or chamfer the edge under the ray: returns the node, its changed parameters and what was bevelled.
     A seam where two shapes meet sets that Field Boolean's seam (every cutter of it gets the same one); an
-    edge of a single box or cylinder sets its own corner or rim radius (all of its edges)."""
+    edge of a single box or cylinder sets its own corner or rim radius (all of its edges) when rounding, and
+    raises EdgeOnly when chamfering (a box's own corners are only ever round)."""
     if mode not in ("round", "chamfer", "smooth"):
         raise FieldError("mode must be round, chamfer or smooth")
     if not radius > 0:
@@ -159,6 +165,8 @@ def bevel(f: FieldModel, graph: dict, origin, direction, radius: float, mode: st
     t = graph["nodes"][own]["type"] if own in graph["nodes"] else None
     if mode == "smooth":
         raise FieldError("smooth blends only seams between two shapes; use round or chamfer on a shape's edge")
+    if mode == "chamfer" and t in ("field_box", "field_cylinder"):
+        raise EdgeOnly(f"a {t[6:]}'s own edges only round; chamfering just this edge")
     if t == "field_box":
         return own, {"corner_radius": float(radius)}, "every edge of the box"
     if t == "field_cylinder":

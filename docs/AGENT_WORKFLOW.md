@@ -27,6 +27,21 @@ Judge rounds already log their tokens in `judges/history.jsonl` (baseline: 4 jud
 - Rotate instead of growing: at the end of a phase write the handoff (state, numbers, open decisions) to the
   phase's memory file and start the next phase in a fresh thread.
 
+## Rust (the compiled core)
+
+Full rules in [NATIVE_CORE.md](NATIVE_CORE.md); the ones agents break:
+
+- Python reaches Rust only through `orrunfx/core/native.py` (cache classes: `core/framecache.py`). Never
+  `import orrunfx_core` elsewhere.
+- Twin first: write and test the numpy twin, then the kernel. Add the kernel to `native.TWINS`, the stub
+  `native/orrunfx-core/orrunfx_core.pyi` and a case in `native/orrunfx-core/bench/kernels.py` (it must pass
+  `--gate 1.5`). Decide through `native.wants(name, use_native)`, so an older wheel falls back.
+- Every `#[pyfunction]` body is `guard("name", || { ... })`. Check every size a caller or a file gives before
+  allocating (`count`, `filled`, `try_reserve`): out of memory in Rust is an abort, not an error.
+- `py.detach` borrows numpy buffers with the GIL released: never pass one another thread is writing; copy first.
+- No `unsafe` without a `// SAFETY:` note on the line above. `cargo fmt`, `cargo clippy --all-targets -- -D
+  warnings` and `pytest tests/core/test_native*.py` before pushing.
+
 ## Judges and the app's screen
 
 `dump_ui` (live link / MCP) returns the app's visible UI as text: panels, buttons with on/disabled/FOCUS, fields,

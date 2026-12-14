@@ -7,7 +7,6 @@ tested now and the same tests run unchanged against the real engine later.
 """
 
 import os
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +16,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import workspaces as WS  # noqa: E402
 from orrunfx.app.create_panel import STEPS, CreatePanel, NewCharacterDialog  # noqa: E402
 from orrunfx.app.main_window import CREATE_COMMANDS, MainWindow  # noqa: E402
@@ -128,11 +128,7 @@ def app():
 
 
 def wait(app, cond, timeout=120):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 def calls(w, name):

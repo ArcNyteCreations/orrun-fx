@@ -20,6 +20,8 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
+from ..core.limits import index32
+
 GAP = 0.3e-3  # m kept between a fibre and the cloth, on top of both their thicknesses
 
 
@@ -125,7 +127,7 @@ class ClothContact:
     def set_surface(self, points: np.ndarray, velocities: np.ndarray, triangles: np.ndarray,
                     thickness: np.ndarray) -> None:
         d = self.device
-        tri = np.ascontiguousarray(triangles, np.int32).ravel()
+        tri = index32(triangles, "cloth contact triangles", ravel=True)
         if not len(tri):
             self.mesh = None
             return

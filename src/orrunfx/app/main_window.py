@@ -69,6 +69,7 @@ from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
+from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
 from . import start_screen as SS
@@ -1056,7 +1057,7 @@ class MainWindow(QMainWindow):
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
         self.node_view = NodeView()
-        EditorFocus.install(self.node_view, (Qt.Key_Home, Qt.Key_F, Qt.Key_Tab, Qt.Key_A, Qt.Key_H))
+        EditorFocus.install(self.node_view, (Qt.Key.Key_Home, Qt.Key.Key_F, Qt.Key.Key_Tab, Qt.Key.Key_A, Qt.Key.Key_H, Qt.Key.Key_I, Qt.Key.Key_P))
         self.node_view.objectSelected.connect(self._on_node_select)
         self.node_view.nodesMoved.connect(lambda pos: self.send("set_node_layout", positions=pos))
         self.node_view.nodeSelected.connect(self._on_graph_node)
@@ -1065,6 +1066,11 @@ class MainWindow(QMainWindow):
         self.node_view.flagToggled.connect(self.toggle_flag)
         self.node_view.assetRequested.connect(self.package_asset)
         self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
+        self.node_view.paramChanged.connect(
+            lambda k, prm, v: self._graph_edit("set_node_param", name=k, param=prm, value=v))
+        self._preview_frame = 0.0  # the frame node previews draw (read on the preview thread, never the slider)
+        self.node_view.info_provider = lambda k: self.engine.node_info(k, float(self.slider.value()))
+        self.node_view.preview_provider = self._node_preview
         self.node_view.node_types = self.engine.describe_node_types()
         self.selected_node: str | None = None  # a node that is not an object (Array, a solver…)
         self.anim_node: str | None = None  # the node whose keys the Curves editor and timeline show
@@ -1602,7 +1608,7 @@ class MainWindow(QMainWindow):
         self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
                                     "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015,
                                     "plug": "bolt", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
-                                    "panel_loop": False}
+                                    "panel_loop": False, "bevel_mode": "round"}
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
@@ -1663,7 +1669,8 @@ class MainWindow(QMainWindow):
         hints = {"select": "Click an object to select it", "move": "Drag an object to move its start position "
                  "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there",
                  "groom": "Drag on the skin to groom: the selected Groom Strokes node's brush (comb, part, length, "
-                          "density, puff, clump) is used. Each stroke is one undo step"}
+                          "density, puff, clump, smooth) is used. Shift smooths, Ctrl inverts. Each stroke is one "
+                          "undo step"}
         self.notice(hints[tool], 4000)
 
     # -- 3D cloth tools (shelf Cloth tab; defined once in cloth.tools) ---------------------------------------
@@ -1688,7 +1695,9 @@ class MainWindow(QMainWindow):
 
     def _cloth_key(self, letter: str) -> bool:
         """A cloth tool's key in the 3D view (keymap viewport.cloth): live in the Cloth workspace or while a
-        cloth tool is on, so the letters stay free everywhere else."""
+        cloth tool is on, so the letters stay free everywhere else. A field tool's own letter wins while it is on."""
+        if self._field_key(letter):
+            return True
         if self.workspace != "Cloth" and not getattr(self, "cloth_tool", None):
             return False
         t = next((t for t in CT.CLOTH_TOOLS if t.shortcut == letter), None)
@@ -1913,13 +1922,28 @@ class MainWindow(QMainWindow):
         self.send("set_node_param", name=node, param="radius", value=round(float(radius), 4))
         self.send("set_node_param", name=node, param="strength", value=round(float(strength), 3))
 
-    def _on_groom(self, points: list[list[float]], invert: bool = False) -> None:
+    def set_groom_brush(self, brush: str) -> None:
+        """A brush on the shelf's Groom tab: it becomes the Groom Strokes node's brush and the Groom tool goes on."""
+        from .names import GROOM
+
+        node = self.groom_target()
+        if node is None:
+            self.notice(GROOM["no_groom"], 5000)
+            return
+        self.send("set_node_param", name=node, param="brush", value=brush)
+        if self.viewport.tool != "groom":
+            self.set_tool("groom")
+        self.notice(GROOM["tool_tip"].format(brush=GROOM[brush]), 5000)
+
+    def _on_groom(self, points: list[list[float]], invert: bool = False, smooth: bool = False) -> None:
         node = self.groom_target()
         if node is None:
             self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
             return
         self.cancel_cook()
         args = {"invert": True} if invert else {}  # Ctrl: shorten, thin back, unclump, comb the other way
+        if smooth:  # Shift: this stroke smooths, whatever the node's brush (smoothing has no inverse)
+            args = {"brush": "smooth"}
         self.send("groom_stroke", node=node, points=points, **args)
 
     def _on_move(self, name: str, offset: list[float]) -> None:
@@ -1990,8 +2014,18 @@ class MainWindow(QMainWindow):
         target_frame = self.slider.value()
         self.cancel_cook()
         self.stop()
+        node = args.get("target") or args.get("node") or args.get("name")
+        if isinstance(node, str) and node in self.node_view.items_by_id:  # amber lamps until the reply
+            self.node_view.set_cooking(self.node_view.downstream(node))
         self.send(command, **args)
         self._scene_changed(target_frame)
+
+    def _node_preview(self, node: str):
+        """A node's geometry for its preview in the node editor (runs on the preview thread)."""
+        try:
+            return self.engine.geometry(node, frame=self._preview_frame)
+        except Exception:  # noqa: BLE001 - no preview, never an error
+            return None
 
     def add_link(self, source: str, output: str, target: str, input: str) -> None:
         self._graph_edit("connect", source=source, output=output, target=target, input=input)
@@ -2842,12 +2876,20 @@ class MainWindow(QMainWindow):
             vp.cloth_drag = vp.cloth_stroke = None
             vp.update()
             return
+        if vp.groom_stroke is not None or vp._groom_adjust is not None:
+            vp.groom_stroke = None  # Esc cancels a groom stroke being drawn or an F / Shift+F adjust
+            if vp._groom_adjust is not None:
+                vp._end_groom_adjust(keep=False)
+            vp.update()
+            return
         if self.start_screen is not None and self.start_screen.isVisible():
             self.start_screen.close_screen()
         elif self.palette.isVisible():
             self.palette.hide()
         elif self.cooking is not None or getattr(self, "_baking", None) is not None:
             self.cancel_cook()
+        elif vp.tool == "groom":  # Esc with nothing in progress puts the brush down: back to Select
+            self.set_tool("select")
         else:
             self.stop()
 
@@ -2904,8 +2946,9 @@ class MainWindow(QMainWindow):
         self.viewport.set_shading(mode)
         mode = self.viewport.shading  # Lit falls back to Solid on GPUs without float targets
         self.shading_buttons[mode].setChecked(True)
-        if getattr(self, "stage", None) is not None:
-            self.stage.set_view_mode(mode)
+        stage = getattr(self, "stage", None)
+        if stage is not None:
+            stage.set_view_mode(mode)
         if self.settings is not None:
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in SHADINGS)[mode]} shading", 2000)
@@ -3103,6 +3146,7 @@ class MainWindow(QMainWindow):
         characters show. The scene, selection, camera and frame stay as they are."""
         if name not in WORKSPACE_DOCKS:
             return
+        was = self.workspace
         if self.maximized is not None:  # leave the maximized area first, so its layout is the one saved
             self.toggle_maximize()
         stage = getattr(self, "stage", None) is not None
@@ -3149,6 +3193,10 @@ class MainWindow(QMainWindow):
             self._gate_rig_tab()
         if name == "Animate" and not self.rig.on:  # animating starts with the Pose tool's controls on the body
             self.rig.set_on(True)
+        if name == "Groom" and self.viewport.tool != "groom":  # grooming starts with the brush in hand
+            self.set_tool("groom")
+        elif name != "Groom" and was == "Groom" and self.viewport.tool == "groom":  # never left stuck on
+            self.set_tool("select")
         if name == "Review":  # watching: the film look, looping in real time
             if self.viewport.shading != "lit":
                 self._shading_before_review = self.viewport.shading
@@ -3502,6 +3550,10 @@ class MainWindow(QMainWindow):
                     hint=self.FIELD_TOOLS["draw"][1]) for shape in self.DRAW_SHAPES],
             *[Entry(f"Draw cut mode: {mode}", "Tool", lambda m=mode: self.set_draw_cut(mode=m))
               for mode in self.DRAW_MODES],
+            *[Entry(f"Bevel profile: {m}", "Tool", lambda m=m: self.set_bevel_mode(m),
+                    hint="Bevel and Bevel Edge: round (a fillet), chamfer (a 45° cut) or smooth (blends a seam); "
+                         "C switches round and chamfer while either tool is on")
+              for m in self.BEVEL_MODES],
             Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]
                   else "Panel line: follow the stroke", "Tool", self._toggle_panel_loop),
             *[Entry(f"Plug: {name}", "Tool", lambda n=name: self.set_plug_tool(n), hint=hp)
@@ -3762,6 +3814,8 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self.pending == 0:
+            self.node_view.set_cooking(())
         from .export import done_text
 
         said = done_text(name, result) if origin == "UI" else None
@@ -3892,6 +3946,10 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self.pending == 0:
+            self.node_view.set_cooking(())
+        if message.startswith("set_node_param:"):
+            self.node_view.clear_scrubs()  # a refused scrub must not keep showing its value
         q = getattr(self, "_history_queued", None)
         verb = message.split(":", 1)[0]
         if q and verb in q and origin == "UI":
@@ -4195,6 +4253,7 @@ class MainWindow(QMainWindow):
             "rest_pose": self.rig.reset, "mirror_pose": self.rig.mirror,
             **{k: (lambda k=k: self.set_cloth_tool(k)) for k in CT.TOOL_KEYS},
             **{f"field_{k}": (lambda k=k: self.set_field_tool(k)) for k in FIELD_TOOL_ROWS},
+            **{f"groom_{b}": (lambda b=b: self.set_groom_brush(b)) for b in GROOM_BRUSHES},
         })  # fmt: skip
         self.shelf.hideRequested.connect(lambda: self.set_shelf_visible(False))
         self.shelf.floatToggled.connect(self.set_shelf_floating)
@@ -4217,10 +4276,10 @@ class MainWindow(QMainWindow):
         self.shelf.setVisible(self._shelf_wanted(getattr(self, "workspace", "Layout")))
 
     SHELF_TAB = {"Layout": "Create", "Character": "Create", "FX": "Simulate", "Review": "View", "Cloth": "Cloth",
-                 "Animate": "Rig"}
+                 "Animate": "Rig", "Groom": "Groom"}
     SHELF_HIDDEN_IN = ("Review",)  # the shelf starts hidden here: Review is for watching
 
-    STAGE_SHELF_IN = ("Character", "Cloth", "FX", "Animate")  # Stage: Model's tools are the Add button (quiet at rest)
+    STAGE_SHELF_IN = ("Character", "Cloth", "FX", "Animate", "Groom")  # Stage: Model's tools are the Add button (quiet at rest)
     RIG_TAB_IN = ("Animate", "Character")  # of those, where posing belongs; and only with a character in the scene
 
     def _gate_rig_tab(self) -> None:
@@ -4231,6 +4290,11 @@ class MainWindow(QMainWindow):
         ws = getattr(self, "workspace", "")
         on = (not stage) or ws == "Animate" or (ws in self.RIG_TAB_IN and bool(self.characters()))
         self.shelf.set_tab_visible("Rig", on)
+        # the Groom brushes only work on hair: in Stage their tab shows in Groom (it also kept the Dress shelf
+        # from fitting between the drawers at 1366 x 768 on Windows fonts)
+        from .names import GROOM
+
+        self.shelf.set_tab_visible(GROOM["tab"], (not stage) or ws == "Groom")
 
     def _shelf_key(self, workspace: str) -> str:
         return f"stage/shelf/{workspace}" if getattr(self, "stage", None) is not None else f"shelf/visible/{workspace}"
@@ -4742,11 +4806,14 @@ class MainWindow(QMainWindow):
         from . import geo_overlay as O
 
         frame = float(self.slider.value())
+        self._preview_frame = frame
         try:
             status = self.engine.node_status(frame)
         except Exception as e:
             self._log("error", f"node status: {e}", {})
             return
+        if self.pending == 0:
+            self.node_view.set_cooking(())
         self.node_view.set_status(status["nodes"])
         g = self.engine.scene.graph
 
@@ -4805,10 +4872,11 @@ class MainWindow(QMainWindow):
         slots = self.stage.slots()
         left = [r for n, r in slots.items() if n in ("Find", "Pattern")]
         # the tool shelf is horizontal, in the view under the toolbar arm, right of the left drawer (bible)
-        x = (max(r.right() for r in left) + 1 + TOKENS["space.2"]) if left else self.stage.left_x()
+        gap = int(TOKENS["space.2"])
+        x = (max(r.right() for r in left) + 1 + gap) if left else self.stage.left_x()
         y = self.stage.top_y()
         right = [r.left() for n, r in slots.items() if r.left() > x and STAGE_DRAWERS[n][0] == "right"]
-        room = (min(right) - TOKENS["space.2"] if right else self.stage.right_x()) - x
+        room = (min(right) - gap if right else self.stage.right_x()) - x
         shelf.set_compact(self.stage.compact)  # icon tiles at 1366 x 768, like the legs
         shelf.set_max_width(max(room, shelf.CELL + 12))  # tools wrap to a second row rather than run under a drawer
         shelf.move(x, y)
@@ -4819,8 +4887,9 @@ class MainWindow(QMainWindow):
             return
         bar.adjustSize()
         lift = 12
-        if getattr(self, "stage", None) is not None:  # Stage: sit above the selection chip, never over it
-            lift = self.viewport.height() - self.stage.floor_y() + TOKENS["space.2"]
+        stage = getattr(self, "stage", None)
+        if stage is not None:  # Stage: sit above the bottom arm, never over it
+            lift = self.viewport.height() - stage.floor_y() + int(TOKENS["space.2"])
         bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - lift)
         hint = getattr(getattr(self, "stage", None), "hint", None)
         if hint is not None and hint.isVisible():  # the hint line goes above the bar (judges 12-13: it covered it)
@@ -4932,6 +5001,36 @@ class MainWindow(QMainWindow):
             self.field_tool_settings["plug_size"] = float(size)
         self.set_field_tool("plug")
 
+    BEVEL_MODES = ("round", "chamfer", "smooth")
+
+    def set_bevel_mode(self, mode: str | None = None) -> None:
+        """The Bevel and Bevel Edge profile: round, chamfer or smooth (seams only); None switches round and
+        chamfer (the C key while either tool is on). Keeps the tool on, or turns Bevel on."""
+        st = self.field_tool_settings
+        if mode is None:
+            mode = "chamfer" if st["bevel_mode"] != "chamfer" else "round"
+        if mode not in self.BEVEL_MODES:
+            raise ValueError(f"unknown bevel profile {mode!r}")
+        st["bevel_mode"] = mode
+        v = self.viewport
+        kind = v.field_kind if v.tool == "field" and v.field_kind in ("bevel", "edgebevel") else "bevel"
+        if v.field_drag is not None:  # C during a drag: the live preview changes with it (the tool stays)
+            kind = v.field_kind
+            self._field_gesture_preview(kind, v.field_drag)
+            self.notice(f"Bevel profile: {mode}", 2000)
+        else:
+            if mode == "smooth" and kind == "edgebevel":
+                kind = "bevel"  # one edge only rounds or chamfers; smooth blends a seam between two shapes
+            self.set_field_tool(kind)
+
+    def _field_key(self, text: str) -> bool:
+        """A plain letter while a field tool is on (keymap viewport.model): C switches the bevel profile."""
+        v = self.viewport
+        if text == "C" and v.tool == "field" and v.field_kind in ("bevel", "edgebevel"):
+            self.set_bevel_mode(None)
+            return True
+        return False
+
     def _toggle_panel_loop(self) -> None:
         st = self.field_tool_settings
         st["panel_loop"] = not st["panel_loop"]
@@ -5002,8 +5101,10 @@ class MainWindow(QMainWindow):
             self._refresh_flags()
             return
         live = self.viewport.overlay_field
+        bmode = str(self.field_tool_settings["bevel_mode"])
         if kind == "edgebevel":  # the bevel itself appears on release; the radius shows while dragging
-            self._field_dims(fd, f"Bevel edge\nR {fd['amount'] * 1000:.1f} mm")
+            self._field_dims(fd, f"Bevel edge ({'chamfer' if bmode == 'chamfer' else 'round'})\n"
+                                 f"R {fd['amount'] * 1000:.1f} mm")
             return
         if live is not None and kind in ("slot", "loopcut", "panel"):
             self._stroke_dims(kind, fd, live.field)
@@ -5016,12 +5117,16 @@ class MainWindow(QMainWindow):
                                              fd["amount"])
             else:
                 node, values, what = GS.bevel(live.field, self.engine.scene.graph, fd["origin"], fd["direction"],
-                                              fd["amount"])
+                                              fd["amount"], bmode)
+        except GS.EdgeOnly:  # a lone shape's edge: just that edge is chamfered, on release
+            self._field_dims(fd, f"Bevel one edge (chamfer)\nR {fd['amount'] * 1000:.1f} mm")
+            return
         except FieldError as e:
             self.status_left.setText(str(e))
             return
         self._field_dims(fd, f"{self.FIELD_TOOLS[kind][0]} {what}\n{fd['amount'] * 1000:+.1f} mm"
-                         if kind == "pull" else f"{self.FIELD_TOOLS[kind][0]} {what}\nR {fd['amount'] * 1000:.1f} mm")
+                         if kind == "pull" else f"{self.FIELD_TOOLS[kind][0]} ({bmode}) {what}\n"
+                                                f"R {fd['amount'] * 1000:.1f} mm")
         self._preview_handle(node, values, float(self.slider.value()))
 
     def _field_dims(self, fd: dict, text: str) -> None:
@@ -5108,14 +5213,16 @@ class MainWindow(QMainWindow):
         if kind == "pull":
             args = {"node": fd["node"], **ray, "distance": fd["amount"], "frame": frame}
         elif kind == "bevel":
-            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
+            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4),
+                    "mode": self.field_tool_settings["bevel_mode"], "frame": frame}
         elif kind == "slot":
             st = self.field_tool_settings
             args = {"node": fd["node"], "start_origin": fd["origin"], "start_direction": fd["direction"],
                     "end_origin": fd["end"][0], "end_direction": fd["end"][1], "width": st["width"],
                     "depth": st["depth"], "frame": frame}
         elif kind == "edgebevel":
-            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
+            mode = "chamfer" if self.field_tool_settings["bevel_mode"] == "chamfer" else "round"
+            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "mode": mode, "frame": frame}
         elif kind == "panel":
             st = self.field_tool_settings
             rays = fd.get("rays", [])
@@ -5772,8 +5879,10 @@ class MainWindow(QMainWindow):
             self.toggle_maximize()
         self._classic_margins = self.contentsMargins()
         self.setContentsMargins(0, 0, 0, 0)
-        self.centralWidget().layout().setContentsMargins(0, 0, 0, 0)  # frameless view (Gamma bible "Layout")
-        self.centralWidget().layout().setSpacing(0)
+        central = self.centralWidget().layout() if self.centralWidget() is not None else None
+        if central is not None:  # frameless view (Gamma bible "Layout")
+            central.setContentsMargins(0, 0, 0, 0)
+            central.setSpacing(0)
         if self.stage is None:
             self.stage_menu = QMenu(self)
             self.stage_menu.aboutToShow.connect(self._fill_stage_menu)
@@ -5793,6 +5902,7 @@ class MainWindow(QMainWindow):
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(self._frame_graph)
             self.stage.drawers["Graph"].add_header_button(self.graph_frame_btn)
+            self.node_view.drawer = True  # framed, the drawer shows the whole network at the far level
             from .stage.editbox import StageSelection
 
             # selection marks, the edit box and the hover box over the shot (Gamma phase 3)
@@ -5826,7 +5936,9 @@ class MainWindow(QMainWindow):
             from .stage.glass import LatchMarks
 
             self._latch_marks = LatchMarks(self)
-            QApplication.instance().installEventFilter(self._latch_marks)
+            qapp = QApplication.instance()
+            if qapp is not None:
+                qapp.installEventFilter(self._latch_marks)
         self.stage_open = []
         for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar()):
             if w is not None:

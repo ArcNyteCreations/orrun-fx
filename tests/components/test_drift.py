@@ -34,6 +34,27 @@ def exists(mod: str) -> bool:
         return False
 
 
+def _imported_downloaders(p: Path, mod: str, downloading: set[str]) -> list[str]:
+    """`from .objectfolder import download`: a module that borrows another's download function downloads too
+    (review 2026-12-13: realimpact did, unlisted, because the call itself has no urlopen in it)."""
+    import ast
+
+    pkg = mod if p.name == "__init__.py" else mod.rsplit(".", 1)[0]
+    out = []
+    for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+        if isinstance(n, ast.ImportFrom):
+            if n.level:
+                parts = pkg.split(".")
+                base = ".".join(parts[:len(parts) - (n.level - 1)])
+                target = f"{base}.{n.module}" if n.module else base
+            else:
+                target = n.module or ""
+            for a in n.names:
+                if target in downloading and any(k in a.name.lower() for k in ("download", "fetch")):
+                    out.append(f"{n.lineno}: from {target} import {a.name}")
+    return out
+
+
 def downloading_modules() -> dict[str, list[str]]:
     hits = {}
     for p in sorted(p for d in (SRC, *PACKAGES) for p in d.rglob("*.py")):
@@ -43,6 +64,12 @@ def downloading_modules() -> dict[str, list[str]]:
             base = next(d for d in (SRC, *PACKAGES) if p.is_relative_to(d)).parent
             mod = ".".join(p.relative_to(base).with_suffix("").parts)
             hits[mod.removesuffix(".__init__")] = lines
+    direct = set(hits)
+    for p in sorted(p for d in (SRC, *PACKAGES) for p in d.rglob("*.py")):
+        base = next(d for d in (SRC, *PACKAGES) if p.is_relative_to(d)).parent
+        mod = ".".join(p.relative_to(base).with_suffix("").parts).removesuffix(".__init__")
+        if mod not in direct and (lines := _imported_downloaders(p, mod, direct)):
+            hits[mod] = lines
     return hits
 
 
@@ -72,8 +99,8 @@ def _pins():
 @pytest.mark.parametrize("cid, key, value", list(_pins()))
 def test_pins_match_the_code(cid, key, value):
     mod, const = key.split(":")
-    if not exists(mod):
-        pytest.skip(f"{mod} is not in this branch yet")
+    # a pin whose module is gone is stale, not "not here yet" (it used to skip, so the check never ran)
+    assert exists(mod), f"{cid}: components.toml pins {key}, but {mod} does not exist"
     got = getattr(importlib.import_module(mod), const)
     assert got == value, f"{cid}: {key} is {got!r} in the code but {value!r} in components.toml; update both"
 

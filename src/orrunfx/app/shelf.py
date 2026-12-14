@@ -82,7 +82,20 @@ def _field_tools() -> tuple[Tool, ...]:
                  for k, (label, tip, ic) in FIELD_TOOLS.items())
 
 
-TOOLS = TOOLS + _cloth_tools() + _field_tools()
+GROOM_ICONS = {"comb": "outliner_data_curve", "part": "split_horizontal", "length": "sharpcurve",
+               "density": "particles", "puff": "force_force", "clump": "pointcloud_data", "smooth": "mod_simpledeform"}
+
+
+def _groom_tools() -> tuple[Tool, ...]:
+    """The Groom tab: one tile per groom brush (hair.nodes.BRUSHES), words from names.GROOM."""
+    from ..hair.nodes import BRUSHES
+    from .names import GROOM
+
+    return tuple(Tool(GROOM["tab"], f"groom_{b}", GROOM[b], GROOM_ICONS[b], GROOM[f"{b}_tip"])
+                 for b in BRUSHES)
+
+
+TOOLS = TOOLS + _cloth_tools() + _field_tools() + _groom_tools()
 TABS = tuple(dict.fromkeys(t.tab for t in TOOLS))
 
 
@@ -102,13 +115,13 @@ class _ToolButton(QToolButton):
         self._press: QPoint | None = None
 
     def set_compact(self, on: bool) -> None:
-        self.setToolButtonStyle(Qt.ToolButtonIconOnly if on else Qt.ToolButtonTextUnderIcon)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly if on else Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setFixedSize(*((40, 40) if on else (66, 54)))
 
     def focusInEvent(self, e):
         """An icon-only tile says its name when the keyboard reaches it (re-judge: icon controls at 1366)."""
         super().focusInEvent(e)
-        if self.toolButtonStyle() == Qt.ToolButtonIconOnly:
+        if self.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly:
             from PySide6.QtWidgets import QToolTip
 
             QToolTip.showText(self.mapToGlobal(self.rect().bottomLeft()), self.tool.label, self)
@@ -303,6 +316,12 @@ class Shelf(QFrame):
             own_row(True)
             if tabs.sizeHint().width() + 6 + 12 > px:
                 squeeze(True)
+        lay = self.layout()
+        if lay is not None:
+            lay.invalidate()
+        if self.minimumSizeHint().width() > px:  # the style's own tab padding still overruns (Windows CI, PR 340)
+            own_row(True)
+            squeeze(True)
 
     def _lay_out(self, tab: str, keys: list[str]) -> None:
         g = self.pages[tab].layout()
@@ -367,14 +386,20 @@ class Shelf(QFrame):
         self.adjustSize()
 
     def set_tab(self, name: str) -> None:
+        if not self.tabs.isTabVisible(TABS.index(name)):
+            self.set_tab_visible(name, True)
         self.tabs.setCurrentIndex(TABS.index(name))
 
     def set_tab_visible(self, name: str, on: bool) -> None:
         """Show or hide one tab (a tab whose tools have nothing to work on stays out of the way)."""
         i = TABS.index(name)
+        if self.tabs.isTabVisible(i) == on:
+            return
         self.tabs.setTabVisible(i, on)
         if not on and self.tabs.currentIndex() == i:
             self.tabs.setCurrentIndex(next(k for k in range(len(TABS)) if self.tabs.isTabVisible(k)))
+        px, self._max_width = self._max_width, -1  # the tab row changed width: fit it again
+        self.set_max_width(px)
 
     def current_tab(self) -> str:
         return TABS[self.tabs.currentIndex()]

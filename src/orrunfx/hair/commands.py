@@ -37,7 +37,8 @@ class HairCommands:
                      strength: float | None = None, invert: bool = False) -> dict:
         """Add one stroke to a Groom Strokes node: points [[x, y, z], ...] along the skin (metres, at least 2).
         brush: comb (fibres point along it), part (away from it), length (longer, or shorter with strength
-        below 0), density (thins), puff (lifts off the skin) or clump (gathers locks; below 0 loosens); radius (m) and strength default to the node's
+        below 0), density (thins), puff (lifts off the skin), clump (gathers locks; below 0 loosens) or smooth
+        (evens out neighbouring fibre shapes); radius (m) and strength default to the node's
         brush settings; invert flips the strength (the viewport's Ctrl: shorten, thin back, unclump). One undo
         step."""
         from .nodes import BRUSHES, MAX_STROKE_POINTS, MAX_STROKES
@@ -200,8 +201,10 @@ class HairCommands:
         body_r = 0.98 * float(np.linalg.norm(roots - centre, axis=1).min())
         tri, out = hair_hull(recs, centre, body_r, subdiv=int(subdiv))
         try:
-            np.savez_compressed(p, triangles=tri, times=np.array([t for t, _ in out]),
-                                points=np.stack([x for _, x in out]))
+            from ..scene.scene import atomic_savez
+
+            atomic_savez(p, {"triangles": tri, "times": np.array([t for t, _ in out]),
+                             "points": np.stack([x for _, x in out])}, compressed=True)
         except OSError as e:
             raise _err(f"could not write {p}: {e.strerror or e}") from None
         return {"path": str(p), "frames": len(out), "vertices": int(out[0][1].shape[0]), "triangles": len(tri),

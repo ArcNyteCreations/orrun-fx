@@ -164,6 +164,7 @@ class ViewportControls:
         self.cloth_mark: np.ndarray | None = None  # a two-click tool's first point, until the second click
         self.groom_stroke: list | None = None  # the stroke being drawn
         self.groom_invert = False  # Ctrl held while stroking: shorten, thin, unclump
+        self.groom_smooth = False  # Shift held while stroking: the stroke smooths, whatever the brush
         # the brush the Groom tool draws with: groom_brush() -> (radius m, strength); on_groom_brush(radius,
         # strength) when F / Shift+F change it
         self.groom_brush = lambda: (0.03, 1.0)
@@ -565,7 +566,8 @@ class ViewportControls:
             pts, self.groom_stroke = self.groom_stroke, None
             self.update()
             if len(pts) >= 2 and self.on_groom:
-                self.on_groom([[float(v) for v in q] for q in pts], self.groom_invert)
+                smooth = {"smooth": True} if self.groom_smooth else {}  # Shift: a smooth stroke
+                self.on_groom([[float(v) for v in q] for q in pts], self.groom_invert, **smooth)
             return
         if self._handle_drag is not None:
             if e.button() != Qt.LeftButton:
@@ -620,6 +622,7 @@ class ViewportControls:
             return
         if self.groom_stroke is not None:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
+            self.groom_smooth |= bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             o, d = self._ray(e.position())
             hit = self.skin_hit(o, d)
             if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
@@ -728,6 +731,7 @@ class ViewportControls:
             if hit is not None:
                 self.groom_stroke = [hit]
                 self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
+                self.groom_smooth = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             return
         if self.tool == "cloth":  # a 3D cloth tool (cloth.tools): the window does the job at the hit
             hit = self.cloth_pick(o, d)

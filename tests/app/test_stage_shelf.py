@@ -39,7 +39,10 @@ def test_cloth_shelf_fits_between_the_drawers(app, size):
     assert sh.isVisible() and sh.current_tab() == "Cloth"
     lens = w.stage.slots().get("Lens")
     if lens is not None:
-        assert sh.geometry().right() < lens.left(), (sh.geometry(), lens)
+        tabs = sh.tabs
+        assert sh.geometry().right() < lens.left(), (sh.geometry(), lens, sh.maximumWidth(), sh.minimumSizeHint(),
+                                                     tabs.sizeHint(), tabs.minimumSizeHint(),
+                                                     sh._tab_row.indexOf(tabs) >= 0, tabs.elideMode())
     box = QRect(0, 0, sh.width(), sh.height())
     for key, b in sh.buttons.items():
         if b.tool.tab == "Cloth":

@@ -226,7 +226,7 @@ def _guarded(mutates: bool):
             except Exception as e:
                 scene, self.sim, self.recorder, self._undo, self._redo, self._report = state
                 # the old scene object may have been changed in place: rebuild it from the snapshot
-                self.scene = Scene.from_dict(_thaw(before))
+                self.scene = _unfreeze(before)
                 if self.sim is not None:
                     self.sim.scene = self.scene
                 if isinstance(e, CommandError):
@@ -288,6 +288,15 @@ def _freeze(scene: Scene) -> _Snap:
     return _Snap(packed, scene.graph, check)
 
 
+def _unfreeze(snap: _Snap, data: dict | None = None) -> Scene:
+    """The scene of a snapshot (``data`` is ``_thaw(snap)`` when already at hand). Objects are new; the graph is
+    the snapshot's own, shared and not copied: no one changes a published graph in place."""
+    data = _thaw(snap) if data is None else data
+    scene = Scene.from_dict({**data, "graph": None})
+    scene.graph = snap.graph
+    return scene
+
+
 def _thaw(snap: _Snap) -> dict:
     """The scene dict of a snapshot. Its graph is the shared one: Scene.from_dict copies it."""
     if snap.check is not None and json.dumps(snap.graph, sort_keys=True) != snap.check:
@@ -335,6 +344,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def __init__(self, scene: Scene | None = None):
         self.scene = scene or Scene()
         self._cook_cache: dict = {}
+        self._cook_times: dict[str, float] = {}  # content key -> seconds of its last cook (the node footer)
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
         self.sim: Simulation | None = None
@@ -399,13 +409,15 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         return {"undo_steps": self.undo_limit, "undo_memory_mb": self.undo_memory / 2**20, "held": len(self._undo)}
 
     # -- the node graph ---------------------------------------------------------------
-    def _adopt(self, scene: Scene) -> None:
-        """Make a scene's graph its source of truth, building one for scenes that have none."""
+    def _adopt(self, scene: Scene, check: bool = True) -> None:
+        """Make a scene's graph its source of truth, building one for scenes that have none. ``check=False`` skips
+        validating a graph that was live before (an undo step's): validate walks every parameter."""
         if scene.graph is None:
             scene.graph = G.graph_from_scene(scene)
         try:
             g = G.Graph(scene.graph)
-            g.validate()
+            if check:
+                g.validate()
             cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
         except (G.GraphError, KeyError, TypeError, AttributeError, ValueError) as e:
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
@@ -415,6 +427,16 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def _note(self, cooked: G.Cooked) -> None:
         self._report = {"cooked": cooked.cooked, "reused": cooked.reused, "warnings": cooked.warnings,
                         "makers": cooked.makers}
+        self._cook_times.update(cooked.times)
+        self._trim_times()
+
+    def _trim_times(self) -> None:
+        """Cook times by content key (the node editor's footer): a cap, not a cache. Status runs add to it every
+        frame of playback (a time-dependent node's key changes each frame), so it is trimmed there too."""
+        times = self._cook_times
+        if len(times) > 4096:
+            for k in list(times)[: len(times) - 2048]:
+                del times[k]
 
     def _edit(self, label: str, change, verify=None) -> Any:
         """Run ``change(graph)``, recook, and keep the edit as one undo step.
@@ -509,8 +531,12 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         """Make the frozen scene ``snap`` the live one; ``now`` is the live scene frozen."""
         data = _thaw(snap)
         changed = _sim_part(data) != _sim_part(_thaw(now))  # view-only edits keep the sim
-        self.scene = Scene.from_dict(data)
-        self._adopt(self.scene)
+        self.scene = _unfreeze(snap, data)
+        if snap.graph is None:
+            self._adopt(self.scene)
+        else:  # the step's graph was live once, so it was checked then: cook it (cache hits), no copy, no re-check
+            self._adopt(self.scene, check=False)
+            self._forked = self.scene.graph  # shared with the undo steps, like an edit's fork
         if changed:  # marker-only changes keep the cooked simulation
             self._invalidate()
         elif self.sim is not None:
@@ -1546,7 +1572,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def get_node_status(self, frame: float = 0.0) -> dict:
         """Every node's state, like the badges in the node editor: error (why it does not cook), upstream_error
         (the broken node it waits on), time_dependent (changes over time), cooked (ran in the last edit's cook)
-        or cached (its result was reused), and its display, bypass and template flags."""
+        or cached (its result was reused), and its display, bypass and template flags. Also what the node says:
+        summary (its sentence at this frame), counts per output (points, faces, pieces, objects) and cook_ms
+        (its last cook, when known), kept (memory or disk) and key (changes whenever its result may)."""
         _check(V.check_number, frame, "frame", -1e6, 1e6)
         return self.node_status(frame)
 
@@ -1557,17 +1585,74 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         with self._geo_lock:
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
-            st = g.status(self._geo_cache, frame, self.scene.settings.fps)
+            st = g.status(self._geo_cache, frame, self.scene.settings.fps, story=True,
+                          times=self._cook_times)
+            self._trim_times()
         cooked = set(self._report["cooked"])
+        disk = _node_disk()
         out = {}
         for k, n in graph["nodes"].items():
-            s = st.get(k, {})
+            s = dict(st.get(k, {}))
             ok = not s.get("error") and not s.get("upstream_error")
-            out[k] = {**s, "cooked": k in cooked, "cached": ok and k not in cooked,
+            key = s.get("key")  # its content key: changes whenever its result may (previews key on it)
+            kept = None  # where its result is kept: the footer's lamp (filled = memory, ring = disk)
+            if ok and key is not None:
+                if key in self._cook_cache or key in self._geo_cache:
+                    kept = "memory"
+                elif disk is not None and disk.has(key):
+                    kept = "disk"
+            out[k] = {**s, "cooked": k in cooked, "cached": ok and k not in cooked, "kept": kept,
                       "display": graph.get("display") == k,
                       "bypass": bool(n.get("flags", {}).get("bypass")),
                       "template": bool(n.get("flags", {}).get("template"))}
         return {"nodes": out, "display": graph.get("display") if graph.get("display") in graph["nodes"] else None}
+
+    def node_info(self, node: str, frame: float = 0.0) -> dict:
+        """The node editor's info card (hold I): what came out at a frame (counts, size, attributes with their
+        ranges, groups), the cook time and its share of the graph, why it cooked and where its result is kept.
+        Safe to call from the UI thread, like node_status."""
+        import numpy as np
+
+        status = self.node_status(frame)["nodes"]
+        if node not in status:
+            raise CommandError(f"no node {node!r}")
+        st = status[node]
+        total = sum(s.get("cook_ms", 0.0) for s in status.values())
+        why = ("broken: " + st["error"] if st.get("error") else
+               f"waiting on {st['upstream_error']!r}" if st.get("upstream_error") else
+               "changes over time" if st.get("time_dependent") else
+               "the last edit reached it" if st.get("cooked") else
+               "reused: nothing upstream changed")  # fmt: skip
+        info = {"node": node, "frame": frame, "summary": st.get("summary", ""), "counts": st.get("counts", {}),
+                "cook_ms": st.get("cook_ms"), "share": (st.get("cook_ms", 0.0) / total) if total > 0 else None,
+                "why": why, "kept": st.get("kept"), "error": st.get("error"), "attributes": [], "groups": {},
+                "size": None}
+        if st.get("error") or st.get("upstream_error"):
+            return info
+        try:
+            geo = self.geometry(node, frame=frame)
+        except CommandError:  # no geometry or objects output (solvers, fields): counts only
+            return info
+        summ = geo.summary()
+        b = summ.get("bounds")
+        if b:
+            info["size"] = [float(hi - lo) for lo, hi in zip(b["min"], b["max"])]
+        if geo.count("prim") == 0 and geo.has_attrib("point", "scale") and len(geo.P) \
+                and np.asarray(geo.read("point", "scale")).shape == (len(geo.P), 3):
+            # objects as points: the size is their boxes', not their centres'
+            P, half = np.asarray(geo.P, float), np.abs(np.asarray(geo.read("point", "scale"), float).reshape(-1, 3))
+            info["size"] = ((P + half).max(0) - (P - half).min(0)).tolist()
+        for a in summ["attributes"][:12]:
+            row = {**a, "range": None}
+            try:
+                v = geo.read(a["class"], a["name"])
+                if v.dtype != object and v.size:
+                    row["range"] = [float(np.min(v)), float(np.max(v))]
+            except Exception:  # noqa: BLE001 - the card is display only
+                pass
+            info["attributes"].append(row)
+        info["groups"] = summ.get("groups", {})
+        return info
 
     # -- keyframes and expressions ---------------------------------------------------------------------
     @staticmethod
@@ -2255,7 +2340,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
-        """Write recorded frames as USD (.usda): rigid bodies as xforms, fluid as points, each character's
+        """Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, fluid as points, each character's
         simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
         stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
         UVs) and its fabric surfels, for close-up renders (bigger files)."""

@@ -151,3 +151,24 @@ def test_materials_library_and_validation():
             materials.acoustic("steel", **bad)
     with pytest.raises(ValueError):
         model.compute(tetmesh.box((0.1, 0.1, 0.1), cells=2), STEEL, max_modes=0)
+
+
+class _Boom:
+    def __reduce__(self):
+        import os
+
+        return (os.system, ("touch BOOM",))
+
+
+def test_a_crafted_cache_file_is_solved_again_never_unpickled(tmp_path, monkeypatch):
+    """SEC-6 (review 2026-12-13): the mode cache used allow_pickle=True, so a crafted .npz ran code when it loaded."""
+    monkeypatch.chdir(tmp_path)
+    m = tetmesh.box((0.05, 0.03, 0.02), cells=(2, 2, 2))
+    good = model.compute_cached(m, STEEL, 4, directory=tmp_path)
+    assert model.ModalModel.load(next(tmp_path.glob("*.npz"))).material == good.material  # round trip
+    path = next(tmp_path.glob("*.npz"))
+    fields = dict(np.load(path))
+    np.savez(path, **{**fields, "material_values": np.array([_Boom()], dtype=object)})
+    again = model.compute_cached(m, STEEL, 4, directory=tmp_path)
+    assert not (tmp_path / "BOOM").exists()
+    assert np.array_equal(again.frequencies, good.frequencies)
