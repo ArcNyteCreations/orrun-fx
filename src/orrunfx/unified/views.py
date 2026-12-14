@@ -731,13 +731,13 @@ class Shell(Deform):
     transpose). Bind once with ``bind`` and reuse the binding every frame with new ``posed`` vertices."""
 
     def __init__(self, rest, tets, posed=None, k: int = 8):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         self.rest = np.asarray(rest, np.float64).reshape(-1, 3)
         self.tets = np.asarray(tets, np.int64).reshape(-1, 4)
         self.posed = self.rest if posed is None else np.asarray(posed, np.float64).reshape(-1, 3)
         self.k = int(min(k, len(self.tets)))
-        self._tree = cKDTree(self.rest[self.tets].mean(1))
+        self._tree = KDTree(self.rest[self.tets].mean(1))
         self._bound: tuple | None = None
 
     def bind(self, P: np.ndarray):
