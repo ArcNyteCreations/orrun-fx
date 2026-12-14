@@ -2,7 +2,7 @@
 
 The short working view for threads. The full plan, with the history of each track, is
 [ROADMAP_FULL.md](ROADMAP_FULL.md); the pre-release candidate is [PRE_RELEASE.md](PRE_RELEASE.md). Times are
-Pacific. Check `gh api "repos/ToraEch/orrun-fx/pulls?state=open"` for the live list, and look for an open PR or
+Pacific. Check `gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"` for the live list, and look for an open PR or
 branch with a track's title before starting the same work (one writer per area).
 
 ## Direction (owner, Dec 14: "No more temp tech, we're locked in")
@@ -100,7 +100,7 @@ branch with a track's title before starting the same work (one writer per area).
 
 ### Smoke and fire, destruction, sparse solvers - `docs/PYRO.md`, `docs/DESTRUCTION.md`, `docs/SPARSE_SOLVERS.md`
 - Safe to build: pyro tile bookkeeping, Leapfrog Flow Maps, shaping ops, upres; destruction leftovers. Sparse
-  solvers paused. Pod-heavy gates (`pyro-look`, `pod-crash-gate`) by hand only.
+  solvers paused. Pod-heavy gates (`pyro-look`, `pod-crash-gate`) run nightly on the local 4090; a judge round reads their stills.
 
 ### Compiled core (Rust) - `docs/NATIVE_CORE.md`, `docs/PERFORMANCE.md`
 - Hardening only: B52 candidates (VDB, OBJ) once golden-byte tests exist; B50 abi3 wheels. Splat LOD/levels
@@ -122,7 +122,7 @@ branch with a track's title before starting the same work (one writer per area).
 - **Safe:** Stage UI, CI/security, Rust hardening, cloth/pattern, hair, rig/animation, gas/sparse solvers, renderer
   core, USD/VDB export, node networks, hands-on modelling.
 
-## Open decisions (the owner's; while the owner is away, a judge round decides and the call is logged in CHANGES.md)
+## Open decisions (the owner's; while the owner is away, a judge round decides and the call is logged as a file in decisions/)
 - Orrun Render promotion (FR7 hero gate, blind A/B).
 - U3, U5, U6 go.
 - Vael's "no manual save, history ribbon" as app-wide work.

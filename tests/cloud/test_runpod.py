@@ -455,14 +455,14 @@ def test_pod_runs_only_jobs_of_the_run_that_started_it(tmp_path):
     b = runpod.RUNNER_BOOTSTRAP
     assert b.index("job-guard.sh") < b.index("ACTIONS_RUNNER_HOOK_JOB_STARTED") < b.index("./config.sh")
     part = b[b.index("run_id="):b.index("export ACTIONS_RUNNER_HOOK")].replace("/actions-runner/", f"{tmp_path}/")
-    env = {"PATH": "/usr/bin:/bin", "GH_RUNNER_LABEL": "runpod-12345-2", "GH_REPO": "ToraEch/orrun-fx"}
+    env = {"PATH": "/usr/bin:/bin", "GH_RUNNER_LABEL": "runpod-12345-2", "GH_REPO": "ArcNyteCreations/orrun-fx"}
     subprocess.run(["bash", "-c", part], env=env, check=True)
 
     def guard(repo, run):
         e = {"PATH": "/usr/bin:/bin", "GITHUB_REPOSITORY": repo, "GITHUB_RUN_ID": run}
         return subprocess.run(["bash", str(tmp_path / "job-guard.sh")], env=e, capture_output=True).returncode
 
-    assert guard("ToraEch/orrun-fx", "12345") == 0
-    assert guard("ToraEch/orrun-fx", "12346") != 0  # a fork PR's run: same base repository, another run id
+    assert guard("ArcNyteCreations/orrun-fx", "12345") == 0
+    assert guard("ArcNyteCreations/orrun-fx", "12346") != 0  # a fork PR's run: same base repository, another run id
     assert guard("someone/orrun-fx", "12345") != 0
     assert guard("", "") != 0
