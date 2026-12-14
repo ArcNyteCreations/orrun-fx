@@ -2531,13 +2531,20 @@ class MainWindow(QMainWindow):
         self.command.emit(command, args)
 
     # -- agents on the live link -------------------------------------------------------------
-    def start_agent_link(self, port: int = 0, path=None):
-        """Let agents work on this scene: ``orrunfx-mcp`` finds the app and its tools run here."""
+    def start_agent_link(self, port: int = 0, path=None, ui_input: bool = False):
+        """Let agents work on this scene: ``orrunfx-mcp`` finds the app and its tools run here.
+        ui_input (``--agent-input``): also the ui_* mouse and keyboard tools (app/ui_input.py), for the hands-on
+        AI judges; an ordinary agent never clicks around the artist's window."""
         if self.agent_link.server is None:
-            self.agent_link.start(port=port, path=path, extra={
+            extra = {
                 "capture_view": lambda width=1024, path=None: self.agent_link.on_ui(
                     lambda: self.capture_view(width, path)),
-                "dump_ui": lambda max_lines=400, at=False: self.agent_link.on_ui(lambda: self.dump_ui(max_lines, at))})
+                "dump_ui": lambda max_lines=400, at=False: self.agent_link.on_ui(lambda: self.dump_ui(max_lines, at))}
+            if ui_input:
+                from .ui_input import link_tools
+
+                extra.update(link_tools(self, self.agent_link))
+            self.agent_link.start(port=port, path=path, extra=extra)
             self.agent_link.server.progress = lambda: self.worker.agent_progress
             self.agent_panel.refresh()
         return self.agent_link.server
