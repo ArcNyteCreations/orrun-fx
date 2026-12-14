@@ -74,7 +74,7 @@ say so plainly instead of quietly working around it.
   `src/orrunfx/cloud/runpod.py`; don't hand-pick.
 - RunPod is prepaid credit (about $80 at last count, partly spent). **Ask the owner before any large cloud job**
   (multi-pod renders, anything over 30 min on a fast card). Pod-heavy gates (`pyro-look`, `pod-crash-gate`) run
-  only by hand (workflow_dispatch). The pod cap is 8 concurrent GPUs.
+  nightly on the local 4090 (they wait for it rather than start a pod) and on pushes that touch them. The pod cap is 8 concurrent GPUs.
 - When you start a long job on the owner's PC runners (not routine PR CI), note it in your PR or handoff.
 - Test assets may go to rented pods; the film's finished characters never do.
 

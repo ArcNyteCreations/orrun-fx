@@ -65,6 +65,14 @@ waiting); a red main opens the `ci-broken` issue (CI doctor) and is fixed first.
 `ui-stress` must each have passed a full run (push, nightly or hand-started) on exactly that commit. A missing
 one is started on the tag, and the release job fails until it has passed (then re-run the release job).
 
+**Gates nobody runs by hand** (owner, Dec 14). Marker `gpu_repeat`: a CUDA gate whose result varies run to run;
+the GPU nightly runs these 4 more times without reruns and every run must pass. Marker `look_still`: a test that
+draws a still with `orrunfx_testing.look_still(name, image)`; the GPU nightly collects them, uploads them to
+the rolling `look-tests` pre-release and rewrites the "Look check: gpu-nightly" issue (label `look-judge`,
+`orrunfx.cloud.look_judge`). `pyro-look.yml` and `pod-crash-gate.yml` run nightly on the local 4090 and post
+their stills the same way. A judge round reads the newest `look-judge` issues before a release and logs its
+verdict as a decision file. The kill test runs on CUDA too (docs/handoff/KILL_TEST.md).
+
 On pull requests the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes,
 or shared test setup does (`where` job in tests.yml); merges to main and the nightly run them all. A skipped
 required job counts as passed.
@@ -274,7 +282,7 @@ pytest tests/golden --update-goldens
   A scene whose recovery copy is over 512 KB (`AUTOSAVE_SYNC_BYTES`, thousands of objects) is written on the autosave
   thread instead, newest first, so edits never wait on the disk (`tests/crash/test_autosave_thread.py`).
   Killing the app and its bake mid-bake, then recovering, bakes on from the last checkpoint
-  (`tests/crash/test_kill_app_mid_bake.py`; by hand on the 4090: docs/handoff/KILL_TEST.md).
+  (`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).
 * App tests (`tests/app`) play sims in the app's process and cook node geometry inline
   (`tests/app/conftest.py`), so they can look at the engine's sim and the overlays at once. The shipped defaults
   (a sim process, geometry on its own thread) run in tests marked `shipped_defaults`, tests/crash and the UI

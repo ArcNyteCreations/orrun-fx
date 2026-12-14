@@ -130,3 +130,36 @@ def test_changes_log_files_are_not_hand_edited_tables():
     for f in cl.DECISIONS.iterdir():
         assert cl._DECISION.match(f.name), f.name
     assert not any(line.startswith("| 20") for line in (cl.DECISIONS.parent / "CHANGES.md").read_text().splitlines())
+
+
+def test_look_judge_issue_body_links_every_still():
+    from orrunfx.cloud import look_judge
+    md = look_judge.body("o/r", "pyro-look", "c" * 40, "77", ["pyro-look-77-a.png", "pyro-look-77-b.png"], "fire")
+    assert "https://github.com/o/r/releases/download/look-tests/pyro-look-77-a.png" in md
+    assert "actions/runs/77" in md and "cccccccccccc" in md and "Look for: fire" in md
+
+
+def test_look_still_saves_only_when_collecting(tmp_path, monkeypatch):
+    import numpy as np
+    from orrunfx_testing import look_still
+    img = np.zeros((4, 4, 3), np.uint8)
+    monkeypatch.delenv("ORRUNFX_LOOK_OUT", raising=False)
+    assert look_still("x", img) is None
+    monkeypatch.setenv("ORRUNFX_LOOK_OUT", str(tmp_path))
+    img[1, 2] = (255, 0, 0)
+    path = look_still("hood_crown", img)
+    import struct
+    import zlib
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", data[16:24]) == (4, 4)
+    idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+    rows = zlib.decompress(idat)
+    assert rows[1 * 13 + 1 + 2 * 3] == 255  # row 1 (filter byte + 4 px x 3), pixel 2, red
+
+
+def test_hand_run_gates_run_nightly_without_a_person():
+    for name in ("pyro-look.yml", "pod-crash-gate.yml", "gpu-tests.yml"):
+        wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        assert "schedule" in wf.get("on", wf.get(True)), name
+        if name != "gpu-tests.yml":
+            assert "look_judge" in (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), name

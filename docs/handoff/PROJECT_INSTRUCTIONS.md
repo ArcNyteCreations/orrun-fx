@@ -30,7 +30,8 @@ Key rules:
 - Lean work: one phase per thread with a short handoff at the end; one writer per code area; no writing
   subagents; grep and line ranges; gh run watch instead of sleep loops; check against a reference and run
   /code-review once before pushing.
-- GPU jobs use the owner's RunPod credit: ask before any large cloud job; pod-heavy gates only by hand.
+- GPU jobs use the owner's RunPod credit: ask before any large cloud job. Pod-heavy gates run
+  nightly on the local 4090; the owner runs no tests by hand.
 - Never put secrets in chat, commits, issues or logs; the repo is public.
 - Paused: sound, Preferences window, neural cloth, painter, InsideOut. Don't start the Open4DGS importer
   without the owner's go. Unified-field U1 and U2 are approved (Dec 14); U3 and later need their own go.
