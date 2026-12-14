@@ -551,7 +551,7 @@ class StageChrome(QObject):
         for k, b in self.view_buttons.items():
             if b.isHidden():
                 word, icon_name = self._words[b]
-                m.addAction(icon(icon_name), word, lambda k=k: self._view_mode(k))
+                m.addAction(icon(icon_name or "options"), word, lambda k=k: self._view_mode(k))
         m.popup(QCursor.pos())
 
     def _fit_view_leg(self, room: int) -> None:
