@@ -2896,8 +2896,8 @@ class MainWindow(QMainWindow):
             self.viewport.frame_all()
             return
         c, h = np.array(box.position, float), np.array(box.half_extents, float)
-        self.viewport.camera.frame(c - 2.5 * h, c + 2.5 * h)
-        self.viewport._framed()  # an open timeline drawer keeps the framed box above it
+        if self.viewport.camera.frame(c - 2.5 * h, c + 2.5 * h):
+            self.viewport._framed()  # an open timeline drawer keeps the framed box above it
         self.viewport.update()
 
     def set_shading(self, mode: str) -> None:
@@ -5795,6 +5795,7 @@ class MainWindow(QMainWindow):
             self.stage.cancel_btn.clicked.connect(self.cancel_cook)
             self.stage.on_scrub = self.slider.setValue  # the bottom arm's mini ruler
             self.stage.on_view_lift = self._stage_lift  # the shot moves up while the timeline drawer is open
+            self.viewport.lift_now = self.stage.lift_px  # framing while it is open lifts by what it covers now
             self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
             self.stage.set_view_modes(SHADINGS, self.viewport.shading)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))

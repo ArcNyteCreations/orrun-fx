@@ -832,6 +832,8 @@ class StageChrome(QObject):
             hy = self.view_l.y() + self.view_l.height() - TOKENS["l.arm"] - MARGIN - self.hint.height()
             hx = (W - self.hint.width()) // 2
         else:  # in the open drawer's title row, between its title and its buttons, so it stays below the centre
+            # and never covers the title or the close button: at most the middle half of the row
+            self.hint.resize(min(self.hint.width(), low.width() // 2), self.hint.height())
             hy = low.top() + TOKENS["space.2"] // 2
             hx = low.left() + (low.width() - self.hint.width()) // 2
         self.hint.move(max(self.left_x(), hx), hy)
@@ -869,6 +871,8 @@ class StageChrome(QObject):
             for d in self.drawers.values():
                 d.close_(False)
             self.open = []
+            for b in (*self.drawer_buttons.values(), self.frame_btn):
+                b.setChecked(False)
             self._sync_lift(False)  # leaving the Stage gives the shot back where it was
         if on:
             self.place()

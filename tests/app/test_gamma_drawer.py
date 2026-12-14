@@ -149,3 +149,26 @@ def test_swapping_bottom_drawers_moves_once_and_leaving_stage_returns(wide, app)
     assert st.drawers["Graph"].geometry().left() == st.view_l.x()
     st.show(False)
     assert np.allclose(vp.camera.target, target0, atol=1e-9)
+
+
+def test_a_bad_frame_or_a_resize_does_not_pile_up_the_lift(small, app):
+    """Review: framing with no finite bounds keeps the view (no second lift); after a resize, framing lifts by what
+    the drawer covers now; closing still gives the shot back."""
+    vp, st = small.viewport, small.stage
+    for n in list(small.stage_open):
+        _toggle(small, app, n, False)
+    target0 = np.array(vp.camera.target, float)
+    _toggle(small, app, "Timeline", True)
+    lifted = np.array(vp.camera.target, float)
+    assert not vp.camera.frame(np.full(3, np.nan), np.ones(3))
+    assert np.allclose(vp.camera.target, lifted)
+    _toggle(small, app, "Timeline", False)
+    assert np.allclose(vp.camera.target, target0, atol=1e-9)
+    _toggle(small, app, "Timeline", True)
+    small.resize(1920, 1080)
+    for _ in range(3):
+        app.processEvents()
+    vp.frame_all()
+    centre = np.array(vp.camera.target, float) + vp.camera.basis()[2] * (
+        st.lift_px() * vp.camera.distance / (0.5 * vp.height() / np.tan(0.5 * vp.camera.fov)))
+    assert _screen_y(small, centre) == pytest.approx(vp.height() / 2 - st.lift_px(), abs=1.0)
