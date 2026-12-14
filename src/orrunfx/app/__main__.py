@@ -354,7 +354,10 @@ def main(argv: list[str] | None = None) -> int:
 
     # layouts, shading, recent scenes and the start screen choice are kept between sessions
 
-    qs = QSettings("orrun-fx", "orrun-fx")
+    if os.environ.get("ORRUNFX_QSETTINGS"):  # a file of its own (the judge seats), not the owner's registry
+        qs = QSettings(os.environ["ORRUNFX_QSETTINGS"], QSettings.IniFormat)
+    else:
+        qs = QSettings("orrun-fx", "orrun-fx")
     if not prefs.path.exists():
         prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
     w = MainWindow(settings=qs, prefs=prefs)  # Stage: the only layout

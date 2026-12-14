@@ -79,11 +79,13 @@ def start(n: int, scene: str | None, shading: str, size: str, fresh: bool) -> st
     for f in ("live.json", "app.pid"):
         (d / f).unlink(missing_ok=True)
     prefs = d / "prefs.json"
-    if fresh and prefs.exists():
-        prefs.unlink()
+    if fresh:
+        for f in (prefs, d / "qsettings.ini"):
+            f.unlink(missing_ok=True)
     env = dict(os.environ)
     env.update({"ORRUNFX_LIVE_FILE": str(d / "live.json"), "ORRUNFX_PREFS": str(prefs),
-                "ORRUNFX_LOG_DIR": str(d / "logs"), "PYTHONUNBUFFERED": "1"})
+                "ORRUNFX_LOG_DIR": str(d / "logs"), "PYTHONUNBUFFERED": "1",
+                "ORRUNFX_QSETTINGS": str(d / "qsettings.ini")})  # layouts never leak into the owner's own app
     if not prefs.exists():  # a fresh first run, its autosave kept apart from the owner's and other seats'
         from ..app.prefs import MARK
 
