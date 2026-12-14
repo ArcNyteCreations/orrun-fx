@@ -11,7 +11,7 @@ Code: `src/orrunfx/gas/` (engine) and `src/orrunfx/solvers/gas.py` (the adapter 
 | Part | What it does | File |
 | --- | --- | --- |
 | Sparse tile grid | Space is cut into 8 x 8 x 8 voxel tiles; only tiles with smoke, heat, fuel or a source hold memory. A tile is exactly an OpenVDB leaf node, so export is a copy. Tiles wake ahead of the gas and sleep behind it every step. | `gas/grid.py` |
-| Advection | Second-order Runge-Kutta back-trace plus a MacCormack correction with a limiter: sharp detail without overshoots. | `gas/ops.py` |
+| Advection | Velocity: second-order Runge-Kutta back-trace plus a MacCormack correction with a limiter. Smoke, heat, fuel and flame (Gas Domain and Pyro Preset version 2, `advection: conservative`): finite volume, each face's flux upwind plus a limited Lax-Wendroff correction (Sweby, MC limiter), substepped to a total Courant number under 0.9. What leaves one voxel enters the next, so a plume keeps its mass to float rounding, with no overshoots or negative smoke. Version 1 nodes and scenes before format 6 keep the MacCormack back-trace for scalars too (sharper, but a rising plume lost up to a third of its smoke at 5 cm voxels). | `gas/ops.py` |
 | Forces | Ideal-gas buoyancy from the exact density deficit dT / (T_ambient + dT), in real kelvin (the usual Boussinesq dT / T_ambient makes a 2000 K flame rise at 7 g; this stays under 1 g), smoke weight, vorticity confinement masked to where smoke or heat is, and moving curl-noise turbulence where it is hot. | `gas/ops.py`, `gas/combustion.py` |
 | Combustion | Fuel burns above an ignition temperature as a first-order reaction (exact per step, never burns more than there is), releasing heat, soot, visible flame with its own lifetime, and expansion that the pressure solve turns into billowing and blast. | `gas/combustion.py` |
 | Pressure | Conjugate gradients with a multigrid V-cycle preconditioner (MGPCG) on the sparse tiles: about 7 to 10 iterations whatever the grid size. Coarse levels are sparse tile grids too. A pocket of gas walled in on every side (between wreck pieces, or a fully closed box) gets one open-air voxel, so expanding fire in it can never make the solve run to NaN. | `gas/pressure.py` |
@@ -105,7 +105,7 @@ upres trained on our own sims, NanoVDB quantized caches, and art direction with 
    domain wind; cloth samples the gas velocity. Mesh colliders (characters) and ZOZO cloth in gas come later.
 4. **Preset nodes (built):** twelve presets, Gas Domain/Source/Pyro Preset/Gas Solver nodes, MCP commands,
    app panels and palette entries.
-5. **Look (built):** `export_gas_sequence` writes `gas_####.vdb` + `pyro.json`; `orrunfx-blender <folder>` runs
+5. **Look (built):** `export_baked_gas` (File > Export > Smoke and Fire Sequence: copies the VDBs the bake process wrote, nothing steps in the app) or `export_gas_sequence` (steps the open scene) writes `gas_####.vdb` + `pyro.json`; `orrunfx-blender <folder>` runs
    `render/blender_pyro.py`: soot as a warm grey forward-scattering volume, fire as Cycles blackbody emission at the
    simulated temperature (air temperature added back) scaled by `flame`. The `pyro-look` workflow simulates
    campfire, explosion and smoke column at detail 2 on the RTX 4090 (RunPod fallback) and renders 1080p stills.

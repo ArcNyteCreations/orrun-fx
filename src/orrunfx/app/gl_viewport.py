@@ -31,6 +31,7 @@ from . import matcap as MC
 from . import shader_check as SC
 from .gl_body import BodyBuffers
 from .gl_film import FilmPipeline, light_radius
+from .stage.selection import sel_colour
 from .theme import TOKENS
 from .viewport import OrbitCamera, ViewportControls, quat_to_matrix
 
@@ -387,7 +388,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
     def set_scene(self, scene) -> None:
         self.scene = scene
         if scene is not None and scene.tank is not None:
-            self.camera.frame(scene.tank.lo, scene.tank.hi)
+            if self.camera.frame(scene.tank.lo, scene.tank.hi):
+                self._framed()
         self.update()
 
     def set_snapshot(self, snap) -> None:
@@ -488,6 +490,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glVertexAttribPointer(loc, 3, GL.GL_FLOAT, False, 0, None)
         self.buf_char_idx = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
+        self.buf_inside = GL.glGenBuffers(1)  # a displayed field mesh's rings or layers (location 2, when shown)
+        self._inside_uploaded = None
         # surfels: one instance per compact splat record (positions buffer + records buffer, pointers set per block)
         self.vao_surf = GL.glGenVertexArrays(1)
         GL.glBindVertexArray(self.vao_surf)
@@ -565,6 +569,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             painter.setRenderHint(QPainter.TextAntialiasing)
             self.paint_field_label(painter)
             painter.end()
+        self.painted()
 
     def _grab_backdrop(self, ratio: float) -> None:
         """Hand the Stage glass a small copy of this frame (1/16 size), made on the GPU from the frame just
@@ -1202,10 +1207,31 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         nrm = O.shading_normals(m)  # a streamed mesh swaps its arrays per camera: the arrays are the key
         vao, count = self._cached("overlay_faces", (m.points, m.tris, nrm), (m.points, nrm), m.tris)
         GL.glBindVertexArray(vao)
-        GL.glUniform3f(self._u(p, "base"), *_rgb("geo.display"))
+        display = _rgb("geo.display")
+        GL.glUniform3f(self._u(p, "base"), *display)
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(1.0, 1.0)  # edges drawn later sit on top of the faces
-        GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_INT, None)
+        runs = m.material_runs if sum(r[1] for r in m.material_runs) * 3 == count else []  # not a streamed LOD
+        inside = m.inside if m.inside is not None and len(m.inside) == len(m.points) else None
+        if prog is None and (runs or inside is not None):
+            # Solid: each physical material in its look's colour (rust, ice, oak...), rings and layers as stripes
+            if inside is not None:
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_inside)
+                if self._inside_uploaded is not inside:
+                    GL.glBufferData(GL.GL_ARRAY_BUFFER, inside.nbytes, inside, GL.GL_STATIC_DRAW)
+                    self._inside_uploaded = inside
+                GL.glEnableVertexAttribArray(2)
+                GL.glVertexAttribPointer(2, 1, GL.GL_FLOAT, False, 0, None)
+                GL.glUniform1i(self._u(p, "stripes"), 1)
+            for first, n, rgb in runs or [(0, count // 3, None)]:
+                GL.glUniform3f(self._u(p, "base"), *(rgb or display))
+                GL.glDrawElements(GL.GL_TRIANGLES, 3 * n, GL.GL_UNSIGNED_INT, ctypes.c_void_p(12 * first))
+            if inside is not None:
+                GL.glDisableVertexAttribArray(2)  # other draws with this VAO read the default (0): no stripes
+                GL.glVertexAttrib1f(2, 0.0)
+                GL.glUniform1i(self._u(p, "stripes"), 0)
+        else:
+            GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_INT, None)
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
     def traced_field(self):
@@ -1407,12 +1433,18 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _draw_selection(self, vp):
         for name, m in self._boxes():
-            if name == self.selected:
+            if name == self.selected:  # Stage: white, with a dark keyline just outside (bible "Selection")
                 pts = (_CUBE_EDGES * 1.02) @ m[:3, :3].T + m[:3, 3]
-                r, g, b = _rgb("active")
+                line = sel_colour("sel.line")
+                r, g, b = line.redF(), line.greenF(), line.blueF()
                 self._lines(vp, pts, (r, g, b, 0.35), depth=False)
                 self._lines(vp, pts, (r, g, b, 1.0))
-                self._lines(vp, (_CUBE_EDGES * 1.035) @ m[:3, :3].T + m[:3, 3], (r, g, b, 0.6))
+                key = sel_colour("sel.keyline")
+                outer = (_CUBE_EDGES * 1.035) @ m[:3, :3].T + m[:3, 3]
+                if key.alphaF() > 0:
+                    self._lines(vp, outer, (key.redF(), key.greenF(), key.blueF(), key.alphaF()))
+                else:  # Classic: the second, softer line of the same colour
+                    self._lines(vp, outer, (r, g, b, 0.6))
 
     def _upload_particles(self) -> tuple[int, float]:
         """Send the fluid's particles to the GPU: (count, radius), or (0, 0) when there is nothing to draw."""

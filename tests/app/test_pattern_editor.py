@@ -2,7 +2,6 @@
 """The 2D pattern window in the Cloth workspace: what the user does there becomes pattern commands."""
 
 import os
-import time
 
 import numpy as np
 import pytest
@@ -14,6 +13,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.app.pattern_editor import TOOLS, PatternEditor  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
@@ -25,11 +25,7 @@ def app():
 
 
 def settle(app, w, timeout=60):
-    end = time.time() + timeout
-    while w.pending:
-        assert time.time() < end, "the window never went idle"
-        app.processEvents()
-        time.sleep(0.005)
+    wait_until(lambda: not w.pending, timeout, pump=app.processEvents, step=0.005, what="the window never went idle")
     app.processEvents()
 
 
@@ -233,7 +229,6 @@ def test_editor_stands_alone_and_ignores_stray_input(app):
         QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, QPoint(200, 150))
         QTest.mouseDClick(ed, Qt.LeftButton, Qt.NoModifier, QPoint(200, 150))
         QTest.keyClick(ed, Qt.Key_Delete)
-    ed.wheelEvent  # zoom and pan with no garment
     ed.set_tool("bogus")
     assert ed.tool == TOOLS[-1][0]
     ed.grab()
@@ -245,10 +240,8 @@ def test_3d_view_shows_the_edited_pattern_before_simulating(app, window):
     w = window
     w.send("add_dart", garment="tunic", panel="front", edge=0, at=0.5, width=0.03, depth=0.1)
     settle(app, w)
-    end = time.time() + 10
-    while not (w.viewport.snapshot is not None and w.viewport.snapshot.cloth):
-        assert time.time() < end
-        app.processEvents()
+    wait_until(lambda: w.viewport.snapshot is not None and w.viewport.snapshot.cloth, 10, pump=app.processEvents,
+               step=0, what="the cloth never reached the 3D view")
     c = w.viewport.snapshot.cloth["tunic"]
     assert [p[0] for p in c["panels"]] == ["front", "back"] and not c["simulated"]
     assert sum(len(p[2]) for p in c["panels"]) == len(c["triangles"])

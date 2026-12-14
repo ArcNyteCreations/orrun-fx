@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import warp as wp
 
+from ..core.limits import index32
 from ..coupling.interfaces import BoxColliders, ForceBatch, MeshColliders
 from ..scene.scene import Character, Scene
 
@@ -553,7 +554,8 @@ class CharacterSolver:
         self._skin_prev = pts
         self.mesh = wp.Mesh(
             points=wp.array(pts, dtype=wp.vec3, device=self.device),
-            indices=wp.array(np.concatenate(tris).astype(np.int32).ravel(), dtype=int, device=self.device),
+            indices=wp.array(index32(np.concatenate(tris), "character triangles", ravel=True), dtype=int,
+                             device=self.device),
             velocities=wp.zeros(len(pts), dtype=wp.vec3, device=self.device),
         )
 

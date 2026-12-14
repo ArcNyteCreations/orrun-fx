@@ -29,6 +29,7 @@ import hashlib
 import json
 import math
 import random
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
@@ -132,6 +133,7 @@ class NodeType:
     time_dependent: bool = False  # its result changes with the frame even with no keys (a simulation node)
     version: int = 1  # a behaviour change ships as a new version; old scenes keep the old one (docs/SCENE_FORMAT.md)
     upgrade: Callable | None = None  # params of version - 1 -> params of this version
+    summary: str = ""  # the sentence on the node, from its settings (core/node_story.py): display only
 
     def input(self, name: str) -> Socket:
         return _socket(self.inputs, name, self, "input")
@@ -145,7 +147,7 @@ class NodeType:
             "inputs": [{"name": s.name, "type": s.type, "multi": s.multi} for s in self.inputs],
             "outputs": [{"name": s.name, "type": s.type} for s in self.outputs],
             "params": {k: {**s.to_dict(), "default": _plain(self.defaults[k])} for k, s in self.params.items()},
-            "version": self.version,
+            "version": self.version, "summary": self.summary,
         }  # fmt: skip
 
 
@@ -196,12 +198,14 @@ class Ctx:
 
 def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(), params=None, defaults=None,
          help: str = "", makes: str | None = None, solver: str | None = None, time_dependent: bool = False,
-         version: int = 1, upgrade: Callable | None = None):
+         version: int = 1, upgrade: Callable | None = None, summary: str | None = None):
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
     To change how a shipped node behaves, register the same name again with ``version`` one higher and an
     ``upgrade(params) -> params`` from the previous version; never edit the old one (docs/SCENE_FORMAT.md).
+    ``summary`` is the sentence the node shows, written from its settings (template rules in core/node_story.py);
+    a new version keeps the previous version's sentence unless it gives its own.
     """
 
     def register(fn):
@@ -215,9 +219,10 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
             raise ValueError(f"node {name} version {version} is registered twice")
         if version > 1 and (version - 1 not in known or upgrade is None):
             raise ValueError(f"node {name} version {version} needs version {version - 1} and an upgrade function")
+        story = summary if summary is not None else known[version - 1].summary if version - 1 in known else ""
         t = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
                      dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
-                     time_dependent, version, upgrade)
+                     time_dependent, version, upgrade, story)
         known[version] = t
         if name not in NODE_TYPES or version > NODE_TYPES[name].version:
             NODE_TYPES[name] = t
@@ -250,7 +255,8 @@ def _check_box(ctx, lo, hi) -> None:
 @node("rigid_box", "Rigid Box", "source", "geometry", outputs=[OBJ_OUT], makes="rigid_box",
       params=P.SPECS["rigid_box"],
       defaults={"position": (0.0, 0.0, 0.5), "half_extents": (0.06, 0.06, 0.06), "density": 800.0,
-                "velocity": (0.0, 0.0, 0.0), "sound_material": "auto"})  # fmt: skip
+                "velocity": (0.0, 0.0, 0.0), "sound_material": "auto"},
+      summary="One {half_extents*2} rigid box, {density}")  # fmt: skip
 def _rigid_box(ctx, inputs, p):
     """One rigid box, named after the node."""
     box = RigidBox(ctx.node_id, p["position"], p["half_extents"], p["density"], p["velocity"],
@@ -271,7 +277,8 @@ def _heat(p) -> dict:
 @node("fluid_block", "Fluid Block", "source", "geometry", outputs=[OBJ_OUT], makes="fluid_block",
       params=P.SPECS["fluid_block"],
       defaults={"lo": (0.0, 0.0, 0.0), "hi": (0.5, 0.5, 0.3), "spacing": 0.04, "density": 1000.0,
-                "viscosity": 0.01, "velocity": (0.0, 0.0, 0.0), **P.HEAT_DEFAULTS})  # fmt: skip
+                "viscosity": 0.01, "velocity": (0.0, 0.0, 0.0), **P.HEAT_DEFAULTS},
+      summary="A block of liquid, particles {spacing} apart, {density}")  # fmt: skip
 def _fluid_block(ctx, inputs, p):
     """A box of fluid particles, named after the node. With Hardens as and a Temperature it is molten metal (or
     water) that cools and sets solid where it comes to rest."""
@@ -284,7 +291,8 @@ def _fluid_block(ctx, inputs, p):
 @node("fluid_emitter", "Liquid From Points", "source", "geometry", inputs=[Socket("geometry", "geometry")],
       outputs=[OBJ_OUT], makes="fluid_block", params=P.SPECS["fluid_emitter"],
       defaults={"spacing": 0.004, "density": 7000.0, "viscosity": 0.05, "velocity": (0.0, 0.0, 0.0),
-                **P.HEAT_DEFAULTS})  # fmt: skip
+                **P.HEAT_DEFAULTS},
+      summary="Liquid on the incoming points, {spacing} apart, {density}")  # fmt: skip
 def _fluid_emitter(ctx, inputs, p):
     """Liquid that pours in over time: each input point (melted metal drops from Field Melt with its Liquid
     until set, or any points with mass and birth) enters the fluid solver at its birth time (s) as particles of
@@ -349,7 +357,8 @@ def breakable_params(b: Breakable) -> dict:
 
 
 @node("breakable", "Breakable", "source", "geometry", outputs=[OBJ_OUT], makes="breakable",
-      params=P.SPECS["breakable"], defaults=_BREAKABLE_DEFAULTS)
+      params=P.SPECS["breakable"], defaults=_BREAKABLE_DEFAULTS,
+      summary="A {half_extents*2} {material} solid that breaks into ~{pieces} pieces")
 def _breakable(ctx, inputs, p):
     """A solid that breaks: cut into pieces in its material's pattern, glued until forces break the glue."""
     from ..destruction.build import check
@@ -365,7 +374,8 @@ def _breakable(ctx, inputs, p):
 @node("tank", "Tank", "source", "attribute", outputs=[OBJ_OUT],
       params={"lo": ParamSpec("Min corner", **_VEC, help="Lower corner of the tank"),
               "hi": ParamSpec("Max corner", **_VEC, help="Upper corner of the tank")},
-      defaults={"lo": (0.0, 0.0, 0.0), "hi": (1.0, 1.0, 1.0)})  # fmt: skip
+      defaults={"lo": (0.0, 0.0, 0.0), "hi": (1.0, 1.0, 1.0)},
+      summary="Walls from {lo:pos} to {hi:pos}")  # fmt: skip
 def _tank(ctx, inputs, p):
     """An open-top container: a static collider for every solver it reaches."""
     _check_box(ctx, p["lo"], p["hi"])
@@ -373,7 +383,8 @@ def _tank(ctx, inputs, p):
 
 
 # -- modifiers --------------------------------------------------------------------------------
-@node("merge", "Merge", "modify", "attribute", inputs=[Socket("objects", "objects", multi=True)], outputs=[OBJ_OUT])
+@node("merge", "Merge", "modify", "attribute", inputs=[Socket("objects", "objects", multi=True)], outputs=[OBJ_OUT],
+      summary="Joins every objects wire into one")
 def _merge(ctx, inputs, p):
     """Join any number of object streams into one."""
     return {"objects": Bundle.merge(inputs["objects"])}
@@ -383,7 +394,8 @@ def _merge(ctx, inputs, p):
       params={"translate": ParamSpec("Move", **_VEC, help="Offset added to every object"),
               "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 4.0, 0.01,
                                  help="Uniform scale about the world origin; sizes scale too")},
-      defaults={"translate": (0.0, 0.0, 0.0), "scale": 1.0})  # fmt: skip
+      defaults={"translate": (0.0, 0.0, 0.0), "scale": 1.0},
+      summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale}]")  # fmt: skip
 def _transform(ctx, inputs, p):
     """Move and scale everything on the wire."""
     t, s = p["translate"], p["scale"]
@@ -411,7 +423,8 @@ def _transform(ctx, inputs, p):
 @node("array", "Array", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
       params={"count": ParamSpec("Count", "", 1, 10000, 1, 20, 1, 0, integer=True, help="Copies, including the first"),
               "offset": ParamSpec("Offset", **_VEC, help="Step from each copy to the next")},
-      defaults={"count": 3, "offset": (0.2, 0.0, 0.0)})  # fmt: skip
+      defaults={"count": 3, "offset": (0.2, 0.0, 0.0)},
+      summary="{count} copies, each {offset:pos} on from the last")  # fmt: skip
 def _array(ctx, inputs, p):
     """Copies of every object in a row. The first keeps its name; copies are name.001, name.002, …"""
     src = _need(inputs, "objects", ctx)
@@ -451,7 +464,8 @@ def _array(ctx, inputs, p):
                                     help="Largest random offset on each axis"),
               "density": ParamSpec("Density", "", 0.0, 0.95, 0.0, 0.95, 0.01, 2,
                                    help="Random density change, as a fraction: 0.2 is ±20 %")},
-      defaults={"seed": 0, "position": (0.02, 0.02, 0.0), "density": 0.0})  # fmt: skip
+      defaults={"seed": 0, "position": (0.02, 0.02, 0.0), "density": 0.0},
+      summary="Jitters each object up to {position}[, density ±{density}], seed {seed}")  # fmt: skip
 def _randomize(ctx, inputs, p):
     """Jitter rigid bodies' start positions and densities. Each object draws from its own name, so adding
     or removing other objects never changes it."""
@@ -465,7 +479,8 @@ def _randomize(ctx, inputs, p):
 
 
 @node("set_density", "Set Density", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
-      params={"density": P.SPECS["rigid_box"]["density"]}, defaults={"density": 1000.0})
+      params={"density": P.SPECS["rigid_box"]["density"]}, defaults={"density": 1000.0},
+      summary="Every object weighs {density}")
 def _set_density(ctx, inputs, p):
     """Give every object on the wire the same density."""
     return {"objects": _need(inputs, "objects", ctx).map(box=lambda b: replace(b, density=p["density"]),
@@ -478,7 +493,8 @@ _FRACTURE_PARAMS = ("pieces", "style", "seed", "impact", "impact_focus", "detail
 
 @node("fracture", "Fracture", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
       params={k: P.SPECS["breakable"][k] for k in _FRACTURE_PARAMS},
-      defaults={k: _BREAKABLE_DEFAULTS[k] for k in _FRACTURE_PARAMS} | {"impact_focus": 1.0})
+      defaults={k: _BREAKABLE_DEFAULTS[k] for k in _FRACTURE_PARAMS} | {"impact_focus": 1.0},
+      summary="Breaks each block into ~{pieces} pieces[, denser near the impact{?impact_focus}]")
 def _fracture(ctx, inputs, p):
     """Set how every breakable on the wire breaks: piece count, crack pattern, impact point, rough faces."""
 
@@ -492,7 +508,8 @@ def _fracture(ctx, inputs, p):
 
 @node("glue", "Glue", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
       params={k: P.SPECS["breakable"][k] for k in ("glue", "strength", "anchored")},
-      defaults={"glue": "on", "strength": 1.0, "anchored": "on"})
+      defaults={"glue": "on", "strength": 1.0, "anchored": "on"},
+      summary="Glue {glue}, bonds {strength}× the material's strength")
 def _glue(ctx, inputs, p):
     """How strongly every breakable on the wire holds together (times its material's strength)."""
     return {"objects": _need(inputs, "objects", ctx).map(breakable=lambda b: replace(
@@ -500,7 +517,8 @@ def _glue(ctx, inputs, p):
 
 
 @node("sound_material", "Sound Material", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
-      params={"material": P.SPECS["rigid_box"]["sound_material"]}, defaults={"material": "steel"})
+      params={"material": P.SPECS["rigid_box"]["sound_material"]}, defaults={"material": "steel"},
+      summary="Sounds like {material} when hit")
 def _sound_material(ctx, inputs, p):
     """Say what everything on the wire sounds like when it hits, slides or rolls (steel, wood, glass...).
     The sound engine reads it; the simulation does not."""
@@ -510,20 +528,22 @@ def _sound_material(ctx, inputs, p):
 
 # -- smoke and fire ------------------------------------------------------------------------------
 _SIDES = {"ground": ("-z",), "open": (), "walls": ("-x", "+x", "-y", "+y", "-z")}
-_DOMAIN_PARAMS = {**P.SPECS["gas_domain"],
+_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k != "advection"},  # version 1
                   "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
-_DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in P.SPECS["gas_domain"]}
+_DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in _DOMAIN_PARAMS if f != "sides"}
 
 
 def _gas_domain_from(name: str, p: dict) -> GasDomain:
     vals = {k: v for k, v in p.items() if k != "sides"}
+    vals.setdefault("advection", "maccormack")  # version 1 nodes have no advection parameter
     return GasDomain(name, closed=_SIDES[p["sides"]], **vals)
 
 
 @node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain",
-      params=_DOMAIN_PARAMS, defaults={**_DOMAIN_DEFAULTS, "sides": "ground"})
+      params=_DOMAIN_PARAMS, defaults={**_DOMAIN_DEFAULTS, "sides": "ground"},
+      summary="A smoke box from {lo:pos} to {hi:pos}, {voxel_size} voxels")
 def _gas_domain(ctx, inputs, p):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory)."""
     _check_box(ctx, p["lo"], p["hi"])
@@ -531,11 +551,22 @@ def _gas_domain(ctx, inputs, p):
     return {"objects": Bundle(gas_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
 
 
+@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=2,
+      upgrade=lambda p: {**p, "advection": "conservative"},
+      params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"]},
+      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative"})
+def _gas_domain_v2(ctx, inputs, p):
+    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Smoke, heat
+    and fuel keep their mass as they move (version 1 lost up to a third of a rising plume)."""
+    return _gas_domain(ctx, inputs, p)
+
+
 _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]}
 
 
 @node("gas_source", "Gas Source", "source", "geometry", outputs=[OBJ_OUT], makes="gas_source",
-      params=P.SPECS["gas_source"], defaults=_SOURCE_DEFAULTS)
+      params=P.SPECS["gas_source"], defaults=_SOURCE_DEFAULTS,
+      summary="A {shape} of smoke at {center:pos}, {temperature}")
 def _gas_source(ctx, inputs, p):
     """Emits smoke, heat, fuel and push into the gas domain from a sphere or box; can ride on a body."""
     g = GasSource(ctx.node_id, **p)
@@ -548,31 +579,45 @@ def _pyro_choices():
     return tuple(PYRO_PRESETS)
 
 
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT],
-      params={"preset": ParamSpec("Preset", choices=_pyro_choices(),
-                                  help="Campfire, torch, candle, explosion, smoke column, wreckage fire, smoke trail, "
-                                       "thruster, spell burst, spell wisp, dust puff, steam vent"),
-              "position": ParamSpec("Position", **{**_VEC, "min": -10_000.0, "max": 10_000.0},
-                                    help="Where the effect sits (its ground point)"),
-              "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 10.0, 0.05, 3,
-                                 help="Size of the effect; speeds follow so it looks the same, just bigger"),
-              "detail": ParamSpec("Detail", "", 0.1, 8.0, 0.25, 4.0, 0.05, 2,
-                                  help="2 = voxels half the size (about 8x the work)"),
-              "attach_to": P.SPECS["gas_source"]["attach_to"]},
-      defaults={"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.0, "detail": 1.0, "attach_to": ""})
-def _pyro_preset(ctx, inputs, p):
+_PYRO_PARAMS = {"preset": ParamSpec("Preset", choices=_pyro_choices(),
+                                    help="Campfire, torch, candle, explosion, smoke column, wreckage fire, smoke trail, "
+                                         "thruster, spell burst, spell wisp, dust puff, steam vent"),
+                "position": ParamSpec("Position", **{**_VEC, "min": -10_000.0, "max": 10_000.0},
+                                      help="Where the effect sits (its ground point)"),
+                "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 10.0, 0.05, 3,
+                                   help="Size of the effect; speeds follow so it looks the same, just bigger"),
+                "detail": ParamSpec("Detail", "", 0.1, 8.0, 0.25, 4.0, 0.05, 2,
+                                    help="2 = voxels half the size (about 8x the work)"),
+                "attach_to": P.SPECS["gas_source"]["attach_to"]}
+_PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.0, "detail": 1.0, "attach_to": ""}
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
+      defaults=_PYRO_DEFAULTS,
+      summary="A {preset} at {position:pos}, {scale}× size")
+def _pyro_preset(ctx, inputs, p, advection: str = "maccormack"):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
     Gas Source nodes."""
     from ..gas.presets import build
 
     dom, sources = build(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
+    dom = replace(dom, advection=advection)
     if p["attach_to"]:
         sources = [replace(s, attach_to=p["attach_to"], center=tuple(c - o for c, o in zip(s.center, p["position"],
                                                                                             strict=True)))
                    for s in sources]
     makers = ((dom.name, ctx.node_id), *((s.name, ctx.node_id) for s in sources))
     return {"objects": Bundle(gas_domains=(dom,), gas_sources=tuple(sources), makers=makers)}
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
+      defaults=_PYRO_DEFAULTS, version=2, upgrade=dict)
+def _pyro_preset_v2(ctx, inputs, p):
+    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
+    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
+    Gas Source nodes. Smoke, heat and fuel keep their mass as they move (version 1 lost some as it rose)."""
+    return _pyro_preset(ctx, inputs, p, advection="conservative")
 
 
 # -- solvers and output -------------------------------------------------------------------------
@@ -588,18 +633,23 @@ def _solver(kind):
 
 
 node("rigid_solver", "Rigid Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="rigid",
-     help="Simulates the rigid bodies and breakable solids wired into it; tanks wired in are its colliders.")(_solver("rigid"))
+     help="Simulates the rigid bodies and breakable solids wired into it; tanks wired in are its colliders.",
+     summary="Simulates the rigid bodies wired into it")(_solver("rigid"))
 node("fluid_solver", "Fluid Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="fluid",
-     help="Simulates the fluids wired into it; tanks wired in are its colliders.")(_solver("fluid"))
+     help="Simulates the fluids wired into it; tanks wired in are its colliders.",
+     summary="Simulates the liquids wired into it")(_solver("fluid"))
 node("gas_solver", "Gas Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="gas",
      help="Simulates smoke and fire: one gas domain and the gas sources wired into it. Couple a rigid solver "
-          "into it so bodies push the smoke (one_way) and the smoke pushes back (lagged).")(_solver("gas"))
+          "into it so bodies push the smoke (one_way) and the smoke pushes back (lagged).",
+     summary="Simulates the smoke and fire wired into it")(_solver("gas"))
 node("hair_solver", "Hair Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="hair",
      help="Simulates the Hair Objects wired into it on the shot's clock. Couple a gas solver into it with a "
-          "field wire and smoke, blasts and wind blow the hair.")(_solver("hair"))
+          "field wire and smoke, blasts and wind blow the hair.",
+     summary="Simulates the hair wired into it")(_solver("hair"))
 
 
-@node("output", "Output", "output", "output", inputs=[Socket("solvers", "solver", multi=True)])
+@node("output", "Output", "output", "output", inputs=[Socket("solvers", "solver", multi=True)],
+      summary="Sends the solvers to the simulation")
 def _output(ctx, inputs, p):
     """Everything the solvers produce: viewport, caches and renders. A graph has one."""
     return {"solvers": list(inputs["solvers"])}
@@ -624,6 +674,7 @@ class Cooked:
     cooked: list[str] = field(default_factory=list)  # nodes that ran this time
     reused: list[str] = field(default_factory=list)  # nodes answered from the cache
     warnings: list[str] = field(default_factory=list)
+    times: dict[str, float] = field(default_factory=dict)  # content key -> seconds, for the nodes that ran
 
     def apply(self, scene: Scene) -> None:
         scene.tank = self.tank
@@ -654,6 +705,21 @@ class Graph:
 
     def __init__(self, data: dict | None = None):
         self.data = data if data is not None else empty()
+        self._forked = False  # True: node dicts not in _owned are shared with the graph this was forked from
+        self._owned: set[str] = set()
+
+    @classmethod
+    def fork(cls, data: dict | None) -> Graph:
+        """An editable copy of graph ``data`` whose cost does not grow with the graph: nodes stay shared with
+        ``data`` until an edit changes one (copy on write), so ``data`` is never changed. Edits must reach a
+        node's dict through the Graph's methods or ``edit_node``, never by writing into ``nodes[id]``."""
+        if data is None:
+            return cls()
+        g = cls({**data, "nodes": dict(data["nodes"]), "links": list(data["links"])})
+        if "assets" in data:  # store_asset writes one level down
+            g.data["assets"] = {t: dict(v) for t, v in data["assets"].items()}
+        g._forked = True
+        return g
 
     @property
     def nodes(self) -> dict[str, dict]:
@@ -670,6 +736,22 @@ class Graph:
         if node_id not in self.nodes:
             raise GraphError(f"no node {node_id!r}; nodes are {sorted(self.nodes)}")
         return self.nodes[node_id]
+
+    def _mut(self, node_id: str) -> dict:
+        """A node's dict to change in place: in a fork, its own copy (made the first time)."""
+        n = self._node(node_id)
+        if self._forked and node_id not in self._owned:
+            n = self.nodes[node_id] = copy.deepcopy(n)
+            self._owned.add(node_id)
+        return n
+
+    def touched(self) -> set[str]:
+        """In a fork: the nodes it no longer shares with the graph it came from (changed, deleted or added)."""
+        return set(self._owned)
+
+    def edit_node(self, node_id: str) -> dict:
+        """A node's dict for code outside the Graph to change in place (safe in a fork)."""
+        return self._mut(node_id)
 
     def of_type(self, type_name: str) -> list[str]:
         return [k for k, n in self.nodes.items() if n["type"] == type_name]
@@ -705,6 +787,7 @@ class Graph:
         self.nodes[node_id] = {"type": type_name, "version": t.version,
                                "params": {k: _plain(v) for k, v in values.items()},
                                "pos": [float(c) for c in (pos or self._free_spot(t))]}
+        self._owned.add(node_id)
         return node_id
 
     def register_assets(self) -> None:
@@ -731,7 +814,7 @@ class Graph:
     def upgrade_node(self, node_id: str) -> tuple[int, int]:
         """Move a node to the newest version of its type, converting its parameters one version at a time.
         Keyframes and expressions on parameters that still exist are kept. Returns (old, new) versions."""
-        n = self._node(node_id)
+        n = self._mut(node_id)
         old = n.get("version", 1)
         newest = NODE_TYPES[n["type"]].version
         if old == newest:
@@ -759,13 +842,14 @@ class Graph:
 
     def remove_node(self, node_id: str) -> None:
         self._node(node_id)
+        self._owned.add(node_id)
         del self.nodes[node_id]
         self.data["links"] = [e for e in self.links if node_id not in (e["from"], e["to"])]
         if self.data.get("display") == node_id:
             self.data.pop("display")
 
     def set_param(self, node_id: str, param: str, value: Any) -> None:
-        n = self._node(node_id)
+        n = self._mut(node_id)
         n["params"][param] = _plain(self._checked(self.type_of(node_id), param, value))
 
     def _checked(self, t: NodeType, param: str, value: Any) -> Any:
@@ -788,7 +872,7 @@ class Graph:
             raise GraphError(f"unknown flag {flag!r}; flags are {', '.join(self.FLAGS)}")
         if not isinstance(on, bool):
             raise GraphError("a flag is true or false")
-        n = self._node(node_id)
+        n = self._mut(node_id)
         t = self.type_of(node_id)
         if flag == "display":
             if on and not any(s.type in SHOWN_TYPES for s in t.outputs):
@@ -853,7 +937,7 @@ class Graph:
     def set_keyframe(self, node_id: str, channel: str, frame: float, value: float, interp: str = "smooth") -> list:
         spec, _ = self._channel(node_id, channel)
         self._check_value(node_id, channel, spec, value, frame)
-        n = self._node(node_id)
+        n = self._mut(node_id)
         try:
             keys = A.set_key(n.get("anim", {}).get(channel, []), frame, value, interp)
         except A.AnimationError as e:
@@ -863,7 +947,7 @@ class Graph:
 
     def delete_keyframe(self, node_id: str, channel: str, frame: float) -> list:
         self._channel(node_id, channel)
-        n = self._node(node_id)
+        n = self._mut(node_id)
         keys = n.get("anim", {}).get(channel, [])
         if not any(k[0] == frame for k in keys):
             raise GraphError(f"{node_id}.{channel} has no keyframe at frame {frame:g}; keys are at "
@@ -881,7 +965,7 @@ class Graph:
             raise GraphError(f"{node_id}.{channel}: {e}") from None
         for f, v, _i in keys:
             self._check_value(node_id, channel, spec, v, f)
-        self._store_keys(self._node(node_id), channel, keys)
+        self._store_keys(self._mut(node_id), channel, keys)
         return keys
 
     @staticmethod
@@ -897,7 +981,7 @@ class Graph:
         """Give a channel an expression; empty text removes it. The expression is checked by evaluating it
         at frame 0, so a typo, an unknown name or a loop of ch() references is refused here."""
         self._channel(node_id, channel)
-        n = self._node(node_id)
+        n = self._mut(node_id)
         if not text or not text.strip():
             n.get("expr", {}).pop(channel, None)
             if not n.get("expr"):
@@ -921,7 +1005,7 @@ class Graph:
             raise
 
     def clear_animation(self, node_id: str, channel: str | None = None) -> None:
-        n = self._node(node_id)
+        n = self._mut(node_id)
         if channel is None:
             n.pop("anim", None)
             n.pop("expr", None)
@@ -936,7 +1020,7 @@ class Graph:
         """Set parameters the way a drag in the viewport does: a component with keyframes gets a key at
         ``frame``, a plain one is set, and one driven by an expression is refused (edit the expression).
         Returns the channels that were keyed."""
-        n = self._node(node_id)
+        n = self._mut(node_id)
         t = self.type_of(node_id)
         keyed = []
         for param, value in values.items():
@@ -1041,10 +1125,10 @@ class Graph:
             link["mode"] = mode
         elif mode is not None:
             raise GraphError("only coupling wires have a mode")
-        same = [e for e in self.links if _same(e, link)]
-        if same:  # rewiring the same sockets only changes the mode
-            same[0].update(link)
-            return same[0]
+        same = [i for i, e in enumerate(self.links) if _same(e, link)]
+        if same:  # rewiring the same sockets only changes the mode (a new dict: a fork shares the old one)
+            new = self.links[same[0]] = {**self.links[same[0]], **link}
+            return new
         if out.type not in RELATION_TYPES and self._reaches(target, source):
             raise GraphError(f"wiring {source} into {target} would make a loop")
         if not inp.multi:  # a single input takes one wire: the new one replaces the old
@@ -1062,14 +1146,17 @@ class Graph:
         return [e for e in self.links if self.type_of(e["from"]).output(e["out"]).type not in RELATION_TYPES]
 
     def _reaches(self, start: str, goal: str) -> bool:
-        links, seen, todo = self._data_links(), set(), [start]
+        succ: dict[str, list[str]] = {}  # one pass over the wires, not one per node visited
+        for e in self._data_links():
+            succ.setdefault(e["from"], []).append(e["to"])
+        seen, todo = set(), [start]
         while todo:
             n = todo.pop()
             if n == goal:
                 return True
             if n not in seen:
                 seen.add(n)
-                todo += [e["to"] for e in links if e["from"] == n]
+                todo += succ.get(n, ())
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
@@ -1084,7 +1171,8 @@ class Graph:
     def validate(self) -> None:
         """Check a graph that came from a file: unknown types, bad sockets, loops, parameter limits."""
         self.register_assets()
-        for k, n in self.nodes.items():
+        for k in list(self.nodes):
+            n = self._mut(k)  # missing parameters and keys are filled in place
             if n.get("type") not in NODE_TYPES:
                 raise GraphError(f"node {k!r} has unknown type {n.get('type')!r}")
             if "version" in n and (not isinstance(n["version"], int) or isinstance(n["version"], bool)):
@@ -1171,6 +1259,7 @@ class Graph:
         outputs = self.of_type("output")
         if outputs:
             self._assemble(ev.run(outputs[:1])[outputs[0]]["solvers"], res)
+        res.times = {ev.keys[k]: ev.timings[k] for k in res.cooked if k in ev.timings and k in ev.keys}
         live = set(ev.keys.values())
         for k in list(cache):  # keep only what this cook used; everything else is stale
             if k not in live:
@@ -1191,10 +1280,13 @@ class Graph:
         return out
 
     def status(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
-               limit: int = 2000) -> dict[str, dict]:
+               limit: int = 2000, story: bool = False, times: dict | None = None) -> dict[str, dict]:
         """Per node: whether it cooks (error message, or an error upstream of it) and whether it changes over
         time. Every node is tried, wired to the Output or not, in input-first order, so a broken node is named
-        and the nodes after it are marked as waiting on it. ``limit`` caps the work on huge graphs."""
+        and the nodes after it are marked as waiting on it. ``limit`` caps the work on huge graphs.
+
+        ``story`` adds what the node editor shows: ``summary`` (and ``summary_parts``), ``counts`` per output
+        and ``cook_ms`` (from ``times``, content key -> seconds of its last cook)."""
         cache = cache if cache is not None else {}
         run = _Run(self, cache, Cooked(), frame, fps)
         out: dict[str, dict] = {}
@@ -1203,7 +1295,7 @@ class Graph:
             ups.setdefault(e["to"], []).append(e["from"])
         order = _topo(list(self.nodes), ups)
         for i, k in enumerate(order):
-            st = {"error": None, "upstream_error": None, "time_dependent": False}
+            st: dict[str, Any] = {"error": None, "upstream_error": None, "time_dependent": False}
             if i >= limit:
                 out[k] = st
                 continue
@@ -1222,7 +1314,35 @@ class Graph:
             out[k] = st
         for k, v in run.values.items():
             cache[run.keys[k]] = v
+        if story:
+            self._story(out, run, times)
         return out
+
+    def _story(self, out: dict[str, dict], run: _Run, times: dict | None) -> None:
+        """What each node says (display only, node networks N1): its sentence at this frame, the counts of what
+        came out of each output, and how long its last cook took. ``times`` maps content keys to seconds and
+        learns the cooks this status run did itself."""
+        from . import node_story
+
+        if times is not None:
+            for k, sec in run.secs.items():
+                times[run.keys[k]] = sec
+        for k, st in out.items():
+            if k not in run.keys and k not in self.nodes:
+                continue
+            try:
+                st["summary_parts"] = self.summary_parts(k, run.params_of(k))
+            except (GraphError, ValueError, TypeError, KeyError):
+                st["summary_parts"] = self.summary_parts(k)
+            st["summary"] = "".join(text for text, _ in st["summary_parts"])
+            vals = run.values.get(k)
+            if vals is not None:
+                st["counts"] = {o: c for o, v in vals.items() if (c := node_story.output_counts(v))}
+            key = run.keys.get(k)
+            if key is not None:
+                st["key"] = key
+            if times is not None and key is not None and key in times:
+                st["cook_ms"] = round(times[key] * 1000.0, 3)
 
     def _assemble(self, solvers: list[dict], res: Cooked) -> None:
         by_kind: dict[str, dict] = {}
@@ -1282,31 +1402,52 @@ class Graph:
     # -- description -------------------------------------------------------------------------------
     def describe(self) -> dict:
         """The graph for a node editor or an agent: nodes with their sockets and parameters, and edges."""
-        nodes = []
-        for k, n in self.nodes.items():
-            t = type_for(n)
-            d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
-                 {"source": "object"}.get(t.category, t.category),
-                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset") else t.label, "class": t.cls,
-                 "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
-                 "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
-                 "multi": [s.name for s in t.inputs if s.multi],
-                 "params": copy.deepcopy(n["params"]), "pos": list(n["pos"]), "help": t.help}  # fmt: skip
-            for extra in ("anim", "expr"):
-                if n.get(extra):
-                    d[extra] = copy.deepcopy(n[extra])
-            d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
-                                                                     for f in ("bypass", "template")}}
-            if t.makes:
-                d["object"] = k
-            if t.solver:
-                d["solver"] = t.solver
-            nodes.append(d)
+        nodes = [self.describe_node(k) for k in self.nodes]
         edges = [{**e, "fixed": False} for e in self.links]
         out = {"nodes": nodes, "edges": edges}
         if self.display_node():
             out["display"] = self.display_node()
         return out
+
+    def describe_node(self, k: str) -> dict:
+        """One node as ``describe`` lists it, without walking the rest of the graph."""
+        n = self._node(k)
+        t = type_for(n)
+        d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
+             {"source": "object"}.get(t.category, t.category),
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset") else t.label, "class": t.cls,
+             "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
+             "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
+             "multi": [s.name for s in t.inputs if s.multi],
+             "params": copy.deepcopy(n["params"]), "pos": list(n["pos"]), "help": t.help,
+             "type_label": t.label}  # fmt: skip
+        for extra in ("anim", "expr"):
+            if n.get(extra):
+                d[extra] = copy.deepcopy(n[extra])
+        d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
+                                                                 for f in ("bypass", "template")}}
+        if t.makes:
+            d["object"] = k
+        if t.solver:
+            d["solver"] = t.solver
+        d["summary_parts"] = self.summary_parts(k, n["params"])
+        d["summary"] = "".join(text for text, _ in d["summary_parts"])
+        return d
+
+    def summary_parts(self, k: str, params: dict | None = None) -> list[list]:
+        """The sentence a node shows (core/node_story.py), from ``params`` (default: its stored values): values
+        marked ``[text, True]``. A bypassed node says its input passes through; a type with no sentence (an asset)
+        uses the first sentence of its help."""
+        from . import node_story
+
+        n = self._node(k)
+        t = type_for(n)
+        if n.get("flags", {}).get("bypass"):
+            return node_story.bypassed_parts([s.name for s in t.inputs if s.type not in RELATION_TYPES])
+        if t.summary:
+            return node_story.summary_parts(t.summary, n["params"] if params is None else params, t.params)
+        first = (t.help or "").split(". ")[0].strip().rstrip(".")
+        return [[first, False]] if first else []
 
 
 class _Run:
@@ -1320,6 +1461,8 @@ class _Run:
         self.params: dict[str, dict] = {}
         self.keys: dict[str, str] = {}
         self.values: dict[str, dict] = {}
+        self.secs: dict[str, float] = {}  # node -> seconds its cook took in this run (cache hits are not listed)
+        self._inner = 0.0  # seconds of upstream cooks inside the cook being timed
         self.by_input: dict[tuple[str, str], list[dict]] = {}
         for e in graph._data_links():  # index once: looking wires up per node was quadratic in big graphs
             self.by_input.setdefault((e["to"], e["in"]), []).append(e)
@@ -1358,7 +1501,14 @@ class _Run:
                 for e in self.incoming(node_id, s.name):
                     self.key(e["from"])
         else:
-            out = self.cook_one(node_id, self.value)
+            start, outer = time.perf_counter(), self._inner
+            self._inner = 0.0
+            try:
+                out = self.cook_one(node_id, self.value)
+            finally:  # its own time: the upstream cooks it pulled in are taken off
+                took = time.perf_counter() - start
+                self.secs[node_id] = max(0.0, took - self._inner)
+                self._inner = outer + took
             self.res.cooked.append(node_id)
         self.values[node_id] = out
         return out

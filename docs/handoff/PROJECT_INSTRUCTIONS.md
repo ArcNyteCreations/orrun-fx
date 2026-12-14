@@ -28,7 +28,7 @@ Key rules:
   /code-review once before pushing.
 - GPU jobs use the owner's RunPod credit: ask before any large cloud job; pod-heavy gates only by hand.
 - Never put secrets in chat, commits, issues or logs; the repo is public.
-- Paused: sound, Preferences window, neural cloth, painter, InsideOut. Don't start the Open4DGS importer or
-  unified-field U0 without the owner's go.
+- Paused: sound, Preferences window, neural cloth, painter, InsideOut. Don't start the Open4DGS importer
+  without the owner's go. Unified-field U1 is approved (Dec 14); U2 and later need their own go.
 - Before handing back, append one line per merged PR and any new decision to docs/handoff/CHANGES.md.
 ```

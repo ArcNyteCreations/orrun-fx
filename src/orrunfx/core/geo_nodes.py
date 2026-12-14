@@ -59,7 +59,8 @@ _PLANE = {"XY": (0, 1, 2), "XZ": (0, 2, 1), "YZ": (1, 2, 0)}
                                    help="Points along the second axis"),
               "center": ParamSpec("Center", **_V, help="Middle of the grid"),
               "plane": ParamSpec("Plane", choices=tuple(_PLANE), help="XY is the ground (Z is up)")},
-      defaults={"size": (2.0, 2.0, 0.0), "rows": 10, "columns": 10, "center": (0.0, 0.0, 0.0), "plane": "XY"})
+      defaults={"size": (2.0, 2.0, 0.0), "rows": 10, "columns": 10, "center": (0.0, 0.0, 0.0), "plane": "XY"},
+      summary="{rows} × {columns} points, {size} in the {plane} plane")
 def _grid(ctx, inputs, p):
     """A flat grid of quads. Points get N (normal) and uv attributes."""
     r, c = _int(p["rows"]), _int(p["columns"])
@@ -86,7 +87,8 @@ def _grid(ctx, inputs, p):
 @node("box_mesh", "Box", "geometry", "geometry", outputs=[GEO_OUT],
       params={"size": ParamSpec("Size", "m", 0.001, 10_000.0, 0.01, 10.0, 0.01, vector=True, help="Full width, depth, height"),
               "center": ParamSpec("Center", **_V, help="Middle of the box")},
-      defaults={"size": (1.0, 1.0, 1.0), "center": (0.0, 0.0, 0.0)})  # fmt: skip
+      defaults={"size": (1.0, 1.0, 1.0), "center": (0.0, 0.0, 0.0)},
+      summary="A {size} box")  # fmt: skip
 def _box_mesh(ctx, inputs, p):
     """A box made of six quads (8 shared points)."""
     s, c = np.asarray(p["size"]) / 2.0, np.asarray(p["center"])
@@ -100,7 +102,8 @@ def _box_mesh(ctx, inputs, p):
               "rows": ParamSpec("Rings", "", 3, 1000, 3, 64, 1, 0, integer=True, help="Rings from pole to pole"),
               "columns": ParamSpec("Segments", "", 3, 2000, 3, 128, 1, 0, integer=True, help="Segments around"),
               "center": ParamSpec("Center", **_V)},
-      defaults={"radius": 0.5, "rows": 12, "columns": 24, "center": (0.0, 0.0, 0.5)})  # fmt: skip
+      defaults={"radius": 0.5, "rows": 12, "columns": 24, "center": (0.0, 0.0, 0.5)},
+      summary="A ball of radius {radius}, {rows} × {columns} faces")  # fmt: skip
 def _sphere_mesh(ctx, inputs, p):
     """A UV sphere: quads, with triangles at the poles. Points get N."""
     rings, segs, rad = _int(p["rows"]), _int(p["columns"]), p["radius"]
@@ -130,7 +133,8 @@ def _sphere_mesh(ctx, inputs, p):
               "direction": ParamSpec("Direction", **_V, help="Which way the line runs (any length)"),
               "length": ParamSpec("Length", "m", 0.0, 10_000.0, 0.0, 10.0, 0.01),
               "points": ParamSpec("Points", "", 2, 1_000_000, 2, 100, 1, 0, integer=True)},
-      defaults={"origin": (0.0, 0.0, 0.0), "direction": (0.0, 0.0, 1.0), "length": 1.0, "points": 10})  # fmt: skip
+      defaults={"origin": (0.0, 0.0, 0.0), "direction": (0.0, 0.0, 1.0), "length": 1.0, "points": 10},
+      summary="{points} points along {length}")  # fmt: skip
 def _line(ctx, inputs, p):
     """Points along a straight line, joined by one open polyline."""
     d = np.asarray(p["direction"], dtype=float)
@@ -144,7 +148,8 @@ def _line(ctx, inputs, p):
 
 
 @node("objects_to_points", "Objects to Points", "geometry", "geometry", inputs=[Socket("objects", "objects")],
-      outputs=[GEO_OUT])
+      outputs=[GEO_OUT],
+      summary="One point for each object")
 def _objects_to_points(ctx, inputs, p):
     """One point per rigid box or fluid on the wire, with its settings as attributes (name, kind, density, v,
     scale = half size), so attribute and group nodes can read and change them. Copy to Points turns them back
@@ -192,7 +197,8 @@ _ATYPES = ("float", "int", "vector", "string")
               "text": ParamSpec("Text", text=True, max_len=256, help="The value of a string attribute"),
               "group": _GROUP},
       defaults={"element": "point", "name": "pscale", "type": "float", "value": (1.0, 0.0, 0.0), "text": "",
-                "group": ""})  # fmt: skip
+                "group": ""},
+      summary="Adds the {element} attribute {name} ({type})[ to group {group}]")  # fmt: skip
 def _attribute_create(ctx, inputs, p):
     """Add an attribute (or overwrite one) with the same value on every element of a group."""
     g = _need(inputs, ctx).copy()
@@ -219,7 +225,8 @@ def _attribute_create(ctx, inputs, p):
               "max": ParamSpec("Max", "", -1e9, 1e9, -10.0, 10.0, 0.01, 4, vector=True),
               "seed": _SEED, "group": _GROUP},
       defaults={"element": "point", "name": "pscale", "type": "float", "min": (0.5, 0.0, 0.0),
-                "max": (1.5, 0.0, 0.0), "seed": 0, "group": ""})  # fmt: skip
+                "max": (1.5, 0.0, 0.0), "seed": 0, "group": ""},
+      summary="Random {name} on each {element}, seed {seed}")  # fmt: skip
 def _attribute_randomize(ctx, inputs, p):
     """Random values between Min and Max. Each element draws from its number and the seed, so the same
     element gets the same value however many others there are."""
@@ -266,7 +273,8 @@ def _hash_rows(idx: np.ndarray, seed: int, size: int) -> np.ndarray:
 @node("attribute_delete", "Attribute Delete", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"element": _ELEM_ALL,
               "names": ParamSpec("Names", text=True, max_len=512, help="Space-separated names; * matches any text")},
-      defaults={"element": "point", "names": ""})
+      defaults={"element": "point", "names": ""},
+      summary="Deletes {element} attributes[ {names}]")
 def _attribute_delete(ctx, inputs, p):
     """Remove attributes by name (P always stays)."""
     import fnmatch
@@ -288,7 +296,8 @@ _PROMOTE_METHODS = ("average", "min", "max", "sum", "first")
               "to": ParamSpec("To", choices=("point", "prim", "detail")),
               "method": ParamSpec("Method", choices=_PROMOTE_METHODS, help="How many values become one"),
               "keep": ParamSpec("Keep original", toggle=True, help="Keep the attribute on its old element too")},
-      defaults={"name": "density", "from": "point", "to": "detail", "method": "average", "keep": False})  # fmt: skip
+      defaults={"name": "density", "from": "point", "to": "detail", "method": "average", "keep": False},
+      summary="Moves {name} from {from} to {to} ({method})")  # fmt: skip
 def _attribute_promote(ctx, inputs, p):
     """Move an attribute to another element: points to their primitives, primitives to their points, either
     to detail (one value) or detail to every element."""
@@ -438,7 +447,8 @@ _COMPARE = (">", ">=", "<", "<=", "==", "!=")
               "combine": ParamSpec("With existing", choices=_COMBINE, help="When the group already exists")},
       defaults={"element": "point", "name": "group1", "mode": "bounding box", "lo": (-0.5, -0.5, -0.5),
                 "hi": (0.5, 0.5, 0.5), "numbers": "0-9", "fraction": 0.5, "seed": 0, "attribute": "pscale",
-                "compare": ">", "value": 1.0, "combine": "replace"})  # fmt: skip
+                "compare": ">", "value": 1.0, "combine": "replace"},
+      summary="Puts {element}s into group {name} by {mode}")  # fmt: skip
 def _group_create(ctx, inputs, p):
     """Make a named group of points, vertices or prims that later nodes can work on."""
     g = _need(inputs, ctx).copy()
@@ -521,7 +531,8 @@ def prim_centres(g: Geometry) -> np.ndarray:
 @node("blast", "Blast", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"element": _ELEM, "group": _GROUP,
               "keep": ParamSpec("Keep instead", toggle=True, help="Keep the group and delete everything else")},
-      defaults={"element": "point", "group": "", "keep": False})
+      defaults={"element": "point", "group": "", "keep": False},
+      summary="Deletes the {element}s[ in group {group}][, keeping only them instead{?keep}]")
 def _blast(ctx, inputs, p):
     """Delete the elements in a group (or everything else). Deleting points also deletes faces that use them."""
     g = _need(inputs, ctx)
@@ -537,7 +548,8 @@ def _blast(ctx, inputs, p):
               "pivot": ParamSpec("Pivot", **_V, help="Rotate and scale about this point"),
               "group": _GROUP},
       defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0),
-                "pivot": (0.0, 0.0, 0.0), "group": ""})  # fmt: skip
+                "pivot": (0.0, 0.0, 0.0), "group": ""},
+      summary="Moves by {translate:pos}, turns {rotate:pos}, scales {scale}")  # fmt: skip
 def _transform_geometry(ctx, inputs, p):
     """Move, rotate and scale points (all, or a point group). N and v turn with them."""
     g = _need(inputs, ctx).copy()
@@ -569,7 +581,8 @@ def _rotation(deg) -> np.ndarray:
 
 
 @node("merge_geometry", "Merge Geometry", "attribute", "attribute", inputs=[Socket("geometry", "geometry", multi=True)],
-      outputs=[GEO_OUT])
+      outputs=[GEO_OUT],
+      summary="Joins every geometry wire into one")
 def _merge_geometry(ctx, inputs, p):
     """Join any number of geometry streams. Attributes missing on some inputs are filled with zeros."""
     try:
@@ -582,7 +595,8 @@ def _merge_geometry(ctx, inputs, p):
       params={"count": ParamSpec("Count", "", 0, MAX_SCATTER, 0, 10_000, 1, 0, integer=True, help="Points to make"),
               "seed": _SEED, "group": ParamSpec("Prim group", text=True, max_len=512,
                                                 help="Only scatter on these faces; empty for all")},
-      defaults={"count": 100, "seed": 0, "group": ""})
+      defaults={"count": 100, "seed": 0, "group": ""},
+      summary="{count} points scattered over the surface[, only on group {group}]")
 def _scatter(ctx, inputs, p):
     """Random points on the faces, evenly spread by area. Each point records the face it came from
     (sourceprim) and the face's normal (N)."""
@@ -686,7 +700,8 @@ def _scatter_v2(ctx, inputs, p):
               "density": P.SPECS["rigid_box"]["density"],
               "sound_material": P.SPECS["rigid_box"]["sound_material"],
               "group": ParamSpec("Point group", text=True, max_len=512, help="Only these points; empty for all")},
-      defaults={"half_extents": (0.05, 0.05, 0.05), "density": 800.0, "sound_material": "auto", "group": ""})
+      defaults={"half_extents": (0.05, 0.05, 0.05), "density": 800.0, "sound_material": "auto", "group": ""},
+      summary="A {half_extents*2} block on each point[ of group {group}]")
 def _copy_to_points(ctx, inputs, p):
     """A rigid box on every point, ready for a Rigid Solver. Point attributes override the node: pscale
     (uniform size) and scale (x, y, z) multiply the size; density, v (velocity), name and sound_material are

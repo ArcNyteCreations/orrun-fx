@@ -2,7 +2,6 @@
 """U3: the full menu bar (Add, Object, Select, View, Simulate, Render), the floating shelf, the live cook badge."""
 
 import os
-import time
 
 import pytest
 
@@ -12,6 +11,7 @@ from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QDropEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMenu  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import shelf as SH  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 
@@ -22,11 +22,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

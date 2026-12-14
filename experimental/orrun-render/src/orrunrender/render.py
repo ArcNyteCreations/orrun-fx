@@ -37,6 +37,9 @@ from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
 from .principled import PMat, closures_eval, closures_sample, closures_setup, safe_div4
+from .field_gpu import SEAM as FIELD_SEAM
+from .field_gpu import (FieldShade, FieldTree, FieldUpload, colour_texels, texel_linear, field_shade, field_trace, shade_colour,
+                        shade_occlusion, shade_roughmetal, valid_shading_normal)
 from .principled import c4 as rgb4
 from .hair import capsule_hit, capsule_inside, capsule_normal, hair_eval, hair_frame, hair_sample
 from .scene import CUTOFF_SIGMA, Scene
@@ -50,9 +53,12 @@ PI = math.pi
 @wp.struct
 class Hit:
     t: float
-    kind: int  # 0 miss, 1 triangle, 2 Gaussian
+    kind: int  # 0 miss, 1 triangle, 2 Gaussian, 3 field (prim = the field instance)
     prim: int
     normal: wp.vec3  # unit geometric normal (not yet flipped toward the ray)
+    fb: int  # field hits (FR2): brick row, in-brick cells and local normal, where the tiles are read
+    fp: wp.vec3
+    fn: wp.vec3
 
 
 @wp.struct
@@ -64,7 +70,8 @@ class SplatTree:
     tlas: wp.uint64
     blas: wp.array(dtype=wp.uint64)  # per chunk: its BVH id
     base: wp.array(dtype=int)  # per chunk: its first row
-    n: int  # chunks; with one, the top level is skipped
+    n: int  # chunks
+    fld: FieldTree  # FR1: the unified-field instances ride along, so every trace and shadow ray sees them
 
 
 @wp.func
@@ -119,6 +126,40 @@ def inside_fibre(x: wp.vec3, skip_g: int, g_pos: wp.array(dtype=wp.vec3), g_rt: 
     rt = g_rt[skip_g]
     s = g_inv_s[skip_g]
     return capsule_inside(x, g_pos[skip_g], wp.vec3(rt[0, 0], rt[0, 1], rt[0, 2]), s[0], s[1])
+
+
+vec8f = wp.types.vector(length=8, dtype=float)
+vec8i = wp.types.vector(length=8, dtype=int)
+
+
+@wp.struct
+class ChunkBatch:
+    c: vec8i  # chunk ids, ascending
+    n: int
+
+
+@wp.func
+def chunks_after(gbvh: SplatTree, o: wp.vec3, d: wp.vec3, lim: float, done: int) -> ChunkBatch:
+    """The (up to) 8 smallest chunk ids above ``done`` whose box the ray meets before ``lim``. The callers walk
+    the chunks in such batches instead of querying a chunk's BVH inside the top-level query: a BVH query nested
+    in another one crashed on CUDA (illegal address, Warp 1.20) though it ran on CPU."""
+    b = ChunkBatch()
+    b.c = vec8i(2147483647)
+    b.n = 0
+    cq = wp.bvh_query_ray(gbvh.tlas, o, d)
+    c = int(0)
+    while wp.bvh_query_next(cq, c, lim):
+        if c > done and c < b.c[7]:
+            k = int(7)  # insert, keeping c ascending, the largest falls off
+            for _s in range(7):
+                if k > 0:
+                    if b.c[k - 1] > c:
+                        b.c[k] = b.c[k - 1]
+                        k -= 1
+            b.c[k] = c
+            if b.n < 8:
+                b.n += 1
+    return b
 
 
 @wp.func
@@ -179,18 +220,30 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
     t_min = RAY_EPS
     if leaving == 1:
         t_min = 0.0
-    if gbvh.n == 1:  # one chunk: no top level
-        h = trace_chunk(h, gbvh.blas[0], gbvh.base[0], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
-    else:
-        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-        c = int(0)
-        while wp.bvh_query_next(cq, c, h.t * TIE_SLACK):
-            h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
+    fh = field_trace(gbvh.fld, o, d, t_min, h.t)
+    if fh.inst >= 0:
+        h.t = fh.t
+        h.kind = 3
+        h.prim = fh.inst
+        h.normal = fh.normal
+        h.fb = fh.b
+        h.fp = fh.p
+        h.fn = fh.nl
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, h.t * TIE_SLACK, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                h = trace_chunk(h, gbvh.blas[c], gbvh.base[c], o, d, skip_g, seed, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax, leaving, t_min)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return h
 
 
-vec8f = wp.types.vector(length=8, dtype=float)
-vec8i = wp.types.vector(length=8, dtype=int)
 
 
 @wp.struct
@@ -252,13 +305,19 @@ def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g
     q = wp.mesh_query_ray(mesh, o, d, tmax)
     if q.result:
         tmax = q.t
-    if gbvh.n == 1:  # one chunk: no top level
-        pk = peel_splats_chunk(pk, gbvh.blas[0], gbvh.base[0], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
-    else:
-        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-        c = int(0)
-        while wp.bvh_query_next(cq, c, tmax):
-            pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
+    tmax = field_trace(gbvh.fld, o, d, RAY_EPS, tmax).t
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, tmax, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                pk = peel_splats_chunk(pk, gbvh.blas[c], gbvh.base[c], o, d, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel, tmax)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return pk
 
 
@@ -289,15 +348,30 @@ def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist
     q = wp.mesh_query_ray(mesh, o, d, dist)
     if q.result:
         return 0.0
+    if field_trace(gbvh.fld, o, d, RAY_EPS, dist).inst >= 0:
+        return 0.0
     tr = float(1.0)
-    if gbvh.n == 1:  # one chunk: no top level
-        tr = transmittance_chunk(tr, gbvh.blas[0], gbvh.base[0], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
-    else:
-        cq = wp.bvh_query_ray(gbvh.tlas, o, d)
-        c = int(0)
-        while wp.bvh_query_next(cq, c, dist):
-            tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+    done = int(-1)
+    more = int(1)
+    while more == 1:
+        cb = chunks_after(gbvh, o, d, dist, done)
+        for k in range(cb.n):  # a dynamic loop: range(8) would unroll the chunk walk 8 times
+            if k < 8:
+                c = cb.c[k]
+                tr = transmittance_chunk(tr, gbvh.blas[c], gbvh.base[c], o, d, dist, skip_g, g_pos, g_rt, g_inv_s, g_op, g_surfel)
+        more = 0
+        if cb.n == 8:
+            more = 1
+            done = cb.c[7]
     return tr
+
+
+@wp.func
+def hit_mat(h: Hit, tri_mat: wp.array(dtype=int), fld: FieldTree) -> int:
+    """The scene material of a triangle (kind 1) or field (kind 3) hit."""
+    if h.kind == 3:
+        return fld.inst_mat[h.prim]
+    return tri_mat[h.prim]
 
 
 @wp.func
@@ -1419,8 +1493,10 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                     break
                 x = o + h.t * d
                 albedo = wp.vec3(0.0)
-                if h.kind == 1:
-                    m = tri_mat[h.prim]
+                fs = FieldShade()
+                fs.ok = 0
+                if h.kind != 2:
+                    m = hit_mat(h, tri_mat, gbvh.fld)
                     le = mat_emit[m]
                     if wp.length_sq(le) > 0.0:
                         c = wp.cw_mul(beta, le)
@@ -1432,6 +1508,9 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         if wp.static(PASSES):
                             deposit(c, bounce, PASS_EMIT, mat_lg[m], pw_d, pw_g, pix, npix, passes, lg)
                     albedo = mat_albedo[m]
+                    if h.kind == 3:  # FR2: the field's tiles
+                        fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal)
+                        albedo = shade_colour(gbvh.fld, fs, albedo)
                 else:
                     albedo = g_albedo[h.prim]
                 if bounce == max_bounces + 1:
@@ -1441,6 +1520,12 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                     n = gaussian_normal(x, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], d)
                 if wp.dot(n, d) > 0.0:
                     n = -n
+                ng = n  # the geometric normal toward the ray: new rays start on its side
+                if fs.ok == 1:  # FR2 normal tiles: shade with the perturbed normal, kept valid against ng
+                    ns = fs.n
+                    if wp.dot(h.normal, d) > 0.0:
+                        ns = -ns
+                    n = valid_shading_normal(ng, -d, ns)
                 if wp.static(CACHE):
                     if gb_done == 0:
                         if gb_pos == 1:
@@ -1455,7 +1540,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         gb.alb[pix] = gb_a + ga * tpk
                         gb_done = 1
                 cur_skip = int(-1)
-                origin = x + n * RAY_EPS
+                origin = x + ng * RAY_EPS
                 if h.kind == 2:
                     cur_skip = h.prim
                     origin = x
@@ -1466,8 +1551,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         dif = albedo
                         if wp.static(MAT):
                             cpid = int(-1)
-                            if h.kind == 1:
-                                cpid = mat_pidx[tri_mat[h.prim]]
+                            if h.kind != 2:
+                                cpid = mat_pidx[hit_mat(h, tri_mat, gbvh.fld)]
                             elif g_mat[h.prim] >= 0:
                                 cpid = mat_pidx[g_mat[h.prim]]
                             if cpid >= 0:
@@ -1530,9 +1615,9 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 if wp.static(MAT):
                     pid = int(-1)
                     sssw = float(0.0)
-                    if h.kind == 1:
-                        pid = mat_pidx[tri_mat[h.prim]]
-                        sssw = mat_sss[tri_mat[h.prim]]
+                    if h.kind != 2:
+                        pid = mat_pidx[hit_mat(h, tri_mat, gbvh.fld)]
+                        sssw = mat_sss[hit_mat(h, tri_mat, gbvh.fld)]
                     else:
                         gm = g_mat[h.prim]
                         if gm >= 0 and g_surfel[h.prim] != 3:
@@ -1540,8 +1625,12 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             sssw = g_sss[h.prim]
                     if pid >= 0:
                         pm = pmats[pid]
+                        if fs.ok == 1:
+                            rmv = shade_roughmetal(gbvh.fld, fs, pm.roughness, pm.metallic)
+                            pm.roughness = rmv[0]
+                            pm.metallic = rmv[1]
                         back = int(0)
-                        if h.kind == 1:
+                        if h.kind != 2:
                             if wp.dot(h.normal, d) > 0.0:
                                 back = 1
                         cl = closures_setup(pm, rgb4(albedo), rgb4(p_spec[pid]), rgb4(p_coat[pid]), rgb4(p_sheen[pid]), sssw,
@@ -1551,9 +1640,9 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             n_pick = wp.vec3(0.0)
                         if n_lights > 0 or lamps.sun_on != 0:
                             n_side = wp.vec3(0.0)
-                            if h.kind == 1:
-                                n_side = n
-                            ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - n * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
+                            if h.kind != 2:
+                                n_side = ng  # the shadow ray's side: the geometric one (normal tiles bend n)
+                            ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - ng * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
                                                  tri_area, tri_light_pmf, tri_mat, lamps)
                             if ls.pdf > 0.0:
                                 ev = closures_eval(cl, ls.wi)
@@ -1574,6 +1663,11 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         bs = closures_sample(cl, ub)
                         if bs.ok == 0:
                             break
+                        if fs.ok == 1:
+                            if bs.refract == 0 and bs.sss == 0 and wp.dot(bs.wo, ng) <= 0.0:
+                                break  # a lobe around a tile-bent normal went under the surface: that share is lost
+                            if gbvh.fld.ao == 1:  # occlusion tiles: less indirect light (glTF)
+                                beta = beta * shade_occlusion(gbvh.fld, fs)
                         beta = wp.cw_mul(beta, wp.vec3(bs.w[0], bs.w[1], bs.w[2]))
                         if bounce == 0:
                             pw_d = v3(bs.pd)
@@ -1588,8 +1682,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                     break
                                 beta = beta / p
                             o = origin
-                            if bs.refract == 1 and h.kind == 1:
-                                o = x - n * RAY_EPS
+                            if bs.refract == 1 and h.kind != 2:
+                                o = x - ng * RAY_EPS
                             d = bs.wo
                             skip = cur_skip
                             n_prev = n_pick
@@ -1601,8 +1695,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 rough = float(1.0)
                 ska = wp.vec4(0.0)
                 skb = wp.vec3(0.0)
-                if h.kind == 1:
-                    mi = tri_mat[h.prim]
+                if h.kind != 2:
+                    mi = hit_mat(h, tri_mat, gbvh.fld)
                     sss_w = mat_sss[mi]
                     rad = mat_sss_r[mi]
                     ior = mat_sss_ior[mi]
@@ -1643,7 +1737,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                             if wp.length_sq(wo) == 0.0:
                                 break
-                            p_in = x - n * RAY_EPS
+                            p_in = x - ng * RAY_EPS
                             skip_in = int(-1)
                             if h.kind == 2:
                                 p_in = x
@@ -1670,6 +1764,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             beta = wp.vec3(wk.beta[0] * t_out[0], wk.beta[1] * t_out[1], wk.beta[2] * t_out[2])
                             x = wk.x
                             n = wk.n
+                            ng = n
                             albedo = wp.vec3(1.0)
                             walked = 1
                             origin = x + n * RAY_EPS
@@ -1757,8 +1852,12 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                 deposit(c, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pw_d, pw_g, pix, npix, passes, lg)
                 # cosine-sampled diffuse bounce (f cos / pdf = albedo)
                 nd = onb_cosine(n, ub[0], ub[1])
+                if wp.dot(nd, ng) <= 0.0:  # a normal tile bent the lobe under the surface: that share is lost
+                    break
                 pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
                 beta = wp.cw_mul(beta, albedo)
+                if fs.ok == 1 and gbvh.fld.ao == 1:
+                    beta = beta * shade_occlusion(gbvh.fld, fs)
                 if bounce >= 3:
                     p = wp.min(wp.max(beta[0], wp.max(beta[1], beta[2])), 0.95)
                     if wp.randf(rng) >= p:
@@ -1807,6 +1906,29 @@ def sigmoid_poly(c: wp.vec3, lam: float) -> float:
 @wp.func
 def refl4(c: wp.vec3, lam: wp.vec4) -> wp.vec4:
     return wp.vec4(sigmoid_poly(c, lam[0]), sigmoid_poly(c, lam[1]), sigmoid_poly(c, lam[2]), sigmoid_poly(c, lam[3]))
+
+
+@wp.func
+def field_refl4(fld: FieldTree, fs: FieldShade, lam: wp.vec4) -> wp.vec4:
+    """FR2: a field hit's reflectance at four wavelengths: the spectra of the colour texels it reads, blended with
+    the bilinear (and facing) weights, so the blend is a real spectrum whose colour is the RGB read's."""
+    tx = colour_texels(fld, fs)
+    out = wp.vec4(0.0)
+    lin = wp.vec3(0.0)
+    for k in range(4):
+        if tx.w0[k] > 0.0:
+            out += refl4(fld.tex_coef[tx.i0[k]], lam) * tx.w0[k]
+            lin += texel_linear(fld, tx.i0[k]) * tx.w0[k]
+        if tx.w1[k] > 0.0:
+            out += refl4(fld.tex_coef[tx.i1[k]], lam) * tx.w1[k]
+            lin += texel_linear(fld, tx.i1[k]) * tx.w1[k]
+    # The tiles are fitted for a bilinear read in sRGB, which the RGB path does; blending the texels' spectra is
+    # a read in linear light (3.7 dB worse on the FR2 bench). Add the difference as three smooth basis spectra
+    # (the uplifted primaries), so the spectrum's colour is the RGB read's.
+    dc = fld.sp_minv * (shade_colour(fld, fs, wp.vec3(0.0)) - lin)
+    out += refl4(fld.sp_basis[0], lam) * dc[0] + refl4(fld.sp_basis[1], lam) * dc[1] + refl4(fld.sp_basis[2], lam) * dc[2]
+    return wp.vec4(wp.clamp(out[0], 0.0, 1.0), wp.clamp(out[1], 0.0, 1.0), wp.clamp(out[2], 0.0, 1.0),
+                   wp.clamp(out[3], 0.0, 1.0))
 
 
 @wp.func
@@ -1992,8 +2114,10 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                     break
                 x = o + h.t * d
                 albedo = wp.vec4(0.0)
-                if h.kind == 1:
-                    m = tri_mat[h.prim]
+                fs = FieldShade()
+                fs.ok = 0
+                if h.kind != 2:
+                    m = hit_mat(h, tri_mat, gbvh.fld)
                     if mat_ekind[m] != 0:
                         le = emit4(mat_ekind[m], mat_ec[m], mat_ek[m], mat_et[m], lam, d65)
                         c4 = wp.cw_mul(beta, le)
@@ -2005,6 +2129,10 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                         if wp.static(PASSES):
                             deposit4(c4, lam, cmf, bounce, PASS_EMIT, mat_lg[m], pw_d, pw_g, pix, npix, passes, lg)
                     albedo = refl4(mat_refl[m], lam)
+                    if h.kind == 3:  # FR2: the field's tiles, a spectrum per texel blended like the RGB read
+                        fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal)
+                        if fs.ok == 1 and gbvh.fld.inst_r[h.prim][0] > 0:
+                            albedo = field_refl4(gbvh.fld, fs, lam)
                 else:
                     albedo = refl4(g_refl[h.prim], lam)
                 if bounce == max_bounces + 1:
@@ -2014,8 +2142,14 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                     n = gaussian_normal(x, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], d)
                 if wp.dot(n, d) > 0.0:
                     n = -n
+                ng = n  # the geometric normal toward the ray: new rays start on its side
+                if fs.ok == 1:  # FR2 normal tiles: shade with the perturbed normal, kept valid against ng
+                    ns = fs.n
+                    if wp.dot(h.normal, d) > 0.0:
+                        ns = -ns
+                    n = valid_shading_normal(ng, -d, ns)
                 cur_skip = int(-1)
-                origin = x + n * RAY_EPS
+                origin = x + ng * RAY_EPS
                 if h.kind == 2:
                     cur_skip = h.prim
                     origin = x
@@ -2067,9 +2201,9 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                 if wp.static(MAT):
                     pid = int(-1)
                     sssw = float(0.0)
-                    if h.kind == 1:
-                        pid = mat_pidx[tri_mat[h.prim]]
-                        sssw = mat_sss[tri_mat[h.prim]]
+                    if h.kind != 2:
+                        pid = mat_pidx[hit_mat(h, tri_mat, gbvh.fld)]
+                        sssw = mat_sss[hit_mat(h, tri_mat, gbvh.fld)]
                     else:
                         gm = g_mat[h.prim]
                         if gm >= 0 and g_surfel[h.prim] != 3:
@@ -2077,8 +2211,12 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             sssw = g_sss[h.prim]
                     if pid >= 0:
                         pm = pmats[pid]
+                        if fs.ok == 1:
+                            rmv = shade_roughmetal(gbvh.fld, fs, pm.roughness, pm.metallic)
+                            pm.roughness = rmv[0]
+                            pm.metallic = rmv[1]
                         back = int(0)
-                        if h.kind == 1:
+                        if h.kind != 2:
                             if wp.dot(h.normal, d) > 0.0:
                                 back = 1
                         cl = closures_setup(pm, albedo, refl4(p_spec[pid], lam), refl4(p_coat[pid], lam), refl4(p_sheen[pid], lam), sssw,
@@ -2088,9 +2226,9 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             n_pick = wp.vec3(0.0)
                         if n_lights > 0 or lamps.sun_on != 0:
                             n_side = wp.vec3(0.0)
-                            if h.kind == 1:
-                                n_side = n
-                            ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - n * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
+                            if h.kind != 2:
+                                n_side = ng  # the shadow ray's side: the geometric one (normal tiles bend n)
+                            ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - ng * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
                                                  tri_area, tri_light_pmf, tri_mat, lamps)
                             if ls.pdf > 0.0:
                                 ev = closures_eval(cl, ls.wi)
@@ -2111,6 +2249,11 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                         bs = closures_sample(cl, ub)
                         if bs.ok == 0:
                             break
+                        if fs.ok == 1:
+                            if bs.refract == 0 and bs.sss == 0 and wp.dot(bs.wo, ng) <= 0.0:
+                                break  # a lobe around a tile-bent normal went under the surface: that share is lost
+                            if gbvh.fld.ao == 1:  # occlusion tiles: less indirect light (glTF)
+                                beta = beta * shade_occlusion(gbvh.fld, fs)
                         beta = wp.cw_mul(beta, bs.w)
                         if bounce == 0:
                             pw_d = bs.pd
@@ -2125,8 +2268,8 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                                     break
                                 beta = beta / p
                             o = origin
-                            if bs.refract == 1 and h.kind == 1:
-                                o = x - n * RAY_EPS
+                            if bs.refract == 1 and h.kind != 2:
+                                o = x - ng * RAY_EPS
                             d = bs.wo
                             skip = cur_skip
                             n_prev = n_pick
@@ -2139,8 +2282,8 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                 rough = float(1.0)
                 ska = wp.vec4(0.0)
                 skb = wp.vec3(0.0)
-                if h.kind == 1:
-                    mi = tri_mat[h.prim]
+                if h.kind != 2:
+                    mi = hit_mat(h, tri_mat, gbvh.fld)
                     sss_w = mat_sss[mi]
                     rc = mat_sss_rc[mi]
                     rk = mat_sss_rk[mi]
@@ -2164,7 +2307,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             wo = sss_entry(n, -d, ior, rough, wp.randf(rng), wp.randf(rng))
                             if wp.length_sq(wo) == 0.0:
                                 break
-                            p_in = x - n * RAY_EPS
+                            p_in = x - ng * RAY_EPS
                             skip_in = int(-1)
                             if h.kind == 2:
                                 p_in = x
@@ -2192,6 +2335,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             beta = wp.cw_mul(wk.beta, exp4(-epi4 / wp.max(wp.abs(wp.dot(wk.d, wk.n)), 0.2)))
                             x = wk.x
                             n = wk.n
+                            ng = n
                             albedo = wp.vec4(1.0)
                             origin = x + n * RAY_EPS
                             cur_skip = int(-1)
@@ -2213,8 +2357,12 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             if wp.static(PASSES):
                                 deposit4(c4, lam, cmf, bounce + 1, PASS_EMIT, lamp_lg(ls.m, mat_lg, lamps), pw_d, pw_g, pix, npix, passes, lg)
                 nd = onb_cosine(n, ub[0], ub[1])
+                if wp.dot(nd, ng) <= 0.0:  # a normal tile bent the lobe under the surface: that share is lost
+                    break
                 pdf_bsdf = wp.max(wp.dot(n, nd), 1.0e-8) / PI
                 beta = wp.cw_mul(beta, albedo)
+                if fs.ok == 1 and gbvh.fld.ao == 1:
+                    beta = beta * shade_occlusion(gbvh.fld, fs)
                 if bounce >= 3:
                     p = wp.min(wp.max(wp.max(beta[0], beta[1]), wp.max(beta[2], beta[3])), 0.95)
                     if wp.randf(rng) >= p:
@@ -2251,22 +2399,35 @@ def _blend_kernel(a: wp.array(dtype=wp.vec3), b: wp.array(dtype=wp.vec3), wa: fl
 @wp.func
 def surface_diffuse(kind: int, prim: int, tri_mat: wp.array(dtype=int), mat_albedo: wp.array(dtype=wp.vec3),
                     g_albedo: wp.array(dtype=wp.vec3), mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int),
-                    pmats: wp.array(dtype=PMat)) -> wp.vec3:
+                    pmats: wp.array(dtype=PMat), fld: FieldTree, h: Hit) -> wp.vec3:
     """The diffuse colour the cache update shades a hit with (Principled: base x (1 - metallic) x
-    (1 - transmission)); mirrors and glass give their light through the camera path instead."""
+    (1 - transmission)); mirrors and glass give their light through the camera path instead. Field hits read
+    their tiles (FR2)."""
     alb = wp.vec3(0.0)
     pid = int(-1)
-    if kind == 1:
-        m = tri_mat[prim]
+    fs = FieldShade()
+    fs.ok = 0
+    if kind == 1 or kind == 3:
+        m = int(0)
+        if kind == 3:
+            m = fld.inst_mat[prim]
+        else:
+            m = tri_mat[prim]
         alb = mat_albedo[m]
         pid = mat_pidx[m]
+        if kind == 3:
+            fs = field_shade(fld, prim, h.fb, h.fp, h.fn, h.normal)
+            alb = shade_colour(fld, fs, alb)
     else:
         alb = g_albedo[prim]
         if g_mat[prim] >= 0:
             pid = mat_pidx[g_mat[prim]]
     if pid >= 0:
         pm = pmats[pid]
-        alb = alb * ((1.0 - pm.metallic) * (1.0 - pm.transmission))
+        metal = pm.metallic
+        if fs.ok == 1:
+            metal = shade_roughmetal(fld, fs, pm.roughness, pm.metallic)[1]
+        alb = alb * ((1.0 - metal) * (1.0 - pm.transmission))
     return alb
 
 
@@ -2443,9 +2604,11 @@ def cache_update_kernel(
                 break
             xh = po + h.t * dd
             ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel)
-            if ce < 0:
+            if ce < 0 and h.kind != 3:
                 break
-            dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats)
+            # FR1: the field has no cache entries yet (FR4 glues them to brick facings): its hits are traced
+            # on like a young entry's, so field-lit light still reaches the cached surfaces
+            dif = surface_diffuse(h.kind, h.prim, tri_mat, mat_albedo, g_albedo, mat_pidx, g_mat, pmats, gbvh.fld, h)
             # N9: a surfel hit just over a surfel (a neighbour overlapping it) is the gap between the
             # layers of one splat surface, which the neighbour's cached sides don't hold (its inner side is
             # the dark inside of the shape): trace on through the layers there too
@@ -2453,7 +2616,9 @@ def cache_update_kernel(
             if spread == 1 and h.kind == 2 and h.t < near:
                 if g_surfel[h.prim] == 1:
                     layer = 1
-            if (cache.cnt[ce] >= float(young_cnt) and layer == 0) or depth == YOUNG_DEPTH:
+            if ce < 0:
+                pass  # a field hit: light it below (NEE) and trace on; at the last depth the NEE ends it
+            elif (cache.cnt[ce] >= float(young_cnt) and layer == 0) or depth == YOUNG_DEPTH:
                 eir += wp.cw_mul(thr, wp.cw_mul(dif, cache.e[ce]))
                 break
             thr = wp.cw_mul(thr, dif)
@@ -2690,8 +2855,15 @@ class Renderer:
 
     def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
                  cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True,
-                 young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None):
+                 young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None,
+                 field_normals: str = "smooth", field_seam: float = FIELD_SEAM, field_ao: bool = False):
         wp.init()
+        if field_normals not in ("smooth", "cell"):
+            raise ValueError("field_normals is 'smooth' (central difference, the default) or 'cell' (faceted)")
+        for f in scene.fields:  # checked again here: materials can change after add_field
+            fm = scene.materials[f.material]
+            if fm.is_emissive or fm.subsurface > 0 or fm.skin is not None:
+                raise ValueError(f"field {f.name}: field surfaces can't be lights or subsurface yet (FR6)")
         self.view_weighted = int(view_weighted)  # N9: cache entries lit where the camera sees them (2: a point per ray)
         self.young_cnt = int(young_cnt)  # N9: cache updates trace on past younger entries (0 = off)
         self._src = scene  # the caller's scene: its camera is the one rendered, even when moved later
@@ -2833,6 +3005,11 @@ class Renderer:
                 self._add_chunk(row, k, rows["g_lo"][row:row + k], rows["g_hi"][row:row + k],
                                 int((surfel[row:row + k] == 3).sum()))
             row += k
+        # FR1: unified-field instances (their BVHs and bricks); the splat tree carries them to every trace
+        # FR2: tiles; field_seam 1 = hard facing pick (field_tiles.seam_weight), field_ao: occlusion tiles darken
+        # indirect light (glTF's meaning; off by default: the path tracer finds the occlusion of the shape itself)
+        self.fields = FieldUpload(scene.fields, dev, smooth=field_normals == "smooth", seam=field_seam, ao=field_ao,
+                                  spectral=spectral)
         self._build_tlas()
 
         cam = scene.camera
@@ -2967,6 +3144,7 @@ class Renderer:
         t.blas = wp.array(np.array(blas, dtype=np.uint64), dtype=wp.uint64, device=dev)
         t.base = wp.array(np.array(base, dtype=np.int32), dtype=int, device=dev)
         t.n = len(blas)
+        t.fld = self.fields.tree
         self.gtree = t
         self.n_hair = sum(c.hair for c in items)
 

@@ -86,6 +86,31 @@ map size stay in `gl_film.LOOK`.
 | Agent panel | Live log of MCP calls, with the agent's intent, the diff it made, and one-click undo |
 | Preset browser | Visual thumbnails of effect presets (later the spell library), drag into the scene |
 
+## Stage layout (Gamma, phase 2)
+
+The view is frameless: the shot runs edge to edge and two pieces of dark glass shaped like an L sit on it
+(`stage/window.py`, `GlassL` in `stage/components.py`). The **main L** sits top left: its arm is the toolbar
+(menus, scene and saved state, Add, Undo, Redo, Search, the drawer toggles) and its leg the verbs, written
+sideways bottom to top. Its **mirror** sits bottom right: the arm shows the view (camera, the selection, cook
+state, cache, a mini scrub ruler, frame, Play) and the leg the view modes (Solid, Lit, Debug), also sideways.
+The bottom arm starts a fifth of the way in, so the two Ls never close into a frame. The tool shelf is
+horizontal, in the view under the toolbar arm. Below 1400 px wide both legs and the tool shelf fold to icons;
+every icon keeps its word as its tooltip and accessible name and shows it on keyboard focus; on very narrow
+windows (200 % zoom on 1366 x 768) Undo, Redo and Search fold to icons too and the bottom arm sheds the camera
+and cache readouts first. Nothing of the frame or the shelf enters the middle third of the view at 1366 x 768.
+Tab runs the toolbar arm, the verb leg, the bottom arm, then the view modes. Stylesheet buttons latch and show
+focus the same way as Stage buttons (grey + amber square, amber ring inside white; `LatchMarks`).
+
+The view-mode leg shows only modes that work today: Solid (MatCap is one of its lighting options), Lit and Debug.
+Wire, X-ray, Heatmap, Color and Rendered are their own planned build phase (owner, 2026-12-14): Wire draws edges
+and points only; X-ray shows surfaces at about 35 % so inner parts show; Heatmap colours by one chosen quantity
+(speed, pressure, heat, stress, cook time) with a colour-blind-safe ramp and a scale in the bottom arm; Color gives
+each object (or solver) a flat, unlit colour. Rendered is the renderer track's own work (Orrun Render's real-time
+viewport path tracing, docs/handoff/TRACKS.md): this phase only adds its button and the hook, shown once the owner
+promotes the renderer into the app. Each joins the
+leg only when it works in the GL and the software viewport, with a golden image and a monkey-test action, and none
+uses signal cyan or latch amber.
+
 ## Design system
 
 The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`, checked by `tests/app/test_design_system.py`), so the UI cannot drift as it grows. `app/ui_lint.py` counts colours written into code, spacing off the grid, type sizes off the scale and menu items not in Title Case; `tests/app/test_ui_lint.py` lets those counts only go down from `tests/app/ui_lint_baseline.json` (run `python -m orrunfx.app.ui_lint` to see each finding). Shortcuts all live in `app/keymap.py`.
@@ -97,7 +122,7 @@ The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`,
 
 **Spacing.** A 4 px grid (2, 4, 8, 12, 16, 24, 32). Related controls sit 4 to 8 px apart, groups 12 to 16, and panels 6 apart with a visible border and gap, following the Gestalt principles of proximity and common region.
 
-**Type.** One UI typeface (Inter, then Segoe UI on Windows) and one monospace face for numbers, with four sizes: 11, 12, 13 and 15 px. Section labels use 11 px semibold caps with tracking. Numbers use the monospace face so values don't jitter while you scrub.
+**Type.** One UI typeface and one monospace face for numbers. Stage (the Gamma look) uses Rajdhani for labels, buttons and headings and JetBrains Mono for every number (components `font-rajdhani` and `font-jetbrains-mono`); Classic keeps Inter. Sizes come from the type scale 12, 13, 14, 15 and 17 px, and **12 px is the floor**: no text in the app is smaller. Section labels use 12 px semibold caps with tracking. Numbers use the monospace face so values don't jitter while you scrub.
 
 **Colour roles.**
 
@@ -111,7 +136,7 @@ The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`,
 
 **Contrast.** Every text colour on every surface meets WCAG 2.2 AA (4.5:1), and focus rings meet 3:1. A test fails the build if a token change breaks this. State is never shown by colour alone: icons, labels or shapes go with it, for colour-blind artists.
 
-**Interaction states.** Every control has default, hover, pressed, focused (accent ring), disabled and, where it applies, selected and error states. Targets are at least 24 px (WCAG 2.5.8, Fitts's law), and the primary action in each area is the largest and the only accent-filled one.
+**Interaction states.** Every control has default, hover, pressed, focused (accent ring), disabled and, where it applies, selected and error states. Targets are at least 32 px (`MIN_TARGET`, the Gamma bible; above WCAG 2.5.8's 24 px). Stage buttons: a latched button is grey with an amber square, focus is an amber ring inside a white one, a press drops the face a pixel at once; cyan is live data only, and the primary action in each area is the largest and the only accent-filled one.
 
 **Feedback times.** Under 100 ms feels instant, so hover, selection and scrubbing must land there. 100 ms to 1 s shows a subtle busy hint, and over 1 s shows progress with a cancel button. Cooking never blocks input.
 

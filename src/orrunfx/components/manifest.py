@@ -9,6 +9,7 @@ import re
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from typing import Any
 from importlib import resources
 from pathlib import Path
 
@@ -65,6 +66,7 @@ class Component:
     skip_tags: tuple[str, ...] = ()
     only_tags: tuple[str, ...] = ()  # keep only releases whose tag starts with one of these
     fallback_repo: str = ""  # releases looked up here when ``repo`` has none for this machine yet
+    asset_sha256: dict | None = None  # github-release with a pinned tag: asset name -> sha256 it must have
     approx_size: int = 0
     python: str = ""  # python-tool: the Python version for its own environment
     packages: tuple[str, ...] = ()  # python-tool: pip requirement specs
@@ -214,12 +216,18 @@ def _component(d: dict) -> Component:
             raise ManifestError(f"{cid}: a github-release component needs repo and asset (module:function)")
         if ":" not in d["asset"]:
             raise ManifestError(f"{cid}: asset must name a picker as module:function")
-    return Component(**{**d, "platforms": plats, "files": files, "modules": tuple(d.get("modules", ())),
+        if d.get("tag", "latest") != "latest" and not d.get("asset_sha256"):
+            raise ManifestError(f"{cid}: a pinned release tag needs asset_sha256 (asset name -> sha256)")
+        for name, h in (d.get("asset_sha256") or {}).items():
+            if not re.fullmatch(r"[0-9a-f]{64}", str(h)):
+                raise ManifestError(f"{cid}: asset_sha256[{name!r}] is not a sha256")
+    kw: dict[str, Any] = {**d, "platforms": plats, "files": files, "modules": tuple(d.get("modules", ())),
                         "skip_tags": tuple(d.get("skip_tags", ())), "only_tags": tuple(d.get("only_tags", ())),
                         "drop": tuple(d.get("drop", ())), "packages": tuple(d.get("packages", ())),
                         "packages_no_deps": tuple(d.get("packages_no_deps", ())), "hf": tuple(d.get("hf", ())),
                         "manual": tuple(d.get("manual", ())),
-                        "preserve": tuple(d.get("preserve", ()))})
+                        "preserve": tuple(d.get("preserve", ()))}
+    return Component(**kw)
 
 
 def parse(text: str) -> Manifest:

@@ -2,6 +2,8 @@
 
 **Status, 12 December 2026:** this is today's route to final frames, and it is temporary. Tora decided that Blender keeps compositing only. Final frames move to Orrun Render, our own splat-and-mesh path tracer (`experimental/orrun-render`), once it passes its hero gate and is promoted into the app. Materials, lights and cameras move into Orrun FX first (the shared look module), so this script reads them instead of building its own studio. After the switch, Blender takes Orrun FX's multilayer EXRs for compositing, and Cycles stays only as a reference renderer in CI.
 
+**Unified field, 14 December 2026:** Tora approved the unified material field (`docs/UNIFIED_FIELD.md`). Orrun Render will read field bricks directly in both its modes, the real-time viewport and film-quality finals (plan: phases FR0 to FR7 in `experimental/orrun-render/README.md` and `docs/handoff/notes/renderer-field.md`). This Blender route is unchanged until Orrun Render passes its hero gate; field objects reach Cycles as their mesh view (U2) until then.
+
 Final frames are rendered outside the engine. Export a cache from orrun-fx (the `export_cache`
 command, or the File menu), then render it in Blender Cycles:
 

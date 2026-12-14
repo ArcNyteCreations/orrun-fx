@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.limits import index32
 from .field import _unit, vertex_normals
 from .grow import SKIN_GAP, hash01, scatter_roots
 from .kinds import KINDS
@@ -167,10 +168,11 @@ def bind_fur(skin_points, skin_tris, guides: Strands, count: int = 0, seed: int 
     extra = {k_: v for k_, v in guides.prim_extra.items() if v.dtype != object and len(v) == G}
     kind = kind or str(guides.kind[0])
     return FurBinding(
-        tri=np.asarray(roots.tri, np.int32), uvw=np.asarray(roots.uvw, np.float32), guides=idx.astype(np.int32),
+        tri=index32(roots.tri, "fur root triangles"), uvw=np.asarray(roots.uvw, np.float32),
+        guides=index32(idx, "fur guide indices"),
         weights=w.astype(np.float32), length=(jit * np.asarray(roots.scale, np.float64)).astype(np.float32),
         rank=hash01(ids, 23 + seed).astype(np.float32), frizz=frz.astype(np.float32), ids=ids,
-        guide_tri=np.asarray(guides.root_tri, np.int32), guide_uvw=np.asarray(guides.root_uvw, np.float32),
+        guide_tri=index32(guides.root_tri, "guide root triangles"), guide_uvw=np.asarray(guides.root_uvw, np.float32),
         kind=kind, spacing=float(np.sqrt(area / max(R, 1))), guide_extra=extra)
 
 
@@ -439,7 +441,7 @@ class FurMaker:
 
     def __init__(self, binding: FurBinding, skin_tris, params: FurParams | None = None, device: str | None = None):
         self.b = binding
-        self.tris = np.asarray(skin_tris, np.int32)
+        self.tris = index32(skin_tris, "fur skin triangles")
         self.params = params or FurParams()
         self.device = _device(device)
         self._dev = None

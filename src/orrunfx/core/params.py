@@ -82,7 +82,7 @@ SOUND_MATERIALS = ("auto", "ceramic", "glass", "wood", "plastic", "iron", "polyc
 
 # destruction/materials.py and destruction/fracture.py (a test keeps these lists equal)
 STRUCTURAL_MATERIALS = ("concrete", "brick", "stone", "sandstone", "glass", "cast_iron", "timber", "oak", "pine", "steel",
-                        "spring_steel", "plasterboard", "sheet_steel", "aluminium", "titanium", "ice")  # fmt: skip
+                        "spring_steel", "plasterboard", "sheet_steel", "aluminium", "titanium", "ice", "rust", "frost", "moss", "salt", "quartz")  # fmt: skip
 FRACTURE_STYLES = ("auto", "voronoi", "concrete", "glass", "wood", "stone")
 
 # Positions are limited to +-10 km: past that float32 loses centimetre precision.
@@ -186,6 +186,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                      help="Size of the turbulent swirls"),
         "drag": ParamSpec("Drag on bodies", "", 0.0, 100.0, 0.0, 3.0, 0.05, 2,
                           help="How hard the gas pushes bodies coupled two-way to it (1 = real air)"),
+        "advection": ParamSpec("Advection", choices=("conservative", "maccormack"),
+                               help="conservative: smoke, heat and fuel keep their mass as they move; maccormack: "
+                                    "the sharper backtrace of older shots, which loses smoke where it piles up"),
     },
     "gas_source": {
         "center": ParamSpec("Centre", **_POS, help="Middle of the emitter (an offset in the body's frame when it rides on one)"),

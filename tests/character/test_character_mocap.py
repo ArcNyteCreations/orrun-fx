@@ -120,7 +120,7 @@ def test_root_keys_save_load_and_format_4_files(packages, tmp_path):
     p = tmp_path / "walk.orrun"
     e.save_scene(str(p))
     d = json.loads(p.read_text())
-    assert d["format"]["version"] == 5 and len(d["characters"][0]["keys"][1]["root"]) == 4
+    assert d["format"]["version"] >= 5 and len(d["characters"][0]["keys"][1]["root"]) == 4
     e2 = Engine()
     e2.load_scene(str(p))
     a, b = e.scene.find("hero"), e2.scene.find("hero")

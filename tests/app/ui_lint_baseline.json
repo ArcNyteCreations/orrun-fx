@@ -23,7 +23,7 @@
   "spacing": 8
  },
  "node_editor.py": {
-  "colour": 5
+  "colour": 1
  },
  "palette.py": {
   "spacing": 1
@@ -32,8 +32,7 @@
   "colour": 12
  },
  "shelf.py": {
-  "spacing": 2,
-  "type": 2
+  "spacing": 2
  },
  "spreadsheet.py": {
   "colour": 1,

@@ -111,8 +111,9 @@ def validate_scene(scene, known: set | None = None) -> None:
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_device(s.device)
     check_choice(s.cloth_backend, CLOTH_BACKENDS, "cloth backend")
-    if not isinstance(getattr(s, "repeatable", False), bool):
-        raise ValueError("repeatable is true or false")
+    for flag in ("repeatable", "sleep"):
+        if not isinstance(getattr(s, flag, False), bool):
+            raise ValueError(f"{flag} is true or false")
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()
@@ -134,6 +135,13 @@ def validate_scene(scene, known: set | None = None) -> None:
                 except TypeError:  # unhashable junk inside: check it the slow way
                     key = None
             check_name(o.name)
+            if kind == "fluid_block":  # poured rows from a file: (t, x, y, z, mass) numbers each, or none
+                rows = getattr(o, "emit", ())
+                if not isinstance(rows, (list, tuple)) or any(
+                        not isinstance(r, (list, tuple)) or len(r) != 5
+                        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                                   for v in r) for r in rows):
+                    raise ValueError(f"fluid {o.name!r}: emit must be a list of [t, x, y, z, mass] rows")
             spec = "fluid_emitter" if getattr(o, "emit", ()) else kind  # poured liquid has its own limits
             check_object_params(spec, {f.name: getattr(o, f.name) for f in fields(o) if f.name in P.SPECS[spec]})
             check_choice(o.solver, SOLVERS, "solver")
@@ -146,15 +154,14 @@ def validate_scene(scene, known: set | None = None) -> None:
                     if o.temperature < melt:
                         raise ValueError(f"fluid {o.name!r} starts at {o.temperature:g} K, below {o.material}'s "
                                          f"melting point ({melt:g} K): it would be solid, not liquid")
-                rows = getattr(o, "emit", ())
-                if not isinstance(rows, (list, tuple)) or not all(
-                        isinstance(r, (list, tuple)) and len(r) == 5
-                        and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in r)
-                        and r[0] >= 0 and r[4] >= 0 for r in rows):  # fmt: skip
-                    raise ValueError(f"fluid {o.name!r}: emit is a list of rows [time s, x, y, z, mass kg], finite "
-                                     "numbers, time and mass 0 or more")  # fmt: skip
                 # poured liquid: about its mass over one particle's (a particle holds ~ density x spacing^3)
-                poured = sum(r[4] for r in rows) / (o.density * o.spacing ** 3)
+                emit = getattr(o, "emit", ())
+                if not isinstance(emit, (list, tuple)):
+                    raise ValueError(f"fluid {o.name!r}: emit must be a list of rows (time, x, y, z, mass)")
+                for r in emit:
+                    check_vec(r, f"fluid {o.name!r} emit row", 5)
+                    check_number(r[4], f"fluid {o.name!r} emit mass", 0.0, 1e9)
+                poured = sum(r[4] for r in emit) / (o.density * o.spacing ** 3)
                 n = particle_estimate(o) + math.ceil(poured)
                 if n > MAX_PARTICLES:
                     raise ValueError(f"fluid {o.name!r} would have ~{n:,} particles; the limit is {MAX_PARTICLES:,}"

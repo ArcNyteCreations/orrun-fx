@@ -40,6 +40,7 @@ import os
 import sys
 import time
 import weakref
+from typing import Any
 
 import numpy as np
 
@@ -1398,20 +1399,32 @@ def find_root(folder: str) -> str:
     raise RuntimeError(f"no ZOZO frontend found under {folder}")
 
 
-def install(dest: str, tag: str = "latest", token: str | None = None) -> str:
-    """Download and unpack the ZOZO release for this machine into ``dest``; returns ORRUNFX_ZOZO_ROOT."""
+def install(dest: str, tag: str = "", token: str | None = None) -> str:
+    """Download and unpack the ZOZO release for this machine into ``dest``; returns ORRUNFX_ZOZO_ROOT.
+
+    ``tag`` defaults to the release components.toml pins, and the file must have the sha256 it pins (or, for a
+    tag the list does not pin, the one GitHub publishes): an unchecked download is never unpacked or imported
+    (review 2026-12-13, SEC-5)."""
+    import hashlib
     import json
-    import shutil
     import tarfile
+    from dataclasses import replace
     import urllib.request
     import zipfile
+
+    from ..components import manifest as components
+    from ..components.fetch import DownloadError
+    from ..components.store import release_sha256
+
+    comp = components.load().get("zozo")
+    tag = tag or comp.tag
 
     token = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "orrunfx"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    def listed(url: str) -> list[dict]:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers)) as r:
+    def listed(url: str) -> Any:  # a list of releases, or one release for a tag
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
             return json.load(r)
 
     if tag == "latest":
@@ -1441,10 +1454,19 @@ def install(dest: str, tag: str = "latest", token: str | None = None) -> str:
         root = find_root(dest)
         drop_write_guard(root)
         return root
+    asset = next(a for a in rel["assets"] if a["name"] == name)
+    want = release_sha256(comp if tag == comp.tag else replace(comp, asset_sha256=None), name, asset)
     archive = os.path.join(dest, name)
     req = urllib.request.Request(assets[name], headers={"User-Agent": "orrunfx"})
-    with urllib.request.urlopen(req) as r, open(archive, "wb") as f:
-        shutil.copyfileobj(r, f, 1 << 20)
+    h = hashlib.sha256()
+    with urllib.request.urlopen(req, timeout=60) as r, open(archive + ".part", "wb") as f:
+        while chunk := r.read(1 << 20):
+            h.update(chunk)
+            f.write(chunk)
+    if h.hexdigest() != want:
+        os.remove(archive + ".part")
+        raise DownloadError(f"{name}: sha256 {h.hexdigest()} is not the expected {want}; nothing was unpacked")
+    os.replace(archive + ".part", archive)
     if name.endswith(".zip"):
         with zipfile.ZipFile(archive) as z:
             z.extractall(dest)
@@ -1452,8 +1474,9 @@ def install(dest: str, tag: str = "latest", token: str | None = None) -> str:
         with tarfile.open(archive) as t:
             t.extractall(dest, filter="data")
     os.remove(archive)
-    with open(marker, "w") as f:
+    with open(marker + ".tmp", "w") as f:  # the marker appears only once the tree is whole
         f.write(name)
+    os.replace(marker + ".tmp", marker)
     root = find_root(dest)
     drop_write_guard(root)
     return root
@@ -1466,7 +1489,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("install", help="download the release for this machine; prints the folder for ORRUNFX_ZOZO_ROOT")
     i.add_argument("--dest", required=True)
-    i.add_argument("--tag", default="latest")
+    i.add_argument("--tag", default="", help="a release tag; default: the one components.toml pins")
     sub.add_parser("check", help="report whether ZOZO loads")
     a = ap.parse_args(argv)
     if a.cmd == "install":

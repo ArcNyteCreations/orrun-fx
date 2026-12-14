@@ -9,6 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.__main__ import main, parse  # noqa: E402
 
 
@@ -42,7 +43,6 @@ def test_self_test_reports_failures(tmp_path, monkeypatch):
 
 
 def test_open_a_scene_file(tmp_path):
-    import time
 
     from PySide6.QtWidgets import QApplication
 
@@ -56,10 +56,7 @@ def test_open_a_scene_file(tmp_path):
     app = QApplication.instance() or QApplication([])
     w = MainWindow()
     w.open_path(str(path))
-    end = time.time() + 120
-    while (w.pending or w.busy) and time.time() < end:
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(lambda: not (w.pending or w.busy), 120, pump=app.processEvents, what="the scene never finished opening")
     assert w.engine.scene.object_names() == ["water"]
     w.close()
 

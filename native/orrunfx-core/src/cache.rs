@@ -29,7 +29,9 @@ const KIND_ARRAY: u8 = 1;
 const KIND_COMMIT: u8 = 2;
 const KIND_META: u8 = 3;
 const FIXED: usize = 4 + 4 + 4 + 8; // magic, kind + pad, header_len, payload_len
-const MAX_HEADER: u32 = 1 << 20;
+pub(crate) const MAX_HEADER: u32 = 1 << 20;
+// zstd turns a 128 KiB block of one byte into a few bytes; real cache parts stay far below this ratio
+const MAX_ZSTD_RATIO: usize = 1 << 16;
 
 fn io_err(e: std::io::Error, path: &std::path::Path) -> PyErr {
     PyIOError::new_err(format!("{}: {e}", path.display()))
@@ -45,7 +47,7 @@ fn record_bytes_prefix(kind: u8, header: &[u8], payload_len: u64) -> Vec<u8> {
     b
 }
 
-fn write_record(
+pub(crate) fn write_record(
     w: &mut impl Write,
     kind: u8,
     header: &[u8],
@@ -101,7 +103,7 @@ fn unshuffle(src: &[u8], k: usize, dst: &mut [u8]) {
 }
 
 /// One record found by a scan: its kind, parsed header, and where its payload sits in the file.
-struct Found {
+pub(crate) struct Found {
     kind: u8,
     header: Value,
     payload_at: u64,
@@ -111,7 +113,8 @@ struct Found {
 
 /// Read records from the start until the file ends or a record is damaged. Returns the records and the
 /// end offset of the last commit record (everything after it belongs to an unfinished frame).
-fn scan(file: &mut File) -> std::io::Result<(Vec<Found>, u64)> {
+/// Generic over the reader so the fuzz target (fuzz/, `crate::fuzzing`) can feed it bytes from memory.
+pub(crate) fn scan<F: Read + Seek>(file: &mut F) -> std::io::Result<(Vec<Found>, u64)> {
     let len = file.seek(SeekFrom::End(0))?;
     file.seek(SeekFrom::Start(0))?;
     let mut r = std::io::BufReader::with_capacity(1 << 20, file);
@@ -130,7 +133,11 @@ fn scan(file: &mut File) -> std::io::Result<(Vec<Found>, u64)> {
         let kind = fixed[4];
         let hlen = u32::from_le_bytes(fixed[8..12].try_into().unwrap());
         let plen = u64::from_le_bytes(fixed[12..20].try_into().unwrap());
-        let end = at + FIXED as u64 + hlen as u64 + plen + 4;
+        // saturating: a hostile payload length near u64::MAX must fail the `end > len` check below, not
+        // overflow (a panic in debug builds, a wrapped and passing check in release)
+        let end = (at + FIXED as u64 + hlen as u64)
+            .saturating_add(plen)
+            .saturating_add(4);
         if !(KIND_ARRAY..=KIND_META).contains(&kind) || hlen > MAX_HEADER || end > len {
             break;
         }
@@ -358,11 +365,70 @@ struct Entry {
     parts: Vec<Part>,
 }
 
+/// Committed arrays and meta records of a scan, as `CacheReader` holds them (records past `keep`, the end of
+/// the last commit, belong to an unfinished frame and are dropped).
+type Frames = BTreeMap<i64, BTreeMap<String, Entry>>;
+
+fn index(found: Vec<Found>, keep: u64) -> (Frames, Vec<String>) {
+    let committed: BTreeSet<i64> = found
+        .iter()
+        .filter(|r| r.kind == KIND_COMMIT)
+        .filter_map(|r| r.header.get("frame").and_then(Value::as_i64))
+        .collect();
+    let mut frames: BTreeMap<i64, BTreeMap<String, Entry>> = BTreeMap::new();
+    let mut metas = Vec::new();
+    for r in found.into_iter().filter(|r| r.end <= keep) {
+        match r.kind {
+            KIND_META => metas.push(r.header.to_string()),
+            KIND_ARRAY => {
+                let h = &r.header;
+                let (Some(frame), Some(name)) = (h["frame"].as_i64(), h["name"].as_str()) else {
+                    continue;
+                };
+                if !committed.contains(&frame) {
+                    continue;
+                }
+                let shape: Vec<usize> = h["shape"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_u64().map(|x| x as usize))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let part = Part {
+                    payload_at: r.payload_at,
+                    payload_len: r.payload_len,
+                    codec: h["codec"].as_str().unwrap_or("raw").to_string(),
+                    raw: h["raw"].as_u64().unwrap_or(0) as usize,
+                    row0: h["row0"].as_u64().unwrap_or(0) as usize,
+                    shuffle: h["shuffle"].as_u64().unwrap_or(1) as usize,
+                };
+                let e = frames
+                    .entry(frame)
+                    .or_default()
+                    .entry(name.to_string())
+                    .or_insert_with(|| Entry {
+                        dtype: h["dtype"].as_str().unwrap_or("|u1").to_string(),
+                        shape,
+                        parts: Vec::new(),
+                    });
+                if part.row0 == 0 {
+                    e.parts.clear(); // the same name written again in a frame: the last one wins
+                }
+                e.parts.push(part);
+            }
+            _ => {}
+        }
+    }
+    (frames, metas)
+}
+
 /// Reads the committed frames of a cache file (written by CacheWriter or the Python twin).
 #[pyclass(module = "orrunfx_core")]
 pub struct CacheReader {
     path: PathBuf,
-    frames: BTreeMap<i64, BTreeMap<String, Entry>>,
+    frames: Frames,
     metas: Vec<String>,
 }
 
@@ -372,58 +438,7 @@ impl CacheReader {
     fn new(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
         let mut f = File::open(&path).map_err(|e| io_err(e, &path))?;
         let (found, keep) = py.detach(|| scan(&mut f)).map_err(|e| io_err(e, &path))?;
-        let committed: BTreeSet<i64> = found
-            .iter()
-            .filter(|r| r.kind == KIND_COMMIT)
-            .filter_map(|r| r.header.get("frame").and_then(Value::as_i64))
-            .collect();
-        let mut frames: BTreeMap<i64, BTreeMap<String, Entry>> = BTreeMap::new();
-        let mut metas = Vec::new();
-        for r in found.into_iter().filter(|r| r.end <= keep) {
-            match r.kind {
-                KIND_META => metas.push(r.header.to_string()),
-                KIND_ARRAY => {
-                    let h = &r.header;
-                    let (Some(frame), Some(name)) = (h["frame"].as_i64(), h["name"].as_str())
-                    else {
-                        continue;
-                    };
-                    if !committed.contains(&frame) {
-                        continue;
-                    }
-                    let shape: Vec<usize> = h["shape"]
-                        .as_array()
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|v| v.as_u64().map(|x| x as usize))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let part = Part {
-                        payload_at: r.payload_at,
-                        payload_len: r.payload_len,
-                        codec: h["codec"].as_str().unwrap_or("raw").to_string(),
-                        raw: h["raw"].as_u64().unwrap_or(0) as usize,
-                        row0: h["row0"].as_u64().unwrap_or(0) as usize,
-                        shuffle: h["shuffle"].as_u64().unwrap_or(1) as usize,
-                    };
-                    let e = frames
-                        .entry(frame)
-                        .or_default()
-                        .entry(name.to_string())
-                        .or_insert_with(|| Entry {
-                            dtype: h["dtype"].as_str().unwrap_or("|u1").to_string(),
-                            shape,
-                            parts: Vec::new(),
-                        });
-                    if part.row0 == 0 {
-                        e.parts.clear(); // the same name written again in a frame: the last one wins
-                    }
-                    e.parts.push(part);
-                }
-                _ => {}
-            }
-        }
+        let (frames, metas) = index(found, keep);
         Ok(CacheReader {
             path,
             frames,
@@ -463,47 +478,92 @@ impl CacheReader {
         name: &str,
     ) -> PyResult<Bound<'py, PyArray1<u8>>> {
         let e = self.entry(frame, name)?;
-        let total: usize = e.parts.iter().map(|p| p.raw).sum();
+        let total = parts_total(e).map_err(|why| {
+            PyValueError::new_err(format!(
+                "{name} at frame {frame}: {why} (damaged or crafted file)"
+            ))
+        })?;
         let path = self.path.clone();
         let out = py
-            .detach(|| -> std::io::Result<Vec<u8>> {
-                let mut out = vec![0u8; total];
-                let mut slices: Vec<&mut [u8]> = Vec::with_capacity(e.parts.len());
-                let mut rest: &mut [u8] = &mut out;
-                for p in &e.parts {
-                    let (a, b) = rest.split_at_mut(p.raw);
-                    slices.push(a);
-                    rest = b;
-                }
-                e.parts
-                    .par_iter()
-                    .zip(slices.into_par_iter())
-                    .try_for_each(|(p, dst)| -> std::io::Result<()> {
-                        let mut f = File::open(&path)?;
-                        f.seek(SeekFrom::Start(p.payload_at))?;
-                        let mut buf = vec![0u8; p.payload_len as usize];
-                        f.read_exact(&mut buf)?;
-                        if p.codec == "zstd" {
-                            let plain = zstd::bulk::decompress(&buf, p.raw)?;
-                            if plain.len() != p.raw {
-                                return Err(std::io::Error::other(
-                                    "a part decompressed to the wrong size",
-                                ));
-                            }
-                            unshuffle(&plain, p.shuffle, dst);
-                        } else {
-                            if buf.len() != p.raw {
-                                return Err(std::io::Error::other("a raw part has the wrong size"));
-                            }
-                            dst.copy_from_slice(&buf);
-                        }
-                        Ok(())
-                    })?;
-                Ok(out)
-            })
+            .detach(|| decode(e, total, || File::open(&path)))
             .map_err(|err| io_err(err, &self.path))?;
         Ok(Array1::from_vec(out).into_pyarray(py))
     }
+}
+
+/// The bytes an entry's parts add up to, after checking each part's claimed size against what its stored bytes
+/// can hold. The sizes come from the file, so they are checked before anything is allocated: a crafted or
+/// damaged file is an error, never an allocation abort that takes the app down (review 2026-12-13, SEC-14).
+fn parts_total(e: &Entry) -> Result<usize, String> {
+    let mut total: usize = 0;
+    for p in &e.parts {
+        let max = if p.codec == "zstd" {
+            (p.payload_len as usize).saturating_mul(MAX_ZSTD_RATIO)
+        } else {
+            p.payload_len as usize
+        };
+        if p.raw > max {
+            return Err(format!(
+                "a part claims {} bytes from {} stored bytes",
+                p.raw, p.payload_len
+            ));
+        }
+        total = total
+            .checked_add(p.raw)
+            .ok_or_else(|| "the parts' sizes overflow".to_string())?;
+    }
+    Ok(total)
+}
+
+/// Decode an entry's parts (in parallel) into one buffer of `total` bytes (from `parts_total`). `open` gives a
+/// fresh reader of the file per part: the file itself, or the bytes in memory for the fuzz target.
+fn decode<R: Read + Seek>(
+    e: &Entry,
+    total: usize,
+    open: impl Fn() -> std::io::Result<R> + Sync,
+) -> std::io::Result<Vec<u8>> {
+    // probe first: an allocation the system refuses is an error here, not an abort; then a zeroed
+    // allocation, whose pages are only mapped when written, so memory is spent only on bytes that
+    // really decompress (a part that comes out short is an error below)
+    Vec::<u8>::new().try_reserve_exact(total).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::OutOfMemory,
+            "not enough memory for this array",
+        )
+    })?;
+    let mut out = vec![0u8; total];
+    let mut slices: Vec<&mut [u8]> = Vec::with_capacity(e.parts.len());
+    let mut rest: &mut [u8] = &mut out;
+    for p in &e.parts {
+        let (a, b) = rest.split_at_mut(p.raw);
+        slices.push(a);
+        rest = b;
+    }
+    e.parts
+        .par_iter()
+        .zip(slices.into_par_iter())
+        .try_for_each(|(p, dst)| -> std::io::Result<()> {
+            let mut f = open()?;
+            f.seek(SeekFrom::Start(p.payload_at))?;
+            let mut buf = vec![0u8; p.payload_len as usize];
+            f.read_exact(&mut buf)?;
+            if p.codec == "zstd" {
+                let plain = zstd::bulk::decompress(&buf, p.raw)?;
+                if plain.len() != p.raw {
+                    return Err(std::io::Error::other(
+                        "a part decompressed to the wrong size",
+                    ));
+                }
+                unshuffle(&plain, p.shuffle, dst);
+            } else {
+                if buf.len() != p.raw {
+                    return Err(std::io::Error::other("a raw part has the wrong size"));
+                }
+                dst.copy_from_slice(&buf);
+            }
+            Ok(())
+        })?;
+    Ok(out)
 }
 
 impl CacheReader {
@@ -518,4 +578,63 @@ impl CacheReader {
                 ))
             })
     }
+}
+
+/// Fuzzing entry point (`crate::fuzzing::cache_read`): open a cache held in memory as `CacheReader` opens a
+/// file, then read every committed array. Returns how many arrays decoded. Whatever the bytes, it must end in
+/// an error or a buffer of exactly the size the checked headers add up to: never a panic, and never an
+/// allocation larger than the headers that `parts_total` accepted.
+pub(crate) fn read_all(bytes: &[u8]) -> usize {
+    let Ok((found, keep)) = scan(&mut std::io::Cursor::new(bytes)) else {
+        return 0;
+    };
+    let (frames, _metas) = index(found, keep);
+    let mut decoded = 0;
+    for entries in frames.values() {
+        for e in entries.values() {
+            let Ok(total) = parts_total(e) else { continue };
+            if let Ok(out) = decode(e, total, || Ok(std::io::Cursor::new(bytes))) {
+                assert_eq!(
+                    out.len(),
+                    total,
+                    "decoded size differs from the checked total"
+                );
+                decoded += 1;
+            }
+        }
+    }
+    decoded
+}
+
+/// One array record of `crate::fuzzing::cache_read_records`, as fields the fuzzer picks.
+pub type FuzzPart = (u8, bool, bool, u32, u8, u8, Vec<u8>, bool);
+
+/// Write fuzzer-chosen array parts (frame, name, zstd, claimed raw size or 0 for the true one, row0 step,
+/// shuffle, payload, commit after it) as a cache with valid checksums and well-formed headers, so hostile
+/// `raw`, `row0` and `shuffle` values reach `CacheReader::read`'s logic, then read it all back.
+pub(crate) fn read_records(parts: &[FuzzPart]) -> usize {
+    let mut file = Vec::new();
+    for (frame, name, zstd_, raw, row0, shuffle, payload, commit) in parts {
+        let frame = (frame % 4) as i64;
+        let stored = if *zstd_ {
+            zstd::bulk::compress(payload, 1).expect("compress in memory")
+        } else {
+            payload.clone()
+        };
+        let raw = if *raw == 0 {
+            payload.len() as u64
+        } else {
+            *raw as u64
+        };
+        let h = json!({"codec": if *zstd_ { "zstd" } else { "raw" }, "dtype": "<f4", "shuffle": shuffle,
+                       "frame": frame, "name": if *name { "P" } else { "v" }, "part": 0,
+                       "row0": (*row0 % 3) as u64 * 16, "raw": raw, "shape": [payload.len() / 4]});
+        let h = serde_json::to_vec(&h).expect("json");
+        write_record(&mut file, KIND_ARRAY, &h, &stored).expect("write to memory");
+        if *commit {
+            let c = serde_json::to_vec(&json!({"frame": frame})).expect("json");
+            write_record(&mut file, KIND_COMMIT, &c, &[]).expect("write to memory");
+        }
+    }
+    read_all(&file)
 }

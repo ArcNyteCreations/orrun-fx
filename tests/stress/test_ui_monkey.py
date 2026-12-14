@@ -29,7 +29,9 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
+from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
+from orrunfx.hair.nodes import BRUSHES
 
 TEST_BODY = Path(__file__).parents[1] / "data" / "insideout" / "TestBody"  # a real InsideOut package
 HAVE_USD = importlib.util.find_spec("pxr") is not None
@@ -499,6 +501,38 @@ def a_window(r, w):
             else:
                 w.show_quick_start()
                 w.quick_start.close()
+        elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
+            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover", "walk",
+                          "tools"])
+            if k == "ruler":
+                w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
+            elif k == "ruler_key":
+                QTest.keyClick(w.stage.ruler, r.choice([Qt.Key_Left, Qt.Key_Right]),
+                               r.choice([Qt.NoModifier, Qt.ShiftModifier]))
+            elif k == "view_mode":
+                w.stage.view_buttons[r.choice(list(w.stage.view_buttons))].click()
+            elif k == "frame":
+                w.stage.frame_btn.click()
+            elif k == "edit_box":  # the selection's edit box (Gamma phase 3): a field stepped, an action, the grip
+                box = w.sel_layer.box
+                if box.isVisible() and box.name:
+                    j = r.random()
+                    if j < 0.5 and box.fields:
+                        f = r.choice(list(box.fields.values()))
+                        QTest.keyClick(f, r.choice([Qt.Key_Up, Qt.Key_Down]), r.choice([Qt.NoModifier, Qt.ShiftModifier]))
+                        f.committed.emit(f.value)  # as the step timer would, without waiting for it
+                    elif j < 0.8:
+                        box.buttons[r.choice(list(box.buttons))].click()
+                    else:
+                        box.grip.moved.emit(QPoint(r.randint(-50, 2000), r.randint(-50, 1200)))
+            elif k == "walk":  # the bottom arm's ‹ › walk the scene (panels round)
+                r.choice([w.stage.prev_btn, w.stage.next_btn]).click()
+            elif k == "tools":  # the verb leg's foot shows or hides the verb's tools beside the verb
+                w.stage.tool_btn.click()
+            elif k == "hover":  # the hover box follows the object under the mouse
+                w.viewport._hover_at(QPointF(r.uniform(0, w.viewport.width()), r.uniform(0, w.viewport.height())))
+            else:
+                w.stage.chip.click()
         else:
             b = w.stage.verb_buttons[r.choice(list(w.stage.verb_buttons))]
             if b.isEnabled():
@@ -541,6 +575,8 @@ def a_window(r, w):
             if kind == "draw":
                 w.set_draw_cut(shape=r.choice(w.DRAW_SHAPES), mode=r.choice(w.DRAW_MODES),
                                depth=r.uniform(0.005, 0.1), grid=r.choice([0.0, 0.01]))
+            elif kind in ("bevel", "edgebevel") and r.random() < 0.5:  # the profile: picked, or C switches it
+                w.set_bevel_mode(r.choice([*w.BEVEL_MODES, None]))
             else:
                 w.set_field_tool(kind)
             live = w.viewport.overlay_field
@@ -600,7 +636,15 @@ def a_window(r, w):
     elif op == "groom":  # the Groom tool: a stroke on whatever is shown (no groom -> a notice)
         w.set_tool("groom")
         pts = [[r.uniform(-0.2, 0.2), r.uniform(-0.2, 0.2), r.uniform(0.7, 1.1)] for _ in range(r.randint(2, 5))]
-        w._on_groom(pts, invert=r.random() < 0.3)
+        if r.random() < 0.4:  # the Groom verb, then a brush picked on the shelf's Groom tab
+            if getattr(w, "stage", None) is not None:
+                w._stage_verb("Groom")
+            else:
+                w.set_workspace("Groom")
+            w.set_groom_brush(r.choice(BRUSHES))
+        w._on_groom(pts, invert=r.random() < 0.3, smooth=r.random() < 0.3)  # Shift: smooth
+        if r.random() < 0.3:
+            w.escape()  # Esc with no stroke puts the brush down
         if r.random() < 0.5:  # F / Shift+F brush adjust, kept or cancelled
             w.viewport.start_groom_adjust(r.choice(["radius", "strength"]))
             w.viewport._end_groom_adjust(keep=r.random() < 0.5)
@@ -639,6 +683,28 @@ AREAS = [Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea, Qt.TopDockWidgetArea, Qt
 
 def docks(w) -> list[QDockWidget]:
     return [w.outliner_dock, w.params_dock, w.log_dock, w.node_dock, w.pattern_dock]
+
+
+def a_stage_bits(r, w):
+    """Stage pieces from the 12-13 judge fixes: the Graph's Frame all, a side drawer's resize grip, a verb, a
+    plain-word search, and A/H over the graph."""
+    st = getattr(w, "stage", None)
+    if st is None:
+        return
+    op = r.choice(["frame", "resize", "verb", "search", "keys"])
+    if op == "frame" and hasattr(w, "graph_frame_btn"):
+        w.graph_frame_btn.click()
+    elif op == "resize":
+        n = r.choice([n for n, d in st.drawers.items() if d.resizable])
+        st.resize_drawer(n, None if r.random() < 0.2 else r.randint(-100, 3000))
+    elif op == "verb":
+        w._stage_verb(r.choice([v.name for v in STAGE_VERBS if v.workspace]))
+    elif op == "search":
+        from orrunfx.app.palette import rank
+
+        rank(r.choice(["garment", "sew a shirt", "water", "zz", ""]), w.palette_entries())
+    elif op == "keys":
+        QTest.keyClick(w.node_view, r.choice([Qt.Key_A, Qt.Key_H, Qt.Key_Home]))
 
 
 def a_panels(r, w):
@@ -1066,13 +1132,71 @@ def a_assets(r, w):
         w.node_view.add_menu().deleteLater()
 
 
+# menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
+MENU_ACTIONS = (
+    "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
+    "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
+    "act_props", "act_handles", "act_handle_next", "act_handle_prev", "act_live_fields",
+)
+
+
+def a_node_look(r, w):
+    """Node look (N1): zoom through far, mid and near, scrub a key setting on a near node, hold I for the info
+    card, press P for the preview, and lock the drawer level, as someone reading a network would."""
+    v = w.node_view
+    items = list(v.items_by_id.values())
+    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview", "lock"])
+    if op == "zoom":
+        v.resetTransform()
+        k = r.choice([0.5, 0.7, 1.0, 1.4, 2.0])
+        v.scale(k, k)
+        v._update_lod()
+    elif not items:
+        return
+    elif op in ("scrub", "type"):
+        v.resetTransform()
+        v.scale(1.5, 1.5)
+        v._update_lod()
+        it = r.choice(items)
+        it.setSelected(True)  # a selected near node shows its settings
+        v._fit_near()
+        if not it.lay.params:
+            return
+        name, _label, _row, fr = r.choice(it.lay.params)
+        v.centerOn(it.mapToScene(fr.center()))
+        at = v.mapFromScene(it.mapToScene(fr.center()))
+        if op == "scrub":
+            QTest.mousePress(v.viewport(), Qt.LeftButton, pos=at)
+            QTest.mouseMove(v.viewport(), at + QPoint(r.randint(-120, 120), 0))
+            QTest.mouseRelease(v.viewport(), Qt.LeftButton, pos=at + QPoint(r.randint(-120, 120), 0))
+        else:
+            QTest.mouseClick(v.viewport(), Qt.LeftButton, pos=at)
+            if v._typing is not None:
+                v._typing.setText(r.choice(["2", "-1e9", "abc", "0.5", ""]))
+                v._end_typing(commit=r.random() < 0.8)
+    elif op == "info":
+        it = r.choice(items)
+        v.show_info(it.node["id"])
+        v.viewport().repaint()
+        v.show_info(None)
+    elif op == "preview":
+        v.toggle_preview(r.choice(items).node["id"])
+    else:
+        v.set_lod_lock(r.choice(["far", None, None]))
+
+
+def a_menu_action(r, w):
+    getattr(w, r.choice(MENU_ACTIONS)).trigger()
+
+
 ACTIONS = [
     (a_click_viewport, 6), (a_drag_viewport, 5), (a_wheel, 2), (a_key, 10), (a_undo_burst, 5), (a_select, 6),
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3),
 ]  # fmt: skip
 
 

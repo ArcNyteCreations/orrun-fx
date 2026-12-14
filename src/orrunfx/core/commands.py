@@ -54,7 +54,6 @@ from ..scene.scene import (
     GasSource,
     Settings,
     Strap,
-    Tank,
     MeshCollider,
     MetalSheet,
     Snap,
@@ -67,6 +66,7 @@ from ..scene.scene import (
     breakable_from_dict,
     joint_from_dict,
 )
+from ..scene.scene import _plain
 from . import nodegraph as G
 from . import params as P
 from . import progress
@@ -216,7 +216,7 @@ def _guarded(mutates: bool):
                     raise InternalError(f"internal error in {method.__name__}: {type(e).__name__}: {e}") from e
             if self._before is not None:  # a command calling another command
                 return method(self, *args, **kwargs)
-            before = self._before = _freeze(self.scene)
+            before = self._before = self._snap()
             state = (self.scene, self.sim, self.recorder, list(self._undo), list(self._redo), self._report)
             try:
                 result = method(self, *args, **kwargs)
@@ -226,7 +226,7 @@ def _guarded(mutates: bool):
             except Exception as e:
                 scene, self.sim, self.recorder, self._undo, self._redo, self._report = state
                 # the old scene object may have been changed in place: rebuild it from the snapshot
-                self.scene = Scene.from_dict(_thaw(before))
+                self.scene = _unfreeze(before)
                 if self.sim is not None:
                     self.sim.scene = self.scene
                 if isinstance(e, CommandError):
@@ -260,14 +260,48 @@ def _check(fn, *args):
         raise CommandError(str(e)) from None
 
 
-def _freeze(scene: Scene) -> bytes:
-    """Compact snapshot of a scene for the undo stack (a 10k-object scene is ~200 KB, not ~20 MB)."""
+class _Snap:
+    """A frozen scene for the undo stack: everything but the node graph compressed (a 10k-object scene is ~200 KB,
+    not ~20 MB), and the graph by reference. A published graph is never changed in place (every edit forks it,
+    see Graph.fork, and a restored or loaded scene gets its own copy), so steps share the nodes they did not
+    change and taking one does not grow with the graph."""
+
+    __slots__ = ("check", "graph", "graph_bytes", "rest")
+
+    def __init__(self, rest: bytes, graph: dict | None, check: str | None):
+        self.rest, self.graph, self.check = rest, graph, check
+        self.graph_bytes = 0  # JSON size of the graph data only this step holds (Engine._snap, Engine._edit)
+
+    def __len__(self) -> int:
+        """Bytes this step holds of its own, for the undo memory limit: the packed scene and the graph data no
+        other step shares."""
+        return len(self.rest) + self.graph_bytes
+
+
+def _freeze(scene: Scene) -> _Snap:
+    """Snapshot of a scene for the undo stack (see _Snap)."""
+    rest = {k: v for k, v in vars(scene).items() if k != "graph"}
     # the C JSON encoder walks the dataclasses directly (vars), much faster than to_dict first
-    return zlib.compress(json.dumps(scene, default=vars, separators=(",", ":"), allow_nan=False).encode(), 1)
+    packed = zlib.compress(json.dumps(rest, default=vars, separators=(",", ":"), allow_nan=False).encode(), 1)
+    # tests (ORRUNFX_CHECK_FORKS=1) also keep the graph's text, and _thaw proves nothing changed it since
+    check = json.dumps(scene.graph, sort_keys=True) if os.environ.get("ORRUNFX_CHECK_FORKS") == "1" else None
+    return _Snap(packed, scene.graph, check)
 
 
-def _thaw(snap: bytes) -> dict:
-    return json.loads(zlib.decompress(snap))
+def _unfreeze(snap: _Snap, data: dict | None = None) -> Scene:
+    """The scene of a snapshot (``data`` is ``_thaw(snap)`` when already at hand). Objects are new; the graph is
+    the snapshot's own, shared and not copied: no one changes a published graph in place."""
+    data = _thaw(snap) if data is None else data
+    scene = Scene.from_dict({**data, "graph": None})
+    scene.graph = snap.graph
+    return scene
+
+
+def _thaw(snap: _Snap) -> dict:
+    """The scene dict of a snapshot. Its graph is the shared one: Scene.from_dict copies it."""
+    if snap.check is not None and json.dumps(snap.graph, sort_keys=True) != snap.check:
+        raise AssertionError("a graph held by the undo history was changed in place")
+    return {**json.loads(zlib.decompress(snap.rest)), "graph": snap.graph}
 
 
 def _coerce(value: Any) -> Any:
@@ -310,6 +344,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def __init__(self, scene: Scene | None = None):
         self.scene = scene or Scene()
         self._cook_cache: dict = {}
+        self._cook_times: dict[str, float] = {}  # content key -> seconds of its last cook (the node footer)
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
         self.sim: Simulation | None = None
@@ -317,9 +352,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self._resume_recording = False
         self._checkpointed_at = time.monotonic()
         self.resumed_from: int | None = None  # the checkpoint frame a recovered sim carried on from
-        self._undo: list[tuple[str, bytes]] = []  # (label, frozen scene before the change)
-        self._redo: list[tuple[str, bytes]] = []
-        self._before: bytes | None = None  # frozen scene at the start of the running command
+        self._undo: list[tuple[str, _Snap]] = []  # (label, frozen scene before the change)
+        self._redo: list[tuple[str, _Snap]] = []
+        self._before: _Snap | None = None
+        self._forked: dict | None = None  # the graph the last edit published (it shares nodes with undo steps)  # frozen scene at the start of the running command
         self._valid: set = set()  # objects already validated (see validate.validate_scene)
         self.autosave_path: Path | None = None
         self._autosaved_at = 0.0
@@ -334,13 +370,21 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self._geo_lock = threading.Lock()
 
     # -- undo -----------------------------------------------------------------------
+    def _snap(self) -> _Snap:
+        """The live scene frozen for the undo stack. A graph no edit forked (a loaded or restored one) shares
+        nothing with the other steps, so this step is charged all of it once; _edit charges forks what changed."""
+        snap = _freeze(self.scene)
+        if self.scene.graph is not None and self.scene.graph is not self._forked:
+            snap.graph_bytes = len(json.dumps(self.scene.graph, separators=(",", ":")))
+        return snap
+
     def undo_top(self):
         """The newest undo step (an opaque token), or None: equal tokens mean the scene has not changed."""
         return self._undo[-1] if self._undo else None
 
     def _checkpoint(self, label: str) -> None:
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
-                           self._before if self._before is not None else _freeze(self.scene)))
+                           self._before if self._before is not None else self._snap()))
         self._trim_undo()
         self._redo.clear()
 
@@ -365,13 +409,15 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         return {"undo_steps": self.undo_limit, "undo_memory_mb": self.undo_memory / 2**20, "held": len(self._undo)}
 
     # -- the node graph ---------------------------------------------------------------
-    def _adopt(self, scene: Scene) -> None:
-        """Make a scene's graph its source of truth, building one for scenes that have none."""
+    def _adopt(self, scene: Scene, check: bool = True) -> None:
+        """Make a scene's graph its source of truth, building one for scenes that have none. ``check=False`` skips
+        validating a graph that was live before (an undo step's): validate walks every parameter."""
         if scene.graph is None:
             scene.graph = G.graph_from_scene(scene)
         try:
             g = G.Graph(scene.graph)
-            g.validate()
+            if check:
+                g.validate()
             cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
         except (G.GraphError, KeyError, TypeError, AttributeError, ValueError) as e:
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
@@ -381,6 +427,16 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def _note(self, cooked: G.Cooked) -> None:
         self._report = {"cooked": cooked.cooked, "reused": cooked.reused, "warnings": cooked.warnings,
                         "makers": cooked.makers}
+        self._cook_times.update(cooked.times)
+        self._trim_times()
+
+    def _trim_times(self) -> None:
+        """Cook times by content key (the node editor's footer): a cap, not a cache. Status runs add to it every
+        frame of playback (a time-dependent node's key changes each frame), so it is trimmed there too."""
+        times = self._cook_times
+        if len(times) > 4096:
+            for k in list(times)[: len(times) - 2048]:
+                del times[k]
 
     def _edit(self, label: str, change, verify=None) -> Any:
         """Run ``change(graph)``, recook, and keep the edit as one undo step.
@@ -388,8 +444,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         If the edited graph cannot cook, nothing changes and the reason is raised. The simulation is
         kept when the cooked scene is the same as before (for example after moving a node).
         """
-        before = self.scene.to_dict()
-        g = G.Graph(before["graph"])  # to_dict made a fresh copy: the live scene stays untouched
+        old = self.scene
+        # a copy-on-write fork: the live scene stays untouched, and only the nodes the change touches are copied
+        g = G.Graph.fork(old.graph)
+        # tests set ORRUNFX_CHECK_FORKS=1: every edit then proves it wrote nothing into the nodes it shares
+        check = os.environ.get("ORRUNFX_CHECK_FORKS") == "1" and json.dumps(old.graph, sort_keys=True)
         try:
             result = change(g)
             cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
@@ -397,17 +456,25 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
                 verify(cooked)
         except G.GraphError as e:
             raise CommandError(str(e)) from None
-        self._undo.append((f"{self.actor}: {label}" if self.actor else label,
-                           self._before if self._before is not None else _freeze(self.scene)))
+        finally:  # a refused edit that wrote into a shared node is reported too (the refusal is its __context__)
+            if check and json.dumps(old.graph, sort_keys=True) != check:
+                raise AssertionError(f"{label!r} changed a node shared with the live graph in place; write through "
+                                     "Graph.edit_node or the Graph's own methods")
+        step = self._before if self._before is not None else self._snap()
+        if old.graph is not None and old.graph is self._forked:  # the step holds the old copies of nodes it replaced
+            nodes = old.graph["nodes"]
+            step.graph_bytes += sum(len(json.dumps(nodes[k], separators=(",", ":"))) for k in g.touched() if k in nodes)
+        self._undo.append((f"{self.actor}: {label}" if self.actor else label, step))
         self._trim_undo()
         self._redo.clear()
         # Publish a new scene object instead of changing the old one in place: the UI thread may be
         # drawing the old one right now, and must never see it half changed.
-        scene = Scene.from_dict({**before, "graph": g.data})
+        scene = _with_graph(old, g.data)
         cooked.apply(scene)
         self.scene = scene
+        self._forked = g.data
         self._note(cooked)
-        if _sim_part(scene.to_dict()) != _sim_part(before):
+        if _sim_changed(old, scene):
             self._invalidate()
         elif self.sim is not None:
             self.sim.scene = scene
@@ -444,8 +511,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if not self._undo:
             raise CommandError("nothing to undo")
         label, data = self._undo.pop()
-        self._redo.append((label, _freeze(self.scene)))
-        changed = self._restore(data)
+        now = self._snap()
+        self._redo.append((label, now))
+        changed = self._restore(data, now)
         return {"undone": label, "resimulate": changed, "scene": self.describe_scene()}
 
     @_guarded(mutates=True)
@@ -454,15 +522,21 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if not self._redo:
             raise CommandError("nothing to redo")
         label, data = self._redo.pop()
-        self._undo.append((label, _freeze(self.scene)))
-        changed = self._restore(data)
+        now = self._snap()
+        self._undo.append((label, now))
+        changed = self._restore(data, now)
         return {"redone": label, "resimulate": changed, "scene": self.describe_scene()}
 
-    def _restore(self, snap: bytes) -> bool:
+    def _restore(self, snap: _Snap, now: _Snap) -> bool:
+        """Make the frozen scene ``snap`` the live one; ``now`` is the live scene frozen."""
         data = _thaw(snap)
-        changed = _sim_part(data) != _sim_part(_thaw(_freeze(self.scene)))  # view-only edits keep the sim
-        self.scene = Scene.from_dict(data)
-        self._adopt(self.scene)
+        changed = _sim_part(data) != _sim_part(_thaw(now))  # view-only edits keep the sim
+        self.scene = _unfreeze(snap, data)
+        if snap.graph is None:
+            self._adopt(self.scene)
+        else:  # the step's graph was live once, so it was checked then: cook it (cache hits), no copy, no re-check
+            self._adopt(self.scene, check=False)
+            self._forked = self.scene.graph  # shared with the undo steps, like an edit's fork
         if changed:  # marker-only changes keep the cooked simulation
             self._invalidate()
         elif self.sim is not None:
@@ -1114,7 +1188,6 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
         from ..fields.hardware import to_hardware
         from ..fields.model import FieldError, FieldModel
-        from ..scene.scene import Hardware
 
         graph = self.scene.graph or {"nodes": {}}
         if not node:
@@ -1455,9 +1528,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     @_guarded(mutates=False)
     def get_node(self, name: str) -> dict:
-        for n in G.Graph(self.scene.graph).describe()["nodes"]:
-            if n["id"] == name:
-                return n
+        if name in (self.scene.graph or {}).get("nodes", {}):
+            return G.Graph(self.scene.graph).describe_node(name)  # one node, not a copy of the whole graph
         raise CommandError(f"no node {name!r}; nodes are {sorted(self.scene.graph['nodes'])}")
 
     @_guarded(mutates=True)
@@ -1500,7 +1572,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def get_node_status(self, frame: float = 0.0) -> dict:
         """Every node's state, like the badges in the node editor: error (why it does not cook), upstream_error
         (the broken node it waits on), time_dependent (changes over time), cooked (ran in the last edit's cook)
-        or cached (its result was reused), and its display, bypass and template flags."""
+        or cached (its result was reused), and its display, bypass and template flags. Also what the node says:
+        summary (its sentence at this frame), counts per output (points, faces, pieces, objects) and cook_ms
+        (its last cook, when known), kept (memory or disk) and key (changes whenever its result may)."""
         _check(V.check_number, frame, "frame", -1e6, 1e6)
         return self.node_status(frame)
 
@@ -1511,17 +1585,74 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         with self._geo_lock:
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
-            st = g.status(self._geo_cache, frame, self.scene.settings.fps)
+            st = g.status(self._geo_cache, frame, self.scene.settings.fps, story=True,
+                          times=self._cook_times)
+            self._trim_times()
         cooked = set(self._report["cooked"])
+        disk = _node_disk()
         out = {}
         for k, n in graph["nodes"].items():
-            s = st.get(k, {})
+            s = dict(st.get(k, {}))
             ok = not s.get("error") and not s.get("upstream_error")
-            out[k] = {**s, "cooked": k in cooked, "cached": ok and k not in cooked,
+            key = s.get("key")  # its content key: changes whenever its result may (previews key on it)
+            kept = None  # where its result is kept: the footer's lamp (filled = memory, ring = disk)
+            if ok and key is not None:
+                if key in self._cook_cache or key in self._geo_cache:
+                    kept = "memory"
+                elif disk is not None and disk.has(key):
+                    kept = "disk"
+            out[k] = {**s, "cooked": k in cooked, "cached": ok and k not in cooked, "kept": kept,
                       "display": graph.get("display") == k,
                       "bypass": bool(n.get("flags", {}).get("bypass")),
                       "template": bool(n.get("flags", {}).get("template"))}
         return {"nodes": out, "display": graph.get("display") if graph.get("display") in graph["nodes"] else None}
+
+    def node_info(self, node: str, frame: float = 0.0) -> dict:
+        """The node editor's info card (hold I): what came out at a frame (counts, size, attributes with their
+        ranges, groups), the cook time and its share of the graph, why it cooked and where its result is kept.
+        Safe to call from the UI thread, like node_status."""
+        import numpy as np
+
+        status = self.node_status(frame)["nodes"]
+        if node not in status:
+            raise CommandError(f"no node {node!r}")
+        st = status[node]
+        total = sum(s.get("cook_ms", 0.0) for s in status.values())
+        why = ("broken: " + st["error"] if st.get("error") else
+               f"waiting on {st['upstream_error']!r}" if st.get("upstream_error") else
+               "changes over time" if st.get("time_dependent") else
+               "the last edit reached it" if st.get("cooked") else
+               "reused: nothing upstream changed")  # fmt: skip
+        info = {"node": node, "frame": frame, "summary": st.get("summary", ""), "counts": st.get("counts", {}),
+                "cook_ms": st.get("cook_ms"), "share": (st.get("cook_ms", 0.0) / total) if total > 0 else None,
+                "why": why, "kept": st.get("kept"), "error": st.get("error"), "attributes": [], "groups": {},
+                "size": None}
+        if st.get("error") or st.get("upstream_error"):
+            return info
+        try:
+            geo = self.geometry(node, frame=frame)
+        except CommandError:  # no geometry or objects output (solvers, fields): counts only
+            return info
+        summ = geo.summary()
+        b = summ.get("bounds")
+        if b:
+            info["size"] = [float(hi - lo) for lo, hi in zip(b["min"], b["max"])]
+        if geo.count("prim") == 0 and geo.has_attrib("point", "scale") and len(geo.P) \
+                and np.asarray(geo.read("point", "scale")).shape == (len(geo.P), 3):
+            # objects as points: the size is their boxes', not their centres'
+            P, half = np.asarray(geo.P, float), np.abs(np.asarray(geo.read("point", "scale"), float).reshape(-1, 3))
+            info["size"] = ((P + half).max(0) - (P - half).min(0)).tolist()
+        for a in summ["attributes"][:12]:
+            row = {**a, "range": None}
+            try:
+                v = geo.read(a["class"], a["name"])
+                if v.dtype != object and v.size:
+                    row["range"] = [float(np.min(v)), float(np.max(v))]
+            except Exception:  # noqa: BLE001 - the card is display only
+                pass
+            info["attributes"].append(row)
+        info["groups"] = summ.get("groups", {})
+        return info
 
     # -- keyframes and expressions ---------------------------------------------------------------------
     @staticmethod
@@ -1680,7 +1811,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             nid = g.add_node(tname, g.unique_id(tname.removeprefix(AS.PREFIX)), pos=wiring["pos"])
             for key, val in (("anim", anim), ("expr", expr)):
                 if val:
-                    g.nodes[nid][key] = val
+                    g.edit_node(nid)[key] = val
             for src, out, inp in wiring["inputs"]:
                 g.connect(src, out, nid, inp)
             for out, dst, inp in wiring["outputs"]:
@@ -1955,7 +2086,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
         def change(g: G.Graph):
             for k, v in positions.items():
-                g.nodes[k]["pos"] = [float(v[0]), float(v[1])]
+                g.edit_node(k)["pos"] = [float(v[0]), float(v[1])]
 
         self._edit("move nodes", change)
         return {k: list(n["pos"]) for k, n in self.scene.graph["nodes"].items()}
@@ -2092,11 +2223,16 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now
         scene_file = p.with_suffix(".scene.json")
+        gas_dir = _gas_dir(p)
         if fresh or not p.exists() or not _same_scene(scene_file, self.scene):
             p.unlink(missing_ok=True)  # another scene's frames must not be continued
+            shutil.rmtree(gas_dir, ignore_errors=True)  # nor its smoke
         self.scene.save(scene_file)
         cmd = [sys.executable, *(["--simworker"] if getattr(sys, "frozen", False) else ["-m", "orrunfx.core.simworker"]),
                "--scene", str(scene_file), "--cache", str(p), "--end", str(end)]
+        if self.scene.gas_domains:  # the cache holds no gas: the bake writes each frame's VDB beside it
+            gas_dir.mkdir(parents=True, exist_ok=True)
+            cmd += ["--gas-dir", str(gas_dir)]
         if memory_limit_gb:
             cmd += ["--rss-limit", str(int(memory_limit_gb * (1 << 30)))]
         last: dict = {}
@@ -2119,7 +2255,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self._invalidate()  # the next step in this process carries on from the baked cache's checkpoint
         frames = len(self.recorder.frames) if self.recorder else 0
         ckpt = self.recorder.last_checkpoint() if self.recorder else None
-        out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None}
+        out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None,
+               "gas_frames": len(self._baked_gas_frames())}
         if code == 0 and "done" in last:
             return {"status": "done", **out}
         if self._bake_cancelled:
@@ -2134,6 +2271,63 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     _bake_proc: subprocess.Popen | None = None
     _bake_cancelled = False
 
+    def _baked_gas_frames(self) -> dict[int, Path]:
+        """Frame -> VDB file the last bake wrote beside the scene's cache (empty without a bake or smoke)."""
+        rec = self.recorder
+        d = _gas_dir(Path(rec.path)) if rec is not None and getattr(rec, "path", None) else None
+        if d is None or not d.is_dir() or not _same_scene(Path(rec.path).with_suffix(".scene.json"), self.scene):
+            return {}  # an edited scene's old smoke would not match the domain written into pyro.json
+        out = {}
+        for f in d.glob("gas_*.vdb"):
+            try:
+                out[int(f.stem[4:])] = f
+            except ValueError:
+                continue
+        return dict(sorted(out.items()))
+
+    @_guarded(mutates=False)
+    def export_baked_gas(self, folder: str, start: int = 1, end: int = 0, every: int = 1) -> dict:
+        """Copy the baked smoke and fire frames ``start``..``end`` (0 = the last baked; every ``every``-th) into
+        ``folder`` as ``gas_####.vdb`` plus ``pyro.json``, the input for ``orrunfx-blender``. Reads what ``bake``
+        wrote, so this process's own sim never steps (unlike export_gas_sequence). Bake a scene with gas first."""
+        import json
+
+        _check(V.check_int, start, "start", 0, 10**6)
+        _check(V.check_int, end, "end", 0, 10**6)
+        _check(V.check_int, every, "every", 1, 10**4)
+        if not self.scene.gas_domains:
+            raise CommandError("the scene has no gas domain")
+        baked = self._baked_gas_frames()
+        if not baked:
+            raise CommandError("no baked smoke or fire: bake first")
+        last = max(baked)
+        end = min(end or last, last)
+        start = max(start, min(baked))
+        if end < start:
+            raise CommandError(f"no baked frames between {start} and {end} (baked: {min(baked)} to {last})")
+        picked = [f for f in baked if start <= f <= end and ((f - start) % every == 0 or f == end)]
+        if not picked:
+            raise CommandError(f"no baked frames between {start} and {end}: bake again")
+        out = _path(folder)
+        files = []
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+            for f in picked:
+                dst = out / f"gas_{f:04d}.vdb"
+                tmp = dst.with_name(dst.name + ".part")
+                shutil.copyfile(baked[f], tmp)
+                tmp.replace(dst)
+                files.append({"frame": f, "file": dst.name})
+            d = self.scene.gas_domains[0]
+            manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
+                        "voxel_size": d.voxel_size, "ambient": d.ambient, "fps": self.scene.settings.fps,
+                        "burns": _burns(baked[picked[-1]]), "frames": files}
+            (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        except OSError as e:
+            raise CommandError(f"could not write to {out}: {e.strerror or e}") from None
+        return {"folder": str(out), "manifest": "pyro.json", "frames": [x["frame"] for x in files],
+                "bytes": sum((out / x["file"]).stat().st_size for x in files)}
+
     def cancel_bake(self) -> bool:
         """Stop a running bake now (safe from any thread). The cache keeps every frame and checkpoint written so
         far, so baking again carries on from there. False when no bake is running."""
@@ -2146,7 +2340,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
-        """Write recorded frames as USD (.usda): rigid bodies as xforms, fluid as points, each character's
+        """Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, fluid as points, each character's
         simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
         stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
         UVs) and its fabric surfels, for close-up renders (bigger files)."""
@@ -2265,13 +2459,64 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         return self.sim
 
 
+def _with_graph(scene: Scene, graph: dict) -> Scene:
+    """A new scene with ``graph``, sharing the old scene's objects instead of copying them, so a graph edit does
+    not cost what the scene holds. Lists and dicts are new, so adding to one leaves the old scene as it was; an
+    object a later command changes in place (set_param on a garment) changes in both, as it always did for the
+    live scene the UI draws. Undo never sees that: its steps are frozen (_freeze)."""
+    new = copy.copy(scene)
+    for f in fields(new):
+        v = getattr(new, f.name)
+        if type(v) is list:
+            setattr(new, f.name, list(v))
+        elif type(v) is dict:
+            setattr(new, f.name, dict(v))
+    new.graph = graph
+    return new
+
+
+def _same(a: Any, b: Any) -> bool:
+    """``a`` and ``b`` hold the same data (as to_dict would write it). Shared objects are skipped by identity, so
+    comparing two versions of a big scene costs what changed between them."""
+    if a is b:
+        return True
+    if type(a) is list and type(b) is list:
+        return len(a) == len(b) and all(x is y or _plain(x) == _plain(y) for x, y in zip(a, b, strict=True))
+    return _plain(a) == _plain(b)
+
+
+def _sim_changed(a: Scene, b: Scene) -> bool:
+    """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
+    keys = _SIM_KEYS + (("graph",) if a.field_colliders or b.field_colliders else ())
+    return not all(_same(getattr(a, k), getattr(b, k)) for k in keys)
+
+
+_SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
+             "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
+             "gas_sources", "hair", "field_colliders")  # fmt: skip
+
+
 def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
-    keys = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps", "hardware", "animated_boxes",
-            "mesh_colliders", "snaps", "attachments", "joints", "gas_domains", "gas_sources", "hair", "field_colliders")  # fmt: skip
+    keys = _SIM_KEYS
     if d.get("field_colliders"):
         keys += ("graph",)  # field colliders read their fields from the graph at every frame
     return {k: d.get(k) for k in keys}
+
+
+def _gas_dir(cache: Path) -> Path:
+    """Where a bake writes its smoke and fire VDBs: beside its frame cache (``shot.orc`` -> ``shot.gas/``)."""
+    return cache.with_suffix(".gas")
+
+
+def _burns(vdb: Path) -> bool:
+    """Whether a gas VDB holds a flame grid (fire, not only smoke)."""
+    from ..gas.vdb import read_vdb
+
+    try:
+        return "flame" in read_vdb(vdb)
+    except Exception:  # noqa: BLE001 - only says how Blender shades it
+        return False
 
 
 def _same_scene(path: Path, scene: Scene) -> bool:
@@ -2385,7 +2630,7 @@ COMMANDS = [
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
-    "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence",
+    "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,

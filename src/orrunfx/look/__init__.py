@@ -317,6 +317,12 @@ LIBRARY: dict[str, Material] = {
             ior=1.31,
             transmission_weight=1.0,
         ),
+        # growth layers (FS6): measured albedos as picked, not brand colours
+        _matte("rust", (0.43, 0.20, 0.09), 0.9),
+        _matte("frost", (0.90, 0.92, 0.95), 0.95),
+        _matte("moss", (0.24, 0.33, 0.12), 0.95),
+        Material("salt", base_color=(0.95, 0.95, 0.93), roughness=0.3, ior=1.544, transmission_weight=0.6),
+        Material("quartz", base_color=(1.0, 1.0, 1.0), roughness=0.05, ior=1.544, transmission_weight=1.0),
         _matte("concrete", (0.55, 0.54, 0.52), 0.9),
         _matte("brick", (0.55, 0.30, 0.22), 0.9),
         _matte("stone", (0.50, 0.49, 0.47), 0.8),

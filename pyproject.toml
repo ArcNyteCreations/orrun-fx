@@ -23,14 +23,15 @@ dependencies = [
   "praat-parselmouth>=0.4.4",
   "py7zr>=0.22",  # unpacks ComfyUI's portable build (components window)
   "manifold3d>=3.0",  # exact mesh booleans for fracture (destruction; Apache-2.0)
+  "usd-core>=26.3",  # OpenUSD: cache export (core/usd_out.py) and USD import; frozen into orrunfx.exe
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "usd-core", "jsonschema", "pyyaml", "hypothesis>=6.100", "psutil", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "pytest-rerunfailures>=14"]
+dev = ["pytest", "pytest-cov", "jsonschema", "pyyaml", "hypothesis>=6.100", "psutil", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "pytest-rerunfailures>=14"]
 cloud = ["boto3"]
 # what the ZOZO contact solver's Python frontend imports (the solver itself: see docs/CLOTH.md)
 # (its mesh helpers want tetgen / triangle too; Orrun FX builds its own meshes, so they are left out)
-usd = ["usd-core"]
+usd = ["usd-core"]  # kept so `pip install orrunfx[usd]` still works; usd-core is a core dependency now
 # training the drape network (orrunfx-drape train); the app runs the trained network with numpy only
 train = ["torch>=2.4"]
 zozo = ["cbor2", "tqdm", "psutil", "pillow", "pyyaml", "tomli", "ipywidgets", "pythreejs", "pytetwild"]
@@ -65,6 +66,32 @@ markers = [
   "steam: needs Steam Audio (orrunfx-audio fetch-steam-audio); skipped when it is not installed",
   "zozo: needs the ZOZO contact solver (ORRUNFX_ZOZO_ROOT); skipped when it is not installed",
 ]
+
+[tool.ruff]
+# Lint gate (backlog B41): tests.yml's Linux 3.13 job runs `ruff check src tests packaging`.
+# packages/ and experimental/ have their own settings and CI.
+target-version = "py311"
+line-length = 120
+extend-exclude = ["packages", "experimental", "mutants"]
+
+[tool.ruff.lint]
+# pyflakes (undefined names, unused imports), syntax errors, and bugbear's likely-bug checks
+select = ["F", "E9", "B"]
+ignore = [
+  "B007",  # unused loop variable: style
+  "B023",  # closure over a loop variable: mostly lambdas used inside the same iteration here
+  "B905",  # zip() without strict=: too many arrays of known equal length
+]
+
+[tool.ty.analysis]
+# OpenUSD's Python modules are C++ bindings without complete stubs: every `Sdf.Layer` would be a false
+# "missing-attribute". Treat them as untyped.
+replace-imports-with-any = ["pxr", "pxr.**"]
+
+[tool.ty.rules]
+# Type checker settings (backlog B41; ratchet in packaging/ci/ty_ratchet.py, baseline ty-baseline.json).
+# Warp kernel signatures (`x: wp.array(dtype=float)`) are Warp's own type language, not Python types.
+invalid-type-form = "ignore"
 
 [tool.uv.workspace]
 # packages/splatchar: anatomical characters (body field, skin and fat sim, splats), imported with its

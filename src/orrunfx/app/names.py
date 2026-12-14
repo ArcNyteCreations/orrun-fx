@@ -73,6 +73,28 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
                          "inside the body's limits (one undo step; keys already there are replaced)",
 }
 
+GROOM = {  # the Groom verb: the shelf's Groom tab (brushes), the Groom tool's notices
+    "tab": "Groom",
+    "verb_tip": "Groom hair and fur: pick a brush on the shelf and drag on the skin. Shift smooths, Ctrl inverts",
+    "comb": "Comb",
+    "comb_tip": "Fibres near the stroke point along it",
+    "part": "Part",
+    "part_tip": "Fibres point away from the stroke: a parting",
+    "length": "Length",
+    "length_tip": "Longer fibres under the brush (Ctrl: shorter)",
+    "density": "Density",
+    "density_tip": "Thin fibres out under the brush",
+    "puff": "Puff",
+    "puff_tip": "Lift fibres off the skin for volume",
+    "clump": "Clump",
+    "clump_tip": "Gather fibres into locks (Ctrl: loosen them)",
+    "smooth": "Smooth",
+    "smooth_tip": "Even out the shapes of neighbouring fibres (or hold Shift with any brush)",
+    "tool_tip": "Drag on the skin to groom with the {brush} brush. Shift smooths, Ctrl inverts, F radius, "
+                "Shift+F strength. Each stroke is one undo step",
+    "no_groom": "Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)",
+}
+
 EXPORT = {  # File > Export (app/export.py)
     "menu": "Export",
     "cache": "Cache (USD)…",
@@ -84,6 +106,10 @@ EXPORT = {  # File > Export (app/export.py)
     "gas": "Smoke and Fire (VDB)…",
     "gas_tip": "The smoke and fire at the last cooked frame as one OpenVDB file (density, temperature, flame, "
                "velocity) for Blender, Houdini or any renderer",
+    "gas_seq": "Smoke and Fire Sequence (VDB)…",
+    "gas_seq_tip": "The baked smoke and fire over the play range, one OpenVDB file per frame plus pyro.json, in a "
+                   "folder for Blender (orrunfx-blender), Houdini or any renderer. Written by the bake, so the "
+                   "scene here is not stepped",
     "hair": "Hair (USD)…",
     "hair_tip": "The selected hair node's fibres as USD curves for Cycles; a simulated groom writes the play range",
     "hair_splats": "Hair as Splats…",
@@ -101,5 +127,6 @@ NAMES = {
     "command.rest_pose": RIG["reset"],
     "command.mirror_pose": RIG["mirror"],
     "word.room": RIG["room"],
+    **{f"command.groom_{b}": GROOM[b] for b in ("comb", "part", "length", "density", "puff", "clump", "smooth")},
     "command.export": EXPORT["menu"],
 }

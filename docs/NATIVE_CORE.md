@@ -19,14 +19,39 @@ binding system.
 - **Every kernel has a numpy twin** in `orrunfx/core/native.py`, and both give the same bits: the same
   operations in the same order, with no fused multiply-add (Rust never contracts `a * b + c` on its own).
   `tests/core/test_native.py` compares them with `np.array_equal`.
+- **Twin tiers.** `native.TWINS` lists every kernel, the wrapper that runs it and its tier:
+  - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but one.
+  - *within rounding*: the twin is a fallback that agrees to float rounding, not bit for bit, and its test
+    says what "close" means. Only `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
+    below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
+  A twin is never only a test oracle: the app runs it whenever the wheel is missing or lacks the kernel.
+- **Python reaches a kernel only through its wrapper**, which decides with `native.wants(name, use_native)`
+  (`has(name)` by default), so an older wheel without a new kernel runs the twin, not an AttributeError.
+  `tests/core/test_native_twins.py` checks that every `_core.<name>` in the source is in `TWINS`, that the
+  type stub `native/orrunfx-core/orrunfx_core.pyi` names it, and that each wrapper still answers under a core
+  missing that one kernel.
 - **The app works without the build.** `native.available()` is false when the wheel is missing, and
   `ORRUNFX_NATIVE=0` forces the twins. The main CI jobs run without the wheel, so the twins stay tested; the
-  `Compiled core` jobs build it on Linux and Windows and set `ORRUNFX_REQUIRE_NATIVE=1`.
+  `Compiled core` jobs build it on Linux and Windows and set `ORRUNFX_REQUIRE_NATIVE=1`. Until wheels are
+  published for every platform (B50: abi3 wheels for manylinux and macOS arm64), source and pip installs run
+  the twins, 2 to 30x slower for LOD and splat work, and without stdlib zstd (Python 3.13) the frame cache
+  writes raw. So no feature may require the core; build it with `maturin develop` (below) for full speed.
 - **A kernel earns its place with a number.** It must be at least 1.5x faster than its numpy twin on
   1M elements (`test_phase1_gate_native_beats_numpy`; the limit fails only nightly, like every speed limit).
-  If plain numpy is as fast, keep only numpy.
+  If plain numpy is as fast, keep only numpy. A new kernel adds its case to `native/orrunfx-core/bench/kernels.py`
+  and passes `--gate 1.5`; the script reprints the table below (rerun it rather than copying numbers by hand).
 - **Release the GIL for long loops** (`py.detach`). Then the UI thread keeps drawing while geometry cooks.
-- **Check input and raise `ValueError`.** Never panic across the boundary.
+- **Check input and raise `ValueError`.** Never panic across the boundary: every `#[pyfunction]` body runs
+  through `guard` (a panic becomes ValueError; pyo3's PanicException is a BaseException that `except
+  Exception` misses), and every size a caller or a file gives goes through `count` (overflow) and `filled` or
+  `try_reserve` (in Rust a failed allocation aborts the whole app). `tests/core/test_native_boundary.py`.
+  Under Linux overcommit a size that reserves but can't be backed can still end in the OOM killer, so a size
+  read from a file is also capped against the file's own length.
+- **Don't hold a live buffer across `py.detach`.** rust-numpy's borrow checks cover Rust borrows only: while
+  the GIL is released, a Python thread writing the same array is a data race (torn values). Wrappers pass
+  arrays their caller owns for the call; never hand a kernel a buffer the UI or a stream thread is writing,
+  copy it first. `segment_reduce_into`, `unit_rows` and `concat_*` write into the caller's array.
+- **No `unsafe`.** If a library ever forces it, it needs a `// SAFETY:` note and a review.
 - **The core is CPU-side.** GPU work stays in Warp kernels. When the core needs a Warp array, it reads it as a
   numpy view (CPU) or receives its pointer (`__cuda_array_interface__`); it does not launch CUDA.
 
@@ -35,13 +60,35 @@ binding system.
 ```
 pip install "maturin>=1.9,<2"
 maturin develop --release -m native/orrunfx-core/Cargo.toml   # into the active environment
-maturin build --release -m native/orrunfx-core/Cargo.toml -o dist-native   # a wheel
+maturin build --release --locked -m native/orrunfx-core/Cargo.toml -o dist-native   # a wheel
 ```
 
 You need a Rust toolchain from rustup (stable). The PC runners need it once, or they can install the wheel
 that the `Compiled core / windows-latest` job uploads. The Windows app build (`windows-app.yml`) builds and
 installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1 MB). The installed app's
 `--self-test` report says which kernels run (`checks.native_core.compiled`).
+
+### Checks and fuzzing
+
+CI's `rust` job (tests.yml) runs on every PR that touches `native/`: `cargo fmt --check`, `cargo clippy
+--all-targets -- -D warnings`, `cargo test` (the crate is also an `rlib` for this), `cargo deny check`
+(`deny.toml`: RustSec advisories, licences that fit GPL-3.0-or-later, crates.io only) and libFuzzer. Builds
+use `--locked`, so `Cargo.lock` is what ships. The Rust release is pinned in `rust-toolchain.toml` (CI's
+`toolchain:` inputs must match it, `tests/cloud/test_rust_toolchain.py`); fuzzing uses a dated nightly.
+
+Fuzz targets live in `fuzz/` and call pure-Rust entry points in `orrunfx_core::fuzzing`. `cache_scan` feeds
+arbitrary bytes to the frame cache scan (a crash-damaged or foreign `.orc`); its first run found that a
+payload length near 2^64 overflowed the record end (now saturating). New readers of untrusted bytes get a
+target there, with a seed in `fuzz/seeds/<target>/`. `cache_records` writes fuzzer-chosen records with valid
+checksums, so hostile headers get past the CRC, and checks the scan returns exactly the well-formed ones.
+`cache_read` goes through `CacheReader::read` as well: well-formed, checksummed array parts with fuzzer-chosen
+`raw`, `row0`, `shuffle`, codec and payload (plus raw bytes), and every array must decode to exactly the size its
+checked headers add up to or be refused (backlog B10's caps; 177K runs, no finding, on its first 2 minutes).
+
+```
+rustup toolchain install nightly-2026-12-13 && cargo install cargo-fuzz --version 0.13.2 --locked
+cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/seeds/cache_scan -- -max_total_time=60
+```
 
 ## Kernels
 
@@ -63,9 +110,12 @@ installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1
 | `lod_select` (one camera, budget 200k; 10B-element tables) | `PointLOD.select`, `MeshLOD.select` | points (152,588 chunks) 6 vs 380 ms; meshes (610,352 chunks) 14 vs 3,020 ms |
 | `mesh_levels` (2M triangles, one bucket) | `meshstream.bucket_levels` vertex clustering | 0.28 vs 2.7 s (whole bucket 1.2 vs 3.4 s) |
 | `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
+| `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD, `stream.build_splats`) | 0.17 vs 2.8 s |
 
-Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
-owners (sum) or shuffled owners (min).
+Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
+this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`
+35 ms, against the 33 ms above and 89 ms seen by a judge on a loaded machine). The promote numbers use a quad
+mesh's vertex-to-point owners (sum) or shuffled owners (min).
 
 ## Frame cache (`.orc`)
 
@@ -264,8 +314,28 @@ albedo), `L{l}.material.i32`, `L{l}.shell.u8`; each is in meta `attrs` with its 
 `stream.open_splats(folder)` maps one (`.surface`, `.hair`: PointLODs whose level `attrs` are those files;
 `SplatStream.gather(selection)` gives `SplatLOD.gather`'s dict); `stream.make_splats(...)` goes through the LOD
 cache. A set that fits one bucket gives `SplatLOD`'s nodes and attributes exactly (tests/core/test_splatstream.py).
-Measured (4 CPUs): 2M splats 7.9 s, 10M 22 s with 4.4 GB peak extra RAM (constant in n: ~900 B per splat of a
-bucket, four buckets in flight at most, fewer when RAM is short).
+Measured (4 CPUs, random splats): 10M splats 5.6-5.9 s with 1.7-2.1 GB peak extra RAM using the compiled
+`splat_levels` (numpy twin: 21 s, 4.2 GB). RAM is constant in n: ~300 B per splat of a bucket (900 B with the
+twin), four buckets in flight at most, fewer when RAM is short.
+
+### Splat levels
+
+`lod.splat_levels` runs in the compiled core (`splatlod.rs`) when every float input is float32 or float16 and the
+albedo is (n, 3) (`lod.native_splat_levels`: what `SplatLOD` and the stream pass; other inputs take the numpy
+twin, and the stream sizes its workers for the twin's RAM then). It reads the splats once, through the LOD
+order, for the finest coarse level; each coarser level is a union of finer nodes (Morton prefixes), so its
+weight, centre, albedo and covariance come from its children (parallel-axis rule: C = sum W_c (C_c + d_c
+d_c^T) / W with d_c the child's centre minus the node's). A level that is not such a union reads the leaves.
+Coverage opacity and the majority material/shell depend on the node's own area and weights, so they read three
+slim per-leaf arrays (a x area, material, shell: 24 B a splat) once per level. Nodes run in parallel with the
+GIL released; nothing is (n, 3, 3).
+
+It is not bit for bit the twin: sums run in another order and the 3x3 eigen solve is Jacobi, not LAPACK. The
+tolerance (tests/core/test_native_splatlod.py): centre and albedo within 1e-6 relative, opacity within 1e-6,
+scales within 1e-5 of the node's largest, the Gaussian (R diag(s^2) R^T) within 1e-5 of the largest variance
+(axes may differ in sign, or anywhere in a plane of equal scales: the same Gaussian), material and shell
+exact (ties go to the smaller value in both); NaN opacity or shape stays NaN, as in the twin. On random sets the float32 outputs came out equal to the twin's
+except the axes' last bits.
 
 ### Select at 10 billion
 

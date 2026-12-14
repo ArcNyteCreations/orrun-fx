@@ -57,8 +57,8 @@ def test_quiet_frame_at_rest(stage):
         assert part.isVisible()
         assert part.parent() is w.viewport  # over the shot, not beside it
     assert (
-        w.stage.pill.geometry().top() >= 0
-        and w.stage.chip.geometry().bottom() <= w.viewport.height()
+        w.stage.main_l.geometry().top() >= 0
+        and w.stage.view_l.geometry().bottom() <= w.viewport.height()
     )
 
 
@@ -81,7 +81,6 @@ def test_rail_has_ten_verbs_in_fixed_order_and_tells_the_truth(stage):
         b = stage.stage.verb_buttons[v.name]
         assert b.isEnabled(), "never a dead control: a verb still being built says so when pressed"
         assert b.ready == (v.workspace is not None)
-        assert (b.hint == "soon") == (v.workspace is None)
         assert b.toolTip(), "every verb says what it opens, or that it is not ready yet"
         assert set(v.drawers) <= set(DRAWERS)
     assert stage.stage.verb_buttons["Model"].isChecked()  # Layout workspace = Model
@@ -97,12 +96,12 @@ def test_verb_acts_on_press_and_opens_its_tools(stage, app):
     QTest.mouseRelease(sim, Qt.LeftButton)
     app.processEvents()
     assert sim.isChecked() and not w.stage.verb_buttons["Model"].isChecked()
-    assert w.stage_open == ["Graph", "Lens"], "Simulate opens the node network and the Lens"
+    assert w.stage_open == ["Graph", "Lens"], "Simulate opens the node network; the Lens (Find) stays as it was"
     assert not any(d.isVisible() for d in w.docks()), (
         "a workspace never reopens Classic areas"
     )
     QTest.qWait(300)
-    assert w.stage.drawers["Graph"].is_open and not w.stage.drawers["Find"].is_open
+    assert w.stage.drawers["Graph"].is_open and "Find" not in w.stage.drawers  # Find: the Lens card's page
     QTest.mousePress(w.stage.verb_buttons["Dress"], Qt.LeftButton)
     QTest.qWait(300)
     assert w.workspace == "Cloth" and w.stage.drawers["Pattern"].is_open
@@ -123,22 +122,21 @@ def test_add_button_and_messages_in_stage(stage, app):
 def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     w = stage
     d = w.stage.drawers
-    w.toggle_drawer("Find")
-    w.toggle_drawer("Lens")
+    w.toggle_drawer("Pattern")
+    w.toggle_drawer("Find")  # the Lens card's Find page (panels round: no Find card of its own)
     QTest.qWait(400)  # the slide-in settles
     vw = w.viewport.width()
-    assert (
-        d["Find"].is_open and d["Find"].parent() is w.viewport
-    )  # over the shot, docked to its edge
-    assert d["Find"].geometry().left() > w.stage.rail.geometry().right()
+    assert d["Pattern"].is_open and d["Pattern"].parent() is w.viewport  # over the shot, at its side
+    leg_right = w.stage.main_l.x() + w.stage.main_l.leg_w
+    assert d["Pattern"].geometry().left() > leg_right and d["Pattern"].geometry().top() > w.stage.main_l.arm_h
     assert d["Lens"].is_open and d["Lens"].geometry().right() < vw
-    assert d["Find"].body is not None and d["Find"].body.isAncestorOf(w.outliner)
+    assert d["Lens"].body.isAncestorOf(w.outliner) and w.outliner.isVisible()
     assert d["Lens"].body.isAncestorOf(w.params)
     assert not any(dock.isVisible() for dock in w.docks()), "Classic docks stay closed"
-    before = d["Find"].geometry()
+    before = d["Pattern"].geometry()
     w._stage_sync()
     QTest.qWait(250)
-    assert d["Find"].geometry() == before, "nothing moves at rest"
+    assert d["Pattern"].geometry() == before, "nothing moves at rest"
     w.toggle_drawer("Timeline")
     w.toggle_drawer("Graph")  # same side as Timeline: replaces it
     QTest.qWait(400)
@@ -147,15 +145,14 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
         and not d["Timeline"].is_open
         and d["Graph"].body.isAncestorOf(w.node_view)
     )
-    assert d["Find"].geometry().bottom() < d["Graph"].geometry().top(), (
+    assert d["Pattern"].geometry().bottom() < d["Graph"].geometry().top(), (
         "side drawers end above the bottom one"
     )
-    assert w.stage.chip.geometry().bottom() < d["Graph"].geometry().top()
-    assert set(w.stage_open) == {"Find", "Lens", "Graph"}
-    assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(
-        w.stage_open
-    )
-    assert d["Find"].caption.text().startswith("FIND ·")
+    assert d["Graph"].geometry().bottom() < w.stage.view_l.y() + w.stage.view_l.height() - w.stage.view_l.arm_h
+    assert set(w.stage_open) == {"Pattern", "Lens", "Graph"}
+    assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(w.stage_open) | {"Find"}
+    w._stage_sync()
+    assert d["Lens"].caption.text().startswith("LENS · FIND ·")
     assert w.close_last_drawer() and "Graph" not in w.stage_open
     for _ in range(60):  # the slide out finishes (slow software GL may starve the animation timer)
         if not d["Graph"].isVisible():
@@ -172,16 +169,16 @@ def test_frame_parts_never_move_when_the_selection_changes(stage, app):
         app.processEvents()
     QTest.qWait(300)
     w._stage_sync()  # at rest: the frame shows the loaded scene
-    before = [p.geometry() for p in (w.stage.rail, w.stage.pill, w.stage.status)]
+    before = [p.geometry() for p in (w.stage.main_l, w.stage.view_l)]
     name = w.engine.scene.object_names()[0]
     w.select(name)
     w._stage_sync()
-    assert w.stage.chip.text() == name
+    assert w.stage.chip.text().startswith(name + " · 1 of ")  # where it is in the scene (panels round)
     w.deselect()
     w._stage_sync()
     assert w.stage.chip.text() == "Nothing selected"
     assert [
-        p.geometry() for p in (w.stage.rail, w.stage.pill, w.stage.status)
+        p.geometry() for p in (w.stage.main_l, w.stage.view_l)
     ] == before
     assert w.stage.scene_label.text() == w.scene_label.text()  # one name, everywhere
 
@@ -208,7 +205,7 @@ def test_stage_button_and_chamfer():
         QRectF(0, 37, 3, 3).center()
     )
     assert colour("rgba(10, 15, 22, 0.42)").alphaF() == pytest.approx(0.42, abs=0.01)
-    assert StageButton("Model").sizeHint().height() == T.TOKENS["size.row"]
+    assert StageButton("Model").sizeHint().height() == max(T.TOKENS["size.row"], T.MIN_TARGET)
 
 
 def test_states_have_colour_and_shape():
@@ -263,9 +260,9 @@ def test_round3_fixes(stage, app):
     st = w.stage
     soon = [n for n, b in st.verb_buttons.items() if not b.ready]
     assert soon and all(not st.verb_buttons[n].isVisible() for n in soon), "unbuilt verbs fold away at rest"
-    assert st.more_btn.isVisible() and st.more_btn.text() == f"{len(soon)} more"
+    assert st.more_btn.isVisible() and st.word(st.more_btn) == f"{len(soon)} more"
     st.more_btn.click()
-    assert all(st.verb_buttons[n].isVisible() for n in soon) and st.more_btn.text() == "fewer"
+    assert all(st.verb_buttons[n].isVisible() for n in soon) and st.word(st.more_btn) == "fewer"
     st.more_btn.click()
     assert not st.verb_buttons["Sculpt"].isVisible()
     st.animate = False
@@ -278,7 +275,8 @@ def test_round3_fixes(stage, app):
     QTest.qWait(150)
     assert st.hint.isVisible() and "Render preview" in st.hint_label.text()
     w._stage_verb("Model")
-    assert not st.hint.isVisible()
+    # the Render line goes; for a moment the hint says what the verb changed (judges 12-13, Vael)
+    assert not st.hint.isVisible() or st.hint_label.text().startswith("Model:")
     words = [a.text() for a in w.add_menu.actions()]
     assert {"Rigid Box", "Fluid Block", "Metal Sheet", "Breakable Wall", "Smoke and Fire"} <= set(words)
     w.send("create_object", kind="rigid_box", name="boxz", position=[0, 0, 1], half_extents=[0.1] * 3)
@@ -336,9 +334,9 @@ def test_round4_fixes(stage, app):
     texts = [a.text() for a in w.stage_menu.actions()]
     assert texts[0] == "New from template" and "Floating boxes" in texts[1:7], texts[:7]
     st.more_btn.click()
-    assert st.more_btn.text() == "fewer" and st.more_btn.hint == ""
+    assert st.word(st.more_btn) == "fewer" and st.more_btn.hint == ""
     st.more_btn.click()
-    assert st.more_btn.hint == "soon"
+    assert st.word(st.more_btn).endswith("more")
     assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 13
     assert st.drawers["Graph"].adapt is False and st.drawers["Lens"].adapt is True
 
@@ -349,10 +347,10 @@ def test_round5_fixes(stage, app):
     w = stage
     st = w.stage
     assert st.add_btn.property("primary") is True
-    assert len(st.pill.findChildren(type(st.pill), "stageDivider")) == 0  # dividers are plain widgets
+    assert len(st.main_l.findChildren(type(st.main_l), "stageDivider")) == 0  # dividers are plain widgets
     from PySide6.QtWidgets import QWidget
 
-    assert len([c for c in st.pill.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 4
+    assert len([c for c in st.main_l.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 2
     w._stage_verb("Model")
     w.toggle_drawer("Find", False)
     w.toggle_drawer("Lens", False)
@@ -367,8 +365,12 @@ def test_round5_fixes(stage, app):
 
 
 def test_folded_soon_verbs_are_named(stage, app):
-    """Judge round 6: the folded "6 more" row says which verbs are coming, without opening it."""
+    """Judge round 6: the folded "6 more" row says which verbs are coming, without opening it. At 1366 the leg is
+    icons and the names are the button's tooltip; at 1920 they run sideways under it."""
+    stage.resize(1920, 1080)
+    QApplication.processEvents()
     chrome = stage.stage
+    assert chrome.more_btn.toolTip().count(",") >= 3
     soon = [n for n, b in chrome.verb_buttons.items() if not b.ready]
     assert soon and all(n in chrome.soon_label.text() for n in soon)
     assert not chrome.soon_label.isHidden()
@@ -385,7 +387,7 @@ def test_window_menu_opens_a_drawer_panel_as_its_drawer(stage, app):
     w.outliner_dock.toggleViewAction().trigger()
     app.processEvents()
     app.processEvents()
-    assert "Find" in w.stage_open and not w.outliner_dock.isVisible()
+    assert "Lens" in w.stage_open and w.prop_tab == "find" and not w.outliner_dock.isVisible()
     w.spreadsheet_dock.toggleViewAction().trigger()
     app.processEvents()
     assert w.spreadsheet_dock.isVisible()
@@ -471,9 +473,9 @@ def test_past_the_cache_the_status_says_not_cooked(stage):
 def test_the_title_pill_keeps_its_width_while_frames_cook(stage):
     w = stage
     w.stage.set_scene("untitled", False, None)
-    a = w.stage.pill.width()
+    a = (w.stage.main_l.width(), w.stage.view_l.width())
     w.stage.set_scene("untitled", False, 120)
-    assert w.stage.pill.width() == a
+    assert (w.stage.main_l.width(), w.stage.view_l.width()) == a
 
 
 def test_lens_fields_show_focus(stage):

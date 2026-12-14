@@ -80,6 +80,9 @@ class StructuralMaterial:
     # against ice 2,100 and 2.2; liquid metals from casting and melt-pool tables (rounded)
     liquid_specific_heat: float = 0.0
     liquid_conductivity: float = 0.0
+    # rust (FS6, fields/grow.py): how fast it rusts in air against carbon steel (1), 0 = does not rust. ISO 9223
+    # gives the first-year rate of carbon steel per corrosivity category; cast iron is taken the same (a guess)
+    rust_rate: float = 0.0
 
 
 STRUCTURAL: dict[str, StructuralMaterial] = {
@@ -101,7 +104,7 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
                            friction=0.4, restitution=0.2, look="glass", interior="glass", conductivity=1.0),
         StructuralMaterial("cast_iron", 7200.0, 1.0e11, 0.26, 2.0e8, 8.0e8, 2.0e8, "brittle", "voronoi", "iron",
                            friction=0.4, look="cast_iron", interior="cast_iron_broken",
-                           melting_point=1473.0, specific_heat=460.0, latent_heat=270000.0, acid_rate=2e-05, conductivity=52.0, liquid_specific_heat=840.0, liquid_conductivity=30),
+                           melting_point=1473.0, specific_heat=460.0, latent_heat=270000.0, acid_rate=2e-05, conductivity=52.0, liquid_specific_heat=840.0, liquid_conductivity=30, rust_rate=1.0),
         StructuralMaterial("timber", 600.0, 1.1e10, 0.30, 4.0e7, 3.0e7, 8.0e6, "splinter", "wood", "wood",
                            friction=0.5, look="oak", interior="oak_split", char_rate=0.65e-3 / 60.0, conductivity=0.13),
         StructuralMaterial("oak", 750.0, 1.2e10, 0.30, 9.0e7, 5.0e7, 1.0e7, "splinter", "wood", "wood",
@@ -112,15 +115,15 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
                            char_rate=0.65e-3 / 60.0, conductivity=0.12),
         StructuralMaterial("steel", 7850.0, 2.0e11, 0.29, 6.0e8, 6.0e8, 3.6e8, "ductile", "voronoi", "steel",
                            yield_stress=3.5e8, friction=0.4, look="brushed_steel", interior="steel_torn",
-                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05, conductivity=50.0, liquid_specific_heat=820.0, liquid_conductivity=33),
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05, conductivity=50.0, liquid_specific_heat=820.0, liquid_conductivity=33, rust_rate=1.0),
         StructuralMaterial("spring_steel", 7850.0, 2.05e11, 0.29, 1.5e9, 1.5e9, 9.0e8, "ductile", "voronoi", "steel",
                            yield_stress=1.2e9, friction=0.4, look="brushed_steel", interior="steel_torn",
-                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05, conductivity=45.0, liquid_specific_heat=820.0, liquid_conductivity=33),
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05, conductivity=45.0, liquid_specific_heat=820.0, liquid_conductivity=33, rust_rate=1.0),
         StructuralMaterial("plasterboard", 700.0, 2.0e9, 0.20, 1.0e6, 3.0e6, 1.0e6, "brittle", "concrete", "plastic",
                            friction=0.6, look="plaster", interior="gypsum", conductivity=0.25),
         StructuralMaterial("sheet_steel", 7850.0, 2.0e11, 0.29, 4.0e8, 4.0e8, 2.4e8, "ductile", "voronoi", "steel",
                            yield_stress=2.5e8, friction=0.4, look="brushed_steel", interior="steel_torn",
-                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05, conductivity=50.0, liquid_specific_heat=820.0, liquid_conductivity=33),
+                           melting_point=1783.0, specific_heat=490.0, latent_heat=270000.0, acid_rate=1.7e-05, conductivity=50.0, liquid_specific_heat=820.0, liquid_conductivity=33, rust_rate=1.0),
         StructuralMaterial("aluminium", 2700.0, 6.9e10, 0.33, 2.0e8, 2.0e8, 1.2e8, "ductile", "voronoi", "aluminium",
                            yield_stress=1.5e8, friction=0.4, look="anodized_aluminium", interior="aluminium_torn",
                            melting_point=933.0, specific_heat=900.0, latent_heat=397000.0, acid_rate=3e-05, conductivity=170.0, liquid_specific_heat=1180.0, liquid_conductivity=91),
@@ -131,6 +134,23 @@ STRUCTURAL: dict[str, StructuralMaterial] = {
         StructuralMaterial("ice", 917.0, 9.0e9, 0.33, 1.0e6, 5.0e6, 0.7e6, "brittle", "glass", "glass",
                            friction=0.05, restitution=0.1, look="ice", interior="ice", melting_point=273.15,
                            specific_heat=2100.0, latent_heat=334000.0, conductivity=2.2, liquid_specific_heat=4186.0, liquid_conductivity=0.6),
+        # growth layers (FS6, fields/grow.py). rust: FeOOH from the steel it eats, 3 times its volume, so its
+        # density keeps the iron (7850 x 88.85 / 55.85 / 3); weak and flaky (strengths are guesses)
+        StructuralMaterial("rust", 4160.0, 1.0e9, 0.25, 1.0e6, 5.0e6, 0.5e6, "crumble", "concrete", "stone",
+                           friction=0.7, look="rust", interior="rust"),
+        # frost: loose ice crystals, 50 to 400 kg/m^3 measured (200 used); melts like ice
+        StructuralMaterial("frost", 200.0, 1.0e6, 0.2, 1.0e4, 5.0e4, 1.0e4, "crumble", "concrete", "plastic",
+                           friction=0.1, look="frost", interior="frost", melting_point=273.15,
+                           specific_heat=2100.0, latent_heat=334000.0, conductivity=0.1),
+        # moss: a damp mat (density and stiffness are guesses); burns like wood once dry
+        StructuralMaterial("moss", 300.0, 1.0e5, 0.3, 1.0e4, 1.0e4, 1.0e4, "crumble", "concrete", "rubber",
+                           friction=0.8, look="moss", interior="moss", conductivity=0.2),
+        # crystals: halite (rock salt) and quartz, from mineral tables (rounded)
+        StructuralMaterial("salt", 2170.0, 4.0e10, 0.25, 2.0e6, 2.0e7, 2.0e6, "brittle", "glass", "stone",
+                           friction=0.5, look="salt", interior="salt", melting_point=1074.0, specific_heat=880.0,
+                           latent_heat=482000.0, conductivity=6.0),
+        StructuralMaterial("quartz", 2650.0, 9.5e10, 0.08, 5.0e7, 1.1e9, 4.0e7, "brittle", "glass", "glass",
+                           friction=0.5, restitution=0.2, look="quartz", interior="quartz", conductivity=8.0),
     ]
 }
 

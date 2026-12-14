@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import math
 import time
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
+from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
 from . import shader_check as SC
+from .stage.selection import sel_colour
 from .theme import TOKENS
 
 # Unit cube corners and faces (outward normals), for drawing boxes.
@@ -116,13 +118,15 @@ class OrbitCamera:
 
     MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
 
-    def frame(self, lo, hi):
+    def frame(self, lo, hi) -> bool:
+        """Look at the box; False (and the view kept) when it holds no finite numbers."""
         lo, hi = np.asarray(lo, float), np.asarray(hi, float)
         if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
-            return  # nothing sensible to frame: keep the view
+            return False  # nothing sensible to frame: keep the view
         self.target = (lo + hi) / 2
         radius = max(float(np.linalg.norm(hi - lo)) / 2, self.MIN_FRAME_RADIUS)
         self.distance = radius / math.sin(0.5 * self.fov) * 1.05  # never 0: pan and zoom divide by it
+        return True
 
 
 class ViewportControls:
@@ -130,10 +134,19 @@ class ViewportControls:
 
     TOOLS = ("select", "move", "add", "groom", "field")
 
+    if TYPE_CHECKING:  # set by the window or the widget class this mixes into
+        scene: Any
+        snapshot: Any
+        camera: Any
+
     def _init_controls(self) -> None:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
+        # Stage (Gamma phase 3): on_hover(name | None) when the object under the mouse changes; on_painted() after
+        # every frame drawn, so the selection marks and the edit box follow the camera and the sim
+        self.on_hover = self.on_painted = None
+        self._hover_name: str | None = None
         # on_pick_node(node): a click on the displayed mesh where a field node made it (its ``shape`` faces)
         self.on_pick_node = None
         # field modeling tools (F4): tool "field" with field_kind pull | bevel | slot | loopcut; the window gets
@@ -159,6 +172,7 @@ class ViewportControls:
         self.cloth_mark: np.ndarray | None = None  # a two-click tool's first point, until the second click
         self.groom_stroke: list | None = None  # the stroke being drawn
         self.groom_invert = False  # Ctrl held while stroking: shorten, thin, unclump
+        self.groom_smooth = False  # Shift held while stroking: the stroke smooths, whatever the brush
         # the brush the Groom tool draws with: groom_brush() -> (radius m, strength); on_groom_brush(radius,
         # strength) when F / Shift+F change it
         self.groom_brush = lambda: (0.03, 1.0)
@@ -374,7 +388,8 @@ class ViewportControls:
             rb = SC.bounds(self.shader_spheres())
             b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
         if b is not None:
-            self.camera.frame(*b)
+            if self.camera.frame(*b):
+                self._framed()
         self.update()
 
     def ground_height(self) -> float:
@@ -424,7 +439,69 @@ class ViewportControls:
         self.camera.set_view(name)
         self.frame_all()
 
-    # -- mouse: MMB / Alt+LMB orbit, Shift+MMB / RMB pan, wheel zoom, LMB uses the tool ------
+    def set_view_lift(self, px: float, animate: bool = False) -> None:
+        """Lift the shot by ``px`` screen pixels (0: back where it was) by panning the camera along its up axis.
+
+        The Stage calls this when the timeline drawer opens or closes (bible: the view shifts up so the subject
+        stays visible above the drawer, and returns when it closes). The pan is kept as a world vector, so closing
+        takes back exactly what opening added, even if the user orbited in between; the camera moves at no other
+        time. ``animate`` eases it over the drawer's slide (off for Reduce motion and tests)."""
+        cam = self.camera
+        h = max(1, self.height())
+        s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
+        _, _, u = cam.basis()
+        want = -u * (float(px) * cam.distance / s) if px else np.zeros(3)
+        self._lift_px = float(px)
+        anim = getattr(self, "_lift_anim", None)
+        if anim is not None:  # a slide still running stops where it is: the new one starts from there
+            anim.stop()
+        applied = getattr(self, "_view_lift", None)  # what the camera carries now, half a slide included
+        delta = want - (np.zeros(3) if applied is None else applied)
+        if not np.any(delta):
+            return
+        if not animate:
+            self._lift_by(delta)
+            self.update()
+            return
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+
+        if anim is None:
+            anim = QVariantAnimation(self)  # one animation, reused: nothing piles up as drawers open and close
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.OutCubic)  # the same curve as the drawer, so they move as one
+            anim.valueChanged.connect(lambda v: self._lift_step(float(v)))
+            self._lift_anim = anim
+        anim.setDuration(TOKENS["motion.drawer"])
+        self._lift_left = (delta, 0.0)  # the whole move, and how much of it is done
+        anim.start()
+
+    def _lift_by(self, delta) -> None:
+        self.camera.target = self.camera.target + delta
+        applied = getattr(self, "_view_lift", None)
+        self._view_lift = delta.copy() if applied is None else applied + delta
+
+    def _framed(self) -> None:
+        """The camera was just framed afresh: framing centres the whole window, so lift again for an open drawer
+        (by what the drawer covers now: the window may have been resized since it opened)."""
+        anim = getattr(self, "_lift_anim", None)
+        if anim is not None:
+            anim.stop()
+        self._lift_left = None
+        self._view_lift = None
+        if getattr(self, "_lift_px", 0.0):
+            now = getattr(self, "lift_now", None)
+            self.set_view_lift(now() if now is not None else self._lift_px)
+
+    def _lift_step(self, t: float) -> None:
+        left = getattr(self, "_lift_left", None)
+        if left is None:
+            return
+        delta, done = left
+        self._lift_by(delta * (t - done))
+        self._lift_left = None if t >= 1.0 else (delta, t)
+        self.update()
+
     def _ray(self, pos):
         x0, vw = self.view_at(pos.x())  # in Compare each half is its own view of the same camera
         return self.camera.ray(pos.x() - x0, pos.y(), max(1, vw), max(1, self.height()))
@@ -560,7 +637,8 @@ class ViewportControls:
             pts, self.groom_stroke = self.groom_stroke, None
             self.update()
             if len(pts) >= 2 and self.on_groom:
-                self.on_groom([[float(v) for v in q] for q in pts], self.groom_invert)
+                smooth = {"smooth": True} if self.groom_smooth else {}  # Shift: a smooth stroke
+                self.on_groom([[float(v) for v in q] for q in pts], self.groom_invert, **smooth)
             return
         if self._handle_drag is not None:
             if e.button() != Qt.LeftButton:
@@ -615,6 +693,7 @@ class ViewportControls:
             return
         if self.groom_stroke is not None:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
+            self.groom_smooth |= bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             o, d = self._ray(e.position())
             hit = self.skin_hit(o, d)
             if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
@@ -645,6 +724,8 @@ class ViewportControls:
             if changed:
                 self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
                 self.update()
+        if not e.buttons():
+            self._hover_soon(e.position())
         if self._tool_drag is not None:
             self._tool_move(e)
             return
@@ -721,6 +802,7 @@ class ViewportControls:
             if hit is not None:
                 self.groom_stroke = [hit]
                 self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
+                self.groom_smooth = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             return
         if self.tool == "cloth":  # a 3D cloth tool (cloth.tools): the window does the job at the hit
             hit = self.cloth_pick(o, d)
@@ -1079,6 +1161,90 @@ class ViewportControls:
     def ghost_offset(self, name: str) -> np.ndarray | None:
         return self.ghost[1] if self.ghost and self.ghost[0] == name else None
 
+    # -- Stage selection: where an object is on screen, and what is under the mouse ------------------------
+    def object_corners(self, name: str) -> np.ndarray | None:
+        """World points round an object as this frame shows it: a box's 8 corners (a body where the sim carried
+        it), or the corners of a character's or garment's bounds. None when it is hidden or has no shape here."""
+        from .picking import object_boxes
+        from .stage.selection import box_corners
+
+        if self.scene is None or name in self.hidden:
+            return None
+        for n, c, R, half in object_boxes(self.scene, self.snapshot, self.hidden):
+            if n == name:
+                off = self.ghost_offset(name)
+                return box_corners(c if off is None else c + off, R, half)
+        b = CV.bounds({k: v for k, v in self.characters().items() if k == name})
+        if b is None:
+            b = ClothV.bounds({k: v for k, v in self.cloth().items() if k == name})
+        if b is None:
+            return None
+        lo, hi = np.asarray(b[0], float), np.asarray(b[1], float)
+        return box_corners((lo + hi) / 2, np.eye(3), (hi - lo) / 2)
+
+    def object_rect(self, name: str):
+        """The object's box on screen (QRectF, in the first view), or None when it is not in view."""
+        from .stage.selection import screen_rect
+
+        pts = self.object_corners(name)
+        if pts is None:
+            return None
+        x0, w, _ = self.views()[0]
+        return screen_rect(self.camera, pts, w, max(1, cast(QWidget, self).height()), x0)
+
+    def frame_object(self, name: str) -> bool:
+        """Frame one object (the edit box's Frame); False when it has no shape in this frame."""
+        pts = self.object_corners(name)
+        if pts is None:
+            return False
+        if self.camera.frame(pts.min(0), pts.max(0)):
+            self._framed()
+        cast(QWidget, self).update()
+        return True
+
+    def _hover_at(self, pos) -> None:
+        """The object under the mouse (select tool, no button held): tell the window when it changes."""
+        if self.on_hover is None or self.scene is None:
+            return
+        from .picking import pick
+
+        name = None
+        if self.tool == "select":
+            o, d = self._ray(pos)
+            name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        if name != self._hover_name:
+            self._hover_name = name
+            self.on_hover(name)
+
+    def _hover_soon(self, pos) -> None:
+        """Mouse moves: pick at the last position a moment later, so sweeping the mouse costs one pick, not one
+        per move event."""
+        if self.on_hover is None:
+            return
+        self._hover_pos = pos
+        t = getattr(self, "_hover_timer", None)
+        if t is None:
+            from PySide6.QtCore import QTimer
+
+            t = self._hover_timer = QTimer(cast(QObject, self))
+            t.setSingleShot(True)
+            t.timeout.connect(lambda: self._hover_at(self._hover_pos))
+        if not t.isActive():
+            t.start(40)
+
+    def leaveEvent(self, e):
+        t = getattr(self, "_hover_timer", None)
+        if t is not None:
+            t.stop()
+        if self._hover_name is not None and self.on_hover is not None:
+            self._hover_name = None
+            self.on_hover(None)
+        cast(Any, super()).leaveEvent(e)  # the Qt widget class this mixes into
+
+    def painted(self) -> None:
+        if self.on_painted is not None:
+            self.on_painted()
+
 
 class Viewport(ViewportControls, QWidget):
     def __init__(self, parent=None):
@@ -1096,7 +1262,8 @@ class Viewport(ViewportControls, QWidget):
     def set_scene(self, scene) -> None:
         self.scene = scene
         if scene is not None and scene.tank is not None:
-            self.camera.frame(scene.tank.lo, scene.tank.hi)
+            if self.camera.frame(scene.tank.lo, scene.tank.hi):
+                self._framed()
         self.update()
 
     def set_snapshot(self, snap) -> None:
@@ -1134,6 +1301,7 @@ class Viewport(ViewportControls, QWidget):
             p.restore()
         self.paint_field_label(p)
         p.end()
+        self.painted()
 
     def _segments(self, p, pts: np.ndarray, w, h, colour: QColor, width: float) -> None:
         """Line pairs, projected and drawn ``width`` logical pixels wide (Qt scales by the pixel ratio)."""
@@ -1440,8 +1608,13 @@ class Viewport(ViewportControls, QWidget):
             shade = float(self.solid_shade(n, 0.45, 1.0)[0])
             col = QColor.fromRgbF(*(min(1.0, c * shade) for c in (base.redF(), base.greenF(), base.blueF())), 1.0)
             p.setBrush(QBrush(col))
-            edge = QColor(TOKENS["active"]) if selected else QColor(0, 0, 0, 90)
-            p.setPen(QPen(edge, 2.0 if selected else 1.0))
+            if selected:  # white over a dark keyline (Stage); Classic's keyline is clear (its orange alone)
+                p.setPen(QPen(sel_colour("sel.keyline"), 4.0))
+                p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(sel_colour("sel.line"), 2.0))
+            else:
+                p.setPen(QPen(QColor(0, 0, 0, 90), 1.0))
             p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
         p.setPen(Qt.NoPen)
 
