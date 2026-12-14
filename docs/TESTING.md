@@ -247,7 +247,7 @@ pytest tests/golden --update-goldens
 * Saves are atomic: a crash or a kill mid-save keeps the previous file.
 * With autosave on (`Engine.enable_autosave(path)`), every finished edit
   survives a crash; `Engine.recover(path)` brings the scene and cooked frame back.
-  A scene whose recovery copy takes over 20 ms to write (`AUTOSAVE_SYNC_MS`) is written on the autosave
+  A scene whose recovery copy is over 512 KB (`AUTOSAVE_SYNC_BYTES`, thousands of objects) is written on the autosave
   thread instead, newest first, so edits never wait on the disk (`tests/crash/test_autosave_thread.py`).
   Killing the app and its bake mid-bake, then recovering, bakes on from the last checkpoint
   (`tests/crash/test_kill_app_mid_bake.py`; by hand on the 4090: docs/handoff/KILL_TEST.md).

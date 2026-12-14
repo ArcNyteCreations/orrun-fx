@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""B17: a big scene's recovery copy is written on the autosave thread (newest first), so an edit never waits on
+"""B17: a big scene's (over AUTOSAVE_SYNC_BYTES) recovery copy is written on the autosave thread (newest first), so an edit never waits on
 the disk; a small scene's is still written before the edit returns (test_crash_safety "edit" kills)."""
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ def test_a_small_scene_is_written_before_the_edit_returns(tmp_path):
 
 
 def test_a_slow_copy_moves_to_the_autosave_thread_and_the_newest_lands(tmp_path, monkeypatch):
-    monkeypatch.setattr(C, "AUTOSAVE_SYNC_MS", -1.0)  # every copy counts as slow, as a big scene's does
+    monkeypatch.setattr(C, "AUTOSAVE_SYNC_BYTES", -1)  # every copy counts as slow, as a big scene's does
     e = Engine()
     path = tmp_path / "s.json"
     e.enable_autosave(path)
@@ -50,7 +50,7 @@ def test_a_slow_copy_moves_to_the_autosave_thread_and_the_newest_lands(tmp_path,
 
 
 def test_disable_never_lets_a_queued_write_bring_the_file_back(tmp_path, monkeypatch):
-    monkeypatch.setattr(C, "AUTOSAVE_SYNC_MS", -1.0)
+    monkeypatch.setattr(C, "AUTOSAVE_SYNC_BYTES", -1)
     e = Engine()
     path = tmp_path / "s.json"
     e.enable_autosave(path)

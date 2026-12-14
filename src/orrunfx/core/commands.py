@@ -108,10 +108,11 @@ UNDO_LIMIT = 200
 
 MAX_SCENE_BYTES = 64 * 1024 * 1024
 AUTOSAVE_SIM_SECONDS = 5.0
-# A recovery copy that writes (JSON + atomic write) faster than this is written before the command returns, so
-# every finished edit is on disk. A bigger scene's copy is written on the autosave thread instead (B17), newest
-# first, so edits never wait on the disk; the scene itself is still copied on the engine thread.
-AUTOSAVE_SYNC_MS = 20.0
+# A recovery copy up to this size (the last one written) is written before the command returns, so every finished
+# edit is on disk, however slow the disk's flush is (Windows: tens of ms). A bigger scene's copy (thousands of
+# objects) is written on the autosave thread instead (B17), newest first, so edits never wait on its JSON and the
+# disk; the scene itself is still copied on the engine thread.
+AUTOSAVE_SYNC_BYTES = 512 * 1024
 CHECKPOINT_SECONDS = 30.0  # while recording to a file: save the whole sim state at most this often (core/checkpoint.py)
 
 
@@ -2442,7 +2443,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if path is None:
             return
         w = self._autosave_writer
-        if self._autosave_ms <= AUTOSAVE_SYNC_MS and (w is None or w.idle()):
+        if self._autosave_bytes <= AUTOSAVE_SYNC_BYTES and (w is None or w.idle()):
             self._write_autosave_doc(path, doc)  # never under a copy still queued on the thread
             return
         if w is None:
@@ -2452,19 +2453,19 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def _write_autosave_doc(self, path: Path, doc: dict) -> None:
         from ..scene.scene import atomic_write_text
 
-        t0 = time.perf_counter()
+        text = json.dumps(doc, separators=(",", ":"), allow_nan=False)
+        self._autosave_bytes = len(text)
         try:
-            atomic_write_text(path, json.dumps(doc, separators=(",", ":"), allow_nan=False))
+            atomic_write_text(path, text)
         except OSError:
             pass  # a full disk must not stop the user working; the previous autosave stays intact
-        self._autosave_ms = (time.perf_counter() - t0) * 1000.0
 
     def flush_autosave(self, timeout: float = 30.0) -> bool:
         """Wait until the newest recovery copy is on disk (it may be on the autosave thread). False on timeout."""
         w = self._autosave_writer
         return w is None or w.flush(timeout)
 
-    _autosave_ms = 0.0  # how long the last recovery copy took to write
+    _autosave_bytes = 0  # the size of the last recovery copy
     _autosave_writer: _LatestWriter | None = None
 
     # -- helpers -----------------------------------------------------------------
