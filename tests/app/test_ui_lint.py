@@ -36,7 +36,7 @@ def test_the_lint_catches_each_rule(tmp_path):
     bad.write_text(
         "from PySide6.QtGui import QColor\n"
         "c = QColor(10, 20, 30)\n"
-        "s = 'color: #ff00ff; font-size: 17px'\n"
+        "s = 'color: #ff00ff; font-size: 16px'\n"
         "lay.setSpacing(6)\n"
         "f.setPixelSize(9)\n"
         "A('open scene...', None)\n"
