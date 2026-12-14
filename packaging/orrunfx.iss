@@ -1,9 +1,14 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ; Inno Setup script for the orrun-fx Windows installer.
-;   iscc /DAppVersion=0.1.0 /DSourceDir=dist\orrunfx /DOutputDir=dist packaging\orrunfx.iss
+;   iscc /DAppVersion=0.1.0-rc.1 /DFileVersion=0.1.0.0 /DSourceDir=dist\orrunfx /DOutputDir=dist packaging\orrunfx.iss
+; AppVersion is the app's own version (src/orrunfx/__init__.py, SemVer); FileVersion is the four-number form
+; Windows shows in the file's properties. docs/RELEASES.md
 
 #ifndef AppVersion
-  #define AppVersion "0.0.0"
+  #define AppVersion "0.0.0-dev"
+#endif
+#ifndef FileVersion
+  #define FileVersion "0.0.0.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\orrunfx"
@@ -25,6 +30,9 @@ UninstallDisplayIcon={app}\orrunfx.exe
 LicenseFile=..\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=orrunfx-{#AppVersion}-setup
+VersionInfoVersion={#FileVersion}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
 SetupIconFile=build\orrunfx.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -60,5 +68,5 @@ Root: HKA; Subkey: "Software\Classes\orrunfx.scene\shell\open\command"; ValueTyp
 Filename: "{app}\orrunfx.exe"; Parameters: "--components --then-start"; Description: "Download the cloth solver and other tools, then start orrun-fx"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; what the components window downloaded (models put into your ComfyUI folder are left alone)
+; what the components window downloaded
 Type: filesandordirs; Name: "{localappdata}\orrun-fx\components"

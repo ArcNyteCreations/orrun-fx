@@ -6,9 +6,7 @@ Where things go:
 * the **components folder** (``ORRUNFX_COMPONENTS_HOME``, default ``%LOCALAPPDATA%\\orrun-fx\\components``
   on Windows and ``~/.local/share/orrun-fx/components`` elsewhere) holds what setup downloads;
 * the **bundled folder** (``components`` beside ``orrunfx.exe``, or ``ORRUNFX_BUNDLED_COMPONENTS``) holds
-  what the installer shipped; it is read only;
-* **ComfyUI models** go into the ComfyUI folder the user picks (``settings.json`` in the components folder,
-  or ``ORRUNFX_COMFYUI``).
+  what the installer shipped; it is read only.
 
 Each installed component gets a marker (``.markers/<id>.json``) naming its version and files, so a
 half-finished install never counts. :func:`activate` sets the environment variables the solvers read
@@ -85,62 +83,9 @@ def write_settings(values: dict, home: Path | None = None) -> None:
     atomic_write_text(p, json.dumps(merged, indent=2), private=True)
 
 
-def comfyui_dir(home: Path | None = None) -> Path:
-    env = os.environ.get("ORRUNFX_COMFYUI")
-    if env:
-        return Path(env)
-    s = read_settings(home).get("comfyui")
-    if s:
-        return Path(s)
-    installed = _installed_comfyui(home)
-    return installed or Path.home() / "ComfyUI"
-
-
-def comfyui_command(d: Path | None = None) -> tuple[list[str], Path] | None:
-    """How to start the ComfyUI in folder ``d`` (the folder with main.py): the command and the folder to
-    run it in, or None when there is no Python for it. Portable builds carry python_embeded beside it."""
-    d = Path(d or comfyui_dir())
-    if not (d / "main.py").is_file():
-        return None
-    portable = d.parent / "python_embeded" / "python.exe"
-    if portable.is_file():
-        return [str(portable), "-s", str(d / "main.py"), "--windows-standalone-build"], d.parent
-    for py in (d / ".venv" / "Scripts" / "python.exe", d / "venv" / "Scripts" / "python.exe",
-               d / ".venv" / "bin" / "python", d / "venv" / "bin" / "python"):
-        if py.is_file():
-            return [str(py), str(d / "main.py")], d
-    return None
-
-
-def start_comfyui(d: Path | None = None, popen=None) -> bool:
-    """Start ComfyUI in its own window (its log stays visible). Returns whether it was started."""
-    import subprocess
-
-    cmd = comfyui_command(d)
-    if cmd is None:
-        return False
-    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-    (popen or subprocess.Popen)(cmd[0], cwd=str(cmd[1]), creationflags=flags)
-    return True
-
-
-def _installed_comfyui(home: Path | None) -> Path | None:
-    """The ComfyUI folder inside a ComfyUI that setup installed, if there is one."""
-    m = None
-    try:
-        m = json.loads(((home or components_home()) / MARKERS / "comfyui.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    dest = Path(m.get("dest", ""))
-    if not dest.is_absolute():
-        dest = (home or components_home()) / dest
-    hit = _found(dest, "main.py") if dest.is_dir() else None
-    return hit
-
-
 def dest_of(c: Component, home: Path | None = None) -> Path:
     home = home or components_home()
-    text = c.dest.replace("{components}", str(home)).replace("{comfyui}", str(comfyui_dir()))
+    text = c.dest.replace("{components}", str(home))
     for k, v in platform_tokens().items():
         text = text.replace("{" + k + "}", v)
     return Path(text)
@@ -262,7 +207,7 @@ def activate(manifest: Manifest | None = None) -> dict[str, str]:
     except Exception:  # noqa: BLE001 - a broken manifest must never stop the app from starting
         return {}
     done = {}
-    for c in manifest.for_platform():
+    for c in manifest.for_platform(include_hidden=True):  # a paused tool someone installed keeps working
         for k, v in env_for(c, status(c)).items():
             if k not in os.environ:
                 os.environ[k] = v
@@ -467,28 +412,6 @@ def _unpack(archive: Path, staging: Path, rules: dict) -> list[str]:
                 members.append(m)
             t.extractall(staging, members=members, filter="data")
             written += [m.name for m in members if m.isfile()]
-    elif lower.endswith(".7z"):
-        import tempfile
-
-        import py7zr  # LGPL-2.1-or-later; only ComfyUI's portable build comes as .7z
-
-        with tempfile.TemporaryDirectory(dir=staging.parent) as tmp, py7zr.SevenZipFile(archive) as z:
-            names = [n for n in z.getnames() if want(n) is not None]
-            for n in names:
-                if _safe_join(Path(tmp), n) is None:
-                    raise fetch.DownloadError(f"{archive.name}: {n} would land outside the folder")
-            z.extract(path=tmp, targets=names)
-            for n in names:
-                src = Path(tmp) / n
-                if not src.is_file():
-                    continue
-                rel = want(n)
-                out = _safe_join(staging, rel)
-                if out is None:
-                    raise fetch.DownloadError(f"{archive.name}: {n} would land outside the folder")
-                out.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(src, out)
-                written.append(rel)
     else:
         raise fetch.DownloadError(f"{archive.name}: unpacking this kind of archive is not supported")
     if not written:
@@ -559,7 +482,7 @@ def install(c: Component, emit: Listener | None = None, cancel: threading.Event 
             shutil.copy2(t, staging / f.path)
             names.append(f.path)
         if dest.exists():
-            for keep in c.preserve:  # e.g. ComfyUI's models: an update must not delete what the user added
+            for keep in c.preserve:  # e.g. models the user added: an update must not delete them
                 old, new = dest / keep, staging / keep
                 if old.exists():
                     shutil.rmtree(new, ignore_errors=True)
@@ -614,12 +537,7 @@ def uninstall(c: Component, home: Path | None = None) -> bool:
     if m is None:
         marker.unlink(missing_ok=True)
         return False
-    dest = Path(m["dest"])
-    if c.uses_comfyui:
-        for f in m["files"]:
-            (dest / f).unlink(missing_ok=True)
-    else:
-        shutil.rmtree(dest, ignore_errors=True)
+    shutil.rmtree(Path(m["dest"]), ignore_errors=True)
     marker.unlink(missing_ok=True)
     return True
 
@@ -638,9 +556,6 @@ def install_many(components: Iterable[Component], emit: Listener | None = None,
 
     for c in comps:
         safe(Event(c.id, "queued", 0, c.size))
-    # ComfyUI first: models that go into "{comfyui}" then land in the ComfyUI it just installed
-    first = [c for c in comps if c.id == "comfyui"]
-
     def one(c: Component) -> str | None:
         try:
             install(c, safe, cancel, home)
@@ -652,14 +567,11 @@ def install_many(components: Iterable[Component], emit: Listener | None = None,
             safe(Event(c.id, "failed", message=str(e)))
             return str(e)
 
-    done = {c.id: one(c) for c in first}
-    rest = [c for c in comps if c.id not in done]
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        results = list(pool.map(one, rest))
-    done.update({c.id: r for c, r in zip(rest, results, strict=True)})
-    return {c.id: done[c.id] for c in comps}
+        results = list(pool.map(one, comps))
+    return {c.id: r for c, r in zip(comps, results, strict=True)}
 
 
-__all__ = ["Event", "Status", "activate", "bundled_home", "check_updates", "comfyui_command", "comfyui_dir", "components_home",
+__all__ = ["Event", "Status", "activate", "bundled_home", "check_updates", "components_home",
            "dest_of", "env_for", "install", "install_many", "located", "missing_required", "pinned_version", "read_settings",
-           "resolve", "start_comfyui", "status", "uninstall", "write_settings"]
+           "resolve", "status", "uninstall", "write_settings"]

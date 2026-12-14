@@ -54,14 +54,14 @@ fall back to slow numpy twins of the Rust core without abi3 wheels, B50.)
   (B10, PR 343 fuzz target merged).
 
 ### 2.3 Versioning and the release itself
-- [ ] Set a real version (pyproject is `0.0.0`); `orrunfx.exe --version`, installer file name and the scene
+- [x] Set a real version (`0.1.0-rc.1`, one source; docs/RELEASES.md); `orrunfx.exe --version`, installer file name and the scene
   file's writer version all agree.
-- [ ] A **release workflow**: on a tag, build the installer, run self-test + silent install/uninstall check,
+- [x] A **release workflow** (windows-app.yml job `release`): on a tag, build the installer, run self-test + silent install/uninstall check,
   attach installer + SBOM + attestation + sha256 to a GitHub pre-release (today the installer is only a 30-day CI
   artifact).
-- [ ] The in-app update check points at the preview channel.
-- [ ] Release notes generated from merged PRs since the last tag (CHANGES.md is the collaborator log only).
-- [ ] Decide on code signing (SmartScreen warns without it). Unsigned is acceptable for a preview if the notes
+- [x] The in-app update check points at the preview channel (Help > Check for Updates; channels in docs/RELEASES.md).
+- [x] Release notes generated from merged PRs since the last tag (packaging/release/notes.py) (CHANGES.md is the collaborator log only).
+- [x] Decide on code signing (owner 2026-12-14: on hold, unsigned preview, notes say so) (SmartScreen warns without it). Unsigned is acceptable for a preview if the notes
   say so; signing is required before a stable release.
 
 ### 2.4 Formats and API frozen for the candidate
@@ -77,8 +77,8 @@ fall back to slow numpy twins of the Rust core without abi3 wheels, B50.)
 - [ ] Licence audit of everything bundled: GPL-3.0-or-later for our code; Z-Anatomy subset (CC BY-SA);
   Rajdhani + JetBrains Mono (OFL); Steam Audio (Apache); ZOZO build (Apache); MHR assets; Warp/Newton; Qt
   (LGPL via PySide6). Third-party notices file in the installer.
-- [ ] `components.toml` matches what the candidate ships: drop or hide the ComfyUI/SDXL/IP-Adapter set (owner
-  decided to drop it), hide paused audio models (B12), every remaining download pinned and hashed (B11/B13 done).
+- [x] `components.toml` matches what the candidate ships: ComfyUI/SDXL/IP-Adapter set dropped (owner decided),
+  paused audio models hidden (`hidden`, B12), every remaining download pinned and hashed (B11/B13 done).
 - [ ] Clean-machine install test on Windows without Python, CUDA toolkit or Blender: app starts, no-GPU message
   is clear and CPU fallback works, Components window installs ZOZO.
 

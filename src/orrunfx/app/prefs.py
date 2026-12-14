@@ -181,6 +181,10 @@ SETTINGS: tuple[Setting, ...] = (
     S("nav.alt_orbit", "navigation", "bool", True, group="mouse"),
     # -- components (outside tools and models, components.toml) -----------------------------------------------
     S("components.home", "components", "path", "", restart=True),
+    # -- updates (docs/RELEASES.md): auto = the channel this build came from (a pre-release follows preview) --
+    S("updates.channel", "components", "choice", "auto", choices=("auto", "preview", "stable", "off"),
+      group="updates"),
+    S("updates.check_on_start", "components", "bool", True, group="updates"),
     # -- simulation and GPU ------------------------------------------------------------------------------------
     S("sim.frame_cache_gb", "sim", "float", 0.0, 0.0, 4096.0, 0.5, "GB", group="memory"),
     # -- file paths ("" = the default folder, shown greyed in the field) ---------------------------------------

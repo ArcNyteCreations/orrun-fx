@@ -6,6 +6,7 @@
   "main_window:act_quit": "closes the window under test",
   "main_window:act_about": "opens a modal About box",
   "main_window:act_components": "opens the components dialog, which can start downloads",
+  "main_window:act_check_updates": "asks GitHub over the network and opens a modal result box (tests/app/test_updates.py covers it)",
   "main_window:act_import_character": "opens a modal file dialog",
   "main_window:act_new_character": "opens a modal dialog",
   "main_window:act_rename_marker": "opens a modal text prompt",

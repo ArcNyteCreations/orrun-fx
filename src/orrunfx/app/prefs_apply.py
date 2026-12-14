@@ -29,7 +29,7 @@ def folder(prefs: P.Preferences, key: str) -> Path:
 def before_app(prefs: P.Preferences) -> None:
     """Settings read once at start: call before QApplication and before numpy loads."""
     n = prefs.get("system.threads")
-    for var in THREAD_VARS:  # also reaches the tools the app starts (ZOZO, Blender, ComfyUI inherit them)
+    for var in THREAD_VARS:  # also reaches the tools the app starts (ZOZO, Blender inherit them)
         if n > 0:
             os.environ[var] = str(n)
     if prefs.get("components.home"):
@@ -121,6 +121,8 @@ class Link:
             "nav.orbit_speed": self._nav, "nav.pan_speed": self._nav, "nav.zoom_speed": self._nav,
             "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.alt_orbit": self._nav,
             "components.home": lambda v: None,  # before_app: the components are found at start
+            "updates.channel": lambda v: None,  # read by Help > Check for Updates when it runs
+            "updates.check_on_start": lambda v: None,  # read once at start (MainWindow.check_updates_at_start)
             "sim.frame_cache_gb": lambda v: self.trim_frames(),
             "paths.scenes": lambda v: None, "paths.renders": lambda v: None,  # read when a dialog opens
             "paths.autosave": self._autosave, "paths.logs": self._logs,

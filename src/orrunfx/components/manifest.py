@@ -79,6 +79,7 @@ class Component:
     env: dict = field(default_factory=dict)
     modules: tuple[str, ...] = ()
     pins: dict = field(default_factory=dict)
+    hidden: str = ""  # why the setup window and installer leave it out for now (a paused feature); "" = shown
     locate: str = ""  # module:function returning the path of a copy the user installed themselves, or None
 
     @property
@@ -88,10 +89,6 @@ class Component:
 
     def supported(self, plat: str | None = None) -> bool:
         return (plat or this_platform()) in self.platforms
-
-    @property
-    def uses_comfyui(self) -> bool:
-        return "{comfyui}" in self.dest
 
 
 @dataclass(frozen=True)
@@ -108,8 +105,10 @@ class Manifest:
     def __iter__(self):
         return iter(self.components)
 
-    def for_platform(self, plat: str | None = None) -> list[Component]:
-        return [c for c in self.components if c.supported(plat)]
+    def for_platform(self, plat: str | None = None, include_hidden: bool = False) -> list[Component]:
+        """What this machine can install. Hidden components (paused features) are left out unless asked for:
+        the setup window, the installer and `orrunfx-components list` don't offer them."""
+        return [c for c in self.components if c.supported(plat) and (include_hidden or not c.hidden)]
 
 
 def this_platform() -> str:
@@ -180,8 +179,12 @@ def _component(d: dict) -> Component:
         raise ManifestError(f"{cid}: licence_url must be an https link")
     if d.get("bundle") and not d.get("redistribute"):
         raise ManifestError(f"{cid}: bundle = true needs redistribute = true (the licence must allow shipping it)")
-    if not (d["dest"].startswith("{components}") or d["dest"].startswith("{comfyui}")):
-        raise ManifestError(f"{cid}: dest must start with {{components}} or {{comfyui}}")
+    if not d["dest"].startswith("{components}"):
+        raise ManifestError(f"{cid}: dest must start with {{components}}")
+    if d.get("hidden") is not None and not (isinstance(d["hidden"], str) and d["hidden"].strip()):
+        raise ManifestError(f"{cid}: hidden must say why (text), or be left out")
+    if d.get("hidden") and d.get("required"):
+        raise ManifestError(f"{cid}: a hidden component can't be required")
     plats = tuple(d.get("platforms", PLATFORMS))
     if set(plats) - set(PLATFORMS):
         raise ManifestError(f"{cid}: platforms must be among {PLATFORMS}")
