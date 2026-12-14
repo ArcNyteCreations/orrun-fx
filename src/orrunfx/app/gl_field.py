@@ -471,7 +471,7 @@ void main() {
     vec3 V = -d;
     if (dot(N, V) < 0.0) N = -N;
     vec3 Nv = normalize(viewRot * N);
-    gnormal = vec4(Nv, 1.0);
+    gnormal = vec4(Nv, cover > 0.99 ? 1.0 : 0.0);  // a partly covered silhouette pixel: no cavity or outline
 #ifdef LIT
     vec3 L = normalize(light);
     vec3 albedo = pow(base, vec3(2.2));
