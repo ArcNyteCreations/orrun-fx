@@ -103,3 +103,38 @@ def test_guard_refuses_a_missing_event_file(tmp_path):
 def test_windows_tests_cannot_hold_the_pc_runner_for_hours():
     data = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
     assert data["jobs"]["test-windows"]["timeout-minutes"] <= 60
+
+
+# Values someone can type: dispatch inputs, branch and tag names, and the text of PRs, issues, comments, reviews,
+# commits and other runs. Numbers and hashes GitHub writes itself (`github.event.pull_request.number`) are fine.
+UNTRUSTED_IN_SCRIPT = re.compile(
+    r"\$\{\{[^}]*\b(inputs\.|github\.event\.inputs|github\.head_ref|github\.ref_name|github\.event\."
+    r"(pull_request|issue|comment|head_commit|commits|review|review_comment|discussion|workflow_run|pages|release))[^}]*\}\}")
+SAFE_EVENT_VALUE = re.compile(r"^\$\{\{\s*github\.event\.[\w.]+\.(number|sha|id)\s*\}\}$")
+# Inputs used only as switches that pick between fixed flags (ci-doctor.yml).
+SWITCHES = {"${{ (github.event.schedule == '7 6 * * *' || inputs.report) && ' ' || '--if-stale 23' }}"}
+FIXED_FLAG = re.compile(r"^\$\{\{\s*inputs\.\w+\s*&&\s*'--[\w-]+'\s*\|\|\s*''\s*\}\}$")
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_typed_values_reach_scripts_as_env_not_pasted_in(path):
+    """SEC-19 (review 2026-12-13): `${{ inputs.x }}` inside `run:` is pasted into the script before the shell
+    reads it, so a quote in a dispatch input (or a branch name, PR title, commit message) becomes code; on the
+    PC runner that runs as Tora's own account. Pass them through `env:` and quote "$VAR" instead."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    bad = []
+    for name, job in (data.get("jobs") or {}).items():
+        for step in job.get("steps") or []:
+            for m in UNTRUSTED_IN_SCRIPT.finditer(step.get("run") or ""):
+                if FIXED_FLAG.match(m.group(0)) or SAFE_EVENT_VALUE.match(m.group(0)) or m.group(0) in SWITCHES:
+                    continue  # a boolean picking a fixed flag, or a number/hash GitHub writes
+                bad.append(f"{name} / {step.get('name', '?')}: {m.group(0)}")
+    assert not bad, bad
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_every_workflow_says_what_its_token_may_do(path):
+    """SEC-16: with no `permissions:` the job token gets the repository's default, which may be write-all."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    jobs = (data.get("jobs") or {}).values()
+    assert "permissions" in data or all("permissions" in j for j in jobs), path.name

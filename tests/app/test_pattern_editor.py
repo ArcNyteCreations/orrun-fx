@@ -229,7 +229,6 @@ def test_editor_stands_alone_and_ignores_stray_input(app):
         QTest.mouseClick(ed, Qt.LeftButton, Qt.NoModifier, QPoint(200, 150))
         QTest.mouseDClick(ed, Qt.LeftButton, Qt.NoModifier, QPoint(200, 150))
         QTest.keyClick(ed, Qt.Key_Delete)
-    ed.wheelEvent  # zoom and pan with no garment
     ed.set_tool("bogus")
     assert ed.tool == TOOLS[-1][0]
     ed.grab()

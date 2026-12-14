@@ -48,6 +48,22 @@ required job counts as passed.
 Pull requests that only touch docs or notes (`*.md`, `docs/`, `LICENSE`) skip every test job; the required
 checks still report (as skipped), so they merge in about a minute.
 
+**Static checks** (Linux Python 3.13 job, so they are part of a required check): `uv lock --check`, every
+`uses:` pinned to a commit SHA (`python packaging/ci/pin_actions.py --check`), `ruff check src tests packaging`
+(rules in pyproject.toml), and the type-check ratchet (`python packaging/ci/ty_ratchet.py`: `ty` may not
+report more diagnostics in any file than `packaging/ci/ty-baseline.json` allows; after fixing some, run it
+with `--update`). New actions: write `uses: owner/repo@vN`, then run `python packaging/ci/pin_actions.py`.
+
+**Locked versions.** CI installs what `uv.lock` says: the `lock-constraints` action exports it as a pip
+constraints file (`PIP_CONSTRAINT`) before `pip install`. After changing dependencies in pyproject.toml run
+`uv lock`. Dependabot proposes lock, action and Cargo upgrades monthly (`.github/dependabot.yml`), and
+`supply-chain.yml` runs pip-audit and cargo-deny weekly.
+
+**Rust** (`rust` job, PRs that touch `native/`): `cargo fmt --check`, `clippy -D warnings`, `cargo test`,
+`cargo deny check`, and 60 s of libFuzzer per target in `native/orrunfx-core/fuzz/` (10 min nightly). Locally:
+`cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/seeds/cache_scan -- -max_total_time=60` in `native/orrunfx-core`
+(the Rust release itself is pinned in `native/orrunfx-core/rust-toolchain.toml`).
+
 **Test impact selection** (`src/orrunfx/cloud/impact.py`, `where` job). A pull request runs only the test
 files its change can reach. Main's Linux Python 3.13 job records which test files ran which source files
 (`--cov-context=test`) and saves that map in the Actions cache (`test-impact-map-*`); PRs read the newest
@@ -87,7 +103,9 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
 - **Flaky tests are quarantined, not retried forever.** The CI doctor turns each `flaky test` warning into an
   issue titled `Flaky test: <test id>` (label `flaky`). While it is open, the `tests` workflow skips that test
   on pull requests and pushes (`ORRUNFX_QUARANTINE`); the nightly run still runs it. Fix the cause, close the
-  issue, and the test is back.
+  issue, and the test is back. Only warnings from runs of this repository's own branches count (a fork's PR
+  writes its own annotations), and the tests that guard CI itself (`tests/cloud/`, `tests/components/`) are
+  never quarantined. The watchdog's usual job times come from main's runs only.
 - **No wall-clock asserts in PR tests.** Shared runners slow a job 2-5x at random. Speed limits go through
   `check_speed` / `assert_fast` (`tests/orrunfx_testing.py`): they fail on the nightly run
   (`ORRUNFX_STRICT_TIMING=1`, or `--nightly`) and only warn on pull requests. `tests/cloud/test_ci_health.py`
@@ -170,6 +188,26 @@ numbers, the scheduler's exact step order and clock, or a typo in a parameter
 kind (which used to check nothing and now raises). `tests/core/test_validate_edges.py`
 and `tests/coupling/test_scheduler_edges.py` pin those down. Mutants that only drop
 `strict=True` from a `zip` survive on purpose: the lengths are already checked.
+
+### CPU and GPU agreement (tolerance policy)
+
+A test that compares a kernel's output across devices, or against a numpy reference, uses
+`assert_close(kind, actual, expected)` from `tests/orrunfx_testing.py` and names the kind of kernel instead of
+picking its own numbers:
+
+| kind | rtol | atol | for |
+| --- | --- | --- | --- |
+| `exact` | 0 | 0 | integer kernels, index and graph builds, sorts, counts, `repeatable` mode runs |
+| `elementwise` | 1e-6 | 1e-6 | float32 per-element maths (CUDA fuses a*b+c into one FMA, has its own sqrt/exp) |
+| `reduction` | 1e-4 | 1e-5 | sums, norms, dot products, atomics (the order of float additions differs) |
+| `solver` | 0 | 1e-3 | a few steps of a sim that is not chaotic (rigid bodies): about a millimetre |
+
+Chaotic sims (SPH liquid, smoke, cloth contact) diverge particle by particle, so compare what the shot
+depends on (volume, water level, where bodies end up), as `tests/physics/test_cpu_gpu.py` does. To run one
+test on every device, parametrise it with `devices()` and start it with `device = on_device(device)`: the
+CUDA case is a `gpu` test that runs with `--gpu` and skips without CUDA
+(`tests/physics/test_tolerance_policy.py` is the example). A flaky CUDA comparison is a wrong kind, not a
+test to quarantine.
 
 ### The GPU job
 

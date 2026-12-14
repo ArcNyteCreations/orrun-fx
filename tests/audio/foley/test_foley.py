@@ -10,7 +10,7 @@ from orrunfx_testing import assert_fast
 from scipy.io import wavfile
 
 from orrunfx.audio.foley import dataset, render, spotting, train
-from orrunfx.audio.foley.spotting import Cue, SpotSettings, SpottingError, spot
+from orrunfx.audio.foley.spotting import SpotSettings, SpottingError, spot
 from orrunfx.core.commands import CommandError, Engine
 
 SR = 48000

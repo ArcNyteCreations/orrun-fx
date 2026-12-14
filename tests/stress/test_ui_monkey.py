@@ -29,6 +29,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
+from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
 
 TEST_BODY = Path(__file__).parents[1] / "data" / "insideout" / "TestBody"  # a real InsideOut package
@@ -641,6 +642,28 @@ def docks(w) -> list[QDockWidget]:
     return [w.outliner_dock, w.params_dock, w.log_dock, w.node_dock, w.pattern_dock]
 
 
+def a_stage_bits(r, w):
+    """Stage pieces from the 12-13 judge fixes: the Graph's Frame all, a side drawer's resize grip, a verb, a
+    plain-word search, and A/H over the graph."""
+    st = getattr(w, "stage", None)
+    if st is None:
+        return
+    op = r.choice(["frame", "resize", "verb", "search", "keys"])
+    if op == "frame" and hasattr(w, "graph_frame_btn"):
+        w.graph_frame_btn.click()
+    elif op == "resize":
+        n = r.choice([n for n, d in st.drawers.items() if d.resizable])
+        st.resize_drawer(n, None if r.random() < 0.2 else r.randint(-100, 3000))
+    elif op == "verb":
+        w._stage_verb(r.choice([v.name for v in STAGE_VERBS if v.workspace]))
+    elif op == "search":
+        from orrunfx.app.palette import rank
+
+        rank(r.choice(["garment", "sew a shirt", "water", "zz", ""]), w.palette_entries())
+    elif op == "keys":
+        QTest.keyClick(w.node_view, r.choice([Qt.Key_A, Qt.Key_H, Qt.Key_Home]))
+
+
 def a_panels(r, w):
     """Rearrange panels the way a user drags them around: float, move, re-dock, tab, split, close, reopen."""
     d = r.choice(docks(w))
@@ -1080,7 +1103,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_menu_action, 4),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4),
 ]  # fmt: skip
 
 

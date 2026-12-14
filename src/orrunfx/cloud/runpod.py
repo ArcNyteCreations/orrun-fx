@@ -92,6 +92,19 @@ if ! python3 -c 'import ctypes, sys; c = ctypes.CDLL("libcuda.so.1"); n = ctypes
   echo "GPU check failed: CUDA cannot open this pod's GPU; exiting so a new pod is started"
   exit 3
 fi
+# Job guard (review 2026-12-13, SEC-2): the label is built from the public run id, so a fork's workflow could
+# queue a job that asks for it before this run's own job does. This pod takes jobs of the run that started it
+# only: the hook runs before any step and fails every other job (the PC runners have the same kind of guard).
+run_id=${GH_RUNNER_LABEL#runpod-}; run_id=${run_id%-*}
+cat > /actions-runner/job-guard.sh <<GUARD
+#!/bin/bash
+if [ "\${GITHUB_REPOSITORY:-}" != "${GH_REPO}" ] || [ "\${GITHUB_RUN_ID:-}" != "${run_id}" ]; then
+  echo "::error::This pod only runs jobs of run ${run_id} of ${GH_REPO}. Refused: \${GITHUB_REPOSITORY:-?} run \${GITHUB_RUN_ID:-?}"
+  exit 1
+fi
+GUARD
+chmod 755 /actions-runner/job-guard.sh
+export ACTIONS_RUNNER_HOOK_JOB_STARTED=/actions-runner/job-guard.sh
 export RUNNER_ALLOW_RUNASROOT=1
 ./config.sh --unattended --ephemeral --disableupdate \
   --url "https://github.com/${GH_REPO}" --token "${GH_RUNNER_TOKEN}" \

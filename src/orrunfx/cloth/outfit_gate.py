@@ -58,7 +58,6 @@ def check(engine, dressed, stats, track) -> list[tuple[str, bool, str]]:
 
     scene = engine.scene
     cloth = engine.sim.solvers["cloth"]
-    objs = stats["cloth"]["objects"]
     hw = stats["cloth"]["hardware"]
     x = cloth.positions()
     out = [("simulation stays finite", bool(np.isfinite(x).all()), f"{x.shape[0]} points")]
