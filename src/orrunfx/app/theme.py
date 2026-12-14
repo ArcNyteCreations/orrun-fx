@@ -190,6 +190,12 @@ TOKENS = {
     "chamfer.button": 6,  # slab corner cut
 }
 
+# The node look (node networks N1, render/node_look.py): obsidian cards, family colours, wire colours. One set
+# for every theme; the painter reads them from TOKENS, so a theme may override any of them.
+from ..render.node_look import NODE_CONTRAST, NODE_TOKENS  # noqa: E402
+
+TOKENS.update({k: v for k, v in NODE_TOKENS.items() if k not in TOKENS})
+
 # Themes are sets of token values. use_theme() rewrites TOKENS in place, so code that reads TOKENS at paint
 # time follows the switch; stylesheet() must be applied again after a switch.
 CLASSIC = dict(TOKENS)
@@ -252,7 +258,7 @@ CONTRAST_PAIRS = [
     for fg in ("text.value", "text.key", "text.tertiary", "state.cached", "state.warning", "state.error")
 ] + [("field.edge", "glass.textbed.worst", 3.0), ("signal", "glass.textbed.worst", 3.0),
       ("latch.mark", "glass.textbed.worst", 3.0), ("focus.ring", "glass.textbed.worst", 3.0),
-    ("latch.mark", "latch.fill", 3.0), ("text.value", "latch.fill", 4.5)]  # fmt: skip
+    ("latch.mark", "latch.fill", 3.0), ("text.value", "latch.fill", 4.5)] + NODE_CONTRAST  # fmt: skip
 
 # Spacing follows a 4 px grid; every margin and gap in the app is one of these.
 SPACING = (2, 4, 8, 12, 16, 24, 32)

@@ -552,98 +552,84 @@ def _image(bgr: np.ndarray):
 
 
 # -- the node graph -----------------------------------------------------------------------------------------
-def render_graph(graph: dict, width: int = 1536, path=None) -> dict:
-    """The node graph as boxes and wires, with each node's type, its key settings and any problem in red.
+def render_graph(graph: dict, width: int = 1536, path=None, status: dict | None = None) -> dict:
+    """The node graph as the node editor draws it (render/node_look.py, mid level): each node with its sentence,
+    sockets, counts and cook time, wires sized by what they carry, and problems in red on the node.
 
-    ``graph`` is what ``describe_graph`` returns."""
+    ``graph`` is what ``describe_graph`` returns; ``status`` is ``get_node_status()["nodes"]`` (optional)."""
     from PySide6.QtCore import QPointF, QRectF, Qt
-    from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from . import node_look as L
 
     ensure_qt()
+    status = status or {}
     nodes = graph.get("nodes", [])
     links = graph.get("links") or graph.get("edges") or []
-    pos = {}
-    for i, n in enumerate(nodes):
-        xy = n.get("pos") or n.get("position")
-        pos[n["id"]] = np.array(xy if xy else (220.0 * (i % 5), 140.0 * (i // 5)), float)
-    NW, NH = 170.0, 56.0  # the node editor's width; a little shorter than its row spacing
-    if pos:
-        a = np.array(list(pos.values()))
-        lo, hi = a.min(0) - 40, a.max(0) + np.array([NW, NH]) + 40
-    else:
-        lo, hi = np.zeros(2), np.array([400.0, 200.0])
-    span = hi - lo
-    w, h = clamp_size(width, None, aspect=max(0.5, min(3.0, span[0] / max(span[1], 1))))
-    s = min(w / span[0], (h - 30) / span[1])
-    img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-    img.fill(QColor("#282828"))
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing)
-
-    def at(xy):
-        return QPointF(float((xy[0] - lo[0]) * s), float((xy[1] - lo[1]) * s + 30))
-
     issues = {}
     for msg in graph.get("warnings", []) + graph.get("errors", []):
         text = msg if isinstance(msg, str) else msg.get("message", str(msg))
         node = None if isinstance(msg, str) else msg.get("node")
-        for nid in pos:
+        for n in nodes:
+            nid = n["id"]
             if node == nid or (node is None and f"'{nid}'" in text):
                 issues.setdefault(nid, text)
+    for nid, st in status.items():
+        if st.get("error"):
+            issues.setdefault(nid, st["error"])
+    tokens = dict(L.NODE_TOKENS)
+    lays, pos = {}, {}
+    for i, n in enumerate(nodes):
+        xy = n.get("pos") or n.get("position") or (110.0 * (i % 5), 70.0 * (i // 5))
+        pos[n["id"]] = QPointF(float(xy[0]) * L.SPREAD[0], float(xy[1]) * L.SPREAD[1])
+        lays[n["id"]] = L.layout(n, status.get(n["id"], {}), "mid", tokens)
+    if pos:
+        r = None
+        for k, at in pos.items():
+            box = QRectF(at.x(), at.y(), lays[k].w, lays[k].h)
+            r = box if r is None else r.united(box)
+        r = r.adjusted(-40, -40, 40, 40)
+    else:
+        r = QRectF(0, 0, 400, 200)
+    w, h = clamp_size(width, None, aspect=max(0.5, min(3.0, r.width() / max(r.height(), 1))))
+    s = min(w / r.width(), (h - 30) / r.height())
+    img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+    img.fill(QColor(tokens["nodecard.preview"]))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.save()
+    p.translate((w - r.width() * s) / 2, 30)
+    p.scale(s, s)
+    p.translate(-r.left(), -r.top())
+    p.setPen(QColor("#151d26"))
+    by_id = {n["id"]: n for n in nodes}
     for e in links:
         f, t = e.get("from"), e.get("to")
-        if f in pos and t in pos:
-            a, b = at(pos[f] + (NW, NH / 2)), at(pos[t] + (0, NH / 2))
-            path_ = QPainterPath(a)
-            dx = max(40.0, (b.x() - a.x()) / 2)
-            path_.cubicTo(a + QPointF(dx, 0), b - QPointF(dx, 0), b)
-            coupling = "coupl" in str(e.get("in", "")) or "coupl" in str(e.get("out", ""))
-            p.setPen(QPen(QColor(ACTIVE if coupling else "#9a9a9a"), 2))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(path_)
-    title = QFont()
-    title.setPixelSize(max(10, int(13 * s)))
-    title.setBold(True)
-    small = QFont()
-    small.setPixelSize(max(9, int(10 * s)))
+        if f in pos and t in pos and e.get("out") in lays[f].outputs and e.get("in") in lays[t].inputs:
+            a = pos[f] + lays[f].outputs[e["out"]]
+            b = pos[t] + lays[t].inputs[e["in"]]
+            kind = by_id[f].get("socket_types", {}).get(e["out"], "objects")
+            got = L.wire_count(status.get(f, {}), e["out"])
+            L.paint_wire(p, L.wire_path(a, b), kind, tokens, count=got[0] if got else None,
+                         faint=bool(by_id[f].get("flags", {}).get("bypass")) or (got is not None and got[0] == 0))
     for n in nodes:
         nid = n["id"]
-        r = QRectF(at(pos[nid]), at(pos[nid] + (NW, NH)))
-        bad = nid in issues
-        p.setPen(QPen(QColor(ERROR if bad else "#1a1a1a"), 2.5 if bad else 1))
-        p.setBrush(QColor("#3c3c3c"))
-        p.drawRoundedRect(r, 5, 5)
-        p.setBrush(QColor(_type_colour(n.get("type", ""))))
-        p.setPen(Qt.NoPen)
-        p.drawRoundedRect(QRectF(r.x(), r.y(), r.width(), r.height() * 0.38), 5, 5)
-        p.setFont(title)
-        p.setPen(QColor("#111111"))
-        p.drawText(r.adjusted(6, 0, -4, -r.height() * 0.62), Qt.AlignVCenter | Qt.AlignLeft, str(nid))
-        p.setFont(small)
-        p.setPen(QColor(TEXT))
-        params = n.get("params", {})
-        key = ", ".join(f"{k}={_short(v)}" for k, v in list(params.items())[:2])
-        p.drawText(r.adjusted(6, r.height() * 0.40, -4, -2), Qt.AlignLeft | Qt.TextWordWrap,
-                   f"{n.get('type', '')}  {key}" if key else n.get("type", ""))
-    p.setFont(small)
-    p.setPen(QColor(TEXT))
+        st = dict(status.get(nid, {}))
+        if nid in issues and not st.get("error"):
+            st["error"] = issues[nid]
+            lays[nid] = L.layout(n, st, "mid", tokens)
+        p.save()
+        p.translate(pos[nid])
+        L.paint_node(p, n, st, lays[nid], tokens)
+        p.restore()
+    p.restore()
+    p.setFont(L.font(tokens, 14))
+    p.setPen(QColor(tokens["nodecard.key"]))
     caption = f"node graph: {len(nodes)} nodes, {len(links)} wires" + (
         f"; {len(issues)} with problems (red): " + "; ".join(f"{k}: {v}" for k, v in issues.items()) if issues else "")
     p.drawText(QRectF(8, 4, w - 16, 24), Qt.AlignVCenter | Qt.AlignLeft, caption[:200])
     p.end()
     return save(img, out_path(path, "graph"), caption, problems=issues)
-
-
-def _type_colour(t: str) -> str:
-    if "solver" in t:
-        return "#e0a040"
-    if t in ("output",):
-        return "#a0a0a0"
-    if any(k in t for k in ("fluid", "tank")):
-        return FLUID
-    if any(k in t for k in ("box", "rigid")):
-        return RIGID
-    return "#8fd694"
 
 
 def _short(v) -> str:

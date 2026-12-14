@@ -55,7 +55,8 @@ def _skin(ctx, g: Geometry):
                                 help="Same seed, same follicles, on every machine"),
               "even": ParamSpec("Even spacing", toggle=True,
                                 help="Space follicles evenly instead of at random: scales in rows, feather tracts")},
-      defaults={"count": 20_000, "density": "", "length": "", "group": "", "seed": 0, "even": False})
+      defaults={"count": 20_000, "density": "", "length": "", "group": "", "seed": 0, "even": False},
+      summary="{count} hair roots on the skin")
 def _hair_roots(ctx, inputs, p):
     """Follicles spread over the skin by area (and a density map). Each point records its skin triangle
     (root_tri), where in it (root_uvw), the skin normal (N), a stable id and a length scale."""
@@ -163,7 +164,8 @@ def _root_brushes(strokes: list[Stroke], roots: Roots, kind_lift: float, kind_vo
                                     help="How strongly the next stroke acts (below 0 shortens with Length)"),
               "strokes": ParamSpec("Strokes", text=True, max_len=4_000_000,
                                    help="The strokes drawn so far (JSON; the Groom brush in the viewport adds to it)")},
-      defaults={"brush": "comb", "radius": 0.03, "strength": 1.0, "strokes": "[]"})
+      defaults={"brush": "comb", "radius": 0.03, "strength": 1.0, "strokes": "[]"},
+      summary="Groom strokes with the {brush} brush")
 def _groom_strokes(ctx, inputs, p):
     """Comb, part, length, density and puff strokes drawn with the Groom brush in the viewport (or sent by
     an agent with groom_stroke), as curves for Groom Fibres' strokes input. Each keeps its own brush,
@@ -329,7 +331,8 @@ def _sig_stroke(sg: tuple) -> Stroke:
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True)},
       defaults={"kind": "hair", "length": 0.0, "length_jitter": 0.1, "segments": 0, "lift": -1.0, "volume": -1.0,
                 "flow": (0.0, 0.0, -1.0), "flow2": (0.0, 1.0, 0.0), "gravity": 1.0, "clump_size": 0, "clump": 0.0,
-                "curl_radius": 0.0, "curl_turns": 0.0, "frizz": 0.0, "melanin": 0.5, "redness": 0.2, "seed": 0})
+                "curl_radius": 0.0, "curl_turns": 0.0, "frizz": 0.0, "melanin": 0.5, "redness": 0.2, "seed": 0},
+      summary="Grows {kind} fibres from the roots[, {length} long]")
 def _groom_fibres(ctx, inputs, p):
     """Grow a fibre from every root by following the groom field (flow, comb strokes, partings, lift),
     keeping it outside the skin, then clump, curl and frizz it. Wire curves into "strokes" to comb
@@ -463,7 +466,8 @@ def fur_maker(node_id: str, skin: Geometry, tris: np.ndarray, st: Strands, p: di
                                    help="Point attribute on the skin (0..1) that thins the coat; empty for even"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True)},
       defaults={"count": 500_000, "shown": 50_000, "clump": 0.3, "frizz": 0.0, "length_jitter": 0.1, "density": "",
-                "seed": 0})
+                "seed": 0},
+      summary="{count} fur fibres, {shown} of them shown")
 def _hair_fur(ctx, inputs, p):
     """Film-density fur from guides: every render fibre blends its nearest guides (turned to its own spot on
     the skin), gathers toward the nearest one and keeps off the skin. Wire the groom or the Fibre Solver
@@ -551,7 +555,8 @@ def _rigid_fit(rest: np.ndarray, now: np.ndarray):
               "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
                                  help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
       defaults={"start": 0, "hold": 1.0, "stiffness": 1.0, "damping": 1.0, "drag": 2.0, "wind": (0.0, 0.0, 0.0),
-                "gravity": (0.0, 0.0, -9.81), "friction": 0.3, "substeps": 8, "iterations": 4, "voxel": 0.0})
+                "gravity": (0.0, 0.0, -9.81), "friction": 0.3, "substeps": 8, "iterations": 4, "voxel": 0.0},
+      summary="Fibres move from frame {start}, sub-steps {substeps}")
 def _hair_sim(ctx, inputs, p):
     """Simulates guide fibres from the start frame on: they bend like their material, hold their groom,
     never stretch, and rest on and slide over the body (wired into "body"; it may move, and its rigid
@@ -742,7 +747,8 @@ def _hair_sim_v3(ctx, inputs, p):
                                     help="A scale never rises past this; one that would have to is counted crowded"),
               "min_width": ParamSpec("Min width", "", 0.1, 1.0, 0.1, 1.0, 0.05, 2,
                                      help="How far a scale may narrow where its neighbour sits right beside it")},
-      defaults={"gap": 0.2, "max_lift": 60.0, "min_width": 0.5})
+      defaults={"gap": 0.2, "max_lift": 60.0, "min_width": 0.5},
+      summary="Lays the scales over each other, gap {gap}")
 def _hair_scales(ctx, inputs, p):
     """Overlapping scales that never pass through each other: each scale whose plate reaches over the next one
     lies on top of it and rises about its hinge just enough to clear it, and scales that sit side by side narrow
@@ -809,7 +815,8 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
                                  help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
       defaults={"hold": 1.0, "stiffness": 1.0, "damping": 1.0, "air": 1.0, "wind": (0.0, 0.0, 0.0), "substeps": 8,
                 "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "represents": 1.0, "dry_time": 1200.0,
-                "fur": 0, "voxel": 0.0})
+                "fur": 0, "voxel": 0.0},
+      summary="Fibres ready to simulate, sub-steps {substeps}")
 def _hair_object(ctx, inputs, p):
     """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
     wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body"."""

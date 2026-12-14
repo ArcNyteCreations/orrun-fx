@@ -37,21 +37,44 @@ Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_gr
 
 One `objects` wire can carry any mix of rigid bodies, fluids and tanks. A solver takes its own kind from what arrives, uses tanks as colliders and warns about the rest.
 
+## How a node looks
+
+Each node tells its story on its face (node networks phase N1, `render/node_look.py`; the app's
+`app/node_editor.py` and the headless `graph_image` paint with the same code):
+
+- **Three zoom levels.** *Far*: icon, name and the main count. *Mid*: plus the node's sentence and its typed
+  sockets. *Near*: plus up to three key settings as drag-scrub fields (click to type, Esc cancels) and a preview
+  thumbnail drawn off the UI thread (**P** toggles it; off by default on nodes slower than 50 ms). The Graph drawer
+  opens framed at far; a hand zoom reaches mid and near. When the network is too tall to fit at a readable size
+  (no text under 12 px), it centres on the display node.
+- **The sentence** comes from the node type's `summary` template (`@node(..., summary="Breaks each block into ~{pieces} pieces")`,
+  see `core/node_story.py`): `{name}` writes a setting with its unit, `{name:pos}` a place, `[...]` drops out when
+  a setting inside is empty and `{?name}` keeps it only when a switch is on. A new node version inherits the
+  previous version's template. `describe_graph` and `get_node_status` return the same sentence for agents.
+- **The footer** shows the counts the node made (points, faces, objects, pieces), its own cook time and a lamp:
+  filled = kept in memory, ring = kept on disk, amber = cooking, red = broken.
+- **Sockets** are shaped by type: circle geometry, square objects, diamond field, hexagon solver, ring coupling.
+  Wires grow thicker with the count they carry (log scale), show a count pill when long or hovered, fade when
+  empty or bypassed, and coupling wires are dashed. A dot runs along a wire only while its node cooks.
+- **Hold I** over a node for its info card: the result at the current frame, size, attributes with their ranges,
+  groups, cook time and share of the graph, why it cooked and where it is kept (`Engine.node_info`).
+- Graph positions are saved as before; the editor spreads them (`SPREAD`, 2.0 × 2.4) on screen so the larger
+  cards do not overlap older layouts. The scene format is unchanged.
+
 ## Flags and badges
 
-Every node with geometry or objects has three flags, drawn as thin strips on its edges (click a strip, or select
-the node and press the hotkey):
+Every node with geometry or objects has three flags, drawn as B T D slabs in its header (click a slab, or select
+the node and press the hotkey). A flag that is on is a grey slab with an amber mark:
 
-| Flag | Strip | Key | What it does |
+| Flag | Slab | Key | What it does |
 | --- | --- | --- | --- |
-| Bypass | left | Q | The node passes its first matching input through unchanged, as if it were not there. Solvers and the Output cannot be bypassed. |
-| Template | right, inner | W | The viewport also shows the node as a faint purple wireframe, for reference. Any number of nodes. |
-| Display | right, outer | R | The viewport shows this node's geometry or objects (faces, edges, points, object boxes). One node at a time; the simulation still comes from the Output. |
+| Bypass | B | Q | The node passes its first matching input through unchanged, as if it were not there; it dims and says so. Solvers and the Output cannot be bypassed. |
+| Template | T | W | The viewport also shows the node as a faint purple wireframe, for reference. Any number of nodes. |
+| Display | D | R | The viewport shows this node's geometry or objects (faces, edges, points, object boxes). One node at a time; the simulation still comes from the Output. |
 
-Badges show each node's state at the current frame: a red dot and outline when the node does not cook (the tooltip
-says why), a faded red dot when it waits on a broken node upstream, and a clock when it changes over time
-(keyframes or expressions, on it or upstream). Agents use `set_node_flag(node, flag, on)` and
-`get_node_status(frame)`; flags are saved in the scene file and undo like any edit.
+A node that does not cook gets a red edge and its reason in place of its sentence; a node waiting on a broken node
+upstream says which one. Agents use `set_node_flag(node, flag, on)` and `get_node_status(frame)`; flags are saved
+in the scene file and undo like any edit.
 
 Viewport lines for these overlays are drawn as screen-space triangles of a fixed pixel width scaled by the screen's
 device pixel ratio, so they stay visible on a 4K screen (core-profile OpenGL only promises 1 px lines).
