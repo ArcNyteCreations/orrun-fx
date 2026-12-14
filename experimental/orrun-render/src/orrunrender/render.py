@@ -841,6 +841,7 @@ class GBuf:
     pos: wp.array(dtype=wp.vec3)
     nrm: wp.array(dtype=wp.vec3)
     alb: wp.array(dtype=wp.vec3)
+    ins: wp.array(dtype=int)  # FR4: the field instance the point belongs to (-1 = static), for its motion
     on: int
 
 
@@ -850,6 +851,7 @@ def gbuf_alloc(npix: int, device, on: bool) -> GBuf:
     g.pos = wp.zeros(n, dtype=wp.vec3, device=device)
     g.nrm = wp.zeros(n, dtype=wp.vec3, device=device)
     g.alb = wp.zeros(n, dtype=wp.vec3, device=device)
+    g.ins = wp.full(n, -1, dtype=int, device=device)
     g.on = int(on)
     return g
 
@@ -857,6 +859,7 @@ def gbuf_alloc(npix: int, device, on: bool) -> GBuf:
 YOUNG_CNT = 8  # N9: update paths go on past cache entries with fewer updates than this (0 = off)
 SPREAD_MIN_OPACITY = 0.99  # N9: surfels at least this opaque are lit where the camera sees them
 YOUNG_DEPTH = 4  # ... for at most this many extra bounces
+CLAMP_INDIRECT = 10.0  # FR4: viewport firefly clamp, as Cycles' default "Clamp Indirect" (luminance)
 CACHE_RAYS = 4  # N8: update rays per cache entry and side each frame (4 settles cornell's lamp-gap speckles)
 STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 SKIN_RGB_NM = wp.constant(wp.vec3(625.0, 535.0, 445.0))
@@ -875,9 +878,10 @@ class Walk:
     prim: int
     beta: wp.vec4
     d: wp.vec3  # walk direction when it crossed the boundary
-    fb: int  # FR4: a field exit's brick row, brick cells and local normal (its facing cache entry)
-    fp: wp.vec3
+    fb: int  # FR4: a field exit's brick row, brick cells and local normal (its facing cache entry), and its
+    fp: wp.vec3  # geometric normal (the surface actually crossed)
     fn: wp.vec3
+    fg: wp.vec3
 
 
 @wp.func
@@ -1102,6 +1106,7 @@ def sss_walk(mesh: wp.uint64, gbvh: SplatTree,
             res.fb = h.fb
             res.fp = h.fp
             res.fn = h.fn
+            res.fg = h.fg
             return res
         if max4(thr) < 1.0e-6:
             return res
@@ -1372,7 +1377,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
         g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3), hair_e: wp.array(dtype=float, ndim=3),
         mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
         p_spec: wp.array(dtype=wp.vec3), p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3),
-        p_tab: wp.array(dtype=float), lamps: Lamps, cache: CacheData, gb: GBuf,
+        p_tab: wp.array(dtype=float), lamps: Lamps, cache: CacheData, gb: GBuf, clamp_ind: float,
     ):
         pix = wp.tid()
         px = pix % width
@@ -1406,6 +1411,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
             if gb_done == 0:
                 gb.pos[pix] = cam_pos + d * 1.0e6
                 gb.nrm[pix] = wp.vec3(0.0)
+                gb.ins[pix] = -1
                 gb.alb[pix] = wp.vec3(1.0)
             # N3d splat peeling: the camera ray composites the splats in front, nearest first, each with
             # its own coverage x its cached light, instead of picking one at random by opacity (the
@@ -1460,9 +1466,15 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 if gb_done == 0 and peeled == 1:
                     gb.alb[pix] = gb_a / wp.max(1.0 - tpk, 1.0e-6)
                     gb_done = 1
+            rad_d = wp.vec3(0.0)  # FR4 firefly clamp: the light found by the end of the first hit (never clamped)
+            got_ind = int(0)
             for bounce in range(max_bounces + 2):
                 if peeled == 1:
                     break
+                if wp.static(CACHE):
+                    if bounce == 1:
+                        rad_d = radiance
+                        got_ind = 1
                 h = trace(mesh, gbvh, o, d, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, 1.0e30, 0)
                 ul = sample4(si, stream_seed(pix, seed, 1 + 2 * bounce), dirs)  # light point (dims 0-1, the stratified pair), light pick
                 ub = sample4(si, stream_seed(pix, seed, 2 + 2 * bounce), dirs)  # BSDF direction (2), subsurface choice
@@ -1541,6 +1553,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         if gb_pos == 1:
                             gb.pos[pix] = x
                             gb.nrm[pix] = n
+                            if h.kind == 3:
+                                gb.ins[pix] = h.prim
                         ga = albedo
                         if h.kind == 1:
                             if wp.length_sq(mat_emit[tri_mat[h.prim]]) > 0.0:
@@ -1770,6 +1784,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             beta = wp.cw_mul(beta, wp.vec3(t_in[0], t_in[1], t_in[2]))
                             if h.kind == 1:  # start just under the surface: well inside one mean free path
                                 p_in = x - n * wp.min(RAY_EPS, 0.01 / max4(sig))
+                            if h.kind == 3:  # FR6: the field's inside is its negative distance; step under ng
+                                p_in = x - ng * wp.min(RAY_EPS, 0.01 / max4(sig))
                             wk = sss_walk(mesh, gbvh, g_pos, g_rt, g_inv_s, g_op, g_surfel, p_in, n, wo, skip_in,
                                           sig, a4, wp.vec4(beta[0], beta[1], beta[2], 0.0), wp.randi(rng))
                             if wk.ok == 0:
@@ -1888,6 +1904,17 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 d = nd
                 skip = cur_skip
                 n_prev = n
+            if wp.static(CACHE):
+                # FR4 (FR2 judges): the viewport's firefly clamp. Light found past the first hit (glossy bounces that
+                # trace on, young entries, paths past a mirror) is cut to clamp_ind in luminance, as Cycles' "Clamp
+                # Indirect": a rare bright path is one white pixel for many frames in a 1-spp image and the denoiser
+                # smears it. Only the cached viewport frame (and so the denoiser's input) is clamped; film renders and
+                # render_unbiased use the plain kernel and stay unbiased.
+                if got_ind == 1 and clamp_ind > 0.0:
+                    ind = radiance - rad_d
+                    li = 0.2126 * ind[0] + 0.7152 * ind[1] + 0.0722 * ind[2]
+                    if li > clamp_ind:
+                        radiance = rad_d + ind * (clamp_ind / li)
             total += radiance
             gb_done = 1  # one G-buffer sample per pixel: the frame's first
         accum[pix] = accum[pix] + total
@@ -2348,6 +2375,8 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             beta = wp.cw_mul(beta, exp4(-epi4 / wp.max(wp.abs(wp.dot(wo, n)), 0.2)))
                             if h.kind == 1:  # start just under the surface: well inside one mean free path
                                 p_in = x - n * wp.min(RAY_EPS, 0.01 / max4(sig))
+                            if h.kind == 3:  # FR6: the field's inside is its negative distance; step under ng
+                                p_in = x - ng * wp.min(RAY_EPS, 0.01 / max4(sig))
                             wk = sss_walk(mesh, gbvh, g_pos, g_rt, g_inv_s, g_op, g_surfel, p_in, n, wo, skip_in,
                                           sig, a4, beta, wp.randi(rng))
                             if wk.ok == 0:
@@ -2970,14 +2999,17 @@ class Renderer:
                  cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True,
                  young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None,
                  field_normals: str = "smooth", field_seam: float = FIELD_SEAM, field_ao: bool = False,
-                 field_filter: str = FIELD_FILTER, field_cache_cells: int | None = None):
+                 field_filter: str = FIELD_FILTER, field_cache_cells: int | None = None,
+                 clamp_indirect: float = CLAMP_INDIRECT):
         wp.init()
         if field_normals not in ("smooth", "cell"):
             raise ValueError("field_normals is 'smooth' (central difference, the default) or 'cell' (faceted)")
         for f in scene.fields:  # checked again here: materials can change after add_field
             fm = scene.materials[f.material]
-            if fm.is_emissive or fm.subsurface > 0 or fm.skin is not None:
-                raise ValueError(f"field {f.name}: field surfaces can't be lights or subsurface yet (FR6)")
+            if fm.is_emissive:
+                raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")
+        # FR4: the cached viewport frame's firefly clamp (luminance of light past the first hit; 0 = off)
+        self.clamp_indirect = float(clamp_indirect)
         self.view_weighted = int(view_weighted)  # N9: cache entries lit where the camera sees them (2: a point per ray)
         self.young_cnt = int(young_cnt)  # N9: cache updates trace on past younger entries (0 = off)
         self._src = scene  # the caller's scene: its camera is the one rendered, even when moved later
@@ -3126,6 +3158,12 @@ class Renderer:
         self.fields = FieldUpload(scene.fields, dev, smooth=field_normals == "smooth", seam=field_seam, ao=field_ao,
                                   spectral=spectral, filt=field_filter)
         self._build_tlas()
+        # FR4: where each field instance is now and where it was at the last render (the G-buffer's motion)
+        self._f_now = np.array([np.vstack([np.asarray(f.matrix, np.float64)[:3], [0, 0, 0, 1]]) for f in scene.fields]
+                               ).reshape(-1, 4, 4)
+        self._f_last = self._f_now.copy()
+        self.field_prev = wp.array(np.tile(np.eye(4, dtype=np.float32), (max(len(scene.fields), 1), 1, 1)),
+                                   dtype=wp.mat44, device=dev)
 
         cam = scene.camera
         self.width, self.height = int(cam.width), int(cam.height)
@@ -3400,9 +3438,29 @@ class Renderer:
             s.camera, s.camera_prev, s.camera_next = self._src.camera, self._src.camera_prev, self._src.camera_next
         return s
 
+    def move_field(self, i: int, matrix) -> None:
+        """FR4: move field instance ``i`` (3x4 or 4x4 local-to-world). Its bricks, tiles and cache entries move with
+        it (they are addressed through the brick, not the world), so the cache keeps its light; the next
+        ``render`` writes the motion since the last one into the G-buffer (``field_prev``), and the denoiser
+        reprojects through it instead of dropping its history."""
+        m = np.eye(4)
+        m[:3, :] = np.asarray(matrix, dtype=np.float64)[:3]
+        self.fields.set_matrix(i, m)
+        self._f_now[i] = m
+        self._scene.fields[i].matrix = m[:3].copy()
+        if self.cache is not None and self.cache.field is not None:
+            self.cache.data.f_m.assign(self._f_now.astype(np.float32))
+
+    def motion_to_prev(self) -> np.ndarray:
+        """Per field instance, world now -> world at the previous ``render`` (4x4); identity for still ones."""
+        return np.einsum("nij,njk->nik", self._f_last, np.linalg.inv(self._f_now)) if len(self._f_now) else np.zeros((0, 4, 4))
+
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True) -> np.ndarray | None:
         """Adds ``spp`` samples per pixel and returns the running mean as an (h, w, 3) float32 image,
         row 0 at the top."""
+        if len(self._f_now):  # FR4: the motion since the last render, for the G-buffer's users (the denoiser)
+            self.field_prev.assign(self.motion_to_prev().astype(np.float32))
+            self._f_last = self._f_now.copy()
         cam = self.scene.camera
         pos, right, up, fwd = cam.basis()
         tan_half = math.tan(math.radians(cam.fov_deg) / 2)
@@ -3433,7 +3491,7 @@ class Renderer:
                     self.mat_sss, self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough,
                     self.g_sss, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
                     self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
-                    wp.vec3(*self.scene.environment), *cam_args, self.cache_data, self.gbuf])
+                    wp.vec3(*self.scene.environment), *cam_args, self.cache_data, self.gbuf, float(self.clamp_indirect)])
             done += n
         wp.synchronize_device(self.device)
         self.seconds += time.perf_counter() - t0

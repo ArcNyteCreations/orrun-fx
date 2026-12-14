@@ -21,7 +21,9 @@ Passes (all averaged over the pixel's samples, like Cycles):
 - Data: ``Depth`` (Z, distance along the view axis; 1e10 for the sky, as Blender), ``Normal`` (world
   space), ``Position`` (world space), ``AO`` (share of a cosine hemisphere free within ``ao_distance``),
   ``Vector`` (Cycles' layout: XY = motion to the previous frame, ZW = from the next frame, raster pixels
-  with y up; zero without ``Scene.camera_prev`` / ``camera_next``).
+  with y up; zero without ``Scene.camera_prev`` / ``camera_next``). FR4: field instances with
+  ``FieldInstance.matrix_prev`` / ``matrix_next`` add their own motion (each sample's hit point is carried by its
+  instance's transform to the other frame, then projected by that frame's camera).
 - ``CryptoObject``, ``CryptoMaterial``, ``CryptoAsset``: Cryptomatte 1.2 (MurmurHash3_32 ids, three
   ranks layers of two ids each, manifests in the header). Mesh objects are named by ``Mesh.name``,
   splats by ``Gaussians.object_names``; an asset is a name's part before the first "/".
@@ -68,6 +70,8 @@ def aov_kernel(
     p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3), p_tab: wp.array(dtype=float),
     g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3),
     gloss: wp.array(dtype=wp.vec3), trans: wp.array(dtype=wp.vec3),
+    to_prev: wp.array(dtype=wp.mat44), to_next: wp.array(dtype=wp.mat44),
+    pos_prev: wp.array(dtype=wp.vec3), pos_next: wp.array(dtype=wp.vec3),
 ):
     pix = wp.tid()
     px = pix % width
@@ -156,6 +160,13 @@ def aov_kernel(
         depth[pix] = depth[pix] + wp.dot(x - cam_pos, cam_fwd)
         normal[pix] = normal[pix] + n
         position[pix] = position[pix] + x
+        xp = x  # FR4: where the point is at the previous / next frame (a field instance with motion carries it)
+        xn = x
+        if h.kind == 3:
+            xp = wp.transform_point(to_prev[h.prim], x)
+            xn = wp.transform_point(to_next[h.prim], x)
+        pos_prev[pix] = pos_prev[pix] + xp
+        pos_next[pix] = pos_next[pix] + xn
         o = x + ng * RAY_EPS
         if h.kind == 2:
             o = x
@@ -278,6 +289,24 @@ def _raster(cam: Camera, p: np.ndarray, width: int, height: int) -> np.ndarray:
     return np.stack([(sx + 1) * 0.5 * width, (sy + 1) * 0.5 * height], axis=-1)
 
 
+def field_motion(scene: Scene) -> tuple[np.ndarray, np.ndarray]:
+    """Per field instance, world now -> world at the previous and at the next frame (4x4 each; identity where the
+    instance has no ``matrix_prev`` / ``matrix_next``). At least one row, as the kernel needs an array."""
+    def m4(a):
+        m = np.eye(4)
+        m[:3, :] = np.asarray(a, np.float64)[:3]
+        return m
+
+    prev, nxt = [], []
+    for f in scene.fields:
+        inv = np.linalg.inv(m4(f.matrix))
+        prev.append(np.eye(4) if f.matrix_prev is None else m4(f.matrix_prev) @ inv)
+        nxt.append(np.eye(4) if f.matrix_next is None else m4(f.matrix_next) @ inv)
+    if not prev:
+        prev, nxt = [np.eye(4)], [np.eye(4)]
+    return np.array(prev), np.array(nxt)
+
+
 def _object_names(scene: Scene) -> list[str]:
     names = [m.name for m in scene.meshes] + [f.name for f in scene.fields]
     if scene.gaussians is not None and len(scene.gaussians):
@@ -308,7 +337,10 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
     g_obj = g.object_index.astype(np.int32) if g is not None and len(g) else np.zeros(1, dtype=np.int32)
     acc = {k: wp.zeros(npix, dtype=float, device=dev) for k in ("hits", "depth", "ao", "splat")}
     acc.update({k: wp.zeros(npix, dtype=wp.vec3, device=dev)
-                for k in ("normal", "position", "albedo", "gloss", "trans")})
+                for k in ("normal", "position", "albedo", "gloss", "trans", "pos_prev", "pos_next")})
+    to_prev, to_next = field_motion(scene)
+    to_prev_wp = wp.array(to_prev.astype(np.float32), dtype=wp.mat44, device=dev)
+    to_next_wp = wp.array(to_next.astype(np.float32), dtype=wp.mat44, device=dev)
     obj_ids = wp.zeros((chunk, npix), dtype=int, device=dev)
     mat_ids = wp.zeros((chunk, npix), dtype=int, device=dev)
     crypto_obj, crypto_mat = _CryptoAccum(npix), _CryptoAccum(npix)
@@ -327,7 +359,8 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
             w, h, done, n, int(seed), float(ao_distance),
             acc["hits"], acc["depth"], acc["normal"], acc["position"], acc["albedo"], acc["ao"], acc["splat"],
             obj_ids, mat_ids, r.mat_pidx, r.mat_sss, r.g_mat, r.g_sss, r.pmats, r.p_spec, r.p_coat, r.p_sheen,
-            r.p_tab, r.g_hair, r.g_hair2, acc["gloss"], acc["trans"]])
+            r.p_tab, r.g_hair, r.g_hair2, acc["gloss"], acc["trans"], to_prev_wp, to_next_wp,
+            acc["pos_prev"], acc["pos_next"]])
         crypto_obj.add(obj_ids.numpy()[:n])
         crypto_mat.add(mat_ids.numpy()[:n])
         done += n
@@ -366,12 +399,14 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
     else:
         alpha = np.ones_like(cov)
     vector = np.zeros((h, w, 4))
-    if scene.camera_prev is not None or scene.camera_next is not None:
+    moving = [f for f in scene.fields if f.matrix_prev is not None or f.matrix_next is not None]
+    if scene.camera_prev is not None or scene.camera_next is not None or moving:
+        # FR4: camera motion and the motion of field instances (FieldInstance.matrix_prev / matrix_next)
         centre = _raster(scene.camera, position, w, h)
-        if scene.camera_prev is not None:
-            vector[..., 0:2] = _raster(scene.camera_prev, position, w, h) - centre
-        if scene.camera_next is not None:
-            vector[..., 2:4] = centre - _raster(scene.camera_next, position, w, h)
+        if scene.camera_prev is not None or any(f.matrix_prev is not None for f in moving):
+            vector[..., 0:2] = _raster(scene.camera_prev or scene.camera, get("pos_prev", 3) * inv, w, h) - centre
+        if scene.camera_next is not None or any(f.matrix_next is not None for f in moving):
+            vector[..., 2:4] = centre - _raster(scene.camera_next or scene.camera, get("pos_next", 3) * inv, w, h)
         vector *= (hits > 0)
 
     f = np.float32
