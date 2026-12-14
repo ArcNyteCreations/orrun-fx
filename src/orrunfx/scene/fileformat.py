@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 6
+FORMAT_VERSION = 7
 
 
 class FormatError(ValueError):
@@ -89,6 +89,13 @@ def _v5_to_v6(d: dict) -> dict:
     return d
 
 
+def _v6_to_v7(d: dict) -> dict:
+    """Version 7 may hold network boxes and sticky notes (``graph.boxes``, ``graph.notes``) and reroute dots on
+    wires (``graph.links[].via``): drawing aids that never cook. Older files have none, so nothing changes; the
+    bump keeps an older build from opening a newer file and silently dropping them on save."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -96,6 +103,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     3: ("characters keep whole-pose keys for older shots", _v3_to_v4),
     4: ("character keys without a root track", _v4_to_v5),
     5: ("gas domains keep MacCormack advection for older shots", _v5_to_v6),
+    6: ("network boxes, sticky notes and wire dots (none in older files)", _v6_to_v7),
 }
 
 

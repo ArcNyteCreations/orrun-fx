@@ -74,7 +74,10 @@ Two ways to build, and you can mix them:
 
 - **Read before you write.** Call `describe_graph` (or `describe_scene`) before editing an unfamiliar scene, and `describe_node_types` or `describe_params` before guessing a parameter name or range.
 - **Every edit is checked.** If an edit cannot work (wrong socket type, a loop, a value past its limits, a node left with nothing wired into it), it is refused with the reason and **nothing changes**. Read the message and fix that one thing.
-- **Insert a node in two steps, input first.** Wire the source into the new node, then wire the new node onward, then `disconnect` the old direct wire. Wiring the output first is refused, because the new node would have nothing wired into it.
+- **Insert a node in one step.** `create_wired_node(type, source=..., output=..., target=..., input=...)` adds a node on an existing wire; `insert_node` puts an existing node on one. (By hand: wire the source into the new node first, then onward, then `disconnect` the old wire; wiring the output first is refused because the new node would have nothing wired into it.)
+- **Copy, paste and swap.** `copy_nodes` gives a clipboard of nodes and the wires between them, `paste_nodes` adds it (one undo step, taken names count on); `swap_node` changes a node's type keeping its name, wires and shared settings; `delete_nodes` removes several at once.
+- **Organise for the artist.** `set_network_box(title=..., nodes=[...])` frames related nodes, `set_sticky_note(text=..., rect=...)` leaves a note, `set_wire_dots` routes a long wire. They never re-run anything.
+- **In the app, a breaking edit is kept.** The node turns red; the command's result carries `broken` (node and reason) and `graph_status` keeps it until it is mended. On its own engine an agent's breaking edit is refused as before.
 - **Objects made by a node are edited on that node.** `set_param` on `box.002` is refused and names the Array that made it; change the Array (or the source box) instead.
 - **Undo is cheap.** `undo` and `redo` step through every change; `get_history` lists them.
 - **Layout is free.** `set_node_layout` never re-runs the simulation.
