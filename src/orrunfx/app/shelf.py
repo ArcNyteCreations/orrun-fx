@@ -101,6 +101,18 @@ class _ToolButton(QToolButton):
         self.setCursor(Qt.PointingHandCursor)
         self._press: QPoint | None = None
 
+    def set_compact(self, on: bool) -> None:
+        self.setToolButtonStyle(Qt.ToolButtonIconOnly if on else Qt.ToolButtonTextUnderIcon)
+        self.setFixedSize(*((40, 40) if on else (66, 54)))
+
+    def focusInEvent(self, e):
+        """An icon-only tile says its name when the keyboard reaches it (re-judge: icon controls at 1366)."""
+        super().focusInEvent(e)
+        if self.toolButtonStyle() == Qt.ToolButtonIconOnly:
+            from PySide6.QtWidgets import QToolTip
+
+            QToolTip.showText(self.mapToGlobal(self.rect().bottomLeft()), self.tool.label, self)
+
     def mousePressEvent(self, e):
         self._press = e.position().toPoint() if e.button() == Qt.LeftButton else None
         super().mousePressEvent(e)
@@ -210,8 +222,22 @@ class Shelf(QFrame):
                 cells.append(((r, c), w.tool.key))
         return [k for _, k in sorted(cells)]
 
-    CELL = 66 + 4  # a tool button and the grid's spacing
+    CELL = 66 + 4  # a tool button and the grid's spacing (icon tiles at small widths: ICON_CELL)
+    ICON_CELL = 40 + 4
     _max_width: int | None = None
+    compact = False
+
+    def set_compact(self, on: bool) -> None:
+        """Icon-only tiles (40 px, still over the 32 px floor) for 1366 x 768, like the folded legs: each tile keeps
+        its word as its name (tooltip, accessible name, and the tooltip on keyboard focus)."""
+        if on == self.compact:
+            return
+        self.compact = on
+        self.CELL = self.ICON_CELL if on else type(self).CELL
+        for b in self.buttons.values():
+            b.set_compact(on)
+        px, self._max_width = self._max_width, -1
+        self.set_max_width(px)
 
     def columns(self) -> int:
         """Tools per row: all in one row, unless set_max_width leaves room for fewer (the rest wrap below)."""
@@ -399,8 +425,9 @@ QToolButton#shelfTool:pressed {{ background: {accent}; }}
 def stylesheet(t: dict = TOKENS) -> str:
     out = STYLE.format(border=t["border.strong"], faint=t["text.faint"], dim=t["text.dim"], hi=t["text.hi"],
                        accent=t["accent"], text=t["text"], raised=t["bg.raised"], hover=t["bg.button.hover"])
-    if _stage():  # glass plate painted in paintEvent; square tiles; cyan only on the current tab's rule
+    if _stage():  # glass plate painted in paintEvent; square tiles; the current tab's rule is white (cyan = data)
         out += (f"QFrame#shelf {{ background: transparent; border: none; border-radius: 0; }}\n"
+                f"QTabBar#shelfTabs::tab:selected {{ border-bottom: 2px solid {t['text.value']}; }}\n"
                 f"QToolButton#shelfTool {{ border-radius: 0; background: {t['bg.raised']};"
                 f" border: 1px solid {t['border']}; }}\n"
                 f"QToolButton#shelfTool:hover {{ border-color: {t['border.strong']}; }}\n"

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stage's tool shelf fits the gap between its drawers: at 1366 px the Cloth tools wrap onto a second row instead
-of running under the Lens (handoff ui-stage-export: Pinch was cut off)."""
+"""Stage's tool shelf fits the gap between its drawers: in a narrow gap the Cloth tools wrap onto a second row
+instead of running under the Lens (handoff ui-stage-export: Pinch was cut off). Below 1400 px the shelf folds to
+icon tiles like the legs (Gamma phase 2), so at 1366 they fit one row again; 1440 px still wraps."""
 
 import os
 
@@ -21,8 +22,9 @@ def app():
 
 def _dress(app, width, height):
     w = MainWindow(layout="stage")
-    w.resize(width, height)
     w.show()
+    app.processEvents()
+    w.resize(width, height)  # after show: showing restores the saved size
     app.processEvents()
     w._stage_verb("Dress")
     for _ in range(20):
@@ -30,7 +32,7 @@ def _dress(app, width, height):
     return w
 
 
-@pytest.mark.parametrize("size", [(1366, 768), (1920, 1080)])
+@pytest.mark.parametrize("size", [(1366, 768), (1440, 900), (1920, 1080)])
 def test_cloth_shelf_fits_between_the_drawers(app, size):
     w = _dress(app, *size)
     sh = w.shelf
@@ -46,12 +48,13 @@ def test_cloth_shelf_fits_between_the_drawers(app, size):
     assert all(tabs.tabRect(i).right() <= tabs.width() for i in range(tabs.count()) if tabs.isTabVisible(i)), \
         ([tabs.tabRect(i).right() for i in range(tabs.count())], tabs.width(), sh.width())
     rows = {b.y() for b in sh.buttons.values() if b.tool.tab == "Cloth"}
-    assert len(rows) == (2 if size[0] == 1366 else 1)
+    assert len(rows) == (2 if size[0] == 1440 else 1)
+    assert sh.compact == (size[0] < 1400)
     w.close()
 
 
 def test_wrapped_shelf_keeps_order_and_drag_reorder(app):
-    w = _dress(app, 1366, 768)
+    w = _dress(app, 1440, 900)
     sh = w.shelf
     before = sh.order("Cloth")
     sh.move_tool(before[-1], 0)  # the last tool (second row) to the front
@@ -73,8 +76,8 @@ def test_wide_system_fonts_put_the_tabs_on_their_own_row(app, monkeypatch):
     """Windows fonts run wider: the tabs did not fit beside the grip and buttons even compact (CI on PR 299)."""
     from orrunfx.app import shelf as SH
 
-    wide = SH.STYLE.replace("font-size: 11px", "font-size: 20px").replace("padding: 4px 3px; font-size: 10px",
-                                                                          "padding: 4px 3px; font-size: 19px")
+    wide = SH.STYLE.replace("font-size: 12px", "font-size: 20px")
+    assert wide != SH.STYLE
     monkeypatch.setattr(SH, "STYLE", wide)
     w = _dress(app, 1366, 768)
     sh, tabs = w.shelf, w.shelf.tabs

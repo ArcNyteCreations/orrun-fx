@@ -10,6 +10,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 
@@ -2890,6 +2891,8 @@ class MainWindow(QMainWindow):
         self.viewport.set_shading(mode)
         mode = self.viewport.shading  # Lit falls back to Solid on GPUs without float targets
         self.shading_buttons[mode].setChecked(True)
+        if getattr(self, "stage", None) is not None:
+            self.stage.set_view_mode(mode)
         if self.settings is not None:
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in SHADINGS)[mode]} shading", 2000)
@@ -4768,10 +4771,12 @@ class MainWindow(QMainWindow):
             return
         slots = self.stage.slots()
         left = [r for n, r in slots.items() if n in ("Find", "Pattern")]
-        x = (max(r.right() for r in left) + 1 + TOKENS["space.2"]) if left else TOKENS["space.2"]
-        y = self.stage.pill.geometry().bottom() + 1 + TOKENS["space.2"] if hasattr(self.stage, "pill") else 56
-        right = [r.left() for r in slots.values() if r.left() > x]  # the Lens, Graph... drawers on the right
-        room = (min(right) - TOKENS["space.2"] if right else self.viewport.width() - TOKENS["space.2"]) - x
+        # the tool shelf is horizontal, in the view under the toolbar arm, right of the left drawer (bible)
+        x = (max(r.right() for r in left) + 1 + TOKENS["space.2"]) if left else self.stage.left_x()
+        y = self.stage.top_y()
+        right = [r.left() for n, r in slots.items() if r.left() > x and STAGE_DRAWERS[n][0] == "right"]
+        room = (min(right) - TOKENS["space.2"] if right else self.stage.right_x()) - x
+        shelf.set_compact(self.stage.compact)  # icon tiles at 1366 x 768, like the legs
         shelf.set_max_width(max(room, shelf.CELL + 12))  # tools wrap to a second row rather than run under a drawer
         shelf.move(x, y)
 
@@ -4782,7 +4787,7 @@ class MainWindow(QMainWindow):
         bar.adjustSize()
         lift = 12
         if getattr(self, "stage", None) is not None:  # Stage: sit above the selection chip, never over it
-            lift = self.viewport.height() - self.stage.chip.y() + TOKENS["space.2"]
+            lift = self.viewport.height() - self.stage.floor_y() + TOKENS["space.2"]
         bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - lift)
         hint = getattr(getattr(self, "stage", None), "hint", None)
         if hint is not None and hint.isVisible():  # the hint line goes above the bar (judges 12-13: it covered it)
@@ -5734,6 +5739,8 @@ class MainWindow(QMainWindow):
             self.toggle_maximize()
         self._classic_margins = self.contentsMargins()
         self.setContentsMargins(0, 0, 0, 0)
+        self.centralWidget().layout().setContentsMargins(0, 0, 0, 0)  # frameless view (Gamma bible "Layout")
+        self.centralWidget().layout().setSpacing(0)
         if self.stage is None:
             self.stage_menu = QMenu(self)
             self.stage_menu.aboutToShow.connect(self._fill_stage_menu)
@@ -5745,6 +5752,9 @@ class MainWindow(QMainWindow):
             self.stage.redo_btn.clicked.connect(self.redo)
             self.stage.play_btn.clicked.connect(self.toggle_play)
             self.stage.cancel_btn.clicked.connect(self.cancel_cook)
+            self.stage.on_scrub = self.slider.setValue  # the bottom arm's mini ruler
+            self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
+            self.stage.set_view_modes(SHADINGS, self.viewport.shading)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
@@ -5770,6 +5780,11 @@ class MainWindow(QMainWindow):
 
             self._menu_chamfer = MenuChamfer(self)
             QApplication.instance().installEventFilter(self._menu_chamfer)
+        if getattr(self, "_latch_marks", None) is None:  # stylesheet buttons latch like StageButtons: amber square
+            from .stage.glass import LatchMarks
+
+            self._latch_marks = LatchMarks(self)
+            QApplication.instance().installEventFilter(self._latch_marks)
         self.stage_open = []
         for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar()):
             if w is not None:
@@ -5938,6 +5953,8 @@ class MainWindow(QMainWindow):
         saved = bool(self.scene_path) and self._undo_top() is self._saved_top
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
+        fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
+        self.stage.set_camera(f"persp {round(12.0 / math.tan(fov / 2))}mm" if fov else "persp")
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
         adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
         label = f"{picked} · hidden (Alt+H)" if picked and picked in self.viewport.hidden else picked
