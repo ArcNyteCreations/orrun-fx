@@ -9,8 +9,8 @@ starting the same work (one writer per area).
 
 | Track | Work | PR / state | Next step after it lands |
 |---|---|---|---|
-| Compiled core | Out-of-core splat LOD writer (`stream.build_splats`), Rust `lod_select` chunk tree, Rust mesh clustering and edge dedupe | **PR 290** open | `splat_levels` to Rust (thread "Speed up splat level building in Rust" was in flight; look for its PR) |
-| Compiled core | `splat_levels` in Rust (eigh/reduceat per level; numpy does ~450k splats/s on 4 CPUs) | In flight, no PR yet | Mesh bucket prep to Rust, per-face/point attrs on streamed meshes, GL buffer reuse |
+| Compiled core | Out-of-core splat LOD writer (`stream.build_splats`), Rust `lod_select` chunk tree, Rust mesh clustering and edge dedupe | **PR 290** open | Dropped: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path; no more splat LOD work |
+| Compiled core | `splat_levels` in Rust (eigh/reduceat per level; numpy does ~450k splats/s on 4 CPUs) | Dropped (splats are import/export only, Dec 14) | Mesh bucket prep to Rust, per-face/point attrs on streamed meshes, GL buffer reuse |
 | Renderer | S2: trace streamed chunks directly (per-chunk BVH under a top-level BVH, compact 20-B records) | In flight ("Renderer: Trace streamed chunks directly") | Hybrid sphere red -12% (N9 open item), 4090 bench numbers for N9 |
 | Field modeling | FS5 inner structure (wood rings, layers, ribs, rebar, cores) | **PR 289** open | FS6 growth |
 | Field modeling | FS6: rust, ice and frost growing on fields | In flight ("Poly: Grow rust, ice and frost on fields") | FS leftovers (see below), then F5-F8 |
@@ -32,7 +32,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   node cache (`ORRUNFX_LOD_CACHE*`). Disk node cache and crash-safe checkpoints already exist (PRs 190, 265).
 - Measured: 10B-scale tables select 6 ms (points) / 14 ms (mesh) in Rust; splats 10M build 22 s, ~900 B/splat
   per bucket peak.
-- Next: splat_levels in Rust; mesh bucket prep in Rust; streamed mesh attributes; GL buffer reuse; frustum
+- Next: mesh bucket prep in Rust (no more splat level or splat streaming work: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path); streamed mesh attributes; GL buffer reuse; frustum
   aspect in compare mode.
 
 ### Orrun Render - `experimental/orrun-render/`, notes `notes/renderer-*.md`
@@ -44,7 +44,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   with Blender pass names, Cryptomatte, light groups, Glossy/Transmission passes.
 - Benches: `renderer-bench` label on a PR runs on the 4090 (or a pod). Phase PRs auto-merge (squash) on green.
 - **Reads the unified field (U4, owner's go Dec 14):** both modes (real-time viewport, film-quality finals) trace
-  field bricks directly; splats stay as weak-GPU fallback and export. Phases FR0 harness (CPU reference, PR 348) ->
+  field bricks directly; splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Phases FR0 harness (CPU reference, PR 348) ->
   FR1 GPU field hits (done; sharp edges: U1 now stores edge cells, FR3 reads them) -> FR2 BC7 tile materials (done) -> FR3 U1 reader + edge data -> FR4 brick-glued caches + motion
   vectors -> FR5 viewport from bricks -> FR6 film mode (SSS by distance sign, volumes, EXR) -> FR7 = R8 hero gate.
   Plan doc https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `notes/renderer-field.md`.
@@ -130,9 +130,8 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   `orrunfx.stream/1` folders (kind "bricks") Orrun Render reads with numpy. U0's objects at 512 cells: about
   700 B a brick in memory and 900 B on disk with colour, roughness/metal and normals (1.2 KB / 1.6 KB with
   materials twice as fine as the shape); targets 1.5 KB / 3.5 KB. Textured props import as one store per mesh.
-  **U2 built** (owner's go Dec 14; `orrunfx.unified.views`, UNIFIED_FIELD.md "U2"): splats, quads, particles and strands made from a store on demand (dual contouring on the bricks' corners, sharp edges from the stored planes), 2.4-2.7 us a splat with colour on 4 CPUs (target 6; U0's chain 6.1), quads 2.4 us, posing a deform view (linear blend skin, 0.3 us a splat; was 6.4), instances and levels, regions remade bit-identically; the Field Views node hands them on as geometry.
-- U4 also draws the viewport straight from bricks (solid, x-ray, lit); at 30 fps on a 4090, splats are dropped
-  except as a weak-GPU fallback and export format. Seam rules and "no pop when entering the shot" rules are in the doc.
+  **U2 built** (owner's go Dec 14; `orrunfx.unified.views`, UNIFIED_FIELD.md "U2"): splats (export only), quads, particles and strands made from a store on demand (dual contouring on the bricks' corners, sharp edges from the stored planes), 2.4-2.7 us a splat with colour on 4 CPUs (target 6; U0's chain 6.1), quads 2.4 us, posing a deform view (linear blend skin, 0.3 us a splat; was 6.4), instances and levels, regions remade bit-identically; the Field Views node hands them on as geometry.
+- U4 also draws the viewport straight from bricks (solid, x-ray, lit) at 30 fps on a 4090; splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Seam rules and "no pop when entering the shot" rules are in the doc.
 - Nature: plants grow from botany rules (port Infinigen's BSD-3 rules, no Blender dependency) on top of FS6 Field
   Grow; spectral leaf light from PROSPECT-D/PRO; Poly Haven CC0 scans as inputs and gate reference; erosion and an
   ecosystem node. Invented flora: growth can follow any channel, invented pigments, mana drives emission.

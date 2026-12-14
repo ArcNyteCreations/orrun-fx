@@ -99,7 +99,7 @@ the 4090; Lit viewport mode stays the weak-GPU fallback.
 | S2 | Splats as chunks, BVH per chunk under a top-level BVH, swap chunks as camera moves | Done (PR 295, fixes 312, 318) |
 
 **Unified field (U4), owner's go Dec 14:** the renderer reads field bricks directly in both modes (real-time
-viewport and film-quality finals); splats stay as the weak-GPU fallback and export format. Plan doc
+viewport and film-quality finals); splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Plan doc
 https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `docs/handoff/notes/renderer-field.md`.
 | Phase | What | State |
 |---|---|---|
@@ -108,14 +108,14 @@ https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `docs/handoff/notes/rend
 | FR2 | Colour and PBR from BC7 tiles by brick and facing; albedo within 0.5 dB of the store | This PR. Reads equal the store's where the main facing has a tile (97%), fallback order shared with U1; hard facing pick; sRGB filtering, spectral matched to it; first renders (SciFi Helmet via U1) for the judges |
 | FR3 | Read U1 stores (golden file from the U1 thread: `tests/data/unified/golden-bricks/`), incl. sharp-edge cells and facing-frame normal tiles | Waits on the U1 PR |
 | FR4 | Light caches glued to brick facings, denoiser, motion vectors | |
-| FR5 | Viewport straight from bricks (LOD by footprint, dithered, splat fallback); 1080p 30 fps on the 4090 | |
+| FR5 | Viewport straight from bricks (LOD by footprint, dithered; no splat fallback); 1080p 30 fps on the 4090 | |
 | FR6 | Film mode on the field: SSS by distance sign, volumes by delta tracking, EXR passes | |
 | FR7 | = R8 hero gate, owner decides promotion | |
 
 **Open work, in order:**
 1. Make `rays 1` the default (all four scenes pass the moving gate with it).
 2. **S2b:** kernels read compact 20-byte splat records; sparse hair/skin/SSS side tables; light cache on
-   swapped chunks; read the `hair/` sub-stream. (Held by the unified-field hold list: no splat-only renderer
+   swapped chunks; read the `hair/` sub-stream. (Dropped: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Was held by the unified-field hold list: no splat-only renderer
    features after S2: U1 is approved and the renderer moves to reading the field; S2b is core streaming, check
    with the owner.)
 3. N10 leftovers: mixed pixels (wall under sheet edge) reproject with wall depth; wall/sky edge aliasing; dark
@@ -150,15 +150,15 @@ investigating this now.
   texture re-bake at 46-60% of the texture's memory (about 40-100 B a brick). PBR maps measured in U1 (below).
 - **U1 approved by the owner Dec 14** ("I'm sold"), with renderer work to support it; each in its own thread.
   Phases U1 brick store on `orrunfx.stream/1`, U2 views from bricks, U3 solvers write back
-  (replace FS2/pyro/destruction bridges), U4 renderer reads the field (+ viewport straight from bricks, splats
-  dropped at 30 fps on a 4090 except weak-GPU fallback/export), U5 neural detail codes (compression only, with a
+  (replace FS2/pyro/destruction bridges), U4 renderer reads the field (+ viewport straight from bricks at 30 fps on a
+  4090; splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path), U5 neural detail codes (compression only, with a
   no-neural setting), U6 field language (own DSL, Warp first, MLIR later).
 - U1 must support instance references (forests), user-defined custom channels (e.g. mana), edits as
   non-destructive layers. **U1 built** (`orrunfx.unified.bricks`): u8 narrow-band distance, levels, BC7/BC5/BC4
   surface tiles, custom channels, layers incl. sculpt offsets, instances (52 B), stream/1 folders (kind
   "bricks"); ~700 B a brick in memory and ~900 B on disk with colour, roughness/metal and normals on U0's
   objects. ORM is not one BC7 tile (1-3 dB lost): roughness + metal BC5, occlusion BC4 when wanted.
-  **U2 built** (`orrunfx.unified.views`): splats, quads, particles, strands from bricks on demand; 2.4-2.7 us a
+  **U2 built** (`orrunfx.unified.views`): splats (for export only), quads, particles, strands from bricks on demand; 2.4-2.7 us a
   splat on 4 CPUs (target 6), posing as a deform view (0.3 us a splat, was 6.4), Field Views node. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
   Poly Haven CC0 scans as gate reference.
 - "Physics as compression" test (idea 2) can now run against U0 numbers.
@@ -174,7 +174,8 @@ scene format, MCP or solvers).
   (PR 216), streamed points (279), meshes (281), splats out of core + Rust select (290), splat levels in Rust
   (302), boundary hardening B46/B48-B51/B53/B54 (322).
 - Numbers: 10B-scale select 6 ms points / 14 ms mesh; `build_splats` 10M in ~5.7 s, 1.7-2.1 GB peak.
-- Open (some on the U1 hold list): `PointLOD.build` per bucket (now the main splat cost); mesh bucket prep to
+- Splat streaming and splat LOD are not developed further: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path.
+- Open (some on the U1 hold list): `PointLOD.build` per bucket; mesh bucket prep to
   Rust; per-face/point attributes on streamed meshes; GL buffer reuse; frustum aspect in compare mode;
   B52 candidates (VDB read/write, OBJ import) once golden-byte tests exist; B50 abi3 wheels for manylinux and
   macOS arm64 (until then nothing may require the core). PR 343 (fuzz target) open.

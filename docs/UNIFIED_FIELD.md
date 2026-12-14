@@ -5,7 +5,8 @@ read and written by the modeler, every solver and the renderer; splats, quads, p
 throwaway views made from bricks. The design is the owner's doc "Beyond fields and splats"; the phases are in
 `docs/handoff/TRACKS.md` ("Unified material field"). U0 is built, U1's colour question
 is measured ("Colour test", "Colour quality"), the owner approved U1 (Dec 14) and U2 (Dec 14): the store is
-built and its views are made from it (U2 below); the Field Views node is the only part of the app that uses them yet.
+built and its views are made from it (U2 below); the Field Views node is the only part of the app that uses them yet. Splats are import and export only
+(owner, Dec 14): the store is the only storage form and the viewport and renderer read bricks, never splats.
 
 ## U0: the baseline (built)
 
@@ -490,7 +491,7 @@ on one view as geometry.
 - **Quads** (`quads`): one vertex per surface point and one quad per crossing cell edge, wound outwards, each edge
   owned by the brick of its lower corner, so a mesh is closed and every edge is found once. Same element count
   as the field mesher on the source at the same cell; `Mesh.triangles()` splits them as Field to Mesh does.
-- **Splats** (`splats`): one round surfel per surface point, facing its normal, with the radius (one sigma) of a
+- **Splats** (`splats`), for export only (owner's decision, Dec 14: splats are import and export only, with no splat viewport, fallback or storage path; the viewport and renderer read bricks): one round surfel per surface point, facing its normal, with the radius (one sigma) of a
   disc of the area the cell holds: a plane crosses `1 + (|n_a| + |n_b|) / |n_max|` cells per column, so a cell
   holds `cell^2 / |n|_1` of it (within 2% of the mesh's area on both objects). Colour from the `colour` tiles
   (sRGB tiles, linear splats, as FR2 shades); `Splats.store()` packs a `SplatStore`. No mesh in between.
@@ -534,7 +535,7 @@ on one view as geometry.
   costs a quarter as much per level.
 - The hard object's splat normals are off by up to 15 degrees (p99) in edge cells: one surfel cannot face both
   sides of an edge. The mesh view keeps edges sharp (the vertex sits on the stored planes); splats along an edge
-  would need two per cell, which is the renderer's call (FR5 reads bricks directly and only falls back to splats).
+  would need two per cell, which matters only for export.
 
 ### Not in U2
 
