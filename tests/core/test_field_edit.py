@@ -105,10 +105,8 @@ def test_many_targets_are_one_undo_step():
     assert "hull_edit" not in e.scene.graph["nodes"]
 
 
-def test_cage_only_edits_and_impossible_ops_are_refused_with_a_reason():
-    e = _hull()
-    with pytest.raises(CommandError, match="cage"):
-        e.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.01])
+def test_impossible_ops_are_refused_with_a_reason():
+    e = _hull()  # (moving a corner, refused in M1, now turns the box into a poly cage: tests/core/test_field_cage.py)
     with pytest.raises(CommandError, match="wider"):
         e.field_edit_op("hull", "inset", "hull.+z", 0.0, thickness=0.5)
     assert "hull_edit" not in e.scene.graph["nodes"], "a refused op leaves nothing behind"

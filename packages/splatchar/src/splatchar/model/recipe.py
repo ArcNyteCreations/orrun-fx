@@ -7,7 +7,7 @@ Shapes (leaves), each with an optional ``transform`` {translate, rotate (degrees
     box {size, round}, sphere {radius}, cylinder {radius, height, round}, torus {major, minor},
     capsule {a, b, radius}, cone {radius1, radius2, height},
     profile {points (2D), mode: extrude {depth} | revolve, round},
-    cage {cage: Cage dict, levels}
+    cage {cage: Cage dict, levels, round}: Catmull-Clark of a poly cage; round (optional) grows it that much
     polyline {points (3D, two or more), radius, closed}: a tube along a polyline (panel lines, pipes, cables)
     lattice {pattern: gyroid|schwarz_p|cubic, cell, thickness}: an endless lattice; intersect it with a part
 Operations:
@@ -642,7 +642,7 @@ class Recipe:
                 sub = Cage.from_dict(n["cage"]).subdivide(int(n.get("levels", 2)))
                 mf = MeshField(*sub.triangles())
                 self._cache[key] = mf
-            return mf(q)
+            return mf(q) - float(n.get("round", 0.0))
         raise RecipeError(f"unknown shape {k!r}")
 
     # ------------------------------------------------------------ edges that follow their faces
@@ -1112,7 +1112,8 @@ def _local_corners(n: dict) -> np.ndarray:
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "cage":
         v = np.asarray(n["cage"]["verts"], np.float64)
-        lo, hi = v.min(0), v.max(0)
+        rnd = float(n.get("round", 0.0))
+        lo, hi = v.min(0) - rnd, v.max(0) + rnd
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     else:
         raise RecipeError(k)

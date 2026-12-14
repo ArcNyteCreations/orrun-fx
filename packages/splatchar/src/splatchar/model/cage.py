@@ -25,23 +25,38 @@ def _ekey(a: int, b: int) -> tuple[int, int]:
 class Cage:
     verts: np.ndarray  # (V, 3)
     faces: list[list[int]]
-    creases: set[tuple[int, int]] = field(default_factory=set)
+    creases: set[tuple[int, int]] = field(default_factory=set)  # infinitely sharp edges
+    # semi-sharp edges: crease weight in (0, 1); sharpness = weight x levels, so 1 would be fully sharp (in creases)
+    weights: dict[tuple[int, int], float] = field(default_factory=dict)
+    names: list[str] | None = None  # one name per face (Edit mode's named features), or None
+    vnames: dict[int, str] = field(default_factory=dict)  # extra names of vertices (a box corner's +x+y+z)
 
     # ---------------------------------------------------------------- io
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "verts": np.round(self.verts, 9).tolist(),
             "faces": [list(map(int, f)) for f in self.faces],
             "creases": sorted([list(e) for e in self.creases]),
         }
+        if self.weights:  # optional keys: a cage without them reads and subdivides exactly as before
+            d["weights"] = sorted([[int(a), int(b), round(float(w), 6)] for (a, b), w in self.weights.items()])
+        if self.names is not None:
+            d["names"] = [str(n) for n in self.names]
+        if self.vnames:
+            d["vnames"] = {str(int(k)): str(v) for k, v in sorted(self.vnames.items())}
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> Cage:
+        names = d.get("names")
         return cls(
             np.asarray(d["verts"], np.float64).reshape(-1, 3),
             [list(map(int, f)) for f in d["faces"]],
             {_ekey(int(a), int(b)) for a, b in d.get("creases", [])},
+            {_ekey(int(a), int(b)): float(w) for a, b, w in d.get("weights", [])},
+            None if names is None else [str(n) for n in names],
+            {int(k): str(v) for k, v in (d.get("vnames") or {}).items()},
         )
 
     @classmethod
@@ -53,7 +68,14 @@ class Cage:
         return cls(v, faces)
 
     def copy(self) -> Cage:
-        return Cage(self.verts.copy(), [list(f) for f in self.faces], set(self.creases))
+        return Cage(self.verts.copy(), [list(f) for f in self.faces], set(self.creases), dict(self.weights),
+                    None if self.names is None else list(self.names), dict(self.vnames))
+
+    def _named(self, count: int, tag: str) -> None:
+        """Give ``count`` faces just appended a name each (``tag#k``), when the cage keeps names."""
+        if self.names is not None:
+            base = len(self.names)
+            self.names += [f"{tag}#{base + k}" for k in range(count)]
 
     # ---------------------------------------------------------------- topology
 
@@ -140,7 +162,9 @@ class Cage:
             c.faces[fi] = [newv[v] for v in c.faces[fi]]
         for a, b in boundary:
             c.faces.append([a, b, newv[b], newv[a]])
+        c._named(len(boundary), "extrude")
         c.creases = {_ekey(newv.get(a, a), newv.get(b, b)) for a, b in c.creases}
+        c.weights = {_ekey(newv.get(a, a), newv.get(b, b)): w for (a, b), w in c.weights.items()}
         return c
 
     def inset(self, faces: list[int], amount: float) -> Cage:
@@ -155,6 +179,7 @@ class Cage:
             for i in range(len(f)):
                 j = (i + 1) % len(f)
                 c.faces.append([f[i], f[j], inner[j], inner[i]])
+            c._named(len(f), "inset")
             c.faces[fi] = inner
         return c
 
@@ -195,15 +220,34 @@ class Cage:
         keep = [f for f in self.faces if not all(on[v] for v in f)]
         c.faces = keep + [f for f, o in zip(mirrored, self.faces, strict=True) if not all(on[v] for v in o)]
         c.creases = set(self.creases) | {_ekey(int(remap[a]), int(remap[b])) for a, b in self.creases}
+        c.weights = {**self.weights, **{_ekey(int(remap[a]), int(remap[b])): w for (a, b), w in self.weights.items()}}
+        if self.names is not None:
+            kept = [n for f, n in zip(self.faces, self.names, strict=True) if not all(on[v] for v in f)]
+            c.names = kept + [n + "~" for n in kept]
+        c.vnames = {}
         return c
 
     # ---------------------------------------------------------------- subdivision
 
     def subdivide(self, levels: int = 2) -> Cage:
         c = self.oriented()
-        for _ in range(levels):
-            c = _catmull_clark(c)
+        for k in range(levels):
+            c, _ = _catmull_clark(c, levels - k)
         return c
+
+    def subdivision(self, levels: int = 2):
+        """(subdivided cage, sparse matrix M) with ``subdivided.verts == M @ self.oriented().verts``. Catmull-Clark
+        is linear in the cage's points, so M fits cages to a target (``splatchar.model.cage_edit.fit``) and tells
+        where each cage vertex, edge middle and face centre ends up: vertex ``v`` stays row ``v``, edge ``e``
+        (in ``edges()`` order) is row ``V + e``, face ``f`` is row ``V + E + f``, at every level."""
+        import scipy.sparse as sp
+
+        c = self.oriented()
+        M = sp.identity(len(c.verts), format="csr")
+        for k in range(levels):
+            c, S = _catmull_clark(c, levels - k)
+            M = S @ M
+        return c, M.tocsr()
 
     def triangles(self) -> tuple[np.ndarray, np.ndarray]:
         tris = []
@@ -213,22 +257,65 @@ class Cage:
         return self.verts.copy(), np.asarray(tris, np.int64).reshape(-1, 3)
 
 
-def _catmull_clark(c: Cage) -> Cage:
+def _catmull_clark(c: Cage, left: int = 1):
+    """One Catmull-Clark step with infinitely sharp creases (``c.creases``, open edges) and semi-sharp ones
+    (``c.weights``: sharpness = weight x the levels still to go, ``left``; DeRose, Kass and Truong 1998: the sharp
+    rule while sharpness >= 1, blended below it, child edges one less). Returns (cage, sparse S) with
+    ``new verts = S @ old verts``."""
+    import scipy.sparse as sp
+
     V = c.verts
+    nv = len(V)
     emap = c.edges()
-    nf = len(c.faces)
-    fpts = np.array([V[f].mean(0) for f in c.faces])
     eidx = {e: i for i, e in enumerate(emap)}
     ne = len(eidx)
-    sharp_e = {e for e, fs in emap.items() if len(fs) != 2 or e in c.creases}
-    epts = np.zeros((ne, 3))
-    for e, i in eidx.items():
+    # sharpness per edge: inf for creases and open edges, weight x levels left for semi-sharp ones
+    sharp: dict[tuple[int, int], float] = {}
+    for e, fs in emap.items():
+        if len(fs) != 2 or e in c.creases:
+            sharp[e] = np.inf
+        elif c.weights.get(e, 0.0) > 0:
+            sharp[e] = float(c.weights[e]) * left
+    rows: list[int] = []
+    cols: list[int] = []
+    vals: list[float] = []
+
+    def put(r, ws: dict):
+        for k, w in ws.items():
+            rows.append(r)
+            cols.append(k)
+            vals.append(w)
+
+    # face points
+    fw = []
+    for f in c.faces:
+        w = 1.0 / len(f)
+        fw.append({v: w for v in f})
+
+    def add(dst: dict, src: dict, s: float) -> None:
+        for k, w in src.items():
+            dst[k] = dst.get(k, 0.0) + s * w
+
+    # edge points
+    ew = []
+    for e in emap:
         a, b = e
-        if e in sharp_e:
-            epts[i] = 0.5 * (V[a] + V[b])
-        else:
-            f0, f1 = emap[e]
-            epts[i] = 0.25 * (V[a] + V[b] + fpts[f0] + fpts[f1])
+        hard = {a: 0.5, b: 0.5}
+        s = sharp.get(e, 0.0)
+        if s >= 1.0:
+            ew.append(hard)
+            continue
+        f0, f1 = emap[e]
+        soft: dict = {}
+        add(soft, {a: 0.25, b: 0.25}, 1.0)
+        add(soft, fw[f0], 0.25)
+        add(soft, fw[f1], 0.25)
+        if s > 0:
+            mix: dict = {}
+            add(mix, soft, 1.0 - s)
+            add(mix, hard, s)
+            soft = mix
+        ew.append(soft)
     vfaces: dict[int, list[int]] = defaultdict(list)
     for fi, f in enumerate(c.faces):
         for v in f:
@@ -237,39 +324,64 @@ def _catmull_clark(c: Cage) -> Cage:
     for e in emap:
         vedges[e[0]].append(e)
         vedges[e[1]].append(e)
-    vpts = V.copy()
-    for v in range(len(V)):
+    for v in range(nv):
         es = vedges.get(v, [])
         if not es:
+            put(v, {v: 1.0})
             continue
-        sh = [e for e in es if e in sharp_e]
-        if len(sh) >= 3:
-            vpts[v] = V[v]
-        elif len(sh) == 2:
+        n = len(es)
+        smooth: dict = {}
+        for fi in vfaces[v]:
+            add(smooth, fw[fi], 1.0 / (len(vfaces[v]) * n))
+        for e in es:
+            add(smooth, {e[0]: 0.5, e[1]: 0.5}, 2.0 / (n * n))
+        add(smooth, {v: 1.0}, (n - 3.0) / n)
+        sh = [e for e in es if sharp.get(e, 0.0) > 0]
+        if len(sh) < 2:
+            put(v, smooth)
+            continue
+        if len(sh) == 2:
             o = [e[0] if e[1] == v else e[1] for e in sh]
-            vpts[v] = (6 * V[v] + V[o[0]] + V[o[1]]) / 8.0
+            rule = {v: 0.75}
+            add(rule, {o[0]: 0.125}, 1.0)
+            add(rule, {o[1]: 0.125}, 1.0)
         else:
-            n = len(es)
-            F = fpts[vfaces[v]].mean(0)
-            R = np.mean([0.5 * (V[e[0]] + V[e[1]]) for e in es], axis=0)
-            vpts[v] = (F + 2 * R + (n - 3) * V[v]) / n
-    nv = len(V)
-    verts = np.vstack([vpts, epts, fpts])
+            rule = {v: 1.0}
+        avg = float(np.mean([min(sharp[e], 1e9) for e in sh]))
+        if avg >= 1.0:
+            put(v, rule)
+        else:  # a semi-sharp vertex: between the smooth and the sharp rule
+            mix = {}
+            add(mix, smooth, 1.0 - avg)
+            add(mix, rule, avg)
+            put(v, mix)
+    for i, w in enumerate(ew):
+        put(nv + i, w)
+    for fi, w in enumerate(fw):
+        put(nv + ne + fi, w)
+    S = sp.csr_matrix((vals, (rows, cols)), shape=(nv + ne + len(c.faces), nv))
+    verts = S @ V
     faces = []
+    names = [] if c.names is not None else None
     for fi, f in enumerate(c.faces):
         k = len(f)
         fp = nv + ne + fi
         for i in range(k):
             a, b, pv = f[i], f[(i + 1) % k], f[i - 1]
             faces.append([a, nv + eidx[_ekey(a, b)], fp, nv + eidx[_ekey(pv, a)]])
+            if names is not None:
+                names.append(c.names[fi])
     creases = set()
-    for e in c.creases:
-        if e in eidx:
-            m = nv + eidx[e]
+    weights: dict[tuple[int, int], float] = {}
+    for e in emap:
+        m = nv + eidx[e]
+        if e in c.creases:
             creases.add(_ekey(e[0], m))
             creases.add(_ekey(e[1], m))
-    del nf
-    return Cage(verts, faces, creases)
+        elif sharp.get(e, 0.0) > 1.0 and left > 1:  # one sharper level used up: the same weight for fewer levels
+            w = (sharp[e] - 1.0) / (left - 1)
+            weights[_ekey(e[0], m)] = weights[_ekey(e[1], m)] = w
+    return Cage(verts, faces, creases, weights, names), S
 
 
 # ---------------------------------------------------------------- signed distance to a closed triangle mesh

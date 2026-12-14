@@ -9,8 +9,11 @@ a shape a red op made are "blocked by op N".
 
 Ops keep primitives parametric (the M1 tier): moving a face resizes its shape, extrude and inset add a box or
 cylinder on a flat face, bevel cuts or fills an exact sliver along one edge, loop cut splits a box. An edit a
-primitive can't express (moving one corner or edge, a sideways face move) is refused with a clear message:
-those need the poly cage (M2).
+primitive can't express (moving one corner or edge, a sideways face move, a knife cut) needs the poly cage (M2):
+its row is marked ``needs_cage`` and Edit mode puts a ``cage`` op before it, which turns that shape into a cage
+with the same surface (``fields.cage_ops``). Ops on a cage's faces, edges and corners are Blender's box-modelling
+verbs (``splatchar.model.cage_edit``); ``with`` lists an op's other features (a region extrude, the second face of
+a bridge), ``path`` a knife's points.
 
 Op dicts (JSON in the node's ``ops`` parameter)::
 
@@ -32,19 +35,29 @@ import numpy as np
 from . import features as F
 from .model import FieldError, FieldModel
 
-OPS = ("move", "rotate", "scale", "extrude", "inset", "bevel", "loopcut", "rip", "fill", "delete")
+OPS = ("move", "rotate", "scale", "extrude", "inset", "bevel", "loopcut", "rip", "fill", "delete",
+       "cage", "knife", "bridge", "slide", "merge", "dissolve", "spin", "crease")  # fmt: skip
+CAGE_OPS = ("knife", "bridge", "slide", "merge", "dissolve", "spin", "crease")  # ops only a poly cage can do
+MERGE_AT = ("centre", "first", "last")
 PROFILES = ("round", "chamfer", "smooth", "curve")
 MAX_OPS = 2000
 MAX_SEGMENTS = 64
 STATUS = ("ok", "moved", "red", "blocked", "off", "rolled back")
 # which feature kinds each op takes
-TAKES = {"move": ("face", "part"), "rotate": ("part",), "scale": ("part",), "extrude": ("face",), "inset": ("face",),
-         "bevel": ("edge",), "loopcut": ("edge",), "rip": ("edge",), "fill": ("face", "part"), "delete": ("part",)}  # fmt: skip
-CAGE_ONLY = "needs the poly cage (Edit mode phase M2): a box, cylinder or sphere can't express it"
+TAKES = {"move": ("face", "part", "edge", "corner"), "rotate": ("part", "face", "edge", "corner"),
+         "scale": ("part", "face", "edge", "corner"), "extrude": ("face",), "inset": ("face",), "bevel": ("edge",),
+         "loopcut": ("edge",), "rip": ("edge",), "fill": ("face", "part"), "delete": ("part",), "cage": ("part",),
+         "knife": ("corner", "edge"), "bridge": ("face",), "slide": ("edge", "corner"), "merge": ("corner", "part"),
+         "dissolve": ("face", "edge", "corner"), "spin": ("face",), "crease": ("edge",)}  # fmt: skip
+CAGE_ONLY = "needs a poly cage: a box, cylinder or sphere can't express it (Edit mode turns it into one)"
 
 
 class OpError(FieldError):
     """An op that can't apply: its row turns red with this message."""
+
+
+class NeedsCage(OpError):
+    """An op a primitive can't express but its poly cage can: Edit mode promotes the shape and tries again."""
 
 
 def _sdf():
@@ -110,15 +123,19 @@ def _check(op: dict, i: int) -> None:
         raise FieldError(f"op {i + 1}: {e}") from None
     if k not in TAKES[kind]:
         what = {"edge": "an edge", "face": "a face", "part": "a part", "corner": "a corner"}
-        if kind in ("move", "rotate", "scale") and k in ("edge", "corner"):
-            raise FieldError(f"op {i + 1}: {kind} of {what[k]} {CAGE_ONLY}")
         raise FieldError(f"op {i + 1}: {kind} takes {' or '.join(what[t] for t in TAKES[kind])}, not {what[k]}")
     v = op.get("value")
-    if kind in ("move", "rotate", "scale") and k == "part":
+    if kind in ("rotate", "scale") or (kind == "move" and k == "part"):
         _vec(v, "value", i)
-    elif kind in ("move", "extrude", "inset", "bevel"):
+    elif kind in ("move", "extrude"):
+        if isinstance(v, list):
+            _vec(v, "value", i)
+        elif not _num(v):
+            raise FieldError(f"op {i + 1}: value must be a number of metres (or [x, y, z])")
+    elif kind in ("inset", "bevel"):
         if not _num(v):
             raise FieldError(f"op {i + 1}: value must be a number of metres")
+    _check_cage(op, kind, k, v, i)
     if kind == "bevel":
         if not (isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0):
             raise FieldError(f"op {i + 1}: a bevel's radius must be more than 0")
@@ -148,6 +165,79 @@ def _check(op: dict, i: int) -> None:
                 _vec(kv, "a key's value", i)
             elif not _num(kv):
                 raise FieldError(f"op {i + 1}: a key's value must be a number, like the op's value")
+
+
+def _check_cage(op: dict, kind: str, k: str, v, i: int) -> None:
+    """Options of the poly cage ops (M2)."""
+    more = op.get("with")
+    if more is not None:
+        if not (isinstance(more, list) and len(more) <= 10_000 and all(isinstance(x, str) for x in more)):
+            raise FieldError(f"op {i + 1}: with must be a list of feature names")
+        for x in more:
+            try:
+                kx = F.kind_of(x)
+            except F.FeatureError as e:
+                raise FieldError(f"op {i + 1}: {e}") from None
+            if kx != k:
+                raise FieldError(f"op {i + 1}: with names {kx}s, but the target is a {k}: one op takes one kind")
+    fo = op.get("falloff")
+    if fo is not None:
+        from splatchar.model.cage_edit import FALLOFFS
+
+        if not isinstance(fo, dict) or not _num(fo.get("radius", 0.0)) or float(fo.get("radius", 0.0)) < 0 \
+                or fo.get("curve", "smooth") not in FALLOFFS:  # fmt: skip
+            raise FieldError(f"op {i + 1}: falloff is {{radius: metres, curve: {'/'.join(FALLOFFS)}, connected}}")
+        if kind not in ("move", "rotate", "scale"):
+            raise FieldError(f"op {i + 1}: proportional editing (falloff) goes with move, rotate and scale")
+    if kind == "cage":
+        seg = op.get("segments", 16)
+        if not (isinstance(seg, int) and not isinstance(seg, bool) and 3 <= seg <= 256):
+            raise FieldError(f"op {i + 1}: segments must be a whole number from 3 to 256")
+    elif kind == "knife":
+        path = op.get("path")
+        if not (isinstance(path, list) and 2 <= len(path) <= 1000):
+            raise FieldError(f"op {i + 1}: a knife cut needs a path of 2 to 1000 points")
+        for p in path:
+            if not (isinstance(p, dict) and isinstance(p.get("at"), str)):
+                raise FieldError(f"op {i + 1}: each knife point is {{at: corner or edge name, t: 0-1 on an edge}}")
+            kk = F.kind_of(p["at"])
+            if kk not in ("corner", "edge"):
+                raise FieldError(f"op {i + 1}: a knife point sits on a corner or an edge, not a {kk}")
+            if kk == "edge" and not (_num(p.get("t", 0.5)) and 0.0 < float(p.get("t", 0.5)) < 1.0):
+                raise FieldError(f"op {i + 1}: a knife point's t is between 0 and 1 (along the edge)")
+    elif kind == "slide":
+        if not (_num(v) and -1.0 < float(v) < 1.0):
+            raise FieldError(f"op {i + 1}: slide's value is between -1 and 1")
+    elif kind == "merge":
+        if k == "part":
+            if not (_num(v) and float(v) > 0):
+                raise FieldError(f"op {i + 1}: merge by distance needs a distance in metres above 0")
+        else:
+            at = op.get("at", "centre")
+            if isinstance(at, list):
+                _vec(at, "at", i)
+            elif at not in MERGE_AT:
+                raise FieldError(f"op {i + 1}: at must be centre, first, last or a point [x, y, z]")
+    elif kind == "spin":
+        if not (_num(v) and 0 < abs(float(v)) < 360):
+            raise FieldError(f"op {i + 1}: spin turns by more than 0 and less than 360 degrees")
+        st = op.get("steps", 8)
+        if not (isinstance(st, int) and not isinstance(st, bool) and 1 <= st <= 256):
+            raise FieldError(f"op {i + 1}: steps must be a whole number from 1 to 256")
+        if op.get("axis") is not None:
+            ax = _vec(op["axis"], "axis", i)
+            if not np.linalg.norm(ax) > 0:
+                raise FieldError(f"op {i + 1}: the spin axis can't be zero")
+    elif kind == "crease":
+        if not (_num(v) and 0.0 <= float(v) <= 1.0):
+            raise FieldError(f"op {i + 1}: a crease weight goes from 0 (smooth) to 1 (sharp)")
+
+
+def targets_of(op: dict) -> list[str]:
+    """Every feature name an op aims at: its target, the ``with`` list and a knife's path."""
+    out = [op["target"], *(op.get("with") or [])]
+    out += [p["at"] for p in op.get("path") or [] if isinstance(p, dict) and isinstance(p.get("at"), str)]
+    return list(dict.fromkeys(out))
 
 
 def keyed(ops_text) -> bool:
@@ -287,7 +377,7 @@ def _move_face(w: _Work, feat: F.Feature, d: float) -> None:
     elif role == "wall":
         grow("radius", delta)
     elif role == "side":
-        raise OpError("moving a cone's side is not supported: move a cap, or scale the cone")
+        raise NeedsCage(f"moving a cone's side {CAGE_ONLY}")
     elif k in ("sphere", "capsule"):
         grow("radius", delta)
     elif k == "torus":
@@ -336,7 +426,7 @@ def _scale_part(w: _Work, shape: str, fac, pivot: np.ndarray) -> None:
     uniform = bool(np.allclose(fac, fac[0]))
     A = np.abs(R)
     if not uniform and not np.allclose(A, np.round(A), atol=1e-6):
-        raise OpError(f"{shape} is turned off the axes: scale it evenly, or along its own axes (M2 cage for more)")
+        raise NeedsCage(f"{shape} is turned off the axes: scaling it along other axes {CAGE_ONLY}")
     lf = np.array([fac[int(np.argmax(A[:, j]))] for j in range(3)])  # each local axis's world factor
     k = n["kind"]
     if k == "box":
@@ -345,7 +435,7 @@ def _scale_part(w: _Work, shape: str, fac, pivot: np.ndarray) -> None:
             n["round"] = float(n["round"]) * float(lf.min())
     elif k == "cylinder":
         if not np.isclose(lf[0], lf[1]):
-            raise OpError(f"{shape} is a cylinder: scale its width evenly (an oval {CAGE_ONLY})")
+            raise NeedsCage(f"{shape} is a cylinder: an oval {CAGE_ONLY}")
         n["radius"], n["height"] = float(n["radius"] * lf[0]), float(n["height"] * lf[2])
         if n.get("round"):
             n["round"] = float(n["round"]) * float(lf.min())
@@ -362,7 +452,7 @@ def _scale_part(w: _Work, shape: str, fac, pivot: np.ndarray) -> None:
         n["radius"] = float(n["radius"] * lf[0])
     elif k in ("sphere", "torus"):
         if not uniform:
-            raise OpError(f"{shape} is a {k}: scale it evenly (squashing it {CAGE_ONLY})")
+            raise NeedsCage(f"{shape} is a {k}: squashing it {CAGE_ONLY}")
         for key in ("radius", "major", "minor"):
             if key in n:
                 n[key] = float(n[key] * fac[0])
@@ -378,7 +468,7 @@ def _grow_on_face(w: _Work, feat: F.Feature, opid: str, depth: float, inset: flo
     joined on top (out) or cut in (``depth`` < 0). ``depth`` 0 makes the inset face itself, ready to pull."""
     ref = feat.refs[0]
     if not feat.info.get("flat"):
-        raise OpError(f"{feat.name} is curved: extrude and inset take flat faces (box faces, caps) in M1")
+        raise NeedsCage(f"{feat.name} is curved: extruding it {CAGE_ONLY}")
     if ref.get("inside"):
         raise OpError(f"{feat.name} is the inside of a cut: move it (G) to make the cut deeper or shallower")
     src = w.r.nodes[ref["shape"]]
@@ -510,7 +600,7 @@ def _loopcut(w: _Work, feat: F.Feature, opid: str, count: int, slide: float) -> 
     shape = feat.refs[0]["shape"]
     n = w.node(shape)
     if n["kind"] != "box":
-        raise OpError(f"{shape} is a {n['kind']}: loop cuts split boxes in M1")
+        raise NeedsCage(f"{shape} is a {n['kind']}: a loop cut on it {CAGE_ONLY}")
     if float(n.get("round", 0.0)) > 0:
         raise OpError(f"{shape} has a corner radius: a loop cut would show a groove (bevel its edges instead)")
     R, t, s = F.frame(n)
@@ -625,8 +715,8 @@ def apply(f: FieldModel, ops: list[dict], node_id: str, frame: float = 0.0, roll
         if op.get("on", True) is False:
             row.update(status="off", reason="turned off")
             continue
-        target = F.rename(op["target"], w.rename)
-        blocker = next((made[o] for o in F.owners_of(target) if o in made and made[o] < i
+        owners = [o for t in targets_of(op) for o in F.owners_of(F.rename(t, w.rename))]
+        blocker = next((made[o] for o in owners if o in made and made[o] < i
                         and report[made[o]]["status"] not in ("ok", "moved")), None)  # fmt: skip
         if blocker is not None:
             row.update(status="blocked", reason=f"blocked by op {blocker + 1} ({report[blocker]['status']})")
@@ -637,12 +727,15 @@ def apply(f: FieldModel, ops: list[dict], node_id: str, frame: float = 0.0, roll
             row["resolved"] = feat.name
             if how == "moved":
                 row.update(status="moved", reason=f"{op['target']} is gone: used {feat.name}, the same place")
-            _run(w, op, feat, value_at(op, frame))
+            more = [F.resolve(w.r, F.rename(x, w.rename)) for x in op.get("with") or []]
+            _run(w, op, feat, value_at(op, frame), more)
             w.r.evaluate(np.zeros((1, 3)))
             w.r.bounds()
         except (FieldError, ValueError, TypeError, KeyError, np.linalg.LinAlgError) as e:
             w.restore(snap)
             row.update(status="red", reason=str(e).replace("\n", " ") or type(e).__name__)
+            if isinstance(e, NeedsCage) or (op["op"] in CAGE_OPS and "not a cage" in str(e)):
+                row["needs_cage"] = True
     nodes = w.r.nodes
     root = {"kind": "union", "children": [w.r.root]}
     from splatchar.model.recipe import RecipeError, check_node
@@ -658,6 +751,8 @@ def apply(f: FieldModel, ops: list[dict], node_id: str, frame: float = 0.0, roll
 
 
 def _made_ids(op: dict) -> list[str]:
+    if op["op"] == "cage":  # the cage: ops after it on that shape wait on it
+        return [op["target"]]
     if op["op"] in ("extrude", "inset", "bevel"):
         return [op["id"]]
     if op["op"] == "loopcut":
@@ -665,8 +760,28 @@ def _made_ids(op: dict) -> list[str]:
     return []
 
 
-def _run(w: _Work, op: dict, feat: F.Feature, v) -> None:
+def on_cage(r, feat: F.Feature) -> bool:
+    n = r.nodes.get(feat.owner)
+    return n is not None and n.get("kind") == "cage"
+
+
+def _run(w: _Work, op: dict, feat: F.Feature, v, more: list | None = None) -> None:
     kind = op["op"]
+    more = more or []
+    if kind == "cage" or (on_cage(w.r, feat) and not (feat.kind == "part" and kind in ("move", "rotate", "fill"))):
+        from . import cage_ops
+
+        if kind == "scale" and feat.kind == "part":
+            cage_ops.part_scale(w, feat.owner, v, _pivot(w, feat.owner, op))
+            return
+        cage_ops.run(w, op, feat, more, v)
+        return
+    if kind in CAGE_OPS or (kind in ("move", "rotate", "scale") and feat.kind in ("edge", "corner")) or \
+            (kind in ("rotate", "scale") and feat.kind == "face") or (kind == "move" and isinstance(v, list)
+                                                                      and feat.kind != "part") or op.get("falloff") \
+            or (kind == "extrude" and (isinstance(v, list) or more)):  # fmt: skip
+        what = {"edge": "an edge", "face": "a face", "part": "a part", "corner": "a corner"}[feat.kind]
+        raise NeedsCage(f"{kind} of {what} of {feat.owner} {CAGE_ONLY}")
     if kind == "move":
         if feat.kind == "face":
             _move_face(w, feat, float(v))
