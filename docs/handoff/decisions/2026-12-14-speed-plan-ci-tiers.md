@@ -1,0 +1,1 @@
+Owner approved the 4x speed plan: up to 10 working threads, threads build on unmerged branches (still one PR per phase), PRs run a quick CI tier with the full, GPU and stress runs on main and nightly, CHANGES.md generated from PR titles, and owner checks batched.

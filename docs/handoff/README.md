@@ -99,4 +99,5 @@ sims, a rigged character interacting) without ever losing hours of work to a cra
      acting on it.
 5. Pick tracks from [TRACKS.md](TRACKS.md). Start each phase in a fresh thread, give it the track's section and
    its note from `notes/`, and keep at most about 6 threads running at once.
-6. Before handing back: append to `docs/handoff/CHANGES.md` (one line per merged PR, and any new decision).
+6. The changes log is generated from merged PR titles (`docs/handoff/CHANGES.md`): title PRs `Area: what changed`
+   and log each new decision as one file in `docs/handoff/decisions/`. Never append rows by hand.
