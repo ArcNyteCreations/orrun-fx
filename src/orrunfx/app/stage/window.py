@@ -265,6 +265,7 @@ class StageChrome(QObject):
         self.host = host
         self.on_verb = on_verb
         self.on_drawer = on_drawer
+        self.full: set[str] = set()  # drawers in full view (the Graph: the stage is the network, N3)
         self.on_place: Callable[[], None] | None = (
             None  # called after the parts move (others dodge them)
         )
@@ -531,7 +532,10 @@ class StageChrome(QObject):
         open_ = getattr(self, "open", [])
         out: dict[str, QRect] = {}
         bottom_h = 0
+        full = set(getattr(self, "full", ())) & set(open_)  # a bottom drawer in full view (the Graph, N3)
         for n in open_:
+            if n in full:
+                continue
             if (
                 DRAWERS[n][0] == "bottom"
             ):  # the timeline is a strip; the graph needs room
@@ -555,6 +559,10 @@ class StageChrome(QObject):
                 w = self.drawer_width(n, open_)
                 x = rail_right if side == "left" else W - MARGIN - w
                 out[n] = QRect(x, top, w, max(row * 4, floor - top))
+        for n in full:  # the whole stage between the rail and a right drawer, over the selection chip and status
+            right = min([r.left() - MARGIN for k, r in out.items() if DRAWERS[k][0] == "right"] or [W - MARGIN])
+            out[n] = QRect(rail_right, top, max(row * 8, right - rail_right),
+                           max(row * 4, H - MARGIN - row - TOKENS["space.2"] - MARGIN - top))
         return out
 
     def _usual_width(self, n: str) -> int:
@@ -593,7 +601,7 @@ class StageChrome(QObject):
         slots = self.slots()
         low = H - MARGIN  # the chip and status sit above an open bottom drawer
         for n, r in slots.items():
-            if DRAWERS[n][0] == "bottom":
+            if DRAWERS[n][0] == "bottom" and n not in getattr(self, "full", ()):
                 low = r.top() - MARGIN
         self.chip.resize(self.chip.sizeHint())
         self.chip.move((W - self.chip.width()) // 2, low - self.chip.height())

@@ -761,10 +761,11 @@ class Graph:
 
     # -- editing ---------------------------------------------------------------------------------
     def unique_id(self, base: str, numbered: bool = False) -> str:
-        if base not in self.nodes and not numbered:
+        nets = self.data.get("nets") or {}  # subnet ids share the namespace (core/nets.py)
+        if base not in self.nodes and base not in nets and not numbered:
             return base
         n = 1
-        while f"{base}{n}" in self.nodes:
+        while f"{base}{n}" in self.nodes or f"{base}{n}" in nets:
             n += 1
         return f"{base}{n}"
 
@@ -779,6 +780,8 @@ class Graph:
             raise GraphError("a node id is a non-empty name")
         if node_id in self.nodes:
             raise GraphError(f"node {node_id!r} already exists")
+        if node_id in (self.data.get("nets") or {}):
+            raise GraphError(f"{node_id!r} is a subnet; give the node another name")
         if t.category == "output" and self.of_type(type_name):
             raise GraphError("the graph already has an Output node")
         values = dict(t.defaults)
@@ -1219,6 +1222,13 @@ class Graph:
         loop = self._find_loop()
         if loop is not None:
             raise GraphError(f"the graph has a loop through {loop!r}")
+        if "nets" in self.data:
+            from . import nets as N
+
+            try:
+                N.check(self.data, lambda k: self.type_of(k).params)
+            except N.NetError as e:
+                raise GraphError(str(e)) from None
 
     def _find_loop(self) -> str | None:
         """A node on a cycle of data wires, or None. One depth-first pass: linear in the graph size."""
@@ -1405,6 +1415,8 @@ class Graph:
         nodes = [self.describe_node(k) for k in self.nodes]
         edges = [{**e, "fixed": False} for e in self.links]
         out = {"nodes": nodes, "edges": edges}
+        if self.data.get("nets"):
+            out["nets"] = copy.deepcopy(self.data["nets"])
         if self.display_node():
             out["display"] = self.display_node()
         return out
@@ -1426,6 +1438,8 @@ class Graph:
                 d[extra] = copy.deepcopy(n[extra])
         d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
                                                                  for f in ("bypass", "template")}}
+        if n.get("net"):
+            d["net"] = n["net"]  # the subnet it lives in (core/nets.py)
         if t.makes:
             d["object"] = k
         if t.solver:

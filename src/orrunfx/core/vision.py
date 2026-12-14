@@ -97,11 +97,19 @@ class VisionCommands:
             raise CommandError("labels takes two names, for the before and after pictures")
         return preview.compare(before, after, names, width=width, path=path)
 
-    def graph_image(self, width: int = 1536, path: str | None = None) -> dict:
+    def graph_image(self, width: int = 1536, path: str | None = None, net: str | None = None) -> dict:
         """See the node graph as the node editor draws it: each node with what it does in a sentence, its sockets,
         what came out (counts) and its cook time; wires as thick as what they carry, coupling wires dashed; nodes
-        with problems outlined in red with the reason on the node and in the caption."""
+        with problems outlined in red with the reason on the node and in the caption. A graph with subnets shows
+        one level: the top, or subnet ``net`` (each subnet in it as one node)."""
         from ..render import preview
+        from . import nets as N
+
+        graph = self.scene.graph or {}
+        if net is not None and net not in N.nets(graph):
+            from .commands import CommandError
+
+            raise CommandError(f"no subnet {net!r}; subnets are {sorted(N.nets(graph))}")
 
         g = self.describe_graph()
         status = self.graph_status()
@@ -112,6 +120,10 @@ class VisionCommands:
             status = self.node_status()["nodes"]
         except Exception:  # noqa: BLE001 - the picture still shows the graph without counts
             status = {}
+        if N.nets(graph):
+            level = N.view(g, graph, net, status)
+            g = {**g, "nodes": level["nodes"], "edges": level["edges"]}
+            status = {**status, **{n["id"]: n["status"] for n in level["nodes"] if n.get("status")}}
         return preview.render_graph(g, width=width, path=path, status=status)
 
     def capture_view(self, width: int = 1024, path: str | None = None) -> dict:

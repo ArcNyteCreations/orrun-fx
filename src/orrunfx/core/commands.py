@@ -75,6 +75,7 @@ from . import checkpoint as sim_checkpoint
 from .cache import CacheRecorder
 from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
+from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .vision import VISION_COMMANDS, VisionCommands
 
 KINDS = {
@@ -332,7 +333,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              CharacterCommands, VisionCommands,
              HealthCommands):
     """Holds one scene and, once built, its running simulation.
@@ -438,6 +439,21 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             for k in list(times)[: len(times) - 2048]:
                 del times[k]
 
+    def _place_new_nodes(self, before: dict | None, g: G.Graph) -> None:
+        """New nodes the artist makes land in the subnet they are looking at (``view_net``, set by the app;
+        agents name the level with move_to_subnet). A node the change placed itself keeps its level; ``net:
+        None`` means the top level on purpose."""
+        from . import nets as N
+
+        old = (before or {}).get("nodes", {})
+        view = self.view_net if not self.actor and self.view_net in N.nets(g.data) else None
+        for k in [k for k in g.nodes if k not in old]:
+            n = g.nodes[k]
+            if N.KEY not in n and view is not None:
+                g.edit_node(k)[N.KEY] = view
+            elif N.KEY in n and n[N.KEY] is None:
+                g.edit_node(k).pop(N.KEY)
+
     def _edit(self, label: str, change, verify=None) -> Any:
         """Run ``change(graph)``, recook, and keep the edit as one undo step.
 
@@ -451,6 +467,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         check = os.environ.get("ORRUNFX_CHECK_FORKS") == "1" and json.dumps(old.graph, sort_keys=True)
         try:
             result = change(g)
+            self._place_new_nodes(old.graph, g)
             cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
                 verify(cooked)
@@ -1522,7 +1539,23 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     @_guarded(mutates=True)
     def delete_node(self, name: str) -> dict:
-        """Delete a node and its wires."""
+        """Delete a node and its wires. A subnet goes with everything inside it."""
+        from . import nets as N
+
+        if self.scene.graph is not None and name in N.nets(self.scene.graph):
+            held = sorted(N.inside(self.scene.graph, name))
+            subs = N.nets_inside(self.scene.graph, name) | {name}
+
+            def change(g):
+                for k in held:
+                    g.remove_node(k)
+                rec = N.editable(g)
+                for k in subs:
+                    rec.pop(k, None)
+                N.tidy(g)
+
+            self._edit(f"delete {name}", change)
+            return {"deleted": name, "nodes": held}
         self._edit(f"delete {name}", lambda g: g.remove_node(name))
         return {"deleted": name}
 
@@ -1786,7 +1819,17 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         older version keep it). ``save`` also writes it to the asset library to use in other scenes."""
         from . import assets as AS
 
+        from . import nets as N
+
         g0 = G.Graph(self.scene.graph)
+        if isinstance(nodes, list) and self.scene.graph is not None:  # a subnet in the selection brings its nodes
+            subs = N.nets(self.scene.graph)
+            level = N.level_of(self.scene.graph, nodes[0]) if nodes and isinstance(nodes[0], str) else None
+            subs_in = {k for k in nodes if k in subs} | {x for k in nodes if k in subs for x in N.nets_inside(
+                self.scene.graph, k)}
+            nodes = [x for k in nodes for x in (sorted(N.inside(self.scene.graph, k)) if k in subs else [k])]
+        else:
+            level, subs_in = None, set()
         try:
             tname = AS.type_name(name)
             version = max(G.NODE_VERSIONS.get(tname, {0: None})) + 1
@@ -1808,7 +1851,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             display = g.data.get("display") in nodes
             for k in nodes:
                 g.remove_node(k)
+            for k in [k for k in N.nets(g.data) if not N.inside(g.data, k) and k in subs_in]:
+                N.editable(g).pop(k)  # subnets packed into the asset (one of them may give it its name)
+            N.tidy(g)
             nid = g.add_node(tname, g.unique_id(tname.removeprefix(AS.PREFIX)), pos=wiring["pos"])
+            g.edit_node(nid)[N.KEY] = level  # where the selection was (None: the top level)
             for key, val in (("anim", anim), ("expr", expr)):
                 if val:
                     g.edit_node(nid)[key] = val
@@ -1857,7 +1904,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             cy = sum(m["pos"][1] for m in inner["nodes"].values()) / len(inner["nodes"])
             for k, m in inner["nodes"].items():
                 nid = g.unique_id(k)
-                g.nodes[nid] = {**copy.deepcopy(m), "pos": [base[0] + m["pos"][0] - cx, base[1] + m["pos"][1] - cy]}
+                g.nodes[nid] = {**copy.deepcopy(m), "pos": [base[0] + m["pos"][0] - cx, base[1] + m["pos"][1] - cy],
+                                "net": n.get("net")}  # the asset's level (None: the top, _place_new_nodes)
                 made[k] = nid
             for p in defn["params"]:
                 k, _, param = p["target"].partition(".")
@@ -2075,18 +2123,25 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     @_guarded(mutates=True)
     def set_node_layout(self, positions: dict) -> dict:
-        """Place nodes in the node editor: {node id: [x, y]}. Layout only; the simulation is kept."""
+        """Place nodes (and subnets) in the node editor: {id: [x, y]}. Layout only; the simulation is kept."""
+        from . import nets as N
+
         if not isinstance(positions, dict):
             raise CommandError("positions is {node id: [x, y]}")
         nodes = self.scene.graph["nodes"]
+        subs = N.nets(self.scene.graph)
         for k, v in positions.items():
-            if k not in nodes:
+            if k not in nodes and k not in subs:
                 raise CommandError(f"no node {k!r}; nodes are {sorted(nodes)}")
             _check(V.check_vec, v, "a node position [x, y]", 2)
 
         def change(g: G.Graph):
+            rec = N.editable(g) if any(k in subs for k in positions) else {}
             for k, v in positions.items():
-                g.edit_node(k)["pos"] = [float(v[0]), float(v[1])]
+                if k in rec:
+                    rec[k]["pos"] = [float(v[0]), float(v[1])]
+                else:
+                    g.edit_node(k)["pos"] = [float(v[0]), float(v[1])]
 
         self._edit("move nodes", change)
         return {k: list(n["pos"]) for k, n in self.scene.graph["nodes"].items()}
@@ -2611,6 +2666,8 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
 for _name in PATTERN_COMMANDS:
     setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points",
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
+for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
+    setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
@@ -2628,6 +2685,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
+    *NET_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",

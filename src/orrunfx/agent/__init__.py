@@ -30,7 +30,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
               "clear_node_cache", "create_node", "delete_node", "get_node",
               "set_node_param", "connect", "disconnect", "set_node_layout", "set_node_flag", "get_node_status",
               "get_handles", "move_handle", "upgrade_node"),
-    "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset"),
+    "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
+               "look_inside_asset", "edit_asset", "finish_asset_edit"),
+    "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
+                "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
     "geometry": ("describe_geometry", "get_geometry"),
     "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
@@ -100,10 +103,10 @@ def reference() -> str:
             out.append(f"- `{n}({_signature(m)})`" + (f": {doc}" if doc else ""))
         out.append("")
     out += ["## Node types", ""]
+    from ..core import node_help
+
     for t in NODE_TYPES.values():
-        ins = ", ".join(f"{s.name} ({s.type}{', many' if s.multi else ''})" for s in t.inputs) or "none"
-        outs = ", ".join(f"{s.name} ({s.type})" for s in t.outputs) or "none"
-        out += [f"### {t.label} (`{t.name}`)", "", t.help, "", f"- Inputs: {ins}", f"- Outputs: {outs}"]
+        out += node_help.markdown(node_help.card(t.name))  # the editor's help card (F1), same source
         for k, spec in t.params.items():
             lim = f"{_num(spec.min)} to {_num(spec.max)}"
             unit = f" {spec.unit}" if spec.unit else ""

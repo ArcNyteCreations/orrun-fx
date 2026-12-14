@@ -89,6 +89,7 @@ def collapse(graph: G.Graph, node_ids: list[str], name: str, label: str | None =
     nodes = {k: copy.deepcopy(graph.nodes[k]) for k in sel}
     for n in nodes.values():
         n.pop("flags", None)
+        n.pop("net", None)  # subnets inside the selection flatten: an asset holds one network
     links = [copy.deepcopy(e) for e in graph.links if e["from"] in inside and e["to"] in inside]
     if any(e.get("mode") for e in graph.links if (e["from"] in inside) != (e["to"] in inside)):
         raise AssetError("a coupling wire crosses the edge of the selection; keep coupled nodes together")

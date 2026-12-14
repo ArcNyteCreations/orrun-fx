@@ -5,6 +5,11 @@ Nodes tell their story (node networks N1, the look in render/node_look.py): a se
 what came out (counts), cook time and cache lamp, at three zoom levels (far, mid, near). Near nodes have up to
 three settings to scrub and a preview (P); hold I for a node's info card.
 
+Networks (N3, core/nets.py): the view shows one level of the one graph. A subnet is one node there; Enter dives
+into it (or into an asset, read only until E edits it in place), U goes back up, and the path bar on top says
+where you are. F1 over a node opens its help card. In the Graph's full view the shot sits in an inset that
+follows the display flag (app/node_nets.py draws the bar, the card and the inset).
+
 The editor only draws what ``describe_graph`` and ``get_node_status`` return and reports what the user did (wire
 drawn, wire or node deleted, node moved, node asked for, setting scrubbed); the window turns those into
 commands, so an agent can do everything the editor can.
@@ -32,7 +37,9 @@ from PySide6.QtWidgets import (
     QMenu,
 )
 
+from ..core import nets as N
 from ..render import node_look as L
+from . import node_nets as NN
 from .theme import TOKENS
 
 NODE_W = L.W["mid"]  # the default (mid) width; far nodes are narrower, near ones the same
@@ -108,6 +115,8 @@ class NodeItem(QGraphicsItem):
         self.setAcceptHoverEvents(True)
         self._hover = False
         self.lay = L.layout(node, self.status, lod, _tokens(), self.ntype)
+        if node.get("rail") or node.get("read_only"):  # the rails of a subnet sit where the view puts them
+            self.setFlag(QGraphicsItem.ItemIsMovable, False)
 
     # -- state -----------------------------------------------------------------------------------------
     @property
@@ -236,7 +245,8 @@ class NodeItem(QGraphicsItem):
             if is_input and not inputs:
                 continue
             for n, c in socks.items():
-                words = fm.horizontalAdvance(n) + L.PAD + 6  # the words, from the dot side
+                label = self.node.get("socket_labels", {}).get(n, n)
+                words = fm.horizontalAdvance(label) + L.PAD + 6  # the words, from the dot side
                 on_words = local.x() <= words if is_input else local.x() >= w - words
                 if abs(local.y() - c.y()) < row / 2 and on_words and -SOCKET_R * 2 <= local.x() <= w + SOCKET_R * 2:
                     return n, is_input
@@ -402,6 +412,21 @@ def _draw_preview(provider, key: tuple, scale: float, out: _PreviewSignal) -> No
         pass
 
 
+def _draw_inset(provider, key: tuple, scale: float, out: _PreviewSignal) -> None:
+    """The full view's shot inset: the display node's result, a bigger preview drawn the same way."""
+    img = None
+    try:
+        geo = provider(key[1]) if provider is not None else None
+        if geo is not None:
+            img = L.preview_image(geo, int(NN.INSET_W - 16), int(NN.INSET_H - 36), scale)
+    except Exception:  # noqa: BLE001 - the inset says "no view" instead
+        img = None
+    try:
+        out.done.emit(key, img)
+    except RuntimeError:
+        pass
+
+
 class NodeView(QGraphicsView):
     objectSelected = Signal(object)  # object name, or None
     nodesMoved = Signal(dict)  # node id -> [x, y]
@@ -413,6 +438,15 @@ class NodeView(QGraphicsView):
     unpackRequested = Signal(str)  # asset node id to unpack into its inner nodes
     paramChanged = Signal(str, str, object)  # node id, parameter, value: a scrub field on a near node
     message = Signal(str)
+    # node networks N3
+    levelChanged = Signal(object)  # the subnet now shown (None: the top level)
+    collapseRequested = Signal(list)  # node and subnet ids to put in a new subnet (Shift+C, Ctrl+G)
+    unpackSubnetRequested = Signal(str)
+    promoteRequested = Signal(str, str)  # subnet, "node.param" dropped on it
+    editAssetRequested = Signal(str)  # asset node to open in place (E inside it)
+    finishAssetRequested = Signal(str, bool)  # subnet of an asset being edited, save (else put back)
+    exampleRequested = Signal(str, list)  # node type, [x, y]: its help card's example network
+    fullViewRequested = Signal()  # the path bar's Drawer / Full view button
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -458,9 +492,27 @@ class NodeView(QGraphicsView):
         self._dot_timer.setInterval(33)
         self._dot_timer.timeout.connect(self._step_dots)
         self.scene().selectionChanged.connect(self._on_selection)
+        # node networks N3: one level of the graph at a time
+        self.current_net: str | None = None  # the subnet shown (None: the top level); N2's paste reads it
+        self.asset_look: dict | None = None  # look_inside_asset() while inside an asset (read only)
+        self.pending_net: str | None = None  # go into this subnet once the graph has it (an asset opened to edit)
+        self.asset_provider = None  # asset node id -> engine.look_inside_asset(...)
+        self.help_provider = None  # node type -> engine.node_help(...)
+        self.full_view = False  # the Graph fills the stage: path bar always, the shot inset (display node)
+        self._graph: dict | None = None  # the whole describe_graph, every level
+        self._chain: list[str] = []  # the path down to current_net, to climb out when a subnet goes away
+        self._path: list[dict] = [{"id": None, "label": "Scene"}]
+        self._bar_hits: list = []  # (viewport rect, action) of the path bar
+        self._help: dict | None = None  # the help card shown (F1)
+        self._help_hits: list = []
+        self._inset_img = None
+        self._inset_key: tuple | None = None
+        self.setAcceptDrops(True)
 
     # -- model --------------------------------------------------------------------------------
     def set_graph(self, graph: dict) -> None:
+        self._graph = graph
+        graph = self._shown_graph(graph)
         selected = {i.node["id"] for i in self.items_by_id.values() if i.isSelected()}
         had_items = bool(self.items_by_id) and self.viewport().width() > 1
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
@@ -470,7 +522,8 @@ class NodeView(QGraphicsView):
         for n in graph["nodes"]:
             item = NodeItem(n, self.node_types.get(n["type"]), self.lod)
             item.look.cooking = n["id"] in self._cooking
-            item.status = self.status.get(n["id"], {})
+            item.status = (n.get("status") or {}) if n.get("kind") == "subnet" or self.asset_look is not None \
+                else self.status.get(n["id"], {})
             item.preview = self._wants_preview(item)
             item.set_status(item.status)
             self.scene().addItem(item)
@@ -503,6 +556,202 @@ class NodeView(QGraphicsView):
         if self.lod == "near":
             self._fit_near()
         self._request_previews()
+        self._request_inset()
+
+    # -- levels (node networks N3) ----------------------------------------------------------------------
+    def _shown_graph(self, graph: dict) -> dict:
+        """The level of ``graph`` to draw: the asset looked into, the current subnet or the top level."""
+        if self.asset_look is not None:
+            look = self.asset_look
+            nodes = [{**{k: v for k, v in n.items() if k != "flags"}, "read_only": True} for n in look["nodes"]]
+            self._path = N.path(self._data(graph), self.current_net) + [
+                {"id": "__asset__", "label": f"{look['label']} v{look['version']} · read only"}]
+            return {"nodes": nodes, "edges": look["edges"]}
+        data = self._data(graph)
+        if self.pending_net is not None and self.pending_net in N.nets(data):  # a subnet a command just made
+            self.current_net, self.pending_net = self.pending_net, None
+            self.user_view = False
+            self.levelChanged.emit(self.current_net)
+            QTimer.singleShot(0, self, self.frame_all)
+        if self.current_net is not None and self.current_net not in N.nets(data):
+            # the subnet went away (undo, unpack, an asset saved): the nearest level still there
+            alive = [k for k in self._chain if k in N.nets(data)]
+            self.current_net = alive[-1] if alive else None
+            self.levelChanged.emit(self.current_net)
+        self._chain = N.chain(data, self.current_net)
+        self._path = N.path(data, self.current_net)
+        if not N.nets(data):
+            return graph
+        v = N.view(graph, data, self.current_net, self.status)
+        return {**graph, "nodes": v["nodes"], "edges": v["edges"]}
+
+    @staticmethod
+    def _data(graph: dict | None) -> dict:
+        """describe_graph as the graph data core/nets.py reads (nodes by id with their ``net``, nets, display)."""
+        graph = graph or {"nodes": [], "edges": []}
+        return {"nodes": {n["id"]: n for n in graph["nodes"]}, "nets": graph.get("nets") or {},
+                "display": graph.get("display")}
+
+    def subnet_record(self, net: str | None = None) -> dict | None:
+        net = self.current_net if net is None else net
+        return N.nets(self._data(self._graph)).get(net) if net else None
+
+    def enter(self, net: str | None) -> None:
+        """Show subnet ``net`` (None: the top level), framed."""
+        if net is not None and net not in N.nets(self._data(self._graph)):
+            return
+        self.asset_look = None
+        self._help = None
+        self.current_net = net
+        self.user_view = False
+        self.levelChanged.emit(net)
+        self.set_graph(self._graph or {"nodes": [], "edges": []})
+        self.frame_all()
+
+    def dive(self, node_id: str | None = None) -> bool:
+        """Enter: into the subnet (or the asset, read only) under the cursor or selected."""
+        if self.asset_look is not None:
+            self.message.emit("This is inside an asset: E edits it in place, U goes back up")
+            return False
+        item = self.items_by_id.get(node_id) if node_id else self._node_under_cursor()
+        if item is None:
+            self.message.emit("Select a subnet or an asset and press Enter to go inside")
+            return False
+        n = item.node
+        if n.get("subnet"):
+            self.enter(n["id"])
+            return True
+        if str(n.get("type", "")).startswith("asset.") and self.asset_provider is not None:
+            try:
+                self.asset_look = self.asset_provider(n["id"])
+            except Exception as e:  # noqa: BLE001 - say why instead of doing nothing
+                self.message.emit(str(e))
+                return False
+            self.asset_look["node"] = n["id"]
+            self._help = None
+            self.user_view = False
+            self.set_graph(self._graph or {"nodes": [], "edges": []})
+            self.frame_all()
+            self.message.emit(f"Inside {self.asset_look['label']}, read only: E edits it in place, U goes back up")
+            return True
+        self.message.emit(f"{n.get('title', n['id'])} has no network inside: Enter goes into subnets and assets")
+        return False
+
+    def go_up(self) -> bool:
+        """U: back to the level above, with the subnet (or asset) you came from selected."""
+        if self.asset_look is not None:
+            came = self.asset_look.get("node")
+            self.asset_look = None
+            self.user_view = False
+            self.set_graph(self._graph or {"nodes": [], "edges": []})
+            self.frame_all()
+            self.select_node(came)
+            return True
+        if self.current_net is None:
+            self.message.emit("Already at the top level of the scene")
+            return False
+        came = self.current_net
+        self.enter((self.subnet_record(came) or {}).get(N.KEY))
+        self.select_node(came)
+        return True
+
+    def path(self) -> list[dict]:
+        """Where the view is: the path bar's crumbs, from the scene down."""
+        return list(self._path)
+
+    def _bar_buttons(self) -> list[tuple[str, str, bool]]:
+        out = []
+        if self.asset_look is not None:
+            out.append(("edit", "Edit in place  E", False))
+        rec = self.subnet_record()
+        if rec and rec.get("asset") and self.asset_look is None:
+            v = rec["asset"].get("version", 1)
+            out += [("save", f"Save as v{v + 1}", False), ("putback", "Put back", False)]
+        if self.full_view:
+            out.append(("full", "Drawer", True))
+        return out
+
+    def _bar_info(self) -> list[tuple[str, bool]]:
+        items = [i for i in self.items_by_id.values() if not i.node.get("rail")]
+        ms = sum(float(i.status.get("cook_ms") or 0.0) for i in items if i.node.get("kind") != "subnet")
+        out = [("network  ", False), (str(len(items)), True), (" node" + ("s" if len(items) != 1 else ""), False)]
+        if ms and self.asset_look is None:
+            out += [("  ·  cook ", False), (L._ms(ms), True)]
+        return out
+
+    def _bar_shown(self) -> bool:
+        return self.full_view or self.current_net is not None or self.asset_look is not None
+
+    def _bar_action(self, act: tuple) -> None:
+        kind, key = act
+        if kind == "crumb":
+            if self.asset_look is not None and key == self.current_net:
+                self.go_up()
+            else:
+                self.enter(key)
+        elif key == "edit" and self.asset_look is not None:
+            self.editAssetRequested.emit(self.asset_look["node"])
+        elif key in ("save", "putback") and self.current_net:
+            self.finishAssetRequested.emit(self.current_net, key == "save")
+        elif key == "full":
+            self.fullViewRequested.emit()
+
+    def collapse_selected(self) -> None:
+        picked = [k for k in self.selected_nodes() if not self.items_by_id[k].node.get("rail")]
+        if self.asset_look is not None:
+            self.message.emit("Inside an asset nothing changes until E opens it to edit")
+        elif not picked:
+            self.message.emit("Select nodes, then Shift+C puts them in a subnet of their own")
+        else:
+            self.collapseRequested.emit(picked)
+
+    # -- help card (F1) ---------------------------------------------------------------------------------------
+    def show_help(self, node_id: str | None) -> dict | None:
+        """The help card for a node's type (None hides it). Returns the card."""
+        item = self.items_by_id.get(node_id) if node_id else None
+        if item is None or item.node.get("rail"):
+            self._help = None
+            self.viewport().update()
+            return None
+        n = item.node
+        if n.get("subnet"):
+            prm = ", ".join(n.get("params", {})) or "none yet (drag a setting from the Lens onto it)"
+            card = {"type": "subnet", "label": n.get("title", n["id"]), "category": "subnet", "version": 1,
+                    "help": f"{n.get('summary', '')}. A subnet keeps part of the network in a network of its own: "
+                            f"Enter goes in, U comes back up, Shift+C makes one from selected nodes. "
+                            f"Settings shown on it: {prm}.",
+                    "sentence": "", "inputs": [], "outputs": [], "params": [], "example": {}}
+        elif self.help_provider is not None:
+            try:
+                card = self.help_provider(n["type"])
+            except Exception as e:  # noqa: BLE001
+                self.message.emit(str(e))
+                return None
+        else:
+            return None
+        card["node"] = n["id"]
+        self._help = card
+        self.viewport().update()
+        return card
+
+    # -- the shot inset (full view) -------------------------------------------------------------------------
+    def _request_inset(self) -> None:
+        if not self.full_view or self.preview_provider is None or self._graph is None:
+            return
+        disp = self._graph.get("display")
+        key = ("__inset__", disp, self.status.get(disp, {}).get("key"))
+        if disp is None or key == self._inset_key:
+            if disp is None:
+                self._inset_img, self._inset_key = None, None
+            return
+        self._inset_key = key
+        _pool().submit(_draw_inset, self.preview_provider, key, max(1.0, self.devicePixelRatioF()), self._preview_done)
+
+    def set_full_view(self, on: bool) -> None:
+        self.full_view = bool(on)
+        self._inset_key = None
+        self._request_inset()
+        self.viewport().update()
 
     def scrollContentsBy(self, dx, dy):
         super().scrollContentsBy(dx, dy)
@@ -523,6 +772,13 @@ class NodeView(QGraphicsView):
         """What every node says (sentence, counts, cook time, lamp, problems), from get_node_status()["nodes"]."""
         self.status = dict(status)
         for k, item in self.items_by_id.items():
+            if self.asset_look is not None:
+                continue  # inside an asset the ids are the definition's, not the scene's
+            if item.node.get("kind") == "subnet":
+                n = item.node
+                outs = {p: v for p, v in n.get("ports", {}).items() if p in n.get("outputs", [])}
+                item.set_status(N.status_of(self.status, n.get("holds", []), outs) if n.get("subnet") else {})
+                continue
             item.set_status(self.status.get(k, {}))
             if item.preview != self._wants_preview(item):
                 item.preview = self._wants_preview(item)
@@ -530,6 +786,7 @@ class NodeView(QGraphicsView):
         for e in self.edges:
             e.update()
         self._request_previews()
+        self._request_inset()
 
     # -- zoom levels (node networks N1) ---------------------------------------------------------------
     def lod_for(self, scale: float) -> str:
@@ -629,6 +886,11 @@ class NodeView(QGraphicsView):
             item.update()
 
     def _on_preview(self, key: tuple, img) -> None:
+        if key and key[0] == "__inset__":
+            if key == self._inset_key:
+                self._inset_img = img
+                self.viewport().update()
+            return
         self._preview_jobs.discard(key)
         if len(self._previews) > 256:
             self._previews.clear()
@@ -703,6 +965,8 @@ class NodeView(QGraphicsView):
             item.update()
 
     def select_node(self, node_id: str | None) -> None:
+        if node_id is not None and node_id not in self.items_by_id and self._graph is not None:
+            node_id = N.rep(self._data(self._graph), node_id, self.current_net)  # inside a subnet: the subnet
         self._syncing = True
         for k, item in self.items_by_id.items():
             item.setSelected(k == node_id)
@@ -713,7 +977,7 @@ class NodeView(QGraphicsView):
     def selected_link(self) -> dict | None:
         for e in self.edges:
             if e.isSelected():
-                return e.edge
+                return e.edge.get("real", e.edge)  # a wire drawn to a subnet stands for the real one inside
         return None
 
     def selected_nodes(self) -> list[str]:
@@ -762,6 +1026,8 @@ class NodeView(QGraphicsView):
     def _on_selection(self) -> None:
         if self._syncing:  # a rebuild (items going away) or select_node/select_object, which fit themselves
             return
+        if self.asset_look is not None:  # the definition's nodes are not the scene's
+            return
         if self.lod == "near":
             self._fit_near()
         picked = [i.node for i in self.items_by_id.values() if i.isSelected()]
@@ -799,6 +1065,7 @@ class NodeView(QGraphicsView):
         """A fade and an arrow on each edge that has nodes past it, so a cut-off graph says so (judges 12-13: at
         1366 the Graph clipped node cards with no scroll cue). Middle-drag pans, Home frames all."""
         self._draw_edges(p)
+        self._draw_layer(p)
         if self._info is not None and self._info[0] in self.items_by_id:  # the card goes over the edge fades
             item = self.items_by_id[self._info[0]]
             p.save()
@@ -807,6 +1074,32 @@ class NodeView(QGraphicsView):
             L.paint_info_card(p, QPointF(r.right() + 8, r.top()), item.node, self._info[1], _tokens(),
                               QRectF(self.viewport().rect()))
             p.restore()
+
+    def _draw_layer(self, p: QPainter) -> None:
+        """The network layer over the nodes (N3): path bar, shot inset, help card, in viewport pixels."""
+        p.save()
+        p.resetTransform()
+        t = _tokens()
+        vr = QRectF(self.viewport().rect())
+        self._bar_hits = []
+        if self._bar_shown():
+            self._bar_hits = NN.paint_path_bar(p, QPointF(8, 8), self._path, self._bar_info(), self._bar_buttons(),
+                                               t, vr.width() - 16)
+        if self.full_view:
+            disp = (self._graph or {}).get("display")
+            title = next((n.get("title", disp) for n in (self._graph or {}).get("nodes", []) if n["id"] == disp), "")
+            w, h = min(NN.INSET_W, vr.width() * 0.4), min(NN.INSET_H, vr.height() * 0.4)
+            NN.paint_inset(p, QRectF(8, vr.height() - h - 8, w, h), title, self._inset_img, t,
+                           "" if disp is None else "Its result has nothing to draw here (objects show in the shot)")
+        self._help_hits = []
+        if self._help is not None:
+            item = self.items_by_id.get(self._help.get("node", ""))
+            at = QPointF(vr.width() / 2 - NN.HELP_W / 2, 48)
+            if item is not None:
+                r = self.mapFromScene(item.sceneBoundingRect()).boundingRect()
+                at = QPointF(r.right() + 8, r.top())
+            self._help_hits = NN.paint_help_card(p, at, self._help, t, vr)
+        p.restore()
 
     def _draw_edges(self, p: QPainter) -> None:
         sides = self.overflow()
@@ -848,12 +1141,30 @@ class NodeView(QGraphicsView):
 
     # -- interaction ------------------------------------------------------------------------------
     def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            at = e.position()
+            for r, act in self._help_hits:  # the help card on top of everything
+                if r.contains(at):
+                    if act == ("button", "example") and self._help:
+                        c = self.mapToScene(self.viewport().rect().center())
+                        self.exampleRequested.emit(self._help["type"], [round(v) for v in to_graph(c)])
+                        self._help = None
+                        self._help_hits = []
+                        self.viewport().update()
+                    return
+            if self._help is not None:
+                self._help, self._help_hits = None, []
+                self.viewport().update()
+            for r, act in self._bar_hits:
+                if r.contains(at):
+                    self._bar_action(act)
+                    return
         if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier):
             self._pan = e.position()
             self.user_view = True
             self.setCursor(Qt.ClosedHandCursor)
             return
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.LeftButton and self.asset_look is None:
             sp = self.mapToScene(e.position().toPoint())
             covered = False  # a grown, selected near node on top hides the fields of the node under it
             for item in sorted(self.items_by_id.values(), key=lambda i: -i.zValue()):
@@ -942,8 +1253,12 @@ class NodeView(QGraphicsView):
             drop = self._drop_at(sp, item, kind)
             if drop is not None:
                 other, target, fits = drop
+                row = other.port_row_at(sp)
+                if other.node.get("subnet") and not (row and row[1]):
+                    self._subnet_drop_menu(item, name, other, kind).popup(self.mapToGlobal(e.position().toPoint()))
+                    return
                 if fits:
-                    self.linkAdded.emit(item.node["id"], name, other.node["id"], target)
+                    self._link(item, name, other, target)
                     return
                 # refused: say why, every time (judges 12-13: a refused wire just vanished)
                 if target is not None:
@@ -962,13 +1277,45 @@ class NodeView(QGraphicsView):
             for k, i in self.items_by_id.items():
                 if k in self._press_pos:
                     i.setPos(round(i.pos().x() / GRID) * GRID, round(i.pos().y() / GRID) * GRID)
-        moved = {k: to_graph(i.pos()) for k, i in self.items_by_id.items()
-                 if k in self._press_pos and (i.pos() - self._press_pos[k]).manhattanLength() > 0.5}
+        moved = {k: to_graph(i.pos()) for k, i in self.items_by_id.items() if not i.node.get("rail")
+                 and k in self._press_pos and (i.pos() - self._press_pos[k]).manhattanLength() > 0.5}
         self._press_pos = {}
         if moved:
             if self.lod == "near":
                 self._fit_near()
             self.nodesMoved.emit(moved)
+
+    def _link(self, a: NodeItem, out: str, b: NodeItem, inp: str) -> None:
+        """A wire drawn between two items at this level: the real sockets behind a subnet's or a rail's."""
+        if b.node["id"] == N.OUT:
+            self.message.emit("That wire would leave the subnet: go up (U) and wire the subnet to a node outside")
+            return
+        src = a.node.get("ports", {}).get(out) or [a.node["id"], out]
+        dst = b.node.get("ports", {}).get(inp) or [b.node["id"], inp]
+        self.linkAdded.emit(src[0], src[1], dst[0], dst[1])
+
+    def _subnet_drop_menu(self, a: NodeItem, out: str, sub: NodeItem, kind: str) -> QMenu:
+        """A wire dropped on a subnet's body: pick the input inside it to feed."""
+        m = QMenu(self)
+        m.setObjectName("subnetDropMenu")
+        m.addSection(f"Wire into {sub.node.get('title', sub.node['id'])}")
+        by_id = {n["id"]: n for n in (self._graph or {}).get("nodes", [])}
+        src = a.node.get("ports", {}).get(out) or [a.node["id"], out]
+        fed = {(x["to"], x["in"]) for x in (self._graph or {}).get("edges", [])}
+        rows = []
+        for k in sub.node.get("holds", []):
+            n = by_id.get(k, {})
+            for inp in n.get("inputs", []):
+                if n.get("socket_types", {}).get(inp) == kind:
+                    rows.append(((k, inp) in fed, n.get("title", k), k, inp))
+        for taken, title, k, inp in sorted(rows):
+            act = m.addAction(f"{title} · {inp}" + ("   (replaces its wire)" if taken else ""),
+                              lambda k=k, inp=inp: self.linkAdded.emit(src[0], src[1], k, inp))
+            act.setToolTip(f"Wire {src[0]}.{src[1]} into {k}.{inp}")
+        if not rows:
+            none = m.addAction(f"Nothing inside takes {WIRE_HELP.get(kind, kind)}")
+            none.setEnabled(False)
+        return m
 
     def _drop_at(self, sp: QPointF, source: NodeItem, kind: str) -> tuple[NodeItem, str | None, bool] | None:
         """The node a wire from ``source`` would land on at a point: (node, input, fits), or None off every node."""
@@ -985,6 +1332,53 @@ class NodeView(QGraphicsView):
         for it in self.items_by_id.values():
             it.wire_kind = kind
             it.update()
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            sp = self.mapToScene(e.position().toPoint())
+            for item in self.items_by_id.values():
+                if item.sceneBoundingRect().contains(sp) and item.shape().contains(item.mapFromScene(sp)):
+                    if item.node.get("subnet") or str(item.node.get("type", "")).startswith("asset."):
+                        self.dive(item.node["id"])
+                        return
+        super().mouseDoubleClickEvent(e)
+
+    # a Lens setting dragged onto a subnet (or onto the path bar, inside one) is promoted to it
+    def _promote_target(self, at: QPointF) -> str | None:
+        if self.asset_look is not None:
+            return None
+        if self._bar_shown() and any(r.contains(at) for r, _a in self._bar_hits) or (
+                self._bar_hits and QRectF(0, 0, self.viewport().width(), NN.BAR_H + 12).contains(at)):
+            return self.current_net
+        sp = self.mapToScene(at.toPoint())
+        for item in self.items_by_id.values():
+            if item.node.get("subnet") and item.sceneBoundingRect().contains(sp):
+                return item.node["id"]
+        return None
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasFormat(NN.PARAM_MIME):
+            e.acceptProposedAction()
+            return
+        super().dragEnterEvent(e)
+
+    def dragMoveEvent(self, e):
+        if e.mimeData().hasFormat(NN.PARAM_MIME):
+            if self._promote_target(e.position()) is not None:
+                e.acceptProposedAction()
+            else:
+                e.ignore()
+            return
+        super().dragMoveEvent(e)
+
+    def dropEvent(self, e):
+        if e.mimeData().hasFormat(NN.PARAM_MIME):
+            net = self._promote_target(e.position())
+            if net is not None:
+                self.promoteRequested.emit(net, bytes(e.mimeData().data(NN.PARAM_MIME)).decode())
+                e.acceptProposedAction()
+            return
+        super().dropEvent(e)
 
     def wheelEvent(self, e):
         f = 1.15 ** (e.angleDelta().y() / 120.0)
@@ -1077,6 +1471,33 @@ class NodeView(QGraphicsView):
         super().keyReleaseEvent(e)
 
     def keyPressEvent(self, e):
+        k, mods = e.key(), e.modifiers() & ~Qt.KeypadModifier
+        if k in (Qt.Key_Return, Qt.Key_Enter) and not mods:
+            self.dive()
+            return
+        if k == Qt.Key_U and not mods:
+            self.go_up()
+            return
+        if (k == Qt.Key_C and mods == Qt.ShiftModifier) or (k == Qt.Key_G and mods == Qt.ControlModifier):
+            self.collapse_selected()
+            return
+        if k == Qt.Key_F1:
+            if self._help is not None:
+                self.show_help(None)
+            else:
+                item = self._node_under_cursor()
+                if self.show_help(item.node["id"] if item else None) is None and item is None:
+                    self.message.emit("F1 over a node (or with one selected) shows its help card")
+            return
+        if k == Qt.Key_Escape and self._help is not None:
+            self.show_help(None)
+            return
+        if k == Qt.Key_E and not mods and self.asset_look is not None:
+            self.editAssetRequested.emit(self.asset_look["node"])
+            return
+        if self.asset_look is not None and k in (Qt.Key_Q, Qt.Key_W, Qt.Key_R, Qt.Key_Tab, Qt.Key_P):
+            self.message.emit("Inside an asset nothing changes until E opens it to edit")
+            return
         if e.key() == Qt.Key_I and not e.modifiers():
             if not e.isAutoRepeat():
                 item = self._node_under_cursor()
@@ -1113,9 +1534,16 @@ class NodeView(QGraphicsView):
             e.accept()
             return True
         elif (e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_F, Qt.Key_Home, Qt.Key_A, Qt.Key_H,
-                                                                     Qt.Key_I, Qt.Key_P)
-              and not e.modifiers()):
-            e.accept()  # F and Home frame the graph here, not the shot
+                                                                     Qt.Key_I, Qt.Key_P, Qt.Key_U,
+                                                                     Qt.Key_Return, Qt.Key_Enter, Qt.Key_F1)
+              and not (e.modifiers() & ~Qt.KeypadModifier)):
+            e.accept()  # F and Home frame the graph here, not the shot; U goes up a level (N3)
+        elif e.type() == QEvent.ShortcutOverride and (
+                (e.key() == Qt.Key_C and e.modifiers() == Qt.ShiftModifier)
+                or (e.key() == Qt.Key_G and e.modifiers() == Qt.ControlModifier)
+                or (e.key() == Qt.Key_E and not e.modifiers() and self.asset_look is not None)
+                or (e.key() == Qt.Key_Escape and self._help is not None)):
+            e.accept()  # make a subnet, edit the asset you are in, close the help card
         return super().event(e)
 
     def focusNextPrevChild(self, _next: bool) -> bool:
@@ -1152,6 +1580,11 @@ class NodeView(QGraphicsView):
             a.setToolTip("One reusable node with its own parameters, saved to the asset library")
             if len(sel) == 1 and str(self.items_by_id[sel[0]].node.get("type", "")).startswith("asset."):
                 m.addAction("Unpack Asset", lambda: self.unpackRequested.emit(sel[0]))
+                m.addAction("Edit Asset in Place", lambda: self.editAssetRequested.emit(sel[0]))
+            m.addAction("Collapse into Subnet   Shift+C", self.collapse_selected)
+            if len(sel) == 1 and self.items_by_id[sel[0]].node.get("subnet"):
+                m.addAction("Go Inside   Enter", lambda: self.enter(sel[0]))
+                m.addAction("Unpack Subnet", lambda: self.unpackSubnetRequested.emit(sel[0]))
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
         # Houdini's Tab menu: type to filter every node at once; otherwise browse a submenu per category
@@ -1168,9 +1601,13 @@ class NodeView(QGraphicsView):
         groups, hits = [], []
         for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("asset", "Assets"), ("solver", "Solvers"),
+                                ("field", "Fields (hard surface)"), ("asset", "Subnets and assets"), ("solver", "Solvers"),
                                 ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
+            if category == "asset":  # an empty subnet to build in (N3); Shift+C makes one from a selection
+                group = [("__subnet__", {"label": "Subnet", "category": "asset",
+                                         "help": "An empty network of its own: Enter goes in, U comes back up"}),
+                         *group]
             if not group:
                 continue
             sub = m.addMenu(f"{title}   {len(group)}")
