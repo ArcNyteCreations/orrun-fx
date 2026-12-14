@@ -75,6 +75,21 @@ def test_editing_an_animated_field_keys_it(app, window):
     assert w.engine.get_node(b)["params"]["density"] != 900.0, "the plain value is untouched"
 
 
+def test_scrubbing_an_animated_setting_on_a_node_keys_it(app, window):
+    """A near node's scrub field acts like the Properties field: an animated setting is keyed at this frame."""
+    w, b = window, box(window)
+    w._anim_edit("set_keyframe", b, "density", frame=0.0, value=500.0)
+    wait(app, lambda: not w.busy)
+    w.go_to(20)
+    app.processEvents()
+    base = w.engine.get_node(b)["params"]["density"]
+    w.node_view.paramChanged.emit(b, "density", 900.0)
+    wait(app, lambda: not w.busy)
+    keys = w.engine.get_animation(b)["channels"]["density"]["keys"]
+    assert [k[:2] for k in keys] == [[0.0, 500.0], [20.0, 900.0]]
+    assert w.engine.get_node(b)["params"]["density"] == base
+
+
 def test_expression_field_is_read_only_and_follows_the_frame(app, window):
     w, b = window, box(window)
     w.select(b)
