@@ -91,3 +91,34 @@ def test_a_welded_box_moves_as_one_with_its_parent():
     with pytest.raises(ValueError, match="welded"):
         s.add(RigidBox("loose", (5.0, 0.0, 0.5), (0.1, 0.1, 0.1), weld="nothing"))
         Simulation(s)
+
+
+def test_box_pairs_match_every_pair_check():
+    """The sweep-and-prune overlap pairs (B44) are exactly the old every-pair check's, touching boxes excluded."""
+    from orrunfx.solvers.rigid_newton import _box_pairs
+
+    rng = np.random.default_rng(3)
+    for n in (0, 1, 2, 30, 300):
+        lo = np.round(rng.random((n, 3)) * 4, 1)  # rounded: many equal starts and exactly touching faces
+        hi = lo + np.round(rng.random((n, 3)) * 1.5, 1) + 0.1
+        names = [f"solid{k}" for k in rng.integers(0, 4, n)]
+        every = [(i, j) for i in range(n) for j in range(i + 1, n)
+                 if names[i] != names[j] and (lo[i] < hi[j]).all() and (lo[j] < hi[i]).all()]
+        assert _box_pairs(lo, hi, names) == every
+
+
+def test_box_pairs_scale_with_pieces_not_pairs():
+    import time
+
+    from orrunfx_testing import assert_fast
+
+    from orrunfx.solvers.rigid_newton import _box_pairs
+
+    n = 20_000  # 200M pairs for the old check; a row of pieces each touching only its neighbours
+    lo = np.zeros((n, 3))
+    lo[:, 0] = np.arange(n) * 1.0
+    hi = lo + 1.5
+    t = time.perf_counter()
+    pairs = _box_pairs(lo, hi, [f"s{k % 2}" for k in range(n)])
+    assert_fast(time.perf_counter() - t, 5.0, f"overlap pairs of {n} pieces")
+    assert len(pairs) == n - 1 and pairs[0] == (0, 1)

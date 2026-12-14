@@ -46,12 +46,14 @@ import time
 import weakref
 import zlib
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from .geometry import CLASSES, GROUP_CLASSES, Geometry, _CowDict, _own
 
 MAGIC = b"ORNC\x00\x01\r\n"  # format 1; the \r\n catches a file mangled by a text-mode copy
+ROLES = ("vertex_point", "prim_start", "prim_closed", "attrib", "group")  # what write_file stores
 _PREFIX = struct.Struct("<8sQI")  # magic, header length, header CRC32
 ALIGN = 64
 SUFFIX = ".onc"
@@ -218,9 +220,19 @@ def read_file(path: Path, verify_bytes: int = 64 << 20, mmap_bytes: int = 16 << 
         mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if big and size else None
 
         def load(i: dict) -> np.ndarray:
-            dt = np.dtype(i["dtype"])
-            n = int(np.prod(i["shape"], dtype=np.int64))
-            at = start + i["offset"]
+            # the header is checked for damage (CRC), not for honesty: sizes and names must agree with the file
+            # before anything is allocated or set (review 2026-12-13, SEC-22)
+            try:
+                dt = np.dtype(i["dtype"])
+                n = int(np.prod(i["shape"], dtype=np.int64))
+                at, nbytes = start + int(i["offset"]), int(i["nbytes"])
+            except (TypeError, ValueError, KeyError):
+                raise BadFile("array header damaged") from None
+            if dt.hasobject or n < 0 or nbytes != n * dt.itemsize or i["offset"] < 0 or at + nbytes > size:
+                raise BadFile("array header does not match the file")
+            if i.get("role") not in ROLES or (i["role"] in ("attrib", "group") and i.get("cls") not in
+                                              (CLASSES if i["role"] == "attrib" else GROUP_CLASSES)):
+                raise BadFile(f"unknown array role {i.get('role')!r}")
             if mm is not None and i["nbytes"] >= mmap_bytes:
                 a = np.frombuffer(mm, dtype=dt, count=n, offset=at)  # read-only: the map is
                 _remember(a, f"{path.name}@{at}")
@@ -234,7 +246,11 @@ def read_file(path: Path, verify_bytes: int = 64 << 20, mmap_bytes: int = 16 << 
                 raise BadFile(f"array {i.get('name', i['role'])!r} damaged")
             a = a.reshape(i["shape"])
             if "strings" in i:
-                a = np.array(i["strings"], dtype=object)[a] if a.size else np.empty(a.shape, dtype=object)
+                idx: np.ndarray[Any, np.dtype[Any]] = a
+                if idx.size and (idx.dtype.kind not in "iu" or int(idx.min()) < 0 or int(idx.max()) >= len(i["strings"])):
+                    raise BadFile("string indices out of range")
+                names: np.ndarray[Any, np.dtype[Any]] = np.array(i["strings"], dtype=object)
+                a = names[idx] if idx.size else np.empty(idx.shape, dtype=object)
             return a
 
         out = {}

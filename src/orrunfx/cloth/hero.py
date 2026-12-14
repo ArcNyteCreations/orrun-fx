@@ -26,6 +26,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..core.limits import index32
+
 UDIM_START = 1001
 HEM_SEGMENTS = 4  # steps round a rolled hem's half circle
 RIDGE = 0.6  # a seam ridge stands this share of the shell's half thickness proud of the outer face
@@ -185,7 +187,7 @@ def hero_shell(g, gm, x: np.ndarray, hem_segments: int = HEM_SEGMENTS, ridge: fl
         faces.append(q)
         fpanel.append(np.repeat(vp[edges[:, 0]], 2 * k))
         side.append(np.zeros(len(q), np.int8))
-    return Shell(np.concatenate(pts), np.concatenate(faces).astype(np.int32), np.concatenate(sts),
+    return Shell(np.concatenate(pts), index32(np.concatenate(faces), "shell faces"), np.concatenate(sts),
                  np.concatenate(fpanel).astype(np.int32), np.concatenate(side), h)  # fmt: skip
 
 

@@ -43,6 +43,11 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
 - Offline: spectral, random-walk SSS through splats, biophysical skin, hair BSDF, Principled v2, multilayer EXR
   with Blender pass names, Cryptomatte, light groups, Glossy/Transmission passes.
 - Benches: `renderer-bench` label on a PR runs on the 4090 (or a pod). Phase PRs auto-merge (squash) on green.
+- **Reads the unified field (U4, owner's go Dec 14):** both modes (real-time viewport, film-quality finals) trace
+  field bricks directly; splats stay as weak-GPU fallback and export. Phases FR0 harness (CPU reference, done in
+  this PR) -> FR1 GPU field hits -> FR2 BC7 tile materials -> FR3 U1 reader -> FR4 brick-glued caches + motion
+  vectors -> FR5 viewport from bricks -> FR6 film mode (SSS by distance sign, volumes, EXR) -> FR7 = R8 hero gate.
+  Plan doc https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `notes/renderer-field.md`.
 - Next: S2 (in flight), hybrid sphere colour, N9 4090 numbers. **After Thursday only:** Open4DGS importer
   (check MIT vs AGPL parts first) and a study of its compact per-splat motion format; adopt OpenUSD
   `UsdVol.ParticleField` for splat import/export there. Don't integrate NVIDIA ovrtx (closed licence).
@@ -100,6 +105,14 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   1.5 KB in memory (3 B per voxel; the compact splat store costs 1.66 KB a brick on the hard object), at most
   3.5 KB on disk with LOD, views from bricks under 6 us a splat on 4 CPUs. A dense float16 distance alone is 1 KB a
   brick, so other channels must be coarser than per voxel.
+- Colour test (Tora asked, Dec 14): colour is a flat layer of 4x4 tiles per brick and facing, not a voxel channel
+  (per voxel needs 6-7x the memory for less accuracy). At a texture's memory it looks like that texture at half
+  resolution; a direct bake should close part of the gap. Until then imported textured props stay mesh + texture.
+- Hold list (Dec 14, so no work is redone if U1-U4 go ahead): don't start splat/mesh LOD work in Rust (splat_levels,
+  mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 waits for U2), new
+  field-solver bridges (welds from sim contacts, rigid bodies or ZOZO vs fields, moulds) or splat-only renderer
+  features after S2. Safe to keep building: Stage UI, CI/security backlog, cloth, hair, rig/animation, gas and
+  sparse solvers, the renderer's core, USD/VDB export.
 - Phases, one PR each: U0 measure baseline (bytes per element, conversion times), U1 brick store on
   orrunfx.stream/1, U2 views from bricks, U3 solvers write back (replace FS2/pyro/destruction bridges),
   U4 renderer reads the field, U5 neural detail codes, U6 field language (emit Warp first, MLIR later).

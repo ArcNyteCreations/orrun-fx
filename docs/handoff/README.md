@@ -12,6 +12,11 @@ Never share the owner's login. You work under your own GitHub and Claude account
 1. **This file**: what the project is, what to do first.
 2. [RULES.md](RULES.md): the owner's standing rules and decisions. Follow them like CLAUDE.md.
 3. [TRACKS.md](TRACKS.md): every roadmap track, its state, its open PR and its next step.
+   [ROADMAP_FULL.md](ROADMAP_FULL.md) (every track, including paused and queued ones) and
+   [PRE_RELEASE.md](PRE_RELEASE.md) (what the first pre-release candidate, `0.1.0-rc.1` on the preview channel,
+   needs: scope, blockers, order) are the plan that is meant to happen; they were missing from the first handoff
+   (owner, Dec 14). Where their UI items disagree with later decisions, the Gamma design bible and its PR chain
+   (PRs 333, 340 and the phases after) win. Scope (PRE_RELEASE section 1) and Windows-only are still the owner's call.
 4. [SETUP.md](SETUP.md): access, the cloud environment setup script, secrets, CI and auto-merge mechanics,
    local test gotchas.
 5. [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md): text to paste into your Claude project's instructions.

@@ -250,7 +250,9 @@ def from_arrays(arrays: dict) -> SplatStore:
 def save(store: SplatStore, path) -> None:
     """Write the store as an uncompressed .npz (format "orrunfx.splats/1"): what Orrun Render's
     ``orrunrender.splatfile`` reads, without importing Orrun FX."""
-    np.savez(path, format=np.array(FORMAT), **to_arrays(store))
+    from ..scene.scene import atomic_savez
+
+    atomic_savez(path, {"format": np.array(FORMAT), **to_arrays(store)})
 
 
 def load(path) -> SplatStore:

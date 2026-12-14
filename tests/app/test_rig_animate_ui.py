@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
+from orrunfx_testing import wait_until
 from orrunfx.app.main_window import MainWindow
 from orrunfx.core.commands import Engine
 
@@ -45,11 +46,7 @@ def key_times_any():
 
 
 def wait(app, cond, timeout=90):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, f"timed out: keys {key_times_any()}"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents, what=lambda: f"keys {key_times_any()}")
 
 
 @pytest.fixture

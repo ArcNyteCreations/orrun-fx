@@ -19,7 +19,7 @@ else reads that list:
 | id | What it is | Used by | Licence | How it arrives | Size |
 | --- | --- | --- | --- | --- | --- |
 | `steam-audio` | Steam Audio 4.8.1 (Valve): set acoustics | Orrun FX sound | Apache-2.0 | inside the installer (this platform's library only, about 53 MB) | 181 MB download |
-| `zozo` | ZOZO contact solver (st-tech), Orrun FX's own build: the hero cloth solver, plus buckling (`packaging/zozo/*.patch`) | Orrun FX cloth | Apache-2.0 | setup downloads it (newest `zozo-...` release of this repo for this PC, built by `zozo-release.yml`; upstream's release until one exists) | large; it carries its own Python and CUDA runtime |
+| `zozo` | ZOZO contact solver (st-tech), Orrun FX's own build: the hero cloth solver, plus buckling (`packaging/zozo/*.patch`) | Orrun FX cloth | Apache-2.0 | setup downloads it (the `zozo-...` release of this repo that components.toml pins, with its sha256 per file; built by `zozo-release.yml`, and a PR bumps `tag`, `version` and `asset_sha256` after a new build) | large; it carries its own Python and CUDA runtime |
 | `comfyui` | ComfyUI portable for NVIDIA (newest release), with its own Python and PyTorch | InsideOut AI texture painting | GPL-3.0 | optional download (Windows); models then go into it, and updates keep your models | about 2 GB |
 | `comfyui-ipadapter-plus` | IPAdapter Plus nodes for ComfyUI (pinned commit) | InsideOut AI texture painting | GPL-3.0 | optional download into ComfyUI's custom_nodes | small |
 | `blender` | Blender 5.3.1 (official build from blender.org) | `orrunfx-blender` renders, the InsideOut add-on | GPL-3.0-or-later | a Blender you already have is found and used (shown as "found on this PC"); otherwise an optional download (Windows, Linux) | about 400 MB |
@@ -36,7 +36,8 @@ else reads that list:
 | `font-jetbrains-mono` | JetBrains Mono variable typeface, pinned google/fonts commit | Orrun FX numbers and readouts | OFL-1.1 | inside the installer; without it the app falls back to a system monospace font | 0.2 MB |
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
-manifold3d (Apache-2.0, exact mesh cuts for fracture) and
+manifold3d (Apache-2.0, exact mesh cuts for fracture), OpenUSD (`usd-core`, Tomorrow Open Source Technology
+License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc and reads USD files) and
 fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
@@ -83,7 +84,9 @@ deletes the files setup put there; your own ComfyUI models are never touched.
 ## How downloads stay safe and resumable
 
 - Each file has a pinned size and sha256 in the list. A file that does not match is deleted, never used.
-  GitHub releases (ZOZO, ComfyUI) are checked against the sha256 GitHub publishes for the asset. Source
+  GitHub releases are checked against the sha256 the list pins per file (`asset_sha256`, required with a pinned
+  tag: ZOZO) or, for a release that follows the newest (ComfyUI), the one GitHub publishes; a file with neither
+  is refused, never downloaded unchecked. Source
   from a GitHub repo (ComfyUI nodes) is pinned to a full commit id instead.
   Blender is checked against the sha256 list blender.org publishes beside each release (`checksums`
   instead of `sha256`); a file the list does not name is refused.
@@ -99,8 +102,8 @@ deletes the files setup put there; your own ComfyUI models are never touched.
 ## Updates
 
 "Check for updates" in the setup window (and `orrunfx-components updates [--install]`) compares each tool
-setup downloaded with what it would fetch now: the newest release for tools that follow releases (ZOZO,
-ComfyUI, uv), or the version the list pins (it changes when Orrun FX itself updates). Tools with a newer
+setup downloaded with what it would fetch now: the newest release for tools that follow releases (ComfyUI,
+uv), or the version the list pins (it changes when Orrun FX itself updates). Tools with a newer
 version get ticked with "update: old → new"; downloading them swaps the new version in and keeps what
 `preserve` names (ComfyUI's models). Tools inside the installer update with the installer, and a copy you
 installed yourself (Blender) is never touched. With no network the check just finds nothing.

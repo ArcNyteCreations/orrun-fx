@@ -3,7 +3,6 @@
 
 import os
 import re
-import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import icons
 from orrunfx.app.main_window import MainWindow
 from orrunfx.app.widgets import PropPanel
@@ -25,11 +25,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

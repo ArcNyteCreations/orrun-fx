@@ -668,7 +668,9 @@ class FieldGestureCommands:
                     frame: float = 0.0) -> dict:
         """Round (``mode`` round), chamfer or smooth the edge where the ray meets ``node``'s field, ``radius``
         metres. A seam between two shapes sets the Field Boolean that joins them; an edge of one box or
-        cylinder sets its corner or rim radius. Answers the node changed and what was bevelled."""
+        cylinder sets its corner or rim radius, or with ``mode`` chamfer chamfers just that edge (a Field Edge
+        Bevel, as field_bevel_edge: a box's own corners only round). Answers the node changed and what was
+        bevelled."""
         from . import gestures as GS
         from .model import FieldError
 
@@ -677,6 +679,9 @@ class FieldGestureCommands:
         try:
             target, values, what = GS.bevel(self._gesture_field(node, frame), self.scene.graph,
                                             *self._ray(origin, direction), float(radius), mode)
+        except GS.EdgeOnly:
+            out = self.field_bevel_edge(node, origin, direction, float(radius), mode, frame)
+            return {"node": out["node"], "bevelled": "one edge (chamfer)", "params": {}, "index": out["index"]}
         except FieldError as e:
             raise _err(str(e)) from None
         self._set_params(f"bevel {what}", target, values)

@@ -2,7 +2,6 @@
 """Packaging nodes as an asset from the node editor, adding it from the Add menu, and unpacking it."""
 
 import os
-import time
 
 import pytest
 
@@ -10,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
@@ -21,11 +21,7 @@ def app():
 
 
 def wait(app, cond, timeout=60):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 def test_package_add_and_unpack(app, tmp_path, monkeypatch):

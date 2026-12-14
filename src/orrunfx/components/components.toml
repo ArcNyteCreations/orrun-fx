@@ -72,7 +72,7 @@ purpose = "The hero cloth, strap and garment solver: stiff leather, layers that 
 group = "Simulation"
 product = "orrun-fx"
 required = true
-version = "latest"
+version = "zozo-950c2ff-2c59244b"
 licence = "Apache-2.0"
 licence_url = "https://github.com/st-tech/ppf-contact-solver/blob/main/LICENSING.md"
 homepage = "https://github.com/st-tech/ppf-contact-solver"
@@ -83,12 +83,15 @@ bundle = false
 platforms = ["windows", "linux"]
 source = "github-release"
 # Orrun FX's own ZOZO build (upstream plus packaging/zozo/*.patch, which adds buckling), released in this
-# repository under "zozo-..." tags by .github/workflows/zozo-release.yml; upstream's release until then
+# repository under "zozo-..." tags by .github/workflows/zozo-release.yml
 repo = "ToraEch/orrun-fx"
 only_tags = ["zozo-"]
-fallback_repo = "st-tech/ppf-contact-solver"
-tag = "latest"
+fallback_repo = "st-tech/ppf-contact-solver"  # only when tag is "latest" and this repo has no build for the machine
+# pinned with its hashes (review 2026-12-13, SEC-5): a new zozo-release run publishes a release, and a PR bumps
+# tag, version and asset_sha256 here (the digests are on the release page and in GitHub's API)
+tag = "zozo-950c2ff-2c59244b"
 asset = "orrunfx.solvers.cloth_zozo:pick_asset"
+asset_sha256 = { "ppf-contact-solver-orrunfx-zozo-950c2ff-2c59244b-linux-x86_64.tar.gz" = "d1dc75999f10079a8483b98fa23b134cc2743407d6ad0a375546eb9bfe06427a", "ppf-contact-solver-orrunfx-zozo-950c2ff-2c59244b-win64.zip" = "4fba728c68c71f5de32dabfea09c3b6296330412ebeefcf0b418e08559271cc8" }
 skip_tags = ["addon"]
 approx_size = 1_000_000_000
 dest = "{components}/zozo"
@@ -370,9 +373,10 @@ modules = ["orrunfx.audio.foley.render"]
 # Code that talks to the network without downloading a component. The drift test accepts these
 # modules; anything else that downloads must be listed under a component's `modules`.
 [network]
-"orrunfx.cloud.runpod" = "RunPod's REST API (starts and stops cloud GPU pods); downloads nothing"
+"orrunfx.cloud.runpod" = "RunPod's REST API (starts and stops cloud GPU pods); on the rented pod only, the boot script fetches the GitHub Actions runner (nothing on the user's PC)"
 "orrunfx.cloud.ci_doctor" = "CI only: GitHub's Actions and issues API (cancels stuck runs, retries, flaky issues); downloads nothing"
 "orrunfx.audio.modal.objectfolder" = "developer tool: streams Stanford ObjectFolder recordings to tune sound materials; nothing is kept or shipped to users"
+"orrunfx.audio.modal.realimpact" = "developer tool (CI workflow sound-reference): downloads Stanford RealImpact objects into a dataset folder on the CI PC to tune sound materials; nothing is shipped to users"
 "orrunfx.cloud.render" = "installs Blender on a rented cloud GPU pod for renders, never on the user's PC"
 "orrunfx.components.fetch" = "the component downloader itself"
 "orrunfx.components.hf" = "the component downloader's Hugging Face side (file lists and model files)"
