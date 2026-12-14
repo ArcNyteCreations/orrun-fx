@@ -28,8 +28,7 @@ from .theme import TOKENS
 
 MODES = ("object", "edit", "sculpt", "rig")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "rig": "Rig"}
-NOT_READY = {"sculpt": "Sculpt mode is being built (phase M3, after the brick store)",
-             "rig": "Rig mode is being built (phase R1: mechanical rigs come next)"}  # fmt: skip
+NOT_READY = {"sculpt": "Sculpt mode is being built (phase M3, after the brick store)"}
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
 PICK_PX = 12.0  # how near the cursor an edge or corner must be to be picked (px at 100 %; scales with the UI)
@@ -342,6 +341,12 @@ class EditMode(QObject):
         if mode == "edit" and self.field() is None:
             self.win.notice("Edit mode works on a field: show a field node first (its display flag), then Tab", 6000)
             return False
+        rig = getattr(self.win, "rig_mode", None)
+        if mode == "rig" and self.mode != "rig":
+            if rig is None or not rig.enter():
+                return False
+        elif mode != "rig" and self.mode == "rig" and rig is not None:
+            rig.leave()
         self.cancel_modal()
         self.mode = mode
         if mode == "edit":
@@ -1218,7 +1223,9 @@ class EditMode(QObject):
         w = self.win
         st = getattr(w, "stage", None)
         if st is not None:
-            st.set_mode(self.mode, self.summary() if self.mode == "edit" else None)
+            rig = getattr(w, "rig_mode", None)
+            st.set_mode(self.mode, self.summary() if self.mode == "edit" else
+                        f"Rig · {rig.summary()}" if self.mode == "rig" and rig is not None else None)
             if self.mode == "edit":  # the standing line says the mode's keys; Object mode gives the verb's back
                 if not self._noted:
                     self._note_before = st._note
@@ -1229,7 +1236,7 @@ class EditMode(QObject):
                 self._noted = False
         sel = getattr(w, "sel_layer", None)
         if sel is not None:  # the object edit box and marks step aside while Edit mode has its own
-            on = self.mode != "edit"
+            on = self.mode not in ("edit", "rig")
             if sel.enabled != on:
                 sel.enabled = on
                 sel.sync() if on else sel.hide()

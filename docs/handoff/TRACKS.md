@@ -2,7 +2,7 @@
 
 The short working view for threads. The full plan, with the history of each track, is
 [ROADMAP_FULL.md](ROADMAP_FULL.md); the pre-release candidate is [PRE_RELEASE.md](PRE_RELEASE.md). Times are
-Pacific. Check `gh api "repos/ToraEch/orrun-fx/pulls?state=open"` for the live list, and look for an open PR or
+Pacific. Check `gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"` for the live list, and look for an open PR or
 branch with a track's title before starting the same work (one writer per area).
 
 ## Direction (owner, Dec 14: "No more temp tech, we're locked in")

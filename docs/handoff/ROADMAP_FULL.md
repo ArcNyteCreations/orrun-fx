@@ -9,7 +9,7 @@ No dates or effort estimates appear here on purpose (owner's rule): options are 
 Times are Pacific. "Owner" = Tora (GitHub `ToraEch`).
 
 Live state always wins over this file:
-`gh api "repos/ToraEch/orrun-fx/pulls?state=open"` and `gh api "repos/ToraEch/orrun-fx/issues?state=open"`.
+`gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"` and `gh api "repos/ArcNyteCreations/orrun-fx/issues?state=open"`.
 
 ---
 
