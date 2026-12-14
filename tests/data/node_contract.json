@@ -1,0 +1,1543 @@
+{
+ "array@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "count": 3,
+   "offset": [
+    0.2,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "attribute_create@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "element": "point",
+   "group": "",
+   "name": "pscale",
+   "text": "",
+   "type": "float",
+   "value": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "attribute_delete@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "element": "point",
+   "names": ""
+  }
+ },
+ "attribute_promote@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "from": "point",
+   "keep": false,
+   "method": "average",
+   "name": "density",
+   "to": "detail"
+  }
+ },
+ "attribute_randomize@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "element": "point",
+   "group": "",
+   "max": [
+    1.5,
+    0.0,
+    0.0
+   ],
+   "min": [
+    0.5,
+    0.0,
+    0.0
+   ],
+   "name": "pscale",
+   "seed": 0,
+   "type": "float"
+  }
+ },
+ "blast@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "element": "point",
+   "group": "",
+   "keep": false
+  }
+ },
+ "box_mesh@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "size": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "breakable@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "anchored": "on",
+   "debris": 1.0,
+   "density": 0.0,
+   "detail": 0.05,
+   "dust": 1.0,
+   "glue": "on",
+   "grain": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "half_extents": [
+    0.5,
+    0.1,
+    0.5
+   ],
+   "impact": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "impact_focus": 0.0,
+   "inside": "",
+   "material": "concrete",
+   "pieces": 40,
+   "position": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "seed": 0,
+   "sound_material": "auto",
+   "strength": 1.0,
+   "style": "auto",
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "copy_to_points@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "density": 800.0,
+   "group": "",
+   "half_extents": [
+    0.05,
+    0.05,
+    0.05
+   ],
+   "sound_material": "auto"
+  }
+ },
+ "field_array@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "count": 4,
+   "step": [
+    0.3,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_boolean@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "mode": "union",
+   "radius": 0.0,
+   "seam": "sharp"
+  }
+ },
+ "field_box@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "corner_radius": 0.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "size": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "field_capsule@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "length": 0.6,
+   "radius": 0.15,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_cone@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "bottom_radius": 0.4,
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "height": 1.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "top_radius": 0.1
+  }
+ },
+ "field_copy_to_points@1": {
+  "inputs": [
+   "field",
+   "points"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "align": true,
+   "scale": 1.0,
+   "seed": 0,
+   "spin": 0.0
+  }
+ },
+ "field_curve@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "closed": false,
+   "radius": 0.005
+  }
+ },
+ "field_cylinder@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "edge_radius": 0.0,
+   "height": 1.0,
+   "radius": 0.25,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_damage@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "edits": "[]"
+  }
+ },
+ "field_displace@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "amplitude": 0.0005,
+   "pattern": "knurl",
+   "scale": 0.004
+  }
+ },
+ "field_edge_bevel@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "edits": "[]"
+  }
+ },
+ "field_erode@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field",
+   "grains"
+  ],
+  "params": {
+   "cell": 0.002,
+   "jets": "[]",
+   "material": ""
+  }
+ },
+ "field_groove@1": {
+  "inputs": [
+   "field",
+   "guide"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "depth": 0.005,
+   "width": 0.002
+  }
+ },
+ "field_grow@1": {
+  "inputs": [
+   "field",
+   "seeds"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "air_temperature": 283.15,
+   "cell": 0.002,
+   "corrosivity": "C3",
+   "growth": "[]",
+   "humidity": 0.6,
+   "surface_temperature": 0.0
+  }
+ },
+ "field_half_space@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "offset": 0.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_harden@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 0.002,
+   "material": "aluminium",
+   "points": "[]"
+  }
+ },
+ "field_ice@1": {
+  "inputs": [
+   "field",
+   "water"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 0.002,
+   "spread": 0.004,
+   "start": 0.0,
+   "surface_temperature": 253.15,
+   "thickness": 0.0
+  }
+ },
+ "field_inside@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "axis": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "kind": "rings",
+   "material": "steel",
+   "origin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "size": 0.012,
+   "spacing": 0.004,
+   "wall": 0.03
+  }
+ },
+ "field_lattice@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 0.05,
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pattern": "gyroid",
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "thickness": 0.004
+  }
+ },
+ "field_material@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "form": "solid",
+   "grain": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "material": "steel",
+   "thickness": 0.002
+  }
+ },
+ "field_melt@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field",
+   "drops"
+  ],
+  "params": {
+   "cell": 0.002,
+   "heat": "[]",
+   "liquid_until": 0.0,
+   "material": "",
+   "start_temperature": 293.15
+  }
+ },
+ "field_mirror@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "axis": "x"
+  }
+ },
+ "field_morph@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "amount": 0.5,
+   "detail": 72,
+   "keep_volume": true
+  }
+ },
+ "field_offset@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "amount": 0.005
+  }
+ },
+ "field_outline@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "corner_radius": 0.0,
+   "points": "",
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "shape": "box",
+   "sides": 6,
+   "size": [
+    0.1,
+    0.1,
+    0.02
+   ]
+  }
+ },
+ "field_profile@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "corner_radius": 0.0,
+   "depth": 0.1,
+   "mode": "extrude",
+   "plane": "XY",
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_radial@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "axis": "z",
+   "count": 6
+  }
+ },
+ "field_shell@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "thickness": 0.01
+  }
+ },
+ "field_sphere@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "radius": 0.5,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_to_mesh@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "bounds": "auto",
+   "bounds_max": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "bounds_min": [
+    -1.0,
+    -1.0,
+    -1.0
+   ],
+   "faces": "triangles",
+   "resolution": 128,
+   "sharp": true
+  }
+ },
+ "field_torus@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "major_radius": 0.4,
+   "minor_radius": 0.1,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_transform@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "rotate": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0,
+   "translate": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_weld@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "material_a": "",
+   "material_b": "",
+   "max_radius": 0.0,
+   "start": 0.0,
+   "temperature_a": 1500.0,
+   "temperature_b": 1500.0
+  }
+ },
+ "fluid_block@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "ambient": 293.15,
+   "contact": 2000.0,
+   "convection": 10.0,
+   "density": 1000.0,
+   "emissivity": 0.3,
+   "hi": [
+    0.5,
+    0.5,
+    0.3
+   ],
+   "lo": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "material": "none",
+   "spacing": 0.04,
+   "temperature": 0.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "viscosity": 0.01
+  }
+ },
+ "fluid_emitter@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "ambient": 293.15,
+   "contact": 2000.0,
+   "convection": 10.0,
+   "density": 7000.0,
+   "emissivity": 0.3,
+   "material": "none",
+   "spacing": 0.004,
+   "temperature": 0.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "viscosity": 0.05
+  }
+ },
+ "fluid_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
+ },
+ "fracture@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "detail": 0.05,
+   "impact": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "impact_focus": 1.0,
+   "pieces": 40,
+   "seed": 0,
+   "style": "auto"
+  }
+ },
+ "gas_domain@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "ambient": 293.15,
+   "buoyancy": 1.0,
+   "burn_rate": 8.0,
+   "cfl": 1.0,
+   "cooling": 0.6,
+   "dissipation": 0.0,
+   "drag": 1.0,
+   "expansion": 1.2,
+   "flame_lifetime": 0.12,
+   "heat": 1600.0,
+   "hi": [
+    1.0,
+    1.0,
+    3.0
+   ],
+   "ignition": 350.0,
+   "lo": [
+    -1.0,
+    -1.0,
+    0.0
+   ],
+   "max_steps": 8,
+   "max_temperature": 2200.0,
+   "sides": "ground",
+   "smoke_weight": 0.0,
+   "soot": 0.4,
+   "turbulence": 0.0,
+   "turbulence_size": 0.25,
+   "vorticity": 0.3,
+   "voxel_size": 0.05,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "gas_domain@2": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "advection": "conservative",
+   "ambient": 293.15,
+   "buoyancy": 1.0,
+   "burn_rate": 8.0,
+   "cfl": 1.0,
+   "cooling": 0.6,
+   "dissipation": 0.0,
+   "drag": 1.0,
+   "expansion": 1.2,
+   "flame_lifetime": 0.12,
+   "heat": 1600.0,
+   "hi": [
+    1.0,
+    1.0,
+    3.0
+   ],
+   "ignition": 350.0,
+   "lo": [
+    -1.0,
+    -1.0,
+    0.0
+   ],
+   "max_steps": 8,
+   "max_temperature": 2200.0,
+   "sides": "ground",
+   "smoke_weight": 0.0,
+   "soot": 0.4,
+   "turbulence": 0.0,
+   "turbulence_size": 0.25,
+   "vorticity": 0.3,
+   "voxel_size": 0.05,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "gas_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
+ },
+ "gas_source@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "attach_to": "",
+   "center": [
+    0.0,
+    0.0,
+    0.3
+   ],
+   "density": 1.0,
+   "end": -1,
+   "fuel": 0.0,
+   "mode": "max",
+   "noise": 0.0,
+   "noise_size": 0.25,
+   "shape": "sphere",
+   "size": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "start": 0,
+   "temperature": 300.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "glue@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "anchored": "on",
+   "glue": "on",
+   "strength": 1.0
+  }
+ },
+ "grid@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "columns": 10,
+   "plane": "XY",
+   "rows": 10,
+   "size": [
+    2.0,
+    2.0,
+    0.0
+   ]
+  }
+ },
+ "groom_fibres@1": {
+  "inputs": [
+   "roots",
+   "skin",
+   "strokes"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "clump": 0.0,
+   "clump_size": 0,
+   "curl_radius": 0.0,
+   "curl_turns": 0.0,
+   "flow": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "flow2": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "frizz": 0.0,
+   "gravity": 1.0,
+   "kind": "hair",
+   "length": 0.0,
+   "length_jitter": 0.1,
+   "lift": -1.0,
+   "melanin": 0.5,
+   "redness": 0.2,
+   "seed": 0,
+   "segments": 0,
+   "volume": -1.0
+  }
+ },
+ "groom_strokes@1": {
+  "inputs": [],
+  "outputs": [
+   "strokes"
+  ],
+  "params": {
+   "brush": "comb",
+   "radius": 0.03,
+   "strength": 1.0,
+   "strokes": "[]"
+  }
+ },
+ "group_create@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "attribute": "pscale",
+   "combine": "replace",
+   "compare": ">",
+   "element": "point",
+   "fraction": 0.5,
+   "hi": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "lo": [
+    -0.5,
+    -0.5,
+    -0.5
+   ],
+   "mode": "bounding box",
+   "name": "group1",
+   "numbers": "0-9",
+   "seed": 0,
+   "value": 1.0
+  }
+ },
+ "hair_fur@1": {
+  "inputs": [
+   "guides",
+   "skin"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "clump": 0.3,
+   "count": 500000,
+   "density": "",
+   "frizz": 0.0,
+   "length_jitter": 0.1,
+   "seed": 0,
+   "shown": 50000
+  }
+ },
+ "hair_object@1": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "air": 1.0,
+   "damping": 1.0,
+   "dry_time": 1200.0,
+   "fur": 0,
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "represents": 1.0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "hair_roots@1": {
+  "inputs": [
+   "skin"
+  ],
+  "outputs": [
+   "roots"
+  ],
+  "params": {
+   "count": 20000,
+   "density": "",
+   "even": false,
+   "group": "",
+   "length": "",
+   "seed": 0
+  }
+ },
+ "hair_scales@1": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "gap": 0.2,
+   "max_lift": 60.0,
+   "min_width": 0.5
+  }
+ },
+ "hair_sim@1": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "damping": 1.0,
+   "drag": 2.0,
+   "friction": 0.3,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ],
+   "hold": 1.0,
+   "iterations": 4,
+   "start": 0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "hair_sim@2": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "curl": 0.0,
+   "curl_direction": 0.0,
+   "damping": 1.0,
+   "drag": 2.0,
+   "friction": 0.3,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ],
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "iterations": 4,
+   "raise": 0.0,
+   "start": 0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "hair_sim@3": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "curl": 0.0,
+   "curl_direction": 0.0,
+   "damping": 1.0,
+   "drag": 2.0,
+   "friction": 0.3,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ],
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "iterations": 4,
+   "raise": 0.0,
+   "sleep": true,
+   "start": 0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "hair_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
+ },
+ "line@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "length": 1.0,
+   "origin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "points": 10
+  }
+ },
+ "merge@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {}
+ },
+ "merge_geometry@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "objects_to_points@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "output@1": {
+  "inputs": [
+   "solvers"
+  ],
+  "outputs": [],
+  "params": {}
+ },
+ "pyro_preset@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "attach_to": "",
+   "detail": 1.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "preset": "campfire",
+   "scale": 1.0
+  }
+ },
+ "pyro_preset@2": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "attach_to": "",
+   "detail": 1.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "preset": "campfire",
+   "scale": 1.0
+  }
+ },
+ "randomize@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "density": 0.0,
+   "position": [
+    0.02,
+    0.02,
+    0.0
+   ],
+   "seed": 0
+  }
+ },
+ "rigid_box@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "density": 800.0,
+   "half_extents": [
+    0.06,
+    0.06,
+    0.06
+   ],
+   "position": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "sound_material": "auto",
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "rigid_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
+ },
+ "scatter@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "count": 100,
+   "group": "",
+   "seed": 0
+  }
+ },
+ "scatter@2": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "count": 100,
+   "group": "",
+   "seed": 0
+  }
+ },
+ "set_density@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "density": 1000.0
+  }
+ },
+ "sound_material@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "material": "steel"
+  }
+ },
+ "sphere_mesh@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "columns": 24,
+   "radius": 0.5,
+   "rows": 12
+  }
+ },
+ "tank@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "hi": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "lo": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "transform@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "scale": 1.0,
+   "translate": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "transform_geometry@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "group": "",
+   "pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotate": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "translate": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ }
+}

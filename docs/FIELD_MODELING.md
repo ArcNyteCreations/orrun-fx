@@ -358,7 +358,9 @@ tests/destruction/test_rebar_hang.py).
   - Pull resizes the shape that owns the face, and its opposite face stays put. On a cutter, the cut
     shrinks.
   - Bevel sets the seam of the Field Boolean that joins two shapes, or a box's or cylinder's own corner
-    radius.
+    radius. Its profile (round, chamfer or smooth; Ctrl K "Bevel profile", or C while Bevel or Bevel Edge
+    is on) goes with every drag. A box's own corners only round, so a chamfer on a lone box's or cylinder's
+    edge chamfers just that edge (a Field Edge Bevel, as Bevel Edge makes).
   - Slot adds a cutter shaped like a ball end mill's cut (a box with round ends and a round bottom) to the
     subtract, or a new subtract after the node.
   - Loop Cut splits a sharp box into two joined boxes.

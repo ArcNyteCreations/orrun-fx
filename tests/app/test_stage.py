@@ -173,7 +173,7 @@ def test_frame_parts_never_move_when_the_selection_changes(stage, app):
     name = w.engine.scene.object_names()[0]
     w.select(name)
     w._stage_sync()
-    assert w.stage.chip.text() == name
+    assert w.stage.chip.text().startswith(name + " · 1 of ")  # where it is in the scene (panels round)
     w.deselect()
     w._stage_sync()
     assert w.stage.chip.text() == "Nothing selected"

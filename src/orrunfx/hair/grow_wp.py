@@ -13,6 +13,8 @@ import os
 
 import numpy as np
 
+from ..core.limits import index32
+
 _MESHES: dict = {}  # id(MeshSurface) -> (surface, device, wp.Mesh, normals): one BVH per skin
 
 
@@ -195,7 +197,7 @@ def _mesh(surface, device):
     if hit is not None and hit[0] is surface and hit[1] == device:
         return hit[2], hit[3], hit[4]
     pts = wp.array(surface.points.astype(np.float32), dtype=wp.vec3, device=device)
-    tri = wp.array(surface.tris.astype(np.int32).ravel(), dtype=wp.int32, device=device)
+    tri = wp.array(index32(surface.tris, "hair surface triangles", ravel=True), dtype=wp.int32, device=device)
     mesh = wp.Mesh(points=pts, indices=tri)
     vn = wp.array(surface.vertex_normal.astype(np.float32), dtype=wp.vec3, device=device)
     while len(_MESHES) >= 4:

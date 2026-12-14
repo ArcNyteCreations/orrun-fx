@@ -43,6 +43,7 @@ import warp as wp
 from . import spectral as sp
 from .hair import hair_albedo, hair_frame
 from .principled import PMat, c4, closures_setup
+from .field_gpu import FieldShade, field_shade, shade_colour, shade_roughmetal, valid_shading_normal
 from .render import RAY_EPS, Renderer, SplatTree, gaussian_normal, onb_cosine, trace
 from .scene import Camera, Scene
 
@@ -84,7 +85,10 @@ def aov_kernel(
             continue
         x = cam_pos + h.t * d
         n = h.normal
+        fsn = h.normal  # the shading normal (field normal tiles), unflipped
         skip = int(-1)
+        fs = FieldShade()
+        fs.ok = 0
         alb = wp.vec3(0.0)
         pid = int(-1)
         sssw = float(0.0)
@@ -94,6 +98,17 @@ def aov_kernel(
             sssw = mat_sss[tri_mat[h.prim]]
             obj_ids[s, pix] = tri_obj[h.prim]
             mat_ids[s, pix] = tri_mat[h.prim]
+        elif h.kind == 3:  # FR1: a field instance; its object id comes after the meshes'
+            fm = gbvh.fld.inst_mat[h.prim]
+            alb = mat_albedo[fm]
+            pid = mat_pidx[fm]
+            sssw = mat_sss[fm]
+            obj_ids[s, pix] = n_mesh_obj + h.prim
+            mat_ids[s, pix] = fm
+            fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal)  # FR2: the field's tiles
+            if fs.ok == 1:
+                alb = shade_colour(gbvh.fld, fs, alb)
+                fsn = fs.n
         else:
             n = gaussian_normal(x, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], d)
             alb = g_albedo[h.prim]
@@ -101,18 +116,28 @@ def aov_kernel(
             if gm >= 0 and g_surfel[h.prim] != 3:
                 pid = mat_pidx[gm]
                 sssw = g_sss[h.prim]
-            obj_ids[s, pix] = n_mesh_obj + g_obj[h.prim]
+            obj_ids[s, pix] = n_mesh_obj + gbvh.fld.n + g_obj[h.prim]
             mat_ids[s, pix] = n_mats  # splats share one material entry ("splat") for now
             splat[pix] = splat[pix] + 1.0
             skip = h.prim
         back = int(0)
         if wp.dot(n, d) > 0.0:
             n = -n
-            if h.kind == 1:
+            fsn = -fsn
+            if h.kind != 2:
                 back = 1
+        ng = n
+        pm = PMat()
+        if pid >= 0:
+            pm = pmats[pid]
+        if fs.ok == 1:
+            n = valid_shading_normal(ng, -d, fsn)
+            rmv = shade_roughmetal(gbvh.fld, fs, pm.roughness, pm.metallic)
+            pm.roughness = rmv[0]
+            pm.metallic = rmv[1]
         # colour passes, as Cycles' surface_shader_diffuse / _glossy / _transmission
         if pid >= 0:
-            cl = closures_setup(pmats[pid], c4(alb), c4(p_spec[pid]), c4(p_coat[pid]), c4(p_sheen[pid]), sssw,
+            cl = closures_setup(pm, c4(alb), c4(p_spec[pid]), c4(p_coat[pid]), c4(p_sheen[pid]), sssw,
                                 n, -d, back, p_tab)
             albedo[pix] = albedo[pix] + wp.vec3(cl.col_d[0], cl.col_d[1], cl.col_d[2])
             gloss[pix] = gloss[pix] + wp.vec3(cl.col_g[0], cl.col_g[1], cl.col_g[2])
@@ -131,10 +156,10 @@ def aov_kernel(
         depth[pix] = depth[pix] + wp.dot(x - cam_pos, cam_fwd)
         normal[pix] = normal[pix] + n
         position[pix] = position[pix] + x
-        o = x + n * RAY_EPS
+        o = x + ng * RAY_EPS
         if h.kind == 2:
             o = x
-        ad = onb_cosine(n, wp.randf(rng), wp.randf(rng))
+        ad = onb_cosine(ng, wp.randf(rng), wp.randf(rng))
         ha = trace(mesh, gbvh, o, ad, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, ao_dist, 0)
         if ha.kind == 0:
             ao[pix] = ao[pix] + 1.0
@@ -254,7 +279,7 @@ def _raster(cam: Camera, p: np.ndarray, width: int, height: int) -> np.ndarray:
 
 
 def _object_names(scene: Scene) -> list[str]:
-    names = [m.name for m in scene.meshes]
+    names = [m.name for m in scene.meshes] + [f.name for f in scene.fields]
     if scene.gaussians is not None and len(scene.gaussians):
         names += list(scene.gaussians.object_names)
     return names

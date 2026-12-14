@@ -31,6 +31,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
 from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
+from orrunfx.hair.nodes import BRUSHES
 
 TEST_BODY = Path(__file__).parents[1] / "data" / "insideout" / "TestBody"  # a real InsideOut package
 HAVE_USD = importlib.util.find_spec("pxr") is not None
@@ -581,6 +582,8 @@ def a_window(r, w):
             if kind == "draw":
                 w.set_draw_cut(shape=r.choice(w.DRAW_SHAPES), mode=r.choice(w.DRAW_MODES),
                                depth=r.uniform(0.005, 0.1), grid=r.choice([0.0, 0.01]))
+            elif kind in ("bevel", "edgebevel") and r.random() < 0.5:  # the profile: picked, or C switches it
+                w.set_bevel_mode(r.choice([*w.BEVEL_MODES, None]))
             else:
                 w.set_field_tool(kind)
             live = w.viewport.overlay_field
@@ -640,7 +643,15 @@ def a_window(r, w):
     elif op == "groom":  # the Groom tool: a stroke on whatever is shown (no groom -> a notice)
         w.set_tool("groom")
         pts = [[r.uniform(-0.2, 0.2), r.uniform(-0.2, 0.2), r.uniform(0.7, 1.1)] for _ in range(r.randint(2, 5))]
-        w._on_groom(pts, invert=r.random() < 0.3)
+        if r.random() < 0.4:  # the Groom verb, then a brush picked on the shelf's Groom tab
+            if getattr(w, "stage", None) is not None:
+                w._stage_verb("Groom")
+            else:
+                w.set_workspace("Groom")
+            w.set_groom_brush(r.choice(BRUSHES))
+        w._on_groom(pts, invert=r.random() < 0.3, smooth=r.random() < 0.3)  # Shift: smooth
+        if r.random() < 0.3:
+            w.escape()  # Esc with no stroke puts the brush down
         if r.random() < 0.5:  # F / Shift+F brush adjust, kept or cancelled
             w.viewport.start_groom_adjust(r.choice(["radius", "strength"]))
             w.viewport._end_groom_adjust(keep=r.random() < 0.5)
@@ -1123,13 +1134,71 @@ def a_assets(r, w):
         w.node_view.add_menu().deleteLater()
 
 
+# menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
+MENU_ACTIONS = (
+    "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
+    "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
+    "act_props", "act_handles", "act_handle_next", "act_handle_prev", "act_live_fields",
+)
+
+
+def a_node_look(r, w):
+    """Node look (N1): zoom through far, mid and near, scrub a key setting on a near node, hold I for the info
+    card, press P for the preview, and lock the drawer level, as someone reading a network would."""
+    v = w.node_view
+    items = list(v.items_by_id.values())
+    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview", "lock"])
+    if op == "zoom":
+        v.resetTransform()
+        k = r.choice([0.5, 0.7, 1.0, 1.4, 2.0])
+        v.scale(k, k)
+        v._update_lod()
+    elif not items:
+        return
+    elif op in ("scrub", "type"):
+        v.resetTransform()
+        v.scale(1.5, 1.5)
+        v._update_lod()
+        it = r.choice(items)
+        it.setSelected(True)  # a selected near node shows its settings
+        v._fit_near()
+        if not it.lay.params:
+            return
+        name, _label, _row, fr = r.choice(it.lay.params)
+        v.centerOn(it.mapToScene(fr.center()))
+        at = v.mapFromScene(it.mapToScene(fr.center()))
+        if op == "scrub":
+            QTest.mousePress(v.viewport(), Qt.LeftButton, pos=at)
+            QTest.mouseMove(v.viewport(), at + QPoint(r.randint(-120, 120), 0))
+            QTest.mouseRelease(v.viewport(), Qt.LeftButton, pos=at + QPoint(r.randint(-120, 120), 0))
+        else:
+            QTest.mouseClick(v.viewport(), Qt.LeftButton, pos=at)
+            if v._typing is not None:
+                v._typing.setText(r.choice(["2", "-1e9", "abc", "0.5", ""]))
+                v._end_typing(commit=r.random() < 0.8)
+    elif op == "info":
+        it = r.choice(items)
+        v.show_info(it.node["id"])
+        v.viewport().repaint()
+        v.show_info(None)
+    elif op == "preview":
+        v.toggle_preview(r.choice(items).node["id"])
+    else:
+        v.set_lod_lock(r.choice(["far", None, None]))
+
+
+def a_menu_action(r, w):
+    getattr(w, r.choice(MENU_ACTIONS)).trigger()
+
+
 ACTIONS = [
     (a_click_viewport, 6), (a_drag_viewport, 5), (a_wheel, 2), (a_key, 10), (a_undo_burst, 5), (a_select, 6),
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3),
 ]  # fmt: skip
 
 

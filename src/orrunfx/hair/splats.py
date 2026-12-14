@@ -59,11 +59,13 @@ class HairSplats:
     def save_npz(self, path: str | Path) -> Path:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(p, format=np.array(FORMAT), columns=np.array(HAIR_COLUMNS), positions=self.positions,
-                            rotations=self.rotations, scales=self.scales, opacities=self.opacities,
-                            albedos=self.albedos, hair=self.hair, fibre=self.fibre, segment=self.segment,
-                            ids=self.ids, kinds=np.array(self.kinds, dtype=str))
-        return p
+        from ..scene.scene import atomic_savez
+
+        return atomic_savez(p, {"format": np.array(FORMAT), "columns": np.array(HAIR_COLUMNS),
+                                "positions": self.positions, "rotations": self.rotations, "scales": self.scales,
+                                "opacities": self.opacities, "albedos": self.albedos, "hair": self.hair,
+                                "fibre": self.fibre, "segment": self.segment, "ids": self.ids,
+                                "kinds": np.array(self.kinds, dtype=str)}, compressed=True)
 
     @classmethod
     def load_npz(cls, path: str | Path) -> HairSplats:
@@ -244,7 +246,9 @@ def write_hair_splats(path: str | Path, frames: list[tuple[float, Strands]], nam
             layer.ImportFromString(text)
             layer.Export(str(p))
         else:
-            p.write_text(text, encoding="utf-8")
+            from ..scene.scene import atomic_write_text
+
+            atomic_write_text(p, text)
     else:
         raise ValueError(f"path must end in .npz, .usda or .usdc, got {p.name!r}")
     return {"path": str(p), "gaussians": len(g0), "fibres": len(first), "hair_gaussians": int(np.sum(~np.isnan(g0.hair[:, 0]))),

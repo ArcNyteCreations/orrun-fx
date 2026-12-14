@@ -76,7 +76,7 @@ def test_tab_add_does_not_slide_the_other_nodes(app):
     e, v = _graph_view(app)
     before = v.mapFromScene(v.items_by_id["box1"].pos())
     e.create_node("transform", "transform2", {})
-    e.set_node_layout({"transform2": [560.0, 0.0]})
+    e.set_node_layout({"transform2": [280.0, 0.0]})  # graph units: the editor spreads them (node_look.SPREAD)
     v.set_graph(e.describe_graph())
     app.processEvents()
     assert v.mapFromScene(v.items_by_id["box1"].pos()) == before

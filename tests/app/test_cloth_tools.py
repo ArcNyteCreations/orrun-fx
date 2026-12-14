@@ -15,6 +15,7 @@ from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import cloth_view as CV  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.cloth import tools as CT  # noqa: E402
@@ -27,11 +28,7 @@ def app():
 
 
 def settle(app, w, timeout=60):
-    end = time.time() + timeout
-    while w.pending:
-        assert time.time() < end, "the window never went idle"
-        app.processEvents()
-        time.sleep(0.005)
+    wait_until(lambda: not w.pending, timeout, pump=app.processEvents, step=0.005, what="the window never went idle")
     app.processEvents()
 
 
@@ -48,11 +45,7 @@ def window(app):
     w.cancel_cook()
     w.send("describe_pattern", garment="tunic")  # a command brings the unsimulated cloth into the view
     settle(app, w)
-    end = time.time() + 30
-    while not w.viewport.cloth():
-        assert time.time() < end, "the cloth never showed in the 3D view"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(w.viewport.cloth, 30, pump=app.processEvents, what="the cloth never showed in the 3D view")
     w.viewport.set_view("front")
     w.viewport.frame_all()
     app.processEvents()
@@ -336,4 +329,13 @@ def test_pattern_bar_never_cuts_its_fields():
     bar.resize(bar.needed() - 20, 60)
     bar.reflow()
     assert bar.two_rows and bar.rows[1].count() == len(bar.actions) + 1  # the buttons and a stretch
+    assert bar.split == 0
+    bar.resize(300, 90)  # narrower than the fields at their smallest: the last ones wrap, none is cut
+    bar.reflow()
+    assert bar.split > 0 and bar.field_rows[1].count() == bar.split + 1
+    first = bar.fields[: len(bar.fields) - bar.split]
+    assert sum(f.minimumSizeHint().width() for f in first) + 4 * (len(first) - 1) + 16 <= 300 or len(first) == 1
+    bar.resize(bar.needed() + 20, 60)
+    bar.reflow()
+    assert bar.split == 0 and not bar.two_rows
     w.close()

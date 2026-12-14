@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import math
 import time
+from typing import TYPE_CHECKING, Any, cast
 
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
+from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
@@ -146,6 +147,11 @@ class ViewportControls:
     snapshot: Any
     update: Any
 
+    if TYPE_CHECKING:  # set by the window or the widget class this mixes into
+        scene: Any
+        snapshot: Any
+        camera: Any
+
     def _init_controls(self) -> None:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
@@ -179,6 +185,7 @@ class ViewportControls:
         self.cloth_mark: np.ndarray | None = None  # a two-click tool's first point, until the second click
         self.groom_stroke: list | None = None  # the stroke being drawn
         self.groom_invert = False  # Ctrl held while stroking: shorten, thin, unclump
+        self.groom_smooth = False  # Shift held while stroking: the stroke smooths, whatever the brush
         # the brush the Groom tool draws with: groom_brush() -> (radius m, strength); on_groom_brush(radius,
         # strength) when F / Shift+F change it
         self.groom_brush = lambda: (0.03, 1.0)
@@ -708,7 +715,8 @@ class ViewportControls:
             pts, self.groom_stroke = self.groom_stroke, None
             self.update()
             if len(pts) >= 2 and self.on_groom:
-                self.on_groom([[float(v) for v in q] for q in pts], self.groom_invert)
+                smooth = {"smooth": True} if self.groom_smooth else {}  # Shift: a smooth stroke
+                self.on_groom([[float(v) for v in q] for q in pts], self.groom_invert, **smooth)
             return
         if self._handle_drag is not None:
             if e.button() != Qt.LeftButton:
@@ -763,6 +771,7 @@ class ViewportControls:
             return
         if self.groom_stroke is not None:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
+            self.groom_smooth |= bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             o, d = self._ray(e.position())
             hit = self.skin_hit(o, d)
             if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
@@ -871,6 +880,7 @@ class ViewportControls:
             if hit is not None:
                 self.groom_stroke = [hit]
                 self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
+                self.groom_smooth = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             return
         if self.tool == "cloth":  # a 3D cloth tool (cloth.tools): the window does the job at the hit
             hit = self.cloth_pick(o, d)
@@ -1258,7 +1268,7 @@ class ViewportControls:
         if pts is None:
             return None
         x0, w, _ = self.views()[0]
-        return screen_rect(self.camera, pts, w, max(1, self.height()), x0)
+        return screen_rect(self.camera, pts, w, max(1, cast(QWidget, self).height()), x0)
 
     def frame_object(self, name: str) -> bool:
         """Frame one object (the edit box's Frame); False when it has no shape in this frame."""
@@ -1267,7 +1277,7 @@ class ViewportControls:
             return False
         if self.camera.frame(pts.min(0), pts.max(0)):
             self._framed()
-        self.update()
+        cast(QWidget, self).update()
         return True
 
     def _hover_at(self, pos) -> None:
@@ -1294,7 +1304,7 @@ class ViewportControls:
         if t is None:
             from PySide6.QtCore import QTimer
 
-            t = self._hover_timer = QTimer(self)
+            t = self._hover_timer = QTimer(cast(QObject, self))
             t.setSingleShot(True)
             t.timeout.connect(lambda: self._hover_at(self._hover_pos))
         if not t.isActive():
@@ -1307,7 +1317,7 @@ class ViewportControls:
         if self._hover_name is not None and self.on_hover is not None:
             self._hover_name = None
             self.on_hover(None)
-        super().leaveEvent(e)
+        cast(Any, super()).leaveEvent(e)  # the Qt widget class this mixes into
 
     def painted(self) -> None:
         if self.on_painted is not None:
@@ -1745,7 +1755,7 @@ class Viewport(ViewportControls, QWidget):
             elif selected:  # white over a dark keyline (Stage); Classic's keyline is clear (its orange alone)
                 p.setPen(QPen(sel_colour("sel.keyline"), 4.0))
                 p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
-                p.setBrush(Qt.NoBrush)
+                p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(sel_colour("sel.line"), 2.0))
             else:
                 p.setPen(QPen(QColor(0, 0, 0, 90), 1.0))

@@ -2,7 +2,6 @@
 """Characters in the viewport: posed mesh and surfels from the snapshot, and the Compare split."""
 
 import os
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +14,7 @@ from PySide6.QtCore import QPointF  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import character_view as CV  # noqa: E402
 from orrunfx.app.character_panel import CharacterPanel  # noqa: E402
 from orrunfx.app.theme import TOKENS  # noqa: E402
@@ -32,11 +32,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 def tetra():

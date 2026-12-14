@@ -3,7 +3,6 @@
 Import from the playhead) and the Pose tool's controls and live flesh following the keys' root track."""
 
 import os
-import time
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +14,7 @@ pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QSpinBox
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow
 from orrunfx.core.commands import Engine
 
@@ -35,11 +35,7 @@ def package(tmp_path_factory):
 
 
 def wait(app, cond, timeout=120):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

@@ -152,6 +152,35 @@ def test_zip_that_climbs_out_is_refused(server, home):
     assert not (home.parent / "evil.txt").exists()
 
 
+def _latest(c):
+    """The zozo entry following the newest release (the shipped list pins a tag and its hashes)."""
+    from dataclasses import replace
+
+    return replace(c, tag="latest", asset_sha256=None)
+
+
+def test_release_files_without_a_hash_are_refused_and_pins_win():
+    """SEC-5 (review 2026-12-13): a release asset with no sha256 used to download unchecked."""
+    c = manifest.load().get("zozo")
+    name, pin = next(iter(c.asset_sha256.items()))
+    assert store.release_sha256(c, name, {"digest": ""}) == pin
+    with pytest.raises(fetch.DownloadError, match="not the one components.toml pins"):
+        store.release_sha256(c, name, {"digest": "sha256:" + "0" * 64})
+    with pytest.raises(fetch.DownloadError, match="pins no sha256"):
+        store.release_sha256(c, "other.zip", {"digest": "sha256:" + "0" * 64})
+    with pytest.raises(fetch.DownloadError, match="none pinned, none published"):
+        store.release_sha256(_latest(c), name, {})
+    assert store.release_sha256(_latest(c), name, {"digest": "sha256:" + "a" * 64}) == "a" * 64
+
+
+def test_a_pinned_tag_needs_its_hashes():
+    import re
+
+    text = re.sub(r"^asset_sha256 = .*$", "", manifest.manifest_text(), count=1, flags=re.M)
+    with pytest.raises(manifest.ManifestError, match="needs asset_sha256"):
+        manifest.parse(text)
+
+
 def test_github_release_picks_the_asset_and_trusts_its_digest(server, home, monkeypatch):
     data = make_zip({"zozo-win/frontend/__init__.py": b"", "zozo-win/target/x": b"bin"})
     name, sha, size = server.add("zozo-win64.zip", data)
@@ -163,7 +192,7 @@ def test_github_release_picks_the_asset_and_trusts_its_digest(server, home, monk
             {"name": "zozo-linux-x86_64.tar.gz", "size": 1, "browser_download_url": "x"}]},
     ]
     monkeypatch.setattr(store, "_github_json", lambda url: releases)
-    c = manifest.load().get("zozo")
+    c = _latest(manifest.load().get("zozo"))
     monkeypatch.setattr(store, "_picker", lambda spec: lambda names: "zozo-win64.zip")
     st = store.install(c)
     assert st.version == "2026-12-11"
@@ -197,8 +226,19 @@ def test_zozo_self_contained_marker_is_dropped(server, home, monkeypatch):
     monkeypatch.setattr(store, "_github_json", lambda url: [{"tag_name": "t", "draft": False, "assets": [
         {"name": name, "size": size, "digest": f"sha256:{sha}", "browser_download_url": f"{server.url}/{name}"}]}])
     monkeypatch.setattr(store, "_picker", lambda spec: lambda names: name)
-    c = manifest.load().get("zozo")
+    c = _latest(manifest.load().get("zozo"))
     st = store.install(c)
     root = Path(st.dest) / "zozo-win"
     assert (root / "frontend" / "__init__.py").exists() and not (root / ".ppf-selfcontained").exists()
     assert store.status(c).installed  # the marker's file list no longer names the dropped file
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_settings_are_written_whole_and_private(home):
+    """PRI-8/9 (review 2026-12-13): settings.json holds the Hugging Face token; a torn write lost it, and it was
+    readable by every user on the machine."""
+    store.write_settings({"hf_token": "hf_test_not_a_real_token"})
+    p = store.settings_path()
+    assert p.stat().st_mode & 0o077 == 0
+    assert store.read_settings()["hf_token"] == "hf_test_not_a_real_token"
+    assert not [x for x in p.parent.iterdir() if x.name.endswith(".tmp")]

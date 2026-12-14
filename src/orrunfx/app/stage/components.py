@@ -152,7 +152,8 @@ class StageButton(QToolButton):
             w += TOKENS["latch.mark.size"]
         if self.hint:
             w += fm.horizontalAdvance(self.hint) + TOKENS["space.2"]
-        side = max(TOKENS["size.row"], MIN_TARGET)  # every click target is at least 32 px (bible "Targets")
+        side = max(int(TOKENS["size.row"]), MIN_TARGET)  # every click target is at least 32 px (bible "Targets")
+        w = int(w)
         if self.vertical:
             return QSize(side, max(w, side))
         return QSize(max(w, side), side)
@@ -416,7 +417,7 @@ class GlassL(GlassFrame):
         self.leg = QWidget(self)
         self.leg.setObjectName("glassLeg")
         for w in (self.arm, self.leg):
-            w.setAttribute(Qt.WA_TranslucentBackground, True)
+            w.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.arm_h = 48  # the arm's thickness and the leg's width (StageChrome sets both)
         self.leg_w = 46
         self.points: list[QPointF] = []
@@ -427,7 +428,7 @@ class GlassL(GlassFrame):
             return
         self.arm_h, self.leg_w = arm_h, leg_w
         self.resize(w, h)
-        cut = float(TOKENS["chamfer.l"])
+        cut = _px("chamfer.l")
         self.points = l_points(w, h, self.corner, arm_h, leg_w, cut)
         poly = QPolygon([QPoint(round(q.x()), round(q.y())) for q in l_points(w + 1, h + 1, self.corner, arm_h,
                                                                             leg_w, cut)])
@@ -450,7 +451,7 @@ class GlassL(GlassFrame):
             return
         p = QPainter(self)
         behind = self.backdrop.region(self) if self.backdrop is not None else None
-        paint_glass(p, QRectF(self.rect()), self.tier, self.focused, TOKENS["chamfer.l"], False, behind,
+        paint_glass(p, QRectF(self.rect()), self.tier, self.focused, _px("chamfer.l"), False, behind,
                     self.adapt, shape=self.points, band=float(TOKENS["rim.width.small"]))
         p.end()
 
@@ -462,7 +463,7 @@ class SideLabel(QWidget):
         super().__init__(parent)
         self._text = text
         self.setFont(ui_font("size.xs"))
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
     def text(self) -> str:
         return self._text
@@ -478,12 +479,12 @@ class SideLabel(QWidget):
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.TextAntialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         p.translate(0, self.height())
         p.rotate(-90)
         p.setFont(self.font())
         p.setPen(_c("text.faint"))
-        p.drawText(QRectF(0, 0, self.height(), self.width()), Qt.AlignCenter, self._text)
+        p.drawText(QRectF(0, 0, self.height(), self.width()), Qt.AlignmentFlag.AlignCenter, self._text)
         p.end()
 
 
@@ -497,9 +498,9 @@ class MiniRuler(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("stageRuler")
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setFocusPolicy(Qt.TabFocus)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName("Frame ruler")
         self.setToolTip("Drag to scrub; arrow keys step a frame (Shift: ten)")
         self.frame, self.end, self.cached = 0, 0, None
@@ -522,14 +523,14 @@ class MiniRuler(QWidget):
         return round(min(max((x - 6) / max(1, self.width() - 12), 0.0), 1.0) * span)
 
     def mousePressEvent(self, e) -> None:
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.MouseButton.LeftButton:
             self.scrubbed.emit(self._frame_at(e.position().x()))
             e.accept()
             return
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e) -> None:
-        if e.buttons() & Qt.LeftButton:
+        if e.buttons() & Qt.MouseButton.LeftButton:
             self.scrubbed.emit(self._frame_at(e.position().x()))
             e.accept()
             return
@@ -538,15 +539,15 @@ class MiniRuler(QWidget):
     def event(self, e) -> bool:
         from PySide6.QtCore import QEvent
 
-        if e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_Left, Qt.Key_Right):
+        if e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             e.accept()  # focused, the arrows step this ruler, not the window's frame keys
             return True
         return super().event(e)
 
     def keyPressEvent(self, e) -> None:
-        step = 10 if e.modifiers() & Qt.ShiftModifier else 1
-        if e.key() in (Qt.Key_Left, Qt.Key_Right):
-            f = self.frame + (step if e.key() == Qt.Key_Right else -step)
+        step = 10 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+        if e.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            f = self.frame + (step if e.key() == Qt.Key.Key_Right else -step)
             self.scrubbed.emit(max(0, min(self.end, f)))
             e.accept()
             return
@@ -554,7 +555,7 @@ class MiniRuler(QWidget):
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, False)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         h = self.height()
         base = h - 8
         n = max(1, (self.width() - 12) // 6)
@@ -568,10 +569,10 @@ class MiniRuler(QWidget):
         x = round(self._x(self.frame))
         p.fillRect(x, 4, 2, base - 3, _c("signal"))  # the playhead
         p.setBrush(_c("signal"))
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.drawPolygon(QPolygon([QPoint(x - 4, 3), QPoint(x + 5, 3), QPoint(x + 1, 8)]))
         if self.hasFocus():  # focus: amber inside white, like every control
-            p.setBrush(Qt.NoBrush)
+            p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c("focus.outline"), 2))
             p.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
             p.setPen(QPen(_c("focus.ring"), 2))
