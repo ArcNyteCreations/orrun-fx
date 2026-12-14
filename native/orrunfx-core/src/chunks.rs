@@ -62,7 +62,7 @@ pub fn chunk_bounds<'py>(
                 let rows = &p[c * chunk * 3..(((c + 1) * chunk).min(n)) * 3];
                 let mut lo = [rows[0], rows[1], rows[2]];
                 let mut hi = lo;
-                for r in rows.chunks_exact(3).skip(1) {
+                for r in rows.as_chunks::<3>().0.iter().skip(1) {
                     for d in 0..3 {
                         lo[d] = np_min(lo[d], r[d]);
                         hi[d] = np_max(hi[d], r[d]);
@@ -197,7 +197,7 @@ pub fn lod_cluster<'py>(
                 let a = a as usize;
                 let b = f.get(i + 1).map(|&x| x as usize).unwrap_or(n);
                 let mut s = [0f64; 3];
-                for row in p[a * 3..b * 3].chunks_exact(3) {
+                for row in p[a * 3..b * 3].as_chunks::<3>().0 {
                     for d in 0..3 {
                         s[d] += row[d] as f64;
                     }
@@ -209,7 +209,7 @@ pub fn lod_cluster<'py>(
                     (s[2] / cnt) as f32,
                 ];
                 let mut far = f64::NEG_INFINITY;
-                for (j, row) in p[a * 3..b * 3].chunks_exact(3).enumerate() {
+                for (j, row) in p[a * 3..b * 3].as_chunks::<3>().0.iter().enumerate() {
                     let dx = row[0] as f64 - c[0] as f64;
                     let dy = row[1] as f64 - c[1] as f64;
                     let dz = row[2] as f64 - c[2] as f64;

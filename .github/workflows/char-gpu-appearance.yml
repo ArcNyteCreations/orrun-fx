@@ -51,8 +51,8 @@ jobs:
       label: ${{ steps.pick.outputs.label }}
       pod_id: ${{ steps.pod.outputs.pod_id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
       - id: pick
@@ -115,7 +115,7 @@ jobs:
         shell: bash
         working-directory: packages/splatchar
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: nvidia-smi
       - name: Install
         run: |
@@ -136,17 +136,21 @@ jobs:
         run: '"$VPY" -m splatchar.cloud.gpu_state --label before'
       - name: Full body, posed by the flesh solver (relight check and posed fit)
         if: inputs.task == 'full-body'
+        env:
+          STEPS: ${{ inputs.steps || '3000' }}  # an input as env, never pasted into the script (SEC-19)
         run: |
           set -o pipefail
-          "$VPY" scripts/appearance_full_body.py --out appearance-out --device cuda:0 --steps "${{ inputs.steps || '3000' }}" | tee appearance-summary.json
+          "$VPY" scripts/appearance_full_body.py --out appearance-out --device cuda:0 --steps "$STEPS" | tee appearance-summary.json
       - name: GPU tests (gsplat parity and fit)
         if: inputs.task != 'full-body'
         run: '"$VPY" -m pytest -q tests/gpu/test_gsplat_appearance.py -rs'
       - name: Benchmark
         if: inputs.task != 'full-body'
+        env:
+          STEPS: ${{ inputs.steps || '4000' }}
         run: |
           set -o pipefail
-          "$VPY" scripts/appearance_gpu_bench.py --out appearance-out --steps "${{ inputs.steps || '4000' }}" | tee appearance-summary.json
+          "$VPY" scripts/appearance_gpu_bench.py --out appearance-out --steps "$STEPS" | tee appearance-summary.json
       - name: Results as annotations
         if: always()
         run: |
@@ -171,7 +175,7 @@ jobs:
         if: always()
         run: '"$VPY" -m splatchar.cloud.gpu_state --label after'
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: appearance-results
           path: |
@@ -185,8 +189,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
       - env:

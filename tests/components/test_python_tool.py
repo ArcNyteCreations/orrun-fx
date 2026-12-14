@@ -4,7 +4,6 @@ fetched into the cache layout, manual files, environment variables. uv and the H
 
 import hashlib
 import json
-import os
 import stat
 import sys
 import threading

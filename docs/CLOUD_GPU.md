@@ -34,6 +34,15 @@ A GPU test run takes about 10 minutes on a 4090, so roughly $0.15 per run.
 `GH_RUNNER_PAT` is needed for both paths (it checks whether the local runner is
 free). Without `RUNPOD_API_KEY` there is no cloud fallback.
 
+## Pod job guard
+
+A pod's runner label is `runpod-<run id>-<attempt>`, and run ids are public, so a fork's workflow could ask for
+the label. Before any step of a job, the pod's job-started hook (`RUNNER_BOOTSTRAP` in `orrunfx/cloud/runpod.py`)
+fails every job that is not from the run that started the pod. A pod started by hand therefore needs a label of
+that form, with the id of the run that will use it. A refused job still uses up the pod (its runner is
+ephemeral), so the run's own job then waits until its `timeout-minutes`: a stranger can waste one pod start,
+but never run code on it.
+
 ## Prebuilt pod image (fast boot)
 
 A plain CUDA pod spends ~14 paid minutes before a job starts (about 8 to boot, install system
