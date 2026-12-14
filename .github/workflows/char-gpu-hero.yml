@@ -46,8 +46,8 @@ jobs:
       label: ${{ steps.pick.outputs.label }}
       pod_id: ${{ steps.pod.outputs.pod_id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
       - id: pick
@@ -112,7 +112,7 @@ jobs:
         shell: bash
         working-directory: packages/splatchar
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           ref: ${{ github.head_ref || github.ref_name }}
       - name: GPU state before (other processes, clocks, temperature)
@@ -149,9 +149,11 @@ jobs:
             echo "::warning::bpy did not install: no Cycles reference this run"
           fi
       - name: Hero test
+        env:
+          SPLATS: ${{ inputs.splats || '600000' }}  # an input as env, never pasted into the script (SEC-19)
         run: |
           set -o pipefail
-          "$VPY" scripts/hero_e2e.py --out hero-out --device cuda:0 --splats "${{ inputs.splats || '600000' }}" | tee hero-summary.json
+          "$VPY" scripts/hero_e2e.py --out hero-out --device cuda:0 --splats "$SPLATS" | tee hero-summary.json
       - name: GPU state after
         if: always()
         run: nvidia-smi
@@ -194,7 +196,7 @@ jobs:
           git commit -m "Hero test renders and report (gpu-hero run ${{ github.run_id }})" || exit 0
           git push origin "HEAD:$HEAD_REF"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: hero-results
           path: |
@@ -208,8 +210,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
       - env:

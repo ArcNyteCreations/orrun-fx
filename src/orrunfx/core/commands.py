@@ -54,7 +54,6 @@ from ..scene.scene import (
     GasSource,
     Settings,
     Strap,
-    Tank,
     MeshCollider,
     MetalSheet,
     Snap,
@@ -1114,7 +1113,6 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
         from ..fields.hardware import to_hardware
         from ..fields.model import FieldError, FieldModel
-        from ..scene.scene import Hardware
 
         graph = self.scene.graph or {"nodes": {}}
         if not node:

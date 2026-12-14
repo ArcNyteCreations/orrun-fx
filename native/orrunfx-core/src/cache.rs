@@ -29,7 +29,7 @@ const KIND_ARRAY: u8 = 1;
 const KIND_COMMIT: u8 = 2;
 const KIND_META: u8 = 3;
 const FIXED: usize = 4 + 4 + 4 + 8; // magic, kind + pad, header_len, payload_len
-const MAX_HEADER: u32 = 1 << 20;
+pub(crate) const MAX_HEADER: u32 = 1 << 20;
 
 fn io_err(e: std::io::Error, path: &std::path::Path) -> PyErr {
     PyIOError::new_err(format!("{}: {e}", path.display()))
@@ -45,7 +45,7 @@ fn record_bytes_prefix(kind: u8, header: &[u8], payload_len: u64) -> Vec<u8> {
     b
 }
 
-fn write_record(
+pub(crate) fn write_record(
     w: &mut impl Write,
     kind: u8,
     header: &[u8],
@@ -101,7 +101,7 @@ fn unshuffle(src: &[u8], k: usize, dst: &mut [u8]) {
 }
 
 /// One record found by a scan: its kind, parsed header, and where its payload sits in the file.
-struct Found {
+pub(crate) struct Found {
     kind: u8,
     header: Value,
     payload_at: u64,
@@ -111,7 +111,8 @@ struct Found {
 
 /// Read records from the start until the file ends or a record is damaged. Returns the records and the
 /// end offset of the last commit record (everything after it belongs to an unfinished frame).
-fn scan(file: &mut File) -> std::io::Result<(Vec<Found>, u64)> {
+/// Generic over the reader so the fuzz target (fuzz/, `crate::fuzzing`) can feed it bytes from memory.
+pub(crate) fn scan<F: Read + Seek>(file: &mut F) -> std::io::Result<(Vec<Found>, u64)> {
     let len = file.seek(SeekFrom::End(0))?;
     file.seek(SeekFrom::Start(0))?;
     let mut r = std::io::BufReader::with_capacity(1 << 20, file);
@@ -130,7 +131,11 @@ fn scan(file: &mut File) -> std::io::Result<(Vec<Found>, u64)> {
         let kind = fixed[4];
         let hlen = u32::from_le_bytes(fixed[8..12].try_into().unwrap());
         let plen = u64::from_le_bytes(fixed[12..20].try_into().unwrap());
-        let end = at + FIXED as u64 + hlen as u64 + plen + 4;
+        // saturating: a hostile payload length near u64::MAX must fail the `end > len` check below, not
+        // overflow (a panic in debug builds, a wrapped and passing check in release)
+        let end = (at + FIXED as u64 + hlen as u64)
+            .saturating_add(plen)
+            .saturating_add(4);
         if !(KIND_ARRAY..=KIND_META).contains(&kind) || hlen > MAX_HEADER || end > len {
             break;
         }

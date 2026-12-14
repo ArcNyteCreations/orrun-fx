@@ -92,7 +92,6 @@ def test_memory_guard_readings_and_limits():
 
 def test_cancel_stops_the_bake_and_baking_again_carries_on(tmp_path, monkeypatch, reference):
     import threading
-    import time
 
     from orrunfx.core import progress
 

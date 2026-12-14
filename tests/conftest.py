@@ -56,7 +56,11 @@ def pytest_configure(config):
 
 # Quarantine: CI passes the ids of tests with an open `flaky` issue (orrunfx.cloud.ci_doctor). They are skipped
 # on pull requests so a flaky test cannot block unrelated work, and still run nightly until the issue is closed.
-_QUARANTINE = {t.strip() for t in os.environ.get("ORRUNFX_QUARANTINE", "").splitlines() if t.strip()}
+# The tests that guard CI itself are never skipped, whoever filed the issue (review 2026-12-13, SEC-1; the same
+# list as orrunfx.cloud.ci_doctor.NEVER_QUARANTINE).
+_NEVER_QUARANTINE = ("tests/cloud/", "tests/components/")
+_QUARANTINE = {t.strip() for t in os.environ.get("ORRUNFX_QUARANTINE", "").splitlines()
+               if t.strip() and not t.strip().startswith(_NEVER_QUARANTINE)}
 
 # Flaky tests: CI reruns a failed test once (pytest-rerunfailures, --reruns 1). One that fails and then passes
 # is reported as a GitHub warning titled "flaky test"; the CI doctor turns it into an issue (= quarantine).

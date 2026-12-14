@@ -29,7 +29,7 @@ cost or risk, P3 = polish.
 |---|---|---|---|---|---|
 | B1 | P1 | The CI doctor files a `flaky` issue (so it skips the test on every PR) from any PR run's annotations, fork PRs included, so a PR can switch off any test, security tests among them. Fix: only use annotations from main or same-repo runs, and only when pytest's own rerun marker is present. | SEC-1 | cloud/ci_doctor.py:438 | yes (code) |
 | B2 | P1 | Pod runners have no job guard, and their label `runpod-<run_id>-<attempt>` can be guessed from the public run id. Fix: add a job-started hook in the pod bootstrap (same decision table as the PC guard) and put a random nonce in the label. | SEC-2 | cloud/runpod.py:70, gpu-tests.yml:149 | yes (code) |
-| B3 | P1 | `GH_RUNNER_PAT` (admin), `RUNPOD_API_KEY` and `ANTHROPIC_API_KEY` reach steps that run the PR's own Python, on same-repo PRs only. Fix: run the secret-holding steps from main's code; long term, move them to a GitHub Environment. The Environment part needs the owner (settings). | SEC-3 | gpu-tests.yml:79, tests.yml:98 | yes (code) |
+| B3 | closed | `GH_RUNNER_PAT` (admin), `RUNPOD_API_KEY` and `ANTHROPIC_API_KEY` reach steps that run the PR's own Python, on same-repo PRs only. Fix: run the secret-holding steps from main's code; long term, move them to a GitHub Environment. The Environment part needs the owner (settings). | SEC-3 | gpu-tests.yml:79, tests.yml:98 | yes (code) |
 | B4 | P2 | Workflow hygiene: char-ci.yml has no `permissions:` block, write tokens are persisted in checkouts, and dispatch inputs are expanded inside `run:`. | SEC-15/16/19 | workflows | partly |
 | B5 | P2 | The CI doctor's "usual time" counts PR runs, so fast PRs can make it cancel healthy runs. | SEC-25 | ci_doctor.py:388 | no |
 | B6 | P1 | `np.load(allow_pickle=True)` on the modal-audio cache runs code from a crafted file. | SEC-6 | audio/modal/model.py:72 | yes (code) |
@@ -73,10 +73,13 @@ cost or risk, P3 = polish.
 | B44 | P3 | USDA export is built point by point in Python, with the whole file in RAM. O(n²) hull pairs in rigid_newton. | ARCH-5/17 | core/cache.py:244 | no |
 | B45 | P3 | Judge harness: drive.sh didn't export its env (`\` before `AG=`), so the Warp cache wasn't shared. Fixed here and in the project-files copy. | lead | judges-harness/drive.sh:15 | yes |
 
-## Needs the owner (not done by agents)
-- B3 long term: a GitHub Environment `gpu` limited to main for the three secrets, and a narrower `GH_RUNNER_PAT`.
-- B2: the Settings > Actions option "Require approval for all outside collaborators" on fork PR workflows.
-- SEC-9: the PC runners run as the owner's own Windows account; a separate local user is the owner's call.
+## Owner decisions
+**Declined by the owner (2026-12-13), and not to be raised again:** the owner trusts their collaborators and
+won't make these repo-setting changes:
+- B3: putting the runner, RunPod and Anthropic secrets in a GitHub Environment limited to main.
+- Settings > Actions: requiring approval for workflows from outside collaborators. The pod job guard from
+  phase 1 covers the code side.
+- SEC-9: the PC runners keep running as the owner's own Windows account.
 
 ## Opportunities (Sola's gasp picks, not scheduled)
 1. A timeline heat-strip showing per-frame sim cost, collisions and tears, with click-to-jump.
