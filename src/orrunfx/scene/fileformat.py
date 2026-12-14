@@ -83,7 +83,7 @@ def _v4_to_v5(d: dict) -> dict:
 def _v5_to_v6(d: dict) -> dict:
     """Version 6 carries smoke, heat and fuel so they keep their mass (``gas_domains[].advection``
     ``"conservative"``). Older gas domains keep the MacCormack backtrace, so they bake as they were saved."""
-    for g in d.get("gas_domains") or []:
+    for g in _list(d, "gas_domains"):
         if isinstance(g, dict):
             g.setdefault("advection", "maccormack")
     return d
