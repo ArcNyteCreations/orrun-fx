@@ -99,9 +99,36 @@ doc section "Photoreal humans in extreme close-up" places the work:
   ray against the planes in edge cells (exact, linear per plane) and takes the active plane's normal, so edges are
   sharp in hits and normals. U1 measured edge-cell error 0.085 -> 0.009 cell mean on the hard object.
 
-## For FR3 (next thread)
-- U1 golden store: `tests/data/unified/golden-bricks/` on the U1 branch (assembly, refs/00 hard at 48 cells with edge
-  cells, four tile channels, a subtract layer, 2 instances; `expected.npz` with points, distances, normals, reads).
-- Read stream/1 folders with numpy only (no `orrunfx` import); keep `field.from_arrays` as the in-memory form.
+## FR3 done (U1 reader, sharp edges, judge fixes)
+- `orrunrender.field_store`: numpy-only reader of U1 `stream/1` "bricks" folders (version <= 1). Refuses unknown
+  layer ops and codecs, sub-store paths leaving the folder, truncated arrays, unsorted keys, flattening layers on
+  another grid. Golden store vs U1: distance 9e-9 m (object), 2.3e-8 m (layers, assembly); normals 0.026 deg;
+  tile reads within 4e-5 of 255. `flatten()` resolves layers for the GPU (p99 0.11 cell vs the layered read; the
+  dense top grows to take in layer surface past it); `field_instances()` gives the GPU instances.
+- Sharp edges: CPU and GPU read edge cells by their planes (exact piecewise-linear root). Golden object vs the true
+  model: surface p99 0.188 -> 0.043 cell, normal p99 50 -> 8 deg; GPU = CPU (t 0.0025 cell, normals 0.03 deg).
+- Edge specks: `FieldHit.ng` (hit cell's gradient or the active plane) is the geometric normal; rays leave on its
+  side and the shading normal is kept valid against it (`field_normals`, used by RGB, spectral and AOVs).
+- The FR2 close-up "weave" was the shape, not the colour tiles: U1's mesh import used the nearest random surface
+  sample as distance (up to 1/4 cell off), and normal tiles were baked in the mesh vertex-normal frame but read in
+  the field-normal frame (7.8 deg median apart on SciFi Helmet). Fixed in U1's import: exact BVH distance
+  (`materials.exact_mesh_distance`) and a "normal-axis" tile encoding (true normal in the facing's axes; the
+  reader needs no surface normal). Smooth normals now use 8 cube corners 0.5 cell out (U0 smooth p50 0.44 -> 0.28
+  deg). U1 is unmerged (PR 354), so "normal-axis" is a new value in the unshipped v1 format, not a migration.
+- Tile filters across brick borders (`field_tiles.FILTERS`): clamped, bilinear (default), bspline, catmull-rom.
+  PSNR on the hard object, tiles fitted for clamped (as U1 bakes): clamped 34.55, bilinear 35.53 dB. Fitted and
+  read with catmull-rom: 38.11 dB (+2.6 over today's best) -> for the unified track: bake for the read filter and
+  record it in the channel meta (a format addition with a version bump). Hero-prop 16x16 tiles not needed for the
+  weave (it wasn't colour).
+- Cycles comparison (`python -m orrunrender.bench.field_reference STORE PROP.gltf OUT`; same helmet from its glTF,
+  same camera and lamps, 512 px, 256 spp; FLIP mean / on creases; specks per 1000 crease px, field vs Cycles):
+  wide 0.020 / 0.027, 2.3 vs 2.4; mid 0.030 / 0.045, 3.2 vs 3.7; close 0.040 / 0.080, 4.9 vs 1.9 (fails).
+  Noise floor (two Cycles seeds): 0.010-0.014. The close-up misses on a panel groove about one cell wide: normals
+  20 deg off for a pixel either side of its creases (the smooth stencil straddles them; > 3 planes needed).
+- FR2 judges' asks placed: denoiser, firefly clamp, filmic display transform -> FR4.
+
+## For FR4 (next thread)
+- Read stores with `field_store.open_store(...).field_instances(matrix)`; the golden store stays the contract test.
+- Speeds are CPU-only so far (one 512 px, 256 spp field render ~15-20 min on 4 cloud CPUs); measure on the 4090.
 - FR4 caches glue to brick facings: kind 3 in `cache_entry` returns -1 today.
 - Don't retry list (ROADMAP_FULL 2.1) applies to FR4 caches.
