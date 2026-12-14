@@ -873,7 +873,7 @@ class BrickStore:
     def _layer_store(self, distance, bounds) -> BrickStore:
         # dense at the top over the edit's own box, so a point deep inside the edit reads inside
         return BrickStore.from_distance(distance, bounds, self.cell, levels=len(self.levels), band=self.band,
-                                        origin=self.origin, dense_top=True)
+                                        origin=self.origin, dense_top=True, edges=self.edge_angle)
 
     def edit(self, distance, bounds, op: str = "union", blend: str = "hard", radius: float = 0.0,
              opacity: float = 1.0, name: str = "") -> Layer:

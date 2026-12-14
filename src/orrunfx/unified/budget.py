@@ -74,8 +74,10 @@ def edge_error(model, st: B.BrickStore, count: int = 2_000_000, seed: int = 0) -
     got = st.sample_sdf(p)
     cells, planes = L.edge_cell, L.edge_planes
     L.edge_cell, L.edge_planes = np.zeros(0, np.uint32), np.zeros((0, B.EDGE_BYTES), np.uint8)
-    tri = st.sample_sdf(p)
-    L.edge_cell, L.edge_planes = cells, planes
+    try:
+        tri = st.sample_sdf(p)
+    finally:
+        L.edge_cell, L.edge_planes = cells, planes
     g = np.floor((p - st.origin) / st.cell).astype(np.int64)
     loc = g & 7
     cid = L.find(g >> 3) * 512 + loc[:, 2] * 64 + loc[:, 1] * 8 + loc[:, 0]

@@ -440,3 +440,18 @@ def test_golden_store_for_other_readers(tmp_path):
     for k in want.files:
         tol = 1.5 if k.startswith("tile_") else 1e-5
         np.testing.assert_allclose(fresh[k], want[k], atol=tol, err_msg=k)
+
+
+def test_uv_tangents_follow_mirrored_uvs():
+    from orrunfx.unified import colour as C
+    from orrunfx.unified import materials as M
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    tris = np.array([[0, 1, 2], [0, 2, 3]])
+    uv = pts[:, :2].copy()
+    uv[:, 1] = 1 - uv[:, 1]  # v runs along -y: a mirrored island, no glTF normals or tangents
+    part = C.Part(pts, tris, uv, np.zeros((4, 4, 3), np.uint8))
+    n, t, b = M.shading_frames(part, np.array([0]), np.full((1, 3), 1 / 3))
+    np.testing.assert_allclose(n[0], [0, 0, 1], atol=1e-9)
+    np.testing.assert_allclose(t[0], [1, 0, 0], atol=1e-9)
+    np.testing.assert_allclose(b[0], [0, -1, 0], atol=1e-9)  # dP/dv

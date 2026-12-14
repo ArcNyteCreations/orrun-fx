@@ -422,7 +422,12 @@ def _vertex_tangents(part: C.Part) -> np.ndarray:
     for k in range(3):
         np.add.at(T, part.tris[:, k], tu)
         np.add.at(Bv, part.tris[:, k], tv)
-    n = part.normals if part.normals is not None else np.cross(T, Bv)
+    if part.normals is not None:
+        n = part.normals
+    else:  # summed face normals, as shading_frames uses (not cross(T, B), whose sign would follow the UVs)
+        n = np.zeros_like(part.points)
+        for k in range(3):
+            np.add.at(n, part.tris[:, k], np.cross(e1, e2))
     w = np.where((np.cross(n, T) * Bv).sum(1) < 0, -1.0, 1.0)
     return np.concatenate([T, w[:, None]], 1)
 
