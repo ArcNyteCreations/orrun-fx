@@ -38,6 +38,7 @@ def _check(q, faces=None, quads=0.95, valence4=0.90, sharp=0.98, dist=0.002, ang
     assert q["distance_p95"] <= dist, q
     assert q["angles_ok"] >= angles, q
     assert q["flipped"] == 0 and q["degenerate"] == 0, q
+    assert q["open_edges"] == 0, q  # closed, consistently wound
     if faces:
         assert 0.85 * faces <= q["faces"] <= 1.15 * faces, q
 
@@ -206,3 +207,12 @@ def test_field_quad_remesh_node():
     assert g.group("point", "crease").sum() > 50
     e.set_node_param("q", "uvs", False)
     assert "uv" not in e.geometry("q").attribs["vertex"]
+
+
+def test_a_face_walk_that_crosses_itself_is_cut_into_simple_loops():
+    # the walk 0 1 2 3 1 4: vertex 1 twice -> loops 1 2 3 and 4 0 1
+    loops = QM._simple_loops([0, 1, 2, 3, 1, 4])
+    assert sorted(map(sorted, loops)) == [[0, 1, 4], [1, 2, 3]]
+    # a loop and the same loop backwards cancel; a lone edge back and forth goes
+    assert QM._simple_loops([0, 1, 2, 5, 2, 1]) == []
+    assert QM.open_edges([[0, 1, 2], [0, 2, 1]]) == 0 and QM.open_edges([[0, 1, 2]]) == 3

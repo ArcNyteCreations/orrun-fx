@@ -842,9 +842,48 @@ def _face_normal(P, f):
     return _unit(np.cross(P[f] - c, P[np.roll(f, -1)] - c).sum(0))
 
 
+def _simple_loops(f: list) -> list[list]:
+    """A face walk that passes a vertex twice (a twist in the lattice) cut there into simple loops; loops under
+    three vertices, and pairs of loops that cancel (the same cycle both ways), go."""
+    todo, out = [f], []
+    while todo:
+        g = todo.pop()
+        seen: dict = {}
+        cut = None
+        for k, v in enumerate(g):
+            if v in seen:
+                cut = (seen[v], k)
+                break
+            seen[v] = k
+        if cut is None:
+            if len(g) >= 3:
+                out.append(g)
+            continue
+        i, j = cut
+        todo += [g[i:j], g[j:] + g[:i]]
+    # a loop and its reverse cover nothing: drop both
+    key = {}
+    for n, g in enumerate(out):
+        r = g.index(min(g))
+        key[n] = tuple(g[r:] + g[:r])
+    canon = {}
+    for n, k in key.items():
+        canon.setdefault(k, []).append(n)
+    drop = set()
+    for n, k in key.items():
+        rev = list(reversed(k))
+        r = rev.index(min(rev))
+        rk = tuple(rev[r:] + rev[:r])
+        if rk in canon and n not in drop:
+            mate = next((m for m in canon[rk] if m != n and m not in drop), None)
+            if mate is not None:
+                drop |= {n, mate}
+    return [g for n, g in enumerate(out) if n not in drop]
+
+
 def cleanup(P: np.ndarray, faces: list, crease_cos: float = np.cos(np.radians(CREASE_ANGLE))) -> list[list]:
     """Doublets removed, odd faces paired and every face split into quads and triangles."""
-    faces = [list(map(int, f)) for f in faces if len(f) >= 3]
+    faces = [g for f in faces for g in _simple_loops(list(map(int, f)))]
     for _ in range(4):  # doublets: a vertex with two edges sits between the same two faces
         ef = _edge_faces(faces)
         nb: dict = {}
@@ -1452,8 +1491,22 @@ GATE = {
     "angles_ok": 0.95,
     "flipped": 0,
     "degenerate": 0,
+    "open_edges": 0,
     "uv_stretch_ok": 0.95,
 }
+
+
+def open_edges(polys: list) -> int:
+    """Directed edges with no partner running the other way, or used twice: 0 for a closed, consistently wound
+    surface (the gate parts are all closed)."""
+    if not polys:
+        return 0
+    e = np.concatenate([np.stack([np.asarray(f), np.roll(np.asarray(f), -1)], 1) for f in polys]).astype(np.int64)
+    n = int(e.max()) + 1
+    k = e[:, 0] * n + e[:, 1]
+    u, c = np.unique(k, return_counts=True)
+    rev = e[:, 1] * n + e[:, 0]
+    return int((c > 1).sum() + (~np.isin(rev, u)).sum())
 
 
 def quality(
@@ -1552,8 +1605,9 @@ def quality(
         out["sharp_length"] = float(L.sum())
     if qm.uv is not None:
         out.update(uv_stretch(qm))
+    out["open_edges"] = open_edges(qm.polys())
     out["pass"] = {
-        k: (out[k] <= v if k in ("distance_p95", "flipped", "degenerate") else out[k] >= v)
+        k: (out[k] <= v if k in ("distance_p95", "flipped", "degenerate", "open_edges") else out[k] >= v)
         for k, v in GATE.items()
         if k in out
     }
