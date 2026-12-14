@@ -468,6 +468,45 @@ one row of every per-splat array, so shading is unchanged, and no BVH nears Warp
 - **Not yet:** kernels reading the 20-byte compact records directly (today ~184 B of float arrays per splat
   plus the BVH); the glued cache on swapped chunks; the compiled core's `hair/` sub-stream.
 
+## Reading the unified field (U4): what FR0 adds
+
+The owner approved the unified material field (`docs/UNIFIED_FIELD.md`) on Dec 14: one object = a sparse tree of
+8x8x8-cell bricks holding shape, colour and material, which every tool reads. Orrun Render will read bricks
+directly in both of its modes (the real-time viewport and film-quality finals), with splats kept as the weak-GPU
+fallback and export format. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
+thread) is the owner's doc [Orrun Render reads the unified field](https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7);
+the handoff note is `docs/handoff/notes/renderer-field.md`.
+
+FR0 (`orrunrender.field`) is the CPU reference the GPU phases are tested against:
+
+- `BrickSet` holds exactly the arrays of the U1 store contract (per level int32 brick coords in Morton order,
+  8-bit distances at the 8^3 cell corners, x fastest, d = (q / 255 x 2 - 1) x 4 cells, negative inside), so the
+  renderer never imports `orrunfx`. `apron(level)` gives each brick its +1 corners (9^3), taken from the neighbour
+  brick or, where that is absent, from the next coarser level; `sample` and `gradient` read the field anywhere.
+- `from_sdf` builds the stand-in from any distance function (the U1 writer's rules without tiles, layers or
+  instances); FR3 swaps in stores written by U1 itself.
+- `intersect` finds the exact first zero of the trilinear distance along each ray: bricks in entry order, a 3D DDA
+  over cells, cells with one sign skipped, the cubic along the ray split at its extrema and its first bracketed
+  root bisected. `compare` scores hits against true ones (mask, distance and surface error in cells, normal error).
+- Test data: `tests/data/bricks_u0.npz` holds the U0 `hard` and `smooth` objects at 64 cells along their longest
+  side plus 1024 probe rays each with their true hits on the exact field (`tests/data/make_bricks_u0.py`).
+
+Measured (any machine; these are geometry, not times):
+
+| Object | Bricks L0 (bytes, all levels) | Hit mask mismatch | Surface error p99 / max (cells) | Normal p99: trilinear / central difference |
+|---|---:|---:|---:|---:|
+| sphere, 19 cells radius | 137 (91 KB) | 0 | 0.019 / 0.020 | 2.5 deg / - |
+| U0 smooth (two blended balls) | 187 (129 KB) | 0 | 0.023 / 0.031 | 5.3 deg / 1.2 deg |
+| U0 hard (chamfered box with a bore) | 291 (191 KB) | 1.2% | 0.19 / 0.33 | 38.6 deg / 36.9 deg |
+
+- Flat and curved surfaces sit within the 8-bit quantisation (half a step is 0.016 cell).
+- **Sharp edges round off by a fraction of a cell.** Every mismatch on the hard object is a ray grazing an edge by
+  under a quarter cell (the field's edge is rounded, so it misses); hits near edges sit up to a third of a cell off
+  and their normals are the blend of the two faces. Edges never grow. FR1 measures how this looks against the mesh
+  view at the same cell; finer bricks near edges, or sharp-feature data in the brick, are the options if it shows.
+- The trilinear gradient is faceted at cell scale; the central-difference normal (step half a cell) is 4x more
+  accurate on smooth surfaces. FR1 picks the default by FLIP against the mesh render.
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13

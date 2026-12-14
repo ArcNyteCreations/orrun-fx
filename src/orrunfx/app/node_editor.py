@@ -105,10 +105,10 @@ class NodeItem(QGraphicsItem):
         self.look = L.State()
         self.preview = False  # near level: the result's thumbnail (P)
         self.room = float("inf")  # near level: how much it may grow below (the view keeps neighbours clear)
-        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable
-                      | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
         # drawn once per zoom step and reused while panning: 200 nodes pan as bitmaps
-        self.setCacheMode(QGraphicsItem.DeviceCoordinateCache)
+        self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
         self.setPos(to_view(node["pos"]))
         self._base_tip = node.get("help") or node["title"]
         self.setToolTip(self._base_tip)
@@ -278,7 +278,7 @@ class NodeItem(QGraphicsItem):
     def hoverMoveEvent(self, e):
         f = self.flag_at(e.pos())
         prm = self.param_at(e.pos())
-        self.setCursor(Qt.PointingHandCursor if f else Qt.SizeHorCursor if prm else Qt.ArrowCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if f else Qt.CursorShape.SizeHorCursor if prm else Qt.CursorShape.ArrowCursor)
         if f and "flags" in self.node:
             on = self.flags.get(f)
             self.setToolTip(f"{self.FLAG_TIPS[f]}. {'On' if on else 'Off'}: click to turn it {'off' if on else 'on'}")
@@ -294,10 +294,10 @@ class NodeItem(QGraphicsItem):
         L.paint_node(p, self.node, self.status, self.lay, _tokens(), self.look)
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionHasChanged:
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             for e in self.edges:
                 e.update_path()
-        elif change == QGraphicsItem.ItemSelectedHasChanged:
+        elif change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
             self.update()
         return super().itemChange(change, value)
 
@@ -317,7 +317,7 @@ class EdgeItem(QGraphicsPathItem):
         self.setZValue(-1)
         self.fixed = edge.get("fixed", False)
         self.type = a.socket_type(edge["out"])
-        self.setFlag(QGraphicsItem.ItemIsSelectable, not self.fixed)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, not self.fixed)
         self.setAcceptHoverEvents(True)
         self.hover = False
         self.dot: float | None = None  # 0..1 along the wire while the target cooks
@@ -365,7 +365,7 @@ class EdgeItem(QGraphicsPathItem):
                      selected=self.isSelected())
         if self.dot is not None:
             at = self.path().pointAtPercent(self.dot)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(L.NODE_TOKENS["nodecard.value"]))
             p.drawEllipse(at, 4.0, 4.0)
         if got and got[0] and (self.hover or (self.path().length() > self.LONG and self.a.lod != "far")):
@@ -451,15 +451,15 @@ class NodeView(QGraphicsView):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setScene(QGraphicsScene(self))
-        self.setRenderHint(QPainter.Antialiasing)
-        self.setDragMode(QGraphicsView.RubberBandDrag)
-        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setFrameShape(QGraphicsView.NoFrame)
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFrameShape(QGraphicsView.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # the edge cues (drawForeground) sit in screen space, so a scroll repaints the whole view
-        self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.items_by_id: dict[str, NodeItem] = {}
         self.edges: list[EdgeItem] = []
         self._pan = None
@@ -994,7 +994,7 @@ class NodeView(QGraphicsView):
         if r.isValid():
             self._update_lod()  # the level framing will show (a drawer: far), so the frame fits its sizes
             r = self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
-            self.fitInView(r, Qt.KeepAspectRatio)
+            self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             s = self.transform().m11()
             least = self.MIN_FRAME_FAR if self.lod == "far" and (self.drawer or self.lod_lock) else self.MIN_FRAME
             if s > 1.2 or s < least:  # stay readable (never bigger than 120 % either)
@@ -1019,7 +1019,7 @@ class NodeView(QGraphicsView):
         r = r.adjusted(-40, -40, 40, 40)
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         if r.width() > shown.width() or r.height() > shown.height():
-            self.fitInView(r, Qt.KeepAspectRatio)
+            self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
         self.centerOn(r.center())
         self._update_lod()
 
@@ -1134,14 +1134,14 @@ class NodeView(QGraphicsView):
             g.setColorAt(0, edge)
             g.setColorAt(1, clear)
             p.fillRect(r, g)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(arrow)
             p.drawPolygon(tri)
         p.restore()
 
     # -- interaction ------------------------------------------------------------------------------
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.MouseButton.LeftButton:
             at = e.position()
             for r, act in self._help_hits:  # the help card on top of everything
                 if r.contains(at):
@@ -1159,12 +1159,12 @@ class NodeView(QGraphicsView):
                 if r.contains(at):
                     self._bar_action(act)
                     return
-        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier):
+        if e.button() == Qt.MouseButton.MiddleButton or (e.button() == Qt.MouseButton.LeftButton and e.modifiers() & Qt.KeyboardModifier.AltModifier):
             self._pan = e.position()
             self.user_view = True
-            self.setCursor(Qt.ClosedHandCursor)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
             return
-        if e.button() == Qt.LeftButton and self.asset_look is None:
+        if e.button() == Qt.MouseButton.LeftButton and self.asset_look is None:
             sp = self.mapToScene(e.position().toPoint())
             covered = False  # a grown, selected near node on top hides the fields of the node under it
             for item in sorted(self.items_by_id.values(), key=lambda i: -i.zValue()):
@@ -1187,7 +1187,7 @@ class NodeView(QGraphicsView):
                                           "select it and press X")
                         return
                     tmp = QGraphicsPathItem()
-                    tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), TOKENS["socket.other"])), 2, Qt.DashLine))
+                    tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), TOKENS["socket.other"])), 2, Qt.PenStyle.DashLine))
                     self.scene().addItem(tmp)
                     self._wire = (item, name, tmp)
                     self._show_wire_targets(item.socket_type(name))
@@ -1202,7 +1202,7 @@ class NodeView(QGraphicsView):
             if sc["drag"] or abs(dx) > 3:
                 sc["drag"] = True
                 spec = sc["item"].lay.specs.get(sc["param"], {})
-                fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
+                fine = 0.1 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0
                 sc["item"].look.scrub[sc["param"]] = scrub_value(sc["start"] + round(dx / 4) * float(
                     spec.get("step") or 0.01) * fine, spec)
                 sc["item"].update()
@@ -1222,7 +1222,7 @@ class NodeView(QGraphicsView):
             drop = self._drop_at(sp, item, kind)
             refused = drop is not None and not drop[2]
             colour = TOKENS["state.error"] if refused else SOCKET_COLOUR.get(kind, TOKENS["socket.other"])
-            tmp.setPen(QPen(QColor(colour), 2, Qt.SolidLine if refused else Qt.DashLine))
+            tmp.setPen(QPen(QColor(colour), 2, Qt.PenStyle.SolidLine if refused else Qt.PenStyle.DashLine))
             return
         super().mouseMoveEvent(e)
 
@@ -1396,7 +1396,7 @@ class NodeView(QGraphicsView):
         spec = item.lay.specs.get(param, {})
         ed = QLineEdit(self.viewport())
         ed.setObjectName("nodeScrubEdit")
-        ed.setAlignment(Qt.AlignCenter)
+        ed.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ed.setFrame(False)
         ed.setFont(L.font(_tokens(), max(12.0, L.SIZES["field"] * self.transform().m11()), mono=True))
         ed.setStyleSheet(f"background: {TOKENS.get('glass.textbed', '#070b10')}; color: {L.NODE_TOKENS['nodecard.value']};")
@@ -1410,7 +1410,7 @@ class NodeView(QGraphicsView):
         ed.installEventFilter(self)
         self._typing = ed
         ed.show()
-        ed.setFocus(Qt.OtherFocusReason)
+        ed.setFocus(Qt.FocusReason.OtherFocusReason)
         return ed
 
     def _end_typing(self, commit: bool) -> None:
@@ -1422,7 +1422,7 @@ class NodeView(QGraphicsView):
         ed.blockSignals(True)
         ed.hide()
         ed.deleteLater()
-        self.setFocus(Qt.OtherFocusReason)
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
         item = self.items_by_id.get(node)
         if not commit or item is None:
             return
@@ -1437,7 +1437,7 @@ class NodeView(QGraphicsView):
             self.paramChanged.emit(node, param, v)
 
     def eventFilter(self, obj, e) -> bool:
-        if obj is self._typing and e.type() == QEvent.KeyPress and e.key() == Qt.Key_Escape:
+        if obj is self._typing and e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
             self._end_typing(commit=False)
             return True
         return super().eventFilter(obj, e)
@@ -1465,23 +1465,23 @@ class NodeView(QGraphicsView):
         return info
 
     def keyReleaseEvent(self, e):
-        if e.key() == Qt.Key_I and not e.isAutoRepeat():
+        if e.key() == Qt.Key.Key_I and not e.isAutoRepeat():
             self.show_info(None)
             return
         super().keyReleaseEvent(e)
 
     def keyPressEvent(self, e):
-        k, mods = e.key(), e.modifiers() & ~Qt.KeypadModifier
-        if k in (Qt.Key_Return, Qt.Key_Enter) and not mods:
+        k, mods = e.key(), e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not mods:
             self.dive()
             return
-        if k == Qt.Key_U and not mods:
+        if k == Qt.Key.Key_U and not mods:
             self.go_up()
             return
-        if (k == Qt.Key_C and mods == Qt.ShiftModifier) or (k == Qt.Key_G and mods == Qt.ControlModifier):
+        if (k == Qt.Key.Key_C and mods == Qt.KeyboardModifier.ShiftModifier) or (k == Qt.Key.Key_G and mods == Qt.KeyboardModifier.ControlModifier):
             self.collapse_selected()
             return
-        if k == Qt.Key_F1:
+        if k == Qt.Key.Key_F1:
             if self._help is not None:
                 self.show_help(None)
             else:
@@ -1489,60 +1489,60 @@ class NodeView(QGraphicsView):
                 if self.show_help(item.node["id"] if item else None) is None and item is None:
                     self.message.emit("F1 over a node (or with one selected) shows its help card")
             return
-        if k == Qt.Key_Escape and self._help is not None:
+        if k == Qt.Key.Key_Escape and self._help is not None:
             self.show_help(None)
             return
-        if k == Qt.Key_E and not mods and self.asset_look is not None:
+        if k == Qt.Key.Key_E and not mods and self.asset_look is not None:
             self.editAssetRequested.emit(self.asset_look["node"])
             return
-        if self.asset_look is not None and k in (Qt.Key_Q, Qt.Key_W, Qt.Key_R, Qt.Key_Tab, Qt.Key_P):
+        if self.asset_look is not None and k in (Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_R, Qt.Key.Key_Tab, Qt.Key.Key_P):
             self.message.emit("Inside an asset nothing changes until E opens it to edit")
             return
-        if e.key() == Qt.Key_I and not e.modifiers():
+        if e.key() == Qt.Key.Key_I and not e.modifiers():
             if not e.isAutoRepeat():
                 item = self._node_under_cursor()
                 self.show_info(item.node["id"] if item else None)
                 if item is None:
                     self.message.emit("Hold I over a node (or with one selected) to see what it made")
             return
-        if e.key() == Qt.Key_P and not e.modifiers():
+        if e.key() == Qt.Key.Key_P and not e.modifiers():
             item = self._node_under_cursor()
             if item is not None:
                 self.toggle_preview(item.node["id"])
             return
         # frame all: Blender's Home, Houdini's H, and A (judges 12-13 tried it); F with nothing selected
-        if e.key() == Qt.Key_Home or (e.key() in (Qt.Key_A, Qt.Key_H) and not e.modifiers()) or (
-                e.key() == Qt.Key_F and not self.selected_nodes()):
+        if e.key() == Qt.Key.Key_Home or (e.key() in (Qt.Key.Key_A, Qt.Key.Key_H) and not e.modifiers()) or (
+                e.key() == Qt.Key.Key_F and not self.selected_nodes()):
             self.user_view = False
             self.frame_all()
-        elif e.key() == Qt.Key_F:
+        elif e.key() == Qt.Key.Key_F:
             self.user_view = True
             self.frame_selected()
-        elif e.key() in (Qt.Key_Q, Qt.Key_W, Qt.Key_R) and not e.modifiers() and self.selected_nodes():
-            flag = {Qt.Key_Q: "bypass", Qt.Key_W: "template", Qt.Key_R: "display"}[e.key()]
+        elif e.key() in (Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_R) and not e.modifiers() and self.selected_nodes():
+            flag = {Qt.Key.Key_Q: "bypass", Qt.Key.Key_W: "template", Qt.Key.Key_R: "display"}[e.key()]
             for k in self.selected_nodes()[:1] if flag == "display" else self.selected_nodes():
                 self.flagToggled.emit(k, flag)
-        elif e.key() == Qt.Key_Tab or (e.key() == Qt.Key_A and e.modifiers() & Qt.ShiftModifier):
+        elif e.key() == Qt.Key.Key_Tab or (e.key() == Qt.Key.Key_A and e.modifiers() & Qt.KeyboardModifier.ShiftModifier):
             self.add_menu(self.mapToScene(self.mapFromGlobal(self.cursor().pos()))).popup(self.cursor().pos())
         else:
             super().keyPressEvent(e)
 
     def event(self, e):
         # the window's W (select tool) shortcut must not steal the editor's flag keys while nodes are selected
-        if (e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_Q, Qt.Key_W, Qt.Key_R)
+        if (e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_R)
                 and not e.modifiers() and self.selected_nodes()):
             e.accept()
             return True
-        elif (e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_F, Qt.Key_Home, Qt.Key_A, Qt.Key_H,
-                                                                     Qt.Key_I, Qt.Key_P, Qt.Key_U,
-                                                                     Qt.Key_Return, Qt.Key_Enter, Qt.Key_F1)
-              and not (e.modifiers() & ~Qt.KeypadModifier)):
+        elif (e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_F, Qt.Key.Key_Home, Qt.Key.Key_A, Qt.Key.Key_H,
+                                                                     Qt.Key.Key_I, Qt.Key.Key_P, Qt.Key.Key_U,
+                                                                     Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_F1)
+              and not (e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier)):
             e.accept()  # F and Home frame the graph here, not the shot; U goes up a level (N3)
-        elif e.type() == QEvent.ShortcutOverride and (
-                (e.key() == Qt.Key_C and e.modifiers() == Qt.ShiftModifier)
-                or (e.key() == Qt.Key_G and e.modifiers() == Qt.ControlModifier)
-                or (e.key() == Qt.Key_E and not e.modifiers() and self.asset_look is not None)
-                or (e.key() == Qt.Key_Escape and self._help is not None)):
+        elif e.type() == QEvent.Type.ShortcutOverride and (
+                (e.key() == Qt.Key.Key_C and e.modifiers() == Qt.KeyboardModifier.ShiftModifier)
+                or (e.key() == Qt.Key.Key_G and e.modifiers() == Qt.KeyboardModifier.ControlModifier)
+                or (e.key() == Qt.Key.Key_E and not e.modifiers() and self.asset_look is not None)
+                or (e.key() == Qt.Key.Key_Escape and self._help is not None)):
             e.accept()  # make a subnet, edit the asset you are in, close the help card
         return super().event(e)
 

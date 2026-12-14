@@ -552,7 +552,7 @@ class StageChrome(QObject):
             - TOKENS["space.2"]
             - MARGIN
         )
-        rail_right = self.rail.geometry().right() + 1 + MARGIN
+        rail_right = int(self.rail.geometry().right() + 1 + MARGIN)
         for n in open_:
             side = DRAWERS[n][0]
             if side in ("left", "right"):
@@ -561,8 +561,9 @@ class StageChrome(QObject):
                 out[n] = QRect(x, top, w, max(row * 4, floor - top))
         for n in full:  # the whole stage between the rail and a right drawer, over the selection chip and status
             right = min([r.left() - MARGIN for k, r in out.items() if DRAWERS[k][0] == "right"] or [W - MARGIN])
-            out[n] = QRect(rail_right, top, max(row * 8, right - rail_right),
-                           max(row * 4, H - MARGIN - row - TOKENS["space.2"] - MARGIN - top))
+            y, gap = int(top), int(TOKENS["space.2"])
+            out[n] = QRect(int(rail_right), y, max(int(row) * 8, int(right) - int(rail_right)),
+                           max(int(row) * 4, H - MARGIN - int(row) - gap - MARGIN - y))
         return out
 
     def _usual_width(self, n: str) -> int:
@@ -576,7 +577,7 @@ class StageChrome(QObject):
         drawer and a strip of the shot in view."""
         open_ = getattr(self, "open", []) if open_ is None else open_
         W = self.host.width()
-        rail_right = self.rail.geometry().right() + 1 + MARGIN
+        rail_right = int(self.rail.geometry().right() + 1 + MARGIN)
         other = [o for o in open_ if o != n and DRAWERS[o][0] in ("left", "right") and DRAWERS[o][0] != DRAWERS[n][0]]
         room = W - rail_right - MARGIN - sum(self.widths.get(o, self._usual_width(o)) + MARGIN for o in other) - 160
         w = self.widths.get(n, self._usual_width(n))

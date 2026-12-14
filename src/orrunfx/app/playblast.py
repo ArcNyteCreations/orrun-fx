@@ -137,7 +137,9 @@ class Playblast(QObject):
                 "written": len(self.written), "fps_scene": float(self.w.engine.scene.settings.fps),
                 "fps_ran": round(self.fps, 2), "source": self.source, "posed": self.posed, "error": self.error}
         try:
-            (self.folder / "playblast.json").write_text(json.dumps(info, indent=2))
+            from ..scene.scene import atomic_write_text
+
+            atomic_write_text(self.folder / "playblast.json", json.dumps(info, indent=2))
         except OSError:
             pass
         frame, live = self._was

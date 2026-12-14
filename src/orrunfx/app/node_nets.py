@@ -38,7 +38,7 @@ def _glass(p: QPainter, r: QRectF, t: dict, alpha: float = 0.94) -> None:
     path = L.card_path(lay)
     p.fillPath(path, bg)
     p.setPen(QPen(L.colour(t, "nodecard.rim.lit"), 1))
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawPath(path)
     p.restore()
 
@@ -52,7 +52,7 @@ def _button(p: QPainter, r: QRectF, text: str, t: dict, lit: bool = False) -> No
         p.fillRect(QRectF(r.left() + 3, r.top() + 3, 6, 6), L.colour(t, "nodecard.flag.mark"))
     p.setFont(L.font(t, 13))
     p.setPen(L.colour(t, "nodecard.value"))
-    p.drawText(r, Qt.AlignCenter, text)
+    p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
     p.restore()
 
 
@@ -85,7 +85,7 @@ def paint_path_bar(p: QPainter, at: QPointF, crumbs: list[dict], info: list[tupl
     hits: list[tuple[QRectF, tuple]] = []
     x = box.left() + PAD
     p.save()
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     room = box.right() - PAD - (12 + btn_w if buttons else 0)
     for kind, key, text, width, last in parts:
         if x + width > room:
@@ -94,11 +94,11 @@ def paint_path_bar(p: QPainter, at: QPointF, crumbs: list[dict], info: list[tupl
         if kind == "sep":
             p.setFont(cf)
             p.setPen(L.colour(t, "nodecard.tertiary"))
-            p.drawText(r, Qt.AlignCenter, "›")
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "›")
         else:
             p.setFont(cb if last else cf)
             p.setPen(L.colour(t, "nodecard.value" if last else "nodecard.key"))
-            p.drawText(r, Qt.AlignVCenter | Qt.AlignLeft, text)
+            p.drawText(r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
             if not last:
                 hits.append((r, ("crumb", key)))
         x += width
@@ -111,7 +111,7 @@ def paint_path_bar(p: QPainter, at: QPointF, crumbs: list[dict], info: list[tupl
                 break
             p.setFont(f)
             p.setPen(L.colour(t, "nodecard.signal" if live else "nodecard.tertiary"))
-            p.drawText(QRectF(x, box.top(), wd + 1, BAR_H), Qt.AlignVCenter | Qt.AlignLeft, text)
+            p.drawText(QRectF(x, box.top(), wd + 1, BAR_H), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
             x += wd
     bx = box.right() - PAD - btn_w + 6
     for key, text, lit in buttons:
@@ -139,7 +139,7 @@ def _wrap(text: str, fm: QFontMetricsF, width: float, lines: int) -> list[str]:
     if len(out) < lines and cur:
         out.append(cur)
     if len(out) == lines and " ".join(out) != " ".join(text.split()):
-        out[-1] = fm.elidedText(out[-1] + " …", Qt.ElideRight, width)
+        out[-1] = fm.elidedText(out[-1] + " …", Qt.TextElideMode.ElideRight, width)
     return out
 
 
@@ -197,43 +197,43 @@ def paint_help_card(p: QPainter, at: QPointF, c: dict, t: dict, bounds: QRectF) 
     _glass(p, box, t, 1.0)
     node = {"type": c["type"], "kind": {"source": "object"}.get(c["category"], c["category"])}
     p.save()
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.translate(box.topLeft())
     L.paint_icon(p, L.icon_name(node), QPointF(12, 12), L.colour(t, f"family.{L.family(node)}"))
     p.setFont(L.font(t, 16, bold=True))
     p.setPen(L.colour(t, "nodecard.value"))
-    p.drawText(QRectF(36, 8, inner - 120, 24), Qt.AlignVCenter | Qt.AlignLeft, c["label"])
+    p.drawText(QRectF(36, 8, inner - 120, 24), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, c["label"])
     p.setFont(L.font(t, 12))
     p.setPen(L.colour(t, "nodecard.tertiary"))
-    p.drawText(QRectF(12, 8, inner, 24), Qt.AlignVCenter | Qt.AlignRight, f"HELP · F1 · v{c.get('version', 1)}")
+    p.drawText(QRectF(12, 8, inner, 24), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, f"HELP · F1 · v{c.get('version', 1)}")
     y = 12 + 28
     head = L.font(t, 12)
-    head.setLetterSpacing(QFont.PercentageSpacing, 114)
+    head.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 114)
     for r in rows:
         if r[0] == "head":
             y += 6
             p.setFont(head)
             p.setPen(L.colour(t, "nodecard.tertiary"))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignLeft, r[1])
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, r[1])
         elif r[0] == "text":
             p.setFont(r[3])
             p.setPen(L.colour(t, r[2]))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignLeft, r[1])
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, r[1])
         elif r[0] == "sock":
             L.paint_socket(p, r[1], QPointF(18, y + lh / 2), t)
             p.setFont(L.font(t, 13))
             p.setPen(L.colour(t, "nodecard.key"))
-            p.drawText(QRectF(32, y, inner - 20, lh), Qt.AlignVCenter | Qt.AlignLeft, r[2])
+            p.drawText(QRectF(32, y, inner - 20, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, r[2])
             p.setPen(L.colour(t, "nodecard.tertiary"))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignRight, r[3])
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, r[3])
         else:
             p.setFont(L.font(t, 13))
             p.setPen(L.colour(t, "nodecard.key"))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignLeft, r[1])
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, r[1])
             p.setFont(L.font(t, 13, mono=True))
             p.setPen(L.colour(t, "nodecard.value"))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignRight,
-                       QFontMetricsF(L.font(t, 13, mono=True)).elidedText(r[2], Qt.ElideRight, inner * 0.55))
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                       QFontMetricsF(L.font(t, 13, mono=True)).elidedText(r[2], Qt.TextElideMode.ElideRight, inner * 0.55))
         y += lh
     y += 12
     hits = []
@@ -243,7 +243,7 @@ def paint_help_card(p: QPainter, at: QPointF, c: dict, t: dict, bounds: QRectF) 
     hits.append((r.translated(box.topLeft()), ("button", "example")))
     p.setFont(L.font(t, 12))
     p.setPen(L.colour(t, "nodecard.tertiary"))
-    p.drawText(QRectF(12, y, inner, 28), Qt.AlignVCenter | Qt.AlignRight, "Esc or F1 closes")
+    p.drawText(QRectF(12, y, inner, 28), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "Esc or F1 closes")
     p.restore()
     hits.append((box, ("card", None)))
     return hits
@@ -256,11 +256,11 @@ def paint_inset(p: QPainter, r: QRectF, title: str, img, t: dict, note: str = ""
     p.setFont(L.font(t, 13))
     p.setPen(L.colour(t, "nodecard.key"))
     head = QRectF(r.left() + 10, r.top() + 4, r.width() - 20, 22)
-    p.drawText(head, Qt.AlignVCenter | Qt.AlignLeft, "View")
+    p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "View")
     p.setPen(L.colour(t, "nodecard.tertiary"))
-    p.drawText(head, Qt.AlignVCenter | Qt.AlignRight,
+    p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                QFontMetricsF(p.font()).elidedText(f"follows D · {title}" if title else "no display flag",
-                                                  Qt.ElideRight, r.width() - 70))
+                                                  Qt.TextElideMode.ElideRight, r.width() - 70))
     pic = QRectF(r.left() + 8, r.top() + 28, r.width() - 16, r.height() - 36)
     p.fillRect(pic, L.colour(t, "nodecard.preview"))
     if img is not None and not img.isNull():
@@ -270,7 +270,7 @@ def paint_inset(p: QPainter, r: QRectF, title: str, img, t: dict, note: str = ""
     else:
         p.setFont(L.font(t, 13))
         p.setPen(L.colour(t, "nodecard.tertiary"))
-        p.drawText(pic.adjusted(8, 0, -8, 0), Qt.AlignCenter | Qt.TextWordWrap,
+        p.drawText(pic.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                    note or "Press R on a node to show its result here")
     p.restore()
 
@@ -285,7 +285,7 @@ class ParamLabel(QLabel):
         self.setToolTip(self.toolTip())
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.MouseButton.LeftButton:
             self._at = e.position()
         super().mousePressEvent(e)
 
@@ -297,7 +297,7 @@ class ParamLabel(QLabel):
             md.setData(PARAM_MIME, self.target.encode())
             md.setText(self.target)
             drag.setMimeData(md)
-            drag.exec(Qt.CopyAction)
+            drag.exec(Qt.DropAction.CopyAction)
             return
         super().mouseMoveEvent(e)
 

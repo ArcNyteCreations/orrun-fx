@@ -104,9 +104,9 @@ def fill(mw, net: str) -> None:
         for lab in labs:  # each promoted setting is its own row grid: line their fields up
             lab.setMinimumWidth(widest)
         for lab in labs:
-            item = next((p for p in items if (p.get("label") or "") and lab.text().startswith(p["label"])), None)
+            item = next((p for p in items if p.get("label") and lab.text().startswith(p["label"])), None)
             if item is not None:
-                lab.setContextMenuPolicy(Qt.CustomContextMenu)
+                lab.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                 lab.customContextMenuRequested.connect(
                     lambda at, lab=lab, item=item: _menu(mw, net, item, list(groups)).popup(lab.mapToGlobal(at)))
                 lab.setToolTip(f"{item['target']} · right-click to group, rename or take it off")

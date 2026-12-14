@@ -1045,7 +1045,7 @@ class MainWindow(QMainWindow):
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
         self.node_view = NodeView()
-        EditorFocus.install(self.node_view, (Qt.Key_Home, Qt.Key_F, Qt.Key_Tab, Qt.Key_A, Qt.Key_H, Qt.Key_I, Qt.Key_P))
+        EditorFocus.install(self.node_view, (Qt.Key.Key_Home, Qt.Key.Key_F, Qt.Key.Key_Tab, Qt.Key.Key_A, Qt.Key.Key_H, Qt.Key.Key_I, Qt.Key.Key_P))
         self.node_view.objectSelected.connect(self._on_node_select)
         self.node_view.nodesMoved.connect(lambda pos: self.send("set_node_layout", positions=pos))
         self.node_view.nodeSelected.connect(self._on_graph_node)
@@ -1609,7 +1609,7 @@ class MainWindow(QMainWindow):
         self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
                                     "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015,
                                     "plug": "bolt", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
-                                    "panel_loop": False}
+                                    "panel_loop": False, "bevel_mode": "round"}
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
@@ -1696,7 +1696,9 @@ class MainWindow(QMainWindow):
 
     def _cloth_key(self, letter: str) -> bool:
         """A cloth tool's key in the 3D view (keymap viewport.cloth): live in the Cloth workspace or while a
-        cloth tool is on, so the letters stay free everywhere else."""
+        cloth tool is on, so the letters stay free everywhere else. A field tool's own letter wins while it is on."""
+        if self._field_key(letter):
+            return True
         if self.workspace != "Cloth" and not getattr(self, "cloth_tool", None):
             return False
         t = next((t for t in CT.CLOTH_TOOLS if t.shortcut == letter), None)
@@ -3559,6 +3561,10 @@ class MainWindow(QMainWindow):
                     hint=self.FIELD_TOOLS["draw"][1]) for shape in self.DRAW_SHAPES],
             *[Entry(f"Draw cut mode: {mode}", "Tool", lambda m=mode: self.set_draw_cut(mode=m))
               for mode in self.DRAW_MODES],
+            *[Entry(f"Bevel profile: {m}", "Tool", lambda m=m: self.set_bevel_mode(m),
+                    hint="Bevel and Bevel Edge: round (a fillet), chamfer (a 45° cut) or smooth (blends a seam); "
+                         "C switches round and chamfer while either tool is on")
+              for m in self.BEVEL_MODES],
             Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]
                   else "Panel line: follow the stroke", "Tool", self._toggle_panel_loop),
             *[Entry(f"Plug: {name}", "Tool", lambda n=name: self.set_plug_tool(n), hint=hp)
@@ -4990,6 +4996,36 @@ class MainWindow(QMainWindow):
             self.field_tool_settings["plug_size"] = float(size)
         self.set_field_tool("plug")
 
+    BEVEL_MODES = ("round", "chamfer", "smooth")
+
+    def set_bevel_mode(self, mode: str | None = None) -> None:
+        """The Bevel and Bevel Edge profile: round, chamfer or smooth (seams only); None switches round and
+        chamfer (the C key while either tool is on). Keeps the tool on, or turns Bevel on."""
+        st = self.field_tool_settings
+        if mode is None:
+            mode = "chamfer" if st["bevel_mode"] != "chamfer" else "round"
+        if mode not in self.BEVEL_MODES:
+            raise ValueError(f"unknown bevel profile {mode!r}")
+        st["bevel_mode"] = mode
+        v = self.viewport
+        kind = v.field_kind if v.tool == "field" and v.field_kind in ("bevel", "edgebevel") else "bevel"
+        if v.field_drag is not None:  # C during a drag: the live preview changes with it (the tool stays)
+            kind = v.field_kind
+            self._field_gesture_preview(kind, v.field_drag)
+            self.notice(f"Bevel profile: {mode}", 2000)
+        else:
+            if mode == "smooth" and kind == "edgebevel":
+                kind = "bevel"  # one edge only rounds or chamfers; smooth blends a seam between two shapes
+            self.set_field_tool(kind)
+
+    def _field_key(self, text: str) -> bool:
+        """A plain letter while a field tool is on (keymap viewport.model): C switches the bevel profile."""
+        v = self.viewport
+        if text == "C" and v.tool == "field" and v.field_kind in ("bevel", "edgebevel"):
+            self.set_bevel_mode(None)
+            return True
+        return False
+
     def _toggle_panel_loop(self) -> None:
         st = self.field_tool_settings
         st["panel_loop"] = not st["panel_loop"]
@@ -5060,8 +5096,10 @@ class MainWindow(QMainWindow):
             self._refresh_flags()
             return
         live = self.viewport.overlay_field
+        bmode = str(self.field_tool_settings["bevel_mode"])
         if kind == "edgebevel":  # the bevel itself appears on release; the radius shows while dragging
-            self._field_dims(fd, f"Bevel edge\nR {fd['amount'] * 1000:.1f} mm")
+            self._field_dims(fd, f"Bevel edge ({'chamfer' if bmode == 'chamfer' else 'round'})\n"
+                                 f"R {fd['amount'] * 1000:.1f} mm")
             return
         if live is not None and kind in ("slot", "loopcut", "panel"):
             self._stroke_dims(kind, fd, live.field)
@@ -5074,12 +5112,16 @@ class MainWindow(QMainWindow):
                                              fd["amount"])
             else:
                 node, values, what = GS.bevel(live.field, self.engine.scene.graph, fd["origin"], fd["direction"],
-                                              fd["amount"])
+                                              fd["amount"], bmode)
+        except GS.EdgeOnly:  # a lone shape's edge: just that edge is chamfered, on release
+            self._field_dims(fd, f"Bevel one edge (chamfer)\nR {fd['amount'] * 1000:.1f} mm")
+            return
         except FieldError as e:
             self.status_left.setText(str(e))
             return
         self._field_dims(fd, f"{self.FIELD_TOOLS[kind][0]} {what}\n{fd['amount'] * 1000:+.1f} mm"
-                         if kind == "pull" else f"{self.FIELD_TOOLS[kind][0]} {what}\nR {fd['amount'] * 1000:.1f} mm")
+                         if kind == "pull" else f"{self.FIELD_TOOLS[kind][0]} ({bmode}) {what}\n"
+                                                f"R {fd['amount'] * 1000:.1f} mm")
         self._preview_handle(node, values, float(self.slider.value()))
 
     def _field_dims(self, fd: dict, text: str) -> None:
@@ -5166,14 +5208,16 @@ class MainWindow(QMainWindow):
         if kind == "pull":
             args = {"node": fd["node"], **ray, "distance": fd["amount"], "frame": frame}
         elif kind == "bevel":
-            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
+            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4),
+                    "mode": self.field_tool_settings["bevel_mode"], "frame": frame}
         elif kind == "slot":
             st = self.field_tool_settings
             args = {"node": fd["node"], "start_origin": fd["origin"], "start_direction": fd["direction"],
                     "end_origin": fd["end"][0], "end_direction": fd["end"][1], "width": st["width"],
                     "depth": st["depth"], "frame": frame}
         elif kind == "edgebevel":
-            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "frame": frame}
+            mode = "chamfer" if self.field_tool_settings["bevel_mode"] == "chamfer" else "round"
+            args = {"node": fd["node"], **ray, "radius": max(fd["amount"], 1e-4), "mode": mode, "frame": frame}
         elif kind == "panel":
             st = self.field_tool_settings
             rays = fd.get("rays", [])

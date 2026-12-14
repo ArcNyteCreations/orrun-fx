@@ -21,7 +21,8 @@ import math
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QPolygonF)
 
 # -- tokens ------------------------------------------------------------------------------------------------
 # The app merges these into theme.TOKENS (theme.py), so CONTRAST_PAIRS and every theme see the same values.
@@ -106,9 +107,9 @@ def font(tokens: dict, size: float, *, mono: bool = False, bold: bool = False) -
                                                             NODE_TOKENS["font.readout" if mono else "font.label"])).split(",")]
     f = QFont()
     f.setFamilies([x for x in fams if x and x not in ("sans-serif", "monospace")])
-    f.setStyleHint(QFont.Monospace if mono else QFont.SansSerif)
+    f.setStyleHint(QFont.StyleHint.Monospace if mono else QFont.StyleHint.SansSerif)
     f.setPixelSize(max(1, int(round(size))))
-    f.setWeight(QFont.Bold if bold else QFont.DemiBold if not mono else QFont.Normal)
+    f.setWeight(QFont.Weight.Bold if bold else QFont.Weight.DemiBold if not mono else QFont.Weight.Normal)
     return f
 
 
@@ -205,8 +206,8 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
     p.save()
     p.translate(at)
     p.scale(s, s)
-    p.setPen(QPen(c, 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(c, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(Qt.BrushStyle.NoBrush)
     for op in ICONS.get(name, ICONS["box"]):
         if op[0] == "poly":
             poly = QPolygonF([QPointF(x, y) for x, y in op[1]])
@@ -220,7 +221,7 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
             p.drawEllipse(QPointF(op[1], op[2]), op[3], op[3])
         elif op[0] == "dot":
             p.save()
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(c)
             p.drawEllipse(QPointF(op[1], op[2]), op[3], op[3])
             p.restore()
@@ -259,7 +260,7 @@ def paint_socket(p: QPainter, kind: str, c: QPointF, tokens: dict, faded: bool =
     path = socket_path(kind, c)
     if SOCKET_SHAPE.get(kind) == "ring":
         p.setPen(QPen(col, 2.5))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(c, SOCKET / 2 - 1.2, SOCKET / 2 - 1.2)
     else:
         p.setPen(QPen(QColor(0, 0, 0, 190), 1.5))
@@ -267,7 +268,7 @@ def paint_socket(p: QPainter, kind: str, c: QPointF, tokens: dict, faded: bool =
         p.drawPath(path)
     if ring:  # a wire being drawn can land here
         p.setPen(QPen(colour(tokens, "nodecard.value"), 2))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(c, SOCKET / 2 + 3, SOCKET / 2 + 3)
 
 
@@ -439,7 +440,7 @@ class State:
     flash: bool = False
     cooking: bool = False
     wire_kind: str | None = None  # a wire of this type is being drawn: matching inputs ring, others fade
-    preview_image: object = None  # a QImage of the result, near level only
+    preview_image: QImage | None = None  # a QImage of the result, near level only
     preview_pending: bool = False
     scrub: dict = field(default_factory=dict)  # param -> value shown while dragged
 
@@ -452,8 +453,8 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     bypassed = bool(flags.get("bypass"))
     broken = bool(status.get("error"))
     p.save()
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setRenderHint(QPainter.TextAntialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
     body = card_path(lay)
     # shadow: a few soft layers below and behind
     for i, a in ((10, 0.10), (6, 0.14), (3, 0.20)):
@@ -491,7 +492,7 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
         p.setPen(QPen(colour(t, "nodecard.rule"), 1))
         p.drawLine(QPointF(0, lay.head.bottom()), QPointF(lay.w, lay.head.bottom()))
     # rim: dim all round, lit along the top and the left (and the cut)
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(QPen(colour(t, "nodecard.rim"), 1))
     p.drawPath(body)
     p.setPen(QPen(colour(t, "nodecard.rim.lit"), 1))
@@ -521,11 +522,11 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     p.setOpacity(1.0)
     if broken:
         p.setPen(QPen(colour(t, "nodecard.error"), 2))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(card_path(lay, 0.0))
     if st.selected:
         p.setPen(QPen(colour(t, "nodecard.select"), 2))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(card_path(lay, 3.0))
     if st.flash:
         p.setPen(QPen(colour(t, "nodecard.flag.mark"), 3))
@@ -569,7 +570,7 @@ def header(node: dict, status: dict, lay: Layout, t: dict) -> Header:
             type_rect = QRectF(right - tw, h.top(), tw, h.height())
             right -= tw + 8
     w = max(0.0, right - x0)
-    return Header(QRectF(x0, h.top(), w, h.height()), fm.elidedText(node.get("title", ""), Qt.ElideRight, w),
+    return Header(QRectF(x0, h.top(), w, h.height()), fm.elidedText(node.get("title", ""), Qt.TextElideMode.ElideRight, w),
                   type_rect, type_txt if type_rect is not None else "", version, clock)
 
 
@@ -580,23 +581,23 @@ def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, f
     if hd.version is not None:
         p.setFont(font(t, SIZES["type"], mono=True))
         p.setPen(QPen(colour(t, "nodecard.warning"), 1))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(hd.version)
-        p.drawText(hd.version, Qt.AlignCenter, f"v{node.get('version', 1)} › v{node.get('latest_version', 1)}")
+        p.drawText(hd.version, Qt.AlignmentFlag.AlignCenter, f"v{node.get('version', 1)} › v{node.get('latest_version', 1)}")
     if hd.clock is not None:  # changes over time
         c = hd.clock
         p.setPen(QPen(colour(t, "nodecard.cooking"), 1.5))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(c, 5.5, 5.5)
         p.drawLine(c, c + QPointF(0, -3.5))
         p.drawLine(c, c + QPointF(2.6, 1.2))
     if hd.type_rect is not None:
         p.setFont(font(t, SIZES["type"]))
         p.setPen(colour(t, "nodecard.tertiary"))
-        p.drawText(hd.type_rect, Qt.AlignVCenter | Qt.AlignRight, hd.type_text)
+        p.drawText(hd.type_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, hd.type_text)
     p.setFont(font(t, SIZES["far.title" if lay.lod == "far" else "title"], bold=True))
     p.setPen(colour(t, "nodecard.value"))
-    p.drawText(hd.title, Qt.AlignVCenter | Qt.AlignLeft, hd.title_text)
+    p.drawText(hd.title, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, hd.title_text)
     flags = node.get("flags", {})
     ff = font(t, SIZES["flag"], bold=True)
     for f, r in lay.flags.items():
@@ -605,11 +606,11 @@ def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, f
             p.fillRect(r, colour(t, "nodecard.flag.bypass" if f == "bypass" else "nodecard.flag.on"))
             p.fillRect(QRectF(r.left() + 1.5, r.top() + 1.5, 4, 4), colour(t, "nodecard.flag.mark"))
         p.setPen(QPen(colour(t, "nodecard.flag.edge"), 1))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
         p.setFont(ff)
         p.setPen(colour(t, "nodecard.value" if on else "nodecard.flag.off"))
-        p.drawText(r, Qt.AlignCenter, {"bypass": "B", "template": "T", "display": "D"}[f])
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, {"bypass": "B", "template": "T", "display": "D"}[f])
 
 
 def _paint_story(p: QPainter, lay: Layout, t: dict, error: bool, bypassed: bool) -> None:
@@ -618,6 +619,7 @@ def _paint_story(p: QPainter, lay: Layout, t: dict, error: bool, bypassed: bool)
     lh = fm.height() * 1.08
     plain = colour(t, "nodecard.error" if error else "nodecard.tertiary" if bypassed else "nodecard.key")
     strong = colour(t, "nodecard.error" if error else "nodecard.value")
+    assert lay.story is not None  # only called when the level shows the sentence
     y = lay.story.top()
     for line in lay.story_lines:
         x = lay.story.left()
@@ -640,8 +642,8 @@ def _paint_param(p: QPainter, node: dict, name: str, label: str, r: QRectF, fr: 
                  spec: dict) -> None:
     p.setFont(font(t, SIZES["param"]))
     p.setPen(colour(t, "nodecard.key"))
-    p.drawText(QRectF(r.left(), r.top(), fr.left() - r.left() - 6, r.height()), Qt.AlignVCenter | Qt.AlignLeft,
-               QFontMetricsF(p.font()).elidedText(label, Qt.ElideRight, fr.left() - r.left() - 6))
+    p.drawText(QRectF(r.left(), r.top(), fr.left() - r.left() - 6, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+               QFontMetricsF(p.font()).elidedText(label, Qt.TextElideMode.ElideRight, fr.left() - r.left() - 6))
     p.fillRect(fr, colour(t, "nodecard.field.bed"))
     v = float(st.scrub.get(name, node.get("params", {}).get(name, 0.0)))
     lo, hi = spec.get("soft_min"), spec.get("soft_max")
@@ -649,11 +651,11 @@ def _paint_param(p: QPainter, node: dict, name: str, label: str, r: QRectF, fr: 
         k = min(1.0, max(0.0, (v - lo) / (hi - lo)))
         p.fillRect(QRectF(fr.left(), fr.top(), fr.width() * k, fr.height()), colour(t, "nodecard.field.fill"))
     p.setPen(QPen(colour(t, "nodecard.field.edge"), 1))
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawRect(fr.adjusted(0.5, 0.5, -0.5, -0.5))
     p.setFont(font(t, SIZES["field"], mono=True))
     p.setPen(colour(t, "nodecard.value"))
-    p.drawText(fr, Qt.AlignCenter, param_text(v, spec))
+    p.drawText(fr, Qt.AlignmentFlag.AlignCenter, param_text(v, spec))
 
 
 def _paint_preview(p: QPainter, r: QRectF, t: dict, st: State) -> None:
@@ -664,9 +666,9 @@ def _paint_preview(p: QPainter, r: QRectF, t: dict, st: State) -> None:
     else:
         p.setFont(font(t, SIZES["foot"]))
         p.setPen(colour(t, "nodecard.tertiary"))
-        p.drawText(r, Qt.AlignCenter, "drawing…" if st.preview_pending else "no preview")
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, "drawing…" if st.preview_pending else "no preview")
     p.setPen(QPen(colour(t, "nodecard.rule").lighter(250), 1))
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
 
 
@@ -685,11 +687,12 @@ def _paint_io(p: QPainter, node: dict, lay: Layout, t: dict, st: State) -> None:
             p.setPen(colour(t, "nodecard.tertiary"))
             r = QRectF(PAD + 2, c.y() - lay.row / 2, lay.w - 2 * PAD - 4, lay.row)
             text = node.get("socket_labels", {}).get(n, n)  # a subnet's sockets name the inner socket (N3)
-            p.drawText(r, Qt.AlignVCenter | (Qt.AlignLeft if is_in else Qt.AlignRight),
-                       QFontMetricsF(p.font()).elidedText(text, Qt.ElideMiddle, r.width() * 0.62))
+            p.drawText(r, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if is_in else Qt.AlignmentFlag.AlignRight),
+                       QFontMetricsF(p.font()).elidedText(text, Qt.TextElideMode.ElideMiddle, r.width() * 0.62))
 
 
 def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, st: State) -> None:
+    assert lay.foot is not None  # every level has a footer
     r = lay.foot.adjusted(PAD, 0, -PAD, 0)
     far = lay.lod == "far"
     num_f = font(t, SIZES["far.foot" if far else "foot"], mono=True)
@@ -737,7 +740,7 @@ def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, s
         p.fillRect(lamp, colour(t, "nodecard.ok"))
     elif kept == "disk":
         p.setPen(QPen(colour(t, "nodecard.ok"), 1.5))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(lamp.adjusted(0.75, 0.75, -0.75, -0.75))
 
 
@@ -760,17 +763,17 @@ def paint_wire(p: QPainter, path: QPainterPath, kind: str, tokens: dict, *, coun
     if faint and not selected:
         col.setAlphaF(0.35)
         w = 1.4
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     under = QColor(0, 0, 0, 110 if faint else 150)
-    p.setPen(QPen(under, w + 2.5, Qt.SolidLine, Qt.RoundCap))
-    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(under, w + 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.setBrush(Qt.BrushStyle.NoBrush)
     if kind != "coupling":
         p.drawPath(path)
-    pen = QPen(col, w if kind != "coupling" else 2.0, Qt.SolidLine, Qt.RoundCap)
+    pen = QPen(col, w if kind != "coupling" else 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
     if kind == "coupling":
-        pen.setStyle(Qt.CustomDashLine)
+        pen.setStyle(Qt.PenStyle.CustomDashLine)
         pen.setDashPattern([2.5, 2.5])
-        pen.setCapStyle(Qt.FlatCap)
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
     p.setPen(pen)
     p.drawPath(path)
 
@@ -783,7 +786,7 @@ def paint_pill(p: QPainter, at: QPointF, count: int, unit: str, tokens: dict) ->
     r = QRectF(at.x() - w / 2, at.y() - 9, w, 18)
     p.fillRect(r, colour(tokens, "nodecard.pill"))
     p.setPen(QPen(colour(tokens, "nodecard.pill.edge"), 1))
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
     base = r.center().y() + nm.ascent() / 2 - 1
     p.setFont(nf)
@@ -837,7 +840,7 @@ def preview_image(geo, w: int, h: int, scale: float = 1.0):
         quads = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
         polys = [quads[f] + 8 * i for i in range(len(half)) for f in range(6)]
     iw, ih = max(1, int(w * scale)), max(1, int(h * scale))
-    img = QImage(iw, ih, QImage.Format_ARGB32_Premultiplied)
+    img = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(QColor(NODE_TOKENS["nodecard.preview"]))
     # a three-quarter view from the front left and a little above, so flat grids and walls both read
     yaw, pitch = math.radians(-30.0), math.radians(25.0)
@@ -855,7 +858,7 @@ def preview_image(geo, w: int, h: int, scale: float = 1.0):
     sx = iw / 2 + (u - (u.min() + u.max()) / 2) * k
     sy = ih / 2 - (v - (v.min() + v.max()) / 2) * k
     p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     if polys is None and nprim:
         starts = np.asarray(geo.prim_start)
         vp = np.asarray(geo.vertex_point)
@@ -886,7 +889,7 @@ def preview_image(geo, w: int, h: int, scale: float = 1.0):
                 p.drawPolyline(QPolygonF([QPointF(sx[j], sy[j]) for j in pts]))
     else:
         sel = np.arange(len(P)) if len(P) <= 4000 else np.linspace(0, len(P) - 1, 4000).astype(int)
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(NODE_TOKENS["wire.geometry"]))
         r = 1.6 * scale
         for j in sel:
@@ -949,7 +952,7 @@ def paint_info_card(p: QPainter, at: QPointF, node: dict, info: dict, tokens: di
     for r in rows:  # a long value goes under its key
         if r[0] == "row" and km.horizontalAdvance(r[1]) + vm.horizontalAdvance(r[2]) + 12 > inner:
             lines.append(("row", r[1], "", r[3]))
-            lines.append(("row", "", vm.elidedText(r[2], Qt.ElideRight, inner), r[3]))
+            lines.append(("row", "", vm.elidedText(r[2], Qt.TextElideMode.ElideRight, inner), r[3]))
         else:
             lines.append(r)
     def tall(ls):
@@ -975,7 +978,7 @@ def paint_info_card(p: QPainter, at: QPointF, node: dict, info: dict, tokens: di
     lay = Layout("mid", box.width(), box.height(), QRectF(), None)
     p.save()
     p.translate(box.topLeft())
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     body = card_path(lay)
     for i, a in ((10, 0.12), (5, 0.18)):
         sh = colour(t, "nodecard.shadow")
@@ -985,36 +988,36 @@ def paint_info_card(p: QPainter, at: QPointF, node: dict, info: dict, tokens: di
     bg.setAlphaF(1.0)  # solid: graph text must not show through the card
     p.fillPath(body, bg)
     p.setPen(QPen(colour(t, "nodecard.rim.lit"), 1))
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawPath(body)
     paint_icon(p, icon_name(node), QPointF(12, 12), colour(t, f"family.{family(node)}"))
     p.setFont(font(t, 16, bold=True))
     p.setPen(colour(t, "nodecard.value"))
-    p.drawText(QRectF(36, 8, inner - 110, 24), Qt.AlignVCenter | Qt.AlignLeft,
-               QFontMetricsF(p.font()).elidedText(node.get("title", ""), Qt.ElideRight, inner - 110))
+    p.drawText(QRectF(36, 8, inner - 110, 24), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+               QFontMetricsF(p.font()).elidedText(node.get("title", ""), Qt.TextElideMode.ElideRight, inner - 110))
     p.setFont(hf)
     p.setPen(colour(t, "nodecard.tertiary"))
-    p.drawText(QRectF(12, 8, inner, 24), Qt.AlignVCenter | Qt.AlignRight, "INFO · hold I")
+    p.drawText(QRectF(12, 8, inner, 24), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "INFO · hold I")
     y = 12 + 26
     for r in lines:
         if r[0] == "head":
             y += 6
             f = QFont(hf)
-            f.setLetterSpacing(QFont.PercentageSpacing, 114)
+            f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 114)
             p.setFont(f)
             p.setPen(colour(t, "nodecard.tertiary"))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignLeft, r[1])
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, r[1])
         elif r[0] == "error":
             p.setFont(kf)
             p.setPen(colour(t, "nodecard.error"))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignLeft, km.elidedText(r[1], Qt.ElideRight, inner))
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, km.elidedText(r[1], Qt.TextElideMode.ElideRight, inner))
         else:
             p.setFont(kf)
             p.setPen(colour(t, "nodecard.key"))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignLeft, r[1])
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, r[1])
             p.setFont(vf)
             p.setPen(colour(t, "nodecard.signal" if r[3] else "nodecard.value"))
-            p.drawText(QRectF(12, y, inner, lh), Qt.AlignVCenter | Qt.AlignRight, r[2])
+            p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, r[2])
         y += lh
     p.restore()
     return box

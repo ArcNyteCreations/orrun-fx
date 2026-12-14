@@ -10,7 +10,7 @@ in place opens it as a subnet that remembers the asset; saving makes the next ve
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, cast
 
 from . import nets as N
 from . import nodegraph as G
@@ -79,6 +79,8 @@ class NetCommands:
     """Mixed into Engine (core/commands.py)."""
 
     view_net: str | None = None  # the level the artist is looking at: new nodes from the app land there
+    scene: Any  # both come from Engine
+    _edit: Any
 
     # -- subnets ------------------------------------------------------------------------------------------
     def create_subnet(self, nodes: list | None = None, label: str = "Subnet", pos: list | None = None,
@@ -326,7 +328,7 @@ class NetCommands:
                 for key in ("anim", "expr"):
                     for chan in [c for c in m.get(key, {}) if c.split(".")[0] == param]:
                         del m[key][chan]
-                    for chan, val in keep.get(key, {}).items():
+                    for chan, val in cast(dict, keep.get(key, {})).items():
                         if chan.split(".")[0] == p["name"]:
                             m.setdefault(key, {})[param + chan[len(p["name"]):]] = copy.deepcopy(val)
                 promoted.append({"name": p["name"], "target": f"{made[k]}.{param}", "label": p["label"]})

@@ -584,19 +584,19 @@ def render_graph(graph: dict, width: int = 1536, path=None, status: dict | None 
         pos[n["id"]] = QPointF(float(xy[0]) * L.SPREAD[0], float(xy[1]) * L.SPREAD[1])
         lays[n["id"]] = L.layout(n, status.get(n["id"], {}), "mid", tokens)
     if pos:
-        r = None
-        for k, at in pos.items():
-            box = QRectF(at.x(), at.y(), lays[k].w, lays[k].h)
-            r = box if r is None else r.united(box)
+        boxes = [QRectF(at.x(), at.y(), lays[k].w, lays[k].h) for k, at in pos.items()]
+        r = boxes[0]
+        for box in boxes[1:]:
+            r = r.united(box)
         r = r.adjusted(-40, -40, 40, 40)
     else:
         r = QRectF(0, 0, 400, 200)
     w, h = clamp_size(width, None, aspect=max(0.5, min(3.0, r.width() / max(r.height(), 1))))
     s = min(w / r.width(), (h - 30) / r.height())
-    img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+    img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(QColor(tokens["nodecard.preview"]))
     p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.save()
     p.translate((w - r.width() * s) / 2, 30)
     p.scale(s, s)

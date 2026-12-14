@@ -105,7 +105,7 @@ class VisionCommands:
         from ..render import preview
         from . import nets as N
 
-        graph = self.scene.graph or {}
+        graph = getattr(self, "scene").graph or {}  # Engine's (this is its mixin)  # noqa: B009
         if net is not None and net not in N.nets(graph):
             from .commands import CommandError
 
@@ -117,7 +117,7 @@ class VisionCommands:
                                                                  else []),
              "errors": list(status.get("errors", [])) if isinstance(status, dict) else []}  # fmt: skip
         try:
-            status = self.node_status()["nodes"]
+            status = getattr(self, "node_status")()["nodes"]  # Engine's (this is its mixin)  # noqa: B009
         except Exception:  # noqa: BLE001 - the picture still shows the graph without counts
             status = {}
         if N.nets(graph):
