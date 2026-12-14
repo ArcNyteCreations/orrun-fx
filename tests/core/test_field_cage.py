@@ -322,3 +322,23 @@ def test_field_cage_creases_survive_welding_split_points():
 
     c = _cage_from_geometry(Ctx(), g, 30.0)
     assert len(c.verts) == 8 and len(c.creases) == 12, "welded to a box, every edge still sharp"
+
+
+def test_the_display_mesh_of_a_cage_is_its_own_surface_with_sharp_creases():
+    from orrunfx.core.field_nodes import cage_surface, preview_geometry
+
+    e = _hull()
+    n = e.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.01])["node"]
+    e.field_edit_op(n, "extrude", "hull.+x", 0.03)
+    f = e.field(n)
+    g = preview_geometry(f)
+    assert g is cage_surface(f) or g.count("prim") == cage_surface(f).count("prim")
+    assert set(g.attrib("prim", "shape").reshape(-1)) == {"hull"}
+    # the points lie on the surface the field measures (no mesher error), within the field's own accuracy
+    assert np.abs(f.distance(g.P)).max() < 2e-5
+    # a box promoted to a cage keeps its creases: every face's points are its own (24 corners, not 8)
+    e2 = _hull()
+    n2 = e2.field_edit_op("hull", "move", "hull.+x+y+z", [0, 0, 0.0])["node"]
+    g2 = cage_surface(e2.field(n2))
+    N = g2.attrib("point", "N")
+    assert np.all(np.abs(N).max(axis=1) > 0.999), "flat faces shade flat right up to the crease"
