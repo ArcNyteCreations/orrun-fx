@@ -348,10 +348,10 @@ class ViewportControls:
         for _x0, _vw, what in views:
             if "mesh" in what:
                 n = sum(len(c["mesh"]["triangles"]) for c in chars.values() if c.get("mesh"))
-                texts.append(("pipe.poly", "POLY  ·  posed mesh", f"{n:,} triangles" if n else "no mesh yet"))
+                texts.append(("vp.poly", "POLY  ·  posed mesh", f"{n:,} triangles" if n else "no mesh yet"))
             else:
                 n = sum(len(c["surfels"]) for c in chars.values() if c.get("surfels"))
-                texts.append(("pipe.splat", "SPLAT  ·  posed surfels",
+                texts.append(("vp.splat", "SPLAT  ·  posed surfels",
                               f"{n:,} surfels" if n else "no surfels yet: a dim mesh stands in until the character core makes them"))
         for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
             lab.setText(f"<span style='color:{TOKENS[token]}; font-weight:600'>{title}</span>"

@@ -74,6 +74,7 @@ TOKENS = {
     # Check's spheres and the groom brush. Each preset derives them from its text roles (STAGE_INK); the Light
     # appearance swaps them for dark ink, while the glass keeps its light text (Gamma phase 5)
     "vp.tank": "#c2c2c2", "vp.tank.back": "#a8a8a8", "vp.label": "#c2c2c2", "vp.cursor": "#e6e6e6",
+    "vp.poly": "#5fd4b4", "vp.splat": "#f59ac8",  # Compare's view titles (the pipeline colours)
     # displayed and template geometry (display / template node flags)
     "geo.display": "#a7b6c9",  # faces of the displayed node
     "geo.wire": "#1f2a36",  # its edges
@@ -260,15 +261,19 @@ THEME = {"name": "classic", "appearance": "dark"}
 # straight on it; every glass panel stays the same dark glass (frost_alpha already thickens the frost over a
 # bright shot, so text on glass keeps its contrast). "system" follows the computer's dark/light setting.
 APPEARANCES = ("dark", "light", "system")
-STAGE_INK = {"vp.tank": "text.dim", "vp.tank.back": "text.faint", "vp.label": "text.dim", "vp.cursor": "text"}
+STAGE_INK = {"vp.tank": "text.dim", "vp.tank.back": "text.faint", "vp.label": "text.dim", "vp.cursor": "text",
+             "vp.poly": "pipe.poly", "vp.splat": "pipe.splat"}
 LIGHT_STAGE = {
     "vp.top": "#dde3e8", "vp.bottom": "#c3cbd2",  # a pale, cool studio (bible v3 bright-scene mockup)
     "vp.grid": "#b1bac2", "vp.grid.major": "#97a2ac",
     "vp.tank": "#3c4750", "vp.tank.back": "#5b6670", "vp.label": "#26313a", "vp.cursor": "#10161c",
+    "vp.poly": "#085846", "vp.splat": "#8c1f5b",
     "geo.points": "#1b6fa8", "geo.template": "#7a4fc4",  # node overlays: the pale defaults vanish on a light stage
 }
-# ink on the stage, checked on both ends of its gradient in both appearances (tests/app/test_prefs.py)
-STAGE_PAIRS = [(fg, bg, need) for fg, need in (("vp.label", 4.5), ("vp.tank", 3.0), ("vp.cursor", 3.0))
+# ink on the stage, checked on both ends of its gradient in both appearances (tests/app/test_gamma_appearance.py);
+# they are part of CONTRAST_PAIRS, so the custom-colours page warns about them too
+STAGE_PAIRS = [(fg, bg, need) for fg, need in (("vp.label", 4.5), ("vp.tank", 3.0), ("vp.cursor", 3.0),
+                                               ("vp.poly", 4.5), ("vp.splat", 4.5))
                for bg in ("vp.top", "vp.bottom")]
 
 
@@ -295,7 +300,7 @@ CONTRAST_PAIRS = [
     for fg in ("text.value", "text.key", "text.tertiary", "state.cached", "state.warning", "state.error")
 ] + [("field.edge", "glass.textbed.worst", 3.0), ("signal", "glass.textbed.worst", 3.0),
       ("latch.mark", "glass.textbed.worst", 3.0), ("focus.ring", "glass.textbed.worst", 3.0),
-    ("latch.mark", "latch.fill", 3.0), ("text.value", "latch.fill", 4.5)]  # fmt: skip
+    ("latch.mark", "latch.fill", 3.0), ("text.value", "latch.fill", 4.5)] + STAGE_PAIRS  # fmt: skip
 
 # Spacing follows a 4 px grid; every margin and gap in the app is one of these.
 SPACING = (2, 4, 8, 12, 16, 24, 32)
@@ -575,14 +580,14 @@ def build_tokens(theme: str = "classic", colours: dict | None = None, scale: flo
     t = dict(FACTORY)
     preset = THEMES.get(theme, {})
     t.update(preset)
-    for k, src in STAGE_INK.items():
-        if k not in preset:
-            t[k] = t[src]
     if appearance == "light":
         t.update(LIGHT_STAGE)
-    for k, v in (colours or {}).items():
-        if k in FACTORY and isinstance(FACTORY[k], str) and FACTORY[k].startswith("#"):
-            t[k] = v
+    own = {k: v for k, v in (colours or {}).items()
+           if k in FACTORY and isinstance(FACTORY[k], str) and FACTORY[k].startswith("#")}
+    t.update(own)
+    for k, src in STAGE_INK.items():  # dark ink follows the text roles, the user's own text colours included
+        if k not in preset and k not in own and appearance != "light":
+            t[k] = t[src]
     for k in SCALED:  # from the preset's own value (Stage: square corners stay 0)
         t[k] = 0 if t[k] == 0 else max(1, round(t[k] * scale))
     return t

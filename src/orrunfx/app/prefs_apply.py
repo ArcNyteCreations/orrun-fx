@@ -141,6 +141,7 @@ class Link:
             if hints is not None and hasattr(hints, "colorSchemeChanged"):
                 hints.colorSchemeChanged.connect(self._system_scheme)
                 self._scheme_hook = hints
+                window.destroyed.connect(self._unhook_scheme)  # a window deleted without closing lets go too
         except ImportError:
             pass
         self._starting = True
@@ -161,12 +162,7 @@ class Link:
         """The window closes cleanly: the recovery copy is not needed (Blender keeps quit.blend; the scene
         file is the user's own save)."""
         self.unwatch()
-        if self._scheme_hook is not None:
-            try:
-                self._scheme_hook.colorSchemeChanged.disconnect(self._system_scheme)
-            except (RuntimeError, TypeError):  # already gone with the application
-                pass
-            self._scheme_hook = None
+        self._unhook_scheme()
         from . import theme as T
 
         T.set_tokens(T.FACTORY)  # the theme is per window here; the next window applies its own preferences
@@ -194,6 +190,16 @@ class Link:
             self.w.setStyleSheet(T.stylesheet())
             self.w.show_mouse_hints(getattr(self.w, "hint_area", "viewport"))
             self.w.viewport.update()
+            if hasattr(self.w.viewport, "update_compare_labels"):
+                self.w.viewport.update_compare_labels()  # their colours live in the labels' HTML
+
+    def _unhook_scheme(self, *_):
+        if self._scheme_hook is not None:
+            try:
+                self._scheme_hook.colorSchemeChanged.disconnect(self._system_scheme)
+            except (RuntimeError, TypeError):  # already gone with the application
+                pass
+            self._scheme_hook = None
 
     def _system_scheme(self, _scheme=None) -> None:
         """The computer switched dark/light: only Follow system follows it."""

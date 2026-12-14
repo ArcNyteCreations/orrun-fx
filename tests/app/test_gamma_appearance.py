@@ -60,6 +60,17 @@ def test_stage_ink_reads_on_both_stages():
 def test_user_colours_win_over_light():
     t = T.build_tokens("stage", {"vp.top": "#808080"}, appearance="light")
     assert t["vp.top"] == "#808080" and t["vp.bottom"] == T.LIGHT_STAGE["vp.bottom"]
+    # the custom-colours page warns when the user's stage loses its ink
+    assert T.contrast_failures(T.build_tokens("stage", {"vp.top": "#101010"}, appearance="light"))
+
+
+def test_dark_ink_follows_the_users_text_colours():
+    """Before phase 5 the tank edges read text.dim straight; a custom text.dim still reaches them in Dark."""
+    t = T.build_tokens("stage", {"text.dim": "#ffcc00"})
+    assert t["vp.tank"] == t["vp.label"] == "#ffcc00"
+    t = T.build_tokens("stage", {"text.dim": "#ffcc00", "vp.tank": "#00ff00"})
+    assert t["vp.tank"] == "#00ff00"
+    assert T.build_tokens("stage", {"text.dim": "#ffcc00"}, appearance="light")["vp.tank"] == T.LIGHT_STAGE["vp.tank"]
 
 
 def test_glass_stays_dark_over_the_light_stage(app):
