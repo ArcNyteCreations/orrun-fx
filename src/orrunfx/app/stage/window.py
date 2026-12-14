@@ -44,7 +44,8 @@ VERBS: tuple[Verb, ...] = (
          ("Find", "Lens")),
     Verb("Sculpt", None, "Sculpt is not ready yet: it is being built"),
     Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern", "Lens")),
-    Verb("Groom", None, "Groom is not ready yet: it is being built"),
+    Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts",
+         ("Find", "Lens")),
     Verb("Rig", None, "Rig is not ready yet: it is being built"),
     Verb("Animate", "Animate", "Pose characters on the body and edit their keys in the Dope Sheet (Timeline)",
          ("Find", "Lens", "Timeline")),
@@ -69,11 +70,11 @@ MARGIN = 8  # px between a frame part and the window edge (4 px grid)
 
 
 def _divider() -> QWidget:
-    """A 1 px steel tick between groups in a bar (file and edit | scene | history | search | drawers)."""
+    """A 1 px glass tick between groups in a bar (file and edit | scene | history | search | drawers)."""
     d = QWidget()
     d.setObjectName("stageDivider")
     d.setFixedSize(1, TOKENS["size.row"] - 8)
-    d.setStyleSheet(f"background: {TOKENS['border.glass']};")
+    d.setStyleSheet(f"background: {TOKENS['rim.outer.shade']};")
     return d
 
 
@@ -277,7 +278,7 @@ class StageChrome(QObject):
         rl.setSpacing(TOKENS["space.1"])
         self.verb_buttons: dict[str, StageButton] = {}
         for v in VERBS:  # verb keys (1-0) arrive with the keymap layers (S4); no digit until the key works
-            b = StageButton(v.name, v.tip, checkable=v.workspace is not None)
+            b = StageButton(v.name, v.tip, checkable=v.workspace is not None, kind="slab")
             b.setProperty("lead", True)
             b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # every verb fills the rail: no clipped words
             if v.workspace is None:  # still being built: stays clickable and says so (never a dead control)
@@ -290,7 +291,7 @@ class StageChrome(QObject):
         # today; unfolded they come back in their fixed places (the order never changes)
         soon = [v.name for v in VERBS if v.workspace is None]
         self.more_btn = StageButton(f"{len(soon)} more", "Still being built: " + ", ".join(soon)
-                                    + ". Click to show them on the rail", checkable=True)
+                                    + ". Click to show them on the rail", checkable=True, kind="slab")
         self.more_btn.setObjectName("stageMore")
         self.more_btn.hint = "soon"
         self.more_btn.setProperty("lead", True)
@@ -312,12 +313,12 @@ class StageChrome(QObject):
         pl = QHBoxLayout(self.pill)
         pl.setContentsMargins(TOKENS["space.2"], 0, TOKENS["space.2"], 0)
         pl.setSpacing(TOKENS["space.2"])
-        self.menu_btn = StageButton("☰", "Menus")
+        self.menu_btn = StageButton("☰", "Menus", kind="slab")
         if menu is not None:
             self.menu_btn.setMenu(menu)
             self.menu_btn.setPopupMode(StageButton.InstantPopup)
         pl.addWidget(self.menu_btn)
-        self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)")
+        self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)", kind="slab")
         self.add_btn.setPopupMode(StageButton.InstantPopup)
         self.add_btn.setProperty("primary", True)  # the bar's one filled action
         pl.addWidget(self.add_btn)
@@ -335,19 +336,19 @@ class StageChrome(QObject):
         self.cache_label.setFont(ui_font("size.xs", mono=True))
         pl.addWidget(self.cache_label)
         pl.addWidget(_divider())
-        self.undo_btn = StageButton("Undo", "Undo  (Ctrl+Z)")
-        self.redo_btn = StageButton("Redo", "Redo  (Ctrl+Shift+Z)")
+        self.undo_btn = StageButton("Undo", "Undo  (Ctrl+Z)", kind="slab")
+        self.redo_btn = StageButton("Redo", "Redo  (Ctrl+Shift+Z)", kind="slab")
         pl.addWidget(self.undo_btn)
         pl.addWidget(self.redo_btn)
         pl.addWidget(_divider())
-        self.search_btn = StageButton("Search", "Search objects and commands  (Ctrl+K)")
+        self.search_btn = StageButton("Search", "Search objects and commands  (Ctrl+K)", kind="slab")
         self.search_btn.hint = "Ctrl K"
         self.search_btn.clicked.connect(on_search)
         pl.addWidget(self.search_btn)
         pl.addWidget(_divider())
         self.drawer_buttons: dict[str, StageButton] = {}
         for name, (_side, tip) in DRAWERS.items():
-            b = StageButton(name, tip, checkable=True)
+            b = StageButton(name, tip, checkable=True, kind="slab")
             b.clicked.connect(lambda _=False, n=name: self.on_drawer(n))
             pl.addWidget(b)
             self.drawer_buttons[name] = b

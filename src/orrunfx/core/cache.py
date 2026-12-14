@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Frame caches: recorded while a sim runs, exported as plain-text USD (.usda).
+"""Frame caches: recorded while a sim runs, exported as USD (.usda text, or .usdc/.usd binary).
 
 With a path, CacheRecorder writes every frame to a crash-safe frame cache file as it is cooked
 (core/framecache.py), so RAM holds no frames and a crash or kill keeps every frame already cooked; without
 one it keeps frames in memory, as before.
 
-Phase 1 writes USDA directly so there is no dependency on the USD libraries;
-Blender, Houdini and usdview all open it. Rigid bodies become animated Cube
+The export goes through OpenUSD (usd-core, core/usd_out.py): arrays are handed over as packed numpy data and
+OpenUSD's C++ writes the file. Blender, Houdini and usdview all open it. Rigid bodies become animated Cube
 xforms, the fluid becomes an animated Points prim, a character's simulated skin an animated
 Mesh on its body mesh's topology.
 """
@@ -173,397 +173,279 @@ class CacheRecorder:
             self._statics_written = st
 
     def write_usda(self, path: str, scene, hero: bool = False) -> dict:
-        """Write the recorded frames as USD. ``hero`` adds, for each garment, its thick shell ("hero": rolled
-        hems, seam ridges, pattern UVs in primvars:st) and its surfels ("Surfels") for close-up renders."""
+        """Write the recorded frames as USD: text for .usda, binary for .usdc/.usd. ``hero`` adds, for each
+        garment, its thick shell ("hero": rolled hems, seam ridges, pattern UVs in primvars:st) and its surfels
+        ("Surfels") for close-up renders."""
+        from .usd_out import UsdOut, custom
+
         self.hero = bool(hero)
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         start, end = self.frames[0]["frame"], self.frames[-1]["frame"]
-        out = [
-            "#usda 1.0",
-            "(",
-            '    defaultPrim = "World"',
-            f"    startTimeCode = {start}",
-            f"    endTimeCode = {end}",
-            f"    timeCodesPerSecond = {self.fps:g}",
-            '    upAxis = "Z"',
-            "    metersPerUnit = 1",
-            ")",
-            "",
-            'def Xform "World"',
-            "{",
-        ]
+        w = UsdOut("World", start, end, self.fps)
+        w.prim("/World", "Xform")
         if scene.tank is not None:
             # the static tank, as a guide cube (not rendered by default) that renderers rebuild as glass
             lo, hi = np.array(scene.tank.lo, float), np.array(scene.tank.hi, float)
-            out += [
-                '    def Cube "tank" (',
-                '        customData = {string orrunfx = "tank"}',
-                "    )",
-                "    {",
-                "        double size = 2",
-                '        uniform token purpose = "guide"',
-                f"        double3 xformOp:translate = ({_v((lo + hi) / 2)})",
-                f"        float3 xformOp:scale = ({_v((hi - lo) / 2)})",
-                '        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]',
-                "    }",
-            ]
+            t = w.prim("/World/tank", "Cube", custom(orrunfx="tank"))
+            w.attr(t, "size", "double", 2)
+            w.attr(t, "purpose", "uniform token", "guide")
+            w.attr(t, "xformOp:translate", "double3", (lo + hi) / 2)
+            w.attr(t, "xformOp:scale", "float3", (hi - lo) / 2)
+            w.attr(t, "xformOpOrder", "uniform token[]", ["xformOp:translate", "xformOp:scale"])
         boxes = [b for b in scene.rigid_boxes if b.solver == "rigid"]
-        idents = _unique_idents([b.name for b in boxes] + [f.name for f in scene.fluids[:1]])
+        # names of fixed prims are kept free, and each later group avoids every name already written
+        idents = _unique_idents(_FIXED + [b.name for b in boxes] + [f.name for f in scene.fluids[:1]])[len(_FIXED):]
+
+        def taken() -> list[str]:
+            return list(dict.fromkeys(_FIXED + idents + w.children("/World")))
+
         for i, b in enumerate(boxes):
-            out += [
-                f'    def Xform "{idents[i]}"',
-                "    {",
-                "        double3 xformOp:translate.timeSamples = {",
-                *[f"            {f['frame']}: ({_v(f['bodies'][i, :3])})," for f in self.frames],
-                "        }",
-                "        quatf xformOp:orient.timeSamples = {",
-                *[f"            {f['frame']}: ({_q(f['bodies'][i, 3:])})," for f in self.frames],
-                "        }",
-                '        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]',
-                '        def Cube "geo"',
-                "        {",
-                "            double size = 2",
-                f"            float3 xformOp:scale = ({_v(b.half_extents)})",
-                '            uniform token[] xformOpOrder = ["xformOp:scale"]',
-                "        }",
-                "    }",
-            ]
-        out += self._breakables_usda(scene, len(boxes), idents)
-        out += self._debris_usda()
-        out += self._sheets_usda(scene, idents)
-        out += self._cloth_usda(scene, idents)
-        out += self._hardware_usda(scene, idents)
+            x = w.prim(f"/World/{idents[i]}", "Xform")
+            _pose(w, x, [(f["frame"], f["bodies"][i]) for f in self.frames])
+            g = w.prim(f"{x}/geo", "Cube")
+            w.attr(g, "size", "double", 2)
+            w.attr(g, "xformOp:scale", "float3", b.half_extents)
+            w.attr(g, "xformOpOrder", "uniform token[]", ["xformOp:scale"])
+        self._breakables_usd(w, scene, len(boxes), taken())
+        self._debris_usd(w)
+        self._sheets_usd(w, scene, taken())
+        self._cloth_usd(w, scene, taken())
+        self._hardware_usd(w, scene, taken())
         if any("points" in f for f in self.frames):
-            fluid = scene.fluids[0]
-            width = fluid.spacing
-            out += [
-                f'    def Points "{idents[len(boxes)]}"',
-                "    {",
-                "        point3f[] points.timeSamples = {",
-                *[f"            {f['frame']}: [{', '.join(f'({_v(x)})' for x in f['points'])}]," for f in self.frames],
-                "        }",
-                f"        float[] widths = [{width:g}]",
-                '        uniform token widths:interpolation = "constant"',
-                "    }",
-            ]
+            fl = w.prim(f"/World/{idents[len(boxes)]}", "Points")
+            w.attr(fl, "points", "point3f[]", samples=[(f["frame"], f["points"]) for f in self.frames])
+            w.attr(fl, "widths", "float[]", [scene.fluids[0].spacing])
+            w.attr(fl, "widths:interpolation", "uniform token", "constant")
         names = list(dict.fromkeys(n for f in self.frames for n in f.get("skins", {})))
-        for name, ident in zip(names, _unique_idents([f"{n}_skin" for n in names]), strict=True):
-            out += _skin_prim(name, ident, [f for f in self.frames if name in f.get("skins", {})], self.faces.get(name))
-        out += _skeletons_usda(scene, self.frames, out)
-        out.append("}")
-        p.write_text("\n".join(out) + "\n", encoding="utf-8")
+        used = taken()
+        for name, ident in zip(names, _unique_idents(used + [f"{n}_skin" for n in names])[len(used):], strict=True):
+            _skin_prim(w, name, ident, [f for f in self.frames if name in f.get("skins", {})], self.faces.get(name))
+        _skeletons_usd(w, scene, self.frames)
+        w.save(p)
         return {"path": str(p), "frames": len(self.frames), "start": start, "end": end}
 
-
-    def _sheets_usda(self, scene, used: list[str]) -> list[str]:
+    def _sheets_usd(self, w, scene, used: list[str]) -> None:
         """Each metal sheet as one animated Mesh (the dented plate; a renderer gives it its thickness)."""
+        from .usd_out import custom
+
         faces = getattr(self, "sheet_faces", {})
         names = [m.name for m in scene.metal_sheets if m.name in faces and any("sheets" in f for f in self.frames)]
         if not names:
-            return []
+            return
         idents = _unique_idents(list(used) + names)[len(used):]
         thick = {m.name: m.thickness for m in scene.metal_sheets}
-        out: list[str] = []
         for ident, name in zip(idents, names, strict=True):
-            tri = faces[name]
-            out += [f'    def Mesh "{ident}" (', '        customData = {string orrunfx = "metal_sheet"}', "    )", "    {",
-                    f"        int[] faceVertexCounts = [{', '.join('3' for _ in range(len(tri)))}]",
-                    f"        int[] faceVertexIndices = [{', '.join(str(int(i)) for i in tri.ravel())}]",
-                    "        uniform bool doubleSided = 1",
-                    f"        float primvars:orrunfx:thickness = {thick[name]:g}",
-                    "        point3f[] points.timeSamples = {"]
-            for f in self.frames:
-                pts = f.get("sheets", {}).get(name)
-                if pts is not None:
-                    out.append(f"            {f['frame']}: [{', '.join(f'({_v(x)})' for x in pts)}],")
-            out += ["        }", "    }"]
-        return out
+            m = w.prim(f"/World/{ident}", "Mesh", custom(orrunfx="metal_sheet"))
+            _topology(w, m, faces[name])
+            w.attr(m, "doubleSided", "uniform bool", True)
+            w.attr(m, "primvars:orrunfx:thickness", "float", thick[name])
+            w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["sheets"][name]) for f in self.frames
+                                                      if f.get("sheets", {}).get(name) is not None])
 
-    def _cloth_usda(self, scene, used: list[str]) -> list[str]:
+    def _cloth_usd(self, w, scene, used: list[str]) -> None:
         """Garments and straps as animated Meshes; a garment's stitches as BasisCurves (one curve per
         thread, widths = the thread's diameter, its colour, kind and style in customData) and its
         fasteners as Meshes riding on the cloth."""
         from ..cloth.stitching import has_trims
+        from .usd_out import custom
 
         faces = getattr(self, "cloth_faces", {})
         names = [n for n in faces if any(n in f.get("cloth", {}) for f in self.frames)]
         if not names:
-            return []
+            return
         frames = {n: [f for f in self.frames if n in f.get("cloth", {})] for n in names}
         idents = _unique_idents(list(used) + names)[len(used):]
         garments = {g.name: g for g in scene.garments}
-        out: list[str] = []
         for ident, name in zip(idents, names, strict=True):
-            tri = faces[name]
-            kind = "garment" if name in garments else "strap"
             # an Xform holding the cloth Mesh ("geo") and, for a garment, its stitches and fasteners
-            out += [f'    def Xform "{ident}" (', f'        customData = {{string orrunfx = "{kind}"}}', "    )", "    {",
-                    '        def Mesh "geo"', "        {",
-                    f"            int[] faceVertexCounts = [{', '.join('3' for _ in range(len(tri)))}]",
-                    f"            int[] faceVertexIndices = [{', '.join(str(int(i)) for i in tri.ravel())}]",
-                    "            uniform bool doubleSided = 1",
-                    '            uniform token subdivisionScheme = "none"',
-                    "            point3f[] points.timeSamples = {",
-                    *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in f['cloth'][name])}]," for f in frames[name]],
-                    "            }", "        }"]  # fmt: skip
+            x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="garment" if name in garments else "strap"))
+            m = w.prim(f"{x}/geo", "Mesh")
+            _topology(w, m, faces[name])
+            w.attr(m, "doubleSided", "uniform bool", True)
+            w.attr(m, "subdivisionScheme", "uniform token", "none")
+            w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["cloth"][name]) for f in frames[name]])
             g = garments.get(name)
             if g is not None and has_trims(g):
-                out += self._trims_usda(g, frames[name])
+                self._trims_usd(w, x, g, frames[name])
             if g is not None and getattr(self, "hero", False):
-                out += self._hero_usda(g, frames[name])
-            out.append("    }")
-        return out
+                self._hero_usd(w, x, g, frames[name])
 
-    def _hero_usda(self, g, frames: list[dict]) -> list[str]:
+    def _hero_usd(self, w, parent: str, g, frames: list[dict]) -> None:
         """A garment's hero shell (Mesh "hero") and surfels (Points "Surfels", orrun:/splatchar: primvars)."""
         from ..cloth import hero as H
         from ..cloth.pattern import build_garment
+        from .usd_out import custom
 
         gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, getattr(g, "fasteners", ()))
         if len(gm.positions) != len(frames[0]["cloth"][g.name]):
-            return []  # the cloth on record is not this pattern's mesh (edited since): no hero output
+            return  # the cloth on record is not this pattern's mesh (edited since): no hero output
         shells = [H.hero_shell(g, gm, f["cloth"][g.name]) for f in frames]
         sh = shells[0]
         sb = H.hero_surfels(g, gm)
         surf = [sb.frame(f["cloth"][g.name]) for f in frames]
         s0 = surf[0]
-        mats = ", ".join(_str(m) for m in sb.materials)
-        out = ['        def Mesh "hero" (',
-               f'            customData = {{string orrunfx = "hero_shell"; string[] materials = [{mats}]}}',
-               "        )", "        {",
-               f"            int[] faceVertexCounts = [{', '.join('3' for _ in range(len(sh.triangles)))}]",
-               f"            int[] faceVertexIndices = [{', '.join(str(int(i)) for i in sh.triangles.ravel())}]",
-               '            uniform token subdivisionScheme = "none"',
-               f"            texCoord2f[] primvars:st = [{', '.join(f'({_p(u)})' for u in sh.st)}]" + ' (interpolation = "vertex")',
-               f"            int[] primvars:orrun:panel = [{', '.join(str(int(i)) for i in sh.panel)}]" + ' (interpolation = "uniform")',
-               f"            int[] primvars:orrun:side = [{', '.join(str(int(i)) for i in sh.side)}]" + ' (interpolation = "uniform")',
-               "            point3f[] points.timeSamples = {",
-               *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in s.points)}]," for f, s in zip(frames, shells, strict=True)],
-               "            }", "        }",
-               '        def Points "Surfels" (',
-               f'            customData = {{string orrunfx = "cloth_surfels"; string kernel = "surfel"; string[] materials = [{mats}]}}',
-               "        )", "        {",
-               "            point3f[] points.timeSamples = {",
-               *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in s['position'])}]," for f, s in zip(frames, surf, strict=True)],
-               "            }",
-               "            quatf[] orientations.timeSamples = {",
-               *[f"                {f['frame']}: [{', '.join(f'({_p(q)})' for q in s['rotation'])}]," for f, s in zip(frames, surf, strict=True)],
-               "            }",
-               f"            float3[] scales = [{', '.join(f'({_p(x)})' for x in s0['scale'])}]",
-               f"            float[] widths = [{', '.join(f'{6 * float(x[0]):.5g}' for x in s0['scale'])}]",
-               f"            float[] opacities = [{', '.join('1' for _ in s0['opacity'])}]",
-               f"            color3f[] primvars:splatchar:albedo = [{', '.join(f'({_v(c)})' for c in s0['albedo'])}]" + ' (interpolation = "vertex")',
-               f"            float[] primvars:splatchar:roughness = [{', '.join(f'{float(r):.4g}' for r in s0['roughness'])}]" + ' (interpolation = "vertex")',
-               f"            int[] primvars:orrun:material = [{', '.join(str(int(m)) for m in s0['material'])}]" + ' (interpolation = "vertex")',
-               f"            int[] primvars:orrun:shell = [{', '.join(str(int(m)) for m in s0['shell'])}]" + ' (interpolation = "vertex")',
-               "        }"]  # fmt: skip
-        return out
+        mats = list(sb.materials)
+        m = w.prim(f"{parent}/hero", "Mesh", custom(orrunfx="hero_shell", materials=mats))
+        _topology(w, m, sh.triangles)
+        w.attr(m, "subdivisionScheme", "uniform token", "none")
+        w.attr(m, "primvars:st", "texCoord2f[]", sh.st, interp="vertex")
+        w.attr(m, "primvars:orrun:panel", "int[]", sh.panel, interp="uniform")
+        w.attr(m, "primvars:orrun:side", "int[]", sh.side, interp="uniform")
+        w.attr(m, "points", "point3f[]", samples=[(f["frame"], s.points) for f, s in zip(frames, shells, strict=True)])
+        s = w.prim(f"{parent}/Surfels", "Points", custom(orrunfx="cloth_surfels", kernel="surfel", materials=mats))
+        w.attr(s, "points", "point3f[]", samples=[(f["frame"], x["position"]) for f, x in zip(frames, surf, strict=True)])
+        # surfel rotations are stored (w, x, y, z), as USD writes them
+        w.attr(s, "orientations", "quatf[]",
+               samples=[(f["frame"], np.asarray(x["rotation"], np.float32).reshape(-1, 4)[:, [1, 2, 3, 0]])
+                        for f, x in zip(frames, surf, strict=True)])
+        w.attr(s, "scales", "float3[]", s0["scale"])
+        w.attr(s, "widths", "float[]", 6 * np.asarray(s0["scale"], np.float64).reshape(-1, 3)[:, 0])
+        w.attr(s, "opacities", "float[]", np.ones(len(s0["opacity"])))
+        w.attr(s, "primvars:splatchar:albedo", "color3f[]", s0["albedo"], interp="vertex")
+        w.attr(s, "primvars:splatchar:roughness", "float[]", s0["roughness"], interp="vertex")
+        w.attr(s, "primvars:orrun:material", "int[]", s0["material"], interp="vertex")
+        w.attr(s, "primvars:orrun:shell", "int[]", s0["shell"], interp="vertex")
 
-    def _hardware_usda(self, scene, used: list[str]) -> list[str]:
+    def _hardware_usd(self, w, scene, used: list[str]) -> None:
         """Each hardware piece the cloth solver moved: an Xform keyed with its pose, holding its render Mesh
         ("geo": the fine render_* mesh when it has one) in its own frame. Its looks bind per face through
         GeomSubsets to placeholder Materials under /World/Looks (customData look = the look name), for a
         renderer or Blender to resolve."""
+        from .usd_out import custom
+
         pieces = [h for h in getattr(scene, "hardware", []) if any(h.name in f.get("hardware", {}) for f in self.frames)]
         if not pieces:
-            return []
+            return
         idents = _unique_idents(list(used) + [h.name for h in pieces])[len(used):]
         looks = sorted({lk for h in pieces for lk in h.looks})
         look_ids = dict(zip(looks, _unique_idents(looks), strict=True))
-        out: list[str] = []
         if looks:
-            out += ['    def Scope "Looks"', "    {"]
+            w.prim("/World/Looks", "Scope")
             for lk in looks:
-                out += [f'        def Material "{look_ids[lk]}" (', f"            customData = {{string look = {_str(lk)}}}",
-                        "        )", "        {", "        }"]  # fmt: skip
-            out.append("    }")
+                w.prim(f"/World/Looks/{look_ids[lk]}", "Material", custom(look=lk))
         for ident, h in zip(idents, pieces, strict=True):
             pts, tri = hardware_render_mesh(h)
-            frames = [f for f in self.frames if h.name in f.get("hardware", {})]
-            bind = ['            prepend apiSchemas = ["MaterialBindingAPI"]'] if h.looks else []
-            out += [f'    def Xform "{ident}" (',
-                    f'        customData = {{string orrunfx = "hardware"; string material = {_str(h.material)}}}',
-                    "    )", "    {",
-                    "        double3 xformOp:translate.timeSamples = {",
-                    *[f"            {f['frame']}: ({_p(f['hardware'][h.name][:3])})," for f in frames],
-                    "        }",
-                    "        quatf xformOp:orient.timeSamples = {",
-                    *[f"            {f['frame']}: ({_q(f['hardware'][h.name][3:])})," for f in frames],
-                    "        }",
-                    '        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]',
-                    '        def Mesh "geo" (', *bind, "        )", "        {",
-                    f"            int[] faceVertexCounts = [{', '.join('3' for _ in range(len(tri)))}]",
-                    f"            int[] faceVertexIndices = [{', '.join(str(int(i)) for i in tri.ravel())}]",
-                    f"            point3f[] points = [{', '.join(f'({_p(x)})' for x in pts)}]",
-                    '            uniform token subdivisionScheme = "none"']  # fmt: skip
+            x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="hardware", material=h.material))
+            _pose(w, x, [(f["frame"], f["hardware"][h.name]) for f in self.frames if h.name in f.get("hardware", {})])
+            m = w.prim(f"{x}/geo", "Mesh", api=("MaterialBindingAPI",) if h.looks else ())
+            _topology(w, m, tri)
+            w.attr(m, "points", "point3f[]", pts)
+            w.attr(m, "subdivisionScheme", "uniform token", "none")
             if len(h.looks) == 1 and not h.face_look:
-                out.append(f"            rel material:binding = </World/Looks/{look_ids[h.looks[0]]}>")
+                w.rel(m, "material:binding", f"/World/Looks/{look_ids[h.looks[0]]}")
             elif h.looks:
                 fl = np.asarray(h.face_look, int)
-                out.append('            uniform token subsetFamily:materialBind:familyType = "partition"')
+                w.attr(m, "subsetFamily:materialBind:familyType", "uniform token", "partition")
                 for k, lk in enumerate(h.looks):
                     idx = np.flatnonzero(fl == k)
                     if not len(idx):
                         continue
-                    out += [f'            def GeomSubset "look_{k}" (', '                prepend apiSchemas = ["MaterialBindingAPI"]',
-                            f"                customData = {{string look = {_str(lk)}}}", "            )", "            {",
-                            '                uniform token elementType = "face"', '                uniform token familyName = "materialBind"',
-                            f"                int[] indices = [{', '.join(str(int(i)) for i in idx)}]",
-                            f"                rel material:binding = </World/Looks/{look_ids[lk]}>", "            }"]  # fmt: skip
-            out += ["        }", "    }"]
-        return out
+                    sub = w.prim(f"{m}/look_{k}", "GeomSubset", custom(look=lk), api=("MaterialBindingAPI",))
+                    w.attr(sub, "elementType", "uniform token", "face")
+                    w.attr(sub, "familyName", "uniform token", "materialBind")
+                    w.attr(sub, "indices", "int[]", idx)
+                    w.rel(sub, "material:binding", f"/World/Looks/{look_ids[lk]}")
 
-    def _trims_usda(self, g, frames: list[dict]) -> list[str]:
+    def _trims_usd(self, w, parent: str, g, frames: list[dict]) -> None:
         from ..cloth.stitching import garment_trims
+        from .usd_out import custom
 
         tr = garment_trims(g)
         curves = [tr.curves(f["cloth"][g.name]) for f in frames]
         meshes = [tr.meshes(f["cloth"][g.name]) for f in frames]
-        out: list[str] = []
+
+        def thread(c: str, st, counts) -> None:
+            w.attr(c, "type", "uniform token", "linear")
+            w.attr(c, "curveVertexCounts", "int[]", counts)
+            w.attr(c, "widths", "float[]", [st.diameter])
+            w.attr(c, "widths:interpolation", "uniform token", "constant")
+            w.attr(c, "primvars:displayColor", "color3f[]", [st.color])
+            w.attr(c, "primvars:displayColor:interpolation", "uniform token", "constant")
+
         for i, r in enumerate(tr.runs):
             st = r.style
-            n = len(r.over)
-            out += [f'        def BasisCurves "stitch_{i:03d}" (',
-                    f'            customData = {{string orrunfx = "stitch"; string kind = "{st.kind}"; string style = {_str(st.name)};'
-                    f' string pattern = "{st.pattern}"; int seam = {r.seam}; double emission = {st.emission:g}}}',
-                    "        )", "        {",
-                    '            uniform token type = "linear"',
-                    f"            int[] curveVertexCounts = [{n}]",
-                    f"            float[] widths = [{st.diameter:g}]",
-                    '            uniform token widths:interpolation = "constant"',
-                    f"            color3f[] primvars:displayColor = [({_v(st.color)})]",
-                    '            uniform token primvars:displayColor:interpolation = "constant"',
-                    "            point3f[] points.timeSamples = {",
-                    *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in c[i])}]," for f, c in zip(frames, curves, strict=True)],
-                    "            }", "        }"]  # fmt: skip
+            c = w.prim(f"{parent}/stitch_{i:03d}", "BasisCurves", custom(
+                orrunfx="stitch", kind=st.kind, style=st.name, pattern=st.pattern, seam=int(r.seam),
+                emission=float(st.emission)))
+            thread(c, st, [len(r.over)])
+            w.attr(c, "points", "point3f[]", samples=[(f["frame"], cv[i]) for f, cv in zip(frames, curves, strict=True)])
         loose = [tr.loose(f["cloth"][g.name]) for f in frames]
         for i, fp in enumerate(tr.frays):  # loose threads where a seam was ripped: one curve each, 4 points
             st = fp.style
-            n = len(fp.length)
-            out += [f'        def BasisCurves "fray_{i:03d}" (',
-                    f'            customData = {{string orrunfx = "fray"; string kind = "{st.kind}"; string style = {_str(st.name)}}}',
-                    "        )", "        {",
-                    '            uniform token type = "linear"',
-                    f"            int[] curveVertexCounts = [{', '.join('4' for _ in range(n))}]",
-                    f"            float[] widths = [{st.diameter:g}]",
-                    '            uniform token widths:interpolation = "constant"',
-                    f"            color3f[] primvars:displayColor = [({_v(st.color)})]",
-                    '            uniform token primvars:displayColor:interpolation = "constant"',
-                    "            point3f[] points.timeSamples = {",
-                    *[f"                {f['frame']}: [{', '.join(f'({_p(x)})' for x in c[i].reshape(-1, 3))}],"
-                      for f, c in zip(frames, loose, strict=True)],
-                    "            }", "        }"]  # fmt: skip
-        fidents = _unique_idents([f"fastener_{fp.fastener.name}" for fp in tr.fasteners])
-        for j, fp in enumerate(tr.fasteners):
-            st = fp.style
+            c = w.prim(f"{parent}/fray_{i:03d}", "BasisCurves", custom(orrunfx="fray", kind=st.kind, style=st.name))
+            thread(c, st, np.full(len(fp.length), 4))
+            w.attr(c, "points", "point3f[]", samples=[(f["frame"], cv[i]) for f, cv in zip(frames, loose, strict=True)])
+        fidents = _unique_idents([f"fastener_{fa.fastener.name}" for fa in tr.fasteners])
+        for j, fa in enumerate(tr.fasteners):
+            st = fa.style
             per_frame = [(f["frame"], m[j]) for f, m in zip(frames, meshes, strict=True)]
-            tri = per_frame[0][1][1]
-            out += [f'        def Mesh "{fidents[j]}" (',
-                    f'            customData = {{string orrunfx = "fastener"; string kind = "{fp.fastener.kind}"; string style = {_str(st.name)};'
-                    f' string metal = "{st.metal}"}}',
-                    "        )", "        {",
-                    f"            int[] faceVertexCounts = [{', '.join('3' for _ in range(len(tri)))}]",
-                    f"            int[] faceVertexIndices = [{', '.join(str(int(i)) for i in tri.ravel())}]",
-                    '            uniform token subdivisionScheme = "none"',
-                    f"            color3f[] primvars:displayColor = [({_v(st.color)})]",
-                    '            uniform token primvars:displayColor:interpolation = "constant"',
-                    "            point3f[] points.timeSamples = {",
-                    *[f"                {fr}: [{', '.join(f'({_p(x)})' for x in m[0])}]," for fr, m in per_frame],
-                    "            }", "        }"]  # fmt: skip
-        return out
+            m = w.prim(f"{parent}/{fidents[j]}", "Mesh", custom(
+                orrunfx="fastener", kind=fa.fastener.kind, style=st.name, metal=st.metal))
+            _topology(w, m, per_frame[0][1][1])
+            w.attr(m, "subdivisionScheme", "uniform token", "none")
+            w.attr(m, "primvars:displayColor", "color3f[]", [st.color])
+            w.attr(m, "primvars:displayColor:interpolation", "uniform token", "constant")
+            w.attr(m, "points", "point3f[]", samples=[(fr, mm[0]) for fr, mm in per_frame])
 
-    def _debris_usda(self) -> list[str]:
+    def _debris_usd(self, w) -> None:
         """Debris chunks and dust as animated Points ("debris" with each chunk's width, "dust" with a fine
         constant width); pyro and renderers take them from here."""
-        if not any("debris" in f for f in self.frames):
-            return []
-        out: list[str] = []
-        for name, width in (("breakDebris", None), ("breakDust", 0.004)):
-            out += [f'    def Points "{name}" (', f'        customData = {{string orrunfx = "{name}"}}', "    )", "    {",
-                    "        point3f[] points.timeSamples = {"]
-            for f in self.frames:
-                pts = f.get(name[5:].lower())
-                if name == "breakDebris" and pts is not None:
-                    pts = pts[0]
-                if pts is None:
-                    continue
-                out.append(f"            {f['frame']}: [{', '.join(f'({_v(x)})' for x in pts)}],")
-            out.append("        }")
-            if width is None:
-                out.append("        float[] widths.timeSamples = {")
-                for f in self.frames:
-                    if f.get("debris") is not None:
-                        out.append(f"            {f['frame']}: [{', '.join(f'{2 * float(r):.4g}' for r in f['debris'][1])}],")
-                out.append("        }")
-            else:
-                out.append(f"        float[] widths = [{width:g}]")
-                out.append('        uniform token widths:interpolation = "constant"')
-            out.append("    }")
-        return out
+        from .usd_out import custom
 
-    def _breakables_usda(self, scene, first: int, used: list[str]) -> list[str]:
+        if not any("debris" in f for f in self.frames):
+            return
+        for name, width in (("breakDebris", None), ("breakDust", 0.004)):
+            key = name[5:].lower()
+            pr = w.prim(f"/World/{name}", "Points", custom(orrunfx=name))
+            pts = [(f["frame"], f[key][0] if key == "debris" else f[key]) for f in self.frames if f.get(key) is not None]
+            w.attr(pr, "points", "point3f[]", samples=pts)
+            if width is None:
+                w.attr(pr, "widths", "float[]", samples=[(f["frame"], 2 * np.asarray(f["debris"][1], np.float64))
+                                                         for f in self.frames if f.get("debris") is not None])
+            else:
+                w.attr(pr, "widths", "float[]", [width])
+                w.attr(pr, "widths:interpolation", "uniform token", "constant")
+
+    def _breakables_usd(self, w, scene, first: int, used: list[str]) -> None:
         """Each breakable as an Xform of pieces: each piece an animated Xform holding its render mesh, with
         the broken faces in a GeomSubset named "interior" (bind the inside look to it)."""
         brs = [b for b in getattr(scene, "breakables", []) if b.solver == "rigid"]
         if not brs or not all("bodies" in f for f in self.frames):
-            return []
+            return
         from ..destruction.build import break_up, inside_of, material_of
         from ..fields.inside import pattern_value
+        from .usd_out import custom
 
-        out: list[str] = []
         names = _unique_idents(used + [b.name for b in brs])[len(used):]
         body = first
         for b, ident in zip(brs, names, strict=True):
             fr = break_up(b)
             mat = material_of(b)
             spec = inside_of(b)
-            out += [
-                f'    def Xform "{ident}" (',
-                f'        customData = {{string orrunfx = "breakable"; string material = "{mat.name}"; '
-                f'string look = "{mat.look}"; string interior = "{mat.interior}"}}',
-                "    )",
-                "    {",
-            ]
+            x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="breakable", material=mat.name, look=mat.look,
+                                                          interior=mat.interior))
             for p in fr.pieces:
                 k = body + p.index
                 if k >= len(self.frames[0]["bodies"]):
                     break
-                inner = [int(i) for i in np.nonzero(p.interior)[0]]
-                out += [
-                    f'        def Xform "piece_{p.index:04d}"',
-                    "        {",
-                    "            double3 xformOp:translate.timeSamples = {",
-                    *[f"                {f['frame']}: ({_v(f['bodies'][k, :3])})," for f in self.frames],
-                    "            }",
-                    "            quatf xformOp:orient.timeSamples = {",
-                    *[f"                {f['frame']}: ({_q(f['bodies'][k, 3:])})," for f in self.frames],
-                    "            }",
-                    '            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]',
-                    '            def Mesh "geo"',
-                    "            {",
-                    f"                int[] faceVertexCounts = [{', '.join(['3'] * len(p.faces))}]",
-                    f"                int[] faceVertexIndices = [{', '.join(str(int(i)) for i in p.faces.ravel())}]",
-                    f"                point3f[] points = [{', '.join(f'({_v(x)})' for x in p.vertices)}]",
-                    '                uniform token subdivisionScheme = "none"',
-                ]
+                px = w.prim(f"{x}/piece_{p.index:04d}", "Xform")
+                _pose(w, px, [(f["frame"], f["bodies"][k]) for f in self.frames])
+                m = w.prim(f"{px}/geo", "Mesh")
+                _topology(w, m, p.faces)
+                w.attr(m, "points", "point3f[]", p.vertices)
+                w.attr(m, "subdivisionScheme", "uniform token", "none")
                 if spec is not None:  # ring or layer number per point (FS5): an inside shader makes rings of it
-                    vals = pattern_value(spec, p.vertices + p.centre)
-                    out += [f"                float[] primvars:inside = [{', '.join(f'{x:.5g}' for x in vals)}] (",
-                            '                    interpolation = "vertex"', "                )"]
-                if inner:
-                    out += [
-                        '                def GeomSubset "interior"',
-                        "                {",
-                        '                    uniform token elementType = "face"',
-                        '                    uniform token familyName = "materialBind"',
-                        f"                    int[] indices = [{', '.join(map(str, inner))}]",
-                        "                }",
-                    ]
-                out += ["            }", "        }"]
-            out.append("    }")
+                    w.attr(m, "primvars:inside", "float[]", pattern_value(spec, p.vertices + p.centre), interp="vertex")
+                inner = np.nonzero(p.interior)[0]
+                if len(inner):
+                    sub = w.prim(f"{m}/interior", "GeomSubset")
+                    w.attr(sub, "elementType", "uniform token", "face")
+                    w.attr(sub, "familyName", "uniform token", "materialBind")
+                    w.attr(sub, "indices", "int[]", inner)
             body += len(fr.pieces)
-        return out
+
+
 def hardware_render_mesh(h) -> tuple[np.ndarray, np.ndarray]:
     """A hardware piece's mesh for renders, in its own frame: render_* when set, else its surface."""
     if getattr(h, "render_points", ()) and getattr(h, "render_triangles", ()):
@@ -579,34 +461,47 @@ def hardware_render_mesh(h) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(v, float), np.asarray(f, int)
 
 
-def _skin_prim(name: str, ident: str, frames: list[dict], faces) -> list[str]:
+_FIXED = ["tank", "Looks", "breakDebris", "breakDust"]  # prims written under these names whatever the scene
+
+
+def _pose(w, prim: str, poses: list) -> None:
+    """Keyed translate + orient from (frame, (x, y, z, qx, qy, qz, qw)) pairs."""
+    w.attr(prim, "xformOp:translate", "double3", samples=[(fr, np.asarray(t)[:3]) for fr, t in poses])
+    w.attr(prim, "xformOp:orient", "quatf", samples=[(fr, np.asarray(t)[3:7]) for fr, t in poses])
+    w.attr(prim, "xformOpOrder", "uniform token[]", ["xformOp:translate", "xformOp:orient"])
+
+
+def _topology(w, mesh: str, tri) -> None:
+    tri = np.asarray(tri).reshape(-1, 3)
+    w.attr(mesh, "faceVertexCounts", "int[]", np.full(len(tri), 3))
+    w.attr(mesh, "faceVertexIndices", "int[]", tri)
+
+
+def _skin_prim(w, name: str, ident: str, frames: list[dict], faces) -> None:
     """A character's skin: an animated Mesh with the body's faces, or Points for a meshless skin sheet."""
-    pts = [f"            {f['frame']}: [{', '.join(f'({_p(x)})' for x in f['skins'][name])}]," for f in frames]
-    head = [f'    def {"Mesh" if faces is not None else "Points"} "{ident}" (',
-            f'        customData = {{string orrunfx = "character"; string character = {_str(name)}}}',
-            "    )", "    {"]  # fmt: skip
+    from .usd_out import custom
+
+    pr = w.prim(f"/World/{ident}", "Mesh" if faces is not None else "Points", custom(orrunfx="character", character=name))
     if faces is not None:
         counts, indices = faces
-        head += [
-            f"        int[] faceVertexCounts = [{', '.join(str(int(c)) for c in counts)}]",
-            f"        int[] faceVertexIndices = [{', '.join(str(int(i)) for i in indices)}]",
-            '        uniform token subdivisionScheme = "none"',
-        ]
+        w.attr(pr, "faceVertexCounts", "int[]", counts)
+        w.attr(pr, "faceVertexIndices", "int[]", indices)
+        w.attr(pr, "subdivisionScheme", "uniform token", "none")
     else:
-        head += ["        float[] widths = [0.004]", '        uniform token widths:interpolation = "constant"']
-    return [*head, "        point3f[] points.timeSamples = {", *pts, "        }", "    }"]
+        w.attr(pr, "widths", "float[]", [0.004])
+        w.attr(pr, "widths:interpolation", "uniform token", "constant")
+    w.attr(pr, "points", "point3f[]", samples=[(f["frame"], f["skins"][name]) for f in frames])
 
 
-def _skeletons_usda(scene, frames, written: list[str] = ()) -> list[str]:
+def _skeletons_usd(w, scene, frames) -> None:
     """Each character's skeleton, baked: a SkelRoot holding a UsdSkel Skeleton and its SkelAnimation (joint
     translations and rotations per frame, parent-relative), so Blender and other USD readers get an
     armature that moves with the baked skin. Written only for frames that recorded joints (A7)."""
-    out = []
-    import re
+    from .usd_out import custom
 
     names = list(dict.fromkeys(n for f in frames for n in f.get("joints", {})))
     chars = {c.name: c for c in getattr(scene, "characters", [])}
-    taken = {m.group(1) for line in written if (m := re.match(r'    def \w+ "([^"]+)"', line))}
+    taken = set(w.children("/World"))
     idents = []
     for ident in _unique_idents([f"{n}_rig" for n in names]):  # never the name of a prim already written
         base, k = ident, 2
@@ -629,89 +524,50 @@ def _skeletons_usda(scene, frames, written: list[str] = ()) -> list[str]:
             continue
         paths = sk.paths()
         par = np.asarray(sk.parents)
-        rest = sk.rest_local()
-        toks = ", ".join(_str(p) for p in paths)
-
-        def mats(m):  # USD matrices are row vectors: the transpose of ours
-            return ", ".join("(" + ", ".join("(" + ", ".join(f"{float(x):.9g}" for x in row) + ")" for row in a.T) + ")"
-                             for a in m)
-
+        child = par >= 0
         trans, rots = [], []
         for f in mine:
-            w = np.asarray(f["joints"][name], np.float64)
-            local = w.copy()
-            child = par >= 0
-            local[child] = np.linalg.inv(w[par[child]]) @ w[child]
-            trans.append(f"                    {f['frame']}: [{', '.join(f'({_p(t)})' for t in local[:, :3, 3])}],")
-            rots.append(f"                    {f['frame']}: [{', '.join(f'({_qwxyz(r)})' for r in local[:, :3, :3])}],")
-        anim = f"/World/{ident}/skeleton/anim"
-        out += [
-            f'    def SkelRoot "{ident}" (',
-            f'        customData = {{string orrunfx = "character_rig"; string character = {_str(name)}}}',
-            "    )",
-            "    {",
-            '        def Skeleton "skeleton" (',
-            '            prepend apiSchemas = ["SkelBindingAPI"]',
-            "        )",
-            "        {",
-            f"            uniform token[] joints = [{toks}]",
-            f"            uniform matrix4d[] bindTransforms = [{mats(sk.bind)}]",
-            f"            uniform matrix4d[] restTransforms = [{mats(rest)}]",
-            f"            rel skel:animationSource = <{anim}>",
-            '            def SkelAnimation "anim"',
-            "            {",
-            f"                uniform token[] joints = [{toks}]",
-            "                float3[] translations.timeSamples = {",
-            *trans,
-            "                }",
-            "                quatf[] rotations.timeSamples = {",
-            *rots,
-            "                }",
-            f"                half3[] scales = [{', '.join(['(1, 1, 1)'] * len(paths))}]",
-            "            }",
-            "        }",
-            "    }",
-        ]
+            wm = np.asarray(f["joints"][name], np.float64)
+            local = wm.copy()
+            local[child] = np.linalg.inv(wm[par[child]]) @ wm[child]
+            trans.append((f["frame"], local[:, :3, 3]))
+            rots.append((f["frame"], _quat_xyzw(local[:, :3, :3])))
+        root = w.prim(f"/World/{ident}", "SkelRoot", custom(orrunfx="character_rig", character=name))
+        s = w.prim(f"{root}/skeleton", "Skeleton", api=("SkelBindingAPI",))
+        w.attr(s, "joints", "uniform token[]", paths)
+        # USD matrices are row vectors: the transpose of ours
+        w.attr(s, "bindTransforms", "uniform matrix4d[]", np.swapaxes(np.asarray(sk.bind, np.float64), -1, -2))
+        w.attr(s, "restTransforms", "uniform matrix4d[]", np.swapaxes(np.asarray(sk.rest_local(), np.float64), -1, -2))
+        anim = w.prim(f"{s}/anim", "SkelAnimation")
+        w.rel(s, "skel:animationSource", anim)
+        w.attr(anim, "joints", "uniform token[]", paths)
+        w.attr(anim, "translations", "float3[]", samples=trans)
+        w.attr(anim, "rotations", "quatf[]", samples=rots)
+        w.attr(anim, "scales", "half3[]", np.ones((len(paths), 3)))
+
+
+def _quat_xyzw(r: np.ndarray) -> np.ndarray:
+    """Rotation matrices (n, 3, 3) as unit quaternions, rows (x, y, z, w)."""
+    rs = np.asarray(r, np.float64).reshape(-1, 3, 3)
+    out = np.empty((len(rs), 4))
+    for n in range(len(rs)):
+        m = rs[n]
+        t = np.trace(m)
+        if t > 0:
+            s = 2.0 * np.sqrt(1.0 + t)
+            q = (0.25 * s, (m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s)
+        else:
+            i = int(np.argmax(np.diag(m)))
+            j, k = (i + 1) % 3, (i + 2) % 3
+            s = 2.0 * np.sqrt(max(1.0 + m[i, i] - m[j, j] - m[k, k], 1e-300))
+            v = [0.0, 0.0, 0.0]
+            v[i] = 0.25 * s
+            v[j] = (m[j, i] + m[i, j]) / s
+            v[k] = (m[k, i] + m[i, k]) / s
+            q = ((m[k, j] - m[j, k]) / s, *v)
+        q = np.asarray(q) / np.linalg.norm(q)
+        out[n] = (q[1], q[2], q[3], q[0])
     return out
-
-
-def _qwxyz(r: np.ndarray) -> str:
-    """A rotation matrix as a USD quaternion (w, x, y, z), unit length."""
-    m = np.asarray(r, np.float64)
-    t = np.trace(m)
-    if t > 0:
-        s = 2.0 * np.sqrt(1.0 + t)
-        q = (0.25 * s, (m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s)
-    else:
-        i = int(np.argmax(np.diag(m)))
-        j, k = (i + 1) % 3, (i + 2) % 3
-        s = 2.0 * np.sqrt(max(1.0 + m[i, i] - m[j, j] - m[k, k], 1e-300))
-        v = [0.0, 0.0, 0.0]
-        v[i] = 0.25 * s
-        v[j] = (m[j, i] + m[i, j]) / s
-        v[k] = (m[k, i] + m[i, k]) / s
-        q = ((m[k, j] - m[j, k]) / s, *v)
-    q = np.asarray(q) / np.linalg.norm(q)
-    return ", ".join(f"{float(x):.7g}" for x in q)
-
-
-def _str(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
-
-
-def _p(a) -> str:
-    # skin moves by fractions of a millimetre: 7 significant digits keep 1 micrometre at 2 m
-    return ", ".join(f"{float(x):.7g}" for x in a)
-
-
-def _v(a) -> str:
-    return ", ".join(f"{float(x):.5g}" for x in a)
-
-
-def _q(xyzw) -> str:
-    # Warp stores quaternions as (x, y, z, w); USD quatf literals are (w, x, y, z)
-    x, y, z, w = (float(c) for c in xyzw)
-    return f"{w:.6g}, {x:.6g}, {y:.6g}, {z:.6g}"
 
 
 def _ident(name: str) -> str:

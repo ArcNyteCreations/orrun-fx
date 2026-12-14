@@ -82,7 +82,20 @@ def _field_tools() -> tuple[Tool, ...]:
                  for k, (label, tip, ic) in FIELD_TOOLS.items())
 
 
-TOOLS = TOOLS + _cloth_tools() + _field_tools()
+GROOM_ICONS = {"comb": "outliner_data_curve", "part": "split_horizontal", "length": "sharpcurve",
+               "density": "particles", "puff": "force_force", "clump": "pointcloud_data", "smooth": "mod_simpledeform"}
+
+
+def _groom_tools() -> tuple[Tool, ...]:
+    """The Groom tab: one tile per groom brush (hair.nodes.BRUSHES), words from names.GROOM."""
+    from ..hair.nodes import BRUSHES
+    from .names import GROOM
+
+    return tuple(Tool(GROOM["tab"], f"groom_{b}", GROOM[b], GROOM_ICONS[b], GROOM[f"{b}_tip"])
+                 for b in BRUSHES)
+
+
+TOOLS = TOOLS + _cloth_tools() + _field_tools() + _groom_tools()
 TABS = tuple(dict.fromkeys(t.tab for t in TOOLS))
 
 
@@ -386,11 +399,11 @@ QFrame#shelf {{ background: rgba(38, 38, 38, 235); border: 1px solid {border}; b
 QLabel#shelfGrip {{ color: {faint}; padding: 0 4px; font-size: 14px; }}
 QTabBar#shelfTabs {{ background: transparent; }}
 QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 5px; border: none;
-    border-bottom: 2px solid transparent; font-size: 11px; }}
-QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 11px; }}
+    border-bottom: 2px solid transparent; font-size: 12px; }}
+QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 12px; }}
 QTabBar#shelfTabs::tab:selected {{ color: {hi}; border-bottom: 2px solid {accent}; }}
 QTabBar#shelfTabs::tab:hover {{ color: {text}; }}
-QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 10px; padding: 4px 1px 0 1px; }}
+QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 12px; padding: 4px 1px 0 1px; }}
 QToolButton#shelfTool:hover {{ background: {hover}; }}
 QToolButton#shelfTool:pressed {{ background: {accent}; }}
 """

@@ -9,6 +9,7 @@ with painted arrays stored next to it. Both the Blender add-on and the
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -319,7 +320,7 @@ def _read_ply(path):
     with open(path, "rb") as f:
         if f.readline().strip() != b"ply":
             raise ValueError(f"{path} is not a PLY file")
-        fmt, n, props, in_vertex = None, 0, [], False
+        fmt, n, props, in_vertex, seen_vertex = None, 0, [], False, False
         while True:
             line = f.readline()
             if not line:
@@ -327,24 +328,50 @@ def _read_ply(path):
             tok = line.decode("ascii", "replace").split()
             if not tok:
                 continue
+            if len(tok) < 2 and tok[0] != "end_header":
+                raise ValueError(f"PLY header line {line.strip()[:40]!r} is incomplete")
             if tok[0] == "format":
                 fmt = tok[1]
             elif tok[0] == "element":
                 in_vertex = tok[1] == "vertex"
+                if len(tok) < 3:
+                    raise ValueError("PLY element line has no count")
                 if in_vertex:
                     n = int(tok[2])
-                elif n:
+                    seen_vertex = True
+                elif seen_vertex:
                     break  # only the vertex element is read; it must come first
+                elif tok[2] != "0":
+                    raise ValueError("PLY vertex element must come first")
             elif tok[0] == "property" and in_vertex:
                 if tok[1] == "list":
                     raise ValueError("PLY vertex lists are not supported")
+                if tok[1] not in _PLY_TYPES:
+                    raise ValueError(f"PLY property type {tok[1]!r} is not supported")
+                if len(tok) < 3:
+                    raise ValueError("PLY property has no name")
                 props.append((tok[2], _PLY_TYPES[tok[1]]))
             elif tok[0] == "end_header":
                 break
-        while not line.startswith(b"end_header"):
+        while not line.startswith(b"end_header"):  # skip the other elements' header lines
             line = f.readline()
+            if not line:
+                raise ValueError("PLY header has no end_header")
+        if fmt not in ("ascii", "binary_little_endian", "binary_big_endian"):
+            raise ValueError(f"PLY format {fmt!r} is not supported")
+        if not props:
+            raise ValueError("PLY has no vertex properties")
+        # the header's count is a stranger's number: it must fit in the bytes that follow before anything is
+        # sized from it (an ascii value takes at least a digit and a separator, the last one maybe no separator)
+        left = os.fstat(f.fileno()).st_size - f.tell()
+        ascii_ = fmt == "ascii"
+        per = 2 * len(props) if ascii_ else np.dtype([(p, t) for p, t in props]).itemsize
+        if n < 0 or n * per - (1 if ascii_ and n else 0) > left:
+            raise ValueError(f"PLY says {n} vertices, but the file holds at most {left // per}")
         if fmt == "ascii":
             body = np.loadtxt(f, max_rows=n, ndmin=2)
+            if body.shape != (n, len(props)) and n:
+                raise ValueError(f"PLY ascii body is {body.shape}, not ({n}, {len(props)})")
             rec = np.empty(n, dtype=[(p, "<f8") for p, _ in props])
             for i, (p, _) in enumerate(props):
                 rec[p] = body[:, i]

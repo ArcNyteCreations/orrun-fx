@@ -32,9 +32,12 @@ else reads that list:
 | `controlnet-union-sdxl` | xinsir ControlNet Union SDXL ProMax | InsideOut AI texture painting | Apache-2.0 | optional download into ComfyUI | 2.5 GB |
 | `ip-adapter-plus-sdxl` | IP-Adapter Plus SDXL (ViT-H) | InsideOut AI texture painting | Apache-2.0 | optional download into ComfyUI | 0.8 GB |
 | `clip-vision-vit-h` | CLIP ViT-H/14 image encoder | InsideOut AI texture painting | MIT | optional download into ComfyUI | 2.5 GB |
+| `font-rajdhani` | Rajdhani typeface (Medium, SemiBold, Bold; Indian Type Foundry), pinned google/fonts commit | Orrun FX labels, buttons and headings (the Gamma look) | OFL-1.1 | inside the installer; without it the app falls back to a system font | 1.2 MB |
+| `font-jetbrains-mono` | JetBrains Mono variable typeface, pinned google/fonts commit | Orrun FX numbers and readouts | OFL-1.1 | inside the installer; without it the app falls back to a system monospace font | 0.2 MB |
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
-manifold3d (Apache-2.0, exact mesh cuts for fracture) and
+manifold3d (Apache-2.0, exact mesh cuts for fracture), OpenUSD (`usd-core`, Tomorrow Open Source Technology
+License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc and reads USD files) and
 fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 

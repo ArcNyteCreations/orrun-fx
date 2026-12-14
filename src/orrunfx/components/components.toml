@@ -418,3 +418,78 @@ url = "https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.t
 checksums = "https://download.blender.org/release/Blender5.3/blender-5.3.1.sha256"
 platforms = ["linux"]
 extract = { strip = "blender-5.3.1-linux-x64/", keep = ["*"] }
+
+# ---------------------------------------------------------------------------------------------------
+# The Gamma look's two typefaces (docs/handoff design bible). Pinned to one google/fonts commit; both under the
+# SIL Open Font Licence 1.1, which allows shipping them with any software. orrunfx.app.fonts loads them.
+[[component]]
+id = "font-rajdhani"
+name = "Rajdhani (typeface)"
+purpose = "The typeface of the app's labels, buttons and headings."
+group = "Interface"
+product = "orrun-fx"
+required = true
+version = "google-fonts-97b86ff"
+licence = "OFL-1.1"
+licence_url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/rajdhani/OFL.txt"
+homepage = "https://github.com/itfoundry/rajdhani"
+redistribute = true
+bundle = true
+source = "url"
+dest = "{components}/fonts/rajdhani"
+env = { ORRUNFX_FONT_RAJDHANI = "{dest}" }
+modules = ["orrunfx.app.fonts"]
+
+[[component.files]]
+url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/rajdhani/Rajdhani-Medium.ttf"
+sha256 = "12ff7dcfe4c206e3875ac53b1762eab57de6a2fa7f5a86c26b97b88d6591eac2"
+size = 384348
+path = "Rajdhani-Medium.ttf"
+
+[[component.files]]
+url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/rajdhani/Rajdhani-SemiBold.ttf"
+sha256 = "94bbd25a18ca665999feb05a537de9fd2b860dcfb78bbe9ca00270825bf235da"
+size = 390340
+path = "Rajdhani-SemiBold.ttf"
+
+[[component.files]]
+url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/rajdhani/Rajdhani-Bold.ttf"
+sha256 = "691470dd3286a14e9677940d0bf75796179841ba5215cbda1a2c8910a3226afd"
+size = 400680
+path = "Rajdhani-Bold.ttf"
+
+[[component.files]]
+url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/rajdhani/OFL.txt"
+sha256 = "f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f"
+size = 4373
+path = "OFL.txt"
+
+[[component]]
+id = "font-jetbrains-mono"
+name = "JetBrains Mono (typeface)"
+purpose = "The typeface of every number and readout, so digits keep their width as they change."
+group = "Interface"
+product = "orrun-fx"
+required = true
+version = "google-fonts-97b86ff"
+licence = "OFL-1.1"
+licence_url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/jetbrainsmono/OFL.txt"
+homepage = "https://github.com/JetBrains/JetBrainsMono"
+redistribute = true
+bundle = true
+source = "url"
+dest = "{components}/fonts/jetbrains-mono"
+env = { ORRUNFX_FONT_JETBRAINS_MONO = "{dest}" }
+modules = ["orrunfx.app.fonts"]
+
+[[component.files]]
+url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf"
+sha256 = "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda"
+size = 187208
+path = "JetBrainsMono-wght.ttf"
+
+[[component.files]]
+url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/jetbrainsmono/OFL.txt"
+sha256 = "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d"
+size = 4399
+path = "OFL.txt"

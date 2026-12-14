@@ -101,7 +101,7 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
 - **One rerun of a failed test** (pytest-rerunfailures, `--reruns 1`). A test that fails and then passes is
   reported as a `flaky test` warning on the job.
 - **Flaky tests are quarantined, not retried forever.** The CI doctor turns each `flaky test` warning into an
-  issue titled `Flaky test: <test id>` (label `flaky`). While it is open, the `tests` workflow skips that test
+  issue titled `Flaky test: <test id>` (label `flaky`). While it is open, the `tests` and `gpu-tests` workflows skip that test
   on pull requests and pushes (`ORRUNFX_QUARANTINE`); the nightly run still runs it. Fix the cause, close the
   issue, and the test is back. Only warnings from runs of this repository's own branches count (a fork's PR
   writes its own annotations), and the tests that guard CI itself (`tests/cloud/`, `tests/components/`) are
@@ -256,8 +256,9 @@ pytest tests/golden --update-goldens
 * No solver drifts over a long run (`tests/physics/test_long_run_drift.py`): a bouncing body never gains energy and a
   resting one doesn't creep (480 frames), a dam break keeps its particles and volume and never gains energy, gas
   keeps its mass in a still closed box, a hanging strap loses energy, settles and doesn't stretch. Rising hot
-  smoke is the known exception: MacCormack advection is not conservative, and at 5 cm voxels the total dips to
-  about 64% before recovering, so that test only bounds the drift.
+  smoke keeps its mass to 1e-4 with conservative advection (the default since Gas Domain version 2); the old
+  MacCormack advection is not conservative (at 5 cm voxels the total dips to about 64% before recovering), so its
+  test only bounds the drift.
 * Index arrays for Warp and Newton are cast with `orrunfx.core.limits.index32`, which refuses an index or a
   length past int32 instead of wrapping (`tests/core/test_limits.py` rejects raw `.astype(np.int32)` casts of
   mesh indices).
