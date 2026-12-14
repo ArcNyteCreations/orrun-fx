@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 7
+FORMAT_VERSION = 8
 
 
 class FormatError(ValueError):
@@ -96,6 +96,13 @@ def _v6_to_v7(d: dict) -> dict:
     return d
 
 
+def _v7_to_v8(d: dict) -> dict:
+    """Format 8: nodes may live in subnets (``graph.nets`` and a node's ``net``, core/nets.py). Older files have
+    none, so every node stays at the top level; nothing to change. The bump keeps older builds from opening a
+    file with subnets as one flat network."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -104,6 +111,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     4: ("character keys without a root track", _v4_to_v5),
     5: ("gas domains keep MacCormack advection for older shots", _v5_to_v6),
     6: ("network boxes, sticky notes and wire dots (none in older files)", _v6_to_v7),
+    7: ("subnets: every node of an older shot stays at the top level", _v7_to_v8),
 }
 
 

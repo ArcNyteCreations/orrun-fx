@@ -1258,6 +1258,52 @@ def a_node_look(r, w):
         v.set_lod_lock(r.choice(["far", None, None]))
 
 
+def a_networks(r, w):
+    """Network layer (N3): make subnets from a few nodes, dive in and climb out, unpack, promote a setting, open
+    help cards, look into assets, and flip the Graph's full view, as someone tidying a network would."""
+    from orrunfx.core import nets as NETS
+
+    v = w.node_view
+    graph = w.engine.scene.graph or {"nodes": {}}
+    subs = list(NETS.nets(graph))
+    items = [k for k, it in v.items_by_id.items() if not it.node.get("rail")]
+    op = r.choice(["collapse", "enter", "up", "up", "unpack", "promote", "help", "full", "asset", "rename", "add"])
+    if op == "collapse" and items and v.asset_look is None:
+        v.collapseRequested.emit(r.sample(items, min(len(items), r.randint(1, 3))))
+    elif op == "enter" and subs:
+        v.enter(r.choice(subs + [None]))
+    elif op == "up":
+        QTest.keyClick(v, Qt.Key_U)
+    elif op == "unpack" and subs:
+        v.unpackSubnetRequested.emit(r.choice(subs))
+    elif op == "promote" and subs:
+        net = r.choice(subs)
+        inside = sorted(NETS.inside(graph, net))
+        if inside:
+            k = r.choice(inside)
+            params = list(G.NODE_TYPES[graph["nodes"][k]["type"]].params)
+            if params:
+                v.promoteRequested.emit(net, f"{k}.{r.choice(params)}")
+    elif op == "help" and items:
+        v.show_help(r.choice(items))
+        v.viewport().repaint()
+        QTest.keyClick(v, Qt.Key_Escape)
+    elif op == "full":
+        if getattr(w, "graph_full_btn", None) is not None and r.random() < 0.5:
+            w.graph_full_btn.click()
+        else:
+            w.toggle_graph_full()
+    elif op == "asset" and items:
+        k = r.choice(items)
+        if v.dive(k):
+            v.viewport().repaint()
+            QTest.keyClick(v, Qt.Key_U)
+    elif op == "rename" and subs:
+        w._graph_edit("set_subnet", net=r.choice(subs), label=r.choice(["Wall", "Sea wall", "x" * 90, ""]))
+    elif op == "add":
+        w.add_node(r.choice(["grid", "__subnet__", "scatter"]), [r.randint(-200, 600), r.randint(-200, 400)])
+
+
 def a_network_edit(r, w):
     """Network editing (N2): copy, paste, duplicate, cut, box, note, swap, align, reroute dots and folding, by
     key and by menu, on whatever is selected, as someone tidying a network fast would."""
@@ -1310,16 +1356,22 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_edit_mode, 4),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_edit_mode, 4),
 ]  # fmt: skip
 
 
 # -- invariants -------------------------------------------------------------------------------------
 def check_consistent(w):
+    from orrunfx.core import nets as NETS
+
     scene, graph = w.engine.scene, w.engine.scene.graph
-    assert set(w.node_view.items_by_id) == set(graph["nodes"]), "node editor out of step with the graph"
-    edges = {(e.edge["from"], e.edge["out"], e.edge["to"], e.edge["in"]) for e in w.node_view.edges}
-    assert edges == {(e["from"], e["out"], e["to"], e["in"]) for e in graph["links"]}, "wires out of step"
+    v = w.node_view
+    if v.asset_look is None:  # the editor shows one level of the graph (N3): compare with that level
+        level = NETS.view(G.Graph(graph).describe(), graph, v.current_net) if NETS.nets(graph) else {
+            "nodes": [{"id": k} for k in graph["nodes"]], "edges": graph["links"]}
+        assert set(v.items_by_id) == {n["id"] for n in level["nodes"]}, "node editor out of step with the graph"
+        edges = {(e.edge["from"], e.edge["out"], e.edge["to"], e.edge["in"]) for e in v.edges}
+        assert edges == {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]}, "wires out of step"
     G.Graph(graph).validate()
     names = scene.object_names()
     assert len(names) == len(set(names)), f"duplicate object names {names}"

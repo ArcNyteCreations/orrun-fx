@@ -471,6 +471,11 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
         sh = colour(t, "nodecard.shadow")
         sh.setAlphaF(a)
         p.fillPath(card_path(lay, i * 0.6).translated(0, i * 0.8), sh)
+    if node.get("subnet"):  # a subnet: a network behind the card, drawn as a second card a step back (N3)
+        back = card_path(lay).translated(5, 5)
+        p.fillPath(back, colour(t, "nodecard.bottom"))
+        p.setPen(QPen(colour(t, "nodecard.rim"), 1))
+        p.drawPath(back)
     p.setOpacity(0.55 if bypassed else 1.0)
     g = QLinearGradient(0, 0, 0, lay.h)
     g.setColorAt(0.0, colour(t, "nodecard.top"))
@@ -691,7 +696,9 @@ def _paint_io(p: QPainter, node: dict, lay: Layout, t: dict, st: State) -> None:
                 continue
             p.setPen(colour(t, "nodecard.tertiary"))
             r = QRectF(PAD + 2, c.y() - lay.row / 2, lay.w - 2 * PAD - 4, lay.row)
-            p.drawText(r, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if is_in else Qt.AlignmentFlag.AlignRight), n)
+            text = node.get("socket_labels", {}).get(n, n)  # a subnet's sockets name the inner socket (N3)
+            p.drawText(r, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if is_in else Qt.AlignmentFlag.AlignRight),
+                       QFontMetricsF(p.font()).elidedText(text, Qt.TextElideMode.ElideMiddle, r.width() * 0.62))
 
 
 def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, st: State) -> None:

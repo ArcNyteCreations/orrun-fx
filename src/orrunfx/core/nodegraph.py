@@ -397,7 +397,7 @@ def _merge(ctx, inputs, p):
               "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 4.0, 0.01,
                                  help="Uniform scale about the world origin; sizes scale too")},
       defaults={"translate": (0.0, 0.0, 0.0), "scale": 1.0},
-      summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale}]")  # fmt: skip
+      summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale!=1}]")  # fmt: skip
 def _transform(ctx, inputs, p):
     """Move and scale everything on the wire."""
     t, s = p["translate"], p["scale"]
@@ -763,10 +763,11 @@ class Graph:
 
     # -- editing ---------------------------------------------------------------------------------
     def unique_id(self, base: str, numbered: bool = False) -> str:
-        if base not in self.nodes and not numbered:
+        nets = self.data.get("nets") or {}  # subnet ids share the namespace (core/nets.py)
+        if base not in self.nodes and base not in nets and not numbered:
             return base
         n = 1
-        while f"{base}{n}" in self.nodes:
+        while f"{base}{n}" in self.nodes or f"{base}{n}" in nets:
             n += 1
         return f"{base}{n}"
 
@@ -781,6 +782,8 @@ class Graph:
             raise GraphError("a node id is a non-empty name")
         if node_id in self.nodes:
             raise GraphError(f"node {node_id!r} already exists")
+        if node_id in (self.data.get("nets") or {}):
+            raise GraphError(f"{node_id!r} is a subnet; give the node another name")
         if t.category == "output" and self.of_type(type_name):
             raise GraphError("the graph already has an Output node")
         values = dict(t.defaults)
@@ -1230,6 +1233,13 @@ class Graph:
         from .network_edit import check
 
         check(self.data)  # network boxes, sticky notes and wire dots (drawing aids: they never cook)
+        if "nets" in self.data:
+            from . import nets as N
+
+            try:
+                N.check(self.data, lambda k: self.type_of(k).params)
+            except N.NetError as e:
+                raise GraphError(str(e)) from None
 
     def _find_loop(self) -> str | None:
         """A node on a cycle of data wires, or None. One depth-first pass: linear in the graph size."""
@@ -1352,8 +1362,8 @@ class Graph:
             key = run.keys.get(k)
             if key is not None:
                 st["key"] = key
-            if times is not None and key is not None and key in times:
-                st["cook_ms"] = round(times[key] * 1000.0, 3)
+            if times is not None and key is not None and (sec := times.get(key)) is not None:  # one read: may be trimmed
+                st["cook_ms"] = round(sec * 1000.0, 3)
 
     def _assemble(self, solvers: list[dict], res: Cooked) -> None:
         by_kind: dict[str, dict] = {}
@@ -1419,6 +1429,8 @@ class Graph:
         for key in ("boxes", "notes"):  # network boxes and sticky notes (core/network_edit.py)
             if self.data.get(key):
                 out[key] = copy.deepcopy(self.data[key])
+        if self.data.get("nets"):
+            out["nets"] = copy.deepcopy(self.data["nets"])
         if self.display_node():
             out["display"] = self.display_node()
         return out
@@ -1440,6 +1452,8 @@ class Graph:
                 d[extra] = copy.deepcopy(n[extra])
         d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
                                                                  for f in ("bypass", "template")}}
+        if n.get("net"):
+            d["net"] = n["net"]  # the subnet it lives in (core/nets.py)
         if t.makes:
             d["object"] = k
         if t.solver:
