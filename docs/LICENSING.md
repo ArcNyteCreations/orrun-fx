@@ -14,7 +14,7 @@ allow.
 | --- | --- |
 | `packaging/release/licences.toml` | The policy: allowed SPDX licences, licences accepted with a note, build-only tools, per-package overrides (checked by hand against the licence files), and extras that are not packages (CPython, PyInstaller's bootloader, Qt). |
 | `packaging/release/notices.py` | Finds what ships, checks it, writes `THIRD_PARTY_NOTICES.txt`. Python packages: those whose modules PyInstaller froze into `dist/orrunfx` (the `_internal` folder plus the PYZ archive inside `orrunfx.exe`). Rust: the crates linked into the compiled core (`cargo metadata`, normal dependencies, proc-macros left out). Components: `components.toml` entries with `bundle = true`, with the licence files the installer bundled beside them. |
-| `.github/workflows/windows-app.yml` | Runs `notices.py --frozen dist/orrunfx --cargo native/orrunfx-core/Cargo.toml` after PyInstaller and the component bundle. The installed-app check fails if `THIRD_PARTY_NOTICES.txt`, `LICENSE.txt` or `LICENSE-CUDA-EXCEPTION.txt` is missing. The Start menu gets a "Third-party notices" shortcut. |
+| `.github/workflows/windows-app.yml` | Runs `notices.py --frozen dist/orrunfx --cargo native/orrunfx-core/Cargo.toml` after PyInstaller and the component bundle. The Start menu gets a "Third-party notices" shortcut; the `clean-machine` job fails if it, `THIRD_PARTY_NOTICES.txt`, `LICENSE.txt` or `LICENSE-CUDA-EXCEPTION.txt` is missing after install (docs/handoff/CLEAN_MACHINE_TEST.md). |
 | `tests/test_third_party_notices.py` | The same check on the test environment, plus the SPDX logic and the policy file itself. |
 
 **Adding a dependency.** If its metadata has an SPDX `License-Expression` on the allowed list, nothing to do.

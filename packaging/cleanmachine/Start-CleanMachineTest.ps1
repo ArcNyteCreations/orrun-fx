@@ -3,9 +3,9 @@
 Clean-machine install test (PRE_RELEASE 2.5, docs/handoff/CLEAN_MACHINE_TEST.md).
 
 Starts Windows Sandbox: a fresh Windows with no Python, no CUDA toolkit, no Blender and no NVIDIA CUDA device.
-Inside, clean-machine-inside.ps1 installs the given installer, runs the app's self-test, downloads ZOZO through
-the Components window's downloader, checks the app loads it, then opens Orrun FX for the hand checks.
-Results land in the shared folder (RESULT.md and the JSON reports), which this script prints at the end.
+Inside, clean-machine-test.ps1 (the same script CI runs) does every check and writes RESULT.md and the JSON
+reports into the shared folder. CI already runs it on every installer build; this is for a second look on a
+real desktop Windows.
 
     powershell -ExecutionPolicy Bypass -File Start-CleanMachineTest.ps1 -Installer C:\Downloads\orrunfx-0.1.0-rc.1-setup.exe
 
@@ -22,7 +22,7 @@ $work = Join-Path $env:TEMP "orrunfx-clean-machine"
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $work | Out-Null
 Copy-Item $Installer (Join-Path $work "setup.exe")
-Copy-Item (Join-Path $PSScriptRoot "clean-machine-inside.ps1") $work
+Copy-Item (Join-Path $PSScriptRoot "clean-machine-test.ps1") $work
 
 # The sandbox sees $work as C:\clean (writable, so results come back). vGPU off: no GPU at all, like a
 # laptop without NVIDIA; networking on, so the Components window can download ZOZO.
@@ -34,11 +34,11 @@ Copy-Item (Join-Path $PSScriptRoot "clean-machine-inside.ps1") $work
     <MappedFolder><HostFolder>$work</HostFolder><SandboxFolder>C:\clean</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell -ExecutionPolicy Bypass -NoExit -File C:\clean\clean-machine-inside.ps1</Command>
+    <Command>powershell -ExecutionPolicy Bypass -NoExit -File C:\clean\clean-machine-test.ps1 -Installer C:\clean\setup.exe -Out C:\clean\result</Command>
   </LogonCommand>
 </Configuration>
 "@ | Set-Content -Encoding UTF8 (Join-Path $work "orrunfx-clean.wsb")
 
 Start-Process (Join-Path $work "orrunfx-clean.wsb")
-Write-Host "Windows Sandbox is starting. When the PowerShell window inside it says DONE, do the hand checks"
-Write-Host "(docs/handoff/CLEAN_MACHINE_TEST.md), then send $work\RESULT.md and the JSON files next to it."
+Write-Host "Windows Sandbox is starting. When the PowerShell window inside it says DONE, the result is in"
+Write-Host "$work\result\RESULT.md."

@@ -132,7 +132,8 @@ def self_test(report_path: str) -> int:
 
         e = Engine()
         e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cpu")
-        stats = e.step(2)
+        # the clean-machine test plays a starter scene for longer (ORRUNFX_SELFTEST_FRAMES=60)
+        stats = e.step(max(1, int(os.environ.get("ORRUNFX_SELFTEST_FRAMES", "2"))))
         return {"frame": stats["frame"], "objects": len(e.scene.object_names())}
 
     def window():
@@ -222,6 +223,7 @@ def self_test(report_path: str) -> int:
 
         m = load()
         out = {c.id: vars(status(c)) for c in m.for_platform()}
+        report["hidden_components"] = [c.id for c in m.components if c.hidden]  # paused: never offered
         if getattr(sys, "frozen", False):
             missing = [c.id for c in m.for_platform() if c.bundle and out[c.id]["where"] != "bundled"]
             if missing:

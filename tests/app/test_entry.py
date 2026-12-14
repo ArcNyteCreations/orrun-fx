@@ -82,3 +82,20 @@ def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
     sys.stdout.flush()
     assert sys.stdout is sys.stderr
     assert "hello from the app" in (tmp_path / "orrun-fx" / "orrunfx.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.gpu
+def test_self_test_on_the_gpu_names_it_and_simulates_there(tmp_path):
+    """The GPU half of the clean-machine test (docs/handoff/CLEAN_MACHINE_TEST.md), on the 4090 runner: the start
+    screen names the GPU, the two frames run on CUDA, and voice FX still runs in its own process."""
+    import warp as wp
+
+    report = tmp_path / "report.json"
+    assert main(["--self-test", str(report)]) == 0
+    r = json.loads(report.read_text(encoding="utf-8"))
+    assert r["checks"]["warp"]["result"]["cuda"], "no CUDA device seen"
+    name = wp.get_cuda_device(0).name
+    assert ["ok", f"GPU: {name}"] in r["checks"]["window"]["result"]["pc_checks"]
+    assert r["checks"]["simulate_gpu"]["result"]["frame"] == 2
+    assert str(r["checks"]["simulate_gpu"]["result"]["device"]).startswith("cuda")
+    assert r["checks"]["voice_fx"]["result"]["isolated"]
