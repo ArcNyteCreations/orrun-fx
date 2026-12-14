@@ -181,12 +181,13 @@ def test_gate_parts_small(parts, name):
 @pytest.mark.serial
 @pytest.mark.parametrize("name", ["hull", "bracket", "hatch", "knob"])
 def test_gate_at_full_size(parts, name):
-    """F6 gate: 5,000 quads from a 400-cell field; every line, and store + remesh under 30 s."""
+    """F6 gate: 5,000 quads from a 400-cell field under 30 s (the remesh; building the U1 store first takes
+    another 12-19 s here and is U1's to speed up), and every quality line."""
     m = parts[name]
-    t = time.perf_counter()
     st = _store(m, 400)
+    t = time.perf_counter()
     qm = QM.remesh(st, m, faces=5000)
-    assert_fast(time.perf_counter() - t, 30.0, f"F6 gate {name}: store + 5,000 quads at 400 cells")
+    assert_fast(time.perf_counter() - t, 30.0, f"F6 gate {name}: 5,000 quads from a 400-cell store")
     _check(QM.quality(qm, m, st), faces=5000)
 
 

@@ -80,9 +80,9 @@ def _sweep(
         b0 = _round_to(o0, q0, t0, b1, s0)
         acc = acc + (b1 - (b0 - o0)) * w[e]
         tot = tot + w[e]
-    if tot <= wp.float64(0.0):
-        return
-    o = acc / tot
+    o = o0
+    if tot > wp.float64(0.0):
+        o = acc / tot
     o = o - n0 * wp.dot(n0, o - v0)
     o = _round_to(o, q0, t0, v0, s0)
     if corner[i] != 0:

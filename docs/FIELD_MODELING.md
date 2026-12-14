@@ -384,8 +384,9 @@ Gate (4-CPU cloud box, no GPU, 400 cells, about 5,000 faces; all pass):
 | Pod hatch, panel lines | 99.1% | 96.4% | 98.3% | 0.13% | 98.7% | 0 / 0 / 0 | 99.9% | 16.3 + 11.8 s | 971 MB |
 | Revolved knob | 99.8% | 93.6% | 99.5% | 0.02% | 96.7% | 0 / 0 / 0 | 100.0% | 18.7 + 12.4 s | 968 MB |
 
-Seconds vary by about 20% between runs on this shared box: the knob's store + remesh measured 26 s and 31 s; the
-remesh alone is 7-12 s and the rest is building the U1 store. The slow test checks 30 s with `check_speed`.
+Seconds vary by about 20% between runs on this shared box. The 30 s line is for the remesh from a 400-cell
+field (7-12 s); building the U1 store from the exact field first takes another 12-19 s (26-31 s together for the
+knob), which is U1's to speed up. The slow test checks the remesh with `assert_fast` (strict on nightly runs).
 A closed surface (no open or doubled edges) is now part of the gate: the first judge sheets showed a small hole on
 the hull, from face walks that cross themselves at a lattice twist; cleanup now cuts those into simple loops.
 

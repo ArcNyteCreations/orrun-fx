@@ -1315,7 +1315,9 @@ def _thin_features(d: Dense, width: float) -> bool:
     return int(np.unique(a[hits]).size) > 0.02 * len(sel)
 
 
-def _settle(P, polys, on, cor, cr, fn, edge, fit_first: bool = True):
+def _settle(
+    P, polys, on, cor, cr, fn, edge, fit_first: bool = True, crease_cos: float = np.cos(np.radians(CREASE_ANGLE))
+):
     """Relax onto the surface, then collapse whatever is still folded or needle-thin and settle locally."""
     if fit_first:
         P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=6)
@@ -1324,7 +1326,7 @@ def _settle(P, polys, on, cor, cr, fn, edge, fit_first: bool = True):
         if not _flipped(P, _as_array(polys), grad).any() and not _needles(P, polys):
             break
         P, polys = collapse_bad(P, polys, grad, on | cor, rounds=1, hard=cor)
-        polys = cleanup(P, polys)
+        polys = cleanup(P, polys, crease_cos)
         P, on, cor, polys = _compact(P, polys, on, cor)
         P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=2)
     return P, on, cor, polys
@@ -1384,6 +1386,8 @@ class QuadMesh:
 
 def _compact(P: np.ndarray, polys: list, *flags):
     """Vertices no face uses dropped and the faces renumbered: (P, *flags, polys)."""
+    if not polys:
+        raise ValueError("no faces left: raise the resolution or lower the face count")
     used = np.unique(np.concatenate([np.asarray(f) for f in polys]))
     remap = np.full(len(P), -1, np.int64)
     remap[used] = np.arange(len(used))
@@ -1437,7 +1441,8 @@ def remesh(
     t = time.perf_counter()
     g = _prune(extract_graph(levels[0], Q, O, S))
     polys = extract_faces(g)
-    polys = cleanup(g.V, polys)
+    ccos = float(np.cos(np.radians(crease_angle)))
+    polys = cleanup(g.V, polys, ccos)
     pin = g.crease | g.corner
     sharp_set = {_ekey(*e) for e in _neighbours(polys, len(g.V)) if pin[e[0]] and pin[e[1]]}
     polys = pair_triangles(g.V, polys, sharp_set)
@@ -1450,16 +1455,16 @@ def remesh(
     # faces folded over or with a needle corner lose their shortest edge; then tidy and settle again
     grad = _unit(np.asarray(fn.gradient(P), np.float64))
     P, polys = collapse_bad(P, polys, grad, on | cor, hard=cor)
-    polys = cleanup(P, polys)
+    polys = cleanup(P, polys, ccos)
     sharp_set = {_ekey(*e) for e in _neighbours(polys, len(P)) if on[e[0]] and on[e[1]]}
     polys = pair_triangles(P, polys, sharp_set)
     P, on, cor, polys = _compact(P, polys, on, cor)
-    P, on, cor, polys = _settle(P, polys, on, cor, cr, fn, edge)
+    P, on, cor, polys = _settle(P, polys, on, cor, cr, fn, edge, crease_cos=ccos)
     if subdivide:
         P, on, cor, polys = _subdivide(P, polys, on, cor, cr)
         edge = final
         P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=4)
-        P, on, cor, polys = _settle(P, polys, on, cor, cr, fn, edge, fit_first=False)
+        P, on, cor, polys = _settle(P, polys, on, cor, cr, fn, edge, fit_first=False, crease_cos=ccos)
     F = _as_array(polys)
     Nn = _unit(np.asarray(fn.gradient(P), np.float64))
     E = _neighbours(polys, len(P))
@@ -1853,13 +1858,17 @@ def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004) -> None:
         faces = todo.pop()
         if len(faces) > 1 and len(done) + len(todo) < max_charts:
             if not _disk(F, faces):
-                todo += _split_chart(V, F, faces, adj, normals)
-                continue
+                parts = _split_chart(V, F, faces, adj, normals)
+                if len(parts) > 1:  # a split that makes no progress keeps the chart as it is
+                    todo += parts
+                    continue
             res = _chart_uv(V, F, faces)
             ok, ar = res[4], res[5]
             if (ar * ~ok).sum() > 0.02 * ar.sum() and len(faces) >= 8:
-                todo += _split_chart(V, F, faces, adj, normals)
-                continue
+                parts = _split_chart(V, F, faces, adj, normals)
+                if len(parts) > 1:
+                    todo += parts
+                    continue
             done.append((faces, res))
         else:
             done.append((faces, _chart_uv(V, F, faces)))
@@ -2004,8 +2013,12 @@ def gate_parts() -> dict:
 
 def measure(part: str = "bracket", resolution: int = 400, faces: int = 5000, log=None) -> dict:
     """One gate part: its store at ``resolution`` cells along the longest side, the remesh and its quality."""
-    import resource
+    try:
+        import resource
 
+        scale = 1 / 1024 if sys.platform != "darwin" else 1 / 1024**2  # ru_maxrss: KB on Linux, bytes on macOS
+    except ImportError:  # Windows
+        resource = None
     model = gate_parts()[part]
     lo, hi = model.bounds()
     t = time.perf_counter()
@@ -2022,7 +2035,7 @@ def measure(part: str = "bracket", resolution: int = 400, faces: int = 5000, log
         store_seconds=t_store,
         remesh_seconds=t_mesh,
         steps=qm.stats["seconds"],
-        peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+        peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale if resource else float("nan"),
     )
     if log:
         log(

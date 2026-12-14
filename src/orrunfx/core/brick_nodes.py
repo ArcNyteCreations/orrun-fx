@@ -143,7 +143,9 @@ def _quad_remesh(ctx, inputs, p):
     if res <= 0:  # four cells to an edge, from a rough area (the box's) and the face count
         ext = hi - lo
         area = 2.0 * float(ext[0] * ext[1] + ext[1] * ext[2] + ext[0] * ext[2])
-        res = int(np.clip(np.ceil(4 * float(np.max(ext)) / np.sqrt(0.6 * area / faces)), 32, 1024))
+        if not area > 0:
+            raise GraphError(f"node {ctx.node_id!r}: the field has no extent to remesh (an empty or flat field?)")
+        res = int(np.clip(np.ceil(4 * float(np.max(ext)) / np.sqrt(0.6 * area / max(faces, 1))), 32, 1024))
     st = field_store(f, res, ctx.node_id)
     sub = {"auto": "auto", "regular": True, "fine": False}[p["layout"]]
     key = ("quads", ctx.node_id, res, faces, p["layout"], float(p["conformal"]), float(p["crease_angle"]),
