@@ -186,6 +186,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                      help="Size of the turbulent swirls"),
         "drag": ParamSpec("Drag on bodies", "", 0.0, 100.0, 0.0, 3.0, 0.05, 2,
                           help="How hard the gas pushes bodies coupled two-way to it (1 = real air)"),
+        "advection": ParamSpec("Advection", choices=("conservative", "maccormack"),
+                               help="conservative: smoke, heat and fuel keep their mass as they move; maccormack: "
+                                    "the sharper backtrace of older shots, which loses smoke where it piles up"),
     },
     "gas_source": {
         "center": ParamSpec("Centre", **_POS, help="Middle of the emitter (an offset in the body's frame when it rides on one)"),
