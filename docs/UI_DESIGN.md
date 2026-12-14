@@ -68,7 +68,9 @@ Gamma v2, which v3 keeps while applying the judges' fixes. Shots of the real app
   verb (`StageChrome.tooth`, `set_flyout`): icon and word at full width, icons when compact. The verb picks the
   tools, so the fly-out has no tabs or title row. Left cards and the edit box move right of it (`left_x`). This
   bends the bible's "no second bar beside the main L": all three judges and the owner chose it (panels round,
-  2026-12-14), and it replaces the horizontal tool shelf in the view.
+  2026-12-14), and it replaces the horizontal tool shelf in the view. When the verb's big panel is open (Pattern,
+  for Dress), its tools sit instead in a labelled row at the panel's foot, as if they grew out of it, and nothing
+  flies out beside the leg (panels round 2, owner, Vael's layout; `StageChrome.feet`).
 - **Mirrored L, bottom right: what you see.** Its arm shows the camera, the selection, cook state, cache, a mini
   scrub ruler (`MiniRuler`), the frame number and Play; its leg the view modes, also sideways. The selection chip
   walks the scene: ‹ chip › with "name · i of n" steps to the previous or next object without a list open. The bottom arm
@@ -183,11 +185,11 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
 - **The view lifts** by half the drawer's cover as it opens and comes back as it closes (Vael, accepted), so the
   subject stays above it. The camera moves only on open and close (eased; instant with Reduce motion). Known
   limit: a subject taller than the free view still runs under the toolbar when lifted.
-- **The Lens follows the selection** (panels round, owner 2026-12-14). It shows while something is selected and
-  goes when nothing is, unless the user opened it (pinned). Closed while something is selected, it stays closed
-  until the next selection. It never takes the keyboard focus, and verbs no longer open it. At 1366 x 768 it opens
-  only when asked (the chip, the edit box's Lens action), and the Lens and the edit box never show together for the
-  same object: the edit box gives way to marks only. There is no "Nothing selected" card.
+- **The Lens opens only on request** (panels round 2, owner 2026-12-14). Selecting an object never opens it: the
+  edit box beside the object is the answer to selection. The Lens opens from the edit box's Lens action, the
+  selection chip or the toolbar, and then follows the selection while it stays open. It never takes the keyboard
+  focus, and verbs do not open it. At 1366 x 768 the Lens and the edit box never show together: the edit box gives
+  way to marks only. There is no "Nothing selected" card.
 - **Find is the Lens's first page**, the scene's object list (Find in the toolbar, Window > Outliner), not a card
   in the corner of its own. Objects can also be found from Search (Ctrl K).
 - **Side cards** float at the sides beside the arms, legs and the tool fly-out and are capped at the centre third.
