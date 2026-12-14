@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from .keymap import KEYMAP
 from .theme import TOKENS
 
-ONLINE = "https://github.com/ToraEch/orrun-fx/blob/main/README.md"
+ONLINE = "https://github.com/ArcNyteCreations/orrun-fx/blob/main/README.md"
 
 STEPS = (
     ("Start a shot", "Pick a template on the start card (☰ > New from template later), or Empty scene."),

@@ -1204,6 +1204,46 @@ def a_edit_mode(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_rig_mode(r, w):
+    """Rig mode (R1): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint placing,
+    key, kinematic/physical, rocks, pose keys, undo). Refusals (nothing picked, no rig yet) are expected."""
+    rm = getattr(w, "rig_mode", None)
+    stage = getattr(w, "stage", None)
+    if rm is None or stage is None:
+        return
+    g = w.engine.scene.graph
+    if not rm.active:
+        fields = [k for k, n in g["nodes"].items() if n["type"].startswith("field_") or n["type"] in ("rig", "rig_pose")]
+        if not fields:
+            w._graph_edit("create_node", type="field_box", name="rk_part")
+            return
+        if g.get("display") not in fields:
+            w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
+            return
+        stage.mode_buttons["rig"].click()
+        return
+    vp = w.viewport
+    vp.setFocus()
+    step = r.choice(["button", "button", "key", "key", "click", "undo", "out"])
+    box = getattr(w, "rig_panel", None)
+    if step == "button" and box is not None:
+        btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn])
+        if btn.isVisible() and btn.isEnabled():
+            btn.click()
+    elif step == "key":
+        key, mod = r.choice([(Qt.Key_B, Qt.NoModifier), (Qt.Key_J, Qt.NoModifier), (Qt.Key_I, Qt.NoModifier),
+                             (Qt.Key_P, Qt.NoModifier), (Qt.Key_R, Qt.AltModifier), (Qt.Key_G, Qt.AltModifier),
+                             (Qt.Key_L, Qt.NoModifier), (Qt.Key_Escape, Qt.NoModifier)])
+        QTest.keyClick(vp, key, mod)
+    elif step == "click":
+        QTest.mouseClick(vp.viewport() if hasattr(vp, "viewport") else vp, Qt.LeftButton, Qt.NoModifier,
+                         QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height()))))
+    elif step == "undo":
+        QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
+    else:
+        stage.mode_buttons[r.choice(["object", "rig"])].click()
+
+
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
@@ -1356,7 +1396,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_edit_mode, 4),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_edit_mode, 4), (a_rig_mode, 3),
 ]  # fmt: skip
 
 
