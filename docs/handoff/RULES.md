@@ -1,4 +1,4 @@
-# Rules and decisions (from the owner, Dec 11-13, 2026)
+# Rules and decisions (from the owner, Dec 11-14, 2026)
 
 These are Tora's standing rules from the project memory. Repo rules in `CLAUDE.md` still apply on top. When a
 rule here and something you'd do by default disagree, the rule wins. If a rule seems to conflict with the work,
@@ -6,14 +6,22 @@ say so plainly instead of quietly working around it.
 
 ## Direction
 
+- **Locked in (Dec 14): "No more temp tech."** One unified material field per object (sparse 8^3 bricks), read
+  and written by modeller, solvers and renderer. Orrun Render traces bricks directly, both real-time (1080p30 on
+  the 4090) and film quality (replaces Cycles). Splats are import/export only (no viewport, fallback, storage,
+  LOD or look work). Hair is real strands. Priority: renderer, node networks, hands-on modelling and rigging,
+  characters on bricks. The hold list is in TRACKS.md "Held and dropped".
+- **While the owner is away**, a call that would need them goes to a judge round and its advice is taken; log
+  it in CHANGES.md. Exceptions: the release tag (only when every pre-release blocker is green) and the hand-run
+  4090 gates.
 - **Bold is the north star.** Don't follow well-trodden paths unless they're the only way. Judge options on
   merit, never by effort.
 - **Never estimate in human dev time** (weeks, months). Past estimates steered the project wrong.
 - **Future-proof for huge scenes and crash safety**: out-of-core and streaming, crash isolation,
-  autosave/checkpoints. Benchmark scene = the "living town". Known limits: Warp 2.1B-element array cap,
-  184 B/splat today.
+  autosave/checkpoints. Benchmark scene = the "living town". Known limit: Warp 2.1B-element array cap.
 - **Blender is only for compositing.** Everything else lives in Orrun FX (modeling, rig, animation, hair,
-  sculpting). Final frames come from Orrun Render as multilayer EXR with Blender pass names. No deep EXR.
+  sculpting). Final frames come from Orrun Render as multilayer EXR with Blender pass names (Cycles via Blender
+  until it is promoted). No deep EXR. Quads go out for Blender export.
 - **Research must be current**: prefer 2024-2026 papers and products. Old work only as background, labelled so.
 - **Only free tools.** Licences checked from the raw LICENSE file. No SMPL/SKEL/FLAME or other non-commercial
   data. Every outside tool or model goes into `src/orrunfx/components/components.toml` and
@@ -91,5 +99,4 @@ area tags: "UI:", "Cloth:", "Rig:", "CI:", "Installer:", "Sound:". Titles name t
 - **Sound** work is paused (2-week reminder from Dec 12). Don't start sound phases.
 - **InsideOut** is frozen.
 - Preferences window, neural cloth (Orrun Drape): paused, not urgent.
-- Renderer items queued for **after Thursday's reset** (don't start before): Open4DGS importer and its motion
-  format study (see TRACKS.md).
+- Renderer item queued, needs the owner's go: Open4DGS importer (import only; see TRACKS.md).
