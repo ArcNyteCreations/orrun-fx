@@ -33,6 +33,7 @@ ONION_ALPHA = 0.55
 FLESH_TRIES = 2  # live flesh failures in a row before it gives up on a body
 GHOST_CACHE = 32  # onion-skin meshes kept per body
 ONION_MAX = 3  # keys each side the onion skins can show
+FOLLOW_DEFAULT = 0.5  # follow-through of tails and wings on Import (the Lens slider starts here)
 
 
 def token_for(margin: float) -> str:
@@ -481,25 +482,30 @@ class RigControls:
             self.w._fill_props()
 
     # ---------------------------------------------------------------- motion capture (A8)
-    def pick_motion(self, character: str, path: str | None = None) -> None:
-        """Read a BVH file for ``character`` (asks for it when ``path`` is None): its limbs and the automatic
-        mapping go to the Lens's Motion rows, ready to edit before Import."""
+    def pick_motion(self, character: str, path: str | None = None, prim: str = "") -> None:
+        """Read a motion file (BVH, or USD skeletal animation; ``prim``: which USD skeleton) for ``character``
+        (asks for it when ``path`` is None): its limbs and the automatic mapping go to the Lens's Motion rows,
+        ready to edit before Import."""
         if not path:
             from PySide6.QtWidgets import QFileDialog
 
-            path, _ = QFileDialog.getOpenFileName(self.w, "Import Motion: pick a BVH file", "",
-                                                  "Motion capture (*.bvh);;All files (*)")  # fmt: skip
+            path, _ = QFileDialog.getOpenFileName(self.w, "Import Motion: pick a BVH or USD file", "",
+                                                  "Motion (*.bvh *.usd *.usda *.usdc *.usdz);;BVH motion capture (*.bvh);;"
+                                                  "USD skeletal animation (*.usd *.usda *.usdc *.usdz);;All files (*)")  # fmt: skip
             if not path:
                 return
         self.w.notice(f"Reading {Path(path).name}…", 3000)
-        self.w.send("char_rig_bvh_limbs", name=character, path=str(path))  # on the worker: a long file reads there
+        # on the worker: a long file reads there
+        self.w.send("char_rig_motion_limbs", name=character, path=str(path), prim=str(prim or ""))
 
     def motion_read(self, info: dict) -> None:
-        """The worker's answer to char_rig_bvh_limbs: show the file's limbs and the automatic mapping."""
+        """The worker's answer to char_rig_motion_limbs: show the file's limbs and the automatic mapping."""
         if not isinstance(info, dict) or "mapping" not in info:
             return
+        old = getattr(self, "motion", None) or {}
         info = dict(info, auto={k: list(v) for k, v in info["mapping"].items()},
-                    mapping={k: list(v) for k, v in info["mapping"].items()})  # fmt: skip
+                    mapping={k: list(v) for k, v in info["mapping"].items()},
+                    follow=float(old.get("follow", FOLLOW_DEFAULT)))  # fmt: skip
         self.motion = info
         self.w.notice(f"{Path(info['path']).name}: {info['seconds']:.2f} s, {len(info['source'])} limbs; check the "
                       "mapping, then Import", 5000)  # fmt: skip
@@ -520,6 +526,12 @@ class RigControls:
         old = m["mapping"].get(target, [source, 0.0])
         m["mapping"][target] = [source, float(old[1] if phase is None else phase)]
 
+    def set_follow(self, amount: float) -> None:
+        """How loosely tails and follow-through limbs swing after the body on Import (0..1)."""
+        m = getattr(self, "motion", None)
+        if m:
+            m["follow"] = min(max(float(amount), 0.0), 1.0)
+
     def auto_map(self) -> None:
         m = getattr(self, "motion", None)
         if m:
@@ -534,8 +546,9 @@ class RigControls:
         targets = {t["key"] for t in m["target"]}
         mapping = {k: (m["mapping"].get(k)) for k in sorted(targets)}  # a limb left out follows nothing
         self.w.notice(f"Importing {Path(m['path']).name} onto {m['name']}…", 4000)
-        self.w._graph_edit("char_rig_import_bvh", name=m["name"], path=m["path"], start=self.time(), mapping=mapping,
-                           every=max(1, int(every)))  # fmt: skip
+        self.w._graph_edit("char_rig_import_motion", name=m["name"], path=m["path"], start=self.time(), mapping=mapping,
+                           every=max(1, int(every)), prim=m.get("skeleton") or "",
+                           follow=float(m.get("follow", FOLLOW_DEFAULT)))  # fmt: skip
 
     # ---------------------------------------------------------------- muscle channels
     def muscles(self) -> list[str]:
