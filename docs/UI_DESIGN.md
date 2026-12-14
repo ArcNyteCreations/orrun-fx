@@ -13,47 +13,208 @@ The interface is a core feature, not a wrapper. The bar is a tool a film artist 
 
 ## Visual language
 
-**Decision (Tora, December 2026): the look and window layout are based on Blender's open-source UI**, then adapted to orrun-fx as it grows. Blender is GPL-2.0-or-later, which is compatible with our GPL-3.0-or-later, so we reuse:
+**Decision (owner, 2026-12-13): the look is Gamma**, written down in the design bible
+([Orrun FX design bible (Gamma)](https://claude.ai/artifact/An3hbwe3XqMFW4WWgeLUeS)) and built in phases 1 to 5
+(December 2026). This page is the repo's copy of that bible as built: where the code or a later owner decision
+differs from the bible or its mockups, this page follows the code and says so. The Stage layout is the app's only
+layout (`MainWindow.layout_mode`); `theme.preset` picks its token set (`stage`, the default for Stage; `classic`;
+`high_contrast`).
 
-- **Theme values** from Blender's default theme (`release/datafiles/userdef/userdef_default_theme.c`, commit `065ab41f`). Each token in `src/orrunfx/app/theme.py` names the theme field it comes from. We change a value only where it fails our WCAG contrast checks (secondary and hint text, the error red).
-- **Icons**: Blender's SVG icon set, unmodified, in `src/orrunfx/app/icons/blender/` with a README giving source, commit, copyright (Blender Authors) and licence. They are tinted at run time with theme colours.
-- **Layout**: Blender's Layout workspace, rebuilt in Qt (Blender draws its own UI, so no Blender UI code is used): a top bar with menus and workspace tabs; rounded areas split by thin dark gaps, each with its own header; the viewport with the timeline below; the outliner top-right (tabbed with our Activity log, Blender's Info editor); the properties editor bottom-right with vertical tabs and collapsible panels; a status bar with job progress.
-- **Widgets**: grey rounded buttons and number fields, blue (#4772b3) for selection, toggled state and the playhead, orange for the active object, aligned button rows, stacked X/Y/Z fields with right-aligned labels.
+What stays from the earlier Blender-based direction:
 
-**Not used:** the Blender name and logo (trademarks of the Blender Foundation). orrun-fx keeps its own name and wordmark and says it is not affiliated with the Blender Foundation (Help, About).
+- **Icons**: Blender's SVG icon set, unmodified, in `src/orrunfx/app/icons/blender/` with a README giving source,
+  commit, copyright (Blender Authors) and licence (GPL-2.0-or-later, compatible with our GPL-3.0-or-later). They
+  are tinted at run time with theme colours.
+- **The Classic token set**, from Blender's default theme (`release/datafiles/userdef/userdef_default_theme.c`,
+  commit `065ab41f`); each token in `theme.py` names the theme field it comes from, changed only where it fails our
+  contrast checks.
+- **Workflow ideas** from the "Blender's body, Houdini's brain" direction
+  ([canvas](https://claude.ai/artifact/5aRaTUTUCT9KB8SVg28Ued)): Houdini network flags and cook-time badges, a
+  parameter pane with a keyframe/expression/changed mark on every field, the geometry spreadsheet, tear-off menus,
+  saved toolbars, the Z shading menu, a lit preview while a sim cooks. Its look and docked layout are replaced by
+  Gamma.
+
+**Not used:** the Blender name and logo (trademarks of the Blender Foundation). orrun-fx keeps its own name and
+wordmark and says it is not affiliated with the Blender Foundation (Help, About).
 
 Other rules still hold:
 
-- **Design tokens.** All colours, spacing, radii, font sizes and motion timings live in one token file used by every widget, so the whole app can be re-themed and stays consistent.
-- **Typography.** Inter (as Blender 4 uses) and one monospace for values and code, with a strict type scale.
-- **Motion.** Short, purposeful transitions (100 to 200 ms); never on data the artist is scrubbing.
+- **Design tokens.** All colours, spacing, radii, font sizes and motion timings live in one token file
+  (`theme.py`) used by every widget, so the whole app can be re-themed and stays consistent.
+- **AI is optional.** The app stands on its own for a human. The agent panel is closed by default, and every change
+  the agent makes shows in the scene and undoes like a human one.
 
-## Style direction: Blender's body, Houdini's brain (December 2026)
+## Gamma: the Stage look
 
-Mockups and the reasoning: [style direction canvas](https://claude.ai/artifact/5aRaTUTUCT9KB8SVg28Ued). The rule
-that decides each case: **when the artist is arranging the scene, the app looks and acts like Blender; when they
-build a network or read sim data, it acts like Houdini.**
+The whole window is a view into the scene. Controls sit on pieces of dark frosted glass that float over the shot:
+one L for what you do, a mirrored L for what you see. Information about an object appears next to the object. Two
+signal colours each have one job: **amber** means a control is on or has focus, **cyan** means live data. Nothing
+moves unless the user moved it.
 
-- **Kept from Blender:** top bar with menus and workspace tabs, rounded areas with headers, properties with vertical
-  tabs, the N sidebar, a status bar that says what each mouse button does, pie menus (Z shading), theme, icons and
-  shortcuts.
-- **Taken from Houdini:** network flags (display, bypass, freeze, template) as coloured strips on the node edges and
-  cook-time badges; a parameter pane with folders and a keyframe, expression or changed-from-default mark on every
-  field; a tabbed shelf that floats and tears off; the geometry spreadsheet; a path bar above the network.
-- **From what artists asked for in 2026:** menus that tear off, toolbars you can reorder and save, handles thick
-  enough to see at 4K, a live lit preview while a sim cooks, one-click wedging, instant undo on heavy scenes.
-- **AI is optional.** The app stands on its own for a human. The agent panel is closed by default; when opened it
-  can set up, check, explain or build models, and every change it makes shows in the scene and undoes like a
-  human one.
+Reference look: the Gamma v3 mockups (`bible/v3/` in the project's design-round files); the owner's favourite is
+Gamma v2, which v3 keeps while applying the judges' fixes. Shots of the real app for each phase are under
+`screens/2026-12-14-gamma-phase*/`. Mockups are a drawing aid; the app is the reference now.
 
-Phases (one PR each, with screenshots, a heuristic review and the contrast tests):
+### Layout: two Ls on a frameless view
 
-| Phase | What |
-| --- | --- |
-| **U1. Film viewport** | Lit shading mode (default): HDR with AgX, soft shadows from a key light, a cyclorama floor that catches shadows, liquid drawn as one smooth refracting surface, a glass tank. Solid and Debug one click (or Z) away |
-| **U2. Start screen and top bar** | A start screen (new scene, templates, recent, "I mostly work with…", live PC checks) instead of the empty first run; the top bar fits 1366 px; mouse hints in the status bar |
-| U3. Menus and Houdini editors | Add, Object, Select, View, Simulate and Render menus; the floating shelf; restyle of the flags, parameter pane and spreadsheet (their engine and first widgets come from the Houdini core thread) |
-| U4. Workspaces and customising | Each workspace brings its own layout, tools, shelf tab and viewport look (FX: network over spreadsheet; Review: camera, flipbook, notes); tear-off menus; saved toolbars |
+`stage/window.py` (`StageChrome`), `GlassL` in `stage/components.py`.
+
+- **Frameless view.** The shot runs to every edge. No border, chamfer, corner ticks or outline around the view.
+- **Main L, top left: what you do.** Its arm is the toolbar (menus, scene name and saved state, Add, Undo, Redo,
+  Search, the drawer toggles); its leg is the slim verb bar, words written sideways bottom to top. One piece of
+  glass, dense.
+- **Mirrored L, bottom right: what you see.** Its arm shows the camera, the selection, cook state, cache, a mini
+  scrub ruler (`MiniRuler`), the frame number and Play; its leg the view modes, also sideways. The bottom arm
+  starts a fifth of the way in, so the two Ls never close into a frame, and the top right and bottom left corners
+  stay empty.
+- **Nothing else is docked.** No second bar beside the main L: the tool shelf is a horizontal strip in the view
+  under the toolbar arm. Panels float (see Drawer and panels).
+- **Small windows.** Below 1400 px wide (`COMPACT_W`) both legs and the tool shelf fold to icons. Every icon keeps
+  its word as its tooltip and accessible name and shows it on keyboard focus. On very narrow windows (200 % zoom on
+  1366 x 768, `tight`) Undo, Redo and Search fold to icons too and the bottom arm sheds the camera and cache
+  readouts first. At full width every primary control carries its word.
+- **Centre third.** At 1366 x 768 nothing enters the middle third of the view: not the frame, the shelf, the edit
+  box or an open drawer (`tests/app/test_gamma_layout.py`, `test_gamma_selection.py`, `test_gamma_drawer.py`).
+- **Focus order.** Tab runs the toolbar arm, the verb leg, the bottom arm, then the view modes
+  (`StageChrome.focus_order()`).
+
+### Material: glass, rim, chamfers, text beds
+
+`stage/glass.py` (`paint_glass`, `glass_rim`, `chamfer_path`, `Backdrop`).
+
+- **One glass everywhere**: both Ls, the shelf, drawers, side cards, edit boxes, menus. It is a blurred copy of the
+  shot behind it (`Backdrop` keeps the shot at 1/16 size, so the downscale is the blur), muted and tinted dark
+  (`glass.top` to `glass.bottom`). Where there is no blur (first frame, Reduce transparency, a slow GPU) it paints
+  the plain tint `glass.fallback`.
+- **Text bed.** Inside the rim every surface has a dark bed (`glass.textbed`, 88 %). All words and controls sit on
+  it, so text reads over any scene; contrast checks use its worst case over a white shot (`glass.textbed.worst`).
+  Only the rim and a narrow margin stay see-through.
+- **Glass rim** gives the glass thickness: a bright outer line (`rim.outer`, dimmer on the edges away from the
+  light), a dark line inside it so the rim holds over a bright shot (`rim.dark`), the pale band (`rim.band`, 6 px
+  on panels, 3 px on bars), and a thin inner line (`rim.inner`). Cool, so it reads as cut glass, never as metal
+  and never cyan. A polished glint runs along the lit top and left edges (`rim.glint`, `rim.bevel`).
+- **Chamfers are cut glass**: top-left and bottom-right corners only (`chamfer_path`), drawn as facets of the same
+  glass (`facet.*`). The other corners are square. The L shapes cut their outer corner and the ends of their arms
+  the same way (`l_points`).
+- **No decoration**: no glow, grain, scan lines, circuit traces, reticle, magenta or metal.
+
+### Colour and state
+
+| What | Value | Rule |
+| --- | --- | --- |
+| Latched (on) | grey `latch.fill` #3A444C + amber square `latch.mark` #FF9F2E, 8 px | Slab and obsidian buttons alike, and stylesheet buttons (`LatchMarks`). No cyan fill, underline, side bar, lamp or notch. The square is a shape, so it reads in greyscale and forced colours |
+| Focus | amber ring #FF9F2E inside a white outline | Every kind of control |
+| Live data | cyan | Playhead, cache range, live readouts only. Never button state, focus, outlines, headings or decoration |
+| Warning | yellow `state.warning` #FFD23F | Always its triangle mark plus the word, never amber |
+| Selection | white + dark keyline + corner brackets | Every accent hue failed on the water demo (1.05 to 1.42:1); the keyline holds at 12.1:1 |
+
+The owner confirmed #3A444C, #FF9F2E and #FFD23F in the real app (2026-12-13). State is never colour alone: a lamp
+shows a shape, a colour and a word together. Text roles on the bed: value `text.value` #F2F7FA (numbers, names),
+key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB0BC (hints, units), field edge
+`field.edge` #8798A4. All text meets 4.5:1 on the worst-case bed (`CONTRAST_PAIRS`).
+
+### Type and readouts
+
+- **Rajdhani** for labels, buttons and headings; **JetBrains Mono** for every number and readout, so digits keep
+  their width while they change. Both OFL, shipped as components `font-rajdhani` and `font-jetbrains-mono`
+  (`app/fonts.py`).
+- **12 px is the floor** (`FLOOR_PX`), with a cap height of at least 9 px checked in the real font. Scale 12, 13,
+  14, 15, 17 (`TYPE_SCALE`).
+- **Two-tone readouts**: the key dim, the value bright (`CAM` then `35mm`), so the eye finds the value first.
+- **Sideways words** only on the two legs. Everything else reads level (the owner kept sideways legs; level leg
+  labels are declined for good).
+
+### Controls
+
+`StageButton` in `stage/components.py`; `paint_obsidian` in `stage/glass.py`.
+
+- **Main L: slabs.** Chamfered slabs with a visible top edge (`kind="slab"`, `slab.*`).
+- **In the view: obsidian.** Tool shelf, drawers, side cards, edit boxes and modals use polished obsidian buttons
+  (owner, 2026-12-14, after the phase 3 shots; this replaces the bible's flat buttons). A near-black body
+  (`obsidian.top` to `obsidian.bottom`), a curved soft reflection in the upper face, cool bounce light along the
+  bottom, a dark keyline and a fine lit edge from the cut. **One corner cut, top left** (`cut_path`), not two. The
+  face is only a little bigger than its words (`obsidian.pad`, 5 px above and below), so it stands out from its
+  bar, while the whole 32 px button stays the click target. No flat "browser" gradients.
+- **A press is felt, not animated.** The face drops a pixel, the top highlight (or the reflection) goes dark, the
+  fill deepens, at once. No ripple, bounce or fade.
+- **Targets** are at least 32 px (`MIN_TARGET`), including obsidian buttons, scrub fields and edit-box actions.
+- **Scrub fields** (`ScrubField`, `stage/editbox.py`): ‹ › marks and a fill bar for where the value sits in its
+  range. Drag sideways to scrub (Shift fine), arrow keys step (Shift ×10), Return or a click types, Esc puts it back.
+  The fill bar is **neutral grey always**, focused or not; the amber ring shows focus (owner: this beats the
+  re-judge's "cyan while focused").
+- **Motion.** Nothing moves while the app is idle. Movement comes only from what the user did, such as a drawer
+  opening.
+
+### Selection and edit boxes
+
+`stage/selection.py` (placement, marks), `stage/editbox.py` (`EditBox`, `HoverBox`, `StageSelection`).
+
+- **Marks.** A selected object gets a white outline with a dark keyline outside it and corner brackets, set
+  4 px outside its box (`BRACKET_OUT`) so they never draw over its edge.
+- **One edit box**, for the current selection only, on a thin leader line: name and type, a few scrub fields for
+  the most used values, a row of quick actions. The main action (Lens, every setting) sits on the side nearest the
+  object, where the leader meets the box (Vael, accepted).
+- **Placement.** The box goes right of the object, then the other side, then below. It keeps **24 px** of shot clear
+  between the brackets and the box (`GAP`), and **parks at the window edge** once the object covers **40 %** of the
+  free view or more (`PARK_COVER`), so the model and its surroundings stay visible. It slides clear of drawers and
+  the shelf in 16 px steps and never enters the centre third at 1366 x 768.
+- **Leader** never crosses its object, the box's text or another box.
+- **Grip.** Dragging the header moves the box; it stays there for that selection.
+- **Hover** shows a small read-only box (name and one or two values; no fields, no actions).
+- **Many selected.** Up to 8 (`MANY`) each keep small brackets inside one group bracket; past that each object gets
+  a dot at its centre, and the group bracket and the box's count carry the selection. The app has no multi-select
+  yet, so only the marks are built.
+- **Deeper editing stays in the Lens.**
+
+### Drawer and panels
+
+`Drawer` and `StageChrome.slots()` in `stage/window.py`; `Viewport.set_view_lift` in `viewport.py`.
+
+- **Timeline drawer** rises from the bottom arm in the same glass: it starts where the arm starts, ends at the
+  view-mode leg, and is at most a quarter of the window high (`DRAWER_MAX`), stopping at the centre third's lower
+  edge. Its ruler and tracks sit on a text bed. While it is open its toggle is latched. The playhead and frame
+  number never leave the bottom arm.
+- **The view lifts** by half the drawer's cover as it opens and comes back as it closes (Vael, accepted), so the
+  subject stays above it. The camera moves only on open and close (eased; instant with Reduce motion). Known
+  limit: a subject taller than the free view still runs under the toolbar when lifted.
+- **Side cards** (Find, Lens) float at the sides beside the arms and legs and are capped at the centre third. They
+  are **as tall as what they hold** (`Drawer.fit`: Find its visible rows, Lens its settings at the card's width),
+  growing with their content up to the side's room (owner, 2026-12-14: an empty Lens was a tall empty slab).
+  Pattern keeps the whole side.
+- **Modals are rare**: only when work truly cannot go on. Never to ask for a name or a path.
+
+### Appearance: dark and light
+
+Preferences > Themes > Appearance (`theme.appearance`): **Dark (the default look)**, **Light stage**, **Follow
+system**. A user setting only; the scene never switches it, and a bright scene in Dark is not light mode.
+
+- **Light stage swaps only the stage**: `vp.*` and `geo.*` tokens (`LIGHT_STAGE` in `theme.py`): the empty studio
+  behind the shot, its grid, and the ink drawn straight on it (tank, labels, cursor, Compare titles, node
+  overlays). Every glass surface, rim, text colour, amber and cyan stay exactly as in Dark (owner, 2026-12-13: the
+  glass never turns light; the text beds already hold over a bright shot).
+- **Lit shading keeps the scene's own studio** (the film look), in both modes.
+- Follow system asks Qt for the computer's colour scheme and follows its changes; Dark when it is unknown.
+- In Dark, the stage ink follows the text roles (`STAGE_INK`), so custom text colours reach it too. Both modes'
+  stage pairs are contrast-checked (`STAGE_PAIRS`). Tests: `tests/app/test_gamma_appearance.py`.
+
+### Never do
+
+A screen that breaks one of these is wrong, however good it looks: text under 12 px or below 4.5:1; selection by
+hue alone or state by colour alone; anything moving while idle; magenta, glow or grain; a panel over the centre
+third at 1366 x 768; a modal that blocks work for a name or a path; icon-only primary controls at full width; an
+AI chat as the front door; metal on chamfers or edges; a cyan outline round panels or the view; a frame round the
+viewport; a second bar beside the main L; edit boxes or pills on every object at once.
+
+### Still open
+
+- **Glass blur cost** during a heavy sim, measured in the app (the plain-tint fallback is there).
+- **View modes** (phase 7). The right leg shows only modes that work today: Solid (MatCap is one of its lighting
+  options), Lit and Debug. Wire (edges and points only), X-ray (surfaces at about 35 %), Heatmap (one chosen
+  quantity with a colour-blind-safe ramp and a scale in the bottom arm) and Color (flat, unlit colour per object
+  or solver) are their own phase. Rendered is the renderer track's (Orrun Render's real-time viewport path tracing,
+  docs/handoff/TRACKS.md): phase 7 adds only its button and hook, shown once the owner promotes the renderer. A
+  mode joins the leg only when it works in the GL and the software viewport, with a golden image and a monkey-test
+  action, and none uses signal cyan or latch amber.
 
 ### Viewport shading
 
@@ -85,31 +246,6 @@ map size stay in `gl_film.LOOK`.
 | Coupling view | A matrix or graph of which objects interact and how strongly (one-way, lagged, strong), editable in place |
 | Agent panel | Live log of MCP calls, with the agent's intent, the diff it made, and one-click undo |
 | Preset browser | Visual thumbnails of effect presets (later the spell library), drag into the scene |
-
-## Stage layout (Gamma, phase 2)
-
-The view is frameless: the shot runs edge to edge and two pieces of dark glass shaped like an L sit on it
-(`stage/window.py`, `GlassL` in `stage/components.py`). The **main L** sits top left: its arm is the toolbar
-(menus, scene and saved state, Add, Undo, Redo, Search, the drawer toggles) and its leg the verbs, written
-sideways bottom to top. Its **mirror** sits bottom right: the arm shows the view (camera, the selection, cook
-state, cache, a mini scrub ruler, frame, Play) and the leg the view modes (Solid, Lit, Debug), also sideways.
-The bottom arm starts a fifth of the way in, so the two Ls never close into a frame. The tool shelf is
-horizontal, in the view under the toolbar arm. Below 1400 px wide both legs and the tool shelf fold to icons;
-every icon keeps its word as its tooltip and accessible name and shows it on keyboard focus; on very narrow
-windows (200 % zoom on 1366 x 768) Undo, Redo and Search fold to icons too and the bottom arm sheds the camera
-and cache readouts first. Nothing of the frame or the shelf enters the middle third of the view at 1366 x 768.
-Tab runs the toolbar arm, the verb leg, the bottom arm, then the view modes. Stylesheet buttons latch and show
-focus the same way as Stage buttons (grey + amber square, amber ring inside white; `LatchMarks`).
-
-The view-mode leg shows only modes that work today: Solid (MatCap is one of its lighting options), Lit and Debug.
-Wire, X-ray, Heatmap, Color and Rendered are their own planned build phase (owner, 2026-12-14): Wire draws edges
-and points only; X-ray shows surfaces at about 35 % so inner parts show; Heatmap colours by one chosen quantity
-(speed, pressure, heat, stress, cook time) with a colour-blind-safe ramp and a scale in the bottom arm; Color gives
-each object (or solver) a flat, unlit colour. Rendered is the renderer track's own work (Orrun Render's real-time
-viewport path tracing, docs/handoff/TRACKS.md): this phase only adds its button and the hook, shown once the owner
-promotes the renderer into the app. Each joins the
-leg only when it works in the GL and the software viewport, with a golden image and a monkey-test action, and none
-uses signal cyan or latch amber.
 
 ## Design system
 
