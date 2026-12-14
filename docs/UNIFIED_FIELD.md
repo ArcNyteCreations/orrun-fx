@@ -440,18 +440,19 @@ SciFi Helmet (`docs/unified/u1/SciFiHelmet-store.json`):
 
 | Read from the store | PSNR dB | 99% error | Read (numpy) |
 |---|---:|---:|---:|
-| colour (BC7) | 41.4 | 6 | 15 us |
-| roughness + metal (BC5) | 35.6 | 17 | 17 us |
-| occlusion (BC4) | 36.9 | 10 | 14 us |
-| normal (BC5) | 38.9 (0.83 degrees mean) | 17 | 15 us |
+| colour (BC7) | 41.3 | 6 | 13 us |
+| roughness + metal (BC5) | 35.6 | 17 | 12 us |
+| occlusion (BC4) | 36.9 | 10 | 9 us |
+| normal (BC5, facing frame) | 38.5 (0.86 degrees mean) | 19 | 12 us |
 
-120,422 bricks, 1.1 tiles a brick: 784 B a brick in memory and 1,058 B on disk with every level, inside the
+Normals stored in the facing frame score as they did in the texture's tangent frame (0.86 against 0.83
+degrees mean), so the frame a renderer can read costs nothing. 120,422 bricks, 1.1 tiles a brick: 784 B a brick in memory and 1,058 B on disk with every level, inside the
 targets. That is 94 MB against 38 MB for the three maps as RGB8 textures, because at a cell of 0.75 texel the
 shape (512 B a brick) is far finer than the mesh needs: the shape cell should follow the shape and the tiles go
 to r = 16 (texel half a cell), the "materials 2x finer" row above. Reads through the store are 1.6 to 2.1 dB under
 the harness's numbers for the same tile texel (colour 43.5, roughness + metal 37.2); the store bakes 8 x 8 tiles
 over a brick twice as wide and its distance comes from the approximate mesh distance, and which of these costs
-the 2 dB is not pinned down yet. Import took 25 minutes in numpy here, almost all in the mesh distance (a KD
+the 2 dB is not pinned down yet. Import took 17 to 25 minutes in numpy here, almost all in the mesh distance (a KD
 tree over 30M surface samples) and the least-squares bakes.
 
 ### Not in U1
