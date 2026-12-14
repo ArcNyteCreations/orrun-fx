@@ -44,3 +44,8 @@ version's code even after a newer one ships, so an old shot looks the same when 
 - A node whose version is newer than this build knows is refused with "update Orrun FX".
 - Small additions that keep behaviour (a new parameter whose default changes nothing) do not need a new
   version: list the parameter in `ADDED_PARAMS` in `core/nodegraph.py` so old files fill in the default.
+- `tests/core/test_node_contract.py` holds every shipped node type and version to its record in
+  `tests/data/node_contract.json` (parameters with defaults, sockets): a changed default, a removed parameter or
+  socket, or a new parameter missing from `ADDED_PARAMS` fails. After adding a type, a version or an
+  `ADDED_PARAMS` entry, record it with `ORRUNFX_UPDATE_NODE_CONTRACT=1 pytest tests/core/test_node_contract.py`
+  (it writes new entries only; a changed shipped entry still fails).

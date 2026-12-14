@@ -37,6 +37,12 @@ file only you can read (`%LOCALAPPDATA%\orrun-fx\live.json` on Windows, `~/.loca
 elsewhere). `orrunfx-mcp` reads it, so the same config line works for Claude and Hermes. Calls join the same
 queue as your own clicks, one at a time.
 
+Agents may not point any tool at a hidden folder or file (`~/.ssh`, `~/.config`, `~/.bashrc`...), a system
+folder, the Windows AppData tree or `~/Library` on macOS (temp is fine), nor climb out of the working folder with
+`..`: every argument that looks like a path is checked, list items too, and the call is refused with the reason
+(`orrunfx/agent/paths.py`). Project folders, Documents and temp work as before; the artist's own file dialogs are
+not limited.
+
 - `orrunfx-mcp` (default): the open app's scene when the app is open, otherwise a private headless scene.
 - `orrunfx-mcp --live`: only the app's scene; fails if the app is not open.
 - `orrunfx-mcp --headless`: always a private scene (CI, batch jobs, experiments you don't want to see).

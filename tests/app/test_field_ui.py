@@ -3,7 +3,6 @@
 in the viewport through the display and template flags (docs/FIELD_MODELING.md)."""
 
 import os
-import time
 
 import pytest
 
@@ -11,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow
 from orrunfx.app.node_editor import SOCKET_COLOUR
 from orrunfx.core.commands import Engine
@@ -22,11 +22,7 @@ def app():
 
 
 def wait(app, cond, timeout=60):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

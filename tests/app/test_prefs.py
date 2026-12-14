@@ -3,7 +3,6 @@
 
 import json
 import os
-import time
 
 import pytest
 
@@ -13,6 +12,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import prefs as P  # noqa: E402
 from orrunfx.app import prefs_apply as PA  # noqa: E402
 from orrunfx.app import prefs_names as N  # noqa: E402
@@ -31,11 +31,7 @@ def _factory_tokens():
 
 
 def wait(app, cond, timeout=60):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 def window(app, prefs=None, **kw):
