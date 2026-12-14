@@ -4480,11 +4480,7 @@ class MainWindow(QMainWindow):
 
     def _walk_selection(self, step: int) -> None:
         """The bottom arm's ‹ ›: select the previous or next object in the scene's order."""
-        names = self.engine.scene.object_names()
-        if not names:
-            return
-        i = names.index(self.selected) if self.selected in names else (-1 if step > 0 else 0)
-        self.select(names[(i + step) % len(names)])
+        self.select_step(step)
 
     def _toggle_tools(self) -> None:
         """The leg's foot: show or hide the verb's tools beside the verb."""
@@ -4929,14 +4925,14 @@ class MainWindow(QMainWindow):
             slot = st.slots()[panel]
             shelf.set_max_width(slot.width())
             shelf.adjustSize()
-            foot = shelf.height() + TOKENS["space.2"]
+            foot = shelf.height() + int(TOKENS["space.2"])
             if st.feet.get(panel) != foot or st.tooth:
                 st.feet = {panel: foot}
                 st.tooth = 0
                 st.place()  # the panel gives up its foot; this runs again with the new slot
                 return
             shelf.resize(slot.width(), shelf.height())
-            shelf.move(slot.left(), slot.bottom() + 1 + TOKENS["space.2"])
+            shelf.move(slot.left(), slot.bottom() + 1 + int(TOKENS["space.2"]))
             return
         # no panel: the verb's tools fly out beside the active verb, a tooth of the verb leg (panels round); as
         # many columns as the height needs, and the edit box keeps right of them
@@ -4952,7 +4948,7 @@ class MainWindow(QMainWindow):
         shelf.adjustSize()
         y = max(top, min(y, floor - shelf.height()))
         shelf.move(x, y)
-        tooth = shelf.width() + TOKENS["space.2"] if shelf.isVisible() else 0
+        tooth = shelf.width() + int(TOKENS["space.2"]) if shelf.isVisible() else 0
         if st.tooth != tooth or st.feet:  # the edit box and the rest start right of the tools
             st.tooth = tooth
             st.feet = {}
@@ -4974,8 +4970,8 @@ class MainWindow(QMainWindow):
 
         for i in range(tree.topLevelItemCount()):
             walk(tree.topLevelItem(i))
-        row_h = tree.sizeHintForRow(0) if rows else TOKENS["size.row"]
-        return max(1, rows) * max(row_h, 1) + 2 * tree.frameWidth() + TOKENS["space.2"]
+        row_h = tree.sizeHintForRow(0) if rows else int(TOKENS["size.row"])
+        return max(1, rows) * max(row_h, 1) + 2 * tree.frameWidth() + int(TOKENS["space.2"])
 
     def _lens_fit(self) -> int:
         """Lens's content height: its settings (or Find's rows) at the card's width, or the tab column."""
@@ -4983,7 +4979,9 @@ class MainWindow(QMainWindow):
             return max(self._find_fit(), self._prop_tabs_frame.sizeHint().height())
         lay = self.params_layout
         # the width it will have in its card (the scroll area may not be laid out yet as the card opens)
-        w = max(1, self.stage.drawer_width("Lens") - self._prop_tabs_frame.sizeHint().width() - 4 * TOKENS["space.2"])
+        st = self.stage
+        assert st is not None  # the Lens card exists only in Stage
+        w = max(1, st.drawer_width("Lens") - self._prop_tabs_frame.sizeHint().width() - 4 * int(TOKENS["space.2"]))
         h = lay.heightForWidth(w) if lay.hasHeightForWidth() else lay.sizeHint().height()
         return max(h, self._prop_tabs_frame.sizeHint().height()) + 2
 
@@ -4999,12 +4997,13 @@ class MainWindow(QMainWindow):
             return
         bar.adjustSize()
         lift = 12
-        if getattr(self, "stage", None) is not None:  # Stage: sit above the selection chip, never over it
-            lift = self.viewport.height() - self.stage.free_floor() + int(TOKENS["space.2"])
+        stage = getattr(self, "stage", None)
+        if stage is not None:  # Stage: sit above the selection chip (or an open bottom drawer), never over it
+            lift = self.viewport.height() - stage.free_floor() + int(TOKENS["space.2"])
         bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - lift)
         hint = getattr(getattr(self, "stage", None), "hint", None)
         # the hint line goes above the bar (judges 12-13: it covered it); with a drawer open it sits in its title row
-        if hint is not None and hint.isVisible() and self.stage.free_floor() == self.stage.floor_y():
+        if hint is not None and hint.isVisible() and stage is not None and stage.free_floor() == stage.floor_y():
             hint.move(hint.x(), bar.y() - TOKENS["space.2"] - hint.height())
 
     def handle_target(self, graph: dict | None = None) -> str | None:
@@ -6365,7 +6364,8 @@ class MainWindow(QMainWindow):
         adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
         label = f"{picked} · hidden (Alt+H)" if picked and picked in self.viewport.hidden else picked
         names = self.engine.scene.object_names()
-        place = (names.index(self.selected) + 1 if self.selected in names else 0, len(names))
+        cur = self.selected
+        place = (names.index(cur) + 1 if cur is not None and cur in names else 0, len(names))
         self.stage.set_selection(label or (f"Adding {adding}…" if adding else None), None if adding else place)
         shelf = getattr(self, "shelf", None)
         if shelf is not None:  # the leg's foot: the verb's last-used tool, latched while the tools show

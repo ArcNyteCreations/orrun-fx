@@ -219,6 +219,7 @@ class Drawer(GlassFrame):
         if self.fit is None:
             return None
         lay = self.layout()
+        assert lay is not None
         m = lay.contentsMargins()
         chrome = (m.top() + m.bottom() + self.close_btn.sizeHint().height() + self.caption.sizeHint().height()
                   + 2 * lay.spacing())

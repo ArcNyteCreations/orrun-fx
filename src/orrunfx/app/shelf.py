@@ -250,11 +250,10 @@ class Shelf(QFrame):
         self.flyout = on
         for w in (self.grip, self.tabs, self.float_btn, self.close_btn):
             w.setVisible(not on)
-        if on:
-            self.layout().setContentsMargins(0, 4, 0, 8)
-        else:
-            self.layout().setContentsMargins(0, 0, 0, 8)
-        self.layout().activate()
+        lay = self.layout()
+        assert lay is not None
+        lay.setContentsMargins(0, 4 if on else 0, 0, 8)
+        lay.activate()
         self.adjustSize()
 
     def set_compact(self, on: bool) -> None:

@@ -183,7 +183,7 @@ class PlaceholderCombo(QComboBox):
         opt = QStyleOptionComboBox()
         self.initStyleOption(opt)
         fm = self.fontMetrics()
-        need = self.style().sizeFromContents(QStyle.CT_ComboBox, opt,
+        need = self.style().sizeFromContents(QStyle.ContentsType.CT_ComboBox, opt,
                                              QSize(fm.horizontalAdvance(text), fm.height()), self)
         return QSize(max(base.width(), need.width()), base.height())
 
@@ -229,7 +229,9 @@ class ReflowBar(QFrame):
         return sum(ws) + sp * max(0, len(ws) - 1) + m.left() + m.right()
 
     def _min_width(self, ws: list) -> int:
-        m = self.layout().contentsMargins()
+        lay = self.layout()
+        assert lay is not None
+        m = lay.contentsMargins()
         return sum(w.minimumSizeHint().width() for w in ws) + self.rows[0].spacing() * max(0, len(ws) - 1) \
             + m.left() + m.right()
 
