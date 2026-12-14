@@ -2270,7 +2270,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
-        """Write recorded frames as USD (.usda): rigid bodies as xforms, fluid as points, each character's
+        """Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, fluid as points, each character's
         simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
         stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
         UVs) and its fabric surfels, for close-up renders (bigger files)."""
