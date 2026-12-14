@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from orrunfx.app.worker import SimWorker  # noqa: E402
-from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 
 pytestmark = pytest.mark.timeout(600)
 
@@ -66,7 +66,7 @@ def test_a_refused_edit_keeps_the_play_process():
     try:
         w._run("step", {"frames": 2})
         first = w.live
-        with pytest.raises(Exception):
+        with pytest.raises(CommandError):
             e.set_param("heavy", "density", -5.0)  # refused: the scene rolls back to an equal copy
         w._run("step", {"frames": 1})
         assert w.live is first and frames[-1].frame == 3  # play carries on, never back to frame 0
