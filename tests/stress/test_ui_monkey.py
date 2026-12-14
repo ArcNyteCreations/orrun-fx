@@ -543,6 +543,8 @@ def a_window(r, w):
             if kind == "draw":
                 w.set_draw_cut(shape=r.choice(w.DRAW_SHAPES), mode=r.choice(w.DRAW_MODES),
                                depth=r.uniform(0.005, 0.1), grid=r.choice([0.0, 0.01]))
+            elif kind in ("bevel", "edgebevel") and r.random() < 0.5:  # the profile: picked, or C switches it
+                w.set_bevel_mode(r.choice([*w.BEVEL_MODES, None]))
             else:
                 w.set_field_tool(kind)
             live = w.viewport.overlay_field

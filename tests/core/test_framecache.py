@@ -182,6 +182,32 @@ def test_a_crafted_size_is_an_error_not_a_crash(tmp_path):
         r.read_array(1, "P")
 
 
+def test_atomic_savez_keeps_numpys_naming_and_leaves_no_temp(tmp_path):
+    from orrunfx.scene.scene import atomic_savez
+
+    p = atomic_savez(tmp_path / "store", {"a": np.arange(3)})
+    with np.load(p) as z:
+        assert p.name == "store.npz" and np.array_equal(z["a"], np.arange(3))
+    assert atomic_savez(tmp_path / "x.npz", {"a": np.zeros(2)}, compressed=True).name == "x.npz"
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["store.npz", "x.npz"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_atomic_writes_get_the_usual_mode_unless_private(tmp_path):
+    """mkstemp makes its file user-only; exports (splats, hair USD, scenes) must stay readable like a plain
+    write, and only settings with tokens stay private."""
+    import stat
+
+    from orrunfx.scene import scene
+
+    usual = 0o666 & ~scene._UMASK
+    scene.atomic_write_text(tmp_path / "a.usda", "#usda 1.0\n")
+    assert stat.S_IMODE((tmp_path / "a.usda").stat().st_mode) == usual
+    assert stat.S_IMODE(scene.atomic_savez(tmp_path / "b", {"a": np.zeros(1)}).stat().st_mode) == usual
+    scene.atomic_write_text(tmp_path / "s.json", "{}", private=True)
+    assert stat.S_IMODE((tmp_path / "s.json").stat().st_mode) == 0o600
+
+
 @pytest.mark.skipif(not native.available(), reason="orrunfx_core not installed")
 @pytest.mark.parametrize("parts", [
     [(1 << 62, "raw", 16)], [(1 << 40, "raw", 16)], [(1 << 62, "zstd", 16)],
