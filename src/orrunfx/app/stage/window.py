@@ -602,7 +602,9 @@ class StageChrome(QObject):
         self.cook_label.setToolTip(word)
         self.frame_btn.setText(f"{frame:04d} / {end:04d}")
         fm = self.frame_btn.fontMetrics()  # digits change every frame: keep the slot wide enough for 4 + 4
-        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000 / 0000") + 2 * TOKENS["space.3"])
+        # + the latch square's lead: the button latches while the Timeline is open and must not clip the digits
+        lead = TOKENS["latch.mark.size"] + TOKENS["space.1"] + 7
+        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000 / 0000") + 2 * TOKENS["space.3"] + lead)
         self.cook_label.setMinimumWidth(min(self.cook_label.sizeHint().width(),
                                             self.cook_label.fontMetrics().horizontalAdvance("■ Cooking to 0000") + 4))
         self.ruler.set_range(frame, end, self._cached)

@@ -53,7 +53,7 @@ NAMES: dict[str, str] = {
     "choice.theme.preset.high_contrast": "High Contrast",
     "setting.theme.appearance": "Appearance",
     "choice.theme.appearance.dark": "Dark (the default look)",
-    "choice.theme.appearance.light": "Light stage",
+    "choice.theme.appearance.light": "Light",
     "choice.theme.appearance.system": "Follow system",
     "setting.theme.colours": "Custom Colours",
     "setting.viewport.msaa": "Anti-Aliasing Samples",
@@ -140,7 +140,7 @@ TIPS: dict[str, str] = {
     "setting.interface.start_screen": "Open the start screen when the app starts",
     "setting.interface.error_seconds": "How long an error message stays before it fades",
     "setting.theme.preset": "The colour set the whole app wears",
-    "setting.theme.appearance": "Dark or light stage behind the shot; panels stay dark glass either way. Follow system "
+    "setting.theme.appearance": "Dark glass on a dark stage, or pale blue glass on a lighter stage. Follow system "
                                 "uses the computer's dark or light setting",
     "setting.theme.colours": "Your own colours over the theme, one per design token",
     "setting.viewport.msaa": "Smooth mesh edges in Lit shading (capped by the GPU; more costs GPU memory)",
