@@ -155,45 +155,56 @@ class CharacterCommands:
 
 
     # ------------------------------------------------------------------ motion capture (A8)
-    def char_rig_bvh_limbs(self, name: str, path: str, unit: float | str = "auto", up: str = "auto") -> dict[str, Any]:
-        """Read the BVH file at ``path`` and answer its limbs (``source``) and character ``name``'s (``target``),
-        each with its joints, and the automatic ``mapping`` that char_rig_import_bvh uses unless told otherwise:
-        {target limb: [source limb, gait phase 0..1]} (legs to legs and arms to arms by side; extra leg pairs
-        follow a source pair a quarter or half a step later). Also the clip's frames, fps, seconds, and the
-        ``unit`` (metres per file unit) and ``up`` axis "auto" settled on."""
+    def char_rig_motion_limbs(self, name: str, path: str, unit: float | str = "auto", up: str = "auto",
+                              prim: str = "") -> dict[str, Any]:  # fmt: skip
+        """Read the motion file at ``path`` (BVH, or USD skeletal animation: a UsdSkel Skeleton with its
+        SkelAnimation; ``prim`` picks the skeleton, default the file's first animated one) and answer its limbs
+        (``source``) and character ``name``'s (``target``), each with its joints, the character's ``tails`` (they
+        swing after the body), and the automatic ``mapping`` that char_rig_import_motion uses unless told
+        otherwise: {target limb: [source limb, gait phase 0..1]} (legs to legs and arms to arms by side; extra leg
+        pairs follow a source pair a quarter or half a step later; extra arm pairs, such as wings, "follow").
+        Also the clip's frames, fps, seconds, the ``unit`` (metres per file unit) and ``up`` axis settled on, and
+        for USD the ``skeletons`` in the file and the ``skeleton`` read."""
         from ..core.commands import CommandError
-        from .motion_import import bvh_limbs
+        from .motion_import import motion_limbs
 
         lim = _rig_limits(self._rig_character(name)["package"])
         try:
-            return {"name": name, "path": str(path), **bvh_limbs(lim, path, unit, up)}
+            return {"name": name, "path": str(path), **motion_limbs(lim, path, unit, up, prim=str(prim or ""))}
         except (ValueError, FileNotFoundError, OSError, KeyError, IndexError, TypeError) as e:
             raise CommandError(f"{type(e).__name__}: {e}") from None
 
-    def char_rig_import_bvh(self, name: str, path: str, start: float = 0.0, mapping: dict | None = None,
-                            unit: float | str = "auto", up: str = "auto", every: int = 1, place: bool = True,
-                            replace: bool = True) -> dict[str, Any]:  # fmt: skip
-        """Put the motion capture in the BVH file at ``path`` onto character ``name`` as pose keys from ``start``
-        (s): retargeted limb by limb onto the character's own skeleton (any body plan: a human walk drives a
-        quadruped's four legs), planted feet kept planted, every pose inside the body's anatomical limits. One key
-        every ``every`` scene frames, each with the body's ``root`` (where it has walked to and its heading).
-        ``mapping`` overrides the automatic limb mapping (see char_rig_bvh_limbs): {target limb: [source limb,
-        phase]}, a limb mapped to null stays as the rig leaves it. ``place``: start where the character stands,
-        facing its way (false: the file's own place and heading). ``replace``: keys already inside the clip's
-        span go (false: refuse if any is there). ``unit`` metres per file unit and ``up`` axis ("auto": guessed).
-        One undo step. Answers the keys made, foot slide per planted limb (mm), limit violations and timings."""
+    def char_rig_import_motion(self, name: str, path: str, start: float = 0.0, mapping: dict | None = None,
+                               unit: float | str = "auto", up: str = "auto", every: int = 1, place: bool = True,
+                               replace: bool = True, prim: str = "", follow: float = 0.5) -> dict[str, Any]:  # fmt: skip
+        """Put the motion in the BVH or USD file at ``path`` (USD: the animated skeleton ``prim``, default the
+        first) onto character ``name`` as pose keys from ``start`` (s): retargeted limb by limb onto the
+        character's own skeleton (any body plan: a human walk drives a quadruped's four legs), planted feet kept
+        planted, every pose inside the body's anatomical limits. One key every ``every`` scene frames, each with
+        the body's ``root`` (where it has walked to and its heading). ``mapping`` overrides the automatic limb
+        mapping (see char_rig_motion_limbs): {target limb: [source limb, phase]}, a limb mapped to null stays as
+        the rig leaves it, an arm mapped to "follow" swings after the body. ``follow`` 0..1: how loosely tails
+        and "follow" limbs swing after the body (follow-through; 0 = they ride along stiffly, 1 = loose and heavy).
+        ``place``: start where the character stands, facing its way (false: the file's own place and heading).
+        ``replace``: keys already inside the clip's span go (false: refuse if any is there). ``unit`` metres per
+        file unit and ``up`` axis ("auto": the USD stage's own, else guessed). One undo step. Answers the keys
+        made, foot slide per planted limb (mm), each swung chain's largest tip swing (m), limit violations and
+        timings."""
         from ..core.commands import CommandError
-        from .motion_import import bvh_keys
+        from .motion_import import motion_keys
 
         obj = self._rig_character(name)
         c = self._find(name)
         if float(start) < 0 or not np.isfinite(float(start)):
             raise CommandError("start: seconds, 0 or more")
+        if not 0.0 <= float(follow) <= 1.0:
+            raise CommandError(f"follow: 0 (stiff) to 1 (loose), got {follow}")
         lim = _rig_limits(obj["package"])
         fps = float(self.scene.settings.fps)
         try:
-            out = bvh_keys(lim, obj["package"], path, fps, unit=unit, up=up, mapping=mapping, start=float(start),
-                           every=int(every), place=bool(place), whole=c.blend == "channels")  # fmt: skip
+            out = motion_keys(lim, obj["package"], path, fps, unit=unit, up=up, mapping=mapping, start=float(start),
+                              every=int(every), place=bool(place), whole=c.blend == "channels", prim=str(prim or ""),
+                              follow=float(follow))  # fmt: skip
         except (ValueError, FileNotFoundError, OSError, KeyError, IndexError, TypeError) as e:
             raise CommandError(f"{type(e).__name__}: {e}") from None
         new = out["keys"]
@@ -212,10 +223,22 @@ class CharacterCommands:
                 raise CommandError(f"{name!r} blends Euler angles (an older shot): set its blend to 'limits' first")
             blend = "limits"  # nothing else to change: imported motion plays inside the limits
         n = self._rig_keys_edit(name, [*kept, *[dict(k) for k in new]], blend=blend)
-        for k in new:  # here, on the worker: the Dope Sheet's room per key is then ready when the window asks
-            _key_reach(lim, k["pose"])
+        # here, on the worker: the Dope Sheet's room per key and the solver's pose per key are then ready
+        _warm_key_reach(lim, [k["pose"] for k in new])
         return {"name": name, "start": float(start), "end": new[-1]["time"], "keys": n, "imported": len(new),
                 **{k: v for k, v in out["info"].items() if k != "keys"}}  # fmt: skip
+
+
+    def char_rig_bvh_limbs(self, name: str, path: str, unit: float | str = "auto", up: str = "auto") -> dict[str, Any]:
+        """char_rig_motion_limbs (the A8 part 2 name; BVH or USD)."""
+        return self.char_rig_motion_limbs(name, path, unit=unit, up=up)
+
+    def char_rig_import_bvh(self, name: str, path: str, start: float = 0.0, mapping: dict | None = None,
+                            unit: float | str = "auto", up: str = "auto", every: int = 1, place: bool = True,
+                            replace: bool = True) -> dict[str, Any]:  # fmt: skip
+        """char_rig_import_motion without follow-through (the A8 part 2 command, as it was)."""
+        return self.char_rig_import_motion(name, path, start=start, mapping=mapping, unit=unit, up=up, every=every,
+                                           place=place, replace=replace, follow=0.0)  # fmt: skip
 
     # ------------------------------------------------------------------ animating (A7)
     def char_rig_keys(self, name: str) -> dict[str, Any]:
@@ -671,14 +694,20 @@ KEY_SNAP = 1e-4  # s: two keys closer than this are the same key
 def _key_pose(lim, q, whole: bool) -> dict[str, list[float]]:
     """A key's pose from a DOF vector: the turned joints' Euler; ``whole`` (per-joint keys, blend "channels")
     names every joint that turns, at rest too, so the key is a whole pose as with whole-pose keys."""
+    return _key_poses(lim, np.asarray(q)[None], whole)[0]
+
+
+def _key_poses(lim, Q, whole: bool) -> list[dict[str, list[float]]]:
+    """``_key_pose`` of many DOF vectors (N, D) at once."""
     from splatchar.rig import control
 
     from ..solvers.character import _dof_joint_names
 
-    e = control.euler_of(lim, q)
-    out = {j: [round(v, 7) for v in x] for j, x in e.items()}
-    if whole:
-        out = {j: out.get(j, [0.0, 0.0, 0.0]) for j in _dof_joint_names(lim)}
+    names = _dof_joint_names(lim)
+    out = []
+    for e in control.euler_of_many(lim, Q):
+        k = {j: [round(v, 7) for v in x] for j, x in e.items()}
+        out.append({j: k.get(j, [0.0, 0.0, 0.0]) for j in names} if whole else k)
     return out
 
 
@@ -692,11 +721,13 @@ def _key_reach(lim, pose: dict) -> dict:
 
     from splatchar.rig import control
 
+    from ..solvers.character import pose_dofs
+
     memo = lim.__dict__.setdefault("_orrun_key_reach", OrderedDict())
     sig = tuple(sorted((j, tuple(float(x) for x in v)) for j, v in pose.items()))
     hit = memo.get(sig)
     if hit is None:
-        hit = control.reach(lim, control.dofs_of(lim, pose))
+        hit = control.reach(lim, pose_dofs(lim, pose))
         memo[sig] = hit
         while len(memo) > KEY_REACH_MEMO:
             memo.popitem(last=False)
@@ -706,6 +737,30 @@ def _key_reach(lim, pose: dict) -> dict:
         except KeyError:  # another thread dropped it meanwhile
             pass
     return hit
+
+
+def _warm_key_reach(lim, poses: list[dict]) -> None:
+    """``_key_reach`` of many key poses (an import's), the missing ones in one batch: their degrees of freedom
+    (one Gauss-Newton per joint for all keys) and their limits (one batched check)."""
+    from collections import OrderedDict
+
+    from splatchar.rig import control
+
+    from ..solvers.character import warm_pose_dofs
+
+    memo = lim.__dict__.setdefault("_orrun_key_reach", OrderedDict())
+    todo: dict = {}
+    for p in poses:
+        sig = tuple(sorted((j, tuple(float(x) for x in v)) for j, v in p.items()))
+        if sig not in memo and sig not in todo:
+            todo[sig] = p
+    if not todo:
+        return
+    Q = warm_pose_dofs(lim, list(todo.values()))
+    for sig, r in zip(todo, control.reach_many(lim, Q), strict=True):
+        memo[sig] = r
+    while len(memo) > KEY_REACH_MEMO:
+        memo.popitem(last=False)
 
 
 def rig_limbs(lim) -> list[tuple[str, list[str]]]:

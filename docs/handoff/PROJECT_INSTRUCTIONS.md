@@ -14,6 +14,10 @@ like CLAUDE.md.
 Key rules:
 - Bold over familiar; judge options on merit; never estimate in weeks/months. Plan for huge scenes (out-of-core,
   streaming) and crash safety.
+- Locked-in direction (owner, Dec 14): no temporary tech. One unified material field (sparse 8^3 bricks) per
+  object; Orrun Render traces bricks directly, real-time and film quality; splats are import/export only; hair
+  is strands. Priority: renderer, then node networks, hands-on modelling and rigging, characters on bricks.
+  Check new work against "Held and dropped" in docs/handoff/TRACKS.md before starting.
 - Stage is the only UI; follow the design tokens and lint. Screenshots (1366 and 1920) after UI changes.
 - Open PRs ready (not draft) with auto-merge on; never wait on the owner. One PR per phase; fold follow-ups in.
   Stack the next phase on the open PR's branch while CI runs; open it after the base merges. No catch-up merges

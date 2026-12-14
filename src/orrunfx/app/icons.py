@@ -19,13 +19,17 @@ def available() -> list[str]:
     return sorted(p.stem for p in ICON_DIR.glob("*.svg"))
 
 
-@lru_cache(maxsize=512)
 def pixmap(name: str, colour: str, size: int = 16, ratio: float = 2.0) -> QPixmap:
-    """The icon drawn in one colour (hex or token name), keeping its aspect ratio."""
+    """The icon drawn in one colour (hex or token name), keeping its aspect ratio. Cached by the colour's value,
+    so a theme or Appearance switch draws new icons rather than reusing the old colour."""
+    return _pixmap(name, TOKENS.get(colour, colour), size, ratio)
+
+
+@lru_cache(maxsize=512)
+def _pixmap(name: str, colour: str, size: int, ratio: float) -> QPixmap:
     path = ICON_DIR / f"{name}.svg"
     if not path.exists():
         raise KeyError(f"no icon named {name!r}")
-    colour = TOKENS.get(colour, colour)
     px = round(size * ratio)
     pm = QPixmap(px, px)
     pm.fill(Qt.transparent)
@@ -43,13 +47,17 @@ def pixmap(name: str, colour: str, size: int = 16, ratio: float = 2.0) -> QPixma
     return pm
 
 
-@lru_cache(maxsize=256)
 def icon(name: str, colour: str = "text", active: str = "text.hi", size: int = 16) -> QIcon:
-    """A QIcon with normal, hover/checked and disabled colours from the theme."""
+    """A QIcon with normal, hover/checked and disabled colours from the theme (cached by the colours' values)."""
+    return _icon(name, TOKENS.get(colour, colour), TOKENS.get(active, active), TOKENS["text.disabled"], size)
+
+
+@lru_cache(maxsize=256)
+def _icon(name: str, colour: str, active: str, disabled: str, size: int) -> QIcon:
     ic = QIcon()
     ic.addPixmap(pixmap(name, colour, size), QIcon.Normal, QIcon.Off)
     ic.addPixmap(pixmap(name, active, size), QIcon.Normal, QIcon.On)
     ic.addPixmap(pixmap(name, active, size), QIcon.Active, QIcon.Off)
     ic.addPixmap(pixmap(name, active, size), QIcon.Active, QIcon.On)
-    ic.addPixmap(pixmap(name, "text.disabled", size), QIcon.Disabled, QIcon.Off)
+    ic.addPixmap(pixmap(name, disabled, size), QIcon.Disabled, QIcon.Off)
     return ic

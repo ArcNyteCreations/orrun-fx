@@ -14,9 +14,10 @@ Never share the owner's login. You work under your own GitHub and Claude account
 3. [TRACKS.md](TRACKS.md): every roadmap track, its state, its open PR and its next step.
    [ROADMAP_FULL.md](ROADMAP_FULL.md) (every track, including paused and queued ones) and
    [PRE_RELEASE.md](PRE_RELEASE.md) (what the first pre-release candidate, `0.1.0-rc.1` on the preview channel,
-   needs: scope, blockers, order) are the plan that is meant to happen; they were missing from the first handoff
-   (owner, Dec 14). Where their UI items disagree with later decisions, the Gamma design bible and its PR chain
-   (PRs 333, 340 and the phases after) win. Scope (PRE_RELEASE section 1) and Windows-only are still the owner's call.
+   needs: scope, blockers, order) are the plan. All three were rewritten on Dec 14 to the owner's locked-in
+   direction (unified field, bricks rendered directly by Orrun Render, splats import/export only, no temporary
+   tech; priority renderer, node networks, hands-on modelling, characters on bricks). The pre-release scope
+   (PRE_RELEASE section 1) and Windows-only are confirmed by the owner.
 4. [SETUP.md](SETUP.md): access, the cloud environment setup script, secrets, CI and auto-merge mechanics,
    local test gotchas.
 5. [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md): text to paste into your Claude project's instructions.
@@ -30,11 +31,12 @@ Never share the owner's login. You work under your own GitHub and Claude account
 A free, open (GPL-3.0-or-later) Houdini-class simulation and VFX app for a film: Python + NVIDIA Warp solvers
 (rigid, SPH liquid, sparse smoke/fire, VBD and ZOZO cloth, destruction, hair, muscle flesh), a node graph, a Qt
 desktop app with its own "Stage" UI, an MCP server so AI agents can drive it, a Rust compiled core for hot paths
-and huge out-of-core scenes, anatomical characters (`packages/splatchar`), and an isolated experimental path
-tracer, Orrun Render (`experimental/orrun-render`). Blender is used only for compositing.
+and huge out-of-core scenes, anatomical characters (`packages/splatchar`), and its own path tracer, Orrun Render
+(`experimental/orrun-render`, isolated until promoted), which is being built to trace the unified material
+field's bricks directly, real-time and at film quality. Blender is used only for compositing.
 
-The north star: bold over familiar, and future-proof for a "living town" scene (about 10 billion splats or
-polygons, live sims, a rigged character interacting) without ever losing hours of work to a crash.
+The north star: bold over familiar, and future-proof for a "living town" scene (about 10 billion elements, live
+sims, a rigged character interacting) without ever losing hours of work to a crash.
 
 ## Repositories
 

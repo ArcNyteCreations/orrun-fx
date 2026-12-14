@@ -382,7 +382,7 @@ def a_timeline(r, w):
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
-                   "create", "start", "menus", "shelf",
+                   "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu", "export"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
@@ -471,8 +471,15 @@ def a_window(r, w):
             w.shelf.move_tool(r.choice(list(w.shelf.buttons)), r.randint(0, 4))
         else:
             w.set_shelf_visible(not w.shelf_visible())
-    elif op == "shading":  # Solid, Lit (film look) or Debug
+    elif op == "shading":  # Wire, Solid, X-ray, Heatmap, Color, Debug or Lit (film look)
         w.shading_buttons[r.choice(list(w.shading_buttons))].click()
+    elif op == "view_mode_options":  # Heatmap's quantity (Z menu or the bottom arm's scale) and Color's grouping
+        from orrunfx.app import view_modes as VM
+
+        if r.random() < 0.5:
+            w.set_heat(r.choice(list(VM.HEAT_QUANTITIES)))
+        else:
+            w.set_color_by(r.choice(list(VM.COLOR_BY)))
     elif op == "solid":  # Solid's lighting, matcap, cavity and outline, from the header arrow's menu
         from orrunfx.app import matcap as MC
 
@@ -502,7 +509,8 @@ def a_window(r, w):
                 w.show_quick_start()
                 w.quick_start.close()
         elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
-            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection"])
+            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover", "walk",
+                          "tools"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -512,6 +520,24 @@ def a_window(r, w):
                 w.stage.view_buttons[r.choice(list(w.stage.view_buttons))].click()
             elif k == "frame":
                 w.stage.frame_btn.click()
+            elif k == "edit_box":  # the selection's edit box (Gamma phase 3): a field stepped, an action, the grip
+                box = w.sel_layer.box
+                if box.isVisible() and box.name:
+                    j = r.random()
+                    if j < 0.5 and box.fields:
+                        f = r.choice(list(box.fields.values()))
+                        QTest.keyClick(f, r.choice([Qt.Key_Up, Qt.Key_Down]), r.choice([Qt.NoModifier, Qt.ShiftModifier]))
+                        f.committed.emit(f.value)  # as the step timer would, without waiting for it
+                    elif j < 0.8:
+                        box.buttons[r.choice(list(box.buttons))].click()
+                    else:
+                        box.grip.moved.emit(QPoint(r.randint(-50, 2000), r.randint(-50, 1200)))
+            elif k == "walk":  # the bottom arm's ‹ › walk the scene (panels round)
+                r.choice([w.stage.prev_btn, w.stage.next_btn]).click()
+            elif k == "tools":  # the verb leg's foot shows or hides the verb's tools beside the verb
+                w.stage.tool_btn.click()
+            elif k == "hover":  # the hover box follows the object under the mouse
+                w.viewport._hover_at(QPointF(r.uniform(0, w.viewport.width()), r.uniform(0, w.viewport.height())))
             else:
                 w.stage.chip.click()
         else:
@@ -672,7 +698,7 @@ def a_stage_bits(r, w):
     st = getattr(w, "stage", None)
     if st is None:
         return
-    op = r.choice(["frame", "resize", "verb", "search", "keys"])
+    op = r.choice(["frame", "resize", "verb", "search", "keys", "mode"])
     if op == "frame" and hasattr(w, "graph_frame_btn"):
         w.graph_frame_btn.click()
     elif op == "resize":
@@ -686,6 +712,10 @@ def a_stage_bits(r, w):
         rank(r.choice(["garment", "sew a shirt", "water", "zz", ""]), w.palette_entries())
     elif op == "keys":
         QTest.keyClick(w.node_view, r.choice([Qt.Key_A, Qt.Key_H, Qt.Key_Home]))
+    elif op == "mode":  # the mode row (M1): Object, Edit (needs a shown field), Sculpt and Rig say they are not ready
+        b = r.choice(list(st.mode_buttons.values()))
+        if b.isVisible() and b.isEnabled():
+            b.click()
 
 
 def a_panels(r, w):
@@ -996,16 +1026,21 @@ def a_dope(r, w):
     if op == "ghosts":
         w.rig.set_onion_count(r.randint(1, 3))
         return
-    if op == "mocap":  # motion capture (A8): read a BVH, change a limb's mapping, import every few frames
+    if op == "mocap":  # motion capture (A8): read a BVH or USD file, change a limb's mapping or the
+        # follow-through, import every few frames
         name = w.selected
         if w.rig.motion_for(name) is None or r.random() < 0.3:
-            w.rig.pick_motion(name, str(Path(__file__).parent.parent / "data" / "motion" / "biped_walk.bvh"))
+            clip = r.choice(["biped_walk.bvh", "biped_walk.usda"])
+            w.rig.pick_motion(name, str(Path(__file__).parent.parent / "data" / "motion" / clip))
         m = w.rig.motion_for(name)
         if m is None:
             return
         if m["target"] and r.random() < 0.5:
-            t = r.choice(m["target"])["key"]
-            w.rig.map_limb(t, r.choice([None, *[s["key"] for s in m["source"]]]), r.choice([0.0, 0.25, 0.5]))
+            t = r.choice(m["target"])
+            extra = ["follow"] if t["kind"] == "arm" else []
+            w.rig.map_limb(t["key"], r.choice([None, *[s["key"] for s in m["source"]], *extra]), r.choice([0.0, 0.25, 0.5]))
+        if r.random() < 0.3:
+            w.rig.set_follow(r.choice([0.0, 0.3, 0.5, 1.0]))
         if r.random() < 0.2:
             w.rig.auto_map()
         w.slider.setValue(r.randint(0, w.slider.maximum()))
@@ -1108,6 +1143,67 @@ def a_assets(r, w):
         w.node_view.add_menu().deleteLater()
 
 
+def a_edit_mode(r, w):
+    """Edit mode on a field (M1): Tab in, pick elements, run a tool with typed numbers or cancel it, repair ops,
+    Tab out. Refusals (corners need the cage, an inset wider than its face) are expected and must not desync."""
+    from orrunfx.fields.edit_commands import EDIT_COMMANDS  # noqa: F401 - the app imports it too
+
+    em = w.edit_mode
+    g = w.engine.scene.graph
+    if em.mode != "edit":
+        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_box", "field_cylinder", "field_edit")]
+        if not fields:
+            w._graph_edit("create_node", type="field_box", name="mk_hull")
+            return
+        if g.get("display") not in fields:
+            w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
+            return
+        w.viewport.setFocus()
+        QTest.keyClick(w.viewport, Qt.Key_Tab)
+        return
+    vp = w.viewport
+    vp.setFocus()
+    step = r.choice(["pick", "pick", "mode", "tool", "tool", "select", "repair", "panel", "out", "undo"])
+    if step == "pick":
+        feats = em.pickable()
+        if feats:
+            em.select([r.choice(feats).name], r.choice(["set", "add"]))
+    elif step == "mode":
+        QTest.keyClick(vp, r.choice([Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4]))
+    elif step == "tool":
+        key, mod = r.choice([(Qt.Key_G, Qt.NoModifier), (Qt.Key_E, Qt.NoModifier), (Qt.Key_I, Qt.NoModifier),
+                             (Qt.Key_B, Qt.ControlModifier), (Qt.Key_R, Qt.ControlModifier), (Qt.Key_S, Qt.NoModifier),
+                             (Qt.Key_R, Qt.NoModifier), (Qt.Key_V, Qt.NoModifier), (Qt.Key_X, Qt.NoModifier)])
+        QTest.keyClick(vp, key, mod)
+        if em.modal is not None:
+            for ch in r.choice(["2", "0.5", "-1", "", "12"]):
+                QTest.keyClick(vp, ch)
+            QTest.keyClick(vp, r.choice([Qt.Key_Return, Qt.Key_Return, Qt.Key_Escape]))
+    elif step == "select":
+        key, mod = r.choice([(Qt.Key_A, Qt.NoModifier), (Qt.Key_A, Qt.AltModifier), (Qt.Key_Equal, Qt.ControlModifier),
+                             (Qt.Key_Minus, Qt.ControlModifier), (Qt.Key_L, Qt.ControlModifier),
+                             (Qt.Key_H, Qt.NoModifier), (Qt.Key_H, Qt.AltModifier), (Qt.Key_Z, Qt.AltModifier)])
+        QTest.keyClick(vp, key, mod)
+    elif step == "repair":
+        en = em.edit_node()
+        box = getattr(w, "edit_panel", None)
+        if en and box is not None and box._ops and box._ops["ops"]:
+            i = r.randrange(len(box._ops["ops"]))
+            acts = [a for a in box.repair_menu(i).actions() if not a.isSeparator()]
+            r.choice(acts).trigger()
+    elif step == "panel":  # the Edit panel's buttons: key the op, expand/collapse the chain, insert at the end
+        box = getattr(w, "edit_panel", None)
+        if box is not None:
+            btns = [box.key_btn, box.expand_btn, box.collapse_btn, box.insert_btn]
+            shown = [b for b in btns if b.isVisible() and b.isEnabled()]
+            if shown:
+                r.choice(shown).click()
+    elif step == "undo":
+        QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
+    else:
+        QTest.keyClick(vp, Qt.Key_Tab)
+
+
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
@@ -1162,6 +1258,94 @@ def a_node_look(r, w):
         v.set_lod_lock(r.choice(["far", None, None]))
 
 
+def a_networks(r, w):
+    """Network layer (N3): make subnets from a few nodes, dive in and climb out, unpack, promote a setting, open
+    help cards, look into assets, and flip the Graph's full view, as someone tidying a network would."""
+    from orrunfx.core import nets as NETS
+
+    v = w.node_view
+    graph = w.engine.scene.graph or {"nodes": {}}
+    subs = list(NETS.nets(graph))
+    items = [k for k, it in v.items_by_id.items() if not it.node.get("rail")]
+    op = r.choice(["collapse", "enter", "up", "up", "unpack", "promote", "help", "full", "asset", "rename", "add"])
+    if op == "collapse" and items and v.asset_look is None:
+        v.collapseRequested.emit(r.sample(items, min(len(items), r.randint(1, 3))))
+    elif op == "enter" and subs:
+        v.enter(r.choice(subs + [None]))
+    elif op == "up":
+        QTest.keyClick(v, Qt.Key_U)
+    elif op == "unpack" and subs:
+        v.unpackSubnetRequested.emit(r.choice(subs))
+    elif op == "promote" and subs:
+        net = r.choice(subs)
+        inside = sorted(NETS.inside(graph, net))
+        if inside:
+            k = r.choice(inside)
+            params = list(G.NODE_TYPES[graph["nodes"][k]["type"]].params)
+            if params:
+                v.promoteRequested.emit(net, f"{k}.{r.choice(params)}")
+    elif op == "help" and items:
+        v.show_help(r.choice(items))
+        v.viewport().repaint()
+        QTest.keyClick(v, Qt.Key_Escape)
+    elif op == "full":
+        if getattr(w, "graph_full_btn", None) is not None and r.random() < 0.5:
+            w.graph_full_btn.click()
+        else:
+            w.toggle_graph_full()
+    elif op == "asset" and items:
+        k = r.choice(items)
+        if v.dive(k):
+            v.viewport().repaint()
+            QTest.keyClick(v, Qt.Key_U)
+    elif op == "rename" and subs:
+        w._graph_edit("set_subnet", net=r.choice(subs), label=r.choice(["Wall", "Sea wall", "x" * 90, ""]))
+    elif op == "add":
+        w.add_node(r.choice(["grid", "__subnet__", "scatter"]), [r.randint(-200, 600), r.randint(-200, 400)])
+
+
+def a_network_edit(r, w):
+    """Network editing (N2): copy, paste, duplicate, cut, box, note, swap, align, reroute dots and folding, by
+    key and by menu, on whatever is selected, as someone tidying a network fast would."""
+    v = w.node_view
+    items = list(v.items_by_id.values())
+    v.scene().clearSelection()
+    for it in r.sample(items, min(len(items), r.randint(0, 3))):
+        it.setSelected(True)
+    v.setFocus()
+    op = r.choice(["copy", "paste", "dup", "cut", "box", "note", "swap", "align", "dot", "fold", "delete"])
+    keys = {"copy": (Qt.Key_C, Qt.ControlModifier), "paste": (Qt.Key_V, Qt.ControlModifier),
+            "dup": (Qt.Key_D, Qt.ShiftModifier), "cut": (Qt.Key_X, Qt.ControlModifier),
+            "box": (Qt.Key_O, Qt.ShiftModifier), "note": (Qt.Key_P, Qt.ShiftModifier)}
+    if op in keys:
+        QTest.keyClick(v, keys[op][0], keys[op][1])
+        if op == "note":
+            QApplication.processEvents()
+            QTest.keyClicks(v, r.choice(["wave side +X", "", "keep < 400 pieces"]))
+            QTest.keyClick(v, Qt.Key_Escape)
+        if v._typing is not None:  # a new box's name
+            v._typing.setText(r.choice(["Wall", "", "Sim"]))
+            v._end_typing(commit=True)
+    elif op == "swap" and items:
+        m = v.swap_menu(r.choice(items).node["id"])
+        subs = [a.menu() for a in m.actions() if a.menu()]
+        acts = [a for s in subs for a in s.actions()]
+        if acts:
+            r.choice(acts).trigger()
+    elif op == "align":
+        v.align(r.choice(["row", "column"]))
+    elif op == "dot" and v.edges:
+        e = r.choice(v.edges)
+        e.add_dot(e.path().pointAtPercent(r.random()) + QPointF(0, r.randint(-60, 60)))
+    elif op == "fold" and v.boxes:
+        b = r.choice(list(v.boxes.values()))
+        v.request("set_network_box", {"box": b.id, "folded": not b.folded})
+    elif op == "delete":
+        for x in r.sample(list(v.boxes.values()) + list(v.notes.values()), min(2, len(v.boxes) + len(v.notes))):
+            x.setSelected(True)
+        w.delete_selected()
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -1172,16 +1356,22 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_edit_mode, 4),
 ]  # fmt: skip
 
 
 # -- invariants -------------------------------------------------------------------------------------
 def check_consistent(w):
+    from orrunfx.core import nets as NETS
+
     scene, graph = w.engine.scene, w.engine.scene.graph
-    assert set(w.node_view.items_by_id) == set(graph["nodes"]), "node editor out of step with the graph"
-    edges = {(e.edge["from"], e.edge["out"], e.edge["to"], e.edge["in"]) for e in w.node_view.edges}
-    assert edges == {(e["from"], e["out"], e["to"], e["in"]) for e in graph["links"]}, "wires out of step"
+    v = w.node_view
+    if v.asset_look is None:  # the editor shows one level of the graph (N3): compare with that level
+        level = NETS.view(G.Graph(graph).describe(), graph, v.current_net) if NETS.nets(graph) else {
+            "nodes": [{"id": k} for k in graph["nodes"]], "edges": graph["links"]}
+        assert set(v.items_by_id) == {n["id"] for n in level["nodes"]}, "node editor out of step with the graph"
+        edges = {(e.edge["from"], e.edge["out"], e.edge["to"], e.edge["in"]) for e in v.edges}
+        assert edges == {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]}, "wires out of step"
     G.Graph(graph).validate()
     names = scene.object_names()
     assert len(names) == len(set(names)), f"duplicate object names {names}"
@@ -1198,7 +1388,12 @@ def check_consistent(w):
         assert owner is w and body is not None, f"panel {d.objectName()} came loose from the window"
         in_drawer = getattr(d, "stage_body", None) is not None  # Activity has no drawer: it may float in Stage
         assert w.stage is None or not in_drawer or body.window() is w, f"panel {d.objectName()} left the Stage drawers"
-    # the cooked scene matches a fresh cook of the graph
+    # the cooked scene matches a fresh cook of the graph; an edit the app kept broken (keep_broken_edits, N2)
+    # leaves the last good cook in place and the graph says so: then a fresh cook fails the same way
+    if w.engine.graph_status().get("broken"):
+        with pytest.raises(G.GraphError):
+            G.Graph(graph).cook()
+        return
     fresh = G.Graph(graph).cook()
     assert [b.name for b in fresh.rigid_boxes] == [b.name for b in scene.rigid_boxes]
     assert [f.name for f in fresh.fluids] == [f.name for f in scene.fluids]

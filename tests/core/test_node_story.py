@@ -41,6 +41,9 @@ def test_optional_parts_drop_when_their_value_is_empty():
     assert N.summary(t.summary, {**t.defaults, "group": "top"}, t.params).endswith(", only on group top")
     f = G.NODE_TYPES["fracture"]
     assert "impact" not in N.summary(f.summary, {**f.defaults, "impact_focus": 0.0}, f.params)
+    t = G.NODE_TYPES["transform"]  # a scale left at 1 says nothing ({?scale!=1})
+    assert "scales" not in N.summary(t.summary, t.defaults, t.params)
+    assert "scales them 2×" in N.summary(t.summary, {**t.defaults, "scale": 2.0}, t.params)
 
 
 def test_a_new_version_keeps_the_sentence_unless_it_gives_one():
@@ -117,3 +120,45 @@ def test_info_card_lists_attributes_with_ranges(engine):
     p = next(a for a in info["attributes"] if a["name"] == "P")
     assert p["range"] == [-1.0, 1.0]
     assert info["kept"] == "memory" and info["why"] and info["cook_ms"] is not None
+
+
+def test_a_preview_cook_does_not_hold_the_status_lock(engine, monkeypatch):
+    """engine.geometry (node previews, on their own thread) cooks outside _geo_lock, so the UI's node_status
+    never waits behind a heavy node."""
+    engine.create_node("grid", "g", {}, pos=[0.0, 0.0])
+    held = []
+    real = G.Graph.evaluate
+
+    def spy(self, *a, **k):
+        held.append(engine._geo_lock.locked())
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(G.Graph, "evaluate", spy)
+    assert engine.geometry("g").summary()
+    assert held == [False]
+    monkeypatch.setattr(G.Graph, "evaluate", real)
+    assert engine.geometry("g") is not None  # merged back: the second look is a cache hit
+
+
+def test_cook_times_trim_from_two_threads(engine):
+    """The command worker (_note) and the UI (node_status) both trim the cook times; neither may trip."""
+    import threading
+
+    errors = []
+
+    def fill(base):
+        try:
+            for r in range(30):
+                with engine._times_lock:
+                    engine._cook_times.update({f"{base}{r}-{i}": 0.001 for i in range(300)})
+                engine._trim_times()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    ts = [threading.Thread(target=fill, args=(n,)) for n in "ab"] + [
+        threading.Thread(target=lambda: [engine.node_status() for _ in range(20)])]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert not errors and len(engine._cook_times) <= 4096
