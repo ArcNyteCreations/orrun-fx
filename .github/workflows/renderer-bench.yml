@@ -150,6 +150,8 @@ jobs:
         working-directory: experimental/orrun-render
         run: '"$VPY" -m pytest -q -p no:cacheprovider --timeout=600 --timeout-method=thread'
       - name: Benchmark against Cycles (OptiX)
+        env:
+          PYTHONUNBUFFERED: "1"  # Warp's compile/load lines and the rows show as they happen (a cancelled run keeps them)
         run: |
           "$VPY" -m orrunrender.bench.run --res "$RES" --ref-spp "$REF_SPP" --seconds "$SECONDS_EACH" \
             --device cuda:0 --cycles-device GPU --realtime --out bench-out $EXTRA

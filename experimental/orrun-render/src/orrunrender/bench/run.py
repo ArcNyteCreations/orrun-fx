@@ -302,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ref-spp", type=int, default=16384)
     ap.add_argument("--seconds", type=float, default=1.0, help="equal-time budget per renderer (0 skips it)")
     ap.add_argument("--furnace-spp", type=int, default=256)
+    ap.add_argument("--no-furnace", action="store_true", help="skip the furnace tests (each compiles its own kernel)")
     ap.add_argument("--device", default=None, help="Warp device for Orrun Render (cpu, cuda:0); default: best")
     ap.add_argument("--cycles-device", default="GPU", help="GPU (OptiX first) or CPU")
     ap.add_argument("--no-cycles", action="store_true", help="skip everything that needs Cycles")
@@ -324,7 +325,8 @@ def main(argv: list[str] | None = None) -> int:
               "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "compare": [], "furnace": [],
               "spectral": [], "subsurface": []}
     for kind, alb in (("mesh", 0.8), ("mesh", 1.0), ("gaussian", 0.8), ("gaussian", 1.0), ("surfel", 1.0),
-                      ("hair", 1.0), ("metal", 1.0), ("glass", 1.0), ("plastic", 1.0), ("coat", 1.0), ("sheen", 1.0)):
+                      ("hair", 1.0), ("metal", 1.0), ("glass", 1.0), ("plastic", 1.0), ("coat", 1.0), ("sheen", 1.0)) \
+            if not a.no_furnace else ():
         report["furnace"].append(furnace_case(kind, alb, 64, a.furnace_spp, a.device))
         print(report["furnace"][-1], flush=True)
     if not a.no_cycles:
