@@ -68,8 +68,12 @@ def test_subnets_lens_and_full_view_in_the_stage(app, tmp_path, monkeypatch):
         # the full view: the Graph fills the stage, the shot in an inset; again (or closing it) goes back
         small = w.stage.slots()["Graph"]
         w.toggle_graph_full()
-        big = w.stage.slots()["Graph"]
-        assert v.full_view and big.height() > small.height() * 2 and big.width() >= small.width() - 200
+        slots = w.stage.slots()
+        big, lens_r = slots["Graph"], slots.get("Lens")
+        assert v.full_view and big.height() > small.height() * 2
+        # full view runs from the rail to an open right drawer (the Lens) or the window edge, never under them
+        assert big.left() > w.stage.rail.geometry().right()
+        assert big.right() < lens_r.left() if lens_r is not None else big.right() >= small.right() - 20
         w.toggle_maximize(w.node_dock)  # Ctrl+Space over the Graph
         assert not v.full_view
         w.toggle_graph_full(True)
