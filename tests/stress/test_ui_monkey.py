@@ -1097,13 +1097,26 @@ def a_assets(r, w):
         w.node_view.add_menu().deleteLater()
 
 
+# menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
+MENU_ACTIONS = (
+    "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
+    "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
+    "act_props", "act_handles", "act_handle_next", "act_handle_prev", "act_live_fields",
+)
+
+
+def a_menu_action(r, w):
+    getattr(w, r.choice(MENU_ACTIONS)).trigger()
+
+
 ACTIONS = [
     (a_click_viewport, 6), (a_drag_viewport, 5), (a_wheel, 2), (a_key, 10), (a_undo_burst, 5), (a_select, 6),
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4),
 ]  # fmt: skip
 
 

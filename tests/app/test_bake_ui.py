@@ -3,7 +3,6 @@
 plain words (done, stopped for memory, crashed: bake again to carry on)."""
 
 import os
-import time
 
 import pytest
 
@@ -11,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow
 from orrunfx.core.commands import Engine
 
@@ -21,11 +21,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.02)
+    wait_until(cond, timeout, pump=app.processEvents, step=0.02)
 
 
 def test_bake_button_bakes_and_says_so(app, tmp_path, monkeypatch):

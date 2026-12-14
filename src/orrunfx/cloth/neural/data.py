@@ -27,6 +27,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ...core.limits import index32
 from .graph import BodyCloud, ClothGraph
 
 KINDS = {"top": 0.45, "skirt": 0.2, "pants": 0.2, "cape": 0.15}
@@ -106,7 +107,8 @@ class Sample:
         g = self.graph
         tmp = f"{path}.part.npz"
         np.savez_compressed(
-            tmp, rest=g.rest.astype(np.float32), triangles=g.triangles.astype(np.int32), seams=g.seams.astype(np.int32),
+            tmp, rest=g.rest.astype(np.float32), triangles=index32(g.triangles, "garment triangles"),
+            seams=g.seams.astype(np.int32),
             material=g.material, panel=g.panel.astype(np.int32), layout=self.layout.astype(np.float32),
             snapshots=self.snapshots.astype(np.float32), times=self.times.astype(np.float32),
             body_points=self.body.points.astype(np.float32), body_normals=self.body.normals.astype(np.float32),

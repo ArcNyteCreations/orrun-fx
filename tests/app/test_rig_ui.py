@@ -2,7 +2,6 @@
 """Anatomical rig A6 part 2: posing a character on its body in the window (Pose tool, Lens section, keys)."""
 
 import os
-import time
 
 import numpy as np
 import pytest
@@ -13,6 +12,7 @@ pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
 
@@ -31,11 +31,7 @@ def package(tmp_path_factory):
 
 
 def wait(app, cond, timeout=60):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

@@ -2,7 +2,6 @@
 """Node editor: graph projection, commands, and the editor widget."""
 
 import os
-import time
 
 import pytest
 
@@ -12,6 +11,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.app.node_editor import NodeView  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
@@ -191,11 +191,7 @@ def test_tab_menu_finds_a_node_by_typing(view, engine):
 
 # -- window integration ----------------------------------------------------------------------
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

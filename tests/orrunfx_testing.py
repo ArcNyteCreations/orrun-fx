@@ -94,3 +94,25 @@ def on_device(device: str) -> str:
 
         pytest.skip("no CUDA device")
     return device
+
+
+# Poll timeouts (waiting for a cook, a window to go idle) are not speed limits: they only end a hang. A loaded
+# runner may need more, so they scale with ORRUNFX_WAIT_SCALE. UI tests wait through here instead of copying a
+# `time.time() < end` loop (tests/test_wait_loops.py rejects new copies).
+WAIT_SCALE = float(os.environ.get("ORRUNFX_WAIT_SCALE", "1"))
+
+
+def wait_until(cond, timeout: float = 300, *, pump=None, step: float = 0.01, what: str = "") -> None:
+    """Call ``pump`` (e.g. ``app.processEvents``) until ``cond()`` is true; fail after ``timeout`` x WAIT_SCALE s.
+
+    ``what`` may be a string or a callable returning one, for a message built when the wait fails."""
+    import time
+
+    end = time.monotonic() + timeout * WAIT_SCALE
+    while not cond():
+        if time.monotonic() >= end:
+            detail = what() if callable(what) else what
+            raise AssertionError(f"timed out after {timeout * WAIT_SCALE:g} s" + (f": {detail}" if detail else ""))
+        if pump is not None:
+            pump()
+        time.sleep(step)

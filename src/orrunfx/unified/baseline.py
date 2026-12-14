@@ -9,8 +9,8 @@ For each it records the bytes per element, in memory and on disk, and the second
 
 Surface kinds are also given per square centimetre of the object's surface, so they compare at the same
 detail. The 8x8x8-cell bricks the surface passes through, at the mesh's own cell, are what U1 would keep for
-this object (a tighter band than the one the mesher samples), so ``bricks`` gives, for each surface kind, the bytes per brick voxel at which a brick store costs the
-same: that is the break-even U0 hands to U1 as its bytes-per-element target.
+this object (a tighter band than the one the mesher samples), so ``bricks`` gives, for each surface kind, the
+bytes per brick voxel at which a brick store costs the same: that is the break-even U0 hands to U1 as its bytes-per-element target.
 
 Nothing here is used by the app. Run it with ``python -m orrunfx.unified.baseline`` (``--help``).
 """

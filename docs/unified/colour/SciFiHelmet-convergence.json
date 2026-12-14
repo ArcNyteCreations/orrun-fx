@@ -1,0 +1,94 @@
+[
+ {
+  "per_texel": 3,
+  "store": "flat layer 4x4",
+  "step": 1.0,
+  "detail_m": 0.003122385301014182,
+  "bytes": 12813504,
+  "tiles": 266948,
+  "tile_res": 4,
+  "psnr_db": 37.54240348989367,
+  "p99_error": 14.543878600506575,
+  "mean_error": 1.0763740791975769
+ },
+ {
+  "per_texel": 3,
+  "store": "per voxel",
+  "step": 2.0,
+  "detail_m": 0.006244770602028364,
+  "bytes": 20579328,
+  "bricks": 13398,
+  "psnr_db": 33.01538951729501,
+  "p99_error": 30.937008900757075,
+  "mean_error": 2.2601029976912246
+ },
+ {
+  "per_texel": 6,
+  "store": "flat layer 4x4",
+  "step": 1.0,
+  "detail_m": 0.003122385301014182,
+  "bytes": 13151952,
+  "tiles": 273999,
+  "tile_res": 4,
+  "psnr_db": 39.0753677069323,
+  "p99_error": 11.851307974063321,
+  "mean_error": 0.937134363247198
+ },
+ {
+  "per_texel": 6,
+  "store": "per voxel",
+  "step": 2.0,
+  "detail_m": 0.006244770602028364,
+  "bytes": 20679168,
+  "bricks": 13463,
+  "psnr_db": 33.08218568228857,
+  "p99_error": 30.939680976494394,
+  "mean_error": 2.2500246882942183
+ },
+ {
+  "per_texel": 12,
+  "store": "flat layer 4x4",
+  "step": 1.0,
+  "detail_m": 0.003122385301014182,
+  "bytes": 13394160,
+  "tiles": 279045,
+  "tile_res": 4,
+  "psnr_db": 39.785052279161434,
+  "p99_error": 10.975598895082957,
+  "mean_error": 0.8808635641049514
+ },
+ {
+  "per_texel": 12,
+  "store": "per voxel",
+  "step": 2.0,
+  "detail_m": 0.006244770602028364,
+  "bytes": 20725248,
+  "bricks": 13493,
+  "psnr_db": 33.151547272318304,
+  "p99_error": 30.593696613437764,
+  "mean_error": 2.2331622583628494
+ },
+ {
+  "per_texel": 18,
+  "store": "flat layer 4x4",
+  "step": 1.0,
+  "detail_m": 0.003122385301014182,
+  "bytes": 13499376,
+  "tiles": 281237,
+  "tile_res": 4,
+  "psnr_db": 40.12205941151257,
+  "p99_error": 10.680682434462966,
+  "mean_error": 0.8581365587491118
+ },
+ {
+  "per_texel": 18,
+  "store": "per voxel",
+  "step": 2.0,
+  "detail_m": 0.006244770602028364,
+  "bytes": 20754432,
+  "bricks": 13512,
+  "psnr_db": 33.28368116708393,
+  "p99_error": 30.02510642876244,
+  "mean_error": 2.201602177246813
+ }
+]
