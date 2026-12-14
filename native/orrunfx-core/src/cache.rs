@@ -30,6 +30,8 @@ const KIND_COMMIT: u8 = 2;
 const KIND_META: u8 = 3;
 const FIXED: usize = 4 + 4 + 4 + 8; // magic, kind + pad, header_len, payload_len
 pub(crate) const MAX_HEADER: u32 = 1 << 20;
+// zstd turns a 128 KiB block of one byte into a few bytes; real cache parts stay far below this ratio
+const MAX_ZSTD_RATIO: usize = 1 << 16;
 
 fn io_err(e: std::io::Error, path: &std::path::Path) -> PyErr {
     PyIOError::new_err(format!("{}: {e}", path.display()))
@@ -468,10 +470,39 @@ impl CacheReader {
         name: &str,
     ) -> PyResult<Bound<'py, PyArray1<u8>>> {
         let e = self.entry(frame, name)?;
-        let total: usize = e.parts.iter().map(|p| p.raw).sum();
+        // The header's sizes come from the file: check them before allocating, so a crafted or damaged file is
+        // an error, never an allocation abort that takes the app down (review 2026-12-13, SEC-14).
+        let mut total: usize = 0;
+        for p in &e.parts {
+            let max = if p.codec == "zstd" {
+                (p.payload_len as usize).saturating_mul(MAX_ZSTD_RATIO)
+            } else {
+                p.payload_len as usize
+            };
+            if p.raw > max {
+                return Err(PyValueError::new_err(format!(
+                    "{name} at frame {frame}: a part claims {} bytes from {} stored bytes (damaged or crafted file)",
+                    p.raw, p.payload_len
+                )));
+            }
+            total = total.checked_add(p.raw).ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "{name} at frame {frame}: the parts' sizes overflow"
+                ))
+            })?;
+        }
         let path = self.path.clone();
         let out = py
             .detach(|| -> std::io::Result<Vec<u8>> {
+                // probe first: an allocation the system refuses is an error here, not an abort; then a zeroed
+                // allocation, whose pages are only mapped when written, so memory is spent only on bytes that
+                // really decompress (a part that comes out short is an error below)
+                Vec::<u8>::new().try_reserve_exact(total).map_err(|_| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::OutOfMemory,
+                        "not enough memory for this array",
+                    )
+                })?;
                 let mut out = vec![0u8; total];
                 let mut slices: Vec<&mut [u8]> = Vec::with_capacity(e.parts.len());
                 let mut rest: &mut [u8] = &mut out;

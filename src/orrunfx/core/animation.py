@@ -210,6 +210,9 @@ _CMP = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE:
 _UN = {ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Not: operator.not_}
 
 
+_GROWS = (ast.Pow, ast.Mult, ast.LShift)
+
+
 class Expression:
     """A parsed, checked expression. ``refs`` lists the channels it reads with ch()."""
 
@@ -293,6 +296,12 @@ class Expression:
             return env[n.id] if n.id in env else CONSTANTS[n.id]
         if isinstance(n, ast.BinOp):
             a, b = self._eval(n.left, env, ch), self._eval(n.right, env, ch)
+            if isinstance(a, str) or isinstance(b, str):  # 'ab' * 10**9 is a 2 GB string, not a number
+                raise AnimationError(f"expression {self.text!r}: arithmetic on text; quoted text only goes into ch()")
+            if isinstance(n.op, _GROWS):
+                # floats, not Python ints, for operations that grow numbers: ints have no size limit, so
+                # ((9**999)**999)**99 ran for minutes and filled the RAM instead of overflowing (SEC-10)
+                a, b = (float(x) if type(x) is int else x for x in (a, b))
             if isinstance(n.op, ast.Pow) and abs(b) > 1000:
                 raise AnimationError(f"expression {self.text!r}: power {b} is too large")
             return _BIN[type(n.op)](a, b)

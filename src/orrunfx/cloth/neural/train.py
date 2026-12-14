@@ -203,7 +203,9 @@ def train(data: str | list[str], out: str, config: Config | None = None, opts: T
     optim = torch.optim.AdamW(net.parameters(), lr=opts.lr, weight_decay=1e-5)
     start, history = 0, []
     if os.path.exists(ckpt):
-        state = torch.load(ckpt, map_location=device, weights_only=False)
+        # tensors, numbers, strings, lists and dicts only: weights_only=False would unpickle (run) anything a
+        # swapped checkpoint holds (review 2026-12-13, SEC-12)
+        state = torch.load(ckpt, map_location=device, weights_only=True)
         if state.get("config") == asdict(config):
             net.load_state_dict(state["net"])
             optim.load_state_dict(state["optim"])

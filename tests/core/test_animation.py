@@ -221,3 +221,17 @@ def test_geometry_at_a_frame():
     e.set_expression("l", "length", "1 + F")
     assert e.describe_geometry("l", frame=4)["bounds"]["max"][2] == pytest.approx(5.0)
     assert e.get_geometry("l", frame=0, count=3)["columns"]["P"][-1][2] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("text", ["'ab' * 300000000", "((9**999)**999)**99", "(10**300)*(10**300)", "'a' + 'b'",
+                                  "floor(1e300) ** 999"])
+def test_hostile_expressions_fail_fast_with_a_plain_error(text):
+    """SEC-10 (review 2026-12-13): a scene file or an agent call could freeze the app or fill its RAM (the first
+    two ran for minutes before the fix; CI's per-test timeout catches a regression)."""
+    with pytest.raises(A.AnimationError):
+        A.parse(text).evaluate({"F": 1, "T": 0.0, "FPS": 24, "value": 0.0}, lambda c: 0.0)
+
+
+def test_whole_number_arguments_stay_whole():
+    """round(x, 2) must keep working after the SEC-10 fix (an int ndigits, not 2.0)."""
+    assert A.parse("round(F / 7, 2)").evaluate({"F": 10, "T": 0.0, "FPS": 24, "value": 0.0}, lambda c: 0.0) == 1.43

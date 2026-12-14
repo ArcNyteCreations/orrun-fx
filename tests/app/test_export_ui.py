@@ -3,7 +3,6 @@
 greyed out (bake first, no smoke, select a hair node), and the hint line names the file written."""
 
 import os
-import time
 
 import pytest
 
@@ -11,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import export as EX
 from orrunfx.app.main_window import MainWindow
 from orrunfx.core.commands import Engine
@@ -22,11 +22,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.02)
+    wait_until(cond, timeout, pump=app.processEvents, step=0.02)
 
 
 def test_export_is_in_the_file_menu_and_says_why_items_are_grey(app):
