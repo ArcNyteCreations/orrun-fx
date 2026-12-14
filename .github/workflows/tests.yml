@@ -464,7 +464,7 @@ jobs:
       - name: Blender's system libraries
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && for i in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 libegl1 libgl1 libxi6 libxkbcommon0 libsm6 libxrender1 libxxf86vm1 libxfixes3 && break; [ "$i" = 3 ] && exit 1; sleep 30; done
       - name: Install
-        run: python -m pip install "bpy==5.3.*" numpy scipy pytest pytest-rerunfailures pytest-timeout && python -m pip install --no-deps -e .
+        run: python -m pip install "bpy==5.3.*" numpy scipy usd-core pytest pytest-rerunfailures pytest-timeout && python -m pip install --no-deps -e .
       - name: Render tests
         run: python -m pytest -q --reruns 1 --timeout=600 tests/render tests/core/test_cache.py
 
