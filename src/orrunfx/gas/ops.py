@@ -431,12 +431,22 @@ def k_max_courant(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float
     out[t] = m
 
 
+@wp.func
+def neighbour_or(g: GridView, f: wp.array(dtype=float), i: int, j: int, k: int, own: float) -> float:
+    """A neighbour's value, or ``own`` where there is none (outside the domain, a wall, an inactive tile)."""
+    m = index(g, i, j, k)
+    if m < 0:
+        return own
+    return f[m]
+
+
 @wp.kernel
 def k_diffuse(g: GridView, f: wp.array(dtype=float), out: wp.array(dtype=float), a: float):
     """One explicit diffusion step, ``f += a (sum of the 6 neighbours - 6 f)``; stable for ``a <= 1/6``.
-    Inactive neighbours read as zero (the solver keeps a tile of padding round the gas)."""
+    Missing neighbours (domain sides, inactive tiles) count as this voxel's own value: no flux through them,
+    so the total is kept."""
     n, i, j, k = voxel_of(g, wp.tid())  # ty: ignore[invalid-argument-type]  (Warp types tid() as any arity)
     c = f[n]
-    s = (value(g, f, i + 1, j, k) + value(g, f, i - 1, j, k) + value(g, f, i, j + 1, k)
-         + value(g, f, i, j - 1, k) + value(g, f, i, j, k + 1) + value(g, f, i, j, k - 1))
+    s = (neighbour_or(g, f, i + 1, j, k, c) + neighbour_or(g, f, i - 1, j, k, c) + neighbour_or(g, f, i, j + 1, k, c)
+         + neighbour_or(g, f, i, j - 1, k, c) + neighbour_or(g, f, i, j, k + 1, c) + neighbour_or(g, f, i, j, k - 1, c))
     out[n] = c + a * (s - 6.0 * c)

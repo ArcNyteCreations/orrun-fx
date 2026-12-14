@@ -379,7 +379,8 @@ def _gas_emit(ctx, inputs, p):
     size = np.asarray(p["size"], dtype=np.float64)
     if p["source"] == "particles":
         pts = g.P[~gas_mask(g)] if g.count("point") else np.zeros((0, 3))
-        _emit_points(vol, sol, np.asarray(pts, dtype=np.float64), float(size[0]) / 2.0, amounts, p["mode"], dt)
+        push = [float(x) for x in p["velocity"]]
+        _emit_points(vol, sol, np.asarray(pts, dtype=np.float64), float(size[0]) / 2.0, amounts, p["mode"], dt, push)
         return {"geometry": vol.write(g, sol)}
     shape = SPHERE if p["source"] == "sphere" else BOX
     half = (size[0] / 2.0,) * 3 if shape == SPHERE else tuple(size / 2.0)
@@ -420,10 +421,12 @@ def _gas_emit(ctx, inputs, p):
     return {"geometry": vol.write(g, sol)}
 
 
-def _emit_points(vol: Volume, sol, pts: np.ndarray, radius: float, amounts: dict, mode: str, dt: float) -> None:
+def _emit_points(
+    vol: Volume, sol, pts: np.ndarray, radius: float, amounts: dict, mode: str, dt: float, push=None
+) -> None:
     """A ball of ``radius`` round every point, coverage smoothed over one voxel like the shape emitter."""
     grid = sol.grid
-    if not len(pts) or not amounts:
+    if not len(pts) or not (amounts or (push is not None and any(push))):
         return
     r_vox = radius / vol.dx
     reach = int(math.ceil(r_vox + 0.5))
@@ -457,12 +460,20 @@ def _emit_points(vol: Volume, sol, pts: np.ndarray, radius: float, amounts: dict
     for name, amount in amounts.items():
         f = _get(grid, name).astype(np.float64)
         if mode == "max":
-            got = np.zeros_like(f)
+            got = np.full(len(f), -np.inf)
             np.maximum.at(got, idx, amount * cov)
-            f = np.maximum(f, got)
+            hit = np.isfinite(got)
+            f[hit] = np.maximum(f[hit], got[hit])  # only under the balls, as the shape emitter does
         else:
             np.add.at(f, idx, amount * cov * dt)
         _put(grid, name, np.arange(len(f)), f)
+    if push is not None and any(push):
+        c = np.zeros(grid.fields["u"].shape[0])
+        np.maximum.at(c, idx, cov)
+        for a, name in enumerate(("u", "v", "w")):
+            f = _get(grid, name).astype(np.float64)
+            f += (push[a] - f) * c
+            _put(grid, name, np.arange(len(f)), f)
 
 
 @node(
@@ -681,7 +692,8 @@ def _gas_vorticity(ctx, inputs, p):
 )
 def _gas_diffuse(ctx, inputs, p):
     """Spreads channels (or, for ``vel``, the flow: viscosity) to the neighbouring voxels. Explicit steps, as
-    many a step as it needs to stay stable; values do not leave the active tiles."""
+    many a step as it needs to stay stable; nothing flows out of the active tiles or through walls (zero-flux
+    edges), so the total is kept."""
     import warp as wp
 
     from ..gas import ops
@@ -827,45 +839,63 @@ def _gas_dissipate(ctx, inputs, p):
     return {"geometry": vol.write(g, sol)}
 
 
-# -- reading the gas at points (particles that follow the smoke) ----------------------------------------------
-def velocity_at(g: Geometry, P: np.ndarray) -> np.ndarray:
-    """The gas's flow (m/s) at positions ``P`` (n, 3): each face component interpolated trilinearly from the
-    staggered values, zero outside the gas's voxels. Host side, for particle nodes."""
+# -- reading the gas at points (particles that follow the smoke, forces on the faces) ----------------------------
+class Sampler:
+    """Looks gas values up by voxel without a dense array (the gas is sparse: two plumes 150 m apart cost
+    what the plumes cost, not the box round them)."""
+
+    def __init__(self, g: Geometry):
+        self.vol = Volume.of(g, "gas")
+        m = gas_mask(g)
+        ijk = np.asarray(g.read("point", "voxel"), dtype=np.int64)[m] if m.any() else np.zeros((0, 3), np.int64)
+        self.vel = np.asarray(g.read("point", "vel"), dtype=np.float64)[m] if m.any() else np.zeros((0, 3))
+        keys = self._key(ijk)
+        self.order = np.argsort(keys, kind="stable")
+        self.keys = keys[self.order]
+
+    def _key(self, ijk: np.ndarray) -> np.ndarray:
+        n = self.vol.size
+        return (ijk[:, 0] * n[1] + ijk[:, 1]) * n[2] + ijk[:, 2]
+
+    def find(self, ijk: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Row of each voxel in the gas's values, and whether it is a gas voxel at all."""
+        ijk = np.asarray(ijk, dtype=np.int64).reshape(-1, 3)
+        inside = np.all((ijk >= 0) & (ijk < self.vol.size), axis=1)
+        if not len(self.keys):
+            return np.zeros(len(ijk), dtype=np.int64), np.zeros(len(ijk), dtype=bool)
+        k = self._key(np.where(inside[:, None], ijk, 0))
+        pos = np.minimum(np.searchsorted(self.keys, k), len(self.keys) - 1)
+        ok = inside & (self.keys[pos] == k)
+        return self.order[pos], ok
+
+    def inside(self, P: np.ndarray) -> np.ndarray:
+        """True where a position is in a gas voxel."""
+        _row, ok = self.find(np.floor((np.asarray(P, dtype=np.float64) - self.vol.origin) / self.vol.dx))
+        return ok
+
+    def velocity(self, P: np.ndarray) -> np.ndarray:
+        """The flow (m/s) at positions ``(n, 3)``: each component trilinear from its staggered faces; faces
+        outside the gas read as zero."""
+        P = np.asarray(P, dtype=np.float64)
+        out = np.zeros((len(P), 3))
+        for a in range(3):
+            off = np.full(3, 0.5)
+            off[a] = 0.0  # a face component sits on its voxel's low face
+            x = (P - self.vol.origin) / self.vol.dx - off
+            i0 = np.floor(x).astype(np.int64)
+            t = x - i0
+            for c in range(8):
+                o = np.array([(c >> 2) & 1, (c >> 1) & 1, c & 1])
+                row, ok = self.find(i0 + o)
+                w = np.prod(np.where(o, t, 1.0 - t), axis=1)
+                out[ok, a] += w[ok] * self.vel[row[ok], a]
+        return out
+
+
+def velocity_at(g: Geometry, P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The gas's flow at positions ``P`` (n, 3) and whether each is inside the gas. Host side."""
+    P = np.asarray(P, dtype=np.float64)
     if not has_gas(g):
-        return np.zeros((len(P), 3))
-    m = gas_mask(g)
-    vol = Volume.of(g, "gas")
-    if not m.any():
-        return np.zeros((len(P), 3))
-    ijk = np.asarray(g.read("point", "voxel"), dtype=np.int64)[m]
-    vel = np.asarray(g.read("point", "vel"), dtype=np.float64)[m]
-    lo = ijk.min(0) - 1
-    hi = ijk.max(0) + 2
-    shape = tuple(int(x) for x in hi - lo)
-    if np.prod(np.asarray(shape, dtype=np.float64)) > 64_000_000:
-        raise GeometryError("the gas spans too many voxels to sample at points; use bigger voxels")
-    out = np.zeros((len(P), 3))
-    for a in range(3):
-        dense = np.zeros(shape)
-        dense[tuple((ijk - lo).T)] = vel[:, a]
-        off = np.full(3, 0.5)
-        off[a] = 0.0  # a face component sits on its low face
-        x = (np.asarray(P, dtype=np.float64) - vol.origin) / vol.dx - off - lo
-        out[:, a] = _trilinear(dense, x)
-    return out
-
-
-def _trilinear(f: np.ndarray, x: np.ndarray) -> np.ndarray:
-    i0 = np.floor(x).astype(np.int64)
-    t = x - i0
-    out = np.zeros(len(x))
-    shape = np.array(f.shape)
-    for c in range(8):
-        o = np.array([(c >> 2) & 1, (c >> 1) & 1, c & 1])
-        idx = i0 + o
-        ok = np.all((idx >= 0) & (idx < shape), axis=1)
-        w = np.prod(np.where(o, t, 1.0 - t), axis=1)
-        vals = np.zeros(len(x))
-        vals[ok] = f[tuple(idx[ok].T)]
-        out += w * vals
-    return out
+        return np.zeros((len(P), 3)), np.zeros(len(P), dtype=bool)
+    s = Sampler(g)
+    return s.velocity(P), s.inside(P)

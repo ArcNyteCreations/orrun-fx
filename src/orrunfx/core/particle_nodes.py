@@ -4,8 +4,8 @@
 **Forces** (Wind, Fan, Point Force, Vortex, Drag) change velocities over one step (``Ctx.step``). They push
 particles, any points of a mesh (the point attribute ``v``, m/s) and, when the geometry carries a gas
 (``core/gas_nodes.py``), the gas's flow through its voxel faces too, so one Vortex spins the sparks and the
-smoke round them together. Every force is an acceleration ``a(P, v, t)`` that is linear in each velocity
-component, so it is applied the same way to a particle's ``v`` and to each staggered face of the gas.
+smoke round them together. Every force is an acceleration ``a(P, v, t)``, applied the same way to a
+particle's ``v`` and to each staggered face of the gas (with the flow interpolated to that face).
 
 **Particle operators** make, steer and end particles: Particle Source (emits from a shape, points or a
 surface, with ``id``, ``v``, ``age``, ``life``), Particle Attract (pulls toward a place or a goal shape),
@@ -80,7 +80,8 @@ def _seed(*parts) -> np.random.Generator:
 # -- forces -------------------------------------------------------------------------------------------------
 def apply_force(g: Geometry, ctx, p: dict, accel) -> Geometry:
     """``accel(P (n,3), v (n,3), t) -> (n,3)`` added over one step to the targeted points' ``v`` and, with
-    ``gas`` on, to the gas's face velocities (each face gets its own component, evaluated at the face)."""
+    ``gas`` on, to the gas's face velocities: each face gets its own component of the force, evaluated at the
+    face with the whole flow there (its own component exact, the others interpolated)."""
     dt, t = float(ctx.step), float(ctx.time)
     out = g.copy()
     m = targets(out, p.get("group", ""))
@@ -95,13 +96,16 @@ def apply_force(g: Geometry, ctx, p: dict, accel) -> Geometry:
             ijk = np.asarray(out.read("point", "voxel"), dtype=np.float64)[gm]
             vel = np.array(out.read("point", "vel"), dtype=np.float64)
             gv = vel[gm]
+            sampler = GN.Sampler(out)
+            new = gv.copy()
             for a in range(3):
                 off = np.full(3, 0.5)
                 off[a] = 0.0
                 pos = vol.origin + (ijk + off) * vol.dx
-                vv = np.zeros_like(gv)
-                vv[:, a] = gv[:, a]  # forces are linear per component: the other components do not matter
-                gv[:, a] = gv[:, a] + accel(pos, vv, t)[:, a] * dt
+                full = sampler.velocity(pos)  # the whole flow at the face (a force may mix components)
+                full[:, a] = gv[:, a]  # its own component exactly
+                new[:, a] = gv[:, a] + accel(pos, full, t)[:, a] * dt
+            gv = new
             vel[gm] = gv
             out.set_attrib("point", "vel", vel)
     return out
@@ -675,8 +679,9 @@ def _particle_collide(ctx, inputs, p):
     the surface and bounces, sticks or kills it. Sets ``hit`` (1 on the step it hit) and ``hitN``."""
     g = _in(inputs, ctx).copy()
     n = g.count("point")
-    hit = np.zeros(n, dtype=np.int64)
     m = targets(g, p["group"])
+    old = np.asarray(g.read("point", "hit"), dtype=np.int64) if g.has_attrib("point", "hit") else np.zeros(n, np.int64)
+    hit = np.where(m, 0, old) if old.shape == (n,) else np.zeros(n, np.int64)  # a later Collide keeps others' hits
     if m.any():
         dt = float(ctx.step)
         v = _velocity(g)
@@ -833,7 +838,7 @@ def _particle_kill(ctx, inputs, p):
 )
 def _particle_follow_gas(ctx, inputs, p):
     """Drags particles toward the flow of the gas in the same geometry (sampled from its staggered faces), so
-    sparks and embers ride the smoke. Exact over the step, so a big grip does not overshoot."""
+    sparks and embers ride the smoke; particles outside the gas's voxels keep their speed. Exact over the step, so a big grip does not overshoot."""
     g = _in(inputs, ctx)
     if not GN.has_gas(g):
         raise GraphError(f"node {ctx.node_id!r}: no gas in the geometry; merge it in or start one with Gas Volume")
@@ -841,9 +846,11 @@ def _particle_follow_gas(ctx, inputs, p):
     m = targets(out, p["group"])
     if m.any():
         v = _velocity(out)
-        flow = GN.velocity_at(out, np.asarray(out.P[m], dtype=np.float64))
+        flow, inside = GN.velocity_at(out, np.asarray(out.P[m], dtype=np.float64))
         keep = math.exp(-float(p["grip"]) * float(ctx.step))
-        v[m] = flow + (v[m] - flow) * keep
+        vm = v[m]
+        vm[inside] = flow[inside] + (vm[inside] - flow[inside]) * keep  # outside the smoke they fly on
+        v[m] = vm
         out.set_attrib("point", "v", v)
     return {"geometry": out}
 

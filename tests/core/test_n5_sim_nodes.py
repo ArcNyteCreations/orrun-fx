@@ -355,3 +355,60 @@ def test_every_n5_node_tells_its_story():
         t = G.NODE_TYPES[k]
         assert t.summary and t.help, k
         assert S.summary(t.summary, dict(t.defaults), t.params), k
+
+
+# -- review fixes ----------------------------------------------------------------------------------------------
+def test_diffuse_keeps_mass_against_a_floor_and_tile_edges():
+    g = run("gas_volume", Geometry(), center=(0.0, 0.0, 0.4), size=(0.8, 0.8, 0.8), voxel=0.05, walls="floor")
+    g = run("gas_emit", g, center=(0.0, 0.0, 0.05), size=(0.3, 0.3, 0.3), temperature=0.0)
+    total = float(np.asarray(g.read("point", "density")).sum())
+    d = run("gas_diffuse", g, rate=0.2)
+    assert float(np.asarray(d.read("point", "density")).sum()) == pytest.approx(total, rel=1e-5)
+
+
+def test_emit_from_particles_leaves_other_voxels_and_pushes():
+    pts = particles([[0.0, 0.0, 0.5]])
+    g = run("gas_volume", pts, center=(0.0, 0.0, 0.5), size=(1.0, 1.0, 1.0), voxel=0.05)
+    g = run("gas_emit", g, center=(0.3, 0.3, 0.5), size=(0.2, 0.2, 0.2), density=0.0, temperature=-1200.0, mode="add")
+    g = run("gas_emit", g, source="particles", size=(0.2, 0.2, 0.2), temperature=10.0, velocity=(0.0, 0.0, 2.0))
+    m = GN.gas_mask(g)
+    T, P = np.asarray(g.read("point", "temperature"))[m], np.asarray(g.P)[m]
+    assert T[np.linalg.norm(P - [0.3, 0.3, 0.5], axis=1) < 0.05].min() < -40  # the cold spot stays cold
+    w = np.asarray(g.read("point", "vel"))[m][:, 2]
+    assert w[np.linalg.norm(P - [0.0, 0.0, 0.5], axis=1) < 0.05].max() == pytest.approx(2.0)
+
+
+def test_vortex_steers_gas_like_particles():
+    """A force that mixes velocity components (Vortex steers along its tangent) gives a gas face the same change
+    as a particle sitting on that face with the same flow."""
+    g = run("gas_volume", Geometry(), center=(0.0, 0.0, 1.0), size=(1.0, 1.0, 1.0), voxel=0.05)
+    g = run("gas_emit", g, center=(0.25, 0.0, 1.0), size=(0.4, 0.4, 0.4), velocity=(1.0, 0.0, 0.0))
+    kw = dict(position=(0.0, 0.0, 1.0), swirl=0.0, pull=0.0, drag=24.0, radius=10.0)
+    out = run("force_vortex", g, **kw)
+    vol = GN.Volume.of(g, "t")
+    m = GN.gas_mask(out)
+    ijk, vel = np.asarray(out.read("point", "voxel"))[m], np.asarray(out.read("point", "vel"))[m]
+    row = int(np.nonzero(np.all(ijk == np.floor((np.array([0.25, -0.05, 1.0]) - vol.origin) / vol.dx), axis=1))[0][0])
+    face = vol.origin + (ijk[row] + [0.5, 0.0, 0.5]) * vol.dx  # its low y face
+    p = particles([face], [[1.0, 0.0, 0.0]])
+    pv = np.asarray(run("force_vortex", p, **kw).read("point", "v"))[0]
+    assert abs(pv[1]) > 0.05  # off the axis line the tangent has an x part, so the flow is steered
+    assert vel[row][1] == pytest.approx(pv[1], abs=0.01)
+
+
+def test_follow_gas_leaves_particles_outside_the_smoke_alone_and_samples_sparse_gas():
+    g = run("gas_volume", particles([[0.0, 0.0, 1.0], [80.0, 0.0, 1.0]], [[0, 0, 5.0], [0, 0, 5.0]]),
+            center=(40.0, 0.0, 1.0), size=(100.0, 2.0, 2.0), voxel=0.05)
+    g = run("gas_emit", g, center=(0.0, 0.0, 1.0), size=(0.4, 0.4, 0.4), velocity=(1.0, 0.0, 0.0))
+    g = run("gas_emit", g, center=(90.0, 0.0, 1.0), size=(0.4, 0.4, 0.4))
+    out = run("particle_follow_gas", g, grip=1000.0)
+    v = np.asarray(out.read("point", "v"))[~GN.gas_mask(out)]
+    assert v[0] == pytest.approx([1.0, 0, 0], abs=1e-3) and v[1] == pytest.approx([0, 0, 5.0])
+
+
+def test_a_second_collide_keeps_the_first_ones_hits():
+    g = particles([[0, 0, -0.1], [3.0, 0, 1.0]], [[0, 0, -2.4], [0, 0, 0]])
+    g.set_group("point", "far", np.array([False, True]))
+    once = run("particle_collide", g)
+    twice = run("particle_collide", once, group="far")
+    assert np.asarray(twice.read("point", "hit")).tolist() == [1, 0]
