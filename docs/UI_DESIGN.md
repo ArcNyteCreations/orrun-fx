@@ -185,17 +185,25 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
 
 ### Appearance: dark and light
 
-Preferences > Themes > Appearance (`theme.appearance`): **Dark (the default look)**, **Light stage**, **Follow
-system**. A user setting only; the scene never switches it, and a bright scene in Dark is not light mode.
+Preferences > Themes > Appearance (`theme.appearance`): **Dark (the default look)**, **Light**, **Follow system**.
+A user setting only; the scene never switches it, and a bright scene in Dark is not light mode.
 
-- **Light stage swaps only the stage**: `vp.*` and `geo.*` tokens (`LIGHT_STAGE` in `theme.py`): the empty studio
-  behind the shot, its grid, and the ink drawn straight on it (tank, labels, cursor, Compare titles, node
-  overlays). Every glass surface, rim, text colour, amber and cyan stay exactly as in Dark (owner, 2026-12-13: the
-  glass never turns light; the text beds already hold over a bright shot).
-- **Lit shading keeps the scene's own studio** (the film look), in both modes.
+- **Dark** is the Gamma look above: dark glass on a dark stage.
+- **Light** (owner, 2026-12-14, replacing the bible's "light stage under the same dark glass") changes two things:
+  - **The stage** (`LIGHT_STAGE`, `vp.*` and `geo.*`): a mid, cool grey studio (#A9B3BC to #8D98A2) with a grid
+    that stays visible, and darker ink drawn straight on it (tank, labels, cursor, Compare titles, node overlays).
+    The first, paler stage was too bright and hid the floor grid.
+  - **The glass** (`LIGHT_GLASS`, Stage preset only): every Stage surface, menu, panel and button turns a pale blue
+    glass with dark text. The rim is white light with a blue-grey line inside; obsidian buttons become pale
+    polished glass and the slabs pale too. Classic and High Contrast keep their panels and change the stage alone.
+- **Signals in Light.** Latch and focus keep amber #FF9F2E: the latched grey is a blue-grey (#9FB4C5) and the
+  square gets a dark edge (`latch.mark.edge`); the focus ring gets a dark outline instead of the white one
+  (`focus.outline`). Live data and state colours are deeper shades of the same hues, so they hold on pale glass.
+- **Lit shading keeps the scene's own studio** (the film look) in both modes.
 - Follow system asks Qt for the computer's colour scheme and follows its changes; Dark when it is unknown.
-- In Dark, the stage ink follows the text roles (`STAGE_INK`), so custom text colours reach it too. Both modes'
-  stage pairs are contrast-checked (`STAGE_PAIRS`). Tests: `tests/app/test_gamma_appearance.py`.
+- In Dark the stage ink follows the text roles (`STAGE_INK`), so custom text colours reach it too. `frost_alpha`
+  keeps text at 4.5:1 on either glass, and both modes' pairs are contrast-checked (`STAGE_PAIRS`). Tests:
+  `tests/app/test_gamma_appearance.py`.
 
 ### Never do
 
