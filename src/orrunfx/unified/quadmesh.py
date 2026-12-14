@@ -309,6 +309,9 @@ def hierarchy(d: Dense, edge: float, per_edge: float = 4.0, min_vertices: int = 
         levels.append(lv)
         if len(lv.V) <= min_vertices or len(levels) > 14:
             break
+        if len(levels) > 1 and len(lv.V) > 0.85 * len(levels[-2].V):  # clusters stopped merging
+            levels.pop()
+            break
         h *= 2
     return levels
 
@@ -554,12 +557,12 @@ def _wrap4(a: np.ndarray) -> np.ndarray:
     return (a + np.pi / 4) % (np.pi / 2) - np.pi / 4
 
 
-def scale_field(lv: Level, Q: np.ndarray, clamp: float = 0.45) -> np.ndarray:
+def scale_field(lv: Level, Q: np.ndarray, clamp: float = 0.8) -> np.ndarray:
     """log of the quad size per vertex that makes the cross field integrable where it can be: a frame field
     e^phi R(theta) is the gradient of a map when grad(phi) is grad(theta) turned a quarter turn, so phi is
     theta's harmonic conjugate (a conformal map). On a ring that is log(radius): quads keep their count round a
     revolved part instead of shedding a 3-5 vertex pair every time the circumference loses a quad. Least squares
-    over the graph, clamped to +-``clamp`` (about 1.6x either way) around the singularities, mean zero."""
+    over the graph, clamped to +-``clamp`` (about 2.2x either way) around the singularities, mean zero."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.linalg import spsolve
 
@@ -608,7 +611,7 @@ def _prolong(fine: Level, coarse: Level, X: np.ndarray) -> np.ndarray:
 
 
 def solve(levels: list[Level], edge: float, model=None, iters: int = 30, seed: int = 0, curv: float = 0.1,
-          conformal: float = 1.0):
+          conformal: float = 1.0, kernel: str = "warp"):
     """Cross field Q, position field O and the quad size S per vertex on the finest level."""
     rng = np.random.default_rng(seed)
     graphs = [_Graph(lv, seed) for lv in levels]
@@ -659,8 +662,13 @@ def solve(levels: list[Level], edge: float, model=None, iters: int = 30, seed: i
             O = O - lv.N * _dot(lv.N, O - lv.V)[:, None]
             O = _round4(O, Qs[li], np.cross(lv.N, Qs[li]), lv.V, Ss[li])
             _pin_pos(lv, Qs[li], O, np.arange(len(lv.V)), Ss[li])
-        for _ in range(iters):
-            _pos_sweep(lv, graphs[li], Qs[li], O, Ss[li])
+        if kernel == "warp":
+            from .quadmesh_wp import Sweeper
+
+            O = Sweeper(lv, [c for c, *_ in graphs[li].sets]).run(Qs[li], O, Ss[li], iters)
+        else:
+            for _ in range(iters):
+                _pos_sweep(lv, graphs[li], Qs[li], O, Ss[li])
     return Q, O, S0
 
 
@@ -1034,22 +1042,17 @@ def pair_triangles(P: np.ndarray, faces: list, sharp: set, reach: int = 12) -> l
 
 
 def collapse_bad(P: np.ndarray, faces: list, grad: np.ndarray, pin: np.ndarray, min_angle: float = 12.0,
-                 rounds: int = 3) -> tuple[np.ndarray, list]:
+                 rounds: int = 3, hard: np.ndarray | None = None) -> tuple[np.ndarray, list]:
     """Faces that face backwards, or have a corner sharper than ``min_angle`` degrees, lose their shortest edge
-    (its two vertices merge; a pinned vertex stays where it is). ``grad``: the surface gradient per vertex."""
+    (its two vertices merge; a pinned vertex stays where it is, two pinned ones merge only if neither is
+    ``hard``, e.g. two crease vertices but not two corners). ``grad``: the surface gradient per vertex."""
     P = P.copy()
+    hard = np.zeros(len(P), bool) if hard is None else hard
+    rank = pin.astype(int) + hard.astype(int)
     cmin = np.cos(np.radians(min_angle))
     for _ in range(rounds):
-        bad = []
-        for i, f in enumerate(faces):
-            fa = np.asarray(f)
-            nrm = _face_normal(P, fa)
-            g = grad[fa].sum(0)
-            a = P[np.roll(fa, 1)] - P[fa]
-            b = P[np.roll(fa, -1)] - P[fa]
-            cosv = _dot(_unit(a), _unit(b))
-            if float(nrm @ g) <= 0 or (cosv > cmin).any():
-                bad.append(i)
+        Fa = _as_array(faces)
+        bad = np.nonzero(_flipped(P, Fa, grad) | _sharp_corner(P, Fa, cmin))[0].tolist()
         if not bad:
             break
         target = np.arange(len(P))
@@ -1060,10 +1063,10 @@ def collapse_bad(P: np.ndarray, faces: list, grad: np.ndarray, pin: np.ndarray, 
             ls = [(float(np.linalg.norm(P[f[a]] - P[f[(a + 1) % k]])), f[a], f[(a + 1) % k]) for a in range(k)]
             ls.sort()
             for _, u, v in ls:
-                if locked[u] or locked[v] or (pin[u] and pin[v]):
+                if locked[u] or locked[v] or (hard[u] and hard[v]):
                     continue
-                keep, drop = (u, v) if pin[u] or not pin[v] else (v, u)
-                if not pin[keep]:
+                keep, drop = (u, v) if rank[u] >= rank[v] else (v, u)
+                if not pin[keep] or (rank[u] == rank[v] and not hard[keep]):
                     P[keep] = 0.5 * (P[u] + P[v])
                 target[drop] = keep
                 locked[u] = locked[v] = True
@@ -1192,6 +1195,34 @@ def fit(P: np.ndarray, faces: list, crease: np.ndarray, corner: np.ndarray, cr: 
     return P, on, cor
 
 
+def _sharp_corner(P: np.ndarray, Fa: np.ndarray, cmin: float) -> np.ndarray:
+    """Faces (padded) with a corner whose cosine is over ``cmin`` (a needle)."""
+    tri = Fa[:, 3] < 0
+    out = np.zeros(len(Fa), bool)
+    for k in range(4):
+        cur = np.where(tri & (k == 3), Fa[:, 0], Fa[:, k])
+        prv = np.where(tri & (k == 0), Fa[:, 2], Fa[:, (k - 1) % 4])
+        nxt = np.where(tri & (k == 2), Fa[:, 0], Fa[:, (k + 1) % 4])
+        c = _dot(_unit(P[prv] - P[cur]), _unit(P[nxt] - P[cur]))
+        out |= (c > cmin) & ~(tri & (k == 3))
+    return out
+
+
+def _needles(P: np.ndarray, polys: list, min_angle: float = 5.0) -> bool:
+    """Whether any face has a corner under ``min_angle`` degrees."""
+    return bool(_sharp_corner(P, _as_array(polys), np.cos(np.radians(min_angle))).any())
+
+
+def _flipped(P: np.ndarray, Fa: np.ndarray, nrm: np.ndarray) -> np.ndarray:
+    """Faces (padded) whose normal (diagonals' cross product; a triangle's own) faces against the surface."""
+    tri = Fa[:, 3] < 0
+    f3 = np.where(tri, Fa[:, 0], Fa[:, 3])
+    a, b, c, d = P[Fa[:, 0]], P[Fa[:, 1]], P[Fa[:, 2]], P[f3]
+    n = np.where(tri[:, None], np.cross(b - a, c - a), np.cross(c - a, d - b))
+    g = nrm[Fa[:, 0]] + nrm[Fa[:, 1]] + nrm[Fa[:, 2]] + np.where(tri[:, None], 0, nrm[f3])
+    return _dot(n, g) <= 0
+
+
 def _folded(P: np.ndarray, Fa: np.ndarray, nrm: np.ndarray) -> np.ndarray:
     """Faces (padded (m, 4), -1 for a triangle's fourth corner) whose corners turn against the surface normal
     or whose area vanishes."""
@@ -1248,7 +1279,7 @@ def _as_array(faces: list) -> np.ndarray:
 
 def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: float | None = None,
            crease_angle: float = CREASE_ANGLE, iters: int = 30, seed: int = 0, uv: bool = True,
-           conformal: float = 1.0, log=None) -> QuadMesh:
+           conformal: float = 1.0, kernel: str = "warp", log=None) -> QuadMesh:
     """Clean quads for ``store`` (with ``model``, the exact field it was made from, when there is one): about
     ``faces`` quads, or quads of edge length ``edge``."""
     t0 = time.perf_counter()
@@ -1260,7 +1291,7 @@ def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: f
     times["dense"] = time.perf_counter() - t0
     t = time.perf_counter()
     levels = hierarchy(d, edge)
-    Q, O, S = solve(levels, edge, model, iters, seed, conformal=conformal)
+    Q, O, S = solve(levels, edge, model, iters, seed, conformal=conformal, kernel=kernel)
     times["fields"] = time.perf_counter() - t
     t = time.perf_counter()
     g = _prune(extract_graph(levels[0], Q, O, S))
@@ -1277,7 +1308,7 @@ def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: f
     P, on, cor = fit(P, polys, crease, corner, cr, fn, edge)
     # faces folded over or with a needle corner lose their shortest edge; then tidy and settle again
     grad = _unit(np.asarray(fn.gradient(P), np.float64))
-    P, polys = collapse_bad(P, polys, grad, on | cor)
+    P, polys = collapse_bad(P, polys, grad, on | cor, hard=cor)
     polys = cleanup(P, polys)
     sharp_set = {_ekey(*e) for e in _neighbours(polys, len(P)) if on[e[0]] and on[e[1]]}
     polys = pair_triangles(P, polys, sharp_set)
@@ -1285,9 +1316,9 @@ def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: f
     P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=6)
     for _ in range(3):  # anything still folded: collapse it and settle locally
         grad = _unit(np.asarray(fn.gradient(P), np.float64))
-        if not _folded(P, _as_array(polys), grad).any():
+        if not _flipped(P, _as_array(polys), grad).any() and not _needles(P, polys):
             break
-        P, polys = collapse_bad(P, polys, grad, on | cor, rounds=1)
+        P, polys = collapse_bad(P, polys, grad, on | cor, rounds=1, hard=cor)
         polys = cleanup(P, polys)
         P, on, cor, polys = _compact(P, polys, on, cor)
         P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=2)
@@ -1416,10 +1447,422 @@ def quality(qm: QuadMesh, model=None, store: B.BrickStore | None = None, crease_
 
 
 # -- UVs ------------------------------------------------------------------------------------------------------------
-def unwrap(qm: QuadMesh) -> None:
-    """Placeholder until the unwrapper lands."""
-    return None
+UV_STRETCH = 0.10  # a face is within the limit when its UV map stretches no direction by more than 10%
+
+
+def _face_adjacency(F: np.ndarray, seam: set):
+    """Pairs of faces sharing an edge that is not a seam."""
+    ef: dict = {}
+    for fi, f in enumerate(F):
+        f = f[f >= 0]
+        k = len(f)
+        for a in range(k):
+            ef.setdefault(_ekey(int(f[a]), int(f[(a + 1) % k])), []).append(fi)
+    pairs = [(fs[0], fs[1]) for e, fs in ef.items() if len(fs) == 2 and e not in seam]
+    return np.asarray(pairs, np.int64).reshape(-1, 2), ef
+
+
+def _tris_of(F: np.ndarray, faces: np.ndarray):
+    """Triangles (as vertex ids) of the given faces and, per triangle, the face it came from."""
+    f = F[faces]
+    q = f[:, 3] >= 0
+    t = [f[:, [0, 1, 2]], f[q][:, [0, 2, 3]]]
+    owner = [faces, faces[q]]
+    return np.concatenate(t), np.concatenate(owner)
+
+
+def _local2d(V: np.ndarray, T: np.ndarray):
+    """Each triangle in its own plane: (x1, x2, y2) with corner 0 at the origin and corner 1 on the x axis."""
+    a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+    e1 = b - a
+    x1 = np.linalg.norm(e1, axis=1)
+    u = e1 / np.maximum(x1, 1e-30)[:, None]
+    e2 = c - a
+    x2 = _dot(e2, u)
+    y2 = np.linalg.norm(e2 - u * x2[:, None], axis=1)
+    return x1, x2, y2
+
+
+def _lscm(V: np.ndarray, T: np.ndarray, nv: int) -> np.ndarray:
+    """Least-squares conformal map of triangles T (local vertex ids < nv): (nv, 2)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import lsqr
+
+    x1, x2, y2 = _local2d(V, T)
+    area2 = np.maximum(x1 * y2, 1e-30)
+    s = 1.0 / np.sqrt(area2)
+    # per triangle: sum_k W_k u_k = 0 with complex W (Levy et al.): W0 = (x2 - x1) + i y2 ... standard form
+    W = np.stack([(x2 - x1) + 1j * (0 - y2), (0 - x2) + 1j * (y2 - 0), x1 + 1j * 0], 1) * s[:, None]
+    # complex row r: sum_k W_k (u_k + i v_k) -> real rows [Re, Im]
+    m = len(T)
+    rows_re, rows_im, cols, vre, vim = [], [], [], [], []
+    for k in range(3):
+        rows_re.append(np.arange(m))
+        cols.append(T[:, k])
+        vre.append(W[:, k].real)
+        vim.append(W[:, k].imag)
+    r = np.concatenate(rows_re)
+    c = np.concatenate(cols)
+    wr, wi = np.concatenate(vre), np.concatenate(vim)
+    # unknowns [u (nv), v (nv)]; Re = wr u - wi v ; Im = wi u + wr v
+    A = coo_matrix((np.concatenate([wr, -wi, wi, wr]),
+                    (np.concatenate([r, r, r + m, r + m]), np.concatenate([c, c + nv, c, c + nv]))),
+                   shape=(2 * m, 2 * nv)).tocsr()
+    # pin two far-apart vertices
+    P = V[:nv]
+    a = int(np.argmax(np.linalg.norm(P - P.mean(0), axis=1)))
+    b = int(np.argmax(np.linalg.norm(P - P[a], axis=1)))
+    d = float(np.linalg.norm(P[b] - P[a]))
+    pins = {a: (0.0, 0.0), b: (d, 0.0)}
+    fixed = np.zeros(2 * nv, bool)
+    val = np.zeros(2 * nv)
+    for k, (u, v) in pins.items():
+        fixed[k], fixed[k + nv] = True, True
+        val[k], val[k + nv] = u, v
+    rhs = -A[:, fixed] @ val[fixed]
+    sol = lsqr(A[:, ~fixed], rhs, atol=1e-10, btol=1e-10, iter_lim=20 * nv)[0]
+    out = val.copy()
+    out[~fixed] = sol
+    return np.stack([out[:nv], out[nv:]], 1)
+
+
+def _arap(V: np.ndarray, T: np.ndarray, UV: np.ndarray, iters: int = 10) -> np.ndarray:
+    """As-rigid-as-possible refinement of a flattening (local rotations, global cotangent solve)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import factorized
+
+    nv = len(UV)
+    x1, x2, y2 = _local2d(V, T)
+    X = np.stack([np.zeros((len(T), 2)), np.stack([x1, np.zeros_like(x1)], 1), np.stack([x2, y2], 1)], 1)  # (m,3,2)
+    # cotangent weights per half-edge (opposite corner k)
+    cot = np.zeros((len(T), 3))
+    for k in range(3):
+        a, b = X[:, (k + 1) % 3] - X[:, k], X[:, (k + 2) % 3] - X[:, k]
+        cr = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+        cot[:, k] = np.clip(_dot(a, b) / np.maximum(np.abs(cr), 1e-30), -1e3, 1e3)
+    cot = np.maximum(cot, 1e-3)  # keep the system positive for obtuse triangles
+    I, J, Wt = [], [], []
+    for k in range(3):
+        i, j = T[:, (k + 1) % 3], T[:, (k + 2) % 3]
+        w = 0.5 * cot[:, k]
+        I += [i, j, i, j]
+        J += [j, i, i, j]
+        Wt += [-w, -w, w, w]
+    L = coo_matrix((np.concatenate(Wt), (np.concatenate(I), np.concatenate(J))), shape=(nv, nv)).tocsc()
+    L = L + coo_matrix(([1e-8], ([0], [0])), shape=(nv, nv)).tocsc()
+    solve = factorized(L)
+    U = UV.copy()
+    for _ in range(iters):
+        # local: best rotation per triangle
+        S = np.zeros((len(T), 2, 2))
+        for k in range(3):
+            i, j = T[:, (k + 1) % 3], T[:, (k + 2) % 3]
+            e = X[:, (k + 1) % 3] - X[:, (k + 2) % 3]
+            u = U[i] - U[j]
+            S += 0.5 * cot[:, k, None, None] * (u[:, :, None] * e[:, None, :])
+        Uu, _, Vt = np.linalg.svd(S)
+        R = Uu @ Vt
+        flip = np.linalg.det(R) < 0
+        if flip.any():
+            Uu[flip, :, 1] *= -1
+            R[flip] = Uu[flip] @ Vt[flip]
+        b = np.zeros((nv, 2))
+        for k in range(3):
+            i, j = T[:, (k + 1) % 3], T[:, (k + 2) % 3]
+            e = X[:, (k + 1) % 3] - X[:, (k + 2) % 3]
+            r = 0.5 * cot[:, k, None] * np.einsum("mij,mj->mi", R, e)
+            np.add.at(b, i, r)
+            np.add.at(b, j, -r)
+        U = np.stack([solve(b[:, 0]), solve(b[:, 1])], 1)
+    return U
+
+
+def _tri_stretch(V: np.ndarray, T: np.ndarray, U: np.ndarray):
+    """Singular values (s1 >= s2) of each triangle's map from the surface to UV, and its surface area."""
+    x1, x2, y2 = _local2d(V, T)
+    a, b, c = U[T[:, 0]], U[T[:, 1]], U[T[:, 2]]
+    # J maps local (x, y) to uv: columns from edges
+    du1, du2 = b - a, c - a
+    J = np.zeros((len(T), 2, 2))
+    J[:, :, 0] = du1 / np.maximum(x1, 1e-30)[:, None]
+    J[:, :, 1] = (du2 - J[:, :, 0] * x2[:, None]) / np.maximum(y2, 1e-30)[:, None]
+    sv = np.linalg.svd(J, compute_uv=False)
+    det = np.linalg.det(J)
+    return sv[:, 0], sv[:, 1], 0.5 * x1 * y2, det
+
+
+def _chart_uv(V: np.ndarray, F: np.ndarray, faces: np.ndarray):
+    """Flatten one chart: (local vertex ids -> global, UV per local vertex, triangles in local ids, owner face
+    per triangle, stretch-ok mask per triangle, triangle areas)."""
+    T, own = _tris_of(F, faces)
+    verts, Tl = np.unique(T, return_inverse=True)
+    Tl = Tl.reshape(-1, 3)
+    Vl = V[verts]
+    U = _lscm(Vl, Tl, len(verts))
+    if (_tri_stretch(Vl, Tl, U)[3] * _local2d(Vl, Tl)[0]).sum() < 0:  # the map came out mirrored
+        U[:, 1] *= -1
+    U = _arap(Vl, Tl, U)
+    s1, s2, ar, det = _tri_stretch(Vl, Tl, U)
+    k = float(np.sqrt((ar * s1 * s2).sum() / max(ar.sum(), 1e-30)))  # one scale for the chart: areas match
+    U = U / max(k, 1e-30)
+    s1, s2 = s1 / k, s2 / k
+    ok = (np.maximum(s1, 1 / np.maximum(s2, 1e-30)) <= 1 + UV_STRETCH) & (det > 0)
+    return verts, U, Tl, own, ok, ar
+
+
+def _disk(F: np.ndarray, faces: np.ndarray) -> bool:
+    """One boundary loop and Euler characteristic 1."""
+    f = F[faces]
+    ne = 0
+    es: dict = {}
+    vs = set()
+    for x in f:
+        x = x[x >= 0]
+        vs.update(x.tolist())
+        k = len(x)
+        for a in range(k):
+            e = _ekey(int(x[a]), int(x[(a + 1) % k]))
+            es[e] = es.get(e, 0) + 1
+    ne = len(es)
+    chi = len(vs) - ne + len(f)
+    if chi != 1:
+        return False
+    bnd = [e for e, c in es.items() if c == 1]
+    if not bnd:
+        return False
+    adj: dict = {}
+    for u, v in bnd:
+        adj.setdefault(u, []).append(v)
+        adj.setdefault(v, []).append(u)
+    return int(_components(max(adj) + 1, np.asarray(bnd))[np.asarray(list(adj))].tolist().count(0) >= 0) and \
+        len(set(_components(max(adj) + 1, np.asarray(bnd))[np.asarray(list(adj))].tolist())) == 1
+
+
+def _split_chart(V: np.ndarray, F: np.ndarray, faces: np.ndarray, adj: np.ndarray, normals: np.ndarray) -> list:
+    """Two or more connected pieces: by the facing of the faces' normals when that splits it, else in half along
+    the chart's longest direction."""
+    sub = np.isin(adj[:, 0], faces) & np.isin(adj[:, 1], faces)
+    a = adj[sub]
+    lab = B.facing_of(normals[faces])
+    pieces = _pieces(faces, a, lab)
+    if len(pieces) > 1:
+        return pieces
+    c = V[F[faces][:, :3]].mean(1)
+    d = c - c.mean(0)
+    ax = np.linalg.svd(d, full_matrices=False)[2][0]
+    t = d @ ax
+    return _pieces(faces, a, (t > np.median(t)).astype(np.int64))
+
+
+def _pieces(faces: np.ndarray, adj: np.ndarray, lab: np.ndarray) -> list:
+    pos = {int(f): k for k, f in enumerate(faces)}
+    li = np.array([pos[int(x)] for x in adj[:, 0]], np.int64) if len(adj) else np.zeros(0, np.int64)
+    lj = np.array([pos[int(x)] for x in adj[:, 1]], np.int64) if len(adj) else np.zeros(0, np.int64)
+    keep = lab[li] == lab[lj]
+    comp = _components(len(faces), np.stack([li[keep], lj[keep]], 1))
+    return [faces[comp == c] for c in np.unique(comp)]
+
+
+def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004) -> None:
+    """UVs per face corner (``qm.uv``) and the chart per face (``qm.chart``). Seams on the sharp edges and the
+    boundaries between shapes; a chart that is not a disc or stretches more than ``UV_STRETCH`` over more than 2%
+    of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
+    as-rigid-as-possible). Charts are packed into the unit square at one texel density."""
+    V, F = qm.V, qm.F
+    seam = {_ekey(int(a), int(b)) for a, b in qm.sharp}
+    if qm.shape is not None:
+        _, ef = _face_adjacency(F, set())
+        for e, fs in ef.items():
+            if len(fs) == 2 and qm.shape[fs[0]] != qm.shape[fs[1]]:
+                seam.add(e)
+    adj, _ = _face_adjacency(F, seam)
+    normals = np.stack([_face_normal(V, f[f >= 0]) for f in F]) if len(F) else np.zeros((0, 3))
+    comp = _components(len(F), adj)
+    todo = [np.nonzero(comp == c)[0] for c in np.unique(comp)]
+    done = []
+    while todo:
+        faces = todo.pop()
+        if len(faces) > 1 and len(done) + len(todo) < max_charts:
+            if not _disk(F, faces):
+                todo += _split_chart(V, F, faces, adj, normals)
+                continue
+            res = _chart_uv(V, F, faces)
+            ok, ar = res[4], res[5]
+            if (ar * ~ok).sum() > 0.02 * ar.sum() and len(faces) >= 8:
+                todo += _split_chart(V, F, faces, adj, normals)
+                continue
+            done.append((faces, res))
+        else:
+            done.append((faces, _chart_uv(V, F, faces)))
+    # pack: each chart turned to its smallest box, shelves by height
+    boxes = []
+    for faces, (verts, U, Tl, own, ok, ar) in done:
+        c = U - U.mean(0)
+        if len(c) >= 2:
+            ev = np.linalg.svd(c, full_matrices=False)[2]
+            if np.linalg.det(ev) < 0:  # a turn, never a mirror
+                ev[1] *= -1
+            c = c @ ev.T
+        lo = c.min(0)
+        boxes.append((c - lo, c.max(0) - lo))
+    total = sum(float(sz[0] * sz[1]) for _, sz in boxes)
+    width = np.sqrt(total) * 1.15 + pad
+    order = sorted(range(len(boxes)), key=lambda k: -boxes[k][1][1])
+    x = y = shelf = 0.0
+    offs = [None] * len(boxes)
+    for k in order:
+        w, h = boxes[k][1]
+        if x + w > width and x > 0:
+            x, y, shelf = 0.0, y + shelf + pad, 0.0
+        offs[k] = np.array([x, y])
+        x += w + pad
+        shelf = max(shelf, h)
+    side = max(width, y + shelf)
+    uv = np.zeros((len(F), 4, 2))
+    chart = np.zeros(len(F), np.int64)
+    for k, (faces, (verts, U, Tl, own, ok, ar)) in enumerate(done):
+        Uk = (boxes[k][0] + offs[k]) / side
+        lookup = dict(zip(verts.tolist(), range(len(verts))))
+        for fi in faces:
+            f = F[fi]
+            for a in range(4):
+                if f[a] >= 0:
+                    uv[fi, a] = Uk[lookup[int(f[a])]]
+        chart[faces] = k
+    qm.uv, qm.chart = uv, chart
+    qm.stats["uv_charts"] = len(done)
 
 
 def uv_stretch(qm: QuadMesh) -> dict:
-    return {}
+    """Share of the surface area whose UV map stretches no direction by more than ``UV_STRETCH`` (each chart at
+    its own best scale; the packing scales all charts alike), and the chart count."""
+    if qm.uv is None:
+        return {}
+    okA = totA = 0.0
+    for c in np.unique(qm.chart):
+        faces = np.nonzero(qm.chart == c)[0]
+        T, own = _tris_of(qm.F, faces)
+        # per-corner UVs of the triangles
+        f = qm.F[faces]
+        q = f[:, 3] >= 0
+        uvt = np.concatenate([qm.uv[faces][:, [0, 1, 2]], qm.uv[faces][q][:, [0, 2, 3]]])
+        x1, x2, y2 = _local2d(qm.V, T)
+        a, b, cc = uvt[:, 0], uvt[:, 1], uvt[:, 2]
+        J = np.zeros((len(T), 2, 2))
+        J[:, :, 0] = (b - a) / np.maximum(x1, 1e-30)[:, None]
+        J[:, :, 1] = ((cc - a) - J[:, :, 0] * x2[:, None]) / np.maximum(y2, 1e-30)[:, None]
+        sv = np.linalg.svd(J, compute_uv=False)
+        det = np.linalg.det(J)
+        ar = 0.5 * x1 * y2
+        k = float(np.sqrt((ar * sv[:, 0] * sv[:, 1]).sum() / max(ar.sum(), 1e-30)))
+        s1, s2 = sv[:, 0] / k, sv[:, 1] / k
+        ok = (np.maximum(s1, 1 / np.maximum(s2, 1e-30)) <= 1 + UV_STRETCH) & (det > 0)
+        okA += float((ar * ok).sum())
+        totA += float(ar.sum())
+    return {"uv_stretch_ok": okA / max(totA, 1e-30), "uv_charts": int(len(np.unique(qm.chart)))}
+
+
+# -- the gate set and the command line ------------------------------------------------------------------------------
+def gate_parts() -> dict:
+    """The F6 gate set as field models (sizes in metres, about 1 m long): a filleted hull with two bores, an L
+    bracket with chamfered seams and a chamfered bolt hole, a pod hatch with two panel-line grooves and rounded
+    edges, and a revolved knob (a lathe profile with three rims and a concave step)."""
+    from ..fields.model import FieldModel
+
+    def b(name, node, inputs=()):
+        return FieldModel.build(name, node, list(inputs))
+
+    def hull():
+        body = b("hull", {"kind": "box", "size": [1.0, 0.6, 0.4], "round": 0.08})
+        b1 = b("bore", {"kind": "cylinder", "radius": 0.09, "height": 1.0, "round": 0.0,
+                        "transform": {"translate": [-0.25, 0, 0]}})
+        b2 = b("bore2", {"kind": "cylinder", "radius": 0.06, "height": 1.0, "round": 0.0,
+                         "transform": {"translate": [0.25, 0.1, 0]}})
+        return b("part", {"kind": "subtract", "children": ["hull", "bore", "bore2"], "blend": "round", "radius": 0.02},
+                 [body, b1, b2])
+
+    def bracket():
+        base = b("base", {"kind": "box", "size": [0.8, 0.5, 0.12], "round": 0.0, "transform": {"translate": [0, 0, -0.19]}})
+        up = b("upright", {"kind": "box", "size": [0.12, 0.5, 0.5], "round": 0.0, "transform": {"translate": [-0.3, 0, 0]}})
+        el = b("l", {"kind": "union", "children": ["base", "upright"], "blend": "chamfer", "radius": 0.05}, [base, up])
+        hole = b("hole", {"kind": "cylinder", "radius": 0.06, "height": 1.0, "round": 0.0,
+                          "transform": {"translate": [0.15, 0, 0]}})
+        return b("part", {"kind": "subtract", "children": ["l", "hole"], "blend": "chamfer", "radius": 0.02}, [el, hole])
+
+    def hatch():
+        body = b("hatch", {"kind": "box", "size": [0.8, 0.8, 0.16], "round": 0.04})
+        g1 = b("line1", {"kind": "box", "size": [0.01, 2, 2], "round": 0.0, "transform": {"translate": [0.15, 0, 0]}})
+        g2 = b("line2", {"kind": "box", "size": [2, 0.01, 2], "round": 0.0, "transform": {"translate": [0, -0.2, 0]}})
+        lines = b("lines", {"kind": "union", "children": ["line1", "line2"], "blend": "sharp"}, [g1, g2])
+        return b("part", {"kind": "groove", "children": ["hatch", "lines"], "depth": 0.02, "width": 0.012}, [body, lines])
+
+    def knob():
+        half = [[0.35, -0.15], [0.35, -0.05], [0.25, 0.0], [0.2, 0.15]]
+        pts = half + [[-x, z] for x, z in half[::-1]]  # mirrored across the axis, so the axis is inside
+        return b("part", {"kind": "profile", "mode": "revolve", "points": pts})
+
+    return {"hull": hull(), "bracket": bracket(), "hatch": hatch(), "knob": knob()}
+
+
+def measure(part: str = "bracket", resolution: int = 400, faces: int = 5000, log=None) -> dict:
+    """One gate part: its store at ``resolution`` cells along the longest side, the remesh and its quality."""
+    import resource
+
+    model = gate_parts()[part]
+    lo, hi = model.bounds()
+    t = time.perf_counter()
+    st = B.BrickStore.from_field(model, float(np.max(hi - lo)) / resolution)
+    t_store = time.perf_counter() - t
+    t = time.perf_counter()
+    qm = remesh(st, model, faces=faces)
+    t_mesh = time.perf_counter() - t
+    q = quality(qm, model, st)
+    q.update(part=part, resolution=resolution, target_faces=faces, store_seconds=t_store, remesh_seconds=t_mesh,
+             steps=qm.stats["seconds"], peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+    if log:
+        log(f"{part}: {q['faces']} faces, quads {q['quads']:.3f}, valence 4 {q['valence4']:.3f}, sharp "
+            f"{q['sharp_on_edges']:.3f}, distance p95 {q['distance_p95']:.5f}, angles {q['angles_ok']:.3f}, "
+            f"flipped {q['flipped']}, degenerate {q['degenerate']}, uv {q.get('uv_stretch_ok', 0):.3f}; "
+            f"store {t_store:.1f} s + remesh {t_mesh:.1f} s, peak {q['peak_rss_mb']:.0f} MB")
+    return q
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m orrunfx.unified.quadmesh", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--part", action="append", choices=("hull", "bracket", "hatch", "knob"),
+                    help="gate part (repeat; default all four, each in its own process for its peak memory)")
+    ap.add_argument("--resolution", type=int, default=400)
+    ap.add_argument("--faces", type=int, default=5000)
+    ap.add_argument("--out", type=Path, help="write the JSON here")
+    a = ap.parse_args(argv)
+    parts = a.part or ["hull", "bracket", "hatch", "knob"]
+    if len(parts) == 1:
+        res = [measure(parts[0], a.resolution, a.faces, log=lambda s: print(s, file=sys.stderr))]
+    else:
+        import subprocess
+        import tempfile
+
+        res = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for p in parts:
+                f = Path(tmp) / f"{p}.json"
+                out = subprocess.run([sys.executable, "-m", "orrunfx.unified.quadmesh", "--part", p, "--resolution",
+                                      str(a.resolution), "--faces", str(a.faces), "--out", str(f)],
+                                     capture_output=True, text=True, check=True)
+                lines = [x for x in out.stderr.splitlines() if x.startswith(p + ":")]
+                sys.stderr.write("".join(x + "\n" for x in lines))
+                res += json.loads(f.read_text())["parts"]
+    doc = {"machine": {"cpus": __import__("os").cpu_count(), "platform": __import__("platform").platform()},
+           "gate": GATE, "parts": res,
+           "pass": all(all(r["pass"].values()) for r in res)}
+    text = json.dumps(doc, indent=1, default=float)
+    if a.out:
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        a.out.write_text(text + "\n")
+    else:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
