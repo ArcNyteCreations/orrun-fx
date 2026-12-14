@@ -33,6 +33,7 @@ import newton
 import numpy as np
 import warp as wp
 
+from ..core.limits import index32
 from ..cloth import materials as mats
 from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
@@ -293,7 +294,8 @@ class ClothSolver:
             times, frames, tris, mu = body_frames(mc)
             if len(times) > 1:
                 raise ValueError(f"mesh collider {mc.name!r} moves; a moving body needs the zozo cloth backend")
-            mesh = newton.Mesh(frames[0].astype(np.float32), tris.astype(np.int32).ravel(), is_solid=False)
+            tri_ids = index32(tris, "collider triangles", ravel=True)
+            mesh = newton.Mesh(frames[0].astype(np.float32), tri_ids, is_solid=False)
             b.add_shape_mesh(-1, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=mu), label=mc.name)
         if "character" in sources:  # a character that holds still (rule character -> cloth)
             from .character import character_frames
@@ -302,7 +304,8 @@ class ClothSolver:
                 if len(c.keys) > 1:
                     raise ValueError(f"character {c.name!r} moves; cloth on a moving character needs the zozo backend")
                 times, frames, tris, mu = character_frames(c, float(scene.settings.fps), device)
-                mesh = newton.Mesh(frames[-1].astype(np.float32), tris.astype(np.int32).ravel(), is_solid=False)
+                tri_ids = index32(tris, "character triangles", ravel=True)
+                mesh = newton.Mesh(frames[-1].astype(np.float32), tri_ids, is_solid=False)
                 b.add_shape_mesh(-1, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=mu), label=c.name)
 
         # hardware: dynamic rigid pieces solved with the cloth
@@ -317,7 +320,7 @@ class ClothSolver:
             cfg = newton.ModelBuilder.ShapeConfig(density=h.density or m.density, mu=m.friction)
             if h.shape == "mesh":  # a modeled piece collides with its own surface, as a solid
                 v, f = mesh_surface(h)
-                solid = newton.Mesh(v.astype(np.float32), f.astype(np.int32).ravel(), is_solid=True)
+                solid = newton.Mesh(v.astype(np.float32), index32(f, "solid triangles", ravel=True), is_solid=True)
                 b.add_shape_mesh(body, mesh=solid, cfg=cfg)
             for centre, half in [] if h.shape == "mesh" else hardware_boxes(h):  # a frame is its bars, one body
                 b.add_shape_box(body, xform=wp.transform(centre, wp.quat_identity()), hx=half[0], hy=half[1], hz=half[2], cfg=cfg)
@@ -409,7 +412,7 @@ class ClothSolver:
             for p in D.break_up(br).pieces:
                 body = b.add_body(xform=wp.transform(tuple(p.centre), wp.quat_identity()), is_kinematic=True,
                                   label=f"{br.name}/{p.index}")
-                mesh = newton.Mesh(p.hull_vertices.astype(np.float32), p.hull_faces.astype(np.int32).flatten(),
+                mesh = newton.Mesh(p.hull_vertices.astype(np.float32), index32(p.hull_faces, "hull faces", ravel=True),
                                    compute_inertia=False)
                 b.add_shape_convex_hull(body, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=0.5, density=1000.0))
                 self.mirror_ids.setdefault(br.solver, []).append(body)
@@ -677,10 +680,10 @@ class ClothSolver:
         """VBD colors only triangles and bending edges; seam springs must not join two same-color particles."""
         from newton._src.sim.graph_coloring import color_graph, construct_particle_graph
 
-        tri = np.array(b.tri_indices, np.int32)
-        edges = np.array(b.edge_indices, np.int32)
+        tri = index32(b.tri_indices, "cloth triangles")
+        edges = index32(b.edge_indices, "cloth edges")
         graph = construct_particle_graph(tri, None, edges, None, None, None).numpy()
-        allg = np.concatenate([graph, np.array(self._springs, np.int32)])
+        allg = np.concatenate([graph, index32(np.asarray(self._springs, np.int64).reshape(-1, 2), "seam springs")])
         groups = color_graph(b.particle_count, wp.array(allg, dtype=wp.int32, device="cpu"))
         b.set_coloring(groups)
 
@@ -988,7 +991,8 @@ class ClothSolver:
         if getattr(self, "_surface_ids", None) is None:
             ids = [np.arange(o["start"], o["start"] + o["count"]) for n, o in self.objects.items()
                    if o.get("kind") in ("garment", "strap") and not n.startswith("__")]  # fmt: skip
-            self._surface_ids = wp.array(np.concatenate(ids).astype(np.int32) if ids else np.zeros(0, np.int32),
+            self._surface_ids = wp.array(index32(np.concatenate(ids), "cloth surface ids") if ids
+                                         else np.zeros(0, np.int32),
                                          dtype=wp.int32, device=self.device)  # fmt: skip
         n = self._surface_ids.shape[0]
         if isinstance(forces, wp.array):
