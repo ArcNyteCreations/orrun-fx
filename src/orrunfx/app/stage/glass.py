@@ -21,6 +21,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QRadialGradient,
     QRegion,
 )
 from PySide6.QtWidgets import QWidget
@@ -53,6 +54,93 @@ def chamfer_path(rect: QRectF, cut: float | None = None) -> QPainterPath:
     path.lineTo(x0, y1)
     path.lineTo(x0, y0 + c)
     path.closeSubpath()
+    return path
+
+
+def cut_path(rect: QRectF, cut: float) -> QPainterPath:
+    """A rectangle with only its top-left corner cut: the in-view obsidian buttons (owner: one cut, not two)."""
+    c = max(0.0, min(float(cut), rect.width() / 2, rect.height() / 2))
+    x0, y0, x1, y1 = rect.left(), rect.top(), rect.right(), rect.bottom()
+    path = QPainterPath(QPointF(x0 + c, y0))
+    path.lineTo(x1, y0)
+    path.lineTo(x1, y1)
+    path.lineTo(x0, y1)
+    path.lineTo(x0, y0 + c)
+    path.closeSubpath()
+    return path
+
+
+def paint_obsidian(p: QPainter, r: QRectF, cut: float, down: bool = False, hover: bool = False,
+                   latched: bool = False) -> QPainterPath:
+    """Polished obsidian (owner, 2026-12-14): a near-black body, a curved soft reflection of the light above it,
+    cool bounce light along the bottom, a dark keyline round it and a fine lit edge that runs from the top-left
+    cut and fades. Pressed, the reflection goes and the lit edge turns dark (felt at once, no animation).
+    Latched keeps the grey face of every latched control. Returns the outline."""
+    path = cut_path(r, cut)
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing, True)
+    body = QLinearGradient(r.topLeft(), r.bottomLeft())
+    if latched and not down:
+        top = colour(TOKENS["latch.fill"])
+        body.setColorAt(0.0, top.lighter(118))
+        body.setColorAt(1.0, top.darker(130))
+    else:
+        body.setColorAt(0.0, colour(TOKENS["obsidian.bottom" if down else "obsidian.top"]))
+        body.setColorAt(1.0, colour(TOKENS["obsidian.bottom"]))
+    p.fillPath(path, QBrush(body))
+    p.setClipPath(path)
+    if not down:
+        # the reflection: an ellipse of light hanging over the top edge, soft at its rim (polished stone)
+        w, h = r.width(), r.height()
+        ell = QRectF(r.left() - w * 0.15, r.top() - h * 0.95, w * 1.3, h * 1.45)
+        p.save()
+        p.translate(ell.center())
+        p.scale(1.0, ell.height() / max(1.0, ell.width()))
+        rad = QRadialGradient(QPointF(0, 0), ell.width() / 2)
+        lit = colour(TOKENS["obsidian.reflect"])
+        clear = QColor(lit)
+        clear.setAlphaF(0.0)
+        rad.setColorAt(0.0, lit)
+        rad.setColorAt(0.78, QColor(lit.red(), lit.green(), lit.blue(), int(lit.alpha() * 0.55)))
+        rad.setColorAt(1.0, clear)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(rad))
+        p.drawEllipse(QPointF(0, 0), ell.width() / 2, ell.width() / 2)
+        p.restore()
+        bounce = QLinearGradient(r.bottomLeft(), QPointF(r.left(), r.bottom() - h * 0.55))
+        b = colour(TOKENS["obsidian.bounce"])
+        bc = QColor(b)
+        bc.setAlphaF(0.0)
+        bounce.setColorAt(0.0, b)
+        bounce.setColorAt(1.0, bc)
+        p.fillRect(r, QBrush(bounce))
+        if hover:
+            p.fillPath(path, colour(TOKENS["flat.hover"]))
+    p.setClipping(False)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(colour(TOKENS["obsidian.keyline"]), 1.0))
+    p.drawPath(path)
+    inner = cut_path(r.adjusted(1, 1, -1, -1), max(0.0, cut - 0.4))
+    p.setPen(QPen(colour(TOKENS["obsidian.hover.edge" if hover and not down else "obsidian.edge"]), 1.0))
+    p.drawPath(inner)
+    # the lit edge: bright at the cut, fading along the top and down the left (dark when pressed)
+    c = max(0.0, min(cut, r.width() / 2, r.height() / 2))
+    lip = QPainterPath(QPointF(r.left() + 1, r.bottom() - 2))
+    lip.lineTo(r.left() + 1, r.top() + 1 + c)
+    lip.lineTo(r.left() + 1 + c, r.top() + 1)
+    lip.lineTo(r.right() - 2, r.top() + 1)
+    if down:
+        p.setPen(QPen(colour(TOKENS["slab.down.top"]), 1.2))
+    else:
+        g = QLinearGradient(r.topLeft(), r.topLeft() + QPointF(r.width() * 0.9, r.height() * 0.9))
+        on = colour(TOKENS["obsidian.lit"])
+        off = QColor(on)
+        off.setAlphaF(0.05)
+        g.setColorAt(0.0, on)
+        g.setColorAt(1.0, off)
+        p.setPen(QPen(QBrush(g), 1.0))
+    p.drawPath(lip)
+    p.restore()
     return path
 
 
@@ -155,6 +243,9 @@ def glass_rim(p: QPainter, rect: QRectF, cut: float, focused: bool = False, shap
     p.setPen(QPen(colour(TOKENS["text.value"] if focused else TOKENS["rim.inner"]), 1.5 if focused else 1.25))
     p.drawPath(inset_path(rect, cut, band) if shape is None else polygon_path(inset_polygon(shape, band)))
     fw = float(TOKENS["facet.width"])
+    span = QLinearGradient(rect.topLeft(), rect.bottomRight())  # light falls from the top left, smoothly
+    span.setColorAt(0.0, colour(TOKENS["rim.outer"]))
+    span.setColorAt(1.0, colour(TOKENS["rim.outer.shade"]))
     for a, b in _edges(path):
         dx, dy = b.x() - a.x(), b.y() - a.y()
         ln = max(1e-6, (dx * dx + dy * dy) ** 0.5)
@@ -174,11 +265,44 @@ def glass_rim(p: QPainter, rect: QRectF, cut: float, focused: bool = False, shap
             p.drawLine(a + n, b + n)
             continue
         lit = (abs(dy) < 1e-6 and dx > 0) or (abs(dx) < 1e-6 and dy < 0)  # the top and left edges
-        p.setPen(QPen(colour(TOKENS["rim.outer" if lit else "rim.outer.shade"]), 1))
+        if lit:  # the bevel: the rounded lip of the glass, bright at the edge and gone half a band in
+            depth = max(2.0, band * 0.6)
+            g = QLinearGradient(a, a + QPointF(nx * depth, ny * depth))
+            bev = colour(TOKENS["rim.bevel"])
+            clear = QColor(bev)
+            clear.setAlphaF(0.0)
+            g.setColorAt(0.0, bev)
+            g.setColorAt(1.0, clear)
+            lip = QPainterPath(a)
+            lip.lineTo(b)
+            lip.lineTo(b + QPointF(nx * depth, ny * depth))
+            lip.lineTo(a + QPointF(nx * depth, ny * depth))
+            lip.closeSubpath()
+            p.save()
+            p.setClipPath(path)
+            p.fillPath(lip, QBrush(g))
+            p.restore()
+        p.setPen(QPen(QBrush(span), 1))
         p.drawLine(a, b)
         off = QPointF(nx * 1.5, ny * 1.5)  # the dark line just inside: the rim holds over a bright shot
         p.setPen(QPen(colour(TOKENS["rim.dark"]), 1))
         p.drawLine(a + off, b + off)
+    # the glint: light running along the polished top and left edges from the top-left cut, fading out
+    edges = _edges(path)
+    if edges:
+        start = edges[0][0]  # the outline starts where the top-left cut meets the top edge
+        for d in (QPointF(1, 0), QPointF(0, 1)):
+            run = min(180.0, (rect.width() if d.x() else rect.height()) * 0.45)
+            a = start if d.x() else QPointF(rect.left(), rect.top() + cut)
+            b = a + d * run
+            g = QLinearGradient(a, b)
+            on = colour(TOKENS["rim.glint"])
+            off = QColor(on)
+            off.setAlphaF(0.0)
+            g.setColorAt(0.0, on)
+            g.setColorAt(1.0, off)
+            p.setPen(QPen(QBrush(g), 1.2))
+            p.drawLine(a + QPointF(0, 0.5) if d.x() else a + QPointF(0.5, 0), b + QPointF(0, 0.5) if d.x() else b + QPointF(0.5, 0))
     p.restore()
 
 

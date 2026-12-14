@@ -8,11 +8,11 @@ field, Lens section and table arrive with the Lens (S2).
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QFont, QFontMetrics, QLinearGradient, QPainter, QPen, QPolygon, QRegion
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QPolygon, QRegion
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QWidget
 
 from ..theme import MIN_TARGET, TOKENS
-from .glass import chamfer_path, colour, l_points, paint_glass
+from .glass import chamfer_path, colour, cut_path, l_points, paint_glass, paint_obsidian
 
 # Every state has its own colour AND shape, so colour never carries meaning alone.
 STATES = {
@@ -147,7 +147,7 @@ class StageButton(QToolButton):
 
     def sizeHint(self) -> QSize:
         fm = QFontMetrics(self.font())
-        w = fm.horizontalAdvance(self.text()) + 2 * TOKENS["space.3"]
+        w = fm.horizontalAdvance(self.text()) + 2 * TOKENS["space.3" if self.kind == "slab" else "space.2"]
         if self.isCheckable() and self.text():  # room for the latch square: a button never grows when it latches
             w += TOKENS["latch.mark.size"]
         if self.hint:
@@ -156,6 +156,17 @@ class StageButton(QToolButton):
         if self.vertical:
             return QSize(side, max(w, side))
         return QSize(max(w, side), side)
+
+    def face(self, r: QRectF) -> QRectF:
+        """The visible obsidian face of a flat button: a little bigger than its words (owner, 2026-12-14), centred
+        in the button, whose whole 32 px stays the click target."""
+        fm = QFontMetrics(self.font())
+        need = fm.height() + 2 * _px("obsidian.pad")
+        if self.vertical:
+            w = min(r.width(), max(need, 0.0))
+            return QRectF(r.center().x() - w / 2, r.top(), w, r.height())
+        h = min(r.height(), max(need, 0.0))
+        return QRectF(r.left(), r.center().y() - h / 2, r.width(), h)
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
@@ -239,27 +250,16 @@ class StageButton(QToolButton):
             p.drawLine(QPointF(r.left() + 1, r.bottom() - 1), QPointF(r.right() - cut, r.bottom() - 1))
             p.setPen(QPen(_c(edge), 1))
             p.drawPath(path)
-        else:  # obsidian: a dark glossy face set into the glass, so it reads as a control apart from its bar
-            if on and not down:
-                p.fillPath(path, _c("latch.fill"))
-            else:
-                face = QLinearGradient(r.topLeft(), r.bottomLeft())
-                face.setColorAt(0.0, _c("obsidian.bottom" if down else "obsidian.top"))
-                face.setColorAt(1.0, _c("obsidian.bottom"))
-                p.fillPath(path, QBrush(face))
-                if not down:  # the gloss: the upper half catches a little more light
-                    p.fillRect(QRectF(r.left() + 1, r.top() + 1, r.width() - 2, r.height() / 2 - 1), _c("obsidian.gloss"))
-                if hover:
-                    p.fillPath(path, _c("flat.hover"))
-            p.setPen(QPen(_c("obsidian.hover.edge" if hover and not down else "obsidian.edge"), 1))
-            p.drawPath(path)
-            p.setPen(QPen(_c("slab.down.top" if down else "obsidian.lit"), 1))  # the lit top edge, dark when pressed
-            p.drawLine(QPointF(r.left() + 1, r.top() + 1), QPointF(r.right() - 1, r.top() + 1))
+        else:  # obsidian, a little bigger than its words; the click target round it stays 32 px (bible "Targets")
+            r = self.face(r)
+            cut = _px("chamfer.button")
+            path = paint_obsidian(p, r, cut, down=down, hover=hover, latched=on)
         if self.hasFocus():  # focus: amber inside white, everywhere
+            shape = chamfer_path if slab else cut_path
             p.setPen(QPen(_c("focus.outline"), 2))
-            p.drawPath(chamfer_path(r.adjusted(1, 1, -1, -1), max(0, cut - 1)))
+            p.drawPath(shape(r.adjusted(1, 1, -1, -1), max(0, cut - 1)))
             p.setPen(QPen(_c("focus.ring"), 2))
-            p.drawPath(chamfer_path(r.adjusted(3, 3, -3, -3), max(0, cut - 2)))
+            p.drawPath(shape(r.adjusted(3, 3, -3, -3), max(0, cut - 2)))
         if on or down or hover:
             text = "text.value"
         elif self.isEnabled():
@@ -277,7 +277,7 @@ class StageButton(QToolButton):
             else:  # icon only: the square sits in the top-left corner, clear of the icon
                 p.fillRect(QRectF(r.left() + 4, r.top() + 4, m - 2, m - 2), _c("latch.mark"))
         p.setFont(self.font())
-        pad = _px("space.3")
+        pad = _px("space.3" if slab else "space.2")
         lead = pad if not (on and self.text()) else max(pad, 5 + _px("latch.mark.size") + _px("space.1") + 2)
         body = r.adjusted(lead, 0, -pad, 0)
         A = Qt.AlignmentFlag
