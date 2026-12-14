@@ -150,8 +150,8 @@ def cornell_ball(width, height, field: bool) -> Scene:
 def test_field_ball_renders_like_a_mesh_ball(device, mode):
     """Shading, shadows, inter-reflection and NEE on a field ball match the mesh ball. Both renders use the same
     seed, so their noise mostly cancels and FLIP shows the difference itself (FR1 target <= 0.03; measured
-    0.009, against 0.12 between two seeds of the mesh). The real-time cache has no field entries until FR4: its
-    field hits are path traced on, so the light is the same but noisier there; only the mean is compared."""
+    0.009, against 0.12 between two seeds of the mesh). In cache mode the field ball reads its own brick-facing
+    entries (FR4, test_field_cache) and nothing is updated here, so only the mean is compared."""
     kw = {"cache": True} if mode == "cache" else {"spectral": True} if mode == "spectral" else {}
     imgs = []
     for field in (False, True):

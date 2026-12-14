@@ -85,6 +85,10 @@ class FieldInstance:
     priority: int = 0
     cover: tuple | None = None
     band: float = 0.0
+    # FR4: where the instance is at the previous and next frame (3x4), for the Vector pass; None = not moving.
+    # Not saved with the scene (a per-frame value, like Scene.camera_prev).
+    matrix_prev: np.ndarray | None = None
+    matrix_next: np.ndarray | None = None
 
 
 @dataclass

@@ -2044,6 +2044,7 @@ class FieldUpload:
             return
         inv, wlo, whi, bvh_ids, base, mat, cell, nbr_, ir, it0 = [], [], [], [], [], [], [], [], [], []
         hp, hlo, hhi, hband, hsmin, horg = [], [], [], [], [], []
+        self._boxes = []  # per instance: its store's local box (FR4 set_matrix moves it)
         for inst in instances:
             row, bvh, c, slo, shi = stores[id(inst.bricks)]
             nbr_.append(len(inst.bricks.levels[0]))
@@ -2066,6 +2067,7 @@ class FieldUpload:
             horg.append(inst.bricks.origin)
             if pri > 0:  # a hero's box takes in its cover box: its band is marched wherever the ray meets the cover
                 slo, shi = np.minimum(slo, cov[:3]), np.maximum(shi, cov[3:])
+            self._boxes.append((slo, shi))
             corners = np.array([[x, y, z] for x in (slo[0], shi[0]) for y in (slo[1], shi[1]) for z in (slo[2], shi[2])])
             cw = corners @ m[:3, :3].T + m[:3, 3]
             wlo.append(cw.min(0))
@@ -2179,6 +2181,31 @@ class FieldUpload:
         t.cl_row = wp.array(arr(rows, np.int32, (1,)), dtype=int, device=dev)
         t.cl_apr = wp.array(arr(aprs, np.float16, (APRON3,)).ravel(), dtype=wp.float16, device=dev)
         self.coarse_bytes = int(t.cl_apr.shape[0] * 2 + t.cl_key.shape[0] * 12)
+    def set_matrix(self, i: int, matrix) -> None:
+        """FR4: move instance ``i`` to a new 3x4 (or 4x4) local-to-world ``matrix``: its world-to-local transform and
+        its box in the instance BVH (refitted). The bricks, their BVH and everything glued to them stay as they are."""
+        m = np.eye(4)
+        m[:3, :] = np.asarray(matrix, dtype=np.float64)[:3]
+        if not 0 <= int(i) < self.tree.n:
+            raise IndexError(f"field instance {i}: there are {self.tree.n}")
+        if abs(np.linalg.det(m[:3, :3])) < 1e-12:  # as Scene.add_field
+            raise ValueError(f"field instance {i}: the matrix is singular")
+        t = self.tree
+        inv = t.inst_inv.numpy().copy()
+        inv[i] = np.linalg.inv(m)
+        t.inst_inv.assign(inv.astype(np.float32))
+        sm = t.inst_smin.numpy().copy()  # FR6: hero band steps scale by the instance's smallest stretch
+        if i < len(sm):
+            sm[i] = np.linalg.svd(m[:3, :3], compute_uv=False)[-1]
+            t.inst_smin.assign(sm.astype(np.float32))
+        slo, shi = self._boxes[i]
+        corners = np.array([[x, y, z] for x in (slo[0], shi[0]) for y in (slo[1], shi[1]) for z in (slo[2], shi[2])])
+        cw = corners @ m[:3, :3].T + m[:3, 3]
+        lo, hi = self._tlo.numpy().copy(), self._thi.numpy().copy()
+        lo[i], hi[i] = cw.min(0), cw.max(0)
+        self._tlo.assign(lo.astype(np.float32))
+        self._thi.assign(hi.astype(np.float32))
+        self._tlas.refit()
 
     def _edges(self, dev, be, ec, eh, ep) -> int:
         """FR3 sharp-edge records on the device; returns their bytes (8 a brick + 56 a record)."""

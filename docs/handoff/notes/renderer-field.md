@@ -132,11 +132,45 @@ doc section "Photoreal humans in extreme close-up" places the work:
   edge or corner; CPU vs a constrained solve 1.3e-7, GPU = CPU 1e-4 cell); the root solve keeps max/min of planes.
 - FR2 judges' asks placed: denoiser, firefly clamp, filmic display transform -> FR4.
 
-## For FR4 (next thread)
+## FR4 done (light caches on brick facings, motion, firefly clamp, display transform)
+- `cache.FieldCache`: one surface sample per level-0 cell the surface crosses (cell centre, Newton steps on the
+  store's distance incl. edge planes, kept if it lands in its own cell; smooth local normal). A sample belongs to its
+  brick's dominant facing (FR2's tile pick). Each brick facing holds R x R entries (R = 8, 4, 2, 1: the finest that
+  fits `FIELD_CELLS` = 2^18 over all instances); a facing whose samples have a gap wider than `FIELD_GAP` = 2 cells
+  along its axis gets a second R x R set (two sheets facing the same way in one brick: their light never mixes).
+  Entries are per instance (instances of one store share the layout) and come after the triangles' and Gaussians'.
+- Update (`cache_update_kernel`, `field_sites` = 1): every ray starts at a random sample of the entry's patch,
+  weighted by whether the camera sees it within 3 patches (N9). N3b (`cache_sss_kernel`): walks start at a sample,
+  0.05 cell under it, entered from the camera's side; field walk exits read the facing entry (`Walk.fb/fp/fn/fg`).
+- Camera read (`field_smooth`): the 4 patches around the hit, bilinear across brick borders (the neighbour brick's
+  same facing), skipping entries whose samples lie more than max(2 cells, half a patch) off the hit's tangent plane
+  (other sheets, the far side of thin parts). `CacheData.f_smooth` 0 reads the own entry (measured equal at R = 8).
+- Measured (48 px Cornell + ball, 32 updates, 16 spp, ball pixels, cached / uncached path trace): diffuse field 1.04-
+  1.06 (R = 8 and 4; R = 2 1.16, so keep R >= 4 for curved hero props), mesh ball through the mesh cache 1.03; before
+  FR4 (no entries) the field ball read 2.05. Subsurface ball through the N3b facing cache 1.05 vs mesh 1.02. Furnace
+  0.799 for 0.8. Field entries vs the mesh ball's cells at the same points: 1.5-2% brighter.
+- Known, not the field: rooms read ~3% bright in some layouts because ceiling cells beside the lamp catch its light
+  (e up to 900 vs ~3 elsewhere) and the room's cell sizes change with the triangle budget (CACHE_CELLS). Mesh cache item.
+- Subsurface on the field: the Renderer / add_field refusal lift and the walk entry under ng are the same lines as
+  FR6's (5ffdab2), so the branches merge cleanly.
+- Motion: `Renderer.move_field(i, matrix)` moves an instance (FieldUpload.set_matrix: world-to-local + TLAS refit);
+  bricks, tiles and cache entries move with it. Each `render()` stores per-instance world-now -> world-at-last-render
+  (`field_prev`); the G-buffer names each pixel's instance (`GBuf.ins`); the denoiser projects the point's previous
+  position into the previous camera and tests history against the previous position and normal (history length on a
+  moving ball ~2 after one move vs ~1 without). `FieldInstance.matrix_prev/next` (not saved) add instance motion to the
+  Vector pass. Meshes and splats are still static in the renderer.
+- Firefly clamp: `Renderer(clamp_indirect=10.0)` (Cycles' default) cuts light found past the first hit in the cached
+  viewport frame (so the denoiser's input) to that luminance; path-traced, film and render_unbiased frames never.
+- Display: `display.agx` / `to_display8` / `display_device` (AgX, analytic base curve; 0.18 -> 0.50, 1 -> 0.79,
+  16 -> 0.996); the CLI's PNG uses it (`--view standard` for the clip); EXR and .npy stay scene-linear.
+- Still to measure on the 4090: update cost per field entry (CPU: 0.44 s for 6.6k sites x 4 rays), the moving FLIP gate
+  with field scenes, R for 1080p30 on a hero store.
+
+## For FR5 (next)
 - Read stores with `field_store.open_store(...).field_instances(matrix)`; the golden store stays the contract test.
 - Speeds are CPU-only so far (one 512 px, 256 spp field render ~15-20 min on 4 cloud CPUs); measure on the 4090.
-- FR4 caches glue to brick facings: kind 3 in `cache_entry` returns -1 today.
-- Don't retry list (ROADMAP_FULL 2.1) applies to FR4 caches.
+- The viewport frame goes through `display.display_device` on the device (no float read-back).
+- Don't retry list (ROADMAP_FULL 2.1) applies.
 
 ## FR6 done (film mode: skin, relief, volumes, passes) - branch claude/project-thread-t30huj
 - Subsurface and biophysical skin on field surfaces: the random walk runs inside the field (inside = negative
