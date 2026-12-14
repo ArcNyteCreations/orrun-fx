@@ -640,6 +640,23 @@ class StageChrome(QObject):
             b.setAccessibleName(word)
             b.updateGeometry()
         self.scene_label.setMaximumWidth(140 if tight else 16777215)
+        if not tight:
+            self.saved_label.setVisible(True)
+
+    def _squeeze(self, avail: int) -> None:
+        """Still too wide when tight (wide system fonts, 200% zoom): the scene name gives up width first, then the
+        saved word goes, so every button on the arm stays whole."""
+        self.scene_label.setMaximumWidth(140)
+        self.saved_label.setVisible(True)
+        self._arm_lay.invalidate()
+        over = self._arm_lay.sizeHint().width() - avail
+        if over > 0:
+            self.scene_label.setMaximumWidth(max(48, 140 - over))
+            self._arm_lay.invalidate()
+            over = self._arm_lay.sizeHint().width() - avail
+        if over > 0:
+            self.saved_label.setVisible(False)
+            self._arm_lay.invalidate()
 
     # -- placement -----------------------------------------------------------------------------------
     def _fit(self, w: QWidget) -> None:
@@ -723,6 +740,8 @@ class StageChrome(QObject):
             self._tighten(not self.tight)
         if self.tight and leg_w + PAD + self._arm_lay.sizeHint().width() + cut <= room - 200:
             self._tighten(False)  # room came back
+        if self.tight:
+            self._squeeze(room - leg_w - PAD - cut)
         arm_w = min(self._arm_lay.sizeHint().width(), room - leg_w - PAD - cut)
         lw = leg_w + PAD + arm_w + cut
         leg = self._leg_lay.sizeHint()

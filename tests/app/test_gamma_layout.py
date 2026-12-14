@@ -199,9 +199,23 @@ def _near(a: QColor, b: QColor, tol: int = 40) -> bool:
     return abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue()) < tol
 
 
-def test_layout_holds_at_200_percent_zoom_on_1366x768(app):
+@pytest.mark.parametrize("wide_font", [False, True], ids=["ui-font", "wide-system-font"])
+def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_font):
     """200 % zoom on a 1366 x 768 screen is a 683 x 384 window: the two Ls still fit, do not overlap, and every
-    toolbar control stays whole on its arm (re-judge, Ingrid)."""
+    toolbar control stays whole on its arm (re-judge, Ingrid). Also with a wider fallback font a size up, as on a
+    machine without Rajdhani (Windows CI ran 1 px over)."""
+    if wide_font:
+        build = T.build_tokens
+
+        def wider(*a, **k):
+            t = build(*a, **k)
+            t["font.ui"] = "DejaVu Sans"
+            for k in ("size.xs", "size.sm", "size.md"):
+                if k in t:
+                    t[k] = int(t[k]) + 2
+            return t
+
+        monkeypatch.setattr(T, "build_tokens", wider)
     w = _window(app, 683, 384)
     try:
         st = w.stage
