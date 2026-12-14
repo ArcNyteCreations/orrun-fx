@@ -89,6 +89,9 @@ class FieldInstance:
     # Not saved with the scene (a per-frame value, like Scene.camera_prev).
     matrix_prev: np.ndarray | None = None
     matrix_next: np.ndarray | None = None
+    # FR9: the posed prism-tet shell carrying this instance (``shell.ShellMap``; None = not posed). ``matrix`` then
+    # places the store in the shell's rest world; instances sharing one ShellMap are posed together.
+    shell: object | None = None
 
 
 @dataclass
@@ -457,12 +460,14 @@ class Scene:
         self.meshes.append(mesh)
         return mesh
 
-    def add_field(self, name: str, bricks, material: int = 0, matrix=None, hero=None) -> FieldInstance:
+    def add_field(self, name: str, bricks, material: int = 0, matrix=None, hero=None, shell=None) -> FieldInstance:
         """FR1: a brick store (``field.BrickSet``) as an object, placed by ``matrix`` (3x4 or 4x4 local-to-world,
         default identity). Field surfaces can't emit light. FR6: subsurface and biophysical skin walk inside the field
         (inside = negative distance; the walk leaves where the distance turns positive). FR2: a store
         with surface tiles (``field_tiles``) shades with them: colour replaces the material's base colour,
-        roughmetal its roughness and metallic, normal tiles bend the shading normal."""
+        roughmetal its roughness and metallic, normal tiles bend the shading normal. FR9: ``shell`` (a
+        ``shell.ShellMap``) poses the instance: ``matrix`` places the store in the shell's rest world, and the
+        renderer traces it through the shell's posed tets."""
         if not 0 <= material < len(self.materials):
             raise ValueError(f"material {material} does not exist")
         mat = self.materials[material]
@@ -483,6 +488,11 @@ class Scene:
             raise ValueError(f"field {name} has skin tiles (FR6): give it a skin material (add_material(..., "
                              "skin=SkinParams(...))), whose values stand where the store has no tile")
         inst = FieldInstance(str(name), bricks, m, int(material))
+        if shell is not None:
+            from .shell import ShellMap
+            if not isinstance(shell, ShellMap):
+                raise TypeError("shell must be a shell.ShellMap")
+            inst.shell = shell
         if hero is not None:  # (priority, cover (6,), band)
             pri, cov, band = hero
             cov = tuple(map(float, np.asarray(cov, np.float64).reshape(6)))
@@ -538,14 +548,26 @@ class Scene:
             "fields": [],
         }
         stores: dict[int, int] = {}
+        shells: dict[int, int] = {}
         for f in self.fields:
+            if f.shell is not None and id(f.shell) not in shells:  # FR9: each shell once (rest sheet + pose)
+                k = shells[id(f.shell)] = len(shells)
+                sh = f.shell
+                arrays.update({f"shell{k}/rest": sh.rest, f"shell{k}/tris": sh.tris, f"shell{k}/h_in": sh.h_in,
+                               f"shell{k}/h_out": sh.h_out, f"shell{k}/rest_normals": sh.rest_normals,
+                               f"shell{k}/posed": sh.posed, f"shell{k}/posed_normals": sh.posed_normals})
+                if sh.subdiv is not None:  # the solver's sheet -> the shell's (Loop steps), as CSR
+                    S = sh.subdiv.tocsr()
+                    arrays.update({f"shell{k}/S_data": S.data, f"shell{k}/S_indices": S.indices,
+                                   f"shell{k}/S_indptr": S.indptr, f"shell{k}/S_shape": np.asarray(S.shape)})
             if id(f.bricks) not in stores:
                 stores[id(f.bricks)] = len(stores)
                 from .field import to_arrays
                 arrays.update(to_arrays(f.bricks, f"store{stores[id(f.bricks)]}/"))
             meta["fields"].append({"name": f.name, "store": stores[id(f.bricks)], "material": f.material,
                                    "matrix": np.asarray(f.matrix).tolist(),
-                                   "hero": None if not f.priority else [f.priority, list(f.cover), f.band]})
+                                   "hero": None if not f.priority else [f.priority, list(f.cover), f.band],
+                                   "shell": None if f.shell is None else [shells[id(f.shell)], f.shell.name]})
         meta["volumes"] = []
         for i, v in enumerate(self.volumes):
             grids = {}
@@ -605,13 +627,27 @@ class Scene:
         for i, m in enumerate(meta["meshes"]):
             scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"])
         loaded: dict[int, object] = {}
+        shells: dict[int, object] = {}
         for f in meta.get("fields", []):
+            sh = None
+            if f.get("shell") is not None:
+                k, sname = f["shell"]
+                if k not in shells:
+                    from .shell import ShellMap
+                    a = {n.split("/", 1)[1]: arrays[n] for n in arrays.files if n.startswith(f"shell{k}/")}
+                    shells[k] = ShellMap(a["rest"], a["tris"], a["h_in"], a["h_out"], a["rest_normals"], str(sname))
+                    if "S_data" in a:
+                        from scipy import sparse
+                        shells[k].subdiv = sparse.csr_matrix((a["S_data"], a["S_indices"], a["S_indptr"]),
+                                                             shape=tuple(a["S_shape"]))
+                    shells[k].pose(a["posed"], a["posed_normals"])
+                sh = shells[k]
             k = int(f["store"])
             if k not in loaded:
                 from .field import from_arrays
                 pre = f"store{k}/"
                 loaded[k] = from_arrays({n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)})
-            scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]), f.get("hero"))
+            scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]), f.get("hero"), sh)
         for i, vm in enumerate(meta.get("volumes", [])):
             from .volume import Grid, Volume
             gr = {k: Grid(arrays[f"vol{i}_{k}_tiles"], arrays[f"vol{i}_{k}_blocks"], float(g["voxel_size"]),
