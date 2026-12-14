@@ -145,3 +145,21 @@ def test_input_tools_only_with_agent_input(app, tmp_path):
     finally:
         w.stop_agent_link()
         w.close()
+
+
+def test_dump_lists_an_open_combo_boxs_choices(app, tmp_path):
+    from PySide6.QtWidgets import QComboBox
+
+    from orrunfx.app.ui_dump import dump
+
+    b = Board()
+    combo = QComboBox(b)
+    combo.addItems(["cotton", "silk", "denim"])
+    combo.move(10, 250)
+    combo.show()
+    hands = UiInput(b, tmp_path)
+    c = combo.mapTo(b, combo.rect().center())
+    hands.click(c.x(), c.y())
+    text = dump(b, coords=True)["text"]
+    assert "item 'silk'" in text and "@" in text.split("item 'silk'")[1].split("\n")[0]
+    hands.key("Escape")

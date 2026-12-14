@@ -34,6 +34,7 @@ KEY_NAMES = {"escape": "Esc", "esc": "Esc", "return": "Return", "enter": "Enter"
              "bracketright": "]", "semicolon": ";", "apostrophe": "'", "menu": "Menu"}
 MAX_TEXT = 2000
 MAX_DRAG_STEPS = 60
+MODAL_WAIT = 8.0  # seconds before a click that opened a modal dialog answers "waiting on a dialog"
 
 
 class InputError(ValueError):
@@ -113,12 +114,16 @@ class UiInput:
         return self.root.windowHandle(), p, self.root
 
     def _key_window(self):
-        for w in (QApplication.activePopupWidget(), QApplication.activeModalWidget()):
-            if w is not None and w.isVisible():
-                return w.windowHandle()
-        active = QApplication.activeWindow()
-        if active is not None and active.isVisible() and active.windowHandle() is not None:
-            return active.windowHandle()
+        from shiboken6 import isValid
+
+        for w in (QApplication.activePopupWidget(), QApplication.activeModalWidget(), QApplication.activeWindow()):
+            try:
+                if w is not None and isValid(w) and w.isVisible():
+                    h = w.windowHandle()
+                    if h is not None and isValid(h):
+                        return h
+            except RuntimeError:  # a window closed a moment ago
+                continue
         return self.root.windowHandle()
 
     def _activate(self) -> None:
@@ -162,11 +167,12 @@ class UiInput:
         win, pos, _ = self._target(x, y)
         QTest.mouseMove(win, pos)
         self._settle()
-        if double:
+        try:  # a click can close the window it went to (an item in a drop-down)
             QTest.mouseClick(win, b, mods, pos)
-            QTest.mouseDClick(win, b, mods, pos)
-        else:
-            QTest.mouseClick(win, b, mods, pos)
+            if double:
+                QTest.mouseDClick(win, b, mods, pos)
+        except RuntimeError:
+            pass
         return self._done(f"{'double ' if double else ''}{button} click at {int(x)},{int(y)}")
 
     def hover(self, x, y, wait: float = 1.2) -> dict:
@@ -199,7 +205,10 @@ class UiInput:
             p = QPoint(round(a.x() + (b_local.x() - a.x()) * t), round(a.y() + (b_local.y() - a.y()) * t))
             QTest.mouseMove(win, p)
             self._settle(16)
-        QTest.mouseRelease(win, b, mods, b_local)
+        try:
+            QTest.mouseRelease(win, b, mods, b_local)
+        except RuntimeError:  # the drop closed the window it started in
+            pass
         return self._done(f"{button} drag {int(x1)},{int(y1)} -> {int(x2)},{int(y2)}")
 
     def scroll(self, x, y, direction: str = "down", clicks: int = 3, modifiers: str = "") -> dict:
@@ -230,7 +239,15 @@ class UiInput:
         parsed = [parse_key(c) for c in combos[:40]]
         self._activate()
         for k, m in parsed:
-            QTest.keyClick(self._key_window(), k, m)
+            try:  # a key can close the window it went to (Escape on a drop-down deletes the list's window)
+                QTest.keyPress(self._key_window(), k, m)
+            except RuntimeError:
+                pass
+            self._settle(0)
+            try:
+                QTest.keyRelease(self._key_window(), k, m)
+            except RuntimeError:
+                pass
             self._settle(40)
         return self._done(f"keys {' '.join(combos[:40])}")
 
@@ -327,14 +344,34 @@ def link_tools(window, link, out_dir: Path | None = None) -> dict:
 
     QCursor.pos = staticmethod(lambda *_a: hands.pointer_pos())
 
+    # Dialogs drawn by Qt, not the OS: a native file dialog takes no Qt input, so a judge could never close it
+    QApplication.setAttribute(Qt.AA_DontUseNativeDialogs, True)
+
+    def modal_state() -> dict:
+        m = QApplication.activeModalWidget()
+        return {"ok": True, "modal_open": (m.windowTitle() or m.objectName() or type(m).__name__) if m else None}
+
     def on_ui(fn):
         def call(**kw):
-            try:
-                return link.on_ui(lambda: fn(**kw), timeout=120.0)
-            except InputError as e:
-                from ..core.commands import CommandError
+            from concurrent.futures import Future
+            from concurrent.futures import TimeoutError as Waited
 
+            from ..core.commands import CommandError
+
+            if not link.enabled:
+                raise CommandError("agents are paused in this app")
+            fut: Future = Future()
+            link._ui.emit(lambda: fn(**kw), fut)
+            try:
+                return fut.result(timeout=MODAL_WAIT)
+            except InputError as e:
                 raise CommandError(str(e)) from None
+            except Waited:
+                # the action opened a dialog that waits for an answer (exec()): the UI still runs inside it, so
+                # say so instead of hanging; the next click or key goes to the dialog
+                state = link.on_ui(modal_state, timeout=30.0)
+                state["did"] = f"{fn.__name__} started; it is waiting on a dialog"
+                return state
         call.__doc__ = fn.__doc__
         return call
 

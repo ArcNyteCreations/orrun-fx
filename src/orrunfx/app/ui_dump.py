@@ -142,6 +142,26 @@ def _menu_lines(menu: QMenu, root: QWidget | None = None) -> list[str]:
     return out
 
 
+def _list_popup_lines(popup: QWidget, root: QWidget | None) -> list[str]:
+    """An open drop-down list (a combo box's choices): its rows, the current one marked, with @x,y when asked."""
+    from PySide6.QtWidgets import QAbstractItemView
+
+    out: list[str] = []
+    for view in popup.findChildren(QAbstractItemView):
+        if not view.isVisible() or view.model() is None:
+            continue
+        model, cur = view.model(), view.currentIndex()
+        for r in range(min(model.rowCount(), 60)):
+            idx = model.index(r, view.modelColumn() if hasattr(view, "modelColumn") else 0)
+            line = f"  item {_clip(idx.data() or '')!r}" + (" [current]" if idx == cur else "")
+            rect = view.visualRect(idx)
+            if root is not None and rect.isValid() and view.viewport().rect().intersects(rect):
+                g = view.viewport().mapToGlobal(rect.center()) - root.mapToGlobal(root.rect().topLeft())
+                line += f" @{g.x()},{g.y()}"
+            out.append(line)
+    return out
+
+
 def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
     """Visible widgets under root grouped by their panel, plus open popups and the focused widget."""
     lines: list[str] = [f"window {_clip(root.windowTitle())!r} {root.width()}x{root.height()}"]
@@ -182,6 +202,7 @@ def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
         lines += _menu_lines(popup, root if coords else None)
     elif popup is not None:
         lines.append(f"popup {popup.metaObject().className()} {_clip(popup.objectName())!r}")
+        lines += _list_popup_lines(popup, root if coords else None)
     modal = app.activeModalWidget() if app else None
     if modal is not None and modal is not root:
         lines.append(f"dialog {_clip(modal.windowTitle() or modal.objectName())!r} is open")
