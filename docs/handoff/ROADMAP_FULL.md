@@ -109,9 +109,10 @@ https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `docs/handoff/notes/rend
 | FR3 | Read U1 stores (golden file from the U1 thread: `tests/data/unified/golden-bricks/`), incl. sharp-edge cells and facing-frame normal tiles | Waits on the U1 PR |
 | FR4 | Light caches glued to brick facings (incl. the N3b skin exit-light cache), denoiser, motion vectors | |
 | FR5 | Viewport straight from bricks (LOD by footprint, dithered; no splat fallback: splats are import/export only, owner Dec 14); 1080p 30 fps on the 4090 | |
-| FR6 | Film mode on the field: per-surface skin (six skin parameters as 16-bit brick channels, bake, read; never uniform per material), SSS by distance sign on fine skin levels, volumes by delta tracking, EXR passes | |
+| FR6 | Film mode on the field: per-surface skin (six skin parameters as 16-bit brick channels, bake, read; never uniform per material), skin detail from recipe channels as hit-time displacement (baked ~0.05 mm regions for freeze/export/reference), SSS by distance sign on the displaced field, volumes by delta tracking, EXR passes | |
 | FR8 | Strand hair primitive hit directly (curve BVH, Huang BSDF), vellus hair; no splat-hair path (owner Dec 14) | |
-| FR7 | = R8 hero gate plus the finger macro gate (photoreal close-up with vellus hair, vs a photo and Mitsuba 3); runs after FR8; owner decides promotion | |
+| FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | |
+| FR7 | = R8 hero gate plus the finger macro gate (photoreal close-up with vellus hair, vs a photo and Mitsuba 3); runs after FR8 and FR9; owner decides promotion | |
 
 **Open work, in order:**
 1. Make `rays 1` the default (all four scenes pass the moving gate with it).

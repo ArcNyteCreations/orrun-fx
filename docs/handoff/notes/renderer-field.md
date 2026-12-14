@@ -15,12 +15,16 @@ Owner bar for humans (Dec 14): a macro shot of a finger must look photoreal, clo
 doc section "Photoreal humans in extreme close-up" places the work:
 - FR4: the N3b skin exit-light cache on brick facings.
 - FR6: the six SkinParams (melanin, eumelanin, blood, oxygenation, epidermis_mm, scatter) as 16-bit surface channels
-  in bricks (not 8-bit BC tiles; dermal blood is about 0.002), a bake and a renderer read; SSS on fine skin levels
-  (fingerprint ridges ~0.45 mm apart need ~0.05 mm cells, local only). Lifts `Scene.add_field`'s subsurface refusal.
-  Local finer levels are a store format change in the unified-field track; U5 detail codes only if plain levels cost
-  too much.
+  in bricks (not 8-bit BC tiles; dermal blood is about 0.002), a bake and a renderer read. Fine relief (ridges ~0.45
+  mm apart, 0.05-0.1 mm deep; pores; wrinkles) from low-rate detail recipe channels as a displacement at hit time
+  (per-brick amplitude/slope bound, bracketed root find, analytic gradient, d - h(p) for SSS inside tests); skin at
+  0.5-1 mm cells. Baked ~0.05 mm regions only for freeze/export and as the reference; the gate is judged both ways.
+  Exemplar data before U5 codes if the recipe looks procedural. Lifts `Scene.add_field`'s subsurface refusal.
 - FR8: strand hair primitive (curve BVH, Huang BSDF), vellus hair; the splat-hair path is dropped.
-- FR7: the R8 hero scene plus the finger macro gate (vs a matched-light photo and Mitsuba 3), after FR8.
+- FR9: posed/simulated bodies (agreed with the Characters thread): rest store, posed prism-tet shell from the skin
+  solver, exact per-tet affine map for hits and SSS steps, blended per-vertex deformation gradient for normals,
+  caches on rest facings, shell motion vectors.
+- FR7: the R8 hero scene plus the finger macro gate (vs a matched-light photo and Mitsuba 3), after FR8 and FR9.
 
 ## Brick contract (agreed with "Unified field: build U1 brick store", branch claude/project-thread-k341gs)
 - `orrunfx.stream/1` folder, meta kind `bricks`, raw little-endian files numpy can map; one store = one object.
