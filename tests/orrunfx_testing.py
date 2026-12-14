@@ -20,10 +20,12 @@ def cuda_device() -> str | None:
     return "cuda:0" if wp.is_cuda_available() else None
 
 
-# Wall-clock limits fail only where the machine is ours alone: nightly runs and ORRUNFX_STRICT_TIMING=1.
-# On pull requests, shared CI runners run other jobs beside ours, so a slow run is a warning, not a red X
-# (a correctness check never goes through here). tests/cloud/test_ci_health.py rejects raw `assert time...`.
-STRICT_TIMING = any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMING", "ORRUNFX_NIGHTLY"))
+# Wall-clock limits fail only where the machine is ours alone: nightly runs and ORRUNFX_STRICT_TIMING=1, on the PC
+# or a dev machine. GitHub's hosted runners are shared VMs (2-5x slower at random), so there a slow run is a
+# warning even at night: the nightly Windows/Linux jobs were red on speed gates alone (0.45 s vs 0.3 s, issue 259).
+# A correctness check never goes through here. tests/cloud/test_ci_health.py rejects raw `assert time...`.
+STRICT_TIMING = any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMING", "ORRUNFX_NIGHTLY")) and (
+    os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted")
 
 
 def check_speed(ok: bool, message: str) -> None:

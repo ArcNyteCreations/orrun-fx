@@ -68,6 +68,14 @@ def test_guard_allows_only_orrun_fx_and_known_events():
 PWSH = shutil.which("pwsh") or shutil.which("powershell")
 
 
+@pytest.fixture(scope="module")
+def warm_pwsh():
+    """PowerShell's first start on a fresh runner builds its module cache, which can take most of a minute when
+    every xdist worker starts it at once (issues 166/167: two guard cases failed together, then passed on the
+    rerun). Start it once here, with room, so each guard case below only times the guard itself."""
+    subprocess.run([PWSH, "-NoProfile", "-Command", "exit 0"], capture_output=True, timeout=300)
+
+
 @pytest.mark.skipif(PWSH is None, reason="PowerShell runs this on GitHub's Windows and Linux runners")
 @pytest.mark.parametrize("event, repo, head, allowed", [
     ("push", "ArcNyteCreations/orrun-fx", None, True),
@@ -80,7 +88,7 @@ PWSH = shutil.which("pwsh") or shutil.which("powershell")
     ("issue_comment", "ArcNyteCreations/orrun-fx", None, False),
     ("push", "stranger/orrun-fx", None, False),
 ])
-def test_guard_decisions(tmp_path, event, repo, head, allowed):
+def test_guard_decisions(warm_pwsh, tmp_path, event, repo, head, allowed):
     payload = {"pull_request": {"head": {"repo": {"full_name": head} if head else None}}}
     ev = tmp_path / "event.json"
     ev.write_text(json.dumps(payload), encoding="utf-8")
@@ -93,7 +101,7 @@ def test_guard_decisions(tmp_path, event, repo, head, allowed):
 
 
 @pytest.mark.skipif(PWSH is None, reason="PowerShell runs this on GitHub's Windows and Linux runners")
-def test_guard_refuses_a_missing_event_file(tmp_path):
+def test_guard_refuses_a_missing_event_file(warm_pwsh, tmp_path):
     r = subprocess.run([PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(GUARD),
                         "-EventName", "pull_request", "-EventPath", str(tmp_path / "none.json"),
                         "-Repository", "ArcNyteCreations/orrun-fx"], capture_output=True, text=True, timeout=60)
