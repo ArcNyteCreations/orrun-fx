@@ -356,6 +356,24 @@ def _plane(fld: FieldTree, e: int, k: int, rel: wp.vec3) -> float:
 
 
 @wp.func
+def edge_planes_value(fld: FieldTree, e: int, rel: wp.vec3) -> wp.vec2:
+    """(max (convex) or min (concave) of edge record ``e``'s planes, active plane) at ``rel``: the distance on
+    and inside the surface, and piecewise linear, which the root solve needs."""
+    h = fld.e_head[e]
+    cnt = wp.max(h & 3, 1)
+    concave = (h >> 2) & 1
+    best = _plane(fld, e, 0, rel)
+    kb = int(0)
+    for k in range(1, 3):
+        if k < cnt:
+            v = _plane(fld, e, k, rel)
+            if (concave == 1 and v < best) or (concave == 0 and v > best):
+                best = v
+                kb = k
+    return wp.vec2(best, float(kb))
+
+
+@wp.func
 def edge_value(fld: FieldTree, e: int, rel: wp.vec3) -> wp.vec2:
     """(distance in cells, active plane) of edge record ``e`` at ``rel`` (cells from the cell centre)."""
     h = fld.e_head[e]
@@ -369,7 +387,65 @@ def edge_value(fld: FieldTree, e: int, rel: wp.vec3) -> wp.vec2:
             if (concave == 1 and v < best) or (concave == 0 and v > best):
                 best = v
                 kb = k
-    return wp.vec2(best, float(kb))
+    if (best > 0.0) == (concave == 1):  # inside the surface: the max (min) of the planes is exact
+        return wp.vec2(best, float(kb))
+    sg = float(1.0)  # outside the planes' solid: the true distance to it (U1's edge_distance since c785811)
+    if concave == 1:
+        sg = -1.0
+    return wp.vec2(sg * solid_distance(fld, e, cnt, rel, sg), float(kb))
+
+
+@wp.func
+def _pn(fld: FieldTree, e: int, k: int) -> wp.vec3:
+    pl = fld.e_pl[3 * e + k]
+    return wp.vec3(pl[0], pl[1], pl[2])
+
+
+@wp.func
+def solid_distance(fld: FieldTree, e: int, cnt: int, rel: wp.vec3, sg: float) -> float:
+    """Distance from ``rel`` (outside) to the solid where every plane value times ``sg`` is <= 0: the nearest
+    valid face, edge or corner (the CPU reference's ``field._solid_distance``)."""
+    ev = wp.vec3(0.0)
+    for k in range(3):
+        if k < cnt:
+            ev[k] = sg * _plane(fld, e, k, rel)
+    best = float(1.0e30)
+    for k in range(3):
+        if k < cnt:
+            if ev[k] > 0.0:
+                ok = int(1)
+                for j in range(3):
+                    if j != k and j < cnt:
+                        if ev[j] - ev[k] * wp.dot(_pn(fld, e, j), _pn(fld, e, k)) > 1.0e-6:
+                            ok = 0
+                if ok == 1:
+                    best = wp.min(best, ev[k])
+    for i in range(3):
+        for j in range(3):
+            if i < j and j < cnt:
+                c = wp.dot(_pn(fld, e, i), _pn(fld, e, j))
+                den = 1.0 - c * c
+                if den > 1.0e-6:
+                    a = (ev[i] - c * ev[j]) / den
+                    b = (ev[j] - c * ev[i]) / den
+                    if a > 0.0 and b > 0.0:
+                        ok = int(1)
+                        for k in range(3):
+                            if k != i and k != j and k < cnt:
+                                if ev[k] - a * wp.dot(_pn(fld, e, i), _pn(fld, e, k)) - b * wp.dot(_pn(fld, e, j), _pn(fld, e, k)) > 1.0e-6:
+                                    ok = 0
+                        if ok == 1:
+                            best = wp.min(best, wp.sqrt(wp.max(a * ev[i] + b * ev[j], 0.0)))
+    if best >= 1.0e30 and cnt == 3:
+        nm = wp.matrix_from_rows(_pn(fld, e, 0), _pn(fld, e, 1), _pn(fld, e, 2))
+        if wp.abs(wp.determinant(nm)) > 1.0e-9:
+            best = wp.length(wp.inverse(nm) * ev)
+    if best >= 1.0e30:
+        best = ev[0]
+        for k in range(3):
+            if k < cnt:
+                best = wp.max(best, ev[k])
+    return best
 
 
 @wp.func
@@ -405,7 +481,7 @@ def edge_root(fld: FieldTree, e: int, pa: wp.vec3, pb: wp.vec3) -> wp.vec2:
                         else:
                             c2 = wp.min(c2, x)
     lo = float(0.0)
-    flo = edge_value(fld, e, pa)[0]
+    flo = edge_planes_value(fld, e, pa)[0]
     for j in range(4):
         hi = float(1.0)
         if j == 0:
@@ -415,12 +491,12 @@ def edge_root(fld: FieldTree, e: int, pa: wp.vec3, pb: wp.vec3) -> wp.vec2:
         elif j == 2:
             hi = c2
         if hi <= 1.0 and hi > lo:
-            fhi = edge_value(fld, e, pa + ab * hi)[0]
+            fhi = edge_planes_value(fld, e, pa + ab * hi)[0]
             if (flo < 0.0) != (fhi < 0.0):
                 x = lo
                 if flo != fhi:
                     x = lo + (hi - lo) * flo / (flo - fhi)
-                k = edge_value(fld, e, pa + ab * (0.5 * (lo + hi)))[1]
+                k = edge_planes_value(fld, e, pa + ab * (0.5 * (lo + hi)))[1]
                 return wp.vec2(x, k)
             lo = hi
             flo = fhi

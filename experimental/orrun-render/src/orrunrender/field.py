@@ -81,7 +81,50 @@ def edge_distance(rec: np.ndarray, rel: np.ndarray, cell: float) -> tuple[np.nda
     big = np.where(concave[:, None], np.inf, -np.inf)
     dk = np.where(use, dk, big)
     k = np.where(concave, np.argmin(dk, 1), np.argmax(dk, 1))
-    return dk[np.arange(len(k)), k], k
+    d = dk[np.arange(len(k)), k]
+    out = (d > 0) != concave  # outside the planes' solid (outside a convex edge, inside a concave one)
+    if out.any():
+        d = d.copy()
+        d[out] = np.where(concave[out], -1.0, 1.0) * _solid_distance(np.where(concave[out, None], -dk[out], dk[out]),
+                                                                       n[out], use[out])
+    return d, k
+
+
+def _solid_distance(e: np.ndarray, n: np.ndarray, use: np.ndarray) -> np.ndarray:
+    """Distance from points outside the solid {x: e_k(x) <= 0 for all planes} (``e`` (m, 3) plane values, ``n``
+    (m, 3, 3) unit normals, ``use`` which planes exist): the nearest of the faces, edges and corner that are valid
+    there (U1's ``bricks.edge_distance`` since c785811). In the band's 0.15-cell fit this is the true distance."""
+    m = len(e)
+    e = np.where(use, e, 0.0)
+    best = np.full(m, np.inf)
+    nn = np.einsum("mic,mjc->mij", n, n)
+    for k in range(EDGE_PLANES):
+        ok = use[:, k] & (e[:, k] > 0)
+        for j in range(EDGE_PLANES):
+            if j != k:
+                ok &= ~use[:, j] | (e[:, j] - e[:, k] * nn[:, j, k] <= 1e-12)
+        best = np.where(ok, np.minimum(best, e[:, k]), best)
+    for i in range(EDGE_PLANES):
+        for j in range(i + 1, EDGE_PLANES):
+            c = nn[:, i, j]
+            den = 1.0 - c * c
+            ok = use[:, i] & use[:, j] & (den > 1e-9)
+            den = np.where(ok, den, 1.0)
+            ei, ej = np.where(ok, e[:, i], 0.0), np.where(ok, e[:, j], 0.0)
+            a, b = (ei - c * ej) / den, (ej - c * ei) / den
+            ok &= (a > 0) & (b > 0)
+            for k in range(EDGE_PLANES):
+                if k not in (i, j):
+                    ek = np.where(use[:, k], e[:, k], 0.0)
+                    ok &= ~use[:, k] | (ek - a * nn[:, i, k] - b * nn[:, j, k] <= 1e-12)
+            best = np.where(ok, np.minimum(best, np.sqrt(np.maximum(a * ei + b * ej, 0.0))), best)
+    three = use.all(1) & ~np.isfinite(best)
+    if three.any():
+        x = np.linalg.solve(n[three], np.where(use[three], e[three], 0.0)[..., None])[..., 0]
+        best[three] = np.linalg.norm(x, axis=1)
+    rest = ~np.isfinite(best)  # no candidate (parallel planes): the largest plane value bounds it below
+    best[rest] = np.max(np.where(use[rest], e[rest], -np.inf), 1)
+    return best
 
 
 def edge_root(rec: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> tuple[float, int] | None:

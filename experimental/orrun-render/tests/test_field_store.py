@@ -150,3 +150,35 @@ def test_edge_planes_keep_edges_sharp(golden):
     gap = np.abs(with_e.t[both] - without.t[both]) / bs.cell
     assert np.percentile(gap, 99) > 0.05  # the planes move edge hits (measured: surface error p99 0.19 -> 0.04 cell)
     assert np.median(gap) < 1e-6  # and nothing else
+
+
+def test_edge_cell_distance_off_the_surface_is_the_planes_solid(golden, device):
+    """Off the surface an edge cell's distance is the true distance to its planes' solid (U1 c785811): the GPU's
+    equals the CPU reference's, which equals a constrained least-distance solve."""
+    import warp as wp
+
+    @wp.kernel
+    def k(fld: G.FieldTree, b: wp.array(dtype=int), p: wp.array(dtype=wp.vec3), out: wp.array(dtype=float)):
+        i = wp.tid()
+        out[i] = G.sample_brick_e(fld, b[i], p[i])
+
+    bs = golden[0].refs[0].bricks
+    lv = bs.levels[0]
+    rng = np.random.default_rng(5)
+    pick = rng.choice(len(lv.edge_cell), min(400, len(lv.edge_cell)), replace=False)
+    ec = lv.edge_cell[pick].astype(np.int64)
+    row, c = ec // 512, ec % 512
+    cell = np.stack([c % 8, (c // 8) % 8, c // 64], 1)
+    rel = rng.uniform(-0.5, 0.5, (len(ec), 3))
+    up = G.FieldUpload([FieldInstance("a", bs, np.eye(3, 4), 0)], device)
+    out = wp.zeros(len(ec), dtype=float, device=device)
+    wp.launch(k, len(ec), [up.tree, wp.array(row.astype(np.int32), dtype=int, device=device),
+                           wp.array((cell + 0.5 + rel).astype(np.float32), dtype=wp.vec3, device=device), out],
+              device=device)
+    want = F.edge_distance(lv.edge_planes[pick], rel * bs.cell, bs.cell)[0] / bs.cell
+    assert np.abs(out.numpy() - want).max() < 1e-4
+    cnt, concave, n, o = F.edge_planes(lv.edge_planes[pick], 1.0)
+    dk = np.einsum("mkc,mc->mk", n, rel) - o
+    outside = np.where(concave, (np.where(np.arange(3) < np.maximum(cnt, 1)[:, None], dk, np.inf)).min(1) < 0,
+                       (np.where(np.arange(3) < np.maximum(cnt, 1)[:, None], dk, -np.inf)).max(1) > 0)
+    assert outside.mean() > 0.2

@@ -126,7 +126,10 @@ doc section "Photoreal humans in extreme close-up" places the work:
   Noise floor (two Cycles seeds): 0.010-0.014. The close-up misses on a panel groove about one cell wide: normals
   20 deg off for a pixel either side of its creases (> 3 planes needed there). Where the smooth cube touches an
   edge cell it shrinks to 0.15 cell (`SMOOTH_H_EDGE`): pixels next to edge cells vs the mesh faces p50 1.95 ->
-  0.92 deg, p90 18.6 -> 9.7; the groove's worst pixels stay (store resolution).
+  0.92 deg, p90 18.6 -> 9.7; the groove's worst pixels stay (store resolution). A finer import to test hero-prop
+  cells (step 0.5 and 0.375 texel) ran out of memory on the 16 GB cloud box (13.7 GB at kill): run it on the PC.
+- Edge cells off the surface read U1's new true distance to the planes' solid (U1 c785811: nearest valid face,
+  edge or corner; CPU vs a constrained solve 1.3e-7, GPU = CPU 1e-4 cell); the root solve keeps max/min of planes.
 - FR2 judges' asks placed: denoiser, firefly clamp, filmic display transform -> FR4.
 
 ## For FR4 (next thread)
