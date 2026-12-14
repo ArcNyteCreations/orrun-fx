@@ -118,13 +118,15 @@ class OrbitCamera:
 
     MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
 
-    def frame(self, lo, hi):
+    def frame(self, lo, hi) -> bool:
+        """Look at the box; False (and the view kept) when it holds no finite numbers."""
         lo, hi = np.asarray(lo, float), np.asarray(hi, float)
         if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
-            return  # nothing sensible to frame: keep the view
+            return False  # nothing sensible to frame: keep the view
         self.target = (lo + hi) / 2
         radius = max(float(np.linalg.norm(hi - lo)) / 2, self.MIN_FRAME_RADIUS)
         self.distance = radius / math.sin(0.5 * self.fov) * 1.05  # never 0: pan and zoom divide by it
+        return True
 
 
 class ViewportControls:
@@ -386,7 +388,8 @@ class ViewportControls:
             rb = SC.bounds(self.shader_spheres())
             b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
         if b is not None:
-            self.camera.frame(*b)
+            if self.camera.frame(*b):
+                self._framed()
         self.update()
 
     def ground_height(self) -> float:
@@ -436,7 +439,69 @@ class ViewportControls:
         self.camera.set_view(name)
         self.frame_all()
 
-    # -- mouse: MMB / Alt+LMB orbit, Shift+MMB / RMB pan, wheel zoom, LMB uses the tool ------
+    def set_view_lift(self, px: float, animate: bool = False) -> None:
+        """Lift the shot by ``px`` screen pixels (0: back where it was) by panning the camera along its up axis.
+
+        The Stage calls this when the timeline drawer opens or closes (bible: the view shifts up so the subject
+        stays visible above the drawer, and returns when it closes). The pan is kept as a world vector, so closing
+        takes back exactly what opening added, even if the user orbited in between; the camera moves at no other
+        time. ``animate`` eases it over the drawer's slide (off for Reduce motion and tests)."""
+        cam = self.camera
+        h = max(1, self.height())
+        s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
+        _, _, u = cam.basis()
+        want = -u * (float(px) * cam.distance / s) if px else np.zeros(3)
+        self._lift_px = float(px)
+        anim = getattr(self, "_lift_anim", None)
+        if anim is not None:  # a slide still running stops where it is: the new one starts from there
+            anim.stop()
+        applied = getattr(self, "_view_lift", None)  # what the camera carries now, half a slide included
+        delta = want - (np.zeros(3) if applied is None else applied)
+        if not np.any(delta):
+            return
+        if not animate:
+            self._lift_by(delta)
+            self.update()
+            return
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+
+        if anim is None:
+            anim = QVariantAnimation(self)  # one animation, reused: nothing piles up as drawers open and close
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.OutCubic)  # the same curve as the drawer, so they move as one
+            anim.valueChanged.connect(lambda v: self._lift_step(float(v)))
+            self._lift_anim = anim
+        anim.setDuration(TOKENS["motion.drawer"])
+        self._lift_left = (delta, 0.0)  # the whole move, and how much of it is done
+        anim.start()
+
+    def _lift_by(self, delta) -> None:
+        self.camera.target = self.camera.target + delta
+        applied = getattr(self, "_view_lift", None)
+        self._view_lift = delta.copy() if applied is None else applied + delta
+
+    def _framed(self) -> None:
+        """The camera was just framed afresh: framing centres the whole window, so lift again for an open drawer
+        (by what the drawer covers now: the window may have been resized since it opened)."""
+        anim = getattr(self, "_lift_anim", None)
+        if anim is not None:
+            anim.stop()
+        self._lift_left = None
+        self._view_lift = None
+        if getattr(self, "_lift_px", 0.0):
+            now = getattr(self, "lift_now", None)
+            self.set_view_lift(now() if now is not None else self._lift_px)
+
+    def _lift_step(self, t: float) -> None:
+        left = getattr(self, "_lift_left", None)
+        if left is None:
+            return
+        delta, done = left
+        self._lift_by(delta * (t - done))
+        self._lift_left = None if t >= 1.0 else (delta, t)
+        self.update()
+
     def _ray(self, pos):
         x0, vw = self.view_at(pos.x())  # in Compare each half is its own view of the same camera
         return self.camera.ray(pos.x() - x0, pos.y(), max(1, vw), max(1, self.height()))
@@ -1132,7 +1197,8 @@ class ViewportControls:
         pts = self.object_corners(name)
         if pts is None:
             return False
-        self.camera.frame(pts.min(0), pts.max(0))
+        if self.camera.frame(pts.min(0), pts.max(0)):
+            self._framed()
         cast(QWidget, self).update()
         return True
 
@@ -1196,7 +1262,8 @@ class Viewport(ViewportControls, QWidget):
     def set_scene(self, scene) -> None:
         self.scene = scene
         if scene is not None and scene.tank is not None:
-            self.camera.frame(scene.tank.lo, scene.tank.hi)
+            if self.camera.frame(scene.tank.lo, scene.tank.hi):
+                self._framed()
         self.update()
 
     def set_snapshot(self, snap) -> None:
