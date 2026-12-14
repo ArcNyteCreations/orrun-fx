@@ -40,6 +40,9 @@ SMOOTH_H_EDGE = 0.15  # ... where it touches a sharp-edge cell (field.SMOOTH_H_E
 EDGE_COS_LO = 0.9945  # cos 6 deg: below this angle between smooth and cell normal, the smooth one
 EDGE_COS_HI = 0.9781  # cos 12 deg: past this, the cell's own (an edge the stencil straddles)
 vec8i = wp.types.vector(length=8, dtype=int)
+MAX_LEVELS = 8  # FR5: levels per store the viewport can trace (level 0 + 7 coarser: 128x the cell)
+LOD_PX = 1.0  # FR5: a level is used while its cell is at most this many ray footprints (dithered between two)
+NO_LOD = wp.constant(wp.vec4(0.0, 0.0, 0.0, -1.0))  # field_trace_lod: level 0 everywhere
 SEAM = 1.0  # FR2 default facing pick (field_tiles.seam_weight); chosen by the seam measurement
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # the order of inst_r / inst_t0
 FILTERS = {name: k for k, name in enumerate(FT.FILTERS)}  # FieldTree.filt
@@ -87,6 +90,19 @@ class FieldTree:
     e_cell: wp.array(dtype=int)
     e_head: wp.array(dtype=int)
     e_pl: wp.array(dtype=wp.vec4)
+    # FR5 level of detail (viewport only): the coarser levels of each store as extra brick rows after every store's
+    # level 0 (no tiles, no edge records: shading reads level 0), each level with its own brick BVH and sorted keys
+    lod: int  # 1 = camera rays pick a level by their footprint (``Renderer(field_lod=True)``); 0 = level 0 only
+    lod_px: float  # footprint (world) per level cell at which a ray steps one level coarser
+    b_lvl: wp.array(dtype=int)  # per brick row: its level
+    inst_nlv: wp.array(dtype=int)  # per instance: levels uploaded (1 = level 0 only)
+    inst_scale: wp.array(dtype=float)  # per instance: world length of a local unit (cube root of |det|)
+    inst_org: wp.array(dtype=wp.vec3)  # per instance: its store's origin (local)
+    inst_lo: wp.array(dtype=wp.vec3)  # per instance: its store's local box (the footprint's entry distance)
+    inst_hi: wp.array(dtype=wp.vec3)
+    lv_bvh: wp.array(dtype=wp.uint64)  # per instance x MAX_LEVELS: the level's brick BVH (local) ...
+    lv_base: wp.array(dtype=int)  # ... its first row (also into lk_key / lk_row) ...
+    lv_nb: wp.array(dtype=int)  # ... and its brick count
 
 
 @wp.struct
@@ -96,6 +112,7 @@ class FieldHit:
     normal: wp.vec3  # unit world normal (outward, i.e. along the distance gradient)
     b: int  # the hit brick's row
     p: wp.vec3  # the hit in the brick's cells (local, [0, 8]^3)
+    lvl: int  # FR5: the level traced (b and p are always level 0's when a level-0 brick is there)
     nl: wp.vec3  # the local (store-space) normal, unit
     ng: wp.vec3  # FR3: unit world normal of the surface actually hit (the hit cell's trilinear gradient, or the
     # active plane of a sharp-edge cell): new rays leave on its side; ``normal`` is the shading normal
@@ -213,7 +230,7 @@ def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> wp.vec2:
             j = fld.b_nb[b * 6 + 2 * k + 1]
     else:
         ky = wp.int64(KEY_Y)
-        j = find_brick(fld, inst, fld.b_key[b] + (wp.int64(ox) * ky + wp.int64(oy)) * ky + wp.int64(oz))
+        j = find_brick_lv(fld, inst, fld.b_lvl[b], fld.b_key[b] + (wp.int64(ox) * ky + wp.int64(oy)) * ky + wp.int64(oz))
     if j >= 0:
         return sample_brick_ef(fld, j, p - wp.vec3(8.0 * float(ox), 8.0 * float(oy), 8.0 * float(oz)))
     # no brick there (a sparse store's diagonal gap; a U1 store keeps every brick within 1.8 cells, so a stencil
@@ -628,15 +645,83 @@ def walk_brick(fld: FieldTree, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: fl
 
 
 @wp.func
-def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
+def lod_level(fld: FieldTree, i: int, ol: wp.vec3, dl: wp.vec3, d: wp.vec3, tmin: float, lod: wp.vec4) -> int:
+    """FR5: the level instance ``i`` is traced at for a ray with footprint ``lod`` (see :func:`field_trace_lod`):
+    the ray's own instance and level for a ray leaving a coarse hit (so it never meets a finer copy of the surface
+    it left), else the level whose cell matches the footprint where the ray enters the store's box, dithered
+    between the two nearest levels by ``lod[2]``."""
+    nlv = fld.inst_nlv[i]
+    if fld.lod == 0 or nlv <= 1:
+        return 0
+    if lod[3] >= 0.0:
+        own = int(lod[3])
+        if own // 64 == i:
+            return wp.min(own % 64, nlv - 1)
+    if lod[0] <= 0.0 and lod[1] <= 0.0:
+        return 0
+    tn = tmin
+    lo = fld.inst_lo[i]
+    hi = fld.inst_hi[i]
+    for k in range(3):
+        if dl[k] != 0.0:
+            t0 = (lo[k] - ol[k]) / dl[k]
+            t1 = (hi[k] - ol[k]) / dl[k]
+            tn = wp.max(tn, wp.min(t0, t1))
+    w = lod[0] + lod[1] * wp.max(tn, 0.0) * wp.length(d)  # the footprint (world) where the ray reaches the store
+    wc = fld.inst_cell[i] * fld.inst_scale[i] * fld.lod_px
+    if w <= wc:
+        return 0
+    lvl = int(wp.floor(wp.log2(w / wc) + lod[2]))
+    return wp.clamp(lvl, 0, nlv - 1)
+
+
+@wp.func
+def level0_row(fld: FieldTree, i: int, pl: wp.vec3) -> int:
+    """FR5: the level-0 brick row holding local point ``pl``, else the nearest of its 26 neighbours (by the gap from
+    the point to the brick's box), -1 if none is there."""
+    c0 = fld.inst_cell[i]
+    g = (pl - fld.inst_org[i]) / (8.0 * c0)
+    cx = int(wp.floor(g[0]))
+    cy = int(wp.floor(g[1]))
+    cz = int(wp.floor(g[2]))
+    ky = wp.int64(KEY_Y)
+    off = wp.int64(KEY_OFF)
+    key = ((wp.int64(cx) + off) * ky + (wp.int64(cy) + off)) * ky + (wp.int64(cz) + off)
+    j = find_brick(fld, i, key)
+    if j >= 0:
+        return j
+    f = g - wp.vec3(float(cx), float(cy), float(cz))
+    best = float(1.0e30)
+    for ox in range(-1, 2):
+        for oy in range(-1, 2):
+            for oz in range(-1, 2):
+                if ox != 0 or oy != 0 or oz != 0:
+                    o = wp.vec3(float(ox), float(oy), float(oz))
+                    gap = float(0.0)
+                    for k in range(3):
+                        if o[k] > 0.0:
+                            gap += (1.0 - f[k]) * (1.0 - f[k])
+                        elif o[k] < 0.0:
+                            gap += f[k] * f[k]
+                    if gap < best:
+                        jn = find_brick(fld, i, key + (wp.int64(ox) * ky + wp.int64(oy)) * ky + wp.int64(oz))
+                        if jn >= 0:
+                            best = gap
+                            j = jn
+    return j
+
+
+@wp.func
+def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin: float, lod: wp.vec4) -> FieldHit:
     m = fld.inst_inv[i]
     ol = wp.transform_point(m, o)
     dl = wp.transform_vector(m, d)
-    c = fld.inst_cell[i]
-    base = fld.inst_base[i]
-    inv_c = 1.0 / c
+    lvl = lod_level(fld, i, ol, dl, d, tmin, lod)
+    cl = fld.inst_cell[i] * float(1 << lvl)
+    base = fld.lv_base[i * MAX_LEVELS + lvl]
+    inv_c = 1.0 / cl
     dc = dl * inv_c
-    q = wp.bvh_query_ray(fld.inst_bvh[i], ol, dl)
+    q = wp.bvh_query_ray(fld.lv_bvh[i * MAX_LEVELS + lvl], ol, dl)
     li = int(0)
     best_b = int(-1)
     best_p = wp.vec3(0.0)
@@ -693,6 +778,15 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
         fh.ng = _to_world(m, geo, d)
         fh.b = best_b
         fh.p = best_p
+        fh.lvl = lvl
+        if lvl > 0:  # FR5: shading, tiles and the light cache read level 0 where it is
+            ploc = fld.b_lo[best_b] + best_p * cl
+            b0 = level0_row(fld, i, ploc)
+            if b0 >= 0:
+                c0 = fld.inst_cell[i]
+                q0 = (ploc - fld.b_lo[b0]) / c0
+                fh.b = b0
+                fh.p = wp.vec3(wp.clamp(q0[0], 0.0, 8.0), wp.clamp(q0[1], 0.0, 8.0), wp.clamp(q0[2], 0.0, 8.0))
         lg = wp.length(g)
         if lg > 0.0:
             fh.nl = g / lg
@@ -715,11 +809,21 @@ def _to_world(m: wp.mat44, g: wp.vec3, d: wp.vec3) -> wp.vec3:
 
 @wp.func
 def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float) -> FieldHit:
-    """Nearest field crossing in (tmin, tmax) along o + t d (``inst`` = -1 if none)."""
+    """Nearest field crossing in (tmin, tmax) along o + t d (``inst`` = -1 if none), level 0 everywhere."""
+    return field_trace_lod(fld, o, d, tmin, tmax, NO_LOD)
+
+
+@wp.func
+def field_trace_lod(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float, lod: wp.vec4) -> FieldHit:
+    """:func:`field_trace` with FR5 levels of detail (only where ``fld.lod`` is 1). ``lod``: the ray's footprint
+    width at its origin (world), its growth per unit of distance (a camera ray's: the pixel's angle), a dither number
+    in [0, 1) and, for a ray leaving a field hit traced at a coarse level, instance * 64 + level (else -1): that
+    instance is traced at that level again. :data:`NO_LOD` = level 0."""
     fh = FieldHit()
     fh.t = tmax
     fh.inst = -1
     fh.b = -1
+    fh.lvl = 0
     if fld.n == 0:
         return fh
     done = int(-1)
@@ -728,7 +832,7 @@ def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float
         cb = boxes_after(fld.tlas, o, d, fh.t * TIE_SLACK, done)
         for k in range(cb.n):  # dynamic loop, as in trace
             if k < 8:
-                fh = _instance(fh, fld, cb.c[k], o, d, tmin)
+                fh = _instance(fh, fld, cb.c[k], o, d, tmin, lod)
         more = 0
         if cb.n == 8:
             more = 1
@@ -791,6 +895,25 @@ def find_brick(fld: FieldTree, inst: int, key: wp.int64) -> int:
 
 
 @wp.func
+def find_brick_lv(fld: FieldTree, inst: int, lvl: int, key: wp.int64) -> int:
+    """FR5: :func:`find_brick` in level ``lvl`` of the instance's store (level 0 = find_brick)."""
+    if lvl == 0:
+        return find_brick(fld, inst, key)
+    lo = fld.lv_base[inst * MAX_LEVELS + lvl]
+    hi = lo + fld.lv_nb[inst * MAX_LEVELS + lvl] - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        k = fld.lk_key[mid]
+        if k == key:
+            return fld.lk_row[mid]
+        if k < key:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+
+@wp.func
 def _uv(f: int, local: wp.vec3) -> wp.vec2:
     a = f // 2
     if a == 0:
@@ -815,7 +938,7 @@ def tile_at(fld: FieldTree, inst: int, b: int, local: wp.vec3, f: int) -> _TileA
     r.t = tile_of(fld, b, f)
     r.b = b
     r.uv = _uv(f, local)
-    if r.t >= 0:
+    if r.t >= 0 or fld.b_lvl[b] != 0:  # FR5: a coarse row (no level-0 brick near its hit) has no tiles
         return r
     best = float(1.0e30)
     key = fld.b_key[b]
@@ -1263,8 +1386,13 @@ class FieldUpload:
     """The scene's field instances on one device (keeps the BVHs and arrays alive)."""
 
     def __init__(self, instances, device, smooth: bool = True, seam: float = SEAM, ao: bool = False,
-                 spectral: bool = False, filt: str = FILTER):
+                 spectral: bool = False, filt: str = FILTER, lod: bool = False, lod_px: float = LOD_PX):
+        """``lod`` (FR5): also upload each store's coarser levels (up to MAX_LEVELS in all) so the viewport's camera
+        rays can trace the level whose cell matches their footprint; level 0 stays where it was (rows, tiles, edges,
+        cache layout), the coarse rows come after every store's level 0."""
         dev = device
+        if lod_px <= 0.0:
+            raise ValueError("lod_px must be positive")
         if filt not in FILTERS:
             raise ValueError(f"tile filter {filt!r}: one of {', '.join(FILTERS)}")
         self.tree = FieldTree()
@@ -1272,7 +1400,10 @@ class FieldUpload:
         self.tree.smooth = 1 if smooth else 0
         self.tree.seam = float(seam)
         self.tree.ao = 1 if ao else 0
+        self.tree.lod = 1 if lod else 0
+        self.tree.lod_px = float(lod_px)
         self._keep = []
+        levels: dict[int, list] = {}  # id(BrickSet) -> per level (first row, BVH, bricks)
         stores: dict[int, tuple[int, object, int]] = {}  # id(BrickSet) -> (first row, bvh, store index)
         lo_all, apr_all, nb_all = [], [], []
         mask_all, tfirst_all, key_all, lk_all, lkr_all = [], [], [], [], []
@@ -1299,6 +1430,7 @@ class FieldUpload:
             bvh = wp.Bvh(blo_w, bhi_w)
             self._keep += [blo_w, bhi_w, bvh]
             stores[id(bs)] = (rows, bvh, c, blo.min(axis=0), (blo + F.BRICK * c).max(axis=0))
+            levels[id(bs)] = [(rows, bvh, len(lv))]
             lo_all.append(lo32)
             nbr = np.full((len(lv), 6), -1, np.int64)
             for k in range(3):
@@ -1339,8 +1471,50 @@ class FieldUpload:
             store_r[id(bs)] = tuple(rs)
             store_t0[id(bs)] = tuple(t0s)
             rows += len(lv)
+        self.n_bricks = rows  # level-0 rows (the cache, tiles and edges index these)
+        lvl_all = [np.zeros(rows, np.int32)]
+        if lod:  # FR5: the coarser levels' rows, after every level 0
+            done: set[int] = set()
+            for inst in instances:
+                bs = inst.bricks
+                if id(bs) in done:
+                    continue
+                done.add(id(bs))
+                for lvl in range(1, min(len(bs.levels), MAX_LEVELS)):
+                    lv = bs.levels[lvl]
+                    if not len(lv):
+                        break
+                    c = bs.cell_at(lvl)
+                    blo = bs.origin + lv.coord * (F.BRICK * c)
+                    a = bs.apron(lvl)
+                    flat = np.ascontiguousarray(a.transpose(0, 3, 2, 1)).reshape(len(lv), -1) / c
+                    lo32 = blo.astype(np.float32)
+                    blo_w = wp.array(lo32, dtype=wp.vec3, device=dev)
+                    bhi_w = wp.array((blo + F.BRICK * c).astype(np.float32), dtype=wp.vec3, device=dev)
+                    bvh = wp.Bvh(blo_w, bhi_w)
+                    self._keep += [blo_w, bhi_w, bvh]
+                    levels[id(bs)].append((rows, bvh, len(lv)))
+                    lo_all.append(lo32)
+                    nbr = np.full((len(lv), 6), -1, np.int64)
+                    for k in range(3):
+                        e = np.zeros(3, np.int64)
+                        e[k] = 1
+                        nbr[:, 2 * k] = lv.find(lv.coord + e)
+                        nbr[:, 2 * k + 1] = lv.find(lv.coord - e)
+                    nb_all.append(np.where(nbr >= 0, nbr + rows, -1).astype(np.int32))
+                    apr_all.append(flat.astype(np.float16))
+                    key = pack_keys(lv.coord)
+                    order = np.argsort(key, kind="stable")
+                    key_all.append(key)
+                    lk_all.append(key[order])
+                    lkr_all.append((order + rows).astype(np.int32))
+                    be_all.append(np.zeros((len(lv), 2), np.int32))  # no edge records: shading is level 0's
+                    mask_all.append(np.zeros(len(lv), np.int32))  # no tiles either
+                    tfirst_all.append(np.zeros(len(lv), np.int32))
+                    lvl_all.append(np.full(len(lv), lvl, np.int32))
+                    rows += len(lv)
+        self.n_rows = rows  # every row, coarse levels included
         n = len(instances)
-        self.n_bricks = rows
         if n == 0:
             far = wp.array(np.full((1, 3), 1e30, np.float32), dtype=wp.vec3, device=dev)
             self._keep.append(far)
@@ -1359,6 +1533,7 @@ class FieldUpload:
             t.b_nb = wp.full(6, -1, dtype=int, device=dev)
             self.edge_bytes = self._edges(dev, [np.zeros((1, 2), np.int32)], [], [], [])
             self._empty_tiles(dev, 1)
+            self._lod_arrays(dev, [], [], np.zeros(1, np.int32))
             self.nbytes = 0
             self.tile_bytes = 0
             return
@@ -1408,7 +1583,40 @@ class FieldUpload:
         t.lk_row = wp.array(np.concatenate(lkr_all), dtype=int, device=dev)
         self.tile_bytes = self._upload_texels(dev, tex, spectral)
         self.edge_bytes = self._edges(dev, be_all, ec_all, eh_all, ep_all)
+        self._lod_arrays(dev, instances, [levels[id(inst.bricks)] for inst in instances], np.concatenate(lvl_all))
         self.nbytes = int(apr.nbytes + rows * (12 + 24 + 16) + self.tile_bytes + self.edge_bytes)
+
+    def _lod_arrays(self, dev, instances, per_inst: list, lvl: np.ndarray) -> None:
+        """FR5: per-row levels and per-instance level tables (BVH, first row, count), scale, origin and box."""
+        t = self.tree
+        n = max(len(instances), 1)
+        bvh = np.zeros((n, MAX_LEVELS), np.uint64)
+        base = np.zeros((n, MAX_LEVELS), np.int32)
+        cnt = np.zeros((n, MAX_LEVELS), np.int32)
+        nlv = np.ones(n, np.int32)
+        scale = np.ones(n, np.float32)
+        org = np.zeros((n, 3), np.float32)
+        lo = np.zeros((n, 3), np.float32)
+        hi = np.zeros((n, 3), np.float32)
+        for i, (inst, lvls) in enumerate(zip(instances, per_inst)):
+            for k, (r0, b, m) in enumerate(lvls):
+                bvh[i, k], base[i, k], cnt[i, k] = b.id, r0, m
+            nlv[i] = len(lvls)
+            scale[i] = abs(np.linalg.det(np.asarray(inst.matrix, np.float64)[:3, :3])) ** (1.0 / 3.0)
+            org[i] = inst.bricks.origin
+            lo[i], hi[i] = self._boxes[i]
+        if not instances:
+            bvh[0, 0] = t.inst_bvh.numpy()[0]
+        t.b_lvl = wp.array(lvl.astype(np.int32), dtype=int, device=dev)
+        t.inst_nlv = wp.array(nlv, dtype=int, device=dev)
+        t.inst_scale = wp.array(scale, dtype=float, device=dev)
+        t.inst_org = wp.array(org, dtype=wp.vec3, device=dev)
+        t.inst_lo = wp.array(lo, dtype=wp.vec3, device=dev)
+        t.inst_hi = wp.array(hi, dtype=wp.vec3, device=dev)
+        t.lv_bvh = wp.array(bvh.ravel(), dtype=wp.uint64, device=dev)
+        t.lv_base = wp.array(base.ravel(), dtype=int, device=dev)
+        t.lv_nb = wp.array(cnt.ravel(), dtype=int, device=dev)
+        self.n_levels = [int(v) for v in nlv[:len(instances)]]
 
     def set_matrix(self, i: int, matrix) -> None:
         """FR4: move instance ``i`` to a new 3x4 (or 4x4) local-to-world ``matrix``: its world-to-local transform and
@@ -1431,6 +1639,9 @@ class FieldUpload:
         self._tlo.assign(lo.astype(np.float32))
         self._thi.assign(hi.astype(np.float32))
         self._tlas.refit()
+        sc = t.inst_scale.numpy().copy()
+        sc[i] = abs(np.linalg.det(m[:3, :3])) ** (1.0 / 3.0)
+        t.inst_scale.assign(sc)
 
     def _edges(self, dev, be, ec, eh, ep) -> int:
         """FR3 sharp-edge records on the device; returns their bytes (8 a brick + 56 a record)."""
@@ -1536,17 +1747,36 @@ def uplift_texels(rgb8: np.ndarray, chunk: int = 8192) -> np.ndarray:
 # -- a kernel to test the primitive on its own -------------------------------------------------------------
 @wp.kernel
 def _field_rays_kernel(fld: FieldTree, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), tmin: float,
-                       tmax: float, t_out: wp.array(dtype=float), inst_out: wp.array(dtype=int),
-                       n_out: wp.array(dtype=wp.vec3)):
+                       tmax: float, lod: wp.vec4, t_out: wp.array(dtype=float), inst_out: wp.array(dtype=int),
+                       n_out: wp.array(dtype=wp.vec3), lvl_out: wp.array(dtype=int)):
     i = wp.tid()
-    fh = field_trace(fld, o[i], d[i], tmin, tmax)
+    lo = lod
+    if lod[2] < 0.0:  # a dither number per ray (a hash of its index)
+        lo = wp.vec4(lod[0], lod[1], wp.randf(wp.rand_init(17, i)), lod[3])
+    fh = field_trace_lod(fld, o[i], d[i], tmin, tmax, lo)
     t_out[i] = fh.t
     inst_out[i] = fh.inst
     n_out[i] = fh.normal
+    lvl_out[i] = fh.lvl
 
 
-def trace_rays(up: FieldUpload, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30, device=None):
-    """Field hits of a batch of rays on the device (for tests and benches): ``(t (inf = miss), instance, normal)``."""
+def _lod4(lod) -> wp.vec4:
+    """``lod``: None (level 0), (footprint at the origin, growth per unit distance) with a dither number per ray, or
+    all four of :func:`field_trace_lod`'s numbers (a dither below 0 = one per ray)."""
+    if lod is None:
+        return wp.vec4(0.0, 0.0, 0.0, -1.0)
+    v = [float(x) for x in lod]
+    if len(v) == 2:
+        v += [-1.0, -1.0]
+    if len(v) != 4:
+        raise ValueError("lod: (width, spread) or (width, spread, dither, self)")
+    return wp.vec4(*v)
+
+
+def trace_rays(up: FieldUpload, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30, device=None, lod=None,
+               levels: bool = False):
+    """Field hits of a batch of rays on the device (for tests and benches): ``(t (inf = miss), instance, normal)``,
+    plus the level each ray traced with ``levels`` (FR5; ``lod`` as :func:`_lod4`, used where the upload has levels)."""
     dev = wp.get_device(device)
     o = wp.array(np.asarray(origins, np.float32).reshape(-1, 3), dtype=wp.vec3, device=dev)
     d = wp.array(np.asarray(dirs, np.float32).reshape(-1, 3), dtype=wp.vec3, device=dev)
@@ -1554,20 +1784,27 @@ def trace_rays(up: FieldUpload, origins, dirs, tmin: float = 0.0, tmax: float = 
     t = wp.zeros(n, dtype=float, device=dev)
     k = wp.zeros(n, dtype=int, device=dev)
     nn = wp.zeros(n, dtype=wp.vec3, device=dev)
-    wp.launch(_field_rays_kernel, dim=n, inputs=[up.tree, o, d, float(tmin), float(tmax), t, k, nn], device=dev)
+    lv = wp.zeros(n, dtype=int, device=dev)
+    wp.launch(_field_rays_kernel, dim=n, inputs=[up.tree, o, d, float(tmin), float(tmax), _lod4(lod), t, k, nn, lv],
+              device=dev)
     tt = t.numpy().astype(np.float64)
     kk = k.numpy()
     tt[kk < 0] = np.inf
+    if levels:
+        return tt, kk, nn.numpy().astype(np.float64), lv.numpy()
     return tt, kk, nn.numpy().astype(np.float64)
 
 
 @wp.kernel
 def _field_shade_kernel(fld: FieldTree, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), tmax: float,
-                        t_out: wp.array(dtype=float), col_out: wp.array(dtype=wp.vec3),
+                        lod: wp.vec4, t_out: wp.array(dtype=float), col_out: wp.array(dtype=wp.vec3),
                         rm_out: wp.array(dtype=wp.vec3), n_out: wp.array(dtype=wp.vec3),
                         ok_out: wp.array(dtype=int)):
     i = wp.tid()
-    fh = field_trace(fld, o[i], d[i], 0.0, tmax)
+    lo = lod
+    if lod[2] < 0.0:
+        lo = wp.vec4(lod[0], lod[1], wp.randf(wp.rand_init(17, i)), lod[3])
+    fh = field_trace_lod(fld, o[i], d[i], 0.0, tmax, lo)
     t_out[i] = fh.t
     ok_out[i] = -1
     if fh.inst >= 0:
@@ -1579,7 +1816,7 @@ def _field_shade_kernel(fld: FieldTree, o: wp.array(dtype=wp.vec3), d: wp.array(
         n_out[i] = fs.n
 
 
-def shade_rays(up: FieldUpload, origins, dirs, tmax: float = 1.0e30, device=None) -> dict:
+def shade_rays(up: FieldUpload, origins, dirs, tmax: float = 1.0e30, device=None, lod=None) -> dict:
     """Field hits of a batch of rays with their tile reads (for tests and benches): t (inf = miss), linear colour
     (-1 where the material's would be used), (roughness, metallic, occlusion), shading normal, ok."""
     dev = wp.get_device(device)
@@ -1588,7 +1825,7 @@ def shade_rays(up: FieldUpload, origins, dirs, tmax: float = 1.0e30, device=None
     n = o.shape[0]
     out = [wp.zeros(n, dtype=float, device=dev)] + [wp.zeros(n, dtype=wp.vec3, device=dev) for _ in range(3)] + \
         [wp.zeros(n, dtype=int, device=dev)]
-    wp.launch(_field_shade_kernel, dim=n, inputs=[up.tree, o, d, float(tmax)] + out, device=dev)
+    wp.launch(_field_shade_kernel, dim=n, inputs=[up.tree, o, d, float(tmax), _lod4(lod)] + out, device=dev)
     t, col, rm, nn, ok = (a.numpy() for a in out)
     t = t.astype(np.float64)
     t[ok < 0] = np.inf

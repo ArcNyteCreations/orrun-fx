@@ -493,7 +493,7 @@ class FieldCache:
         t = upload.tree
         dev = device
         self.n_inst = int(t.n)
-        n_rows = int(upload.n_bricks)
+        n_rows = int(getattr(upload, "n_rows", upload.n_bricks))  # FR5: coarse rows too (they have no entries)
         inst_base = t.inst_base.numpy() if self.n_inst else np.zeros(0, np.int32)
         inst_nb = t.inst_nb.numpy() if self.n_inst else np.zeros(0, np.int32)
         stores: dict[int, int] = {}  # first row -> store index

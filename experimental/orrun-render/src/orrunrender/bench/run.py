@@ -311,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skin-mitsuba-spp", type=int, default=65536)
     ap.add_argument("--realtime", action="store_true", help="run the N0 real-time harness (1080p)")
     ap.add_argument("--rt-res", default="1920x1080")
+    ap.add_argument("--rt-scenes", nargs="*", default=["skin", "hybrid", "cornell", "lamps", "field_hall"],
+                    choices=["skin", "hybrid", "cornell", "lamps", "field_hall"],
+                    help="real-time scenes (field_hall: FR5, the viewport from bricks, with and without levels)")
     ap.add_argument("--rt-frames", type=int, default=60)
     ap.add_argument("--rt-converged-spp", type=int, default=1024)
     ap.add_argument("--out", default="bench-out")
@@ -344,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
 
         w, h = (int(v) for v in a.rt_res.lower().split("x"))
         reps, sweep = [], []
-        for name in ("skin", "hybrid", "cornell", "lamps"):
+        for name in [n for n in a.rt_scenes if n != "field_hall"]:
             refs: dict = {}
             for cache in (False, True):  # N3: the same scene with the glued radiance cache
                 reps.append(RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames,
@@ -361,6 +364,15 @@ def main(argv: list[str] | None = None) -> int:
                                  renderer_kw=rkw)
                 (reps if not label else sweep).append(rep)
                 print(rep.as_dict(), flush=True)
+        # FR5: the viewport straight from bricks (field_hall: a hero brick prop, 40 instances to 25 m, a mesh figure),
+        # with the levels of detail (the viewport's setting) and without them (level 0 everywhere), same references
+        refs = {}
+        for label, rkw in ((" +lod", {"field_lod": True}), (" level 0", {})) if "field_hall" in a.rt_scenes else ():
+            rep = RT.measure(S.SCENES["field_hall"](), "field_hall", w, h, frames=a.rt_frames,
+                             converged_spp=a.rt_converged_spp, device=a.device, cache=True, refs=refs, denoise=True,
+                             label=label, still_frames=0, scored_frames=3, floor=False, renderer_kw=rkw)
+            reps.append(rep)
+            print(rep.as_dict(), flush=True)
         report["realtime"] = [r.as_dict() for r in reps]
         report["realtime_sweep"] = [r.as_dict() for r in sweep]
         report["realtime_md"] = RT.report_md(reps)

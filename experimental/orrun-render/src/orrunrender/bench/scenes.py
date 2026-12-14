@@ -470,3 +470,64 @@ def town(width: int = 160, height: int = 96, lamps: int = 400, seed: int = 3, ma
 
 
 SCENES["town"] = town
+
+
+_FIELD_PROPS: dict = {}
+
+
+def field_prop(cell: float = 0.004):
+    """FR5: a hero prop as unified-field bricks (cached per cell): a rounded box with a ball sunk into its top and a
+    hole through it, 0.6 m wide; flat faces, rounded edges, a sharp rim where the hole cuts the box."""
+    if cell in _FIELD_PROPS:
+        return _FIELD_PROPS[cell]
+    from ..field import from_sdf  # noqa: PLC0415
+
+    def sdf(p):
+        q = np.abs(p - (0.0, 0.0, 0.2)) - (0.26, 0.18, 0.16)
+        rbox = np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(axis=1), 0.0) - 0.04
+        ball = np.linalg.norm(p - (0.08, 0.0, 0.42), axis=1) - 0.13
+        hole = np.linalg.norm(p[:, [0, 2]] - (-0.12, 0.2), axis=1) - 0.07  # along y
+        return np.maximum(np.minimum(rbox, ball), -hole)
+
+    bs = from_sdf(sdf, (-0.31, -0.23, -0.01), (0.31, 0.23, 0.56), cell)
+    _FIELD_PROPS[cell] = bs
+    return bs
+
+
+def field_hall(width: int = 192, height: int = 108, max_bounces: int = 6, props: int = 40, cell: float = 0.004,
+               seed: int = 5) -> Scene:
+    """FR5 viewport scene: a hall of brick-store props seen at 1080p, the way the Stage shows a set. One hero prop
+    near the camera (its 4 mm cells about a pixel), ``props`` instances of the same store receding to 25 m (their
+    cells far below a pixel: the levels of detail's case), a mesh figure (a character stand-in: body, head) and mesh
+    walls and floor, lit by a sun, a window-sized area lamp and the sky."""
+    rng = np.random.default_rng(seed)
+    s = Scene(camera=Camera(position=(0.4, -2.2, 1.1), target=(0.0, 3.0, 0.45), fov_deg=55, width=width,
+                            height=height), environment=(0.18, 0.21, 0.26), max_bounces=max_bounces)
+    floor = s.add_material((0.42, 0.40, 0.37), name="floor")
+    wall = s.add_material((0.62, 0.6, 0.56), name="wall")
+    clay = s.add_material((0.7, 0.45, 0.3), bsdf=Principled(roughness=0.45), name="clay")
+    steel = s.add_material((0.8, 0.8, 0.82), bsdf=Principled(metallic=1.0, roughness=0.25), name="steel")
+    skin = s.add_material((0.75, 0.55, 0.45), name="figure")
+    s.add_mesh("floor", *quad((-6, -4, 0), (12, 0, 0), (0, 34, 0)), floor)
+    s.add_mesh("left", *quad((-6, -4, 0), (0, 34, 0), (0, 0, 5)), wall)
+    s.add_mesh("right", *quad((6, -4, 0), (0, 0, 5), (0, 34, 0)), wall)
+    bs = field_prop(cell)
+    s.add_field("hero", bs, clay, np.array([[0.94, -0.34, 0, 0.0], [0.34, 0.94, 0, 0.3], [0, 0, 1, 0.0]]))
+    for i in range(props):
+        y = 1.5 + 23.5 * (i + rng.random()) / props
+        x = rng.uniform(-5.0, 5.0)
+        a = rng.uniform(0, 2 * math.pi)
+        k = rng.uniform(0.8, 2.5)
+        c, sn = math.cos(a) * k, math.sin(a) * k
+        s.add_field(f"prop{i}", bs, steel if i % 3 == 0 else clay,
+                    np.array([[c, -sn, 0, x], [sn, c, 0, y], [0, 0, k, 0.0]]))
+    s.add_mesh("body", *uv_sphere((-0.9, 0.8, 0.75), 0.3, 24, 48), skin)  # a mesh figure in the same frame
+    s.add_mesh("head", *uv_sphere((-0.9, 0.8, 1.27), 0.14, 24, 48), skin)
+    s.add_lamp("sun", power=3.0, color=(1.0, 0.93, 0.82), rotation=quat_shining((0.4, 0.5, -0.75)),
+               angle=math.radians(2.0), name="sun")
+    s.add_lamp("area", power=300.0, color=(0.85, 0.9, 1.0), position=(-3.0, 0.0, 4.5), size=(1.5, 1.0),
+               rotation=quat_shining((0.3, 0.1, -1.0)), name="window")
+    return s
+
+
+SCENES["field_hall"] = field_hall

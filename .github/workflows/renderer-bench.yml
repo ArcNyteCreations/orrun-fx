@@ -22,6 +22,9 @@ on:
       seconds:
         description: Equal-time budget per renderer, in seconds (keep well under the reference time)
         default: "1"
+      extra:
+        description: Extra bench arguments (e.g. --no-cycles --no-spectral --rt-scenes field_hall)
+        default: ""
       force_cloud:
         description: Skip the local GPU and use RunPod
         type: boolean
@@ -122,6 +125,7 @@ jobs:
       RES: ${{ inputs.res || '256' }}
       REF_SPP: ${{ inputs.ref_spp || '16384' }}
       SECONDS_EACH: ${{ inputs.seconds || '1' }}
+      EXTRA: ${{ inputs.extra || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: nvidia-smi
@@ -143,7 +147,7 @@ jobs:
       - name: Benchmark against Cycles (OptiX)
         run: |
           "$VPY" -m orrunrender.bench.run --res "$RES" --ref-spp "$REF_SPP" --seconds "$SECONDS_EACH" \
-            --device cuda:0 --cycles-device GPU --realtime --out bench-out
+            --device cuda:0 --cycles-device GPU --realtime --out bench-out $EXTRA
           cat bench-out/report.md >> "$GITHUB_STEP_SUMMARY"
           echo "BENCH_JSON $(tr -d '\n' < bench-out/report.json)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
