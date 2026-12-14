@@ -70,6 +70,8 @@ TOKENS = {
     "vp.grid": "#474747",  # .grid (#545454 at 50 % over the background)
     "vp.grid.major": "#545454",  # .grid_major
     "vp.outline": "#0a0a0a",  # Solid outline around objects (Blender's shading.object_outline_color)
+    # view modes (view_modes.py): Wire's edges and points, Heatmap's grey for objects without the quantity
+    "vp.wire": "#c2c2c2", "vp.heat.nodata": "#5c6066",
     # ink drawn straight on the stage, no glass under it: the tank's edges (front, back), words under Shader
     # Check's spheres and the groom brush. Each preset derives them from its text roles (STAGE_INK); the Light
     # appearance swaps them for dark ink, while the glass keeps its light text (Gamma phase 5)
@@ -262,18 +264,19 @@ THEME = {"name": "classic", "appearance": "dark"}
 # bright shot, so text on glass keeps its contrast). "system" follows the computer's dark/light setting.
 APPEARANCES = ("dark", "light", "system")
 STAGE_INK = {"vp.tank": "text.dim", "vp.tank.back": "text.faint", "vp.label": "text.dim", "vp.cursor": "text",
-             "vp.poly": "pipe.poly", "vp.splat": "pipe.splat"}
+             "vp.poly": "pipe.poly", "vp.splat": "pipe.splat", "vp.wire": "text.dim"}
 LIGHT_STAGE = {
     "vp.top": "#dde3e8", "vp.bottom": "#c3cbd2",  # a pale, cool studio (bible v3 bright-scene mockup)
     "vp.grid": "#b1bac2", "vp.grid.major": "#97a2ac",
     "vp.tank": "#3c4750", "vp.tank.back": "#5b6670", "vp.label": "#26313a", "vp.cursor": "#10161c",
     "vp.poly": "#085846", "vp.splat": "#8c1f5b",
+    "vp.wire": "#2a323a", "vp.heat.nodata": "#8a9096",
     "geo.points": "#1b6fa8", "geo.template": "#7a4fc4",  # node overlays: the pale defaults vanish on a light stage
 }
 # ink on the stage, checked on both ends of its gradient in both appearances (tests/app/test_gamma_appearance.py);
 # they are part of CONTRAST_PAIRS, so the custom-colours page warns about them too
 STAGE_PAIRS = [(fg, bg, need) for fg, need in (("vp.label", 4.5), ("vp.tank", 3.0), ("vp.cursor", 3.0),
-                                               ("vp.poly", 4.5), ("vp.splat", 4.5))
+                                               ("vp.wire", 3.0), ("vp.poly", 4.5), ("vp.splat", 4.5))
                for bg in ("vp.top", "vp.bottom")]
 
 

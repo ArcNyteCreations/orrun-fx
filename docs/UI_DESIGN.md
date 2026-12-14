@@ -57,14 +57,22 @@ Phases (one PR each, with screenshots, a heuristic review and the contrast tests
 
 ### Viewport shading
 
-Three modes in the viewport header, in the Z menu at the mouse, and in the palette; the choice is kept between
-sessions.
+Seven modes in the viewport header (Stage: the right leg), in the Z menu at the mouse, and in the palette; the
+choice is kept between sessions. A mode is offered only once it draws in both the GPU and the software viewport,
+with a golden image for each (`tests/golden`), a UI monkey-test action and an icon for the folded 1366 leg. View
+mode colours never use the chrome's signal cyan or latch amber (`view_modes.away_from_signals` keeps every colour
+at least 0.1 apart from both in OKLab; `tests/app/test_view_modes.py` checks both appearances).
 
 | Mode | For | How |
 | --- | --- | --- |
 | **Lit** (default) | judging a shot | `app/gl_film.py`: HDR float targets, AgX view transform (Troy Sobotka's, fitted by Benjamin Wrensch) with FXAA, vignette and dither; a 2048² directional shadow map with rotated Poisson PCF; a sky gradient with a softbox that the floor melts into; screen-space fluid (van der Laan, Green and Sainz, I3D 2009): sphere depths, three bilateral passes, normals, refraction with Beer-Lambert absorption, Fresnel sky reflection, key-light specular; glass walls with Fresnel |
 | **Solid** | working fast | the forward renderer: a fixed studio light, fluid as particles in one colour |
 | **Debug** | checking the solver | fluid particles coloured by speed, as before |
+| **Wire** | dense scenes, topology | `app/view_modes.py`: edges only over the empty studio: mesh edges as lines, particles and splats as points, colliders as their twelve edges |
+| **X-ray** | seeing inside | surfaces at 35% with nothing writing depth, so inner parts, colliders and emitters show; hidden edges drawn faint first; the selection stays on top |
+| **Heatmap** | reading a quantity | speed, heat or smoke (Z menu > Heatmap Options, or click the scale) on viridis, perceptual and colour-blind safe; objects without the quantity are a flat grey; while on, the bottom arm shows the quantity, min, ramp and max (max = 99th percentile, so one runaway particle doesn't flatten the ramp). Pressure, stress and cook time join once the solvers send them |
+| **Color** | telling touching objects apart | flat, unlit colour per object (shades of its solver's colour) or per solver (Z menu > Color Options), from the solver.* tokens |
+| **Rendered** | the final look, live | Orrun Render's real-time path tracing (TRACKS.md, gate R8). Only the hook exists: `view_modes.register_renderer` hands the view to the renderer, and the button shows only once a renderer has registered. The app never imports the renderer |
 
 Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Lights, sky,
 floor, exposure and material roughness come from the shared look (`orrunfx.look`, see [LOOK.md](LOOK.md)), the same
@@ -92,7 +100,7 @@ The view is frameless: the shot runs edge to edge and two pieces of dark glass s
 (`stage/window.py`, `GlassL` in `stage/components.py`). The **main L** sits top left: its arm is the toolbar
 (menus, scene and saved state, Add, Undo, Redo, Search, the drawer toggles) and its leg the verbs, written
 sideways bottom to top. Its **mirror** sits bottom right: the arm shows the view (camera, the selection, cook
-state, cache, a mini scrub ruler, frame, Play) and the leg the view modes (Solid, Lit, Debug), also sideways.
+state, cache, a mini scrub ruler, frame, Play) and the leg the view modes (Wire, Solid, X-ray, Heatmap, Color, Debug, Lit), also sideways.
 The bottom arm starts a fifth of the way in, so the two Ls never close into a frame. The tool shelf is
 horizontal, in the view under the toolbar arm. Below 1400 px wide both legs and the tool shelf fold to icons;
 every icon keeps its word as its tooltip and accessible name and shows it on keyboard focus; on very narrow

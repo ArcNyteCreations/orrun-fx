@@ -30,7 +30,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 
 from ..theme import TOKENS
 from ..icons import icon
-from .components import GlassFrame, GlassL, MiniRuler, SideLabel, StageButton, state_mark, ui_font
+from .components import GlassFrame, GlassL, HeatScale, MiniRuler, SideLabel, StageButton, state_mark, ui_font
 from .glass import Backdrop
 from .selection import centre_third
 
@@ -402,6 +402,12 @@ class StageChrome(QObject):
         self.cache_label.setObjectName("stageCache")
         self.cache_label.setFont(ui_font("size.xs", mono=True))
         bl.addWidget(self.cache_label)
+        # Heatmap's scale: only while that view mode is on; a click picks the quantity (on_heat)
+        self.on_heat = None
+        self.heat_scale = HeatScale()
+        self.heat_scale.clicked.connect(lambda: self.on_heat is not None and self.on_heat())
+        self.heat_scale.setVisible(False)
+        bl.addWidget(self.heat_scale)
         self.ruler = MiniRuler()
         self.ruler.scrubbed.connect(self._scrub)
         bl.addWidget(self.ruler, 1)
@@ -503,6 +509,15 @@ class StageChrome(QObject):
     def set_view_mode(self, key: str | None) -> None:
         for k, b in self.view_buttons.items():
             b.setChecked(k == key)
+
+    def set_heat_scale(self, word: str, unit: str, rng, shown: bool) -> None:
+        """Heatmap's scale in the bottom arm: the quantity and its (min, max) for this frame (None: no data)."""
+        self.heat_scale.set_scale(word, unit, rng)
+        if self.heat_scale.isVisible() != shown:
+            self.heat_scale.setVisible(shown)
+            # the scale must not crush the ruler: keep it scrubbable, so narrow windows shed CAM and the cache first
+            self.ruler.setMinimumWidth(140 if shown else 48)
+        self._replace()
 
     def set_camera(self, text: str) -> None:
         """The view's camera, as the bottom arm shows it (e.g. "persp 33mm")."""
@@ -871,7 +886,7 @@ class StageChrome(QObject):
         arm = [self.menu_btn, self.add_btn, self.undo_btn, self.redo_btn, self.search_btn,
                *self.drawer_buttons.values()]
         leg = [*self.verb_buttons.values(), self.more_btn]
-        bottom = [self.chip, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
+        bottom = [self.chip, self.heat_scale, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
         modes = list(self.view_buttons.values())
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]
 

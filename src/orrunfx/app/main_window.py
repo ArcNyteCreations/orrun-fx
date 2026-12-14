@@ -154,10 +154,26 @@ VIEWS = (("persp", "view_perspective", "Perspective"), ("front", "axis_front", "
 DISPLAY = (("grid", "grid", "Grid"), ("tank", "shading_bbox", "Tank"), ("particles", "particles", "Particles"),
            ("bodies", "mesh_cube", "Bodies"))  # fmt: skip
 # Viewport shading, as Blender's header shows it (Z opens the same choice as a menu at the mouse)
-SHADINGS = (("solid", "shading_solid", "Solid", "Fast studio light: for working on the scene"),
+# (each mode works in both the GPU and the software viewport; view_modes.py draws Wire, X-ray, Heatmap and Color)
+SHADINGS = (("wire", "shading_wire", "Wire", "Edges only: mesh edges, particles as points, colliders as outlines"),
+            ("solid", "shading_solid", "Solid", "Fast studio light: for working on the scene"),
+            ("xray", "xray", "X-ray", "See-through surfaces: inner parts, colliders and emitters show"),
+            ("heatmap", "mod_vertex_weight", "Heatmap",
+             "Colour by one quantity (speed, heat, smoke) on a colour-blind-safe scale"),
+            ("color", "color", "Color", "Flat colour per object or per solver: touching objects tell apart"),
+            ("debug", "particles", "Debug", "Solver view: fluid as particles coloured by speed"),
             ("lit", "shading_rendered", "Lit",
-             "Film look: soft shadows, liquid surfaces, glass and AgX colour, as a shot would be lit"),
-            ("debug", "shading_wire", "Debug", "Solver view: fluid as particles coloured by speed"))  # fmt: skip
+             "Film look: soft shadows, liquid surfaces, glass and AgX colour, as a shot would be lit"))  # fmt: skip
+# Orrun Render's real-time path tracing: shown only once the renderer registers (view_modes.register_renderer,
+# docs/handoff/TRACKS.md gate R8)
+RENDERED = ("rendered", "render_still", "Rendered", "Orrun Render: real-time path tracing of the shot")
+
+
+def shadings() -> tuple:
+    """The view modes on offer now: SHADINGS, plus Rendered once Orrun Render is in the app."""
+    from . import view_modes as VM
+
+    return SHADINGS + ((RENDERED,) if VM.renderer() is not None else ())
 def _plug_help() -> dict[str, str]:
     from ..fields.gestures import PLUGS
 
@@ -600,7 +616,7 @@ class MainWindow(QMainWindow):
         self.act_components = A("Components…", self.show_components, None, "file_refresh",
                                 tip="Download and check the outside tools and models orrun-fx uses")
         self.act_shading = A("Viewport Shading…", lambda: self.shading_menu().popup(QCursor.pos()), "Z",
-                             "shading_rendered", tip="Solid, Lit or Debug")
+                             "shading_rendered", tip="Wire, Solid, X-ray, Heatmap, Color, Debug or Lit")
         A("Select Tool", lambda: self.set_tool("select"), "W")
         A("Next Area", lambda: self.cycle_area(), "F6")  # the shot, then each open drawer (judges r12)
         A("Previous Area", lambda: self.cycle_area(back=True), "Shift+F6")
@@ -726,13 +742,14 @@ class MainWindow(QMainWindow):
         m.addAction(icon("zoom_all"), "Frame All", self.frame_all).setShortcut(QKeySequence("F"))
         m.addSeparator()
         sh = m.addMenu(icon("shading_rendered"), "Shading")
-        for key, icon_name, label, tip in SHADINGS:
+        for key, icon_name, label, tip in shadings():
             a = sh.addAction(icon(icon_name), label, lambda k=key: self.set_shading(k))
             a.setCheckable(True)
             a.setChecked(self.viewport.shading == key)
             a.setToolTip(tip)
         sh.addSeparator()
         self._fill_solid_menu(sh.addMenu(icon("shading_solid"), "Solid Options"))
+        self._fill_mode_menus(sh)
         sh.addAction(self.act_shader_check)
         sh.addAction(self.act_live_fields)
         ov = m.addMenu(icon("overlay"), "Overlays")
@@ -1570,7 +1587,7 @@ class MainWindow(QMainWindow):
         group = QButtonGroup(self)
         group.setExclusive(True)
         buttons = []
-        for key, icon_name, label, tip in SHADINGS:
+        for key, icon_name, label, tip in shadings():
             b = icon_button(icon_name, f"{label} shading  (Z): {tip}", checkable=True)
             b.clicked.connect(lambda _=False, k=key: self.set_shading(k))
             group.addButton(b)
@@ -2167,7 +2184,7 @@ class MainWindow(QMainWindow):
                 a.toggled.connect(lambda on, k=key: self.set_display(k, on))
             m.addSeparator()
         if self.shading_row.isHidden():
-            for key, icon_name, label, _tip in SHADINGS:
+            for key, icon_name, label, _tip in shadings():
                 a = m.addAction(icon(icon_name), f"{label} shading", lambda k=key: self.set_shading(k))
                 a.setCheckable(True)
                 a.setChecked(self.viewport.shading == key)
@@ -2903,15 +2920,18 @@ class MainWindow(QMainWindow):
         self.viewport.update()
 
     def set_shading(self, mode: str) -> None:
-        """Solid, Lit or Debug, for the viewport (kept between sessions)."""
+        """A view mode (SHADINGS: Wire, Solid, X-ray, Heatmap, Color, Debug, Lit) for the viewport (kept between
+        sessions)."""
         self.viewport.set_shading(mode)
         mode = self.viewport.shading  # Lit falls back to Solid on GPUs without float targets
-        self.shading_buttons[mode].setChecked(True)
+        if mode in self.shading_buttons:  # Rendered has a button only if Orrun Render was in at start
+            self.shading_buttons[mode].setChecked(True)
         if getattr(self, "stage", None) is not None:
             self.stage.set_view_mode(mode)
         if self.settings is not None:
             self.settings.setValue("viewport/shading", mode)
-        self.notice(f"{dict((k, l) for k, _, l, _ in SHADINGS)[mode]} shading", 2000)
+        self.notice(f"{dict((k, l) for k, _, l, _ in shadings())[mode]} shading", 2000)
+        self._show_heat_scale()
 
     # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
     SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
@@ -3016,7 +3036,7 @@ class MainWindow(QMainWindow):
     def shading_menu(self) -> QMenu:
         """Z over the viewport: the shading choice at the mouse, as Blender's pie offers it."""
         m = QMenu(self)
-        for key, icon_name, label, tip in SHADINGS:
+        for key, icon_name, label, tip in shadings():
             a = m.addAction(icon(icon_name), label)
             a.setCheckable(True)
             a.setChecked(self.viewport.shading == key)
@@ -3024,7 +3044,81 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _=False, k=key: self.set_shading(k))
         m.addSeparator()
         self._fill_solid_menu(m.addMenu(icon("shading_solid"), "Solid Options"))
+        self._fill_mode_menus(m)
         return m
+
+    # -- Heatmap and Color options (view_modes.py) ------------------------------------------------------------
+    def heat_menu(self) -> QMenu:
+        m = QMenu(self)
+        self._fill_heat_menu(m)
+        return m
+
+    def _fill_heat_menu(self, m: QMenu) -> None:
+        from . import view_modes as VM
+
+        m.setToolTipsVisible(True)
+        for key, (word, _unit, tip) in VM.HEAT_QUANTITIES.items():
+            a = m.addAction(word, lambda k=key: self.set_heat(k))
+            a.setCheckable(True)
+            a.setChecked(self.viewport.heat_quantity == key)
+            a.setToolTip(tip)
+
+    def _fill_mode_menus(self, m: QMenu) -> None:
+        """Heatmap's quantity and Color's grouping, beside Solid Options in the Z menu and View > Shading."""
+        from . import view_modes as VM
+
+        self._fill_heat_menu(m.addMenu(icon("mod_vertex_weight"), "Heatmap Options"))
+        cm = m.addMenu(icon("color"), "Color Options")
+        cm.setToolTipsVisible(True)
+        for key, (word, tip) in VM.COLOR_BY.items():
+            a = cm.addAction(word, lambda k=key: self.set_color_by(k))
+            a.setCheckable(True)
+            a.setChecked(self.viewport.color_by == key)
+            a.setToolTip(tip)
+
+    def set_heat(self, quantity: str) -> None:
+        """Heatmap's quantity; picking one shows Heatmap, as it only applies there (kept between sessions)."""
+        from . import view_modes as VM
+
+        self.viewport.set_heat(quantity)
+        if self.settings is not None:
+            self.settings.setValue("viewport/heat", quantity)
+        if self.viewport.shading != "heatmap":
+            self.set_shading("heatmap")
+        self._show_heat_scale()
+        self.notice(f"Heatmap: {VM.HEAT_QUANTITIES[quantity][0].lower()}", 2000)
+
+    def set_color_by(self, by: str) -> None:
+        """Color mode's grouping (per object or per solver); picking one shows Color."""
+        from . import view_modes as VM
+
+        self.viewport.set_color_by(by)
+        if self.settings is not None:
+            self.settings.setValue("viewport/color_by", by)
+        if self.viewport.shading != "color":
+            self.set_shading("color")
+        self.notice(f"Color: {VM.COLOR_BY[by][0].lower()}", 2000)
+
+    def _renderer_changed(self) -> None:
+        """Orrun Render registered or left: the leg offers Rendered or not (menus read shadings() when opened)."""
+        from . import view_modes as VM
+
+        if self.viewport.shading == "rendered" and VM.renderer() is None:
+            self.set_shading("lit")
+        stage = getattr(self, "stage", None)
+        if stage is not None:
+            stage.set_view_modes(shadings(), self.viewport.shading)
+
+    def _show_heat_scale(self) -> None:
+        """The bottom arm's Heatmap scale follows the mode and the frame's numbers."""
+        stage = getattr(self, "stage", None)
+        if stage is None:
+            return
+        from . import view_modes as VM
+
+        on = self.viewport.shading == "heatmap"
+        word, unit, _tip = VM.HEAT_QUANTITIES[self.viewport.heat_quantity]
+        stage.set_heat_scale(word, unit, self.viewport.heat()[1] if on else None, on)
 
     def set_display(self, what: str, on: bool) -> None:
         self.viewport.set_display(what, on)
@@ -3433,7 +3527,13 @@ class MainWindow(QMainWindow):
     def _restore_settings(self) -> None:
         """Workspace layouts and the last workspace, from the previous session."""
         s = self.settings
-        if s is not None and s.value("viewport/shading") in ("solid", "lit", "debug"):
+        from . import view_modes as VM
+
+        if s is not None and s.value("viewport/heat") in VM.HEAT_QUANTITIES:
+            self.viewport.set_heat(s.value("viewport/heat"))
+        if s is not None and s.value("viewport/color_by") in VM.COLOR_BY:
+            self.viewport.set_color_by(s.value("viewport/color_by"))
+        if s is not None and s.value("viewport/shading") in [k for k, *_ in SHADINGS]:
             self.set_shading(s.value("viewport/shading"))
         if s is None or int(s.value("layout_version", 0) or 0) != LAYOUT_VERSION:
             return
@@ -3529,7 +3629,7 @@ class MainWindow(QMainWindow):
                     lambda f=m["frame"]: self.go_to(f), hint=m.get("note", "")) for m in self.engine.scene.markers]
         e += [Entry(f"{label} view", "View", lambda k=key: self.set_view(k)) for key, _, label in VIEWS]
         e += [Entry(f"{label} shading", "View", lambda k=key: self.set_shading(k), "Z", hint=tip)
-              for key, _, label, tip in SHADINGS if key != self.viewport.shading]
+              for key, _, label, tip in shadings() if key != self.viewport.shading]
         v = self.viewport
         e += [Entry(f"Solid: {label} lighting", "View", lambda k=key: self.set_solid(light=k), "", hint=tip)
               for key, label, tip in self.SOLID_LIGHTS if not (v.shading == "solid" and v.solid_light == key)]
@@ -3938,6 +4038,7 @@ class MainWindow(QMainWindow):
         if not self.frames:
             first = not (self.viewport.snapshot is not None and getattr(self.viewport.snapshot, "cloth", None))
             self.viewport.set_snapshot(snap)
+            self._show_heat_scale()
             if first and snap.cloth:
                 self.viewport.frame_all()
 
@@ -3949,6 +4050,7 @@ class MainWindow(QMainWindow):
 
     def _show(self, snap: Snapshot) -> None:
         self.viewport.set_snapshot(snap)
+        self._show_heat_scale()
         self.frame_label.setText(f"F {snap.frame:03d}")
         self.time_label.setText(f"{snap.time:.2f} s")
         st = snap.stats
@@ -5826,7 +5928,11 @@ class MainWindow(QMainWindow):
             self.stage.on_view_lift = self._stage_lift  # the shot moves up while the timeline drawer is open
             self.viewport.lift_now = self.stage.lift_px  # framing while it is open lifts by what it covers now
             self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
-            self.stage.set_view_modes(SHADINGS, self.viewport.shading)
+            self.stage.on_heat = lambda: self.heat_menu().popup(QCursor.pos())  # Heatmap's scale: pick the quantity
+            from . import view_modes as VM
+
+            VM.on_renderer_change(self._renderer_changed)  # Orrun Render coming in later still gets its button
+            self.stage.set_view_modes(shadings(), self.viewport.shading)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
