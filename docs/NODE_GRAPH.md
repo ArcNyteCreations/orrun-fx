@@ -33,6 +33,8 @@ Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_gr
 | Attributes and groups | Attribute Create, Attribute Randomize, Attribute Promote, Attribute Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Scatter, Copy to Points |
 | Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Field Profile (extrude or revolve an outline), Field Curve (tubes along lines), Field Copy to Points, Field Material (real material per part); Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
 | Loops and simulation | For Each, Repeat and Simulation zones (start and end), Step Particles, Bake (see [Zones](#zones-loops-and-simulation-node-networks-n4)) |
+| Particles and forces | Wind, Fan, Point Force, Vortex, Drag; Particle Source, Particle Attract, Particle Collide, Particle Kill, Particles Follow Gas (see [Building blocks](#simulation-building-blocks-node-networks-n5)) |
+| Gas | Gas Volume, Gas Emit, Gas Advect, Gas Buoyancy, Gas Vorticity, Gas Diffuse, Gas Project, Gas Dissipate |
 | Solvers | Rigid Solver, Fluid Solver |
 | Output | Output (one per graph) |
 
@@ -160,6 +162,47 @@ files, and the node then says to bake again. Files: the node cache format for ge
 in the node's *Folder*, else `ORRUNFX_BAKE_DIR`, else `<user cache>/orrun-fx/bakes`.
 
 Held until the unified field (U1/U2) lands: zones that loop over fields, and fields inside a simulation zone.
+
+## Simulation building blocks (node networks N5)
+
+Forces, gas microsolvers and particle operators are plain geometry nodes, made to sit in a simulation zone's
+body, so a custom effect (a spell, a portal, embers off a torch) is built from parts instead of a fixed solver.
+
+**Gas on the geometry wire** (`core/gas_nodes.py`). *Gas Volume* starts an empty sparse box; each voxel of its
+active 8³ tiles is a point in the group `gas`, with `voxel` (grid place), `vel` (flow through its low x, y, z
+faces: the solver's staggered velocity), `pressure` and one float per channel (`density`, `temperature` above the
+air, any name). Detail attributes `gas_origin`, `gas_dx`, `gas_size`, `gas_closed`, `gas_channels` say the grid.
+So zones, Bake, Merge, the spreadsheet and the viewport carry gas with no new wire type, and particles can share
+the geometry. The microsolvers run the gas solver's own Warp kernels, one step each:
+
+| Node | Does | Solver step |
+| --- | --- | --- |
+| Gas Emit | smoke, heat and a push from a sphere, a box or a ball round every particle; opens the tiles under it | emit |
+| Gas Advect | moves tiles to the gas (plus one round), carries flow and channels (MacCormack; *Keep mass*: flux form) | advect |
+| Gas Buoyancy | hot gas rises (exact ideal-gas lift), heavy smoke sinks | forces |
+| Gas Vorticity | vorticity confinement, masked to smoke and heat unless *In clear air too* | forces |
+| Gas Project | multigrid-preconditioned pressure solve; walls from *Walls* | project |
+| Gas Diffuse | spreads channels, or `vel` (viscosity); explicit, substepped to stay stable | (new: `ops.k_diffuse`) |
+| Gas Dissipate | exponential fade | decay |
+
+Emit, Advect, Buoyancy, Vorticity, Project in a zone gives the gas solver's step (checked to 1e-3 of the peak
+over four steps in `tests/core/test_n5_sim_nodes.py`). Limits: 16 M active voxels a gas; no colliders inside the
+gas yet (field and mesh colliders are field-to-solver work, held for the unified field).
+
+**Forces** (`core/particle_nodes.py`): *Wind* (grip toward an air speed, optional seeded gusts), *Fan* (a cone of
+air that fades with reach and toward its edge), *Point Force* (pull or push, smooth falloff), *Vortex* (swirl round
+an axis, pull in, lift), *Drag* (exact `exp(-rate dt)` decay). Each changes the `v` of the points in its *Group*
+and, with *Push the gas* on, the gas's face velocities at each face's own place, so one Vortex spins sparks and
+smoke together.
+
+**Particle operators** work on points outside the gas group: *Particle Source* (a rate that holds exactly at
+any steps a frame; from a ball, a wired surface (area-weighted, *Out of the surface* speed along normals) or its
+points; gives `id`, `v`, `age`, `life`, `pscale`, group `particles`), *Particle Attract* (damped spring to a place
+or the nearest, same-number or same-id point of a goal), *Particle Collide* (the step's move tested against the
+ground and a wired mesh's faces: bounce with friction, stick or kill; sets `hit`, `hitN`; put it after Step
+Particles), *Particle Kill* (when old, on a hit, outside a box, or at a random rate), *Particles Follow Gas* (drag
+toward the gas's flow, trilinear from the faces). *Step Particles* ages `age` and leaves gas voxels in place.
+Random choices are seeded by the node's seed, its id and the time, so a simulation repeats exactly.
 
 ## Limits for now
 
