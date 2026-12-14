@@ -31,6 +31,7 @@ from typing import Any
 
 from .. import __version__
 from ..core import progress
+from ..agent import paths as agent_paths
 from ..core.commands import COMMANDS, CommandError, Engine
 
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
@@ -144,6 +145,10 @@ class LiveServer:
         self.calls += 1
         self.last_call = time.time()
         try:
+            try:  # every call, extra tools (capture_view, dump_ui) included (review 2026-12-13, SEC-11)
+                agent_paths.check_args(name, args)
+            except agent_paths.AgentPathError as e:
+                raise CommandError(str(e)) from None
             if name in self.extra:
                 result = self.extra[name](**args)
             elif name in COMMANDS:

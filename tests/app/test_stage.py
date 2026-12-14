@@ -208,7 +208,7 @@ def test_stage_button_and_chamfer():
         QRectF(0, 37, 3, 3).center()
     )
     assert colour("rgba(10, 15, 22, 0.42)").alphaF() == pytest.approx(0.42, abs=0.01)
-    assert StageButton("Model").sizeHint().height() == T.TOKENS["size.row"]
+    assert StageButton("Model").sizeHint().height() == max(T.TOKENS["size.row"], T.MIN_TARGET)
 
 
 def test_states_have_colour_and_shape():

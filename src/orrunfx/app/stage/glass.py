@@ -1,16 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Stage material: chamfered frost panels with a thin steel edge.
+"""The Stage material: Gamma glass (design bible "Orrun FX design bible (Gamma)", 2026-12-13).
 
-Two tiers (design system, "Tokens and materials"): ``chrome`` is a light tint over the shot for the rail, title
-pill, chips and status; ``plate`` is nearly opaque for anything that holds text you read. Every panel shows a
-blurred copy of the shot behind it (``Backdrop``: a small, downsampled grab of the viewport, refreshed only when
-the viewport draws a new frame, at most a few times a second), then a light milky tint, grain and the steel edge.
-With no backdrop yet (first frame, Reduce transparency) the panel falls back to the static frost: tint plus grain.
+Every surface is the same dark frosted glass: a blurred copy of the shot behind it (``Backdrop``: a small,
+downsampled grab of the viewport, refreshed only when the viewport draws a new frame, at most a few times a
+second), a frosted body, a text bed of about 88 % inside the rim, and a glass rim (bright outer line, dark line,
+pale band, thin inner line) with cut-glass chamfers at the top left and bottom right only. With no backdrop
+(first frame, Reduce transparency, a slow machine) the glass falls back to a plain dark tint: no blur, same rim.
+No grain, glow, haze or metal.
 """
 
 from __future__ import annotations
-
-from functools import lru_cache
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
@@ -57,59 +56,71 @@ def chamfer_path(rect: QRectF, cut: float | None = None) -> QPainterPath:
     return path
 
 
-@lru_cache(maxsize=1)
-def _grain() -> QPixmap:
-    """A small tile of fixed noise, the 'frost' of the static fallback (the same every run)."""
-    size = 64
-    img = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
-    seed = 0x2545F491
-    for y in range(size):
-        for x in range(size):
-            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
-            a = (seed >> 16) % 16  # 0..15 of 255: the fine tooth of frosted glass
-            img.setPixelColor(x, y, QColor(255, 255, 255, a))
-    return QPixmap.fromImage(img)
+def rim_width(rect: QRectF) -> float:
+    """The glass rim's band: full width on panels, thinner on bars and small parts (Rafe's re-judge: check the
+    rim's cost at small sizes)."""
+    return float(TOKENS["rim.width"] if min(rect.width(), rect.height()) >= 96 else TOKENS["rim.width.small"])
 
 
-def bezel(p: QPainter, path: QPainterPath, rect: QRectF, focused: bool = False) -> None:
-    """The machined edge: a dark hairline under 1.4 px of brushed steel lit from the top left."""
+def _edges(path: QPainterPath) -> list[tuple[QPointF, QPointF]]:
+    pts = [path.elementAt(i) for i in range(path.elementCount())]
+    pts = [QPointF(e.x, e.y) for e in pts]
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts.pop()
+    return [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
+
+
+def glass_rim(p: QPainter, rect: QRectF, cut: float, focused: bool = False) -> None:
+    """The glass rim (bible "Material"): from the outside in, a bright outer line, a dark line, a pale band and
+    a thin inner line. Straight edges catch light on the top and left; the two chamfers are cut-glass facets,
+    bright at the top left and in shade at the bottom right. Never steel, never cyan.
+
+    The outline is chamfer_path(rect, cut); it runs clockwise on screen, so (-dy, dx) points into the glass."""
+    path = chamfer_path(rect, cut)
+    cut = max(0.0, min(float(cut), rect.width() / 2, rect.height() / 2))
+    band = rim_width(rect)
+    p.save()
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(colour(TOKENS["edge.hairline"]), 2.6))
+    p.setClipPath(path)
+    # the pale band: a stroke twice the band wide, clipped to its inside half
+    p.setPen(QPen(colour(TOKENS["rim.band"]), band * 2, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
     p.drawPath(path)
-    steel = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    steel.setColorAt(0.0, colour(TOKENS["steel.hi"]))
-    steel.setColorAt(0.35, colour(TOKENS["border.glass"]))
-    steel.setColorAt(1.0, colour(TOKENS["steel.lo"]))
-    p.setPen(QPen(QBrush(steel), 1.4))
-    p.drawPath(path)
-    if focused:  # edge light only on the focused panel
-        glow = colour(TOKENS["accent"])
-        glow.setAlphaF(0.30)
-        p.setPen(QPen(glow, 4))
-        p.drawPath(path)
-        p.setPen(QPen(colour(TOKENS["accent"]), 1))
-        p.drawPath(path)
+    p.setClipping(False)
+    # the inner line, where the band meets the text bed; white on the focused panel (no glow, no cyan)
+    p.setPen(QPen(colour(TOKENS["text.value"] if focused else TOKENS["rim.inner"]), 1.5 if focused else 1.25))
+    p.drawPath(inset_path(rect, cut, band))
+    fw = float(TOKENS["facet.width"])
+    for a, b in _edges(path):
+        dx, dy = b.x() - a.x(), b.y() - a.y()
+        ln = max(1e-6, (dx * dx + dy * dy) ** 0.5)
+        nx, ny = -dy / ln, dx / ln  # unit normal into the glass
+        if abs(dx) > 1e-6 and abs(dy) > 1e-6:  # a chamfer: a facet of the same glass
+            key = "facet.lit" if dy < 0 else "facet.shade"  # the top-left cut runs up and to the right
+            n = QPointF(nx * fw, ny * fw)
+            facet = QPainterPath(a)
+            facet.lineTo(b)
+            facet.lineTo(b + n)
+            facet.lineTo(a + n)
+            facet.closeSubpath()
+            p.fillPath(facet, colour(TOKENS[key]))
+            p.setPen(QPen(colour(TOKENS[key + ".edge"]), 1.2))
+            p.drawLine(a, b)
+            p.setPen(QPen(colour(TOKENS[key + ".inner"]), 1))
+            p.drawLine(a + n, b + n)
+            continue
+        lit = (abs(dy) < 1e-6 and dx > 0) or (abs(dx) < 1e-6 and dy < 0)  # the top and left edges
+        p.setPen(QPen(colour(TOKENS["rim.outer" if lit else "rim.outer.shade"]), 1))
+        p.drawLine(a, b)
+        off = QPointF(nx * 1.5, ny * 1.5)  # the dark line just inside: the rim holds over a bright shot
+        p.setPen(QPen(colour(TOKENS["rim.dark"]), 1))
+        p.drawLine(a + off, b + off)
+    p.restore()
 
 
-def bracket(p: QPainter, rect: QRectF, cut: float, leg: float = 14.0) -> None:
-    """Cyan trim along the cut corner and a short way down both edges (trim, never a state)."""
-    c = float(cut)
-    if c <= 0:
-        return
-    x0, y0 = rect.left(), rect.top()
-    path = QPainterPath(QPointF(x0, y0 + c + leg))
-    path.lineTo(x0, y0 + c)
-    path.lineTo(x0 + c, y0)
-    path.lineTo(x0 + c + leg, y0)
-    p.setBrush(Qt.NoBrush)
-    glow = colour(TOKENS["line.cyber"])
-    glow.setAlphaF(0.25)
-    p.setPen(QPen(glow, 4, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
-    p.drawPath(path)
-    p.setPen(
-        QPen(colour(TOKENS["line.cyber"]), 1.5, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin)
-    )
-    p.drawPath(path)
+def inset_path(rect: QRectF, cut: float, by: float) -> QPainterPath:
+    """chamfer_path(rect, cut) moved inward by ``by`` px: the band's inner edge, the text bed's outline.
+    A 45 degree cut moved in by d keeps its angle and shortens by d * (2 - sqrt 2)."""
+    return chamfer_path(QRectF(rect).adjusted(by, by, -by, -by), max(0.0, cut - by * (2 - 2 ** 0.5)))
 
 
 TINTS = {"chrome": "glass.chrome", "plate": "glass.plate", "drawer": "glass.drawer"}
@@ -277,17 +288,23 @@ def paint_glass(
     trim: bool = False,
     behind: tuple[QImage, QRectF] | None = None,
     adapt: bool = True,
+    bed: bool = True,
 ) -> QPainterPath:
-    """Paint one frost panel into rect and return its outline (for clipping its contents).
+    """Paint one piece of Gamma glass into rect and return its outline (for clipping its contents).
 
-    trim: the cyan bracket on the cut corner (rail, title pill, drawers; not on small parts).
-    behind: (blurred shot, source rect) from Backdrop.region; None paints the static frost."""
+    Layers, back to front: the blurred shot (or a plain tint when there is none), the frosted body, the text bed
+    (about 88 %, inside the rim: every word and control sits on it), then the glass rim with its cut-glass
+    chamfers. No grain, glow or haze (bible "No decoration").
+    trim: ignored. Gamma has no cyan corner trim; the layout phase drops the argument.
+    behind: (blurred shot, source rect) from Backdrop.region; None paints the plain-tint fallback.
+    bed: False leaves the bed out (a surface whose rows lay their own beds)."""
+    del trim
     if tier not in TINTS:
         raise ValueError(f"tier must be one of {tuple(TINTS)}")
     p.save()
     p.setRenderHint(QPainter.Antialiasing, True)
     c = float(TOKENS["chamfer"] if cut is None else cut)
-    r = QRectF(rect).adjusted(1.5, 1.5, -1.5, -1.5)  # room for the bezel's hairline
+    r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)  # the outer line sits on whole pixels
     path = chamfer_path(r, c)
     p.setClipPath(path)
     if behind is not None and tier != "plate":
@@ -295,40 +312,26 @@ def paint_glass(
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         p.drawImage(QRectF(rect), img, src)
         tint = colour(TOKENS[FROST[tier]])
-        if adapt:  # thin over a dark shot, thicker where the shot is bright (labels keep 4.5:1)
+        if adapt:  # thin over a dark shot, thicker where the shot is bright
             tint.setAlphaF(frost_alpha(img, src, tint))
         p.fillPath(path, tint)
-    else:
-        p.fillPath(path, colour(TOKENS[TINTS[tier]]))
-    # milky frost: scattered light, brighter at the top like a lit pane
-    haze = QLinearGradient(r.topLeft(), r.bottomLeft())
-    haze.setColorAt(0.0, colour(TOKENS["frost.haze"]))
-    hz = colour(TOKENS["frost.haze"])
-    hz.setAlphaF(hz.alphaF() * 0.4)
-    haze.setColorAt(1.0, hz)
-    p.fillPath(path, QBrush(haze))
-    p.fillRect(r, QBrush(_grain()))
-    # inner top light and bottom shade: a raised surface, not a flat sticker
-    p.setPen(QPen(colour(TOKENS["edge.light"]), 1))
-    p.drawLine(
-        QPointF(r.left() + c, r.top() + 1.5), QPointF(r.right() - 1, r.top() + 1.5)
-    )
-    p.setPen(QPen(colour(TOKENS["edge.dark"]), 1))
-    p.drawLine(
-        QPointF(r.left() + 1, r.bottom() - 1.5),
-        QPointF(r.right() - c, r.bottom() - 1.5),
-    )
+        body = QLinearGradient(r.topLeft(), r.bottomLeft())  # the frosted body: lighter at the top
+        body.setColorAt(0.0, colour(TOKENS["glass.top"]))
+        body.setColorAt(1.0, colour(TOKENS["glass.bottom"]))
+        p.fillPath(path, QBrush(body))
+    else:  # no blur to show (first frame, Reduce transparency, plate tier): a plain dark tint
+        p.fillPath(path, colour(TOKENS["glass.fallback"]))
     p.setClipping(False)
-    bezel(p, path, r, focused)
-    if trim:
-        bracket(p, r, c)
+    if bed:
+        p.fillPath(inset_path(r, c, rim_width(r) + 1), colour(TOKENS["glass.textbed"]))
+    glass_rim(p, r, c, focused)
     p.restore()
     return path
 
 
 class MenuChamfer(QObject):
-    """Stage: every pop-up menu takes the panels' cut corners, steel edge and corner trim, so menus, drawers
-    and pills read as one material (judges, round 11: square flat menus looked like another app)."""
+    """Stage: every pop-up menu takes the panels' cut corners and glass rim, so menus, drawers
+    and bars read as one material (judges, round 11: square flat menus looked like another app)."""
 
     CUT = 8.0
 
@@ -359,7 +362,7 @@ class MenuChamfer(QObject):
             p = QPainter(obj)
             p.setRenderHint(QPainter.Antialiasing)
             r = QRectF(obj.rect()).adjusted(0.7, 0.7, -0.7, -0.7)
-            bezel(p, chamfer_path(r, c), r)
+            glass_rim(p, r, c)
             p.end()
             return True
         return False

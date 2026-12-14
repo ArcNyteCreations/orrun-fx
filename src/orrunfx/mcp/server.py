@@ -21,6 +21,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from .. import __version__
 from ..agent import GROUPS, reference, skill_md
 from ..core import progress
+from ..agent import paths as agent_paths
 from ..core.commands import COMMANDS, CommandError, Engine
 from .live import AutoEngine
 
@@ -97,9 +98,10 @@ def _wrap(method, lock: threading.Lock | None = None):
         # only commands with **options take their extras as a params dict; create_node has a real params argument
         extra = (kwargs.pop("params", None) or {}) if has_var_kw else {}
         try:
+            agent_paths.check_args(method.__name__, kwargs)  # no ~/.ssh or system folders for agents (SEC-11)
             with lock or contextlib.nullcontext(), progress.reporting(_progress_to(ctx)):
                 return _with_picture(method(**kwargs, **extra))
-        except CommandError as e:
+        except (CommandError, agent_paths.AgentPathError) as e:
             raise ToolError(str(e)) from None  # the agent sees why, and can fix that one thing
         except TypeError as e:  # unknown or missing keyword in "params"
             raise ToolError(f"bad arguments: {e}") from None
