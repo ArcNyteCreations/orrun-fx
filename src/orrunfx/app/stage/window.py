@@ -30,7 +30,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 
 from ..theme import TOKENS
 from ..icons import icon
-from .components import GlassFrame, GlassL, MiniRuler, SideLabel, StageButton, state_mark, ui_font
+from .components import GlassFrame, GlassL, HeatScale, MiniRuler, SideLabel, StageButton, state_mark, ui_font
 from .glass import Backdrop
 from .selection import centre_third
 
@@ -431,6 +431,12 @@ class StageChrome(QObject):
         self.cache_label.setObjectName("stageCache")
         self.cache_label.setFont(ui_font("size.xs", mono=True))
         bl.addWidget(self.cache_label)
+        # Heatmap's scale: only while that view mode is on; a click picks the quantity (on_heat)
+        self.on_heat = None
+        self.heat_scale = HeatScale()
+        self.heat_scale.clicked.connect(lambda: self.on_heat is not None and self.on_heat())
+        self.heat_scale.setVisible(False)
+        bl.addWidget(self.heat_scale)
         self.ruler = MiniRuler()
         self.ruler.scrubbed.connect(self._scrub)
         bl.addWidget(self.ruler, 1)
@@ -455,6 +461,15 @@ class StageChrome(QObject):
         self._view_lay.setContentsMargins(0, 0, 0, 0)
         self._view_lay.setSpacing(_n("space.1"))
         self.view_buttons: dict[str, StageButton] = {}
+        # the leg's overflow: when the leg would run into the main L (200 % zoom on 1366 x 768), the modes that do not
+        # fit move into this button's menu; the latched mode always stays on the leg
+        self.view_more = StageButton("More", "More view modes  (Z)")
+        self.view_more.setObjectName("stageViewMore")
+        self.view_more.setAccessibleName("More view modes")
+        self.view_more.clicked.connect(self._view_more_menu)
+        self.view_more.setVisible(False)
+        self._view_lay.addWidget(self.view_more)
+        self._words[self.view_more] = ("More", "options")
         # -- the hint line: what the app just did or what the armed tool wants ------------------------
         self.hint = GlassFrame("chrome", host)
         self.hint.setObjectName("stageHint")
@@ -521,12 +536,40 @@ class StageChrome(QObject):
             b.setAccessibleName(f"{word} view")
             b.setObjectName("stageViewMode")
             b.clicked.connect(lambda _=False, k=key: self._view_mode(k))
-            self._view_lay.addWidget(b)
+            self._view_lay.insertWidget(self._view_lay.indexOf(self.view_more), b)
             self.view_buttons[key] = b
             self._words[b] = (word, icon_name)
         self.set_view_mode(current)
         self._fold(self.compact)
         self.place()
+
+    def _view_more_menu(self) -> None:
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QMenu
+
+        m = QMenu(self.view_more)
+        for k, b in self.view_buttons.items():
+            if b.isHidden():
+                word, icon_name = self._words[b]
+                m.addAction(icon(icon_name or "options"), word, lambda k=k: self._view_mode(k))
+        m.popup(QCursor.pos())
+
+    def _fit_view_leg(self, room: int) -> None:
+        """Show as many view modes as fit in ``room`` px of leg; the rest go into the More button's menu."""
+        for b in self.view_buttons.values():
+            b.setVisible(True)
+        self.view_more.setVisible(False)
+        self._view_lay.invalidate()
+        if self._view_lay.sizeHint().height() <= room:
+            return
+        self.view_more.setVisible(True)
+        for b in reversed(list(self.view_buttons.values())):  # the last modes leave first, never the latched one
+            if b.isChecked():
+                continue
+            b.setVisible(False)
+            self._view_lay.invalidate()
+            if self._view_lay.sizeHint().height() <= room:
+                return
 
     def _view_mode(self, key: str) -> None:
         self.set_view_mode(key)
@@ -536,6 +579,17 @@ class StageChrome(QObject):
     def set_view_mode(self, key: str | None) -> None:
         for k, b in self.view_buttons.items():
             b.setChecked(k == key)
+        if key in self.view_buttons and self.view_buttons[key].isHidden():  # picked from More: it joins the leg
+            self.place()
+
+    def set_heat_scale(self, word: str, unit: str, rng, shown: bool) -> None:
+        """Heatmap's scale in the bottom arm: the quantity and its (min, max) for this frame (None: no data)."""
+        self.heat_scale.set_scale(word, unit, rng)
+        if self.heat_scale.isVisible() != shown:
+            self.heat_scale.setVisible(shown)
+            # the scale must not crush the ruler: keep it scrubbable, so narrow windows shed CAM and the cache first
+            self.ruler.setMinimumWidth(140 if shown else 48)
+        self._replace()
 
     def set_camera(self, text: str) -> None:
         """The view's camera, as the bottom arm shows it (e.g. "persp 33mm")."""
@@ -669,7 +723,9 @@ class StageChrome(QObject):
         self.frame_btn.setText(f"{frame:04d}" if short else f"{frame:04d} / {end:04d}")
         self.frame_btn.setToolTip(f"Frame {frame} of {end}. Click to open the Timeline")
         fm = self.frame_btn.fontMetrics()  # digits change every frame: keep the slot wide enough for 4 + 4
-        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000" if short else "0000 / 0000") + 2 * _n("space.3"))
+        # + the latch square's lead: the button latches while the Timeline is open and must not clip the digits
+        lead = _n("latch.mark.size") + _n("space.1") + 7
+        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000" if short else "0000 / 0000") + 2 * _n("space.3") + lead)
         self.frame_btn.updateGeometry()
 
     def set_status(self, state: str, word: str, frame: int, end: int) -> None:
@@ -945,6 +1001,10 @@ class StageChrome(QObject):
                 self.chip.setText(text)
                 self.chip.updateGeometry()
         vw = W - MARGIN - start
+        # the leg may rise only as far as the main L allows: above its foot only where it is clear of it sideways
+        main = self.main_l.geometry()
+        ceiling = main_bottom + MARGIN if W - MARGIN - leg_w <= main.right() + MARGIN else MARGIN
+        self._fit_view_leg(H - MARGIN - arm_h - PAD - cut - PAD - ceiling)
         leg = self._view_lay.sizeHint()
         vh = arm_h + PAD + leg.height() + cut + PAD
         self.view_l.shape_to(vw, vh, arm_h, leg_w)
@@ -1003,8 +1063,8 @@ class StageChrome(QObject):
         arm = [self.menu_btn, self.add_btn, self.undo_btn, self.redo_btn, self.search_btn,
                *self.drawer_buttons.values()]
         leg = [*self.verb_buttons.values(), self.more_btn, self.tool_btn]
-        bottom = [self.prev_btn, self.chip, self.next_btn, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
-        modes = list(self.view_buttons.values())
+        bottom = [self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
+        modes = [*self.view_buttons.values(), self.view_more]
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]
 
     def _chain_focus(self) -> None:

@@ -102,13 +102,16 @@ def _write_out(name, platform_key, got, diff):
         from_array(d).save(str(OUT / f"{name}.{platform_key}.diff.png"))
 
 
-def render_software(scene, snap) -> QImage:
+def render_software(scene, snap, shading: str | None = None, selected: str | None = None) -> QImage:
     from orrunfx.app.viewport import Viewport
 
     vp = Viewport()
     vp.resize(*SIZE)
     vp.set_scene(scene)
     vp.set_snapshot(snap)
+    if shading is not None:
+        vp.set_shading(shading)
+    vp.selected = selected
     img = vp.grab().toImage()
     vp.deleteLater()
     return img
@@ -138,6 +141,32 @@ def test_viewport_still_frame(app, request):
     compare("viewport_still_frame", render_software(scene, snap), request)
 
 
+def _view_mode_frame():
+    """The still frame plus a little smoke and fire, so every view mode has particles, gas and colliders."""
+    from orrunfx.app.snapshot import Snapshot
+    from orrunfx.scene.presets import fluid_tank_gate
+
+    scene = fluid_tank_gate(spacing=0.1)
+    g = np.stack(np.meshgrid(np.linspace(0.1, 1.1, 12), np.linspace(0.1, 0.5, 5), np.linspace(0.05, 0.35, 4),
+                             indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
+    bodies = np.array([[b.position[0], b.position[1], b.position[2] - 0.2, 0, 0, 0.3826834, 0.9238795]
+                       for b in scene.rigid_boxes], np.float32)
+    gas = np.stack(np.meshgrid(np.linspace(0.3, 0.7, 6), np.linspace(0.2, 0.4, 3), np.linspace(0.6, 0.9, 5),
+                               indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
+    heat = np.linspace(0, 1, len(gas)).astype(np.float32)
+    snap = Snapshot(10, 10 / 24, points=g, speeds=np.linspace(0, 2, len(g)).astype(np.float32), bodies=bodies,
+                    gas_points=gas, gas_density=(1 - heat) * 0.8, gas_heat=heat, gas_voxel=0.06)
+    return scene, snap
+
+
+@pytest.mark.parametrize("mode", ["wire", "xray", "heatmap", "color"])
+def test_view_mode_still_frame(app, request, mode):
+    """Each view mode (view_modes.py) on the same hand-made frame, the first box selected (selection stays on
+    top in every mode)."""
+    scene, snap = _view_mode_frame()
+    compare(f"viewport_mode_{mode}", render_software(scene, snap, mode, scene.rigid_boxes[0].name), request)
+
+
 # -- reference shots: simulation + render --------------------------------------------------------------
 @pytest.mark.slow
 @pytest.mark.parametrize("preset, frames", [("fluid_tank_gate", 24), ("heavy_splash", 12), ("dam_break", 18)])
@@ -164,3 +193,25 @@ def test_gpu_viewport_reference_shot(app, request):
     img = vp.grabFramebuffer()
     vp.close()
     compare("gl_shot_fluid_tank_gate_f24", img, request, platform_key=f"{PLATFORM}-gl", tolerance=SHOT_TOLERANCE)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("mode", ["wire", "xray", "heatmap", "color"])
+def test_gpu_view_mode_still_frame(app, request, mode):
+    """The view modes in the GPU viewport, on the frame the software goldens use."""
+    from orrunfx.app.gl_viewport import GLViewport, gl_available
+
+    if not gl_available():
+        pytest.skip("no OpenGL 3.3 context")
+    scene, snap = _view_mode_frame()
+    vp = GLViewport()
+    vp.resize(*SIZE)
+    vp.show()
+    vp.set_scene(scene)
+    vp.set_snapshot(snap)
+    vp.selected = scene.rigid_boxes[0].name
+    vp.set_shading(mode)
+    app.processEvents()
+    img = vp.grabFramebuffer()
+    vp.close()
+    compare(f"gl_viewport_mode_{mode}", img, request, platform_key=f"{PLATFORM}-gl", tolerance=SHOT_TOLERANCE)

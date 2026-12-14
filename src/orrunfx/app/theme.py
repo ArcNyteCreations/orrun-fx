@@ -70,6 +70,14 @@ TOKENS = {
     "vp.grid": "#474747",  # .grid (#545454 at 50 % over the background)
     "vp.grid.major": "#545454",  # .grid_major
     "vp.outline": "#0a0a0a",  # Solid outline around objects (Blender's shading.object_outline_color)
+    # view modes (view_modes.py): Wire's edges and points, Heatmap's grey for objects without the quantity
+    "vp.wire": "#c2c2c2", "vp.heat.nodata": "#5c6066",
+    "vp.color.fluid": "#8bb3ff",  # Color mode's fluid: periwinkle, clear of signal cyan (owner, 2026-12-14)
+    # ink drawn straight on the stage, no glass under it: the tank's edges (front, back), words under Shader
+    # Check's spheres and the groom brush. Each preset derives them from its text roles (STAGE_INK); the Light
+    # appearance swaps them for dark ink, while the glass keeps its light text (Gamma phase 5)
+    "vp.tank": "#c2c2c2", "vp.tank.back": "#a8a8a8", "vp.label": "#c2c2c2", "vp.cursor": "#e6e6e6",
+    "vp.poly": "#5fd4b4", "vp.splat": "#f59ac8",  # Compare's view titles (the pipeline colours)
     # displayed and template geometry (display / template node flags)
     "geo.display": "#a7b6c9",  # faces of the displayed node
     "geo.wire": "#1f2a36",  # its edges
@@ -204,6 +212,7 @@ TOKENS = {
     # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
     # Warnings moved to yellow and always carry their mark and word, so the two never read alike.
     "latch.fill": "#3a444c", "latch.mark": "#ff9f2e", "latch.mark.size": 8,
+    "latch.mark.edge": "rgba(0, 0, 0, 0)",  # Light glass rims the amber square so it holds on a pale fill
     "focus.ring": "#ff9f2e", "focus.outline": "#ffffff",
     "chamfer.button": 6,  # slab corner cut
     "chamfer.l": 18,  # the two glass Ls: outer corner, both ends and the inner corner (bible "Layout")
@@ -255,7 +264,88 @@ THEMES: dict[str, dict] = {
         "sel.line": "#ffffff", "sel.keyline": "rgba(6, 12, 18, 0.85)",  # selection: white + keyline + brackets
     },
 }
-THEME = {"name": "classic"}
+THEME = {"name": "classic", "appearance": "dark"}
+
+# Appearance (Preferences > Themes > Appearance; bible "Gamma", owner 2026-12-13/14): a user setting, never driven
+# by the scene. Dark is the look. Light swaps the stage (the empty studio behind the shot and the ink drawn
+# straight on it) and, in Stage, the glass (LIGHT_GLASS). frost_alpha keeps text on either glass at 4.5:1.
+# "system" follows the computer's dark/light setting.
+APPEARANCES = ("dark", "light", "system")
+STAGE_INK = {"vp.tank": "text.dim", "vp.tank.back": "text.faint", "vp.label": "text.dim", "vp.cursor": "text",
+             "vp.poly": "pipe.poly", "vp.splat": "pipe.splat", "vp.wire": "text.dim"}
+LIGHT_STAGE = {
+    # a mid, cool studio (owner 2026-12-14: the first pale one was far too bright and hid the floor grid)
+    "vp.top": "#a9b3bc", "vp.bottom": "#8d98a2",
+    "vp.grid": "#7a8590", "vp.grid.major": "#5f6b76",
+    "vp.tank": "#1f282f", "vp.tank.back": "#36424c", "vp.label": "#0b1218", "vp.cursor": "#05090c",
+    "vp.poly": "#04362b", "vp.splat": "#5a0f39",
+    "vp.wire": "#1f282f", "vp.heat.nodata": "#5c6066",
+    "geo.points": "#0b3f66", "geo.template": "#4a2290",  # node overlays: the pale defaults vanish on a light stage
+}
+# Light glass (owner 2026-12-14, replacing "the same dark glass"): in Light, Stage's glass, menus and buttons turn a
+# pale blue glass with dark text. Stage only; Classic and High Contrast keep their panels and change the stage alone.
+LIGHT_GLASS = {
+    # the frosted body, its text bed and the plain tint without blur
+    "frost.chrome": "rgba(188, 211, 234, 0.45)", "frost.drawer": "rgba(194, 215, 236, 0.58)",
+    "glass.top": "rgba(208, 226, 244, 0.60)", "glass.bottom": "rgba(168, 195, 222, 0.68)",
+    "glass.textbed": "rgba(214, 229, 244, 0.82)", "glass.textbed.worst": "#afbcc8",  # the bed over a black shot
+    "glass.fallback": "rgba(200, 219, 238, 0.95)", "glass.chrome": "rgba(200, 219, 238, 0.62)",
+    "glass.drawer": "rgba(204, 222, 240, 0.90)", "glass.plate": "rgba(212, 228, 243, 0.95)",
+    "glass.menu": "#d6e4f0", "glass.bed": "rgba(214, 229, 244, 0.85)", "glass.sheen": "rgba(255, 255, 255, 0.40)",
+    "border.glass": "#8ea3b4",
+    # the rim: white light on the lit edges, a blue-grey line inside so the edge holds over the stage
+    "rim.outer": "rgba(255, 255, 255, 0.90)", "rim.outer.shade": "rgba(255, 255, 255, 0.50)",
+    "rim.dark": "rgba(28, 52, 76, 0.50)", "rim.band": "rgba(150, 190, 226, 0.26)",
+    "rim.inner": "rgba(255, 255, 255, 0.75)", "rim.bevel": "rgba(255, 255, 255, 0.55)",
+    "facet.lit": "rgba(255, 255, 255, 0.45)", "facet.lit.edge": "rgba(255, 255, 255, 0.95)",
+    "facet.lit.inner": "rgba(255, 255, 255, 0.60)", "facet.shade": "rgba(110, 150, 190, 0.20)",
+    "facet.shade.edge": "rgba(50, 85, 120, 0.55)", "facet.shade.inner": "rgba(255, 255, 255, 0.35)",
+    # text on the bed
+    "text.value": "#0c1721", "text.key": "#2a3f50", "text.tertiary": "#31455a", "field.edge": "#4a6072",
+    "field.bed": "rgba(250, 252, 255, 0.72)", "field.fill": "rgba(40, 90, 140, 0.18)",
+    # in-view buttons: pale polished glass instead of obsidian
+    "obsidian.top": "#f7fafd", "obsidian.bottom": "#c0d0dd", "obsidian.bounce": "rgba(140, 185, 235, 0.35)",
+    "obsidian.edge": "rgba(255, 255, 255, 0.85)", "obsidian.hover.edge": "rgba(30, 75, 120, 0.75)",
+    "obsidian.keyline": "rgba(36, 62, 88, 0.60)", "obsidian.lit": "rgba(255, 255, 255, 0.95)",
+    "obsidian.reflect": "rgba(255, 255, 255, 0.60)",
+    # main-L slabs and flat controls
+    "slab.base": "rgba(226, 236, 245, 0.88)", "slab.fill": "rgba(255, 255, 255, 0.35)",
+    "slab.edge": "rgba(46, 82, 114, 0.38)", "slab.top": "rgba(255, 255, 255, 0.85)",
+    "slab.bottom": "rgba(36, 66, 96, 0.20)", "slab.hover": "rgba(255, 255, 255, 0.50)",
+    "slab.hover.edge": "rgba(30, 75, 120, 0.70)", "slab.down": "rgba(56, 92, 128, 0.30)",
+    "slab.down.top": "#7a93a7", "slab.down.bottom": "rgba(255, 255, 255, 0.65)",
+    "flat.rule": "rgba(40, 70, 100, 0.28)", "flat.hover": "rgba(255, 255, 255, 0.45)",
+    "flat.hover.edge": "rgba(30, 75, 120, 0.55)", "flat.down": "rgba(56, 92, 128, 0.28)",
+    # on and focused: the same amber, a darker blue-grey latch and a dark outline round the ring (white vanishes)
+    "latch.fill": "#9fb4c5", "latch.mark.edge": "#3d2600", "focus.outline": "#0c1721",
+    "border.focus": "#9a4f00",  # the stylesheet's focus edge: the amber's own hue, deep enough for 3:1
+    # panels, menus and dialogs the stylesheet draws
+    "bg.app": "#d3dee8", "bg.header": "#e2eaf1", "bg.panel": "#e7eef4", "bg.raised": "#f0f5f9",
+    "bg.input": "#f7fafc", "bg.button": "#d0dce6", "bg.button.hover": "#c1d1de", "bg.tool": "#e2eaf1",
+    "bg.tab": "#d9e3ec", "bg.tab.active": "#f0f5f9", "bg.hover": "#ccd9e5", "bg.card": "#e2eaf1",
+    "bg.stage": "#8d98a2", "bg.track": "rgba(255, 255, 255, 0.40)",
+    "border": "#a6b9c9", "border.strong": "#5f7586", "area.outline": "#a6b9c9",
+    "text": "#0c1721", "text.hi": "#000000", "text.dim": "#2a3f50", "text.faint": "#3c5163",
+    "text.disabled": "#5f7182", "text.link": "#0a4f8a",
+    "accent.soft": "rgba(20, 60, 100, 0.12)", "accent.fill": "#9fb4c5",
+    # live data and states, deep enough to read on pale glass (same hues as Dark)
+    "accent": "#006a85", "active": "#006a85", "signal": "#006a85", "tl.playhead": "#006a85", "select": "#1a5f94",
+    "state.cooking": "#8f4700", "state.stale": "#4a5c6d", "state.asleep": "#4a5c6d", "state.cached": "#044a2b",
+    "state.warning": "#574100", "state.error": "#8c1611", "state.live": "#b0300c", "state.agent": "#2b3f9a",
+    "solver.rigid": "#5b2bb0", "solver.fluid": "#00628f", "solver.gas": "#8f4300", "solver.cloth": "#7e4a00",
+    "pipe.poly": "#05604b", "pipe.splat": "#8a1d5a",
+    "pipe.poly.soft": "rgba(5, 96, 75, 0.12)", "pipe.splat.soft": "rgba(138, 29, 90, 0.12)",
+    "rig.room": "#4c5d6d", "rig.near": "#8a5200", "rig.limit": "#b02818", "rig.onion.before": "#006a85",
+    "rig.onion.after": "#8a2a84", "rig.muscle": "#9a4114",
+    "axis.x": "#b0182f", "axis.y": "#3f6b00", "axis.z": "#0d55b0",
+    "node.back": "#dce6ee", "node.canvas": "rgba(255, 255, 255, 0.25)", "node.grid": "#c0cfdb",
+    "node.body": "#f0f5f9", "flag.display": "#0d5fb8", "flag.template": "#9a2a8f",
+}
+# ink on the stage, checked on both ends of its gradient in both appearances (tests/app/test_gamma_appearance.py);
+# they are part of CONTRAST_PAIRS, so the custom-colours page warns about them too
+STAGE_PAIRS = [(fg, bg, need) for fg, need in (("vp.label", 4.5), ("vp.tank", 3.0), ("vp.cursor", 3.0),
+                                               ("vp.wire", 3.0), ("vp.poly", 4.5), ("vp.splat", 4.5))
+               for bg in ("vp.top", "vp.bottom")]
 
 
 # Text roles and the backgrounds they may sit on. tests/app/test_design_system.py
@@ -280,8 +370,9 @@ CONTRAST_PAIRS = [
     (fg, "glass.textbed.worst", 4.5)
     for fg in ("text.value", "text.key", "text.tertiary", "state.cached", "state.warning", "state.error")
 ] + [("field.edge", "glass.textbed.worst", 3.0), ("signal", "glass.textbed.worst", 3.0),
-      ("latch.mark", "glass.textbed.worst", 3.0), ("focus.ring", "glass.textbed.worst", 3.0),
-    ("latch.mark", "latch.fill", 3.0), ("text.value", "latch.fill", 4.5)] + NODE_CONTRAST  # fmt: skip
+      # the amber passes on its own, or (Light glass) through the dark edge drawn round it: 4th item = that edge
+      ("latch.mark", "glass.textbed.worst", 3.0, "latch.mark.edge"), ("focus.ring", "glass.textbed.worst", 3.0, "focus.outline"),
+    ("latch.mark", "latch.fill", 3.0, "latch.mark.edge"), ("text.value", "latch.fill", 4.5)] + NODE_CONTRAST + STAGE_PAIRS  # fmt: skip
 
 # Spacing follows a 4 px grid; every margin and gap in the app is one of these.
 SPACING = (2, 4, 8, 12, 16, 24, 32)
@@ -554,23 +645,49 @@ THEMES.update({
 SCALED = ("size.xs", "size.sm", "size.md", "size.lg", "space.1", "space.2", "space.3", "radius", "radius.area")
 
 
-def build_tokens(theme: str = "classic", colours: dict | None = None, scale: float = 1.0) -> dict:
-    """The tokens for a theme preset, the user's own colours over it, and sizes times the resolution scale."""
+def build_tokens(theme: str = "classic", colours: dict | None = None, scale: float = 1.0,
+                 appearance: str = "dark") -> dict:
+    """The tokens for a theme preset, the Light stage over it (appearance "light"; resolve "system" with
+    resolve_appearance first), the user's own colours over that, and sizes times the resolution scale."""
     t = dict(FACTORY)
-    t.update(THEMES.get(theme, {}))
-    for k, v in (colours or {}).items():
-        if k in FACTORY and isinstance(FACTORY[k], str) and FACTORY[k].startswith("#"):
-            t[k] = v
+    preset = THEMES.get(theme, {})
+    t.update(preset)
+    if appearance == "light":
+        t.update(LIGHT_STAGE)
+        if theme == "stage":
+            t.update(LIGHT_GLASS)
+    own = {k: v for k, v in (colours or {}).items()
+           if k in FACTORY and isinstance(FACTORY[k], str) and FACTORY[k].startswith("#")}
+    t.update(own)
+    for k, src in STAGE_INK.items():  # dark ink follows the text roles, the user's own text colours included
+        if k not in preset and k not in own and appearance != "light":
+            t[k] = t[src]
     for k in SCALED:  # from the preset's own value (Stage: square corners stay 0)
         t[k] = 0 if t[k] == 0 else max(1, round(t[k] * scale))
     return t
+
+
+def resolve_appearance(choice: str) -> str:
+    """"dark" or "light" for an Appearance choice; "system" asks Qt for the computer's colour scheme (dark when
+    it is unknown, as on most Linux desktops without a portal)."""
+    if choice != "system":
+        return "light" if choice == "light" else "dark"
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.instance() is not None and QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Light:
+            return "light"
+    except (ImportError, AttributeError):  # no Qt, or Qt older than 6.5
+        pass
+    return "dark"
 
 
 def use_theme(name: str) -> list[str]:
     """Wear a theme preset as shipped (no custom colours, scale 1); "stage" also turns on the Stage stylesheet."""
     if name not in THEMES:
         raise ValueError(f"unknown theme {name!r}; choose from {', '.join(THEMES)}")
-    changed = set_tokens(build_tokens(name))
+    changed = set_tokens(build_tokens(name, appearance=THEME["appearance"]))
     THEME["name"] = name
     return changed
 
@@ -597,20 +714,31 @@ def refresh_app_theme(app=None) -> None:
         w.update()
 
 
-def contrast_failures(t: dict) -> list[str]:
-    """CONTRAST_PAIRS a token set fails (for custom colours: the page warns, as tests do for presets)."""
+def contrast_failures(t: dict, pairs: list | None = None) -> list[str]:
+    """CONTRAST_PAIRS (or the given pairs) a token set fails (for custom colours: the page warns, as tests do for
+    presets)."""
     def lum(hexcol: str) -> float:
         c = [int(hexcol[i:i + 2], 16) / 255 for i in (1, 3, 5)]
         c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
         return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 
-    out = []
-    for fg, bg, need in CONTRAST_PAIRS:
-        a, b = t.get(fg, ""), t.get(bg, "")
-        if not (a.startswith("#") and b.startswith("#") and len(a) == 7 and len(b) == 7):
-            continue
+    def ok(c: str) -> bool:
+        return c.startswith("#") and len(c) == 7
+
+    def ratio(a: str, b: str) -> float:
         hi, lo = sorted((lum(a), lum(b)), reverse=True)
-        ratio = (hi + 0.05) / (lo + 0.05)
-        if ratio < need:
-            out.append(f"{fg} on {bg}: {ratio:.2f}:1, needs {need}:1")
+        return (hi + 0.05) / (lo + 0.05)
+
+    out = []
+    for fg, bg, need, *edge in CONTRAST_PAIRS if pairs is None else pairs:
+        a, b = t.get(fg, ""), t.get(bg, "")
+        if not (ok(a) and ok(b)):
+            continue
+        r = ratio(a, b)
+        if r < need and edge:  # a rimmed mark: the rim must stand off the background and the mark off the rim
+            e = t.get(edge[0], "")
+            if ok(e) and ratio(e, b) >= need and ratio(e, a) >= need:
+                continue
+        if r < need:
+            out.append(f"{fg} on {bg}: {r:.2f}:1, needs {need}:1")
     return out

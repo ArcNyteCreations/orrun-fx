@@ -216,7 +216,7 @@ def test_states_have_colour_and_shape():
 def test_stage_tokens_pass_contrast():
     try:
         T.use_theme("stage")
-        for fg, bg, minimum in T.CONTRAST_PAIRS:
+        for fg, bg, minimum, *_ in T.CONTRAST_PAIRS:
             ratio = contrast(T.TOKENS[fg], T.TOKENS[bg])
             assert ratio >= minimum, (
                 f"Stage: {fg} on {bg}: {ratio:.2f}:1, needs {minimum}:1"
