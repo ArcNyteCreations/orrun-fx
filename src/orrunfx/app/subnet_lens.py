@@ -123,7 +123,7 @@ def fill(mw, net: str) -> None:
 def _menu(mw, net: str, item: dict, groups: list[str]) -> QMenu:
     m = QMenu(mw)
     m.setObjectName("promotedMenu")
-    to = m.addMenu("Move to group")
+    to = m.addMenu("Move to Group")
     for g in groups:
         if g != (item.get("group") or "Settings"):
             to.addAction(g, lambda g=g: mw._graph_edit("set_promoted", net=net, name=item["name"],
@@ -134,7 +134,7 @@ def _menu(mw, net: str, item: dict, groups: list[str]) -> QMenu:
         if ok and text.strip():
             mw._graph_edit("set_promoted", net=net, name=item["name"], group=text.strip()[:60])
 
-    to.addAction("New group…", new_group)
+    to.addAction("New Group…", new_group)
 
     def rename() -> None:
         text, ok = QInputDialog.getText(mw, "Rename setting", "Label on the subnet:", text=item.get("label", ""))
@@ -142,5 +142,5 @@ def _menu(mw, net: str, item: dict, groups: list[str]) -> QMenu:
             mw._graph_edit("set_promoted", net=net, name=item["name"], label=text.strip()[:60])
 
     m.addAction("Rename…", rename)
-    m.addAction("Take off the subnet", lambda: mw._graph_edit("unpromote_param", net=net, name=item["name"]))
+    m.addAction("Take Off the Subnet", lambda: mw._graph_edit("unpromote_param", net=net, name=item["name"]))
     return m
