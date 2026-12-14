@@ -382,7 +382,7 @@ def a_timeline(r, w):
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
-                   "create", "start", "menus", "shelf",
+                   "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu", "export"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
@@ -471,8 +471,15 @@ def a_window(r, w):
             w.shelf.move_tool(r.choice(list(w.shelf.buttons)), r.randint(0, 4))
         else:
             w.set_shelf_visible(not w.shelf_visible())
-    elif op == "shading":  # Solid, Lit (film look) or Debug
+    elif op == "shading":  # Wire, Solid, X-ray, Heatmap, Color, Debug or Lit (film look)
         w.shading_buttons[r.choice(list(w.shading_buttons))].click()
+    elif op == "view_mode_options":  # Heatmap's quantity (Z menu or the bottom arm's scale) and Color's grouping
+        from orrunfx.app import view_modes as VM
+
+        if r.random() < 0.5:
+            w.set_heat(r.choice(list(VM.HEAT_QUANTITIES)))
+        else:
+            w.set_color_by(r.choice(list(VM.COLOR_BY)))
     elif op == "solid":  # Solid's lighting, matcap, cavity and outline, from the header arrow's menu
         from orrunfx.app import matcap as MC
 
