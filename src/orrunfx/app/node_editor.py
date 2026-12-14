@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 from ..core import nets as N
 from ..render import node_look as L
 from . import node_nets as NN
+from . import node_decor as D
 from .theme import TOKENS
 
 NODE_W = L.W["mid"]  # the default (mid) width; far nodes are narrower, near ones the same
@@ -97,6 +98,7 @@ class NodeItem(QGraphicsItem):
 
     def __init__(self, node: dict, ntype: dict | None = None, lod: str = "mid"):
         super().__init__()
+        self.box = None  # the network box holding this node (node_decor.BoxItem), if any
         self.node = node
         self.ntype = ntype or {}
         self.lod = lod
@@ -156,6 +158,8 @@ class NodeItem(QGraphicsItem):
         self.lay = lay
         for e in self.edges:
             e.update_path()
+        if self.box is not None:
+            self.box.refit()
         self.update()
 
     def set_lod(self, lod: str) -> None:
@@ -297,6 +301,8 @@ class NodeItem(QGraphicsItem):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             for e in self.edges:
                 e.update_path()
+            if self.box is not None and not self.box._moving:
+                self.box.refit()  # a box grows to hold a node dragged to its edge
         elif change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
             self.update()
         return super().itemChange(change, value)
@@ -321,8 +327,10 @@ class EdgeItem(QGraphicsPathItem):
         self.setAcceptHoverEvents(True)
         self.hover = False
         self.dot: float | None = None  # 0..1 along the wire while the target cooks
+        self.dots: list[D.DotItem] = []  # reroute dots (node networks N2)
         mode = f" ({edge['mode']} coupling)" if edge.get("mode") else ""
-        self.setToolTip(f"{edge['from']} → {edge['to']}{mode}. Select and press X to remove")
+        self.setToolTip(f"{edge['from']} → {edge['to']}{mode}. Select and press X to remove; double-click to add "
+                        "a reroute dot")
         self.update_path()
 
     def shape(self):  # a wider target than the line
@@ -335,9 +343,66 @@ class EdgeItem(QGraphicsPathItem):
     def boundingRect(self) -> QRectF:
         return self.path().boundingRect().adjusted(-70, -14, 70, 14)  # thick pens and the count pill
 
+    def ends(self) -> tuple[QPointF, QPointF]:
+        """Where the wire starts and ends: the sockets, or the bar of a folded box hiding a node."""
+        a = (self.a.box.port(False) if self.a.box is not None and self.a.box.folded
+             else self.a.socket_pos(self.edge["out"], False))
+        b = (self.b.box.port(True) if self.b.box is not None and self.b.box.folded
+             else self.b.socket_pos(self.edge["in"], True))
+        return a, b
+
     def update_path(self):
         self.prepareGeometryChange()
-        self.setPath(wire(self.a.socket_pos(self.edge["out"], False), self.b.socket_pos(self.edge["in"], True)))
+        a, b = self.ends()
+        pts = [a, *(d.pos() for d in getattr(self, "dots", ())), b]
+        self.setPath(D.path_through(pts, WIRE_STYLE))
+        inside = self.a.box is not None and self.a.box is self.b.box and self.a.box.folded
+        self.setVisible(not inside)
+        for d in getattr(self, "dots", ()):
+            d.setVisible(not inside)
+
+    def make_dots(self) -> None:
+        """The wire's reroute dots as items (graph units in the data, editor units on screen)."""
+        for i, pt in enumerate(self.edge.get("via", ())):
+            d = D.DotItem(self, i, to_view(pt))
+            self.scene().addItem(d)
+            self.dots.append(d)
+        if self.dots:
+            self.update_path()
+
+    def dot_points(self) -> list[list[float]]:
+        return [to_graph(d.pos()) for d in self.dots]
+
+    def _request_dots(self, pts: list) -> None:
+        view = self.scene().views()[0] if self.scene() and self.scene().views() else None
+        if view is not None:
+            e = self.edge
+            view.request("set_wire_dots", {"source": e["from"], "output": e["out"], "target": e["to"],
+                                           "input": e["in"], "dots": pts})
+
+    def view_remove_dot(self, index: int) -> None:
+        pts = self.dot_points()
+        del pts[index]
+        self._request_dots(pts)
+
+    def add_dot(self, at: QPointF) -> list[list[float]]:
+        """Put a dot on the wire at a point (scene units), in its place along the wire. Returns the new dots."""
+        path = self.path()
+        n = 200
+        samples = [path.pointAtPercent(i / n) for i in range(n + 1)]
+
+        def t_of(pt: QPointF) -> int:
+            return min(range(n + 1), key=lambda i: (samples[i] - pt).manhattanLength())
+
+        tc = t_of(at)
+        pts = self.dot_points()
+        index = sum(1 for d in self.dots if t_of(d.pos()) < tc)
+        pts.insert(index, to_graph(at))
+        self._request_dots(pts)
+        return pts
+
+    def mouseDoubleClickEvent(self, e):
+        self.add_dot(e.scenePos())
 
     def carried(self) -> tuple[int, str] | None:
         """(count, unit) flowing along this wire, from the source node's footer counts."""
@@ -362,7 +427,7 @@ class EdgeItem(QGraphicsPathItem):
         got = self.carried()
         t = _tokens()
         L.paint_wire(p, self.path(), self.type, t, count=got[0] if got else None, faint=self.faint,
-                     selected=self.isSelected())
+                     selected=self.isSelected() or getattr(self, "hint", False))
         if self.dot is not None:
             at = self.path().pointAtPercent(self.dot)
             p.setPen(Qt.PenStyle.NoPen)
@@ -437,6 +502,7 @@ class NodeView(QGraphicsView):
     assetRequested = Signal(list)  # node ids to package as an asset
     unpackRequested = Signal(str)  # asset node id to unpack into its inner nodes
     paramChanged = Signal(str, str, object)  # node id, parameter, value: a scrub field on a near node
+    editRequested = Signal(str, dict)  # a network edit command and its arguments (node networks N2)
     message = Signal(str)
     # node networks N3
     levelChanged = Signal(object)  # the subnet now shown (None: the top level)
@@ -508,6 +574,13 @@ class NodeView(QGraphicsView):
         self._inset_img = None
         self._inset_key: tuple | None = None
         self.setAcceptDrops(True)
+        # node networks N2
+        self.clip_provider = None  # node ids -> engine.copy_nodes(...) clipboard dict
+        self.boxes: dict[str, D.BoxItem] = {}
+        self.notes: dict[str, D.NoteItem] = {}
+        self._insert_hint: EdgeItem | None = None  # the wire a dragged node would go onto
+        self._note_ids: set[str] = set()
+        self._write_new_note = False  # Shift+P: open the new note for writing once it arrives
 
     # -- model --------------------------------------------------------------------------------
     def set_graph(self, graph: dict) -> None:
@@ -536,6 +609,18 @@ class NodeView(QGraphicsView):
                 edge = EdgeItem(e, a, b)
                 self.scene().addItem(edge)
                 self.edges.append(edge)
+        self._insert_hint = None
+        D.build(self, graph)  # network boxes, sticky notes, reroute dots
+        new_notes = set(self.notes) - self._note_ids
+        self._note_ids = set(self.notes)
+        if self._write_new_note and len(new_notes) == 1:
+            self._write_new_note = False
+            self.notes[next(iter(new_notes))].edit()
+        named = getattr(self, "_name_new_box", None)
+        if named is not None and len(set(self.boxes) - named) == 1:  # Shift+O: type the new box's name
+            self._name_new_box = None
+            bid = next(iter(set(self.boxes) - named))
+            QTimer.singleShot(0, lambda: bid in self.boxes and self.rename_box(self.boxes[bid]))
         self._syncing = False
         items = self.scene().itemsBoundingRect()
         r = items.adjusted(-400, -300, 400, 300)
@@ -1193,6 +1278,7 @@ class NodeView(QGraphicsView):
                     self._show_wire_targets(item.socket_type(name))
                     return
             self._press_pos = {k: QPointF(i.pos()) for k, i in self.items_by_id.items()}
+            self._dot_press = {d: QPointF(d.pos()) for x in self.edges for d in x.dots}
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
@@ -1225,6 +1311,8 @@ class NodeView(QGraphicsView):
             tmp.setPen(QPen(QColor(colour), 2, Qt.PenStyle.SolidLine if refused else Qt.PenStyle.DashLine))
             return
         super().mouseMoveEvent(e)
+        if self._press_pos and e.buttons() & Qt.LeftButton:
+            self._set_insert_hint(self._insert_target())
 
     def mouseReleaseEvent(self, e):
         if self._scrub is not None:
@@ -1270,9 +1358,19 @@ class NodeView(QGraphicsView):
                 self.message.emit(f"Not connected: {name.capitalize()} carries {WIRE_HELP.get(kind, kind)}; {why}")
                 self.flash_node(other.node["id"])  # ring the node that said no
                 return
-            self.message.emit(f"Drop the wire on an input of the same colour ({WIRE_HELP.get(kind, kind)})")
+            # on empty space: the add menu, showing only nodes that take this wire (Blender, Houdini)
+            pos = [round(v) for v in to_graph(sp)]
+            m = self.add_menu(sp, kind=kind, place=False, pick=lambda k: self.request(
+                "create_wired_node", {"type": k, "pos": pos, "source": item.node["id"], "output": name}))
+            m.popup(self.mapToGlobal(self.mapFromScene(sp)))
+            self._wire_menu = m
             return
         super().mouseReleaseEvent(e)
+        box, self._box_dragged = getattr(self, "_box_dragged", None), None
+        if box is not None:  # a box was dragged: it and what it holds move in one step
+            self._press_pos = {}
+            self.box_moved(box)
+            return
         if self.grid_snap:
             for k, i in self.items_by_id.items():
                 if k in self._press_pos:
@@ -1280,10 +1378,29 @@ class NodeView(QGraphicsView):
         moved = {k: to_graph(i.pos()) for k, i in self.items_by_id.items() if not i.node.get("rail")
                  and k in self._press_pos and (i.pos() - self._press_pos[k]).manhattanLength() > 0.5}
         self._press_pos = {}
-        if moved:
+        target, self._insert_hint = self._insert_hint, None
+        if target is not None:
+            target.hint = False
+            target.update()
+        was = getattr(self, "_dot_press", {})
+        self._dot_press = {}
+        dots = [[*(x.edge[k] for k in ("from", "out", "to", "in")), x.dot_points()] for x in self.edges
+                if any(d in was and (d.pos() - was[d]).manhattanLength() > 0.5 for d in x.dots)]
+        if moved and target is not None and len(moved) == 1:  # dropped on a wire: onto it, one undo step
+            k = next(iter(moved))
+            ed = target.edge
+            self.request("insert_node", {"node": k, "source": ed["from"], "output": ed["out"], "target": ed["to"],
+                                         "input": ed["in"], "pos": moved[k]})
+        elif moved:
             if self.lod == "near":
                 self._fit_near()
-            self.nodesMoved.emit(moved)
+            boxes = self._box_changes(list(moved))
+            if boxes or dots:  # nodes moved in or out of boxes: one undo step for the whole drag
+                self.request("move_network_items", {"positions": moved, "boxes": boxes, "dots": dots})
+            else:
+                self.nodesMoved.emit(moved)
+        elif dots:  # only reroute dots were dragged
+            self.request("move_network_items", {"dots": dots})
 
     def _link(self, a: NodeItem, out: str, b: NodeItem, inp: str) -> None:
         """A wire drawn between two items at this level: the real sockets behind a subnet's or a rail's."""
@@ -1388,6 +1505,223 @@ class NodeView(QGraphicsView):
             self.scale(f, f)
             self._update_lod()
 
+    # -- network edits (node networks N2) --------------------------------------------------------------------
+    def request(self, command: str, args: dict) -> None:
+        """Ask the window to run a network edit command (it becomes one undo step)."""
+        net = getattr(self, "current_net", None)
+        if net is not None and command in ("paste_nodes", "set_network_box", "set_sticky_note") and (
+                command == "paste_nodes" or "box" not in args and "note" not in args):
+            args = {**args, "net": net}  # made on the level being viewed (node networks N3)
+        self.editRequested.emit(command, args)
+
+    def _insert_target(self) -> EdgeItem | None:
+        """The wire under a single, unwired node being dragged, if the node can go onto it."""
+        sel = self.selected_nodes()
+        if len(sel) != 1:
+            return None
+        item = self.items_by_id[sel[0]]
+        if item.edges:
+            return None
+        c = item.sceneBoundingRect().center()
+        ins = {item.socket_type(n) for n in item.node["inputs"]}
+        outs = {item.socket_type(n) for n in item.node["outputs"]}
+        for edge in self.edges:
+            if (edge.isVisible() and edge.type in ins and edge.b.socket_type(edge.edge["in"]) in outs
+                    and edge.shape().contains(c)):
+                return edge
+        return None
+
+    def _set_insert_hint(self, edge: EdgeItem | None) -> None:
+        if edge is self._insert_hint:
+            return
+        for x in (self._insert_hint, edge):
+            if x is not None:
+                x.hint = x is edge
+                x.update()
+        self._insert_hint = edge
+
+    LEAVE = 120.0  # editor units past its box's frame a node must be dropped to leave the box
+
+    def _box_changes(self, moved: list[str]) -> dict:
+        """After nodes were dragged: boxes they left, joined or stretched, as {box id: {rect, nodes}}."""
+        out: dict = {}
+        for k in moved:
+            item = self.items_by_id[k]
+            c = item.sceneBoundingRect().center()
+            box = item.box
+            if box is not None and not box.base.adjusted(-self.LEAVE, -self.LEAVE, self.LEAVE, self.LEAVE).contains(c):
+                box.members.remove(item)  # dragged well out: it leaves the box
+                item.box = None
+                box.refit()
+                out[box.id] = box
+            elif box is not None:
+                if not box.base.contains(item.sceneBoundingRect()):
+                    box.base = box.frame()  # dragged to the edge: the box grows to hold it
+                    out[box.id] = box
+            else:
+                inside = [b for b in self.boxes.values() if not b.folded and b.frame().contains(c)]
+                if inside:  # dropped into a box: it joins the smallest one under it
+                    b = min(inside, key=lambda b: b.frame().width() * b.frame().height())
+                    b.members.append(item)
+                    item.box = b
+                    b.base = b.frame()
+                    b.refit()
+                    out[b.id] = b
+        return {i: {"rect": D.to_graph_rect(b.base), "nodes": [m.node["id"] for m in b.members]}
+                for i, b in out.items()}
+
+    def box_moved(self, box: D.BoxItem) -> None:
+        """A box was dragged: it and what it holds move in one step."""
+        self.request("move_network_items", {"positions": {m.node["id"]: to_graph(m.pos()) for m in box.members},
+                                            "boxes": {box.id: D.to_graph_rect(box.base)}})
+
+    def rename_box(self, box: D.BoxItem) -> QLineEdit:
+        """Type a box's name over its tab. Return keeps it, Esc does not."""
+        self._end_typing(commit=False)
+        r = self.mapFromScene(box.mapToScene(box.tab_rect())).boundingRect()
+        ed = QLineEdit(self.viewport())
+        ed.setObjectName("nodeBoxName")
+        ed.setFrame(False)
+        ed.setFont(L.font(_tokens(), max(12.0, 13 * self.transform().m11())))
+        ed.setStyleSheet(f"background: {TOKENS.get('glass.textbed', L.NODE_TOKENS['nodecard.bottom'])}; color: {L.NODE_TOKENS['nodecard.value']};")
+        ed.setGeometry(r.adjusted(0, 0, 120, 0))
+        ed.setText(box.box["title"])
+        ed.selectAll()
+        ed.setProperty("box", box.id)
+        ed.returnPressed.connect(lambda: self._end_typing(commit=True))
+        ed.editingFinished.connect(lambda: self._end_typing(commit=False))
+        ed.installEventFilter(self)
+        self._typing = ed
+        ed.show()
+        ed.setFocus(Qt.OtherFocusReason)
+        return ed
+
+    CLIP_MIME = "application/x-orrun-nodes"
+
+    def copy_selected(self) -> dict | None:
+        """Ctrl+C: the selected nodes, their settings and the wires between them, on the system clipboard."""
+        import json
+
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QGuiApplication
+
+        sel = self.selected_nodes()
+        if not sel or self.clip_provider is None:
+            self.message.emit("Select nodes to copy")
+            return None
+        try:
+            clip = self.clip_provider(sel)
+        except Exception as e:  # noqa: BLE001 - say why instead of copying nothing
+            self.message.emit(f"Not copied: {e}")
+            return None
+        self._clip = clip
+        text = json.dumps(clip)
+        md = QMimeData()
+        md.setData(self.CLIP_MIME, text.encode())
+        md.setText(text)
+        QGuiApplication.clipboard().setMimeData(md)
+        self.message.emit(f"Copied {len(sel)} node{'s' if len(sel) > 1 else ''}")
+        return clip
+
+    def clipboard_nodes(self) -> dict | None:
+        import json
+
+        from PySide6.QtGui import QGuiApplication
+
+        md = QGuiApplication.clipboard().mimeData()
+        raw = None
+        if md is not None and md.hasFormat(self.CLIP_MIME):
+            raw = bytes(md.data(self.CLIP_MIME)).decode()
+        elif md is not None and md.hasText():
+            raw = md.text()
+        try:
+            clip = json.loads(raw) if raw else None
+        except ValueError:
+            clip = None
+        if not (isinstance(clip, dict) and clip.get("kind") == "orrun-nodes"):
+            clip = getattr(self, "_clip", None)  # a clipboard the system did not keep (no display server)
+        return clip
+
+    def paste(self, at: QPointF | None = None) -> bool:
+        """Ctrl+V: the copied nodes, wired as they were, at the mouse."""
+        clip = self.clipboard_nodes()
+        if clip is None:
+            self.message.emit("Nothing to paste: copy nodes first (Ctrl+C)")
+            return False
+        if at is None:
+            at = self.mapToScene(self.mapFromGlobal(self.cursor().pos()))
+        self.request("paste_nodes", {"clipboard": clip, "at": [round(v) for v in to_graph(at)]})
+        return True
+
+    def duplicate(self) -> bool:
+        """Shift+D: copy and paste in one go, next to the originals."""
+        clip = self.copy_selected()
+        if clip is None:
+            return False
+        self.request("paste_nodes", {"clipboard": clip})
+        return True
+
+    def box_selection(self) -> bool:
+        """Shift+O: a network box around the selected nodes, its name ready to type."""
+        sel = self.selected_nodes()
+        if not sel:
+            self.message.emit("Select the nodes to put in a box")
+            return False
+        r = QRectF()
+        for k in sel:
+            r = r.united(self.items_by_id[k].sceneBoundingRect())
+        r = r.adjusted(-D.FIT_PAD, -D.FIT_PAD, D.FIT_PAD, D.FIT_PAD)
+        self._name_new_box = set(self.boxes)
+        self.request("set_network_box", {"nodes": sel, "rect": D.to_graph_rect(r)})
+        return True
+
+    def add_note(self, at: QPointF | None = None) -> None:
+        """Shift+P: a sticky note at the mouse, open for writing."""
+        if at is None:
+            at = self.mapToScene(self.mapFromGlobal(self.cursor().pos()))
+        self._write_new_note = True
+        self.request("set_sticky_note", {"text": "", "rect": D.to_graph_rect(QRectF(at.x(), at.y(), D.NOTE_W, 60))})
+
+    def swap_menu(self, node_id: str | None = None) -> QMenu | None:
+        """Shift+S: change the selected node's type, keeping its wires and the settings both types share."""
+        node_id = node_id or (self.selected_nodes() or [None])[0]
+        if node_id not in self.items_by_id:
+            self.message.emit("Select a node to swap")
+            return None
+        return self.add_menu(self.items_by_id[node_id].pos(), place=False, title=f"Swap {node_id} for",
+                             pick=lambda k: self.request("swap_node", {"node": node_id, "type": k}))
+
+    def align(self, axis: str) -> dict:
+        """Line the selected nodes up: "row" (same height as the leftmost) or "column" (under the topmost)."""
+        items = [self.items_by_id[k] for k in self.selected_nodes()]
+        if len(items) < 2:
+            return {}
+        if axis == "row":
+            y = min(items, key=lambda i: i.pos().x()).pos().y()
+            moved = {i.node["id"]: to_graph(QPointF(i.pos().x(), y)) for i in items}
+        else:
+            x = min(items, key=lambda i: i.pos().y()).pos().x()
+            moved = {i.node["id"]: to_graph(QPointF(x, i.pos().y())) for i in items}
+        for i in items:
+            i.setPos(to_view(moved[i.node["id"]]))
+        self.nodesMoved.emit(moved)
+        return moved
+
+    def delete_selected_decor(self) -> bool:
+        """X / Delete on selected boxes, notes or reroute dots (their nodes stay). True if anything was."""
+        done = False
+        for b in [b for b in self.boxes.values() if b.isSelected()]:
+            self.request("delete_network_box", {"box": b.id})
+            done = True
+        for n in [n for n in self.notes.values() if n.isSelected()]:
+            self.request("delete_sticky_note", {"note": n.id})
+            done = True
+        for x in self.edges:
+            if any(d.isSelected() for d in x.dots):
+                x._request_dots([to_graph(d.pos()) for d in x.dots if not d.isSelected()])
+                done = True
+        return done
+
     def start_typing(self, item: NodeItem, param: str) -> QLineEdit:
         """Type a value into a near node's scrub field (a click without a drag). Return keeps it, Esc does not."""
         self._end_typing(commit=False)
@@ -1399,7 +1733,7 @@ class NodeView(QGraphicsView):
         ed.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ed.setFrame(False)
         ed.setFont(L.font(_tokens(), max(12.0, L.SIZES["field"] * self.transform().m11()), mono=True))
-        ed.setStyleSheet(f"background: {TOKENS.get('glass.textbed', '#070b10')}; color: {L.NODE_TOKENS['nodecard.value']};")
+        ed.setStyleSheet(f"background: {TOKENS.get('glass.textbed', L.NODE_TOKENS['nodecard.bottom'])}; color: {L.NODE_TOKENS['nodecard.value']};")
         ed.setGeometry(r.adjusted(1, 1, -1, -1))
         ed.setText(L.param_text(float(item.node["params"].get(param, 0.0)), spec))
         ed.selectAll()
@@ -1423,6 +1757,11 @@ class NodeView(QGraphicsView):
         ed.hide()
         ed.deleteLater()
         self.setFocus(Qt.FocusReason.OtherFocusReason)
+        box = ed.property("box")
+        if box is not None:  # a box's name (rename_box)
+            if commit and box in self.boxes and ed.text() != self.boxes[box].box["title"]:
+                self.request("set_network_box", {"box": box, "title": ed.text().strip()})
+            return
         item = self.items_by_id.get(node)
         if not commit or item is None:
             return
@@ -1470,7 +1809,56 @@ class NodeView(QGraphicsView):
             return
         super().keyReleaseEvent(e)
 
+    # node networks N2: Ctrl+C / X / V, Shift+D duplicate, Shift+O box, Shift+P note, Shift+S swap
+    EDIT_KEYS = {(Qt.Key_C, "ctrl"), (Qt.Key_X, "ctrl"), (Qt.Key_V, "ctrl"), (Qt.Key_D, "shift"),
+                 (Qt.Key_O, "shift"), (Qt.Key_P, "shift"), (Qt.Key_S, "shift")}
+
+    @staticmethod
+    def _mod(e) -> str:
+        m = e.modifiers() & ~Qt.KeypadModifier
+        return {Qt.ControlModifier: "ctrl", Qt.ShiftModifier: "shift"}.get(m, "")
+
+    def edit_key(self, key, mod: str) -> bool:
+        """Run a network edit key. True if it was one."""
+        if (key, mod) not in self.EDIT_KEYS:
+            return False
+        if self._typing is not None or any(n.text.hasFocus() for n in self.notes.values()):
+            return False
+        if key == Qt.Key_C:
+            self.copy_selected()
+        elif key == Qt.Key_X:
+            sel = self.selected_nodes()
+            if self.copy_selected() is not None:
+                self.request("delete_nodes", {"nodes": sel})
+        elif key == Qt.Key_V:
+            self.paste()
+        elif key == Qt.Key_D:
+            self.duplicate()
+        elif key == Qt.Key_O:
+            self.box_selection()
+        elif key == Qt.Key_P:
+            self.add_note()
+        elif key == Qt.Key_S:
+            m = self.swap_menu()
+            if m is not None:
+                m.popup(self.cursor().pos())
+        return True
+
+    def _writing(self) -> bool:
+        """A sticky note is open for writing: keys are its text, not the editor's shortcuts."""
+        f = self.scene().focusItem()
+        return f is not None and bool(getattr(f, "textInteractionFlags", lambda: 0)() & Qt.TextEditorInteraction)
+
     def keyPressEvent(self, e):
+        if self._writing():
+            if e.key() == Qt.Key.Key_Escape:
+                self.setFocus(Qt.FocusReason.OtherFocusReason)
+                self.scene().setFocusItem(None)  # Esc ends writing (the text is kept)
+                return
+            super().keyPressEvent(e)
+            return
+        if self.edit_key(e.key(), self._mod(e)):
+            return
         k, mods = e.key(), e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
         if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not mods:
             self.dive()
@@ -1528,6 +1916,9 @@ class NodeView(QGraphicsView):
             super().keyPressEvent(e)
 
     def event(self, e):
+        if e.type() == QEvent.ShortcutOverride and self._writing():
+            e.accept()  # writing a note: every key is text
+            return True
         # the window's W (select tool) shortcut must not steal the editor's flag keys while nodes are selected
         if (e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_R)
                 and not e.modifiers() and self.selected_nodes()):
@@ -1544,6 +1935,8 @@ class NodeView(QGraphicsView):
                 or (e.key() == Qt.Key.Key_E and not e.modifiers() and self.asset_look is not None)
                 or (e.key() == Qt.Key.Key_Escape and self._help is not None)):
             e.accept()  # make a subnet, edit the asset you are in, close the help card
+        elif e.type() == QEvent.ShortcutOverride and (e.key(), self._mod(e)) in self.EDIT_KEYS:
+            e.accept()  # copy, paste, duplicate, box, note and swap act on the graph here
         return super().event(e)
 
     def focusNextPrevChild(self, _next: bool) -> bool:
@@ -1562,31 +1955,56 @@ class NodeView(QGraphicsView):
             p = QPointF(p.x(), hit.bottom() + 1)
         return p
 
-    def add_menu(self, at: QPointF | None = None) -> QMenu:
-        """Every node type, grouped by what it does. The new node lands at ``at`` (graph coordinates)."""
+    def add_menu(self, at: QPointF | None = None, *, kind: str | None = None, pick=None, place: bool = True,
+                 title: str | None = None) -> QMenu:
+        """Every node type, grouped by what it does. The new node lands at ``at`` (editor coordinates).
+        ``kind``: only nodes with an input of that type (a wire dropped on empty space). ``pick``: what choosing a
+        type does instead of adding it (swap). ``place`` False keeps ``at`` as it is."""
         if at is None:
             at = self.mapToScene(self.viewport().rect().center())
-        sel = self.selected_nodes()
-        if len(sel) == 1 and sel[0] in self.items_by_id:  # Houdini: the new node goes under the selected one
+        sel = self.selected_nodes() if pick is None else []
+        if place and len(sel) == 1 and sel[0] in self.items_by_id:  # Houdini: the new node goes under the selected one
             r = self.items_by_id[sel[0]].sceneBoundingRect()
             at = QPointF(r.left(), r.bottom() + 40)
-        at = self.free_spot(at)
+        if place:
+            at = self.free_spot(at)
         pos = [round(v) for v in to_graph(at)]
         m = QMenu(self)
+        if title:  # a disabled row, not a section: a styled QMenu draws no section text
+            m.addAction(title).setEnabled(False)
         if sel:
             m.addSection("Selection")
-            a = m.addAction(f"Package {len(sel)} node{'s' if len(sel) > 1 else ''} as an Asset…",
+            n = len(sel)
+            m.addAction("Copy  (Ctrl+C)", self.copy_selected)
+            m.addAction("Duplicate  (Shift+D)", self.duplicate)
+            m.addAction(f"Network Box around {n} node{'s' if n > 1 else ''}  (Shift+O)", self.box_selection)
+            if n == 1:
+                m.addAction("Swap for…  (Shift+S)", lambda: (lambda sm: sm and sm.popup(self.cursor().pos()))(
+                    self.swap_menu(sel[0])))
+            if n > 1:
+                m.addAction("Align in a Row", lambda: self.align("row"))
+                m.addAction("Align in a Column", lambda: self.align("column"))
+            a = m.addAction(f"Package {n} node{'s' if n > 1 else ''} as an Asset…",
                             lambda: self.assetRequested.emit(list(sel)))
             a.setToolTip("One reusable node with its own parameters, saved to the asset library")
-            if len(sel) == 1 and str(self.items_by_id[sel[0]].node.get("type", "")).startswith("asset."):
+            if n == 1 and str(self.items_by_id[sel[0]].node.get("type", "")).startswith("asset."):
                 m.addAction("Unpack Asset", lambda: self.unpackRequested.emit(sel[0]))
                 m.addAction("Edit Asset in Place", lambda: self.editAssetRequested.emit(sel[0]))
             m.addAction("Collapse into Subnet   Shift+C", self.collapse_selected)
             if len(sel) == 1 and self.items_by_id[sel[0]].node.get("subnet"):
                 m.addAction("Go Inside   Enter", lambda: self.enter(sel[0]))
                 m.addAction("Unpack Subnet", lambda: self.unpackSubnetRequested.emit(sel[0]))
+        if pick is None and kind is None:
+            m.addSection("Network")
+            m.addAction("Paste  (Ctrl+V)", lambda: self.paste(at)).setEnabled(self.clipboard_nodes() is not None)
+            m.addAction("Sticky Note  (Shift+P)", lambda: self.add_note(at))
+        extras = [a for a in m.actions() if a.text() != title]  # selection and network rows hide while typing
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}
+        if kind is not None:  # a wire dropped on empty space: only nodes that take it
+            m.addAction(f"Nodes that take {WIRE_HELP.get(kind, kind)}").setEnabled(False)
+            types = {k: t for k, t in types.items() if any(i.get("type") == kind for i in t.get("inputs", ()))}
+        chosen = pick if pick is not None else (lambda k: self.addRequested.emit(k, pos))
         # Houdini's Tab menu: type to filter every node at once; otherwise browse a submenu per category
         from PySide6.QtWidgets import QLineEdit, QWidgetAction
 
@@ -1599,7 +2017,7 @@ class NodeView(QGraphicsView):
         m.addAction(wa)
         m.search = search
         groups, hits = [], []
-        for category, title in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
+        for category, cat in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
                                 ("field", "Fields (hard surface)"), ("asset", "Subnets and assets"), ("solver", "Solvers"),
                                 ("output", "Output")):
@@ -1610,16 +2028,16 @@ class NodeView(QGraphicsView):
                          *group]
             if not group:
                 continue
-            sub = m.addMenu(f"{title}   {len(group)}")
+            sub = m.addMenu(f"{cat}   {len(group)}")
             sub.setToolTipsVisible(True)
             groups.append(sub.menuAction())
             for k, t in group:
-                a = sub.addAction(t["label"], lambda k=k: self.addRequested.emit(k, pos))
+                a = sub.addAction(t["label"], lambda k=k: chosen(k))
                 a.setToolTip(t.get("help", ""))
-                hit = m.addAction(f"{t['label']}   ·  {title}", lambda k=k: self.addRequested.emit(k, pos))
+                hit = m.addAction(f"{t['label']}   ·  {cat}", lambda k=k: chosen(k))
                 hit.setToolTip(t.get("help", ""))
                 hit.setVisible(False)
-                hits.append((hit, f"{t['label']} {k} {title}".lower()))
+                hits.append((hit, f"{t['label']} {k} {cat}".lower()))
 
         none = m.addAction("")  # typed but nothing matched: say so, so an empty list never looks like loading
         none.setEnabled(False)
@@ -1627,7 +2045,7 @@ class NodeView(QGraphicsView):
 
         def filter_(text: str) -> None:
             words = text.lower().split()
-            for g in groups:
+            for g in (*groups, *extras):
                 g.setVisible(not words)
             shown = [h for h, key in hits if words and all(wd in key for wd in words)]
             for h, _ in hits:

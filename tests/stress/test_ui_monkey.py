@@ -698,7 +698,7 @@ def a_stage_bits(r, w):
     st = getattr(w, "stage", None)
     if st is None:
         return
-    op = r.choice(["frame", "resize", "verb", "search", "keys"])
+    op = r.choice(["frame", "resize", "verb", "search", "keys", "mode"])
     if op == "frame" and hasattr(w, "graph_frame_btn"):
         w.graph_frame_btn.click()
     elif op == "resize":
@@ -712,6 +712,10 @@ def a_stage_bits(r, w):
         rank(r.choice(["garment", "sew a shirt", "water", "zz", ""]), w.palette_entries())
     elif op == "keys":
         QTest.keyClick(w.node_view, r.choice([Qt.Key_A, Qt.Key_H, Qt.Key_Home]))
+    elif op == "mode":  # the mode row (M1): Object, Edit (needs a shown field), Sculpt and Rig say they are not ready
+        b = r.choice(list(st.mode_buttons.values()))
+        if b.isVisible() and b.isEnabled():
+            b.click()
 
 
 def a_panels(r, w):
@@ -1022,16 +1026,21 @@ def a_dope(r, w):
     if op == "ghosts":
         w.rig.set_onion_count(r.randint(1, 3))
         return
-    if op == "mocap":  # motion capture (A8): read a BVH, change a limb's mapping, import every few frames
+    if op == "mocap":  # motion capture (A8): read a BVH or USD file, change a limb's mapping or the
+        # follow-through, import every few frames
         name = w.selected
         if w.rig.motion_for(name) is None or r.random() < 0.3:
-            w.rig.pick_motion(name, str(Path(__file__).parent.parent / "data" / "motion" / "biped_walk.bvh"))
+            clip = r.choice(["biped_walk.bvh", "biped_walk.usda"])
+            w.rig.pick_motion(name, str(Path(__file__).parent.parent / "data" / "motion" / clip))
         m = w.rig.motion_for(name)
         if m is None:
             return
         if m["target"] and r.random() < 0.5:
-            t = r.choice(m["target"])["key"]
-            w.rig.map_limb(t, r.choice([None, *[s["key"] for s in m["source"]]]), r.choice([0.0, 0.25, 0.5]))
+            t = r.choice(m["target"])
+            extra = ["follow"] if t["kind"] == "arm" else []
+            w.rig.map_limb(t["key"], r.choice([None, *[s["key"] for s in m["source"]], *extra]), r.choice([0.0, 0.25, 0.5]))
+        if r.random() < 0.3:
+            w.rig.set_follow(r.choice([0.0, 0.3, 0.5, 1.0]))
         if r.random() < 0.2:
             w.rig.auto_map()
         w.slider.setValue(r.randint(0, w.slider.maximum()))
@@ -1154,7 +1163,7 @@ def a_edit_mode(r, w):
         return
     vp = w.viewport
     vp.setFocus()
-    step = r.choice(["pick", "pick", "mode", "tool", "tool", "select", "repair", "out", "undo"])
+    step = r.choice(["pick", "pick", "mode", "tool", "tool", "select", "repair", "panel", "out", "undo"])
     if step == "pick":
         feats = em.pickable()
         if feats:
@@ -1182,6 +1191,13 @@ def a_edit_mode(r, w):
             i = r.randrange(len(box._ops["ops"]))
             acts = [a for a in box.repair_menu(i).actions() if not a.isSeparator()]
             r.choice(acts).trigger()
+    elif step == "panel":  # the Edit panel's buttons: key the op, expand/collapse the chain, insert at the end
+        box = getattr(w, "edit_panel", None)
+        if box is not None:
+            btns = [box.key_btn, box.expand_btn, box.collapse_btn, box.insert_btn]
+            shown = [b for b in btns if b.isVisible() and b.isEnabled()]
+            if shown:
+                r.choice(shown).click()
     elif step == "undo":
         QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
     else:
@@ -1288,6 +1304,48 @@ def a_networks(r, w):
         w.add_node(r.choice(["grid", "__subnet__", "scatter"]), [r.randint(-200, 600), r.randint(-200, 400)])
 
 
+def a_network_edit(r, w):
+    """Network editing (N2): copy, paste, duplicate, cut, box, note, swap, align, reroute dots and folding, by
+    key and by menu, on whatever is selected, as someone tidying a network fast would."""
+    v = w.node_view
+    items = list(v.items_by_id.values())
+    v.scene().clearSelection()
+    for it in r.sample(items, min(len(items), r.randint(0, 3))):
+        it.setSelected(True)
+    v.setFocus()
+    op = r.choice(["copy", "paste", "dup", "cut", "box", "note", "swap", "align", "dot", "fold", "delete"])
+    keys = {"copy": (Qt.Key_C, Qt.ControlModifier), "paste": (Qt.Key_V, Qt.ControlModifier),
+            "dup": (Qt.Key_D, Qt.ShiftModifier), "cut": (Qt.Key_X, Qt.ControlModifier),
+            "box": (Qt.Key_O, Qt.ShiftModifier), "note": (Qt.Key_P, Qt.ShiftModifier)}
+    if op in keys:
+        QTest.keyClick(v, keys[op][0], keys[op][1])
+        if op == "note":
+            QApplication.processEvents()
+            QTest.keyClicks(v, r.choice(["wave side +X", "", "keep < 400 pieces"]))
+            QTest.keyClick(v, Qt.Key_Escape)
+        if v._typing is not None:  # a new box's name
+            v._typing.setText(r.choice(["Wall", "", "Sim"]))
+            v._end_typing(commit=True)
+    elif op == "swap" and items:
+        m = v.swap_menu(r.choice(items).node["id"])
+        subs = [a.menu() for a in m.actions() if a.menu()]
+        acts = [a for s in subs for a in s.actions()]
+        if acts:
+            r.choice(acts).trigger()
+    elif op == "align":
+        v.align(r.choice(["row", "column"]))
+    elif op == "dot" and v.edges:
+        e = r.choice(v.edges)
+        e.add_dot(e.path().pointAtPercent(r.random()) + QPointF(0, r.randint(-60, 60)))
+    elif op == "fold" and v.boxes:
+        b = r.choice(list(v.boxes.values()))
+        v.request("set_network_box", {"box": b.id, "folded": not b.folded})
+    elif op == "delete":
+        for x in r.sample(list(v.boxes.values()) + list(v.notes.values()), min(2, len(v.boxes) + len(v.notes))):
+            x.setSelected(True)
+        w.delete_selected()
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -1298,7 +1356,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_edit_mode, 4), (a_networks, 3),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_edit_mode, 4),
 ]  # fmt: skip
 
 
@@ -1330,7 +1388,12 @@ def check_consistent(w):
         assert owner is w and body is not None, f"panel {d.objectName()} came loose from the window"
         in_drawer = getattr(d, "stage_body", None) is not None  # Activity has no drawer: it may float in Stage
         assert w.stage is None or not in_drawer or body.window() is w, f"panel {d.objectName()} left the Stage drawers"
-    # the cooked scene matches a fresh cook of the graph
+    # the cooked scene matches a fresh cook of the graph; an edit the app kept broken (keep_broken_edits, N2)
+    # leaves the last good cook in place and the graph says so: then a fresh cook fails the same way
+    if w.engine.graph_status().get("broken"):
+        with pytest.raises(G.GraphError):
+            G.Graph(graph).cook()
+        return
     fresh = G.Graph(graph).cook()
     assert [b.name for b in fresh.rigid_boxes] == [b.name for b in scene.rigid_boxes]
     assert [f.name for f in fresh.fluids] == [f.name for f in scene.fluids]

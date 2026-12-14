@@ -51,6 +51,16 @@ NODE_TOKENS = {
     "font.label": "Rajdhani, 'Segoe UI', sans-serif",
     "font.readout": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
 }
+
+# network boxes, sticky notes and wire dots (app/node_decor.py; node networks N2)
+DECOR_TOKENS = {
+    "box.edge": "rgba(235, 245, 255, 0.12)", "box.fill": "rgba(120, 160, 200, 0.035)",
+    "box.tab": "rgba(120, 160, 200, 0.08)", "box.title": "#b6c6cf", "box.count": "#9bb0bc",
+    "box.bar": "#0e151d",  # a folded box's body
+    "note.paper": "#e9dfb8", "note.amber": "#f2cf94", "note.cyan": "#c4e3ec", "note.grey": "#cfd5da",
+    "note.text": "#1b1f22", "note.shadow": "rgba(0, 0, 0, 0.50)",
+    "dot.edge": "rgba(0, 0, 0, 0.75)",
+}  # fmt: skip
 # text on the card that must stay readable: (text, background, ratio), checked in tests/app/test_design_system.py
 NODE_CONTRAST = [
     ("nodecard.value", "nodecard.bottom", 4.5), ("nodecard.key", "nodecard.bottom", 4.5),

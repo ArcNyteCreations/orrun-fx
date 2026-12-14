@@ -68,6 +68,7 @@ from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
+from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
@@ -85,7 +86,7 @@ from .dope_sheet import DopeSheet
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
 RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
-             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh")
+             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion")
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -456,6 +457,8 @@ class MainWindow(QMainWindow):
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
         self.engine = engine or Engine()
+        # an edit that breaks a node is kept: the node turns red with the reason (node networks N2, Houdini's way)
+        self.engine.keep_broken_edits = True
         self.autosave_path: Path | None = None  # this session's crash-recovery file (start_autosave)
         self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame
@@ -1103,6 +1106,8 @@ class MainWindow(QMainWindow):
         self.node_view.flagToggled.connect(self.toggle_flag)
         self.node_view.assetRequested.connect(self.package_asset)
         self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
+        self.node_view.editRequested.connect(self._network_edit)
+        self.node_view.clip_provider = lambda ids: self.engine.copy_nodes(ids)
         self.node_view.paramChanged.connect(
             lambda k, prm, v: self._graph_edit("set_node_param", name=k, param=prm, value=v))
         self._preview_frame = 0.0  # the frame node previews draw (read on the preview thread, never the slider)
@@ -2071,6 +2076,15 @@ class MainWindow(QMainWindow):
         self.send(command, **args)
         self._scene_changed(target_frame)
 
+    # network layout from the editor: boxes, notes and dots never cook, so playback and the cooked frames stay
+    LAYOUT_EDITS = ("move_network_items", "set_wire_dots", "set_network_box", "set_sticky_note", "delete_sticky_note")
+
+    def _network_edit(self, command: str, args: dict) -> None:
+        if command in self.LAYOUT_EDITS or (command == "delete_network_box" and not args.get("with_nodes")):
+            self.send(command, **args)
+        else:
+            self._graph_edit(command, **args)
+
     def _node_preview(self, node: str):
         """A node's geometry for its preview in the node editor (runs on the preview thread)."""
         try:
@@ -2096,8 +2110,8 @@ class MainWindow(QMainWindow):
         from ..core import nodegraph as NG
 
         name = NG.Graph(self.engine.scene.graph).unique_id(node_type, numbered=True)
-        self._graph_edit("create_node", type=node_type, name=name, pos=pos)
-        self.add_link(wire[0], wire[1], name, wire[2])  # Houdini: a node added with one selected follows it
+        # Houdini: a node added with one selected follows it, wired in the same undo step
+        self._graph_edit("create_wired_node", type=node_type, name=name, pos=pos, source=wire[0], output=wire[1])
 
     def _wire_from_selected(self, node_type: str):
         """(source, output, input) to wire a new node of node_type under the one selected node, or None."""
@@ -2217,6 +2231,14 @@ class MainWindow(QMainWindow):
             self.deselect()
 
     def delete_selected(self) -> None:
+        decor = self.node_view.delete_selected_decor()  # boxes, notes and reroute dots (their nodes stay)
+        nodes = [k for k in self.node_view.selected_nodes() if k in self.engine.scene.graph["nodes"]]
+        if decor and not nodes:
+            return
+        if len(nodes) > 1:  # several nodes: one undo step
+            self.selected_node = None
+            self._graph_edit("delete_nodes", nodes=nodes)
+            return
         link = self.node_view.selected_link()
         if link is not None:
             self._graph_edit("disconnect", source=link["from"], output=link["out"], target=link["to"], input=link["in"])
@@ -3991,13 +4013,17 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS:
+                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
+        if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
+            b = result["broken"]
+            self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
                     "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
-                    "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS:
+                    "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo") and origin == "UI":
@@ -4047,15 +4073,17 @@ class MainWindow(QMainWindow):
             frames = result["frames"]
             self.notice(f"Imported {result['name']}: {result['triangles']:,} triangles, "
                         + (f"{frames} frames" if frames > 1 else "rest pose"))
-        if name == "char_rig_bvh_limbs":
+        if name in ("char_rig_bvh_limbs", "char_rig_motion_limbs"):
             self.rig.motion_read(result)
-        if name == "char_rig_import_bvh" and isinstance(result, dict) and "imported" in result:
+        if name in ("char_rig_import_bvh", "char_rig_import_motion") and isinstance(result, dict) and "imported" in result:
             fps = float(self.engine.scene.settings.fps)
             slide = max(result.get("foot_slide_mm", {}).values(), default=0.0)
             end = round(result["end"] * fps)
             past = f" · ends at frame {end}, past the shot's end" if end > self.end_frame else ""
+            swung = result.get("follow_m") or {}
+            swing = f" · follow-through swings up to {100 * max(swung.values()):.0f} cm" if swung else ""
             self.notice(f"Imported {result['imported']} keys onto {result['name']} · feet slide {slide:.0f} mm at most · "
-                        f"{result['limit_violations']} poses past the limits{past}", 8000)  # fmt: skip
+                        f"{result['limit_violations']} poses past the limits{swing}{past}", 8000)  # fmt: skip
         if name in CREATE_EDITS:
             self._on_create_done(name, result)
         if name in EDIT_COMMANDS and name not in EDIT_READS:  # Edit mode: the op list changed the field
