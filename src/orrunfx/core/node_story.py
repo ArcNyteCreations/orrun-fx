@@ -9,7 +9,8 @@ Display only. Nothing here changes how a node cooks or what a scene file holds.
 * ``{name*2}`` scales a number or vector first (a half size shown as the full size).
 * ``{name:pos}`` writes a vector as a place, ``(0, 0, 0.5) m``.
 * ``[ ... ]`` is dropped when a value inside it is empty, zero or off; ``{?name}`` tests a value without
-  writing it (``[, denser near the impact{?impact_focus}]``).
+  writing it (``[, denser near the impact{?impact_focus}]``); ``{?name!=1}`` counts 1 as empty too (a scale left
+  at 1 says nothing).
 
 Values come out marked (``parts``: ``[text, is_value]``), so the node editor can set them in bold.
 
@@ -25,7 +26,7 @@ import math
 import re
 from typing import Any
 
-_FIELD = re.compile(r"\{(\?)?([A-Za-z_]\w*)(?:\*([0-9.]+))?(?::(\w+))?\}")
+_FIELD = re.compile(r"\{(\?)?([A-Za-z_]\w*)(?:\*([0-9.]+))?(?::(\w+))?(?:!=(-?[0-9.]+))?\}")
 
 
 def number(v: float, decimals: int = 3) -> str:
@@ -41,6 +42,8 @@ def number(v: float, decimals: int = 3) -> str:
         s = f"{abs(i):,}".replace(",", " ")
         return ("-" if i < 0 else "") + s
     a = abs(f)
+    if a >= 999.5:  # three significant digits leave no decimals here: group it like a whole number
+        return number(float(round(f)), decimals)
     s = f"{f:.{max(0, min(decimals + 3, 2 - int(math.floor(math.log10(a)))))}f}" if a >= 1e-6 else f"{f:.2g}"
     if "." in s:
         s = s.rstrip("0").rstrip(".")
@@ -80,6 +83,14 @@ def _empty(v: Any) -> bool:
     return False
 
 
+def _equals(v: Any, x: float) -> bool:
+    try:
+        nums = [float(a) for a in v] if isinstance(v, (list, tuple)) else [float(v)]
+    except (TypeError, ValueError):
+        return False
+    return bool(nums) and all(n == x for n in nums)
+
+
 def _render(template: str, params: dict, specs: dict) -> tuple[list[list], bool]:
     """Parts of one stretch of template text (no brackets) and whether any value in it is empty."""
     parts: list[list] = []
@@ -89,11 +100,11 @@ def _render(template: str, params: dict, specs: dict) -> tuple[list[list], bool]
         if m.start() > pos:
             parts.append([template[pos:m.start()], False])
         pos = m.end()
-        test, name, scale, fmt = m.group(1), m.group(2), m.group(3), m.group(4)
+        test, name, scale, fmt, neq = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
         if name not in params:
             continue
         v = params[name]
-        empty = empty or _empty(v)
+        empty = empty or _empty(v) or (neq is not None and _equals(v, float(neq)))
         if test:
             continue
         unit = getattr(specs.get(name), "unit", "") or ""

@@ -23,7 +23,7 @@ def contrast(a: str, b: str) -> float:
     return (la + 0.05) / (lb + 0.05)
 
 
-@pytest.mark.parametrize("fg,bg,minimum", CONTRAST_PAIRS)
+@pytest.mark.parametrize("fg,bg,minimum", [p[:3] for p in CONTRAST_PAIRS])  # 4th item: Light glass edge
 def test_wcag_contrast(fg, bg, minimum):
     ratio = contrast(TOKENS[fg], TOKENS[bg])
     assert ratio >= minimum, f"{fg} on {bg}: {ratio:.2f}:1, needs {minimum}:1"

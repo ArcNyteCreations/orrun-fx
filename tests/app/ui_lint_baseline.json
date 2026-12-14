@@ -22,9 +22,6 @@
   "colour": 4,
   "spacing": 8
  },
- "node_editor.py": {
-  "colour": 1
- },
  "palette.py": {
   "spacing": 1
  },

@@ -41,7 +41,7 @@ fall back to slow numpy twins of the Rust core without abi3 wheels, B50.)
   the same commit.
 
 ### 2.2 Crash safety ("never lose hours of work")
-- [ ] **PR 344** (review phase 4, crash-safe writes) merged.
+- [x] **PR 344** (review phase 4, crash-safe writes) merged.
 - [ ] **B15:** sims run in a separate process by default (`ORRUNFX_SIM_PROCESS` default flipped), with the Stage
   side finished (crash toast with frame and log path, Cancel wired to `Engine.cancel_bake`, no `engine.sim.frame`
   reads in process mode).
@@ -89,6 +89,8 @@ fall back to slow numpy twins of the Rust core without abi3 wheels, B50.)
 - [ ] Pod crash gate, single frame (by hand; it uses pods).
 - [ ] Pyro look test (by hand).
 - [ ] Hair gates (H1-H8, fur gate on GPU: the 2M-fibre limit was never measured on a GPU).
+  Owner 2026-12-14: the two hood-over-hair gates may stay red for rc.1 if #369 isn't merged; #365 then ships
+  as a known GPU limitation (packaging/release/known-issues.md puts it in the notes). The one accepted exception.
 - [ ] Rig gates (drag 16 ms, range of motion, mocap retarget).
 - [ ] Field modeling gates F2/F3/FS1-FS6.
 - [ ] Performance check with `check_speed` strict (nightly mode) on the 4090; numbers recorded in the notes.
