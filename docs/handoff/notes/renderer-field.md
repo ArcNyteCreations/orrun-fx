@@ -137,3 +137,20 @@ doc section "Photoreal humans in extreme close-up" places the work:
 - Speeds are CPU-only so far (one 512 px, 256 spp field render ~15-20 min on 4 cloud CPUs); measure on the 4090.
 - FR4 caches glue to brick facings: kind 3 in `cache_entry` returns -1 today.
 - Don't retry list (ROADMAP_FULL 2.1) applies to FR4 caches.
+
+## FR6 done (film mode: skin, relief, volumes, passes) - branch claude/project-thread-t30huj
+- Subsurface and biophysical skin on field surfaces: the random walk runs inside the field (inside = negative
+  distance) and leaves where it turns positive; entry steps under the geometric normal by min(RAY_EPS, 0.01 mfp).
+  Skin tiles (`skin_epi`, `skin_derm`) replace the material's SkinParams per texel. Field surfaces still can't emit.
+- Skin storage gate: BC6H vs f16 dE2000 per texel p99 1.5 (r = 8) / 0.80 (r = 16), rendered p99 0.87 at 1024 spp.
+  Call (owner rule "more accurate by default", agreed with C1): hero stores f16, bc6h for body/LOD.
+  Bench: `bench/skin_gate.py` (`data/skin_lab_jacobian.json`).
+- Detail recipe = hit-time displacement: `recipe.py` (CPU reference), `field_gpu.recipe_h` / `walk_brick`'s displaced
+  march (bounded step from per-brick H, L, then bisection), FD normal. GPU vs CPU: ridges 3e-5 mm, pores 1e-5,
+  microrelief 1e-3 mm. Footprint fade uses the camera's pixel angle x the ray's own t (secondary rays fade less).
+- Volumes (`volume.py`, `Scene.add_volume`, one per scene): Cycles' Principled Volume (pyro look in `pyro_volume`)
+  over sparse 8^3 leaves, delta tracking with spectral weights, ratio-tracked shadows, HG NEE, blackbody emission
+  (Planck spectrum in spectral renders). Closed-form tests: Beer-Lambert, absorption colour, furnace, fire,
+  sun single scatter. The cached viewport (FR4/FR5) doesn't see volumes yet. Gotcha: never
+  `wp.rand_init(wp.randi(rng))` - it replays the parent's stream (shadow rays re-drew their own collision: 2x dark).
+- Passes: `volume_direct` / `volume_indirect` (EXR `VolumeDir`/`VolumeInd`) for paths that scattered first in a volume.
