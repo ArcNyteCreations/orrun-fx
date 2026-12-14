@@ -3,13 +3,13 @@
 image against the mesh (docs/FIELD_MODELING.md). The image test needs OpenGL 3.3 (a GPU or Mesa under Xvfb)."""
 
 import os
-import time
 
 import numpy as np
 import pytest
 
 pytest.importorskip("splatchar.model.gpu")
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import gl_field as GF
 from orrunfx.core.commands import Engine
 
@@ -139,11 +139,8 @@ def test_the_traced_field_covers_the_same_pixels_as_its_mesh(gl_app, make, node)
         if make == "melted":
             w.slider.setValue(96)  # the torch has cut a notch into the top edge by now
         w.toggle_flag(node, "display")
-        end = time.time() + 60
-        while w.viewport.overlay_field is None:
-            assert time.time() < end
-            gl_app.processEvents()
-            time.sleep(0.01)
+        wait_until(lambda: w.viewport.overlay_field is not None, 60, pump=gl_app.processEvents,
+                   what="the field overlay never appeared")
         assert v.traced_field() is not None and v.field_pass_error is None
         gl_app.processEvents()
         traced = _mask(v.grabFramebuffer(), bg)

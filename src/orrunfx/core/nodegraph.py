@@ -654,6 +654,21 @@ class Graph:
 
     def __init__(self, data: dict | None = None):
         self.data = data if data is not None else empty()
+        self._forked = False  # True: node dicts not in _owned are shared with the graph this was forked from
+        self._owned: set[str] = set()
+
+    @classmethod
+    def fork(cls, data: dict | None) -> Graph:
+        """An editable copy of graph ``data`` whose cost does not grow with the graph: nodes stay shared with
+        ``data`` until an edit changes one (copy on write), so ``data`` is never changed. Edits must reach a
+        node's dict through the Graph's methods or ``edit_node``, never by writing into ``nodes[id]``."""
+        if data is None:
+            return cls()
+        g = cls({**data, "nodes": dict(data["nodes"]), "links": list(data["links"])})
+        if "assets" in data:  # store_asset writes one level down
+            g.data["assets"] = {t: dict(v) for t, v in data["assets"].items()}
+        g._forked = True
+        return g
 
     @property
     def nodes(self) -> dict[str, dict]:
@@ -670,6 +685,22 @@ class Graph:
         if node_id not in self.nodes:
             raise GraphError(f"no node {node_id!r}; nodes are {sorted(self.nodes)}")
         return self.nodes[node_id]
+
+    def _mut(self, node_id: str) -> dict:
+        """A node's dict to change in place: in a fork, its own copy (made the first time)."""
+        n = self._node(node_id)
+        if self._forked and node_id not in self._owned:
+            n = self.nodes[node_id] = copy.deepcopy(n)
+            self._owned.add(node_id)
+        return n
+
+    def touched(self) -> set[str]:
+        """In a fork: the nodes it no longer shares with the graph it came from (changed, deleted or added)."""
+        return set(self._owned)
+
+    def edit_node(self, node_id: str) -> dict:
+        """A node's dict for code outside the Graph to change in place (safe in a fork)."""
+        return self._mut(node_id)
 
     def of_type(self, type_name: str) -> list[str]:
         return [k for k, n in self.nodes.items() if n["type"] == type_name]
@@ -705,6 +736,7 @@ class Graph:
         self.nodes[node_id] = {"type": type_name, "version": t.version,
                                "params": {k: _plain(v) for k, v in values.items()},
                                "pos": [float(c) for c in (pos or self._free_spot(t))]}
+        self._owned.add(node_id)
         return node_id
 
     def register_assets(self) -> None:
@@ -731,7 +763,7 @@ class Graph:
     def upgrade_node(self, node_id: str) -> tuple[int, int]:
         """Move a node to the newest version of its type, converting its parameters one version at a time.
         Keyframes and expressions on parameters that still exist are kept. Returns (old, new) versions."""
-        n = self._node(node_id)
+        n = self._mut(node_id)
         old = n.get("version", 1)
         newest = NODE_TYPES[n["type"]].version
         if old == newest:
@@ -759,13 +791,14 @@ class Graph:
 
     def remove_node(self, node_id: str) -> None:
         self._node(node_id)
+        self._owned.add(node_id)
         del self.nodes[node_id]
         self.data["links"] = [e for e in self.links if node_id not in (e["from"], e["to"])]
         if self.data.get("display") == node_id:
             self.data.pop("display")
 
     def set_param(self, node_id: str, param: str, value: Any) -> None:
-        n = self._node(node_id)
+        n = self._mut(node_id)
         n["params"][param] = _plain(self._checked(self.type_of(node_id), param, value))
 
     def _checked(self, t: NodeType, param: str, value: Any) -> Any:
@@ -788,7 +821,7 @@ class Graph:
             raise GraphError(f"unknown flag {flag!r}; flags are {', '.join(self.FLAGS)}")
         if not isinstance(on, bool):
             raise GraphError("a flag is true or false")
-        n = self._node(node_id)
+        n = self._mut(node_id)
         t = self.type_of(node_id)
         if flag == "display":
             if on and not any(s.type in SHOWN_TYPES for s in t.outputs):
@@ -853,7 +886,7 @@ class Graph:
     def set_keyframe(self, node_id: str, channel: str, frame: float, value: float, interp: str = "smooth") -> list:
         spec, _ = self._channel(node_id, channel)
         self._check_value(node_id, channel, spec, value, frame)
-        n = self._node(node_id)
+        n = self._mut(node_id)
         try:
             keys = A.set_key(n.get("anim", {}).get(channel, []), frame, value, interp)
         except A.AnimationError as e:
@@ -863,7 +896,7 @@ class Graph:
 
     def delete_keyframe(self, node_id: str, channel: str, frame: float) -> list:
         self._channel(node_id, channel)
-        n = self._node(node_id)
+        n = self._mut(node_id)
         keys = n.get("anim", {}).get(channel, [])
         if not any(k[0] == frame for k in keys):
             raise GraphError(f"{node_id}.{channel} has no keyframe at frame {frame:g}; keys are at "
@@ -881,7 +914,7 @@ class Graph:
             raise GraphError(f"{node_id}.{channel}: {e}") from None
         for f, v, _i in keys:
             self._check_value(node_id, channel, spec, v, f)
-        self._store_keys(self._node(node_id), channel, keys)
+        self._store_keys(self._mut(node_id), channel, keys)
         return keys
 
     @staticmethod
@@ -897,7 +930,7 @@ class Graph:
         """Give a channel an expression; empty text removes it. The expression is checked by evaluating it
         at frame 0, so a typo, an unknown name or a loop of ch() references is refused here."""
         self._channel(node_id, channel)
-        n = self._node(node_id)
+        n = self._mut(node_id)
         if not text or not text.strip():
             n.get("expr", {}).pop(channel, None)
             if not n.get("expr"):
@@ -921,7 +954,7 @@ class Graph:
             raise
 
     def clear_animation(self, node_id: str, channel: str | None = None) -> None:
-        n = self._node(node_id)
+        n = self._mut(node_id)
         if channel is None:
             n.pop("anim", None)
             n.pop("expr", None)
@@ -936,7 +969,7 @@ class Graph:
         """Set parameters the way a drag in the viewport does: a component with keyframes gets a key at
         ``frame``, a plain one is set, and one driven by an expression is refused (edit the expression).
         Returns the channels that were keyed."""
-        n = self._node(node_id)
+        n = self._mut(node_id)
         t = self.type_of(node_id)
         keyed = []
         for param, value in values.items():
@@ -1041,10 +1074,10 @@ class Graph:
             link["mode"] = mode
         elif mode is not None:
             raise GraphError("only coupling wires have a mode")
-        same = [e for e in self.links if _same(e, link)]
-        if same:  # rewiring the same sockets only changes the mode
-            same[0].update(link)
-            return same[0]
+        same = [i for i, e in enumerate(self.links) if _same(e, link)]
+        if same:  # rewiring the same sockets only changes the mode (a new dict: a fork shares the old one)
+            new = self.links[same[0]] = {**self.links[same[0]], **link}
+            return new
         if out.type not in RELATION_TYPES and self._reaches(target, source):
             raise GraphError(f"wiring {source} into {target} would make a loop")
         if not inp.multi:  # a single input takes one wire: the new one replaces the old
@@ -1062,14 +1095,17 @@ class Graph:
         return [e for e in self.links if self.type_of(e["from"]).output(e["out"]).type not in RELATION_TYPES]
 
     def _reaches(self, start: str, goal: str) -> bool:
-        links, seen, todo = self._data_links(), set(), [start]
+        succ: dict[str, list[str]] = {}  # one pass over the wires, not one per node visited
+        for e in self._data_links():
+            succ.setdefault(e["from"], []).append(e["to"])
+        seen, todo = set(), [start]
         while todo:
             n = todo.pop()
             if n == goal:
                 return True
             if n not in seen:
                 seen.add(n)
-                todo += [e["to"] for e in links if e["from"] == n]
+                todo += succ.get(n, ())
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
@@ -1084,7 +1120,8 @@ class Graph:
     def validate(self) -> None:
         """Check a graph that came from a file: unknown types, bad sockets, loops, parameter limits."""
         self.register_assets()
-        for k, n in self.nodes.items():
+        for k in list(self.nodes):
+            n = self._mut(k)  # missing parameters and keys are filled in place
             if n.get("type") not in NODE_TYPES:
                 raise GraphError(f"node {k!r} has unknown type {n.get('type')!r}")
             if "version" in n and (not isinstance(n["version"], int) or isinstance(n["version"], bool)):
@@ -1282,31 +1319,34 @@ class Graph:
     # -- description -------------------------------------------------------------------------------
     def describe(self) -> dict:
         """The graph for a node editor or an agent: nodes with their sockets and parameters, and edges."""
-        nodes = []
-        for k, n in self.nodes.items():
-            t = type_for(n)
-            d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
-                 {"source": "object"}.get(t.category, t.category),
-                 "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset") else t.label, "class": t.cls,
-                 "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
-                 "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
-                 "multi": [s.name for s in t.inputs if s.multi],
-                 "params": copy.deepcopy(n["params"]), "pos": list(n["pos"]), "help": t.help}  # fmt: skip
-            for extra in ("anim", "expr"):
-                if n.get(extra):
-                    d[extra] = copy.deepcopy(n[extra])
-            d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
-                                                                     for f in ("bypass", "template")}}
-            if t.makes:
-                d["object"] = k
-            if t.solver:
-                d["solver"] = t.solver
-            nodes.append(d)
+        nodes = [self.describe_node(k) for k in self.nodes]
         edges = [{**e, "fixed": False} for e in self.links]
         out = {"nodes": nodes, "edges": edges}
         if self.display_node():
             out["display"] = self.display_node()
         return out
+
+    def describe_node(self, k: str) -> dict:
+        """One node as ``describe`` lists it, without walking the rest of the graph."""
+        n = self._node(k)
+        t = type_for(n)
+        d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
+             {"source": "object"}.get(t.category, t.category),
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset") else t.label, "class": t.cls,
+             "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
+             "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
+             "multi": [s.name for s in t.inputs if s.multi],
+             "params": copy.deepcopy(n["params"]), "pos": list(n["pos"]), "help": t.help}  # fmt: skip
+        for extra in ("anim", "expr"):
+            if n.get(extra):
+                d[extra] = copy.deepcopy(n[extra])
+        d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
+                                                                 for f in ("bypass", "template")}}
+        if t.makes:
+            d["object"] = k
+        if t.solver:
+            d["solver"] = t.solver
+        return d
 
 
 class _Run:

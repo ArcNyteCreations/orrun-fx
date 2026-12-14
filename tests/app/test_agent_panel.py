@@ -3,7 +3,6 @@
 
 import os
 import threading
-import time
 
 import pytest
 
@@ -11,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.agent_panel import changes_scene  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.core.commands import CommandError  # noqa: E402
@@ -23,11 +23,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 def agent(app, fn):
