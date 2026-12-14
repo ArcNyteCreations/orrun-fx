@@ -70,6 +70,10 @@ TOKENS = {
     "vp.grid": "#474747",  # .grid (#545454 at 50 % over the background)
     "vp.grid.major": "#545454",  # .grid_major
     "vp.outline": "#0a0a0a",  # Solid outline around objects (Blender's shading.object_outline_color)
+    # ink drawn straight on the stage, no glass under it: the tank's edges (front, back), words under Shader
+    # Check's spheres and the groom brush. Each preset derives them from its text roles (STAGE_INK); the Light
+    # appearance swaps them for dark ink, while the glass keeps its light text (Gamma phase 5)
+    "vp.tank": "#c2c2c2", "vp.tank.back": "#a8a8a8", "vp.label": "#c2c2c2", "vp.cursor": "#e6e6e6",
     # displayed and template geometry (display / template node flags)
     "geo.display": "#a7b6c9",  # faces of the displayed node
     "geo.wire": "#1f2a36",  # its edges
@@ -242,7 +246,23 @@ THEMES: dict[str, dict] = {
         "sel.line": "#ffffff", "sel.keyline": "rgba(6, 12, 18, 0.85)",  # selection: white + keyline + brackets
     },
 }
-THEME = {"name": "classic"}
+THEME = {"name": "classic", "appearance": "dark"}
+
+# Appearance (Preferences > Themes > Appearance; bible "Gamma", owner 2026-12-13): a user setting, never driven by
+# the scene. Dark is the look. Light swaps only the stage, the empty studio behind the shot and the ink drawn
+# straight on it; every glass panel stays the same dark glass (frost_alpha already thickens the frost over a
+# bright shot, so text on glass keeps its contrast). "system" follows the computer's dark/light setting.
+APPEARANCES = ("dark", "light", "system")
+STAGE_INK = {"vp.tank": "text.dim", "vp.tank.back": "text.faint", "vp.label": "text.dim", "vp.cursor": "text"}
+LIGHT_STAGE = {
+    "vp.top": "#dde3e8", "vp.bottom": "#c3cbd2",  # a pale, cool studio (bible v3 bright-scene mockup)
+    "vp.grid": "#b1bac2", "vp.grid.major": "#97a2ac",
+    "vp.tank": "#3c4750", "vp.tank.back": "#5b6670", "vp.label": "#26313a", "vp.cursor": "#10161c",
+    "geo.points": "#1b6fa8", "geo.template": "#7a4fc4",  # node overlays: the pale defaults vanish on a light stage
+}
+# ink on the stage, checked on both ends of its gradient in both appearances (tests/app/test_prefs.py)
+STAGE_PAIRS = [(fg, bg, need) for fg, need in (("vp.label", 4.5), ("vp.tank", 3.0), ("vp.cursor", 3.0))
+               for bg in ("vp.top", "vp.bottom")]
 
 
 # Text roles and the backgrounds they may sit on. tests/app/test_design_system.py
@@ -541,10 +561,18 @@ THEMES.update({
 SCALED = ("size.xs", "size.sm", "size.md", "size.lg", "space.1", "space.2", "space.3", "radius", "radius.area")
 
 
-def build_tokens(theme: str = "classic", colours: dict | None = None, scale: float = 1.0) -> dict:
-    """The tokens for a theme preset, the user's own colours over it, and sizes times the resolution scale."""
+def build_tokens(theme: str = "classic", colours: dict | None = None, scale: float = 1.0,
+                 appearance: str = "dark") -> dict:
+    """The tokens for a theme preset, the Light stage over it (appearance "light"; resolve "system" with
+    resolve_appearance first), the user's own colours over that, and sizes times the resolution scale."""
     t = dict(FACTORY)
-    t.update(THEMES.get(theme, {}))
+    preset = THEMES.get(theme, {})
+    t.update(preset)
+    for k, src in STAGE_INK.items():
+        if k not in preset:
+            t[k] = t[src]
+    if appearance == "light":
+        t.update(LIGHT_STAGE)
     for k, v in (colours or {}).items():
         if k in FACTORY and isinstance(FACTORY[k], str) and FACTORY[k].startswith("#"):
             t[k] = v
@@ -553,11 +581,27 @@ def build_tokens(theme: str = "classic", colours: dict | None = None, scale: flo
     return t
 
 
+def resolve_appearance(choice: str) -> str:
+    """"dark" or "light" for an Appearance choice; "system" asks Qt for the computer's colour scheme (dark when
+    it is unknown, as on most Linux desktops without a portal)."""
+    if choice != "system":
+        return "light" if choice == "light" else "dark"
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.instance() is not None and QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Light:
+            return "light"
+    except (ImportError, AttributeError):  # no Qt, or Qt older than 6.5
+        pass
+    return "dark"
+
+
 def use_theme(name: str) -> list[str]:
     """Wear a theme preset as shipped (no custom colours, scale 1); "stage" also turns on the Stage stylesheet."""
     if name not in THEMES:
         raise ValueError(f"unknown theme {name!r}; choose from {', '.join(THEMES)}")
-    changed = set_tokens(build_tokens(name))
+    changed = set_tokens(build_tokens(name, appearance=THEME["appearance"]))
     THEME["name"] = name
     return changed
 
@@ -584,15 +628,16 @@ def refresh_app_theme(app=None) -> None:
         w.update()
 
 
-def contrast_failures(t: dict) -> list[str]:
-    """CONTRAST_PAIRS a token set fails (for custom colours: the page warns, as tests do for presets)."""
+def contrast_failures(t: dict, pairs: list | None = None) -> list[str]:
+    """CONTRAST_PAIRS (or the given pairs) a token set fails (for custom colours: the page warns, as tests do for
+    presets)."""
     def lum(hexcol: str) -> float:
         c = [int(hexcol[i:i + 2], 16) / 255 for i in (1, 3, 5)]
         c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
         return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 
     out = []
-    for fg, bg, need in CONTRAST_PAIRS:
+    for fg, bg, need in CONTRAST_PAIRS if pairs is None else pairs:
         a, b = t.get(fg, ""), t.get(bg, "")
         if not (a.startswith("#") and b.startswith("#") and len(a) == 7 and len(b) == 7):
             continue

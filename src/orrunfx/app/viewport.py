@@ -355,7 +355,7 @@ class ViewportControls:
                               f"{n:,} surfels" if n else "no surfels yet: a dim mesh stands in until the character core makes them"))
         for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
             lab.setText(f"<span style='color:{TOKENS[token]}; font-weight:600'>{title}</span>"
-                        f"<br><span style='color:{TOKENS['text.dim']}'>{sub}</span>")
+                        f"<br><span style='color:{TOKENS['vp.label']}'>{sub}</span>")
             lab.adjustSize()
             lab.move(x0 + 12, 10)
             lab.raise_()
@@ -1344,7 +1344,7 @@ class Viewport(ViewportControls, QWidget):
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)
-        self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["text"]), 1.0)
+        self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["vp.cursor"]), 1.0)
         self._draw_handles(p, w, h)
 
     def _draw_handles(self, p, w, h) -> None:
@@ -1399,7 +1399,7 @@ class Viewport(ViewportControls, QWidget):
             is_back = np.linalg.norm(mid - eye) > np.linalg.norm(centre - eye)
             if is_back != back:
                 continue
-            col = QColor(TOKENS["text.faint"] if back else TOKENS["text.dim"])
+            col = QColor(TOKENS["vp.tank.back"] if back else TOKENS["vp.tank"])
             col.setAlpha(110 if back else 170)
             p.setPen(QPen(col, 1.2))
             self._line(p, corners[a], corners[b], w, h)

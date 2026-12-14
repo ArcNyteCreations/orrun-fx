@@ -64,6 +64,7 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Interface | Show Start Screen | `interface.start_screen` | True |  | live |
 | Interface | Error Message Time | `interface.error_seconds` | 12 | 3–120 s | live |
 | Themes | Theme | `theme.preset` | classic | classic, high_contrast (stage with S0) | live |
+| Themes | Appearance | `theme.appearance` | dark | dark, light, system | live (light swaps the stage only; glass stays dark; Lit keeps the scene's own studio) |
 | Themes | Custom Colours | `theme.colours` | {} |  | live |
 | Viewport | Anti-Aliasing Samples | `viewport.msaa` | 8 | 0, 2, 4, 8, 16 | live |
 | Viewport | Supersampling | `viewport.supersample` | True |  | live |

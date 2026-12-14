@@ -619,7 +619,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         f = QFont(self.font())
         f.setPointSizeF(max(7.5, f.pointSizeF() - 1))
         painter.setFont(f)
-        painter.setPen(QColor(TOKENS["text.dim"]))
+        painter.setPen(QColor(TOKENS["vp.label"]))
         for x0, w, _ in self.views():
             _, view, proj, _, _ = self._camera(max(1, w), h)
             vp = proj @ view
@@ -1276,7 +1276,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                         depth=False)
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
         self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)  # a cloth drag, pinch or first click
-        r, g, b = _rgb("text")
+        r, g, b = _rgb("vp.cursor")
         self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
         if len(m.crosses) and len(m.cross_rgb) == len(m.crosses):  # points with a colour (Cd)
@@ -1304,7 +1304,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             return
         lo, hi = np.array(self.scene.tank.lo), np.array(self.scene.tank.hi)
         c, s = (lo + hi) / 2, (hi - lo) / 2
-        r, g, b = _rgb("text.dim")
+        r, g, b = _rgb("vp.tank")
         self._lines(vp, _CUBE_EDGES * s + c, (r, g, b, 0.22), depth=False)  # see-through ghost
         self._lines(vp, _CUBE_EDGES * s + c, (r, g, b, 0.7))
 
