@@ -127,7 +127,6 @@ def test_nothing_to_undo():
 
 
 def test_undo_history_is_capped(engine, monkeypatch):
-    import orrunfx.core.commands as C
 
     engine.undo_limit = 5  # Preferences > System > Undo Steps (default C.UNDO_LIMIT)
     for i in range(10):
