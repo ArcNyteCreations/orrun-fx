@@ -119,6 +119,14 @@ Not moving, by decision of this round: the Qt UI (no Rust UI toolkit), node grap
 comes from the sim process, not the language). The phase-3 wgpu viewport is a one-way door: spike GPU-driven
 drawing from Python first.
 
+## Status (updated by the review thread)
+- Phase 1 (B1, B2, B4, B5): PR 314.
+- Phase 2 (B6-B10): PR 321; B9 covers every path-like argument of every agent call.
+- Phase 3: B11 and B13 done. **B12 deferred:** pinning the Hugging Face `requirements.txt` revisions needs
+  huggingface.co, which this environment's network blocks, and those components belong to the paused Sound
+  track. **B14 deferred:** pinning the Actions runner tarball would break pods whenever GitHub retires the
+  pinned runner version; the pod job guard (B2) covers the abuse path.
+
 ## Owner decisions
 **Declined by the owner (2026-12-13), and not to be raised again:** the owner trusts their collaborators and
 won't make these repo-setting changes:
