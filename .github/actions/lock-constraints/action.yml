@@ -1,0 +1,18 @@
+# Locked dependency versions for CI (backlog B37). Exports uv.lock as a pip constraints file and sets
+# PIP_CONSTRAINT, so every later `pip install` in the job installs the locked versions of whatever it asks
+# for. Packages outside the lock (torch from its own index, maturin, pyinstaller, bpy) are not affected.
+# torch and gsplat (extras "train" and "splat") are left out: CI takes them from PyTorch's own indexes.
+# Dependabot (ecosystem uv) proposes lock upgrades; tests.yml's `lock` job fails a PR whose lock is stale.
+name: Versions from uv.lock
+description: Export uv.lock as pip constraints and set PIP_CONSTRAINT for the rest of the job
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+    - name: Export uv.lock as pip constraints
+      shell: bash
+      run: |
+        uv export --frozen --all-packages --all-extras --no-extra train --no-extra splat \
+          --no-hashes --no-emit-workspace --no-annotate --quiet -o "$RUNNER_TEMP/lock-constraints.txt"
+        echo "PIP_CONSTRAINT=$RUNNER_TEMP/lock-constraints.txt" >> "$GITHUB_ENV"
+        echo "pip installs are constrained to uv.lock ($(grep -c '==' "$RUNNER_TEMP/lock-constraints.txt") pins)"
