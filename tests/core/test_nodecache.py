@@ -269,3 +269,29 @@ def test_files_from_another_process_are_found_and_cleared(tmp_path):
     c = _cache(tmp_path)
     b.put("k2", {"geometry": _geo()})
     assert c.clear() == 2 and not any((tmp_path / "nc").rglob("*.onc"))
+
+
+@pytest.mark.parametrize("change", [{"nbytes": 1 << 50}, {"role": "__class__"}, {"dtype": "O"},
+                                    {"cls": "nowhere"}, {"offset": -64}])
+def test_a_header_that_lies_is_refused_before_anything_is_allocated(tmp_path, change):
+    """SEC-22 (review 2026-12-13): the header CRC proves the header is whole, not that it tells the truth."""
+    import zlib
+
+    path = tmp_path / "x.onc"
+    NC.write_file(path, {"geometry": _geo(50)})
+    raw = path.read_bytes()
+    magic, hlen, _ = NC._PREFIX.unpack_from(raw)
+    head = json.loads(raw[NC._PREFIX.size:NC._PREFIX.size + hlen])
+    items = head["outputs"]["geometry"]
+    item = next(i for i in items if i["role"] == "attrib") if "cls" in change else items[0]
+    item.update(change)
+    new = json.dumps(head, separators=(",", ":")).encode()
+    def start(n):
+        return -(-(NC._PREFIX.size + n) // NC.ALIGN) * NC.ALIGN
+
+    new = new.ljust(hlen)  # JSON allows trailing spaces
+    assert start(len(new)) == start(hlen), "the data must stay where it was"
+    hlen = len(new)
+    path.write_bytes(NC._PREFIX.pack(magic, hlen, zlib.crc32(new)) + new + raw[NC._PREFIX.size + hlen:])
+    with pytest.raises(NC.BadFile):
+        NC.read_file(path)

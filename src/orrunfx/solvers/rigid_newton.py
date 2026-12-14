@@ -15,6 +15,7 @@ import newton
 import numpy as np
 import warp as wp
 
+from ..core.limits import index32
 from ..coupling.interfaces import BoxColliders, ForceBatch
 from ..scene.scene import Scene
 from .statics import WALL, add_static_colliders  # noqa: F401  (WALL re-exported)
@@ -249,7 +250,7 @@ class NewtonRigidSolver:
             cfg = newton.ModelBuilder.ShapeConfig(density=mat.density, mu=mat.friction, restitution=mat.restitution)
             for p in fr.pieces:
                 body = b.add_body(xform=wp.transform(tuple(p.centre), wp.quat_identity()), label=f"{br.name}/{p.index}")
-                mesh = newton.Mesh(p.hull_vertices.astype(np.float32), p.hull_faces.astype(np.int32).flatten(),
+                mesh = newton.Mesh(p.hull_vertices.astype(np.float32), index32(p.hull_faces, "hull faces", ravel=True),
                                    compute_inertia=True)
                 shape = b.add_shape_convex_hull(body, mesh=mesh, cfg=cfg)
                 hulls.append((br.name, shape, p.hull_vertices + p.centre))

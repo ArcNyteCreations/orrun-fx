@@ -2,7 +2,6 @@
 """Workspaces: the Poly and Splat character workspaces, switching, and saved layouts."""
 
 import os
-import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +11,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import workspaces as WS
 from orrunfx.app.character_panel import CharacterPanel
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow
@@ -26,11 +26,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 def make(app, settings=None):
