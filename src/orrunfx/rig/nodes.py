@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections import OrderedDict
 
 from ..core.nodegraph import GraphError, ParamSpec, Socket, node
@@ -43,6 +44,12 @@ def solver_of(f: FieldModel) -> K.Solver:
     return f.cached("rig_solver", lambda: K.Solver(rig, K.rest_of(rig, D.radius_reader(f))))
 
 
+def _rig_timed(p: dict) -> bool:
+    """A Rig with a driver joint can read F and T, so it changes by frame (and so does the Pose after it)."""
+    text = p.get("rig")
+    return isinstance(text, str) and '"driver"' in text
+
+
 @node(
     "rig",
     "Rig",
@@ -60,6 +67,7 @@ def solver_of(f: FieldModel) -> K.Solver:
         )
     },
     defaults={"rig": json.dumps(S.empty())},
+    timed=_rig_timed,
     summary="Joints on the parts: hinges, pistons, gears; the field passes through at rest",
 )
 def _rig(ctx, inputs, p):
@@ -163,7 +171,10 @@ def _pose(ctx, inputs, p):
 def _physical(ctx, f: FieldModel, rig: dict, sv: K.Solver, ch: dict, p: dict):
     from . import physical as P
 
-    st = P.Settings.of(json.loads(p.get("physics") or "{}"))
+    try:
+        st = P.Settings.of(json.loads(p.get("physics") or "{}"))
+    except (ValueError, TypeError, KeyError) as e:
+        raise S.RigError(f"physics settings: {e}") from None
     frame = float(ctx.frame)
     if frame <= st.start:
         pose = sv.pose(K.values_at(ch, frame), frame, ctx.fps)
@@ -182,7 +193,7 @@ def _physical(ctx, f: FieldModel, rig: dict, sv: K.Solver, ch: dict, p: dict):
             _SIMS.popitem(last=False)
     _SIMS.move_to_end(key)
     sim, frames = run
-    want = int(round(frame - st.start))
+    want = max(1, int(math.ceil(frame - st.start - 1e-9)))
     while len(frames) < want:
         nxt = sim.frame + 1
         sim.step_frame(sv.pose(K.values_at(ch, nxt), nxt, ctx.fps))

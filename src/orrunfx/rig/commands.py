@@ -119,9 +119,27 @@ class RigCommands:
         g = self.scene.graph
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
+        if g["nodes"][node]["type"] not in ("rig", "rig_pose"):
+            # a field already rigged downstream: answer that rig instead of stacking an empty one before it
+            down = next((lk["to"] for lk in g["links"] if lk["from"] == node and g["nodes"][lk["to"]]["type"] == "rig"),
+                        None)  # fmt: skip
+            node = down or node
         if g["nodes"][node]["type"] in ("rig", "rig_pose"):
             r, p = self._rig_nodes(node)
-            return {"rig": r, "pose": p, "made": False}
+            made = p is None
+
+            def show(gr):
+                nonlocal p
+                if p is None:
+                    from ..fields.commands import _insert_after
+
+                    p = gr.add_node("rig_pose", gr.unique_id(f"{r}_pose", numbered=False), {})
+                    _insert_after(gr, r, p, "field")
+                gr.data["display"] = p
+
+            if made or g.get("display") != p:
+                self._edit(f"rig {r}", show)
+            return {"rig": r, "pose": p, "made": made}
         if self.field(node) is None:
             raise _err(f"node {node!r} does not output a field: a rig goes on a field model")
         out: dict = {}
@@ -144,22 +162,37 @@ class RigCommands:
         in another body leaves it; an empty list removes the body (and the joints that use it)."""
         if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts):
             raise _err("parts must be a list of part names such as ['boom', 'boom_pin']")
-        r, _ = self._rig_nodes(node)
+        r, p = self._rig_nodes(node)
         rig = self._rig(r)
+        gone: set[str] = set()
         for b in list(rig["bodies"]):
             if b != body:
                 left = [p for p in rig["bodies"][b]["parts"] if p not in parts]
                 rig["bodies"][b]["parts"] = left
         if not parts:
             rig["bodies"].pop(body, None)
-            rig["joints"] = [j for j in rig["joints"] if body not in _bodies_of(j)]
+            gone = _cascade(rig, {j["id"] for j in rig["joints"] if body in _bodies_of(j)})
+            rig["joints"] = [j for j in rig["joints"] if j["id"] not in gone]
         else:
             spec = rig["bodies"].setdefault(body, {"parts": []})
             spec["parts"] = list(dict.fromkeys(parts))
             if density is not None:
                 spec["density"] = float(density)
-        self._set_rig(r, rig, f"body {body}")
-        return {"rig": r, "body": body, "bodies": rig["bodies"]}
+        if not gone or p is None:
+            self._set_rig(r, rig, f"body {body}")
+        else:
+            try:
+                S.check(rig)
+            except S.RigError as e:
+                raise _err(str(e)) from None
+            ch = {k: v for k, v in self._channels(p).items() if k not in gone}
+
+            def change(g):
+                g.set_param(r, "rig", S.dumps(rig))
+                g.set_param(p, "channels", json.dumps(ch))
+
+            self._edit(f"body {body}", change)
+        return {"rig": r, "body": body, "bodies": rig["bodies"], "removed": sorted(gone)}
 
     def rig_snap(self, node: str, feature: str, frame: float = 0.0) -> dict:
         """Where a joint on feature ``feature`` goes (click a pin, get a hinge): kind, anchor and axis read off
@@ -251,11 +284,7 @@ class RigCommands:
         """Remove joint ``id`` (and the couplings and loops that name it). Its child hangs free."""
         r, p = self._rig_nodes(node)
         rig = self._rig(r)
-        gone = {id}
-        for j in rig["joints"]:
-            refs = set(j.get("solves") or []) | set(j.get("chain") or []) | {j.get("driver"), j.get("driven")}
-            if id in refs:
-                gone.add(j["id"])
+        gone = _cascade(rig, {id})
         rig["joints"] = [j for j in rig["joints"] if j["id"] not in gone]
         try:
             S.check(rig)
@@ -453,7 +482,7 @@ class RigCommands:
             raise _err("end must be at or after start (at most 100 000 frames)")
         rig = self._rig(r)
         frames = []
-        for fr in np.arange(float(start), float(end) + 0.5):
+        for fr in np.arange(float(start), float(end) + 1e-9):
             info = pose_of(self.field(p, frame=float(fr)))
             if info is None:
                 raise _err(f"{p} does not cook at frame {fr:g}")
@@ -465,6 +494,21 @@ class RigCommands:
         except S.RigError as e:
             raise _err(str(e)) from None
         return {"path": str(out), "frames": len(frames), "bodies": len(rig["bodies"])}
+
+
+def _cascade(rig: dict, gone: set[str]) -> set[str]:
+    """``gone`` plus every loop, coupling and driver that names a joint in it, repeated until nothing changes."""
+    gone = set(gone)
+    while True:
+        more = {
+            j["id"]
+            for j in rig["joints"]
+            if j["id"] not in gone
+            and gone & (set(j.get("solves") or []) | set(j.get("chain") or []) | {j.get("driver"), j.get("driven")})
+        }
+        if not more:
+            return gone
+        gone |= more
 
 
 def _bodies_of(j: dict) -> set[str]:

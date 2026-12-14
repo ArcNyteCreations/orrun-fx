@@ -241,8 +241,21 @@ def check(rig: dict) -> None:
             seen.add(cur)
             cur = ids[parent_of[cur]].get("parent", WORLD)
 
+    # -- reading a rig -----------------------------------------------------------------------------------
+    # a ram's barrel and rod are placed along the ram line only: no other joint may hold or move them
+    shown = {j.get(k): j["id"] for j in joints if j.get("kind") == "piston" for k in ("barrel", "rod") if j.get(k)}
+    for j in joints:
+        used = {j.get("parent"), j.get("child"), j.get("body")} | {
+            (j.get(k) or {}).get("body") for k in ("a", "b", "target", "end") if isinstance(j.get(k), dict)
+        }
+        for name in used & set(shown):
+            if shown[name] != j["id"] or j.get("kind") != "piston":
+                raise RigError(
+                    f"{j['kind']} {j['id']}: {name!r} is piston {shown[name]}'s barrel or rod, which follows the ram "
+                    "line; bind the part to another body to joint it"
+                )
 
-# -- reading a rig -----------------------------------------------------------------------------------
+
 def joint(rig: dict, jid: str) -> dict:
     for j in rig["joints"]:
         if j["id"] == jid:

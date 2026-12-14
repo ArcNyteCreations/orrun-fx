@@ -354,3 +354,72 @@ def test_bvh_and_json_export_rebuild_the_pose(exc, tmp_path):
     assert js["frames"] == 2 and data["format"] == "orrunfx.skeleton/1" and "bucket" in data["frames"][0]
     with pytest.raises(CommandError, match="bvh or a .json"):
         e.rig_export(n["pose"], str(tmp_path / "dig.txt"))
+
+
+def test_a_hinge_with_only_a_torque_limit_breaks(exc):
+    _, _, f = exc
+    for limit, state in ((1.0, "broken"), (1e9, "ok")):
+        rig = json.loads(json.dumps(RN.rig_of(f)))
+        S.joint(rig, "stick")["break"] = {"torque": limit}
+        sim = _sim(f, rig, _held(exc), 6)
+        assert next(r for r in sim.rows() if r["id"] == "stick")["state"] == state, limit
+
+
+def test_a_ram_barrel_cannot_be_held_by_another_joint(exc):
+    _, _, f = exc
+    rig = json.loads(json.dumps(RN.rig_of(f)))
+    rig["joints"].append({"kind": "hinge", "id": "oops", "parent": "boom", "child": "boom_barrel",
+                          "anchor": [0, 0, 0], "axis": [0, 1, 0]})  # fmt: skip
+    with pytest.raises(S.RigError, match="barrel or rod"):
+        S.check(rig)
+
+
+def test_rigging_again_reuses_the_rig_and_a_bare_rig_gets_its_pose():
+    e = _hatch()
+    out = e.rig_add("hatch")
+    e.set_node_flag("hatch", "display")
+    again = e.rig_add("hatch")
+    assert again == {"rig": out["rig"], "pose": out["pose"], "made": False}
+    assert e.scene.graph["display"] == out["pose"]
+    assert sum(n["type"] == "rig" for n in e.scene.graph["nodes"].values()) == 1
+    e.delete_node(out["pose"])
+    bare = e.rig_add(out["rig"])
+    assert bare["made"] and bare["pose"] and e.scene.graph["display"] == bare["pose"]
+
+
+def test_removing_a_body_takes_the_loops_that_move_it(exc):
+    e, n, _ = exc
+    before = e.rig_report(n["pose"])
+    rig = json.loads(e.scene.graph["nodes"][n["rig"]]["params"]["rig"])
+    e.rig_body(n["rig"], "boom", [])
+    after = json.loads(e.scene.graph["nodes"][n["rig"]]["params"]["rig"])
+    ids = {j["id"] for j in after["joints"]}
+    assert "boom" not in ids and "boom_ram" not in ids, "the ram that solved the boom goes with it"
+    e.undo()
+    assert json.loads(e.scene.graph["nodes"][n["rig"]]["params"]["rig"]) == rig
+    assert e.rig_report(n["pose"])["values"] == before["values"]
+
+
+def test_a_driver_on_the_frame_animates_without_keys():
+    e = _hatch()
+    out = e.rig_add("hatch")
+    e.rig_body(out["rig"], "lid", ["lid"])
+    e.rig_joint(out["rig"], "hinge", child="lid", at="pin.wall", limits=[-110, 0])
+    e.rig_joint(out["rig"], "driver", driven="lid", expr="-F")
+    assert e.rig_report(out["pose"], 10)["values"]["lid"] == pytest.approx(-10.0)
+    assert e.rig_report(out["pose"], 30)["values"]["lid"] == pytest.approx(-30.0)
+
+
+def test_physical_starts_cleanly_from_a_half_frame_and_export_stops_at_end(tmp_path):
+    e = _hatch()
+    out = e.rig_add("hatch")
+    e.rig_body(out["rig"], "lid", ["lid"])
+    e.rig_joint(out["rig"], "hinge", child="lid", at="pin.wall", limits=[-110, 0])
+    e.set_node_param(out["pose"], "physics", json.dumps({"start": 0.5, "substeps": 4}))
+    e.rig_mode(out["pose"], "physical")
+    assert "lid" in e.rig_report(out["pose"], 1)["values"]
+    e.set_node_param(out["pose"], "physics", "{substeps: 8}")
+    bad = e.rig_report(out["pose"], 2)
+    assert "values" not in bad and "does not cook" in bad["error"], "a typo in Physics is a node error, not a crash"
+    e.rig_mode(out["pose"], "kinematic")
+    assert e.rig_export(out["pose"], str(tmp_path / "a.json"), start=1, end=2.6)["frames"] == 2

@@ -404,7 +404,7 @@ class Sim:
             jid, k = j["id"], j["kind"]
             if jid in self.broken:
                 continue
-            force = 0.0
+            force = torque = 0.0
             if k in S.TREE:
                 b1, b2 = self._ends(j)
                 a = np.asarray(j["anchor"], np.float64)
@@ -426,13 +426,14 @@ class Sim:
                     l1, _ = positional(b1, b2, p1, p2, p2 - p1, 0.0, h)
                     force = max(force, abs(l1) / h / h)
                 # orientation
+                lam = 0.0
                 if k in ("fixed", "slider", "spring"):
-                    angular(b1, b2, rotvec(b2.R @ b1.R.T), 0.0, h)
+                    lam, _ = angular(b1, b2, rotvec(b2.R @ b1.R.T), 0.0, h)
                 elif k in ("hinge", "screw"):
                     u = np.asarray(j["axis"], np.float64)
                     a1, a2 = b1.R @ u, b2.R @ u
-                    angular(b1, b2, np.cross(a1, a2), 0.0, h)
-                self._drive(j, b1, b2, h, goal, driven)
+                    lam, _ = angular(b1, b2, np.cross(a1, a2), 0.0, h)
+                torque = max(abs(lam) / h / h, self._drive(j, b1, b2, h, goal, driven))
             elif k == "piston":
                 ba, bb = self.body(j["a"].get("body", S.WORLD)), self.body(j["b"].get("body", S.WORLD))
                 pa, pb = ba.world(j["a"]["point"]), bb.world(j["b"]["point"])
@@ -458,6 +459,8 @@ class Sim:
             brk = j.get("break") or {}
             if float(brk.get("force", 0.0)) > 0 and force > float(brk["force"]):
                 self.broken.add(jid)
+            if float(brk.get("torque", 0.0)) > 0 and torque > float(brk["torque"]):
+                self.broken.add(jid)
         if keep is not None:  # settling passes move parts only: forces, stalls and breaks are the substeps'
             self.forces, self.stall, self.capped, self.broken = keep
 
@@ -472,10 +475,11 @@ class Sim:
         self.turns[j["id"]] = a
         return a
 
-    def _drive(self, j: dict, b1: Body, b2: Body, h: float, goal: dict, driven: dict) -> None:
+    def _drive(self, j: dict, b1: Body, b2: Body, h: float, goal: dict, driven: dict) -> float:
+        """Drives joint ``j`` to its target; answers the torque the hinge motor or limit applied (N m)."""
         jid, k = j["id"], j["kind"]
         if k == "fixed":
-            return
+            return 0.0
         by = driven.get(jid)
         by_kind = self.solver.by_id[by]["kind"] if by else ""
         lo, hi = K.limits_of(j, self.solver.rest)
@@ -498,6 +502,7 @@ class Sim:
                     target = np.radians(ang) * self.solver.rest.radii[by] + float(c.get("offset", 0.0))
         else:
             target = goal.get(jid)
+        torque = 0.0
         if k in ("hinge", "screw"):
             ang = self._hinge_angle(j, b1, b2)
             want = None
@@ -508,7 +513,8 @@ class Sim:
             if want is not None:
                 e = ang - want
                 u1 = b1.R @ np.asarray(j["axis"], np.float64)
-                _, capped = angular(b1, b2, e * u1, 0.0, h, 0.0, cap if target is not None else 0.0)
+                lam, capped = angular(b1, b2, e * u1, 0.0, h, 0.0, cap if target is not None else 0.0)
+                torque = abs(lam) / h / h
                 if target is not None:
                     self._stall(jid, capped, abs(e) > STALL_ANGLE, h)
                     self.err[jid] = abs(e)
@@ -524,7 +530,7 @@ class Sim:
                     positional(b1, b2, p1, p2, (s - rest) * u1, 1.0 / stiff, h)
                 if s < lo or s > hi:
                     positional(b1, b2, p1, p2, (s - float(np.clip(s, lo, hi))) * u1, 0.0, h)
-                return
+                return 0.0
             want = (
                 float(np.clip(target, lo, hi))
                 if target is not None
@@ -538,8 +544,10 @@ class Sim:
         elif k == "ball" and target is not None:
             Rj = K.euler(target)
             phi = rotvec(b2.R @ Rj.T @ b1.R.T)
-            _, capped = angular(b1, b2, phi, 0.0, h, 0.0, cap)
+            lam, capped = angular(b1, b2, phi, 0.0, h, 0.0, cap)
+            torque = abs(lam) / h / h
             self._stall(jid, capped, float(np.linalg.norm(phi)) > STALL_ANGLE, h)
+        return torque
 
     def _stall(self, jid: str, capped: bool, off: bool, h: float) -> None:
         if capped and off:

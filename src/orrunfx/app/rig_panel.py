@@ -187,14 +187,14 @@ class RigPanel(GlassFrame):
                 ANGLE if ang else LENGTH,
                 "Low limit",
                 r,
-                lambda v: self._set({"limits": [v / k, (row.get("limits") or [0, 0])[1]]}),
+                lambda v: self._limit(0, v / k),
             )
             self._scrub(
                 "hi",
                 ANGLE if ang else LENGTH,
                 "High limit",
                 r + 1,
-                lambda v: self._set({"limits": [(row.get("limits") or [0, 0])[0], v / k]}),
+                lambda v: self._limit(1, v / k),
             )
             r += 2
         self._scrub(
@@ -279,6 +279,13 @@ class RigPanel(GlassFrame):
         self.mode.joint = jid
         self.mode.parts = []
         self.mode.refresh()
+
+    def _limit(self, end: int, v: float) -> None:
+        """Set one end of the picked joint's limits, keeping the other end as it is now (not as it was built)."""
+        m = self.mode
+        lim = list(m.row(m.joint).get("limits") or [0.0, 0.0]) if m.joint else [0.0, 0.0]
+        lim[end] = v
+        self._set({"limits": lim})
 
     def _set(self, changes: dict) -> None:
         m = self.mode
