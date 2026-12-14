@@ -116,7 +116,8 @@ https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `docs/handoff/notes/rend
 1. Make `rays 1` the default (all four scenes pass the moving gate with it).
 2. **S2b:** kernels read compact 20-byte splat records; sparse hair/skin/SSS side tables; light cache on
    swapped chunks; read the `hair/` sub-stream. (Held by the unified-field hold list: no splat-only renderer
-   features after S2 until the owner decides on U1-U4; S2b is core streaming, check with the owner.)
+   features after S2: U1 is approved and the renderer moves to reading the field; S2b is core streaming, check
+   with the owner.)
 3. N10 leftovers: mixed pixels (wall under sheet edge) reproject with wall depth; wall/sky edge aliasing; dark
    speckles on cached splat sphere; Cornell two-sided-light gap speckles (ideas: treat gap exit as virtual light,
    or path-guide cache update rays; clamping was measured and biases -4 to -7%).
@@ -136,7 +137,7 @@ Don't retry (measured failures): cache as per-path control variate; blend weight
 cache-update rays; exact Lambert unshadowed light at N3c; removing N3c MIS weight; jittered cache lookup; mean of
 ratios view weighting.
 
-### 2.2 Unified material field ("Beyond fields and splats") - U0 done, U1+ proposed
+### 2.2 Unified material field ("Beyond fields and splats") - U0 done, U1 approved (Dec 14)
 
 Doc `docs/UNIFIED_FIELD.md` + design doc https://claude.ai/artifact/BeJ5ZJMD4xpeUZvkmnwiLU. The collaborator is
 investigating this now.
@@ -145,7 +146,10 @@ investigating this now.
 - **U0 done** (PR 330; colour test PR 335). Target set from it: static surface brick with every channel <= 1.5 KB
   in memory (3 B/voxel), <= 3.5 KB on disk with LOD, views under 6 us a splat on 4 CPUs. Colour = flat layer of
   4x4 tiles per brick and facing, not per voxel.
-- **U1 not approved.** Phases U1 brick store on `orrunfx.stream/1`, U2 views from bricks, U3 solvers write back
+- **Colour quality (PR 347):** least-squares bake + BC7 4x4 tiles + a tile set per object reach a same-size
+  texture re-bake at 46-60% of the texture's memory (about 40-100 B a brick). PBR maps estimated, not measured.
+- **U1 approved by the owner Dec 14** ("I'm sold"), with renderer work to support it; each in its own thread.
+  Phases U1 brick store on `orrunfx.stream/1`, U2 views from bricks, U3 solvers write back
   (replace FS2/pyro/destruction bridges), U4 renderer reads the field (+ viewport straight from bricks, splats
   dropped at 30 fps on a 4090 except weak-GPU fallback/export), U5 neural detail codes (compression only, with a
   no-neural setting), U6 field language (own DSL, Warp first, MLIR later).
@@ -153,7 +157,7 @@ investigating this now.
   non-destructive layers. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
   Poly Haven CC0 scans as gate reference.
 - "Physics as compression" test (idea 2) can now run against U0 numbers.
-- **Hold list while U1 is undecided** (so nothing is built twice): splat/mesh LOD work in Rust, field modeling
+- **Hold list** (still in force with U1 approved; held items move into U2 views and U4 renderer): splat/mesh LOD work in Rust, field modeling
   F5/F7/F8 (F6 waits for U2), new field-solver bridges, splat-only renderer features after S2.
 
 ### 2.3 Compiled core (Rust) and streaming - Active (on hold for LOD items)
@@ -379,9 +383,8 @@ Character generation moved into Orrun FX. Nothing to do.
 
 ## 3. Open decisions (owner's call)
 
-1. Start U1 (brick store) of the unified field, which releases or cancels the hold list.
-2. When to promote Orrun Render (R8 hero gate + blind A/B).
-3. Which AI painter route wins the bake-off.
-4. Sound: tinfoil pacing/tone pick, then resume.
-5. Merge queue (org-owned repo + Team plan) - "maybe".
-6. What goes into the first pre-release candidate (see PRE_RELEASE.md section 1).
+1. When to promote Orrun Render (R8 hero gate + blind A/B).
+2. Which AI painter route wins the bake-off.
+3. Sound: tinfoil pacing/tone pick, then resume.
+4. Merge queue (org-owned repo + Team plan) - "maybe".
+5. What goes into the first pre-release candidate (see PRE_RELEASE.md section 1).
