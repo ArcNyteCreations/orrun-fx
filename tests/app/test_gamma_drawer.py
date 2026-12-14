@@ -4,7 +4,8 @@
 The drawer grows upward from the bottom arm, is at most a quarter of the window high, and at 1366 x 768 stays out
 of the centre third (re-judge, Ingrid). While it is open the bottom arm's frame button is latched and the shot is
 lifted above it; it returns when the drawer closes, and the camera moves at no other time (owner, from Vael).
-Find, Lens and Pattern float at the sides and stop short of the centre third."""
+Lens (with Find as its first page) and Pattern float at the sides and stop short of the centre third. The Lens
+follows the selection; the verb's tools fly out beside the verb leg (panels round, owner 2026-12-13)."""
 
 import numpy as np
 import pytest
@@ -86,7 +87,7 @@ def test_timeline_drawer_rises_from_the_bottom_arm(wide, app):
 
 def test_open_drawers_and_panels_stay_out_of_the_centre_third_at_1366(small, app):
     st = small.stage
-    for names in (("Timeline",), ("Graph",), ("Find", "Lens", "Timeline"), ("Pattern", "Lens")):
+    for names in (("Timeline",), ("Graph",), ("Lens", "Timeline"), ("Pattern", "Lens")):
         for n in list(small.stage_open):
             _toggle(small, app, n, False)
         for n in names:
@@ -174,9 +175,9 @@ def test_a_bad_frame_or_a_resize_does_not_pile_up_the_lift(small, app):
     assert _screen_y(small, centre) == pytest.approx(vp.height() / 2 - st.lift_px(), abs=1.0)
 
 
-def test_find_and_lens_cards_are_as_tall_as_what_they_hold(small, app):
-    """Owner (phase 4 shots): an empty Lens was a tall empty slab. Side cards shrink to their content and grow when
-    it grows, up to the room the side has; Pattern still takes the whole side."""
+def test_find_page_and_lens_card_are_as_tall_as_what_they_hold(small, app):
+    """Owner (phase 4 shots): an empty Lens was a tall empty slab. The card shrinks to its content (Find's rows or
+    the settings) and grows when it grows, up to the room the side has; Pattern still takes the whole side."""
     st = small.stage
     small.load_preset("heavy_splash")
     for _ in range(3):
@@ -184,20 +185,86 @@ def test_find_and_lens_cards_are_as_tall_as_what_they_hold(small, app):
     for n in list(small.stage_open):
         _toggle(small, app, n, False)
     _toggle(small, app, "Find", True)
-    _toggle(small, app, "Lens", True)
     side = st.floor_y() - st.top_y()
-    lens, find = st.drawers["Lens"], st.drawers["Find"]
-    assert not small.selected
-    assert lens.height() < side * 0.4, "nothing selected: a small card"
-    assert find.height() < side, "a few objects: Find ends under its last row"
-    rows = find.height()
+    lens = st.drawers["Lens"]
+    assert lens.is_open and small.prop_tab == "find" and small.outliner.isVisible()
+    assert lens.height() < side, "a few objects: Find ends under its last row"
+    rows = lens.height()
     small.outliner.collapseAll()
     st.place()
-    assert find.height() < rows, "collapsed groups: a shorter card"
-    small.select("block")
+    assert lens.height() < rows, "collapsed groups: a shorter card"
+    small.select("block")  # a row picked: the settings page, taller
     for _ in range(3):
         app.processEvents()
     st.place()
-    assert lens.height() > side * 0.4, "an object's settings: the card grows"
+    assert small.prop_tab == "object" and lens.height() > side * 0.4
     _toggle(small, app, "Pattern", True)
     assert st.drawers["Pattern"].height() >= side - 1, "Pattern needs the room"
+
+
+def test_lens_follows_the_selection_and_stays_when_pinned(wide, app):
+    """Panels round: the Lens shows while something is selected and goes when nothing is, unless the user opened
+    it (pinned); closing it while selected holds until the next selection. It never takes the focus."""
+    st, w = wide.stage, wide
+    w.load_preset("heavy_splash")
+    for _ in range(3):
+        app.processEvents()
+    for n in list(w.stage_open):
+        _toggle(w, app, n, False)
+    w.deselect()
+    assert "Lens" not in w.stage_open
+    w.viewport.setFocus()
+    w.select("block")
+    app.processEvents()
+    assert "Lens" in w.stage_open and st.drawers["Lens"].is_open and w.sel_layer.box.isVisible()
+    assert not st.drawers["Lens"].isAncestorOf(QApplication.focusWidget()), "the focus stays where it was"
+    w._stage_verb("Simulate")  # a verb does not close it: the selection owns it
+    assert "Lens" in w.stage_open
+    w.deselect()
+    assert "Lens" not in w.stage_open
+    _toggle(w, app, "Lens", True)  # opened by the user: pinned
+    w.select("block")
+    w.deselect()
+    assert "Lens" in w.stage_open
+    w.select("water")
+    _toggle(w, app, "Lens", False)  # closed while selected: stays closed for this selection
+    w._fill_props()
+    assert "Lens" not in w.stage_open
+    w.select("block")
+    assert "Lens" in w.stage_open
+
+
+def test_at_1366_lens_and_edit_box_never_show_together(small, app):
+    st, w = small.stage, small
+    w.load_preset("heavy_splash")
+    for _ in range(3):
+        app.processEvents()
+    for n in list(w.stage_open):
+        _toggle(w, app, n, False)
+    w.select("block")
+    for _ in range(3):
+        app.processEvents()
+    assert "Lens" not in w.stage_open and w.sel_layer.box.isVisible(), "the edit box first; Lens when asked"
+    st.chip.click()  # the chip (or the box's Lens) opens it, and the box gives way
+    for _ in range(3):
+        app.processEvents()
+    assert "Lens" in w.stage_open and not w.sel_layer.box.isVisible()
+    assert not st.drawers["Lens"].geometry().intersects(_mid(w))
+
+
+def test_bottom_arm_walks_the_scene(wide, app):
+    st, w = wide.stage, wide
+    w.load_preset("heavy_splash")
+    for _ in range(3):
+        app.processEvents()
+    names = w.engine.scene.object_names()
+    w.deselect()
+    w._stage_sync()
+    assert st.next_btn.isEnabled() and st.chip.text() == "Nothing selected"
+    st.next_btn.click()
+    w._stage_sync()
+    assert w.selected == names[0] and st.chip.text() == f"{names[0]} · 1 of {len(names)}"
+    st.prev_btn.click()
+    assert w.selected == names[-1]
+    for b in (st.prev_btn, st.next_btn):
+        assert min(b.width(), b.height()) >= 32 and b.accessibleName()

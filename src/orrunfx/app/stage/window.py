@@ -48,25 +48,26 @@ class Verb:
 # The ten verbs in their fixed order (design system, "Layout frame"). A verb whose tools are not built yet
 # stays on the rail, disabled, with a one-line reason: the lit verb is always true.
 VERBS: tuple[Verb, ...] = (
-    Verb("Model", "Layout", "Build the scene: every object (Find) and its settings (Lens). Add puts objects in",
-         ("Find", "Lens")),
+    Verb("Model", "Layout", "Build the scene: Add puts objects in; select one to see its settings (Lens)"),
     Verb("Sculpt", None, "Sculpt is not ready yet: it is being built"),
-    Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern", "Lens")),
+    Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern",)),
     Verb("Groom", None, "Groom is not ready yet: it is being built"),
     Verb("Rig", None, "Rig is not ready yet: it is being built"),
     Verb("Animate", "Animate", "Pose characters on the body and edit their keys in the Dope Sheet (Timeline)",
-         ("Find", "Lens", "Timeline")),
-    Verb("Simulate", "FX", "Solvers and the node network (Graph), with the selected node's settings (Lens)",
-         ("Graph", "Lens")),
+         ("Timeline",)),
+    Verb("Simulate", "FX", "Solvers and the node network (Graph); a selected node's settings show in the Lens",
+         ("Graph",)),
     Verb("Paint", None, "Paint is not ready yet: it is being built"),
     Verb("Light", None, "Light is not ready yet: it is being built"),
     Verb("Render", "Review", "Watch the shot in the film look, with the Timeline. Render settings are not ready yet",
          ("Timeline",)),
 )
 
-# Docked drawers: name -> (side, what it holds). Their keys are rows in keymap.py.
+# Drawers: name -> (side, what it holds). Their keys are rows in keymap.py. Find is not a card of its own but the
+# Lens card's Scene page (owner, panels round 2026-12-13: no card in the corner); the Lens shows while something is
+# selected. Verbs no longer open either: selection does.
 DRAWERS = {
-    "Find": ("left", "Every object in the scene, with filters"),
+    "Find": ("lens", "Every object in the scene: the Lens card's Scene page"),
     "Pattern": ("left", "The 2D pattern window: panels, seams and fabrics"),
     "Lens": ("right", "The selected thing's settings"),
     "Timeline": ("bottom", "Frames, keys and playback; a selected character's keys in the Dope Sheet"),
@@ -378,6 +379,18 @@ class StageChrome(QObject):
         self.soon_label = SideLabel(" · ".join(soon))
         self.soon_label.setObjectName("stageSoon")
         ll.addWidget(self.soon_label, 0, Qt.AlignHCenter)
+        # the foot of the leg: the verb's last-used tool, latched while its tools fly out beside the verb (panels
+        # round: "what my hand will do" reads without opening anything); a click shows or hides the tools
+        self.on_tools: Callable[[], None] | None = None
+        self.tool_btn = StageButton("Tools", "The verb's tools. Click to show or hide them beside the verb",
+                                    checkable=True, kind="slab")
+        self.tool_btn.setObjectName("stageTool")
+        self.tool_btn.setAccessibleName("Tools")
+        self.tool_btn.setProperty("lead", True)
+        self.tool_btn.clicked.connect(lambda _=False: self.on_tools() if self.on_tools is not None else None)
+        self.tool_btn.setVisible(False)
+        ll.addWidget(self.tool_btn)
+        self._words[self.tool_btn] = ("Tools", "tool_settings")
         # -- the mirrored L: view-info arm and view-mode leg -------------------------------------------
         self.view_l = GlassL("br", host)
         self.view_l.setObjectName("stageViewL")
@@ -392,7 +405,16 @@ class StageChrome(QObject):
         self.chip.setObjectName("stageSelection")
         self.chip.setMaximumWidth(240)
         self.chip.clicked.connect(lambda _=False: on_select_chip())
+        # walk the scene one object at a time without a list open (panels round, Ingrid); the chip says where
+        self.on_walk: Callable[[int], None] | None = None
+        self.prev_btn = StageButton("‹", "Select the previous object  (the chip opens it in the Lens)")
+        self.next_btn = StageButton("›", "Select the next object")
+        for b, step in ((self.prev_btn, -1), (self.next_btn, 1)):
+            b.setAccessibleName("Previous object" if step < 0 else "Next object")
+            b.clicked.connect(lambda _=False, d=step: self.on_walk(d) if self.on_walk is not None else None)
+        bl.addWidget(self.prev_btn)
         bl.addWidget(self.chip)
+        bl.addWidget(self.next_btn)
         bl.addWidget(_divider())
         self.cook_label = QLabel("")
         self.cook_label.setObjectName("stageCook")
@@ -438,7 +460,7 @@ class StageChrome(QObject):
         self._note = ""  # a standing line (what the current view is) that passing messages return to
         self.drawers: dict[str, Drawer] = {
             name: Drawer(name, side, host, lambda n=name: self.on_drawer(n))
-            for name, (side, _tip) in DRAWERS.items()
+            for name, (side, _tip) in DRAWERS.items() if side != "lens"
         }
         self.widths: dict[str, int] = {}  # side drawers the user resized (their grip): name -> width
         for name, d in self.drawers.items():
@@ -513,7 +535,7 @@ class StageChrome(QObject):
         for n, b in self.drawer_buttons.items():
             b.setChecked(n in open_)
         self.frame_btn.setChecked("Timeline" in open_)
-        self.open = [n for n in DRAWERS if n in open_]
+        self.open = [n for n in DRAWERS if n in open_ and n in self.drawers]
         for n, d in self.drawers.items():
             if n not in open_:
                 d.close_(self.animate and self.host.isVisible())
@@ -539,8 +561,25 @@ class StageChrome(QObject):
         self.ruler.set_range(self.ruler.frame, self.ruler.end, cached)
         self._replace()
 
-    def set_selection(self, name: str | None) -> None:
+    def set_tool(self, word: str | None, icon_name: str | None, shown: bool) -> None:
+        """The leg's foot: the last-used tool's word (None: no tools for this verb), latched while they show."""
+        b = self.tool_btn
+        b.setVisible(word is not None)
+        if word is not None and self._words.get(b) != (word, icon_name or "tool_settings"):
+            self._words[b] = (word, icon_name or "tool_settings")
+            self._label(b)
+            b.setToolTip(f"{word}: the last tool used. Click to show or hide the tools beside the verb")
+            self._replace()
+        b.setChecked(bool(word) and shown)
+
+    def set_selection(self, name: str | None, place: tuple[int, int] | None = None) -> None:
+        """The chip names the selection; ``place`` (index from 1, count) adds where it is in the scene."""
+        walk = bool(place) and place[1] > (1 if place[0] else 0)  # somewhere else to go
+        for b in (self.prev_btn, self.next_btn):
+            b.setEnabled(walk)
         text = name or "Nothing selected"
+        if name and place and place[0]:
+            text = f"{name} · {place[0]} of {place[1]}"
         if self.chip.text() != text:
             self.chip.setText(text)
             self.chip.setToolTip(f"{text}. Click to open it in the Lens" if name else
@@ -672,9 +711,15 @@ class StageChrome(QObject):
         """The first free row under the toolbar arm (drawers and the tool shelf start here)."""
         return MARGIN + TOKENS["l.arm"] + MARGIN
 
-    def left_x(self) -> int:
-        """The first free column right of the verb leg."""
+    tooth = 0  # px of the verb's tools flying out beside the leg (MainWindow sets it; 0 when they are hidden)
+
+    def leg_x(self) -> int:
+        """The first column right of the verb leg, where the verb's tools fly out."""
         return MARGIN + self.leg_width() + MARGIN
+
+    def left_x(self) -> int:
+        """The first free column right of the verb leg and its tools."""
+        return self.leg_x() + self.tooth
 
     def right_x(self) -> int:
         """The last free column left of the view-mode leg."""
@@ -872,8 +917,8 @@ class StageChrome(QObject):
         left to right, then the view modes top to bottom. Only what is shown takes part."""
         arm = [self.menu_btn, self.add_btn, self.undo_btn, self.redo_btn, self.search_btn,
                *self.drawer_buttons.values()]
-        leg = [*self.verb_buttons.values(), self.more_btn]
-        bottom = [self.chip, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
+        leg = [*self.verb_buttons.values(), self.more_btn, self.tool_btn]
+        bottom = [self.prev_btn, self.chip, self.next_btn, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
         modes = list(self.view_buttons.values())
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]
 
