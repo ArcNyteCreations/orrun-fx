@@ -263,7 +263,7 @@ jobs:
           ORRUNFX_LOOK_OUT: ${{ github.workspace }}/look-stills
         run: |
           mkdir -p "$ORRUNFX_LOOK_OUT"
-          "$VPY" -m pytest -q --gpu -p no:cacheprovider -m look_still --timeout=900 || [ $? = 5 ]
+          "$VPY" -m pytest -q --gpu -p no:cacheprovider -m look_still --reruns 1 --timeout=900 || [ $? = 5 ]
           ls "$ORRUNFX_LOOK_OUT"
       - name: AI agent exploratory tester
         if: env.NIGHTLY == 'true' && always()

@@ -59,6 +59,18 @@ newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops o
 `tests/cloud/` and `tests/components/` always run. Locally: `ORRUNFX_PR_TIER=1 pytest -m "not slow and not
 serial"` is the PR tier without the measured list.
 
+**Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
+run as 4 parts each, in the merge queue as 6, on main and nightly as one job per Python. Each part keeps whole
+modules, balanced by their measured time (`pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
+times map (the `where` job passes the exact cache key), so each test runs in exactly one part. The required
+checks keep their names: `ubuntu-latest / Python 3.13` and `windows-latest / Python 3.13` are small result jobs
+that pass only when every part passed.
+
+**Merge queue** (`merge_group` in tests.yml and windows-app.yml). Once the queue is on for main, a PR with
+auto-merge joins it after its quick tier passes; the queue runs the full suite (slow and heavy tests included,
+Python 3.13, 6 parts per system) plus the installer on the merge candidate, and only a green candidate lands.
+Threads never wait for it: they stack their next phase (CLAUDE.md).
+
 **What catches what the PR left out.** Main's full run follows every merge (one at a time, newest merge
 waiting); a red main opens the `ci-broken` issue (CI doctor) and is fixed first. The release job runs
 `python -m orrunfx.cloud.full_runs check --sha <tag commit> --dispatch <tag>`: `tests`, `gpu-tests` and

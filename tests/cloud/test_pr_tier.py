@@ -163,3 +163,35 @@ def test_hand_run_gates_run_nightly_without_a_person():
         assert "schedule" in wf.get("on", wf.get(True)), name
         if name != "gpu-tests.yml":
             assert "look_judge" in (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), name
+
+
+def test_shards_cover_every_module_once_and_balance():
+    m = {"tests": {"tests/a.py::x": {"call": 100}, "tests/b.py::x": {"call": 60}, "tests/c.py::x": {"call": 50},
+                   "tests/d.py::x": {"setup": 30, "call": 1}, "tests/d.py::y": {"call": 1}}}
+    ids = list(m["tests"]) + ["tests/e.py::new"]
+    sec = pr_tier.module_seconds(ids, m)
+    assert sec["tests/d.py::"] == 32 and sec["tests/e.py::"] == pr_tier.UNKNOWN_TEST_S
+    plan = pr_tier.shards(sec, 2)
+    assert set(plan) == set(sec) and set(plan.values()) == {1, 2}
+    load = {k: sum(s for mod, s in sec.items() if plan[mod] == k) for k in (1, 2)}
+    assert abs(load[1] - load[2]) <= 50
+    assert pr_tier.shards(sec, 2) == plan  # every shard job computes the same split
+
+
+def test_plugin_shards_run_every_test_exactly_once(tmp_path):
+    t = tmp_path / "tests"
+    t.mkdir()
+    (t / "conftest.py").write_text(
+        "def pytest_configure(config):\n"
+        "    from orrunfx_tier import TierPlugin\n"
+        "    config.pluginmanager.register(TierPlugin(), 'orrunfx-tier')\n")
+    for i in range(5):
+        (t / f"test_m{i}.py").write_text("def test_one():\n    pass\n\ndef test_two():\n    pass\n")
+    ran = 0
+    for k in (1, 2, 3):
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
+               "ORRUNFX_SHARD": f"{k}/3", "ORRUNFX_DURATIONS_MAP": str(tmp_path / "missing.json")}
+        out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
+                             capture_output=True, text=True, cwd=tmp_path, env=env).stdout
+        ran += int(out.split(" passed")[0].split()[-1]) if " passed" in out else 0
+    assert ran == 10

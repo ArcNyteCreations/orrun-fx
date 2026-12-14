@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:  # the merge queue requires "build, install and self-test" too (always built there)
   workflow_dispatch:
 
 # One run per PR and one for main. On a PR a newer commit cancels the older run still going; on main a

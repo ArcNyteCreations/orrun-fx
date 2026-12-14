@@ -22,6 +22,10 @@ CLI::
     python -m orrunfx.cloud.pr_tier heavy --map durations.json [--limit 8]   # ids, one per line
 
 An id ending in ``::`` is a whole module.
+
+**Shards.** With ``ORRUNFX_SHARD=k/n`` (and ``ORRUNFX_DURATIONS_MAP`` naming the map) the plugin keeps only the
+modules of shard ``k``: whole modules, balanced by their measured time (``shards``), so CI runs one suite on
+``n`` runners at once. Every shard job must read the same map (tests.yml passes the exact cache key).
 """
 from __future__ import annotations
 
@@ -77,6 +81,34 @@ def deselected(nodeid: str, skip: set[str]) -> bool:
         return True
     base = nodeid.split("[", 1)[0]  # a parametrised test listed without its parameters
     return base in skip
+
+
+UNKNOWN_TEST_S = 2.0  # a test the map has never timed (new, or no map yet)
+
+
+def module_seconds(nodeids: list[str], durations: dict) -> dict[str, float]:
+    """Estimated seconds per test module: its tests' call times plus its slowest setup (a module fixture)."""
+    tests = durations.get("tests", {})
+    calls: dict[str, float] = defaultdict(float)
+    setup: dict[str, float] = defaultdict(float)
+    for n in nodeids:
+        m = module_of(n)
+        t = tests.get(n) or tests.get(n.split("[", 1)[0])
+        calls[m] += t.get("call", 0.0) if t else UNKNOWN_TEST_S
+        setup[m] = max(setup[m], t.get("setup", 0.0) if t else 0.0)
+    return {m: calls[m] + setup[m] for m in calls}
+
+
+def shards(seconds: dict[str, float], total: int) -> dict[str, int]:
+    """Module -> shard (1..total): whole modules, longest first onto the least loaded shard (LPT).
+    Deterministic for the same modules and map, so every shard job computes the same split."""
+    load = [0.0] * total
+    out = {}
+    for m, sec in sorted(seconds.items(), key=lambda kv: (-kv[1], kv[0])):
+        i = min(range(total), key=lambda k: (load[k], k))
+        load[i] += sec
+        out[m] = i + 1
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
