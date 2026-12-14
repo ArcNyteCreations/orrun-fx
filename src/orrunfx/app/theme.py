@@ -175,12 +175,30 @@ TOKENS = {
     # Gamma text roles on the bed: value, key, tertiary (hints, units) and the edge of an editable field
     "text.value": "#f2f7fa", "text.key": "#b6c6cf", "text.tertiary": "#9bb0bc", "field.edge": "#8798a4",
     "signal": "#38e0ff",  # cyan: live data only (playhead, cache range, live readouts)
+    # scrub fields (edit box): a dark bed, a neutral grey fill bar for the value; focus is the amber ring, never cyan
+    "field.bed": "rgba(0, 0, 0, 0.38)", "field.fill": "rgba(235, 245, 255, 0.16)",
+    # selection (phase 3): Stage is white over a dark keyline (bible). Classic leaves sel.line empty: the selection
+    # then wears "active" (Blender's orange, or the user's own active colour) with no keyline
+    "sel.line": "", "sel.keyline": "rgba(0, 0, 0, 0)",
     # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
     # only, and amber means "on or focused" (owner, 2026-12-14).
     "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
     "slab.edge": "rgba(235, 245, 255, 0.22)", "slab.top": "rgba(255, 255, 255, 0.12)", "slab.bottom": "rgba(0, 0, 0, 0.30)",
     "slab.hover": "rgba(255, 255, 255, 0.10)", "slab.hover.edge": "rgba(235, 245, 255, 0.55)",
     "slab.down": "rgba(0, 0, 0, 0.45)", "slab.down.top": "#000000", "slab.down.bottom": "rgba(255, 255, 255, 0.15)",
+    # in-view buttons are obsidian: black volcanic glass, polished. A deep body, a curved reflection of the light
+    # above it, cool bounce light along the bottom, a dark outer keyline and a fine lit edge that fades from the
+    # top-left cut (owner, 2026-12-14: "a little bigger than their font", one corner cut)
+    "obsidian.top": "#151b22", "obsidian.bottom": "#030508",
+    "obsidian.reflect": "rgba(225, 238, 255, 0.20)",  # the curved highlight in the upper part of the face
+    "obsidian.bounce": "rgba(120, 150, 205, 0.16)",  # cool light thrown back up along the bottom
+    "obsidian.keyline": "rgba(0, 0, 0, 0.85)", "obsidian.lit": "rgba(255, 255, 255, 0.75)",
+    "obsidian.edge": "rgba(205, 225, 245, 0.16)", "obsidian.hover.edge": "rgba(235, 245, 255, 0.55)",
+    "obsidian.pad": 5,  # px of face above and below the words (the click target stays MIN_TARGET)
+    # the glass catches light: a soft sheen from the top-left that fades out before the middle
+    "glass.sheen": "rgba(210, 235, 255, 0.12)",
+    "rim.glint": "rgba(255, 255, 255, 0.95)",  # where the light runs along the polished top and left edges
+    "rim.bevel": "rgba(200, 230, 255, 0.20)",  # the rounded edge of the glass, bright at its lip
     "flat.rule": "rgba(235, 245, 255, 0.14)", "flat.hover": "rgba(255, 255, 255, 0.08)",
     "flat.hover.edge": "rgba(235, 245, 255, 0.40)", "flat.down": "rgba(0, 0, 0, 0.45)",
     # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
@@ -234,6 +252,7 @@ THEMES: dict[str, dict] = {
         "bg.stage": "#03060a",
         "state.cached": "#41e29a", "state.warning": "#ffd23f", "state.error": "#ff5c60",
         "glass.bed": "rgba(6, 12, 18, 0.88)",
+        "sel.line": "#ffffff", "sel.keyline": "rgba(6, 12, 18, 0.85)",  # selection: white + keyline + brackets
     },
 }
 THEME = {"name": "classic"}
