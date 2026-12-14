@@ -19,6 +19,7 @@ import pytest
 
 from orrunfx.core import commands  # noqa: F401  registers every node type
 from orrunfx.core import nodegraph as G
+from orrunfx.core.assets import is_asset
 
 PATH = Path(__file__).resolve().parents[1] / "data" / "node_contract.json"
 
@@ -26,6 +27,8 @@ PATH = Path(__file__).resolve().parents[1] / "data" / "node_contract.json"
 def _now() -> dict:
     out = {}
     for name, versions in sorted(G.NODE_VERSIONS.items()):
+        if is_asset(name):  # user assets (create_asset, e.g. the agent guide's asset.pebble) are not shipped
+            continue
         for v, t in sorted(versions.items()):
             out[f"{name}@{v}"] = {
                 "params": {k: G._plain(t.defaults[k]) for k in sorted(t.params)},
