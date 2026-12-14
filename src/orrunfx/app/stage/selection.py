@@ -35,7 +35,7 @@ SLIDE = 16  # px steps when a box slides along a side to get clear of a drawer o
 def sel_colour(key: str):
     """The selection's line or keyline colour (sel.line empty: the theme's active colour, as Classic has it)."""
     v = TOKENS[key] or (TOKENS["active"] if key == "sel.line" else "rgba(0, 0, 0, 0)")
-    return colour(v)
+    return colour(str(v))
 
 
 def centre_third(w: int, h: int) -> QRect:
@@ -186,7 +186,7 @@ def crosses(a: QPointF, b: QPointF, r: QRectF) -> bool:
     return False
 
 
-def leader(anchor: QPointF, obj: QRectF | None, box: QRectF, others: list[QRectF] = ()) -> tuple[QPointF, QPointF] | None:
+def leader(anchor: QPointF, obj: QRectF | None, box: QRectF, others: list[QRectF] | tuple[()] = ()) -> tuple[QPointF, QPointF] | None:
     """The leader line from the box's anchor to the object's brackets, or None where it would cross the
     object, the box itself or another box (bible: it never does), or the anchor sits on the object."""
     if obj is None:
@@ -209,10 +209,10 @@ class SelectionMarks(QWidget):
     def __init__(self, parent: QWidget):
         super().__init__(parent)
         self.setObjectName("stageSelectionMarks")
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.rects: list[QRectF] = []  # the selected objects on screen
         self.hover: QRectF | None = None  # the object under the mouse (not selected)
         self.line: tuple[QPointF, QPointF] | None = None
@@ -228,8 +228,8 @@ class SelectionMarks(QWidget):
 
     @staticmethod
     def _pens(width: float) -> tuple[QPen, QPen]:
-        key = QPen(sel_colour("sel.keyline"), width + 2, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
-        line = QPen(sel_colour("sel.line"), width, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
+        key = QPen(sel_colour("sel.keyline"), width + 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin)
+        line = QPen(sel_colour("sel.line"), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin)
         return key, line
 
     @staticmethod
@@ -250,7 +250,7 @@ class SelectionMarks(QWidget):
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, False)  # crisp, on whole pixels
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)  # crisp, on whole pixels
         if self.hover is not None:
             self.brackets(p, marked(self.hover), width=1.0, alpha=0.7)
         many = len(self.rects) > MANY
@@ -260,11 +260,11 @@ class SelectionMarks(QWidget):
             for r in self.rects:
                 if many:  # 38 buildings: a dot each, the group bracket carries the rest
                     c = r.center()
-                    p.setRenderHint(QPainter.Antialiasing, True)
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
                     p.setPen(QPen(sel_colour("sel.keyline"), 2))
                     p.setBrush(sel_colour("sel.line"))
                     p.drawEllipse(c, 3.5, 3.5)
-                    p.setRenderHint(QPainter.Antialiasing, False)
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
                 else:
                     self.brackets(p, marked(r), arm=6.0, width=1.0)
             g = self.group()
@@ -272,7 +272,7 @@ class SelectionMarks(QWidget):
                 self.brackets(p, g)
         if self.line is not None:
             a, b = self.line
-            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             for pen in self._pens(1.0):
                 p.setPen(pen)
                 p.drawLine(a, b)

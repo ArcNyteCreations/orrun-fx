@@ -5,6 +5,7 @@
 //! Twins in `orrunfx.core.native` give the same bits: bounds use numpy's `minimum`/`maximum` rule (a NaN
 //! wins) folded left to right; Morton codes quantise in f64 exactly as the twin does, and ties keep index order.
 
+use crate::guard;
 use numpy::ndarray::{Array1, Array2};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
@@ -49,31 +50,33 @@ pub fn chunk_bounds<'py>(
     points: PyReadonlyArray2<'py, f32>,
     chunk: usize,
 ) -> PyResult<Bounds<'py>> {
-    if chunk == 0 {
-        return Err(PyValueError::new_err("chunk must be at least 1"));
-    }
-    let p = points3(&points)?;
-    let n = p.len() / 3;
-    let k = n.div_ceil(chunk);
-    let (lo, hi): (Vec<[f32; 3]>, Vec<[f32; 3]>) = py.detach(|| {
-        (0..k)
-            .into_par_iter()
-            .map(|c| {
-                let rows = &p[c * chunk * 3..(((c + 1) * chunk).min(n)) * 3];
-                let mut lo = [rows[0], rows[1], rows[2]];
-                let mut hi = lo;
-                for r in rows.as_chunks::<3>().0.iter().skip(1) {
-                    for d in 0..3 {
-                        lo[d] = np_min(lo[d], r[d]);
-                        hi[d] = np_max(hi[d], r[d]);
+    guard("chunk_bounds", || {
+        if chunk == 0 {
+            return Err(PyValueError::new_err("chunk must be at least 1"));
+        }
+        let p = points3(&points)?;
+        let n = p.len() / 3;
+        let k = n.div_ceil(chunk);
+        let (lo, hi): (Vec<[f32; 3]>, Vec<[f32; 3]>) = py.detach(|| {
+            (0..k)
+                .into_par_iter()
+                .map(|c| {
+                    let rows = &p[c * chunk * 3..(((c + 1) * chunk).min(n)) * 3];
+                    let mut lo = [rows[0], rows[1], rows[2]];
+                    let mut hi = lo;
+                    for r in rows.as_chunks::<3>().0.iter().skip(1) {
+                        for d in 0..3 {
+                            lo[d] = np_min(lo[d], r[d]);
+                            hi[d] = np_max(hi[d], r[d]);
+                        }
                     }
-                }
-                (lo, hi)
-            })
-            .unzip()
-    });
-    let flat = |v: Vec<[f32; 3]>| Array2::from_shape_vec((k, 3), v.concat()).expect("k x 3");
-    Ok((flat(lo).into_pyarray(py), flat(hi).into_pyarray(py)))
+                    (lo, hi)
+                })
+                .unzip()
+        });
+        let flat = |v: Vec<[f32; 3]>| Array2::from_shape_vec((k, 3), v.concat()).expect("k x 3");
+        Ok((flat(lo).into_pyarray(py), flat(hi).into_pyarray(py)))
+    })
 }
 
 /// Spread the low 21 bits of x so there are two zero bits between each.
@@ -123,18 +126,20 @@ pub fn morton_order<'py>(
     lo: [f64; 3],
     hi: [f64; 3],
 ) -> PyResult<Bound<'py, PyArray1<i64>>> {
-    let p = points3(&points)?;
-    let scale = scales(&lo, &hi);
-    let order = py.detach(|| {
-        let mut keyed: Vec<(u64, i64)> = p
-            .par_chunks_exact(3)
-            .enumerate()
-            .map(|(i, r)| (code_of(r, &lo, &scale), i as i64))
-            .collect();
-        keyed.par_sort_unstable();
-        keyed.into_iter().map(|(_, i)| i).collect::<Vec<i64>>()
-    });
-    Ok(Array1::from_vec(order).into_pyarray(py))
+    guard("morton_order", || {
+        let p = points3(&points)?;
+        let scale = scales(&lo, &hi);
+        let order = py.detach(|| {
+            let mut keyed: Vec<(u64, i64)> = p
+                .par_chunks_exact(3)
+                .enumerate()
+                .map(|(i, r)| (code_of(r, &lo, &scale), i as i64))
+                .collect();
+            keyed.par_sort_unstable();
+            keyed.into_iter().map(|(_, i)| i).collect::<Vec<i64>>()
+        });
+        Ok(Array1::from_vec(order).into_pyarray(py))
+    })
 }
 
 /// 63-bit Z-order codes of the points inside lo..hi (21 bits per axis, x lowest), as morton_order uses them.
@@ -145,14 +150,16 @@ pub fn morton_codes<'py>(
     lo: [f64; 3],
     hi: [f64; 3],
 ) -> PyResult<Bound<'py, PyArray1<u64>>> {
-    let p = points3(&points)?;
-    let scale = scales(&lo, &hi);
-    let codes: Vec<u64> = py.detach(|| {
-        p.par_chunks_exact(3)
-            .map(|r| code_of(r, &lo, &scale))
-            .collect()
-    });
-    Ok(Array1::from_vec(codes).into_pyarray(py))
+    guard("morton_codes", || {
+        let p = points3(&points)?;
+        let scale = scales(&lo, &hi);
+        let codes: Vec<u64> = py.detach(|| {
+            p.par_chunks_exact(3)
+                .map(|r| code_of(r, &lo, &scale))
+                .collect()
+        });
+        Ok(Array1::from_vec(codes).into_pyarray(py))
+    })
 }
 
 type Clusters<'py> = (
@@ -171,74 +178,76 @@ pub fn lod_cluster<'py>(
     radius: numpy::PyReadonlyArray1<'py, f32>,
     first: numpy::PyReadonlyArray1<'py, i64>,
 ) -> PyResult<Clusters<'py>> {
-    let p = points3(&points)?;
-    let n = p.len() / 3;
-    let r = radius
-        .as_slice()
-        .map_err(|_| PyValueError::new_err("radius must be contiguous"))?;
-    let f = first
-        .as_slice()
-        .map_err(|_| PyValueError::new_err("first must be contiguous"))?;
-    if r.len() != n {
-        return Err(PyValueError::new_err("one radius per point"));
-    }
-    for (i, &a) in f.iter().enumerate() {
-        let b = f.get(i + 1).copied().unwrap_or(n as i64);
-        if a < 0 || a >= b || b > n as i64 || (i == 0 && a != 0) {
-            return Err(PyValueError::new_err(
-                "first must start at 0 and rise, inside the points",
-            ));
+    guard("lod_cluster", || {
+        let p = points3(&points)?;
+        let n = p.len() / 3;
+        let r = radius
+            .as_slice()
+            .map_err(|_| PyValueError::new_err("radius must be contiguous"))?;
+        let f = first
+            .as_slice()
+            .map_err(|_| PyValueError::new_err("first must be contiguous"))?;
+        if r.len() != n {
+            return Err(PyValueError::new_err("one radius per point"));
         }
-    }
-    let out: Vec<([f32; 3], f32, i64)> = py.detach(|| {
-        f.par_iter()
-            .enumerate()
-            .map(|(i, &a)| {
-                let a = a as usize;
-                let b = f.get(i + 1).map(|&x| x as usize).unwrap_or(n);
-                let mut s = [0f64; 3];
-                for row in p[a * 3..b * 3].as_chunks::<3>().0 {
-                    for d in 0..3 {
-                        s[d] += row[d] as f64;
+        for (i, &a) in f.iter().enumerate() {
+            let b = f.get(i + 1).copied().unwrap_or(n as i64);
+            if a < 0 || a >= b || b > n as i64 || (i == 0 && a != 0) {
+                return Err(PyValueError::new_err(
+                    "first must start at 0 and rise, inside the points",
+                ));
+            }
+        }
+        let out: Vec<([f32; 3], f32, i64)> = py.detach(|| {
+            f.par_iter()
+                .enumerate()
+                .map(|(i, &a)| {
+                    let a = a as usize;
+                    let b = f.get(i + 1).map(|&x| x as usize).unwrap_or(n);
+                    let mut s = [0f64; 3];
+                    for row in p[a * 3..b * 3].as_chunks::<3>().0 {
+                        for d in 0..3 {
+                            s[d] += row[d] as f64;
+                        }
                     }
-                }
-                let cnt = (b - a) as f64;
-                let c = [
-                    (s[0] / cnt) as f32,
-                    (s[1] / cnt) as f32,
-                    (s[2] / cnt) as f32,
-                ];
-                let mut far = f64::NEG_INFINITY;
-                for (j, row) in p[a * 3..b * 3].as_chunks::<3>().0.iter().enumerate() {
-                    let dx = row[0] as f64 - c[0] as f64;
-                    let dy = row[1] as f64 - c[1] as f64;
-                    let dz = row[2] as f64 - c[2] as f64;
-                    let reach = (dx * dx + dy * dy + dz * dz).sqrt() + r[a + j] as f64;
-                    if reach > far || reach.is_nan() {
-                        far = reach;
+                    let cnt = (b - a) as f64;
+                    let c = [
+                        (s[0] / cnt) as f32,
+                        (s[1] / cnt) as f32,
+                        (s[2] / cnt) as f32,
+                    ];
+                    let mut far = f64::NEG_INFINITY;
+                    for (j, row) in p[a * 3..b * 3].as_chunks::<3>().0.iter().enumerate() {
+                        let dx = row[0] as f64 - c[0] as f64;
+                        let dy = row[1] as f64 - c[1] as f64;
+                        let dz = row[2] as f64 - c[2] as f64;
+                        let reach = (dx * dx + dy * dy + dz * dz).sqrt() + r[a + j] as f64;
+                        if reach > far || reach.is_nan() {
+                            far = reach;
+                        }
                     }
-                }
-                let rf = far as f32;
-                (c, next_up(rf), (b - a) as i64)
-            })
-            .collect()
-    });
-    let m = out.len();
-    let mut cs = Vec::with_capacity(m * 3);
-    let mut rs = Vec::with_capacity(m);
-    let mut ns = Vec::with_capacity(m);
-    for (c, rr, k) in out {
-        cs.extend_from_slice(&c);
-        rs.push(rr);
-        ns.push(k);
-    }
-    Ok((
-        Array2::from_shape_vec((m, 3), cs)
-            .expect("m x 3")
-            .into_pyarray(py),
-        Array1::from_vec(rs).into_pyarray(py),
-        Array1::from_vec(ns).into_pyarray(py),
-    ))
+                    let rf = far as f32;
+                    (c, next_up(rf), (b - a) as i64)
+                })
+                .collect()
+        });
+        let m = out.len();
+        let mut cs = Vec::with_capacity(m * 3);
+        let mut rs = Vec::with_capacity(m);
+        let mut ns = Vec::with_capacity(m);
+        for (c, rr, k) in out {
+            cs.extend_from_slice(&c);
+            rs.push(rr);
+            ns.push(k);
+        }
+        Ok((
+            Array2::from_shape_vec((m, 3), cs)
+                .expect("m x 3")
+                .into_pyarray(py),
+            Array1::from_vec(rs).into_pyarray(py),
+            Array1::from_vec(ns).into_pyarray(py),
+        ))
+    })
 }
 
 /// numpy's nextafter(x, +inf) for f32.

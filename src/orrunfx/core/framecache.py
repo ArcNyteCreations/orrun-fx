@@ -277,13 +277,13 @@ class Reader:
 def open_writer(path, codec: str = "zstd", level: int = 1, chunk_rows: int = CHUNK_ROWS,
                 use_native: bool | None = None) -> Writer:
     """A writer on ``path`` (created, or continued after its last committed frame)."""
-    if native.available() if use_native is None else use_native:
+    if native.wants("CacheWriter", use_native):
         return Writer(native._core.CacheWriter(str(path), codec, level, chunk_rows))
     return Writer(PyCacheWriter(path, codec, level, chunk_rows))
 
 
 def open_reader(path, use_native: bool | None = None) -> Reader:
     """A reader of the committed frames in ``path``."""
-    if native.available() if use_native is None else use_native:
+    if native.wants("CacheReader", use_native):
         return Reader(native._core.CacheReader(str(path)))
     return Reader(PyCacheReader(path))

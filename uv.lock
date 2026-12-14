@@ -1864,6 +1864,7 @@ dependencies = [
     { name = "pyside6-essentials" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "usd-core" },
     { name = "warp-lang" },
 ]
 
@@ -1881,7 +1882,6 @@ dev = [
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
     { name = "pyyaml" },
-    { name = "usd-core" },
 ]
 train = [
     { name = "torch" },
@@ -1934,7 +1934,7 @@ requires-dist = [
     { name = "tomli", marker = "extra == 'zozo'" },
     { name = "torch", marker = "extra == 'train'", specifier = ">=2.4" },
     { name = "tqdm", marker = "extra == 'zozo'" },
-    { name = "usd-core", marker = "extra == 'dev'" },
+    { name = "usd-core", specifier = ">=26.3" },
     { name = "usd-core", marker = "extra == 'usd'" },
     { name = "warp-lang", specifier = ">=1.20" },
 ]

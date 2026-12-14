@@ -3,7 +3,6 @@
 in the viewport through the display and template flags (docs/FIELD_MODELING.md)."""
 
 import os
-import time
 
 import pytest
 
@@ -11,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow
 from orrunfx.app.node_editor import SOCKET_COLOUR
 from orrunfx.core.commands import Engine
@@ -22,11 +22,7 @@ def app():
 
 
 def wait(app, cond, timeout=60):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture
@@ -251,3 +247,35 @@ def test_the_panel_line_tool_cuts_along_a_drag(app, window):
     assert v.field_label[0].startswith("Panel line\nL ") and not v.field_label[0].startswith("Panel line\nL 0.0")
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(20, -60))
     wait(app, lambda: any(x["type"] == "field_groove" for x in window.engine.scene.graph["nodes"].values()))
+
+
+def test_the_bevel_tools_switch_between_round_and_chamfer(app, window):
+    """The Bevel profile (palette "Bevel profile: …", C while a bevel tool is on) reaches the command: a
+    chamfer drag on a lone box's edge chamfers just that edge, where a round one rounds all the box's corners."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window.toggle_flag("hull", "display")  # the box alone, so the edge under the cursor is the box's own
+    wait(app, lambda: window.viewport.overlay_field is not None)
+    v = window.viewport
+    assert window.field_tool_settings["bevel_mode"] == "round"
+    window.set_field_tool("bevel")
+    QTest.keyClick(v, Qt.Key_C)
+    assert window.field_tool_settings["bevel_mode"] == "chamfer" and v.field_kind == "bevel"
+    assert any(en.title == "Bevel profile: chamfer" for en in window.palette_entries())
+    sent = []
+    window.send_args = lambda cmd, args: sent.append((cmd, args))
+    fd = {"node": "hull", "origin": [0.5, -3.0, 0.69], "direction": [0.0, 1.0, 0.0], "amount": 0.02}
+    window._field_gesture_preview("bevel", fd)  # a lone box's edge: shows it will chamfer just that edge
+    assert v.field_label is not None and "chamfer" in v.field_label[0]
+    window._field_gesture("bevel", fd)
+    assert sent[-1][0] == "field_bevel" and sent[-1][1]["mode"] == "chamfer"
+    window.set_field_tool("edgebevel")
+    window._field_gesture("edgebevel", fd)
+    assert sent[-1][0] == "field_bevel_edge" and sent[-1][1]["mode"] == "chamfer"
+    QTest.keyClick(v, Qt.Key_C)
+    assert window.field_tool_settings["bevel_mode"] == "round" and v.field_kind == "edgebevel"
+    window.set_bevel_mode("smooth")  # smooth blends seams only, so Bevel Edge hands over to Bevel
+    assert v.field_kind == "bevel"
+    with pytest.raises(ValueError):
+        window.set_bevel_mode("wavy")

@@ -99,12 +99,9 @@ def test_window_autosaves_and_offers_recovery(app, tmp_path):
     assert asked and "closed unexpectedly" in asked[0]
     assert len(R.leftovers(tmp_path)) == 1  # later: kept, asked again next launch
     assert w.offer_recovery(tmp_path, ask=lambda t: "recover") == "recover"
-    import time
+    from orrunfx_testing import wait_until
 
-    t = time.time()
-    while w.pending and time.time() - t < 60:
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(lambda: not w.pending, 60, pump=app.processEvents, what="the recovered scene never loaded")
     assert w.recovered_from and w.scene_path is None
     assert w.engine.scene.object_names() == crashed.scene.object_names()
     assert not R.leftovers(tmp_path)

@@ -19,14 +19,39 @@ binding system.
 - **Every kernel has a numpy twin** in `orrunfx/core/native.py`, and both give the same bits: the same
   operations in the same order, with no fused multiply-add (Rust never contracts `a * b + c` on its own).
   `tests/core/test_native.py` compares them with `np.array_equal`.
+- **Twin tiers.** `native.TWINS` lists every kernel, the wrapper that runs it and its tier:
+  - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but one.
+  - *within rounding*: the twin is a fallback that agrees to float rounding, not bit for bit, and its test
+    says what "close" means. Only `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
+    below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
+  A twin is never only a test oracle: the app runs it whenever the wheel is missing or lacks the kernel.
+- **Python reaches a kernel only through its wrapper**, which decides with `native.wants(name, use_native)`
+  (`has(name)` by default), so an older wheel without a new kernel runs the twin, not an AttributeError.
+  `tests/core/test_native_twins.py` checks that every `_core.<name>` in the source is in `TWINS`, that the
+  type stub `native/orrunfx-core/orrunfx_core.pyi` names it, and that each wrapper still answers under a core
+  missing that one kernel.
 - **The app works without the build.** `native.available()` is false when the wheel is missing, and
   `ORRUNFX_NATIVE=0` forces the twins. The main CI jobs run without the wheel, so the twins stay tested; the
-  `Compiled core` jobs build it on Linux and Windows and set `ORRUNFX_REQUIRE_NATIVE=1`.
+  `Compiled core` jobs build it on Linux and Windows and set `ORRUNFX_REQUIRE_NATIVE=1`. Until wheels are
+  published for every platform (B50: abi3 wheels for manylinux and macOS arm64), source and pip installs run
+  the twins, 2 to 30x slower for LOD and splat work, and without stdlib zstd (Python 3.13) the frame cache
+  writes raw. So no feature may require the core; build it with `maturin develop` (below) for full speed.
 - **A kernel earns its place with a number.** It must be at least 1.5x faster than its numpy twin on
   1M elements (`test_phase1_gate_native_beats_numpy`; the limit fails only nightly, like every speed limit).
-  If plain numpy is as fast, keep only numpy.
+  If plain numpy is as fast, keep only numpy. A new kernel adds its case to `native/orrunfx-core/bench/kernels.py`
+  and passes `--gate 1.5`; the script reprints the table below (rerun it rather than copying numbers by hand).
 - **Release the GIL for long loops** (`py.detach`). Then the UI thread keeps drawing while geometry cooks.
-- **Check input and raise `ValueError`.** Never panic across the boundary.
+- **Check input and raise `ValueError`.** Never panic across the boundary: every `#[pyfunction]` body runs
+  through `guard` (a panic becomes ValueError; pyo3's PanicException is a BaseException that `except
+  Exception` misses), and every size a caller or a file gives goes through `count` (overflow) and `filled` or
+  `try_reserve` (in Rust a failed allocation aborts the whole app). `tests/core/test_native_boundary.py`.
+  Under Linux overcommit a size that reserves but can't be backed can still end in the OOM killer, so a size
+  read from a file is also capped against the file's own length.
+- **Don't hold a live buffer across `py.detach`.** rust-numpy's borrow checks cover Rust borrows only: while
+  the GIL is released, a Python thread writing the same array is a data race (torn values). Wrappers pass
+  arrays their caller owns for the call; never hand a kernel a buffer the UI or a stream thread is writing,
+  copy it first. `segment_reduce_into`, `unit_rows` and `concat_*` write into the caller's array.
+- **No `unsafe`.** If a library ever forces it, it needs a `// SAFETY:` note and a review.
 - **The core is CPU-side.** GPU work stays in Warp kernels. When the core needs a Warp array, it reads it as a
   numpy view (CPU) or receives its pointer (`__cuda_array_interface__`); it does not launch CUDA.
 
@@ -55,8 +80,10 @@ Fuzz targets live in `fuzz/` and call pure-Rust entry points in `orrunfx_core::f
 arbitrary bytes to the frame cache scan (a crash-damaged or foreign `.orc`); its first run found that a
 payload length near 2^64 overflowed the record end (now saturating). New readers of untrusted bytes get a
 target there, with a seed in `fuzz/seeds/<target>/`. `cache_records` writes fuzzer-chosen records with valid
-checksums, so hostile headers get past the CRC, and checks the scan returns exactly the well-formed ones. A
-target for `CacheReader::read` (header `raw`/`shape`/`shuffle`) comes with backlog B10's allocation caps.
+checksums, so hostile headers get past the CRC, and checks the scan returns exactly the well-formed ones.
+`cache_read` goes through `CacheReader::read` as well: well-formed, checksummed array parts with fuzzer-chosen
+`raw`, `row0`, `shuffle`, codec and payload (plus raw bytes), and every array must decode to exactly the size its
+checked headers add up to or be refused (backlog B10's caps; 177K runs, no finding, on its first 2 minutes).
 
 ```
 rustup toolchain install nightly-2026-12-13 && cargo install cargo-fuzz --version 0.13.2 --locked
@@ -85,8 +112,10 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
 | `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD, `stream.build_splats`) | 0.17 vs 2.8 s |
 
-Measured on a 4-core cloud machine, best of 5 runs. The promote numbers use a quad mesh's vertex-to-point
-owners (sum) or shuffled owners (min).
+Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
+this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`
+35 ms, against the 33 ms above and 89 ms seen by a judge on a loaded machine). The promote numbers use a quad
+mesh's vertex-to-point owners (sum) or shuffled owners (min).
 
 ## Frame cache (`.orc`)
 

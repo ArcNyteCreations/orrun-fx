@@ -9,6 +9,7 @@
 //! nearest, ties to even, straight from f64, as numpy's float64 -> float16 cast does), and decoding the
 //! log scale looks the exponential up in a table the caller builds with numpy, so no `exp` is compared.
 
+use crate::{count, guard};
 use numpy::ndarray::Array2;
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
@@ -182,48 +183,50 @@ pub fn pack_splats<'py>(
     material: PyReadonlyArray1<'py, u16>,
     flags: PyReadonlyArray1<'py, u8>,
 ) -> PyResult<Bound<'py, PyArray1<u8>>> {
-    let n = opacity.len();
-    let s = slice(&scale, 3, n, "scale")?;
-    let r = slice(&rot, 4, n, "rot")?;
-    let a = slice(&albedo, 3, n, "albedo")?;
-    let o = slice1(&opacity, n, "opacity")?;
-    let m = slice1(&material, n, "material")?;
-    let f = slice1(&flags, n, "flags")?;
-    let bad = py.detach(|| {
-        (0..n).into_par_iter().with_min_len(MIN_LEN).find_any(|&i| {
-            let sc = &s[3 * i..3 * i + 3];
-            let ro = &r[4 * i..4 * i + 4];
-            sc.iter().any(|v| !v.is_finite() || *v < 0.0)
-                || ro.iter().any(|v| !v.is_finite())
-                || ro.iter().all(|v| *v == 0.0)
-                || a[3 * i..3 * i + 3].iter().any(|v| !v.is_finite())
-                || !o[i].is_finite()
-        })
-    });
-    if let Some(i) = bad {
-        return Err(PyValueError::new_err(format!(
+    guard("pack_splats", || {
+        let n = opacity.len();
+        let s = slice(&scale, 3, n, "scale")?;
+        let r = slice(&rot, 4, n, "rot")?;
+        let a = slice(&albedo, 3, n, "albedo")?;
+        let o = slice1(&opacity, n, "opacity")?;
+        let m = slice1(&material, n, "material")?;
+        let f = slice1(&flags, n, "flags")?;
+        let bad = py.detach(|| {
+            (0..n).into_par_iter().with_min_len(MIN_LEN).find_any(|&i| {
+                let sc = &s[3 * i..3 * i + 3];
+                let ro = &r[4 * i..4 * i + 4];
+                sc.iter().any(|v| !v.is_finite() || *v < 0.0)
+                    || ro.iter().any(|v| !v.is_finite())
+                    || ro.iter().all(|v| *v == 0.0)
+                    || a[3 * i..3 * i + 3].iter().any(|v| !v.is_finite())
+                    || !o[i].is_finite()
+            })
+        });
+        if let Some(i) = bad {
+            return Err(PyValueError::new_err(format!(
             "splat {i}: scales must be finite and >= 0, rotations finite and not zero, albedo and opacity finite"
         )));
-    }
-    let mut out = vec![0u8; n * RECORD];
-    py.detach(|| {
-        out.par_chunks_exact_mut(RECORD)
-            .with_min_len(MIN_LEN)
-            .enumerate()
-            .for_each(|(i, rec)| {
-                rec[0..4].copy_from_slice(&pack_rot(&r[4 * i..4 * i + 4]).to_le_bytes());
-                for d in 0..3 {
-                    let ls = f64_to_f16((s[3 * i + d] as f64).ln());
-                    rec[4 + 2 * d..6 + 2 * d].copy_from_slice(&ls.to_le_bytes());
-                    let al = f64_to_f16(a[3 * i + d] as f64);
-                    rec[10 + 2 * d..12 + 2 * d].copy_from_slice(&al.to_le_bytes());
-                }
-                rec[16..18].copy_from_slice(&m[i].to_le_bytes());
-                rec[18] = ((o[i] as f64).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
-                rec[19] = f[i];
-            })
-    });
-    Ok(out.into_pyarray(py))
+        }
+        let mut out = vec![0u8; count(&[n, RECORD], "pack_splats")?];
+        py.detach(|| {
+            out.par_chunks_exact_mut(RECORD)
+                .with_min_len(MIN_LEN)
+                .enumerate()
+                .for_each(|(i, rec)| {
+                    rec[0..4].copy_from_slice(&pack_rot(&r[4 * i..4 * i + 4]).to_le_bytes());
+                    for d in 0..3 {
+                        let ls = f64_to_f16((s[3 * i + d] as f64).ln());
+                        rec[4 + 2 * d..6 + 2 * d].copy_from_slice(&ls.to_le_bytes());
+                        let al = f64_to_f16(a[3 * i + d] as f64);
+                        rec[10 + 2 * d..12 + 2 * d].copy_from_slice(&al.to_le_bytes());
+                    }
+                    rec[16..18].copy_from_slice(&m[i].to_le_bytes());
+                    rec[18] = ((o[i] as f64).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+                    rec[19] = f[i];
+                })
+        });
+        Ok(out.into_pyarray(py))
+    })
 }
 
 type Unpacked<'py> = (
@@ -243,57 +246,59 @@ pub fn unpack_splats<'py>(
     records: PyReadonlyArray1<'py, u8>,
     exp_table: PyReadonlyArray1<'py, f32>,
 ) -> PyResult<Unpacked<'py>> {
-    let b = records
-        .as_slice()
-        .map_err(|_| PyValueError::new_err("records must be contiguous"))?;
-    if b.len() % RECORD != 0 {
-        return Err(PyValueError::new_err(
-            "records must be a whole number of 20-byte records",
-        ));
-    }
-    let t = slice1(&exp_table, 65536, "exp_table")?;
-    let n = b.len() / RECORD;
-    let (mut sc, mut ro, mut al) = (vec![0f32; 3 * n], vec![0f32; 4 * n], vec![0f32; 3 * n]);
-    let (mut op, mut ma, mut fl) = (vec![0f32; n], vec![0u16; n], vec![0u8; n]);
-    py.detach(|| {
-        sc.par_chunks_exact_mut(3)
-            .zip(ro.par_chunks_exact_mut(4))
-            .zip(al.par_chunks_exact_mut(3))
-            .zip(
-                op.par_iter_mut()
-                    .zip(ma.par_iter_mut())
-                    .zip(fl.par_iter_mut()),
-            )
-            .with_min_len(MIN_LEN)
-            .enumerate()
-            .for_each(|(i, (((s, r), a), ((o, m), f)))| {
-                let rec = &b[i * RECORD..(i + 1) * RECORD];
-                let u16_at = |k: usize| u16::from_le_bytes([rec[k], rec[k + 1]]);
-                r.copy_from_slice(&unpack_rot(u32::from_le_bytes([
-                    rec[0], rec[1], rec[2], rec[3],
-                ])));
-                for d in 0..3 {
-                    s[d] = t[u16_at(4 + 2 * d) as usize];
-                    a[d] = f16_to_f32(u16_at(10 + 2 * d));
-                }
-                *m = u16_at(16);
-                *o = rec[18] as f32 / 255.0f32;
-                *f = rec[19];
-            })
-    });
-    let two = |v: Vec<f32>, c: usize| {
-        Array2::from_shape_vec((n, c), v)
-            .expect("n x c")
-            .into_pyarray(py)
-    };
-    Ok((
-        two(sc, 3),
-        two(ro, 4),
-        two(al, 3),
-        op.into_pyarray(py),
-        ma.into_pyarray(py),
-        fl.into_pyarray(py),
-    ))
+    guard("unpack_splats", || {
+        let b = records
+            .as_slice()
+            .map_err(|_| PyValueError::new_err("records must be contiguous"))?;
+        if b.len() % RECORD != 0 {
+            return Err(PyValueError::new_err(
+                "records must be a whole number of 20-byte records",
+            ));
+        }
+        let t = slice1(&exp_table, 65536, "exp_table")?;
+        let n = b.len() / RECORD;
+        let (mut sc, mut ro, mut al) = (vec![0f32; 3 * n], vec![0f32; 4 * n], vec![0f32; 3 * n]);
+        let (mut op, mut ma, mut fl) = (vec![0f32; n], vec![0u16; n], vec![0u8; n]);
+        py.detach(|| {
+            sc.par_chunks_exact_mut(3)
+                .zip(ro.par_chunks_exact_mut(4))
+                .zip(al.par_chunks_exact_mut(3))
+                .zip(
+                    op.par_iter_mut()
+                        .zip(ma.par_iter_mut())
+                        .zip(fl.par_iter_mut()),
+                )
+                .with_min_len(MIN_LEN)
+                .enumerate()
+                .for_each(|(i, (((s, r), a), ((o, m), f)))| {
+                    let rec = &b[i * RECORD..(i + 1) * RECORD];
+                    let u16_at = |k: usize| u16::from_le_bytes([rec[k], rec[k + 1]]);
+                    r.copy_from_slice(&unpack_rot(u32::from_le_bytes([
+                        rec[0], rec[1], rec[2], rec[3],
+                    ])));
+                    for d in 0..3 {
+                        s[d] = t[u16_at(4 + 2 * d) as usize];
+                        a[d] = f16_to_f32(u16_at(10 + 2 * d));
+                    }
+                    *m = u16_at(16);
+                    *o = rec[18] as f32 / 255.0f32;
+                    *f = rec[19];
+                })
+        });
+        let two = |v: Vec<f32>, c: usize| {
+            Array2::from_shape_vec((n, c), v)
+                .expect("n x c")
+                .into_pyarray(py)
+        };
+        Ok((
+            two(sc, 3),
+            two(ro, 4),
+            two(al, 3),
+            op.into_pyarray(py),
+            ma.into_pyarray(py),
+            fl.into_pyarray(py),
+        ))
+    })
 }
 
 fn boxes<'a>(
@@ -315,34 +320,36 @@ pub fn quantize_chunks<'py>(
     hi: PyReadonlyArray2<'py, f32>,
     chunk: usize,
 ) -> PyResult<Bound<'py, PyArray2<u16>>> {
-    if chunk == 0 {
-        return Err(PyValueError::new_err("chunk must be at least 1"));
-    }
-    let n = points.shape()[0];
-    let p = slice(&points, 3, n, "points")?;
-    let (l, h) = boxes(&lo, &hi, n.div_ceil(chunk))?;
-    if py.detach(|| p.par_iter().with_min_len(MIN_LEN).any(|v| !v.is_finite())) {
-        return Err(PyValueError::new_err("positions must be finite"));
-    }
-    let mut out = vec![0u16; 3 * n];
-    py.detach(|| {
-        out.par_chunks_exact_mut(3)
-            .with_min_len(MIN_LEN)
-            .enumerate()
-            .for_each(|(i, q)| {
-                let c = i / chunk;
-                for d in 0..3 {
-                    let lo = l[3 * c + d] as f64;
-                    let ext = (h[3 * c + d] as f64 - lo).max(1e-9);
-                    q[d] = ((p[3 * i + d] as f64 - lo) / ext * Q16)
-                        .round_ties_even()
-                        .clamp(0.0, Q16) as u16;
-                }
-            })
-    });
-    Ok(Array2::from_shape_vec((n, 3), out)
-        .expect("n x 3")
-        .into_pyarray(py))
+    guard("quantize_chunks", || {
+        if chunk == 0 {
+            return Err(PyValueError::new_err("chunk must be at least 1"));
+        }
+        let n = points.shape()[0];
+        let p = slice(&points, 3, n, "points")?;
+        let (l, h) = boxes(&lo, &hi, n.div_ceil(chunk))?;
+        if py.detach(|| p.par_iter().with_min_len(MIN_LEN).any(|v| !v.is_finite())) {
+            return Err(PyValueError::new_err("positions must be finite"));
+        }
+        let mut out = vec![0u16; count(&[n, 3], "quantize_chunks")?];
+        py.detach(|| {
+            out.par_chunks_exact_mut(3)
+                .with_min_len(MIN_LEN)
+                .enumerate()
+                .for_each(|(i, q)| {
+                    let c = i / chunk;
+                    for d in 0..3 {
+                        let lo = l[3 * c + d] as f64;
+                        let ext = (h[3 * c + d] as f64 - lo).max(1e-9);
+                        q[d] = ((p[3 * i + d] as f64 - lo) / ext * Q16)
+                            .round_ties_even()
+                            .clamp(0.0, Q16) as u16;
+                    }
+                })
+        });
+        Ok(Array2::from_shape_vec((n, 3), out)
+            .expect("n x 3")
+            .into_pyarray(py))
+    })
 }
 
 /// uint16 steps back to float32 positions: lo + q * (hi - lo) / 65535 in f64.
@@ -354,29 +361,31 @@ pub fn dequantize_chunks<'py>(
     hi: PyReadonlyArray2<'py, f32>,
     chunk: usize,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    if chunk == 0 {
-        return Err(PyValueError::new_err("chunk must be at least 1"));
-    }
-    let n = q.shape()[0];
-    let qs = slice(&q, 3, n, "q")?;
-    let (l, h) = boxes(&lo, &hi, n.div_ceil(chunk))?;
-    let mut out = vec![0f32; 3 * n];
-    py.detach(|| {
-        out.par_chunks_exact_mut(3)
-            .with_min_len(MIN_LEN)
-            .enumerate()
-            .for_each(|(i, p)| {
-                let c = i / chunk;
-                for d in 0..3 {
-                    let lo = l[3 * c + d] as f64;
-                    let w = h[3 * c + d] as f64 - lo;
-                    p[d] = (lo + qs[3 * i + d] as f64 * w / Q16) as f32;
-                }
-            })
-    });
-    Ok(Array2::from_shape_vec((n, 3), out)
-        .expect("n x 3")
-        .into_pyarray(py))
+    guard("dequantize_chunks", || {
+        if chunk == 0 {
+            return Err(PyValueError::new_err("chunk must be at least 1"));
+        }
+        let n = q.shape()[0];
+        let qs = slice(&q, 3, n, "q")?;
+        let (l, h) = boxes(&lo, &hi, n.div_ceil(chunk))?;
+        let mut out = vec![0f32; count(&[n, 3], "dequantize_chunks")?];
+        py.detach(|| {
+            out.par_chunks_exact_mut(3)
+                .with_min_len(MIN_LEN)
+                .enumerate()
+                .for_each(|(i, p)| {
+                    let c = i / chunk;
+                    for d in 0..3 {
+                        let lo = l[3 * c + d] as f64;
+                        let w = h[3 * c + d] as f64 - lo;
+                        p[d] = (lo + qs[3 * i + d] as f64 * w / Q16) as f32;
+                    }
+                })
+        });
+        Ok(Array2::from_shape_vec((n, 3), out)
+            .expect("n x 3")
+            .into_pyarray(py))
+    })
 }
 
 #[cfg(test)]

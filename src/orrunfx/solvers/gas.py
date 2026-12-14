@@ -17,7 +17,7 @@ import warp as wp
 from ..gas.combustion import Combustion, Turbulence, flame_decay
 from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
 from ..gas.coupling import GasField, k_box_drag, k_rasterize_boxes, k_rasterize_fields
-from ..gas.solver import SIDES, Channel, GasSettings, GasSolver, Source
+from ..gas.solver import ADVECTION, SIDES, Channel, GasSettings, GasSolver, Source
 from ..gas.burning import BurningSolids
 from ..gas.sources import BOX, SPHERE
 from ..scene.scene import GasDomain, GasSource, Scene
@@ -56,6 +56,8 @@ class GasDomainSolver:
         self.domain = dom
         self.device = device
         self.fps = scene.settings.fps
+        if dom.advection not in ADVECTION:
+            raise ValueError(f"gas domain {dom.name!r}: advection must be one of {', '.join(ADVECTION)}")
         closed = 0
         for side in dom.closed:
             if side not in SIDES:
@@ -64,7 +66,7 @@ class GasDomainSolver:
         st = GasSettings(lo=tuple(dom.lo), hi=tuple(dom.hi), dx=dom.voxel_size, closed=closed,
                          gravity=tuple(scene.settings.gravity), ambient=dom.ambient, buoyancy=dom.buoyancy,
                          smoke_weight=dom.smoke_weight, vorticity=dom.vorticity, wind=tuple(dom.wind),
-                         seed=scene.settings.seed)
+                         scalar_advection=dom.advection, seed=scene.settings.seed)
         channels = [Channel("density", decay=dom.dissipation), Channel("temperature", decay=dom.cooling, threshold=0.5)]
         self.scene_sources: list[GasSource] = [s for s in scene.gas_sources if s.solver == self.name]
         self.burns = any(s.fuel > 0.0 for s in self.scene_sources)

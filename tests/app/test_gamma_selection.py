@@ -292,10 +292,10 @@ def test_main_action_sits_on_the_side_nearest_the_object(app):
             assert m.x() <= a.x() <= m.x() + main.width()
     box.set_near("top", False)
     app.processEvents()
-    assert box.actions.y() < box.header.y()  # below the object: the actions row faces it
+    assert box.action_row.y() < box.header.y()  # below the object: the actions row faces it
     box.set_near("left", False)
     app.processEvents()
-    assert box.actions.y() > box.body.y()
+    assert box.action_row.y() > box.body.y()
     host.close()
 
 

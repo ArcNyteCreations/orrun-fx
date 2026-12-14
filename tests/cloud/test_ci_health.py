@@ -58,6 +58,20 @@ def test_pr_test_jobs_rerun_once_and_time_out_hung_tests():
     assert all("self-hosted" in s["env"]["CUDA_VISIBLE_DEVICES"] for s in win)
 
 
+def test_the_gpu_job_honours_the_quarantine_except_nightly():
+    # gpu-tests reruns failed tests and its flaky warnings open `flaky` issues, but it never skipped them, so
+    # two hood tests (issues 239, 251) kept main red on the PC for hours
+    wf = yaml.safe_load((ROOT / ".github/workflows/gpu-tests.yml").read_text(encoding="utf-8"))
+    assert wf["permissions"]["issues"] == "read"
+    start, test = wf["jobs"]["start"], wf["jobs"]["test"]
+    assert start["outputs"]["quarantine"] == "${{ steps.quarantine.outputs.ids }}"
+    lookup = next(s for s in start["steps"] if s.get("id") == "quarantine")["run"]
+    assert "labels=flaky" in lookup and "Flaky test: " in lookup
+    q = test["env"]["ORRUNFX_QUARANTINE"]
+    assert "needs.start.outputs.quarantine" in q and "schedule" in q and "inputs.nightly" in q
+    assert all("--reruns 1" in s["run"] for s in test["steps"] if "pytest -q --gpu -p no:cacheprovider" in s.get("run", ""))
+
+
 def test_apt_installs_retry():
     for path in WORKFLOWS:
         for line in path.read_text(encoding="utf-8").splitlines():
