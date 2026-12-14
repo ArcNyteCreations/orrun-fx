@@ -216,6 +216,17 @@ def test_renderer_poses_the_body_and_carries_motion(device):
     tid, bary = sh.locate(rest[ok], sh.rest_shell)
     want = np.einsum("nk,nki->ni", bary, old_shell[sh.tets[tid]])
     assert np.abs(prv[ok] - want).max() < 2e-5
+    # a refused (folded) pose leaves the shell as drawn: no motion from a pose never rendered, nothing to save
+    drawn = sh.posed.copy()
+    flat = v.copy()
+    flat[:, 1] = 0.0  # squashed flat: every prism folds
+    with pytest.raises(ValueError, match="folded"):
+        r.pose_shell(0, flat)
+    assert np.array_equal(sh.posed, drawn)
+    # a still body has no motion: prev = now reuses the posed shell (same normals)
+    assert np.array_equal(sh.shell_at(sh.posed), sh.posed_shell)
+    with pytest.raises(ValueError, match="subdivided"):
+        sh.pose(v, np.ones_like(v))
 
 
 def test_cached_render_of_a_rigid_pose_matches_the_moved_store(device):

@@ -528,6 +528,9 @@ def bend(verts, angle_deg: float, blend: float, axis=(0.0, 1.0, 0.0)):
     return v * (1 - w[:, None]) + (v @ R.T) * w[:, None]
 
 
+INNER_MM, OUTER_MM = 0.5, 0.5  # the finger's shell: the surface lies within tens of um of the sheet, relief 0.12 mm
+
+
 def posed_finger(width: int = 128, height: int = 128, angle: float = 50.0, cell: float = 2.5e-4,
                  max_bounces: int = 8, skin: bool = True):
     """FR9 bench: a finger-sized capsule (radius 8 mm, 70 mm long) whose rest store is posed through a shell map,
@@ -545,7 +548,7 @@ def posed_finger(width: int = 128, height: int = 128, angle: float = 50.0, cell:
         mat = s.add_material((0.8, 0.6, 0.5))
     bs = field_capsule(half, r, cell)
     v, t = capsule_mesh(half, r, segments=48, body_rings=40, cap_rings=10)
-    sh = ShellMap.build(v, t, inner=0.003, outer=0.003, name="finger")
+    sh = ShellMap.build(v, t, inner=INNER_MM * 1e-3, outer=OUTER_MM * 1e-3, name="finger")
     sh.pose(bend(v, angle, 0.01))
     s.add_field("finger", bs, mat, shell=sh)
     return s, sh, v

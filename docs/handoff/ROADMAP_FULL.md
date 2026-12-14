@@ -111,7 +111,7 @@ https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `docs/handoff/notes/rend
 | FR5 | Viewport straight from bricks (LOD by footprint, dithered; no splat fallback: splats are import/export only, owner Dec 14); 1080p 30 fps on the 4090 | |
 | FR6 | Film mode on the field: per-surface skin (six skin parameters as 16-bit brick channels, bake, read; never uniform per material), skin detail from recipe channels as hit-time displacement (baked ~0.05 mm regions for freeze/export/reference), SSS by distance sign on the displaced field, volumes by delta tracking, EXR passes | |
 | FR8 | Strand hair primitive hit directly (curve BVH, Huang BSDF), vellus hair; no splat-hair path (owner Dec 14) | |
-| FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | |
+| FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | Built on branch 29w7i9 (on FR6): GPU = CPU reference on a bent finger; no tet facets in shading; Loop-subdivided shell (kinks ~3 um); caches and motion follow the shell |
 | FR7 | = R8 hero gate plus the finger macro gate (photoreal close-up with vellus hair, vs a photo and Mitsuba 3); runs after FR8 and FR9; owner decides promotion | |
 
 **Open work, in order:**

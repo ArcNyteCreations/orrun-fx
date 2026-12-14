@@ -556,10 +556,10 @@ class Scene:
                 arrays.update({f"shell{k}/rest": sh.rest, f"shell{k}/tris": sh.tris, f"shell{k}/h_in": sh.h_in,
                                f"shell{k}/h_out": sh.h_out, f"shell{k}/rest_normals": sh.rest_normals,
                                f"shell{k}/posed": sh.posed, f"shell{k}/posed_normals": sh.posed_normals})
-                if sh.subdiv is not None:  # the solver's sheet -> the shell's (Loop steps), as CSR
-                    S = sh.subdiv.tocsr()
-                    arrays.update({f"shell{k}/S_data": S.data, f"shell{k}/S_indices": S.indices,
-                                   f"shell{k}/S_indptr": S.indptr, f"shell{k}/S_shape": np.asarray(S.shape)})
+                if sh.subdiv is not None:  # the solver's sheet -> the shell's (Loop steps), as triplets
+                    S = sh.subdiv
+                    arrays.update({f"shell{k}/S_rows": S.rows, f"shell{k}/S_cols": S.cols,
+                                   f"shell{k}/S_vals": S.vals, f"shell{k}/S_shape": np.asarray(S.shape)})
             if id(f.bricks) not in stores:
                 stores[id(f.bricks)] = len(stores)
                 from .field import to_arrays
@@ -636,10 +636,9 @@ class Scene:
                     from .shell import ShellMap
                     a = {n.split("/", 1)[1]: arrays[n] for n in arrays.files if n.startswith(f"shell{k}/")}
                     shells[k] = ShellMap(a["rest"], a["tris"], a["h_in"], a["h_out"], a["rest_normals"], str(sname))
-                    if "S_data" in a:
-                        from scipy import sparse
-                        shells[k].subdiv = sparse.csr_matrix((a["S_data"], a["S_indices"], a["S_indptr"]),
-                                                             shape=tuple(a["S_shape"]))
+                    if "S_rows" in a:
+                        from .shell import LinOp
+                        shells[k].subdiv = LinOp(a["S_rows"], a["S_cols"], a["S_vals"], tuple(int(x) for x in a["S_shape"]))
                     shells[k].pose(a["posed"], a["posed_normals"])
                 sh = shells[k]
             k = int(f["store"])

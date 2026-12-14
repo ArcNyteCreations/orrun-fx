@@ -167,7 +167,8 @@ class FieldHit:
     nm: wp.mat33  # FR9: local (store) normal -> world normal (unnormalised), for normal tiles: the transpose of the
     # instance's world -> local, times a shell's blended map at the hit
     tet: int  # FR9: the shell tet hit (-1: not through a shell)
-    fps: float  # FR9: relief footprint scale of the walk (rest units per world unit; 1 off shells)
+    fps: float  # FR9: relief footprint scale of the walk (rest units per world unit; 1 off shells) ...
+    t0: float  # ... and the ray distance before the walk's origin (a shell tet's walk starts at its entry)
 
 
 @wp.struct
@@ -604,7 +605,8 @@ class _BrickHit:
 
 
 @wp.func
-def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float, fps: float) -> _BrickHit:
+def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float, fps: float,
+               t0: float) -> _BrickHit:
     """3D DDA over brick ``b``'s cells for the ray o + t d (brick-cell coords) between tn and tf: the first
     crossing (t = -1 if none). Sharp-edge cells (FR3) are solved against their planes, whatever their corners.
     FR6: in a brick with relief (``b_dh``) the surface is d - h = 0 (h <= 0 down to -H): cells within H inside the
@@ -687,14 +689,14 @@ def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: fl
                 mstep = wp.max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(RECIPE_STEPS - 1))
                 s0 = t
                 p0 = o + d * s0
-                g0 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(fld, inst, b, ra, p0, s0 * fpk) * kh
+                g0 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(fld, inst, b, ra, p0, (s0 + t0) * fpk) * kh
                 found = int(0)
                 for _it in range(RECIPE_STEPS):
                     if found == 0 and s0 < t_exit:
                         s1 = wp.min(s0 + wp.max(wp.abs(g0) / (1.0 + dh[1]), mstep) / dl, t_exit)
                         p1 = o + d * s1
                         g1 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(
-                            fld, inst, b, ra, p1, s1 * fpk) * kh
+                            fld, inst, b, ra, p1, (s1 + t0) * fpk) * kh
                         if (g0 < 0.0) != (g1 < 0.0):
                             lo = s0
                             hi = s1
@@ -703,7 +705,7 @@ def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: fl
                                 mid = 0.5 * (lo + hi)
                                 pm = o + d * mid
                                 gm = _tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf) - recipe_h_at(
-                                    fld, inst, b, ra, pm, mid * fpk) * kh
+                                    fld, inst, b, ra, pm, (mid + t0) * fpk) * kh
                                 if (gm < 0.0) == (glo < 0.0):
                                     lo = mid
                                     glo = gm
@@ -781,7 +783,7 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
             elif oc[k] < 0.0 or oc[k] > 8.0:
                 tf = -1.0
         if tn < tf:
-            bh = walk_brick(fld, i, b, oc, dc, tn, tf, fh.fps)
+            bh = walk_brick(fld, i, b, oc, dc, tn, tf, fh.fps, fh.t0)
             if bh.t >= 0.0 and bh.t < fh.t:
                 fh.t = bh.t
                 fh.inst = i
@@ -814,7 +816,7 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
                     w = w * w * (3.0 - 2.0 * w)
                     g = g / lc * (1.0 - w) + gs / ls * w
             if best_d == 1 and wp.length(g) > 0.0:  # FR6: the relief-displaced surface (shading = geometry)
-                g = recipe_normal(fld, i, best_b, best_p, wp.normalize(g), fh.t * fld.px_angle / fld.mm_unit * fh.fps)
+                g = recipe_normal(fld, i, best_b, best_p, wp.normalize(g), (fh.t + fh.t0) * fld.px_angle / fld.mm_unit * fh.fps)
                 geo = g
         fh.normal = _to_world(m, g, d)
         fh.ng = _to_world(m, geo, d)
@@ -916,19 +918,20 @@ def coarse_dist(fld: FieldTree, i: int, pl: wp.vec3) -> float:
 
 
 @wp.func
-def below_dist(fld: FieldTree, x: wp.vec3) -> wp.vec3:
-    """The plain instances' union at world ``x``: (distance, valid, which instance or -1)."""
+def below_dist(fld: FieldTree, x: wp.vec3, sg: int) -> wp.vec3:
+    """The plain instances' union at world ``x``: (distance, valid, which instance or -1). Only instances in shell
+    group ``sg`` (-1: the world) count: a shell's rest world and the posed world are different spaces (FR9)."""
     best = wp.vec3(1.0e30, 0.0, -1.0)
     q = wp.bvh_query_aabb(fld.tlas, x, x)
     i = int(0)
     while wp.bvh_query_next(q, i):
-        if fld.inst_hero[i] == 0:
+        if fld.inst_hero[i] == 0 and fld.inst_shell[i] == sg:
             pd = point_dist(fld, i, x)
             if pd[0] < best[0]:
                 best = wp.vec3(pd[0], pd[1], float(i))
     if best[2] < 0.0:  # outside every plain box: the CPU still reads each store (clamped into its dense top)
         for j in range(fld.n):
-            if fld.inst_hero[j] == 0:
+            if fld.inst_hero[j] == 0 and fld.inst_shell[j] == sg:
                 pd = point_dist(fld, j, x)
                 if pd[0] < best[0]:
                     best = wp.vec3(pd[0], pd[1], float(j))
@@ -950,7 +953,7 @@ def hero_w(fld: FieldTree, h: int, x: wp.vec3) -> float:
 def blended(fld: FieldTree, h: int, x: wp.vec3) -> wp.vec4:
     """(f, valid, w, below instance) of hero ``h`` over the plain union at world ``x``."""
     w = hero_w(fld, h, x)
-    bd = below_dist(fld, x)
+    bd = below_dist(fld, x, fld.inst_shell[h])
     hd = point_dist(fld, h, x)
     f = bd[0] + w * (hd[0] - bd[0])
     # where the plain union has no level-0 brick it reads "far" (outside), as a hero standing out of the body needs;
@@ -1150,6 +1153,7 @@ def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float
     fh.b = -1
     fh.tet = -1
     fh.fps = 1.0
+    fh.t0 = 0.0
     if fld.n == 0:
         return fh
     done = int(-1)
@@ -1276,12 +1280,13 @@ def shell_point(fld: FieldTree, s: int, xr: wp.vec3) -> ShellPoint:
                 best = mn
                 bw = w
                 r.tet = tet
-    if r.tet >= 0 and best > -1.0e-4:
+    if r.tet >= 0:
+        if best < 0.0:  # just outside every rest tet (the upload's coverage check samples the surface): the nearest
+            bw = wp.vec4(wp.max(bw[0], 0.0), wp.max(bw[1], 0.0), wp.max(bw[2], 0.0), wp.max(bw[3], 0.0))
+            bw = bw / (bw[0] + bw[1] + bw[2] + bw[3])  # tet's closest point, so the site still moves with the body
         tv = fld.tet_v[r.tet]
         r.x = fld.sv_x[tv[0]] * bw[0] + fld.sv_x[tv[1]] * bw[1] + fld.sv_x[tv[2]] * bw[2] + fld.sv_x[tv[3]] * bw[3]
         r.a = fld.sv_a[tv[0]] * bw[0] + fld.sv_a[tv[1]] * bw[1] + fld.sv_a[tv[2]] * bw[2] + fld.sv_a[tv[3]] * bw[3]
-    else:
-        r.tet = -1
     return r
 
 
@@ -1312,47 +1317,97 @@ def _clip_inst(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, a: 
     return fh
 
 
+@wp.struct
+class _TetBatch:
+    ta: vec8f  # the (up to) 8 nearest tet spans the ray enters after the last batch, by entry
+    tb: vec8f
+    k: vec8i
+    n: int
+
+
+@wp.func
+def tets_after(fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, lim: float, t_done: float, k_done: int,
+               tmin: float) -> _TetBatch:
+    """Shell ``s``'s tets the ray enters after (t_done, k_done) and before ``lim``, nearest first: one BVH pass
+    keeps the 8 smallest (entry, id). The shell walk takes them in order and stops at the first hit."""
+    r = _TetBatch()
+    r.ta = vec8f(1.0e30)
+    r.tb = vec8f(1.0e30)
+    r.k = vec8i(2147483647)
+    r.n = 0
+    q = wp.bvh_query_ray(fld.sh_bvh[s], o, d)
+    k = int(0)
+    t0 = fld.sh_tet0[s]
+    while wp.bvh_query_next(q, k, lim):
+        sp = tet_span(fld, t0 + k, o, d)
+        ta = wp.max(sp[0], tmin)
+        if ta < sp[1] and ta < lim and (ta > t_done or (ta == t_done and k > k_done)):
+            if ta < r.ta[7] or (ta == r.ta[7] and k < r.k[7]):
+                j = int(7)
+                for _s in range(7):
+                    if j > 0:
+                        if r.ta[j - 1] > ta or (r.ta[j - 1] == ta and r.k[j - 1] > k):
+                            r.ta[j] = r.ta[j - 1]
+                            r.tb[j] = r.tb[j - 1]
+                            r.k[j] = r.k[j - 1]
+                            j -= 1
+                r.ta[j] = ta
+                r.tb[j] = sp[1]
+                r.k[j] = k
+                if r.n < 8:
+                    r.n += 1
+    return r
+
+
 @wp.func
 def _shell(fh: FieldHit, fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
     ib = fld.sh_ib[s]
-    done = int(-1)
+    t_done = float(-1.0e30)
+    k_done = int(-1)
     more = int(1)
-    while more == 1:  # tets in batches of 8, as instances: no BVH query nested in another (see boxes_after)
-        cb = boxes_after(fld.sh_bvh[s], o, d, fh.t * TIE_SLACK, done)
+    while more == 1:  # nearest tets first, 8 a BVH pass (no BVH query nested in another, see boxes_after)
+        cb = tets_after(fld, s, o, d, fh.t * TIE_SLACK, t_done, k_done, tmin)
+        more = 0
         for kk in range(cb.n):
             if kk < 8:
-                fh = _shell_tet(fh, fld, ib, fld.sh_tet0[s] + cb.c[kk], o, d, tmin)
-        more = 0
-        if cb.n == 8:
+                if cb.ta[kk] < fh.t:
+                    fh = _shell_tet(fh, fld, ib, fld.sh_tet0[s] + cb.k[kk], o, d, cb.ta[kk], wp.min(cb.tb[kk], fh.t))
+        if cb.n == 8 and cb.ta[7] < fh.t:
             more = 1
-            done = cb.c[7]
+            t_done = cb.ta[7]
+            k_done = cb.k[7]
     return fh
 
 
 @wp.func
-def _shell_tet(fh: FieldHit, fld: FieldTree, ib: wp.vec2i, tet: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
-    sp = tet_span(fld, tet, o, d)
-    ta = wp.max(sp[0], tmin)
-    tb = wp.min(sp[1], fh.t)
-    if ta < tb:
-        a = fld.tet_a[tet]
-        ro = a * o + fld.tet_b[tet]
-        rd = a * d
-        sub = fh
-        sub.inst = -1
-        sub.fps = fld.tet_s[tet]
-        for j in range(ib[1]):
-            sub = _clip_inst(sub, fld, fld.sh_inst[ib[0] + j], ro, rd, ta, tb)
-        if sub.inst >= 0 and sub.t < fh.t:
-            x = o + d * sub.t
-            ab = wp.transpose(shell_blend(fld, tet, x))
-            at = wp.transpose(a)
-            sub.normal = _unit_or(ab * sub.normal, d)
-            sub.ng = _unit_or(at * sub.ng, d)
-            sub.nm = ab * sub.nm
-            sub.tet = tet
-            sub.fps = 1.0
-            fh = sub
+def _shell_tet(fh: FieldHit, fld: FieldTree, ib: wp.vec2i, tet: int, o: wp.vec3, d: wp.vec3, ta: float,
+               tb: float) -> FieldHit:
+    """One posed tet over (ta, tb): its instances walked on the rest-world ray, which starts at the tet's entry
+    (t measured from there, so the brick BVH sees only this piece of the ray)."""
+    if ta >= tb:
+        return fh
+    a = fld.tet_a[tet]
+    rd = a * d
+    ro = a * (o + d * ta) + fld.tet_b[tet]
+    sub = fh
+    sub.inst = -1
+    sub.t = fh.t - ta
+    sub.t0 = ta
+    sub.fps = fld.tet_s[tet]
+    for j in range(ib[1]):
+        sub = _clip_inst(sub, fld, fld.sh_inst[ib[0] + j], ro, rd, 0.0, tb - ta)
+    if sub.inst >= 0 and sub.t + ta < fh.t:
+        sub.t = sub.t + ta
+        x = o + d * sub.t
+        ab = wp.transpose(shell_blend(fld, tet, x))
+        at = wp.transpose(a)
+        sub.normal = _unit_or(ab * sub.normal, d)
+        sub.ng = _unit_or(at * sub.ng, d)
+        sub.nm = ab * sub.nm
+        sub.tet = tet
+        sub.fps = 1.0
+        sub.t0 = 0.0
+        return sub
     return fh
 
 
@@ -2421,7 +2476,8 @@ class FieldUpload:
                 inst = instances[i]
                 hb, _lb = recipe_mod.bounds(inst.bricks)
                 relief = float(np.max(hb, initial=0.0)) * self.tree.mm_unit
-                cov = sh.coverage(inst.bricks, inst.matrix, relief=relief, margin=0.05 * inst.bricks.cell_at(0))
+                cov = sh.coverage(inst.bricks, inst.matrix, relief=relief, margin=0.05 * inst.bricks.cell_at(0),
+                                  samples=200000)
                 if not cov["ok"]:
                     raise ValueError(
                         f"shell {sh.name} doesn't hold field {inst.name}: of {cov['samples']} surface samples "
@@ -2491,9 +2547,9 @@ class FieldUpload:
         sh = self.shells[k]
         ps = sh.posed_shell if posed_shell is None else np.asarray(posed_shell, np.float64).reshape(-1, 3)
         if prev is None and getattr(sh, "prev", None) is not None:
-            prev = sh.layers(sh.fine(sh.prev), sh.normals_of(sh.prev))
+            prev = sh.shell_at(sh.prev)
         if next is None and getattr(sh, "next", None) is not None:
-            next = sh.layers(sh.fine(sh.next), sh.normals_of(sh.next))
+            next = sh.shell_at(sh.next)
         A, b, det = sh.maps(ps)
         if (det <= 0).any():
             raise ValueError(f"shell {sh.name}: {int((det <= 0).sum())} posed tets are folded or flat; a thinner "

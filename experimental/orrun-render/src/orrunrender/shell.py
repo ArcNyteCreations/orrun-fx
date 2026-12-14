@@ -38,11 +38,11 @@ from dataclasses import dataclass, field
 import numpy as np
 import warp as wp
 
-INNER = 0.01  # default shell depth under the surface, scene units (1 cm in metres)
-OUTER = 0.01  # ... and above it
+INNER = 0.002  # default shell depth under the surface, scene units (2 mm in metres); cost grows with thickness
+OUTER = 0.002  # ... and above it
 FREE_SHARE = 0.45  # a layer takes at most this share of the clear room to another part of the sheet
 CURVE_SHARE = 0.5  # at most this share of the radius of curvature under the inner layer
-SUBDIVIDE = 2  # Loop steps between the solver's sheet and the shell (``ShellMap.build``)
+SUBDIVIDE = 1  # Loop steps between the solver's sheet and the shell (``ShellMap.build``)
 MIN_LAYER = 0.02  # a posed layer comes in to at least this share of its rest depth in a tight crease
 MIN_DET = 1e-3  # a posed tet thinner than this share of its rest volume is reported as folded
 
@@ -123,7 +123,7 @@ class ShellMap:
     name: str = "shell"
     posed: np.ndarray = field(default=None, repr=False)  # (v, 3) the sheet now (None = rest)
     posed_normals: np.ndarray | None = field(default=None, repr=False)
-    subdiv: object = field(default=None, repr=False)  # sparse Loop operator coarse -> fine (``build``), or None
+    subdiv: LinOp | None = field(default=None, repr=False)  # Loop operator coarse -> fine (``build``), or None
     # the sheet at the previous / next frame (v, 3), for motion vectors (Vector pass, denoiser); None = as now
     prev: np.ndarray | None = field(default=None, repr=False)
     next: np.ndarray | None = field(default=None, repr=False)
@@ -155,7 +155,10 @@ class ShellMap:
         Loop-subdivided ``subdivide`` times. The posed sheet goes through the same subdivision (``pose`` takes the
         solver's own vertices), so the tets are finer than the solver's sheet: a piecewise-linear map kinks the
         surface at every tet face by the posed turn between neighbouring triangles, and each step quarters the
-        kinks' depth (a 50 deg bend over 2.5 mm rings: 12 deg, ~50 um deep, at 0 steps; ~3 deg, ~3 um at 2)."""
+        kinks' depth (a 50 deg bend over 2.5 mm rings: 12 deg, ~50 um deep, at 0 steps; ~3 deg, ~3 um at 2).
+        Each step also makes 4x the tets, and a ray's cost grows with the tets it crosses (posed finger, CPU:
+        2-3x a plain store at 0 steps, 5-7x at 1, 14-27x at 2, for 0.5-1 mm layers): 1 by default, 2 for macro
+        hero stores."""
         rest = np.asarray(rest, np.float64).reshape(-1, 3)
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
         S = None
@@ -189,8 +192,10 @@ class ShellMap:
         built with ``subdivide`` takes the solver's own (coarse) vertices and subdivides them the same way."""
         v = np.asarray(verts, np.float64).reshape(-1, 3)
         if self.subdiv is not None and len(v) == self.subdiv.shape[1]:
+            if normals is not None:
+                raise ValueError(f"shell {self.name}: normals go with the subdivided sheet ({len(self.rest)} "
+                                 f"vertices, ShellMap.fine), not the solver's {len(v)}")
             v = self.subdiv @ v
-            normals = None
         if v.shape != self.rest.shape:
             raise ValueError(f"posed sheet has {len(v)} vertices; the shell was built on {len(self.rest)}")
         self.posed = v.copy()
@@ -208,6 +213,14 @@ class ShellMap:
     def normals_of(self, verts) -> np.ndarray:
         """Vertex normals of the sheet at ``verts`` (as ``pose`` makes them)."""
         return vertex_normals(self.fine(verts), self.tris)
+
+    def shell_at(self, verts) -> np.ndarray:
+        """Shell vertices (2 v, 3) for the sheet at ``verts`` (e.g. ``prev`` / ``next``): the posed shell itself when
+        ``verts`` is the posed sheet (same normals, so a still body has no motion), else with computed normals."""
+        v = self.fine(verts)
+        if self.posed is not None and v.shape == self.posed.shape and np.array_equal(v, self.posed):
+            return self.posed_shell
+        return self.layers(v, vertex_normals(v, self.tris))
 
     @property
     def posed_shell(self) -> np.ndarray:
@@ -402,12 +415,37 @@ def curvatures(v, tris, n) -> tuple[np.ndarray, np.ndarray]:
     return kv, kc
 
 
+@dataclass
+class LinOp:
+    """A sparse linear map (rows, cols, vals, shape): ``op @ x`` for (n,) or (n, k) arrays; ``a @ b`` composes."""
+    rows: np.ndarray
+    cols: np.ndarray
+    vals: np.ndarray
+    shape: tuple
+
+    def __matmul__(self, x):
+        if isinstance(x, LinOp):  # (self @ x)[r, c] = sum_k self[r, k] x[k, c]
+            order = np.argsort(x.rows, kind="stable")
+            xr, xc, xv = x.rows[order], x.cols[order], x.vals[order]
+            start = np.searchsorted(xr, np.arange(x.shape[0] + 1))
+            cnt = (start[1:] - start[:-1])[self.cols]
+            rep_ = np.repeat(np.arange(len(self.rows)), cnt)
+            first = np.cumsum(cnt) - cnt
+            idx = np.repeat(start[self.cols], cnt) + np.arange(int(cnt.sum())) - np.repeat(first, cnt)
+            rows, cols, vals = self.rows[rep_], xc[idx], self.vals[rep_] * xv[idx]
+            key = rows * x.shape[1] + cols
+            u, inv = np.unique(key, return_inverse=True)
+            return LinOp(u // x.shape[1], u % x.shape[1], np.bincount(inv.ravel(), vals), (self.shape[0], x.shape[1]))
+        x = np.asarray(x, np.float64)
+        out = np.zeros((self.shape[0],) + x.shape[1:])
+        np.add.at(out, self.rows, self.vals.reshape((-1,) + (1,) * (x.ndim - 1)) * x[self.cols])
+        return out
+
+
 def loop_subdivide(tris: np.ndarray, nv: int):
     """One step of Loop subdivision of a triangle sheet, as a linear operator: (new triangles, sparse S) with new
     vertices = S @ old vertices (old vertices first, then one per edge). Boundary edges and vertices use the curve
     rules (1/2, 1/2 and 1/8, 3/4, 1/8), so open sheets keep their rims."""
-    from scipy import sparse
-
     t = np.asarray(tris, np.int64).reshape(-1, 3)
     he = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])  # half edges, face f's k-th edge at k*nf + f
     opp = np.concatenate([t[:, 2], t[:, 0], t[:, 1]])  # the corner opposite each half edge
@@ -452,7 +490,7 @@ def loop_subdivide(tris: np.ndarray, nv: int):
         rows.append(np.full(n + 1, v))
         cols.append(np.array([v, *sorted(nbr[v])]))
         vals.append(np.array([1.0 - n * beta] + [beta] * n))
-    S = sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(nv + ne, nv))
+    S = LinOp(np.concatenate(rows), np.concatenate(cols), np.concatenate(vals).astype(np.float64), (nv + ne, nv))
     nf = len(t)
     e0, e1, e2 = (nv + inv[k * nf:(k + 1) * nf] for k in range(3))  # edge points of (0,1), (1,2), (2,0)
     new = np.concatenate([np.stack([t[:, 0], e0, e2], 1), np.stack([t[:, 1], e1, e0], 1),
