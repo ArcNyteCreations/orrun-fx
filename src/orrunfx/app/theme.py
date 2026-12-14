@@ -186,6 +186,12 @@ TOKENS = {
     "slab.edge": "rgba(235, 245, 255, 0.22)", "slab.top": "rgba(255, 255, 255, 0.12)", "slab.bottom": "rgba(0, 0, 0, 0.30)",
     "slab.hover": "rgba(255, 255, 255, 0.10)", "slab.hover.edge": "rgba(235, 245, 255, 0.55)",
     "slab.down": "rgba(0, 0, 0, 0.45)", "slab.down.top": "#000000", "slab.down.bottom": "rgba(255, 255, 255, 0.15)",
+    # in-view buttons are obsidian: a dark glossy face set into the glass, lit along the top, edged all round
+    "obsidian.top": "rgba(46, 58, 70, 0.96)", "obsidian.bottom": "rgba(5, 9, 13, 0.96)",
+    "obsidian.edge": "rgba(205, 225, 240, 0.30)", "obsidian.lit": "rgba(255, 255, 255, 0.30)",
+    "obsidian.gloss": "rgba(255, 255, 255, 0.07)", "obsidian.hover.edge": "rgba(235, 245, 255, 0.60)",
+    # the glass catches light: a soft sheen from the top-left that fades out before the middle
+    "glass.sheen": "rgba(210, 235, 255, 0.14)",
     "flat.rule": "rgba(235, 245, 255, 0.14)", "flat.hover": "rgba(255, 255, 255, 0.08)",
     "flat.hover.edge": "rgba(235, 245, 255, 0.40)", "flat.down": "rgba(0, 0, 0, 0.45)",
     # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
