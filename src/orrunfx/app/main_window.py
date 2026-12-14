@@ -67,6 +67,7 @@ from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
+from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
@@ -527,6 +528,11 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._build_timeline())
         self.setCentralWidget(central)
         self.palette = CommandPalette(self, self.palette_entries)
+        from .edit_mode import EditMode
+
+        self.edit_mode = EditMode(self)  # Edit mode on fields (Tab): selection, tools and the Field Edit op list
+        self.edit_mode.attach()
+        self.edit_panel = None  # its edit box, made with the Stage frame
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -3994,6 +4000,14 @@ class MainWindow(QMainWindow):
                         f"{result['limit_violations']} poses past the limits{past}", 8000)  # fmt: skip
         if name in CREATE_EDITS:
             self._on_create_done(name, result)
+        if name in EDIT_COMMANDS and name not in EDIT_READS:  # Edit mode: the op list changed the field
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in EDIT_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
+                                             "load_scene", "new_scene", "connect", "disconnect"):
+            self.edit_mode.on_done(name, result)
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):
             self._end_cook()
 
@@ -4031,6 +4045,10 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if message.split(":", 1)[0] in EDIT_COMMANDS:  # Edit mode: say why the op was refused, in its words
+            self.edit_mode.on_failed(message)
+            if origin == "UI":
+                self.notice(message.split(":", 1)[1].strip(), 8000)
         q = getattr(self, "_history_queued", None)
         verb = message.split(":", 1)[0]
         if q and verb in q and origin == "UI":
@@ -6023,7 +6041,18 @@ class MainWindow(QMainWindow):
             self.sel_layer.box.on_edit = self._edit
             self.sel_layer.box.on_action = self._edit_box_action
             self.sel_layer.extra_blocked = self._floating_parts
-            self.viewport.on_painted = self.sel_layer.request_sync
+            painted = self.viewport.on_painted  # Edit mode's overlay hooks the paint too: keep both
+
+            def on_painted(prev=painted):
+                self.sel_layer.request_sync()
+                if prev is not None:
+                    prev()
+
+            self.viewport.on_painted = on_painted
+            from .edit_panel import EditPanel
+
+            self.edit_panel = EditPanel(self.viewport, self.edit_mode, self.stage)
+            self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)
         self.stage.animate = False
