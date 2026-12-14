@@ -1,0 +1,1122 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""F6: clean quad meshes from fields (docs/FIELD_MODELING.md "F6 Clean topology").
+
+The input is a brick store (``bricks.BrickStore``, U1) and, when there is one, the field model it was made from.
+The store's level-0 dual contouring mesh (``views.quads``, U2) is the dense surface: its vertices sit on the
+stored sharp-edge planes, so creases run along chains of its edges. From it:
+
+1. **Creases and corners.** Dense edges whose two faces meet at more than ``crease_angle`` are creases; a
+   vertex where other than two crease edges meet is a corner. With a field model, edges between faces made by
+   different ``shape`` nodes are boundaries too (kept as loops but not sharpened).
+2. **Hierarchy.** The dense vertices are clustered into levels (a voxel grid per level, split into connected
+   pieces so a cluster never spans a crease or two sides of a thin wall). The finest solve level has about four
+   vertices per output edge; coarser levels halve it until a few hundred vertices remain.
+3. **Cross field.** One direction per vertex up to quarter turns (4-RoSy), smoothed coarse to fine with
+   Gauss-Seidel sweeps over graph colours. It starts on the principal curvature directions (from the field's
+   second derivatives where a model is given, from the dense normals otherwise) and is pinned to the crease
+   tangent on crease vertices.
+4. **Position field.** One lattice point per vertex (4-PoSy, spacing = the target edge), smoothed the same way;
+   on creases the lattice line runs through the crease, on corners the lattice point is the corner.
+5. **Extraction.** Neighbouring vertices whose lattice points coincide merge into one output vertex; those one
+   lattice step apart become an output edge. Faces are the cycles of that graph, walked in the order the cross
+   field gives around each vertex. Odd faces next to each other are merged and split into quads, doublets
+   removed.
+6. **Fit.** Vertices are relaxed in the tangent plane for even quads and projected back onto the exact surface
+   (Newton steps on the model or the store); crease vertices slide along the crease, corners stay put.
+7. **UVs.** Seams on creases and shape boundaries, charts split until each one unwraps flat within the stretch
+   limit (least-squares conformal start, as-rigid-as-possible refine), then packed.
+
+The algorithm follows the published field-aligned approach of Instant Meshes (Jakob et al. 2015, BSD-3) and
+QuadriFlow (Huang et al. 2018, MIT) in outline; the code is our own. ``quality`` measures a result against the
+F6 gate and ``python -m orrunfx.unified.quadmesh`` runs the gate set.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from . import bricks as B
+from . import views as VW
+
+CREASE_ANGLE = 35.0  # degrees between the faces of a dense edge that make it a crease
+_ROT4 = 4
+
+
+# -- small vector helpers -------------------------------------------------------------------------------------------
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-30)
+
+
+def _dot(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return np.einsum("...i,...i->...", a, b)
+
+
+def _tangent(v: np.ndarray, n: np.ndarray) -> np.ndarray:
+    return v - n * _dot(v, n)[..., None]
+
+
+def _any_perp(n: np.ndarray) -> np.ndarray:
+    a = np.where((np.abs(n[:, 0]) < 0.9)[:, None], [1.0, 0, 0], [0, 1.0, 0])
+    return _unit(np.cross(n, a))
+
+
+def _bincount3(idx: np.ndarray, w: np.ndarray, n: int) -> np.ndarray:
+    return np.stack([np.bincount(idx, w[:, k], n) for k in range(w.shape[1])], 1)
+
+
+# -- the dense surface ---------------------------------------------------------------------------------------------
+@dataclass
+class Dense:
+    """The store's level-0 dual contouring mesh with its creases."""
+
+    V: np.ndarray  # (n, 3)
+    N: np.ndarray  # (n, 3) unit
+    Q: np.ndarray  # (f, 4)
+    E: np.ndarray  # (e, 2) undirected edges, i < j
+    crease: np.ndarray  # (e,) bool: a crease edge
+    boundary: np.ndarray  # (e,) bool: a shape boundary (not a crease)
+    corner: np.ndarray  # (n,) bool
+    on_crease: np.ndarray  # (n,) bool: a vertex on a crease (corners included)
+    T: np.ndarray  # (n, 3) unit crease tangent (0 off creases)
+    area: np.ndarray  # (n,) area per vertex
+    shape: np.ndarray | None = None  # (n,) int shape id from the model
+    cell: float = 1.0
+
+
+def _edges_of(Q: np.ndarray):
+    """Undirected edges of quads (i < j), each quad side's edge index, and per edge its (up to) two faces."""
+    side = np.stack([Q, np.roll(Q, -1, 1)], -1).reshape(-1, 2)
+    lo, hi = side.min(1), side.max(1)
+    key = lo * (int(Q.max()) + 1) + hi
+    uk, inv = np.unique(key, return_inverse=True)
+    n1 = int(Q.max()) + 1
+    E = np.stack([uk // n1, uk % n1], 1)
+    face = np.repeat(np.arange(len(Q)), 4)
+    order = np.argsort(inv, kind="stable")
+    first = np.full(len(uk), -1, np.int64)
+    second = np.full(len(uk), -1, np.int64)
+    inv_s, face_s = inv[order], face[order]
+    start = np.r_[0, np.nonzero(np.diff(inv_s))[0] + 1]
+    first[inv_s[start]] = face_s[start]
+    nxt = start + 1
+    ok = (nxt < len(inv_s))
+    ok[ok] &= inv_s[nxt[ok]] == inv_s[start[ok]]
+    second[inv_s[start[ok]]] = face_s[nxt[ok]]
+    return E, inv.reshape(-1, 4), first, second
+
+
+def _dc_mesh(store: B.BrickStore):
+    """Level 0's dual contouring mesh (as ``views.quads``) and each vertex's global cell."""
+    st = VW._resolved(store)
+    surf, es = VW.surface(st, 0, _edges=True)
+    ck = np.concatenate([e[0] for e in es]) if es else np.zeros((0, 4), np.int64)
+    vi = np.minimum(np.searchsorted(surf.key, ck), max(len(surf.key) - 1, 0))
+    ok = (surf.key[vi] == ck).all(1) if len(surf.key) else np.zeros(len(ck), bool)
+    k = surf.key
+    m = (1 << VW.KEY_BITS) - 1
+    gc = np.stack([k & m, (k >> VW.KEY_BITS) & m, (k >> (2 * VW.KEY_BITS)) & m], 1) - 1
+    return st, surf.P.astype(np.float64), _unit(surf.N.astype(np.float64)), vi[ok].astype(np.int64), gc
+
+
+def _planes(st: B.BrickStore, gc: np.ndarray):
+    """The stored sharp-edge planes of each vertex's cell: count (0 where none), normals (m, 3, 3), whether
+    they combine by min (concave)."""
+    L = st.levels[0]
+    cnt = np.zeros(len(gc), np.int64)
+    nrm = np.zeros((len(gc), B.EDGE_PLANES, 3))
+    if not len(L.edge_cell):
+        return cnt, nrm
+    bi = L.find(gc >> 3)
+    loc = gc & 7
+    cid = bi * 512 + loc[:, 2] * 64 + loc[:, 1] * 8 + loc[:, 0]
+    ec = np.asarray(L.edge_cell).astype(np.int64)
+    j = np.minimum(np.searchsorted(ec, cid), len(ec) - 1)
+    hit = (bi >= 0) & (ec[j] == cid)
+    pl = np.asarray(L.edge_planes)[j[hit]]
+    cnt[hit] = pl[:, 0] & 3
+    for k in range(B.EDGE_PLANES):
+        nrm[hit, k] = B.oct_decode(pl[:, 1 + 3 * k:3 + 3 * k])
+    return cnt, nrm
+
+
+def dense(store: B.BrickStore, model=None, crease_angle: float = CREASE_ANGLE, shapes: bool = True) -> Dense:
+    """The dense surface of ``store`` (level 0). Creases come from the store's sharp-edge planes (an edge cell
+    with two planes meeting at more than ``crease_angle`` is a crease, three planes a corner, the crease runs
+    along both planes); a store without them (a mesh import) falls back to the faces' dihedral angles."""
+    st, V, N, Q, gc = _dc_mesh(store)
+    if not len(Q):
+        raise ValueError("the store holds no surface")
+    used = np.unique(Q)
+    remap = np.full(len(V), -1, np.int64)
+    remap[used] = np.arange(len(used))
+    V, N, Q, gc = V[used], N[used], remap[Q], gc[used]
+    n = len(V)
+    E, _, f0, f1 = _edges_of(Q)
+    cos_c = np.cos(np.radians(crease_angle))
+    cnt, pn = _planes(st, gc)
+    # dihedral creases: the faces either side of an edge (all a mesh import has; grid-aligned creases have no
+    # stored planes either, since the corners already hold them exactly)
+    fn = _unit(np.cross(V[Q[:, 2]] - V[Q[:, 0]], V[Q[:, 3]] - V[Q[:, 1]]))
+    both = (f0 >= 0) & (f1 >= 0)
+    cosd = np.ones(len(E))
+    cosd[both] = _dot(fn[f0[both]], fn[f1[both]])
+    dih = (cosd < cos_c) | ~both
+    on_crease = np.zeros(n, bool)
+    corner = np.zeros(n, bool)
+    T = np.zeros((n, 3))
+    du = _unit(V[E[:, 1]] - V[E[:, 0]])
+    r = np.arange(n)
+    if (cnt > 0).any():
+        c01 = _dot(pn[:, 0], pn[:, 1])
+        c02, c12 = _dot(pn[:, 0], pn[:, 2]), _dot(pn[:, 1], pn[:, 2])
+        on_crease = (cnt >= 2) & (c01 < cos_c)
+        det = np.abs(_dot(pn[:, 0], np.cross(pn[:, 1], pn[:, 2])))
+        # a corner needs three planes that really point three ways (a third plane in the span of the other two
+        # is a poor fit along an edge, not a corner)
+        corner = (cnt == 3) & on_crease & (c02 < cos_c) & (c12 < cos_c) & (det > 0.3)
+        on_crease |= (cnt == 3) & ((c02 < cos_c) | (c12 < cos_c))
+        pairs = np.stack([c01, np.where(cnt == 3, c02, 2), np.where(cnt == 3, c12, 2)], 1)
+        w = np.argmin(pairs, 1)  # the crease runs along the two planes that differ most
+        T = _unit(np.cross(pn[r, np.choose(w, [0, 0, 1])], pn[r, np.choose(w, [1, 2, 2])]))
+        T *= (on_crease & ~corner)[:, None]
+    planed = on_crease.copy()  # planes that make no crease (or a poor fit) defer to the dihedral test
+    along = lambda a: corner[a] | (np.abs(_dot(du, T[a])) > 0.7)  # noqa: E731
+    a0, a1 = E[:, 0], E[:, 1]
+    crease = on_crease[a0] & on_crease[a1] & along(a0) & along(a1) & ~(corner[a0] & corner[a1])
+    # dihedral creases between cells without planes, and from such a cell onto a planed crease along it
+    crease |= dih & ~planed[a0] & ~planed[a1]
+    crease |= dih & (~planed[a0] & on_crease[a1] & along(a1) | ~planed[a1] & on_crease[a0] & along(a0))
+    free = ~planed
+    deg = np.bincount(E[crease].ravel(), minlength=n)
+    dv = free & (deg > 0)
+    on_crease |= dv
+    corner |= dv & (deg != 2)
+    ce = E[crease]
+    d = _unit(V[ce[:, 1]] - V[ce[:, 0]])
+    ref = T.copy()
+    for a in (1, 0):
+        m = dv[ce[:, a]]
+        ref[ce[m, a][::-1]] = d[m][::-1]
+    ref[~dv] = T[~dv]
+    acc = np.zeros((n, 3))
+    for a in (0, 1):
+        sg = np.sign(_dot(d, ref[ce[:, a]]))
+        sg[sg == 0] = 1
+        acc += _bincount3(ce[:, a], d * sg[:, None], n)
+    T = np.where(dv[:, None], _unit(acc), T) * (on_crease & ~corner)[:, None]
+    shape = None
+    boundary = np.zeros(len(E), bool)
+    if model is not None and shapes and hasattr(model, "evaluate"):
+        _, sid = model.evaluate(V)
+        shape = np.asarray(sid, np.int64).reshape(-1)
+        boundary = (shape[E[:, 0]] != shape[E[:, 1]]) & ~crease
+    fa = 0.5 * np.linalg.norm(np.cross(V[Q[:, 2]] - V[Q[:, 0]], V[Q[:, 3]] - V[Q[:, 1]]), axis=1)
+    area = np.bincount(Q.ravel(), np.repeat(fa / 4, 4), n)
+    return Dense(V, N, Q, E, crease, boundary, corner, on_crease, T, area, shape, float(st.cell))
+
+
+# -- hierarchy -----------------------------------------------------------------------------------------------------
+@dataclass
+class Level:
+    V: np.ndarray  # (n, 3) mean position
+    N: np.ndarray  # (n, 3) unit normal
+    area: np.ndarray  # (n,)
+    E: np.ndarray  # (e, 2) i < j
+    w: np.ndarray  # (e,) edge weights
+    crease: np.ndarray  # (n,) bool
+    corner: np.ndarray  # (n,) bool
+    T: np.ndarray  # (n, 3) crease tangent
+    members: np.ndarray  # (n_dense,) cluster of every dense vertex
+    spacing: float
+    Kdir: np.ndarray | None = None  # (n, 3) principal direction (curvature) or None
+    Kw: np.ndarray | None = None  # (n,) its confidence
+
+
+def _components(n: int, E: np.ndarray) -> np.ndarray:
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    if not len(E):
+        return np.arange(n)
+    g = coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(n, n))
+    return connected_components(g, directed=False)[1]
+
+
+def _cluster(d: Dense, h: float, keep_corners: bool) -> np.ndarray:
+    """Cluster id of every dense vertex for a grid of size ``h``: same voxel, same kind (crease or face) and
+    connected inside the voxel through edges of that kind with similar normals."""
+    vox = np.floor((d.V - d.V.min(0)) / h).astype(np.int64)
+    vk = (vox[:, 0] * 1_000_003 + vox[:, 1]) * 1_000_003 + vox[:, 2]
+    i, j = d.E[:, 0], d.E[:, 1]
+    kind_i, kind_j = d.on_crease[i], d.on_crease[j]
+    same = (vk[i] == vk[j]) & (kind_i == kind_j)
+    same &= np.where(kind_i, d.crease, _dot(d.N[i], d.N[j]) > 0.6)
+    if keep_corners:
+        same &= ~d.corner[i] & ~d.corner[j]
+    return _components(len(d.V), d.E[same])
+
+
+def _level(d: Dense, lab: np.ndarray, spacing: float) -> Level:
+    _, lab = np.unique(lab, return_inverse=True)
+    n = int(lab.max()) + 1
+    a = d.area + 1e-30
+    cnt_a = np.bincount(lab, a, n)
+    V = _bincount3(lab, d.V * a[:, None], n) / cnt_a[:, None]
+    N = _unit(_bincount3(lab, d.N * a[:, None], n))
+    crease = np.bincount(lab, d.on_crease, n) > 0
+    corner = np.bincount(lab, d.corner, n) > 0
+    # a crease cluster's position is its crease vertices' mean (on the crease line)
+    cw = d.on_crease * a
+    cs = np.bincount(lab, cw, n)
+    Vc = _bincount3(lab, d.V * cw[:, None], n) / np.maximum(cs, 1e-30)[:, None]
+    V = np.where(crease[:, None], Vc, V)
+    kw = d.corner.astype(np.float64)
+    ks = np.bincount(lab, kw, n)
+    Vk = _bincount3(lab, d.V * kw[:, None], n) / np.maximum(ks, 1e-30)[:, None]
+    V = np.where(corner[:, None], Vk, V)
+    # crease tangent: sign-aligned mean
+    T = np.zeros((n, 3))
+    ref = np.zeros((n, 3))
+    ci = np.nonzero(d.on_crease & ~d.corner)[0]
+    ref[lab[ci[::-1]]] = d.T[ci[::-1]]
+    s = np.sign(_dot(d.T[ci], ref[lab[ci]]))
+    s[s == 0] = 1
+    T = _unit(_bincount3(lab[ci], d.T[ci] * (s * a[ci])[:, None], n)) if len(ci) else T
+    T = _tangent(T, N)
+    T = _unit(T) * (crease & ~corner)[:, None]
+    e = lab[d.E]
+    e = e[e[:, 0] != e[:, 1]]
+    e = np.sort(e, 1)
+    key = e[:, 0] * n + e[:, 1]
+    uk, c = np.unique(key, return_counts=True)
+    E = np.stack([uk // n, uk % n], 1)
+    return Level(V, N, cnt_a, E, c.astype(np.float64), crease, corner, T, lab, spacing)
+
+
+def hierarchy(d: Dense, edge: float, per_edge: float = 4.0, min_vertices: int = 200) -> list[Level]:
+    """Levels from fine (spacing ``edge / per_edge``) to coarse."""
+    h = max(edge / per_edge, d.cell)
+    levels = []
+    while True:
+        lv = _level(d, _cluster(d, h, keep_corners=not levels), h)
+        levels.append(lv)
+        if len(lv.V) <= min_vertices or len(levels) > 14:
+            break
+        h *= 2
+    return levels
+
+
+# -- graph colouring (Gauss-Seidel sweeps run one colour at a time) -------------------------------------------------
+def _colours(n: int, E: np.ndarray, seed: int = 0) -> list[np.ndarray]:
+    """Independent sets covering all vertices (Jones-Plassmann with random priorities)."""
+    rng = np.random.default_rng(seed)
+    pri = rng.random(n)
+    left = np.ones(n, bool)
+    out = []
+    i, j = np.concatenate([E[:, 0], E[:, 1]]), np.concatenate([E[:, 1], E[:, 0]])
+    while left.any():
+        act = left[i] & left[j]
+        beat = np.zeros(n, bool)
+        beat[i[act & (pri[j] > pri[i])]] = True
+        pick = left & ~beat
+        out.append(np.nonzero(pick)[0])
+        left &= ~pick
+    return out
+
+
+class _Graph:
+    """Directed adjacency sorted by source, with each colour's slice of it."""
+
+    def __init__(self, lv: Level, seed: int = 0):
+        n = len(lv.V)
+        src = np.concatenate([lv.E[:, 0], lv.E[:, 1]])
+        dst = np.concatenate([lv.E[:, 1], lv.E[:, 0]])
+        w = np.concatenate([lv.w, lv.w])
+        self.n = n
+        self.sets = []
+        for c in _colours(n, lv.E, seed):
+            mask = np.zeros(n, bool)
+            mask[c] = True
+            sel = mask[src]
+            self.sets.append((c, src[sel], dst[sel], w[sel]))
+
+
+# -- orientation field (4-RoSy) -------------------------------------------------------------------------------------
+def _orient_compat(q0, n0, q1, n1):
+    """Neighbour direction q1 turned by the quarter turn (and sign) that best matches q0, expressed in q0's own
+    representative (so averaging works)."""
+    t1 = np.cross(n1, q1)
+    d0, d1 = _dot(q0, q1), _dot(q0, t1)
+    use_t = np.abs(d1) > np.abs(d0)
+    b = np.where(use_t[:, None], t1, q1)
+    s = np.sign(np.where(use_t, d1, d0))
+    s[s == 0] = 1
+    return b * s[:, None]
+
+
+def _orient_sweep(lv: Level, g: _Graph, Q: np.ndarray, curv: float = 0.0) -> None:
+    for c, src, dst, w in g.sets:
+        sug = _orient_compat(Q[src], lv.N[src], Q[dst], lv.N[dst]) * w[:, None]
+        acc = _bincount3(src, sug, g.n)[c]
+        if curv and lv.Kdir is not None:
+            k = lv.Kdir[c]
+            kk = np.where((np.abs(_dot(Q[c], k)) >= np.abs(_dot(Q[c], np.cross(lv.N[c], k))))[:, None], k,
+                          np.cross(lv.N[c], k))
+            kk *= np.sign(_dot(Q[c], kk) + 1e-30)[:, None]
+            tot = np.bincount(src, w, g.n)[c]
+            acc += kk * (curv * tot * lv.Kw[c])[:, None]
+        q = _unit(_tangent(acc, lv.N[c]))
+        bad = np.linalg.norm(acc, axis=1) < 1e-20
+        q[bad] = Q[c][bad]
+        Q[c] = q
+        _pin_orient(lv, Q, c)
+
+
+def _pin_orient(lv: Level, Q: np.ndarray, idx: np.ndarray | None = None) -> None:
+    sel = (lv.crease & ~lv.corner) if idx is None else None
+    if idx is None:
+        idx = np.nonzero(sel)[0]
+    else:
+        idx = idx[lv.crease[idx] & ~lv.corner[idx]]
+    if len(idx):
+        Q[idx] = _unit(_tangent(lv.T[idx], lv.N[idx]))
+
+
+# -- position field (4-PoSy) ----------------------------------------------------------------------------------------
+def _middle(p0, n0, p1, n1):
+    """A point between p0 and p1 that lies near both tangent planes (Instant Meshes' construction)."""
+    n0p0, n0p1 = _dot(n0, p0), _dot(n0, p1)
+    n1p1, n1p0 = _dot(n1, p1), _dot(n1, p0)
+    n0n1 = _dot(n0, n1)
+    den = 1.0 / (1.0 - n0n1 * n0n1 + 1e-4)
+    l0 = 2 * (n0p1 - n0p0 - n0n1 * (n1p0 - n1p1)) * den
+    l1 = 2 * (n1p0 - n1p1 - n0n1 * (n0p1 - n0p0)) * den
+    return 0.5 * (p0 + p1) - 0.25 * (n0 * l0[:, None] + n1 * l1[:, None])
+
+
+def _floor4(o, q, t, p, s):
+    return o + q * (np.floor(_dot(q, p - o) / s) * s)[:, None] + t * (np.floor(_dot(t, p - o) / s) * s)[:, None]
+
+
+_OFF = np.array([(a, b) for b in (0, 1) for a in (0, 1)], np.float64)
+
+
+def _pos_compat(v0, n0, q0, o0, v1, n1, q1, o1, s):
+    """The closest pair of lattice points of the two vertices near their middle: (on lattice 0, on lattice 1,
+    integer index of the first relative to o0 (2,), of the second relative to o1 in q0's frame)."""
+    q1 = _orient_compat(q0, n0, q1, n1)
+    t0, t1 = np.cross(n0, q0), np.cross(n1, q1)
+    mid = _middle(v0, n0, v1, n1)
+    a0, a1 = _floor4(o0, q0, t0, mid, s), _floor4(o1, q1, t1, mid, s)
+    P0 = a0[:, None, :] + s * (_OFF[None, :, 0:1] * q0[:, None] + _OFF[None, :, 1:2] * t0[:, None])  # (m, 4, 3)
+    P1 = a1[:, None, :] + s * (_OFF[None, :, 0:1] * q1[:, None] + _OFF[None, :, 1:2] * t1[:, None])
+    d = np.linalg.norm(P0[:, :, None] - P1[:, None], axis=-1).reshape(len(v0), 16)
+    k = np.argmin(d, 1)
+    r = np.arange(len(v0))
+    b0, b1 = P0[r, k // 4], P1[r, k % 4]
+    i0 = np.round(np.stack([_dot(b0 - o0, q0), _dot(b0 - o0, t0)], 1) / s)
+    i1 = np.round(np.stack([_dot(b1 - o1, q1), _dot(b1 - o1, t1)], 1) / s)
+    return b0, b1, i0, i1, d[r, k]
+
+
+def _round4(o, q, t, p, s):
+    return o + q * (np.round(_dot(q, p - o) / s) * s)[:, None] + t * (np.round(_dot(t, p - o) / s) * s)[:, None]
+
+
+def _pos_sweep(lv: Level, g: _Graph, Q: np.ndarray, O: np.ndarray, s: float) -> None:
+    for c, src, dst, w in g.sets:
+        b0, b1, _, _, _ = _pos_compat(lv.V[src], lv.N[src], Q[src], O[src], lv.V[dst], lv.N[dst], Q[dst], O[dst], s)
+        sug = (b1 - (b0 - O[src])) * w[:, None]
+        tot = np.bincount(src, w, g.n)[c]
+        o = _bincount3(src, sug, g.n)[c] / np.maximum(tot, 1e-30)[:, None]
+        v, n, q = lv.V[c], lv.N[c], Q[c]
+        o = o - n * _dot(n, o - v)[:, None]
+        o = np.where((tot > 0)[:, None], o, O[c])
+        O[c] = _round4(o, q, np.cross(n, q), v, s)
+        _pin_pos(lv, Q, O, c, s)
+
+
+def _pin_pos(lv: Level, Q, O, idx, s):
+    cr = idx[lv.crease[idx] & ~lv.corner[idx]]
+    if len(cr):
+        v, q = lv.V[cr], Q[cr]
+        o = v + q * _dot(q, O[cr] - v)[:, None]  # the lattice line through the crease, phase kept
+        O[cr] = o + q * (np.round(_dot(q, v - o) / s) * s)[:, None]
+    k = idx[lv.corner[idx]]
+    O[k] = lv.V[k]
+
+
+# -- curvature directions -------------------------------------------------------------------------------------------
+def _curvature(lv: Level, model=None, h: float | None = None) -> None:
+    """Principal direction of largest |curvature| per vertex and a confidence (anisotropy). From the model's
+    Hessian when a model is given (central differences of its gradient), else from neighbour normals."""
+    n = len(lv.V)
+    if model is not None and hasattr(model, "gradient"):
+        h = h or 0.25 * lv.spacing
+        P = _project(model, lv.V, 2)
+        H = np.zeros((n, 3, 3))
+        for a in range(3):
+            e = np.zeros(3)
+            e[a] = h
+            H[:, :, a] = (np.asarray(model.gradient(P + e)) - np.asarray(model.gradient(P - e))) / (2 * h)
+        H = 0.5 * (H + H.transpose(0, 2, 1))
+    else:
+        # fit dN = S dP over the neighbours, in 3D (least squares)
+        i, j = np.concatenate([lv.E[:, 0], lv.E[:, 1]]), np.concatenate([lv.E[:, 1], lv.E[:, 0]])
+        dP, dN = lv.V[j] - lv.V[i], lv.N[j] - lv.N[i]
+        A = np.zeros((n, 3, 3))
+        Bm = np.zeros((n, 3, 3))
+        np.add.at(A, i, dP[:, :, None] * dP[:, None, :])
+        np.add.at(Bm, i, dP[:, :, None] * dN[:, None, :])
+        A += np.eye(3)[None] * (1e-6 * lv.spacing**2)
+        H = np.linalg.solve(A, Bm)
+        H = 0.5 * (H + H.transpose(0, 2, 1))
+    Nn = lv.N
+    Pm = np.eye(3)[None] - Nn[:, :, None] * Nn[:, None, :]
+    S = Pm @ H @ Pm
+    w, U = np.linalg.eigh(S)
+    # the two tangent eigenvalues: drop the one whose vector is closest to the normal
+    nd = np.abs(np.einsum("nij,ni->nj", U, Nn))
+    order = np.argsort(nd, 1)[:, :2]
+    r = np.arange(n)
+    k1, k2 = w[r, order[:, 0]], w[r, order[:, 1]]
+    u1, u2 = U[r, :, order[:, 0]], U[r, :, order[:, 1]]
+    big = np.abs(k1) >= np.abs(k2)
+    lv.Kdir = _unit(_tangent(np.where(big[:, None], u1, u2), Nn))
+    kmax = np.maximum(np.abs(k1), np.abs(k2))
+    lv.Kw = np.clip(np.abs(np.abs(k1) - np.abs(k2)) / np.maximum(kmax, 1e-12), 0, 1) * (kmax * lv.spacing > 0.02)
+    lv.Kw[lv.crease] = 0
+
+
+# -- the smoothest cross field (one sparse solve: no local minima) --------------------------------------------------
+def _frames(N: np.ndarray):
+    e1 = _any_perp(N)
+    return e1, np.cross(N, e1)
+
+
+def _transport(a: np.ndarray, n_from: np.ndarray, n_to: np.ndarray) -> np.ndarray:
+    """Vectors ``a`` turned by the smallest rotation taking ``n_from`` onto ``n_to``."""
+    ax = np.cross(n_from, n_to)
+    c = _dot(n_from, n_to)
+    k = 1.0 / np.maximum(1.0 + c, 1e-9)
+    # Rodrigues for unit vectors: R a = a c + (ax x a) + ax (ax . a) / (1 + c)
+    return a * c[:, None] + np.cross(ax, a) + ax * (_dot(ax, a) * k)[:, None]
+
+
+def orient_global(lv: Level, curv: float = 0.1) -> np.ndarray:
+    """The smoothest 4-direction field (as complex u = exp(4i theta) per vertex in a local frame, a sparse
+    Hermitian solve), pinned to the crease tangents and pulled towards the principal curvature directions where
+    the surface is clearly curved one way. Returns unit directions (n, 3)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import spsolve
+
+    n = len(lv.V)
+    e1, e2 = _frames(lv.N)
+    i, j = lv.E[:, 0], lv.E[:, 1]
+    r = _transport(e1[j], lv.N[j], lv.N[i])
+    rho = np.arctan2(_dot(r, e2[i]), _dot(r, e1[i]))  # j's frame angle seen in i's frame
+    c = np.exp(4j * rho)
+    w = lv.w
+    rows = np.concatenate([i, j, i, j])
+    cols = np.concatenate([i, j, j, i])
+    vals = np.concatenate([w, w, -w * c, -w * np.conj(c)]).astype(np.complex128)
+    def angle(v, sel=slice(None)):
+        return np.arctan2(_dot(v, e2[sel]), _dot(v, e1[sel]))
+    tgt = np.zeros(n, np.complex128)
+    lam = np.zeros(n)
+    if curv and lv.Kdir is not None:
+        lam = curv * lv.Kw * np.bincount(np.concatenate([i, j]), np.concatenate([w, w]), n)
+        tgt = np.exp(4j * angle(lv.Kdir))
+    A = coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsr()
+    A = A + coo_matrix((lam.astype(np.complex128), (np.arange(n), np.arange(n))), shape=(n, n)).tocsr()
+    b = lam * tgt
+    fixed = lv.crease & ~lv.corner
+    u = np.zeros(n, np.complex128)
+    u[fixed] = np.exp(4j * angle(lv.T[fixed], fixed))
+    free = np.nonzero(~fixed)[0]
+    if not fixed.any() and not lam.any():  # nothing to align to: any smooth field (small random pull)
+        rng = np.random.default_rng(0)
+        lam = 1e-3 * np.ones(n)
+        b = lam * np.exp(1j * rng.uniform(0, 2 * np.pi, n))
+        A = A + coo_matrix((lam.astype(np.complex128), (np.arange(n), np.arange(n))), shape=(n, n)).tocsr()
+    if len(free):
+        Aff = A[free][:, free]
+        rhs = b[free] - A[free][:, np.nonzero(fixed)[0]] @ u[fixed]
+        Aff = Aff + coo_matrix((np.full(len(free), 1e-9 * max(float(w.mean()), 1e-30)), (np.arange(len(free)),
+                                                                                         np.arange(len(free)))),
+                               shape=Aff.shape).tocsr()
+        u[free] = spsolve(Aff.tocsc(), rhs)
+    th = np.angle(u) / 4
+    return _unit(e1 * np.cos(th)[:, None] + e2 * np.sin(th)[:, None])
+
+
+# -- solving ------------------------------------------------------------------------------------------------------
+def _prolong(fine: Level, coarse: Level, X: np.ndarray) -> np.ndarray:
+    # parent of each fine vertex: the coarse cluster of its first dense member
+    first = np.full(len(fine.V), -1, np.int64)
+    first[fine.members[::-1]] = np.arange(len(fine.members))[::-1]
+    return X[coarse.members[first]]
+
+
+def solve(levels: list[Level], edge: float, model=None, iters: int = 30, seed: int = 0, curv: float = 0.1):
+    """Cross field Q and position field O on the finest level."""
+    rng = np.random.default_rng(seed)
+    graphs = [_Graph(lv, seed) for lv in levels]
+    _curvature(levels[0], model)
+    first0 = np.full(len(levels[0].V), -1, np.int64)
+    first0[levels[0].members[::-1]] = np.arange(len(levels[0].members))[::-1]
+    f = levels[0]
+    for c in levels[1:]:  # coarse levels: the finest directions averaged in, weighted by their confidence
+        par = c.members[first0]
+        ref = np.zeros((len(c.V), 3))
+        ref[par[::-1]] = f.Kdir[::-1]
+        w = f.Kw * f.area
+        al = _orient_compat(ref[par], c.N[par], f.Kdir, f.N) * w[:, None]
+        acc = _bincount3(par, al, len(c.V))
+        c.Kdir = _unit(_tangent(acc, c.N))
+        c.Kw = np.linalg.norm(acc, axis=1) / np.maximum(np.bincount(par, f.area, len(c.V)), 1e-30)
+        c.Kw[c.crease] = 0
+    Q = orient_global(levels[0], curv)
+    for _ in range(max(iters // 6, 2)):  # a few extrinsic sweeps polish it across creases
+        _orient_sweep(levels[0], graphs[0], Q, 0.0)
+    # positions run coarse to fine too: each level's orientation is the finest field averaged into it
+    Qs = [Q]
+    for c in levels[1:]:
+        par = c.members[first0]
+        ref = np.zeros((len(c.V), 3))
+        ref[par[::-1]] = Q[::-1]
+        al = _orient_compat(ref[par], c.N[par], Q, levels[0].N)
+        Qc = _unit(_tangent(_bincount3(par, al * levels[0].area[:, None], len(c.V)), c.N))
+        _pin_orient(c, Qc)
+        Qs.append(Qc)
+    top = levels[-1]
+    O = top.V + _tangent(rng.normal(size=top.V.shape), top.N) * (0.5 * edge)
+    _pin_pos(top, Qs[-1], O, np.arange(len(top.V)), edge)
+    for li in range(len(levels) - 1, -1, -1):
+        lv = levels[li]
+        if li < len(levels) - 1:
+            O = _prolong(lv, levels[li + 1], O)
+            O = O - lv.N * _dot(lv.N, O - lv.V)[:, None]
+            O = _round4(O, Qs[li], np.cross(lv.N, Qs[li]), lv.V, edge)
+            _pin_pos(lv, Qs[li], O, np.arange(len(lv.V)), edge)
+        for _ in range(iters):
+            _pos_sweep(lv, graphs[li], Qs[li], O, edge)
+    return Q, O
+
+
+# -- extraction -----------------------------------------------------------------------------------------------------
+@dataclass
+class Graph2:
+    """The extracted vertex graph before faces."""
+
+    V: np.ndarray  # (n, 3)
+    N: np.ndarray  # (n, 3)
+    Q: np.ndarray  # (n, 3)
+    crease: np.ndarray  # (n,) bool
+    corner: np.ndarray  # (n,) bool
+    E: np.ndarray  # (e, 2)
+
+
+def extract_graph(lv: Level, Q: np.ndarray, O: np.ndarray, s: float) -> Graph2:
+    i, j = lv.E[:, 0], lv.E[:, 1]
+    b0, b1, i0, i1, err = _pos_compat(lv.V[i], lv.N[i], Q[i], O[i], lv.V[j], lv.N[j], Q[j], O[j], s)
+    diff = (i0 - i1).astype(np.int64)
+    ad = np.abs(diff).sum(1)
+    same = (ad == 0) & (np.linalg.norm(O[i] - O[j], axis=1) < 0.3 * s)  # one lattice point, not a slip
+    lab = _components(len(lv.V), lv.E[same])
+    _, lab = np.unique(lab, return_inverse=True)
+    n = int(lab.max()) + 1
+    a = lv.area
+    sa = np.bincount(lab, a, n)
+    # cluster position: area-weighted mean of the lattice points (corners and creases pull it to themselves)
+    P = _bincount3(lab, O * a[:, None], n) / sa[:, None]
+    Nn = _unit(_bincount3(lab, lv.N * a[:, None], n))
+    ref = np.zeros((n, 3))
+    ref[lab[::-1]] = Q[::-1]
+    Qn = _unit(_tangent(_bincount3(lab, _orient_compat(ref[lab], lv.N, Q, lv.N) * a[:, None], n), Nn))
+    crease = np.bincount(lab, lv.crease, n) > 0
+    corner = np.bincount(lab, lv.corner, n) > 0
+    e = lab[lv.E[ad == 1]]
+    e = np.sort(e[e[:, 0] != e[:, 1]], 1)
+    E = np.unique(e, axis=0) if len(e) else np.zeros((0, 2), np.int64)
+    return Graph2(P, Nn, Qn, crease, corner, E)
+
+
+def _prune(g: Graph2) -> Graph2:
+    """Drop vertices with fewer than two edges, repeatedly, and renumber."""
+    E = g.E
+    alive = np.ones(len(g.V), bool)
+    while True:
+        deg = np.bincount(E.ravel(), minlength=len(g.V)) if len(E) else np.zeros(len(g.V), np.int64)
+        dead = alive & (deg < 2)
+        if not dead.any():
+            break
+        alive &= ~dead
+        E = E[alive[E[:, 0]] & alive[E[:, 1]]]
+    keep = np.nonzero(alive)[0]
+    remap = np.full(len(g.V), -1, np.int64)
+    remap[keep] = np.arange(len(keep))
+    return Graph2(g.V[keep], g.N[keep], g.Q[keep], g.crease[keep], g.corner[keep], remap[E])
+
+
+def extract_faces(g: Graph2) -> list[np.ndarray]:
+    """Faces as the cycles of the graph, walked with each vertex's neighbours sorted around its normal."""
+    n = len(g.V)
+    src = np.concatenate([g.E[:, 0], g.E[:, 1]])
+    dst = np.concatenate([g.E[:, 1], g.E[:, 0]])
+    d = g.V[dst] - g.V[src]
+    q = g.Q[src]
+    t = np.cross(g.N[src], q)
+    ang = np.arctan2(_dot(d, t), _dot(d, q))
+    order = np.lexsort((ang, src))
+    src, dst = src[order], dst[order]
+    m = len(src)
+    start = np.searchsorted(src, np.arange(n))
+    deg = np.bincount(src, minlength=n)
+    pos = np.arange(m) - start[src]  # rank of each half-edge around its source
+    key = src * n + dst
+    ko = np.argsort(key)
+    rev = ko[np.searchsorted(key[ko], dst * n + src)]  # the reverse half-edge (dst -> src)
+    # next(u->v) = v -> the neighbour before u around v (clockwise step): face on the left, wound like the normal
+    r = rev  # half-edge v->u, at rank pos[r] around v
+    prv = start[dst] + (pos[r] - 1) % np.maximum(deg[dst], 1)
+    nxt = prv
+    seen = np.zeros(m, bool)
+    faces = []
+    for h0 in range(m):
+        if seen[h0]:
+            continue
+        f = []
+        h = h0
+        while not seen[h]:
+            seen[h] = True
+            f.append(src[h])
+            h = nxt[h]
+            if len(f) > 64:
+                break
+        faces.append(np.asarray(f, np.int64))
+    return faces
+
+
+# -- cleanup --------------------------------------------------------------------------------------------------------
+def _corner_cos(P: np.ndarray, f) -> np.ndarray:
+    """|cos| of each corner angle of polygon ``f`` (0 is a right angle)."""
+    a = P[np.roll(f, 1)] - P[f]
+    b = P[np.roll(f, -1)] - P[f]
+    return np.abs(_dot(_unit(a), _unit(b)))
+
+
+def _quad_cost(P: np.ndarray, f) -> float:
+    return float(_corner_cos(P, np.asarray(f)).max())
+
+
+def _split(P: np.ndarray, f: list) -> list[list]:
+    """A polygon as quads (and one triangle when it has an odd number of sides), cutting off the best-shaped
+    quad (or, for odd polygons, triangle) each time."""
+    f = list(f)
+    out = []
+    while len(f) > 4:
+        k = len(f)
+        best, bi = 9.0, 0
+        cut = 3
+        tri = k % 2 == 1
+        for i in range(k):
+            if tri:
+                piece = [f[i], f[(i + 1) % k], f[(i + 2) % k]]
+                rest = [f[(i + 2 + r) % k] for r in range(k - 1)]
+                c = float(np.abs(_corner_cos(P, np.asarray(piece)) - 0.5).max()) + 0.5 * _quad_cost(P, rest[:4])
+            else:
+                piece = [f[(i + r) % k] for r in range(cut + 1)]
+                rest = [f[(i + cut + r) % k] for r in range(k - cut + 1)]
+                c = _quad_cost(P, piece)
+            if c < best:
+                best, bi = c, i
+        i = bi
+        if tri:
+            out.append([f[i], f[(i + 1) % k], f[(i + 2) % k]])
+            f = [f[(i + 2 + r) % k] for r in range(k - 1)]
+        else:
+            out.append([f[(i + r) % k] for r in range(cut + 1)])
+            f = [f[(i + cut + r) % k] for r in range(k - cut + 1)]
+    out.append(f)
+    return out
+
+
+def _edge_faces(faces: list) -> dict:
+    ef: dict = {}
+    for fi, f in enumerate(faces):
+        if f is None:
+            continue
+        k = len(f)
+        for a in range(k):
+            u, v = f[a], f[(a + 1) % k]
+            ef.setdefault((min(u, v), max(u, v)), []).append(fi)
+    return ef
+
+
+def _merge(f: list, g: list, u: int, v: int) -> list | None:
+    """Faces f and g joined across their shared edge (u, v); None if they share more than that edge."""
+    k, m = len(f), len(g)
+    i = next((a for a in range(k) if {f[a], f[(a + 1) % k]} == {u, v}), None)
+    j = next((b for b in range(m) if {g[b], g[(b + 1) % m]} == {u, v}), None)
+    if i is None or j is None or len(set(f) & set(g)) != 2:
+        return None
+    a = [f[(i + 1 + r) % k] for r in range(k)]  # starts after the edge, ends at its first vertex
+    b = [g[(j + 1 + r) % m] for r in range(m)]
+    return a[:-1] + b[:-1]
+
+
+def _face_normal(P, f):
+    f = np.asarray(f)
+    c = P[f].mean(0)
+    return _unit(np.cross(P[f] - c, P[np.roll(f, -1)] - c).sum(0))
+
+
+def cleanup(P: np.ndarray, faces: list, crease_cos: float = np.cos(np.radians(CREASE_ANGLE))) -> list[list]:
+    """Doublets removed, odd faces paired and every face split into quads and triangles."""
+    faces = [list(map(int, f)) for f in faces if len(f) >= 3]
+    for _ in range(4):  # doublets: a vertex with two edges sits between the same two faces
+        ef = _edge_faces(faces)
+        nb: dict = {}
+        for (u, v) in ef:
+            nb.setdefault(u, set()).add(v)
+            nb.setdefault(v, set()).add(u)
+        done = False
+        dead = set()
+        for v, ns in nb.items():
+            if len(ns) != 2:
+                continue
+            a, b = ns
+            fs = ef.get((min(a, v), max(a, v)), [])
+            if len(fs) != 2 or fs[0] in dead or fs[1] in dead:
+                continue
+            g = _merge(faces[fs[0]], faces[fs[1]], min(a, v), max(a, v))
+            if g is None:
+                continue
+            g = [x for x in g if x != v]
+            faces[fs[0]] = g
+            faces[fs[1]] = None
+            dead |= set(fs)
+            done = True
+        faces = [f for f in faces if f is not None and len(f) >= 3]
+        if not done:
+            break
+    # odd faces next to each other: merge (across smooth edges) and re-split, best pairs first
+    ef = _edge_faces(faces)
+    normals = [_face_normal(P, f) for f in faces]
+    cand = []
+    for (u, v), fs in ef.items():
+        if len(fs) != 2:
+            continue
+        f, g = fs
+        if len(faces[f]) % 2 and len(faces[g]) % 2 and float(normals[f] @ normals[g]) > crease_cos:
+            m = _merge(faces[f], faces[g], u, v)
+            if m is None or len(m) > 8:
+                continue
+            parts = _split(P, m)
+            cand.append((max(_quad_cost(P, p) for p in parts), f, g, parts))
+    cand.sort(key=lambda c: c[0])
+    used = set()
+    out_extra = []
+    for cost, f, g, parts in cand:
+        if f in used or g in used or cost > 0.75:
+            continue
+        used |= {f, g}
+        out_extra += parts
+    out = [f for i, f in enumerate(faces) if i not in used] + out_extra
+    res = []
+    for f in out:
+        res += _split(P, f) if len(f) > 4 else [f]
+    return res
+
+
+# -- fitting onto the surface ---------------------------------------------------------------------------------------
+class _Creases:
+    """The dense crease vertices' lines (each crease vertex sits where its cell's two planes meet; the line runs
+    along both), for snapping points onto the nearest crease, and the corners."""
+
+    def __init__(self, d: Dense):
+        from scipy.spatial import cKDTree
+
+        sel = d.on_crease & ~d.corner
+        self.P, self.T = d.V[sel], d.T[sel]
+        self.reach = d.cell
+        self.tree = cKDTree(self.P) if len(self.P) else None
+        self.corners = d.V[d.corner]
+        self.ctree = cKDTree(self.corners) if len(self.corners) else None
+
+    def snap(self, p: np.ndarray, k: int = 6):
+        """Closest points on the crease lines (each clipped to a cell either side of its vertex), their
+        distances and the crease directions there."""
+        if self.tree is None or not len(p):
+            return p.copy(), np.full(len(p), np.inf), np.zeros_like(p)
+        k = min(k, len(self.P))
+        _, idx = self.tree.query(p, k)
+        idx = idx.reshape(len(p), -1)
+        a, t = self.P[idx], self.T[idx]
+        s = np.clip(_dot(p[:, None] - a, t), -self.reach, self.reach)
+        c = a + t * s[..., None]
+        dist = np.linalg.norm(c - p[:, None], axis=-1)
+        j = np.argmin(dist, 1)
+        r = np.arange(len(p))
+        return c[r, j], dist[r, j], t[r, j]
+
+
+def _project(fn, P: np.ndarray, steps: int = 3) -> np.ndarray:
+    """Newton steps onto the zero surface of ``fn`` (``distance``, ``gradient``)."""
+    for _ in range(steps):
+        d = np.asarray(fn.distance(P), np.float64).reshape(-1)
+        g = np.asarray(fn.gradient(P), np.float64).reshape(-1, 3)
+        P = P - g * (d / np.maximum(_dot(g, g), 1e-30))[:, None]
+    return P
+
+
+def _neighbours(faces: list, n: int):
+    """Vertex adjacency (edges) as CSR arrays."""
+    e = []
+    for f in faces:
+        k = len(f)
+        for a in range(k):
+            e.append((f[a], f[(a + 1) % k]))
+    e = np.asarray(e, np.int64)
+    e = np.unique(np.sort(e, 1), axis=0)
+    return e
+
+
+def fit(P: np.ndarray, faces: list, crease: np.ndarray, corner: np.ndarray, cr: _Creases, fn, edge: float,
+        iters: int = 10, snap_tol: float = 0.5) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vertices relaxed (tangential umbrella) and put back on the surface; crease vertices slide on the
+    creases and corners stay on the corners. Returns (P, on crease, corner)."""
+    P = _project(fn, P.copy())
+    n = len(P)
+    E = _neighbours(faces, n)
+    # which vertices really sit on a crease: flagged by extraction and within snap_tol * edge of one
+    c, dist, _ = cr.snap(P)
+    on = crease & (dist < snap_tol * edge)
+    P[on] = c[on]
+    cor = corner & on
+    if cr.ctree is not None and cor.any():
+        dd, ci = cr.ctree.query(P[cor])
+        ok = dd < snap_tol * edge
+        idx = np.nonzero(cor)[0]
+        P[idx[ok]] = cr.corners[ci[ok]]
+        cor[idx[~ok]] = False
+    deg = np.bincount(E.ravel(), minlength=n).astype(np.float64)
+    for _ in range(iters):
+        avg = _bincount3(E[:, 0], P[E[:, 1]], n) + _bincount3(E[:, 1], P[E[:, 0]], n)
+        avg /= np.maximum(deg, 1)[:, None]
+        g = np.asarray(fn.gradient(P), np.float64)
+        nrm = _unit(g)
+        step = 0.5 * (avg - P)
+        step = _tangent(step, nrm)
+        Pn = P + step
+        Pn = _project(fn, Pn, 2)
+        if on.any():
+            c, _, t = cr.snap(P[on])
+            s2 = step[on]
+            Pc = P[on] + t * _dot(s2, t)[:, None]
+            c2, _, _ = cr.snap(Pc)
+            Pn[on] = c2
+        Pn[cor] = P[cor]
+        P = Pn
+    return P, on, cor
+
+
+# -- result ---------------------------------------------------------------------------------------------------------
+@dataclass
+class QuadMesh:
+    """Quads (and a few triangles, ``F[:, 3] == -1``) wound outwards."""
+
+    V: np.ndarray  # (n, 3)
+    F: np.ndarray  # (m, 4) int64, -1 in the last column for a triangle
+    N: np.ndarray  # (n, 3) unit normals
+    sharp: np.ndarray  # (k, 2) the mesh edges on creases
+    edge: float  # the target edge length
+    shape: np.ndarray | None = None  # (m,) shape id per face (with a model)
+    uv: np.ndarray | None = None  # (m, 4, 2) per face corner
+    chart: np.ndarray | None = None  # (m,) UV chart per face
+    stats: dict = field(default_factory=dict)
+
+    def polys(self) -> list[np.ndarray]:
+        return [f[f >= 0] for f in self.F]
+
+    def triangles(self) -> np.ndarray:
+        q = self.F[self.F[:, 3] >= 0]
+        t = self.F[self.F[:, 3] < 0, :3]
+        return np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]], t]) if len(q) else t
+
+
+def _as_array(faces: list) -> np.ndarray:
+    F = np.full((len(faces), 4), -1, np.int64)
+    for i, f in enumerate(faces):
+        F[i, :len(f)] = f
+    return F
+
+
+def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: float | None = None,
+           crease_angle: float = CREASE_ANGLE, iters: int = 30, seed: int = 0, uv: bool = True,
+           log=None) -> QuadMesh:
+    """Clean quads for ``store`` (with ``model``, the exact field it was made from, when there is one): about
+    ``faces`` quads, or quads of edge length ``edge``."""
+    t0 = time.perf_counter()
+    times = {}
+    d = dense(store, model, crease_angle)
+    area = float(d.area.sum())
+    if edge is None:
+        edge = float(np.sqrt(area / max(int(faces or 5000), 1)))
+    times["dense"] = time.perf_counter() - t0
+    t = time.perf_counter()
+    levels = hierarchy(d, edge)
+    Q, O = solve(levels, edge, model, iters, seed)
+    times["fields"] = time.perf_counter() - t
+    t = time.perf_counter()
+    g = _prune(extract_graph(levels[0], Q, O, edge))
+    polys = extract_faces(g)
+    polys = cleanup(g.V, polys)
+    # drop vertices no face uses
+    used = np.unique(np.concatenate([np.asarray(f) for f in polys]))
+    remap = np.full(len(g.V), -1, np.int64)
+    remap[used] = np.arange(len(used))
+    polys = [list(remap[np.asarray(f)]) for f in polys]
+    P, crease, corner = g.V[used], g.crease[used], g.corner[used]
+    times["extract"] = time.perf_counter() - t
+    t = time.perf_counter()
+    fn = model if model is not None else store
+    cr = _Creases(d)
+    P, on, cor = fit(P, polys, crease, corner, cr, fn, edge)
+    F = _as_array(polys)
+    Nn = _unit(np.asarray(fn.gradient(P), np.float64))
+    E = _neighbours(polys, len(P))
+    sharp = E[on[E[:, 0]] & on[E[:, 1]]]
+    if len(sharp):  # both ends on a crease and the edge's midpoint on it too
+        _, dm, _ = cr.snap(0.5 * (P[sharp[:, 0]] + P[sharp[:, 1]]))
+        sharp = sharp[dm < 0.1 * edge]
+    shape = None
+    if model is not None and hasattr(model, "evaluate"):
+        c = np.stack([P[F[:, k]] for k in range(3)], 1).mean(1)
+        shape = np.asarray(model.evaluate(c)[1], np.int64).reshape(-1)
+    times["fit"] = time.perf_counter() - t
+    qm = QuadMesh(P, F, Nn.astype(np.float32), sharp, edge, shape)
+    if uv:
+        t = time.perf_counter()
+        unwrap(qm)
+        times["uv"] = time.perf_counter() - t
+    times["total"] = time.perf_counter() - t0
+    qm.stats = {"seconds": times, "dense_vertices": len(d.V), "levels": [len(lv.V) for lv in levels]}
+    return qm
+
+
+
+
+# -- the gate's measurements ----------------------------------------------------------------------------------------
+GATE = {"quads": 0.95, "valence4": 0.90, "sharp_on_edges": 0.98, "distance_p95": 0.002, "angles_ok": 0.95,
+        "flipped": 0, "degenerate": 0, "uv_stretch_ok": 0.95}
+
+
+def quality(qm: QuadMesh, model=None, store: B.BrickStore | None = None, crease_angle: float = CREASE_ANGLE,
+            samples: int = 4) -> dict:
+    """The F6 gate's numbers for a result: quad and valence-4 shares, how much of the true sharp-edge length
+    lies on mesh edges, distance to the true surface (95th percentile, as a share of the part's largest side),
+    corner angles in 60-120 degrees, flipped and degenerate faces, UV stretch within 10%."""
+    fn = model if model is not None else store
+    V, F = qm.V, qm.F
+    tri = F[:, 3] < 0
+    out: dict = {"faces": int(len(F)), "quads": float(np.mean(~tri)), "vertices": int(len(V))}
+    polys = qm.polys()
+    E = _neighbours(polys, len(V))
+    deg = np.bincount(E.ravel(), minlength=len(V))
+    out["valence4"] = float(np.mean(deg == 4))
+    # corner angles of quads
+    Qd = F[~tri]
+    ang = []
+    for k in range(4):
+        a = V[Qd[:, (k - 1) % 4]] - V[Qd[:, k]]
+        b = V[Qd[:, (k + 1) % 4]] - V[Qd[:, k]]
+        ang.append(np.degrees(np.arccos(np.clip(_dot(_unit(a), _unit(b)), -1, 1))))
+    ang = np.stack(ang, 1) if len(Qd) else np.zeros((0, 4))
+    out["angles_ok"] = float(np.mean((ang >= 60) & (ang <= 120))) if len(ang) else 1.0
+    # flipped (facing against the field's gradient) and degenerate (a corner under 5 degrees or no area)
+    c = np.stack([V[np.where(F[:, k] >= 0, F[:, k], F[:, 0])] for k in range(4)], 1)
+    ctr = np.where(tri[:, None], c[:, :3].mean(1), c.mean(1))
+    fnrm = np.where(tri[:, None], np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]),
+                    np.cross(c[:, 2] - c[:, 0], c[:, 3] - c[:, 1]))
+    g = np.asarray(fn.gradient(ctr), np.float64) if fn is not None else qm.N[F[:, 0]]
+    out["flipped"] = int(np.sum(_dot(fnrm, g) <= 0))
+    small = np.zeros(len(F), bool)
+    if len(Qd):
+        small[~tri] = ang.min(1) < 5
+    for k in range(3):
+        a = c[:, (k + 1) % 3] - c[:, k]
+        b = c[:, (k + 2) % 3] - c[:, k]
+        at = np.degrees(np.arccos(np.clip(_dot(_unit(a), _unit(b)), -1, 1)))
+        small |= tri & (at < 5)
+    small |= np.linalg.norm(fnrm, axis=1) < 1e-6 * qm.edge**2
+    out["degenerate"] = int(small.sum())
+    # distance to the true surface: vertices and points inside each face
+    lo, hi = V.min(0), V.max(0)
+    size = float(np.max(hi - lo))
+    u = (np.arange(samples) + 0.5) / samples
+    uu, vv = np.meshgrid(u, u)
+    uu, vv = uu.ravel(), vv.ravel()
+    q = c[~tri]
+    pts = [V]
+    if len(q):
+        pts.append(((1 - uu)[None, :, None] * (1 - vv)[None, :, None] * q[:, None, 0]
+                    + uu[None, :, None] * (1 - vv)[None, :, None] * q[:, None, 1]
+                    + uu[None, :, None] * vv[None, :, None] * q[:, None, 2]
+                    + (1 - uu)[None, :, None] * vv[None, :, None] * q[:, None, 3]).reshape(-1, 3))
+    if tri.any():
+        pts.append(c[tri, :3].mean(1))
+    pts = np.concatenate(pts)
+    dist = np.abs(np.asarray(fn.distance(pts), np.float64)) if fn is not None else np.zeros(1)
+    out["distance_p95"] = float(np.percentile(dist, 95) / size)
+    out["distance_max"] = float(dist.max() / size)
+    # sharp edges: the true creases (dense dual contouring edges whose faces meet at more than the angle),
+    # sampled every tenth of an edge; a sample counts when a mesh edge running the same way passes within a tenth
+    # of the target edge length
+    if store is not None:
+        d = dense(store, None, crease_angle, shapes=False)
+        ce = d.E[d.crease]
+        A, Bv = d.V[ce[:, 0]], d.V[ce[:, 1]]
+        L = np.linalg.norm(Bv - A, axis=1)
+        tt = (np.arange(4) + 0.5) / 4
+        S = (A[:, None] + (Bv - A)[:, None] * tt[None, :, None]).reshape(-1, 3)
+        Sw = np.repeat(L / 4, 4)
+        Sd = np.repeat(_unit(Bv - A), 4, 0)
+        from scipy.spatial import cKDTree
+
+        ea, eb = V[E[:, 0]], V[E[:, 1]]
+        tree = cKDTree(0.5 * (ea + eb))
+        k = min(8, len(E))
+        _, idx = tree.query(S, k)
+        idx = idx.reshape(len(S), -1)
+        a, b = ea[idx], eb[idx]
+        ab = b - a
+        t = np.clip(_dot(S[:, None] - a, ab) / np.maximum(_dot(ab, ab), 1e-30), 0, 1)
+        dd = np.linalg.norm(a + ab * t[..., None] - S[:, None], axis=-1)
+        par = np.abs(_dot(_unit(ab), Sd[:, None])) > 0.8
+        hit = ((dd < 0.1 * qm.edge) & par).any(1)
+        out["sharp_on_edges"] = float((Sw * hit).sum() / max(Sw.sum(), 1e-30)) if len(S) else 1.0
+        out["sharp_length"] = float(L.sum())
+    if qm.uv is not None:
+        out.update(uv_stretch(qm))
+    out["pass"] = {k: (out[k] <= v if k in ("distance_p95", "flipped", "degenerate") else out[k] >= v)
+                   for k, v in GATE.items() if k in out}
+    return out
+
+
+# -- UVs ------------------------------------------------------------------------------------------------------------
+def unwrap(qm: QuadMesh) -> None:
+    """Placeholder until the unwrapper lands."""
+    return None
+
+
+def uv_stretch(qm: QuadMesh) -> dict:
+    return {}
