@@ -9,6 +9,7 @@ import re
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from typing import Any
 from importlib import resources
 from pathlib import Path
 
@@ -220,12 +221,13 @@ def _component(d: dict) -> Component:
         for name, h in (d.get("asset_sha256") or {}).items():
             if not re.fullmatch(r"[0-9a-f]{64}", str(h)):
                 raise ManifestError(f"{cid}: asset_sha256[{name!r}] is not a sha256")
-    return Component(**{**d, "platforms": plats, "files": files, "modules": tuple(d.get("modules", ())),
+    kw: dict[str, Any] = {**d, "platforms": plats, "files": files, "modules": tuple(d.get("modules", ())),
                         "skip_tags": tuple(d.get("skip_tags", ())), "only_tags": tuple(d.get("only_tags", ())),
                         "drop": tuple(d.get("drop", ())), "packages": tuple(d.get("packages", ())),
                         "packages_no_deps": tuple(d.get("packages_no_deps", ())), "hf": tuple(d.get("hf", ())),
                         "manual": tuple(d.get("manual", ())),
-                        "preserve": tuple(d.get("preserve", ()))})
+                        "preserve": tuple(d.get("preserve", ()))}
+    return Component(**kw)
 
 
 def parse(text: str) -> Manifest:

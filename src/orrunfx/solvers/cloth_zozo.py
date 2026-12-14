@@ -40,6 +40,7 @@ import os
 import sys
 import time
 import weakref
+from typing import Any
 
 import numpy as np
 
@@ -1422,7 +1423,7 @@ def install(dest: str, tag: str = "", token: str | None = None) -> str:
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "orrunfx"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    def listed(url: str) -> list[dict]:
+    def listed(url: str) -> Any:  # a list of releases, or one release for a tag
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
             return json.load(r)
 
