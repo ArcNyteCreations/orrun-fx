@@ -210,6 +210,7 @@ def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_fon
         def wider(*a, **k):
             t = build(*a, **k)
             t["font.ui"] = "DejaVu Sans"
+            t["font.mono"] = "DejaVu Serif"  # no JetBrains Mono either: a wide proportional fallback
             for k in ("size.xs", "size.sm", "size.md"):
                 if k in t:
                     t[k] = int(t[k]) + 2

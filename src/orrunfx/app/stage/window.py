@@ -394,6 +394,8 @@ class StageChrome(QObject):
         bl.addWidget(self.ruler, 1)
         self.frame_btn = StageButton("", "The current frame. Click to open the Timeline")
         self.frame_btn.setObjectName("stageFrame")
+        self._frames = (0, 0)
+        self._frame_short = False
         self.frame_btn.setFont(ui_font("size.sm", mono=True))
         self.frame_btn.clicked.connect(lambda: self.on_drawer("Timeline"))
         bl.addWidget(self.frame_btn)
@@ -598,13 +600,23 @@ class StageChrome(QObject):
             self.cancel_btn.setVisible(on)
             self._replace()
 
+    def _frame_face(self, short: bool) -> None:
+        """The frame as "0012 / 0240", or (bottom arm short of room) the current frame alone; the end is in the
+        tooltip. The slot keeps one width as the digits change."""
+        self._frame_short = short
+        frame, end = self._frames
+        self.frame_btn.setText(f"{frame:04d}" if short else f"{frame:04d} / {end:04d}")
+        self.frame_btn.setToolTip(f"Frame {frame} of {end}. Click to open the Timeline")
+        fm = self.frame_btn.fontMetrics()  # digits change every frame: keep the slot wide enough for 4 + 4
+        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000" if short else "0000 / 0000") + 2 * _n("space.3"))
+        self.frame_btn.updateGeometry()
+
     def set_status(self, state: str, word: str, frame: int, end: int) -> None:
         c, glyph = state_mark(state)
         self.cook_label.setText(f"<span style='color:{c}'>{glyph}</span> {word}")
         self.cook_label.setToolTip(word)
-        self.frame_btn.setText(f"{frame:04d} / {end:04d}")
-        fm = self.frame_btn.fontMetrics()  # digits change every frame: keep the slot wide enough for 4 + 4
-        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000 / 0000") + 2 * _n("space.3"))
+        self._frames = (frame, end)
+        self._frame_face(self._frame_short)
         self.cook_label.setMinimumWidth(min(self.cook_label.sizeHint().width(),
                                             self.cook_label.fontMetrics().horizontalAdvance("■ Cooking to 0000") + 4))
         self.ruler.set_range(frame, end, self._cached)
@@ -786,6 +798,8 @@ class StageChrome(QObject):
             self.chip.updateGeometry()
         if self._play_icon_only:
             self._play_face(False)
+        if self._frame_short:
+            self._frame_face(False)
         for drop in (None, self.cam_label, self.cache_label):  # shed the least needed readouts first
             if drop is not None:
                 drop.setVisible(False)
@@ -800,16 +814,19 @@ class StageChrome(QObject):
             lay.invalidate()
             return cut + 2 * PAD + lay.minimumSize().width() + leg_w - (W - MARGIN - start)
 
-        # still short (wide system fonts at 200% zoom): the selection name shortens, then Play keeps only its icon;
-        # no button is ever cut
+        # still short (wide system fonts at 200% zoom): the selection name shortens, then Play keeps only its icon,
+        # then the frame shows only the current frame; no button is ever cut
         fm = self.chip.fontMetrics()
         floor = fm.horizontalAdvance("Wwww…")
-        for fold_play in (False, False, True, False, False):
+        for step in ("name", "name", "play", "frame", "name", "name"):
             over = short()
             if over <= 0:
                 break
-            if fold_play:
+            if step == "play":
                 self._play_face(True)
+                continue
+            if step == "frame":
+                self._frame_face(True)
                 continue
             keep = max(floor, fm.horizontalAdvance(self.chip.text()) - over)
             text = fm.elidedText(self._chip_full, Qt.TextElideMode.ElideRight, keep)
