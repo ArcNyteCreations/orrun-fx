@@ -32,7 +32,8 @@ import warp as wp
 
 from . import hair as hair_mod
 from . import principled as principled_mod
-from .cache import ALPHA_MIN, CREASE_COS, CacheData, GluedCache, cache_entry, cache_nodes_kernel, node_weights, splat_smooth_e
+from .cache import (ALPHA_MIN, CREASE_COS, CacheData, GluedCache, cache_entry, cache_nodes_kernel, field_smooth, node_weights,
+                    splat_smooth_e)
 from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
@@ -211,6 +212,7 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
     h.t = tmax
     h.kind = 0
     h.prim = -1
+    h.fb = -1
     q = wp.mesh_query_ray(mesh, o, d, tmax)
     if q.result:
         h.t = q.t
@@ -869,10 +871,13 @@ class Walk:
     ok: int
     x: wp.vec3  # exit point
     n: wp.vec3  # outward normal at the exit point
-    kind: int  # what was hit at the exit: 1 triangle, 2 Gaussian
+    kind: int  # what was hit at the exit: 1 triangle, 2 Gaussian, 3 field
     prim: int
     beta: wp.vec4
     d: wp.vec3  # walk direction when it crossed the boundary
+    fb: int  # FR4: a field exit's brick row, brick cells and local normal (its facing cache entry)
+    fp: wp.vec3
+    fn: wp.vec3
 
 
 @wp.func
@@ -1094,6 +1099,9 @@ def sss_walk(mesh: wp.uint64, gbvh: SplatTree,
             res.prim = h.prim
             res.beta = thr
             res.d = rd
+            res.fb = h.fb
+            res.fp = h.fp
+            res.fn = h.fn
             return res
         if max4(thr) < 1.0e-6:
             return res
@@ -1417,7 +1425,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         if g_mat[gp] >= 0:
                             break
                     xp = o0 + pk.t[layer] * d
-                    cp = cache_entry(cache, 2, gp, xp, d, wp.vec3(0.0, 0.0, 1.0), verts, tris, g_rt, g_surfel)
+                    cp = cache_entry(cache, 2, gp, xp, d, wp.vec3(0.0, 0.0, 1.0), verts, tris, g_rt, g_surfel, -1, wp.vec3(0.0), wp.vec3(0.0))
                     if cp < 0:
                         break
                     if cache.cnt[cp] < 4.0:
@@ -1549,7 +1557,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 # N3 glued cache: past the first hit, a diffuse surface gives its cached light and the path ends
                 if wp.static(CACHE):
                     if bounce >= 1:
-                        ce = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                        ce = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
                         dif = albedo
                         if wp.static(MAT):
                             cpid = int(-1)
@@ -1719,7 +1727,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         if ub[2] < sss_w or force_sss == 1:
                             # N3b: the cache knows what light leaves this bit of skin; no walk per pixel
                             if wp.static(CACHE):
-                                cse = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                                cse = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
                                 # (camera hits only: the entries learn the light leaving them toward the camera)
                                 if cse >= 0 and cache.lcnt[cse] > 0.0 and bounce == 0:
                                     lv = cache.l[cse]
@@ -1731,6 +1739,10 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                             l2 = cache.n_l[nwl.k2]
                                             if l0[0] >= 0.0 and l1[0] >= 0.0 and l2[0] >= 0.0:
                                                 lv = l0 * nwl.w0 + l1 * nwl.w1 + l2 * nwl.w2
+                                        if bounce == 0 and h.kind == 3 and cache.f_smooth == 1:  # FR4: skin exit light on facings
+                                            frl = field_smooth(cache, gbvh.fld, h.prim, h.fb, h.fp, h.fn)
+                                            if frl.lw > 0.0:
+                                                lv = frl.l
                                     c = wp.cw_mul(beta, lv)
                                     radiance += c
                                     if wp.static(PASSES):
@@ -1780,7 +1792,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                 if wk.kind == 1:
                                     ta = verts[tris[wk.prim, 0]]
                                     ngx = wp.normalize(wp.cross(verts[tris[wk.prim, 1]] - ta, verts[tris[wk.prim, 2]] - ta))
-                                cx = cache_entry(cache, wk.kind, wk.prim, x, -n, ngx, verts, tris, g_rt, g_surfel)
+                                cx = cache_entry(cache, wk.kind, wk.prim, x, -n, ngx, verts, tris, g_rt, g_surfel, wk.fb, wk.fp, wk.fn)
                                 if cx >= 0:
                                     c = wp.cw_mul(beta, cache.e[cx]) * (1.0 / PI)
                                     radiance += c
@@ -1793,7 +1805,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 cei = wp.vec3(0.0)
                 if wp.static(CACHE):
                     if bounce == 0 and walked == 0:
-                        cr = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel)
+                        cr = cache_entry(cache, h.kind, h.prim, x, d, h.normal, verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
                         if cr >= 0:
                             if cache.cnt[cr] >= 4.0:
                                 ratio = 0.0  # no light has reached this spot yet: nothing to scale
@@ -1815,6 +1827,13 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                             if sun > 0.0:
                                                 ratio = wp.min(ssn / sun, 1.0)
                                             cei = cache.n_e[nw.k0] * nw.w0 + cache.n_e[nw.k1] * nw.w1 + cache.n_e[nw.k2] * nw.w2
+                                    if h.kind == 3 and cache.f_smooth == 1:  # FR4: the facing entries around the hit, bilinear
+                                        frd = field_smooth(cache, gbvh.fld, h.prim, h.fb, h.fp, h.fn)
+                                        if frd.w > 0.0:
+                                            ratio = 0.0
+                                            if frd.su > 0.0:
+                                                ratio = wp.min(frd.ss / frd.su, 1.0)
+                                            cei = frd.ei
                     if ratio >= 0.0 and (n_lights > 0 or lamps.sun_on != 0):
                         cd_acc = wp.vec3(0.0)
                         for kk in range(RATIO_SAMPLES):
@@ -2432,6 +2451,35 @@ def surface_diffuse(kind: int, prim: int, tri_mat: wp.array(dtype=int), mat_albe
     return alb
 
 
+@wp.struct
+class FieldSite:
+    x: wp.vec3  # world point of a field entry's surface sample
+    n: wp.vec3  # world unit normal
+    o: wp.vec3  # ray origin: off the surface by a 20th of a cell (the sample is within 0.02 cell of it)
+    off: float  # that 20th of a cell (a walk into the surface starts this far under it)
+    patch: float  # the entry's patch size, world units
+
+
+@wp.func
+def field_site(cd: CacheData, fld: FieldTree, inst: int, b: int, j: int) -> FieldSite:
+    """Sample ``j`` of a brick-facing entry (brick row ``b``) of field instance ``inst``, in world space."""
+    c = fld.inst_cell[inst]
+    m = cd.f_m[inst]
+    nl = cd.f_s_n[j]
+    r = FieldSite()
+    r.x = wp.transform_point(m, fld.b_lo[b] + cd.f_s_p[j] * c)
+    mi = fld.inst_inv[inst]
+    gw = wp.vec3(mi[0, 0] * nl[0] + mi[1, 0] * nl[1] + mi[2, 0] * nl[2],
+                 mi[0, 1] * nl[0] + mi[1, 1] * nl[1] + mi[2, 1] * nl[2],
+                 mi[0, 2] * nl[0] + mi[1, 2] * nl[1] + mi[2, 2] * nl[2])
+    r.n = wp.normalize(gw)
+    cw = wp.length(wp.transform_vector(m, nl * c))  # a cell, measured along the normal in world units
+    r.off = 0.05 * cw
+    r.o = r.x + r.n * wp.max(RAY_EPS, r.off)
+    r.patch = cw * 8.0 / float(wp.max(cd.f_res, 1))
+    return r
+
+
 @wp.kernel
 def cache_update_kernel(
     mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
@@ -2443,7 +2491,7 @@ def cache_update_kernel(
     mat_pidx: wp.array(dtype=int), g_mat: wp.array(dtype=int), pmats: wp.array(dtype=PMat),
     env: wp.vec3, lamps: Lamps, cache: CacheData,
     u_prim: wp.array(dtype=int), u_cell: wp.array(dtype=int), u_side: wp.array(dtype=int),
-    seed: int, rays: int, alpha_min: float, young_cnt: int, view_w: int, cam_pos: wp.vec3,
+    seed: int, rays: int, alpha_min: float, young_cnt: int, view_w: int, cam_pos: wp.vec3, field_sites: int,
 ):
     """One frame of N3 cache updates: per entry and side, ``rays`` x (NEE + one cosine ray that reads the
     cache where it lands), blended into the entry's moving average. N9: the cosine path traces on (NEE +
@@ -2463,7 +2511,21 @@ def cache_update_kernel(
     ci = float(0.0)
     cj = float(0.0)
     cres = float(1.0)
-    if p >= 0:
+    # FR4 (field_sites = 1): site = (instance u_prim, store-local entry u_cell) of a brick-facing entry; its update
+    # rays start at its surface samples (one picked per ray), so it holds the light of its own patch of surface
+    f_s0 = int(0)
+    f_ns = int(0)
+    f_sg = int(0)
+    fsite = FieldSite()
+    if field_sites == 1:
+        f_sg = cache.f_soff[p] + u_cell[tid]
+        f_s0 = cache.f_s_off[f_sg]
+        f_ns = cache.f_s_off[f_sg + 1] - f_s0
+        k = cache.f_base + cache.f_ibase[p] + u_cell[tid]
+        fsite = field_site(cache, gbvh.fld, p, cache.f_brick[f_sg], f_s0)
+        x = fsite.x
+        n = fsite.n
+    elif p >= 0:
         a = verts[tris[p, 0]]
         b = verts[tris[p, 1]]
         c = verts[tris[p, 2]]
@@ -2493,6 +2555,8 @@ def cache_update_kernel(
     if side == 1:
         n = -n
     origin = x + n * RAY_EPS
+    if field_sites == 1:
+        origin = fsite.o
     if skip >= 0:
         origin = x
         if g_surfel[skip] == 1:
@@ -2529,9 +2593,12 @@ def cache_update_kernel(
             ay = wp.vec3(rts[1, 0], rts[1, 1], rts[1, 2]) / wp.max(iss[1], 1.0e-12)
             reach = 4.0 * CUTOFF_SIGMA / wp.max(wp.min(iss[0], iss[1]), 1.0e-12)
             near0 = 0.5 * reach
-    if p >= 0 and view_w != 0:
+    if p >= 0 and view_w != 0 and field_sites == 0:
         spread = 2
         reach = 3.0 * wp.max(wp.length(tb - ta), wp.length(tc - ta)) / cres
+    if field_sites == 1:
+        spread = 3
+        reach = 3.0 * fsite.patch
     wr = float(1.0)
     for _r in range(rays):
         er = wp.vec3(0.0)
@@ -2572,6 +2639,20 @@ def cache_update_kernel(
             if wp.dot(wv, n) <= 0.0:
                 wv = n
             wr = wp.max(transmittance(mesh, gbvh, origin, wv, reach, -1, g_pos, g_rt, g_inv_s, g_op, g_surfel), 1.0e-3)
+        if spread == 3:
+            # a sample of the patch for every ray (the samples are the patch: no fixed point to start from), weighted
+            # by whether the camera sees it within a few patches, as a triangle cell's (N9) when view_w is on
+            fsite = field_site(cache, gbvh.fld, p, cache.f_brick[f_sg], f_s0 + wp.randi(rng) % wp.max(f_ns, 1))
+            x = fsite.x
+            n = fsite.n
+            origin = fsite.o
+            wr = 1.0
+            if view_w != 0:
+                wv = cam_pos - origin
+                wv = wv / wp.max(wp.length(wv), 1.0e-30)
+                if wp.dot(wv, n) <= 0.0:
+                    wv = n
+                wr = wp.max(transmittance(mesh, gbvh, origin, wv, reach, -1, g_pos, g_rt, g_inv_s, g_op, g_surfel), 1.0e-3)
         ul = wp.vec4(wp.randf(rng), wp.randf(rng), wp.randf(rng), wp.randf(rng))
         ls = sample_lamp(ul, origin, origin, wp.vec3(0.0), n, light_tri, lt, n_lights, verts, tris,
                          tri_area, tri_light_pmf, tri_mat, lamps)
@@ -2604,7 +2685,7 @@ def cache_update_kernel(
                 eir += wp.cw_mul(thr, env) * PI
                 break
             xh = po + h.t * dd
-            ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel)
+            ce = cache_entry(cache, h.kind, h.prim, xh, dd, h.normal, verts, tris, g_rt, g_surfel, h.fb, h.fp, h.fn)
             if ce < 0 and h.kind != 3:
                 break
             # FR1: the field has no cache entries yet (FR4 glues them to brick facings): its hits are traced
@@ -2687,7 +2768,7 @@ def cache_sss_kernel(
     mat_ska: wp.array(dtype=wp.vec4), mat_skb: wp.array(dtype=wp.vec3), g_ska: wp.array(dtype=wp.vec4),
     g_skb: wp.array(dtype=wp.vec3), skin_ta: wp.array(dtype=wp.vec3), skin_tb: wp.array(dtype=wp.vec3),
     cache: CacheData, s_prim: wp.array(dtype=int), s_cell: wp.array(dtype=int),
-    seed: int, walks: int, alpha_min: float, cam_pos: wp.vec3,
+    seed: int, walks: int, alpha_min: float, cam_pos: wp.vec3, field_sites: int,
 ):
     """N3b: the light leaving each subsurface entry. A walk starts at the entry (seen from the camera, N7), wanders
     inside, and where it comes out the irradiance cache says what light falls there; the entry keeps a
@@ -2705,7 +2786,28 @@ def cache_sss_kernel(
     rough = float(1.0)
     ska = wp.vec4(0.0)
     skb = wp.vec3(0.0)
-    if p >= 0:
+    # FR4 (field_sites = 1): site = (instance s_prim, store-local entry s_cell); walks start at its samples
+    f_s0 = int(0)
+    f_ns = int(0)
+    f_sg = int(0)
+    fsite = FieldSite()
+    if field_sites == 1:
+        kind = 3
+        f_sg = cache.f_soff[p] + s_cell[tid]
+        f_s0 = cache.f_s_off[f_sg]
+        f_ns = cache.f_s_off[f_sg + 1] - f_s0
+        k = cache.f_base + cache.f_ibase[p] + s_cell[tid]
+        fsite = field_site(cache, gbvh.fld, p, cache.f_brick[f_sg], f_s0)
+        x = fsite.x
+        n = fsite.n
+        mi = gbvh.fld.inst_mat[p]
+        albedo = mat_albedo[mi]
+        rad = mat_sss_r[mi]
+        ior = mat_sss_ior[mi]
+        rough = mat_sss_rough[mi]
+        ska = mat_ska[mi]
+        skb = mat_skb[mi]
+    elif p >= 0:
         a = verts[tris[p, 0]]
         b = verts[tris[p, 1]]
         c = verts[tris[p, 2]]
@@ -2757,6 +2859,14 @@ def cache_sss_kernel(
     if wp.dot(wv, n) <= 0.0:
         wv = n
     for _w in range(walks):
+        if field_sites == 1:  # a sample of the patch per walk, entered from the camera's side as above
+            fsite = field_site(cache, gbvh.fld, p, cache.f_brick[f_sg], f_s0 + wp.randi(rng) % wp.max(f_ns, 1))
+            x = fsite.x
+            n = fsite.n
+            wv = cam_pos - x
+            wv = wv / wp.max(wp.length(wv), 1.0e-30)
+            if wp.dot(wv, n) <= 0.0:
+                wv = n
         wo = sss_entry(n, wv, ior, rough, wp.randf(rng), wp.randf(rng))
         if wp.length_sq(wo) == 0.0:
             continue
@@ -2765,6 +2875,8 @@ def cache_sss_kernel(
         if kind == 2:
             p_in = x
             skip_in = prim
+        if kind == 3:  # under the sample's own surface error (0.02 cell), still well inside a mean free path
+            p_in = x - n * fsite.off
         t_in = exp4(-epi4 / wp.max(wp.abs(wp.dot(wo, n)), 0.2))
         wk = sss_walk(mesh, gbvh, g_pos, g_rt, g_inv_s, g_op, g_surfel, p_in, n, wo, skip_in,
                       sig, a4, wp.vec4(t_in[0], t_in[1], t_in[2], 0.0), wp.randi(rng))
@@ -2775,7 +2887,7 @@ def cache_sss_kernel(
         if wk.kind == 1:
             ta = verts[tris[wk.prim, 0]]
             ngx = wp.normalize(wp.cross(verts[tris[wk.prim, 1]] - ta, verts[tris[wk.prim, 2]] - ta))
-        cx = cache_entry(cache, wk.kind, wk.prim, wk.x, -wk.n, ngx, verts, tris, g_rt, g_surfel)
+        cx = cache_entry(cache, wk.kind, wk.prim, wk.x, -wk.n, ngx, verts, tris, g_rt, g_surfel, wk.fb, wk.fp, wk.fn)
         if cx >= 0:
             bw = wp.vec3(wk.beta[0] * t_out[0], wk.beta[1] * t_out[1], wk.beta[2] * t_out[2])
             lo += wp.cw_mul(bw, cache.e[cx]) * (1.0 / PI)
@@ -2858,7 +2970,7 @@ class Renderer:
                  cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True,
                  young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None,
                  field_normals: str = "smooth", field_seam: float = FIELD_SEAM, field_ao: bool = False,
-                 field_filter: str = FIELD_FILTER):
+                 field_filter: str = FIELD_FILTER, field_cache_cells: int | None = None):
         wp.init()
         if field_normals not in ("smooth", "cell"):
             raise ValueError("field_normals is 'smooth' (central difference, the default) or 'cell' (faceted)")
@@ -3037,7 +3149,10 @@ class Renderer:
         self.use_cache = bool(cache)
         if self.use_cache:
             kw = {} if cache_cells is None else {"cells": int(cache_cells)}
-            self.cache = GluedCache(verts, tris, self.lamp_base, self.n_gaussians, surfel, dev, **kw)
+            if field_cache_cells is not None:
+                kw["field_cells"] = int(field_cache_cells)
+            # FR4: the field's entries are glued to its brick facings (cache.FieldCache)
+            self.cache = GluedCache(verts, tris, self.lamp_base, self.n_gaussians, surfel, dev, fields=self.fields, **kw)
             self.cache_data = self.cache.data
             if splat_smooth and g is not None and len(g):  # N8: neighbours for the splat smooth read
                 self.cache.set_splats(pos, rt, g.scales[:, 0], surfel, dev)
@@ -3046,6 +3161,7 @@ class Renderer:
                 tri_s = mat_s[mats[:self.lamp_base]] if self.lamp_base else np.zeros(0, bool)
                 g_s = (((g_sss > 0) | (gskb[:, 2] > 0)) & (surfel != 3))[:self.n_gaussians]
                 self.cache.set_subsurface(tri_s, g_s, dev)
+                self.cache.set_field_subsurface(np.array([bool(mat_s[f.material]) for f in scene.fields], bool), dev)
         else:
             self.cache = None
             self.cache_data = cache_disabled(dev)
@@ -3370,7 +3486,18 @@ class Renderer:
                 self.gtree, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
                 self.mat_pidx, self.g_mat, self.pmats, wp.vec3(*self.scene.environment), self.lamps,
                 c.data, c.u_prim, c.u_cell, c.u_side, int(c.frames if seed is None else seed) + 7919, int(rays),
-                float(ALPHA_MIN), int(self.young_cnt), int(self.view_weighted), wp.vec3(*self.scene.camera.basis()[0])])
+                float(ALPHA_MIN), int(self.young_cnt), int(self.view_weighted), wp.vec3(*self.scene.camera.basis()[0]), 0])
+        fc = c.field
+        if fc is not None and fc.n_sites:  # FR4: the field's brick-facing entries
+            if getattr(self, "_f_side", None) is None:  # field entries are one-sided: side 0 (outside) only
+                self._f_side = wp.zeros(fc.n_sites, dtype=int, device=self.device)
+            wp.launch(cache_update_kernel, dim=fc.n_sites, device=self.device, inputs=[
+                self.mesh.id, self.verts, self.tris, self.tri_mat, self.tri_area, self.tri_pmf,
+                self.mat_albedo, self.mat_emit, self.light_tri, self.light_tree, self.n_lights,
+                self.gtree, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                self.mat_pidx, self.g_mat, self.pmats, wp.vec3(*self.scene.environment), self.lamps,
+                c.data, fc.u_inst, fc.u_ent, self._f_side, int(c.frames if seed is None else seed) + 15485863, int(rays),
+                float(ALPHA_MIN), int(self.young_cnt), int(self.view_weighted), wp.vec3(*self.scene.camera.basis()[0]), 1])
         if c.sss_threads:
             wp.launch(cache_sss_kernel, dim=c.sss_threads, device=self.device, inputs=[
                 self.mesh.id, self.verts, self.tris, self.tri_mat, self.mat_albedo,
@@ -3378,7 +3505,15 @@ class Renderer:
                 self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
                 self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
                 c.data, c.s_prim, c.s_cell, int(c.frames if seed is None else seed) + 104729, int(rays),
-                float(ALPHA_MIN), wp.vec3(*self.scene.camera.basis()[0])])
+                float(ALPHA_MIN), wp.vec3(*self.scene.camera.basis()[0]), 0])
+        if c.f_sss_threads:  # FR4: N3b on the field's brick facings
+            wp.launch(cache_sss_kernel, dim=c.f_sss_threads, device=self.device, inputs=[
+                self.mesh.id, self.verts, self.tris, self.tri_mat, self.mat_albedo,
+                self.gtree, self.g_pos, self.g_rt, self.g_inv_s, self.g_op, self.g_surfel, self.g_albedo,
+                self.mat_sss_r, self.mat_sss_ior, self.mat_sss_rough, self.g_sss_r, self.g_sss_ior, self.g_sss_rough,
+                self.mat_ska, self.mat_skb, self.g_ska, self.g_skb, self.skin_ta, self.skin_tb,
+                c.data, c.fs_inst, c.fs_ent, int(c.frames if seed is None else seed) + 179424673, int(rays),
+                float(ALPHA_MIN), wp.vec3(*self.scene.camera.basis()[0]), 1])
         if c.n_nodes:  # N7: the smooth read's lattice nodes, from this frame's cells
             wp.launch(cache_nodes_kernel, dim=2 * c.n_nodes, device=self.device, inputs=[
                 self.verts, self.tris, c.data, c.nd_tri, c.nd_ij, c.nd_mate, c.v_off, c.v_tris, float(CREASE_COS)])
