@@ -163,3 +163,20 @@ def test_dump_lists_an_open_combo_boxs_choices(app, tmp_path):
     text = dump(b, coords=True)["text"]
     assert "item 'silk'" in text and "@" in text.split("item 'silk'")[1].split("\n")[0]
     hands.key("Escape")
+
+
+def test_dump_lists_graph_nodes_with_click_points(app):
+    from PySide6.QtWidgets import QGraphicsRectItem, QGraphicsScene, QGraphicsView
+
+    from orrunfx.app.ui_dump import dump
+
+    b = Board()
+    scene = QGraphicsScene()
+    item = QGraphicsRectItem(0, 0, 80, 30)
+    item.node = {"title": "Fluid Solver", "type": "fluid_solver"}
+    scene.addItem(item)
+    view = QGraphicsView(scene, b)
+    view.resize(300, 200)
+    view.show()
+    text = dump(b, coords=True)["text"]
+    assert "node 'Fluid Solver' (fluid_solver) @" in text
