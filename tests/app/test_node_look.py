@@ -190,6 +190,16 @@ def test_p_toggles_the_preview_drawn_off_the_ui_thread(view, app):
     assert solver.heavy and not solver.preview  # off by default on heavy nodes
 
 
+def test_zooming_out_of_near_stops_the_preview(view):
+    zoom(view, 1.5)
+    it = view.items_by_id["g"]
+    if not it.preview:
+        view.toggle_preview("g")
+    assert it.preview
+    zoom(view, 1.0)  # near -> mid: the item's own level is read, so it must change first
+    assert view.lod == "mid" and not it.preview
+
+
 def test_positions_are_spread_for_the_bigger_nodes(view, engine):
     pos = next(n["pos"] for n in engine.describe_graph()["nodes"] if n["id"] == "t")
     assert view.items_by_id["t"].pos() == to_view(pos) and to_graph(to_view(pos)) == pos
