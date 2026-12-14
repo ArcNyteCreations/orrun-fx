@@ -298,6 +298,9 @@ class Denoiser:
         self.h_len = wp.zeros(npix, dtype=float, device=dev)
         self.o_len = wp.zeros(npix, dtype=float, device=dev)
         self.prev = None
+        # FR4: which field instance each pixel shows and the instances' motion (a renderer without fields: none)
+        self._no_ins = wp.full(npix, -1, dtype=int, device=dev)
+        self._no_motion = wp.array(np.eye(4, dtype=np.float32)[None], dtype=wp.mat44, device=dev)
 
     def reset(self) -> None:
         self.prev = None
@@ -316,7 +319,7 @@ class Denoiser:
             pc = (*self.prev, 1)
         wp.launch(temporal_kernel, dim=npix, device=dev, inputs=[
             r.accum, 1.0 / max(r.samples, 1), g.pos, g.nrm, g.alb, self.h_irr, self.h_alb, self.h_len,
-            self.h_pos, self.h_nrm, g.ins, r.field_prev, *pc, wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), float(tan_half),
+            self.h_pos, self.h_nrm, getattr(g, "ins", self._no_ins), getattr(r, "field_prev", self._no_motion), *pc, wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), float(tan_half),
             w, h, self.max_history, self.plane_tol, self.spike, self.o_irr, self.o_alb, self.o_len, self.dem])
         cam_v = wp.vec3(*pos)
         if not self.feedback or self.passes == 0:
