@@ -2,6 +2,8 @@
 
 **The bar:** better than Houdini for simulation and better than Marvelous Designer for garments. Every gate is judged on how the shot looks and how the tool feels, not only on passing tests. When speed and quality conflict, quality wins.
 
+**Direction since Dec 14, 2026 (owner, "no more temp tech"):** one unified material field per object (sparse 8^3 bricks, [UNIFIED_FIELD.md](UNIFIED_FIELD.md)) that the modeller, every solver and the renderer share; Orrun Render traces the bricks directly, real-time in the viewport and at film quality for finals, replacing Cycles once promoted; splats are import and export only; hair renders as strands. Priority: the renderer, then node networks, hands-on modelling and rigging, then photoreal characters on bricks. Where a phase below says "rendered in Cycles" or names splats as a look, that is the path before Orrun Render's promotion. Every track's current state: [handoff/ROADMAP_FULL.md](handoff/ROADMAP_FULL.md); the first pre-release: [handoff/PRE_RELEASE.md](handoff/PRE_RELEASE.md).
+
 Feature coverage against Houdini FX, Nuke and Blender is tracked in [FEATURE_PARITY.md](FEATURE_PARITY.md); its "Add" items belong to the phases named there. How Orrun FX keeps up with new tech after 1.0 (scene format versions, versioned nodes, LTS releases, model swaps, the Vulkan move, the re-audit schedule) is in [UPGRADE_PATH.md](UPGRADE_PATH.md).
 
 Each phase ends with a **gate**: a test shot that must pass before the next phase starts. Every gate shot becomes a coupling regression test that all later phases re-run, so new solvers can't silently break old interactions. Durations are left open.
