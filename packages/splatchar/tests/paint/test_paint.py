@@ -195,7 +195,8 @@ def test_ply_reader_takes_the_smallest_ascii_body(tmp_path):
     p.write_bytes(b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nend_header\n1 2")
     names, n, rec = _read_ply(p)
     assert names == ["x", "y"] and n == 1 and rec["y"][0] == 2.0
-    p.write_bytes(b"ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\nelement face 2\nproperty list uchar int i\nend_header\n")
+    p.write_bytes(b"ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\n"
+                  b"element face 2\nproperty list uchar int i\nend_header\n")
     assert _read_ply(p)[1] == 0
 
 
