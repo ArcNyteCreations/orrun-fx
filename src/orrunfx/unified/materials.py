@@ -478,7 +478,8 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
     for j, part in enumerate(parts):
         lo, hi = part.points.min(0), part.points.max(0)
-        st = B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=j), (lo, hi), cell, name=part.name or f"part{j}")
+        st = B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=j), (lo, hi), cell, name=part.name or f"part{j}",
+                                      edges=None)  # the sampled mesh distance is too rough (and slow) for edge cells
         origin = st.origin
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
                                        ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", "normal", None)):

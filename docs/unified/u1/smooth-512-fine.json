@@ -4,7 +4,7 @@
  "cell_m": 0.0021714843750000002,
  "machine": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
  "cpus": 4,
- "build_shape_s": 1.9491844560000118,
+ "build_shape_s": 6.763355386999933,
  "level_bricks": [
   12113,
   2984,
@@ -18,23 +18,44 @@
   "key": 8.0,
   "sdf": 512.0
  },
- "surface_samples": 5723843,
- "sample_s": 14.530507456999885,
- "bake_colour_s": 48.69055358699984,
+ "edges": {
+  "angle_deg": 30.0,
+  "cells": 0,
+  "bytes_per_brick": 0.0,
+  "points_in_edge_cells": 0,
+  "planes": {
+   "mean": 0.0,
+   "p99": 0.0,
+   "max": 0.0
+  },
+  "trilinear": {
+   "mean": 0.0,
+   "p99": 0.0,
+   "max": 0.0
+  },
+  "elsewhere": {
+   "mean": 0.004094374596779641,
+   "p99": 0.01224916193910306,
+   "max": 0.017025972756197598
+  }
+ },
+ "surface_samples": 5723410,
+ "sample_s": 8.735653538000065,
+ "bake_colour_s": 28.315464184999996,
  "bake_colour": {
-  "samples": 5723843,
+  "samples": 5723410,
   "outside": 0,
   "tiles": 10632
  },
- "bake_orm_s": 52.56286593999994,
+ "bake_orm_s": 27.61963562599999,
  "bake_orm": {
-  "samples": 5723843,
+  "samples": 5723410,
   "outside": 0,
   "tiles": 10632
  },
- "bake_normal_s": 43.66397226900017,
+ "bake_normal_s": 24.735266980000006,
  "bake_normal": {
-  "samples": 5723843,
+  "samples": 5723410,
   "outside": 0,
   "tiles": 10632
  },
@@ -52,31 +73,38 @@
   "tile:normal": 224.70007430033849
  },
  "memory_total_b_per_brick": 1211.1002229010155,
- "disk_b_per_brick": 1647.1675885412367,
+ "disk_b_per_brick": 1647.2458515644348,
  "disk_files_b_per_brick": {
   "facing.u8": 1.3302237265747543,
   "sdf.u8": 681.0745480062742,
   "tile_first.u32": 5.320894906299017,
   "coord.i32": 15.962684718897053,
-  "orm.bc7": 310.9069594650376,
-  "normal.bc5": 310.9069594650376,
+  "orm.bc7": 310.9280937835384,
+  "normal.bc5": 310.9280937835384,
   "key.u64": 10.641789812598034,
-  "colour.bc7": 310.9069594650376,
-  "meta.json": 0.1165689754808883
+  "colour.bc7": 310.9280937835384,
+  "meta.json": 0.13142904317675225
  },
- "read_sdf_us": 1.6828288450005857,
- "read_colour_us": 4.14611476999994,
+ "read_sdf_us": 1.4545439350001743,
+ "read_colour_us": 3.837177820000193,
  "surface_error_cells": {
-  "mean": 0.004159599542617798,
-  "p99": 0.012107637710869312
+  "mean": 0.0041598910465836525,
+  "p99": 0.012116081081330776
  },
- "colour_psnr_db": 56.282725021591595,
+ "colour_psnr_db": 56.244801722862235,
  "memory_total_b": 14670057,
- "disk_total_b": 19952141,
+ "disk_total_b": 19953089,
  "u0_bricks": 11966,
  "memory_b_per_u0_brick": 1225.9783553401303,
- "disk_b_per_u0_brick": 1667.4027243857597,
+ "disk_b_per_u0_brick": 1667.4819488550895,
  "memory_b_per_cm2": 723.8849777174589,
  "meets_memory_target": true,
- "meets_disk_target": true
+ "meets_disk_target": true,
+ "forest": {
+  "instances": 10000,
+  "object_b": 19951497,
+  "instance_b": 52.0,
+  "total_b": 20471497,
+  "copies_b": 199514970000
+ }
 }

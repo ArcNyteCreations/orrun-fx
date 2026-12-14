@@ -39,7 +39,7 @@ from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. FR1, FR2 need n
 - Normals: smooth (default) = central difference across brick faces, falling back (blended 6-12 deg) to the cell
   gradient at edges. Smooth object glossy FLIP 0.0078 vs cell 0.0132 vs mesh view 0.0121.
 - **Sharp edges ARE visible** (hard object FLIP 0.029 vs mesh view 0.0008; 71% of it at edges): rounded edges
-  catch light, bore rim jagged, faint stripes on faces at an angle to the grid. Needs edge data in the store (U1).
+  catch light, bore rim jagged, faint stripes on faces at an angle to the grid. Needs edge data in the store (U1): built as level-0 edge cells with 2-3 planes (UNIFIED_FIELD.md "Sharp edges").
   Pictures: project files `orrun-fx/renderer/fr1/`.
 - Cache (real-time) mode: field has no entries until FR4; `cache_update_kernel` traces on through field hits like a
   young entry. Emissive and subsurface field materials refused (FR6 for SSS).

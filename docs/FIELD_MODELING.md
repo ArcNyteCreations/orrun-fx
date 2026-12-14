@@ -135,7 +135,9 @@ The unified material field ([UNIFIED_FIELD.md](UNIFIED_FIELD.md)) stores each ob
 roughness, metal, normals) and custom channels. A field model goes in with `BrickStore.from_field(model, cell)`
 (its own Lipschitz bound decides which bricks it may skip), and a brick store answers the field interface
 (`distance`, `gradient`, `bounds`; `lipschitz` is a number on it), so the narrow-band mesher and anything else that takes a field
-model reads it as one. Nothing in the graph makes one yet: the node and the views from bricks (splats, quads,
+model reads it as one. The hard-surface edges and corners a field model makes stay sharp in the store: the cells
+an edge passes through keep 2 or 3 planes (found from the model's gradient, about 10 bytes a cell), where plain
+8-bit corners would round them off within a cell. Nothing in the graph makes one yet: the node and the views from bricks (splats, quads,
 particles) are U2. Because U1 is the direction, F5 (splat output), F7 (scale and quality: mesh to field, adaptive
 cells) and F8 (sculpting) are on hold until they can build on the brick store instead of beside it: F8's sculpt
 layers are the store's `offset` layers (a signed displacement in the object's bricks, with opacity, tags and an

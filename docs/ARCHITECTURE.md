@@ -87,7 +87,7 @@ One standalone desktop app, `orrunfx.app`, built on Qt 6 (PySide6). It is a clie
 The direction for geometry is one adaptive field per object (shape, matter, light, motion) in a sparse tree of
 8 x 8 x 8-cell bricks, read and written by the modeler, the solvers and the renderer, with splats, quads,
 particles and strands as views made from it ([UNIFIED_FIELD.md](UNIFIED_FIELD.md)). U1, the brick store, is
-built (`orrunfx.unified.bricks`: distance, surface tiles, custom channels, edit layers, instances, levels of
+built (`orrunfx.unified.bricks`: distance with sharp-edge cells, surface tiles, custom channels, edit layers, instances, levels of
 detail, an `orrunfx.stream/1` folder Orrun Render reads with numpy alone). Nothing in the graph or the solvers
 uses it yet: views (U2), solvers writing back (U3) and the renderer reading it (U4) come next, each with the
 owner's go.

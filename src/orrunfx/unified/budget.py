@@ -62,6 +62,36 @@ def procedural(p: np.ndarray, kind: str) -> np.ndarray:
     return np.stack([(a + 1) * 127.5, (b + 1) * 127.5, (np.sqrt(1 - a * a - b * b) + 1) * 127.5], 1)
 
 
+def edge_error(model, st: B.BrickStore, count: int = 2_000_000, seed: int = 0) -> dict:
+    """Distance error against the source near the surface (within a cell), in the sharp-edge cells with their
+    planes and with trilinear alone, and outside them."""
+    rng = np.random.default_rng(seed)
+    L = st.levels[0]
+    bi = rng.integers(0, len(L), count)
+    p = st.origin + (L.coord[bi].astype(np.float64) * B.BRICK + rng.random((count, 3)) * B.BRICK) * st.cell
+    want = np.asarray(model.distance(p), np.float64)
+    p, want = p[np.abs(want) < st.cell], want[np.abs(want) < st.cell]
+    got = st.sample_sdf(p)
+    cells, planes = L.edge_cell, L.edge_planes
+    L.edge_cell, L.edge_planes = np.zeros(0, np.uint32), np.zeros((0, B.EDGE_BYTES), np.uint8)
+    tri = st.sample_sdf(p)
+    L.edge_cell, L.edge_planes = cells, planes
+    g = np.floor((p - st.origin) / st.cell).astype(np.int64)
+    loc = g & 7
+    cid = L.find(g >> 3) * 512 + loc[:, 2] * 64 + loc[:, 1] * 8 + loc[:, 0]
+    j = np.minimum(np.searchsorted(cells, cid), max(len(cells) - 1, 0))
+    inside = (np.asarray(cells)[j] == cid) if len(cells) else np.zeros(len(p), bool)
+
+    def stats(err):
+        err = np.abs(err) / st.cell
+        return {"mean": float(err.mean()), "p99": float(np.percentile(err, 99)), "max": float(err.max())} \
+            if len(err) else {"mean": 0.0, "p99": 0.0, "max": 0.0}
+
+    return {"angle_deg": st.edge_angle, "cells": int(len(cells)), "bytes_per_brick": float(cells.nbytes + planes.nbytes) / len(L),
+            "points_in_edge_cells": int(inside.sum()), "planes": stats(got[inside] - want[inside]),
+            "trilinear": stats(tri[inside] - want[inside]), "elsewhere": stats(got[~inside] - want[~inside])}
+
+
 def _per_brick(nbytes: dict, n: int) -> dict:
     return {k: v / n for k, v in nbytes.items()}
 
@@ -81,6 +111,11 @@ def measure(obj: str = "hard", resolution: int = 512, fine: bool = False, instan
     out["shape_memory_b_per_brick"] = _per_brick(st.nbytes(0), n0)
     log(f"{obj} {resolution}: {n0:,} bricks at level 0, levels {out['level_bricks']}, "
         f"shape {sum(out['shape_memory_b_per_brick'].values()):.0f} B a brick ({out['build_shape_s']:.1f} s)")
+    out["edges"] = edge_error(model, st, seed=seed)
+    e = out["edges"]
+    log(f"  sharp edges: {e['cells']:,} edge cells ({e['bytes_per_brick']:.1f} B a brick); distance error in them "
+        f"{e['planes']['mean']:.3f} cell mean, {e['planes']['p99']:.3f} p99 (trilinear alone {e['trilinear']['mean']:.3f}, "
+        f"{e['trilinear']['p99']:.3f})")
     r = 16 if fine else 8  # 8: a tile texel is one cell; 16: half a cell (materials twice as fine as the shape)
     t0 = time.perf_counter()
     p, f = surface_samples(model, st, cell * 8 / r / 2)
@@ -156,6 +191,48 @@ def measure(obj: str = "hard", resolution: int = 512, fine: bool = False, instan
     return out
 
 
+def write_golden(folder: str | Path, resolution: int = 48, count: int = 4000, seed: int = 0) -> Path:
+    """A small golden brick store for other readers (Orrun Render's FR3): the hard object at ``resolution`` with
+    sharp edges, colour (BC7), roughmetal (BC5), occlusion (BC4) and normal (BC5) tiles, a smooth subtract layer,
+    and an assembly placing it twice (once rotated). Writes ``assembly/`` (the object is its ``refs/00``) and
+    ``expected.npz``: query points near the surface and what this reader returns there (``distance_object``
+    without layers, ``distance_layered``, ``distance_assembly``, each tile channel at the object's points with
+    the field normal)."""
+    folder = Path(folder)
+    model = reference_field("hard")
+    lo, hi = (np.asarray(b, np.float64) for b in model.bounds())
+    cell = float((hi - lo).max()) / resolution
+    st = B.BrickStore.from_field(model, cell, name="hard-golden")
+    p, f = surface_samples(model, st, cell / 2)
+    v = procedural(p, "orm")
+    for name, codec, enc, vals in (("colour", "bc7", "srgb", procedural(p, "colour")),
+                                   ("roughmetal", "bc5", "linear", v[:, 1:3]), ("occlusion", "bc4", "linear", v[:, :1]),
+                                   ("normal", "bc5", "normal", procedural(p, "normal"))):
+        st.bake_tiles(B.TileChannel(name, codec, 8, enc, (255.0,) * 3 if name == "occlusion" else
+                                    (128.0, 128.0, 255.0) if name == "normal" else (128.0,) * 3), p, f, vals)
+    rng = np.random.default_rng(seed)
+    q = p[rng.choice(len(p), count, replace=False)] + rng.normal(scale=0.5 * cell, size=(count, 3))
+    out = {"points": q, "distance_object": st.sample_sdf(q)}
+    n = st.normal(q)
+    out["normal_field"] = n
+    for name in st.tile_channels:
+        out[f"tile_{name}"] = st.sample(name, q, n)
+    ctr = 0.5 * (lo + hi)
+    st.edit(lambda x: np.linalg.norm(np.asarray(x) - ctr - [0, 0, hi[2] - ctr[2]], axis=1) - 0.25 * (hi - lo).max(),
+            (ctr - 0.3 * (hi - lo).max(), ctr + 0.3 * (hi - lo).max() + [0, 0, hi[2] - ctr[2]]), "subtract",
+            blend="smooth", radius=2 * cell, name="dent")
+    out["distance_layered"] = st.sample_sdf(q)
+    asm = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
+    c, s_ = np.cos(0.6), np.sin(0.6)
+    xf = np.array([np.eye(3, 4), [[c, -s_, 0, 2.0 * (hi - lo).max()], [s_, c, 0, 0], [0, 0, 1, 0]]])
+    asm.instance(st, xf)
+    out["distance_assembly"] = asm.sample_sdf(q)
+    B.save(asm, folder / "assembly")
+    with open(folder / "expected.npz", "wb") as fh:
+        np.savez_compressed(fh, allow_pickle=False, **{k: np.asarray(x) for k, x in out.items()})
+    return folder
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.unified.budget", description=__doc__.split("\n\n")[0])
     ap.add_argument("--object", choices=OBJECTS, default="hard")
@@ -163,7 +240,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fine", action="store_true", help="material tiles twice as fine as the shape (r = 16)")
     ap.add_argument("--instances", type=int, default=10_000)
     ap.add_argument("--out", help="write the JSON here")
+    ap.add_argument("--golden", help="write the small golden store for other readers to this folder instead")
     a = ap.parse_args(argv)
+    if a.golden:
+        print(write_golden(a.golden))
+        return 0
     res = measure(a.object, a.resolution, a.fine, a.instances, log=lambda s: print(s, file=sys.stderr))
     text = json.dumps(res, indent=1)
     if a.out:

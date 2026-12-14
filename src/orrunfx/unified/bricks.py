@@ -938,7 +938,7 @@ class BrickStore:
             # no centre cull: offsets and smooth blends can be steeper than the base's Lipschitz bound
             out = BrickStore.from_distance(lambda q: self._own_sdf(q), (lo, hi), self.cell, levels=len(self.levels),
                                            band=self.band, lipschitz=self.lipschitz, origin=self.origin,
-                                           name=self.name, cull=False)
+                                           name=self.name, cull=False, edges=self.edge_angle)
             for name, ch in self.tile_channels.items():
                 bi, f, img = self._texels(0, ch)
                 key = list(zip(morton(self.levels[0].coord[bi]).tolist(), f.tolist(), strict=True))
@@ -1173,7 +1173,7 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
             w = (M & (lab == c)).astype(np.float64)
             ok &= (w.sum(1) > 0) | (c >= cnt)
             o = (((P - ctr[:, None]) * C[:, c][:, None]).sum(-1) * w).sum(1) / np.maximum(w.sum(1), 1)
-            enc[:, 1 + 3 * c:3 + 3 * c] = oct_encode(np.where((c < cnt)[:, None], C[:, c], [1.0, 0, 0]))
+            enc[:, 1 + 3 * c:3 + 3 * c] = oct_encode(np.where((cnt > c)[:, None], C[:, c], [1.0, 0, 0]))
             enc[:, 3 + 3 * c] = np.clip(np.round(np.where(c < cnt, o, 0) / (EDGE_RANGE * cell) * 127) + 128, 1, 255)
         # max or min: whichever fits the surface points inside the cell; keep it only where it beats trilinear
         rel = (tpf - ctr[:, None]).reshape(-1, 3).astype(np.float32)
@@ -1255,6 +1255,9 @@ def save(store: BrickStore, folder: str | Path) -> Path:
             _write(folder / f"L{lv}.{name}.{store.tile_channels[name].codec}", np.asarray(L.tiles[name]), "<u1")
         for name, ch in store.voxel_channels.items():
             _write(folder / f"L{lv}.{name}.{ch.dtype}", np.asarray(L.voxels[name]), _DT[ch.dtype])
+        if len(L.edge_cell):
+            _write(folder / f"L{lv}.edge_cell.u32", L.edge_cell, "<u4")
+            _write(folder / f"L{lv}.edge_planes.u8", np.asarray(L.edge_planes), "<u1")
     layers = []
     for i, ly in enumerate(store.layers):
         sub = f"layers/{i:02d}-{_safe(ly.name)}"
@@ -1274,7 +1277,11 @@ def save(store: BrickStore, folder: str | Path) -> Path:
             "lipschitz": store.lipschitz, "dense_top": store.dense_top, "top": list(store.top),
             "top0": list(store.top0),
             "levels": len(store.levels), "level_bricks": [len(L) for L in store.levels],
-            "level_tiles": [L.ntiles for L in store.levels], "shape": bool(store.levels and store.levels[0].sdf is not None),
+            "level_tiles": [L.ntiles for L in store.levels],
+            "level_edges": [int(len(L.edge_cell)) for L in store.levels],
+            "edges": {"angle_deg": store.edge_angle, "planes": EDGE_PLANES, "bytes": EDGE_BYTES,
+                      "offset_cells": EDGE_RANGE},
+            "shape": bool(store.levels and store.levels[0].sdf is not None),
             "bounds": [[float(x) for x in lo], [float(x) for x in hi]],
             "facings": ["+x", "-x", "+y", "-y", "+z", "-z"], "tile_axes": [[1, 2], [0, 2], [0, 1]],
             "tile_channels": tiles_meta, "voxel_channels": {k: c.meta() for k, c in store.voxel_channels.items()},
@@ -1330,11 +1337,17 @@ def open_store(folder: str | Path) -> BrickStore:
         tiles = {k: _map(folder / f"L{lv}.{k}.{c.codec}", "<u1", (t * (c.r // 4) ** 2, BC.CODECS[c.codec][0]))
                  for k, c in tch.items()}
         vox = {k: _map(folder / f"L{lv}.{k}.{c.dtype}", _DT[c.dtype], (n, c.side ** 3, c.width)) for k, c in vch.items()}
-        levels.append(Level(coord, sdf, facing, tile_first, tiles, vox))
+        lvl = Level(coord, sdf, facing, tile_first, tiles, vox)
+        ne = meta.get("level_edges", [0] * meta["levels"])[lv]
+        if ne:
+            lvl.edge_cell = np.fromfile(folder / f"L{lv}.edge_cell.u32", "<u4")
+            lvl.edge_planes = _map(folder / f"L{lv}.edge_planes.u8", "<u1", (ne, EDGE_BYTES))
+        levels.append(lvl)
     st = BrickStore(np.asarray(meta["origin"], np.float64), float(meta["cell"]), levels, band=float(meta["band"]),
                     lipschitz=float(meta["lipschitz"]), dense_top=bool(meta["dense_top"]), top=tuple(meta["top"]),
                     top0=tuple(meta.get("top0", (0, 0, 0))), tile_channels=tch, voxel_channels=vch,
-                    name=meta.get("name", ""), folder=folder)
+                    name=meta.get("name", ""), folder=folder,
+                    edge_angle=meta.get("edges", {}).get("angle_deg"))
     for m in meta["layers"]:
         if m["op"] not in OPS:
             raise ValueError(f"{folder}: layer op {m['op']!r} is newer than this reader")

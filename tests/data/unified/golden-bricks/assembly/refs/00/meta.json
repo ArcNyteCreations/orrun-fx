@@ -1,0 +1,152 @@
+{
+ "format": "orrunfx.stream/1",
+ "kind": "bricks",
+ "version": 1,
+ "name": "hard-golden",
+ "brick": 8,
+ "cell": 0.024049215299429397,
+ "origin": [
+  -197.9731403449028,
+  -197.84035373465474,
+  -197.60727645550446
+ ],
+ "band": 4.0,
+ "lipschitz": 1.48492424049175,
+ "dense_top": true,
+ "top": [
+  3,
+  3,
+  2
+ ],
+ "top0": [
+  256,
+  256,
+  256
+ ],
+ "levels": 3,
+ "level_bricks": [
+  123,
+  38,
+  18
+ ],
+ "level_tiles": [
+  144,
+  47,
+  28
+ ],
+ "level_edges": [
+  700,
+  0,
+  0
+ ],
+ "edges": {
+  "angle_deg": 30.0,
+  "planes": 3,
+  "bytes": 10,
+  "offset_cells": 2.0
+ },
+ "shape": true,
+ "bounds": [
+  [
+   -0.7695748895817474,
+   -0.6367882793337003,
+   -0.40371100018342077
+  ],
+  [
+   0.7695748895817474,
+   0.5175740550389207,
+   0.3658638893983266
+  ]
+ ],
+ "facings": [
+  "+x",
+  "-x",
+  "+y",
+  "-y",
+  "+z",
+  "-z"
+ ],
+ "tile_axes": [
+  [
+   1,
+   2
+  ],
+  [
+   0,
+   2
+  ],
+  [
+   0,
+   1
+  ]
+ ],
+ "tile_channels": {
+  "colour": {
+   "codec": "bc7",
+   "r": 8,
+   "encoding": "srgb",
+   "width": 3,
+   "default": [
+    128.0,
+    128.0,
+    128.0
+   ],
+   "block_bytes": 16,
+   "blocks_per_tile": 4
+  },
+  "roughmetal": {
+   "codec": "bc5",
+   "r": 8,
+   "encoding": "linear",
+   "width": 2,
+   "default": [
+    128.0,
+    128.0,
+    128.0
+   ],
+   "block_bytes": 16,
+   "blocks_per_tile": 4
+  },
+  "occlusion": {
+   "codec": "bc4",
+   "r": 8,
+   "encoding": "linear",
+   "width": 1,
+   "default": [
+    255.0,
+    255.0,
+    255.0
+   ],
+   "block_bytes": 8,
+   "blocks_per_tile": 4
+  },
+  "normal": {
+   "codec": "bc5",
+   "r": 8,
+   "encoding": "normal",
+   "width": 3,
+   "default": [
+    128.0,
+    128.0,
+    255.0
+   ],
+   "block_bytes": 16,
+   "blocks_per_tile": 4
+  }
+ },
+ "voxel_channels": {},
+ "layers": [
+  {
+   "name": "dent",
+   "op": "subtract",
+   "blend": "smooth",
+   "radius": 0.04809843059885879,
+   "opacity": 1.0,
+   "enabled": true,
+   "tags": {},
+   "path": "layers/00-dent"
+  }
+ ],
+ "refs": [],
+ "instances": 0
+}

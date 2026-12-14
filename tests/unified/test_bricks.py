@@ -336,3 +336,107 @@ def test_review_fixes_big_edits_rotated_instances_assemblies(tmp_path):
     back = B.open_store(B.save(obj, tmp_path / "o"))
     with pytest.raises(ValueError, match="read from there"):
         B.save(back, tmp_path / "o")
+
+
+# -- sharp edges and the normal frame ---------------------------------------------------------------------------------
+def _rotated_box():
+    a, b = np.radians(35), np.radians(20)
+    rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    rx = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])
+    rot, half, c0 = rz @ rx, np.array([0.3, 0.2, 0.25]), np.array([0.0033, 0.0071, 0.0049])
+
+    def dist(p):
+        q = np.abs((np.asarray(p) - c0) @ rot) - half
+        return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
+
+    rng = np.random.default_rng(3)
+    loc = rng.uniform(-1, 1, (60_000, 3)) * half
+    ax = rng.integers(0, 3, len(loc))
+    loc[np.arange(len(loc)), ax] = rng.choice([-1, 1], len(loc)) * half[ax]
+    near_edge = np.sort(np.abs(np.abs(loc) - half), 1)[:, 1] < 0.005  # within half a cell of an edge
+    return dist, loc @ rot.T + c0, near_edge
+
+
+def test_sharp_edge_cells_keep_a_box_crisp(tmp_path):
+    dist, p, near = _rotated_box()
+    bounds = (np.full(3, -0.4), np.full(3, 0.4))
+    soft = B.BrickStore.from_distance(dist, bounds, 0.01, edges=None)
+    sharp = B.BrickStore.from_distance(dist, bounds, 0.01)
+    L = sharp.levels[0]
+    assert len(L.edge_cell) > 300 and np.all(np.diff(L.edge_cell.astype(np.int64)) > 0)
+    assert set(np.unique(L.edge_planes[:, 0] & 3)) <= {2, 3} and not (L.edge_planes[:, 0] & 4).any()  # convex: max
+    e_soft = np.abs(soft.sample_sdf(p[near])).mean() / 0.01
+    e_sharp = np.abs(sharp.sample_sdf(p[near])).mean() / 0.01
+    assert e_soft > 0.1 and e_sharp < e_soft / 4
+    np.testing.assert_allclose(sharp.sample_sdf(p[~near]), soft.sample_sdf(p[~near]), atol=0.002)  # faces untouched
+    assert sharp.nbytes(0)["edges"] == len(L.edge_cell) * (4 + B.EDGE_BYTES)
+    # a smooth ball has none; a subtracted box (a concave rim) gets min planes after resolve
+    ball = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.01)
+    assert len(ball.levels[0].edge_cell) == 0
+    ball.edit(lambda q: np.max(np.abs(np.asarray(q) - [0.3, 0.0, 0.0]) - 0.15, axis=1),
+              ((0.15, -0.15, -0.15), (0.45, 0.15, 0.15)), "subtract")
+    res = ball.resolve()
+    assert ((res.levels[0].edge_planes[:, 0] & 4) > 0).any()
+    # on disk, and the octahedral normals
+    back = B.open_store(B.save(sharp, tmp_path / "box"))
+    assert np.array_equal(back.levels[0].edge_cell, L.edge_cell) and back.edge_angle == B.EDGE_ANGLE
+    np.testing.assert_array_equal(back.sample_sdf(p[near][:500]), sharp.sample_sdf(p[near][:500]))
+    meta = json.loads((tmp_path / "box" / "meta.json").read_text())
+    assert meta["level_edges"][0] == len(L.edge_cell) and meta["edges"]["bytes"] == B.EDGE_BYTES
+    n = np.random.default_rng(0).normal(size=(2000, 3))
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    assert np.degrees(np.arccos(np.clip((B.oct_decode(B.oct_encode(n)) * n).sum(1), -1, 1))).max() < 1.0
+    np.testing.assert_array_equal(B.oct_decode(B.oct_encode(np.eye(3))), np.eye(3))
+
+
+def test_normal_tiles_are_in_the_facing_frame():
+    from orrunfx.unified import colour as C
+    from orrunfx.unified import materials as M
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    tris = np.array([[0, 1, 2], [0, 2, 3]])
+    part = C.Part(pts, tris, pts[:, :2].copy(), np.zeros((4, 4, 3), np.uint8))  # +z, tangent +x, bitangent +y
+    tri, bary = np.array([0, 1]), np.full((2, 3), 1 / 3)
+    flat = M.facing_normals(part, tri, bary, np.full((2, 3), [127.5, 127.5, 255.0]), np.array([4, 4]))
+    np.testing.assert_allclose(flat, [[127.5, 127.5, 255]] * 2, atol=1e-6)
+    v = np.array([0.6, 0.0, 0.8])  # tilted toward the tangent
+    got = M.facing_normals(part, tri, bary, np.tile((v + 1) * 127.5, (2, 1)), np.array([4, 4]))
+    np.testing.assert_allclose(got / 127.5 - 1, [v, v], atol=1e-6)
+    # glTF tangents give the same; a mirrored bitangent (w = -1) flips y; a -z face flips B_f
+    part.tangents = np.tile([1.0, 0, 0, 1], (4, 1))
+    np.testing.assert_allclose(M.facing_normals(part, tri, bary, np.tile((v + 1) * 127.5, (2, 1)), np.array([4, 4])),
+                               got, atol=1e-6)
+    w = np.array([0.0, 0.6, 0.8])
+    part.tangents[:, 3] = -1
+    got = M.facing_normals(part, tri, bary, np.tile((w + 1) * 127.5, (2, 1)), np.array([4, 4])) / 127.5 - 1
+    np.testing.assert_allclose(got[0], [0, -0.6, 0.8], atol=1e-6)
+    down = C.Part(pts, tris[:, ::-1].copy(), pts[:, :2].copy(), np.zeros((4, 4, 3), np.uint8))  # -z face
+    got = M.facing_normals(down, tri, bary, np.tile((w + 1) * 127.5, (2, 1)), np.array([5, 5])) / 127.5 - 1
+    n, t, b = M.shading_frames(down, tri, bary)
+    tf = np.array([1.0, 0, 0])
+    want = (w[0] * t + w[1] * b + w[2] * n)
+    np.testing.assert_allclose(got[0], [want[0] @ tf, want[0] @ np.cross(n[0], tf), want[0] @ n[0]], atol=1e-6)
+
+
+def test_golden_store_for_other_readers(tmp_path):
+    """tests/data/unified/golden-bricks (``python -m orrunfx.unified.budget --golden``) is what Orrun Render's U1
+    reader checks itself against: the committed files read back to the committed values, and the writer still
+    makes them (regenerate the folder when the format changes on purpose, and tell the renderer)."""
+    from pathlib import Path
+
+    from orrunfx.unified import budget
+
+    gold = Path(__file__).resolve().parents[1] / "data" / "unified" / "golden-bricks"
+    want = np.load(gold / "expected.npz")
+    asm = B.open_store(gold / "assembly")
+    obj = asm.refs[0]
+    q = want["points"]
+    np.testing.assert_allclose(asm.sample_sdf(q), want["distance_assembly"], atol=1e-6)
+    np.testing.assert_allclose(obj.sample_sdf(q), want["distance_layered"], atol=1e-6)
+    assert len(obj.levels[0].edge_cell) > 0 and obj.layers[0].op == "subtract"
+    for name in ("colour", "roughmetal", "occlusion", "normal"):
+        np.testing.assert_allclose(obj.sample(name, q, want["normal_field"]), want[f"tile_{name}"], atol=1e-4)
+    fresh = np.load(budget.write_golden(tmp_path / "g") / "expected.npz")
+    for k in want.files:
+        tol = 1.5 if k.startswith("tile_") else 1e-5
+        np.testing.assert_allclose(fresh[k], want[k], atol=tol, err_msg=k)

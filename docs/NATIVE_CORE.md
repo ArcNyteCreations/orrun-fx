@@ -326,7 +326,10 @@ the brick store") is a third `orrunfx.stream/1` folder kind: meta `kind: "bricks
 `L{l}.coord.i32` (bricks x 3, sorted by Morton key), `L{l}.key.u64` (the keys, for a binary search),
 `L{l}.sdf.u8` (bricks x 512: the distance at the 8^3 cell corners), and where the store has surface tiles
 `L{l}.facing.u8` (a 6-bit facing mask), `L{l}.tile_first.u32` and one `L{l}.<channel>.<bc7|bc5|bc4>` file of GPU
-blocks per tile channel; custom channels are `L{l}.<name>.<u8|u16|f16|f32>`. Edit layers are brick stores in
+blocks per tile channel; custom channels are `L{l}.<name>.<u8|u16|f16|f32>`. Sharp edges (level 0 only, and
+only for the cells an edge or corner passes through): `L0.edge_cell.u32` (sorted cell ids, brick index * 512 +
+z * 64 + y * 8 + x) and `L0.edge_planes.u8` (10 bytes a cell: a header byte with the plane count and max/min,
+then 2 or 3 planes as an octahedral normal and an offset; UNIFIED_FIELD.md "Sharp edges"). Edit layers are brick stores in
 `layers/NN-name/`, referenced stores in `refs/NN/`, instances in `instances.f32` (3x4 each) and
 `instances.ref.u32`. It is not built from points, so it has no `order.npy` or chunk tables, and
 `stream.open_lod` refuses it (no `level_nodes`); read it with `bricks.open_store`. Nothing in it is Rust yet: the

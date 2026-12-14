@@ -289,8 +289,8 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
 - **Shape.** One byte per cell corner (512 B a brick): the signed distance within +-4 cells, `d = (q / 255 * 2 -
   1) * 4 * cell_l`, negative inside, trilinear between corners. The `+1` corner of a brick's last cells lives in
   its neighbour, or comes from the coarser level when the neighbour isn't stored; `apron()` gives the 9^3 form a
-  renderer uploads. Distance error at the surface: 0.007 cells mean, 0.04 cells at the 99th percentile on the hard
-  object at 512 (0.004 / 0.012 on the smooth one). The source's Lipschitz bound is kept in the meta.
+  renderer uploads. Distance error at the surface: 0.006 cells mean, 0.012 cells at the 99th percentile on the hard
+  object at 512 with its edge cells (0.007 / 0.04 without them; 0.004 / 0.012 on the smooth one). The source's Lipschitz bound is kept in the meta.
 - **Surface tiles** (colour, material maps, any user tile channel): the colour quality study's method. Per
   brick a 6-bit facing mask and the index of its first tile; a tile is r x r texels (r = 4, 8 or 16 per channel)
   over the brick's face projection, stored as (r/4)^2 GPU blocks: BC7 for colour, BC5 for two channels (normal x
@@ -300,6 +300,28 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
   the child's position, children along the facing axis averaged). A read takes the tile of its own brick and
   facing, else the nearest neighbouring brick's tile of that facing, else the coarser level, else the channel's
   default. Each object (each mesh of an imported prop) is its own store, so tiles are never shared.
+  **Normal tiles are in the facing frame**, not the texture's tangent frame, since a renderer of the store has no
+  UVs or mesh tangents: with `n` the surface normal and `(a_u, a_v)` the facing's in-plane axes (ascending),
+  `T = normalize(e_au - (n . e_au) n)`, `B = n x T`; a tile stores `(N . T, N . B)` as `(v + 1) * 127.5`, z
+  rebuilt (>= 0). For minus facings `B` comes out as `-e_av` (right-handed, `T x B = n`). Prop import turns the
+  glTF map into this frame with the mesh's own normals and tangents (`materials.facing_normals`); the renderer
+  uses the field normal for `n`.
+- **Sharp edges** (the owner's choice: edge data in each brick, from FR1's renders of the hard object, where
+  trilinear 8-bit corners rounded the bore rim and chamfers off within a cell). For level-0 cells a sharp edge
+  or corner passes through, and only those, the store keeps 2 or 3 planes, and a read inside such a cell takes
+  their max (a convex edge or corner) or min (a concave one) instead of the trilinear value. 10 bytes a cell:
+  a header byte (bits 0-1 the plane count, bit 2 set for min), then per plane an octahedral normal (2 bytes,
+  `q = round(u * 127) + 128`, so axis normals are exact; within 0.9 degrees) and an offset (1 byte, `(q - 128) /
+  127 * 2` cells from the cell centre); plane `k` reads `n_k . (p - centre) - o_k`. Cells are found by
+  `find_edges` from the source (`from_distance(..., edges=30)`, the default): surface points with the source's
+  gradient at the crossings on every surface cell's 12 edges flag cells whose normals spread past 30 degrees;
+  those and their neighbours get surface points from inside the cell as well, grouped into 2 or 3 normals, and
+  the planes are kept only where they fit the surface inside the cell better than trilinear (half the error at
+  most, within 0.15 cell) and agree with the corner signs. Smooth shapes get none (the smooth reference object:
+  0 edge cells). `resolve()` finds them again on the layered shape, so a subtracted box keeps a crisp concave
+  rim. Hard object at 512: 6,195 edge cells, 6.5 B a brick on average; the distance error near the surface in
+  those cells drops from 0.085 to 0.009 cell mean (0.265 to 0.084 at the 99th percentile). Prop import leaves them off (the sampled mesh distance is too rough
+  for it).
 - **Custom channels** (`add_channel`): any name and type (u8 or u16 over a range, f16, f32), any width, at 1, 2
   or 8 cells a sample (per cell, per 2^3 block, per brick), read trilinearly inside the brick: mana density, flow,
   wetness, temperature. Motion is meant to be one of these, on moving bricks only (not built: U3).
@@ -322,10 +344,16 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
 
 An `orrunfx.stream/1` folder with meta `kind: "bricks"` and `version: 1` (meta.json written last); per level
 `L{l}.coord.i32`, `L{l}.key.u64`, `L{l}.sdf.u8`, `L{l}.facing.u8`, `L{l}.tile_first.u32`, one block file per tile
-channel (`L{l}.colour.bc7`, `L{l}.normal.bc5`, ...) and one file per custom channel; edit layers in
+channel (`L{l}.colour.bc7`, `L{l}.normal.bc5`, ...) and one file per custom channel; `L0.edge_cell.u32`
+(sorted cell ids, brick index * 512 + z * 64 + y * 8 + x) and `L0.edge_planes.u8` (10 bytes a cell) where the
+store has sharp edges (meta `level_edges`, `edges`); edit layers in
 `layers/NN-name/`, referenced stores in `refs/NN/`, `instances.f32` and `instances.ref.u32`. Raw little-endian, so
 numpy maps it and a renderer uploads it without importing Orrun FX (docs/NATIVE_CORE.md "Brick stores"). Readers
-refuse a newer `version` or a layer op they don't know.
+refuse a newer `version` or a layer op they don't know. A small golden store for other readers (Orrun Render's
+U1 reader) is in `tests/data/unified/golden-bricks/`: the hard object at 48 cells with edge cells, all four tile
+channels, a smooth subtract layer and an assembly of two instances, plus `expected.npz` (query points and what
+this reader returns there). `python -m orrunfx.unified.budget --golden <folder>` writes it again; a test checks
+the committed files still read to the committed values.
 
 ### Measured against U0's targets
 
@@ -336,16 +364,16 @@ cell, bakes colour (BC7), ORM (BC7) and normals (BC5) as 8 x 8 tiles (a tile tex
 
 | Object, 512 cells | Bricks (level 0) | Tiles a brick | Memory a brick | Disk a brick, 6 levels | Distance read | Tile read |
 |---|---:|---:|---:|---:|---:|---:|
-| hard, tile texel = cell | 13,361 | 0.81 | 692 B | 902 B | 2.1 us | 3.7 us |
-| hard, materials 2x finer | 13,361 | 0.81 | 1,160 B | 1,548 B | 2.5 us | 6.6 us |
-| smooth, tile texel = cell | 12,113 | 0.86 | 702 B | 943 B | 2.8 us | 5.3 us |
-| smooth, materials 2x finer | 12,113 | 0.88 | 1,211 B | 1,647 B | 1.7 us | 4.1 us |
+| hard, tile texel = cell | 13,361 | 0.81 | 698 B | 909 B | 1.7 us | 2.7 us |
+| hard, materials 2x finer | 13,361 | 0.81 | 1,166 B | 1,555 B | 1.7 us | 3.7 us |
+| smooth, tile texel = cell | 12,113 | 0.86 | 702 B | 943 B | 1.5 us | 2.4 us |
+| smooth, materials 2x finer | 12,113 | 0.88 | 1,211 B | 1,647 B | 1.5 us | 3.8 us |
 | **target** | | | **1,536 B** | **3,584 B** | | |
 
-Memory per brick is 532 B of shape (512 distance, 12 coords, 8 key) plus 5 B of tile table and 52 to 76 B per
-material channel at r = 8 (three channels), about 4x that at r = 16. Counted against U0's own brick count (its
+Memory per brick is 532 B of shape (512 distance, 12 coords, 8 key), 6.5 B of edge cells on the hard object,
+5 B of tile table and 52 to 76 B per material channel at r = 8 (three channels), about 4x that at r = 16. Counted against U0's own brick count (its
 looser "centre within half a brick diagonal" rule found 20,126 bricks on the hard object), the hard object's store
-is 459 B per U0 brick in memory and 599 B on disk; it is 326 B per cm2 of surface against 1,181 B for the compact
+is 464 B per U0 brick in memory and 603 B on disk; it is 329 B per cm2 of surface against 1,181 B for the compact
 splat store. The forest row: 10,000 instances of the hard object are 12.6 MB by instance against 120 GB as
 copies. Reads are the numpy reference reader; the views' 6 us a splat budget is for U2.
 
@@ -434,7 +462,5 @@ tree over 30M surface samples) and the least-squares bakes.
 - A compiled or GPU reader and writer (the reference is numpy), a full BC7 encoder, adaptive tile size inside
   the store format (it is measured, not stored), an exact mesh distance for imports (the import uses the nearest
   of dense surface samples, within about a quarter cell), and custom channels read across brick edges.
-- Sharp edges. Trilinear 8-bit corners round a hard edge off within a cell: the renderer's first field render
-  (FR1) of the hard object shows the bore rim and chamfers as the main error against a mesh. Keeping edges needs
-  edge data in the store (a feature point or normals per edge cell, as dual contouring keeps them) or finer
-  bricks near edges; which one is the owner's call, asked in the renderer thread.
+- Edge cells for imported meshes (they need an exact mesh distance first), and edges at the coarser levels
+  (a far view reads the trilinear level; an edge narrower than a coarse cell is rounded there).
