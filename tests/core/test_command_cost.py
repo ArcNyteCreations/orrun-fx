@@ -120,15 +120,49 @@ def test_get_node_matches_describe_graph():
         assert e.get_node(n["id"]) == n
 
 
-def test_the_undo_memory_limit_counts_the_graph_data_each_step_holds():
+def test_the_undo_memory_limit_counts_the_graph_data_each_step_holds(tmp_path):
     e = _build(20)
     e.set_node_param("g5", "rows", 6)
     step = e._undo[-1][1]
     node = len(json.dumps(step.graph["nodes"]["g5"], separators=(",", ":")))
     assert step.graph_bytes == node  # the old copy of the one node it replaced, not the 20 it shares
-    e.undo()  # the restored graph is a fresh copy: the next step holds all of it
+    e.undo()  # the restored graph is the step's own, still shared: the next step holds only what it replaced
     e.set_node_param("g6", "rows", 7)
-    full = len(json.dumps(e._undo[-1][1].graph, separators=(",", ":")))
-    assert e._undo[-1][1].graph_bytes >= full
+    assert e._undo[-1][1].graph_bytes == len(json.dumps(e._undo[-1][1].graph["nodes"]["g6"], separators=(",", ":")))
+    e.save_scene(str(tmp_path / "s.orrun"))
+    e.load_scene(str(tmp_path / "s.orrun"))  # a graph no edit forked (a loaded one) is charged whole, once
+    e.set_node_param("g6", "rows", 5)
+    assert e._undo[-1][1].graph_bytes >= len(json.dumps(e._undo[-1][1].graph, separators=(",", ":")))
     e.set_undo_limits(memory_mb=len(e._undo[-1][1]) / 2**20)  # room for the newest step alone
     assert len(e._undo) == 1
+
+
+def test_undo_and_redo_reuse_the_step_graph_without_copying_or_rechecking_it(monkeypatch):
+    e = _build(20)
+    e.set_node_param("g5", "rows", 6)
+    held = e._undo[-1][1].graph
+
+    def no_validate(self):
+        raise AssertionError("undo re-validated a graph that was live before")
+
+    monkeypatch.setattr(G.Graph, "validate", no_validate)
+    e.undo()
+    assert e.scene.graph is held and e.get_node("g5")["params"]["rows"] == 3
+    e.redo()
+    assert e.get_node("g5")["params"]["rows"] == 6
+    e.set_node_param("g6", "rows", 4)  # an edit after an undo forks the restored graph, sharing its nodes
+    assert e._undo[-1][1].graph["nodes"]["g1"] is e.scene.graph["nodes"]["g1"]
+
+
+def test_undo_on_a_500_node_graph_does_not_recheck_it(monkeypatch):
+    monkeypatch.setenv("ORRUNFX_CHECK_FORKS", "0")
+    e = _build(500)
+    for k in range(10):
+        e.set_node_param("g250", "rows", 3 + k % 4)
+    t = time.perf_counter()
+    for _ in range(10):
+        e.undo()
+    for _ in range(10):
+        e.redo()
+    # was ~15 ms a step (whole-graph copy, validate and freeze); now the scene it returns is most of it
+    assert_fast((time.perf_counter() - t) / 20, 0.01, "undo/redo on a 500-node graph")
