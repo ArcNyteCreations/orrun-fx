@@ -30,7 +30,7 @@ def field_store(f, resolution: int, who: str = "field"):
         raise GraphError(f"node {who!r}: the field is endless (a half space?); intersect it with a box first")
     cell = ext / int(resolution)
     try:
-        return f.cached(("bricks", int(resolution)),
+        return f.cached(("bricks", int(resolution)),  # one store per field and resolution, shared by views
                         lambda: BrickStore.from_field(f, cell, name=who))
     except (FieldError, ValueError) as e:
         raise GraphError(f"node {who!r}: {e}") from None
@@ -44,7 +44,8 @@ def field_store(f, resolution: int, who: str = "field"):
               "resolution": ParamSpec("Resolution", "", 8, 1024, 16, 512, 1, 0, integer=True,
                                       help="Cells along the longest side of the field's bricks"),
               "level": ParamSpec("Level", "", 0, 8, 0, 4, 1, 0, integer=True,
-                                 help="Level of detail: 0 is the finest, each level halves the cells"),
+                                 help="Level of detail for mesh, splats and strands: 0 is the finest, each level "
+                                      "halves the cells (points follow Count)"),
               "faces": ParamSpec("Faces", choices=("triangles", "quads"),
                                  help="Mesh view: triangles or the quads themselves"),
               "count": ParamSpec("Count", "", 1, 50_000_000, 100, 2_000_000, 1000, 0, integer=True,
@@ -68,8 +69,8 @@ def _views(ctx, inputs, p):
     st = field_store(f, int(round(p["resolution"])), ctx.node_id)
     lv = int(round(p["level"]))
     kind = p["view"]
-    key = ("view", int(round(p["resolution"])), kind, lv, p["faces"], int(p["count"]), float(p["length"]),
-           float(p["droop"]), int(p["seed"]))
+    key = ("view", ctx.node_id, int(round(p["resolution"])), kind, lv if kind != "points" else 0, p["faces"],
+           int(p["count"]), float(p["length"]), float(p["droop"]), int(p["seed"]))
     try:
         return {"geometry": f.cached(key, lambda: _make(V, st, kind, lv, p))}
     except ValueError as e:

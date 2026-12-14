@@ -298,6 +298,7 @@ class Mesh:
     N: np.ndarray  # (n, 3) float32
     cell: float
     brick: np.ndarray  # (m,) Morton key of the brick that owns each quad's edge
+    instance: np.ndarray | None = None  # (m,) int64: the assembly's instance a quad came from, -1 the store's own
 
     def triangles(self) -> np.ndarray:
         from ..fields.mesh import split_quads
@@ -357,11 +358,13 @@ def quads(store: B.BrickStore, level: int = 0, region=None, chunk: int = 1024) -
             remap = np.full(len(surf), -1, np.int64)
             remap[used] = np.arange(len(used))
             parts.append(Mesh(surf.P[used], remap[Q], surf.N[used], surf.cell, O))
-    for ref, xf in _instances(st):
-        m = quads(ref, level)
-        for x in xf:
-            V, N = Affine(x).points(m.V, m.N)
-            parts.append(Mesh(V, m.Q, N, m.cell, m.brick))
+    for ref, xf, ids in _instances(st):
+        m = None if region is not None else quads(ref, level)
+        for x, i in zip(xf, ids, strict=True):
+            mi = m if m is not None else quads(ref, level, _local_region(region, x))
+            mm = Affine(x).mesh(mi)
+            mm.instance = np.full(len(mm.Q), i, np.int64)
+            parts.append(mm)
     return _join_meshes(parts, st.cell)
 
 
@@ -372,15 +375,26 @@ def _join_meshes(parts: list[Mesh], cell: float) -> Mesh:
     if len(parts) == 1:
         return parts[0]
     off = np.cumsum([0] + [len(p.V) for p in parts[:-1]])
+    inst = None
+    if any(p.instance is not None for p in parts):
+        inst = np.concatenate([np.full(len(p.Q), -1, np.int64) if p.instance is None else p.instance for p in parts])
     return Mesh(np.concatenate([p.V for p in parts]), np.concatenate([p.Q + o for p, o in zip(parts, off, strict=True)]),
-                np.concatenate([p.N for p in parts]), parts[0].cell, np.concatenate([p.brick for p in parts]))
+                np.concatenate([p.N for p in parts]), parts[0].cell, np.concatenate([p.brick for p in parts]), inst)
 
 
 def _instances(st: B.BrickStore):
     for ri, ref in enumerate(st.refs):
         sel = np.nonzero(st.inst_ref == ri)[0]
         if len(sel):
-            yield ref, st.inst_xf[sel].astype(np.float64)
+            yield ref, st.inst_xf[sel].astype(np.float64), sel.astype(np.int64)
+
+
+def _local_region(region, xf: np.ndarray):
+    """A world box as the box around it in an instance's own frame (``xf`` local to world, 3x4)."""
+    lo, hi = (np.asarray(b, np.float64) for b in region)
+    c = np.array([[(hi if (k >> a) & 1 else lo)[a] for a in range(3)] for k in range(8)])
+    loc = (c - xf[:, 3]) @ np.linalg.inv(xf[:, :3]).T
+    return loc.min(0), loc.max(0)
 
 
 # -- splats --------------------------------------------------------------------------------------------------------
@@ -392,8 +406,9 @@ class Splats:
     N: np.ndarray  # (n, 3) float32
     radius: np.ndarray  # (n,) float32
     colour: np.ndarray  # (n, 3) float32 linear 0..1
-    brick: np.ndarray  # (n,) int64
+    brick: np.ndarray  # (n,) int64 (the referenced store's brick for an instance's splats)
     opacity: np.ndarray | None = None
+    instance: np.ndarray | None = None  # (n,) int64: the assembly's instance, -1 the store's own (None: all own)
 
     def __len__(self) -> int:
         return len(self.P)
@@ -437,16 +452,23 @@ def splats(store: B.BrickStore, level: int = 0, region=None, colour: str | None 
         r = (np.sqrt(area / np.pi) * size).astype(np.float32)
         col = _colour(st, s.P, s.N, lv, colour) if colour else np.full((len(s), 3), 0.5, np.float32)
         parts.append(Splats(s.P, s.N, r, col, s.brick))
-    for ref, xf in _instances(st):
-        sp = splats(ref, level, None, colour, chunk, size)
-        for x in xf:
-            parts.append(Affine(x).splats(sp))
+    for ref, xf, ids in _instances(st):
+        sp = None if region is not None else splats(ref, level, None, colour, chunk, size)
+        for x, i in zip(xf, ids, strict=True):
+            si = sp if sp is not None else splats(ref, level, _local_region(region, x), colour, chunk, size)
+            si = Affine(x).splats(si)
+            si.instance = np.full(len(si), i, np.int64)
+            parts.append(si)
     if not parts:
         z = np.zeros((0, 3))
         return Splats(z, z.astype(np.float32), np.zeros(0, np.float32), z.astype(np.float32), np.zeros(0, np.int64))
     if len(parts) == 1:
         return parts[0]
-    return Splats(*(np.concatenate([getattr(p, k) for p in parts]) for k in ("P", "N", "radius", "colour", "brick")))
+    out = Splats(*(np.concatenate([getattr(p, k) for p in parts]) for k in ("P", "N", "radius", "colour", "brick")))
+    if any(p.instance is not None for p in parts):
+        out.instance = np.concatenate([np.full(len(p), -1, np.int64) if p.instance is None else p.instance
+                                       for p in parts])
+    return out
 
 
 # -- particles -----------------------------------------------------------------------------------------------------
@@ -482,9 +504,13 @@ def particles(store: B.BrickStore, spacing: float | None = None, count: int | No
     rng = np.random.default_rng(seed)
     top = len(st.levels) - 1
     ct = st.cell_at(top)
-    lo_c = np.asarray(st.top0, np.int64) * BRICK
-    n_top = np.asarray(st.top, np.int64) * BRICK
-    cells = np.stack(np.meshgrid(*[np.arange(k) for k in n_top], indexing="ij"), -1).reshape(-1, 3) + lo_c
+    if st.dense_top:
+        lo_c = np.asarray(st.top0, np.int64) * BRICK
+        n_top = np.asarray(st.top, np.int64) * BRICK
+        cells = np.stack(np.meshgrid(*[np.arange(k) for k in n_top], indexing="ij"), -1).reshape(-1, 3) + lo_c
+    else:  # a sparse store: the cells of its top level's bricks
+        cells = (st.levels[top].coord.astype(np.int64)[:, None, :] * BRICK
+                 + np.stack(np.meshgrid(*[np.arange(BRICK)] * 3, indexing="ij"), -1).reshape(1, -1, 3)).reshape(-1, 3)
 
     def classify(c, lv):
         cl = st.cell_at(lv)
@@ -497,6 +523,8 @@ def particles(store: B.BrickStore, spacing: float | None = None, count: int | No
             raise ValueError("give spacing or count")
         full, near = classify(cells, top)  # the volume by a quick Monte Carlo over the cells near or inside
         cand = cells[near]
+        if not len(cand):
+            raise ValueError("the store has no inside to fill with particles")
         q = st.origin + (cand[rng.integers(0, len(cand), 20_000)] + rng.random((20_000, 3))) * ct
         vol = max(float((st.sample_sdf(q) < 0).mean()), 1e-6) * len(cand) * ct**3
         spacing = 0.97 * float(np.cbrt(vol / max(int(count), 1)))  # a little dense, thinned to ``count`` below
@@ -533,6 +561,8 @@ def particles(store: B.BrickStore, spacing: float | None = None, count: int | No
         else:
             cells = (mixed[:, None, :] * 2 + _C8[None]).reshape(-1, 3)
     P = np.concatenate(out) if out else np.zeros((0, 3))
+    if not len(P):
+        raise ValueError("the store has no inside to fill with particles")
     if count is not None and len(P) > count:
         P = P[np.sort(rng.choice(len(P), int(count), replace=False))]
     return Particles(P, np.full(len(P), 0.5 * spacing, np.float32), np.arange(len(P), dtype=np.int64))
@@ -601,13 +631,18 @@ class Deform:
     def points(self, P: np.ndarray, N: np.ndarray | None = None):
         raise NotImplementedError
 
+    def scale(self) -> float:
+        """How much the deform scales lengths (1 for posing; an instance's placement may scale)."""
+        return 1.0
+
     def splats(self, sp: Splats) -> Splats:
         P, N = self.points(sp.P, sp.N)
-        return Splats(P, N.astype(np.float32), sp.radius, sp.colour, sp.brick, sp.opacity)
+        return Splats(P, N.astype(np.float32), (sp.radius * np.float32(self.scale())).astype(np.float32), sp.colour,
+                      sp.brick, sp.opacity, sp.instance)
 
     def mesh(self, m: Mesh) -> Mesh:
         V, N = self.points(m.V, m.N)
-        return Mesh(V, m.Q, N.astype(np.float32), m.cell, m.brick)
+        return Mesh(V, m.Q, N.astype(np.float32), m.cell * self.scale(), m.brick, m.instance)
 
     def particles(self, pt: Particles) -> Particles:
         P, _ = self.points(pt.P)
@@ -628,6 +663,9 @@ class Affine(Deform):
 
     def __post_init__(self):
         self.xf = np.asarray(self.xf, np.float64)[:3, :4]
+
+    def scale(self) -> float:
+        return float(abs(np.linalg.det(self.xf[:, :3])) ** (1 / 3))
 
     def points(self, P, N=None):
         A, t = self.xf[:, :3], self.xf[:, 3]
@@ -656,6 +694,8 @@ class Skin(Deform):
         self._M = np.einsum("bij,bjk->bik", Pm, np.linalg.inv(R))[:, :3, :]  # rest-to-posed per bone
 
     def _weights(self, P: np.ndarray) -> np.ndarray:
+        if self.weights is None:  # no weights: every point stays put
+            return np.zeros((len(P), len(self._M)))
         if isinstance(self.weights, str):
             if self.store is None:
                 raise ValueError("weights from a channel need the store")

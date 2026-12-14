@@ -228,3 +228,23 @@ def test_field_views_node_hands_on_every_view():
         g = e.geometry("v")
         assert attr in g.attribs["point"], kind
         assert len(g.attribs["point"]["P"]) > 100, kind
+
+
+def test_scaled_instances_and_regions_over_an_assembly(smooth):
+    _m, st, _c = smooth
+    one = V.splats(st, colour=None)
+    asm = B.BrickStore(np.zeros(3), st.cell, dense_top=False, name="pair")
+    xf = np.array([np.eye(3, 4), 0.5 * np.eye(3, 4)])
+    xf[1, :, 3] = [3.0, 0, 0]
+    asm.instance(st, xf)
+    sp = V.splats(asm, colour=None)
+    np.testing.assert_array_equal(sp.instance, np.repeat([0, 1], len(one)))
+    assert sp.radius[sp.instance == 1].sum() == pytest.approx(0.5 * sp.radius[sp.instance == 0].sum(), rel=1e-5)
+    assert V.quads(asm).cell == st.cell
+    part = V.splats(asm, region=(np.array([2.5, -1, -1]), np.array([4.0, 1, 1])), colour=None)
+    assert len(part) == len(one) and (part.instance == 1).all()  # only the instance inside the box
+    with pytest.raises(ValueError, match="no inside"):
+        V.particles(B.BrickStore.from_distance(lambda p: np.full(len(p), 1.0), (np.zeros(3), np.ones(3)), 0.1),
+                    count=10)
+    still = V.Skin(np.eye(4)[None], np.eye(4)[None]).splats(one)
+    np.testing.assert_array_equal(still.P, one.P)
