@@ -101,7 +101,7 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
 - **One rerun of a failed test** (pytest-rerunfailures, `--reruns 1`). A test that fails and then passes is
   reported as a `flaky test` warning on the job.
 - **Flaky tests are quarantined, not retried forever.** The CI doctor turns each `flaky test` warning into an
-  issue titled `Flaky test: <test id>` (label `flaky`). While it is open, the `tests` workflow skips that test
+  issue titled `Flaky test: <test id>` (label `flaky`). While it is open, the `tests` and `gpu-tests` workflows skip that test
   on pull requests and pushes (`ORRUNFX_QUARANTINE`); the nightly run still runs it. Fix the cause, close the
   issue, and the test is back. Only warnings from runs of this repository's own branches count (a fork's PR
   writes its own annotations), and the tests that guard CI itself (`tests/cloud/`, `tests/components/`) are
