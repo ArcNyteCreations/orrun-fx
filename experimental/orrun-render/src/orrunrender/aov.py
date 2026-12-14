@@ -94,6 +94,13 @@ def aov_kernel(
             sssw = mat_sss[tri_mat[h.prim]]
             obj_ids[s, pix] = tri_obj[h.prim]
             mat_ids[s, pix] = tri_mat[h.prim]
+        elif h.kind == 3:  # FR1: a field instance; its object id comes after the meshes'
+            fm = gbvh.fld.inst_mat[h.prim]
+            alb = mat_albedo[fm]
+            pid = mat_pidx[fm]
+            sssw = mat_sss[fm]
+            obj_ids[s, pix] = n_mesh_obj + h.prim
+            mat_ids[s, pix] = fm
         else:
             n = gaussian_normal(x, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], d)
             alb = g_albedo[h.prim]
@@ -101,14 +108,14 @@ def aov_kernel(
             if gm >= 0 and g_surfel[h.prim] != 3:
                 pid = mat_pidx[gm]
                 sssw = g_sss[h.prim]
-            obj_ids[s, pix] = n_mesh_obj + g_obj[h.prim]
+            obj_ids[s, pix] = n_mesh_obj + gbvh.fld.n + g_obj[h.prim]
             mat_ids[s, pix] = n_mats  # splats share one material entry ("splat") for now
             splat[pix] = splat[pix] + 1.0
             skip = h.prim
         back = int(0)
         if wp.dot(n, d) > 0.0:
             n = -n
-            if h.kind == 1:
+            if h.kind != 2:
                 back = 1
         # colour passes, as Cycles' surface_shader_diffuse / _glossy / _transmission
         if pid >= 0:
@@ -254,7 +261,7 @@ def _raster(cam: Camera, p: np.ndarray, width: int, height: int) -> np.ndarray:
 
 
 def _object_names(scene: Scene) -> list[str]:
-    names = [m.name for m in scene.meshes]
+    names = [m.name for m in scene.meshes] + [f.name for f in scene.fields]
     if scene.gaussians is not None and len(scene.gaussians):
         names += list(scene.gaussians.object_names)
     return names
