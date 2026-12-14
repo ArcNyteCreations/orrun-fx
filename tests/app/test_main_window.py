@@ -349,3 +349,26 @@ def test_params_without_a_spec_show_text_and_toggles_not_number_boxes(window):
     panel = PropPanel("Parameters")
     window._rows(panel, "group", NODE_OWNER + "gone", {"class": "point", "on": True, "size": 2.0},
                  ["class", "on", "size"])
+
+
+def test_objects_with_unset_or_nested_values_open_in_the_lens(app):
+    """ui-stress seeds 29625, 30015, 27411: a value left unset (a buckle's density comes from its material, a snap
+    that never lets go) or nested (a field collider's keyframes) went into a number box and crashed the window;
+    and a field collider or hair object had no kind, so get_object itself failed. They read as text instead."""
+    from PySide6.QtWidgets import QLabel
+
+    from orrunfx.scene.scene import FieldCollider, HairObject, Hardware, Keyframe, Snap, Strap
+
+    w = MainWindow(end_frame=24)
+    sc = w.engine.scene
+    sc.hardware.append(Hardware("buckle", (0.0, 0.0, 1.0), (0.02, 0.02, 0.004)))
+    sc.straps.append(Strap("strap", (0.0, 0.0, 1.0), (0.3, 0.0, 1.0)))
+    sc.snaps.append(Snap("snap", "strap", "start", "buckle"))
+    sc.field_colliders.append(FieldCollider("mould", node="field1", keys=[Keyframe(0.0, (0.0, 0.0, 0.0))]))
+    sc.hair.append(HairObject("fur"))
+    assert w.engine.get_object("mould")["kind"] == "field_collider" and w.engine.get_object("fur")["kind"] == "hair"
+    for name, text in (("buckle", "auto"), ("strap", "auto"), ("snap", "auto"), ("mould", "1 item")):
+        w.select(name)
+        assert [lab for lab in w.params.findChildren(QLabel) if lab.text() == text], f"{name}: shows {text}"
+    w.select("fur")
+    w.close()

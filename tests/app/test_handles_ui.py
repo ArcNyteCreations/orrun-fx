@@ -391,6 +391,27 @@ def test_g_grabs_the_selection_and_esc_puts_it_back(app, window):
     assert moved and moved[0][0] == name, "a click places it"
 
 
+def test_g_pressed_while_a_button_is_held_keeps_moving_until_the_click(app, window):
+    """ui-stress seeds 28103, 29217: G during a drag, then the button's release ended the move's drag but left the
+    grab on, and the next click crashed the window (end_grab unpacked a drag that was gone)."""
+    w = window
+    w.add_object("rigid_box")
+    wait(app, lambda: w.selected is not None and not w.busy)
+    name = w.selected
+    moved = []
+    w.viewport.on_move = lambda n, off: moved.append((n, off))
+    vp = w.viewport
+    centre = QPoint(vp.width() // 2, vp.height() // 2)
+    QCursor.setPos(vp.mapToGlobal(centre))
+    w.grab_selected()
+    mouse(w, "release", centre)  # the release of a button held before G
+    assert vp._grabbing and vp.ghost is not None, "a release is not the click that places"
+    mouse(w, "move", QPoint(centre.x() + 60, centre.y()), buttons=Qt.NoButton)
+    mouse(w, "press", QPoint(centre.x() + 60, centre.y()))
+    mouse(w, "release", QPoint(centre.x() + 60, centre.y()))
+    assert not vp._grabbing and moved and moved[0][0] == name, "the click places it"
+
+
 def test_shift_a_opens_the_add_menu_at_the_mouse(app, window):
     w = window
     w.add_here()

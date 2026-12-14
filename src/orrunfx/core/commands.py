@@ -45,6 +45,7 @@ from ..scene.scene import (
     Attachment,
     Breakable,
     Character,
+    FieldCollider,
     FluidBlock,
     Garment,
     Hardware,
@@ -52,6 +53,7 @@ from ..scene.scene import (
     Scene,
     GasDomain,
     GasSource,
+    HairObject,
     Settings,
     Strap,
     MeshCollider,
@@ -92,6 +94,16 @@ KINDS = {
     "gas_domain": GasDomain,
     "gas_source": GasSource,
 }
+# Every kind of object a scene can hold, for naming the kind of one found by name. Field colliders and hair are
+# made by graph nodes only (field_collider command, Hair Object node), so create_object does not offer them;
+# looking them up in KINDS alone raised StopIteration (ui-stress seed 27411).
+OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
+
+
+def _kind_of(obj) -> str:
+    return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
+
+
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
 SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
@@ -771,13 +783,13 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def get_object(self, name: str) -> dict:
         obj = self._find(name)
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         return {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
 
     @_guarded(mutates=True)
     def set_param(self, name: str, param: str, value: Any) -> dict:
         obj = self._find(name)
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         settable = (P.SPECS.get(kind) if not self._in_scene(obj) else None) or {
             f.name for f in fields(obj) if f.name not in ("name", "solver")}
         if not isinstance(param, str) or param not in settable:
@@ -842,7 +854,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         obj = self._find(name)
         if not isinstance(offset, (list, tuple)) or len(offset) != 3 or not all(V.is_number(v) for v in offset):
             raise CommandError("offset needs 3 finite numbers (x, y, z)")
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         if self._in_scene(obj):
             keys = {"hardware": ("position",), "strap": ("start", "end"), "breakable": ("position",),
                     "metal_sheet": ("position",)}

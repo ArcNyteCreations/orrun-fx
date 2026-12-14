@@ -4548,6 +4548,26 @@ class MainWindow(QMainWindow):
         grid.setColumnStretch(1, 1)
         row = 0
         for key in keys:
+            v = values[key]
+            known = (specs or {}).get(key) or self._spec(kind, owner, key)
+            plain = isinstance(v, bool | int | float | str) or (
+                isinstance(v, list) and all(isinstance(x, int | float) and not isinstance(x, bool) for x in v))
+            if v is None or (known is None and not plain):
+                # Not a value a box can hold: unset (the solver picks it: a buckle's density from its material,
+                # a snap that never lets go) or nested data (a field collider's keyframes). Number boxes got
+                # None or a dict and crashed the window (ui-stress seeds 29625, 30015, 27411).
+                lab = QLabel(known.label if known else FALLBACK_LABELS.get(key, key.replace("_", " ").capitalize()))
+                lab.setObjectName("fieldLabel")
+                lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                note = QLabel("auto" if v is None else f"{len(v)} item{'s' * (len(v) != 1)}"
+                              if isinstance(v, list | dict) else str(v))
+                note.setObjectName("faint")
+                note.setToolTip("Not set: the solver chooses this value" if v is None else
+                                "Change it from the agent panel or a script")
+                grid.addWidget(lab, row, 0)
+                grid.addWidget(note, row, 1)
+                row += 1
+                continue
             # No spec (an unknown key, or the node was just removed by the worker mid-refresh): show the value
             # as what it is. A text value in a number box crashed the window (ui-stress seed 7415, issue 96).
             spec = (specs or {}).get(key) or self._spec(kind, owner, key) or P.ParamSpec(
