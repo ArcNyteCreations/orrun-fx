@@ -1,0 +1,276 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Rig mode's box: the picked joint (or body), its live value, limits and physical strength, the Kinematic /
+Physical switch and every joint with its state as a glyph and a word (never colour alone).
+
+The same glass and leader as Edit mode's box. Live values (the joint's value, room left, force) are signal cyan;
+nothing else in the box is.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+from ..core.params import ParamSpec
+from ..rig import spec as S
+from .rig_mode import STATE_GLYPH
+from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.editbox import BOX_W, ScrubField
+from .stage.selection import leader, place_box
+from .theme import TOKENS
+
+MAX_ROWS = 10
+ANGLE = ParamSpec("Angle", "°", -100000, 100000, -180, 180, 1.0, 1)
+LENGTH = ParamSpec("Length", "mm", -100000, 100000, -500, 500, 1.0, 1)
+LIMIT_FORCE = ParamSpec("Motor limit", "kN", 0, 1e7, 0, 500, 1.0, 1)
+BREAK_FORCE = ParamSpec("Break force", "kN", 0, 1e7, 0, 500, 1.0, 1)
+
+
+def _rgb(key: str) -> str:
+    return str(TOKENS[key])
+
+
+class RigPanel(GlassFrame):
+    """The Rig mode box. ``sync()`` re-reads the mode and places the box."""
+
+    def __init__(self, viewport: QWidget, mode, stage=None):
+        super().__init__("chrome", viewport)
+        self.setObjectName("stageRigModeBox")
+        self.setFixedWidth(BOX_W + 40)
+        self.viewport = viewport
+        self.mode = mode
+        self.stage = stage
+        if stage is not None:
+            self.backdrop = stage.backdrop
+            stage.backdrop.panels.append(self)
+        lay = QVBoxLayout(self)
+        rim = int(TOKENS["rim.width"]) + 3
+        lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
+        lay.setSpacing(int(TOKENS["space.1"]))
+        head = QHBoxLayout()
+        self.title = QLabel("")
+        self.title.setObjectName("rigBoxTitle")
+        self.title.setFont(ui_font("size.md", bold=True))
+        self.title.setWordWrap(True)
+        self.kind = QLabel("Rig")
+        self.kind.setFont(ui_font("size.xs"))
+        head.addWidget(self.title, 1)
+        head.addWidget(self.kind)
+        lay.addLayout(head)
+        self.readouts = QLabel("")
+        self.readouts.setObjectName("rigModeReadouts")
+        self.readouts.setFont(ui_font("size.sm", mono=True))
+        self.readouts.setTextFormat(Qt.TextFormat.RichText)
+        self.readouts.setWordWrap(True)
+        lay.addWidget(self.readouts)
+        self.fields = QWidget(self)
+        self.grid = QGridLayout(self.fields)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(int(TOKENS["space.1"]))
+        lay.addWidget(self.fields)
+        self.scrubs: dict[str, ScrubField] = {}
+        self.key_btn = StageButton("Key", "Key this joint at the current frame (I)")
+        self.key_btn.setObjectName("rigModeKey")
+        self.key_btn.clicked.connect(self.mode.key)
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(int(TOKENS["space.1"]))
+        self.kinematic_btn = StageButton("Kinematic", "The rig goes exactly where it is keyed (P flips)", checkable=True)
+        self.physical_btn = StageButton("Physical", "The same joints as a sim: motors pull to the keys and can stall, "
+                                                    "joints can break, rocks fall (P flips)", checkable=True)  # fmt: skip
+        self.kinematic_btn.clicked.connect(lambda: self._mode("kinematic"))
+        self.physical_btn.clicked.connect(lambda: self._mode("physical"))
+        mode_row.addWidget(self.kinematic_btn)
+        mode_row.addWidget(self.physical_btn)
+        mode_row.addStretch(1)
+        lay.addLayout(mode_row)
+        self.list_label = QLabel("Joints")
+        self.list_label.setFont(ui_font("size.xs"))
+        lay.addWidget(self.list_label)
+        self.rows = QWidget(self)
+        self.rows_lay = QVBoxLayout(self.rows)
+        self.rows_lay.setContentsMargins(0, 0, 0, 0)
+        self.rows_lay.setSpacing(2)
+        lay.addWidget(self.rows)
+        acts = QHBoxLayout()
+        acts.setSpacing(int(TOKENS["space.1"]))
+        self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")
+        self.bind_btn.clicked.connect(self.mode.bind)
+        self.joint_btn = StageButton("Joint", "Then click a pin, a seam or a face: the joint snaps to it (J)")
+        self.joint_btn.clicked.connect(self.mode.start_place)
+        self.rocks_btn = StageButton("Rocks", "Drop a dozen rocks on the picked body in Physical mode")
+        self.rocks_btn.clicked.connect(self._rocks)
+        for b in (self.bind_btn, self.joint_btn, self.rocks_btn):
+            acts.addWidget(b)
+        acts.addStretch(1)
+        lay.addLayout(acts)
+        self._key = None
+        self.line = None
+        self.hide()
+
+    # -- showing ---------------------------------------------------------------------------------------------
+    def sync(self) -> None:
+        m = self.mode
+        if not m.active:
+            self.hide()
+            return
+        info = m.info
+        self.title.setText(m.summary())
+        phys = info.get("mode") == "physical"
+        self.kinematic_btn.setChecked(not phys)
+        self.physical_btn.setChecked(phys)
+        self.kind.setText("Rig · physical" if phys else "Rig")
+        self._fill_joint()
+        self._fill_rows()
+        self.bind_btn.setVisible(bool(m.parts))
+        self.rocks_btn.setVisible(phys)
+        self.adjustSize()
+        self.show()
+        self.place()
+
+    def _fill_joint(self) -> None:
+        m = self.mode
+        j = m.joint_spec(m.joint) if m.joint else None
+        row = m.row(m.joint) if m.joint else {}
+        cyan, dim = _rgb("signal"), _rgb("text.dim")
+        bits = []
+        v = row.get("value")
+        if j is not None and v is not None and not isinstance(v, list):
+            ang = j["kind"] in S.ANGULAR
+            bits.append(f"value <span style='color:{cyan}'>{v:+.2f}°</span>" if ang else
+                        f"value <span style='color:{cyan}'>{v * 1000:+.1f} mm</span>")
+            if "margin" in row:
+                bits.append(f"room <span style='color:{cyan}'>{row['margin'] * 200:.0f}%</span>")
+        if "force" in row:
+            bits.append(f"force <span style='color:{cyan}'>{row['force'] / 1000:.1f} kN</span>")
+        if j is not None and row.get("state", "ok") != "ok":
+            bits.append(f"<span style='color:{_rgb('state.warning')}'>{STATE_GLYPH.get(row['state'], '•')} "
+                        f"{row['state']}</span>")  # fmt: skip
+        if j is not None and row.get("by"):
+            bits.append(f"<span style='color:{dim}'>set by {row['by']}</span>")
+        self.readouts.setText(" · ".join(bits))
+        self.readouts.setVisible(bool(bits))
+        key = (m.joint, j["kind"] if j else None)
+        if key != self._key:
+            for s in self.scrubs.values():
+                s.flush()
+            self.scrubs = {}
+            while self.grid.count():
+                it = self.grid.takeAt(0)
+                if it.widget() is not None and it.widget() is not self.key_btn:
+                    it.widget().hide()
+                    it.widget().deleteLater()
+            self._key = key
+            if j is not None:
+                self._build(j, row)
+        if j is not None:
+            self._refill(j, row)
+        self.fields.setVisible(j is not None)
+
+    def _build(self, j: dict, row: dict) -> None:
+        m = self.mode
+        r = 0
+        ang = j["kind"] in S.ANGULAR
+        k = 1.0 if ang else 1000.0
+        free = m.joint in m.info.get("free", [])
+        if free and not isinstance(row.get("value"), list) and S.has_channel(j):
+            self._scrub("value", ANGLE if ang else LENGTH, "Value", r, lambda v: m.pose_value(m.joint, v / k))
+            self.grid.addWidget(self.key_btn, r, 2)
+            r += 1
+        if "limits" in row:
+            self._scrub("lo", ANGLE if ang else LENGTH, "Low limit", r,
+                        lambda v: self._set({"limits": [v / k, (row.get("limits") or [0, 0])[1]]}))
+            self._scrub("hi", ANGLE if ang else LENGTH, "High limit", r + 1,
+                        lambda v: self._set({"limits": [(row.get("limits") or [0, 0])[0], v / k]}))
+            r += 2
+        self._scrub("motor", LIMIT_FORCE, "Motor limit (0: none)", r,
+                    lambda v: self._set({"motor": {"limit": v * 1000.0}}))
+        self._scrub("break", BREAK_FORCE, "Break force (0: never)", r + 1,
+                    lambda v: self._set({"break": {**(j.get("break") or {}), "force": v * 1000.0}}))
+
+    def _scrub(self, key: str, spec: ParamSpec, label: str, r: int, commit) -> None:
+        lab = QLabel(label)
+        lab.setFont(ui_font("size.xs"))
+        f = ScrubField(spec, 0.0, label, self.fields)
+        f.committed.connect(commit)
+        self.grid.addWidget(lab, r, 0)
+        self.grid.addWidget(f, r, 1)
+        self.scrubs[key] = f
+
+    def _refill(self, j: dict, row: dict) -> None:
+        k = 1.0 if j["kind"] in S.ANGULAR else 1000.0
+        v = row.get("value")
+        if "value" in self.scrubs and v is not None and not isinstance(v, list):
+            self.scrubs["value"].set_value(float(v) * k)
+        lim = row.get("limits")
+        if lim and "lo" in self.scrubs:
+            self.scrubs["lo"].set_value(float(lim[0]) * k)
+            self.scrubs["hi"].set_value(float(lim[1]) * k)
+        if "motor" in self.scrubs:
+            self.scrubs["motor"].set_value(float((j.get("motor") or {}).get("limit", 0.0)) / 1000.0)
+            self.scrubs["break"].set_value(float((j.get("break") or {}).get("force", 0.0)) / 1000.0)
+
+    def _fill_rows(self) -> None:
+        while self.rows_lay.count():
+            it = self.rows_lay.takeAt(0)
+            if it.widget() is not None:
+                it.widget().hide()
+                it.widget().deleteLater()
+        m = self.mode
+        rows = {r["id"]: r for r in m.info.get("rows") or []}
+        joints = m.joints()
+        self.list_label.setText(m.info.get("story", "") if joints else
+                                "No joints yet: click a part, B, then J and click its pin")  # fmt: skip
+        self.list_label.setWordWrap(True)
+        # the list: every joint while none is picked; once one is, only the joints that need a look
+        if m.joint:
+            joints = [j for j in joints if rows.get(j["id"], {}).get("state", "ok") not in ("ok", "near limit")]
+        self.rows.setVisible(bool(joints))
+        for j in joints[-MAX_ROWS:]:
+            st = rows.get(j["id"], {}).get("state", "ok")
+            b = StageButton(f"{STATE_GLYPH.get(st, '•')} {j['id']} · {S.WORDS[j['kind']]} · {st}",
+                            f"Pick {j['id']}", checkable=True)  # fmt: skip
+            b.setObjectName("rigJointRow")
+            b.setChecked(j["id"] == m.joint)
+            b.clicked.connect(lambda _=False, jid=j["id"]: self._pick(jid))
+            self.rows_lay.addWidget(b)
+
+    # -- placing --------------------------------------------------------------------------------------------
+    def place(self) -> None:
+        st = self.stage
+        v = self.viewport
+        if st is not None:
+            free = QRect(QPoint(st.left_x(), st.top_y()), QPoint(st.right_x(), st.floor_y()))
+            blocked = [r.adjusted(-8, -8, 8, 8) for r in st.slots().values()]
+        else:
+            free, blocked = v.rect().adjusted(8, 8, -8, -8), []
+        target = self.mode.selection_rect()
+        pl = place_box(target, self.size(), free, blocked)
+        if self.pos() != pl.rect.topLeft():
+            self.move(pl.rect.topLeft())
+        self.raise_()
+        a = QPointF(self.geometry().left(), self.geometry().center().y())
+        if target is not None and target.center().x() > self.geometry().center().x():
+            a = QPointF(self.geometry().right() + 1, self.geometry().center().y())
+        self.line = leader(a, target, QRectF(self.geometry())) if target is not None else None
+
+    # -- acting ---------------------------------------------------------------------------------------------
+    def _pick(self, jid: str) -> None:
+        self.mode.joint = jid
+        self.mode.parts = []
+        self.mode.refresh()
+
+    def _set(self, changes: dict) -> None:
+        m = self.mode
+        if m.joint and m.rig_node:
+            m.win.send_args("rig_joint_set", {"node": m.rig_node, "id": m.joint, "changes": changes})
+
+    def _mode(self, mode: str) -> None:
+        self.mode.send("rig_mode", mode=mode)
+
+    def _rocks(self) -> None:
+        m = self.mode
+        over = m.body_of_part(m.parts[0]) if m.parts else ""
+        if not over and m.joint:
+            j = m.joint_spec(m.joint) or {}
+            over = j.get("child", "")
+        m.send("rig_rocks", count=12, over=over or "", at=float(m.frame()))
