@@ -19,7 +19,7 @@ families, mesh output); caches/export (USD, VDB, Export menu); bake process, che
 MCP + live link + Agent panel; Components window; finals rendered in Cycles through Blender.
 
 Proposed **out** (marked experimental or hidden): Orrun Render (isolated until the owner promotes it); unified
-field (U0 is a measurement tool only); neural cloth preview (no shipped weights yet); Paint window (phase 2 not
+field (U1 approved Dec 14 and being built, not in the candidate); neural cloth preview (no shipped weights yet); Paint window (phase 2 not
 built); AI character painter (bake-off not run); physical sound engine and film-audio model components (paused,
 B12 unpinned requirements); splats as final hero close-up look (go/no-go said "not yet"); liquids phase 4,
 storm/space phase 5.
