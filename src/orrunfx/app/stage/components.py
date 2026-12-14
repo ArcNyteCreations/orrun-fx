@@ -12,7 +12,7 @@ from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QPolygon, QRegion
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QWidget
 
 from ..theme import MIN_TARGET, TOKENS
-from .glass import chamfer_path, colour, l_points, paint_glass
+from .glass import chamfer_path, colour, cut_path, l_points, latch_square, paint_glass, paint_obsidian
 
 # Every state has its own colour AND shape, so colour never carries meaning alone.
 STATES = {
@@ -147,7 +147,7 @@ class StageButton(QToolButton):
 
     def sizeHint(self) -> QSize:
         fm = QFontMetrics(self.font())
-        w = fm.horizontalAdvance(self.text()) + 2 * TOKENS["space.3"]
+        w = fm.horizontalAdvance(self.text()) + 2 * TOKENS["space.3" if self.kind == "slab" else "space.2"]
         if self.isCheckable() and self.text():  # room for the latch square: a button never grows when it latches
             w += TOKENS["latch.mark.size"]
         if self.hint:
@@ -157,6 +157,17 @@ class StageButton(QToolButton):
         if self.vertical:
             return QSize(side, max(w, side))
         return QSize(max(w, side), side)
+
+    def face(self, r: QRectF) -> QRectF:
+        """The visible obsidian face of a flat button: a little bigger than its words (owner, 2026-12-14), centred
+        in the button, whose whole 32 px stays the click target."""
+        fm = QFontMetrics(self.font())
+        need = fm.height() + 2 * _px("obsidian.pad")
+        if self.vertical:
+            w = min(r.width(), max(need, 0.0))
+            return QRectF(r.center().x() - w / 2, r.top(), w, r.height())
+        h = min(r.height(), max(need, 0.0))
+        return QRectF(r.left(), r.center().y() - h / 2, r.width(), h)
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
@@ -240,20 +251,16 @@ class StageButton(QToolButton):
             p.drawLine(QPointF(r.left() + 1, r.bottom() - 1), QPointF(r.right() - cut, r.bottom() - 1))
             p.setPen(QPen(_c(edge), 1))
             p.drawPath(path)
-        else:
-            fill = "flat.down" if down else "latch.fill" if on else "flat.hover" if hover else None
-            if fill:
-                p.fillPath(path, _c(fill))
-            if hover and not (down or on):
-                p.setPen(QPen(_c("flat.hover.edge"), 1))
-                p.drawPath(path)
-            elif not down:  # a quiet rule along the bottom says "this is a control"
-                p.fillRect(QRectF(r.left(), r.bottom() - 1, r.width(), 1), _c("flat.rule"))
+        else:  # obsidian, a little bigger than its words; the click target round it stays 32 px (bible "Targets")
+            r = self.face(r)
+            cut = _px("chamfer.button")
+            path = paint_obsidian(p, r, cut, down=down, hover=hover, latched=on)
         if self.hasFocus():  # focus: amber inside white, everywhere
+            shape = chamfer_path if slab else cut_path
             p.setPen(QPen(_c("focus.outline"), 2))
-            p.drawPath(chamfer_path(r.adjusted(1, 1, -1, -1), max(0, cut - 1)))
+            p.drawPath(shape(r.adjusted(1, 1, -1, -1), max(0, cut - 1)))
             p.setPen(QPen(_c("focus.ring"), 2))
-            p.drawPath(chamfer_path(r.adjusted(3, 3, -3, -3), max(0, cut - 2)))
+            p.drawPath(shape(r.adjusted(3, 3, -3, -3), max(0, cut - 2)))
         if on or down or hover:
             text = "text.value"
         elif self.isEnabled():
@@ -267,11 +274,11 @@ class StageButton(QToolButton):
         if on and not down:  # latched (owner, 2026-12-14): grey fill and an amber square at the leading edge
             m = _px("latch.mark.size")
             if self.text():
-                p.fillRect(QRectF(r.left() + 5, r.center().y() - m / 2, m, m), _c("latch.mark"))
+                latch_square(p, QRectF(r.left() + 5, r.center().y() - m / 2, m, m))
             else:  # icon only: the square sits in the top-left corner, clear of the icon
-                p.fillRect(QRectF(r.left() + 4, r.top() + 4, m - 2, m - 2), _c("latch.mark"))
+                latch_square(p, QRectF(r.left() + 4, r.top() + 4, m - 2, m - 2))
         p.setFont(self.font())
-        pad = _px("space.3")
+        pad = _px("space.3" if slab else "space.2")
         lead = pad if not (on and self.text()) else max(pad, 5 + _px("latch.mark.size") + _px("space.1") + 2)
         body = r.adjusted(lead, 0, -pad, 0)
         A = Qt.AlignmentFlag
@@ -564,6 +571,111 @@ class MiniRuler(QWidget):
         p.setBrush(_c("signal"))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawPolygon(QPolygon([QPoint(x - 4, 3), QPoint(x + 5, 3), QPoint(x + 1, 8)]))
+        if self.hasFocus():  # focus: amber inside white, like every control
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(_c("focus.outline"), 2))
+            p.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+            p.setPen(QPen(_c("focus.ring"), 2))
+            p.drawRect(QRectF(self.rect()).adjusted(3, 3, -3, -3))
+        p.end()
+
+
+class HeatScale(QWidget):
+    """Heatmap's scale in the bottom arm while the mode is on (bible phase 7): the quantity, its min, the ramp and
+    its max. The ramp is the viewport's own (view_modes.ramp), so the colours here are the colours in the shot.
+    A click opens the quantity choice (``clicked``)."""
+
+    clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("stageHeatScale")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName("Heatmap scale")
+        self.word, self.unit, self.range = "Speed", "", None
+        self.setMinimumHeight(MIN_TARGET)
+        self.set_scale("Speed", "", None)
+
+    def set_scale(self, word: str, unit: str, rng: tuple[float, float] | None) -> None:
+        """``rng`` None: nothing in the frame has the quantity (the scale says so instead of showing numbers)."""
+        if (word, unit, rng) == (self.word, self.unit, self.range) and self.toolTip():
+            return
+        resize = (word, unit) != (self.word, self.unit)
+        self.word, self.unit, self.range = word, unit, rng
+        lo, hi = self.texts()
+        self.setToolTip(f"Heatmap: {word.lower()}" + (f" from {lo} to {hi}" if rng else ", nothing in this frame has it")
+                        + ". Click to colour by something else")
+        if resize:  # numbers alone never change the size (sizeHint)
+            self.updateGeometry()
+        self.update()
+
+    def texts(self) -> tuple[str, str]:
+        if self.range is None:
+            return "no data", ""
+        unit = f" {self.unit}" if self.unit else ""
+        return f"{self.range[0]:.2g}", f"{self.range[1]:.2g}{unit}"
+
+    BAR = 72  # the ramp's width
+
+    def sizeHint(self) -> QSize:
+        """A fixed width for the quantity (the widest numbers it can show), so the arm never re-lays out as the
+        frame's min and max change during playback."""
+        word = QFontMetrics(ui_font("size.xs")).horizontalAdvance(self.word.upper())
+        mono = QFontMetrics(ui_font("size.xs", mono=True))
+        unit = f" {self.unit}" if self.unit else ""
+        lo, hi = mono.horizontalAdvance("-0.0e+00"), mono.horizontalAdvance("-0.0e+00" + unit)
+        return QSize(word + lo + hi + self.BAR + 4 * 6 + 8, MIN_TARGET)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(e)
+
+    def paintEvent(self, _event) -> None:
+        from PySide6.QtGui import QColor, QLinearGradient
+
+        from ..view_modes import ramp
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        h, x = self.height(), 4
+        lo, hi = self.texts()
+        p.setFont(ui_font("size.xs"))
+        p.setPen(_c("text.tertiary"))
+        fm = p.fontMetrics()
+        p.drawText(QRectF(x, 0, fm.horizontalAdvance(self.word.upper()) + 1, h), Qt.AlignmentFlag.AlignVCenter, self.word.upper())
+        x += fm.horizontalAdvance(self.word.upper()) + 6
+        p.setFont(ui_font("size.xs", mono=True))
+        fm = p.fontMetrics()
+        p.setPen(_c("text.value"))
+        p.drawText(QRectF(x, 0, fm.horizontalAdvance(lo) + 1, h), Qt.AlignmentFlag.AlignVCenter, lo)
+        x += fm.horizontalAdvance(lo) + 6
+        bar = QRectF(x, h / 2 - 4, self.BAR, 8)
+        if self.range is not None:
+            g = QLinearGradient(bar.left(), 0, bar.right(), 0)
+            for i in range(9):
+                r, gg, b = ramp(i / 8)
+                g.setColorAt(i / 8, QColor.fromRgbF(r, gg, b))
+            p.fillRect(bar, g)
+        else:  # nothing has it: an empty, outlined bar
+            p.setPen(QPen(_c("text.tertiary"), 1))
+            p.drawRect(bar.adjusted(0.5, 0.5, -0.5, -0.5))
+        x += self.BAR + 6
+        p.setPen(_c("text.value"))
+        p.drawText(QRectF(x, 0, fm.horizontalAdvance(hi) + 1, h), Qt.AlignmentFlag.AlignVCenter, hi)
         if self.hasFocus():  # focus: amber inside white, like every control
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c("focus.outline"), 2))

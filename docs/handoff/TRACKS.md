@@ -1,146 +1,129 @@
-# Tracks: state, open PRs, next steps (as of Dec 13, 2026, 9:40 AM Pacific)
+# Tracks: state, open PRs, next steps (as of Dec 14, 2026, 10:30 AM Pacific)
 
-Times below are Pacific. "Open PR" means ready with auto-merge on at handoff time; check `gh api
-repos/ToraEch/orrun-fx/pulls?state=open` for the live list. Several of the owner's threads were still finishing
-work when this was written: they open their PRs themselves, so look for new PRs with the titles below before
-starting the same work (one writer per area).
+The short working view for threads. The full plan, with the history of each track, is
+[ROADMAP_FULL.md](ROADMAP_FULL.md); the pre-release candidate is [PRE_RELEASE.md](PRE_RELEASE.md). Times are
+Pacific. Check `gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"` for the live list, and look for an open PR or
+branch with a track's title before starting the same work (one writer per area).
 
-## In flight at handoff
+## Direction (owner, Dec 14: "No more temp tech, we're locked in")
+
+- One **unified material field** per object (sparse 8^3 bricks: distance, edge data, BC tiles, channels,
+  layers, instances) read and written by modeller, solvers and renderer.
+- **Orrun Render traces bricks directly**, real-time (1080p30 on the 4090) and film quality (replaces Cycles).
+- **Splats are import/export only.** No splat viewport, fallback, storage, LOD or look work. **Hair = strands.**
+- Priority: **1 renderer, 2 node networks, 3 hands-on modelling and rigging, 4 characters on bricks**;
+  alongside: unified field U1-U3 and the 0.1.0-rc.1 pre-release.
+- **rc.1 includes the renderer and the field, all the way to the finger gate** (owner, Dec 14, 10:20 AM): U1 + U2
+  in the app, Orrun Render FR3-FR9 promoted into the app, characters on bricks C1-C6, FR7 hero and finger gates
+  before the tag. See PRE_RELEASE.md 2.7.
+- Check new work against "Held and dropped" below before starting a thread.
+
+## In flight
 
 | Track | Work | PR / state | Next step after it lands |
 |---|---|---|---|
-| Compiled core | Out-of-core splat LOD writer (`stream.build_splats`), Rust `lod_select` chunk tree, Rust mesh clustering and edge dedupe | **PR 290** open | Dropped: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path; no more splat LOD work |
-| Compiled core | `splat_levels` in Rust (eigh/reduceat per level; numpy does ~450k splats/s on 4 CPUs) | Dropped (splats are import/export only, Dec 14) | Mesh bucket prep to Rust, per-face/point attrs on streamed meshes, GL buffer reuse |
-| Renderer | S2: trace streamed chunks directly (per-chunk BVH under a top-level BVH, compact 20-B records) | In flight ("Renderer: Trace streamed chunks directly") | Hybrid sphere red -12% (N9 open item), 4090 bench numbers for N9 |
-| Field modeling | FS5 inner structure (wood rings, layers, ribs, rebar, cores) | **PR 289** open | FS6 growth |
-| Field modeling | FS6: rust, ice and frost growing on fields | In flight ("Poly: Grow rust, ice and frost on fields") | FS leftovers (see below), then F5-F8 |
-| Hair | H8 film-density fur from guides | **PR 287** open | H8b in flight |
-| Hair | H8b: Groom tool in Stage (shelf Groom tab, smooth brush, Shift+LMB smooth) | In flight ("Splat+Poly: Add the Groom tool to Stage"), stacked on PR 287's branch | Hair track then done (H1-H8) |
-| Stage UI | File > Export menu, solver Lens, Ctrl+K runs, big-mesh repaint on the GPU | **PR 286** open | Export Smoke and Fire **sequence** (needs a cache-safe design); post-merge screenshots |
-| Cloth | C4: auto sewing, image to pattern (trace), pattern picture | **PR 285** open | Smaller items: hardware in software viewport, export all sizes, keymap Esc rows, sleeveless armhole pairing, collars/hoods in auto-sew |
-| Rig | A8 part 1: BVH import, own walking rig, retarget to any skeleton | **PR 282** open | A8 part 2 (app side: BVH import as keys, mapping in Pose Lens); speed gate missed (1000 quad frames 5.6 s, limit checks dominate -> GPU limits) |
-| Unified field | Design doc "Beyond fields and splats" (one material field per object, phases U0-U6), `docs/UNIFIED_FIELD.md` | U0 baseline built (owner's go Dec 14); colour test and colour quality measured (PRs 335, 347) | **U1 approved Dec 14** (brick store, own thread) and renderer support (own thread) |
-
-Merged today and done: N9 young cache (PR 284), S1 splat streaming (283), streamed meshes (281), Glossy and
-Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
+| Renderer | FR3: read U1 stores, edge cells, facing-frame normals, judge asks (cubic magnification, hero tiles, Cycles FLIP per region) | Renderer thread, waits on PR 354 | FR4 brick-glued light caches, denoiser, motion vectors |
+| Unified field | U1 brick store | **PR 354** | U2 PR (branch `claude/project-thread-nbemfu`, built) |
+| Unified field | U2 views from bricks (quads, particles, strands, export splats, deform views, Field Views node) | Built, PR after 354 | U3 needs the owner's go |
+| Node networks | N4 for-each, repeat and simulation zones, Bake | **PR 371** | N5 forces, gas microsolver, particle ops |
+| Rigging | R1 mechanical rigs (Rig mode, joints, linkage solver, Physical mode) | **PR 367** | M2 poly cage |
+| Characters | Photoreal humans on bricks; C0 done (PR 307) | Plan done, judge round taken | C1 stores + skin channels after U1/U2 merge (rc.1 blocker) |
+| CI | Green main for pre-release (#259, #221, flaky triage) | **PR 368** | One full run of every workflow on one commit |
+| Release | 0.1.0-rc.1 version, tag release job, update check, candidate components | **PR 360** | Licence audit, notices, clean-machine test |
 
 ## Per track: where to read, what's next
 
-### Compiled core (Rust) - `docs/NATIVE_CORE.md`, `docs/PERFORMANCE.md`
-- Rust crate builds a wheel; `native.has(name)` gives an old-wheel fallback. Streamed folders: `orrunfx.stream/1`
-  (points/splats) and `orrunfx.meshstream/1`; spec in NATIVE_CORE.md "Streamed results". LOD cache under the
-  node cache (`ORRUNFX_LOD_CACHE*`). Disk node cache and crash-safe checkpoints already exist (PRs 190, 265).
-- Measured: 10B-scale tables select 6 ms (points) / 14 ms (mesh) in Rust; splats 10M build 22 s, ~900 B/splat
-  per bucket peak.
-- Next: mesh bucket prep in Rust (no more splat level or splat streaming work: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path); streamed mesh attributes; GL buffer reuse; frustum
-  aspect in compare mode.
-
-### Orrun Render - `experimental/orrun-render/`, notes `notes/renderer-*.md`
-- **Isolation rule:** stays separate (own package `orrunrender`, own `renderer-*` workflows, nothing imports it,
-  not wired into the app) until the owner promotes it. Thread prefix "Renderer:".
-- Real-time path tracing for the viewport: 1080p, 1 spp + skin-glued light cache + GPU denoiser. All cached
-  scenes > 30 fps on the 4090; the moving-camera quality gate (FLIP <= 0.10) is close, see notes/renderer-n8/n9.
-- Offline: spectral, random-walk SSS through splats, biophysical skin, hair BSDF, Principled v2, multilayer EXR
-  with Blender pass names, Cryptomatte, light groups, Glossy/Transmission passes.
-- Benches: `renderer-bench` label on a PR runs on the 4090 (or a pod). Phase PRs auto-merge (squash) on green.
-- **Reads the unified field (U4, owner's go Dec 14):** both modes (real-time viewport, film-quality finals) trace
-  field bricks directly; splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Phases FR0 harness (CPU reference, PR 348) ->
-  FR1 GPU field hits (done; sharp edges: U1 now stores edge cells, FR3 reads them) -> FR2 BC7 tile materials (done) -> FR3 U1 reader + edge data -> FR4 brick-glued caches + motion
-  vectors -> FR5 viewport from bricks -> FR6 film mode (SSS by distance sign, volumes, EXR) -> FR7 = R8 hero gate.
-  Plan doc https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `notes/renderer-field.md`.
-- Next: S2 (in flight), hybrid sphere colour, N9 4090 numbers. **After Thursday only:** Open4DGS importer
-  (check MIT vs AGPL parts first) and a study of its compact per-splat motion format; adopt OpenUSD
-  `UsdVol.ParticleField` for splat import/export there. Don't integrate NVIDIA ovrtx (closed licence).
+### Orrun Render (priority 1) - `experimental/orrun-render/`, notes `notes/renderer-*.md`
+- **Isolation rule:** own package `orrunrender`, own `renderer-*` workflows, nothing in the app imports it, until
+  the owner promotes it (after the FR7 gates; promotion is an rc.1 blocker). Thread prefix "Renderer:". The renderer thread owns `RENDERING.md` and its notes.
+- Field plan https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `notes/renderer-field.md`. Phases: FR0 CPU
+  reference (PR 348), FR1 GPU field hits (PR 351), FR2 tile materials (PR 355), **FR3** U1 reader + edge data
+  (active), FR4 brick-glued caches + denoiser + motion vectors, FR5 viewport from bricks (no splat fallback),
+  FR6 film mode (biophysical skin channels, hit-time detail displacement, SSS, volumes, EXR), FR8 strand hair,
+  FR9 posed bodies via shell maps, FR7 = hero gate + finger macro gate (last).
+- Benches: `renderer-bench` label on a PR runs on the 4090 (or a pod). Phase PRs auto-merge on green.
+- Dropped: S2b and every splat-only feature, splat hair. Queued with the owner's go only: Open4DGS importer
+  (import only, check MIT vs AGPL parts), `UsdVol.ParticleField` splat import/export. No NVIDIA ovrtx.
 - Don't retry (measured failures): cache as a per-path control variate, clamping cache-update rays, mean-of-ratios
   view weighting. Details in the notes.
 
-### Field modeling - `docs/FIELD_MODELING.md`
-- F1-F4/F4b built (fields in the graph, profiles/greebles, real materials, live GPU view and BoxCutter-style
-  tools in Stage). FS1-FS4 built (damage, melting/erosion/pour/acid, welds/morph/ice/harden, field colliders),
-  FS5 in PR 289, FS6 in flight. Field tools appear as a shelf "Fields" tab in Model while a field node is selected.
-- Left after FS6: welds from sim contacts, rigid bodies vs fields (Newton SDF shape), ZOZO vs fields, moulds that
-  warm up, bars that bend/yield, stirrups, stripes on field meshes in viewport. Then F5 splat output, F6 clean
-  quads (measured gate), F7 GPU meshing/adaptive cells, F8 sculpting.
-- Gotcha: splatchar lives in `packages/splatchar` (`pip install -e packages/splatchar`), not the archived repo.
+### Unified material field - `docs/UNIFIED_FIELD.md`
+- The U1/U2 threads own the status lines here and in UNIFIED_FIELD.md.
+- U0 done (PRs 330, 335, 347): brick budget <= 1.5 KB memory / 3.5 KB disk; colour = 4x4 BC7 tiles per brick and
+  facing. U1 (PR 354): ~700 B a brick in memory, ~900 B on disk with colour, roughness/metal and normals; edge
+  cells for sharp features; `orrunfx.stream/1` kind "bricks". U2 built: 2.4-2.7 us a splat, quads 2.4 us, posing
+  0.3 us.
+- U3 solvers write back (replaces FS2/pyro/destruction bridges), U5 neural codes (only if the detail recipe falls
+  short), U6 field language: each needs the owner's go.
+
+### Node networks (priority 2) - plan https://claude.ai/artifact/XYKBHWqpATYNxBzzSpPJNh
+- N1-N3 done (PRs 349, 353, 352; scene format 8). N4 in PR 371. Next for-each/repeat/simulation zones + Bake, N5 forces / gas
+  microsolver / particle operators, N6 bundles and closures. One graph with nested networks (no contexts).
+- Gotchas: scoped Qt enums in new files (ty ratchet); `tests/app/ui_lint_baseline.json`; menu items in Title Case.
+  N1 review fixes are commit 5f76ba3 (branch `claude/project-thread-pc29rd-n1fix`): cherry-pick into the next
+  phase branch.
+
+### Hands-on modelling and rigging (priority 3) - plan https://claude.ai/artifact/Fotk7inQpeS5NvnXEUg3EH
+- Order: M0 (PR 350) and M1 Edit mode (PR 364) done -> R1 mechanical rigs (PR 367) -> M2 poly cage -> R2a bones/weights ->
+  M3 character sculpt (after U1 and C1; replaces F8) -> R2b -> R3 creature plan editor -> M4 power tools.
+- The plan doc's "Decisions" section wins over earlier sections. Element selection = its own orange token.
+
+### Characters on bricks (priority 4) - plan https://claude.ai/artifact/2HPx6Gji7bPRBf5MeNPWx4
+- C0 PR 307 merged -> C1 stores + skin channels (melanin stored, Lab derived; BC6H tiles, dE < 0.5) -> C2 detail
+  recipe + baked finger -> C3 shell posing (FR9) -> C4 strand hair (FR8) -> C5 live blood -> C6 finger gate (FR7).
+- Code today: `packages/splatchar` (`pip install -e packages/splatchar`), `docs/characters/`. Splat S3/S4 and Poly
+  P2-P4 are dropped; characters ship mesh output in rc.1, then move to bricks.
+
+### Stage UI and Gamma - `docs/UI_DESIGN.md`, `docs/WORKSPACES.md`, notes `notes/stage-ui*.md`
+- Gamma bible (owner approved) https://claude.ai/artifact/An3hbwe3XqMFW4WWgeLUeS. Phases 1-4 merged (PRs 333, 340,
+  356, 358), 5-7 merged (PR 359). Tokens only from `theme.py`; `test_ui_lint`; names in `app/names.py`.
+- Next: deep judge round on the candidate build, Classic dead code (B43), in-view sim toggle (off by default),
+  big-mesh repaint cost. Screenshots after every UI-changing merge (1366 and 1920, 2x for the owner).
+- Local GL tests: see SETUP.md. Run each MainWindow test id in its own process in the container.
+
+### Field modelling - `docs/FIELD_MODELING.md`
+- F1-F4b and FS1-FS6 done. **F6** clean quads can start on U2's quads and edge planes. F7 held; F5 dropped; F8
+  replaced by M3; field-to-solver bridges wait for U3. Field tools show as a shelf "Fields" tab in Model.
 
 ### Anatomical rig and animation - `docs/characters/anatomical-rig.md`, `docs/ANIMATION.md`, notes `notes/rig-*.md`
-- Muscles as rods, real ligaments and joint limits, body build limits motion, activation from motion, IK control
-  rig in Stage, Dope Sheet/onion skins/pose library/live flesh, scene format 4 (per-joint channels). 4090 drag
-  end to end 8.7 ms (gate 16 ms passed).
-- Speed warnings are **parked** (owner: rabbit hole); range of motion is the core.
-- Next: A8 part 2 (app side), GPU limit checks for batch retarget, then A9 layered body query (hair thread waits
-  on `BodyQuery.query` / `body_query_point` and channel `piloerection:<region>`), A10 wounds. Open: knee >95 deg
-  hamstring/calf flip, heavy-body gate via skin contact.
+- A1-A8 done (A8 part 3 = PR 307). Next: mapping saved with the character, GPU limit checks, then A9
+  layered body query (`BodyQuery.query`, `body_query_point`) and A10 wounds. Open: knee > 95 degrees flip,
+  heavy-body gate. Speed warnings parked (owner: rabbit hole).
 
 ### Hair - `docs/HAIR.md`
-- H1-H7 built (groom fields, strands sim on the shared sim clock, air drag, gas wind, wet/singe), H8 in PR 287,
-  H8b in flight. Done after that.
-
-### Stage UI - `docs/UI_DESIGN.md`, `docs/WORKSPACES.md`, notes `notes/stage-ui*.md`
-- Stage is the only UI. The design system is a private Claude doc of the owner's (ask to share); the repo side is
-  `theme.py` TOKENS, `app/stage/`, `app/names.py`, `app/stage_model.py`, `test_ui_lint`,
-  `test_stage_consistency`.
-- Next: Export gas sequence; Classic dead-code cleanup; any bugs from the next deep judge round (only after a big
-  UI change).
-- Local GL tests: see SETUP.md.
+- H1-H8b done. Rendering as strands comes with FR8. Leftovers: Smooth strokes not cached, 2M-fibre GPU limit
+  unmeasured, hood-on-hair flaky (#239, #251). Strand rendering (FR8) is an rc.1 blocker.
 
 ### Cloth - `docs/CLOTH.md`, `docs/GARMENT_PARITY.md`
-- VBD (fast) + ZOZO (our own patched build, core backend). Pattern window C1-C3 merged, C4 in PR 285. The cloth
-  engine (solvers) and the pattern UI are separate areas; don't change solvers from UI work.
-- Paused: live neural drape preview (Orrun Drape, `docs/NEURAL_CLOTH.md`).
+- VBD + our ZOZO build; pattern window C1-C4 done. Cloth owns #221 (ZOZO CUDA fold test, a pre-release blocker).
+  The cloth engine and the pattern UI are separate areas; don't change solvers from UI work.
 
-### Sparse solvers - `docs/SPARSE_SOLVERS.md`, note `notes/sparse-solvers.md`
-- Paused at handoff. Next steps when resumed: one clean 4090 pod-crash-gate run on a normal pod (by hand) to
-  confirm the gas fix in raw seconds; ZOZO frame skip; SPH hash grid sized by particles; gas domain per region.
+### Smoke and fire, destruction, sparse solvers - `docs/PYRO.md`, `docs/DESTRUCTION.md`, `docs/SPARSE_SOLVERS.md`
+- Safe to build: pyro tile bookkeeping, Leapfrog Flow Maps, shaping ops, upres; destruction leftovers. Sparse
+  solvers paused. Pod-heavy gates (`pyro-look`, `pod-crash-gate`) run nightly on the local 4090; a judge round reads their stills.
 
-### Destruction, pyro, liquids - `docs/DESTRUCTION.md`, `docs/PYRO.md`, `docs/GATES.md`
-- No thread at handoff. Pod-heavy gates (`pyro-look`, `pod-crash-gate`) are by hand only.
+### Compiled core (Rust) - `docs/NATIVE_CORE.md`, `docs/PERFORMANCE.md`
+- Hardening only: B52 candidates (VDB, OBJ) once golden-byte tests exist; B50 abi3 wheels. Splat LOD/levels
+  dropped; mesh LOD work held (the viewport moves to bricks in FR5).
 
-### Unified material field - `docs/UNIFIED_FIELD.md` ([design doc](https://claude.ai/artifact/BeJ5ZJMD4xpeUZvkmnwiLU))
-- One adaptive field per object (shape, matter, spectral light, motion) in a sparse tree of 8x8x8-cell bricks,
-  read and written by the modeler, every solver and the renderer. Splats, quads, particles and strands are
-  throwaway views made from bricks. U0 done (Tora's go, Dec 14); U1 approved by Tora Dec 14 after the colour
-  quality study, with renderer work to support it. U2 approved Dec 14 (built); U3 and later need their own go.
-- U0 measured (`python -m orrunfx.unified.baseline`): a surface brick (8x8x8 cells) holds 32 quads on hard
-  surfaces, 54 on smooth ones, at any resolution. Target it set: a static surface brick with every channel at most
-  1.5 KB in memory (3 B per voxel; the compact splat store costs 1.66 KB a brick on the hard object), at most
-  3.5 KB on disk with LOD, views from bricks under 6 us a splat on 4 CPUs. A dense float16 distance alone is 1 KB a
-  brick, so other channels must be coarser than per voxel.
-- Colour test (Tora asked, Dec 14): colour is a flat layer of 4x4 tiles per brick and facing, not a voxel channel
-  (per voxel needs 6-7x the memory for less accuracy). At a texture's memory it looks like that texture at half
-  resolution. Colour quality (PR 347): a least-squares bake, BC7 4x4 tiles and a tile set per object reach a
-  same-size texture re-bake at 46-60% of the texture's memory (about 40-100 B a brick), so textured props can move
-  to the field. U1 colour = 4x4 tiles per brick, facing and object, BC7; 0.75 texel for full quality, adaptive
-  tile size where memory matters. PBR maps measured in U1: roughness + metal in BC5 (not one BC7 ORM tile, which
-  loses 1 to 3 dB), normals in BC5 (0.7-0.9 degrees), occlusion BC4 only when wanted (the path tracer computes it).
-- Hold list (Dec 14; still in force now that U1 is the direction: held work moves into U2 views and U4 renderer): don't start splat/mesh LOD work in Rust (splat_levels,
-  mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 can start on U2's quads), new
-  field-solver bridges (welds from sim contacts, rigid bodies or ZOZO vs fields, moulds) or splat-only renderer
-  features after S2. Safe to keep building: Stage UI, CI/security backlog, cloth, hair, rig/animation, gas and
-  sparse solvers, the renderer's core, USD/VDB export.
-- Phases, one PR each: U0 measure baseline (bytes per element, conversion times), U1 brick store on
-  orrunfx.stream/1, U2 views from bricks, U3 solvers write back (replace FS2/pyro/destruction bridges),
-  U4 renderer reads the field, U5 neural detail codes, U6 field language (emit Warp first, MLIR later).
-- Decided by Tora: U0 sets the bytes-per-element target (no fixed 64 B); the "physics as compression" test waits for U0.
-- U1 must support: instance references (forests: one tree, many instances), user-defined custom channels
-  (for example mana density and flow for invented flora), and edits stored as non-destructive layers.
-  **U1 built** (`orrunfx.unified.bricks`, UNIFIED_FIELD.md "U1"): u8 narrow-band distance (512 B a brick),
-  levels with a dense top, surface tiles in real BC7/BC5/BC4 blocks, custom channels at 1/2/8 cells a sample,
-  layers (union, subtract, intersect, replace, offset for sculpting, paint) with `resolve`, instances at 52 B,
-  `orrunfx.stream/1` folders (kind "bricks") Orrun Render reads with numpy. U0's objects at 512 cells: about
-  700 B a brick in memory and 900 B on disk with colour, roughness/metal and normals (1.2 KB / 1.6 KB with
-  materials twice as fine as the shape); targets 1.5 KB / 3.5 KB. Textured props import as one store per mesh.
-  **U2 built** (owner's go Dec 14; `orrunfx.unified.views`, UNIFIED_FIELD.md "U2"): splats (export only), quads, particles and strands made from a store on demand (dual contouring on the bricks' corners, sharp edges from the stored planes), 2.4-2.7 us a splat with colour on 4 CPUs (target 6; U0's chain 6.1), quads 2.4 us, posing a deform view (linear blend skin, 0.3 us a splat; was 6.4), instances and levels, regions remade bit-identically; the Field Views node hands them on as geometry.
-- U4 also draws the viewport straight from bricks (solid, x-ray, lit) at 30 fps on a 4090; splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Seam rules and "no pop when entering the shot" rules are in the doc.
-- Nature: plants grow from botany rules (port Infinigen's BSD-3 rules, no Blender dependency) on top of FS6 Field
-  Grow; spectral leaf light from PROSPECT-D/PRO; Poly Haven CC0 scans as inputs and gate reference; erosion and an
-  ecosystem node. Invented flora: growth can follow any channel, invented pigments, mana drives emission.
-- AI stays optional: every control is a plain tool; neural detail codes are compression only, with a no-neural setting.
+### Release and installer - `docs/RELEASES.md`, `docs/WINDOWS_APP.md`, `docs/COMPONENTS.md`
+- PR 360: version in `src/orrunfx/__init__.py`, tag `v<version>` runs the release job. The tag is pushed only when
+  every PRE_RELEASE blocker is green on one commit (owner's go, Dec 14).
 
 ### Paused or frozen
-- Sound (paused until about Dec 26), Preferences window, neural cloth, painter, InsideOut (frozen).
+- Sound (about Dec 26), Preferences window, neural cloth, Paint, AI painter (bake-off), InsideOut (frozen).
 
-## Open decisions (the owner's call; don't decide them for Tora)
-- Merge queue on main: needs an org-owned repo (and a $4/mo Team plan for 60 jobs). Left as "maybe".
-- Leaner-workflow evaluation: tokens per PR compared with the Dec 12 baseline (in progress on the owner's side).
-- When to promote Orrun Render into the app (hero gate R8 / blind A/B by the owner).
+## Held and dropped
+
+- **Held:** Rust mesh LOD (mesh bucket prep, streamed mesh attributes, GL buffer reuse); field modelling F7; new
+  field-to-solver bridges (sim-contact welds, rigid or ZOZO vs fields, moulds) until U3.
+- **Dropped:** splat viewport and fallback, splat storage/LOD/levels/streaming work, splat-only renderer features
+  (S2b and after), splat hair, F5 splat output, character Splat S3/S4.
+- **Safe:** Stage UI, CI/security, Rust hardening, cloth/pattern, hair, rig/animation, gas/sparse solvers, renderer
+  core, USD/VDB export, node networks, hands-on modelling.
+
+## Open decisions (the owner's; while the owner is away, a judge round decides and the call is logged as a file in decisions/)
+- Orrun Render promotion (FR7 hero gate, blind A/B).
+- U3, U5, U6 go.
+- Vael's "no manual save, history ribbon" as app-wide work.
+- Merge queue (org-owned repo + Team plan): "maybe".

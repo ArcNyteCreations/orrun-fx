@@ -60,7 +60,7 @@ def test_groom_verb_opens_its_workspace_and_tool(app, stage):
     assert verb.workspace == "Groom" and "not ready" not in verb.tip
     w._stage_verb("Groom")
     app.processEvents()
-    assert w.workspace == "Groom" and w.stage_open == ["Find", "Lens"]
+    assert w.workspace == "Groom" and w.stage_open == []  # verbs never open Find or the Lens (panels round 2)
     assert w.viewport.tool == "groom", "the brush is in hand on entering Groom"
     assert w.shelf.isVisible() and w.shelf.current_tab() == "Groom"
     w.viewport.groom_stroke = [[0, 0, 0.1]]

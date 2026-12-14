@@ -436,7 +436,15 @@ def colour(margin: float) -> tuple[float, float, float]:
 def reach(lim, q) -> dict[str, dict]:
     """Per joint with degrees of freedom: ``margin`` (1 = rest, 0 = at the limit), ``colour``
     (RGB 0-1) and ``why`` (the nearest limit in plain words, empty while there is room)."""
-    m = lim.margin(q)
+    return _reach_of(lim.margin(q))
+
+
+def reach_many(lim, Q) -> list[dict[str, dict]]:
+    """``reach`` of many poses (N, D), their limits checked in one batch."""
+    return [_reach_of(m) for m in lim.margins(Q)]
+
+
+def _reach_of(m: dict) -> dict[str, dict]:
     out = {}
     for joint, (marg, cause) in m["joints"].items():
         out[joint] = {
@@ -571,29 +579,85 @@ def euler_of(lim, q) -> dict[str, list[float]]:
     return out
 
 
+def _dof_rotations(lim, ks, A: np.ndarray) -> np.ndarray:
+    """(N, 3, 3): ``_dof_rotation`` for N rows of angles (N, len(ks)) degrees."""
+    from .limits import _rodrigues
+
+    R = np.broadcast_to(np.eye(3), (len(A), 3, 3)).copy()
+    for i, k in enumerate(ks):
+        R = R @ _rodrigues(lim._dof_axis[k], np.radians(A[:, i]))
+    return R
+
+
+def _euler_rotations(E: np.ndarray) -> np.ndarray:
+    """(N, 3, 3) from (N, 3) joint-local XYZ Euler degrees (R = Rz Ry Rx), as ``skinning.euler_xyz``."""
+    from .limits import _rodrigues
+
+    a = np.asarray(E, np.float64)
+    X, Y, Z = (np.eye(3)[i] for i in range(3))
+    return _rodrigues(Z, np.radians(a[:, 2])) @ _rodrigues(Y, np.radians(a[:, 1])) @ _rodrigues(X, np.radians(a[:, 0]))
+
+
+def euler_of_many(lim, Q) -> list[dict[str, list[float]]]:
+    """``euler_of`` of many poses (N, D), each joint's rotation worked out for all poses at once."""
+    Q = np.asarray(Q, np.float64).reshape(-1, lim.D)
+    out: list[dict[str, list[float]]] = [{} for _ in range(len(Q))]
+    for j in sorted({int(x) for x in lim._dof_joint}):
+        ks = np.flatnonzero(lim._dof_joint == j)
+        rows = np.flatnonzero(np.any(Q[:, ks] != 0, axis=1))
+        if not len(rows):
+            continue
+        R = _dof_rotations(lim, ks, Q[rows][:, ks])
+        ay = -np.arcsin(np.clip(R[:, 2, 0], -1.0, 1.0))
+        ax = np.arctan2(R[:, 2, 1], R[:, 2, 2])
+        az = np.arctan2(R[:, 1, 0], R[:, 0, 0])
+        E = np.degrees(np.stack([ax, ay, az], 1))
+        name = lim.sk.joints[j]
+        for r, e in zip(rows, E, strict=True):
+            out[int(r)][name] = [float(x) for x in e]
+    return out
+
+
 def dofs_of(lim, euler: dict) -> np.ndarray:
     """The degree-of-freedom pose closest to scene-key Euler rotations ({joint: [x, y, z] degrees}); a
     rotation a joint's degrees of freedom cannot make is matched as closely as they allow."""
-    from ..skinning import euler_xyz
+    return dofs_of_many(lim, [euler])[0]
 
-    q = np.zeros(lim.D)
-    for name, e in euler.items():
-        if name not in lim.sk.joints:
+
+def dofs_of_many(lim, eulers: list[dict]) -> np.ndarray:
+    """(N, D): ``dofs_of`` for many keys at once (an imported clip's keys: one batched Gauss-Newton per joint
+    instead of one per key and joint)."""
+    N = len(eulers)
+    Q = np.zeros((N, lim.D))
+    joints = list(lim.sk.joints)
+    names = {n for e in eulers for n in e}
+    for name in sorted(names):
+        if name not in joints:
             continue
         ks = np.flatnonzero(lim._dof_joint == lim.sk.index(name))
         if not len(ks):
             continue
-        want = euler_xyz(e)
-        a = np.zeros(len(ks))
-        for _ in range(30):  # Gauss-Newton on the rotation's entries
-            r = (_dof_rotation(lim, ks, a) - want).reshape(-1)
-            if np.abs(r).max() < 1e-10:
+        rows = np.array([i for i, e in enumerate(eulers) if name in e], np.int64)
+        want = _euler_rotations(np.array([np.asarray(eulers[i][name], np.float64)[:3] for i in rows]))
+        a = np.zeros((len(rows), len(ks)))
+        live = np.ones(len(rows), bool)
+        n = len(ks)
+        for _ in range(30):  # Gauss-Newton on the rotation's entries, each row until it has converged
+            idx = np.flatnonzero(live)
+            if not len(idx):
                 break
-            J = np.empty((9, len(ks)))
-            for i in range(len(ks)):
-                d = np.zeros(len(ks))
+            ai = a[idx]
+            r = (_dof_rotations(lim, ks, ai) - want[idx]).reshape(len(idx), 9)
+            done = np.abs(r).max(1) < 1e-10
+            live[idx[done]] = False
+            idx, ai, r = idx[~done], ai[~done], r[~done]
+            if not len(idx):
+                break
+            J = np.empty((len(idx), 9, n))
+            for i in range(n):
+                d = np.zeros(n)
                 d[i] = 1e-4
-                J[:, i] = ((_dof_rotation(lim, ks, a + d) - _dof_rotation(lim, ks, a - d)) / 2e-4).reshape(-1)
-            a = a - np.linalg.lstsq(J, r, rcond=None)[0]
-        q[ks] = a
-    return q
+                J[:, :, i] = ((_dof_rotations(lim, ks, ai + d) - _dof_rotations(lim, ks, ai - d)) / 2e-4).reshape(-1, 9)
+            a[idx] = ai - np.einsum("nij,nj->ni", np.linalg.pinv(J), r)
+        Q[rows[:, None], ks[None, :]] = a
+    return Q

@@ -194,8 +194,12 @@ class SimProcess:
                                      env=self.env or _worker_env())
         err = self.proc.stderr
         threading.Thread(target=lambda: self._log.extend(err), daemon=True).start()
-        snap = self._request(("load", self.scene_dict, self.cache, self.rss_limit, self.reserve,
-                              self.checkpoint_seconds))
+        try:
+            snap = self._request(("load", self.scene_dict, self.cache, self.rss_limit, self.reserve,
+                                  self.checkpoint_seconds))
+        except BaseException:
+            self.kill()  # a scene the sim refuses (empty, unstable) must not leave a process behind
+            raise
         self.frame = snap.frame
         return snap
 
