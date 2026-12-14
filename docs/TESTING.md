@@ -50,6 +50,12 @@ nightly run **everything**, and a release is tagged only on a commit whose full 
 | UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`) | GPU only with the `gpu` label | every merge and nightly |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | always |
 
+**The merge queue** on main re-runs the same quick tier on each queued PR merged onto the newest main (event
+`merge_group`, changed files from comparing that merge with main), one PR at a time, so a PR that passed on its
+own but breaks next to the PR that landed before it never reaches main. Every workflow behind a required check
+must list `merge_group` in `on:`, or the queue waits for a check that never comes
+(`tests/cloud/test_workflow_runs.py::test_required_checks_run_in_the_merge_queue`).
+
 **The quick tier** (`src/orrunfx/cloud/pr_tier.py`, plugin `tests/orrunfx_tier.py`) leaves to main and the
 nightly: `slow` tests, the UI monkey sessions, `tests/soak` and `tests/huge`, every test whose call took over 8 s
 on main, and every module whose module or class fixture took over 8 s (all of it, since the fixture's cost moves

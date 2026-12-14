@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # the merge queue re-checks each PR merged onto the newest main before it lands, with the PR tier
+  merge_group:
   workflow_dispatch:
 
 # One run per PR and one for main. On a PR a newer commit cancels the older run still going; on main a
@@ -32,9 +34,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "installer=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename')
-          if echo "$files" | grep -qE '^(packaging/|pyproject\.toml$|src/orrunfx/app/|src/orrunfx/components/|packages/splatchar/src/|packages/splatchar/pyproject\.toml$|src/orrunfx/__main__\.py$|native/|\.github/workflows/windows-app\.yml$)'; then
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.event_name }}" != "merge_group" ]; then echo "installer=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # a PR lists its own files; a merge queue entry compares its merge commit with the main it starts from
+          # (compare lists at most 300 files: past that it prints nothing, which means "everything changed")
+          changed() { if [ "${{ github.event_name }}" = merge_group ]; then gh api "repos/${{ github.repository }}/compare/${{ github.event.merge_group.base_sha }}...${{ github.event.merge_group.head_sha }}" --jq "if (.files | length) >= 300 then empty else .files[] | $1 end"; else gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq ".[] | $1"; fi; }
+          files=$(changed .filename)
+          if [ -z "$files" ] || echo "$files" | grep -qE '^(packaging/|pyproject\.toml$|src/orrunfx/app/|src/orrunfx/components/|packages/splatchar/src/|packages/splatchar/pyproject\.toml$|src/orrunfx/__main__\.py$|native/|\.github/workflows/windows-app\.yml$)'; then
             echo "installer=true" >> "$GITHUB_OUTPUT"
           else
             echo "installer=false" >> "$GITHUB_OUTPUT"

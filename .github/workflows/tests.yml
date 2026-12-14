@@ -8,6 +8,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # the merge queue re-checks each PR merged onto the newest main before it lands, with the PR tier
+  merge_group:
   schedule:
     - cron: "37 10 * * *"  # nightly full run
   # A hand-started run is a nightly run. The CI doctor starts one when the schedule missed a night
@@ -66,10 +68,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.event_name }}" != "merge_group" ]; then
             printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
-          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename')
+          # a PR lists its own files; a merge queue entry compares its merge commit with the main it starts from
+          # (compare lists at most 300 files: past that it prints nothing, which means "everything changed")
+          changed() { if [ "${{ github.event_name }}" = merge_group ]; then gh api "repos/${{ github.repository }}/compare/${{ github.event.merge_group.base_sha }}...${{ github.event.merge_group.head_sha }}" --jq "if (.files | length) >= 300 then empty else .files[] | $1 end"; else gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq ".[] | $1"; fi; }
+          files=$(changed .filename)
           # packages/splatchar has its own char-* workflows, and nothing in src/orrunfx imports it yet
           # (drop that pattern once the app depends on the package, phase M2). experimental/ (Orrun Render)
           # likewise has its own renderer-* workflows and nothing imports it.
@@ -94,7 +99,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Test impact map from main
         # written by main's Linux 3.13 job (which tests ran which source files); the newest one wins
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: impact-map.json
@@ -102,7 +107,7 @@ jobs:
           restore-keys: test-impact-map-
       - name: Test times from main
         # written by main's Linux 3.13 job (every test's setup and call seconds); the newest one wins
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: test-durations.json
@@ -111,7 +116,7 @@ jobs:
       - id: tier
         # The PR tier (src/orrunfx/cloud/pr_tier.py, docs/TESTING.md "What runs where"): tests over 8 s on main,
         # and modules whose fixture is, run on main and nightly only. No map yet: only the static rules.
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         env:
           PYTHONPATH: src
         run: |
@@ -121,13 +126,16 @@ jobs:
       - id: impact
         # Test impact selection (src/orrunfx/cloud/impact.py, docs/TESTING.md): PRs run only the test files
         # their change can reach. Shared files, core modules most tests use, unmapped files: everything.
-        if: github.event_name == 'pull_request' && steps.files.outputs.code == 'true'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.files.outputs.code == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: src
         run: |
-          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[] | {filename, status, patch} | tojson' > "$RUNNER_TEMP/changed.txt"
-          sel=$(python3 -m orrunfx.cloud.impact select --changed "$RUNNER_TEMP/changed.txt" --map impact-map.json || echo all)
+          # a PR lists its own files; a merge queue entry compares its merge commit with the main it starts from
+          # (compare lists at most 300 files: past that it prints nothing, which means "everything changed")
+          changed() { if [ "${{ github.event_name }}" = merge_group ]; then gh api "repos/${{ github.repository }}/compare/${{ github.event.merge_group.base_sha }}...${{ github.event.merge_group.head_sha }}" --jq "if (.files | length) >= 300 then empty else .files[] | $1 end"; else gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq ".[] | $1"; fi; }
+          changed '{filename, status, patch} | tojson' > "$RUNNER_TEMP/changed.txt"
+          sel=$( [ -s "$RUNNER_TEMP/changed.txt" ] && python3 -m orrunfx.cloud.impact select --changed "$RUNNER_TEMP/changed.txt" --map impact-map.json || echo all)
           if [ "$sel" = all ]; then echo "tests=all"; elif [ -z "$sel" ]; then echo "tests=none"; else echo "tests=$(echo $sel)"; fi >> "$GITHUB_OUTPUT"
           echo "$sel"
       - id: pick
@@ -153,14 +161,14 @@ jobs:
         os: [ubuntu-latest]
         # PRs: Python 3.13 only, to free GitHub runner slots (Tora 2026-12-12); main and nightly run 3.12 too.
         # main's required checks list only "ubuntu-latest / Python 3.13" for Linux.
-        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.12", "3.13"]') }}
+        python: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["3.13"]' || '["3.12", "3.13"]') }}
     env:
       QT_QPA_PLATFORM: offscreen
       ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
       # PRs run the quick tier: no slow, timing or heavy tests (tests/orrunfx_tier.py); main and nightly run all
-      ORRUNFX_PR_TIER: ${{ github.event_name == 'pull_request' && '1' || '' }}
+      ORRUNFX_PR_TIER: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '1' || '' }}
       ORRUNFX_PR_SKIP: ${{ needs.where.outputs.prskip }}
-      QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
+      QUICK: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'not slow and ' || '' }}
       # speed limits fail only on the nightly run; on PRs they warn (tests/orrunfx_testing.check_speed)
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
       # one rerun of a failed test (a pass then is reported as flaky); a hung test fails after 10 minutes
@@ -213,18 +221,18 @@ jobs:
         if: env.RUN_TESTS == 'true'
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
-          COV: ${{ matrix.python == '3.13' && github.event_name != 'pull_request' && format('--cov=orrunfx --cov-report={0}', github.event_name == 'push' && ' --cov-context=test' || '') || '' }}
+          COV: ${{ matrix.python == '3.13' && (github.event_name != 'pull_request' && github.event_name != 'merge_group') && format('--cov=orrunfx --cov-report={0}', github.event_name == 'push' && ' --cov-context=test' || '') || '' }}
           # main's 3.13 run records every test's time for the PR tier's map (below)
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name == 'push' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
         run: python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
         # not on PRs: speed limits only warn there, so the run proved nothing (main and nightly enforce them)
-        if: env.RUN_TESTS == 'true' && github.event_name != 'pull_request'
+        if: env.RUN_TESTS == 'true' && (github.event_name != 'pull_request' && github.event_name != 'merge_group')
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name == 'push' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
-          COV: ${{ matrix.python == '3.13' && github.event_name != 'pull_request' && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=80{0}', github.event_name == 'push' && ' --cov-context=test' || '') || '' }}
+          COV: ${{ matrix.python == '3.13' && (github.event_name != 'pull_request' && github.event_name != 'merge_group') && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=80{0}', github.event_name == 'push' && ' --cov-context=test' || '') || '' }}
         # exit 5 = no test in the selection is a timing test
         run: python -m pytest -q $PYTEST_CI -m serial $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
@@ -256,7 +264,7 @@ jobs:
           if-no-files-found: ignore
           path: tests/golden/_out/
       - name: Coverage report
-        if: needs.where.outputs.code == 'true' && github.event_name != 'pull_request' && (matrix.python == '3.13')
+        if: needs.where.outputs.code == 'true' && (github.event_name != 'pull_request' && github.event_name != 'merge_group') && (matrix.python == '3.13')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: coverage
@@ -273,7 +281,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.12", "3.13"]') }}
+        python: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["3.13"]' || '["3.12", "3.13"]') }}
     env:
       QT_QPA_PLATFORM: offscreen
       ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
@@ -281,7 +289,7 @@ jobs:
       PYTEST_CI: --reruns 1 --timeout=600 --timeout-method=thread
       SELECTED: ${{ needs.where.outputs.tests != 'all' && needs.where.outputs.tests != 'none' && needs.where.outputs.tests || '' }}
       RUN_TESTS: ${{ needs.where.outputs.code == 'true' && needs.where.outputs.tests != 'none' }}
-      ORRUNFX_PR_TIER: ${{ github.event_name == 'pull_request' && '1' || '' }}
+      ORRUNFX_PR_TIER: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '1' || '' }}
       ORRUNFX_PR_SKIP: ${{ needs.where.outputs.prskip }}
     defaults:
       run:
@@ -323,14 +331,14 @@ jobs:
           # beside the GPU runner's job, and the PC runs the same CPU paths as GitHub's Windows machines.
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
           # quick check on PRs (no slow simulations); main and the nightly run it all
-          QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
+          QUICK: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'not slow and ' || '' }}
         run: python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "${QUICK}not serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
-        if: env.RUN_TESTS == 'true' && github.event_name != 'pull_request'  # PRs: limits only warn, so skipped
+        if: env.RUN_TESTS == 'true' && (github.event_name != 'pull_request' && github.event_name != 'merge_group')  # PRs: limits only warn, so skipped
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
-          QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
+          QUICK: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'not slow and ' || '' }}
         run: python -m pytest -q $PYTEST_CI -m "${QUICK}serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
       - name: Golden image differences
         if: failure()
@@ -353,7 +361,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     env:
       ORRUNFX_REQUIRE_NATIVE: "1"
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
@@ -525,7 +533,7 @@ jobs:
       fail-fast: false
       matrix:
         # PRs: Linux only; main and nightly add Windows (the studio PC's system)
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     env:
       ORRUNFX_REQUIRE_STEAM: "1"
     steps:

@@ -96,17 +96,32 @@ def test_every_workflow_has_a_name(path):
     assert data.get("name"), path.name
 
 
+# A pull request and its merge queue entry both get the quick PR tier.
+QUICK_EVENTS = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
+
+
+def test_required_checks_run_in_the_merge_queue():
+    # main's merge queue waits for the required checks (tests.yml, windows-app.yml) on each queue entry; a
+    # workflow without merge_group never reports them there and the queue stalls until it times out.
+    for name in ("tests.yml", "windows-app.yml"):
+        data, on = _load(next(p for p in WORKFLOWS if p.name == name))
+        assert "merge_group" in on, name
+        text = (WORKFLOWS[0].parent / name).read_text(encoding="utf-8")
+        # changed-file lists must not rely on a PR number, which a merge group has none of
+        assert "github.event.merge_group.base_sha" in text, name
+
+
 def test_pull_requests_get_a_quick_windows_check():
     path = next(p for p in WORKFLOWS if p.name == "tests.yml")
     data, on = _load(path)
     assert "schedule" in on  # nightly full run
     win = data["jobs"]["test-windows"]
     assert win["strategy"]["matrix"]["python"] == (
-        "${{ fromJSON(github.event_name == 'pull_request' && '[\"3.13\"]' || '[\"3.12\", \"3.13\"]') }}")
+        "${{ fromJSON(" + QUICK_EVENTS + " && '[\"3.13\"]' || '[\"3.12\", \"3.13\"]') }}")
     tests = [st for st in win["steps"] if "pytest" in st.get("run", "")]
     assert len(tests) == 2  # parallel, then the timing-sensitive ones alone
     for st in tests:
-        assert st["env"]["QUICK"] == "${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}"
+        assert st["env"]["QUICK"] == "${{ " + QUICK_EVENTS + " && 'not slow and ' || '' }}"
         assert '-m "${QUICK}' in st["run"]
 
 
