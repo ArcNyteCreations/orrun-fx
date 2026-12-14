@@ -124,6 +124,13 @@ def _world_body() -> Body:
     return b
 
 
+def _prev_world(b: Body, p_rest) -> np.ndarray:
+    """Where rest point ``p_rest`` of body ``b`` was at the start of the substep."""
+    if isinstance(b, _World):
+        return np.asarray(p_rest, np.float64)
+    return qmat(b.q_prev) @ (np.asarray(p_rest, np.float64) - b.c0) + b.x_prev
+
+
 def _w_pos(b: Body, r: np.ndarray, n: np.ndarray) -> float:
     if b.inv_mass == 0.0:
         return 0.0
@@ -364,7 +371,13 @@ class Sim:
         sv = self.solver
         ch = measured(self)
         for jid, v in (goal or {}).items():
-            if jid in sv.free and jid in ch and jid not in self.broken and not self.capped.get(jid):
+            if (
+                jid in sv.free
+                and jid in ch
+                and jid not in self.broken
+                and not self.capped.get(jid)
+                and sv.by_id[jid]["kind"] != "spring"
+            ):  # a spring is not a motor: it sits where it settled
                 ch[jid] = sv.clamp(jid, v)
         for j in self.rig["joints"]:
             if j["kind"] == "ball" and j["id"] not in self.broken:
@@ -525,10 +538,15 @@ class Sim:
             p1, p2 = b1.world(a), b2.world(a)
             s = float((p2 - p1) @ u1)
             if k == "spring":
-                stiff = float(j.get("stiffness", 0.0))
-                rest = float(target or 0.0)
-                if stiff > 0:
-                    positional(b1, b2, p1, p2, (s - rest) * u1, 1.0 / stiff, h)
+                stiff, damp = float(j.get("stiffness", 0.0)), float(j.get("damping", 0.0))
+                pre = float(j.get("preload", 0.0))
+                rest = float(j["rest"]) if "rest" in j else float(target or 0.0)
+                s0 = float((_prev_world(b2, a) - _prev_world(b1, a)) @ u1)  # travel at the substep's start
+                if stiff > 0:  # XPBD compliance 1/k: exactly a linear spring, its zero force at rest - preload/k
+                    positional(b1, b2, p1, p2, (s - (rest - pre / stiff)) * u1, 1.0 / stiff, h)
+                if damp > 0:  # compliance h/c on this substep's travel: the force is c times the speed
+                    s = float((b2.world(a) - b1.world(a)) @ u1)
+                    positional(b1, b2, b1.world(a), b2.world(a), (s - s0) * u1, h / damp, h)
                 if s < lo or s > hi:
                     positional(b1, b2, p1, p2, (s - float(np.clip(s, lo, hi))) * u1, 0.0, h)
                 return 0.0
@@ -634,6 +652,22 @@ class Sim:
     def transforms(self) -> dict[str, K.Xf]:
         return {k: b.transform() for k, b in self.bodies.items()}
 
+    def tension(self, j: dict) -> float:
+        """Spring ``j``'s pull now (N): preload + stiffness (travel - rest) + damping speed; + is stretched."""
+        b1, b2 = self._ends(j)
+        a = np.asarray(j["anchor"], np.float64)
+        u = b1.R @ np.asarray(j["axis"], np.float64)
+        p1, p2 = b1.world(a), b2.world(a)
+        v1 = b1.v + np.cross(b1.w, p1 - b1.x) if b1.inv_mass else np.zeros(3)
+        v2 = b2.v + np.cross(b2.w, p2 - b2.x) if b2.inv_mass else np.zeros(3)
+        goal = self.target.get(j["id"], 0.0)
+        rest = float(j["rest"]) if "rest" in j else float(goal) if isinstance(goal, (int, float)) else 0.0
+        return (
+            float(j.get("preload", 0.0))
+            + float(j.get("stiffness", 0.0)) * (float((p2 - p1) @ u) - rest)
+            + float(j.get("damping", 0.0)) * float((v2 - v1) @ u)
+        )
+
     def rows(self) -> list[dict]:
         out = []
         for j in self.rig["joints"]:
@@ -649,6 +683,8 @@ class Sim:
                 row["state"] = "at motor limit"
             if jid in self.err:
                 row["error"] = round(float(self.err[jid]), 6)
+            if j["kind"] == "spring" and jid not in self.broken:
+                row["tension"] = round(self.tension(j), 3)
             out.append(row)
         return out
 

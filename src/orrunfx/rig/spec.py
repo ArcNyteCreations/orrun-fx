@@ -16,7 +16,9 @@ fixed       parent, child, anchor                                               
 hinge       parent, child, anchor, axis, limits [deg]                                                angle (deg)
 ball        parent, child, anchor, limits [deg, per axis]                                            [x, y, z] deg
 slider      parent, child, anchor, axis, limits [m]                                                  travel (m)
-spring      like slider, plus stiffness (N/m) and damping (N s/m)                                    travel (m)
+spring      like slider, plus stiffness (N/m), damping (N s/m), rest (m: travel with no pull;       travel (m)
+            default the keyed value) and preload (N: pull at rest; needs stiffness). Physical reads
+            its live tension = preload + stiffness (travel - rest) + damping speed
 screw       like hinge, plus lead (m per turn): turning moves the child along the axis               angle (deg)
 piston      a {body, point}, b {body, point}, limits [m] (length), solves [joint ids], barrel, rod     length (m)
 pin         a {body, point}, b {body, point}, solves [joint ids]: closes a loop (a link's far end)   none
@@ -173,6 +175,11 @@ def check(rig: dict) -> None:
                 for k in ("stiffness", "damping"):
                     if not _num(j.get(k, 0.0)) or j.get(k, 0.0) < 0:
                         raise RigError(f"{what}: {k} must be 0 or more")
+                for k in ("rest", "preload"):
+                    if k in j and not _num(j[k]):
+                        raise RigError(f"{what}: {k} must be a number")
+                if j.get("preload", 0.0) and not j.get("stiffness", 0.0):
+                    raise RigError(f"{what}: a preload needs a stiffness (the preload is the pull at rest)")
         elif kind in ("piston", "pin"):
             _end(j.get("a"), f"{what}: a", bodies)
             _end(j.get("b"), f"{what}: b", bodies)

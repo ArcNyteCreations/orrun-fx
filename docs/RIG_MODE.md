@@ -18,6 +18,7 @@ design doc (Decisions section wins) and `judges/2026-12-14/hands-on-modeling/` i
 | Kind | Moves | Notes |
 | --- | --- | --- |
 | hinge, ball, slider, screw, spring | tree joints | value in degrees or metres; limits default ±180°, ±90° |
+| spring | tree joint | a slider with a coil: stiffness (N/m), damping (N s/m), rest (travel with no pull) and preload (N) |
 | piston | loop | barrel and rod between two pins; value = length (default limits 0.7–1.4 × rest) |
 | pin, aim, IK | loops | close a linkage (the bucket link), point a part, reach a goal |
 | gear, rack, belt | couplings | gear ratio from the two parts' radii (opposite turn); rack turns into travel |
@@ -57,7 +58,11 @@ Kinematic/Physical switch, Rocks, and the joint list (once a joint is picked, on
 Physical runs the same joints as an XPBD solver: free joints become PD motors to the keyed values, with a force or
 torque limit. A motor held at its limit for 0.1 s reads **stalled**; a joint whose `break` force is passed
 **breaks**, and its child body flies free along the owner seam (that is the fracture). Each frame ends with a
-joint-space projection, so kinematic and physical agree at rest to under 1 mm. **Rocks** drops spheres that hit
+joint-space projection, so kinematic and physical agree at rest to under 1 mm. A **spring** pushes and pulls: XPBD compliance
+1/stiffness makes it an exact linear spring, damping takes its speed out, and its live **tension**
+(preload + stiffness × (travel − rest) + damping × speed, positive when stretched) shows in cyan in the Rig box and
+in `rig_report`. Under a block it stretches m g / k and reads m g. In Physical a keyed spring value moves its seat (the rest travel) unless `rest` is set; in
+Kinematic the spring is posed at the keyed travel and reads its static tension against `rest` (default 0, as modelled). **Rocks** drops spheres that hit
 each body's own field (pockets included), the floor and each other.
 
 ## Agent and export

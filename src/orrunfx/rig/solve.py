@@ -446,6 +446,10 @@ class Solver:
                         row["state"] = "at limit"
                     elif m < NEAR:
                         row["state"] = "near limit"
+            sv = row.get("value")
+            if k == "spring" and isinstance(sv, (int, float)):  # held still: no speed, no damping
+                rest = float(j.get("rest", 0.0))
+                row["tension"] = round(float(j.get("preload", 0.0)) + float(j.get("stiffness", 0.0)) * (sv - rest), 3)
             if k in S.LOOPS and err > LOOP_TOL and (k != "piston" or j.get("solves")):
                 row["state"] = "open"
                 row["reason"] = f"the loop stays {err * 1000:.2f} mm open: a joint it solves is at a limit"

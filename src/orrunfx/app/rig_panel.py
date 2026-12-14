@@ -24,6 +24,12 @@ ANGLE = ParamSpec("Angle", "°", -100000, 100000, -180, 180, 1.0, 1)
 LENGTH = ParamSpec("Length", "mm", -100000, 100000, -500, 500, 1.0, 1)
 LIMIT_FORCE = ParamSpec("Motor limit", "kN", 0, 1e7, 0, 500, 1.0, 1)
 BREAK_FORCE = ParamSpec("Break force", "kN", 0, 1e7, 0, 500, 1.0, 1)
+STIFFNESS = ParamSpec("Stiffness", "kN/m", 0, 1e7, 0, 500, 1.0, 2)
+DAMPING = ParamSpec("Damping", "N s/m", 0, 1e8, 0, 5000, 10.0, 1)
+PRELOAD = ParamSpec("Preload", "N", -1e8, 1e8, -5000, 5000, 10.0, 1)
+# a spring's settings: (key, spec, label, from the joint's SI value to the field's units)
+SPRING = (("stiffness", STIFFNESS, "Stiffness", 1e-3), ("damping", DAMPING, "Damping", 1.0),
+          ("preload", PRELOAD, "Preload", 1.0), ("rest", LENGTH, "Rest (no pull)", 1e3))  # fmt: skip
 
 
 def _rgb(key: str) -> str:
@@ -145,6 +151,8 @@ class RigPanel(GlassFrame):
             )
             if "margin" in row:
                 bits.append(f"room <span style='color:{cyan}'>{row['margin'] * 200:.0f}%</span>")
+        if "tension" in row:
+            bits.append(f"tension <span style='color:{cyan}'>{row['tension']:+.0f} N</span>")
         if "force" in row:
             bits.append(f"force <span style='color:{cyan}'>{row['force'] / 1000:.1f} kN</span>")
         if j is not None and row.get("state", "ok") != "ok":
@@ -198,6 +206,10 @@ class RigPanel(GlassFrame):
                 lambda v: self._limit(1, v / k),
             )
             r += 2
+        if j["kind"] == "spring":
+            for name, spec, label, scale in SPRING:
+                self._scrub(name, spec, label, r, lambda v, n=name, sc=scale: self._set({n: v / sc}))
+                r += 1
         self._scrub(
             "motor", LIMIT_FORCE, "Motor limit (0: none)", r, lambda v: self._set({"motor": {"limit": v * 1000.0}})
         )
@@ -227,6 +239,9 @@ class RigPanel(GlassFrame):
         if lim and "lo" in self.scrubs:
             self.scrubs["lo"].set_value(float(lim[0]) * k)
             self.scrubs["hi"].set_value(float(lim[1]) * k)
+        for name, _, _, scale in SPRING:
+            if name in self.scrubs:
+                self.scrubs[name].set_value(float(j.get(name, 0.0)) * scale)
         if "motor" in self.scrubs:
             self.scrubs["motor"].set_value(float((j.get("motor") or {}).get("limit", 0.0)) / 1000.0)
             self.scrubs["break"].set_value(float((j.get("break") or {}).get("force", 0.0)) / 1000.0)

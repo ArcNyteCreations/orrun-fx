@@ -423,3 +423,57 @@ def test_physical_starts_cleanly_from_a_half_frame_and_export_stops_at_end(tmp_p
     assert "values" not in bad and "does not cook" in bad["error"], "a typo in Physics is a node error, not a crash"
     e.rig_mode(out["pose"], "kinematic")
     assert e.rig_export(out["pose"], str(tmp_path / "a.json"), start=1, end=2.6)["frames"] == 2
+
+
+def _hanging(stiffness: float, damping: float, preload: float = 0.0):
+    """A steel block on a vertical spring under a fixed frame: the smallest spring."""
+    e = Engine()
+    e.create_node("field_box", "frame", {"size": [0.4, 0.4, 0.05], "center": [0, 0, 1.0]})
+    e.create_node("field_box", "block", {"size": [0.1, 0.1, 0.1], "center": [0, 0, 0.6]})
+    e.create_node("field_boolean", "rigg", {"mode": "union"})
+    e.connect("frame", "field", "rigg", "a")
+    e.connect("block", "field", "rigg", "b")
+    e.set_node_flag("rigg", "display")
+    out = e.rig_add("rigg")
+    e.rig_body(out["rig"], "block", ["block"])
+    e.rig_joint(out["rig"], "spring", id="coil", child="block", anchor=[0, 0, 0.6], axis=[0, 0, 1],
+                limits=[-0.5, 0.3], stiffness=stiffness, damping=damping, preload=preload)  # fmt: skip
+    f = e.field(out["rig"])
+    rig = RN.rig_of(f)
+    return e, out, f, rig, D.Bodies(f, rig).mass["block"]
+
+
+def test_a_spring_holds_its_load_with_the_right_tension_and_stretch():
+    k = 40_000.0
+    _, _, f, rig, m = _hanging(k, damping=400.0)
+    sim = _sim(f, rig, {}, 72)
+    mg = m * 9.81
+    travel = P.measured(sim)["coil"]
+    assert travel == pytest.approx(-mg / k, rel=0.03), "it stretches m g / k under its block"
+    row = next(r for r in sim.rows() if r["id"] == "coil")
+    assert row["tension"] == pytest.approx(-mg, rel=0.03), "it carries the block's weight (pulled down: negative)"
+
+
+def test_a_spring_bounces_less_with_damping_and_preload_shifts_where_it_rests():
+    def swing(damping):
+        _, _, f, rig, _ = _hanging(20_000.0, damping)
+        sim, xs = _sim(f, rig, {}, 0), []
+        sv = RN.solver_of(f)
+        for _ in range(24):
+            sim.step_frame(sv.pose({}))
+            xs.append(P.measured(sim)["coil"])
+        return max(xs[12:]) - min(xs[12:])
+
+    assert swing(2_000.0) < 0.2 * swing(0.0), "damping takes the bounce out"
+    _, _, f, rig, m = _hanging(40_000.0, 400.0, preload=-200.0)
+    sim = _sim(f, rig, {}, 72)
+    assert P.measured(sim)["coil"] == pytest.approx(-(m * 9.81 - 200.0) / 40_000.0, rel=0.05)
+
+
+def test_kinematic_springs_read_their_static_tension():
+    e, out, _, _, _ = _hanging(10_000.0, 0.0, preload=50.0)
+    e.rig_pose_set(out["pose"], "coil", -0.02, frame=1)
+    row = next(r for r in e.rig_report(out["pose"], 1)["rows"] if r["id"] == "coil")
+    assert row["tension"] == pytest.approx(50.0 - 200.0)
+    with pytest.raises(CommandError, match="preload needs a stiffness"):
+        e.rig_joint_set(out["rig"], "coil", {"stiffness": 0.0})
