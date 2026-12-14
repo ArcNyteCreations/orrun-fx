@@ -38,7 +38,7 @@ READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache",
          "list_markers", "set_node_layout", "step", "build", "reset", "capture_view", "scene_image", "contact_sheet",
          "compare_images", "graph_image", "dump_ui",
          # network layout (node networks N2): boxes, notes and dots never cook
-         "copy_nodes", "move_network_items", "set_wire_dots", "set_network_box", "delete_network_box",
+         "copy_nodes", "move_network_items", "set_wire_dots", "set_network_box",
          "set_sticky_note", "delete_sticky_note"}
 
 

@@ -1071,7 +1071,12 @@ class NodeView(QGraphicsView):
         self._dot_press = {}
         dots = [[*(x.edge[k] for k in ("from", "out", "to", "in")), x.dot_points()] for x in self.edges
                 if any(d in was and (d.pos() - was[d]).manhattanLength() > 0.5 for d in x.dots)]
-        if moved:
+        if moved and target is not None and len(moved) == 1:  # dropped on a wire: onto it, one undo step
+            k = next(iter(moved))
+            ed = target.edge
+            self.request("insert_node", {"node": k, "source": ed["from"], "output": ed["out"], "target": ed["to"],
+                                         "input": ed["in"], "pos": moved[k]})
+        elif moved:
             if self.lod == "near":
                 self._fit_near()
             boxes = self._box_changes(list(moved))
@@ -1079,11 +1084,6 @@ class NodeView(QGraphicsView):
                 self.request("move_network_items", {"positions": moved, "boxes": boxes, "dots": dots})
             else:
                 self.nodesMoved.emit(moved)
-            if target is not None and len(moved) == 1:  # dropped on a wire: it goes onto it
-                k = next(iter(moved))
-                ed = target.edge
-                self.request("insert_node", {"node": k, "source": ed["from"], "output": ed["out"],
-                                             "target": ed["to"], "input": ed["in"]})
         elif dots:  # only reroute dots were dragged
             self.request("move_network_items", {"dots": dots})
 

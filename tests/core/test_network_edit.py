@@ -191,3 +191,27 @@ def test_a_scene_saved_broken_opens_red(e, tmp_path):
     e2 = Engine()  # an agent's engine: the file still opens and says what is broken
     out = e2.load_scene(str(p))
     assert out["broken"]["node"] == "ctp"
+
+
+def test_swap_keeps_box_membership_and_insert_refuses_a_wired_input(e):
+    e.create_node("blast", "bl")
+    e.set_network_box(title="Model", nodes=["g", "bl"])
+    e.swap_node("bl", "attribute_delete")
+    assert "bl" in e.scene.graph["boxes"][0]["nodes"]
+    e.connect("g", "geometry", "bl", "geometry")
+    e.create_node("transform_geometry", "t9")
+    e.connect("t", "geometry", "t9", "geometry")
+    with pytest.raises(CommandError, match="already wired"):
+        e.insert_node("bl", "t", "geometry", "t9", "geometry")
+    e.create_node("blast", "free")
+    steps = len(e.get_history()["undo"])
+    e.insert_node("free", "t", "geometry", "t9", "geometry", pos=[5, 6])
+    assert e.scene.graph["nodes"]["free"]["pos"] == [5.0, 6.0] and len(e.get_history()["undo"]) == steps + 1
+
+
+def test_undo_onto_a_broken_graph_says_so(e):
+    e.keep_broken_edits = True
+    e.create_node("copy_to_points", "ctp")
+    e.connect("ctp", "objects", "rigid_solver", "objects")
+    e.connect("g", "geometry", "ctp", "geometry")
+    assert e.undo().get("broken", {}).get("node") == "ctp"

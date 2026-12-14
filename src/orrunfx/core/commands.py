@@ -435,6 +435,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             # scene keeps the objects it was saved with. A graph that is not even valid is refused above.
             self._report = {"cooked": [], "reused": [], "warnings": [], "makers": {},
                             "broken": {"node": getattr(e, "node", None), "error": str(e)}}
+            self.last_broken = self._report["broken"]  # undo/redo onto it says so too
             return
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
@@ -458,8 +459,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def _edit(self, label: str, change, verify=None) -> Any:
         """Run ``change(graph)``, recook, and keep the edit as one undo step.
 
-        If the edited graph cannot cook, nothing changes and the reason is raised. The simulation is
-        kept when the cooked scene is the same as before (for example after moving a node).
+        An edit that cannot be made, or (unless keep_broken_edits) leaves the graph unable to cook, changes
+        nothing and the reason is raised. With keep_broken_edits a cook failure is kept: the scene keeps the last
+        good cook and ``last_broken`` names the node. The simulation is kept when the cooked scene is the same as
+        before (for example after moving a node).
         """
         old = self.scene
         # a copy-on-write fork: the live scene stays untouched, and only the nodes the change touches are copied

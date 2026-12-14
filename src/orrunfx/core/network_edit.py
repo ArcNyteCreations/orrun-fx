@@ -148,7 +148,7 @@ def _fresh(taken, base: str) -> str:
 
 
 def paste_nodes(g: G.Graph, clip: dict, at: list[float] | None = None, net: str | None = None) -> dict[str, str]:
-    """Add the nodes of a ``copy_nodes`` clipboard with their wires, boxes and notes. Names that are taken get
+    """Add the nodes of a ``copy_nodes`` clipboard with their wires and boxes. Names that are taken get
     the next number. ``at`` puts the copy's top-left node there (else it lands offset from the original).
     ``net`` puts everything in that subnet (the level being viewed). Returns {copied id: new id}."""
     if not isinstance(clip, dict) or clip.get("kind") != CLIP_KIND or not isinstance(clip.get("nodes"), dict):
@@ -209,6 +209,8 @@ def paste_nodes(g: G.Graph, clip: dict, at: list[float] | None = None, net: str 
         if net is not None:
             box["net"] = net
         boxes.append(box)
+    if len(boxes) > MAX_ITEMS:
+        raise G.GraphError(f"at most {MAX_ITEMS} network boxes")
     if boxes:
         g.data["boxes"] = boxes
     if clip.get("display") in names and not g.display_node():
@@ -270,6 +272,8 @@ def insert_node(g: G.Graph, node: str, source: str, output: str, target: str, in
         raise G.GraphError(f"{t.label} has no {kind} input and output to put on this wire")
     if node in (source, target):
         raise G.GraphError("a node cannot be put on its own wire")
+    if not ins[0].multi and any(e["to"] == node and e["in"] == ins[0].name for e in g.links):
+        raise G.GraphError(f"{node}.{ins[0].name} is already wired; unwire it first")
     mode = g.links[i].get("mode")
     del g.links[i]
     return [g.connect(source, output, node, ins[0].name, mode), g.connect(node, outs[0].name, target, input, mode)]
@@ -322,6 +326,7 @@ def swap_node(g: G.Graph, node: str, type_name: str) -> dict:
     wires = [e for e in g.links if node in (e["from"], e["to"])]
     g.data["links"] = [e for e in g.links if node not in (e["from"], e["to"])]
     display = g.data.get("display") == node
+    boxes = [b["id"] for b in g.data.get("boxes", ()) if node in b["nodes"]]
     g.remove_node(node)
     g.add_node(type_name, node, params, old["pos"])
     n = g.edit_node(node)
@@ -334,13 +339,19 @@ def swap_node(g: G.Graph, node: str, type_name: str) -> dict:
             n[key] = chans
     if display:
         g.data["display"] = node
+    if boxes:  # it stays in the boxes it was in (remove_node took it out)
+        g.data["boxes"] = [{**b, "nodes": [*b["nodes"], node]} if b["id"] in boxes else b for b in g.data["boxes"]]
     dropped, used = [], set()
+    # wires to a socket of the same name first, so a fallback never takes a socket an exact match needs
+    wires.sort(key=lambda e: 0 if (e["in"] if e["to"] == node else e["out"]) in
+               {s.name for s in (t.inputs if e["to"] == node else t.outputs)} else 1)
     for e in wires:
         mine_in = e["to"] == node
         kind = (g.type_of(e["from"]).output(e["out"]).type if mine_in else g.type_of(e["to"]).input(e["in"]).type)
         socks = t.inputs if mine_in else t.outputs
         name = e["in"] if mine_in else e["out"]
-        pick = next((s for s in socks if s.name == name and s.type == kind), None)
+        pick = next((s for s in socks if s.name == name and s.type == kind
+                     and (s.multi or not mine_in or s.name not in used)), None)
         if pick is None:
             pick = next((s for s in socks if s.type == kind and (s.multi or not mine_in or (s.name not in used))),
                         None)

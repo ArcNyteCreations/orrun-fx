@@ -47,11 +47,23 @@ class NetworkEditCommands:
         self._edit(f"delete {len(names)} nodes", lambda g: NE.delete_nodes(g, names))
         return {"deleted": names}
 
-    def insert_node(self, node: str, source: str, output: str, target: str, input: str) -> dict:
+    def insert_node(self, node: str, source: str, output: str, target: str, input: str,
+                    pos: list | None = None) -> dict:
         """Put an existing node on the wire source.output -> target.input (what dropping a node on a wire does):
-        the wire enters its first input of that type and leaves by its first output of the target's type."""
+        the wire enters its first input of that type and leaves by its first output of the target's type. pos
+        also moves the node there, in the same undo step."""
+        from .commands import CommandError
+
+        if pos is not None and (not isinstance(pos, (list, tuple)) or len(pos) != 2 or not all(NE._num(c) for c in pos)):
+            raise CommandError("pos is [x, y]")
         made: list = []
-        self._edit(f"insert {node}", lambda g: made.extend(NE.insert_node(g, node, source, output, target, input)))
+
+        def change(g: G.Graph):
+            made.extend(NE.insert_node(g, node, source, output, target, input))
+            if pos is not None:
+                g.edit_node(node)["pos"] = [float(pos[0]), float(pos[1])]
+
+        self._edit(f"insert {node}", change)
         return {"node": node, "wires": [dict(e) for e in made]}
 
     def create_wired_node(self, type: str, pos: list | None = None, source: str | None = None,
