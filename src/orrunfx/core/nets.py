@@ -48,8 +48,51 @@ def editable(g) -> dict[str, dict]:
     return fresh
 
 
+DECOR = ("boxes", "notes")  # network boxes and sticky notes (node networks N2) carry an optional ``net``
+
+
+def _redo_decor(g, fn) -> None:
+    """Rewrite boxes and notes through ``fn(item) -> item | None`` (None drops it), copy on write."""
+    for key in DECOR:
+        items = g.data.get(key)
+        if not items:
+            continue
+        out = [y for y in (fn(x) for x in items) if y is not None]
+        if out != items:
+            g.data[key] = out
+
+
+def _at(item: dict, net: str | None) -> dict:
+    out = {k: v for k, v in item.items() if k != KEY}
+    if net is not None:
+        out[KEY] = net
+    return out
+
+
+def decor_follow(g, ids, net: str | None) -> None:
+    """Boxes whose nodes all moved (``ids``) go with them to ``net``."""
+    moved = set(ids)
+    _redo_decor(g, lambda x: _at(x, net) if x.get("nodes") and set(x["nodes"]) <= moved else x)
+
+
+def decor_rehome(g, net: str, to: str | None, shift: tuple[float, float] = (0.0, 0.0)) -> None:
+    """Boxes and notes in subnet ``net`` move to ``to`` (an unpacked subnet), shifted like its nodes."""
+    def move(x):
+        if x.get(KEY) != net:
+            return x
+        y = _at(x, to)
+        r = x.get("rect")
+        if isinstance(r, list) and len(r) == 4:
+            y["rect"] = [r[0] + shift[0], r[1] + shift[1], r[2], r[3]]
+        return y
+    _redo_decor(g, move)
+
+
 def tidy(g) -> None:
-    """Drop an empty ``nets`` so a scene without subnets saves exactly as before."""
+    """Boxes and notes in a subnet that is gone go with it; an empty ``nets`` is dropped so a scene without
+    subnets saves exactly as before."""
+    alive = set(nets(g.data))
+    _redo_decor(g, lambda x: x if x.get(KEY) in (None, *alive) else None)
     if "nets" in g.data and not g.data["nets"]:
         del g.data["nets"]
 

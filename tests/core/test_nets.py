@@ -222,3 +222,22 @@ def test_help_cards_for_every_node_type():
     assert e.node_help("scatter")["type"] == "scatter"
     made = e.add_node_example("scatter", [10, 20])["nodes"]
     assert len(made) == 2 and len(e.get_history()["undo"]) == 1
+
+
+def test_boxes_and_notes_follow_subnets():
+    """N2's boxes and notes carry a ``net``: a box whose nodes all go into a subnet goes with them, unpacking
+    brings boxes and notes back out (shifted like the nodes), and deleting the subnet drops what was inside."""
+    e = Engine()
+    e.load_scene("tests/data/scenes/format7-boxes-notes.orrun")  # an old format-7 file: boxes and notes, no nets
+    assert e.scene.graph["boxes"] and e.scene.graph["notes"]
+    e.set_network_box(title="Pair", nodes=["spots", "stones"])
+    net = e.create_subnet(nodes=["spots", "stones"], label="S")["net"]
+    nets_of = {b["title"]: b.get("net") for b in e.scene.graph["boxes"]}
+    assert nets_of == {"Wall": None, "Pair": net}  # Wall also holds ground, which stays outside
+    e.set_sticky_note(text="inside", rect=[0, 0, 100, 50], net=net)
+    e.explode_subnet(net)
+    assert all("net" not in x for key in ("boxes", "notes") for x in e.scene.graph[key])
+    e.undo()
+    e.delete_node(net)
+    assert [b["title"] for b in e.scene.graph["boxes"]] == ["Wall"]
+    assert [n["text"] for n in e.scene.graph["notes"]] == ["keep < 400 pieces"]

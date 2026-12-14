@@ -67,6 +67,7 @@ def _move(g, ids: list[str], net: str | None, rec: dict) -> None:
                 rec[k].pop(N.KEY, None)
             else:
                 rec[k][N.KEY] = net
+    N.decor_follow(g, ids, net)
 
 
 def _centre(data: dict, ids: list[str]) -> list[float]:
@@ -126,6 +127,7 @@ class NetCommands:
 
         def change(g):
             rec = N.editable(g)
+            dx = dy = 0.0
             if direct:
                 cx, cy = _centre(g.data, direct)
                 dx, dy = rec[net]["pos"][0] - cx, rec[net]["pos"][1] - cy
@@ -137,6 +139,7 @@ class NetCommands:
                         p = rec[k].get("pos", [0.0, 0.0])
                         rec[k]["pos"] = [p[0] + dx, p[1] + dy]
             _move(g, direct, level, rec)
+            N.decor_rehome(g, net, level, (dx, dy) if direct else (0.0, 0.0))
             del rec[net]
             N.tidy(g)
 
