@@ -6,7 +6,7 @@
 # Everything else (forks, pull_request_target, comments, other repositories) fails before it starts.
 param([string]$EventName = $env:GITHUB_EVENT_NAME, [string]$EventPath = $env:GITHUB_EVENT_PATH,
       [string]$Repository = $env:GITHUB_REPOSITORY)
-$AllowedRepository = "ToraEch/orrun-fx"
+$AllowedRepository = "ArcNyteCreations/orrun-fx"
 
 function Refuse($why) {
     Write-Host "::error::This PC runner only runs orrun-fx's own jobs. Refused: $why"
