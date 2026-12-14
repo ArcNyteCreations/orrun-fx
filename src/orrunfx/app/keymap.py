@@ -87,6 +87,7 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Ctrl+6", "Review Workspace"),
     K("window", "Ctrl+7", "Cloth Workspace", owner="Cloth"),
     K("window", "Ctrl+8", "Animate Workspace", owner="Animate"),
+    K("window", "Ctrl+9", "Groom Workspace", owner="Groom"),
     K("window", "Ctrl+,", "Preferences…", "Ctrl+,", status="planned"),
     K("window", "F1", "Help for This", "=", "F1", status="planned"),
     # -- the 3D viewport --------------------------------------------------------------------------------------
@@ -134,7 +135,7 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.groom", "F", "Brush Radius", "=", owner="Groom", shadow=True),
     K("viewport.groom", "Shift+F", "Brush Strength", "=", owner="Groom"),
     K("viewport.groom", "Ctrl+LMB", "Invert Brush (hold while stroking)", "=", owner="Groom"),
-    K("viewport.groom", "Shift+LMB", "Smooth (hold while stroking)", "=", status="planned", owner="Groom"),
+    K("viewport.groom", "Shift+LMB", "Smooth (hold while stroking)", "=", owner="Groom"),
     K("viewport.groom", "Esc", "Cancel Stroke", "", owner="Groom", shadow=True),
     K("viewport.groom", "RMB", "Cancel Stroke", "", owner="Groom"),
     K("viewport.groom", "C", "Comb", "", status="planned", owner="Groom"),
