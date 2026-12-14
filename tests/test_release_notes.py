@@ -65,11 +65,12 @@ def test_long_notes_fit_githubs_limit():
 
 def test_known_limitations(tmp_path):
     f = tmp_path / "known-issues.md"
-    f.write_text("# notes\n\n- #365 fixed-by #369: Hood over hair leaks on CUDA.\n- #7: Something else.\n")
+    f.write_text("# notes\n\n- #365 fixed-by #369: Hood over hair leaks on CUDA.\n- #7: Something else.\n- No issue.\n")
     known = notes.known_issues(f)
-    assert known == [(365, 369, "Hood over hair leaks on CUDA."), (7, None, "Something else.")]
+    assert known == [(365, 369, "Hood over hair leaks on CUDA."), (7, None, "Something else."), (None, None, "No issue.")]
     text = notes.render("v0.1.0-rc.1", None, [(368, "Gas sim: x")], known=known)
     assert "## Known limitations" in text and "Hood over hair leaks on CUDA. ([#365]" in text and "Something else." in text
+    assert "\n- No issue.\n" in text
     text = notes.render("v0.1.0-rc.1", None, [(369, "Hair: hood fix (#365)")], known=known)
     assert "Hood over hair" not in text and "Something else." in text  # its fix shipped: left out
     assert "Known limitations" not in notes.render("v0.1.0-rc.1", None, [], known=[])
