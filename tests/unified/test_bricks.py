@@ -461,3 +461,35 @@ def test_uv_tangents_follow_mirrored_uvs():
     np.testing.assert_allclose(n[0], [0, 0, 1], atol=1e-9)
     np.testing.assert_allclose(t[0], [1, 0, 0], atol=1e-9)
     np.testing.assert_allclose(b[0], [0, -1, 0], atol=1e-9)  # dP/dv
+
+
+def test_mesh_import_uses_the_exact_distance():
+    """Orrun Render FR3: the nearest-sample distance (up to a quarter cell off) rippled the field's normals; the
+    import's exact BVH distance matches the box's own to float precision, sign included."""
+    pytest.importorskip("warp")
+    from orrunfx.unified import materials as M
+
+    from test_colour import _cube
+
+    p = np.random.default_rng(1).uniform(-0.9, 0.9, (5000, 3))
+    q = np.abs(p) - 0.5
+    want = np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
+    got = M.exact_mesh_distance(_cube(8), "cpu")(p)
+    np.testing.assert_allclose(got, want, atol=2e-6)
+
+
+def test_normal_tiles_in_the_facing_axes():
+    """``normal-axis`` stores the true normal in the facing's own axes: no dependence on the surface normal."""
+    from orrunfx.unified import colour as C
+    from orrunfx.unified import materials as M
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    tris = np.array([[0, 1, 2], [0, 2, 3]])
+    part = C.Part(pts, tris, pts[:, :2].copy(), np.zeros((4, 4, 3), np.uint8))  # +z, tangent +x
+    tri, bary = np.array([0, 1]), np.full((2, 3), 1 / 3)
+    v = np.array([0.6, 0.0, 0.8])
+    enc = np.tile((v + 1) * 127.5, (2, 1))
+    got = M.facing_normals(part, tri, bary, enc, np.array([4, 4]), frame="normal-axis") / 127.5 - 1
+    np.testing.assert_allclose(got, [v, v], atol=1e-6)  # +z facing: (x, y, z)
+    got = M.facing_normals(part, tri, bary, enc, np.array([0, 0]), frame="normal-axis") / 127.5 - 1
+    np.testing.assert_allclose(got[0], [0.0, 0.8, 0.6], atol=1e-6)  # +x facing: (y, z, x)

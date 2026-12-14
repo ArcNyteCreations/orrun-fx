@@ -43,7 +43,7 @@ import warp as wp
 from . import spectral as sp
 from .hair import hair_albedo, hair_frame
 from .principled import PMat, c4, closures_setup
-from .field_gpu import FieldShade, field_shade, shade_colour, shade_roughmetal, valid_shading_normal
+from .field_gpu import FieldShade, field_normals, field_shade, shade_colour, shade_roughmetal
 from .render import RAY_EPS, Renderer, SplatTree, gaussian_normal, onb_cosine, trace
 from .scene import Camera, Scene
 
@@ -85,7 +85,6 @@ def aov_kernel(
             continue
         x = cam_pos + h.t * d
         n = h.normal
-        fsn = h.normal  # the shading normal (field normal tiles), unflipped
         skip = int(-1)
         fs = FieldShade()
         fs.ok = 0
@@ -108,7 +107,6 @@ def aov_kernel(
             fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal)  # FR2: the field's tiles
             if fs.ok == 1:
                 alb = shade_colour(gbvh.fld, fs, alb)
-                fsn = fs.n
         else:
             n = gaussian_normal(x, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], d)
             alb = g_albedo[h.prim]
@@ -123,15 +121,17 @@ def aov_kernel(
         back = int(0)
         if wp.dot(n, d) > 0.0:
             n = -n
-            fsn = -fsn
             if h.kind != 2:
                 back = 1
         ng = n
+        if h.kind == 3:  # FR3: the surface actually hit (new rays leave on its side); the smooth or tile normal shades
+            fnr = field_normals(h.fg, h.normal, fs, d)
+            ng = fnr.ng
+            n = fnr.n
         pm = PMat()
         if pid >= 0:
             pm = pmats[pid]
         if fs.ok == 1:
-            n = valid_shading_normal(ng, -d, fsn)
             rmv = shade_roughmetal(gbvh.fld, fs, pm.roughness, pm.metallic)
             pm.roughness = rmv[0]
             pm.metallic = rmv[1]

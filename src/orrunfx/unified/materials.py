@@ -23,6 +23,7 @@ the whole brick (shape + colour + orm + normal) is checked against U0's 1.5 KB t
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
 import time
@@ -318,7 +319,8 @@ def measure_store(maps: dict[str, list[C.Part]], folder: str | Path, test: int =
             want[sel] = C.bilinear(pt.texture, te.uv[sel])
             if name == "normal":
                 assert te.tri is not None and te.bary is not None
-                want[sel] = facing_normals(pt, te.tri[sel], te.bary[sel], want[sel], B.facing_of(te.n[sel]))
+                want[sel] = facing_normals(pt, te.tri[sel], te.bary[sel], want[sel], B.facing_of(te.n[sel]),
+                                           back.refs[j].tile_channels["normal"].encoding)
         t1 = time.perf_counter()
         got = back.sample(name, te.p, n)
         reads[name] = {**_psnr(got[:, :len(cols)], want[:, cols]), "read_us": (time.perf_counter() - t1) / len(te.p) * 1e6}
@@ -367,6 +369,54 @@ def main(argv: list[str] | None = None) -> int:
 
 
 # -- a textured prop as brick stores -------------------------------------------------------------------------------
+def exact_mesh_distance(part: C.Part, device: str | None = None):
+    """The signed distance to a triangle mesh: the closest point on its triangles through a BVH (Warp's
+    ``mesh_query_point_sign_normal``: the sign from the angle-weighted pseudo-normal there, exact for a closed
+    mesh; an open one gets the side it faces). Replaces :func:`mesh_distance`'s nearest surface sample, whose
+    error of up to a quarter cell rippled the normals (Orrun Render FR3: the close-up "weave")."""
+    import warp as wp
+
+    wp.init()
+    dev = wp.get_device(device)
+    pts = np.asarray(part.points, np.float64)
+    ctr = 0.5 * (pts.min(0) + pts.max(0))  # mesh and queries both centred in float64, then float32: keeps precision
+    mesh = wp.Mesh(points=wp.array((pts - ctr).astype(np.float32), dtype=wp.vec3, device=dev),
+                   indices=wp.array(np.asarray(part.tris, np.int32).ravel(), dtype=int, device=dev))
+    big = float(np.linalg.norm(pts.max(0) - pts.min(0))) * 4 + 1.0
+
+    def distance(p: np.ndarray) -> np.ndarray:
+        p = np.asarray(p, np.float64)
+        out = np.empty(len(p))
+        for a in range(0, len(p), 4_000_000):
+            q = p[a:a + 4_000_000]
+            qp = wp.array((q - ctr).astype(np.float32), dtype=wp.vec3, device=dev)
+            d = wp.zeros(len(q), dtype=float, device=dev)
+            wp.launch(_kernels(), len(q), [mesh.id, qp, big, d], device=dev)
+            out[a:a + len(q)] = d.numpy()
+        return out
+
+    distance.mesh = mesh  # keep it alive with the function
+    return distance
+
+
+@functools.cache
+def _kernels():  # built on first use, so importing this module needs no Warp
+    import warp as wp
+
+    @wp.kernel
+    def mesh_distance_kernel(mesh: wp.uint64, q: wp.array(dtype=wp.vec3), big: float, out: wp.array(dtype=float)):
+        i = wp.tid()
+        p = q[i]
+        r = wp.mesh_query_point_sign_normal(mesh, p, big)
+        if r.result:
+            c = wp.mesh_eval_position(mesh, r.face, r.u, r.v)
+            out[i] = r.sign * wp.length(p - c)
+        else:
+            out[i] = big
+
+    return mesh_distance_kernel
+
+
 def mesh_distance(part: C.Part, spacing: float, seed: int = 0):
     """An approximate signed distance to a triangle mesh: the nearest of dense surface samples (``spacing`` apart,
     so within about ``spacing / 2``), signed by that sample's face normal. Open or double-sided meshes get the
@@ -451,15 +501,25 @@ def shading_frames(part: C.Part, tri: np.ndarray, bary: np.ndarray):
 
 
 def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.ndarray,
-                   facing: np.ndarray) -> np.ndarray:
+                   facing: np.ndarray, frame: str = "normal") -> np.ndarray:
     """Normal-map texels (m, 3) 0..255 in the mesh's tangent frame -> the brick store's facing frame, 0..255.
     The true normal ``N = normalize(x T + y B + z n)`` (glTF: ``v / 255 * 2 - 1``); with ``n`` the mesh normal and
     ``(a_u, a_v)`` the facing's in-plane axes, ``T_f = normalize(e_au - (n . e_au) n)``, ``B_f = n x T_f``, stored
-    as ``(N . T_f, N . B_f, N . n)`` mapped by ``(v + 1) * 127.5`` (BC5 keeps the first two; z is rebuilt)."""
+    as ``(N . T_f, N . B_f, N . n)`` mapped by ``(v + 1) * 127.5`` (BC5 keeps the first two; z is rebuilt).
+    ``frame="normal-axis"``: ``N`` in the facing's own axes instead, ``(N . e_au, N . e_av, N . e_f)`` with ``e_f``
+    the facing direction: the read needs no surface normal, so it can't inherit the field normal's difference from
+    the mesh's vertex normal (SciFi Helmet: 7.8 deg median) or its rounding ripple (Orrun Render FR3)."""
     n, t, b = shading_frames(part, tri, bary)
     x = np.asarray(values, np.float64) / 255 * 2 - 1
     N = x[:, :1] * t + x[:, 1:2] * b + x[:, 2:3] * n
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-30)
+    if frame == "normal-axis":
+        f = np.asarray(facing, np.int64)
+        ax = np.array([[1, 2], [0, 2], [0, 1]])[f // 2]
+        rr = np.arange(len(f))
+        sgn = np.where(f % 2 == 0, 1.0, -1.0)
+        out = np.stack([N[rr, ax[:, 0]], N[rr, ax[:, 1]], sgn * N[rr, f // 2]], 1)
+        return ((np.clip(out, -1, 1) + 1) * 127.5).astype(np.float32)
     au = np.array([1, 0, 0])[np.asarray(facing) // 2]  # first in-plane axis: y for x facings, else x
     e = np.eye(3)[au]
     tf = e - (e * n).sum(1, keepdims=True) * n
@@ -470,11 +530,13 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
 
 
 def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: int = 2, r: int = 8,
-                 log=lambda _s: None):
+                 log=lambda _s: None, edges: float | None = None, normal_frame: str = "normal-axis"):
     """Each mesh of a prop as its own brick store (its own tiles: what kept Flight Helmet 3.4 dB better), placed
     in one assembly store by identity instances. The brick cell is chosen so an r x r tile's texel is ``step``
     texture texels; colour (BC7, sRGB), roughness + metal (BC5), occlusion (BC4) and normals (BC5) are baked from
-    the textures by least squares."""
+    the textures by least squares. The shape is the exact distance to the triangles (:func:`exact_mesh_distance`);
+    ``edges`` (degrees, None for off) stores sharp-edge planes. Normals are stored in ``normal_frame``
+    (:func:`facing_normals`; "normal-axis" by default, which a renderer reads without the surface normal)."""
     from . import bricks as B
 
     parts = maps["colour"]
@@ -483,15 +545,15 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
     for j, part in enumerate(parts):
         lo, hi = part.points.min(0), part.points.max(0)
-        st = B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=j), (lo, hi), cell, name=part.name or f"part{j}",
-                                      edges=None)  # the sampled mesh distance is too rough (and slow) for edge cells
+        st = B.BrickStore.from_distance(exact_mesh_distance(part), (lo, hi), cell, name=part.name or f"part{j}",
+                                        edges=edges)
         origin = st.origin
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
-                                       ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", "normal", None)):
+                                       ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", normal_frame, None)):
             src = maps["orm" if pick is not None else name][j]
             P, D, V, T, W = raster([src], step * t / per_texel, origin, where=True)
             if name == "normal":  # into the facing frame: a renderer has no UVs or mesh tangents
-                V = facing_normals(src, T, W, V, D.astype(np.int64) % DIRS)
+                V = facing_normals(src, T, W, V, D.astype(np.int64) % DIRS, normal_frame)
             if pick is not None:
                 V = V[:, list(pick)]
             st.bake_tiles(B.TileChannel(name, codec, r, enc, (255.0, 255.0, 255.0) if name == "occlusion" else
