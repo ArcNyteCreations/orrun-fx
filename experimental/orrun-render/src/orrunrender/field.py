@@ -30,6 +30,10 @@ import numpy as np
 BRICK = 8  # cells per brick side
 BAND = 4.0  # distance band in cells (the U1 store's meta.band)
 _OFF = 1 << 20  # brick coords are offset by this before Morton interleaving (21 bits a coord)
+# FR3 sharp-edge records (U1 ``bricks.EDGE_*``): count|flag byte, then per plane oct normal (2 B) + offset (1 B)
+EDGE_PLANES = 3
+EDGE_BYTES = 1 + 3 * EDGE_PLANES
+EDGE_RANGE = 2.0  # plane offsets span +- this many cells from the cell centre
 
 
 def morton(coord: np.ndarray) -> np.ndarray:
@@ -40,6 +44,74 @@ def morton(coord: np.ndarray) -> np.ndarray:
         for axis in range(3):
             key |= ((c[:, axis] >> np.uint64(bit)) & np.uint64(1)) << np.uint64(3 * bit + axis)
     return key
+
+
+def oct_decode(q: np.ndarray) -> np.ndarray:
+    """(..., 2) uint8 octahedral normals (U1's ``oct_encode``: ``q = round(u * 127) + 128``) -> unit (..., 3)."""
+    uv = (np.asarray(q).astype(np.float64) - 128) / 127
+    u, v = uv[..., 0], uv[..., 1]
+    z = 1 - np.abs(u) - np.abs(v)
+    t = np.maximum(-z, 0)
+    n = np.stack([u - np.where(u >= 0, t, -t), v - np.where(v >= 0, t, -t), z], -1)
+    return n / np.linalg.norm(n, axis=-1, keepdims=True)
+
+
+def edge_planes(rec: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Decode sharp-edge records (m, 10): plane count (m,), concave flag (m,; True = min of the planes, a concave
+    edge; False = max, a convex edge or corner), unit normals (m, 3, 3) and offsets (m, 3) in the units of
+    ``cell``. Plane k of a cell is ``n_k . (p - centre) - o_k``; planes past the count are unused."""
+    rec = np.asarray(rec, np.uint8).reshape(-1, EDGE_BYTES)
+    cnt = (rec[:, 0] & 3).astype(np.int64)
+    concave = ((rec[:, 0] >> 2) & 1).astype(bool)
+    k = np.arange(EDGE_PLANES)
+    n = oct_decode(np.stack([rec[:, 1 + 3 * k], rec[:, 2 + 3 * k]], -1))
+    o = (rec[:, 3 + 3 * k].astype(np.float64) - 128) / 127 * EDGE_RANGE * cell
+    return cnt, concave, n, o
+
+
+def edge_distance(rec: np.ndarray, rel: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray]:
+    """Distance inside sharp-edge cells (``rel``: points relative to their cell centres, same units as ``cell``):
+    the max (convex) or min (concave) of the cell's planes, as U1's ``bricks.edge_distance``; and which plane is
+    active there (its normal is the surface normal at a hit)."""
+    cnt, concave, n, o = edge_planes(rec, cell)
+    dk = np.einsum("mkc,mc->mk", n, np.asarray(rel, np.float64).reshape(-1, 3)) - o
+    use = np.arange(EDGE_PLANES)[None] < np.maximum(cnt, 1)[:, None]
+    big = np.where(concave[:, None], np.inf, -np.inf)
+    dk = np.where(use, dk, big)
+    k = np.where(concave, np.argmin(dk, 1), np.argmax(dk, 1))
+    return dk[np.arange(len(k)), k], k
+
+
+def edge_root(rec: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> tuple[float, int] | None:
+    """First s in [0, 1] where a sharp-edge cell's distance changes sign along pa + s (pb - pa) (points relative
+    to the cell centre, in cells), and the plane active there; None if it doesn't. The distance is a max (or
+    min) of planes, so it is linear between the points where two planes cross: those split [0, 1] and each
+    piece is solved exactly."""
+    cnt, concave, n, o = edge_planes(rec, 1.0)
+    k = max(int(cnt[0]), 1)
+    n, o, concave = n[0, :k], o[0, :k], bool(concave[0])
+    a = n @ pa - o  # plane values at s = 0 ...
+    b = n @ (pb - pa)  # ... and their slopes
+    cuts = [0.0, 1.0]
+    for i in range(k):
+        for j in range(i + 1, k):
+            if b[i] != b[j]:
+                x = (a[j] - a[i]) / (b[i] - b[j])
+                if 0.0 < x < 1.0:
+                    cuts.append(float(x))
+    cuts.sort()
+
+    def f(x):
+        v = a + b * x
+        return float(v.min() if concave else v.max())
+
+    for lo, hi in zip(cuts[:-1], cuts[1:]):
+        flo, fhi = f(lo), f(hi)
+        if (flo < 0) != (fhi < 0):
+            x = lo + (hi - lo) * flo / (flo - fhi) if flo != fhi else lo
+            v = a + b * (0.5 * (lo + hi))
+            return x, int(np.argmin(v) if concave else np.argmax(v))
+    return None
 
 
 @dataclass
@@ -53,6 +125,10 @@ class BrickLevel:
     facing: np.ndarray | None = None
     tile_first: np.ndarray | None = None
     tiles: dict = field(default_factory=dict)
+    # FR3 sharp edges (U1 ``L0.edge_cell.u32`` / ``L0.edge_planes.u8``): sorted cell ids (brick row * 512 + z*64 +
+    # y*8 + x) and their 10-byte plane records (see :func:`edge_distance`). Empty = no edge data.
+    edge_cell: np.ndarray | None = None
+    edge_planes: np.ndarray | None = None
     key: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -66,6 +142,13 @@ class BrickLevel:
                 pop = np.array([bin(i).count("1") for i in range(64)], np.int64)[self.facing]
                 self.tile_first = (np.cumsum(pop) - pop).astype(np.uint32)
             self.tile_first = np.ascontiguousarray(self.tile_first, np.uint32).reshape(-1)
+        self.edge_cell = np.zeros(0, np.uint32) if self.edge_cell is None else np.ascontiguousarray(self.edge_cell, np.uint32).reshape(-1)
+        self.edge_planes = (np.zeros((0, EDGE_BYTES), np.uint8) if self.edge_planes is None
+                            else np.ascontiguousarray(self.edge_planes, np.uint8).reshape(-1, EDGE_BYTES))
+        if len(self.edge_cell) != len(self.edge_planes):
+            raise ValueError("edge cells and edge planes differ in count")
+        if len(self.edge_cell) and int(self.edge_cell.max()) >= len(self.coord) * BRICK**3:
+            raise ValueError("an edge cell points past the level's bricks (corrupt store)")
         self.key = morton(self.coord)
         if len(self.key) > 1 and np.any(np.diff(self.key.astype(np.int64)) <= 0):
             order = np.argsort(self.key, kind="stable")
@@ -73,6 +156,15 @@ class BrickLevel:
             if self.facing is not None:  # tile_first points into the tile arrays: it moves with its brick
                 self.facing = self.facing[order]
                 self.tile_first = self.tile_first[order]
+            if len(self.edge_cell):  # edge cell ids name brick rows: renumber them
+                new_row = np.empty(len(order), np.int64)
+                new_row[order] = np.arange(len(order))
+                ec = self.edge_cell.astype(np.int64)
+                ids = new_row[ec // BRICK**3] * BRICK**3 + ec % BRICK**3
+                o2 = np.argsort(ids, kind="stable")
+                self.edge_cell, self.edge_planes = ids[o2].astype(np.uint32), self.edge_planes[o2]
+        if len(self.edge_cell) > 1 and np.any(np.diff(self.edge_cell.astype(np.int64)) <= 0):
+            raise ValueError("edge cells must be sorted and unique")
 
     @property
     def ntiles(self) -> int:
@@ -82,6 +174,16 @@ class BrickLevel:
 
     def __len__(self) -> int:
         return len(self.coord)
+
+    def edge_index(self, rows: np.ndarray, cells: np.ndarray) -> np.ndarray:
+        """Edge record of each (brick row, in-brick cell (m x 3)), -1 where the cell is not a sharp-edge cell."""
+        rows = np.asarray(rows, np.int64)
+        if not len(self.edge_cell):
+            return np.full(len(rows), -1, np.int64)
+        c = np.asarray(cells, np.int64)
+        cid = rows * BRICK**3 + c[:, 2] * BRICK * BRICK + c[:, 1] * BRICK + c[:, 0]
+        j = np.minimum(np.searchsorted(self.edge_cell, cid), len(self.edge_cell) - 1)
+        return np.where((rows >= 0) & (self.edge_cell[j] == cid), j, -1)
 
     def find(self, coord: np.ndarray) -> np.ndarray:
         """Index of each brick coord (m x 3) in this level, -1 where the level has no such brick."""
@@ -101,6 +203,9 @@ class BrickSet:
     levels: list[BrickLevel]
     band: float = BAND
     channels: dict = field(default_factory=dict)  # FR2: tile channel name -> field_tiles.TileChannel
+    # FR3: the dense top level's box in bricks (U1 meta ``top0`` and ``top``): corners past it read clamped into it,
+    # as the U1 store does. None (the FR0 stand-in, a sparse U1 store): past the top's bricks reads the band's edge.
+    top_box: tuple | None = None
     _aprons: dict = field(default_factory=dict, init=False, repr=False)
 
     def cell_at(self, level: int) -> float:
@@ -118,6 +223,10 @@ class BrickSet:
     def top(self) -> int:
         return len(self.levels) - 1
 
+    @property
+    def has_edges(self) -> bool:
+        return any(len(lv.edge_cell) for lv in self.levels)
+
     def brick_box(self, level: int) -> tuple[np.ndarray, np.ndarray]:
         """World-space boxes (lo, hi; n x 3) of a level's bricks."""
         size = BRICK * self.cell_at(level)
@@ -130,6 +239,27 @@ class BrickSet:
         lv = self.levels[level]
         return self.dequant(lv.sdf, level).reshape(-1, BRICK, BRICK, BRICK).transpose(0, 3, 2, 1)
 
+    def corner_values(self, c: np.ndarray, level: int) -> np.ndarray:
+        """Distances (metres) at integer corners ``c`` (m x 3) of ``level``: the brick's own sample, else (absent
+        brick) a trilinear read of the next coarser level; at a dense top, corners clamp into its box."""
+        c = np.asarray(c, np.int64).reshape(-1, 3)
+        if level == self.top and self.top_box is not None:
+            t0 = np.asarray(self.top_box[0], np.int64) * BRICK
+            c = np.clip(c, t0, t0 + np.asarray(self.top_box[1], np.int64) * BRICK - 1)
+        lv = self.levels[level]
+        j = lv.find(c // BRICK)
+        loc = c % BRICK
+        out = np.empty(len(c))
+        have = j >= 0
+        out[have] = self.dequant(lv.sdf[j[have], loc[have, 0] + BRICK * loc[have, 1] + BRICK * BRICK * loc[have, 2]],
+                                 level)
+        if (~have).any():
+            if level < self.top:
+                out[~have] = self.sample(self.origin + c[~have] * self.cell_at(level), level + 1)
+            else:
+                out[~have] = self.band * self.cell_at(level)
+        return out
+
     def apron(self, level: int) -> np.ndarray:
         """Corner distances with the +1 apron, metres, [brick, x, y, z] (9 x 9 x 9): the 9th corner of each axis
         is the neighbour brick's first, or the next coarser level's value there when that brick is absent."""
@@ -141,24 +271,15 @@ class BrickSet:
         out[:, :BRICK, :BRICK, :BRICK] = self.corners(level)
         idx = np.stack(np.meshgrid(*[np.arange(BRICK + 1)] * 3, indexing="ij"), -1).reshape(-1, 3)
         edge = idx[(idx == BRICK).any(1)]  # the 217 apron corners of a brick
-        # corner (brick b, local e) = brick b + e // 8, local e % 8
-        nb = lv.coord[:, None, :] + edge[None, :, :] // BRICK  # n x 217 x 3
-        loc = edge % BRICK
-        j = lv.find(nb.reshape(-1, 3)).reshape(n, -1)
-        flat = loc[:, 0] + BRICK * loc[:, 1] + BRICK * BRICK * loc[:, 2]
-        vals = np.empty(j.shape)
-        have = j >= 0
-        vals[have] = self.dequant(lv.sdf[j[have], np.broadcast_to(flat, j.shape)[have]], level)
-        if (~have).any():
-            pos = self.origin + (lv.coord[:, None, :] * BRICK + edge[None, :, :]) * self.cell_at(level)
-            vals[~have] = self.sample(pos[~have], level + 1) if level < self.top else self.band * self.cell_at(level)
-        out[:, edge[:, 0], edge[:, 1], edge[:, 2]] = vals
+        c = (lv.coord[:, None, :].astype(np.int64) * BRICK + edge[None, :, :]).reshape(-1, 3)
+        out[:, edge[:, 0], edge[:, 1], edge[:, 2]] = self.corner_values(c, level).reshape(n, len(edge))
         self._aprons[level] = out
         return out
 
-    def sample(self, p: np.ndarray, level: int = 0) -> np.ndarray:
-        """Trilinear distance at world points (m x 3), from ``level`` or, where it has no brick, coarser ones.
-        Outside every top-level brick the result is the band's edge (outside)."""
+    def sample(self, p: np.ndarray, level: int = 0, edges: bool = True) -> np.ndarray:
+        """Distance at world points (m x 3), from ``level`` or, where it has no brick, coarser ones: trilinear,
+        except in sharp-edge cells (``edges``), where the cell's planes give it (U1's read). Past every top-level
+        brick: clamped into a dense top's box, else the band's edge (outside)."""
         p = np.asarray(p, np.float64).reshape(-1, 3)
         out = np.empty(len(p))
         if level > self.top:
@@ -167,7 +288,8 @@ class BrickSet:
         c = self.cell_at(level)
         u = (p - self.origin) / c
         b = np.floor(u / BRICK).astype(np.int64)
-        j = self.levels[level].find(b)
+        lv = self.levels[level]
+        j = lv.find(b)
         have = j >= 0
         if have.any():
             a = self.apron(level)
@@ -182,12 +304,31 @@ class BrickSet:
                         wt = ((w[:, 0] if dx else 1 - w[:, 0]) * (w[:, 1] if dy else 1 - w[:, 1])
                               * (w[:, 2] if dz else 1 - w[:, 2]))
                         acc += wt * a[jj, i0[:, 0] + dx, i0[:, 1] + dy, i0[:, 2] + dz]
+            if edges and len(lv.edge_cell):
+                e = lv.edge_index(jj, i0)
+                k = e >= 0
+                if k.any():
+                    rel = p[have][k] - (self.origin + (b[have][k] * BRICK + i0[k] + 0.5) * c)
+                    acc[k] = edge_distance(lv.edge_planes[e[k]], rel, c)[0]
             out[have] = acc
-        if (~have).any():
-            out[~have] = self.sample(p[~have], level + 1)
+        rest = np.nonzero(~have)[0]
+        if len(rest):
+            if level == self.top and self.top_box is not None:  # outside the dense top's box: clamped corners
+                i0 = np.floor(u[rest]).astype(np.int64)
+                w = u[rest] - i0
+                acc = np.zeros(len(rest))
+                for dx in (0, 1):
+                    for dy in (0, 1):
+                        for dz in (0, 1):
+                            wt = ((w[:, 0] if dx else 1 - w[:, 0]) * (w[:, 1] if dy else 1 - w[:, 1])
+                                  * (w[:, 2] if dz else 1 - w[:, 2]))
+                            acc += wt * self.corner_values(i0 + (dx, dy, dz), level)
+                out[rest] = acc
+            else:
+                out[rest] = self.sample(p[rest], level + 1, edges)
         return out
 
-    def gradient(self, p: np.ndarray, level: int = 0, h: float = 0.5) -> np.ndarray:
+    def gradient(self, p: np.ndarray, level: int = 0, h: float = 0.5, edges: bool = True) -> np.ndarray:
         """Central-difference gradient of :meth:`sample` with step ``h`` cells (the smooth normal option)."""
         p = np.asarray(p, np.float64).reshape(-1, 3)
         e = h * self.cell_at(level)
@@ -195,7 +336,7 @@ class BrickSet:
         for k in range(3):
             o = np.zeros(3)
             o[k] = e
-            g[:, k] = (self.sample(p + o, level) - self.sample(p - o, level)) / (2 * e)
+            g[:, k] = (self.sample(p + o, level, edges) - self.sample(p - o, level, edges)) / (2 * e)
         return g
 
     def nbytes(self, level: int | None = None) -> int:
@@ -341,9 +482,10 @@ def _first_root(c: np.ndarray, a: np.ndarray, b: np.ndarray) -> float | None:
 
 
 def intersect(bs: BrickSet, origins: np.ndarray, dirs: np.ndarray, tmax: float = np.inf, level: int = 0,
-              tmin: float = 0.0) -> FieldHit:
-    """First crossing of the trilinear zero surface of ``level`` by each ray (directions need not be unit; ``t`` is
-    in units of the direction's length). A ray that starts inside reports its exit (``entering`` False)."""
+              tmin: float = 0.0, edges: bool = True) -> FieldHit:
+    """First crossing of the zero surface of ``level`` by each ray (directions need not be unit; ``t`` is in units
+    of the direction's length): trilinear, and in sharp-edge cells (``edges``) the cell's planes, whose active
+    plane gives the normal. A ray that starts inside reports its exit (``entering`` False)."""
     o = np.asarray(origins, np.float64).reshape(-1, 3)
     d = np.asarray(dirs, np.float64).reshape(-1, 3)
     n = len(o)
@@ -354,6 +496,7 @@ def intersect(bs: BrickSet, origins: np.ndarray, dirs: np.ndarray, tmax: float =
     enter = np.zeros(n, bool)
     blo, bhi = bs.brick_box(level)
     apron = bs.apron(level)
+    lv = bs.levels[level] if edges and len(bs.levels[level].edge_cell) else None
     c = bs.cell_at(level)
     with np.errstate(divide="ignore", invalid="ignore"):
         for r in range(n):
@@ -366,11 +509,12 @@ def intersect(bs: BrickSet, origins: np.ndarray, dirs: np.ndarray, tmax: float =
             tf = np.minimum(tf, tmax)
             cand = np.nonzero(tn < tf)[0]
             for b in cand[np.argsort(tn[cand])]:
-                res = _walk_brick(apron[b], (o[r] - blo[b]) / c, d[r] / c, tn[b], tf[b], inv)
+                res = _walk_brick(apron[b], (o[r] - blo[b]) / c, d[r] / c, tn[b], tf[b], inv, lv, b)
                 if res is not None:
-                    t, cl, w = res
-                    corners = apron[b, cl[0]:cl[0] + 2, cl[1]:cl[1] + 2, cl[2]:cl[2] + 2]
-                    g = _trilinear_grad(corners, w)
+                    t, cl, w, g = res
+                    if g is None:
+                        corners = apron[b, cl[0]:cl[0] + 2, cl[1]:cl[1] + 2, cl[2]:cl[2] + 2]
+                        g = _trilinear_grad(corners, w)
                     ln = np.linalg.norm(g)
                     t_out[r], brick[r], cell_out[r] = t, b, cl
                     nrm[r] = g / ln if ln > 0 else 0.0
@@ -379,8 +523,10 @@ def intersect(bs: BrickSet, origins: np.ndarray, dirs: np.ndarray, tmax: float =
     return FieldHit(t_out, nrm, brick, cell_out, enter)
 
 
-def _walk_brick(a: np.ndarray, o: np.ndarray, d: np.ndarray, tn: float, tf: float, inv: np.ndarray):
-    """3D DDA over one brick's cells in brick-cell coords (o, d); returns (t, cell, weights) or None."""
+def _walk_brick(a: np.ndarray, o: np.ndarray, d: np.ndarray, tn: float, tf: float, inv: np.ndarray,
+                lv: BrickLevel | None = None, row: int = -1):
+    """3D DDA over one brick's cells in brick-cell coords (o, d); returns (t, cell, weights, normal or None: the
+    hit cell's trilinear gradient) or None. With ``lv`` (edge data), its sharp-edge cells are solved by planes."""
     eps = 1e-9 * max(1.0, abs(tf))
     p = o + d * (tn + eps)
     cell = np.clip(np.floor(p).astype(np.int64), 0, BRICK - 1)
@@ -392,14 +538,23 @@ def _walk_brick(a: np.ndarray, o: np.ndarray, d: np.ndarray, tn: float, tf: floa
             tx = np.where(d != 0, (bound - o) / d, np.inf)
         t_exit = min(float(np.min(tx)), tf)
         cs = a[cell[0]:cell[0] + 2, cell[1]:cell[1] + 2, cell[2]:cell[2] + 2]
-        if cs.min() < 0 <= cs.max():
+        e = lv.edge_index(np.array([row]), cell[None])[0] if lv is not None else -1
+        if e >= 0:
+            if t_exit > t:
+                ctr = cell + 0.5
+                res = edge_root(lv.edge_planes[e], o + d * t - ctr, o + d * t_exit - ctr)
+                if res is not None:
+                    th = t + res[0] * (t_exit - t)
+                    w = np.clip(o + d * th - cell, 0.0, 1.0)
+                    return th, cell.copy(), w, edge_planes(lv.edge_planes[e], 1.0)[2][0, res[1]]
+        elif cs.min() < 0 <= cs.max():
             pa = o + d * t - cell
             pb = o + d * t_exit - cell
             s = _first_root(cs, pa, pb - pa)
             if s is not None:
                 th = t + s * (t_exit - t)
                 w = np.clip(o + d * th - cell, 0.0, 1.0)
-                return th, cell.copy(), w
+                return th, cell.copy(), w, None
         if t_exit >= tf:
             return None
         k = int(np.argmin(tx))
