@@ -2218,7 +2218,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if not self.scene.object_names():
             raise CommandError("scene is empty")
         p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
-                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / "bake.orc")
+                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc")
+        # (an unsaved scene's bake is this engine's own: two open windows sharing one file collided, WinError 32)
         p.parent.mkdir(parents=True, exist_ok=True)
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now

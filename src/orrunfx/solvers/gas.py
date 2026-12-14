@@ -25,13 +25,6 @@ from ..scene.scene import GasDomain, GasSource, Scene
 MIN_SYNC_FPS = 24.0
 
 
-def _divisor_at_least(n: int, total: int) -> int:
-    for d in range(max(1, n), total + 1):
-        if total % d == 0:
-            return d
-    return total
-
-
 class GasDomainSolver:
     offscreen_policies = ("catch_up", "proxy")  # besides freeze (core/activity.py)
     PROXY_CFL = 4.0  # off screen a proxy step may carry gas this many voxels (the tile margin is a whole tile)
@@ -153,21 +146,21 @@ class GasDomainSolver:
             self._stride = int(min(self.PROXY_STRIDE, max(1, reach // max(speed * frame_dt, 1e-9))))
         calls = self.calls_per_frame()
         if n <= calls:
-            self._n = _divisor_at_least(n, calls)  # steps fall evenly on the handovers
+            # exactly n steps, spread over the handovers as evenly as they go (step() adds up the time between
+            # them). Rounding n up to a divisor of the handovers took 24 steps for a cap of 16 (ui-stress hangs)
+            self._n = n
             self.max_dt = None
-            self._every = calls // self._n
             self._total_calls = calls
-        else:
-            self._n = calls * math.ceil(n / calls)
+        else:  # more steps than handovers: the scheduler splits each handover, never past max_steps
+            self._n = calls * min(math.ceil(n / calls), max(1, self.domain.max_steps // calls))
             self.max_dt = frame_dt / self._n  # the scheduler splits each handover into n / calls calls
-            self._every = 1
             self._total_calls = self._n
 
     def step(self, dt: float) -> None:
         self._calls += 1
         self._acc += dt
         self._dt = dt
-        due = self._calls % self._every == 0
+        due = self._calls * self._n // self._total_calls != (self._calls - 1) * self._n // self._total_calls
         if due and self.frozen:
             self._acc = 0.0
             self.frozen_steps += 1
