@@ -334,7 +334,9 @@ then 2 or 3 planes as an octahedral normal and an offset; UNIFIED_FIELD.md "Shar
 `instances.ref.u32`. It is not built from points, so it has no `order.npy` or chunk tables, and
 `stream.open_lod` refuses it (no `level_nodes`); read it with `bricks.open_store`. Nothing in it is Rust yet: the
 reference reader is numpy (2 to 3 us a distance read, 4 to 7 us a tile read on 4 CPUs), and a compiled or GPU
-reader belongs with the views from bricks (U2) and Orrun Render (U4), under the same 1.5x gate as every kernel.
+reader belongs with the views from bricks (U2, numpy on threads today: 2.4-2.7 us a splat, 2.1 us a particle,
+whose level-0 reads are the first place a compiled reader would pay) and Orrun Render (U4), under the same 1.5x
+gate as every kernel.
 
 ### Splat levels
 

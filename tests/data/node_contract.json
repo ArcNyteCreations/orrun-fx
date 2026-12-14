@@ -732,6 +732,24 @@
    ]
   }
  },
+ "field_views@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "count": 100000,
+   "droop": 0.0,
+   "faces": "triangles",
+   "length": 0.02,
+   "level": 0,
+   "resolution": 128,
+   "seed": 0,
+   "view": "mesh"
+  }
+ },
  "field_weld@1": {
   "inputs": [
    "a",

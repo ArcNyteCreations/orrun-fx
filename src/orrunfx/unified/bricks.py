@@ -36,7 +36,8 @@ store with them applied. **Instances** (``instance``): other stores placed by a 
 nearest surface among the store and its instances. A store with no bricks of its own and only instances is an
 assembly (a forest, a prop of several meshes).
 
-Nothing in the app uses this yet; ``python -m orrunfx.unified.budget`` measures it against U0's targets.
+Views (splats, quads, particles, strands) are made from it by ``views`` (U2); the Field Views node uses both.
+``python -m orrunfx.unified.budget`` measures it against U0's targets.
 """
 
 from __future__ import annotations
@@ -1246,8 +1247,12 @@ def _write(path: Path, a: np.ndarray, dtype: str) -> None:
 
 def save(store: BrickStore, folder: str | Path) -> Path:
     """Write ``store`` as an ``orrunfx.stream/1`` folder (meta.json last). Layers go to ``layers/NN-name/``,
-    referenced stores to ``refs/NN/`` (each saved once)."""
+    referenced stores to ``refs/NN/`` (each saved once). Channel names become file names, so they may not hold
+    a path separator or start with a dot."""
     folder = Path(folder)
+    for name in (*store.tile_channels, *store.voxel_channels):
+        if not name or "/" in name or "\\" in name or name.startswith(".") or "\0" in name:
+            raise ValueError(f"channel name {name!r} can't be a file name (no '/', '\\' or leading '.')")
     target = folder.resolve()
     for src in _folders(store):  # its arrays may be memory maps of the files we would delete
         if src == target or target in src.parents:
