@@ -29,6 +29,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
+from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
 from orrunfx.hair.nodes import BRUSHES
 
@@ -650,6 +651,28 @@ def docks(w) -> list[QDockWidget]:
     return [w.outliner_dock, w.params_dock, w.log_dock, w.node_dock, w.pattern_dock]
 
 
+def a_stage_bits(r, w):
+    """Stage pieces from the 12-13 judge fixes: the Graph's Frame all, a side drawer's resize grip, a verb, a
+    plain-word search, and A/H over the graph."""
+    st = getattr(w, "stage", None)
+    if st is None:
+        return
+    op = r.choice(["frame", "resize", "verb", "search", "keys"])
+    if op == "frame" and hasattr(w, "graph_frame_btn"):
+        w.graph_frame_btn.click()
+    elif op == "resize":
+        n = r.choice([n for n, d in st.drawers.items() if d.resizable])
+        st.resize_drawer(n, None if r.random() < 0.2 else r.randint(-100, 3000))
+    elif op == "verb":
+        w._stage_verb(r.choice([v.name for v in STAGE_VERBS if v.workspace]))
+    elif op == "search":
+        from orrunfx.app.palette import rank
+
+        rank(r.choice(["garment", "sew a shirt", "water", "zz", ""]), w.palette_entries())
+    elif op == "keys":
+        QTest.keyClick(w.node_view, r.choice([Qt.Key_A, Qt.Key_H, Qt.Key_Home]))
+
+
 def a_panels(r, w):
     """Rearrange panels the way a user drags them around: float, move, re-dock, tab, split, close, reopen."""
     d = r.choice(docks(w))
@@ -925,7 +948,7 @@ def a_dope(r, w):
     w._fill_props()
     d = w.dope
     op = r.choice(["move", "copy", "mirror", "delete", "many", "seek", "onion", "flesh", "save", "apply", "remove",
-                   "limb", "muscle", "motion", "ghosts", "playblast"])
+                   "limb", "muscle", "motion", "ghosts", "playblast", "mocap"])
     if op == "limb" and d.limbs:  # a limb's row: open it, and move or delete that limb's part of a key
         i = r.randrange(len(d.limbs))
         if len(d.limbs[i]["joints"]) > 1:
@@ -957,6 +980,21 @@ def a_dope(r, w):
         return
     if op == "ghosts":
         w.rig.set_onion_count(r.randint(1, 3))
+        return
+    if op == "mocap":  # motion capture (A8): read a BVH, change a limb's mapping, import every few frames
+        name = w.selected
+        if w.rig.motion_for(name) is None or r.random() < 0.3:
+            w.rig.pick_motion(name, str(Path(__file__).parent.parent / "data" / "motion" / "biped_walk.bvh"))
+        m = w.rig.motion_for(name)
+        if m is None:
+            return
+        if m["target"] and r.random() < 0.5:
+            t = r.choice(m["target"])["key"]
+            w.rig.map_limb(t, r.choice([None, *[s["key"] for s in m["source"]]]), r.choice([0.0, 0.25, 0.5]))
+        if r.random() < 0.2:
+            w.rig.auto_map()
+        w.slider.setValue(r.randint(0, w.slider.maximum()))
+        w.rig.import_motion(r.choice([1, 2, 4]))
         return
     if op == "playblast":  # a short one, sometimes stopped part way
         import tempfile
@@ -1055,13 +1093,26 @@ def a_assets(r, w):
         w.node_view.add_menu().deleteLater()
 
 
+# menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
+MENU_ACTIONS = (
+    "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
+    "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
+    "act_props", "act_handles", "act_handle_next", "act_handle_prev", "act_live_fields",
+)
+
+
+def a_menu_action(r, w):
+    getattr(w, r.choice(MENU_ACTIONS)).trigger()
+
+
 ACTIONS = [
     (a_click_viewport, 6), (a_drag_viewport, 5), (a_wheel, 2), (a_key, 10), (a_undo_burst, 5), (a_select, 6),
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4),
 ]  # fmt: skip
 
 

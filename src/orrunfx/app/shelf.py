@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from .icons import icon, pixmap
+from .stage.components import StageButton
 from .theme import TOKENS
 
 MIME = "application/x-orrunfx-tool"
@@ -184,13 +185,15 @@ class Shelf(QFrame):
         self.float_btn.setCheckable(True)
         self.float_btn.toggled.connect(self.floatToggled.emit)
         top.addWidget(self.float_btn)
-        self.close_btn = QToolButton()
-        self.close_btn.setObjectName("icon")
-        self.close_btn.setIcon(icon("x", size=14))
-        self.close_btn.setToolTip("Hide the shelf (View > Shelf brings it back)")
+        # the same × as every drawer's close (judges 12-13: the shelf's big X looked like another app's)
+        self.close_btn = StageButton("×", "Hide the shelf (View > Shelf brings it back)")
         self.close_btn.clicked.connect(self.hideRequested.emit)
         top.addWidget(self.close_btn)
         lay.addLayout(top)
+        self._top = top
+        self._tab_row = QHBoxLayout()  # the tabs move here, under the grip, when the gap is too narrow for one row
+        self._tab_row.setContentsMargins(4, 0, 2, 0)
+        lay.addLayout(self._tab_row)
         self.pages: dict[str, QWidget] = {}
         self.buttons: dict[str, _ToolButton] = {}
         self.setAcceptDrops(True)
@@ -212,18 +215,92 @@ class Shelf(QFrame):
 
     def order(self, tab: str) -> list[str]:
         g = self.pages[tab].layout()
-        items = [g.itemAt(i).widget() for i in range(g.count())]
-        return [w.tool.key for w in items if isinstance(w, _ToolButton)]
+        cells = []
+        for i in range(g.count()):
+            w = g.itemAt(i).widget()
+            if isinstance(w, _ToolButton):
+                r, c, _rs, _cs = g.getItemPosition(i)
+                cells.append(((r, c), w.tool.key))
+        return [k for _, k in sorted(cells)]
+
+    CELL = 66 + 4  # a tool button and the grid's spacing
+    _max_width: int | None = None
+
+    def columns(self) -> int:
+        """Tools per row: all in one row, unless set_max_width leaves room for fewer (the rest wrap below)."""
+        if self._max_width is None:
+            return 10**6
+        return max(1, (self._max_width - 12 + 4) // self.CELL)
+
+    def set_max_width(self, px: int | None) -> None:
+        """Fit the shelf in ``px`` (the gap between Stage's drawers): tools wrap onto more rows instead of running
+        under a drawer (judges: the Cloth shelf's Pinch was cut at 1366). None = one row, as wide as it needs."""
+        px = None if px is None else int(px)
+        if px == self._max_width:
+            return
+        self._max_width = px
+        for tab in self.pages:
+            self._lay_out(tab, self.order(tab))
+            self.pages[tab].layout().activate()
+        self._fit_tabs(px)
+        self.setMaximumWidth(16777215 if px is None else max(px, self.minimumSizeHint().width()))
+        self.layout().activate()
+        self.adjustSize()
+
+    def _fit_tabs(self, px: int | None) -> None:
+        """Narrow tabs (less padding, a point smaller) when the tab row would not fit ``px``: wider system fonts
+        (Windows) otherwise push "Fields" behind scroll arrows."""
+        tabs = self.tabs
+
+        def compact(on: bool) -> None:
+            if bool(tabs.property("compact")) != on:
+                tabs.setProperty("compact", on)
+                tabs.style().unpolish(tabs)
+                tabs.style().polish(tabs)
+                tabs.updateGeometry()
+
+        def own_row(on: bool) -> None:
+            if (self._tab_row.indexOf(tabs) >= 0) != on:
+                (self._top if on else self._tab_row).removeWidget(tabs)
+                if on:
+                    self._tab_row.addWidget(tabs)
+                    self._tab_row.addStretch(1)
+                else:
+                    while self._tab_row.count():
+                        self._tab_row.takeAt(0)
+                    self._top.insertWidget(1, tabs)
+
+        def squeeze(on: bool) -> None:  # last resort: Qt shortens the tab names to fit ("Simul…"), tooltips say all
+            tabs.setUsesScrollButtons(not on)
+            tabs.setElideMode(Qt.ElideRight if on else Qt.ElideNone)
+            for i in range(tabs.count()):
+                tabs.setTabToolTip(i, tabs.tabText(i) if on else "")
+            tabs.updateGeometry()
+
+        compact(False)
+        own_row(False)
+        squeeze(False)
+        if px is None:
+            return
+        others = self.grip.sizeHint().width() + self.float_btn.sizeHint().width() + \
+            self.close_btn.sizeHint().width() + 6 + 3 * 2 + 12  # margins, spacing, the plate's edge
+        if tabs.sizeHint().width() + others > px:
+            compact(True)
+        if tabs.sizeHint().width() + others > px:  # still too wide (wider system fonts): tabs on their own row
+            own_row(True)
+            if tabs.sizeHint().width() + 6 + 12 > px:
+                squeeze(True)
 
     def _lay_out(self, tab: str, keys: list[str]) -> None:
         g = self.pages[tab].layout()
         for b in [b for b in self.buttons.values() if b.tool.tab == tab]:
             g.removeWidget(b)
+        cols = min(self.columns(), max(1, len(keys)))
         for i, k in enumerate(keys):
-            g.addWidget(self.buttons[k], 0, i)
+            g.addWidget(self.buttons[k], i // cols, i % cols)
         for i in range(g.columnCount()):
             g.setColumnStretch(i, 0)
-        g.setColumnStretch(len(keys), 1)
+        g.setColumnStretch(cols, 1)
 
     def set_order(self, tab: str, keys: list[str]) -> None:
         """Put a tab's tools in this order; unknown keys are dropped and missing ones kept at the end."""
@@ -255,9 +332,10 @@ class Shelf(QFrame):
         if key not in self.buttons:
             return
         tab = self.buttons[key].tool.tab
-        x = self.pages[tab].mapFrom(self, e.position().toPoint()).x()
+        pt = self.pages[tab].mapFrom(self, e.position().toPoint())
         others = [self.buttons[k] for k in self.order(tab) if k != key]
-        index = sum(1 for b in others if b.geometry().center().x() < x)
+        index = sum(1 for b in others if b.geometry().bottom() < pt.y() or  # a row above, or left in this row
+                    (b.geometry().top() <= pt.y() and b.geometry().center().x() < pt.x()))
         self.move_tool(key, index)
         e.acceptProposedAction()
 
@@ -319,11 +397,13 @@ def apply_actions(shelf: Shelf, actions: dict[str, Callable[[], None]]) -> None:
 STYLE = """
 QFrame#shelf {{ background: rgba(38, 38, 38, 235); border: 1px solid {border}; border-radius: 8px; }}
 QLabel#shelfGrip {{ color: {faint}; padding: 0 4px; font-size: 14px; }}
-QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 8px; border: none;
-    border-bottom: 2px solid transparent; font-size: 11px; }}
+QTabBar#shelfTabs {{ background: transparent; }}
+QTabBar#shelfTabs::tab {{ background: transparent; color: {dim}; padding: 4px 5px; border: none;
+    border-bottom: 2px solid transparent; font-size: 12px; }}
+QTabBar#shelfTabs[compact="true"]::tab {{ padding: 4px 3px; font-size: 12px; }}
 QTabBar#shelfTabs::tab:selected {{ color: {hi}; border-bottom: 2px solid {accent}; }}
 QTabBar#shelfTabs::tab:hover {{ color: {text}; }}
-QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 10px; padding-top: 4px; }}
+QToolButton#shelfTool {{ background: {raised}; border: none; border-radius: 6px; font-size: 12px; padding: 4px 1px 0 1px; }}
 QToolButton#shelfTool:hover {{ background: {hover}; }}
 QToolButton#shelfTool:pressed {{ background: {accent}; }}
 """

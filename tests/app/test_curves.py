@@ -2,7 +2,6 @@
 """Keyframe buttons in Properties, the Curves editor and timeline keys."""
 
 import os
-import time
 
 import pytest
 
@@ -12,6 +11,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.curve_editor import CurveEditor, _nice  # noqa: E402
 from orrunfx.app.main_window import KeyButton, MainWindow  # noqa: E402
 
@@ -22,11 +22,7 @@ def app():
 
 
 def wait(app, cond, timeout=120):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 @pytest.fixture

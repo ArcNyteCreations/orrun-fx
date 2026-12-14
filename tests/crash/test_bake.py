@@ -92,7 +92,6 @@ def test_memory_guard_readings_and_limits():
 
 def test_cancel_stops_the_bake_and_baking_again_carries_on(tmp_path, monkeypatch, reference):
     import threading
-    import time
 
     from orrunfx.core import progress
 
@@ -119,3 +118,47 @@ def test_cancel_stops_the_bake_and_baking_again_carries_on(tmp_path, monkeypatch
     out = e.bake(END, path=str(tmp_path / "b.orc"))  # carries on from the checkpoint, same frames
     assert out["status"] == "done"
     _same(_points(e)[: END + 1], reference)
+
+
+def test_bake_writes_smoke_and_export_copies_it_without_stepping_the_app(tmp_path):
+    """The frame cache holds no gas: the bake writes each frame's VDB beside it, and export_baked_gas copies the
+    picked frames with pyro.json. The app's own sim is not built or stepped for it (it was: export_gas_sequence)."""
+    import json
+
+    from orrunfx.core.commands import CommandError
+    from orrunfx.gas.vdb import read_vdb
+
+    e = Engine()
+    e.new_scene()
+    e.set_settings(device="cpu")
+    e.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
+    with pytest.raises(CommandError, match="bake first"):
+        e.export_baked_gas(str(tmp_path / "none"))
+    out = e.bake(4, path=str(tmp_path / "b.orc"))
+    assert out["status"] == "done" and out["gas_frames"] == 4
+    assert sorted(p.name for p in (tmp_path / "b.gas").glob("*.vdb")) == [f"gas_000{i}.vdb" for i in range(1, 5)]
+    sim_before = e.sim
+    r = e.export_baked_gas(str(tmp_path / "seq"), start=2, end=0, every=2)
+    assert r["frames"] == [2, 4] and e.sim is sim_before  # nothing stepped or built here
+    man = json.loads((tmp_path / "seq" / "pyro.json").read_text())
+    assert man["format"] == "orrunfx-pyro-1" and man["burns"] and [f["frame"] for f in man["frames"]] == [2, 4]
+    assert {"flame", "temperature"} <= set(read_vdb(tmp_path / "seq" / "gas_0004.vdb"))
+    ref = Engine()  # the reference: the same fire stepped in one process
+    ref.new_scene()
+    ref.set_settings(device="cpu")
+    ref.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
+    ref.export_gas_sequence(folder=str(tmp_path / "ref"), end=4, frames=[4])
+    a, b = read_vdb(tmp_path / "seq" / "gas_0004.vdb"), read_vdb(tmp_path / "ref" / "gas_0004.vdb")
+    assert a.keys() == b.keys()
+    for k in a:  # the separate process writes the same smoke
+        assert np.array_equal(a[k]["tiles"], b[k]["tiles"]), k
+        assert np.allclose(a[k]["blocks"], b[k]["blocks"], atol=1e-5), k
+    with pytest.raises(CommandError, match="no baked frames"):
+        e.export_baked_gas(str(tmp_path / "late"), start=9)
+    (tmp_path / "b.gas" / "gas_0003.vdb").unlink()  # a gap (an older bake, a file deleted by hand)
+    with pytest.raises(CommandError, match="no baked frames between 3 and 3"):
+        e.export_baked_gas(str(tmp_path / "gap"), start=3, end=3)
+    e.set_settings(fps=30)  # an edited scene: the old smoke is not its smoke
+    with pytest.raises(CommandError, match="bake first"):
+        e.export_baked_gas(str(tmp_path / "stale"))
+    assert e.bake(4, path=str(tmp_path / "b.orc"), fresh=True)["gas_frames"] == 4  # fresh: the old VDBs went

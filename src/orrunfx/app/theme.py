@@ -75,10 +75,8 @@ TOKENS = {
     "geo.wire": "#1f2a36",  # its edges
     "geo.points": "#7fd3ff",  # its loose points and object boxes
     "geo.template": "#c9a7ff",  # template nodes: a faint wireframe
-    # viewport handles (gizmos): Blender's axis colours, a warm box, white when hot
-    "axis.x": "#ff3352",
-    "axis.y": "#8bdc00",
-    "axis.z": "#2890ff",
+    # viewport handles (gizmos): Blender's axis colours (axis.x/y/z, set once further down), a warm box,
+    # white when hot
     "handle.box": "#ffbe33",
     "handle.center": "#e6e6e6",
     "handle.hot": "#ffffff",
@@ -120,7 +118,7 @@ TOKENS = {
     # type scale (Blender 4 ships Inter)
     "font.ui": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",
     "font.mono": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
-    "size.xs": 11,
+    "size.xs": 12,  # the floor: no text in the app is smaller than 12 px (Gamma bible, Ingrid's re-judge)
     "size.sm": 12,
     "size.md": 13,
     "size.lg": 15,
@@ -139,8 +137,6 @@ TOKENS = {
     "glass.plate": "rgba(10, 15, 22, 0.90)",  # frost tier 2: anything holding text you read
     "glass.blur": 8,  # px, blur of the shot behind tier 1
     "border.glass": "#6b7686",  # the thin metal edge on every glass surface
-    "edge.light": "rgba(255, 255, 255, 0.10)",  # top edge of a raised surface
-    "edge.dark": "rgba(0, 0, 0, 0.45)",  # bottom edge
     "size.row": 24,  # rows, buttons and top bars
     "chamfer": 10,  # the one corner cut (top left and bottom right)
     "chamfer.small": 4,  # chips and buttons
@@ -148,14 +144,50 @@ TOKENS = {
     "glass.bed": "rgba(4, 7, 11, 0.55)",  # text beds: rows darken only under the words
     "frost.chrome": "rgba(16, 24, 34, 0.26)",  # tint over the blurred shot: rail, pill, chips
     "frost.drawer": "rgba(12, 18, 26, 0.40)",  # tint over the blurred shot: drawers (text sits on beds)
-    "frost.haze": "rgba(190, 215, 240, 0.09)",  # milky scattered light on top of every pane
     "glass.menu": "#161e29",  # menus and the search box in Stage: slate glass plate (pop-ups cannot blur the shot)
-    "steel.hi": "#d3dbe4",  # the machined bezel: light from the top left...
-    "steel.lo": "#3a4350",  # ...falling to shadow at the bottom right
-    "edge.hairline": "rgba(0, 0, 0, 0.65)",  # the dark line under the steel
-    "line.cyber": "#36e2ff",  # cyan trim: brackets and structure lines, never a state
+    "steel.hi": "#d3dbe4",  # a pale steel tint (the start screen's marks)
     "motion.drawer": 160,  # ms, a drawer sliding in
     "bg.track": "#1d1d1d",  # the timeline's track (Stage: a glass text bed)
+    # Gamma materials (design bible "Orrun FX design bible (Gamma)", 2026-12-13; values from the v3 mockup
+    # renderer, judges/2026-12-13/design-round/rafe-four/src/page.html design D[11]). Stage reads these; Classic
+    # never draws them.
+    "font.label": "Rajdhani, 'Segoe UI', sans-serif",  # labels, buttons and headings
+    "font.readout": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",  # every number
+    "glass.top": "rgba(17, 28, 39, 0.50)",  # the frosted body over the blurred shot: lighter at the top...
+    "glass.bottom": "rgba(6, 12, 18, 0.58)",  # ...darker at the bottom
+    "glass.fallback": "rgba(10, 17, 25, 0.92)",  # no blur (first frame, Reduce transparency, a slow GPU): plain tint
+    "glass.textbed": "rgba(6, 12, 18, 0.88)",  # the text bed inside the rim: every word and control sits on it
+    "glass.textbed.worst": "#242a2f",  # the text bed over a pure white shot (contrast checks use the worst case)
+    # the glass rim (Rafe's re-judge: glass catching light, never steel; three lines and a pale band)
+    "rim.outer": "rgba(235, 245, 255, 0.42)",  # bright outer line on the lit edges (top, left)
+    "rim.outer.shade": "rgba(235, 245, 255, 0.14)",  # the same line on the edges away from the light
+    "rim.dark": "rgba(0, 0, 0, 0.55)",  # a dark line just inside it, so the rim reads over a bright shot
+    "rim.band": "rgba(170, 215, 245, 0.10)",  # the pale band: the thickness of the glass
+    "rim.inner": "rgba(235, 248, 255, 0.38)",  # thin inner line where the band meets the text bed
+    "rim.width": 6,  # px of band on panels; bars and small parts use rim.width.small
+    "rim.width.small": 3,
+    # cut-glass chamfers (top left lit, bottom right in shade): a facet band, its edge line, its inner line
+    "facet.lit": "rgba(220, 240, 255, 0.16)", "facet.lit.edge": "rgba(240, 250, 255, 0.85)",
+    "facet.lit.inner": "rgba(240, 250, 255, 0.30)",
+    "facet.shade": "rgba(220, 240, 255, 0.07)", "facet.shade.edge": "rgba(240, 250, 255, 0.40)",
+    "facet.shade.inner": "rgba(240, 250, 255, 0.16)",
+    "facet.width": 5,
+    # Gamma text roles on the bed: value, key, tertiary (hints, units) and the edge of an editable field
+    "text.value": "#f2f7fa", "text.key": "#b6c6cf", "text.tertiary": "#9bb0bc", "field.edge": "#8798a4",
+    "signal": "#38e0ff",  # cyan: live data only (playhead, cache range, live readouts)
+    # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
+    # only, and amber means "on or focused" (owner, 2026-12-14).
+    "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
+    "slab.edge": "rgba(235, 245, 255, 0.22)", "slab.top": "rgba(255, 255, 255, 0.12)", "slab.bottom": "rgba(0, 0, 0, 0.30)",
+    "slab.hover": "rgba(255, 255, 255, 0.10)", "slab.hover.edge": "rgba(235, 245, 255, 0.55)",
+    "slab.down": "rgba(0, 0, 0, 0.45)", "slab.down.top": "#000000", "slab.down.bottom": "rgba(255, 255, 255, 0.15)",
+    "flat.rule": "rgba(235, 245, 255, 0.14)", "flat.hover": "rgba(255, 255, 255, 0.08)",
+    "flat.hover.edge": "rgba(235, 245, 255, 0.40)", "flat.down": "rgba(0, 0, 0, 0.45)",
+    # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
+    # Warnings moved to yellow and always carry their mark and word, so the two never read alike.
+    "latch.fill": "#3a444c", "latch.mark": "#ff9f2e", "latch.mark.size": 8,
+    "focus.ring": "#ff9f2e", "focus.outline": "#ffffff",
+    "chamfer.button": 6,  # slab corner cut
 }
 
 # Themes are sets of token values. use_theme() rewrites TOKENS in place, so code that reads TOKENS at paint
@@ -165,27 +197,33 @@ THEMES: dict[str, dict] = {
     "classic": {},
     "stage": {
         # surfaces: near-black blue plates under a cool steel edge; the shot is the brightest thing on screen
-        "bg.app": "#05080c", "bg.header": "#0d131b", "bg.panel": "#0a0e15", "bg.raised": "#111821",
+        "bg.app": "#03060a", "bg.header": "#0d131b", "bg.panel": "#0a0e15", "bg.raised": "#111821",
         "bg.input": "#070b10", "bg.button": "#18212c", "bg.button.hover": "#212d3a", "bg.tool": "#0d131b",
         "bg.tab": "#070b10", "bg.tab.active": "#111821", "bg.hover": "#16202b", "bg.card": "#0d131b",
-        "border": "#253040", "border.strong": "#6b7686", "border.focus": "#45c4ff",
+        "border": "#253040", "border.strong": "#6b7686", "border.focus": "#ff9f2e",
         "area.outline": "#253040",
         # text
-        "text": "#e6eaf0", "text.dim": "#c2ccd6", "text.faint": "#b0bac6", "text.link": "#8fd6ff",
+        "text": "#f2f7fa", "text.dim": "#b6c6cf", "text.faint": "#9bb0bc", "text.link": "#8fd6ff",  # Gamma roles
         "text.disabled": "#8b95a1",  # still reads as off, but legible (judges, round 10)
-        # one accent: cyan means focus and selection, nothing else
-        "accent": "#45c4ff", "accent.soft": "rgba(69, 196, 255, 0.22)", "accent.fill": "#0e6f96",
-        "active": "#45c4ff", "select": "#2a8fc4",
+        # cyan is live data (Gamma, owner 2026-12-14); focus is amber
+        "accent": "#38e0ff", "accent.soft": "rgba(56, 224, 255, 0.22)", "accent.fill": "#0e6f96",
+        "active": "#38e0ff", "select": "#2a8fc4",
         # states: each has its own colour and shape
         "state.cooking": "#ffb347", "state.stale": "#b0bac6", "state.asleep": "#b0bac6",
-        "tl.playhead": "#45c4ff", "bg.track": "rgba(4, 7, 11, 0.32)",
+        "tl.playhead": "#38e0ff", "bg.track": "rgba(4, 7, 11, 0.32)",
         # the shot's empty studio: dark, cool, so lit objects carry the frame
         "vp.top": "#1a222c", "vp.bottom": "#0b1016", "vp.grid": "#222c37", "vp.grid.major": "#2e3a47",
         "node.back": "#070b10", "node.canvas": "rgba(5, 8, 12, 0.24)", "node.grid": "#151d26", "node.body": "#111821",
         # shape: chamfers, no rounded corners
         "radius": 0, "radius.area": 0,
-        # type: one step up from Classic; glass and small caps need it (judges, round 4)
-        "size.xs": 12, "size.sm": 13,
+        # Gamma (bible 2026-12-13): Rajdhani labels, JetBrains Mono numbers. Rajdhani is narrow and small for its
+        # size, so Stage runs one step larger; 12 px stays the floor everywhere.
+        "font.ui": "Rajdhani, 'Segoe UI', sans-serif",
+        "size.xs": 13, "size.sm": 14, "size.md": 15, "size.lg": 17,
+        "size.row": 32,  # every click target is at least 32 px (MIN_TARGET)
+        "bg.stage": "#03060a",
+        "state.cached": "#41e29a", "state.warning": "#ffd23f", "state.error": "#ff5c60",
+        "glass.bed": "rgba(6, 12, 18, 0.88)",
     },
 }
 THEME = {"name": "classic"}
@@ -209,14 +247,19 @@ CONTRAST_PAIRS = [
     ("rig.room", "bg.panel", 3.0), ("rig.near", "bg.panel", 3.0), ("rig.limit", "bg.panel", 3.0),
     ("rig.onion.before", "bg.app", 3.0), ("rig.onion.after", "bg.app", 3.0), ("rig.muscle", "bg.app", 3.0),
     ("flag.display", "node.body", 3.0), ("flag.template", "node.body", 3.0), ("state.warning", "node.body", 3.0),
-]  # fmt: skip
+] + [  # Gamma: every text role on the text bed over a white shot (the worst case), and the field edge
+    (fg, "glass.textbed.worst", 4.5)
+    for fg in ("text.value", "text.key", "text.tertiary", "state.cached", "state.warning", "state.error")
+] + [("field.edge", "glass.textbed.worst", 3.0), ("signal", "glass.textbed.worst", 3.0),
+      ("latch.mark", "glass.textbed.worst", 3.0), ("focus.ring", "glass.textbed.worst", 3.0),
+    ("latch.mark", "latch.fill", 3.0), ("text.value", "latch.fill", 4.5)]  # fmt: skip
 
 # Spacing follows a 4 px grid; every margin and gap in the app is one of these.
 SPACING = (2, 4, 8, 12, 16, 24, 32)
 # Type scale (px) with a ratio of about 1.15; four sizes cover the whole app.
-TYPE_SCALE = (11, 12, 13, 15)
-# Smallest pointer target (px), from Fitts's law and WCAG 2.5.8.
-MIN_TARGET = 24
+TYPE_SCALE = (12, 13, 14, 15, 17)  # 12 px is the floor (Gamma bible); 14 and 17 are Stage's Rajdhani steps
+# Smallest pointer target (px): the Gamma bible's 32 px, above WCAG 2.5.8's 24 px.
+MIN_TARGET = 32
 
 
 def stylesheet(t: dict = TOKENS) -> str:
@@ -236,7 +279,7 @@ QDoubleSpinBox, QSpinBox {{ font-family: {t["font.mono"]}; }}
 QPushButton, QToolButton {{ min-height: 20px; }}
 QToolButton#icon, QToolButton#ghost {{ min-height: 0; }}
 QTreeWidget::item, QListWidget::item {{ min-height: {row - 4}px; }}
-QMenu {{ background: {t["glass.menu"]}; border: 1px solid {t["border.glass"]}; border-top: 1px solid {t["steel.hi"]};
+QMenu {{ background: {t["glass.menu"]}; border: 1px solid {t["rim.outer.shade"]}; border-top: 1px solid {t["rim.outer"]};
     border-radius: 0; padding: 4px; }}
 QMenu::item {{ padding: 5px 24px 5px 10px; border-radius: 0; border-left: 2px solid transparent; }}
 QMenu::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]}; border-left: 2px solid {t["accent"]}; }}
@@ -245,7 +288,7 @@ QFrame#palettePopup {{ background: transparent; border: none; }}
 QFrame#palettePopup QLineEdit {{ background: {t["bg.input"]}; }}
 QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]};
     border-left: 2px solid {t["accent"]}; }}
-QToolTip {{ border: 1px solid {t["border.glass"]}; }}
+QToolTip {{ border: 1px solid {t["rim.outer"]}; background: {t["glass.fallback"]}; color: {t["text.value"]}; }}
 QLabel#stageScene {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
 QLabel#stageSaved, QLabel#stageCook, QLabel#stageSoon {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}
 QLabel#stageCache {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.dim"]}; }}
@@ -453,6 +496,9 @@ def apply_app_theme(app=None) -> None:
     if app is None or app.property("orrunfx_theme") == THEME["name"]:
         return
     app.setStyle("Fusion")
+    from . import fonts
+
+    fonts.load()  # Rajdhani and JetBrains Mono, when their components are installed
     app.setPalette(palette())
     # Fusion puts stock icons on OK/Cancel; Blender-style dialogs have plain text buttons
     app.setStyleSheet(stylesheet() + "\nQDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }\n")

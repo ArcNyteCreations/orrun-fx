@@ -16,9 +16,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
+    QDesktopServices,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -342,14 +343,21 @@ class StartScreen(QWidget):
             self.check_rows.append(holder)
         right.addSpacing(10)
         right.addWidget(self._heading("Learn"))
+        # link buttons, as wide as their words: a QLabel link spanned the column, so a click on the row (or the
+        # centre that dump_ui reports) missed the words and did nothing (judges 12-13, "Quick start")
+        self.learn_links: dict[str, QPushButton] = {}
         for text, url in LEARN:
-            a = QLabel(f'<a href="{url}" style="color:{TOKENS["text.link"]}; text-decoration:none">{text}</a>')
+            a = QPushButton(text)
+            a.setObjectName("link")
+            a.setCursor(Qt.PointingHandCursor)
             if text == "Quick start":  # stays in the app
-                a.linkActivated.connect(lambda _u: self.quickStart.emit())
+                a.setToolTip("First steps and keys, here in the app")
+                a.clicked.connect(lambda _=False: self.quickStart.emit())
             else:
-                a.setOpenExternalLinks(True)
-            a.setTextInteractionFlags(Qt.TextBrowserInteraction)
-            right.addWidget(a)
+                a.setToolTip(f"Opens in your browser: {url}")
+                a.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            right.addWidget(a, 0, Qt.AlignLeft)
+            self.learn_links[text] = a
         right.addStretch(1)
         self.show_at_start = QCheckBox("Show at startup")
         self.show_at_start.setChecked(show_at_start)
@@ -435,13 +443,14 @@ class StartScreen(QWidget):
 STYLE = """
 QWidget#startCard, QFrame#startCard {{ background: {bg}; border: 1px solid {border}; border-radius: 12px; }}
 QFrame#startColumn[divider="true"] {{ border-left: 1px solid {line}; }}
-QLabel#startHeading {{ color: {faint}; font-size: 11px; letter-spacing: 1px; padding-bottom: 6px; }}
+QLabel#startHeading {{ color: {faint}; font-size: 12px; letter-spacing: 1px; padding-bottom: 6px; }}
 QPushButton#startItem, QPushButton#startPrimary {{
     text-align: left; padding: 7px 10px; border: none; border-radius: 6px; background: transparent; font-size: 13px; }}
 QPushButton#startItem:hover {{ background: {hover}; }}
 QPushButton#startPrimary {{ background: {accent}; color: {hi}; }}
 QPushButton#startPrimary:hover {{ background: {accent_hover}; }}
-QPushButton#startPrimary:!focus {{ background: transparent; border: 1px solid {accent}; }}
+QPushButton#startPrimary:!focus {{ background: transparent; border: none; }}
+QPushButton#startPrimary:!focus:hover {{ background: {hover}; }}
 QToolButton#recentTile {{ border: 1px solid {border}; border-radius: 6px; padding: 4px; background: {panel}; }}
 QToolButton#recentTile:hover {{ border-color: {accent}; }}
 QPushButton#chip {{ padding: 6px 12px; border-radius: 14px; background: {raised}; border: none; }}
@@ -475,6 +484,8 @@ QPushButton#startItem, QPushButton#startPrimary {{ border-radius: 0; border-left
 QPushButton#startItem:hover {{ background: {hover}; }}
 QPushButton#startPrimary {{ background: {fill}; color: {hi}; border-left: 2px solid {accent}; }}
 QPushButton#startPrimary:hover {{ background: {fill}; }}
+QPushButton#startPrimary:!focus {{ background: transparent; border: none; border-left: 2px solid transparent; }}
+QPushButton#startPrimary:!focus:hover {{ background: {hover}; }}
 QToolButton#recentTile {{ border-radius: 0; }}
 QToolButton#recentTile:hover {{ border-color: {focus}; }}
 QPushButton#chip {{ border-radius: 0; background: {raised}; }}

@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import re
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSlider,
@@ -97,7 +98,9 @@ def _row_lines(w: QWidget, root: QWidget | None, depth: int) -> list[str]:
             it += 1
         rect = w.visualItemRect
     else:
-        rows = [(w.item(i).text(), 0, w.item(i)) for i in range(w.count()) if not w.item(i).isHidden()][:ROWS_MAX]
+        # a row drawn by a widget (Ctrl+K results) has no text of its own: its accessible text names it
+        rows = [(w.item(i).text() or str(w.item(i).data(Qt.AccessibleTextRole) or ""), 0, w.item(i))
+                for i in range(w.count()) if not w.item(i).isHidden()][:ROWS_MAX]
         rect = w.visualItemRect
     name = w.accessibleName() or w.objectName() or ("tree" if isinstance(w, QTreeWidget) else "list")
     more = " (first {ROWS_MAX}; scroll for more)".format(ROWS_MAX=ROWS_MAX) if len(rows) >= ROWS_MAX else ""
@@ -192,8 +195,6 @@ def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
 
 
 try:  # Qt 6: only direct children, so the walk can keep panel nesting
-    from PySide6.QtCore import Qt
-
     _DIRECT = Qt.FindChildOption.FindDirectChildrenOnly
 except (ImportError, AttributeError):  # pragma: no cover
     _DIRECT = None

@@ -819,6 +819,59 @@ def _ice(ctx, inputs, p):
     return {"field": hit}
 
 
+# -- growth (FS6) --------------------------------------------------------------------------------------------
+_GROW_MEMO: dict = {}
+
+
+@node("field_grow", "Field Grow", "field", "field", inputs=[FIELD_IN, Socket("seeds", "geometry")],
+      outputs=[FIELD_OUT],
+      params={"growth": ParamSpec("Growth", text=True, max_len=1_000_000,
+                                  help="What grows (JSON list): kind rust / ice / frost / moss / crystals, start and "
+                                       "end (s), time_scale (world seconds per shot second), rate (m/s by hand); "
+                                       "ice: wind (m/s) and water (kg/m^3); crystals: material salt or quartz, "
+                                       "seeds or count + seed"),
+              "air_temperature": _temp("Air temperature", "The air around the part", (230.0, 320.0)),
+              "humidity": ParamSpec("Humidity", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
+                                    help="Relative humidity of the air (frost, moss)"),
+              "surface_temperature": ParamSpec("Part temperature", "K", 0.0, 5000.0, 0.0, 320.0, 1.0, 1,
+                                               help="How cold the part is (frost); 0 = the air's temperature"),
+              "corrosivity": ParamSpec("Corrosivity", choices=("C1", "C2", "C3", "C4", "C5", "CX"),
+                                       help="How hard the air rusts steel (ISO 9223): C1 dry indoors, C3 a town, "
+                                            "C5 the coast or industry, CX offshore"),
+              "cell": _len("Band cell", "Size of the band's cells: the thinnest layer it shows well", 1e-4,
+                           (0.0005, 0.02))},
+      defaults={"growth": "[]", "air_temperature": 283.15, "humidity": 0.6, "surface_temperature": 0.0,
+                "corrosivity": "C3", "cell": 0.002},
+      time_dependent=True)  # fmt: skip
+def _grow(ctx, inputs, p):
+    """Growth (FS6): rust, ice, frost, moss and crystals grow out of the part over the shot, each a layer of its
+    own material (only steel and iron rust; ice grows where it is below freezing and spray or rain hits; frost
+    on a part colder than the air's frost point; moss on damp wood and stone; salt and quartz crystals from seed
+    points, wired in or scattered). The layers live in thin band tiles over the exact shape, add their mass and
+    change what the part collides with. Each frame is worked out from the time alone, so jumping to a frame
+    gives what playing does."""
+    from ..fields import grow as G
+
+    f = _need(ctx, inputs)
+    g = inputs.get("seeds")
+    seeds = np.asarray(g.P, np.float64).reshape(-1, 3) if g is not None and g.count("point") else None
+    t = ctx.frame / ctx.fps
+    climate = G.Climate(float(p["air_temperature"]), float(p["humidity"]), float(p["surface_temperature"]),
+                        str(p["corrosivity"]))
+    key = (f.key(), p["growth"], repr(climate), round(t, 6), float(p["cell"]),
+           None if seeds is None else seeds.tobytes(), ctx.node_id)
+    hit = _GROW_MEMO.get(key)
+    if hit is None:
+        try:
+            hit = G.grow(f, G.parse_growth(p["growth"], seeds), climate, t, float(p["cell"]), ctx.node_id).field
+        except (FieldError, TypeError, ValueError) as e:
+            raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        if len(_GROW_MEMO) >= 8:
+            _GROW_MEMO.pop(next(iter(_GROW_MEMO)))
+        _GROW_MEMO[key] = hit
+    return {"field": hit}
+
+
 _HARD_MEMO: dict = {}
 
 

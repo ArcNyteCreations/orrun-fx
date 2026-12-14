@@ -383,7 +383,7 @@ step(frames=24)
 get_scene_stats()
 ```
 
-Then `export_gas_vdb(path=".../smoke_0024.vdb")` writes the frame as OpenVDB (density, temperature, fuel, flame, velocity) for Blender or any renderer. A source can ride on a moving box (`attach_to`, or `create_pyro(..., attach_to="wreck")`) to trail smoke; `set_coupling(source="gas", target="cloth", mode="field")` lets cloth blow in the gas and the domain's `wind`. Voxel size sets detail and cost: halve it and the work grows about eight times.
+Then `export_gas_vdb(path=".../smoke_0024.vdb")` writes the frame as OpenVDB (density, temperature, fuel, flame, velocity) for Blender or any renderer. For a frame sequence, `bake(end=N)` writes each frame's gas VDB beside the cache, then `export_baked_gas(folder=..., start=1, end=N)` copies them with `pyro.json` (nothing steps in this process; `export_gas_sequence` steps the open scene instead). A source can ride on a moving box (`attach_to`, or `create_pyro(..., attach_to="wreck")`) to trail smoke; `set_coupling(source="gas", target="cloth", mode="field")` lets cloth blow in the gas and the domain's `wind`. Voxel size sets detail and cost: halve it and the work grows about eight times.
 
 ### Real materials on parts, then simulate them
 

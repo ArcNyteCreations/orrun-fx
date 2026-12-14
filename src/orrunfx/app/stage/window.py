@@ -70,11 +70,11 @@ MARGIN = 8  # px between a frame part and the window edge (4 px grid)
 
 
 def _divider() -> QWidget:
-    """A 1 px steel tick between groups in a bar (file and edit | scene | history | search | drawers)."""
+    """A 1 px glass tick between groups in a bar (file and edit | scene | history | search | drawers)."""
     d = QWidget()
     d.setObjectName("stageDivider")
     d.setFixedSize(1, TOKENS["size.row"] - 8)
-    d.setStyleSheet(f"background: {TOKENS['border.glass']};")
+    d.setStyleSheet(f"background: {TOKENS['rim.outer.shade']};")
     return d
 
 
@@ -108,6 +108,7 @@ class Drawer(GlassFrame):
         self.close_btn = StageButton("×", f"Close {name}")
         self.close_btn.clicked.connect(lambda _=False: on_close())  # clicked sends a bool: never pass it on
         head.addWidget(self.close_btn)
+        self.head = head
         lay.addLayout(head)
         self.body_lay = QVBoxLayout()
         self.body_lay.setContentsMargins(0, 0, 0, 0)
@@ -123,7 +124,57 @@ class Drawer(GlassFrame):
         )  # fast, then settles; no bounce
         self._anim.finished.connect(self._settled)
         self._closing = False
+        # side drawers resize from their inner edge (judges 12-13: the Pattern window could not be resized);
+        # the edge is the drawer's own margin, so no extra child widget sits over the glass
+        self.on_resize: Callable[[int | None], None] | None = None  # set by StageChrome for side drawers
+        self.resizable = side in ("left", "right")
+        self._drag: tuple[float, int] | None = None
+        if self.resizable:
+            self.setMouseTracking(True)
         self.hide()
+
+    GRIP = 8  # px of the inner edge that resize the drawer
+
+    def on_grip(self, x: float) -> bool:
+        if not self.resizable:
+            return False
+        return x >= self.width() - self.GRIP if self.side == "left" else x <= self.GRIP
+
+    def mouseMoveEvent(self, e):
+        x = e.position().x()
+        if self._drag is not None and self.on_resize is not None:
+            dx = e.globalPosition().x() - self._drag[0]
+            self.on_resize(self._drag[1] + int(dx if self.side == "left" else -dx))
+            return
+        if self.on_grip(x):
+            self.setCursor(Qt.SizeHorCursor)
+            self.setToolTip(f"Drag to resize {self.name}; double-click for its usual width")
+        else:
+            self.unsetCursor()
+            self.setToolTip("")
+        super().mouseMoveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.on_grip(e.position().x()):
+            self._drag = (e.globalPosition().x(), self.width())
+            return
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._drag is not None:
+            self._drag = None
+            return
+        super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        if self.on_grip(e.position().x()) and self.on_resize is not None:
+            self.on_resize(None)
+            return
+        super().mouseDoubleClickEvent(e)
+
+    def add_header_button(self, b: QWidget) -> None:
+        """A tool button in the title row, left of the close button (the Graph's Frame all)."""
+        self.head.insertWidget(self.head.indexOf(self.close_btn), b)
 
     def set_body(self, w: QWidget | None) -> QWidget | None:
         """Put a panel in the drawer (None takes it out); returns the panel it held before."""
@@ -227,7 +278,7 @@ class StageChrome(QObject):
         rl.setSpacing(TOKENS["space.1"])
         self.verb_buttons: dict[str, StageButton] = {}
         for v in VERBS:  # verb keys (1-0) arrive with the keymap layers (S4); no digit until the key works
-            b = StageButton(v.name, v.tip, checkable=v.workspace is not None)
+            b = StageButton(v.name, v.tip, checkable=v.workspace is not None, kind="slab")
             b.setProperty("lead", True)
             b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # every verb fills the rail: no clipped words
             if v.workspace is None:  # still being built: stays clickable and says so (never a dead control)
@@ -240,7 +291,7 @@ class StageChrome(QObject):
         # today; unfolded they come back in their fixed places (the order never changes)
         soon = [v.name for v in VERBS if v.workspace is None]
         self.more_btn = StageButton(f"{len(soon)} more", "Still being built: " + ", ".join(soon)
-                                    + ". Click to show them on the rail", checkable=True)
+                                    + ". Click to show them on the rail", checkable=True, kind="slab")
         self.more_btn.setObjectName("stageMore")
         self.more_btn.hint = "soon"
         self.more_btn.setProperty("lead", True)
@@ -262,12 +313,12 @@ class StageChrome(QObject):
         pl = QHBoxLayout(self.pill)
         pl.setContentsMargins(TOKENS["space.2"], 0, TOKENS["space.2"], 0)
         pl.setSpacing(TOKENS["space.2"])
-        self.menu_btn = StageButton("☰", "Menus")
+        self.menu_btn = StageButton("☰", "Menus", kind="slab")
         if menu is not None:
             self.menu_btn.setMenu(menu)
             self.menu_btn.setPopupMode(StageButton.InstantPopup)
         pl.addWidget(self.menu_btn)
-        self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)")
+        self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)", kind="slab")
         self.add_btn.setPopupMode(StageButton.InstantPopup)
         self.add_btn.setProperty("primary", True)  # the bar's one filled action
         pl.addWidget(self.add_btn)
@@ -285,19 +336,19 @@ class StageChrome(QObject):
         self.cache_label.setFont(ui_font("size.xs", mono=True))
         pl.addWidget(self.cache_label)
         pl.addWidget(_divider())
-        self.undo_btn = StageButton("Undo", "Undo  (Ctrl+Z)")
-        self.redo_btn = StageButton("Redo", "Redo  (Ctrl+Shift+Z)")
+        self.undo_btn = StageButton("Undo", "Undo  (Ctrl+Z)", kind="slab")
+        self.redo_btn = StageButton("Redo", "Redo  (Ctrl+Shift+Z)", kind="slab")
         pl.addWidget(self.undo_btn)
         pl.addWidget(self.redo_btn)
         pl.addWidget(_divider())
-        self.search_btn = StageButton("Search", "Search objects and commands  (Ctrl+K)")
+        self.search_btn = StageButton("Search", "Search objects and commands  (Ctrl+K)", kind="slab")
         self.search_btn.hint = "Ctrl K"
         self.search_btn.clicked.connect(on_search)
         pl.addWidget(self.search_btn)
         pl.addWidget(_divider())
         self.drawer_buttons: dict[str, StageButton] = {}
         for name, (_side, tip) in DRAWERS.items():
-            b = StageButton(name, tip, checkable=True)
+            b = StageButton(name, tip, checkable=True, kind="slab")
             b.clicked.connect(lambda _=False, n=name: self.on_drawer(n))
             pl.addWidget(b)
             self.drawer_buttons[name] = b
@@ -347,6 +398,10 @@ class StageChrome(QObject):
             name: Drawer(name, side, host, lambda n=name: self.on_drawer(n))
             for name, (side, _tip) in DRAWERS.items()
         }
+        self.widths: dict[str, int] = {}  # side drawers the user resized (their grip): name -> width
+        for name, d in self.drawers.items():
+            if d.resizable:
+                d.on_resize = lambda w, n=name: self.resize_drawer(n, w)
         self.drawers["Graph"].adapt = False  # nodes carry their own solid bodies: the shot shows through fully
         self.animate = True  # drawers slide on open and close (off: Reduce motion, tests that need geometry now)
         self.parts = (self.rail, self.pill, self.chip, self.status)
@@ -496,13 +551,37 @@ class StageChrome(QObject):
         rail_right = self.rail.geometry().right() + 1 + MARGIN
         for n in open_:
             side = DRAWERS[n][0]
-            if side == "left":
-                w = max(400, min(640, int(W * 0.34))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
-                out[n] = QRect(rail_right, top, w, max(row * 4, floor - top))
-            elif side == "right":
-                w = max(280, min(360, int(W * 0.27)))
-                out[n] = QRect(W - MARGIN - w, top, w, max(row * 4, floor - top))
+            if side in ("left", "right"):
+                w = self.drawer_width(n, open_)
+                x = rail_right if side == "left" else W - MARGIN - w
+                out[n] = QRect(x, top, w, max(row * 4, floor - top))
         return out
+
+    def _usual_width(self, n: str) -> int:
+        W = self.host.width()
+        if DRAWERS[n][0] == "right":
+            return max(280, min(360, int(W * 0.27)))
+        return max(400, min(640, int(W * 0.34))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
+
+    def drawer_width(self, n: str, open_=None) -> int:
+        """A side drawer's width: the user's (its grip) or the usual one, always leaving the other side's
+        drawer and a strip of the shot in view."""
+        open_ = getattr(self, "open", []) if open_ is None else open_
+        W = self.host.width()
+        rail_right = self.rail.geometry().right() + 1 + MARGIN
+        other = [o for o in open_ if o != n and DRAWERS[o][0] in ("left", "right") and DRAWERS[o][0] != DRAWERS[n][0]]
+        room = W - rail_right - MARGIN - sum(self.widths.get(o, self._usual_width(o)) + MARGIN for o in other) - 160
+        w = self.widths.get(n, self._usual_width(n))
+        return max(200, min(w, room))
+
+    def resize_drawer(self, n: str, width: int | None) -> None:
+        """The grip moved (None: back to the usual width)."""
+        if width is None:
+            self.widths.pop(n, None)
+        else:
+            self.widths[n] = int(width)
+            self.widths[n] = self.drawer_width(n)  # store what fits, so a later drag starts from what is seen
+        self.place()
 
     def place(self, opening: bool = False) -> None:
         W, H = self.host.width(), self.host.height()

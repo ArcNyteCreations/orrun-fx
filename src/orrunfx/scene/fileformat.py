@@ -17,11 +17,18 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 4
+FORMAT_VERSION = 6
 
 
 class FormatError(ValueError):
     pass
+
+
+def _list(d: dict, key: str) -> list:
+    """``d[key]`` when it is a list, else nothing: a hand-edited file may hold anything there, and the scene
+    check after loading refuses it with a clear message, so a migration step must not trip over it first."""
+    v = d.get(key)
+    return v if isinstance(v, list) else []
 
 
 def _v0_to_v1(d: dict) -> dict:
@@ -49,7 +56,7 @@ def _v2_to_v3(d: dict) -> dict:
     """Version 3 blends character in-betweens in the joints' degrees of freedom, kept inside the body's
     limits (``blend: "limits"``). Older characters keep blending each Euler angle on its own, so they play
     exactly as they were saved."""
-    for c in d.get("characters") or []:
+    for c in _list(d, "characters"):
         if isinstance(c, dict):
             c.setdefault("blend", "euler")
     return d
@@ -59,11 +66,26 @@ def _v3_to_v4(d: dict) -> dict:
     """Version 4 lets each joint go between its own keys (``blend: "channels"``, so a limb can be retimed on its
     own) and adds hand-keyed muscle channels (``muscles``) and where activation comes from (``activation``).
     Older characters keep their blend, no muscle keys and no effort from motion, so they play as they were saved."""
-    for c in d.get("characters") or []:
+    for c in _list(d, "characters"):
         if isinstance(c, dict):
             c.setdefault("blend", "limits")
             c.setdefault("muscles", {})
             c.setdefault("activation", "keys")
+    return d
+
+
+def _v4_to_v5(d: dict) -> dict:
+    """Version 5 lets a character's keys move the whole body (``root`` per key: an imported walk travels and
+    turns). Older keys have none, so the body stays where ``position`` puts it, as it was saved."""
+    return d
+
+
+def _v5_to_v6(d: dict) -> dict:
+    """Version 6 carries smoke, heat and fuel so they keep their mass (``gas_domains[].advection``
+    ``"conservative"``). Older gas domains keep the MacCormack backtrace, so they bake as they were saved."""
+    for g in d.get("gas_domains") or []:
+        if isinstance(g, dict):
+            g.setdefault("advection", "maccormack")
     return d
 
 
@@ -72,6 +94,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     1: ("sleeping parts off for older shots", _v1_to_v2),
     2: ("character in-betweens keep Euler blending for older shots", _v2_to_v3),
     3: ("characters keep whole-pose keys for older shots", _v3_to_v4),
+    4: ("character keys without a root track", _v4_to_v5),
+    5: ("gas domains keep MacCormack advection for older shots", _v5_to_v6),
 }
 
 

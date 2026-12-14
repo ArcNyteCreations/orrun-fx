@@ -2,7 +2,6 @@
 """One-click wedging: several values of one field, cooked and captured, then the original value comes back."""
 
 import os
-import time
 
 import pytest
 
@@ -11,6 +10,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import wedge as WG  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 
@@ -21,11 +21,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 def test_values_between():

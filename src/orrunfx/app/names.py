@@ -47,6 +47,22 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
     "delete_pose_tip": "Remove the chosen pose from the library",
     "pose_name": "Pose name",
     "no_poses": "No saved poses yet",
+    "motion": "Motion capture",
+    "motion_pick": "Import motion…",
+    "motion_pick_tip": "Read a BVH motion capture file and show how its limbs map onto this body (any body plan: "
+                       "a human walk can drive four or six legs)",
+    "motion_none": "No motion read yet",
+    "motion_follows": "follows",
+    "motion_nothing": "Nothing",
+    "motion_phase_tip": "How far behind its source limb this one steps, as a share of a step cycle (a dog's front "
+                        "legs: 25%)",
+    "motion_auto": "Auto",
+    "motion_auto_tip": "Put the mapping back to the automatic one (legs to legs, arms to arms, by side)",
+    "motion_every": "Key every",
+    "motion_every_tip": "One key every this many frames (1: every frame, the closest to the capture)",
+    "motion_import": "Import",
+    "motion_import_tip": "Key the motion onto this body from the playhead: feet stay planted and every pose stays "
+                         "inside the body's limits (one undo step; keys already there are replaced)",
 }
 
 GROOM = {  # the Groom verb: the shelf's Groom tab (brushes), the Groom tool's notices
@@ -82,6 +98,10 @@ EXPORT = {  # File > Export (app/export.py)
     "gas": "Smoke and Fire (VDB)…",
     "gas_tip": "The smoke and fire at the last cooked frame as one OpenVDB file (density, temperature, flame, "
                "velocity) for Blender, Houdini or any renderer",
+    "gas_seq": "Smoke and Fire Sequence (VDB)…",
+    "gas_seq_tip": "The baked smoke and fire over the play range, one OpenVDB file per frame plus pyro.json, in a "
+                   "folder for Blender (orrunfx-blender), Houdini or any renderer. Written by the bake, so the "
+                   "scene here is not stepped",
     "hair": "Hair (USD)…",
     "hair_tip": "The selected hair node's fibres as USD curves for Cycles; a simulated groom writes the play range",
     "hair_splats": "Hair as Splats…",

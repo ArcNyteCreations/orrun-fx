@@ -153,6 +153,8 @@ KEYMAP: tuple[Key, ...] = (
     K("node_editor", "Shift+A", "Add Node…", "=", "Tab", shadow=True),
     K("node_editor", "F", "Frame All", "Home", "H", shadow=True),
     K("node_editor", "Home", "Frame All", "=", "H", shadow=True),
+    K("node_editor", "H", "Frame All", "Home", "=", shadow=True),
+    K("node_editor", "A", "Frame All", "Home", "H"),
     K("node_editor", "Q", "Bypass Flag", "M (mute)", "Q (bypass)", shadow=True),
     K("node_editor", "W", "Template Flag", "", "W (template)", shadow=True),
     K("node_editor", "R", "Display Flag", "", "R (display)", shadow=True),

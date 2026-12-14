@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import warp as wp
 
+from ..core.limits import index32
 from ..coupling.interfaces import BoxColliders, ForceBatch, MeshColliders
 from ..scene.scene import Character, Scene
 
@@ -33,6 +34,44 @@ FPS_TOLERANCE = 1e-6
 
 def _smooth(t: float) -> float:
     return t * t * (3.0 - 2.0 * t)
+
+
+def root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
+    """Where the keys put the whole skeleton at time ``t``: ``(x, y, z, yaw degrees)`` on top of the character's
+    position, in a straight line between the keys that have a root (held before the first and after the last);
+    None when no key has one (format 5 on; an imported walk)."""
+    pts = [(k.time, k.root) for k in c.keys if getattr(k, "root", None) is not None]
+    if not pts:
+        return None
+    if t <= pts[0][0]:
+        return tuple(pts[0][1])
+    if t >= pts[-1][0]:
+        return tuple(pts[-1][1])
+    i = next(i for i in range(1, len(pts)) if pts[i][0] >= t)
+    (ta, a), (tb, b) = pts[i - 1], pts[i]
+    w = (t - ta) / (tb - ta) if tb > ta else 1.0
+    return tuple(float(x) for x in (1.0 - w) * np.asarray(a, float) + w * np.asarray(b, float))
+
+
+def root_matrix(root) -> np.ndarray:
+    """(4, 4) world matrix of a root ``(x, y, z, yaw degrees)``: turn about Z, then move (identity for None)."""
+    m = np.eye(4)
+    if root is None:
+        return m
+    a = math.radians(float(root[3]))
+    m[:2, :2] = [[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]
+    m[:3, 3] = root[:3]
+    return m
+
+
+def place_points(points: np.ndarray, position, root) -> np.ndarray:
+    """Points posed at the character's ``position`` (no root) moved rigidly by ``root``: the Pose tool's live
+    flesh and the playblast take the body there without simulating the travel."""
+    if root is None:
+        return points
+    m = root_matrix(root)
+    p = np.asarray(position, float)
+    return ((np.asarray(points, float) - p) @ m[:3, :3].T + m[:3, 3] + p).astype(np.asarray(points).dtype)
 
 
 def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
@@ -470,7 +509,8 @@ class CharacterSolver:
         self._skin_prev = pts
         self.mesh = wp.Mesh(
             points=wp.array(pts, dtype=wp.vec3, device=self.device),
-            indices=wp.array(np.concatenate(tris).astype(np.int32).ravel(), dtype=int, device=self.device),
+            indices=wp.array(index32(np.concatenate(tris), "character triangles", ravel=True), dtype=int,
+                             device=self.device),
             velocities=wp.zeros(len(pts), dtype=wp.vec3, device=self.device),
         )
 
@@ -502,7 +542,7 @@ class CharacterSolver:
             return None
         out = self._out.get(source)
         if out is None or out.force.shape[0] != cols.count:
-            z = lambda: wp.zeros(cols.count, dtype=wp.vec3, device=self.device)  # noqa: E731
+            z = lambda: wp.zeros(cols.count, dtype=wp.vec3, device=self.device)
             out = self._out[source] = ForceBatch(z(), z())
             self._samples = wp.array(BOX_SAMPLES, dtype=wp.vec3, device=self.device)
         out.force.zero_()
@@ -522,7 +562,9 @@ class CharacterSolver:
     def _pose(self, run: _Run, t: float) -> None:
         from splatchar.flesh.pose import world_from_spec
 
-        run.world = world_from_spec(run.ch, pose_at(run.obj, t))
+        world = world_from_spec(run.ch, pose_at(run.obj, t))
+        root = root_at(run.obj, t)
+        run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
 
     def advance_to(self, t: float) -> None:

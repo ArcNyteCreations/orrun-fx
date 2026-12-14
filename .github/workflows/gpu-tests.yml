@@ -50,6 +50,7 @@ on:
 permissions:
   contents: read
   actions: read  # to see which jobs are already queued for the local 4090
+  issues: read  # open `flaky` issues = quarantined tests (orrunfx.cloud.ci_doctor)
 
 concurrency:
   # PR runs replace older runs of the same PR. On main a running check always finishes and the newest merge
@@ -73,9 +74,21 @@ jobs:
       target: ${{ steps.pick.outputs.target }}
       label: ${{ steps.pick.outputs.label }}
       pod_id: ${{ steps.pod.outputs.pod_id }}
+      quarantine: ${{ steps.quarantine.outputs.ids }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - id: quarantine
+        # the same lookup as tests.yml: a test with an open `flaky` issue is skipped on pushes and PRs and still
+        # runs nightly. The GPU job reruns failed tests and its flaky warnings open those issues, so it has to
+        # honour them too (issues 239 and 251 kept main red on the PC without it).
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api "repos/${{ github.repository }}/issues?state=open&labels=flaky&per_page=100" \
+            --jq '.[] | select(.pull_request | not) | .title | select(startswith("Flaky test: ")) | ltrimstr("Flaky test: ")' || true)
+          { echo "ids<<QUARANTINE_EOF"; echo "$ids"; echo "QUARANTINE_EOF"; } >> "$GITHUB_OUTPUT"
+          [ -z "$ids" ] || { echo "Quarantined on this run (run nightly):"; echo "$ids"; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
       - id: pick
@@ -154,12 +167,14 @@ jobs:
         shell: bash
     env:
       QT_QPA_PLATFORM: offscreen
+      # empty on nightly runs, which still run quarantined tests (the main pytest call has no --nightly)
+      ORRUNFX_QUARANTINE: ${{ github.event_name != 'schedule' && inputs.nightly != true && needs.start.outputs.quarantine || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: nvidia-smi
       # Obelisk's own Python is 3.14, where some dependencies (OpenTimelineIO) have no wheels yet and their
       # source builds break on Windows' 260-character path limit; the PC uses uv's Python 3.13 instead
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         if: runner.os == 'Windows'
       - name: Install
         run: |
@@ -256,7 +271,7 @@ jobs:
           "$VPY" tests/agent/vision_eval.py --turns 15 --out vision-report
       - name: Reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: gpu-test-reports
           if-no-files-found: ignore
@@ -271,8 +286,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10  # one API call
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"
       - env:

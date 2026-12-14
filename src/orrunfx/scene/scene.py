@@ -22,7 +22,7 @@ import json
 import os
 import tempfile
 import time
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -500,10 +500,15 @@ class Snap:
 @dataclass
 class PoseKey:
     """A character pose at ``time`` [s]: ``{joint: [x, y, z] degrees}``, joint-local XYZ Euler on top of
-    the rest (A) pose. Joints left out stay at rest. Between keys the angles blend smoothly."""
+    the rest (A) pose. Joints left out stay at rest. Between keys the angles blend smoothly.
+
+    ``root`` (scene format 5 on; None: the key does not move the body) is where the whole skeleton is at that
+    time, ``[x, y, z, yaw]``: metres and a turn about Z in degrees, on top of the character's ``position`` (an
+    imported walk travels and turns). Between keys that have one it goes in a straight line."""
 
     time: float
     pose: dict[str, tuple[float, float, float]] = field(default_factory=dict)
+    root: tuple[float, float, float, float] | None = None
 
 
 @dataclass
@@ -620,6 +625,9 @@ class GasDomain:
     turbulence: float = 0.0
     turbulence_size: float = 0.25
     drag: float = 1.0  # how hard the gas pushes bodies coupled two-way to it (1 = real air drag)
+    # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
+    # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
+    advection: str = "conservative"
     solver: str = "gas"
 
 
@@ -1008,6 +1016,11 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         if not isinstance(k, PoseKey):
             k = dict(k)
             k["pose"] = {j: tuple(v) for j, v in dict(k.get("pose", {})).items()}
+            if k.get("root") is not None:
+                root = tuple(float(x) for x in k["root"])
+                if len(root) != 4:
+                    raise ValueError(f"a key's root is [x, y, z, yaw degrees], got {k['root']!r}")
+                k["root"] = root
             k = PoseKey(**k)
         keys.append(k)
     d["keys"] = keys

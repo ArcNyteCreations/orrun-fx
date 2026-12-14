@@ -68,6 +68,28 @@ polygons, live sims, a rigged character interacting) without ever losing hours o
    [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md) into the project instructions.
 3. Set up your cloud environment as in [SETUP.md](SETUP.md) (setup script with the log-trimming hook; network
    allowlist).
-4. Pick tracks from [TRACKS.md](TRACKS.md). Start each phase in a fresh thread, give it the track's section and
+4. **First, one deep review round** (once, not routine; the output is a ranked bug and findings list, not
+   scores). It becomes your starting backlog and the baseline Tora compares against on Thursday.
+   - **App and design:** the usual deep judges from [judges-harness/](judges-harness/) (RUN.md): function judges
+     read `dump_ui` text, look judges get a few screenshots at checkpoints only.
+   - **Four temporary code judges, text only, this round only:**
+     - *Architecture:* module map and layering (one writer per area, UI-thread style contract), duplicate engines
+       or parallel copies of one feature, dead code, hot Python paths the compiled core should own, test gaps.
+     - *Principles:* the code against the repo's own rules: no in-place change to a shipped node or the scene
+       format (versions and migrations instead), every outside tool in `components.toml`, AI always optional,
+       crash safety (autosave, checkpoints, crash isolation), readiness for huge scenes (out-of-core, no RAM-only
+       paths), and energy or mass checks in solvers.
+     - *Security (deep):* CI workflows and secrets (who can run what on the self-hosted PC runners and RunPod,
+       `pull_request_target` and fork PRs, token scopes), the live link (token file, localhost port, what an agent
+       call can reach), MCP tools that touch files or run code, loading scene and cache files from strangers
+       (unsafe deserialisation, path traversal), downloads in `components.toml` (pinned versions and hashes),
+       dependency supply chain, and `unsafe` Rust. Each finding gets a severity and a proof of concept where safe.
+     - *Researcher (current practice):* compares the repo with code practices from 2025-2026 sources only (older
+       work as background, said so): Rust/Python boundary, typing, property-based tests and fuzzing of file
+       loaders, GPU kernel testing, reproducible builds and SBOMs, agent-friendly repo layout. Each suggestion
+       cites its source and says what it would change here.
+   - Each finding gives `file:line`, what is wrong, why it matters and a suggested fix. Verify a finding before
+     acting on it.
+5. Pick tracks from [TRACKS.md](TRACKS.md). Start each phase in a fresh thread, give it the track's section and
    its note from `notes/`, and keep at most about 6 threads running at once.
-5. Before handing back: append to `docs/handoff/CHANGES.md` (one line per merged PR, and any new decision).
+6. Before handing back: append to `docs/handoff/CHANGES.md` (one line per merged PR, and any new decision).

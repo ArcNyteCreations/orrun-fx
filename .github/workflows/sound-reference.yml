@@ -49,7 +49,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Install
         run: |
           PY=$(command -v python || command -v python3)
@@ -65,8 +65,10 @@ jobs:
         env:
           PYTHONPATH: src
           DATASETS: ${{ inputs.datasets || 'C:\Datasets' }}
+          PER_MATERIAL: ${{ inputs.per_material || '2' }}  # inputs as env, never pasted into the script (SEC-19)
+          MAX_GB: ${{ inputs.max_gb || '60' }}
         run: |
-          "$VPY" -m orrunfx.audio.modal.realimpact run --keep "$DATASETS/RealImpact" --per-material ${{ inputs.per_material || '2' }} --max-gb ${{ inputs.max_gb || '60' }} --out rows_realimpact.json --notices | tee fit.txt
+          "$VPY" -m orrunfx.audio.modal.realimpact run --keep "$DATASETS/RealImpact" --per-material "$PER_MATERIAL" --max-gb "$MAX_GB" --out rows_realimpact.json --notices | tee fit.txt
           echo "ROWS rows_realimpact.json $(tr -d '\n' < rows_realimpact.json)"  # measured numbers only, no audio
 
   batches:
@@ -95,7 +97,7 @@ jobs:
       matrix:
         batch: ${{ fromJSON(needs.batches.outputs.list) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       # The extractor needs only NumPy and SciPy (no GPU, Qt or OpenTimelineIO), in a throwaway venv.
       - name: Install
         run: |
@@ -110,7 +112,7 @@ jobs:
           PYTHONPATH: src
           DATASETS: ${{ inputs.datasets || 'C:\Datasets' }}
         run: '"$VPY" -m orrunfx.audio.modal.objectfolder extract --batch ${{ matrix.batch }} --keep "$DATASETS/ObjectFolderReal" --per-object 0 --out rows_${{ matrix.batch }}.json'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: rows-${{ matrix.batch }}
           path: rows_${{ matrix.batch }}.json
@@ -125,7 +127,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Install
         run: |
           PY=$(command -v python || command -v python3)
@@ -133,7 +135,7 @@ jobs:
           if [ -x "$RUNNER_TEMP/sref/Scripts/python.exe" ]; then VPY="$RUNNER_TEMP/sref/Scripts/python.exe"; else VPY="$RUNNER_TEMP/sref/bin/python"; fi
           "$VPY" -m pip install -q numpy scipy
           echo "VPY=$VPY" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           pattern: rows-*
           merge-multiple: true
@@ -143,7 +145,7 @@ jobs:
         run: |
           "$VPY" -m orrunfx.audio.modal.objectfolder fit rows_*.json --notices | tee fit.txt
           for f in rows_*.json; do echo "ROWS $f $(tr -d '\n' < "$f")"; done  # measured numbers only, no audio
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: damping-fit
           path: fit.txt

@@ -9,7 +9,7 @@ publish = false
 
 [lib]
 name = "orrunfx_core"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]  # rlib: the fuzz targets in fuzz/ link it
 
 [dependencies]
 # abi3-py311: one wheel per OS for every Python from 3.11 on
@@ -24,3 +24,6 @@ serde_json = { version = "1.0", features = ["float_roundtrip"] }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# an integer overflow from a crafted file panics (an error in Python) instead of wrapping into a bad
+# allocation or slice (Rust judging round, 2026-12-13); the cost is negligible for these kernels
+overflow-checks = true

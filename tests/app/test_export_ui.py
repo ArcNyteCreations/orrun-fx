@@ -3,7 +3,6 @@
 greyed out (bake first, no smoke, select a hair node), and the hint line names the file written."""
 
 import os
-import time
 
 import pytest
 
@@ -11,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import export as EX
 from orrunfx.app.main_window import MainWindow
 from orrunfx.core.commands import Engine
@@ -22,11 +22,7 @@ def app():
 
 
 def wait(app, cond, timeout=300):
-    end = time.time() + timeout
-    while not cond():
-        assert time.time() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.02)
+    wait_until(cond, timeout, pump=app.processEvents, step=0.02)
 
 
 def test_export_is_in_the_file_menu_and_says_why_items_are_grey(app):
@@ -78,6 +74,31 @@ def test_export_smoke_as_vdb(app, tmp_path):
     wait(app, lambda: not w.busy)
     assert out.exists() and out.stat().st_size > 0
     assert "Exported smoke and fire at frame" in w.notice_label.text(), w.notice_label.text()
+    w.close()
+
+
+def test_export_smoke_sequence_from_the_bake_without_stepping_here(app, tmp_path, monkeypatch):
+    e = Engine()
+    w = MainWindow(engine=e, end_frame=3)
+    w.add_pyro("campfire")
+    wait(app, lambda: not w.busy)
+    assert EX.why_not(w, "gas_seq") == "bake first"
+    monkeypatch.setattr(e, "autosave_path", tmp_path / "auto.json", raising=False)
+    w.bake(end=3)
+    wait(app, lambda: w._baking is None and not w.busy)
+    assert w._baked_gas == 3 and EX.why_not(w, "gas_seq") == ""
+    frame = e.sim.frame if e.sim else None
+    out = tmp_path / "seq"
+    monkeypatch.setattr(EX.QFileDialog, "getExistingDirectory", lambda *a, **k: str(out))
+    EX.refresh(w)
+    assert "Smoke and Fire Sequence" in w.notice_label.text()  # the bake notice points at it
+    w.export_actions["gas_seq"].trigger()
+    wait(app, lambda: not w.busy)
+    assert out.exists(), w.notice_label.text()
+    assert sorted(p.name for p in out.iterdir()) == ["gas_0001.vdb", "gas_0002.vdb", "gas_0003.vdb", "pyro.json"]
+    assert (e.sim.frame if e.sim else None) == frame  # the app's own sim did not step to export
+    assert w.notice_label.text().startswith("Exported smoke and fire frames 1-3 (3 files) to seq"), \
+        w.notice_label.text()
     w.close()
 
 

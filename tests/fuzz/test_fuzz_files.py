@@ -100,6 +100,16 @@ def test_hand_edited_json(data):
     b'{"coupling": [{"source": "rigid", "target": "rigid", "mode": "lagged"}]}',
     b'{"markers": [{"frame": -1, "name": "", "note": ""}]}',
     b'{"node_layout": {"output": [1e999, 0]}}',
+    # hand-edited fluid emit rows (issues 301, 310): text, null, short rows, NaN, a dict
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": "abc"}]}',
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": null}]}',
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": [[0, 0, 0]]}]}',
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": [[0,0,0,0,NaN]]}]}',
+    b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": {"t": 0}}]}',
+    # an old file (no format) whose characters are not a list: the migration steps must not trip on it
+    b'{"characters": 1}', b'{"characters": "abc"}', b'{"characters": {"a": 1}}',
+    # settings.sleep is true or false (issue 266)
+    b'{"settings": {"sleep": Infinity}}', b'{"settings": {"sleep": "yes"}}', b'{"settings": {"sleep": 1}}',
 ])  # fmt: skip
 def test_hostile_files(raw):
     _load_bytes(raw)
@@ -169,3 +179,12 @@ def test_atomic_save_keeps_old_file_on_failure(tmp_path, monkeypatch):
         fluid_tank_gate().save(p)
     assert p.read_bytes() == good
     assert [x.name for x in tmp_path.iterdir()] == ["s.json"], "temporary file left behind"
+
+
+@pytest.mark.parametrize("bad", ["abc", None, 5, [[0, 0, 0]], [[0, 0, 0, 0, "x"]], [[0, 0, 0, 0, -1.0]]])
+def test_hand_edited_fluid_emit_is_refused_clearly(bad):
+    """Found by test_hand_edited_json on Windows (issue 301): a broken ``emit`` crashed validation."""
+    d = json.loads(GOOD)
+    fluid = d["fluids"][0]
+    fluid["emit"] = bad
+    _load_bytes(json.dumps(d).encode())  # a CommandError (scene unchanged), never an InternalError

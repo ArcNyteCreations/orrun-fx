@@ -27,6 +27,8 @@ Every `.orrun` file starts with its format:
 | 2 | `settings.sleep` (still parts sleep, [SPARSE_SOLVERS.md](SPARSE_SOLVERS.md)); older files load with it off |
 | 3 | `characters[].blend`: in-betweens blend the joints' degrees of freedom and stay inside the body's limits (`"limits"`); older files load with `"euler"` (each Euler angle on its own, as they played) |
 | 4 | `characters[].blend` may be `"channels"`: each joint goes between the keys that name it (a limb retimed on its own; a character turns into it on its first limb edit, every key naming every joint); `characters[].muscles` (hand-keyed muscle activations, `[[time s, 0..1, interpolation]]` per muscle) and `characters[].activation` (`"keys"` or `"motion"`: effort worked out from the motion). Older files keep their blend, no muscle keys and `"keys"`, so they play as they were saved |
+| 5 | `characters[].keys[].root` may be `[x, y, z, yaw degrees]`: where the key puts the whole skeleton on top of `position` (an imported motion capture walks and turns; straight lines between keys that have one, held outside them). Older keys have none, so the body stays at `position` as it was saved |
+| 6 | `gas_domains[].advection`: `"conservative"` (smoke, heat and fuel keep their mass) or `"maccormack"`; older files load with `"maccormack"`, so their gas bakes as it was saved. Gas Domain and Pyro Preset nodes are version 2 (version 1 keeps MacCormack) |
 
 ## Node versions
 
@@ -43,3 +45,8 @@ version's code even after a newer one ships, so an old shot looks the same when 
 - A node whose version is newer than this build knows is refused with "update Orrun FX".
 - Small additions that keep behaviour (a new parameter whose default changes nothing) do not need a new
   version: list the parameter in `ADDED_PARAMS` in `core/nodegraph.py` so old files fill in the default.
+- `tests/core/test_node_contract.py` holds every shipped node type and version to its record in
+  `tests/data/node_contract.json` (parameters with defaults, sockets): a changed default, a removed parameter or
+  socket, or a new parameter missing from `ADDED_PARAMS` fails. After adding a type, a version or an
+  `ADDED_PARAMS` entry, record it with `ORRUNFX_UPDATE_NODE_CONTRACT=1 pytest tests/core/test_node_contract.py`
+  (it writes new entries only; a changed shipped entry still fails).

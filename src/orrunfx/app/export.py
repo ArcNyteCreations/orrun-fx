@@ -16,6 +16,7 @@ KINDS = {
     "cache": ("USD scene (*.usda)", "shot.usda", "export_cache"),
     "cache_hero": ("USD scene (*.usda)", "shot_closeup.usda", "export_cache"),
     "gas": ("OpenVDB volume (*.vdb)", "smoke.vdb", "export_gas_vdb"),
+    "gas_seq": ("", "smoke_frames", "export_baked_gas"),  # a folder: gas_####.vdb + pyro.json, from the bake
     "hair": ("USD scene (*.usda)", "hair.usda", "export_hair"),
     "hair_splats": ("USD splats (*.usda);;Numpy splats, one frame (*.npz)", "hair_splats.usda", "export_hair_splats"),
 }
@@ -51,6 +52,10 @@ def why_not(w, kind: str) -> str:
         return "" if recorded_frames(w) else N["need_bake"]
     if kind == "gas":
         return "" if w.engine.scene.gas_domains else N["need_gas"]
+    if kind == "gas_seq":
+        if not w.engine.scene.gas_domains:
+            return N["need_gas"]
+        return "" if getattr(w, "_baked_gas", 0) else N["need_bake"]
     if kind in ("hair", "hair_splats"):
         return "" if fibre_node(w) else N["need_hair"]
     return ""
@@ -90,12 +95,17 @@ def export(w, kind: str, path: str | None = None) -> bool:
     if not path:
         start = str(Path(w.scene_path).with_name(default)) if getattr(w, "scene_path", None) else \
             str(w._folder("paths.renders") / default)
-        path, chosen = QFileDialog.getSaveFileName(w, N[kind].rstrip("…"), start, filt)
-        path = with_suffix(path, chosen or filt)
+        if not filt:  # a sequence goes to a folder
+            path = QFileDialog.getExistingDirectory(w, N[kind].rstrip("…"), str(Path(start).parent))
+        else:
+            path, chosen = QFileDialog.getSaveFileName(w, N[kind].rstrip("…"), start, filt)
+            path = with_suffix(path, chosen or filt)
     if not path:
         return False
     args: dict = {"path": path}
-    if kind == "cache_hero":
+    if kind == "gas_seq":  # the play range of what was baked; the bake process wrote the files, nothing steps
+        args = {"folder": path, "start": int(w.slider.range_in), "end": int(w.slider.range_out)}
+    elif kind == "cache_hero":
         args["hero"] = True
     elif kind in ("hair", "hair_splats"):
         node = fibre_node(w)
@@ -125,8 +135,14 @@ def with_suffix(path: str, chosen_filter: str) -> str:
 
 def done_text(name: str, result) -> str | None:
     """The hint line after an export finished (None for any other command)."""
-    if name not in ("export_cache", "export_gas_vdb", "export_hair", "export_hair_splats") or not isinstance(result, dict):
+    if name not in ("export_cache", "export_gas_vdb", "export_baked_gas", "export_hair", "export_hair_splats") \
+            or not isinstance(result, dict):
         return None
+    if name == "export_baked_gas":
+        fr, b = result.get("frames") or [0], int(result.get("bytes", 0))
+        size = f", {b / 1e6:.1f} MB" if b >= 1e6 else f", {max(1, round(b / 1e3))} KB"
+        span = f"frames {fr[0]}-{fr[-1]}" if len(fr) > 1 else f"frame {fr[0]}"
+        return f"Exported smoke and fire {span} ({len(fr)} files) to {Path(str(result.get('folder', ''))).name}{size}"
     p = Path(str(result.get("path", "")))
     size = ""
     try:

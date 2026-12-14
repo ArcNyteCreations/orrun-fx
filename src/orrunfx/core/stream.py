@@ -907,7 +907,9 @@ SPLAT_KIND = "splats"
 SPLAT_FILES = {"center": "f32", "scale": "f32", "rot": "f32", "opacity": "f32", "Cd": "f16", "material": "i32",
                "shell": "u8"}
 HAIR_FOLDER = "hair"
-SPLAT_BYTES_PER_ROW = 900  # measured peak RAM of one splat bucket per splat (float64 covariances, majority)
+# measured peak RAM of one splat bucket per splat: numpy levels (float64 covariances, majority) / compiled levels
+SPLAT_BYTES_PER_ROW = 900
+SPLAT_BYTES_PER_ROW_NATIVE = 300
 
 
 class SplatStream:
@@ -1023,7 +1025,7 @@ def build_splats(points, scale, rot, color, opacity, material=None, shell=None, 
 
 
 def _fill_splats(w: _Writer, src: dict, points, ids, grp, chunk: int, progress, cancel, done) -> None:
-    from .lod import splat_levels, splat_radius
+    from .lod import native_splat_levels, splat_levels, splat_radius
 
     idx, starts, _ = grp
     nb = len(starts) - 1
@@ -1046,7 +1048,10 @@ def _fill_splats(w: _Writer, src: dict, points, ids, grp, chunk: int, progress, 
 
     todo = [j for j in range(nb) if starts[j + 1] > starts[j]]
     biggest = int(np.diff(starts).max()) if nb else 1
-    nw = _workers(biggest, SPLAT_BYTES_PER_ROW)
+    probe = {k: np.asarray(v[:1]) for k, v in src.items()}  # dtypes and widths only
+    probe["color"] = probe.pop("Cd")
+    fast = native_splat_levels(np.asarray(points[:1], np.float32), probe)
+    nw = _workers(biggest, SPLAT_BYTES_PER_ROW_NATIVE if fast else SPLAT_BYTES_PER_ROW)
     with ThreadPoolExecutor(max_workers=nw) as pool:
         futs = {}
         try:
