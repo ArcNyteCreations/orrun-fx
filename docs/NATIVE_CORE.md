@@ -80,8 +80,10 @@ Fuzz targets live in `fuzz/` and call pure-Rust entry points in `orrunfx_core::f
 arbitrary bytes to the frame cache scan (a crash-damaged or foreign `.orc`); its first run found that a
 payload length near 2^64 overflowed the record end (now saturating). New readers of untrusted bytes get a
 target there, with a seed in `fuzz/seeds/<target>/`. `cache_records` writes fuzzer-chosen records with valid
-checksums, so hostile headers get past the CRC, and checks the scan returns exactly the well-formed ones. A
-target for `CacheReader::read` (header `raw`/`shape`/`shuffle`) comes with backlog B10's allocation caps.
+checksums, so hostile headers get past the CRC, and checks the scan returns exactly the well-formed ones.
+`cache_read` goes through `CacheReader::read` as well: well-formed, checksummed array parts with fuzzer-chosen
+`raw`, `row0`, `shuffle`, codec and payload (plus raw bytes), and every array must decode to exactly the size its
+checked headers add up to or be refused (backlog B10's caps; 177K runs, no finding, on its first 2 minutes).
 
 ```
 rustup toolchain install nightly-2026-12-13 && cargo install cargo-fuzz --version 0.13.2 --locked
