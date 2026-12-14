@@ -61,3 +61,20 @@ def test_first_release_and_signed_stable(repo):
 def test_long_notes_fit_githubs_limit():
     text = notes.render("v0.2.0", "v0.1.0", [(i, "Area: " + "x" * 200) for i in range(2000)])
     assert len(text) <= notes.LIMIT + 200 and "Cut to fit" in text
+
+
+def test_known_limitations(tmp_path):
+    f = tmp_path / "known-issues.md"
+    f.write_text("# notes\n\n- #365 fixed-by #369: Hood over hair leaks on CUDA.\n- #7: Something else.\n")
+    known = notes.known_issues(f)
+    assert known == [(365, 369, "Hood over hair leaks on CUDA."), (7, None, "Something else.")]
+    text = notes.render("v0.1.0-rc.1", None, [(368, "Gas sim: x")], known=known)
+    assert "## Known limitations" in text and "Hood over hair leaks on CUDA. ([#365]" in text and "Something else." in text
+    text = notes.render("v0.1.0-rc.1", None, [(369, "Hair: hood fix (#365)")], known=known)
+    assert "Hood over hair" not in text and "Something else." in text  # its fix shipped: left out
+    assert "Known limitations" not in notes.render("v0.1.0-rc.1", None, [], known=[])
+    f.write_text("365 hood\n")
+    with pytest.raises(ValueError):
+        notes.known_issues(f)
+    assert notes.known_issues(tmp_path / "none.md") == []
+    assert notes.known_issues()  # the shipped file parses

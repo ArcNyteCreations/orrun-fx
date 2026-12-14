@@ -23,6 +23,8 @@ LIMIT = 120_000  # GitHub's release body takes 125,000 characters
 _PR = re.compile(r"\s*\(#(\d+)\)\s*$")
 _MERGE = re.compile(r"^Merge pull request #(\d+) from \S+$")
 _AREA = re.compile(r"^([A-Za-z0-9][\w .&/+()-]{0,38}?):\s+(.+)$")
+_KNOWN = re.compile(r"^-\s*#(\d+)(?:\s+fixed-by\s+#(\d+))?\s*:\s*(.+)$")
+KNOWN_FILE = Path(__file__).with_name("known-issues.md")
 _CONVENTIONAL = {"docs": "Docs", "fix": "Fixes", "feat": "Features", "ci": "CI", "build": "Build", "test": "Tests",
                  "chore": "Maintenance", "refactor": "Maintenance", "perf": "Performance"}
 
@@ -61,6 +63,22 @@ def merged(tag: str, previous: str | None, cwd: Path | None = None) -> list[tupl
     return out
 
 
+def known_issues(path: Path = KNOWN_FILE) -> list[tuple[int, int | None, str]]:
+    """(issue, fixing PR or None, text) from known-issues.md; a missing file means none."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        m = _KNOWN.match(line.strip())
+        if m:
+            out.append((int(m.group(1)), int(m.group(2)) if m.group(2) else None, m.group(3).strip()))
+        elif line.strip() and not line.lstrip().startswith("#"):
+            raise ValueError(f"{path.name}: not '- #<issue> [fixed-by #<PR>]: text': {line!r}")
+    return out
+
+
 def area(title: str) -> tuple[str, str]:
     """("Gas sim", "rest of title") for "Gas sim: rest of title"; "docs(handoff): x" -> ("Docs", "x")."""
     m = _AREA.match(title)
@@ -74,7 +92,7 @@ def area(title: str) -> tuple[str, str]:
 
 
 def render(tag: str, previous: str | None, prs: list[tuple[int | None, str]], signed: bool = False,
-           repo: str = REPO) -> str:
+           repo: str = REPO, known: list[tuple[int, int | None, str]] = ()) -> str:
     version = tag.removeprefix("v")
     preview = "-" in version
     channel = "preview" if preview else "stable"
@@ -84,6 +102,12 @@ def render(tag: str, previous: str | None, prs: list[tuple[int | None, str]], si
               f"{channel} channel unless you change it in Preferences.", ""]
     if not signed:
         lines += [UNSIGNED, ""]
+    merged_prs = {n for n, _ in prs if n is not None}
+    still = [(i, text) for i, fix, text in known if fix is None or fix not in merged_prs]
+    if still:
+        lines += ["## Known limitations", ""]
+        lines += [f"- {text} ([#{i}](https://github.com/{repo}/issues/{i}))" for i, text in still]
+        lines += [""]
     exe = f"orrunfx-{version}-setup.exe"
     lines += ["## Download and check", "",
               f"- `{exe}`: the installer (per-user, no admin needed).",
@@ -131,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="write here instead of stdout")
     a = p.parse_args(argv)
     previous = a.previous or previous_tag(a.tag)
-    text = render(a.tag, previous, merged(a.tag, previous), signed=a.signed, repo=a.repo)
+    text = render(a.tag, previous, merged(a.tag, previous), signed=a.signed, repo=a.repo, known=known_issues())
     if a.out:
         Path(a.out).write_text(text, encoding="utf-8")
     else:

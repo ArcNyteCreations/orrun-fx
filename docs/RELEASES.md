@@ -75,7 +75,8 @@ Pushing the tag is the decision to release; nobody and no agent pushes a `v*` ta
 `packaging/release/notes.py <tag>` writes them from git alone: the squash-merged PRs on main since the previous
 `v*` tag, grouped by the area at the start of each PR title ("Gas sim: ...", "UI design: ..."), with links, a
 compare link, how to check the download, and (while the installer is unsigned) the SmartScreen note.
-`CHANGES.md` in `docs/handoff/` is the collaborator log, not the release notes. Run it locally to preview:
+Known limitations come from `packaging/release/known-issues.md` (`- #<issue> fixed-by #<PR>: text`); an entry
+whose fixing PR is among the release's merged PRs drops out by itself. `CHANGES.md` in `docs/handoff/` is the collaborator log, not the release notes. Run it locally to preview:
 `python packaging/release/notes.py HEAD --previous v0.1.0-rc.1`.
 
 ### Code signing
