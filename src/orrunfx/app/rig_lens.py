@@ -216,7 +216,7 @@ def _motion(panel: PropPanel, rig, name: str) -> None:
         skel = QComboBox()
         skel.setObjectName("rig_motion_skeleton")
         skel.setToolTip(NAMES["motion_skeleton_tip"])
-        skel.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        skel.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         skel.setMinimumContentsLength(6)
         for sk in m["skeletons"]:
             skel.addItem(sk.rsplit("/", 1)[-1] or sk, sk)
@@ -273,7 +273,7 @@ def _motion(panel: PropPanel, rig, name: str) -> None:
     flabel = QLabel(NAMES["motion_follow_short"])
     flabel.setToolTip(NAMES["motion_follow_tip"])
     fl.addWidget(flabel)
-    follow = QSlider(Qt.Horizontal)
+    follow = QSlider(Qt.Orientation.Horizontal)
     follow.setObjectName("rig_motion_follow")
     follow.setRange(0, 100)
     follow.setValue(round(100 * float(m.get("follow", 0.5))))

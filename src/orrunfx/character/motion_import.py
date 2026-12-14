@@ -179,28 +179,36 @@ def motion_of(path: str, unit: float | str = "auto", up: str = "auto", prim: str
 
 def _motion_info(path: str, unit, up, prim: str = ""):
     """``motion_of`` plus the skeleton read and every animated skeleton in the file (USD; "" and [] for BVH)."""
-    from splatchar.rig.bvh import Y_UP, Motion
-
-    usd = kind_of(path) == "usd"
-    clip = _read_usd(path, prim) if usd else _read(path)
-    if up == "auto":
-        up = clip.up if usd and clip.up in ("y", "z") else _up_of(clip)
+    if kind_of(path) == "usd":
+        return _usd_motion(_read_usd(path, prim), unit, up)
+    clip = _read(path)
+    up = _up_of(clip) if up == "auto" else up
     up = str(up).lower()
     if up not in ("y", "z"):
         raise ValueError(f"up: 'y', 'z' or 'auto', got {up!r}")
-    if unit == "auto":
-        u = clip.unit if usd and clip.unit else _unit_of(clip, up)
-    else:
-        u = float(unit)
+    u = _unit_of(clip, up) if unit == "auto" else float(unit)
     if not u > 0:
         raise ValueError(f"unit: metres per file unit above 0 (0.01 for centimetres), got {unit!r}")
-    if usd:
-        M = Y_UP if up == "y" else np.eye(3)
-        m = Motion(list(clip.names), clip.parents, u * clip.rest_pos @ M.T, u * clip.positions @ M.T, clip.fps)
-        return m, u, up, clip.skeleton, clip.skeletons
     if clip.frames.shape[0] / clip.fps > MAX_SECONDS:
         raise ValueError(f"the clip is longer than {MAX_SECONDS:g} s; cut it first")
     return clip.motion(unit=u, up=up), u, up, "", []
+
+
+def _usd_motion(clip: UsdClip, unit, up):
+    """``_motion_info`` of a USD clip: the stage's own unit and up axis for "auto" when it states them."""
+    from splatchar.rig.bvh import Y_UP, Motion
+
+    if up == "auto":
+        up = clip.up if clip.up in ("y", "z") else _up_of(clip)
+    up = str(up).lower()
+    if up not in ("y", "z"):
+        raise ValueError(f"up: 'y', 'z' or 'auto', got {up!r}")
+    u = (clip.unit or _unit_of(clip, up)) if unit == "auto" else float(unit)
+    if not u > 0:
+        raise ValueError(f"unit: metres per file unit above 0 (0.01 for centimetres), got {unit!r}")
+    M = Y_UP if up == "y" else np.eye(3)
+    m = Motion(list(clip.names), clip.parents, u * clip.rest_pos @ M.T, u * clip.positions @ M.T, clip.fps)
+    return m, u, up, clip.skeleton, clip.skeletons
 
 
 def _limb_rows(limbs, names) -> list[dict]:

@@ -225,11 +225,11 @@ def warm_pose_dofs(lim, poses: list[dict]) -> np.ndarray:
 
     memo = lim.__dict__.setdefault("_orrun_key_dofs", OrderedDict())
     sigs = [_pose_sig(p) for p in poses]
-    todo: dict = {}
+    first: dict = {}
     for i, sg in enumerate(sigs):
-        if sg not in memo and sg not in todo:
-            todo[sg] = i
-    todo = list(todo.values())
+        if sg not in memo and sg not in first:
+            first[sg] = i
+    todo = list(first.values())
     if todo:
         Q = control.dofs_of_many(lim, [{j: list(v) for j, v in poses[i].items()} for i in todo])
         for i, q in zip(todo, Q, strict=True):

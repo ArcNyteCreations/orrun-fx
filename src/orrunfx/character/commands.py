@@ -703,7 +703,7 @@ def _key_poses(lim, Q, whole: bool) -> list[dict[str, list[float]]]:
 
     from ..solvers.character import _dof_joint_names
 
-    names = _dof_joint_names(lim) if whole else None
+    names = _dof_joint_names(lim)
     out = []
     for e in control.euler_of_many(lim, Q):
         k = {j: [round(v, 7) for v in x] for j, x in e.items()}
