@@ -104,6 +104,12 @@ why = "License field 'Apache 2.0'"
 [override.opentimelineio]
 licence = "Apache-2.0"
 why = "License field 'Apache 2.0 License'"
+[override.colorama]
+licence = "BSD-3-Clause"
+why = "classifier only (Windows dependency of click and tqdm); LICENSE.txt is BSD-3-Clause"
+[override.pywin32]
+licence = "PSF-2.0"
+why = "License field 'PSF' (Windows dependency of mcp); its License.txt is the Python Software Foundation licence"
 [override.psutil]
 licence = "BSD-3-Clause"
 why = "License field 'BSD-3-Clause'"

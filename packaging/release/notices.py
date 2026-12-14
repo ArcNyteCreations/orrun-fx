@@ -32,6 +32,7 @@ ROOT = HERE.parents[1]
 POLICY = HERE / "licences.toml"
 TEXTS = HERE / "licence-texts"
 COMPONENTS = ROOT / "src" / "orrunfx" / "components" / "components.toml"
+OUR_OWN = ("orrunfx", "splatchar", "orrunfx-core")  # our GPL code (LICENSE.txt beside the notices), not third party
 _LICENCE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|THIRDPARTY|THIRD_PARTY|OFL|AUTHORS)", re.I)
 
 # licence strings seen in metadata that are not SPDX, and what they mean
@@ -227,7 +228,7 @@ def app_closure(roots: tuple[tuple[str, tuple[str, ...]], ...] = (("orrunfx", ("
             r = Requirement(line)
             if r.marker is None or any(r.marker.evaluate({"extra": e}) for e in (*extras, "")):
                 todo.append((canon(r.name), tuple(r.extras)))
-    return out - {"orrunfx", "splatchar"}
+    return out - set(OUR_OWN)
 
 
 def python_items(pol: dict, frozen: Path | None) -> list[Item]:
@@ -236,7 +237,7 @@ def python_items(pol: dict, frozen: Path | None) -> list[Item]:
     items, seen = [], set()
     for d in md.distributions():
         name = canon(d.metadata["Name"] or "")
-        if not name or name in seen or name in pol["build_only"] or name in ("orrunfx", "splatchar"):
+        if not name or name in seen or name in pol["build_only"] or name in OUR_OWN:
             continue
         if mods is not None and not (import_names(d) & mods):
             continue
