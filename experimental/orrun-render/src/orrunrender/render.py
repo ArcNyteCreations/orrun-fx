@@ -1625,9 +1625,15 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                                 cpid = mat_pidx[g_mat[h.prim]]
                             if cpid >= 0:
                                 cpm = pmats[cpid]
-                                if cpm.metallic > 0.5 or cpm.transmission > 0.5 or cpm.roughness < 0.4:
+                                crough = cpm.roughness
+                                cmetal = cpm.metallic
+                                if fs.ok == 1:  # FR4: a field hit's roughmetal tiles decide, not the material's values
+                                    crm = shade_roughmetal(gbvh.fld, fs, cpm.roughness, cpm.metallic)
+                                    crough = crm[0]
+                                    cmetal = crm[1]
+                                if cmetal > 0.5 or cpm.transmission > 0.5 or crough < 0.4:
                                     ce = -1
-                                dif = albedo * (1.0 - cpm.metallic)
+                                dif = albedo * (1.0 - cmetal)
                         if ce >= 0:
                             c = wp.cw_mul(wp.cw_mul(beta, dif), cache.e[ce]) * (1.0 / PI)
                             radiance += c
