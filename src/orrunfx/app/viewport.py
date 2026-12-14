@@ -617,7 +617,7 @@ class ViewportControls:
             return
         if self.groom_stroke is not None:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
-            self.groom_smooth |= bool(e.modifiers() & Qt.ShiftModifier)
+            self.groom_smooth |= bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             o, d = self._ray(e.position())
             hit = self.skin_hit(o, d)
             if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
@@ -724,7 +724,7 @@ class ViewportControls:
             if hit is not None:
                 self.groom_stroke = [hit]
                 self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
-                self.groom_smooth = bool(e.modifiers() & Qt.ShiftModifier)
+                self.groom_smooth = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             return
         if self.tool == "cloth":  # a 3D cloth tool (cloth.tools): the window does the job at the hit
             hit = self.cloth_pick(o, d)

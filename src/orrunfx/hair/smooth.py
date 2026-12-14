@@ -12,7 +12,7 @@ the points are pushed back out of the skin. Fibres outside every smooth stroke c
 from __future__ import annotations
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 NEIGHBOURS = 9  # the fibre itself and its 8 nearest roots
 CHUNK = 20_000  # fibres smoothed at once (memory: CHUNK x 9 x segments x 3 floats per temporary)
@@ -39,7 +39,7 @@ def smooth_paths(P: np.ndarray, positions: np.ndarray, normals: np.ndarray, stro
     if not strokes or S < 2:
         return P, touched
     nrm = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
-    tree = cKDTree(positions)
+    tree = KDTree(positions)
     out = P.copy()
     seg_len = np.linalg.norm(np.diff(P, axis=1), axis=2)  # (S, n-1): kept exactly
     for s in strokes:
