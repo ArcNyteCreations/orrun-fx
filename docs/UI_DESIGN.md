@@ -61,19 +61,25 @@ Gamma v2, which v3 keeps while applying the judges' fixes. Shots of the real app
 
 - **Frameless view.** The shot runs to every edge. No border, chamfer, corner ticks or outline around the view.
 - **Main L, top left: what you do.** Its arm is the toolbar (menus, scene name and saved state, Add, Undo, Redo,
-  Search, the drawer toggles); its leg is the slim verb bar, words written sideways bottom to top. One piece of
-  glass, dense.
+  Search, Find, the drawer toggles); its leg is the slim verb bar, words written sideways bottom to top. One piece
+  of glass, dense. The leg's **foot** shows the active verb's last-used tool, latched while its tools show; a
+  click shows or hides them.
+- **Tools fly out beside the verb.** The active verb's tools fly out as a tooth of the verb leg, level with the
+  verb (`StageChrome.tooth`, `set_flyout`): icon and word at full width, icons when compact. The verb picks the
+  tools, so the fly-out has no tabs or title row. Left cards and the edit box move right of it (`left_x`). This
+  bends the bible's "no second bar beside the main L": all three judges and the owner chose it (panels round,
+  2026-12-14), and it replaces the horizontal tool shelf in the view.
 - **Mirrored L, bottom right: what you see.** Its arm shows the camera, the selection, cook state, cache, a mini
-  scrub ruler (`MiniRuler`), the frame number and Play; its leg the view modes, also sideways. The bottom arm
+  scrub ruler (`MiniRuler`), the frame number and Play; its leg the view modes, also sideways. The selection chip
+  walks the scene: ‹ chip › with "name · i of n" steps to the previous or next object without a list open. The bottom arm
   starts a fifth of the way in, so the two Ls never close into a frame, and the top right and bottom left corners
   stay empty.
-- **Nothing else is docked.** No second bar beside the main L: the tool shelf is a horizontal strip in the view
-  under the toolbar arm. Panels float (see Drawer and panels).
-- **Small windows.** Below 1400 px wide (`COMPACT_W`) both legs and the tool shelf fold to icons. Every icon keeps
+- **Nothing else is docked.** Panels float (see Drawer and panels).
+- **Small windows.** Below 1400 px wide (`COMPACT_W`) both legs and the tool fly-out fold to icons. Every icon keeps
   its word as its tooltip and accessible name and shows it on keyboard focus. On very narrow windows (200 % zoom on
   1366 x 768, `tight`) Undo, Redo and Search fold to icons too and the bottom arm sheds the camera and cache
   readouts first. At full width every primary control carries its word.
-- **Centre third.** At 1366 x 768 nothing enters the middle third of the view: not the frame, the shelf, the edit
+- **Centre third.** At 1366 x 768 nothing enters the middle third of the view: not the frame, the tool fly-out, the edit
   box or an open drawer (`tests/app/test_gamma_layout.py`, `test_gamma_selection.py`, `test_gamma_drawer.py`).
 - **Focus order.** Tab runs the toolbar arm, the verb leg, the bottom arm, then the view modes
   (`StageChrome.focus_order()`).
@@ -82,7 +88,7 @@ Gamma v2, which v3 keeps while applying the judges' fixes. Shots of the real app
 
 `stage/glass.py` (`paint_glass`, `glass_rim`, `chamfer_path`, `Backdrop`).
 
-- **One glass everywhere**: both Ls, the shelf, drawers, side cards, edit boxes, menus. It is a blurred copy of the
+- **One glass everywhere**: both Ls, the tool fly-out, drawers, side cards, edit boxes, menus. It is a blurred copy of the
   shot behind it (`Backdrop` keeps the shot at 1/16 size, so the downscale is the blur), muted and tinted dark
   (`glass.top` to `glass.bottom`). Where there is no blur (first frame, Reduce transparency, a slow GPU) it paints
   the plain tint `glass.fallback`.
@@ -129,7 +135,7 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
 `StageButton` in `stage/components.py`; `paint_obsidian` in `stage/glass.py`.
 
 - **Main L: slabs.** Chamfered slabs with a visible top edge (`kind="slab"`, `slab.*`).
-- **In the view: obsidian.** Tool shelf, drawers, side cards, edit boxes and modals use polished obsidian buttons
+- **In the view: obsidian.** The tool fly-out, drawers, side cards, edit boxes and modals use polished obsidian buttons
   (owner, 2026-12-14, after the phase 3 shots; this replaces the bible's flat buttons). A near-black body
   (`obsidian.top` to `obsidian.bottom`), a curved soft reflection in the upper face, cool bounce light along the
   bottom, a dark keyline and a fine lit edge from the cut. **One corner cut, top left** (`cut_path`), not two. The
@@ -157,7 +163,7 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
 - **Placement.** The box goes right of the object, then the other side, then below. It keeps **24 px** of shot clear
   between the brackets and the box (`GAP`), and **parks at the window edge** once the object covers **40 %** of the
   free view or more (`PARK_COVER`), so the model and its surroundings stay visible. It slides clear of drawers and
-  the shelf in 16 px steps and never enters the centre third at 1366 x 768.
+  the tool fly-out in 16 px steps and never enters the centre third at 1366 x 768.
 - **Leader** never crosses its object, the box's text or another box.
 - **Grip.** Dragging the header moves the box; it stays there for that selection.
 - **Hover** shows a small read-only box (name and one or two values; no fields, no actions).
@@ -177,10 +183,17 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
 - **The view lifts** by half the drawer's cover as it opens and comes back as it closes (Vael, accepted), so the
   subject stays above it. The camera moves only on open and close (eased; instant with Reduce motion). Known
   limit: a subject taller than the free view still runs under the toolbar when lifted.
-- **Side cards** (Find, Lens) float at the sides beside the arms and legs and are capped at the centre third. They
-  are **as tall as what they hold** (`Drawer.fit`: Find its visible rows, Lens its settings at the card's width),
-  growing with their content up to the side's room (owner, 2026-12-14: an empty Lens was a tall empty slab).
-  Pattern keeps the whole side.
+- **The Lens follows the selection** (panels round, owner 2026-12-14). It shows while something is selected and
+  goes when nothing is, unless the user opened it (pinned). Closed while something is selected, it stays closed
+  until the next selection. It never takes the keyboard focus, and verbs no longer open it. At 1366 x 768 it opens
+  only when asked (the chip, the edit box's Lens action), and the Lens and the edit box never show together for the
+  same object: the edit box gives way to marks only. There is no "Nothing selected" card.
+- **Find is the Lens's first page**, the scene's object list (Find in the toolbar, Window > Outliner), not a card
+  in the corner of its own. Objects can also be found from Search (Ctrl K).
+- **Side cards** float at the sides beside the arms, legs and the tool fly-out and are capped at the centre third.
+  They are **as tall as what they hold** (`Drawer.fit`: the Scene page its visible rows, the Lens its settings at
+  the card's width), growing with their content up to the side's room (owner, 2026-12-14: an empty Lens was a
+  tall empty slab). Pattern keeps the whole side.
 - **Modals are rare**: only when work truly cannot go on. Never to ask for a name or a path.
 
 ### Appearance: dark and light
@@ -211,7 +224,7 @@ A screen that breaks one of these is wrong, however good it looks: text under 12
 hue alone or state by colour alone; anything moving while idle; magenta, glow or grain; a panel over the centre
 third at 1366 x 768; a modal that blocks work for a name or a path; icon-only primary controls at full width; an
 AI chat as the front door; metal on chamfers or edges; a cyan outline round panels or the view; a frame round the
-viewport; a second bar beside the main L; edit boxes or pills on every object at once.
+viewport; a second bar beside the main L other than the active verb's tool fly-out; edit boxes or pills on every object at once.
 
 ### Still open
 
