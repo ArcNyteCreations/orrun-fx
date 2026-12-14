@@ -32,6 +32,7 @@ from ..theme import TOKENS
 from ..icons import icon
 from .components import GlassFrame, GlassL, MiniRuler, SideLabel, StageButton, state_mark, ui_font
 from .glass import Backdrop
+from .selection import centre_third
 
 
 @dataclass(frozen=True)
@@ -47,26 +48,26 @@ class Verb:
 # The ten verbs in their fixed order (design system, "Layout frame"). A verb whose tools are not built yet
 # stays on the rail, disabled, with a one-line reason: the lit verb is always true.
 VERBS: tuple[Verb, ...] = (
-    Verb("Model", "Layout", "Build the scene: every object (Find) and its settings (Lens). Add puts objects in",
-         ("Find", "Lens")),
+    Verb("Model", "Layout", "Build the scene: Add puts objects in; select one to see its settings (Lens)"),
     Verb("Sculpt", None, "Sculpt is not ready yet: it is being built"),
-    Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern", "Lens")),
-    Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts",
-         ("Find", "Lens")),
+    Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern",)),
+    Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts"),
     Verb("Rig", None, "Rig is not ready yet: it is being built"),
     Verb("Animate", "Animate", "Pose characters on the body and edit their keys in the Dope Sheet (Timeline)",
-         ("Find", "Lens", "Timeline")),
-    Verb("Simulate", "FX", "Solvers and the node network (Graph), with the selected node's settings (Lens)",
-         ("Graph", "Lens")),
+         ("Timeline",)),
+    Verb("Simulate", "FX", "Solvers and the node network (Graph); a selected node's settings show in the Lens",
+         ("Graph",)),
     Verb("Paint", None, "Paint is not ready yet: it is being built"),
     Verb("Light", None, "Light is not ready yet: it is being built"),
     Verb("Render", "Review", "Watch the shot in the film look, with the Timeline. Render settings are not ready yet",
          ("Timeline",)),
 )
 
-# Docked drawers: name -> (side, what it holds). Their keys are rows in keymap.py.
+# Drawers: name -> (side, what it holds). Their keys are rows in keymap.py. Find is not a card of its own but the
+# Lens card's Scene page (owner, panels round 2026-12-13: no card in the corner); the Lens shows while something is
+# selected. Verbs no longer open either: selection does.
 DRAWERS = {
-    "Find": ("left", "Every object in the scene, with filters"),
+    "Find": ("lens", "Every object in the scene: the Lens card's Scene page"),
     "Pattern": ("left", "The 2D pattern window: panels, seams and fabrics"),
     "Lens": ("right", "The selected thing's settings"),
     "Timeline": ("bottom", "Frames, keys and playback; a selected character's keys in the Dope Sheet"),
@@ -79,6 +80,7 @@ def _n(key: str) -> int:
 
 
 MARGIN = 8  # px between a frame part and the window edge (4 px grid)
+DRAWER_MAX = 0.25  # a bottom drawer is at most a quarter of the window's height (bible "Timeline drawer")
 COMPACT_W = 1400  # below this width the legs fold to icons (bible "1366 x 768"; the mockup's rule)
 PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little air
 
@@ -98,11 +100,12 @@ def _divider() -> QWidget:
 
 
 class Drawer(GlassFrame):
-    """A docked drawer: frosted glass in a fixed slot on one edge of the stage (design system, "Drawer").
+    """A drawer: frosted glass in a fixed slot over the shot (design bible "Timeline drawer and panels").
 
     It holds an existing panel (the outliner, the properties, the timeline, the node network), has a title, a
-    close button and a mono footer caption, and slides in from its edge when it opens. It never floats, never
-    auto-hides and never moves at rest.
+    close button and a mono footer caption, and slides in from its edge when it opens. Side drawers (Find, Lens,
+    Pattern) are cards floating at the sides; a bottom drawer (Timeline, Graph) grows upward from the bottom arm.
+    None auto-hides or moves at rest.
     """
 
     def __init__(
@@ -147,6 +150,9 @@ class Drawer(GlassFrame):
         # the edge is the drawer's own margin, so no extra child widget sits over the glass
         self.on_resize: Callable[[int | None], None] | None = None  # set by StageChrome for side drawers
         self.resizable = side in ("left", "right")
+        # a side card shrinks to what it holds (owner, phase 4: an empty Lens was a tall empty slab): fit() gives
+        # the body's content height in px; None = take the whole side
+        self.fit: Callable[[], int] | None = None
         self._drag: tuple[float, int] | None = None
         if self.resizable:
             self.setMouseTracking(True)
@@ -207,6 +213,17 @@ class Drawer(GlassFrame):
             self.body_lay.addWidget(w)
             w.show()
         return old
+
+    def fit_height(self) -> int | None:
+        """The card's height that shows all its content: the body's content plus the title row and caption."""
+        if self.fit is None:
+            return None
+        lay = self.layout()
+        assert lay is not None
+        m = lay.contentsMargins()
+        chrome = (m.top() + m.bottom() + self.close_btn.sizeHint().height() + self.caption.sizeHint().height()
+                  + 2 * lay.spacing())
+        return int(self.fit()) + chrome
 
     def set_caption(self, text: str) -> None:
         self.caption.setText(text.upper())
@@ -287,6 +304,10 @@ class StageChrome(QObject):
         self.on_place: Callable[[], None] | None = None  # called after the parts move (others dodge them)
         self.on_scrub: Callable[[int], None] | None = None  # the mini ruler moved the playhead
         self.on_view_mode: Callable[[str], None] | None = None  # a view-mode button on the right leg
+        # a bottom drawer opened or closed: lift the shot by this many px (0: back), animated or not (bible:
+        # the view shifts up as the drawer opens and returns when it closes; the camera moves at no other time)
+        self.on_view_lift: Callable[[int, bool], None] | None = None
+        self._lift_for: str | None = None  # the bottom drawer the current lift was made for
         self.compact = False  # legs as icons (below COMPACT_W)
         self.tight = False  # the toolbar arm drops words for icons (very narrow windows, 200 % zoom)
         self._words: dict[StageButton, tuple[str, str | None]] = {}  # leg button -> (word, icon) for folding
@@ -364,6 +385,18 @@ class StageChrome(QObject):
         self.soon_label = SideLabel(" · ".join(soon))
         self.soon_label.setObjectName("stageSoon")
         ll.addWidget(self.soon_label, 0, Qt.AlignmentFlag.AlignHCenter)
+        # the foot of the leg: the verb's last-used tool, latched while its tools fly out beside the verb (panels
+        # round: "what my hand will do" reads without opening anything); a click shows or hides the tools
+        self.on_tools: Callable[[], None] | None = None
+        self.tool_btn = StageButton("Tools", "The verb's tools. Click to show or hide them beside the verb",
+                                    checkable=True, kind="slab")
+        self.tool_btn.setObjectName("stageTool")
+        self.tool_btn.setAccessibleName("Tools")
+        self.tool_btn.setProperty("lead", True)
+        self.tool_btn.clicked.connect(lambda _=False: self.on_tools() if self.on_tools is not None else None)
+        self.tool_btn.setVisible(False)
+        ll.addWidget(self.tool_btn)
+        self._words[self.tool_btn] = ("Tools", "tool_settings")
         # -- the mirrored L: view-info arm and view-mode leg -------------------------------------------
         self.view_l = GlassL("br", host)
         self.view_l.setObjectName("stageViewL")
@@ -379,7 +412,16 @@ class StageChrome(QObject):
         self.chip.setMaximumWidth(240)
         self._chip_full = "Nothing selected"  # the chip may show it shortened when the arm is short of room
         self.chip.clicked.connect(lambda _=False: on_select_chip())
+        # walk the scene one object at a time without a list open (panels round, Ingrid); the chip says where
+        self.on_walk: Callable[[int], None] | None = None
+        self.prev_btn = StageButton("‹", "Select the previous object  (the chip opens it in the Lens)")
+        self.next_btn = StageButton("›", "Select the next object")
+        for b, step in ((self.prev_btn, -1), (self.next_btn, 1)):
+            b.setAccessibleName("Previous object" if step < 0 else "Next object")
+            b.clicked.connect(lambda _=False, d=step: self.on_walk(d) if self.on_walk is not None else None)
+        bl.addWidget(self.prev_btn)
         bl.addWidget(self.chip)
+        bl.addWidget(self.next_btn)
         bl.addWidget(_divider())
         self.cook_label = QLabel("")
         self.cook_label.setObjectName("stageCook")
@@ -392,7 +434,8 @@ class StageChrome(QObject):
         self.ruler = MiniRuler()
         self.ruler.scrubbed.connect(self._scrub)
         bl.addWidget(self.ruler, 1)
-        self.frame_btn = StageButton("", "The current frame. Click to open the Timeline")
+        # latched while the Timeline drawer is open (bible); the frame number itself never leaves the arm
+        self.frame_btn = StageButton("", "The current frame. Click to open or close the Timeline", checkable=True)
         self.frame_btn.setObjectName("stageFrame")
         self._frames = (0, 0)
         self._frame_short = False
@@ -428,7 +471,7 @@ class StageChrome(QObject):
         self._note = ""  # a standing line (what the current view is) that passing messages return to
         self.drawers: dict[str, Drawer] = {
             name: Drawer(name, side, host, lambda n=name: self.on_drawer(n))
-            for name, (side, _tip) in DRAWERS.items()
+            for name, (side, _tip) in DRAWERS.items() if side != "lens"
         }
         self.widths: dict[str, int] = {}  # side drawers the user resized (their grip): name -> width
         for name, d in self.drawers.items():
@@ -502,7 +545,8 @@ class StageChrome(QObject):
         """Open exactly these drawers (the rest close); only a change moves anything."""
         for n, b in self.drawer_buttons.items():
             b.setChecked(n in open_)
-        self.open = [n for n in DRAWERS if n in open_]
+        self.frame_btn.setChecked("Timeline" in open_)
+        self.open = [n for n in DRAWERS if n in open_ and n in self.drawers]
         for n, d in self.drawers.items():
             if n not in open_:
                 d.close_(self.animate and self.host.isVisible())
@@ -528,8 +572,25 @@ class StageChrome(QObject):
         self.ruler.set_range(self.ruler.frame, self.ruler.end, cached)
         self._replace()
 
-    def set_selection(self, name: str | None) -> None:
+    def set_tool(self, word: str | None, icon_name: str | None, shown: bool) -> None:
+        """The leg's foot: the last-used tool's word (None: no tools for this verb), latched while they show."""
+        b = self.tool_btn
+        b.setVisible(word is not None)
+        if word is not None and self._words.get(b) != (word, icon_name or "tool_settings"):
+            self._words[b] = (word, icon_name or "tool_settings")
+            self._label(b)
+            b.setToolTip(f"{word}: the last tool used. Click to show or hide the tools beside the verb")
+            self._replace()
+        b.setChecked(bool(word) and shown)
+
+    def set_selection(self, name: str | None, place: tuple[int, int] | None = None) -> None:
+        """The chip names the selection; ``place`` (index from 1, count) adds where it is in the scene."""
+        walk = bool(place) and place[1] > (1 if place[0] else 0)  # somewhere else to go
+        for b in (self.prev_btn, self.next_btn):
+            b.setEnabled(walk)
         text = name or "Nothing selected"
+        if name and place and place[0]:
+            text = f"{name} · {place[0]} of {place[1]}"
         if self._chip_full != text:
             self._chip_full = text
             self.chip.setText(text)
@@ -701,9 +762,16 @@ class StageChrome(QObject):
         """The first free row under the toolbar arm (drawers and the tool shelf start here)."""
         return MARGIN + _n("l.arm") + MARGIN
 
-    def left_x(self) -> int:
-        """The first free column right of the verb leg."""
+    tooth = 0  # px of the verb's tools flying out beside the leg (MainWindow sets it; 0 when they are hidden)
+    feet: dict[str, int] = {}  # side panel -> px at its foot for its verb's tools (Pattern's cloth tools)
+
+    def leg_x(self) -> int:
+        """The first column right of the verb leg, where the verb's tools fly out."""
         return MARGIN + self.leg_width() + MARGIN
+
+    def left_x(self) -> int:
+        """The first free column right of the verb leg and its tools."""
+        return self.leg_x() + self.tooth
 
     def right_x(self) -> int:
         """The last free column left of the view-mode leg."""
@@ -714,35 +782,78 @@ class StageChrome(QObject):
         return self.host.height() - MARGIN - _n("l.arm") - MARGIN
 
     def slots(self) -> dict[str, QRect]:
-        """Where each open drawer sits: fixed slots from the viewport size and which drawers are open."""
+        """Where each open drawer sits: fixed slots from the viewport size and which drawers are open.
+
+        A bottom drawer grows upward from the bottom arm (bible "Timeline drawer"): it starts where the arm starts,
+        ends at the view-mode leg, is at most a quarter of the window high and never reaches into the centre third.
+        Side panels float at the sides, beside the toolbar arm and the legs, and stop above a bottom drawer only
+        where the two would meet."""
         H = self.host.height()
         row = _n("size.row")
         top, left, right, floor = self.top_y(), self.left_x(), self.right_x(), self.floor_y()
         open_ = getattr(self, "open", [])
         out: dict[str, QRect] = {}
-        low = floor
+        bottom: QRect | None = None
         for n in open_:
-            if DRAWERS[n][0] == "bottom":  # the timeline is a strip; the graph needs room
-                # the Dope Sheet (a posed character's keys) grows the strip by its rows, up to a third
-                extra = int(getattr(self, "timeline_extra", 0))
-                bottom_h = (min(168 + extra, max(168, int(H * 0.34))) if n == "Timeline"
-                            else max(200, min(320, int(H * 0.34))))
-                bottom_h = min(bottom_h, max(row * 3, floor - top - row * 2))
-                out[n] = QRect(left, floor - bottom_h, right - left, bottom_h)
-                low = floor - bottom_h - MARGIN
+            if DRAWERS[n][0] == "bottom":
+                out[n] = bottom = QRect(*self._bottom_slot(n, H, top, left, right, floor, row))
         for n in open_:
             side = DRAWERS[n][0]
             if side in ("left", "right"):
                 w = self.drawer_width(n, open_)
                 x = left if side == "left" else right - w
-                out[n] = QRect(x, top, w, max(row * 4, low - top))
+                low = floor
+                if bottom is not None and x < bottom.right() + MARGIN and x + w + MARGIN > bottom.left():
+                    low = bottom.top() - MARGIN
+                h = max(row * 4, low - top - self.feet.get(n, 0))
+                fit = self.drawers[n].fit_height()
+                if fit is not None:  # a card as tall as its content, never taller than the side allows
+                    h = min(h, max(row * 3, fit))
+                out[n] = QRect(x, top, w, h)
         return out
 
+    def _bottom_slot(self, n, H, top, left, right, floor, row) -> tuple[int, int, int, int]:
+        # the Timeline is a strip that the Dope Sheet (a posed character's keys) grows by its rows; the Graph needs
+        # room. Both stop at a quarter of the window and at the centre third's lower edge (re-judge, Ingrid)
+        extra = int(getattr(self, "timeline_extra", 0))
+        h = 168 + extra if n == "Timeline" else max(200, int(H * 0.3))
+        mid = centre_third(self.host.width(), H)
+        h = min(h, int(H * DRAWER_MAX), floor - (mid.bottom() + 1))
+        h = max(h, min(row * 3, floor - top - row * 2))  # a tiny window still shows a ruler and a track
+        x = self.view_l.x() if hasattr(self, "view_l") else left
+        x = max(left, min(x, right - row * 8))
+        return x, floor - h, right - x, h
+
+    def lift_px(self) -> int:
+        """How far the shot moves up for the open bottom drawer: the free view above it keeps the subject centred."""
+        r = next((r for n, r in self.slots().items() if DRAWERS[n][0] == "bottom"), None)
+        return 0 if r is None else max(0, (self.host.height() - r.top()) // 2)
+
+    def free_floor(self) -> int:
+        """The last free row above the bottom arm, or above the open bottom drawer."""
+        tops = [r.top() for n, r in self.slots().items() if DRAWERS[n][0] == "bottom"]
+        return min(tops) - MARGIN if tops else self.floor_y()
+
+    def _sync_lift(self, animate: bool) -> None:
+        """Move the shot only when a bottom drawer opens, closes or swaps; never on a resize or a growing strip."""
+        now = next((n for n in getattr(self, "open", []) if DRAWERS[n][0] == "bottom"), None)
+        if now == self._lift_for:
+            return
+        self._lift_for = now
+        if self.on_view_lift is not None:
+            self.on_view_lift(self.lift_px() if now else 0, animate)
+
     def _usual_width(self, n: str) -> int:
+        """A side panel's width when the user has not dragged it: it stops short of the centre third (bible "Panels
+        float"), down to 200 px on a very small window."""
         W = self.host.width()
+        mid = centre_third(W, self.host.height())
         if DRAWERS[n][0] == "right":
-            return max(280, min(360, int(W * 0.27)))
-        return max(400, min(640, int(W * 0.34))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
+            w, room = max(280, min(360, int(W * 0.27))), self.right_x() - (mid.right() + 1) - MARGIN
+        else:
+            w = max(400, min(640, int(W * 0.34))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
+            room = mid.left() - MARGIN - self.left_x()
+        return max(200, min(w, room))
 
     def drawer_width(self, n: str, open_=None) -> int:
         """A side drawer's width: the user's (its grip) or the usual one, always leaving the other side's
@@ -845,7 +956,8 @@ class StageChrome(QObject):
         lays = (self._arm_lay, self._leg_lay, self._bottom_lay, self._view_lay)
         return (self.host.width(), self.host.height(), tuple(lay.sizeHint().toTuple() for lay in lays),
                 self._bottom_lay.minimumSize().width(), self.hint.isVisible(), self.hint.sizeHint().width(),
-                tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)))
+                tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)),
+                tuple(self.drawers[n].fit_height() for n in getattr(self, "open", [])))
 
     def _replace(self) -> None:
         """Re-place only when something that sizes a part changed (status text changes every frame)."""
@@ -864,14 +976,23 @@ class StageChrome(QObject):
         self._place_view(W, H, main_bottom)
         self.hint.resize(min(self.hint.sizeHint().width(), max(120, self.right_x() - self.left_x())),
                          _n("size.row") + _n("space.2"))
-        hy = self.view_l.y() + self.view_l.height() - _n("l.arm") - MARGIN - self.hint.height()
-        self.hint.move(max(self.left_x(), (W - self.hint.width()) // 2), hy)
         slots = self.slots()
+        low = next((r for n, r in slots.items() if DRAWERS[n][0] == "bottom"), None)
+        if low is None:
+            hy = self.view_l.y() + self.view_l.height() - _n("l.arm") - MARGIN - self.hint.height()
+            hx = (W - self.hint.width()) // 2
+        else:  # in the open drawer's title row, between its title and its buttons, so it stays below the centre
+            # and never covers the title or the close button: at most the middle half of the row
+            self.hint.resize(min(self.hint.width(), low.width() // 2), self.hint.height())
+            hy = low.top() + _n("space.2") // 2
+            hx = low.left() + (low.width() - self.hint.width()) // 2
+        self.hint.move(max(self.left_x(), hx), hy)
         for n, r in slots.items():
             self.drawers[n].open_at(r, animate=opening and self.animate and self.host.isVisible())
         for w in (*self.drawers.values(), *self.parts, self.hint):
             w.raise_()
         self._chain_focus()
+        self._sync_lift(opening and self.animate and self.host.isVisible())
         self._placed_key = self._layout_key()
         if self.on_place is not None:
             self.on_place()
@@ -881,8 +1002,8 @@ class StageChrome(QObject):
         left to right, then the view modes top to bottom. Only what is shown takes part."""
         arm = [self.menu_btn, self.add_btn, self.undo_btn, self.redo_btn, self.search_btn,
                *self.drawer_buttons.values()]
-        leg = [*self.verb_buttons.values(), self.more_btn]
-        bottom = [self.chip, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
+        leg = [*self.verb_buttons.values(), self.more_btn, self.tool_btn]
+        bottom = [self.prev_btn, self.chip, self.next_btn, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
         modes = list(self.view_buttons.values())
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]
 
@@ -899,6 +1020,10 @@ class StageChrome(QObject):
             self._note = ""
             for d in self.drawers.values():
                 d.close_(False)
+            self.open = []
+            for b in (*self.drawer_buttons.values(), self.frame_btn):
+                b.setChecked(False)
+            self._sync_lift(False)  # leaving the Stage gives the shot back where it was
         if on:
             self.place()
 
