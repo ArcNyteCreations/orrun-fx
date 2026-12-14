@@ -134,6 +134,7 @@ class NodeType:
     version: int = 1  # a behaviour change ships as a new version; old scenes keep the old one (docs/SCENE_FORMAT.md)
     upgrade: Callable | None = None  # params of version - 1 -> params of this version
     summary: str = ""  # the sentence on the node, from its settings (core/node_story.py): display only
+    timed: Callable | None = None  # params -> whether keys kept inside the params change it by frame (Field Edit)
 
     def input(self, name: str) -> Socket:
         return _socket(self.inputs, name, self, "input")
@@ -198,7 +199,8 @@ class Ctx:
 
 def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(), params=None, defaults=None,
          help: str = "", makes: str | None = None, solver: str | None = None, time_dependent: bool = False,
-         version: int = 1, upgrade: Callable | None = None, summary: str | None = None):
+         version: int = 1, upgrade: Callable | None = None, summary: str | None = None,
+         timed: Callable | None = None):
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
@@ -222,7 +224,7 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
         story = summary if summary is not None else known[version - 1].summary if version - 1 in known else ""
         t = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
                      dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
-                     time_dependent, version, upgrade, story)
+                     time_dependent, version, upgrade, story, timed)
         known[version] = t
         if name not in NODE_TYPES or version > NODE_TYPES[name].version:
             NODE_TYPES[name] = t
@@ -1107,7 +1109,10 @@ class Graph:
     def time_dependent(self, node_id: str) -> bool:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
-        if n.get("expr") or self.type_of(node_id).time_dependent:
+        t = self.type_of(node_id)
+        if n.get("expr") or t.time_dependent:
+            return True
+        if t.timed is not None and t.timed(n.get("params", {})):
             return True
         return any(len({k[1] for k in keys}) > 1 for keys in n.get("anim", {}).values())
 
@@ -1477,7 +1482,9 @@ class _Run:
             ups = [[s.name, [[self.key(e["from"]), e["out"]] for e in self.incoming(node_id, s.name)]]
                    for s in self.g.type_of(node_id).inputs]
             bypass = bool(n.get("flags", {}).get("bypass"))
-            frame = self.frame if self.g.type_of(node_id).time_dependent else None  # simulations: one value per frame
+            t = self.g.type_of(node_id)
+            # simulations, and nodes whose own data holds keys (Field Edit ops): one value per frame
+            frame = self.frame if t.time_dependent or (t.timed is not None and t.timed(n["params"])) else None
             blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame],
                               sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()

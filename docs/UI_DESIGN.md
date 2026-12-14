@@ -273,6 +273,31 @@ map size stay in `gl_film.LOOK`.
 | Agent panel | Live log of MCP calls, with the agent's intent, the diff it made, and one-click undo |
 | Preset browser | Visual thumbnails of effect presets (later the spell library), drag into the scene |
 
+## Stage layout (Gamma, phase 2)
+
+The view is frameless: the shot runs edge to edge and two pieces of dark glass shaped like an L sit on it
+(`stage/window.py`, `GlassL` in `stage/components.py`). The **main L** sits top left: its arm is the toolbar
+(menus, scene and saved state, Add, Undo, Redo, Search, the drawer toggles) and its leg the verbs, written
+sideways bottom to top. Its **mirror** sits bottom right: the arm shows the view (camera, the selection, cook
+state, cache, a mini scrub ruler, frame, Play) and the leg the view modes (Wire, Solid, X-ray, Heatmap, Color, Debug, Lit), also sideways.
+The bottom arm starts a fifth of the way in, so the two Ls never close into a frame. The tool shelf is
+horizontal, in the view under the toolbar arm. Below 1400 px wide both legs and the tool shelf fold to icons;
+every icon keeps its word as its tooltip and accessible name and shows it on keyboard focus; on very narrow
+windows (200 % zoom on 1366 x 768) Undo, Redo and Search fold to icons too and the bottom arm sheds the camera
+and cache readouts first. Nothing of the frame or the shelf enters the middle third of the view at 1366 x 768.
+Tab runs the toolbar arm, the verb leg, the bottom arm, then the view modes. Stylesheet buttons latch and show
+focus the same way as Stage buttons (grey + amber square, amber ring inside white; `LatchMarks`).
+
+The view-mode leg shows only modes that work today: Solid (MatCap is one of its lighting options), Lit and Debug.
+Wire, X-ray, Heatmap, Color and Rendered are their own planned build phase (owner, 2026-12-14): Wire draws edges
+and points only; X-ray shows surfaces at about 35 % so inner parts show; Heatmap colours by one chosen quantity
+(speed, pressure, heat, stress, cook time) with a colour-blind-safe ramp and a scale in the bottom arm; Color gives
+each object (or solver) a flat, unlit colour. Rendered is the renderer track's own work (Orrun Render's real-time
+viewport path tracing, docs/handoff/TRACKS.md): this phase only adds its button and the hook, shown once the owner
+promotes the renderer into the app. Each joins the
+leg only when it works in the GL and the software viewport, with a golden image and a monkey-test action, and none
+uses signal cyan or latch amber.
+
 ## Design system
 
 The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`, checked by `tests/app/test_design_system.py`), so the UI cannot drift as it grows. `app/ui_lint.py` counts colours written into code, spacing off the grid, type sizes off the scale and menu items not in Title Case; `tests/app/test_ui_lint.py` lets those counts only go down from `tests/app/ui_lint_baseline.json` (run `python -m orrunfx.app.ui_lint` to see each finding). Shortcuts all live in `app/keymap.py`.

@@ -188,6 +188,12 @@ TOKENS = {
     # selection (phase 3): Stage is white over a dark keyline (bible). Classic leaves sel.line empty: the selection
     # then wears "active" (Blender's orange, or the user's own active colour) with no keyline
     "sel.line": "", "sel.keyline": "rgba(0, 0, 0, 0)",
+    # Edit mode (M1): element selection is Blender orange, filled over a dark keyline, in three states (none, hover
+    # outline, selected fill). Owner 2026-12-14 chose Blender orange; Blender's own #ff8500 sits 0.056 OKLab from
+    # the latch amber, so this is its redder sibling, 0.12+ away (view_modes.MIN_DISTANCE). Amber stays latch/focus.
+    "edit.select": "#ff6200", "edit.select.fill": "rgba(255, 98, 0, 0.30)", "edit.keyline": "rgba(14, 8, 4, 0.90)",
+    "edit.wire": "rgba(235, 245, 255, 0.55)", "edit.wire.hidden": "rgba(235, 245, 255, 0.22)",
+    "edit.normal": "#9fd0ff", "edit.crease": "#ffd23f",
     # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
     # only, and amber means "on or focused" (owner, 2026-12-14).
     "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
