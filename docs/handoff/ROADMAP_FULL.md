@@ -186,7 +186,7 @@ Doc `docs/FIELD_MODELING.md`.
 - Done: F1 fields in graph, F2 profiles/greebles/lattices, F3 real materials per part, F4/F4b live GPU view +
   BoxCutter-style tools in Stage; FS1 damage, FS2 melt/erosion/pour/acid, FS3 welds/morph/ice/harden, FS4 field
   colliders, FS5 inner structure (PR 289), FS6 growth: rust/ice/frost/moss/crystals (PR 294).
-- Planned: **F5** splat output, **F6** clean quads with measured gate (U2 built: starts from its quads and edge planes), **F7** GPU meshing,
+- Planned: **F5** splat output, **F6** clean quads (built on U2: gate passes on all four parts), **F7** GPU meshing,
   adaptive cells, mesh-to-field, crack fields; **F8** field sculpting (layered sparse clay, tablet pressure,
   sculpt attached relative to base shape). F5/F7/F8 on the U1 hold list.
 - Leftovers: growth reading the scene (ice from spray, frost from gas temp, shade from lights), icicles, salt

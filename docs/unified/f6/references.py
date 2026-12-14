@@ -69,6 +69,11 @@ def quadriflow(V, T, faces):
 
     bm = bmesh.new()
     bm.from_mesh(me)
+    # QuadriFlow in Blender refuses any edge shorter than 1e-4 (object_remesh.cc mesh_is_manifold_consistent);
+    # dual contouring puts some vertices closer than that, so merge them first (Merge by Distance)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1.5e-4)
+    bmesh.ops.dissolve_degenerate(bm, dist=1.5e-4, edges=bm.edges)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     for e in bm.edges:
         if len(e.link_faces) == 2 and e.calc_face_angle(0) > np.radians(35):
             e.smooth = False

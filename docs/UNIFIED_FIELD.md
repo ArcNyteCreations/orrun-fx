@@ -540,6 +540,6 @@ on one view as geometry.
 
 - A compiled or GPU view builder (numpy on threads is the reference; the 1.5x gate applies when one is
   proposed), splats split along sharp edges, and particles with velocities or ages (U3: solvers write back).
-- Clean, feature-aligned quads (F6) build on these quads and the store's edge planes; they are not the dual
-  contouring mesh. Views at coarser levels round edges narrower than a coarse cell (no edge cells above level 0).
+- Clean, feature-aligned quads (F6, built: `unified/quadmesh.py`, FIELD_MODELING.md "F6") build on these quads and
+  the store's edge planes; they are not the dual contouring mesh. Views at coarser levels round edges narrower than a coarse cell (no edge cells above level 0).
 
