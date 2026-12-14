@@ -137,3 +137,17 @@ doc section "Photoreal humans in extreme close-up" places the work:
 - Speeds are CPU-only so far (one 512 px, 256 spp field render ~15-20 min on 4 cloud CPUs); measure on the 4090.
 - FR4 caches glue to brick facings: kind 3 in `cache_entry` returns -1 today.
 - Don't retry list (ROADMAP_FULL 2.1) applies to FR4 caches.
+
+## FR8 done (strand hair, branch claude/project-thread-p9aimc on FR3's nzespc)
+- `orrunrender.strands`: `Strands` (Catmull-Rom or linear curves, widths per point, pigment per curve),
+  `read_hair_usda` (the hair tool's BasisCurves export), `tessellate` (round cones within 5% of r from the curve),
+  `StrandTree`/`StrandUpload` (one BVH, rides in `SplatTree.st`), `vellus()` on a field. Hit kind 4: prim = piece,
+  `fn` = curve tangent, `fp.x` = radius. Skip index -2 - piece for rays leaving a fibre (`render.strand_skip`).
+- Splat hair removed from the renderer (Gaussians.hair, surfel 3, capsule code, load_hair_splats). The app still has
+  "Hair as Splats" export (orrunfx.hair.splats, export_hair_splats, groom_small.npz): it feeds nothing now; retire it.
+- Scale-aware offsets (FR3 handed this to FR8): `Hit.eps`; field hits leave at min(RAY_EPS, 0.05 world cell)
+  (`field_gpu.EPS_CELLS`, `FieldTree.inst_eps`), and field_trace's tmin per instance is min(tmin, eps / 2).
+- Reference: straight fibres render bit-identical to the old capsules; groom (800 strands) mean within 0.01%.
+- Open: analytic sub-pixel coverage and fur-lobe LOD (character judges), cubic intersector if memory needs it,
+  vellus look (pale fibres, specular) to be tuned against the owner's macro photos in FR7.
+
