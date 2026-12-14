@@ -1,0 +1,1032 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""U1: the brick store of the unified material field (docs/UNIFIED_FIELD.md "U1: the brick store").
+
+One ``BrickStore`` is one object: a sparse tree of 8x8x8-cell bricks holding its shape (a narrow-band signed
+distance) and its matter (surface tiles and custom channels), with levels of detail, non-destructive edit layers
+and instance references to other stores. ``save`` writes it as an ``orrunfx.stream/1`` folder (meta ``kind``
+"bricks") of raw little-endian files that numpy alone can map, so Orrun Render reads it without importing
+Orrun FX; ``open_store`` maps one back.
+
+**Grid.** Level ``l`` has cells of ``cell * 2**l``; brick ``b`` (int coords, >= 0) covers cells ``8b .. 8b+7``
+from ``origin``. Level ``l+1`` brick ``b`` is the parent of level ``l`` bricks ``2b .. 2b+1``. The top level is
+dense over the object's padded bounds, so every lookup resolves; finer levels keep the bricks within the band
+of the surface.
+
+**Shape.** ``sdf`` (n, 512) uint8 per level: the distance at the brick's 8^3 cell corners (``x`` fastest), the
+``+1`` corner living in the neighbour brick, or read from the next coarser level when that brick is absent.
+``d = (q / 255 * 2 - 1) * band * cell_l``, clamped to +-``band`` cells, negative inside. Trilinear between
+corners; Lipschitz <= ``meta.lipschitz`` (1 for a true distance).
+
+**Surface tiles** (colour, material maps, user tile channels). Per brick, a 6-bit ``facing`` mask (bit ``f`` for
+facing ``f`` in +x, -x, +y, -y, +z, -z order) and ``tile_first``, the index of its first tile; its tiles follow in
+facing order. A tile is r x r texels over the brick's face projection (drop the facing axis, keep the other two
+in ascending order, no mirroring for minus facings), stored as (r/4)^2 GPU blocks row-major by block
+(``blocks.py``: BC7 colour, BC5 normals, BC4 single channels). Baked from surface samples by least squares
+(``colour_quality.Tiles``: the method the colour quality study settled). A point reads the tile of its own brick
+and facing, else the nearest neighbouring brick's tile of that facing, else the next coarser level.
+
+**Custom channels** (``add_channel``): any name, dtype (u8, u16, f16, f32), width and rate (1, 2 or 8 cells per
+sample: per voxel, per 2^3 block, per brick), sampled at the centres of their blocks and read trilinearly inside
+the brick.
+
+**Edit layers** (``edit``, ``paint``): sparse brick stores on the same grid with an operation (union, subtract,
+intersect, replace for shape; paint for tiles), blend and opacity. Reads apply them in order; ``resolve`` writes a
+store with them applied. **Instances** (``instance``): other stores placed by a 3x4 transform; reads take the
+nearest surface among the store and its instances. A store with no bricks of its own and only instances is an
+assembly (a forest, a prop of several meshes).
+
+Nothing in the app uses this yet; ``python -m orrunfx.unified.budget`` measures it against U0's targets.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from ..core.stream import FORMAT
+from . import blocks as BC
+
+KIND = "bricks"
+VERSION = 1
+BRICK = 8
+BAND = 4.0  # cells of narrow band each side of the surface (the quantised range)
+KEEP = 1.8  # a brick below the top is kept when a corner is within this many cells (> sqrt 3: any cell the
+# surface crosses, the last row included, whose far corners sit in the neighbour brick)
+DIRS = 6
+_AX = ((1, 2), (0, 2), (0, 1))  # in-plane axes of each facing axis
+_DT = {"u8": "<u1", "u16": "<u2", "f16": "<f2", "f32": "<f4"}
+_CORNERS = np.array([(x, y, z) for z in range(BRICK) for y in range(BRICK) for x in range(BRICK)], np.int64)
+OPS = ("union", "subtract", "intersect", "replace", "paint")
+
+
+# -- keys -----------------------------------------------------------------------------------------------------------
+def _spread(v: np.ndarray) -> np.ndarray:
+    v = v.astype(np.uint64) & np.uint64(0x1FFFFF)
+    v = (v | (v << np.uint64(32))) & np.uint64(0x1F00000000FFFF)
+    v = (v | (v << np.uint64(16))) & np.uint64(0x1F0000FF0000FF)
+    v = (v | (v << np.uint64(8))) & np.uint64(0x100F00F00F00F00F)
+    v = (v | (v << np.uint64(4))) & np.uint64(0x10C30C30C30C30C3)
+    return (v | (v << np.uint64(2))) & np.uint64(0x1249249249249249)
+
+
+def morton(b: np.ndarray) -> np.ndarray:
+    """63-bit Morton key of brick coords (m, 3), 0 <= coord < 2^21."""
+    b = np.asarray(b, np.int64)
+    return _spread(b[:, 0]) | (_spread(b[:, 1]) << np.uint64(1)) | (_spread(b[:, 2]) << np.uint64(2))
+
+
+def facing_of(n: np.ndarray) -> np.ndarray:
+    """Facing (0..5: +x, -x, +y, -y, +z, -z) of normals (m, 3): the main axis and its sign."""
+    n = np.asarray(n, np.float64)
+    ax = np.argmax(np.abs(n), axis=1)
+    return (2 * ax + (n[np.arange(len(n)), ax] < 0)).astype(np.int64)
+
+
+_POP = np.array([bin(i).count("1") for i in range(64)], np.int64)
+
+
+# -- channel specs --------------------------------------------------------------------------------------------------
+@dataclass
+class TileChannel:
+    """A surface layer of r x r tiles. ``encoding``: "srgb" (colour), "linear" (material values), "normal"
+    (tangent space x, y in the tile's facing frame; z rebuilt). Values are 0..255 like the textures they come
+    from. ``default`` is read where no tile is near."""
+
+    name: str
+    codec: str = "bc7"
+    r: int = 4
+    encoding: str = "srgb"
+    default: tuple = (128.0, 128.0, 128.0)
+
+    @property
+    def width(self) -> int:
+        return 3 if self.encoding == "normal" else BC.CODECS[self.codec][1]
+
+    def meta(self) -> dict:
+        return {"codec": self.codec, "r": self.r, "encoding": self.encoding, "width": self.width,
+                "default": [float(x) for x in self.default], "block_bytes": BC.CODECS[self.codec][0],
+                "blocks_per_tile": (self.r // 4) ** 2}
+
+
+@dataclass
+class VoxelChannel:
+    """A user channel at ``rate`` cells per sample (1: every cell, 2: 2^3 blocks, 8: one per brick). u8/u16 store
+    ``lo + q / qmax * (hi - lo)``; f16/f32 store the value."""
+
+    name: str
+    dtype: str = "f16"
+    width: int = 1
+    rate: int = 8
+    lo: float = 0.0
+    hi: float = 1.0
+    default: float = 0.0
+
+    @property
+    def side(self) -> int:
+        return BRICK // self.rate
+
+    def meta(self) -> dict:
+        return {"dtype": self.dtype, "width": self.width, "rate": self.rate, "lo": self.lo, "hi": self.hi,
+                "default": self.default}
+
+    def encode(self, v: np.ndarray) -> np.ndarray:
+        if self.dtype in ("u8", "u16"):
+            qmax = 255 if self.dtype == "u8" else 65535
+            q = np.round((np.asarray(v, np.float64) - self.lo) / (self.hi - self.lo) * qmax)
+            return np.clip(q, 0, qmax).astype(_DT[self.dtype])
+        return np.asarray(v).astype(_DT[self.dtype])
+
+    def decode(self, q: np.ndarray) -> np.ndarray:
+        if self.dtype in ("u8", "u16"):
+            qmax = 255 if self.dtype == "u8" else 65535
+            return self.lo + q.astype(np.float32) / qmax * np.float32(self.hi - self.lo)
+        return q.astype(np.float32)
+
+
+# -- one level --------------------------------------------------------------------------------------------------------
+class Level:
+    """The bricks of one level, sorted by Morton key."""
+
+    def __init__(self, coord: np.ndarray, sdf: np.ndarray | None, facing=None, tile_first=None, tiles=None,
+                 voxels=None):
+        self.coord = np.asarray(coord, np.int32).reshape(-1, 3)
+        self.key = morton(self.coord)
+        self.sdf = sdf  # (n, 512) uint8 or None (a paint layer)
+        n = len(self.coord)
+        self.facing = np.zeros(n, np.uint8) if facing is None else np.asarray(facing, np.uint8)
+        self.tile_first = np.zeros(n, np.uint32) if tile_first is None else np.asarray(tile_first, np.uint32)
+        self.tiles: dict[str, np.ndarray] = dict(tiles or {})  # name -> (tiles * blocks_per_tile, block bytes)
+        self.voxels: dict[str, np.ndarray] = dict(voxels or {})  # name -> (n, side^3, width)
+        self._decoded: dict[str, np.ndarray] = {}
+
+    def __len__(self) -> int:
+        return len(self.coord)
+
+    @property
+    def ntiles(self) -> int:
+        return int(_POP[self.facing].sum()) if len(self.facing) else 0
+
+    def find(self, b: np.ndarray) -> np.ndarray:
+        """Index of each brick coord (m, 3), -1 where the level has no such brick."""
+        b = np.asarray(b, np.int64)
+        ok = ((b >= 0) & (b < 1 << 21)).all(1)
+        k = morton(np.where(ok[:, None], b, 0))
+        i = np.searchsorted(self.key, k)
+        i = np.minimum(i, max(len(self.key) - 1, 0))
+        hit = ok & (len(self.key) > 0)
+        if len(self.key):
+            hit &= self.key[i] == k
+        return np.where(hit, i, -1)
+
+    def tile_index(self, bi: np.ndarray, f: np.ndarray) -> np.ndarray:
+        """Tile number of facing ``f`` in brick ``bi`` (-1 where the brick has none or bi is -1)."""
+        m = self.facing[np.maximum(bi, 0)].astype(np.int64)
+        has = (bi >= 0) & ((m >> f) & 1).astype(bool)
+        below = _POP[m & ((1 << f) - 1)]
+        return np.where(has, self.tile_first[np.maximum(bi, 0)].astype(np.int64) + below, -1)
+
+    def decoded(self, ch: TileChannel) -> np.ndarray:
+        """(tiles, r*r, width) float32 texels of a tile channel (decoded once; a GPU decodes in hardware)."""
+        out = self._decoded.get(ch.name)
+        if out is None:
+            data = np.asarray(self.tiles[ch.name])
+            dec = BC.CODECS[ch.codec][3](data) if len(data) else np.zeros((0, 16, BC.CODECS[ch.codec][1]), np.float32)
+            k = ch.r // 4
+            t = len(dec) // (k * k)
+            c = dec.shape[-1]
+            dec = dec.reshape(t, k, k, 4, 4, c).transpose(0, 1, 3, 2, 4, 5).reshape(t, ch.r * ch.r, c)
+            if ch.encoding == "normal":
+                dec = np.concatenate([dec, BC.normal_z(dec)[..., None]], -1)
+            out = self._decoded[ch.name] = dec.astype(np.float32)
+        return out
+
+    def nbytes(self) -> dict:
+        out = {"coord": self.coord.nbytes, "key": self.key.nbytes}
+        if self.sdf is not None:
+            out["sdf"] = int(np.asarray(self.sdf).nbytes)
+        if self.tiles:
+            out["facing"] = self.facing.nbytes
+            out["tile_first"] = self.tile_first.nbytes
+        for k, v in self.tiles.items():
+            out[f"tile:{k}"] = int(np.asarray(v).nbytes)
+        for k, v in self.voxels.items():
+            out[f"voxel:{k}"] = int(np.asarray(v).nbytes)
+        return out
+
+
+@dataclass
+class Layer:
+    """A non-destructive edit: a sparse store on the same grid, applied by ``op`` (``OPS``) with ``blend``
+    ("hard" or "smooth", radius in metres) and ``opacity`` 0..1."""
+
+    name: str
+    op: str
+    store: BrickStore
+    blend: str = "hard"
+    radius: float = 0.0
+    opacity: float = 1.0
+    enabled: bool = True
+
+    def meta(self) -> dict:
+        return {"name": self.name, "op": self.op, "blend": self.blend, "radius": self.radius,
+                "opacity": self.opacity, "enabled": self.enabled}
+
+
+def _smin(a, b, k):
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * k * 0.25
+
+
+# -- the store --------------------------------------------------------------------------------------------------------
+@dataclass
+class BrickStore:
+    origin: np.ndarray
+    cell: float
+    levels: list[Level] = field(default_factory=list)
+    band: float = BAND
+    lipschitz: float = 1.0
+    dense_top: bool = True
+    top: tuple = (0, 0, 0)  # bricks per axis of the dense top level
+    tile_channels: dict[str, TileChannel] = field(default_factory=dict)
+    voxel_channels: dict[str, VoxelChannel] = field(default_factory=dict)
+    layers: list[Layer] = field(default_factory=list)
+    refs: list[BrickStore] = field(default_factory=list)
+    inst_ref: np.ndarray = field(default_factory=lambda: np.zeros(0, np.uint32))
+    inst_xf: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 4), np.float32))
+    name: str = ""
+    folder: Path | None = None
+
+    # -- building ---------------------------------------------------------------------------------------------------
+    def cell_at(self, level: int) -> float:
+        return self.cell * (1 << level)
+
+    def corners(self, lv: int, coord: np.ndarray) -> np.ndarray:
+        """World positions (n, 512, 3) of the 8^3 corners of bricks ``coord`` at level ``lv``."""
+        cl = self.cell_at(lv)
+        return self.origin + (coord.astype(np.int64)[:, None, :] * BRICK + _CORNERS[None]) * cl
+
+    def quantise(self, d: np.ndarray, lv: int) -> np.ndarray:
+        t = np.clip(np.asarray(d, np.float64) / (self.band * self.cell_at(lv)), -1, 1)
+        return np.round((t + 1) * 127.5).astype(np.uint8)
+
+    def dequantise(self, q: np.ndarray, lv: int) -> np.ndarray:
+        return (q.astype(np.float32) / np.float32(127.5) - 1) * np.float32(self.band * self.cell_at(lv))
+
+    @classmethod
+    def from_distance(cls, distance, bounds, cell: float, levels: int | None = None, band: float = BAND,
+                      lipschitz: float = 1.0, origin=None, dense_top: bool = True, name: str = "",
+                      keep: float = KEEP, batch: int = 2_000_000) -> BrickStore:
+        """Sample a signed distance ``distance(p (m, 3)) -> (m,)`` into bricks. ``bounds`` (lo, hi) is the
+        object's box. ``origin`` and ``levels`` fix the grid (an edit layer shares its object's); a sparse store
+        (``dense_top`` False) keeps only bricks near the surface at every level. Below the top a brick is kept when
+        a corner is within ``keep`` cells of the surface, so every cell the surface crosses has all 8 corners at
+        its own level; distances further out come from coarser levels."""
+        lo, hi = (np.asarray(x, np.float64) for x in bounds)
+        ext = float((hi - lo).max())
+        if levels is None:
+            levels = max(1, int(np.ceil(np.log2(max(ext / (BRICK * cell), 1.0)))))
+        top = levels - 1
+        ctop = cell * (1 << top)
+        if origin is None:
+            origin = lo - band * ctop
+        store = cls(np.asarray(origin, np.float64), float(cell), band=float(band), lipschitz=float(lipschitz),
+                    dense_top=dense_top, name=name)
+        side = BRICK * ctop
+        b0 = np.maximum(np.floor((lo - band * ctop - store.origin) / side).astype(np.int64), 0)
+        b1 = np.floor((hi + band * ctop - store.origin) / side).astype(np.int64)
+        if dense_top:
+            if (b0 > 0).any():
+                raise ValueError("a dense store's origin must be at or below its bounds")
+            b0 = np.zeros(3, np.int64)
+            store.top = tuple(int(x) for x in b1 + 1)
+        grid = np.stack(np.meshgrid(*[np.arange(b0[i], b1[i] + 1) for i in range(3)], indexing="ij"), -1)
+        cand = grid.reshape(-1, 3)
+        built: list[Level | None] = [None] * levels
+        for lv in range(top, -1, -1):
+            cl = store.cell_at(lv)
+            if lv < top or not dense_top:  # cheap test on the brick centre first (Lipschitz bound)
+                ctr = store.origin + (cand + 0.5) * BRICK * cl
+                dc = np.concatenate([np.asarray(distance(ctr[s:s + batch]), np.float64)
+                                     for s in range(0, len(ctr), batch)]) if len(ctr) else np.zeros(0)
+                reach = lipschitz * (np.sqrt(3) * 0.5 * BRICK * cl + keep * cl)
+                cand = cand[np.abs(dc) <= reach]
+            per = max(1, batch // 512)
+            sdf = np.zeros((len(cand), 512), np.uint8)
+            kept = np.ones(len(cand), bool)
+            for s in range(0, len(cand), per):
+                p = store.corners(lv, cand[s:s + per]).reshape(-1, 3)
+                d = np.asarray(distance(p), np.float64).reshape(-1, 512)
+                sdf[s:s + per] = store.quantise(d, lv)
+                if lv < top or not dense_top:
+                    kept[s:s + per] = np.abs(d).min(1) <= keep * cl
+            cand, sdf = cand[kept], sdf[kept]
+            order = np.argsort(morton(cand), kind="stable")
+            built[lv] = Level(cand[order], sdf[order])
+            if lv:
+                kids = (cand[:, None, :] * 2 + _CORNERS[[0, 1, 8, 9, 64, 65, 72, 73]][None]).reshape(-1, 3)
+                cand = np.unique(kids, axis=0)
+        store.levels = [lv for lv in built if lv is not None]
+        return store
+
+    @classmethod
+    def from_field(cls, model, cell: float, **kw) -> BrickStore:
+        """A field model (``fields.model.FieldModel``: ``distance``, ``bounds``, ``lipschitz``) as bricks."""
+        kw.setdefault("lipschitz", float(model.lipschitz()))
+        return cls.from_distance(model.distance, model.bounds(), cell, **kw)
+
+    def bounds(self) -> tuple[np.ndarray, np.ndarray]:
+        """World box of the bricks (level 0) and of the instances."""
+        los, his = [], []
+        if self.levels and len(self.levels[0]):
+            side = BRICK * self.cell
+            c = self.levels[0].coord.astype(np.int64)
+            los.append(self.origin + c.min(0) * side)
+            his.append(self.origin + (c.max(0) + 1) * side)
+        for ri, ref in enumerate(self.refs):
+            sel = self.inst_ref == ri
+            if not sel.any():
+                continue
+            rlo, rhi = ref.bounds()
+            box = np.array([[x, y, z] for x in (rlo[0], rhi[0]) for y in (rlo[1], rhi[1]) for z in (rlo[2], rhi[2])])
+            xf = self.inst_xf[sel].astype(np.float64)
+            w = np.einsum("mij,kj->mki", xf[:, :, :3], box) + xf[:, None, :, 3]
+            los.append(w.reshape(-1, 3).min(0))
+            his.append(w.reshape(-1, 3).max(0))
+        if not los:
+            return np.zeros(3), np.zeros(3)
+        return np.min(los, 0), np.max(his, 0)
+
+    # -- shape reads ----------------------------------------------------------------------------------------------
+    def _corner_values(self, c: np.ndarray, lv: int, absent: float) -> np.ndarray:
+        """Distances at integer corners ``c`` (m, 3) of level ``lv``."""
+        L = self.levels[lv]
+        top = len(self.levels) - 1
+        if lv == top and self.dense_top:
+            c = np.clip(c, 0, np.asarray(self.top, np.int64) * BRICK - 1)
+        b = c >> 3
+        loc = c & 7
+        bi = L.find(b)
+        out = np.empty(len(c), np.float32)
+        hit = bi >= 0
+        if hit.any():
+            q = np.asarray(L.sdf)[bi[hit], loc[hit, 2] * 64 + loc[hit, 1] * 8 + loc[hit, 0]]
+            out[hit] = self.dequantise(q, lv)
+        miss = ~hit
+        if miss.any():
+            if lv < top:
+                p = self.origin + c[miss] * self.cell_at(lv)
+                out[miss] = self._sdf_level(p, lv + 1, absent)
+            else:
+                out[miss] = absent
+        return out
+
+    def _sdf_level(self, p: np.ndarray, lv: int, absent: float) -> np.ndarray:
+        """Trilinear distance at level ``lv``; points whose own brick is absent read the next coarser level."""
+        p = np.asarray(p, np.float64)
+        g = (p - self.origin) / self.cell_at(lv)
+        i0 = np.floor(g).astype(np.int64)
+        out = np.empty(len(g), np.float32)
+        top = len(self.levels) - 1
+        if lv < top or not self.dense_top:
+            here = self.levels[lv].find(i0 >> 3) >= 0
+            away = np.nonzero(~here)[0]
+            if len(away):
+                out[away] = self._sdf_level(p[away], lv + 1, absent) if lv < top else absent
+            idx = np.nonzero(here)[0]
+        else:
+            idx = np.arange(len(g))
+        if not len(idx):
+            return out
+        f = (g[idx] - i0[idx]).astype(np.float32)
+        acc = np.zeros(len(idx), np.float32)
+        for dx in (0, 1):
+            wx = f[:, 0] if dx else 1 - f[:, 0]
+            for dy in (0, 1):
+                wy = f[:, 1] if dy else 1 - f[:, 1]
+                for dz in (0, 1):
+                    wz = f[:, 2] if dz else 1 - f[:, 2]
+                    acc += wx * wy * wz * self._corner_values(i0[idx] + (dx, dy, dz), lv, absent)
+        out[idx] = acc
+        return out
+
+    def far(self) -> float:
+        """The distance a sparse store reads where it has no bricks (outside its band at the top level)."""
+        return float(self.band * self.cell_at(max(len(self.levels) - 1, 0)))
+
+    def _own_sdf(self, p: np.ndarray, level: int = 0) -> np.ndarray:
+        """This store's bricks and edit layers (no instances)."""
+        if not self.levels:
+            return np.full(len(p), np.inf, np.float32)
+        d = self._sdf_level(p, min(level, len(self.levels) - 1), self.far())
+        for ly in self.layers:
+            if not ly.enabled or ly.op == "paint":
+                continue
+            e = ly.store._sdf_level(p, min(level, len(ly.store.levels) - 1), ly.store.far())
+            k = ly.radius
+            if ly.op == "union":
+                r = _smin(d, e, k) if ly.blend == "smooth" and k > 0 else np.minimum(d, e)
+            elif ly.op == "subtract":
+                r = -_smin(-d, e, k) if ly.blend == "smooth" and k > 0 else np.maximum(d, -e)
+            elif ly.op == "intersect":
+                r = -_smin(-d, -e, k) if ly.blend == "smooth" and k > 0 else np.maximum(d, e)
+            elif ly.op == "replace":
+                r = np.where(ly.store.present(p, level), e, d)
+            else:
+                raise ValueError(f"unknown layer op {ly.op!r}")
+            d = d + np.float32(ly.opacity) * (r - d) if ly.opacity < 1 else r
+        return d.astype(np.float32)
+
+    def present(self, p: np.ndarray, level: int = 0) -> np.ndarray:
+        """Whether this store has a brick at ``p`` at ``level``."""
+        lv = min(level, len(self.levels) - 1)
+        b = np.floor((np.asarray(p, np.float64) - self.origin) / (BRICK * self.cell_at(lv))).astype(np.int64)
+        return self.levels[lv].find(b) >= 0
+
+    def _pairs(self, p: np.ndarray):
+        """(point, instance) pairs whose point is inside the instance's bounding sphere (plus the band)."""
+        from scipy.spatial import KDTree
+
+        m = len(self.inst_ref)
+        if not m or not len(p):
+            return np.zeros(0, np.int64), np.zeros(0, np.int64)
+        cen = np.zeros((m, 3))
+        rad = np.zeros(m)
+        for ri, ref in enumerate(self.refs):
+            sel = np.nonzero(self.inst_ref == ri)[0]
+            if not len(sel):
+                continue
+            rlo, rhi = ref.bounds()
+            c = (rlo + rhi) / 2
+            xf = self.inst_xf[sel].astype(np.float64)
+            cen[sel] = np.einsum("mij,j->mi", xf[:, :, :3], c) + xf[:, :, 3]
+            s = np.linalg.norm(xf[:, :, :3], ord=2, axis=(1, 2))
+            rad[sel] = s * (np.linalg.norm(rhi - rlo) / 2 + ref.far())
+        tp = KDTree(p)
+        ti = KDTree(cen)
+        coo = ti.sparse_distance_matrix(tp, float(np.max(rad)), output_type="coo_matrix")
+        inst, pt, dist = coo.row.astype(np.int64), coo.col.astype(np.int64), coo.data
+        ok = dist <= rad[inst]
+        # sparse_distance_matrix drops exact zero distances; add points sitting on an instance centre
+        z = ti.query(p, k=1)
+        on = np.nonzero(z[0] == 0)[0]
+        inst, pt = np.concatenate([inst[ok], z[1][on].astype(np.int64)]), np.concatenate([pt[ok], on])
+        return pt, inst
+
+    def _local(self, p: np.ndarray, inst: np.ndarray):
+        xf = self.inst_xf[inst].astype(np.float64)
+        A, t = xf[:, :, :3], xf[:, :, 3]
+        Ai = np.linalg.inv(A)
+        lp = np.einsum("mij,mj->mi", Ai, p - t)
+        smin = np.linalg.svd(A, compute_uv=False)[:, -1]
+        return lp, smin, A, Ai
+
+    def sample_sdf(self, p: np.ndarray, level: int = 0, nearest: bool = False):
+        """Signed distance at world points ``p`` (m, 3): the store's bricks with its edit layers applied, and its
+        instances (union). ``nearest``: also return which surface is nearest (-1 the store itself, else the
+        instance number)."""
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        d = self._own_sdf(p, level)
+        who = np.full(len(p), -1, np.int64)
+        pt, inst = self._pairs(p)
+        if len(pt):
+            lp, smin, _A, _Ai = self._local(p[pt], inst)
+            e = np.empty(len(pt), np.float32)
+            for ri, ref in enumerate(self.refs):
+                sel = np.nonzero(self.inst_ref[inst] == ri)[0]
+                if len(sel):
+                    e[sel] = ref.sample_sdf(lp[sel], level) * smin[sel]
+            order = np.argsort(e, kind="stable")  # the nearest instance per point wins
+            first = np.unique(pt[order], return_index=True)[1]
+            best_pt, best_e, best_i = pt[order][first], e[order][first], inst[order][first]
+            closer = best_e < d[best_pt]
+            d[best_pt[closer]] = best_e[closer]
+            who[best_pt[closer]] = best_i[closer]
+        if not self.levels and not self.layers:
+            d = np.where(np.isfinite(d), d, np.float32(self.far_assembly()))
+        return (d, who) if nearest else d
+
+    def far_assembly(self) -> float:
+        return max([ref.far() for ref in self.refs] + [0.0])
+
+    def normal(self, p: np.ndarray, level: int = 0, h: float | None = None) -> np.ndarray:
+        """Unit gradient of ``sample_sdf`` by central differences (``h`` default half a cell)."""
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        h = 0.5 * self._finest_cell() if h is None else h
+        g = np.stack([self.sample_sdf(p + e, level) - self.sample_sdf(p - e, level) for e in np.eye(3) * h], 1)
+        return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-20)
+
+    def _finest_cell(self) -> float:
+        cells = [self.cell] if self.levels else []
+        cells += [ref._finest_cell() for ref in self.refs]
+        return min(cells) if cells else 1.0
+
+    def apron(self, level: int = 0) -> np.ndarray:
+        """(n, 9, 9, 9) uint8 distances [z, y, x] of level ``level``'s bricks with the +1 corners filled in (from
+        the neighbour brick, else the coarser level), for a renderer that wants a trilinear read inside one
+        brick. Same quantisation as ``sdf``."""
+        L = self.levels[level]
+        n = len(L)
+        out = np.empty((n, 9, 9, 9), np.uint8)
+        out[:, :8, :8, :8] = np.asarray(L.sdf).reshape(n, 8, 8, 8)
+        g = np.array([(x, y, z) for z in range(9) for y in range(9) for x in range(9)
+                      if x == 8 or y == 8 or z == 8], np.int64)
+        c = (L.coord.astype(np.int64)[:, None, :] * BRICK + g[None]).reshape(-1, 3)
+        v = self._corner_values(c, level, self.far()).reshape(n, len(g))
+        out[:, g[:, 2], g[:, 1], g[:, 0]] = self.quantise(v, level)
+        return out
+
+    # -- surface tiles --------------------------------------------------------------------------------------------
+    def bake_tiles(self, ch: TileChannel, points: np.ndarray, facing: np.ndarray, values: np.ndarray,
+                   iters: int = 30, lam_rel: float = 0.02) -> dict:
+        """Fit a tile channel at level 0 from surface samples (points (m, 3) world, facing (m,), values (m, c)
+        0..255) by least squares to the bilinear read, encode it, and build its coarser levels. The samples should
+        be an even grid of about 2 or more a texel along each side (``colour_quality.raster``). Returns counts."""
+        from .colour_quality import Tiles
+
+        L0 = self.levels[0]
+        vals = np.asarray(values, np.float32).reshape(len(points), -1)
+        if vals.shape[1] < 3:
+            vals = np.concatenate([vals, np.zeros((len(vals), 3 - vals.shape[1]), np.float32)], 1)
+        rel = (np.asarray(points, np.float64) - self.origin).astype(np.float32)
+        b = np.floor(rel / np.float32(BRICK * self.cell)).astype(np.int64)
+        inside = L0.find(b) >= 0
+        t = Tiles(BRICK * self.cell, ch.r).fit(rel[inside], np.asarray(facing)[inside], vals[inside],
+                                                 iters=iters, lam_rel=lam_rel)
+        key = t.keys
+        f = (key & 1023).astype(np.int64)
+        bp = key >> 10
+        bc = np.stack([bp >> 34, (bp >> 17) & ((1 << 17) - 1), bp & ((1 << 17) - 1)], 1)
+        self.tile_channels[ch.name] = ch
+        self._set_tiles(0, ch, L0.find(bc), f, t.img)
+        for lv in range(1, len(self.levels)):
+            self._tiles_from_finer(ch, lv)
+        return {"samples": int(len(points)), "outside": int((~inside).sum()), "tiles": int(len(key))}
+
+    def _set_tiles(self, lv: int, ch: TileChannel, bi: np.ndarray, f: np.ndarray, img: np.ndarray) -> None:
+        """Store tiles (brick index, facing, (t, r*r, 3) texels) at a level, merging the facing masks of every
+        tile channel there (a brick's tiles are in facing order; channels share the layout)."""
+        L = self.levels[lv]
+        ok = bi >= 0
+        bi, f, img = bi[ok], f[ok], img[ok]
+        mask = L.facing.astype(np.int64).copy()
+        np.bitwise_or.at(mask, bi, 1 << f)
+        if (mask != L.facing).any() and any(k != ch.name for k in L.tiles):  # new facings: re-lay the channels already there
+            old = {name: self._texels(lv, self.tile_channels[name]) for name in L.tiles if name != ch.name}
+            L.facing = mask.astype(np.uint8)
+            L.tile_first = self._firsts(L.facing)
+            for name, (obi, of, oimg) in old.items():
+                self._write_tiles(L, self.tile_channels[name], obi, of, oimg)
+        else:
+            L.facing = mask.astype(np.uint8)
+            L.tile_first = self._firsts(L.facing)
+        self._write_tiles(L, ch, bi, f, img)
+
+    @staticmethod
+    def _firsts(mask: np.ndarray) -> np.ndarray:
+        c = _POP[mask.astype(np.int64)]
+        return (np.cumsum(c) - c).astype(np.uint32)
+
+    def _texels(self, lv: int, ch: TileChannel):
+        """(brick index, facing, texels) of every tile of a channel at a level, decoded."""
+        L = self.levels[lv]
+        bits = (L.facing.astype(np.int64)[:, None] >> np.arange(DIRS)) & 1
+        bi, f = np.nonzero(bits)  # row-major: bricks in order, facings ascending, as the tiles are laid out
+        return bi, f, L.decoded(ch)[..., :3] if ch.encoding != "normal" else L.decoded(ch)
+
+    def _write_tiles(self, L: Level, ch: TileChannel, bi, f, img) -> None:
+        nt = L.ntiles
+        full = np.zeros((nt, ch.r * ch.r, 3), np.float32)
+        full[:] = np.asarray(ch.default, np.float32)[:3]
+        ti = L.tile_index(bi, f)
+        full[ti] = img[..., :3]
+        k = ch.r // 4
+        blk = full.reshape(nt, k, 4, k, 4, 3).transpose(0, 1, 3, 2, 4, 5).reshape(nt * k * k, 16, 3)
+        L.tiles[ch.name] = BC.CODECS[ch.codec][2](blk) if len(blk) else \
+            np.zeros((0, BC.CODECS[ch.codec][0]), np.uint8)
+        L._decoded.pop(ch.name, None)
+
+    def _tiles_from_finer(self, ch: TileChannel, lv: int) -> None:
+        """Level ``lv``'s tiles from level ``lv - 1``'s: each parent tile is its children's tiles of the same
+        facing, halved and placed by the child's position across the face; children stacked along the facing
+        axis are averaged. Texels no child covers are filled from their neighbours."""
+        from .colour import _dilate
+
+        P, F = self.levels[lv], self.levels[lv - 1]
+        bi, f, img = self._texels(lv - 1, ch)
+        if not len(bi):
+            self._set_tiles(lv, ch, np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros((0, ch.r * ch.r, 3)))
+            return
+        r, h = ch.r, ch.r // 2
+        cc = F.coord[bi].astype(np.int64)
+        pi = P.find(cc >> 1)
+        a = f // 2
+        ua = np.array([u for u, _ in _AX])[a]
+        va = np.array([v for _, v in _AX])[a]
+        cu = (cc[np.arange(len(cc)), ua] & 1)
+        cv = (cc[np.arange(len(cc)), va] & 1)
+        small = img[..., :3].reshape(-1, h, 2, h, 2, 3).mean((2, 4))  # (t, h, h, 3)
+        key = pi * DIRS + f
+        uk, inv = np.unique(key, return_inverse=True)
+        acc = np.zeros((len(uk), r, r, 3), np.float64)
+        cnt = np.zeros((len(uk), r, r), np.float64)
+        rows = np.arange(h)
+        for qu in (0, 1):
+            for qv in (0, 1):
+                s = np.nonzero((cu == qu) & (cv == qv))[0]
+                if not len(s):
+                    continue
+                yy = (qv * h + rows)[:, None]
+                xx = (qu * h + rows)[None, :]
+                np.add.at(acc, (inv[s][:, None, None], yy[None], xx[None]), small[s])
+                np.add.at(cnt, (inv[s][:, None, None], yy[None], xx[None]), 1.0)
+        out = acc / np.maximum(cnt, 1)[..., None]
+        out = _dilate(out.astype(np.float32), cnt > 0)
+        self._set_tiles(lv, ch, (uk // DIRS).astype(np.int64), (uk % DIRS).astype(np.int64),
+                        out.reshape(len(uk), r * r, 3))
+
+    def _tile_read(self, ch: TileChannel, p: np.ndarray, f: np.ndarray, lv: int, own_only: bool = False):
+        """Bilinear tile reads at level ``lv`` (own brick, else nearest neighbour of that facing, else coarser
+        level, else the default) and whether the point's own brick had the tile."""
+        from .colour_quality import _bilerp
+
+        L = self.levels[lv]
+        side = BRICK * self.cell_at(lv)
+        g = (p - self.origin) / side
+        b = np.floor(g).astype(np.int64)
+        local = g - b
+        ti = L.tile_index(L.find(b), f) if ch.name in L.tiles else np.full(len(p), -1)
+        own = ti >= 0
+        if not own_only:
+            miss = np.nonzero(ti < 0)[0]
+            if len(miss) and ch.name in L.tiles:
+                offs = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if x or y or z])
+                lm = local[miss]
+                gap = np.where(offs[None] > 0, 1 - lm[:, None], np.where(offs[None] < 0, lm[:, None], 0.0))
+                order = np.argsort((gap ** 2).sum(2), 1, kind="stable")
+                for k in range(len(offs)):
+                    left = ti[miss] < 0
+                    if not left.any():
+                        break
+                    m = miss[left]
+                    o = offs[order[left, k]]
+                    j = L.tile_index(L.find(b[m] + o), f[m])
+                    hit = j >= 0
+                    ti[m[hit]] = j[hit]
+                    local[m[hit]] -= o[hit]
+        out = np.empty((len(p), ch.width), np.float32)
+        got = ti >= 0
+        if got.any():
+            a = f[got] // 2
+            rows = np.arange(int(got.sum()))
+            ua = np.array([u for u, _ in _AX])[a]
+            va = np.array([v for _, v in _AX])[a]
+            lg = local[got]
+            idx, w = _bilerp(lg[rows, ua] * ch.r, lg[rows, va] * ch.r, ch.r)
+            img = L.decoded(ch)
+            out[got] = np.einsum("nk,nkc->nc", w, img[ti[got][:, None], idx])[:, :ch.width]
+        rest = np.nonzero(~got)[0]
+        if len(rest):
+            if lv + 1 < len(self.levels) and not own_only:
+                out[rest] = self._tile_read(ch, p[rest], f[rest], lv + 1)[0]
+            else:
+                out[rest] = np.asarray(ch.default, np.float32)[:ch.width]
+        return out, own
+
+    def _own_sample(self, name: str, p: np.ndarray, n: np.ndarray | None, level: int) -> np.ndarray:
+        if name in self.voxel_channels:
+            return self._voxel_read(self.voxel_channels[name], p, level)
+        if n is None:
+            raise ValueError(f"tile channel {name!r} needs surface normals")
+        ch = self.tile_channels[name]
+        f = facing_of(n)
+        lv = min(level, len(self.levels) - 1)
+        v, own = self._tile_read(ch, p, f, lv)
+        for ly in self.layers:
+            if not ly.enabled or name not in ly.store.tile_channels:
+                continue
+            e, has = ly.store._tile_read(ly.store.tile_channels[name], p, f, min(lv, len(ly.store.levels) - 1),
+                                         own_only=True)
+            a = np.where(has & own, np.float32(ly.opacity), np.where(has, 1.0, 0.0)).astype(np.float32)[:, None]
+            v = v + a * (e - v)
+            own = own | has
+        return v
+
+    def sample(self, name: str, p: np.ndarray, n: np.ndarray | None = None, level: int = 0) -> np.ndarray:
+        """Channel ``name`` at world points ``p`` (m, 3) with surface normals ``n`` (tile channels; default: the
+        field's gradient), from the nearest surface among the store and its instances, edit layers applied."""
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        n = self.normal(p, level) if n is None and name not in self.voxel_channels else n
+        _d, who = self.sample_sdf(p, level, nearest=True)
+        own = who < 0
+        out = None
+        if own.any():
+            v = self._own_sample(name, p[own], None if n is None else np.asarray(n)[own], level)
+            out = np.zeros((len(p), v.shape[1]), np.float32)
+            out[own] = v
+        for ri, ref in enumerate(self.refs):
+            sel = np.nonzero(~own & (self.inst_ref[np.maximum(who, 0)] == ri))[0]
+            if not len(sel):
+                continue
+            lp, _s, _A, Ai = self._local(p[sel], who[sel])
+            ln = None if n is None else np.einsum("mji,mj->mi", Ai, np.asarray(n, np.float64)[sel])
+            v = ref.sample(name, lp, ln, level)
+            if out is None:
+                out = np.zeros((len(p), v.shape[1]), np.float32)
+            out[sel] = v
+        return np.zeros((len(p), 1), np.float32) if out is None else out
+
+    # -- custom channels ------------------------------------------------------------------------------------------
+    def sample_points(self, ch: VoxelChannel, lv: int) -> np.ndarray:
+        """World positions (n, side^3, 3) where channel ``ch`` is sampled at level ``lv`` (block centres)."""
+        s = ch.side
+        loc = np.array([(x, y, z) for z in range(s) for y in range(s) for x in range(s)], np.float64)
+        c = self.levels[lv].coord.astype(np.float64)
+        return self.origin + (c[:, None, :] * BRICK + (loc[None] + 0.5) * ch.rate) * self.cell_at(lv)
+
+    def add_channel(self, ch: VoxelChannel, values) -> None:
+        """Add a user channel (any name: "mana", "wetness", "temperature"...). ``values`` is a function of world
+        points (m, 3) -> (m,) or (m, width), evaluated at every level's sample points, or a constant."""
+        if ch.name in self.tile_channels or ch.name in ("sdf", "coord", "key", "facing", "tile_first"):
+            raise ValueError(f"channel name {ch.name!r} is taken")
+        self.voxel_channels[ch.name] = ch
+        for lv, L in enumerate(self.levels):
+            pts = self.sample_points(ch, lv)
+            if callable(values):
+                v = np.asarray(values(pts.reshape(-1, 3)), np.float64).reshape(len(L), ch.side ** 3, ch.width)
+            else:
+                v = np.broadcast_to(np.asarray(values, np.float64), (len(L), ch.side ** 3, ch.width))
+            L.voxels[ch.name] = ch.encode(v)
+
+    def _voxel_read(self, ch: VoxelChannel, p: np.ndarray, level: int) -> np.ndarray:
+        out = np.full((len(p), ch.width), np.float32(ch.default))
+        todo = np.arange(len(p))
+        for lv in range(min(level, len(self.levels) - 1), len(self.levels)):
+            if not len(todo):
+                break
+            L = self.levels[lv]
+            if ch.name not in L.voxels:
+                continue
+            g = (p[todo] - self.origin) / self.cell_at(lv)
+            b = np.floor(g / BRICK).astype(np.int64)
+            bi = L.find(b)
+            hit = bi >= 0
+            s = ch.side
+            if hit.any():
+                q = np.clip((g[hit] - b[hit] * BRICK) / ch.rate - 0.5, 0, s - 1)
+                i0 = np.minimum(np.floor(q).astype(np.int64), max(s - 2, 0))
+                fr = (q - i0).astype(np.float32) if s > 1 else np.zeros_like(q, np.float32)
+                data = ch.decode(np.asarray(L.voxels[ch.name])[bi[hit]])  # (h, s^3, w)
+                acc = np.zeros((int(hit.sum()), ch.width), np.float32)
+                for dx in (0, 1):
+                    for dy in (0, 1):
+                        for dz in (0, 1):
+                            if s == 1 and (dx or dy or dz):
+                                continue
+                            w = (fr[:, 0] if dx else 1 - fr[:, 0]) * (fr[:, 1] if dy else 1 - fr[:, 1]) * \
+                                (fr[:, 2] if dz else 1 - fr[:, 2])
+                            if s == 1:
+                                w = np.ones(len(fr), np.float32)
+                            j = np.minimum(i0 + (dx, dy, dz), s - 1)
+                            acc += w[:, None] * data[np.arange(len(j)), j[:, 2] * s * s + j[:, 1] * s + j[:, 0]]
+                out[todo[hit]] = acc
+            todo = todo[~hit]
+        return out
+
+    # -- edits ----------------------------------------------------------------------------------------------------
+    def _layer_store(self, distance, bounds) -> BrickStore:
+        return BrickStore.from_distance(distance, bounds, self.cell, levels=len(self.levels), band=self.band,
+                                        origin=self.origin, dense_top=False)
+
+    def edit(self, distance, bounds, op: str = "union", blend: str = "hard", radius: float = 0.0,
+             opacity: float = 1.0, name: str = "") -> Layer:
+        """Add a shape edit as a layer: ``distance`` (a signed distance function of world points) sampled into
+        sparse bricks inside ``bounds``, combined with what is below by ``op``. Nothing below is changed."""
+        if op not in OPS or op == "paint":
+            raise ValueError(f"shape op must be one of {OPS[:-1]}")
+        ly = Layer(name or f"{op}-{len(self.layers)}", op, self._layer_store(distance, bounds), blend, radius, opacity)
+        self.layers.append(ly)
+        return ly
+
+    def paint(self, name: str, points: np.ndarray, facing: np.ndarray, values: np.ndarray, opacity: float = 1.0,
+              layer: str = "") -> Layer:
+        """Paint a tile channel as a layer: the tiles the samples touch are baked into a sparse layer (same grid
+        and tile size) that covers what is below with ``opacity``. The bricks' shape is not touched."""
+        ch = self.tile_channels.get(name)
+        if ch is None:
+            raise KeyError(f"no tile channel {name!r}; bake one first")
+        L0 = self.levels[0]
+        b = np.floor((np.asarray(points, np.float64) - self.origin) / (BRICK * self.cell)).astype(np.int64)
+        coords = np.unique(b[L0.find(b) >= 0], axis=0)
+        st = BrickStore(self.origin.copy(), self.cell, band=self.band, dense_top=False)
+        st.levels = _levels_from_coords(coords, len(self.levels))
+        st.bake_tiles(TileChannel(**{**ch.__dict__}), points, facing, values)
+        ly = Layer(layer or f"paint-{len(self.layers)}", "paint", st, opacity=opacity)
+        self.layers.append(ly)
+        return ly
+
+    def resolve(self) -> BrickStore:
+        """A new store with the edit layers applied (instances are kept as references). Shape: every corner
+        resampled through the layers. Tiles: per brick and facing, the base tile then each layer's tile over it
+        (with its opacity where the base has one), as ``sample`` reads them."""
+        if not self.levels:
+            out = BrickStore(self.origin.copy(), self.cell, name=self.name)
+        else:
+            lo, hi = self.bounds()
+            for ly in self.layers:
+                if ly.enabled and ly.op in ("union", "replace"):
+                    llo, lhi = ly.store.bounds()
+                    lo, hi = np.minimum(lo, llo), np.maximum(hi, lhi)
+            out = BrickStore.from_distance(lambda q: self._own_sdf(q), (lo, hi), self.cell, levels=len(self.levels),
+                                           band=self.band, lipschitz=self.lipschitz, origin=self.origin,
+                                           name=self.name)
+            for name, ch in self.tile_channels.items():
+                bi, f, img = self._texels(0, ch)
+                key = list(zip(morton(self.levels[0].coord[bi]).tolist(), f.tolist(), strict=True))
+                tiles = dict(zip(key, img[..., :3], strict=True))
+                coords = {k: (c, ff) for k, c, ff in zip(key, self.levels[0].coord[bi], f, strict=True)}
+                has_base = set(tiles)
+                for ly in self.layers:
+                    if not ly.enabled or name not in ly.store.tile_channels:
+                        continue
+                    lbi, lf, limg = ly.store._texels(0, ly.store.tile_channels[name])
+                    lc = ly.store.levels[0].coord[lbi]
+                    lkey = list(zip(morton(lc).tolist(), lf.tolist(), strict=True))
+                    for k, c, ff, t in zip(lkey, lc, lf, limg[..., :3], strict=True):
+                        if k in tiles and k in has_base:
+                            tiles[k] = tiles[k] + ly.opacity * (t - tiles[k])
+                        else:
+                            tiles[k] = t
+                            coords[k] = (c, ff)
+                if not tiles:
+                    continue
+                ks = list(tiles)
+                cs = np.array([coords[k][0] for k in ks], np.int64)
+                fs = np.array([coords[k][1] for k in ks], np.int64)
+                out.tile_channels[name] = ch
+                out._set_tiles(0, ch, out.levels[0].find(cs), fs, np.stack([tiles[k] for k in ks]))
+                for lv in range(1, len(out.levels)):
+                    out._tiles_from_finer(ch, lv)
+            for name, vch in self.voxel_channels.items():
+                out.add_channel(vch, lambda q, nm=name, lv=0: self._voxel_read(self.voxel_channels[nm], q, lv))
+        out.refs, out.inst_ref, out.inst_xf = list(self.refs), self.inst_ref.copy(), self.inst_xf.copy()
+        return out
+
+    # -- instances ------------------------------------------------------------------------------------------------
+    def instance(self, ref: BrickStore, transforms) -> np.ndarray:
+        """Place ``ref`` (another store) at each transform ((m, 3, 4) or (m, 4, 4) local-to-world). Returns the
+        new instance numbers. The referenced store is kept once however many times it is placed."""
+        xf = np.asarray(transforms, np.float64)
+        xf = xf.reshape(-1, xf.shape[-2], 4)[:, :3, :]
+        ri = next((i for i, r in enumerate(self.refs) if r is ref), None)
+        if ri is None:
+            self.refs.append(ref)
+            ri = len(self.refs) - 1
+        start = len(self.inst_ref)
+        self.inst_ref = np.concatenate([self.inst_ref, np.full(len(xf), ri, np.uint32)])
+        self.inst_xf = np.concatenate([self.inst_xf, xf.astype(np.float32)])
+        return np.arange(start, len(self.inst_ref))
+
+    # -- sizes ----------------------------------------------------------------------------------------------------
+    def nbytes(self, level: int | None = None) -> dict:
+        """Bytes of every array, by name (one level, or all of them, plus layers and instances)."""
+        out: dict[str, int] = {}
+        lvls = range(len(self.levels)) if level is None else [level]
+        for lv in lvls:
+            for k, v in self.levels[lv].nbytes().items():
+                out[k] = out.get(k, 0) + v
+        if level is None:
+            for ly in self.layers:
+                out[f"layer:{ly.name}"] = sum(ly.store.nbytes().values())
+            if len(self.inst_ref):
+                out["instances"] = self.inst_ref.nbytes + self.inst_xf.nbytes
+        return out
+
+
+def _levels_from_coords(coords: np.ndarray, levels: int) -> list[Level]:
+    """Sparse levels holding ``coords`` at level 0 and their parents above (no shape)."""
+    out = []
+    c = np.asarray(coords, np.int64).reshape(-1, 3)
+    for _lv in range(levels):
+        c = np.unique(c, axis=0)
+        out.append(Level(c[np.argsort(morton(c), kind="stable")], None))
+        c = c >> 1
+    return out
+
+
+# -- disk -------------------------------------------------------------------------------------------------------------
+def _write(path: Path, a: np.ndarray, dtype: str) -> None:
+    with open(path, "wb") as f:
+        f.write(np.ascontiguousarray(a, dtype).tobytes())
+
+
+def save(store: BrickStore, folder: str | Path) -> Path:
+    """Write ``store`` as an ``orrunfx.stream/1`` folder (meta.json last). Layers go to ``layers/NN-name/``,
+    referenced stores to ``refs/NN/`` (each saved once)."""
+    folder = Path(folder)
+    if folder.exists() and any(folder.iterdir()):
+        try:
+            old = json.loads((folder / "meta.json").read_text())
+        except (OSError, ValueError):
+            old = {}
+        if old.get("kind") != KIND:  # never wipe a folder that isn't a brick store
+            raise FileExistsError(f"{folder} exists and is not a brick store")
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    tiles_meta = {k: c.meta() for k, c in store.tile_channels.items()}
+    for lv, L in enumerate(store.levels):
+        _write(folder / f"L{lv}.coord.i32", L.coord, "<i4")
+        _write(folder / f"L{lv}.key.u64", L.key, "<u8")
+        if L.sdf is not None:
+            _write(folder / f"L{lv}.sdf.u8", np.asarray(L.sdf), "<u1")
+        if store.tile_channels:
+            _write(folder / f"L{lv}.facing.u8", L.facing, "<u1")
+            _write(folder / f"L{lv}.tile_first.u32", L.tile_first, "<u4")
+        for name in store.tile_channels:
+            _write(folder / f"L{lv}.{name}.{store.tile_channels[name].codec}", np.asarray(L.tiles[name]), "<u1")
+        for name, ch in store.voxel_channels.items():
+            _write(folder / f"L{lv}.{name}.{ch.dtype}", np.asarray(L.voxels[name]), _DT[ch.dtype])
+    layers = []
+    for i, ly in enumerate(store.layers):
+        sub = f"layers/{i:02d}-{_safe(ly.name)}"
+        save(ly.store, folder / sub)
+        layers.append({**ly.meta(), "path": sub})
+    refs = []
+    for i, ref in enumerate(store.refs):
+        sub = f"refs/{i:02d}"
+        save(ref, folder / sub)
+        refs.append(sub)
+    if len(store.inst_ref):
+        _write(folder / "instances.f32", store.inst_xf.reshape(-1, 12), "<f4")
+        _write(folder / "instances.ref.u32", store.inst_ref, "<u4")
+    lo, hi = store.bounds()
+    meta = {"format": FORMAT, "kind": KIND, "version": VERSION, "name": store.name, "brick": BRICK,
+            "cell": store.cell, "origin": [float(x) for x in store.origin], "band": store.band,
+            "lipschitz": store.lipschitz, "dense_top": store.dense_top, "top": list(store.top),
+            "levels": len(store.levels), "level_bricks": [len(L) for L in store.levels],
+            "level_tiles": [L.ntiles for L in store.levels], "shape": bool(store.levels and store.levels[0].sdf is not None),
+            "bounds": [[float(x) for x in lo], [float(x) for x in hi]],
+            "facings": ["+x", "-x", "+y", "-y", "+z", "-z"], "tile_axes": [[1, 2], [0, 2], [0, 1]],
+            "tile_channels": tiles_meta, "voxel_channels": {k: c.meta() for k, c in store.voxel_channels.items()},
+            "layers": layers, "refs": refs, "instances": int(len(store.inst_ref))}
+    tmp = folder / "meta.json.tmp"
+    tmp.write_text(json.dumps(meta, indent=1))
+    os.replace(tmp, folder / "meta.json")
+    store.folder = folder
+    return folder
+
+
+def _safe(name: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name)[:40] or "layer"
+
+
+def _map(path: Path, dtype: str, shape: tuple):
+    if not shape[0]:
+        return np.zeros(shape, dtype)
+    return np.memmap(path, dtype=dtype, mode="r", shape=shape)
+
+
+def open_store(folder: str | Path) -> BrickStore:
+    """Map a saved brick store (its arrays stay on disk until read)."""
+    folder = Path(folder)
+    meta = json.loads((folder / "meta.json").read_text())
+    if meta.get("format") != FORMAT or meta.get("kind") != KIND:
+        raise ValueError(f"{folder}: not an {FORMAT} brick store")
+    if meta.get("version", 1) > VERSION:
+        raise ValueError(f"{folder}: brick store version {meta['version']} is newer than this reader ({VERSION})")
+    tch = {k: TileChannel(k, v["codec"], v["r"], v["encoding"], tuple(v["default"]))
+           for k, v in meta["tile_channels"].items()}
+    vch = {k: VoxelChannel(k, v["dtype"], v["width"], v["rate"], v["lo"], v["hi"], v["default"])
+           for k, v in meta["voxel_channels"].items()}
+    levels = []
+    for lv in range(meta["levels"]):
+        n = meta["level_bricks"][lv]
+        t = meta["level_tiles"][lv]
+        coord = np.fromfile(folder / f"L{lv}.coord.i32", "<i4").reshape(n, 3) if n else np.zeros((0, 3), np.int32)
+        sdf = _map(folder / f"L{lv}.sdf.u8", "<u1", (n, 512)) if meta["shape"] else None
+        facing = tile_first = None
+        if tch:
+            facing = np.fromfile(folder / f"L{lv}.facing.u8", "<u1")
+            tile_first = np.fromfile(folder / f"L{lv}.tile_first.u32", "<u4")
+        tiles = {k: _map(folder / f"L{lv}.{k}.{c.codec}", "<u1", (t * (c.r // 4) ** 2, BC.CODECS[c.codec][0]))
+                 for k, c in tch.items()}
+        vox = {k: _map(folder / f"L{lv}.{k}.{c.dtype}", _DT[c.dtype], (n, c.side ** 3, c.width)) for k, c in vch.items()}
+        levels.append(Level(coord, sdf, facing, tile_first, tiles, vox))
+    st = BrickStore(np.asarray(meta["origin"], np.float64), float(meta["cell"]), levels, float(meta["band"]),
+                    float(meta["lipschitz"]), bool(meta["dense_top"]), tuple(meta["top"]), tch, vch,
+                    name=meta.get("name", ""), folder=folder)
+    st.layers = [Layer(m["name"], m["op"], open_store(folder / m["path"]), m["blend"], m["radius"], m["opacity"],
+                       m["enabled"]) for m in meta["layers"]]
+    st.refs = [open_store(folder / r) for r in meta["refs"]]
+    if meta["instances"]:
+        st.inst_xf = np.fromfile(folder / "instances.f32", "<f4").reshape(-1, 3, 4)
+        st.inst_ref = np.fromfile(folder / "instances.ref.u32", "<u4")
+    return st
+
+
+def folder_bytes(folder: str | Path) -> int:
+    return int(sum(f.stat().st_size for f in Path(folder).rglob("*") if f.is_file()))
