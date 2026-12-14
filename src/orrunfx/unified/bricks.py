@@ -55,6 +55,7 @@ KIND = "bricks"
 VERSION = 1
 BRICK = 8
 BAND = 4.0  # cells of narrow band each side of the surface (the quantised range)
+HEADROOM = 1024  # level-0 bricks of grid below a new object, for edits that grow it
 KEEP = 1.8  # a brick below the top is kept when a corner is within this many cells (> sqrt 3: any cell the
 # surface crosses, the last row included, whose far corners sit in the neighbour brick)
 DIRS = 6
@@ -257,6 +258,7 @@ class BrickStore:
     lipschitz: float = 1.0
     dense_top: bool = True
     top: tuple = (0, 0, 0)  # bricks per axis of the dense top level
+    top0: tuple = (0, 0, 0)  # its first brick (the grid has headroom below the object for edits)
     tile_channels: dict[str, TileChannel] = field(default_factory=dict)
     voxel_channels: dict[str, VoxelChannel] = field(default_factory=dict)
     layers: list[Layer] = field(default_factory=list)
@@ -285,7 +287,7 @@ class BrickStore:
     @classmethod
     def from_distance(cls, distance, bounds, cell: float, levels: int | None = None, band: float = BAND,
                       lipschitz: float = 1.0, origin=None, dense_top: bool = True, name: str = "",
-                      keep: float = KEEP, batch: int = 2_000_000) -> BrickStore:
+                      keep: float = KEEP, cull: bool = True, batch: int = 2_000_000) -> BrickStore:
         """Sample a signed distance ``distance(p (m, 3)) -> (m,)`` into bricks. ``bounds`` (lo, hi) is the
         object's box. ``origin`` and ``levels`` fix the grid (an edit layer shares its object's); a sparse store
         (``dense_top`` False) keeps only bricks near the surface at every level. Below the top a brick is kept when
@@ -297,24 +299,25 @@ class BrickStore:
             levels = max(1, int(np.ceil(np.log2(max(ext / (BRICK * cell), 1.0)))))
         top = levels - 1
         ctop = cell * (1 << top)
-        if origin is None:
-            origin = lo - band * ctop
+        side = BRICK * ctop
+        if origin is None:  # headroom below the object (HEADROOM level-0 bricks) so edits can grow it there
+            origin = lo - band * ctop - max(1, HEADROOM >> top) * side
         store = cls(np.asarray(origin, np.float64), float(cell), band=float(band), lipschitz=float(lipschitz),
                     dense_top=dense_top, name=name)
-        side = BRICK * ctop
-        b0 = np.maximum(np.floor((lo - band * ctop - store.origin) / side).astype(np.int64), 0)
+        b0 = np.floor((lo - band * ctop - store.origin) / side).astype(np.int64)
         b1 = np.floor((hi + band * ctop - store.origin) / side).astype(np.int64)
+        if (b0 < 0).any():
+            raise ValueError("the shape reaches below the grid's origin (edits can grow an object by at most "
+                             f"{HEADROOM} bricks below it; resolve with a new origin for more)")
         if dense_top:
-            if (b0 > 0).any():
-                raise ValueError("a dense store's origin must be at or below its bounds")
-            b0 = np.zeros(3, np.int64)
-            store.top = tuple(int(x) for x in b1 + 1)
+            store.top0 = tuple(int(x) for x in b0)
+            store.top = tuple(int(x) for x in b1 - b0 + 1)
         grid = np.stack(np.meshgrid(*[np.arange(b0[i], b1[i] + 1) for i in range(3)], indexing="ij"), -1)
         cand = grid.reshape(-1, 3)
         built: list[Level | None] = [None] * levels
         for lv in range(top, -1, -1):
             cl = store.cell_at(lv)
-            if lv < top or not dense_top:  # cheap test on the brick centre first (Lipschitz bound)
+            if cull and (lv < top or not dense_top):  # cheap test on the brick centre first (Lipschitz bound)
                 ctr = store.origin + (cand + 0.5) * BRICK * cl
                 dc = np.concatenate([np.asarray(distance(ctr[s:s + batch]), np.float64)
                                      for s in range(0, len(ctr), batch)]) if len(ctr) else np.zeros(0)
@@ -372,7 +375,8 @@ class BrickStore:
         L = self.levels[lv]
         top = len(self.levels) - 1
         if lv == top and self.dense_top:
-            c = np.clip(c, 0, np.asarray(self.top, np.int64) * BRICK - 1)
+            t0 = np.asarray(self.top0, np.int64) * BRICK
+            c = np.clip(c, t0, t0 + np.asarray(self.top, np.int64) * BRICK - 1)
         b = c >> 3
         loc = c & 7
         bi = L.find(b)
@@ -573,6 +577,8 @@ class BrickStore:
             vals = np.concatenate([vals, np.zeros((len(vals), 3 - vals.shape[1]), np.float32)], 1)
         rel = (np.asarray(points, np.float64) - self.origin).astype(np.float32)
         b = np.floor(rel / np.float32(BRICK * self.cell)).astype(np.int64)
+        if len(b) and b.max() >= 1 << 17:
+            raise ValueError("tile baking keys bricks by 17 bits an axis: this store is too many bricks across")
         inside = L0.find(b) >= 0
         t = Tiles(BRICK * self.cell, ch.r).fit(rel[inside], np.asarray(facing)[inside], vals[inside],
                                                  iters=iters, lam_rel=lam_rel)
@@ -746,7 +752,14 @@ class BrickStore:
         _d, who = self.sample_sdf(p, level, nearest=True)
         own = who < 0
         out = None
-        if own.any():
+        if own.any() and not self.levels:  # an assembly: nothing near those points, read the channel's default
+            ch = self._channel_spec(name)
+            dv = np.zeros(1, np.float32) if ch is None else np.atleast_1d(np.asarray(ch.default, np.float32))
+            if isinstance(ch, TileChannel):
+                dv = dv[:ch.width]
+            out = np.zeros((len(p), len(dv)), np.float32)
+            out[own] = dv
+        elif own.any():
             v = self._own_sample(name, p[own], None if n is None else np.asarray(n)[own], level)
             out = np.zeros((len(p), v.shape[1]), np.float32)
             out[own] = v
@@ -754,13 +767,24 @@ class BrickStore:
             sel = np.nonzero(~own & (self.inst_ref[np.maximum(who, 0)] == ri))[0]
             if not len(sel):
                 continue
-            lp, _s, _A, Ai = self._local(p[sel], who[sel])
-            ln = None if n is None else np.einsum("mji,mj->mi", Ai, np.asarray(n, np.float64)[sel])
+            lp, _s, A, _Ai = self._local(p[sel], who[sel])
+            # a world normal goes to local space by the transpose of the linear part
+            ln = None if n is None else np.einsum("mji,mj->mi", A, np.asarray(n, np.float64)[sel])
             v = ref.sample(name, lp, ln, level)
             if out is None:
                 out = np.zeros((len(p), v.shape[1]), np.float32)
             out[sel] = v
         return np.zeros((len(p), 1), np.float32) if out is None else out
+
+    def _channel_spec(self, name: str):
+        '''The spec of a channel here or in any referenced store (None if no store has it).'''
+        ch = self.tile_channels.get(name) or self.voxel_channels.get(name)
+        if ch is None:
+            for ref in self.refs:
+                ch = ref._channel_spec(name)
+                if ch is not None:
+                    break
+        return ch
 
     # -- custom channels ------------------------------------------------------------------------------------------
     def sample_points(self, ch: VoxelChannel, lv: int) -> np.ndarray:
@@ -821,8 +845,9 @@ class BrickStore:
 
     # -- edits ----------------------------------------------------------------------------------------------------
     def _layer_store(self, distance, bounds) -> BrickStore:
+        # dense at the top over the edit's own box, so a point deep inside the edit reads inside
         return BrickStore.from_distance(distance, bounds, self.cell, levels=len(self.levels), band=self.band,
-                                        origin=self.origin, dense_top=False)
+                                        origin=self.origin, dense_top=True)
 
     def edit(self, distance, bounds, op: str = "union", blend: str = "hard", radius: float = 0.0,
              opacity: float = 1.0, name: str = "") -> Layer:
@@ -884,9 +909,10 @@ class BrickStore:
                 if ly.enabled and ly.op in ("union", "replace"):
                     llo, lhi = ly.store.bounds()
                     lo, hi = np.minimum(lo, llo), np.maximum(hi, lhi)
+            # no centre cull: offsets and smooth blends can be steeper than the base's Lipschitz bound
             out = BrickStore.from_distance(lambda q: self._own_sdf(q), (lo, hi), self.cell, levels=len(self.levels),
                                            band=self.band, lipschitz=self.lipschitz, origin=self.origin,
-                                           name=self.name)
+                                           name=self.name, cull=False)
             for name, ch in self.tile_channels.items():
                 bi, f, img = self._texels(0, ch)
                 key = list(zip(morton(self.levels[0].coord[bi]).tolist(), f.tolist(), strict=True))
@@ -905,6 +931,7 @@ class BrickStore:
                         else:
                             tiles[k] = t
                             coords[k] = (c, ff)
+                    has_base.update(lkey)  # a later layer blends over what this one laid down, as sample does
                 if not tiles:
                     continue
                 ks = list(tiles)
@@ -971,6 +998,10 @@ def save(store: BrickStore, folder: str | Path) -> Path:
     """Write ``store`` as an ``orrunfx.stream/1`` folder (meta.json last). Layers go to ``layers/NN-name/``,
     referenced stores to ``refs/NN/`` (each saved once)."""
     folder = Path(folder)
+    target = folder.resolve()
+    for src in _folders(store):  # its arrays may be memory maps of the files we would delete
+        if src == target or target in src.parents:
+            raise ValueError(f"{folder}: the store (or a layer or reference of it) is read from there; save elsewhere")
     if folder.exists() and any(folder.iterdir()):
         try:
             old = json.loads((folder / "meta.json").read_text())
@@ -1010,6 +1041,7 @@ def save(store: BrickStore, folder: str | Path) -> Path:
     meta = {"format": FORMAT, "kind": KIND, "version": VERSION, "name": store.name, "brick": BRICK,
             "cell": store.cell, "origin": [float(x) for x in store.origin], "band": store.band,
             "lipschitz": store.lipschitz, "dense_top": store.dense_top, "top": list(store.top),
+            "top0": list(store.top0),
             "levels": len(store.levels), "level_bricks": [len(L) for L in store.levels],
             "level_tiles": [L.ntiles for L in store.levels], "shape": bool(store.levels and store.levels[0].sdf is not None),
             "bounds": [[float(x) for x in lo], [float(x) for x in hi]],
@@ -1021,6 +1053,15 @@ def save(store: BrickStore, folder: str | Path) -> Path:
     os.replace(tmp, folder / "meta.json")
     store.folder = folder
     return folder
+
+
+def _folders(store: BrickStore) -> list[Path]:
+    out = [Path(store.folder).resolve()] if store.folder is not None else []
+    for ly in store.layers:
+        out += _folders(ly.store)
+    for ref in store.refs:
+        out += _folders(ref)
+    return out
 
 
 def _safe(name: str) -> str:
@@ -1059,8 +1100,9 @@ def open_store(folder: str | Path) -> BrickStore:
                  for k, c in tch.items()}
         vox = {k: _map(folder / f"L{lv}.{k}.{c.dtype}", _DT[c.dtype], (n, c.side ** 3, c.width)) for k, c in vch.items()}
         levels.append(Level(coord, sdf, facing, tile_first, tiles, vox))
-    st = BrickStore(np.asarray(meta["origin"], np.float64), float(meta["cell"]), levels, float(meta["band"]),
-                    float(meta["lipschitz"]), bool(meta["dense_top"]), tuple(meta["top"]), tch, vch,
+    st = BrickStore(np.asarray(meta["origin"], np.float64), float(meta["cell"]), levels, band=float(meta["band"]),
+                    lipschitz=float(meta["lipschitz"]), dense_top=bool(meta["dense_top"]), top=tuple(meta["top"]),
+                    top0=tuple(meta.get("top0", (0, 0, 0))), tile_channels=tch, voxel_channels=vch,
                     name=meta.get("name", ""), folder=folder)
     for m in meta["layers"]:
         if m["op"] not in OPS:

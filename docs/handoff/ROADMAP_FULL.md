@@ -133,14 +133,17 @@ investigating this now.
   in memory (3 B/voxel), <= 3.5 KB on disk with LOD, views under 6 us a splat on 4 CPUs. Colour = flat layer of
   4x4 tiles per brick and facing, not per voxel.
 - **Colour quality (PR 347):** least-squares bake + BC7 4x4 tiles + a tile set per object reach a same-size
-  texture re-bake at 46-60% of the texture's memory (about 40-100 B a brick). PBR maps estimated, not measured.
+  texture re-bake at 46-60% of the texture's memory (about 40-100 B a brick). PBR maps measured in U1 (below).
 - **U1 approved by the owner Dec 14** ("I'm sold"), with renderer work to support it; each in its own thread.
   Phases U1 brick store on `orrunfx.stream/1`, U2 views from bricks, U3 solvers write back
   (replace FS2/pyro/destruction bridges), U4 renderer reads the field (+ viewport straight from bricks, splats
   dropped at 30 fps on a 4090 except weak-GPU fallback/export), U5 neural detail codes (compression only, with a
   no-neural setting), U6 field language (own DSL, Warp first, MLIR later).
 - U1 must support instance references (forests), user-defined custom channels (e.g. mana), edits as
-  non-destructive layers. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
+  non-destructive layers. **U1 built** (`orrunfx.unified.bricks`): u8 narrow-band distance, levels, BC7/BC5/BC4
+  surface tiles, custom channels, layers incl. sculpt offsets, instances (52 B), stream/1 folders (kind
+  "bricks"); ~700 B a brick in memory and ~900 B on disk with colour, roughness/metal and normals on U0's
+  objects. ORM is not one BC7 tile (3 dB lost): roughness + metal BC5, occlusion BC4 when wanted. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
   Poly Haven CC0 scans as gate reference.
 - "Physics as compression" test (idea 2) can now run against U0 numbers.
 - **Hold list** (still in force with U1 approved; held items move into U2 views and U4 renderer): splat/mesh LOD work in Rust, field modeling

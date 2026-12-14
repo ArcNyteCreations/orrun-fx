@@ -62,10 +62,14 @@ def load_maps(path: str | Path) -> dict[str, list[C.Part]]:
         key = (id(mr), id(occ))
         if key not in combos:
             base = mr if mr is not None else occ
-            if base is None:
-                out = np.full((4, 4, 3), (255, 128, 0), np.uint8)
+            if base is None:  # glTF's defaults: no occlusion, roughness factor 1, metal 0 here (dielectric)
+                out = np.full((4, 4, 3), (255, 255, 0), np.uint8)
             else:
-                out = base.copy() if mr is not None else np.zeros_like(base)
+                if mr is not None:
+                    out = base.copy()
+                else:
+                    out = np.zeros_like(base)
+                    out[..., 1] = 255
                 if occ is not None and occ is not mr:
                     yy = np.arange(out.shape[0]) * occ.shape[0] // out.shape[0]
                     xx = np.arange(out.shape[1]) * occ.shape[1] // out.shape[1]
@@ -357,13 +361,30 @@ def mesh_distance(part: C.Part, spacing: float, seed: int = 0):
     n = int(min(max(area / spacing**2 * 2, 1000), 30_000_000))
     s = C.sample([part], n, np.random.default_rng(seed))
     tree = KDTree(s.p)
+    # a coarse tree first: points more than 4 coarse spacings out (coarser levels, clamped by the band anyway)
+    # take its answer; nearer ones search the fine tree only within a bound, which keeps every query short
+    m = min(n, 100_000)
+    pick = np.random.default_rng(seed + 1).choice(n, m, replace=False)
+    coarse = KDTree(s.p[pick])
+    gap = float(np.sqrt(area / m))  # spacing of the coarse samples
 
     def distance(p: np.ndarray) -> np.ndarray:
         p = np.asarray(p, np.float64)
         out = np.empty(len(p))
         for a in range(0, len(p), 1_000_000):
             q = p[a:a + 1_000_000]
-            d, i = tree.query(q, workers=-1)
+            dc, ic = coarse.query(q, workers=-1)
+            i = pick[ic]
+            d = dc.copy()
+            lo = 0.0
+            for hi in (gap, 2 * gap, 4 * gap):  # a bounded search per band of the coarse answer
+                near = np.nonzero((dc >= lo) & (dc < hi))[0]
+                lo = hi
+                if not len(near):
+                    continue
+                dn, inn = tree.query(q[near], distance_upper_bound=hi + gap, workers=-1)
+                ok = np.isfinite(dn)
+                d[near[ok]], i[near[ok]] = dn[ok], inn[ok]
             sign = np.where(((q - s.p[i]) * s.n[i]).sum(1) < 0, -1.0, 1.0)
             out[a:a + 1_000_000] = sign * d
         return out

@@ -305,3 +305,34 @@ def test_point_stream_reader_refuses_a_brick_store(ball, tmp_path):
     B.save(ball, tmp_path / "b")
     with pytest.raises(ValueError, match="brick store"):
         stream.open_lod(tmp_path / "b")
+
+
+def test_review_fixes_big_edits_rotated_instances_assemblies(tmp_path):
+    st = B.BrickStore.from_distance(sphere(r=0.4), (np.full(3, -0.4), np.full(3, 0.4)), 0.01)
+    # a box carving half the ball away: points deep inside the box (far from its surface) are cut too
+    box = lambda p: np.max(np.abs(np.asarray(p) - [0.5, 0, 0]) - 0.5, axis=1)  # noqa: E731
+    st.edit(box, ((0.0, -0.5, -0.5), (1.0, 0.5, 0.5)), "subtract")
+    q = np.array([[0.35, 0.0, 0.0], [0.2, 0.1, 0.0], [-0.2, 0.0, 0.0]])
+    d = st.sample_sdf(q)
+    assert d[0] > 0 and d[1] > 0 and d[2] < 0
+    # an edit may grow the object below its first bounds (the grid has headroom)
+    st.edit(sphere((-0.5, 0, 0), 0.2), ((-0.7, -0.2, -0.2), (-0.3, 0.2, 0.2)), "union")
+    assert st.sample_sdf(np.array([[-0.6, 0.0, 0.0]]))[0] < 0
+    # rotated instance: tiles read in the instance's own facing
+    obj = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.02)
+    p, n = surface(60000, seed=7)
+    obj.bake_tiles(B.TileChannel("colour", "bc7", 4), p, B.facing_of(n),
+                   np.where(n[:, 1:2] < -0.5, [[250.0, 0, 0]], [[0, 0, 250.0]]))
+    rot = np.array([[0.0, -1, 0, 5], [1, 0, 0, 0], [0, 0, 1, 0]])  # +90 degrees about z, moved to x = 5
+    asm = B.BrickStore(np.zeros(3), 1.0, dense_top=False)
+    asm.instance(obj, rot[None])
+    # world +x at the instance is its local -y: the red cap
+    got = asm.sample("colour", np.array([[5.3, 0.0, 0.0]]), np.array([[1.0, 0.0, 0.0]]))
+    assert got[0, 0] > 200 and got[0, 2] < 50
+    # a point no instance claims reads the default instead of failing
+    far = asm.sample("colour", np.array([[50.0, 50, 50]]), np.array([[0.0, 0, 1]]))
+    np.testing.assert_allclose(far[0], obj.tile_channels["colour"].default)
+    # saving over the folder a store is mapped from is refused
+    back = B.open_store(B.save(obj, tmp_path / "o"))
+    with pytest.raises(ValueError, match="read from there"):
+        B.save(back, tmp_path / "o")

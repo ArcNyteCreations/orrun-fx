@@ -106,7 +106,8 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   resolution. Colour quality (PR 347): a least-squares bake, BC7 4x4 tiles and a tile set per object reach a
   same-size texture re-bake at 46-60% of the texture's memory (about 40-100 B a brick), so textured props can move
   to the field. U1 colour = 4x4 tiles per brick, facing and object, BC7; 0.75 texel for full quality, adaptive
-  tile size where memory matters. PBR maps (roughness, metal, normal, AO) are estimated, not yet measured.
+  tile size where memory matters. PBR maps measured in U1: roughness + metal in BC5 (not one BC7 ORM tile, which
+  loses 3 dB), normals in BC5 (0.9 degrees), occlusion BC4 only when wanted (the path tracer computes it).
 - Hold list (Dec 14; still in force now that U1 is the direction: held work moves into U2 views and U4 renderer): don't start splat/mesh LOD work in Rust (splat_levels,
   mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 waits for U2), new
   field-solver bridges (welds from sim contacts, rigid bodies or ZOZO vs fields, moulds) or splat-only renderer
@@ -118,6 +119,12 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
 - Decided by Tora: U0 sets the bytes-per-element target (no fixed 64 B); the "physics as compression" test waits for U0.
 - U1 must support: instance references (forests: one tree, many instances), user-defined custom channels
   (for example mana density and flow for invented flora), and edits stored as non-destructive layers.
+  **U1 built** (`orrunfx.unified.bricks`, UNIFIED_FIELD.md "U1"): u8 narrow-band distance (512 B a brick),
+  levels with a dense top, surface tiles in real BC7/BC5/BC4 blocks, custom channels at 1/2/8 cells a sample,
+  layers (union, subtract, intersect, replace, offset for sculpting, paint) with `resolve`, instances at 52 B,
+  `orrunfx.stream/1` folders (kind "bricks") Orrun Render reads with numpy. U0's objects at 512 cells: about
+  700 B a brick in memory and 900 B on disk with colour, roughness/metal and normals (1.2 KB / 1.6 KB with
+  materials twice as fine as the shape); targets 1.5 KB / 3.5 KB. Textured props import as one store per mesh.
 - U4 also draws the viewport straight from bricks (solid, x-ray, lit); at 30 fps on a 4090, splats are dropped
   except as a weak-GPU fallback and export format. Seam rules and "no pop when entering the shot" rules are in the doc.
 - Nature: plants grow from botany rules (port Infinigen's BSD-3 rules, no Blender dependency) on top of FS6 Field

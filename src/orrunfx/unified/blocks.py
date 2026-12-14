@@ -140,11 +140,12 @@ def bc4_encode(blocks: np.ndarray) -> np.ndarray:
     best_e0, best_e1 = np.zeros(n, np.int32), np.zeros(n, np.int32)
     best_k = np.zeros((n, 16), np.int64)
     for _ in range(3):
-        e0 = np.clip(np.round(hi), 0, 255).astype(np.int32)
-        e1 = np.clip(np.round(lo), 0, 255).astype(np.int32)
-        flat = e0 <= e1  # one value: keep e0 > e1 when possible so the 8-step palette is used
-        e0 = np.where(flat & (e0 < 255), e1 + 1, e0)
-        e1 = np.where(flat & (e0 >= 255) & (e1 >= 255), 254, e1)
+        qa = np.clip(np.round(hi), 0, 255).astype(np.int32)
+        qb = np.clip(np.round(lo), 0, 255).astype(np.int32)
+        e0, e1 = np.maximum(qa, qb), np.minimum(qa, qb)  # a refit can swap the ends: keep e0 > e1 (8 steps)
+        same = e0 == e1
+        e0 = np.where(same & (e0 < 255), e0 + 1, e0)
+        e1 = np.where(same & (e1 == 255), 254, e1)
         pal = _bc4_palette(e0, e1)
         k = np.abs(b[:, :, None] - pal[:, None, :]).argmin(2)
         err = ((np.take_along_axis(pal, k, 1) - b) ** 2).sum(1)
