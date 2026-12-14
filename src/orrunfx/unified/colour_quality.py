@@ -32,6 +32,7 @@ import json
 import math
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -277,7 +278,7 @@ def _ls_ends(b, t):
 def _encode(b: np.ndarray, quant, palette) -> np.ndarray:
     """Shared encoder loop: line ends, quantised, nearest palette entry per texel, then the ends refitted to the
     chosen entries and quantised again; per block the better of the two. Returns decoded blocks."""
-    best, best_err = None, None
+    best, best_err = np.zeros_like(b), np.full(len(b), np.inf, np.float32)
     e0, e1 = _line(b)
     for _ in range(3):
         q0, q1 = quant(e0), quant(e1)
@@ -286,11 +287,8 @@ def _encode(b: np.ndarray, quant, palette) -> np.ndarray:
         k = dist.argmin(2)
         dec = np.take_along_axis(pal, k[..., None], 1)
         err = ((dec - b) ** 2).sum((1, 2))
-        if best is None:
-            best, best_err = dec, err
-        else:
-            better = err < best_err
-            best[better], best_err[better] = dec[better], err[better]
+        better = err < best_err
+        best[better], best_err[better] = dec[better], err[better]
         e0, e1 = _ls_ends(b, tw[k])
     return best
 
@@ -311,15 +309,12 @@ def _pal_bc1(q0, q1):
 def _q7p(e):
     """BC7 mode 6 endpoint: 7 bits a channel plus one shared parity bit, i.e. 8-bit values whose low bits agree."""
     e = np.clip(e, 0, 255)
-    best, best_err = None, None
+    best, best_err = np.zeros_like(e), np.full(len(e), np.inf)
     for p in (0, 1):
         v = np.clip(np.round((e - p) / 2), 0, 127) * 2 + p
         err = ((v - e) ** 2).sum(1)
-        if best is None:
-            best, best_err = v, err
-        else:
-            m = err < best_err
-            best[m], best_err[m] = v[m], err[m]
+        m = err < best_err
+        best[m], best_err[m] = v[m], err[m]
     return best.astype(np.float32)
 
 
@@ -405,7 +400,7 @@ class Choice:
     """Per tile, one of several options (each a decoded tile image with its bytes, all over the same tiles), picked
     to minimise error + lam * bytes on the bake samples. Plus one header byte a tile for the choice."""
 
-    def __init__(self, options: list[tuple[str, Tiles, np.ndarray, int]], keys: np.ndarray, sel_where, sel_c,
+    def __init__(self, options: Sequence[tuple[str, Tiles | None, np.ndarray | None, int]], keys: np.ndarray, sel_where, sel_c,
                  base=None):
         self.options, self.keys = options, keys
         self.per_tile = np.array([nbytes / len(keys) for _n, _t, _img, nbytes in options])
@@ -414,7 +409,7 @@ class Choice:
         tiles = None
         for j, (_name, layer, img, _b) in enumerate(options):
             i, idx, w = sel_where[j]
-            got = Tiles.read(img, i, idx, w) if layer is not None else 0.0
+            got = Tiles.read(img, i, idx, w) if img is not None else 0.0
             if base is not None:
                 got = got + base
             self.sse[j] = np.bincount(i, ((got - sel_c) ** 2).sum(1), minlength=n)
@@ -596,17 +591,19 @@ def measure(parts: list[C.Part], test: int = 500_000, seed: int = 0, per_texel: 
     cimg, cbytes = compress(coarse.img, 4, "bc7")
     resid = Cc - coarse(P, D, cimg)
     detail = Tiles(L, 4).fit(P, D, resid + 128.0, keys=keys)
-    dopts = [("none", None, None, 0)]
+    dopts: list[tuple[str, Tiles | None, np.ndarray | None, int]] = [("none", None, None, 0)]
+    dimgs = []
     for codec in ("bc1", "bc7"):
         img, nbytes = compress(detail.img, 4, codec)
-        dopts.append((f"detail {codec}", detail, img - 128.0, nbytes))
+        dimgs.append(img - 128.0)
+        dopts.append((f"detail {codec}", detail, dimgs[-1], nbytes))
     dsel = detail.where(P[sel], D[sel])
     base_sel = coarse(P[sel], D[sel], cimg)
     rchoice = Choice(dopts, keys, [dsel] * len(dopts), Cc[sel], base=base_sel)
     del dsel, base_sel, resid
     base_test = coarse(tp, td, cimg)
     dwhere = detail.where(tp, td)
-    dpred = [np.zeros_like(base_test)] + [Tiles.read(o[2], *dwhere) for o in dopts[1:]]
+    dpred = [np.zeros_like(base_test)] + [Tiles.read(img, *dwhere) for img in dimgs]
     bake = clock.lap()
     for lam in lams:
         ch, nbytes = rchoice.pick(lam)
