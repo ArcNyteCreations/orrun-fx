@@ -1,0 +1,291 @@
+{
+ "format": "orrunfx.unified-colour/1",
+ "triangles": 94722,
+ "area_m2": 1.754420028344525,
+ "texel_m": 0.0004152701961648498,
+ "texture_bytes": 53477376,
+ "textures": 5,
+ "texels_on_surface": 10173538.912016159,
+ "train_points": 24000000,
+ "test_points": 500000,
+ "rows": [
+  {
+   "store": "texture",
+   "step": 1.0,
+   "detail_m": 0.0004152701961648498,
+   "bytes": 53477376,
+   "psnr_db": 168.13080360867912,
+   "p99_error": 0.0,
+   "mean_error": 0.0
+  },
+  {
+   "store": "texture re-baked",
+   "step": 1.0,
+   "detail_m": 0.0004152701961648498,
+   "bytes": 53477376,
+   "psnr_db": 41.13773072390569,
+   "p99_error": 10.252285866986519,
+   "mean_error": 1.1679037892214454
+  },
+  {
+   "store": "texture",
+   "step": 2.0,
+   "detail_m": 0.0008305403923296996,
+   "bytes": 13369344,
+   "psnr_db": 37.49572742490888,
+   "p99_error": 16.660062266873787,
+   "mean_error": 1.8353223404703587
+  },
+  {
+   "store": "texture re-baked",
+   "step": 2.0,
+   "detail_m": 0.0008305403923296996,
+   "bytes": 13369344,
+   "psnr_db": 35.572736820384,
+   "p99_error": 21.2216290000014,
+   "mean_error": 2.3655435153569657
+  },
+  {
+   "store": "texture",
+   "step": 4.0,
+   "detail_m": 0.0016610807846593992,
+   "bytes": 3342336,
+   "psnr_db": 34.106972477281616,
+   "p99_error": 24.376999507738056,
+   "mean_error": 2.804634682219732
+  },
+  {
+   "store": "texture re-baked",
+   "step": 4.0,
+   "detail_m": 0.0016610807846593992,
+   "bytes": 3342336,
+   "psnr_db": 33.027308598118225,
+   "p99_error": 26.138991867708597,
+   "mean_error": 3.236087015496763
+  },
+  {
+   "store": "texture",
+   "step": 8.0,
+   "detail_m": 0.0033221615693187984,
+   "bytes": 835584,
+   "psnr_db": 32.15381508597338,
+   "p99_error": 28.424458040472413,
+   "mean_error": 3.631119258502469
+  },
+  {
+   "store": "texture re-baked",
+   "step": 8.0,
+   "detail_m": 0.0033221615693187984,
+   "bytes": 835584,
+   "psnr_db": 31.360726098717493,
+   "p99_error": 30.752948830310185,
+   "mean_error": 4.078739576290178
+  },
+  {
+   "store": "flat layer 4x4",
+   "step": 0.75,
+   "detail_m": 0.0003114526471236374,
+   "bytes": 71963664,
+   "tiles": 1499243,
+   "tile_res": 4,
+   "psnr_db": 36.026289532386116,
+   "p99_error": 17.40283862539925,
+   "mean_error": 1.3392730250178775
+  },
+  {
+   "store": "flat layer 4x4",
+   "step": 1.0,
+   "detail_m": 0.0004152701961648498,
+   "bytes": 42178128,
+   "tiles": 878711,
+   "tile_res": 4,
+   "psnr_db": 36.53073850569923,
+   "p99_error": 17.726169648331076,
+   "mean_error": 1.4104400223374827
+  },
+  {
+   "store": "flat layer 4x4",
+   "step": 1.5,
+   "detail_m": 0.0006229052942472748,
+   "bytes": 19752000,
+   "tiles": 411500,
+   "tile_res": 4,
+   "psnr_db": 33.09752066316205,
+   "p99_error": 31.45938415733982,
+   "mean_error": 2.0416944829047923
+  },
+  {
+   "store": "flat layer 4x4",
+   "step": 2.0,
+   "detail_m": 0.0008305403923296996,
+   "bytes": 11519616,
+   "tiles": 239992,
+   "tile_res": 4,
+   "psnr_db": 32.08162894812112,
+   "p99_error": 37.01944234387747,
+   "mean_error": 2.5246084876745383
+  },
+  {
+   "store": "flat layer 4x4",
+   "step": 3.0,
+   "detail_m": 0.0012458105884945495,
+   "bytes": 5386848,
+   "tiles": 112226,
+   "tile_res": 4,
+   "psnr_db": 30.306731583809196,
+   "p99_error": 45.628669585048556,
+   "mean_error": 3.438023066059768
+  },
+  {
+   "store": "flat layer 8x8",
+   "step": 0.75,
+   "detail_m": 0.0003114526471236374,
+   "bytes": 79008000,
+   "tiles": 411500,
+   "tile_res": 8,
+   "psnr_db": 33.31034438881264,
+   "p99_error": 27.46984341994625,
+   "mean_error": 1.589334854796042
+  },
+  {
+   "store": "flat layer 8x8",
+   "step": 1.0,
+   "detail_m": 0.0004152701961648498,
+   "bytes": 46078464,
+   "tiles": 239992,
+   "tile_res": 8,
+   "psnr_db": 32.75394430171822,
+   "p99_error": 32.7088155102845,
+   "mean_error": 1.8618846332897088
+  },
+  {
+   "store": "flat layer 8x8",
+   "step": 1.5,
+   "detail_m": 0.0006229052942472748,
+   "bytes": 21547392,
+   "tiles": 112226,
+   "tile_res": 8,
+   "psnr_db": 31.22062529806666,
+   "p99_error": 40.568870844813844,
+   "mean_error": 2.6070286680986143
+  },
+  {
+   "store": "flat layer 8x8",
+   "step": 2.0,
+   "detail_m": 0.0008305403923296996,
+   "bytes": 12522624,
+   "tiles": 65222,
+   "tile_res": 8,
+   "psnr_db": 30.086493701699098,
+   "p99_error": 47.15046105029616,
+   "mean_error": 3.269330104840747
+  },
+  {
+   "store": "flat layer 8x8",
+   "step": 3.0,
+   "detail_m": 0.0012458105884945495,
+   "bytes": 5878656,
+   "tiles": 30618,
+   "tile_res": 8,
+   "psnr_db": 28.295731303769294,
+   "p99_error": 55.44167666758104,
+   "mean_error": 4.463914585756924
+  },
+  {
+   "store": "fitted layer 8",
+   "step": 0.75,
+   "detail_m": 0.0003114526471236374,
+   "bytes": 69045653,
+   "tiles": 411500,
+   "brick_texels": 8,
+   "psnr_db": 33.26532081397143,
+   "p99_error": 27.658952885831127,
+   "mean_error": 1.546700545141129
+  },
+  {
+   "store": "fitted layer 8",
+   "step": 1.0,
+   "detail_m": 0.0004152701961648498,
+   "bytes": 40473847,
+   "tiles": 239992,
+   "brick_texels": 8,
+   "psnr_db": 32.69717482488994,
+   "p99_error": 33.13337321944777,
+   "mean_error": 1.838890233710987
+  },
+  {
+   "store": "fitted layer 8",
+   "step": 1.5,
+   "detail_m": 0.0006229052942472748,
+   "bytes": 18786962,
+   "tiles": 112226,
+   "brick_texels": 8,
+   "psnr_db": 31.123354287482066,
+   "p99_error": 41.61891662033273,
+   "mean_error": 2.5915534061528582
+  },
+  {
+   "store": "fitted layer 8",
+   "step": 2.0,
+   "detail_m": 0.0008305403923296996,
+   "bytes": 10850687,
+   "tiles": 65222,
+   "brick_texels": 8,
+   "psnr_db": 30.021522065003627,
+   "p99_error": 47.27982633073922,
+   "mean_error": 3.245284261859165
+  },
+  {
+   "store": "fitted layer 8",
+   "step": 3.0,
+   "detail_m": 0.0012458105884945495,
+   "bytes": 4978476,
+   "tiles": 30618,
+   "brick_texels": 8,
+   "psnr_db": 28.289432196052886,
+   "p99_error": 55.04664186789915,
+   "mean_error": 4.43048879330849
+  },
+  {
+   "store": "per voxel",
+   "step": 1.0,
+   "detail_m": 0.0004152701961648498,
+   "bytes": 264963072,
+   "bricks": 172502,
+   "psnr_db": 31.891490136622792,
+   "p99_error": 37.28270646817318,
+   "mean_error": 1.9287323925785889
+  },
+  {
+   "store": "per voxel",
+   "step": 1.5,
+   "detail_m": 0.0006229052942472748,
+   "bytes": 109421568,
+   "bricks": 71238,
+   "psnr_db": 31.132186287764764,
+   "p99_error": 42.472336956398294,
+   "mean_error": 2.4757347466074804
+  },
+  {
+   "store": "per voxel",
+   "step": 2.0,
+   "detail_m": 0.0008305403923296996,
+   "bytes": 57724416,
+   "bricks": 37581,
+   "psnr_db": 30.223028285779087,
+   "p99_error": 47.618095703125036,
+   "mean_error": 3.0461137051434304
+  },
+  {
+   "store": "per voxel",
+   "step": 3.0,
+   "detail_m": 0.0012458105884945495,
+   "bytes": 23454720,
+   "bricks": 15270,
+   "psnr_db": 29.120923907715714,
+   "p99_error": 50.24786383093059,
+   "mean_error": 3.8878737531572996
+  }
+ ],
+ "prop": "FlightHelmet"
+}

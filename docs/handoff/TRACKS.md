@@ -100,6 +100,9 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   1.5 KB in memory (3 B per voxel; the compact splat store costs 1.66 KB a brick on the hard object), at most
   3.5 KB on disk with LOD, views from bricks under 6 us a splat on 4 CPUs. A dense float16 distance alone is 1 KB a
   brick, so other channels must be coarser than per voxel.
+- Colour test (Tora asked, Dec 14): colour is a flat layer of 4x4 tiles per brick and facing, not a voxel channel
+  (per voxel needs 6-7x the memory for less accuracy). At a texture's memory it looks like that texture at half
+  resolution; a direct bake should close part of the gap. Until then imported textured props stay mesh + texture.
 - Phases, one PR each: U0 measure baseline (bytes per element, conversion times), U1 brick store on
   orrunfx.stream/1, U2 views from bricks, U3 solvers write back (replace FS2/pyro/destruction bridges),
   U4 renderer reads the field, U5 neural detail codes, U6 field language (emit Warp first, MLIR later).
