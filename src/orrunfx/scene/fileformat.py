@@ -24,6 +24,13 @@ class FormatError(ValueError):
     pass
 
 
+def _list(d: dict, key: str) -> list:
+    """``d[key]`` when it is a list, else nothing: a hand-edited file may hold anything there, and the scene
+    check after loading refuses it with a clear message, so a migration step must not trip over it first."""
+    v = d.get(key)
+    return v if isinstance(v, list) else []
+
+
 def _v0_to_v1(d: dict) -> dict:
     """Version 1 adds node type versions: every node of an older file is version 1 of its type."""
     g = d.get("graph")
@@ -49,7 +56,7 @@ def _v2_to_v3(d: dict) -> dict:
     """Version 3 blends character in-betweens in the joints' degrees of freedom, kept inside the body's
     limits (``blend: "limits"``). Older characters keep blending each Euler angle on its own, so they play
     exactly as they were saved."""
-    for c in d.get("characters") or []:
+    for c in _list(d, "characters"):
         if isinstance(c, dict):
             c.setdefault("blend", "euler")
     return d
@@ -59,7 +66,7 @@ def _v3_to_v4(d: dict) -> dict:
     """Version 4 lets each joint go between its own keys (``blend: "channels"``, so a limb can be retimed on its
     own) and adds hand-keyed muscle channels (``muscles``) and where activation comes from (``activation``).
     Older characters keep their blend, no muscle keys and no effort from motion, so they play as they were saved."""
-    for c in d.get("characters") or []:
+    for c in _list(d, "characters"):
         if isinstance(c, dict):
             c.setdefault("blend", "limits")
             c.setdefault("muscles", {})
