@@ -142,10 +142,39 @@ class Solver:
         self.order = self._order()
         self.driven = S.driven_by(rig)
         self.free = S.free_channels(rig)
-        self.loops = [j for j in rig["joints"] if j["kind"] in S.LOOPS]
+        self.loops = [j for j in rig["joints"] if j["kind"] in S.LOOPS and not (j["kind"] == "ik" and j.get("fk"))]
         self.solved = [jid for jid, by in self.driven.items() if self.by_id[by]["kind"] in S.LOOPS]
         self.couplings = [j for j in rig["joints"] if j["kind"] in S.COUPLINGS]
         self._exprs = {}
+        self.depth = {b: i for i, b in enumerate(self.order)}
+        self._variants: dict[frozenset, Solver] = {}
+
+    # -- IK / FK ---------------------------------------------------------------------------------------------
+    def fk_of(self, values: dict | None) -> frozenset:
+        """The IK chains posed as FK for these channel values (``<ik>.fk`` >= 0.5, else the rig's own setting)."""
+        out = set()
+        for j in S.iks(self.rig):
+            v = (values or {}).get(S.fk_channel(j["id"]))
+            on = bool(j.get("fk")) if v is None else float(v[0] if isinstance(v, list) else v) >= 0.5
+            if on:
+                out.add(j["id"])
+        return frozenset(out)
+
+    def at(self, values: dict | None) -> Solver:
+        """This solver, or the one for the same rig with the chains these values switch to FK."""
+        fk = self.fk_of(values)
+        mine = frozenset(j["id"] for j in S.iks(self.rig) if j.get("fk"))
+        if fk == mine:
+            return self
+        sv = self._variants.get(fk)
+        if sv is None:
+            import copy
+
+            rig = copy.deepcopy(self.rig)
+            for j in S.iks(rig):
+                j["fk"] = j["id"] in fk
+            sv = self._variants[fk] = Solver(rig, self.rest)
+        return sv
 
     def _order(self) -> list[str]:
         depth: dict[str, int] = {}
@@ -283,8 +312,34 @@ class Solver:
                 to = self._pt(T, j["target"]) - self._pivot(T, j["body"])
                 out.append(d - to / max(np.linalg.norm(to), 1e-12))
             else:  # ik
-                out.append(self._pt(T, j["end"]) - np.asarray(ch[j["id"]], np.float64))
+                goal = np.asarray(ch[j["id"]], np.float64)
+                out.append(self._pt(T, j["end"]) - goal)
+                if j.get("pole") is not None:
+                    out.append(self._pole_error(T, j, goal))
         return np.concatenate([np.atleast_1d(np.asarray(o, np.float64)) for o in out]) if out else np.zeros(0)
+
+    def chain_order(self, j: dict) -> list[dict]:
+        """An IK chain's joints from the root down (by how deep each child hangs)."""
+        js = [self.by_id[c] for c in j["chain"]]
+        return sorted(js, key=lambda x: self.depth.get(x["child"], 0))
+
+    def _pole_error(self, T: dict, j: dict, goal: np.ndarray) -> np.ndarray:
+        """How far the chain's knee (its second joint) points away from the pole, across the root-to-goal line
+        (metres, a 3-vector): zero when the knee bends towards the pole."""
+        js = self.chain_order(j)
+        if len(js) < 2:
+            return np.zeros(3)
+        root = self._pivot(T, js[0]["child"])
+        knee = self._pivot(T, js[1]["child"]) - root
+        a = goal - root
+        a = a / max(float(np.linalg.norm(a)), 1e-12)
+        k = knee - (knee @ a) * a
+        p = self._pt(T, j["pole"]) - root
+        p = p - (p @ a) * a
+        pn = float(np.linalg.norm(p))
+        if pn < 1e-12:
+            return np.zeros(3)
+        return k - float(np.linalg.norm(k)) * (p / pn)
 
     # -- the solve ----------------------------------------------------------------------------------------------
     def _unpack(self, x: np.ndarray, ch: dict) -> dict:
@@ -377,6 +432,9 @@ class Solver:
         return x, float(np.sqrt(cost))
 
     def pose(self, values: dict | None = None, frame: float = 0.0, fps: float = 24.0) -> Pose:
+        sv = self.at(values)
+        if sv is not self:
+            return sv.pose(values, frame, fps)
         rest = self.rest_values()
         ch = dict(rest)
         clamped = set()
@@ -400,6 +458,30 @@ class Solver:
                     x, err = self._lm(c, frame, fps, x)
                 if err < LOOP_TOL:
                     break
+            if err >= LOOP_TOL and any(j["kind"] == "ik" for j in self.loops):
+                # a chain straight at rest can't start to bend (its pull along itself has no slope): start it a
+                # little bent each way in turn, the same every time (scrubbing stays exact)
+                ang = np.asarray(
+                    [
+                        1.0 if self.by_id[jid]["kind"] in S.ANGULAR else 0.0
+                        for jid in self.solved
+                        for _ in range(3 if self.by_id[jid]["kind"] == "ball" else 1)
+                    ]
+                )
+                lo, hi = self._bounds()
+                best = (err, x)
+                for k in range(1, 7):
+                    sign = np.where(np.arange(len(x0)) % 2 == k % 2, 1.0, -1.0) * (1 if k <= 3 else -1)
+                    xs = np.clip(x0 + ang * sign * 6.0 * (1 + (k - 1) % 3), lo, hi)
+                    xt = xs
+                    for s in range(1, 5):
+                        stepped = {kk: _lerp(rest[kk], ch[kk], s / 4) for kk in self.free}
+                        xt, e2 = self._lm({**ch, **stepped}, frame, fps, xt)
+                    if e2 < best[0]:
+                        best = (e2, xt)
+                    if e2 < LOOP_TOL:
+                        break
+                err, x = best
             ch = self._unpack(x, ch)
             self._couple(ch, frame, fps)
         T = self.fk(ch)

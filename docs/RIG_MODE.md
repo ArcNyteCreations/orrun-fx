@@ -1,4 +1,4 @@
-# Rig mode: mechanical rigs on fields (R1)
+# Rig mode: mechanical rigs (R1), bones and hard bind (R2a) on fields
 
 Hands-on rigging without the agent: hinges, pistons, gears and the rest on the parts of a field model, posed by
 dragging, keyed on the Timeline, and dropped into physics with the same joints. Plan: the hands-on modelling
@@ -74,3 +74,45 @@ or `orrunfx.skeleton/1` `.json`, one bone per body, baked over a frame range).
 
 The excavator in `rig/examples.py` (boom, stick, bucket, three rams, bucket links, slew gear) and its 96-frame
 dig cycle are the exit tests: `tests/core/test_rig.py` and `tests/app/test_rig_mode.py`.
+
+## Bones and hard bind (R2a)
+
+A bone is a body with a `bone` (`{"head": [x, y, z], "tail": [x, y, z]}`) and one tree joint (id = the bone's
+name, anchored at the head: ball by default, hinge or fixed). Its parts ride it rigidly. Rig mode has three
+sub-tools, **1 Build**, **2 Pose**, **3 Weights** (buttons in the Rig box):
+
+| Do | Keys |
+| --- | --- |
+| A bone: E, click a limb (from the picked bone's tail; with none picked, click head then tail) | E, click |
+| A chain down a limb: E, drag along it (cut into even bones, about three limb widths each) | E, drag |
+| IK chain on the picked bone, up to where its line branches | Shift+I |
+| Mirror the picked bone (and its chain, IK and parts) to the other side | M |
+| Remove the picked bone (its children hang on its parent) | X |
+| Pose: drag a bone (FK) or the end of an IK chain (moves its target) | 2, drag |
+| Flip the picked bone's chain between IK and FK, keeping the pose | F |
+| Weights: click a part to bind it to the picked bone, Alt+click unbinds, A binds every free part | 3 |
+
+**The middle of the volume.** A click casts through the limb: the joint goes halfway through the thickness, then
+climbs the distance field to its ridge, so it sits on the limb's medial line from any side. Build works on the
+rest model.
+
+**Mirror.** Names carry a side (`.L` = +x, `.R` = -x; `_L`, `Left` and a side inside a name like
+`arm.L.2.ik` work too). On a model that is the same either side of x = 0, a bone or chain with a side makes the
+other side's at once; parts follow by name (`bot_hand_L` -> `bot_hand_R`).
+
+**Hard bind.** Auto bind puts each part on the bone nearest most of its volume. A part with under 80 % of its
+volume by one bone is listed under `spans`: it rides that bone whole and needs soft weights (R2b) to bend. In
+Weights each part of the picked bone wears a tag `1.0 · bone` with a white swatch; other parts a dark dot, so the
+map reads in greyscale.
+
+**IK and FK.** An IK joint (`ik`) has a `pole` (the point the middle joint bends towards). Without one, a new
+chain bends the way it already bends at rest; a straight chain bends forward (-y) when it stands, back (+y) when
+it lies level (a T-pose elbow). The Pose channel `<ik>.fk` (0 IK, 1 FK, keyed constant) switches it per frame;
+`rig_ik_fk` snaps the pose across the switch. A chain straight at rest is started a little bent in turn each way
+(the same every time) so it can fold.
+
+Agent commands (group `rig`): `rig_medial`, `rig_bone`, `rig_chain` (points, or a stroke's rays),
+`rig_bone_remove`, `rig_bone_mirror`, `rig_bind`, `rig_bind_auto`, `rig_ik`, `rig_ik_fk`. The robot with its
+six-segment tentacle (`rig/examples.robot`) is the exit test: `tests/core/test_rig_bones.py` poses every joint
+alone and checks only the parts below it move (nothing bleeds across a gap); `tests/app/test_rig_bones_ui.py`
+rigs it by clicks and keys.
