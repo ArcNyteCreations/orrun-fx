@@ -105,7 +105,7 @@ https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `docs/handoff/notes/rend
 |---|---|---|
 | FR0 | CPU reference: brick stand-in on the U1 contract, exact trilinear ray intersection, U0 test data | Done (PR 348) |
 | FR1 | Field as a primitive in the Warp path tracer (brick BVH, cell walk, normals, AOVs); FLIP <= 0.03 vs mesh view | This PR. Smooth normals default (beat mesh view on curves); sharp edges visible (hard FLIP 0.029 vs mesh view 0.0008): edge data needed in U1 |
-| FR2 | Colour and PBR from BC7 tiles by brick and facing; albedo within 0.5 dB of the store | |
+| FR2 | Colour and PBR from BC7 tiles by brick and facing; albedo within 0.5 dB of the store | This PR. Reads equal the store's where the main facing has a tile (97%), fallback order shared with U1; hard facing pick; sRGB filtering, spectral matched to it; first renders (SciFi Helmet via U1) for the judges |
 | FR3 | Read U1 stores (golden file from the U1 thread) | Waits on U1 |
 | FR4 | Light caches glued to brick facings, denoiser, motion vectors | |
 | FR5 | Viewport straight from bricks (LOD by footprint, dithered, splat fallback); 1080p 30 fps on the 4090 | |
