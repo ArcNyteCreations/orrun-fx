@@ -285,8 +285,9 @@ class Sim:
         self.broken: set[str] = set()
         self.stall: dict[str, float] = {}  # joint -> seconds off target at its limit
         self.forces: dict[str, float] = {}
-        self.turns: dict[str, float] = {jid: np.radians(float(v)) for jid, v in pose0.values.items()
-                                        if self.solver.by_id[jid]["kind"] in ("hinge", "screw")}  # fmt: skip
+        self.turns: dict[str, float] = {jid: float(np.radians(float(v))) for jid, v in pose0.values.items()
+                                        if self.solver.by_id[jid]["kind"] in ("hinge", "screw")
+                                        and isinstance(v, (int, float))}  # fmt: skip
         self.capped: dict[str, bool] = {}
         self.err: dict[str, float] = {}
         self.target = dict(pose0.values)
@@ -426,14 +427,14 @@ class Sim:
                     l1, _ = positional(b1, b2, p1, p2, p2 - p1, 0.0, h)
                     force = max(force, abs(l1) / h / h)
                 # orientation
-                lam = 0.0
+                twist = 0.0
                 if k in ("fixed", "slider", "spring"):
-                    lam, _ = angular(b1, b2, rotvec(b2.R @ b1.R.T), 0.0, h)
+                    twist, _ = angular(b1, b2, rotvec(b2.R @ b1.R.T), 0.0, h)
                 elif k in ("hinge", "screw"):
                     u = np.asarray(j["axis"], np.float64)
                     a1, a2 = b1.R @ u, b2.R @ u
-                    lam, _ = angular(b1, b2, np.cross(a1, a2), 0.0, h)
-                torque = max(abs(lam) / h / h, self._drive(j, b1, b2, h, goal, driven))
+                    twist, _ = angular(b1, b2, np.cross(a1, a2), 0.0, h)
+                torque = max(abs(twist) / h / h, self._drive(j, b1, b2, h, goal, driven))
             elif k == "piston":
                 ba, bb = self.body(j["a"].get("body", S.WORLD)), self.body(j["b"].get("body", S.WORLD))
                 pa, pb = ba.world(j["a"]["point"]), bb.world(j["b"]["point"])
@@ -480,7 +481,7 @@ class Sim:
         jid, k = j["id"], j["kind"]
         if k == "fixed":
             return 0.0
-        by = driven.get(jid)
+        by = driven.get(jid) or ""
         by_kind = self.solver.by_id[by]["kind"] if by else ""
         lo, hi = K.limits_of(j, self.solver.rest)
         cap = float((j.get("motor") or {}).get("limit", 0.0))
@@ -549,12 +550,12 @@ class Sim:
             self._stall(jid, capped, float(np.linalg.norm(phi)) > STALL_ANGLE, h)
         return torque
 
-    def _stall(self, jid: str, capped: bool, off: bool, h: float) -> None:
+    def _stall(self, jid: str, capped: bool | np.bool_, off: bool | np.bool_, h: float) -> None:
         if capped and off:
             self.stall[jid] = self.stall.get(jid, 0.0) + h
         elif not off:
             self.stall[jid] = 0.0
-        self.capped[jid] = capped
+        self.capped[jid] = bool(capped)
 
     # -- contacts --------------------------------------------------------------------------------------------
     def _contacts(self, h: float) -> None:

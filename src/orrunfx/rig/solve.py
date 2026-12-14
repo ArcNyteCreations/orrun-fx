@@ -439,7 +439,8 @@ class Solver:
                     row["limits"] = [lo, hi]
                     vals = v if isinstance(v, list) else [v]
                     span = max(hi - lo, 1e-12)
-                    m = min(min(x - lo, hi - x) for x in vals) / span
+                    xs = [float(x) for x in vals if x is not None] or [lo]
+                    m = min(min(x - lo, hi - x) for x in xs) / span
                     row["margin"] = round(float(np.clip(m, 0.0, 0.5)), 4)
                     if jid in clamped or m <= 1e-4:
                         row["state"] = "at limit"

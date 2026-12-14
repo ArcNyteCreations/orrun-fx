@@ -170,7 +170,7 @@ class Bodies:
             pts = g[np.argmin(d)][None]
         m_each = dens * cell
         m = m_each * len(pts)
-        c = pts.mean(0)
+        c = np.mean(np.asarray(pts, np.float64), axis=0)
         q = pts - c
         I = m_each * (np.eye(3) * (q * q).sum() - q.T @ q) + np.eye(3) * m * h * h / 6.0
         self.mass[b], self.com[b], self.inertia[b] = float(m), c, I

@@ -516,4 +516,4 @@ def _bodies_of(j: dict) -> set[str]:
     for k in ("a", "b", "end", "target"):
         if isinstance(j.get(k), dict):
             out.add(j[k].get("body"))
-    return out - {None, S.WORLD}
+    return {b for b in out if isinstance(b, str)} - {S.WORLD}

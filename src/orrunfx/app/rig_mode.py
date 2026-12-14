@@ -546,6 +546,8 @@ class RigMode(QObject):
 
     def _paint_snap(self, p: QPainter) -> None:
         s = self.place_snap
+        if s is None:
+            return
         a, u = np.asarray(s["anchor"], float), np.asarray(s["axis"], float)
         owner = self.body_of_part(s["shape"])
         R, t = self._T(owner)
@@ -730,7 +732,7 @@ class RigMode(QObject):
         """How far a needle drag from a to b moves the joint: the angle swept round a turning joint's centre on
         screen (degrees, signed by which way its axis faces), or the distance along a sliding joint's axis (m)."""
         gz = self.gizmo(j) if j else None
-        if gz is None:
+        if j is None or gz is None:
             return 0.0
         c = self._xy(gz["centre"][None])
         if not c:

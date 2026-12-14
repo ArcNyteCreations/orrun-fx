@@ -161,9 +161,10 @@ class RigPanel(GlassFrame):
             self.scrubs = {}
             while self.grid.count():
                 it = self.grid.takeAt(0)
-                if it.widget() is not None and it.widget() is not self.key_btn:
-                    it.widget().hide()
-                    it.widget().deleteLater()
+                w = it.widget() if it is not None else None
+                if w is not None and w is not self.key_btn:
+                    w.hide()
+                    w.deleteLater()
             self._key = key
             if j is not None:
                 self._build(j, row)
@@ -233,9 +234,10 @@ class RigPanel(GlassFrame):
     def _fill_rows(self) -> None:
         while self.rows_lay.count():
             it = self.rows_lay.takeAt(0)
-            if it.widget() is not None:
-                it.widget().hide()
-                it.widget().deleteLater()
+            w = it.widget() if it is not None else None
+            if w is not None:
+                w.hide()
+                w.deleteLater()
         m = self.mode
         rows = {r["id"]: r for r in m.info.get("rows") or []}
         joints = m.joints()

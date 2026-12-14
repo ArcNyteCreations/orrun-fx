@@ -34,7 +34,9 @@ def suggest(r, name: str) -> dict:
     owners = F.owners_of(name)
     round_ = next((o for o in owners if _axis_of(r, o) is not None), None)
     if round_ is not None:
-        c, ax = _axis_of(r, round_)
+        found = _axis_of(r, round_)
+        assert found is not None  # round_ was picked because it has an axis
+        c, ax = found
         anchor = c + ((feat.point - c) @ ax) * ax if k == "edge" else c  # a seam: where it meets; else the middle
         return _out("hinge", anchor, ax, round_, f"on {round_}'s axis")
     if k == "edge" and not feat.info.get("rim") and "d" in feat.info:
