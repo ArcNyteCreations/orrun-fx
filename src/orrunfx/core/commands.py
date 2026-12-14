@@ -439,7 +439,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
                 raise AssertionError(f"{label!r} changed a node shared with the live graph in place; write through "
                                      "Graph.edit_node or the Graph's own methods")
         step = self._before if self._before is not None else self._snap()
-        if old.graph is self._forked:  # the step holds the old copies of the nodes this edit replaced or deleted
+        if old.graph is not None and old.graph is self._forked:  # the step holds the old copies of nodes it replaced
             nodes = old.graph["nodes"]
             step.graph_bytes += sum(len(json.dumps(nodes[k], separators=(",", ":"))) for k in g.touched() if k in nodes)
         self._undo.append((f"{self.actor}: {label}" if self.actor else label, step))
@@ -2379,12 +2379,15 @@ def _with_graph(scene: Scene, graph: dict) -> Scene:
     not cost what the scene holds. Lists and dicts are new, so adding to one leaves the old scene as it was; an
     object a later command changes in place (set_param on a garment) changes in both, as it always did for the
     live scene the UI draws. Undo never sees that: its steps are frozen (_freeze)."""
-    kw = {}
-    for f in fields(scene):
-        v = getattr(scene, f.name)
-        kw[f.name] = list(v) if type(v) is list else dict(v) if type(v) is dict else v
-    kw["graph"] = graph
-    return Scene(**kw)
+    new = copy.copy(scene)
+    for f in fields(new):
+        v = getattr(new, f.name)
+        if type(v) is list:
+            setattr(new, f.name, list(v))
+        elif type(v) is dict:
+            setattr(new, f.name, dict(v))
+    new.graph = graph
+    return new
 
 
 def _same(a: Any, b: Any) -> bool:
