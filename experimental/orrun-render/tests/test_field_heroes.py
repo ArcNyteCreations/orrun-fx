@@ -10,9 +10,9 @@ from orrunrender import field_store as FS
 from orrunrender.bench import scenes as S
 
 
-def _assembly(band=0.15):
+def _assembly(band=0.15, r_hero=1.06):
     body = S.field_sphere((0, 0, 0), 1.0, 0.05)
-    hand = S.field_sphere((0, 0, 0), 1.06, 0.02)  # a finer, slightly larger "hero" over the top cap
+    hand = S.field_sphere((0, 0, 0), r_hero, 0.02)  # a finer, slightly larger "hero" over the top cap
     return FS.Store("asm", None, {}, refs=[FS.Store("body", body, {}), FS.Store("hand", hand, {})],
                     inst_ref=np.array([0, 1]), inst_xf=np.tile(np.eye(4)[:3], (2, 1, 1)),
                     inst_priority=np.array([0, 1]),
@@ -30,8 +30,9 @@ def test_cpu_blend_follows_the_spec():
     assert list(who) == [1, 0, 0]  # material pick: the hero from w >= 0.5
 
 
-def test_gpu_hits_lie_on_the_blended_surface(device):
-    asm = _assembly()
+@pytest.mark.parametrize("r_hero", [1.06, 1.25])  # 1.25: the hero stands out past the body's bricks
+def test_gpu_hits_lie_on_the_blended_surface(device, r_hero):
+    asm = _assembly(r_hero=r_hero)
     sc = Scene()
     asm.add_to(sc)
     assert sc.fields[1].priority == 1 and sc.fields[0].priority == 0
@@ -41,9 +42,13 @@ def test_gpu_hits_lie_on_the_blended_surface(device):
     t = G.trace_rays(G.FieldUpload(sc.fields, device), o, d, device=device)[0]
     assert np.isfinite(t).all()
     x = o + d * t[:, None]
-    assert np.abs(asm.distance(x)).max() < 1e-3  # 1/20 of the hero's cell
+    # 1/20 of the hero's cell; where a store has no level-0 brick both sides read its coarser levels (the GPU's
+    # coarse aprons are f16: 1/4 cell)
+    assert np.abs(asm.distance(x)).max() < (1e-3 if r_hero < 1.1 else 5e-3)
     w = asm.hero_weight(x, 1)
-    assert ((w > 0) & (w < 1)).sum() > 10 and (w == 1).sum() > 10 and (w == 0).sum() > 10  # all three regions
+    assert ((w > 0) & (w < 1)).sum() > 10 and (w == 0).sum() > 10
+    if r_hero < 1.1:
+        assert (w == 1).sum() > 10  # all three regions
     assert (x[:, 1] > 0).all()  # never the far side
 
 

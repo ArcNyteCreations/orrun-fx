@@ -111,3 +111,11 @@ def test_volume_light_passes_add_up(spectral):
     assert np.allclose(sum(lp.values()), img, atol=1e-4 * max(img.max(), 1.0))
     assert lp["volume_direct"].max() > 0 and lp["volume_indirect"].max() > 0 and lp["emit"].max() > 0
     assert all(lp[k].max() == 0 for k in ("diff_direct", "gloss_direct", "trans_direct"))
+
+
+def test_transparent_alpha_counts_smoke():
+    from orrunrender.aov import render_layers
+    sc = look(Volume(cube(2.0), color=(0.5, 0.5, 0.5)), env=(1, 1, 1))
+    lay = render_layers(sc, 64, transparent=True)
+    a = lay.passes["Combined"][0][..., 3]
+    assert a[3:5, 3:5].mean() == pytest.approx(1 - math.exp(-2.0), abs=0.05)  # no surface: alpha = smoke opacity

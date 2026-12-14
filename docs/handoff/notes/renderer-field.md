@@ -159,6 +159,8 @@ doc section "Photoreal humans in extreme close-up" places the work:
   material pick at w >= 0.5; `Store.add_to(scene)` places them (`field_instances` refuses hero stores). GPU
   (`field_gpu._hero/_plain_cut/_band_march`): plain instances skip cover boxes, a hero's core (w = 1) is its own walk,
   the band is marched on the blended distance (point reads, bounded steps, bisection); hits within 1e-3 of the CPU
-  surface (tests/test_field_heroes.py). GPU limits: heroes must not overlap (refused), at most 8; in the band a point
-  with no level-0 brick reads "far" (CPU falls to the coarser level), and tiles come from one surface (w >= 0.5)
-  instead of the lerp. Revisit both at the FR7 finger gate if the wrist/neck band shows.
+  surface (tests/test_field_heroes.py; 5e-3 where a store has only coarser levels: those aprons are f16). With heroes
+  the upload also carries every store's levels 1..top, so band reads with no level-0 brick fall to the coarser level
+  as the CPU does (a hero standing out of the body works). GPU limits: heroes must not overlap (refused), at most 8;
+  tiles in the band come from one surface (w >= 0.5) instead of the lerp. Revisit at the FR7 finger gate if the
+  wrist/neck band shows.

@@ -287,10 +287,10 @@ def _emit(v: VolTree, c: Corners, lam: wp.vec4, spec: int) -> wp.vec4:
     inten = SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0)) * v.escale
     if inten <= 0.0:
         return wp.vec4(0.0)
+    if temp < BB_MIN_K:  # RGB and spectral alike
+        return wp.vec4(0.0)
     row = _bb_row(v, temp)
     if spec == 1:
-        if temp < BB_MIN_K:
-            return wp.vec4(0.0)
         tint = _spec4(v.tint_c, lam)
         k = inten * row[3]
         return wp.vec4(tint[0] * planck_v(lam[0], temp), tint[1] * planck_v(lam[1], temp),

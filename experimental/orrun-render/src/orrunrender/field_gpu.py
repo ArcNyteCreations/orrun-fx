@@ -46,6 +46,7 @@ SEAM = 1.0  # FR2 default facing pick (field_tiles.seam_weight); chosen by the s
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # the order of inst_r / inst_t0
 # FR6 float channels (tile channel 4 + k): biophysical skin, then the detail recipe (orrunrender.recipe)
 FCHANNELS = ("skin_epi", "skin_derm", "ridge_phase", "ridge_depth", "pores", "tension_dir", "relief")
+RECIPE_CH = FCHANNELS[2:]
 NF = 8  # float channel slots an instance (f_r / f_t0 rows)
 RECIPE_STEPS = 64  # march steps per cell of a displaced brick
 RECIPE_MIN_STEP = 0.02  # cells
@@ -121,6 +122,16 @@ class FieldTree:
     inst_org: wp.array(dtype=wp.vec3)
     heroes: wp.array(dtype=int)
     n_hero: int
+    # ... and, for their point reads, each store's coarser levels (a level-0 miss falls to them, as BrickSet.sample):
+    # per instance (first entry, count) into the level table; per entry its keys' range, cell, dense-top box
+    inst_cl: wp.array(dtype=wp.vec2i)
+    lv_kb: wp.array(dtype=wp.vec2i)  # first key, count
+    lv_cell: wp.array(dtype=wp.vec2)  # cell, band edge distance (band x cell)
+    lv_t0: wp.array(dtype=wp.vec3i)  # dense top: lowest and highest corner (cells), t0 > t1 = not dense
+    lv_t1: wp.array(dtype=wp.vec3i)
+    cl_key: wp.array(dtype=wp.int64)
+    cl_row: wp.array(dtype=int)
+    cl_apr: wp.array(dtype=wp.float16)
 
 
 @wp.struct
@@ -647,13 +658,15 @@ def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: fl
                 kh = fld.mm_unit / cc  # mm -> cells
                 fpk = fld.px_angle / fld.mm_unit  # footprint (mm) per unit of t: fade by the ray's own distance
                 dl = wp.length(d)
+                # the minimum step also covers the whole chord in RECIPE_STEPS (a grazing ray never stops short)
+                mstep = wp.max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(RECIPE_STEPS - 1))
                 s0 = t
                 p0 = o + d * s0
                 g0 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(fld, inst, b, ra, p0, s0 * fpk) * kh
                 found = int(0)
                 for _it in range(RECIPE_STEPS):
                     if found == 0 and s0 < t_exit:
-                        s1 = wp.min(s0 + wp.max(wp.abs(g0) / (1.0 + dh[1]), RECIPE_MIN_STEP) / dl, t_exit)
+                        s1 = wp.min(s0 + wp.max(wp.abs(g0) / (1.0 + dh[1]), mstep) / dl, t_exit)
                         p1 = o + d * s1
                         g1 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(
                             fld, inst, b, ra, p1, s1 * fpk) * kh
@@ -824,9 +837,50 @@ def point_dist(fld: FieldTree, i: int, x: wp.vec3) -> wp.vec2:
     ky = wp.int64(KEY_Y)
     b = find_brick(fld, i, (bx * ky + by) * ky + bz)
     if b < 0:
-        return wp.vec2(HERO_FAR * c * fld.inst_smin[i], 0.0)
+        return wp.vec2(coarse_dist(fld, i, pl) * fld.inst_smin[i], 1.0)
     v = sample_brick_e(fld, b, (pl - fld.b_lo[b]) / c)
     return wp.vec2(v * c * fld.inst_smin[i], 1.0)
+
+
+@wp.func
+def coarse_dist(fld: FieldTree, i: int, pl: wp.vec3) -> float:
+    """Local distance from instance ``i``'s coarser levels at local ``pl`` (BrickSet.sample past level 0): the first
+    level with a brick there; a dense top answers everywhere (clamped into its box); else the top's band edge."""
+    cl = fld.inst_cl[i]
+    org = fld.inst_org[i]
+    ky = wp.int64(KEY_Y)
+    far = float(HERO_FAR * fld.inst_cell[i])
+    for k in range(cl[1]):
+        e = cl[0] + k
+        c = fld.lv_cell[e][0]
+        far = fld.lv_cell[e][1]
+        u = (pl - org) / c
+        t0 = fld.lv_t0[e]
+        t1 = fld.lv_t1[e]
+        if t0[0] <= t1[0] and k == cl[1] - 1:  # the dense top: clamp into its box
+            u = wp.vec3(wp.clamp(u[0], float(t0[0]), float(t1[0])), wp.clamp(u[1], float(t0[1]), float(t1[1])),
+                        wp.clamp(u[2], float(t0[2]), float(t1[2])))
+        gx = int(wp.floor(u[0] / 8.0))
+        gy = int(wp.floor(u[1] / 8.0))
+        gz = int(wp.floor(u[2] / 8.0))
+        key = (wp.int64(gx + KEY_OFF) * ky + wp.int64(gy + KEY_OFF)) * ky + wp.int64(gz + KEY_OFF)
+        lo = fld.lv_kb[e][0]
+        hi = lo + fld.lv_kb[e][1] - 1
+        row = int(-1)
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            kk = fld.cl_key[mid]
+            if kk == key:
+                row = fld.cl_row[mid]
+                lo = hi + 1
+            elif kk < key:
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if row >= 0:
+            f = u - wp.vec3(float(gx * 8), float(gy * 8), float(gz * 8))
+            return sample_brick(fld.cl_apr, row, f) * c
+    return far
 
 
 @wp.func
@@ -840,6 +894,12 @@ def below_dist(fld: FieldTree, x: wp.vec3) -> wp.vec3:
             pd = point_dist(fld, i, x)
             if pd[0] < best[0]:
                 best = wp.vec3(pd[0], pd[1], float(i))
+    if best[2] < 0.0:  # outside every plain box: the CPU still reads each store (clamped into its dense top)
+        for j in range(fld.n):
+            if fld.inst_hero[j] == 0:
+                pd = point_dist(fld, j, x)
+                if pd[0] < best[0]:
+                    best = wp.vec3(pd[0], pd[1], float(j))
     return best
 
 
@@ -861,11 +921,15 @@ def blended(fld: FieldTree, h: int, x: wp.vec3) -> wp.vec4:
     bd = below_dist(fld, x)
     hd = point_dist(fld, h, x)
     f = bd[0] + w * (hd[0] - bd[0])
+    # where the plain union has no level-0 brick it reads "far" (outside), as a hero standing out of the body needs;
+    # only the hero's side must hold a brick for a crossing to count (CPU: that store's coarser level)
     ok = float(1.0)
-    if w < 1.0 and bd[1] == 0.0:
-        ok = 0.0
     if w > 0.0 and hd[1] == 0.0:
         ok = 0.0
+    if w == 0.0 and bd[1] == 0.0:
+        ok = 0.0
+    if bd[2] < 0.0:  # no plain instance here at all
+        f = (1.0 - w) * HERO_FAR * fld.inst_cell[h] * fld.inst_smin[h] + w * hd[0]
     if w == 0.0:
         f = bd[0]
     return wp.vec4(f, ok, w, bd[2])
@@ -932,6 +996,16 @@ def _plain_cut(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmi
 
 
 @wp.func
+def _l0_brick(fld: FieldTree, i: int, x: wp.vec3) -> int:
+    """Instance ``i``'s level-0 brick holding world ``x`` (-1 if none)."""
+    pl = wp.transform_point(fld.inst_inv[i], x)
+    gg = (pl - fld.inst_org[i]) / (8.0 * fld.inst_cell[i])
+    ky = wp.int64(KEY_Y)
+    return find_brick(fld, i, (wp.int64(int(wp.floor(gg[0])) + KEY_OFF) * ky + wp.int64(int(wp.floor(gg[1])) + KEY_OFF))
+                      * ky + wp.int64(int(wp.floor(gg[2])) + KEY_OFF))
+
+
+@wp.func
 def _blend_hit(fh: FieldHit, fld: FieldTree, h: int, x: wp.vec3, t: float, d: wp.vec3) -> FieldHit:
     """Fill a hit on a hero's band: normal from the blended distance; tiles from the hero where w >= 0.5, else
     from the plain surface below (C1: single-surface picks switch at 0.5)."""
@@ -945,21 +1019,18 @@ def _blend_hit(fh: FieldHit, fld: FieldTree, h: int, x: wp.vec3, t: float, d: wp
     s = h
     if bl[2] < 0.5 and bl[3] >= 0.0:
         s = int(bl[3])
-    pd = point_dist(fld, s, x)
-    if pd[1] == 0.0:  # no brick of that surface here: the other one's
+    b = _l0_brick(fld, s, x)
+    if b < 0:  # no level-0 brick of that surface here (its coarser levels gave the distance): the other one's
         if s == h and bl[3] >= 0.0:
             s = int(bl[3])
         else:
             s = h
+        b = _l0_brick(fld, s, x)
+    if b < 0:
+        return fh
     m = fld.inst_inv[s]
     pl = wp.transform_point(m, x)
     c = fld.inst_cell[s]
-    gg = (pl - fld.inst_org[s]) / (8.0 * c)
-    ky = wp.int64(KEY_Y)
-    b = find_brick(fld, s, (wp.int64(int(wp.floor(gg[0])) + KEY_OFF) * ky + wp.int64(int(wp.floor(gg[1])) + KEY_OFF)) * ky
-                   + wp.int64(int(wp.floor(gg[2])) + KEY_OFF))
-    if b < 0:
-        return fh
     n = wp.normalize(g)
     if wp.length(g) == 0.0:
         n = -wp.normalize(d)
@@ -1965,6 +2036,7 @@ class FieldUpload:
             t.apron = wp.zeros(APRON3, dtype=wp.float16, device=dev)
             t.b_nb = wp.full(6, -1, dtype=int, device=dev)
             self._heroes(dev, [], [], [], [], [], [])
+            self._coarse(dev, [])
             self.edge_bytes = self._edges(dev, [np.zeros((1, 2), np.int32)], [], [], [])
             self._empty_tiles(dev, 1)
             self.nbytes = 0
@@ -1986,7 +2058,11 @@ class FieldUpload:
             hlo.append(cov[:3])
             hhi.append(cov[3:])
             hband.append(float(getattr(inst, "band", 0.0)) if pri > 0 else 0.0)
-            hsmin.append(float(np.linalg.svd(m[:3, :3], compute_uv=False)[-1]))
+            sv = np.linalg.svd(m[:3, :3], compute_uv=False)
+            hsmin.append(float(sv[-1]))
+            if (inst.bricks.channels.keys() & set(RECIPE_CH)) and np.abs(sv - 1.0).max() > 1e-6:
+                raise ValueError(f"field {inst.name}: a store with detail-recipe tiles (millimetre relief) must be "
+                                 "placed unscaled")
             horg.append(inst.bricks.origin)
             if pri > 0:  # a hero's box takes in its cover box: its band is marched wherever the ray meets the cover
                 slo, shi = np.minimum(slo, cov[:3]), np.maximum(shi, cov[3:])
@@ -2010,6 +2086,7 @@ class FieldUpload:
         t.inst_mat = wp.array(np.array(mat, np.int32), dtype=int, device=dev)
         t.inst_cell = wp.array(np.array(cell, np.float32), dtype=float, device=dev)
         self._heroes(dev, hp, hlo, hhi, hband, hsmin, horg, inv)
+        self._coarse(dev, instances if t.n_hero else [])
         t.b_lo = wp.array(np.concatenate(lo_all), dtype=wp.vec3, device=dev)
         apr = np.concatenate(apr_all).ravel()
         t.apron = wp.array(apr, dtype=wp.float16, device=dev)
@@ -2058,6 +2135,50 @@ class FieldUpload:
                     raise ValueError("hero instances' cover boxes overlap; the renderer blends one hero at a point")
         t.heroes = wp.array(np.asarray(heroes or [0], np.int32), dtype=int, device=dev)
         t.n_hero = len(heroes)
+
+    def _coarse(self, dev, instances) -> None:
+        """Coarser levels (1 .. top) of every store, for the hero band's point reads (only with heroes)."""
+        t = self.tree
+        keys, rows, aprs, kb, cells, t0s, t1s, inst_cl = [], [], [], [], [], [], [], []
+        store_cl: dict[int, tuple[int, int]] = {}
+        nk = nr = 0
+        for inst in instances:
+            bs = inst.bricks
+            if id(bs) not in store_cl:
+                first = len(kb)
+                for lvn in range(1, len(bs.levels)):
+                    lv = bs.levels[lvn]
+                    c = bs.cell_at(lvn)
+                    a = bs.apron(lvn)
+                    flat = np.ascontiguousarray(a.transpose(0, 3, 2, 1)).reshape(len(lv), -1) / c
+                    k = pack_keys(lv.coord)
+                    order = np.argsort(k, kind="stable")
+                    keys.append(k[order])
+                    rows.append((order + nr).astype(np.int32))
+                    aprs.append(flat.astype(np.float16))
+                    kb.append((nk, len(lv)))
+                    cells.append((c, bs.band * c))
+                    if lvn == bs.top and bs.top_box is not None:
+                        lo = np.asarray(bs.top_box[0], np.int64) * F.BRICK
+                        t0s.append(lo)
+                        t1s.append(lo + np.asarray(bs.top_box[1], np.int64) * F.BRICK - 1)
+                    else:
+                        t0s.append((1, 1, 1))
+                        t1s.append((0, 0, 0))
+                    nk += len(lv)
+                    nr += len(lv)
+                store_cl[id(bs)] = (first, len(kb) - first)
+            inst_cl.append(store_cl[id(bs)])
+        arr = (lambda parts, dt, shape: np.concatenate(parts).astype(dt) if parts else np.zeros(shape, dt))
+        t.inst_cl = wp.array(np.asarray(inst_cl or [(0, 0)], np.int32), dtype=wp.vec2i, device=dev)
+        t.lv_kb = wp.array(np.asarray(kb or [(0, 0)], np.int32), dtype=wp.vec2i, device=dev)
+        t.lv_cell = wp.array(np.asarray(cells or [(1.0, 1.0)], np.float32), dtype=wp.vec2, device=dev)
+        t.lv_t0 = wp.array(np.asarray(t0s or [(1, 1, 1)], np.int32), dtype=wp.vec3i, device=dev)
+        t.lv_t1 = wp.array(np.asarray(t1s or [(0, 0, 0)], np.int32), dtype=wp.vec3i, device=dev)
+        t.cl_key = wp.array(arr(keys, np.int64, (1,)), dtype=wp.int64, device=dev)
+        t.cl_row = wp.array(arr(rows, np.int32, (1,)), dtype=int, device=dev)
+        t.cl_apr = wp.array(arr(aprs, np.float16, (APRON3,)).ravel(), dtype=wp.float16, device=dev)
+        self.coarse_bytes = int(t.cl_apr.shape[0] * 2 + t.cl_key.shape[0] * 12)
 
     def _edges(self, dev, be, ec, eh, ep) -> int:
         """FR3 sharp-edge records on the device; returns their bytes (8 a brick + 56 a record)."""

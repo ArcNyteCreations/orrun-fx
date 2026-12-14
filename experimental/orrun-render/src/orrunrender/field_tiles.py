@@ -95,6 +95,9 @@ class TileChannel:
             raise ValueError(f"tile channel {self.name}: skin tiles are bc6h or f16, not {self.codec}")
         if self.codec in FLOAT_CODECS and self.encoding not in ("skin", "recipe"):
             raise ValueError(f"tile channel {self.name}: float codecs go with the skin or recipe encoding")
+        if self.encoding == "recipe" and self.name in RECIPE and RECIPE[self.name][0] == "r32f" and self.codec != "r32f":
+            # a continuous phase in cycles: 8-bit raw texels would keep whole cycles only (no ridges)
+            raise ValueError(f"tile channel {self.name}: recipe codec is r32f, not {self.codec}")
         if self.encoding == "recipe" and self.name in RECIPE and self.codec not in (RECIPE[self.name][0], "raw"):
             raise ValueError(f"tile channel {self.name}: recipe codec is {RECIPE[self.name][0]}, not {self.codec}")
         if self.r % 4 or self.r <= 0:
@@ -658,13 +661,15 @@ def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndar
             br, bf = np.nonzero((old_mask[:, None] >> np.arange(DIRS)) & 1)
             src = old_first[br].astype(np.int64) + _POP[old_mask[br] & ((1 << bf) - 1)]
             new[tile_index(bs, br, bf, level)] = tex[src]
-            if och.codec in FLOAT_CODECS:  # half floats re-laid losslessly as f16 (a bc6h decode is exact halves)
-                nch = TileChannel(k, "f16", och.r, och.encoding, och.default, och.width)
+            if och.codec in FLOAT_CODECS:  # r32f stays; half floats re-laid losslessly as f16 (bc6h decodes to halves)
+                nch = TileChannel(k, "r32f" if och.codec == "r32f" else "f16", och.r, och.encoding, och.default,
+                                  och.width, scale=och.scale, offset=och.offset)
                 lv.tiles[k] = encode(nch, new)
                 bs.channels[k] = nch
                 continue
             lv.tiles[k] = np.rint(new).astype(np.uint8)
-            bs.channels[k] = TileChannel(k, "raw", och.r, och.encoding, och.default, och.width)  # re-laid decoded
+            bs.channels[k] = TileChannel(k, "raw", och.r, och.encoding, och.default, och.width,  # re-laid decoded
+                                         scale=och.scale, offset=och.offset)
     ti = tile_index(bs, rows, F, level)
     a = F // 2
     ua = np.array([u for u, _ in AXES])[a]
