@@ -103,7 +103,7 @@ def _num(x) -> bool:
 
 def _end(e, what: str, bodies) -> None:
     if not isinstance(e, dict) or "point" not in e:
-        raise RigError(f"{what} must be {{\"body\": name, \"point\": [x, y, z]}}")
+        raise RigError(f'{what} must be {{"body": name, "point": [x, y, z]}}')
     _vec(e["point"], f"{what}.point")
     b = e.get("body", WORLD)
     if b != WORLD and b not in bodies:
@@ -158,8 +158,10 @@ def check(rig: dict) -> None:
             if p != WORLD and p not in bodies:
                 raise RigError(f"{what}: no parent body {p!r}")
             if c in parent_of:
-                raise RigError(f"{what}: {c} already hangs on {parent_of[c]} (a body has one parent joint; "
-                               "close a loop with a pin or a piston)")
+                raise RigError(
+                    f"{what}: {c} already hangs on {parent_of[c]} (a body has one parent joint; "
+                    "close a loop with a pin or a piston)"
+                )
             parent_of[c] = jid
             _vec(j.get("anchor"), f"{what}: anchor")
             if kind not in ("fixed", "ball"):

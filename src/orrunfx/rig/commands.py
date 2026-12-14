@@ -176,9 +176,19 @@ class RigCommands:
         except FeatureError as e:
             raise _err(str(e)) from None
 
-    def rig_joint(self, node: str, kind: str, id: str = "", parent: str = "world", child: str = "", at: str = "",
-                  anchor: list | None = None, axis: list | None = None, limits: list | None = None,
-                  **fields) -> dict:
+    def rig_joint(
+        self,
+        node: str,
+        kind: str,
+        id: str = "",
+        parent: str = "world",
+        child: str = "",
+        at: str = "",
+        anchor: list | None = None,
+        axis: list | None = None,
+        limits: list | None = None,
+        **fields,
+    ) -> dict:
         """Add a joint. Tree joints (fixed, hinge, ball, slider, spring, screw) hang ``child`` on ``parent``; give
         ``at`` (a feature name: a pin's wall, a seam, a face) to snap the anchor and axis, or ``anchor`` and
         ``axis`` by hand. Pistons and pins take ``a`` and ``b`` ({body, point}) and ``solves``; gears, belts and
@@ -318,7 +328,9 @@ class RigCommands:
             c = dict(ch.get(jid) or {})
             keys = c.get("keys") or []
             if isinstance(v, list):
-                keys = sorted([k for k in keys if k[0] != float(frame)] + [[float(frame), v, "smooth"]], key=lambda k: k[0])
+                keys = sorted(
+                    [k for k in keys if k[0] != float(frame)] + [[float(frame), v, "smooth"]], key=lambda k: k[0]
+                )
             else:
                 keys = A.set_key([[k[0], k[1], k[2] if len(k) > 2 else "smooth"] for k in keys], float(frame), float(v))
             c["keys"] = keys
@@ -354,8 +366,17 @@ class RigCommands:
         self._edit(f"{mode} mode", lambda g: g.set_param(p, "mode", mode))
         return {"pose": p, "mode": mode}
 
-    def rig_rocks(self, node: str, count: int = 12, over: str = "", radius: float = 0.08, height: float = 1.5,
-                  spread: float = 0.3, seed: int = 0, at: float = 0.0) -> dict:
+    def rig_rocks(
+        self,
+        node: str,
+        count: int = 12,
+        over: str = "",
+        radius: float = 0.08,
+        height: float = 1.5,
+        spread: float = 0.3,
+        seed: int = 0,
+        at: float = 0.0,
+    ) -> dict:
         """Drop ``count`` rocks of about ``radius`` m from ``height`` m above body ``over`` (or the model's
         middle) in Physical mode, scattered ``spread`` m, starting at frame ``at``. 0 rocks clears them."""
         if not 0 <= int(count) <= 500:
@@ -385,8 +406,13 @@ class RigCommands:
         for i in range(int(count)):
             xy = c[:2] + rng.uniform(-spread, spread, 2)
             z = float(hi[2]) + float(height) + i * 2.5 * float(radius)
-            rocks.append({"centre": [round(float(xy[0]), 6), round(float(xy[1]), 6), round(z, 6)],
-                          "radius": round(float(radius) * float(rng.uniform(0.7, 1.3)), 6), "at": float(at)})
+            rocks.append(
+                {
+                    "centre": [round(float(xy[0]), 6), round(float(xy[1]), 6), round(z, 6)],
+                    "radius": round(float(radius) * float(rng.uniform(0.7, 1.3)), 6),
+                    "at": float(at),
+                }
+            )
         phys = json.loads(self.scene.graph["nodes"][p]["params"].get("physics") or "{}")
         phys["rocks"] = rocks
         self._edit(f"{len(rocks)} rocks", lambda g: g.set_param(p, "physics", json.dumps(phys)))

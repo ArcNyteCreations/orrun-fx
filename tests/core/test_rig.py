@@ -167,7 +167,9 @@ def test_the_dig_cycle_closes_every_loop_inside_every_limit(exc):
         p = sv.pose(K.values_at(ch, fr))
         for ram in ("boom_ram", "stick_ram", "bucket_ram"):
             j = sv.by_id[ram]
-            assert np.linalg.norm(p.point(j["b"]) - p.point(j["a"])) == pytest.approx(K.values_at(ch, fr)[ram], abs=1e-6)
+            assert np.linalg.norm(p.point(j["b"]) - p.point(j["a"])) == pytest.approx(
+                K.values_at(ch, fr)[ram], abs=1e-6
+            )
         pin = sv.by_id["bucket_link"]
         assert np.linalg.norm(p.point(pin["a"]) - p.point(pin["b"])) < 1e-6
     assert worst < 1e-6
@@ -336,7 +338,7 @@ def test_bvh_and_json_export_rebuild_the_pose(exc, tmp_path):
     vals = [float(v) for v in text.strip().splitlines()[-1].split()][6:]
     T: dict = {}
     for i, b in enumerate(order):
-        x, y, z, rz, rx, ry = vals[6 * i:6 * i + 6]
+        x, y, z, rz, rx, ry = vals[6 * i : 6 * i + 6]
         par = h[b]["parent"]
         Rp, tp = T[par] if par else K.IDENT
         piv = np.asarray(h[b]["pivot"])

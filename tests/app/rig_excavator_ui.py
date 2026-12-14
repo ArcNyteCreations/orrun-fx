@@ -20,7 +20,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("ORRUNFX_VIEWPORT", "software")
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -58,8 +58,17 @@ def move(vp, p: QPointF, buttons=Qt.NoButton, mods=Qt.NoModifier):
 
 
 def press(vp, p: QPointF, kind=QEvent.MouseButtonPress, mods=Qt.NoModifier):
-    QApplication.sendEvent(vp, QMouseEvent(kind, p, QPointF(vp.mapToGlobal(p.toPoint())), Qt.LeftButton,
-                                           Qt.LeftButton if kind == QEvent.MouseButtonPress else Qt.NoButton, mods))
+    QApplication.sendEvent(
+        vp,
+        QMouseEvent(
+            kind,
+            p,
+            QPointF(vp.mapToGlobal(p.toPoint())),
+            Qt.LeftButton,
+            Qt.LeftButton if kind == QEvent.MouseButtonPress else Qt.NoButton,
+            mods,
+        ),
+    )
     app.processEvents()
 
 
@@ -184,7 +193,9 @@ def excavator(w) -> dict:
     shot = os.environ.get("ORRUNFX_RIG_SHOT")
     if os.environ.get("ORRUNFX_RIG_PHYSICAL") == "1":
         rm.joint = "bucket"
-        w.send("rig_rocks", node="exc_pose", count=14, over="bucket", radius=0.08, height=0.4, spread=0.22, seed=5, at=26)
+        w.send(
+            "rig_rocks", node="exc_pose", count=14, over="bucket", radius=0.08, height=0.4, spread=0.22, seed=5, at=26
+        )
         wait(w)
     key(vp, Qt.Key_P, label="P")
     wait(w)

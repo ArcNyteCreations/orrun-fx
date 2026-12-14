@@ -173,7 +173,9 @@ class RigMode(QObject):
         self.view.setFocus()
         self._note(True)
         self.refresh()
-        self.win.notice("Rig mode · click parts and B to bind · J then click a pin for a hinge · Tab: Object mode", 5000)
+        self.win.notice(
+            "Rig mode · click parts and B to bind · J then click a pin for a hinge · Tab: Object mode", 5000
+        )
         return True
 
     def leave(self) -> None:
@@ -367,7 +369,9 @@ class RigMode(QObject):
             self.win.notice("Pick the part to hang first (click it), then J and click its pin, seam or face", 5000)
             return
         self.placing = True
-        self.win.notice("Click a pin (hinge on its axis), a seam (hinge along it) or a face (slider) · Esc cancels", 5000)
+        self.win.notice(
+            "Click a pin (hinge on its axis), a seam (hinge along it) or a face (slider) · Esc cancels", 5000
+        )
 
     def _hover_place(self, pos: QPointF) -> None:
         name = self._pick(pos, "edge") or self._pick(pos, "face")

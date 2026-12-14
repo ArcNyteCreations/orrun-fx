@@ -74,7 +74,9 @@ class RigPanel(GlassFrame):
         self.key_btn.clicked.connect(self.mode.key)
         mode_row = QHBoxLayout()
         mode_row.setSpacing(int(TOKENS["space.1"]))
-        self.kinematic_btn = StageButton("Kinematic", "The rig goes exactly where it is keyed (P flips)", checkable=True)
+        self.kinematic_btn = StageButton(
+            "Kinematic", "The rig goes exactly where it is keyed (P flips)", checkable=True
+        )
         self.physical_btn = StageButton("Physical", "The same joints as a sim: motors pull to the keys and can stall, "
                                                     "joints can break, rocks fall (P flips)", checkable=True)  # fmt: skip
         self.kinematic_btn.clicked.connect(lambda: self._mode("kinematic"))
@@ -136,8 +138,11 @@ class RigPanel(GlassFrame):
         v = row.get("value")
         if j is not None and v is not None and not isinstance(v, list):
             ang = j["kind"] in S.ANGULAR
-            bits.append(f"value <span style='color:{cyan}'>{v:+.2f}°</span>" if ang else
-                        f"value <span style='color:{cyan}'>{v * 1000:+.1f} mm</span>")
+            bits.append(
+                f"value <span style='color:{cyan}'>{v:+.2f}°</span>"
+                if ang
+                else f"value <span style='color:{cyan}'>{v * 1000:+.1f} mm</span>"
+            )
             if "margin" in row:
                 bits.append(f"room <span style='color:{cyan}'>{row['margin'] * 200:.0f}%</span>")
         if "force" in row:
@@ -177,15 +182,31 @@ class RigPanel(GlassFrame):
             self.grid.addWidget(self.key_btn, r, 2)
             r += 1
         if "limits" in row:
-            self._scrub("lo", ANGLE if ang else LENGTH, "Low limit", r,
-                        lambda v: self._set({"limits": [v / k, (row.get("limits") or [0, 0])[1]]}))
-            self._scrub("hi", ANGLE if ang else LENGTH, "High limit", r + 1,
-                        lambda v: self._set({"limits": [(row.get("limits") or [0, 0])[0], v / k]}))
+            self._scrub(
+                "lo",
+                ANGLE if ang else LENGTH,
+                "Low limit",
+                r,
+                lambda v: self._set({"limits": [v / k, (row.get("limits") or [0, 0])[1]]}),
+            )
+            self._scrub(
+                "hi",
+                ANGLE if ang else LENGTH,
+                "High limit",
+                r + 1,
+                lambda v: self._set({"limits": [(row.get("limits") or [0, 0])[0], v / k]}),
+            )
             r += 2
-        self._scrub("motor", LIMIT_FORCE, "Motor limit (0: none)", r,
-                    lambda v: self._set({"motor": {"limit": v * 1000.0}}))
-        self._scrub("break", BREAK_FORCE, "Break force (0: never)", r + 1,
-                    lambda v: self._set({"break": {**(j.get("break") or {}), "force": v * 1000.0}}))
+        self._scrub(
+            "motor", LIMIT_FORCE, "Motor limit (0: none)", r, lambda v: self._set({"motor": {"limit": v * 1000.0}})
+        )
+        self._scrub(
+            "break",
+            BREAK_FORCE,
+            "Break force (0: never)",
+            r + 1,
+            lambda v: self._set({"break": {**(j.get("break") or {}), "force": v * 1000.0}}),
+        )
 
     def _scrub(self, key: str, spec: ParamSpec, label: str, r: int, commit) -> None:
         lab = QLabel(label)

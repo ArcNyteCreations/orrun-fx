@@ -43,12 +43,25 @@ def solver_of(f: FieldModel) -> K.Solver:
     return f.cached("rig_solver", lambda: K.Solver(rig, K.rest_of(rig, D.radius_reader(f))))
 
 
-@node("rig", "Rig", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
-      params={"rig": ParamSpec("Rig", text=True, max_len=2_000_000,
-                               help="Bodies (owner shapes that move together) and joints as data: hinge, slider, "
-                                    "ball, piston, gear and the rest (docs/RIG_MODE.md)")},
-      defaults={"rig": json.dumps(S.empty())},
-      summary="Joints on the parts: hinges, pistons, gears; the field passes through at rest")
+@node(
+    "rig",
+    "Rig",
+    "field",
+    "field",
+    inputs=[FIELD_IN],
+    outputs=[FIELD_OUT],
+    params={
+        "rig": ParamSpec(
+            "Rig",
+            text=True,
+            max_len=2_000_000,
+            help="Bodies (owner shapes that move together) and joints as data: hinge, slider, "
+            "ball, piston, gear and the rest (docs/RIG_MODE.md)",
+        )
+    },
+    defaults={"rig": json.dumps(S.empty())},
+    summary="Joints on the parts: hinges, pistons, gears; the field passes through at rest",
+)
 def _rig(ctx, inputs, p):
     """Mechanical rig (R1): bodies are groups of owner shapes, joints hold them together. The field passes through
     as modelled; a Pose node after this one moves it."""
@@ -83,17 +96,38 @@ def channels(text) -> dict:
     return ch
 
 
-@node("rig_pose", "Pose", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
-      params={"channels": ParamSpec("Channels", text=True, max_len=2_000_000,
-                                    help="Each joint's value and keys: degrees for hinges, metres for sliders and "
-                                         "pistons, a point for an IK target"),
-              "mode": ParamSpec("Mode", choices=MODES,
-                                help="kinematic: the rig goes exactly where it is keyed; physical: the same joints "
-                                     "as a sim, motors pulling to the keys (stall, break, rocks)"),
-              "physics": ParamSpec("Physics", text=True, max_len=200_000,
-                                   help="Physical mode's settings: substeps, gravity, floor, start, rocks")},
-      defaults={"channels": "{}", "mode": "kinematic", "physics": "{}"}, timed=_timed,
-      summary="Posed {mode}")
+@node(
+    "rig_pose",
+    "Pose",
+    "field",
+    "field",
+    inputs=[FIELD_IN],
+    outputs=[FIELD_OUT],
+    params={
+        "channels": ParamSpec(
+            "Channels",
+            text=True,
+            max_len=2_000_000,
+            help="Each joint's value and keys: degrees for hinges, metres for sliders and "
+            "pistons, a point for an IK target",
+        ),
+        "mode": ParamSpec(
+            "Mode",
+            choices=MODES,
+            help="kinematic: the rig goes exactly where it is keyed; physical: the same joints "
+            "as a sim, motors pulling to the keys (stall, break, rocks)",
+        ),
+        "physics": ParamSpec(
+            "Physics",
+            text=True,
+            max_len=200_000,
+            help="Physical mode's settings: substeps, gravity, floor, start, rocks",
+        ),
+    },
+    defaults={"channels": "{}", "mode": "kinematic", "physics": "{}"},
+    timed=_timed,
+    summary="Posed {mode}",
+)
 def _pose(ctx, inputs, p):
     """Poses the rig on the incoming field: every bound part moves with its body, so the posed model is still an
     exact field. Physical mode simulates the same joints from the start frame to this one."""
@@ -111,8 +145,14 @@ def _pose(ctx, inputs, p):
         else:
             pose = sv.pose(K.values_at(ch, ctx.frame), ctx.frame, ctx.fps)
             out = D.posed(f, rig, pose, ctx.node_id)
-            info = {"mode": "kinematic", "rows": pose.rows, "values": pose.values, "T": pose.T,
-                    "extra": pose.extra, "loop_error": pose.loop_error}
+            info = {
+                "mode": "kinematic",
+                "rows": pose.rows,
+                "values": pose.values,
+                "T": pose.T,
+                "extra": pose.extra,
+                "loop_error": pose.loop_error,
+            }
     except (S.RigError, FieldError) as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     out.cached("rig", lambda: rig)
@@ -129,8 +169,9 @@ def _physical(ctx, f: FieldModel, rig: dict, sv: K.Solver, ch: dict, p: dict):
         pose = sv.pose(K.values_at(ch, frame), frame, ctx.fps)
         return D.posed(f, rig, pose, ctx.node_id), {"mode": "physical", "rows": pose.rows, "values": pose.values,
                                                      "T": pose.T, "extra": pose.extra, "loop_error": 0.0}  # fmt: skip
-    key = hashlib.sha1(json.dumps([f.key(), S.dumps(rig), p["channels"], p.get("physics"), ctx.fps],
-                                  sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha1(
+        json.dumps([f.key(), S.dumps(rig), p["channels"], p.get("physics"), ctx.fps], sort_keys=True).encode()
+    ).hexdigest()
     run = _SIMS.get(key)
     if run is None:
         geo = f.cached("rig_bodies", lambda: D.Bodies(f, rig))
@@ -145,12 +186,26 @@ def _physical(ctx, f: FieldModel, rig: dict, sv: K.Solver, ch: dict, p: dict):
     while len(frames) < want:
         nxt = sim.frame + 1
         sim.step_frame(sv.pose(K.values_at(ch, nxt), nxt, ctx.fps))
-        frames.append({"T": sim.transforms(), "rows": sim.rows(), "rocks": sim.rock_nodes(),
-                       "values": P.measured(sim), "target": dict(sim.target)})
+        frames.append(
+            {
+                "T": sim.transforms(),
+                "rows": sim.rows(),
+                "rocks": sim.rock_nodes(),
+                "values": P.measured(sim),
+                "target": dict(sim.target),
+            }
+        )
     got = frames[want - 1]
     target = sv.pose(K.values_at(ch, frame), frame, ctx.fps)
     pose = K.Pose({**got["T"]}, {**target.values, **got["values"]}, got["rows"])
     pose.extra = sv._piston_parts({**{b: K.IDENT for b in rig["bodies"]}, **got["T"]})
     out = D.posed(f, rig, pose, ctx.node_id, got["rocks"])
-    return out, {"mode": "physical", "rows": got["rows"], "values": pose.values, "T": pose.T, "extra": pose.extra,
-                 "target": got["target"], "rocks": len(got["rocks"])}
+    return out, {
+        "mode": "physical",
+        "rows": got["rows"],
+        "values": pose.values,
+        "T": pose.T,
+        "extra": pose.extra,
+        "target": got["target"],
+        "rocks": len(got["rocks"]),
+    }

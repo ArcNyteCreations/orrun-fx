@@ -55,5 +55,10 @@ def _out(kind: str, anchor, axis, shape: str, why: str) -> dict:
     nz = np.nonzero(np.abs(a) > 1e-9)[0]
     if len(nz) and a[nz[0]] < 0:
         a = -a
-    return {"kind": kind, "anchor": [round(float(v), 9) for v in anchor], "axis": [round(float(v), 9) for v in a],
-            "shape": shape, "why": why}
+    return {
+        "kind": kind,
+        "anchor": [round(float(v), 9) for v in anchor],
+        "axis": [round(float(v), 9) for v in a],
+        "shape": shape,
+        "why": why,
+    }

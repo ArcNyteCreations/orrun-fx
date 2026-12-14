@@ -145,8 +145,17 @@ def _rotate(b: Body, dphi: np.ndarray) -> None:
     b.sync()
 
 
-def positional(b1: Body, b2: Body, p1: np.ndarray, p2: np.ndarray, D: np.ndarray, alpha: float, h: float,
-               lam: float = 0.0, cap: float = 0.0) -> tuple[float, bool]:
+def positional(
+    b1: Body,
+    b2: Body,
+    p1: np.ndarray,
+    p2: np.ndarray,
+    D: np.ndarray,
+    alpha: float,
+    h: float,
+    lam: float = 0.0,
+    cap: float = 0.0,
+) -> tuple[float, bool]:
     """Move b1 (at world point p1) by its share of D, and b2 (at p2) the other way. ``alpha`` compliance (m/N),
     ``cap`` the most force (N, 0 none). Answers (the new multiplier, whether the cap held it back)."""
     c = float(np.linalg.norm(D))
@@ -516,8 +525,11 @@ class Sim:
                 if s < lo or s > hi:
                     positional(b1, b2, p1, p2, (s - float(np.clip(s, lo, hi))) * u1, 0.0, h)
                 return
-            want = float(np.clip(target, lo, hi)) if target is not None else (
-                float(np.clip(s, lo, hi)) if (s < lo or s > hi) else None)
+            want = (
+                float(np.clip(target, lo, hi))
+                if target is not None
+                else (float(np.clip(s, lo, hi)) if (s < lo or s > hi) else None)
+            )
             if want is not None:
                 _, capped = positional(b1, b2, p1, p2, (s - want) * u1, 0.0, h, 0.0, cap if target is not None else 0.0)
                 if target is not None:
@@ -555,7 +567,7 @@ class Sim:
         if len(live) > 1:
             X = np.array([r.x for r in live])
             for i in range(len(live)):
-                d = X[i + 1:] - X[i]
+                d = X[i + 1 :] - X[i]
                 dist = np.linalg.norm(d, axis=1)
                 for jj in np.nonzero(dist < np.array([live[i].r + live[i + 1 + k].r for k in range(len(d))]))[0]:
                     a, b = live[i], live[i + 1 + jj]
@@ -580,8 +592,11 @@ class Sim:
                 R, x, c0, rad = b.R, b.x, b.c0, self.geo.radius[name]
             P = np.array([r.x for r in live])
             Y = (P - x) @ R + c0
-            near = np.linalg.norm(Y - c0, axis=1) < rad + np.array([r.r for r in live]) if np.isfinite(rad) else \
-                np.ones(len(live), bool)
+            near = (
+                np.linalg.norm(Y - c0, axis=1) < rad + np.array([r.r for r in live])
+                if np.isfinite(rad)
+                else np.ones(len(live), bool)
+            )
             if not near.any():
                 continue
             idx = np.nonzero(near)[0]
@@ -598,7 +613,7 @@ class Sim:
                 positional(rock, b, rock.x.copy(), contact, n * pen, 0.0, h)
                 moved = rock.x - rk.x
                 rk.x = rock.x
-                dp = (rk.x - rk.x_prev)
+                dp = rk.x - rk.x_prev
                 if name != S.WORLD:
                     dp = dp - (b.x - b.x_prev)
                 t = dp - (dp @ n) * n

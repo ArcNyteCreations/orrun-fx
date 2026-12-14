@@ -161,7 +161,9 @@ class Solver:
 
     # -- channels ------------------------------------------------------------------------------------------
     def rest_values(self) -> dict:
-        return {j["id"]: S.rest_value(j, self.rest.lengths.get(j["id"])) for j in self.rig["joints"] if S.has_channel(j)}
+        return {
+            j["id"]: S.rest_value(j, self.rest.lengths.get(j["id"])) for j in self.rig["joints"] if S.has_channel(j)
+        }
 
     def clamp(self, jid: str, v):
         j = self.by_id[jid]
@@ -206,8 +208,17 @@ class Solver:
             return float(v[0] if isinstance(v, list) else v)
 
         try:
-            return float(e.evaluate({"F": frame, "T": frame / fps, "FPS": fps, "value": float(
-                ch.get(j["driven"], 0.0) if not isinstance(ch.get(j["driven"]), list) else 0.0)}, chan))
+            return float(
+                e.evaluate(
+                    {
+                        "F": frame,
+                        "T": frame / fps,
+                        "FPS": fps,
+                        "value": float(ch.get(j["driven"], 0.0) if not isinstance(ch.get(j["driven"]), list) else 0.0),
+                    },
+                    chan,
+                )
+            )
         except (A.AnimationError, A.RefError) as err:
             raise S.RigError(f"driver {j['id']}: {err}") from None
 
@@ -281,7 +292,7 @@ class Solver:
         i = 0
         for jid in self.solved:
             if self.by_id[jid]["kind"] == "ball":
-                ch[jid] = [float(v) for v in x[i:i + 3]]
+                ch[jid] = [float(v) for v in x[i : i + 3]]
                 i += 3
             else:
                 ch[jid] = float(x[i])
@@ -311,8 +322,17 @@ class Solver:
             out += [1e-3] * (3 if k == "ball" else 1) if k in S.ANGULAR else [1e-6]
         return np.asarray(out)
 
-    def _lm(self, ch: dict, frame: float, fps: float, x0: np.ndarray, iters: int = 60, roots: dict | None = None,
-            skip: set | None = None, couple: bool = True) -> tuple[np.ndarray, float]:
+    def _lm(
+        self,
+        ch: dict,
+        frame: float,
+        fps: float,
+        x0: np.ndarray,
+        iters: int = 60,
+        roots: dict | None = None,
+        skip: set | None = None,
+        couple: bool = True,
+    ) -> tuple[np.ndarray, float]:
         lo, hi = self._bounds()
         eps = self._steps()
 

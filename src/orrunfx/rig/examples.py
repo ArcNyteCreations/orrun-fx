@@ -79,8 +79,14 @@ def excavator(e, name: str = "exc") -> dict:
         f"{name}_turret": {"size": [1.8, 1.6, 0.6], "center": [0, 0, 1.02]},
         f"{name}_boom": _bar(FOOT, TIP, 0.3, 0.34, 0.12),
         f"{name}_stick": _bar(TIP, BUCKET, 0.26, 0.26, 0.08, back=0.5),
-        f"{name}_bucket": {"size": [0.72, 0.56, 0.52], "center": [float(BUCKET[0] + 0.26), 0.0, float(BUCKET[2] - 0.16)]},
-        f"{name}_pocket": {"size": [0.6, 0.46, 0.44], "center": [float(BUCKET[0] + 0.34), 0.0, float(BUCKET[2] - 0.08)]},
+        f"{name}_bucket": {
+            "size": [0.72, 0.56, 0.52],
+            "center": [float(BUCKET[0] + 0.26), 0.0, float(BUCKET[2] - 0.16)],
+        },
+        f"{name}_pocket": {
+            "size": [0.6, 0.46, 0.44],
+            "center": [float(BUCKET[0] + 0.34), 0.0, float(BUCKET[2] - 0.08)],
+        },
         f"{name}_rocker": _bar(P["H1"], P["R"], 0.34, 0.1, 0.05),
         f"{name}_link": _bar(P["R"], P["Pb"], 0.38, 0.08, 0.05),
     }

@@ -68,8 +68,13 @@ def bvh(rig: dict, frames: list[dict], fps: float) -> str:
     """BVH text for poses ``frames`` (each ``{body: (R, t)}``, a body missing stays at rest)."""
     h = hierarchy(rig)
     kids = _children(h)
-    lines = ["HIERARCHY", "ROOT world", "{", "\tOFFSET 0.000000 0.000000 0.000000",
-             "\tCHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation"]
+    lines = [
+        "HIERARCHY",
+        "ROOT world",
+        "{",
+        "\tOFFSET 0.000000 0.000000 0.000000",
+        "\tCHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation",
+    ]
     order: list[str] = []
 
     def write(b: str, depth: int) -> None:
@@ -83,7 +88,9 @@ def bvh(rig: dict, frames: list[dict], fps: float) -> str:
             for c in kids[b]:
                 write(c, depth + 1)
         else:
-            lines.extend([f"{tab}\tEnd Site", f"{tab}\t{{", f"{tab}\t\tOFFSET 0.000000 0.000000 0.100000", f"{tab}\t}}"])
+            lines.extend(
+                [f"{tab}\tEnd Site", f"{tab}\t{{", f"{tab}\t\tOFFSET 0.000000 0.000000 0.100000", f"{tab}\t}}"]
+            )
         lines.append(f"{tab}}}")
 
     for b in kids[""]:
