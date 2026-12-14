@@ -1137,6 +1137,7 @@ class MainWindow(QMainWindow):
         for combo in (self.pattern_garment, self.pattern_fabric):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(6)
+        self.pattern_garment.setMinimumContentsLength(12)  # "No garment yet" whole (cut to "No gan" at 1366)
         self.pattern_layer = QSpinBox()
         self.pattern_layer.setRange(-1, 20)
         self.pattern_layer.setSpecialValueText("Layer auto")  # "Layer: garment's" was cut to "garment's"
@@ -1243,8 +1244,9 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(8, 2, 8, 2)
         lay.setSpacing(6)
         strip.setFixedHeight(28)
-        self.pattern_pick_label = QLabel("Pick a point (Edit Points) or an edge for exact numbers")
+        self.pattern_pick_label = QLabel("Pick a point or an edge for its numbers")
         self.pattern_pick_label.setObjectName("dim")
+        self.pattern_pick_label.setToolTip("Pick a point (Edit Points) or an edge to type its exact numbers")
         lay.addWidget(self.pattern_pick_label)
         self.pattern_numbers: dict[str, QDoubleSpinBox] = {}
         for key, label, tip in (("u", "U", "Across the panel (cm)"), ("v", "V", "Up the panel (cm)"),
@@ -1357,7 +1359,7 @@ class MainWindow(QMainWindow):
         elif edge is not None:
             self.pattern_pick_label.setText(f"{p.name} edge {edge}" + (f" · seam {seam}" if seam is not None else ""))
         else:
-            self.pattern_pick_label.setText("Pick a point (Edit Points) or an edge for exact numbers")
+            self.pattern_pick_label.setText("Pick a point or an edge for its numbers")
 
     def _pattern_number(self, key: str) -> None:
         p, edge, point = self._picked_pattern()
@@ -4398,17 +4400,15 @@ class MainWindow(QMainWindow):
         self._stage_edit_sync()
 
     def _lens_follow(self) -> None:
-        """The Lens shows while something is selected (panels round): a new selection opens it, clearing the
-        selection closes it unless the user opened it themselves (pinned). At 1366 x 768 it opens only when asked
-        (the edit box's Lens, the chip), and then the edit box gives way: never both. It never takes the focus."""
+        """Selecting never opens the Lens (panels round 2, owner): the edit box beside the object is the answer to
+        a click, and the Lens opens only when asked (the box's Lens, the chip, the toolbar); once open it follows
+        the selection until closed. A Lens that is open but not pinned (nothing asked for it) goes with the
+        selection. At 1366 x 768 the edit box gives way to an open Lens: never both. It never takes the focus."""
         picked = self.selected or self.selected_node
         if self.stage is None or picked == getattr(self, "_lens_for", None):
             return
         self._lens_for = picked
-        is_open = "Lens" in self.stage_open
-        if picked and not is_open and not self._stage_compact():
-            self._set_drawer("Lens", True)
-        elif not picked and is_open and not getattr(self, "_lens_pinned", False):
+        if not picked and "Lens" in self.stage_open and not getattr(self, "_lens_pinned", False):
             self._set_drawer("Lens", False)
 
     def _stage_compact(self) -> bool:
@@ -4853,13 +4853,31 @@ class MainWindow(QMainWindow):
         shelf = getattr(self, "shelf", None)
         if self.stage is None or shelf is None or shelf.parent() is not self.viewport:
             return
-        # the verb's tools fly out beside the active verb, a tooth of the verb leg (panels round, owner); as many
-        # columns as the height needs, and everything else on the left (the Pattern window) moves right of them
         shelf.set_flyout(True)
-        shelf.set_compact(self.stage.compact)  # icon tiles at 1366 x 768, like the legs
-        x = self.stage.leg_x()  # beside the verb leg; the left drawers move right of it (StageChrome.tooth)
-        top, floor = self.stage.top_y(), self.stage.free_floor()
-        verb = next((b for b in self.stage.verb_buttons.values() if b.isChecked() and b.isVisible()), None)
+        st = self.stage
+        panel = next((n for n in getattr(st, "open", []) if STAGE_DRAWERS[n][0] == "left"), None)
+        if panel is not None and shelf.isVisible():
+            # a big panel is open (Pattern): its verb's tools sit in a labelled row at the panel's foot, as if
+            # they grew out of it, and nothing flies out beside the leg (panels round 2, owner: Vael's layout)
+            shelf.set_compact(False)
+            slot = st.slots()[panel]
+            shelf.set_max_width(slot.width())
+            shelf.adjustSize()
+            foot = shelf.height() + TOKENS["space.2"]
+            if st.feet.get(panel) != foot or st.tooth:
+                st.feet = {panel: foot}
+                st.tooth = 0
+                st.place()  # the panel gives up its foot; this runs again with the new slot
+                return
+            shelf.resize(slot.width(), shelf.height())
+            shelf.move(slot.left(), slot.bottom() + 1 + TOKENS["space.2"])
+            return
+        # no panel: the verb's tools fly out beside the active verb, a tooth of the verb leg (panels round); as
+        # many columns as the height needs, and the edit box keeps right of them
+        shelf.set_compact(st.compact)  # icon tiles at 1366 x 768, like the legs
+        x = st.leg_x()
+        top, floor = st.top_y(), st.free_floor()
+        verb = next((b for b in st.verb_buttons.values() if b.isChecked() and b.isVisible()), None)
         y = verb.mapTo(self.viewport, QPoint(0, 0)).y() if verb is not None else top
         n = max(1, sum(1 for b in shelf.buttons.values() if b.tool.tab == shelf.current_tab()))
         rows = max(1, (floor - top - 12) // shelf.CELL)
@@ -4869,9 +4887,10 @@ class MainWindow(QMainWindow):
         y = max(top, min(y, floor - shelf.height()))
         shelf.move(x, y)
         tooth = shelf.width() + TOKENS["space.2"] if shelf.isVisible() else 0
-        if self.stage.tooth != tooth:  # the left drawers, the edit box and the rest start right of the tools
-            self.stage.tooth = tooth
-            self.stage.place()
+        if st.tooth != tooth or st.feet:  # the edit box and the rest start right of the tools
+            st.tooth = tooth
+            st.feet = {}
+            st.place()
 
     def _find_fit(self) -> int:
         """Find's content height: its visible rows (children of collapsed groups do not count)."""
