@@ -443,7 +443,7 @@ class StartScreen(QWidget):
 STYLE = """
 QWidget#startCard, QFrame#startCard {{ background: {bg}; border: 1px solid {border}; border-radius: 12px; }}
 QFrame#startColumn[divider="true"] {{ border-left: 1px solid {line}; }}
-QLabel#startHeading {{ color: {faint}; font-size: 11px; letter-spacing: 1px; padding-bottom: 6px; }}
+QLabel#startHeading {{ color: {faint}; font-size: 12px; letter-spacing: 1px; padding-bottom: 6px; }}
 QPushButton#startItem, QPushButton#startPrimary {{
     text-align: left; padding: 7px 10px; border: none; border-radius: 6px; background: transparent; font-size: 13px; }}
 QPushButton#startItem:hover {{ background: {hover}; }}

@@ -97,7 +97,7 @@ The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`,
 
 **Spacing.** A 4 px grid (2, 4, 8, 12, 16, 24, 32). Related controls sit 4 to 8 px apart, groups 12 to 16, and panels 6 apart with a visible border and gap, following the Gestalt principles of proximity and common region.
 
-**Type.** One UI typeface (Inter, then Segoe UI on Windows) and one monospace face for numbers, with four sizes: 11, 12, 13 and 15 px. Section labels use 11 px semibold caps with tracking. Numbers use the monospace face so values don't jitter while you scrub.
+**Type.** One UI typeface and one monospace face for numbers. Stage (the Gamma look) uses Rajdhani for labels, buttons and headings and JetBrains Mono for every number (components `font-rajdhani` and `font-jetbrains-mono`); Classic keeps Inter. Sizes come from the type scale 12, 13, 14, 15 and 17 px, and **12 px is the floor**: no text in the app is smaller. Section labels use 12 px semibold caps with tracking. Numbers use the monospace face so values don't jitter while you scrub.
 
 **Colour roles.**
 
@@ -111,7 +111,7 @@ The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`,
 
 **Contrast.** Every text colour on every surface meets WCAG 2.2 AA (4.5:1), and focus rings meet 3:1. A test fails the build if a token change breaks this. State is never shown by colour alone: icons, labels or shapes go with it, for colour-blind artists.
 
-**Interaction states.** Every control has default, hover, pressed, focused (accent ring), disabled and, where it applies, selected and error states. Targets are at least 24 px (WCAG 2.5.8, Fitts's law), and the primary action in each area is the largest and the only accent-filled one.
+**Interaction states.** Every control has default, hover, pressed, focused (accent ring), disabled and, where it applies, selected and error states. Targets are at least 32 px (`MIN_TARGET`, the Gamma bible; above WCAG 2.5.8's 24 px). Stage buttons: a latched button is grey with an amber square, focus is an amber ring inside a white one, a press drops the face a pixel at once; cyan is live data only, and the primary action in each area is the largest and the only accent-filled one.
 
 **Feedback times.** Under 100 ms feels instant, so hover, selection and scrubbing must land there. 100 ms to 1 s shows a subtle busy hint, and over 1 s shows progress with a cancel button. Cooking never blocks input.
 
