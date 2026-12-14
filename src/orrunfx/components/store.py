@@ -78,7 +78,11 @@ def write_settings(values: dict, home: Path | None = None) -> None:
     p = settings_path(home)
     p.parent.mkdir(parents=True, exist_ok=True)
     merged = {**read_settings(home), **values}
-    p.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+    # atomic (a torn file lost every setting, the HF token too) and readable by the user only
+    # (review 2026-12-13, PRI-8/9)
+    from ..scene.scene import atomic_write_text
+
+    atomic_write_text(p, json.dumps(merged, indent=2), private=True)
 
 
 def comfyui_dir(home: Path | None = None) -> Path:
@@ -341,11 +345,26 @@ def resolve(c: Component) -> tuple[list[FileSpec], str]:
             except (RuntimeError, ValueError):
                 continue
             a = assets[name]
-            digest = (a.get("digest") or "").removeprefix("sha256:") or None
-            spec = FileSpec(url=a["browser_download_url"], sha256=digest or "", size=int(a["size"]), path=name,
+            digest = release_sha256(c, name, a)
+            spec = FileSpec(url=a["browser_download_url"], sha256=digest, size=int(a["size"]), path=name,
                             extract=c.extract or {"strip": "", "keep": ["*"]})
             return [spec], rel["tag_name"]
     raise fetch.DownloadError(f"{c.id}: no release of {c.repo} has a file for this machine")
+
+
+def release_sha256(c: Component, name: str, asset: dict) -> str:
+    """The sha256 a release file must have: the list's own pin, else the one GitHub publishes. A file with
+    neither is refused (it used to download unchecked; review 2026-12-13, SEC-5), and so is a GitHub digest that
+    disagrees with the pin."""
+    pinned = (c.asset_sha256 or {}).get(name, "")
+    published = (asset.get("digest") or "").removeprefix("sha256:")
+    if pinned and published and pinned != published:
+        raise fetch.DownloadError(f"{c.id}: GitHub's sha256 for {name} is not the one components.toml pins")
+    if c.asset_sha256 and not pinned:
+        raise fetch.DownloadError(f"{c.id}: components.toml pins no sha256 for {name}")
+    if not (pinned or published):
+        raise fetch.DownloadError(f"{c.id}: no sha256 for {name} (none pinned, none published): not downloaded")
+    return pinned or published
 
 
 def pinned_version(c: Component) -> str | None:
@@ -576,8 +595,10 @@ def install(c: Component, emit: Listener | None = None, cancel: threading.Event 
         stored = dest.relative_to(home).as_posix()
     except ValueError:
         stored = str(dest)
-    marker.write_text(json.dumps({"id": c.id, "version": version, "dest": stored, "files": sorted(names)},
-                                 indent=2), encoding="utf-8")
+    from ..scene.scene import atomic_write_text
+
+    atomic_write_text(marker, json.dumps({"id": c.id, "version": version, "dest": stored, "files": sorted(names)},
+                                         indent=2))
     if not keep_cache:
         shutil.rmtree(cache, ignore_errors=True)
     st = status(c, home)

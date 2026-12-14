@@ -31,7 +31,7 @@ copied or re-imported, because there is only one character.
 
 ## Layouts
 
-Tabs, grouped by a thin rule: **Layout** · **Character · Poly · Splat** · **Cloth · FX · Review**.
+Tabs, grouped by a thin rule: **Layout** · **Character · Poly · Splat · Groom** · **Cloth · FX · Review**.
 
 | Workspace | Areas | Characters show as | For |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@ Tabs, grouped by a thin rule: **Layout** · **Character · Poly · Splat** · **
 | Character (Ctrl+2) | **Create** (left), viewport, Outliner, **Character**, timeline | last choice | making characters: body and face sliders, presets, tier, background batches |
 | Poly (Ctrl+3) | Outliner, **Character**, Properties, viewport, timeline | Mesh | the posed mesh: Cycles look, UDIM textures, cloth colliders |
 | Splat (Ctrl+4) | Outliner, **Character**, Properties, viewport, timeline | Surfels | the posed surfels: splat look, painting, field modeling |
+| Groom (Ctrl+9) | Outliner, Properties, viewport, timeline; shelf on **Groom** (comb, part, length, density, puff, clump, smooth); Groom tool on (Shift smooths, Ctrl inverts); leaving it, or Esc with no stroke, goes back to Select | last choice | hair and fur (docs/HAIR.md, H3/H8b) |
 | Cloth (Ctrl+7) | **Pattern** (2D pattern window, left of the Outliner), viewport, Outliner, Properties, timeline | last choice | garments: draw and sew panels, pick fabrics, simulate (docs/CLOTH.md "The 2D pattern window") |
 | Animate (Ctrl+8) | Outliner, Properties, viewport, timeline with the **Dope Sheet**; shelf on Rig; Pose tool on | last choice | animating characters (docs/characters/anatomical-rig.md, A7) |
 | FX (Ctrl+5) | Houdini split: Properties over the Node Editor on the right, Spreadsheet (and Curves) under the viewport; shelf on Simulate | last choice | effects networks |
