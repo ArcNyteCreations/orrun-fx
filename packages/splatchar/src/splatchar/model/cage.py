@@ -50,9 +50,15 @@ class Cage:
     @classmethod
     def from_dict(cls, d: dict) -> Cage:
         names = d.get("names")
+        verts = np.asarray(d["verts"], np.float64).reshape(-1, 3)
+        faces = [list(map(int, f)) for f in d["faces"]]
+        if any(len(f) < 3 or min(f) < 0 or max(f) >= len(verts) for f in faces):
+            raise ValueError("a face has fewer than 3 corners or a corner index out of range")
+        if names is not None and len(names) != len(faces):
+            raise ValueError(f"{len(names)} face names for {len(faces)} faces")
         return cls(
-            np.asarray(d["verts"], np.float64).reshape(-1, 3),
-            [list(map(int, f)) for f in d["faces"]],
+            verts,
+            faces,
             {_ekey(int(a), int(b)) for a, b in d.get("creases", [])},
             {_ekey(int(a), int(b)): float(w) for a, b, w in d.get("weights", [])},
             None if names is None else [str(n) for n in names],
@@ -68,8 +74,14 @@ class Cage:
         return cls(v, faces)
 
     def copy(self) -> Cage:
-        return Cage(self.verts.copy(), [list(f) for f in self.faces], set(self.creases), dict(self.weights),
-                    None if self.names is None else list(self.names), dict(self.vnames))
+        return Cage(
+            self.verts.copy(),
+            [list(f) for f in self.faces],
+            set(self.creases),
+            dict(self.weights),
+            None if self.names is None else list(self.names),
+            dict(self.vnames),
+        )
 
     def _named(self, count: int, tag: str) -> None:
         """Give ``count`` faces just appended a name each (``tag#k``), when the cage keeps names."""

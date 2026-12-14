@@ -762,6 +762,8 @@ class EditMode(QObject):
     def knife_point(self, pos: QPointF) -> bool:
         """A knife click: the corner under the cursor, else where on the edge under it."""
         m = self.modal
+        if m is None:
+            return False
         name = self.feature_at(pos, "corner")
         if name is not None:
             s = self._resolve_shown(name)
@@ -805,9 +807,10 @@ class EditMode(QObject):
                 best, k = d, i
         a, b = s.pts[k], s.pts[(k + 1) % n]
         d = b - a
-        if np.linalg.norm(d) > 1e-12:
+        if np.linalg.norm(d) > 1e-12:  # the axis runs beside that side, half the way out again: an elbow
             m.spin_axis = d / np.linalg.norm(d)
-            m.pivot = 0.5 * (a + b)
+            mid = 0.5 * (a + b)
+            m.pivot = mid + 0.5 * (mid - s.centre)
 
     def toggle_proportional(self, cycle: bool = False) -> None:
         """O: proportional editing on or off; Shift+O: the falloff curve. Wheel or Page Up/Down sets the size."""

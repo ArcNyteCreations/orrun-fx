@@ -142,7 +142,21 @@ def run(w, op: dict, feat: F.Feature, more: list[F.Feature], v) -> None:
         if kind in ("move", "rotate", "scale"):
             verts = sorted({x for f in _feats(feat, more) for x in (_part_verts(c) if f.kind == "part" else _verts(f))})
             wts = _weights(c, cv, verts, op)
-            if kind == "move":
+            faces = [f for f in _feats(feat, more) if f.kind == "face"]
+            if kind == "move" and not isinstance(v, list) and len(faces) > 1:
+                # several faces by a distance: each along its own normal (shared corners: the mean), as Blender's
+                # Shrink/Fatten does for a face region
+                acc: dict[int, list] = {}
+                for f in faces:
+                    n = cv.to_local_vec(np.asarray(f.normal if f.normal is not None else np.zeros(3), np.float64))
+                    n = n / max(float(np.linalg.norm(n)), 1e-12)
+                    for x in _verts(f):
+                        acc.setdefault(x, []).append(n)
+                out = c.copy()
+                for x, ns in acc.items():  # m / |m|^2 keeps every face's offset exact where faces meet at a corner
+                    m = np.mean(ns, 0)
+                    out.verts[x] = out.verts[x] + float(v) / cv.s * m / max(float(m @ m), 0.25)
+            elif kind == "move":
                 if isinstance(v, list):
                     off = cv.to_local_vec(np.asarray(v, np.float64))
                 else:
@@ -212,8 +226,11 @@ def run(w, op: dict, feat: F.Feature, more: list[F.Feature], v) -> None:
                 out, ren = CE.dissolve_edges(c, [e for f in fl for e in f.info["edges"]])
             else:
                 out, ren = CE.dissolve_verts(c, [f.info["verts"][0] for f in fl])
-            for old, new in ren.items():
-                w.rename[f"{shape}.{old}"] = f"{shape}.{new}"
+            ren = {f"{shape}.{old}": f"{shape}.{new}" for old, new in ren.items()}
+            for k, val in list(w.rename.items()):  # earlier renames that pointed at a face this one joined
+                if val in ren:
+                    w.rename[k] = ren[val]
+            w.rename.update(ren)
         elif kind == "spin":
             fs = _faces(feat, more)
             if len(fs) != 1:

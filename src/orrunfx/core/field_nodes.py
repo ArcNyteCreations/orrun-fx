@@ -474,18 +474,22 @@ def _cage_from_geometry(ctx, g: Geometry, crease_angle: float):
     if g.has_attrib("prim", "shape"):
         sh = g.attrib("prim", "shape")
         names = [str(sh[i]).replace(".", "_").replace("|", "_").replace("#", "_") + f"#{i}" for i in range(n)]
+    pin = g.group("point", "crease") if "crease" in g.groups["point"] else None
+    # crease candidates in the mesh's own point numbers: welding split points renumbers them, and carries these
+    sharp = set()
+    if pin is not None:
+        for f in polys:
+            for a, b in zip(f, f[1:] + f[:1], strict=True):
+                if max(a, b) < len(pin) and pin[a] and pin[b]:
+                    sharp.add((min(a, b), max(a, b)))
     try:
-        c = CE.from_polygons(g.P, polys, names)
+        c = CE.from_polygons(g.P, polys, names, sharp)
     except CE.CageError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
-    pin = g.group("point", "crease") if "crease" in g.groups["point"] else None
-    if pin is None:
-        return c
     cos_a = np.cos(np.radians(crease_angle))
-    for e, fs in c.edges().items():
-        if len(fs) == 2 and e[1] < len(pin) and pin[e[0]] and pin[e[1]]:
-            if float(c.face_normal(fs[0]) @ c.face_normal(fs[1])) < cos_a:
-                c.creases.add(e)
+    emap = c.edges()
+    c.creases = {e for e in c.creases if len(emap.get(e, ())) == 2
+                 and float(c.face_normal(emap[e][0]) @ c.face_normal(emap[e][1])) < cos_a}  # fmt: skip
     return c
 
 
@@ -522,7 +526,7 @@ def _field_cage(ctx, inputs, p):
     elif p["cage"].strip():
         try:
             c = Cage.from_dict(json.loads(p["cage"])).oriented()
-        except (ValueError, KeyError, TypeError) as e:
+        except (ValueError, KeyError, TypeError, IndexError) as e:
             raise GraphError(f"node {ctx.node_id!r}: the cage data doesn't read ({e})") from None
     else:
         c = CE.box((1.0, 1.0, 1.0))

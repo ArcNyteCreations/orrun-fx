@@ -101,8 +101,16 @@ def box(size) -> Cage:
     for i, v in enumerate(c.verts):
         c.vnames[i] = "".join(("+" if v[k] > 0 else "-") + "xyz"[k] for k in range(3))
     return c
-def _ring_cage(rings: list[np.ndarray], cap_lo: str | None, cap_hi: str | None, side: str, closed_ends: bool = True,
-               sharp_rims: bool = True) -> Cage:
+
+
+def _ring_cage(
+    rings: list[np.ndarray],
+    cap_lo: str | None,
+    cap_hi: str | None,
+    side: str,
+    closed_ends: bool = True,
+    sharp_rims: bool = True,
+) -> Cage:
     """Stacked rings of n points (bottom to top) joined by quads named ``side#k``, closed by n-gon caps."""
     n = len(rings[0])
     pts = np.concatenate(rings)
@@ -240,8 +248,15 @@ def _quad_sphere(radius: float, k: int) -> Cage:
 
 
 # -- fitting --------------------------------------------------------------------------------------------------------
-def fit(c: Cage, distance: Callable[[np.ndarray], np.ndarray], levels: int = 3, iters: int = 8,
-        smooth: float = 1e-3, keep: set[int] | None = None, keep_z: set[int] | None = None) -> Cage:
+def fit(
+    c: Cage,
+    distance: Callable[[np.ndarray], np.ndarray],
+    levels: int = 3,
+    iters: int = 8,
+    smooth: float = 1e-3,
+    keep: set[int] | None = None,
+    keep_z: set[int] | None = None,
+) -> Cage:
     """Move the cage's points (in place) so its subdivided surface lies on the zero set of ``distance``: each
     round projects the subdivided points onto the surface (Newton steps on the field) and solves the least squares
     ``min |M x - target|^2 + smooth |x - x_prev|^2`` with the subdivision matrix M. Creased corners stay put;
@@ -469,6 +484,10 @@ def spin(c: Cage, face: int, axis, centre, degrees: float, steps: int, tag: str)
 
     ax = _unit(np.asarray(axis, np.float64))
     ctr = np.asarray(centre, np.float64)
+    fv = c.verts[c.faces[face]]
+    size = float(np.max(np.ptp(c.verts, axis=0))) or 1.0
+    if np.any(np.linalg.norm(np.cross(fv - ctr, ax), axis=1) < 1e-6 * size):
+        raise CageError("the spin axis runs through a corner of the face: move the pivot off the face")
     out = c.oriented()
     _names(out)
     walls = 0
@@ -598,7 +617,7 @@ def ring(c: Cage, a: int, b: int) -> list[tuple[int, int]]:
                 break
             seen_f.add(fi)
             i = next(k for k in range(4) if {f[k], f[(k + 1) % 4]} == set(e))
-            p0, p1 = f[i], f[(i + 1) % 4]
+            p0 = f[i]
             q1, q0 = f[(i + 2) % 4], f[(i + 3) % 4]  # opposite edge: p1-q1 and p0-q0 are the sides
             nxt = (q0, q1) if p0 == e[0] else (q1, q0)
             if _ekey(*nxt) == _ekey(a, b):
@@ -764,9 +783,9 @@ def merge(c: Cage, verts: list[int], at) -> Cage:
 
 def merge_by_distance(c: Cage, distance: float) -> tuple[Cage, int]:
     """Weld vertices closer than ``distance`` (each cluster at its centre); returns the cage and how many went."""
+    import scipy.sparse as sp
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
-    import scipy.sparse as sp
 
     pairs = np.asarray(sorted(cKDTree(c.verts).query_pairs(float(distance))), np.int64).reshape(-1, 2)
     if not len(pairs):
@@ -849,24 +868,41 @@ def dissolve_edges(c: Cage, edges: list[tuple[int, int]]) -> tuple[Cage, dict[st
         touched |= {a, b}
     out = _drop_two_edge_corners(out, touched)
     _drop_stale_tags(out)
-    return _check_closed(_compact(out), "that dissolve"), renamed
+    return _check_closed(_compact(out), "that dissolve"), _final(renamed)
+
+
+def _final(renamed: dict[str, str]) -> dict[str, str]:
+    """Each old name to the face that finally carries it (a face can be joined into one that is joined on)."""
+    out = {}
+    for old in renamed:
+        new, seen = renamed[old], {old}
+        while new in renamed and new not in seen:
+            seen.add(new)
+            new = renamed[new]
+        out[old] = new
+    return out
 
 
 def _drop_two_edge_corners(c: Cage, cand: set[int]) -> Cage:
-    emap = c.edges()
-    deg = defaultdict(int)
-    for a, b in emap:
-        deg[a] += 1
-        deg[b] += 1
+    """Remove corners that only two edges meet at (left by a dissolve); the joined edge keeps the softer of the
+    two creases."""
     for v in sorted(cand):
-        if deg.get(v) == 2:
-            nb = [x for e in emap if v in e for x in e if x != v]
-            if len(nb) != 2:
-                continue
-            sharp = _ekey(v, nb[0]) in c.creases and _ekey(v, nb[1]) in c.creases
-            c.faces = [[x for x in f if x != v] for f in c.faces]
-            if sharp:
-                c.creases.add(_ekey(*nb))
+        emap = c.edges()  # again after each removal: two such corners can be neighbours
+        nb = sorted({x for e in emap if v in e for x in e if x != v})
+        if len(nb) != 2:
+            continue
+        e0, e1 = _ekey(v, nb[0]), _ekey(v, nb[1])
+        w0 = 1.0 if e0 in c.creases else c.weights.get(e0, 0.0)
+        w1 = 1.0 if e1 in c.creases else c.weights.get(e1, 0.0)
+        c.faces = [[x for x in f if x != v] for f in c.faces]
+        for e in (e0, e1):
+            c.creases.discard(e)
+            c.weights.pop(e, None)
+        w = min(w0, w1)
+        if w >= 1.0:
+            c.creases.add(_ekey(*nb))
+        elif w > 0.0:
+            c.weights[_ekey(*nb)] = w
     return c
 
 
@@ -899,11 +935,14 @@ def dissolve_verts(c: Cage, verts: list[int]) -> tuple[Cage, dict[str, str]]:
             if not joined:
                 raise CageError("the faces round that corner don't make one fan")
         keep = [i for i in range(len(out.faces)) if i not in set(fan[1:])]
+        ring = set(out.faces[base]) - {v}  # the joined face's corners: some may be left on two edges
         out.faces = [[x for x in out.faces[i] if x != v] for i in keep]
         out.names = [nm[i] for i in keep]
         nm = out.names
+        out = _drop_two_edge_corners(out, ring)
+        nm = _names(out)
     _drop_stale_tags(out)
-    return _check_closed(_compact(out), "that dissolve"), renamed
+    return _check_closed(_compact(out), "that dissolve"), _final(renamed)
 
 
 def dissolve_faces(c: Cage, faces: list[int]) -> tuple[Cage, dict[str, str]]:

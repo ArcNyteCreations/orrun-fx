@@ -268,3 +268,57 @@ def test_merge_takes_where_in_at_and_crease_weights_show_on_edges():
     e.field_edit_op(o["node"], "crease", "hull.+z|hull.-y", 0.4)
     r = e.field(o["node"]).recipe()
     assert F.resolve(r, "hull.+z|hull.-y").info["weight"] == pytest.approx(0.4)
+
+
+def test_review_fixes_dissolve_names_merge_kinds_region_move_and_spin_axis():
+    # a chain of joins: every old name lands on the face that finally carries it
+    c = CE.loopcut(CE.box([0.1, 0.1, 0.1]), *_edge(CE.box([0.1, 0.1, 0.1]), "+z", "-y"), 2, 0.0, "l")[0]
+    up = [i for i in range(len(c.faces)) if c.face_normal(i)[2] > 0.9]
+    es = sorted({(min(a, b), max(a, b)) for i in up for a, b in zip(c.faces[i], c.faces[i][1:] + c.faces[i][:1])
+                 if sum(1 for j in up if a in c.faces[j] and b in c.faces[j]) == 2})  # fmt: skip
+    out, ren = CE.dissolve_edges(c, es[::-1])  # joins strip 3 into 2, then 2 into 1
+    assert set(ren) == {"l#0", "l#1"} and set(ren.values()) <= set(out.names), ren
+    assert CE._final({"a": "b", "b": "c"}) == {"a": "c", "b": "c"}
+    # dissolving a corner of a promoted cylinder leaves no corner on just two edges
+    cyl, _r = CE.primitive({"kind": "cylinder", "radius": 0.05, "height": 0.1}, segments=8)
+    rim = next(v for v in range(len(cyl.verts)) if cyl.verts[v, 2] > 0.0)
+    out, _ = CE.dissolve_verts(cyl, [rim])
+    deg = {}
+    for a, b in out.edges():
+        deg[a] = deg.get(a, 0) + 1
+        deg[b] = deg.get(b, 0) + 1
+    assert min(deg.values()) >= 3
+    # spin about an axis through the face is refused with a reason (it would stack copies of the hinge)
+    b = CE.box([0.1] * 3)
+    with pytest.raises(CE.CageError, match="axis"):
+        CE.spin(b, b.names.index("+x"), [0, 1, 0], [0.05, 0, 0.05], 90, 4, "s")
+    # merge takes edges; several faces moved by a distance each go along their own normal (the part widens)
+    e = _hull()
+    o = e.field_edit_op("hull", "merge", ["hull.+x|hull.+z"], at="centre")
+    assert o["row"]["status"] == "ok"
+    e2 = _hull()
+    n = e2.field_edit_op("hull", "crease", "hull.+x|hull.+z", 1.0)["node"]
+    lo0, hi0 = e2.field(n).bounds()
+    e2.field_edit_op(n, "move", ["hull.+x", "hull.-x"], 0.01)
+    lo, hi = e2.field(n).bounds()
+    assert (hi[0] - lo[0]) - (hi0[0] - lo0[0]) == pytest.approx(0.02, abs=1e-3), "both ends moved out 10 mm"
+
+
+def test_field_cage_creases_survive_welding_split_points():
+    from orrunfx.core.field_nodes import _cage_from_geometry
+    from orrunfx.core.geometry import Geometry
+
+    b = CE.box([0.1, 0.1, 0.1])
+    # split every face apart (as a UV-seamed export would): 24 points, then mark them all as crease points
+    P, polys = [], []
+    for f in b.faces:
+        polys.append(list(range(len(P), len(P) + len(f))))
+        P += [b.verts[v] for v in f]
+    g = Geometry.from_polys(np.asarray(P), polys)
+    g.set_group("point", "crease", np.ones(len(P), bool))
+
+    class Ctx:
+        node_id = "c"
+
+    c = _cage_from_geometry(Ctx(), g, 30.0)
+    assert len(c.verts) == 8 and len(c.creases) == 12, "welded to a box, every edge still sharp"

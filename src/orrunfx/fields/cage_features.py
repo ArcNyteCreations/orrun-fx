@@ -22,10 +22,14 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from . import features as F
+
+if TYPE_CHECKING:
+    from splatchar.model.cage import Cage
 
 
 @dataclass
@@ -33,7 +37,7 @@ class CageView:
     """One cage as Edit mode sees it: the oriented cage, names, and where its parts land in the world."""
 
     shape: str
-    cage: object  # splatchar Cage (oriented)
+    cage: Cage  # oriented
     names: list[str]
     edges: list[tuple[int, int]]
     efaces: dict
@@ -46,7 +50,7 @@ class CageView:
     round: float
     P: np.ndarray  # world points of the subdivided surface rows: V verts, E edge middles, F face middles
     N: np.ndarray  # their outward normals
-    sub: object  # the subdivided cage (local), for picking
+    sub: Cage  # the subdivided cage (local), for picking
 
     # -- frames ----------------------------------------------------------------------------------------
     def to_world(self, x: np.ndarray) -> np.ndarray:
@@ -146,7 +150,7 @@ def view(r, shape: str) -> CageView:
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-30)
     rows = len(c.verts) + len(edges) + len(c.faces)
     Pl = SV[:rows] + rnd / max(s, 1e-12) * nrm[:rows]
-    cv = CageView(shape, c, list(names), edges, emap, vfaces, R, t, s, off, pol, rnd, None, None, sub)  # type: ignore[arg-type]
+    cv = CageView(shape, c, list(names), edges, emap, vfaces, R, t, s, off, pol, rnd, np.zeros((0, 3)), np.zeros((0, 3)), sub)
     cv.P = cv.to_world(Pl)
     cv.N = pol * (nrm[:rows] @ R.T)
     r._cache[key] = cv
@@ -336,6 +340,8 @@ def pick(r, shape: str, p: np.ndarray, mode: str) -> F.Feature:
         d = min(_seg(p, seg[0], seg[1]), _seg(p, seg[1], seg[2]))
         if best is None or d < best[0]:
             best = (d, (a, b))
+    if best is None:
+        raise F.FeatureError(f"{shape} has no edges to pick")
     a, b = best[1]
     return _edge_feature(cv, cv.edge_name(a, b), [(a, b)], [cv.efaces[(a, b)][0]])
 

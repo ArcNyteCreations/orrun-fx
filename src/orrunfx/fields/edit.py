@@ -47,7 +47,7 @@ STATUS = ("ok", "moved", "red", "blocked", "off", "rolled back")
 TAKES = {"move": ("face", "part", "edge", "corner"), "rotate": ("part", "face", "edge", "corner"),
          "scale": ("part", "face", "edge", "corner"), "extrude": ("face",), "inset": ("face",), "bevel": ("edge",),
          "loopcut": ("edge",), "rip": ("edge",), "fill": ("face", "part"), "delete": ("part",), "cage": ("part",),
-         "knife": ("corner", "edge"), "bridge": ("face",), "slide": ("edge", "corner"), "merge": ("corner", "part"),
+         "knife": ("corner", "edge"), "bridge": ("face",), "slide": ("edge", "corner"), "merge": ("corner", "edge", "face", "part"),
          "dissolve": ("face", "edge", "corner"), "spin": ("face",), "crease": ("edge",)}  # fmt: skip
 CAGE_ONLY = "needs a poly cage: a box, cylinder or sphere can't express it (Edit mode turns it into one)"
 

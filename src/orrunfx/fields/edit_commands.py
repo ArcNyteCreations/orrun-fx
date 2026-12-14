@@ -192,8 +192,8 @@ class FieldEditCommands:
 
     def field_cage_import(self, path: str, name: str = "", scale: float = 1.0, levels: int = 3) -> dict:
         """Bring a low-poly mesh (an OBJ file: Blender's box-modelling cages, game meshes) in as a Field Cage node
-        holding the cage: n-gons kept, points welded, faces named after the OBJ's groups (``g``/``o``), crease
-        weights from Blender's OBJ crease lines if any. A dense mesh (over 20,000 faces) is refused: it belongs
+        holding the cage: n-gons kept, points welded, faces named after the OBJ's groups (``g``/``o``), every edge
+        smooth (OBJ carries no creases: set them with Shift+E or the crease op). A dense mesh (over 20,000 faces) is refused: it belongs
         in a mesh field, not a cage. ``scale`` turns the file's units into metres. One undo step."""
         import os
 
@@ -207,6 +207,8 @@ class FieldEditCommands:
             raise _err("that OBJ is over 64 MB: a cage is a low-poly mesh")
         if not (isinstance(scale, (int, float)) and not isinstance(scale, bool) and 0 < scale < 1e6):
             raise _err("scale must be a number above 0")
+        if not (isinstance(levels, int) and not isinstance(levels, bool) and 1 <= levels <= 5):
+            raise _err("levels must be a whole number from 1 to 5")
         try:
             V, polys, names = read_obj(path)
         except (ValueError, IndexError, UnicodeDecodeError) as e:

@@ -13,7 +13,7 @@ the shape is its box or cylinder again, and the ops that needed the cage wait (b
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
@@ -46,6 +46,11 @@ MAX_ROWS = 8  # the op list shows the last rows; the Graph's Field Edit node hol
 
 def _rgb(key: str) -> str:
     return str(TOKENS[key])
+
+
+def _short(name: str, most: int = 30) -> str:
+    """A long feature name (a cage's op-made faces: hull.hull_edit:3#0|hull.hull_edit:6#0) cut in the middle."""
+    return name if len(name) <= most else name[: most // 2 - 1] + "…" + name[-(most // 2 - 1):]
 
 
 class EditPanel(GlassFrame):
@@ -202,8 +207,18 @@ class EditPanel(GlassFrame):
         self.insert_btn.setVisible(has and at >= 0)
         self.insert_btn.setText(f"Insert at {at + 1}" if at >= 0 else "")
         self._fill_cage(data)
-        self.adjustSize()
         self.show()
+        self._fit()
+        QTimer.singleShot(0, self._fit)  # new rows lay out on the next tick: fit again then
+
+    def _fit(self) -> None:
+        """Size the box to its contents at its fixed width (wrapped readouts and the cage badge need the height
+        for that width, which adjustSize alone misses), then place it."""
+        if not self.isVisible():
+            return
+        h = self.layout().totalHeightForWidth(self.width())
+        if h > 0 and h != self.height():
+            self.setFixedHeight(h)
         self.place()
 
     def _fill_cage(self, data) -> None:
@@ -291,7 +306,7 @@ class EditPanel(GlassFrame):
             b = StageButton("", f"Op {i + 1}: {st}" + (f": {row['reason']}" if row.get("reason") else "")
                             + ". Click: show it; right-click: repair")  # fmt: skip
             b.setObjectName("editModeOp")
-            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {op['target']}  ·  {st}")
+            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {_short(op['target'])}  ·  {st}")
             b.setStyleSheet(f"color: {_rgb(STATE_COLOUR[st])}; text-align: left;")
             b.setCheckable(True)
             b.setChecked(i == self.mode.active_op)
