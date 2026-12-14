@@ -1,55 +1,23 @@
-# Kill test on the 4090 (pre-release gate, PRE_RELEASE.md 2.2)
+# Kill test (pre-release gate, PRE_RELEASE.md 2.2): automated
 
 What it proves: when the app **and** its simulation process die mid-bake (a power cut, a driver reset, a crash),
 the next launch offers the scene back, and baking again carries on from the bake's last checkpoint instead of
-frame 1. CI runs the same steps offscreen on the CPU (`tests/crash/test_kill_app_mid_bake.py`); this run checks
-them on the real GPU, the installed app and Windows.
+frame 1. Nobody runs it by hand (owner, Dec 14): every step below is a test in CI.
 
-## Before
+| Check | Test | Where it runs |
+| --- | --- | --- |
+| Kill the app and its bake process mid-bake; the next launch recovers the scene; Bake carries on from the checkpoint and bakes every frame | `tests/crash/test_kill_app_mid_bake.py` `[cpu]` and `[cuda:0]` | CPU: Linux and Windows full runs (every merge and nightly). CUDA: `gpu-tests` on the 4090 (every merge and nightly) |
+| Killed while saving: the file is never damaged | `tests/crash/test_crash_safety.py` | every full run |
+| Sim crash while playing: red toast with a log path, play carries on from the checkpoint | `tests/crash/test_play_process.py::test_a_crash_in_play_is_reported_and_play_carries_on`, `tests/crash/test_livesim.py` | every full run, and CUDA in `gpu-tests` |
+| Sim crash while baking: the app stays up, baking again carries on | `tests/crash/test_bake.py::test_a_crash_in_the_bake_leaves_the_app_up_and_baking_again_carries_on` | every full run |
+| Cancel (Esc) stops the bake; Bake again carries on | `tests/crash/test_bake.py::test_cancel_stops_the_bake_and_baking_again_carries_on` | every full run |
+| The UI never waits on a bake or cook (B16) | `tests/stress/test_ui_monkey.py::test_rearranging_panels_while_playing_and_cooking`, `ui-stress.yml` | every merge and nightly |
+| The installed app starts and self-tests | `windows-app.yml` (build, install and self-test) | every merge |
 
-1. Install the release candidate build (the installer from the release workflow) and start Orrun FX once.
-2. Preferences > Save & Load: **Offer Recovery After a Crash** is on (the default).
-3. Do not set `ORRUNFX_SIM_PROCESS` (sims play and bake in their own process by default).
+The CUDA case loads the same preset on `cuda:0` (`ORRUNFX_KILL_DEVICE`, `tests/crash/app_bake_worker.py`). The
+release job only tags a commit whose full runs (`tests`, `gpu-tests`, `ui-stress`) passed on it
+(`python -m orrunfx.cloud.full_runs`), so the kill test is green on the candidate by construction.
 
-## Steps
-
-1. File > New from preset > **Dam Break** (or any shot with fluid), device **cuda:0**. Set the play range end to
-   **240**.
-2. Press **Bake**. Wait until the timeline bar says *Baking frame 60 / 240* or later. A checkpoint is written
-   about every 30 s, so wait **at least 40 s** after the bake starts.
-3. Open PowerShell and kill both processes at once:
-
-   ```powershell
-   Get-CimInstance Win32_Process |
-     Where-Object { $_.Name -like 'orrun*' -or $_.CommandLine -match 'orrunfx' } |
-     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-   ```
-
-   (Task Manager works too: end every *Orrun FX* process, the window and its `--simworker` child.)
-4. Check the leftovers: `%LOCALAPPDATA%\orrun-fx\autosave` holds `session-<pid>.json`, `session-<pid>.orc`
-   and `session-<pid>.scene.json`.
-5. Start Orrun FX again. It asks *"Orrun FX closed unexpectedly last time..."*. Press **Recover**.
-
-## Pass when
-
-- The scene opens (untitled, "recovered (unsaved)") with every object, and the hint line says
-  *"Bake carries on from the last checkpoint."*
-- The `session-<pid>.orc` of the killed run has moved to the new session's name in the autosave folder.
-- Press **Bake** again: the bar starts at the checkpoint frame (60 or later), **not** at frame 1, and runs to 240.
-  The done message says 241 frames are baked.
-- File > Export > Cache writes all 241 frames; scrub the export in Blender or usdview: no jump at the
-  checkpoint frame.
-
-## Also check (same session)
-
-- **Sim crash while playing:** set the environment variable `ORRUNFX_TEST_CRASH_AT=30` in PowerShell, start the
-  app from that PowerShell (`& "$env:LOCALAPPDATA\Programs\Orrun FX\Orrun FX.exe"`, or wherever it is
-  installed), load Dam Break and press Play. At frame 30 a red toast says *"The simulation crashed at frame 29.
-  The app and your scene are fine..."* with a **Log:** path; the file exists in `%LOCALAPPDATA%\orrun-fx\logs`,
-  and play carries on from the last checkpoint. Remove the variable afterwards.
-- **Cancel:** start a bake, press **Esc**: it stops within a second, says how many frames are baked, and Bake
-  again carries on from the checkpoint.
-- **UI while cooking:** while a bake or cook runs, drag the timeline, toggle a node's display flag and drag a
-  handle. The window never freezes (B16).
-
-Report: pass or fail per line, the checkpoint frame the second bake started from, and the log of any failure.
+**Done for PRE_RELEASE 2.2** when `test_kill_the_app_and_its_bake_then_recover_and_bake_on[cuda:0]` passed in a
+`gpu-tests` run on the candidate commit. A failure opens the `ci-broken` issue through the CI doctor like any
+other red main run.

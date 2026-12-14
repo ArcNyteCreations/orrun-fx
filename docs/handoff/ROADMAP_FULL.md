@@ -9,7 +9,7 @@ No dates or effort estimates appear here on purpose (owner's rule): options are 
 Times are Pacific. "Owner" = Tora (GitHub `ToraEch`).
 
 Live state always wins over this file:
-`gh api "repos/ToraEch/orrun-fx/pulls?state=open"` and `gh api "repos/ToraEch/orrun-fx/issues?state=open"`.
+`gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"` and `gh api "repos/ArcNyteCreations/orrun-fx/issues?state=open"`.
 
 ---
 
@@ -290,8 +290,8 @@ export all sizes).
 ### 2.12 Smoke and fire, destruction, gates - Built
 
 Docs `docs/PYRO.md`, `docs/DESTRUCTION.md`, `docs/GATES.md`. Gas: sparse 8^3 tiles, MGPCG, combustion, mass kept
-(Gas Domain v2, PR 334); look approved in Cycles, to be re-judged in Orrun Render for rc.1. Destruction D1-D5. Pod crash gate 19/19; pod-heavy gates by hand
-only; the hero crash scene is parked (single-frame tests only).
+(Gas Domain v2, PR 334); look approved in Cycles, to be re-judged in Orrun Render for rc.1. Destruction D1-D5. Pod crash gate 19/19; pod-heavy gates nightly on
+the local 4090, stills judged; the hero crash scene is parked (single-frame tests only).
 - Next (safe): pyro tile bookkeeping, Leapfrog Flow Maps (MIT), shaping operators, upres; destruction leftovers
   (plate tearing, sheet contact, bond filtering, hinge limits). Solver-to-field bridges wait for U3.
 
@@ -315,7 +315,7 @@ SHA-pinned actions, Rust checks and fuzzing, SBOM/attestations, ruff + ty ratche
 ### 2.16 Review backlog (first deep review, Dec 13) - Mostly done
 
 `docs/handoff/BACKLOG.md`. Phases 1-3, 5-7 merged; phase 4 crash-safe writes merged (PR 344). B15-B17 and B19 merged
-(PR 363, sims in their own process by default, kill test in CI; the 4090 kill run is by hand). B12, B14 deferred; B43, B52 later. Declined by the owner (don't raise again): secrets Environment,
+(PR 363, sims in their own process by default, kill test in CI on the CPU and on CUDA in gpu-tests). B12, B14 deferred; B43, B52 later. Declined by the owner (don't raise again): secrets Environment,
 outside-collaborator workflow approval, separate runner account.
 
 ### 2.17 AI, agents, live link - Built
@@ -371,4 +371,4 @@ sparse solvers, renderer core, USD/VDB export, node networks, hands-on modelling
 4. Which AI painter route wins the bake-off; sound tinfoil pick; merge queue ("maybe").
 
 While the owner is away, calls that would need them go to a judge round and its advice is taken (owner, Dec 14),
-except the release tag (only when every blocker is green) and the hand-run 4090 gates.
+except the release tag (only when every blocker is green). Nobody runs gates by hand: they run in CI (owner, Dec 14).

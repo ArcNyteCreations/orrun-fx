@@ -42,7 +42,7 @@ sims, a rigged character interacting) without ever losing hours of work to a cra
 
 | Repo | State | You need |
 |---|---|---|
-| `ToraEch/orrun-fx` | **Active.** All work happens here. Public. | Write access |
+| `ArcNyteCreations/orrun-fx` | **Active.** All work happens here. Public. | Write access |
 | `ToraEch/insideout` | Frozen (old Blender add-on; character generation moved into orrun-fx). | Read only, optional |
 | `ToraEch/Anatomical-splat-character` | Archived; fully imported into `orrun-fx/packages/splatchar` with history. | Read only, optional |
 
@@ -53,7 +53,7 @@ sims, a rigged character interacting) without ever losing hours of work to a cra
 2. **Know what Write access means here**, and decide you're fine with it:
    - Their branches are same-repo branches, so CI runs them with the repo's secrets. GPU jobs rent RunPod pods
      on your RunPod key and prepaid credit, and some jobs run on your PC runners (the job guard lets through
-     same-repo PRs of `ToraEch/orrun-fx`, whoever pushed them).
+     same-repo PRs of `ArcNyteCreations/orrun-fx`, whoever pushed them).
    - Someone with Write can write a workflow that reads repo secrets. Only add someone you trust with your
      RunPod key. If in doubt, rotate `RUNPOD_API_KEY` and `GH_RUNNER_PAT` after Thursday.
    - Main is protected by required checks only (no reviews), and auto-merge is on, so their green PRs merge
@@ -71,7 +71,7 @@ sims, a rigged character interacting) without ever losing hours of work to a cra
 
 1. Accept the GitHub invite. Connect your GitHub to Claude (claude.ai/connect-github) and install the Claude
    GitHub App on the repo if your org needs it.
-2. Create a Claude project with `ToraEch/orrun-fx` as its repository. Paste
+2. Create a Claude project with `ArcNyteCreations/orrun-fx` as its repository. Paste
    [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md) into the project instructions.
 3. Set up your cloud environment as in [SETUP.md](SETUP.md) (setup script with the log-trimming hook; network
    allowlist).
@@ -99,4 +99,5 @@ sims, a rigged character interacting) without ever losing hours of work to a cra
      acting on it.
 5. Pick tracks from [TRACKS.md](TRACKS.md). Start each phase in a fresh thread, give it the track's section and
    its note from `notes/`, and keep at most about 6 threads running at once.
-6. Before handing back: append to `docs/handoff/CHANGES.md` (one line per merged PR, and any new decision).
+6. The changes log is generated from merged PR titles (`docs/handoff/CHANGES.md`): title PRs `Area: what changed`
+   and log each new decision as one file in `docs/handoff/decisions/`. Never append rows by hand.

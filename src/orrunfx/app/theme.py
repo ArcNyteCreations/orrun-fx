@@ -194,6 +194,13 @@ TOKENS = {
     "edit.select": "#ff6200", "edit.select.fill": "rgba(255, 98, 0, 0.30)", "edit.keyline": "rgba(14, 8, 4, 0.90)",
     "edit.wire": "rgba(235, 245, 255, 0.55)", "edit.wire.hidden": "rgba(235, 245, 255, 0.22)",
     "edit.normal": "#9fd0ff", "edit.crease": "#ffd23f",
+    # Rig mode (R1): a violet mode frame (apart from edit orange, latch amber and signal cyan); gizmos are white over a
+    # dark halo with a filled limit wedge, turning amber only at a limit (judges, 2026-12-14); part tags carry a tint
+    # swatch beside their name (never colour alone)
+    "rig.frame": "#b48cff", "rig.gizmo": "#f2f7fa", "rig.halo": "rgba(8, 10, 14, 0.88)",
+    "rig.wedge": "rgba(242, 247, 250, 0.20)", "rig.stop": "#ff9f2e",
+    "rig.part.0": "#7fb3ff", "rig.part.1": "#8fe3a8", "rig.part.2": "#f2c46d", "rig.part.3": "#e58fd0",
+    "rig.part.4": "#9fe6e0", "rig.part.5": "#c7a6ff",
     # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
     # only, and amber means "on or focused" (owner, 2026-12-14).
     "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
