@@ -21,6 +21,13 @@ doc section "Photoreal humans in extreme close-up" places the work:
   0.5-1 mm cells. Baked ~0.05 mm regions only for freeze/export and as the reference; the gate is judged both ways.
   Exemplar data before U5 codes if the recipe looks procedural. Lifts `Scene.add_field`'s subsurface refusal.
 - FR8: strand hair primitive (curve BVH, Huang BSDF), vellus hair; the splat-hair path is dropped.
+- Character judges (Dec 14, owner asleep; SUMMARY in project files orrun-fx/judges/2026-12-14/characters-bricks/):
+  FR6 gets C2 tricubic distance + analytic normals on ~0.25 mm hero stores, an analytic sub-cell epidermis over the
+  random-walk dermis (FR6 before the character recipe is judged), sebum/sweat film, two-lobe specular, roughness from
+  relief with variance-preserving filtering, displaced shadow rays, hero/body instance priority with a blended seam
+  (format with the unified track). FR8: thin-fibre BSDF with analytic sub-pixel coverage, fur-lobe LOD. FR7 gate:
+  alignment-free texture statistics + blind A/B for micro-detail, FLIP only on aligned large regions, per component
+  (SSS, specular, relief, hair) before the composite, several skin tones and views.
 - FR9: posed/simulated bodies (agreed with the Characters thread): rest store, posed prism-tet shell from the skin
   solver, exact per-tet affine map for hits and SSS steps, blended per-vertex deformation gradient for normals,
   caches on rest facings, shell motion vectors.
