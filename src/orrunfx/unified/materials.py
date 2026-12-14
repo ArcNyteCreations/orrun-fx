@@ -149,9 +149,11 @@ def measure(maps: dict[str, list[C.Part]], test: int = 500_000, seed: int = 0, p
     def per_brick(nbytes: float) -> list[float]:
         return [nbytes / surface_texels * c for c in CELLS_PER_BRICK]
 
-    def row(m, store, step, nbytes, got, want, extra=None):
+    def row(m, store, step, nbytes, got, want, extra=None, cols=None):
+        """``cols``: score only these channels (a store that keeps some of the map's channels)."""
+        g, w = (got, want) if cols is None else (got[:, cols], want[:, cols])
         r = {"map": m, "store": store, "step": step, "bytes": int(nbytes), "b_per_brick": per_brick(nbytes),
-             **_psnr(got, want), **(extra or {})}
+             **_psnr(g, w), **(extra or {})}
         if m == "normal":
             r.update(_angle(got, want))
         rows.append(r)
@@ -193,9 +195,9 @@ def measure(maps: dict[str, list[C.Part]], test: int = 500_000, seed: int = 0, p
                 d2, nb3 = _codec(d2, "bc4", slice(0, 1))
                 row(m, "tiles bc5 (rough, metal) + bc4 (occl.)", step, nb2 + nb3, Tiles.read(d2, *where), want)
                 d4, nb4 = _codec(layer.img, "bc5", slice(1, 3))
-                d4[..., 0] = 255
-                row(m, "tiles bc5 (rough, metal; no occl.)", step, nb4, Tiles.read(d4, *where),
-                    np.concatenate([np.full((len(want), 1), 255, np.float32), want[:, 1:]], 1))
+                row(m, "tiles bc5 (rough, metal only)", step, nb4, Tiles.read(d4, *where), want, cols=[1, 2])
+                row(m, "tiles rgb8 (rough, metal only)", step, len(img) * 32, Tiles.read(img, *where), want,
+                    cols=[1, 2])
                 variants = [("tiles rgb8", img, len(img) * 48)]
                 dec_best = dec
             else:
@@ -257,9 +259,9 @@ def budget(rows: list[dict]) -> dict:
 
     out = {}
     for label, picks in {
-        "full quality (0.75 texel)": [("colour", "tiles bc7", 0.75), ("orm", "tiles bc7", 0.75),
+        "full quality (0.75 texel)": [("colour", "tiles bc7", 0.75), ("orm", "tiles bc5 (rough, metal only)", 0.75),
                                       ("normal", "tiles bc5 (x, y; z rebuilt)", 0.75)],
-        "texel-sized": [("colour", "tiles bc7", 1.0), ("orm", "tiles bc7", 1.0),
+        "texel-sized": [("colour", "tiles bc7", 1.0), ("orm", "tiles bc5 (rough, metal only)", 1.0),
                         ("normal", "tiles bc5 (x, y; z rebuilt)", 1.0)],
         "adaptive, texel-sized": [("colour", "adaptive (flat tiles as one value)", 1.0),
                                   ("orm", "adaptive (flat tiles as one value)", 1.0),

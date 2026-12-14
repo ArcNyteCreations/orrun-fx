@@ -363,31 +363,53 @@ and mesh. "B per brick" is at brick cell = texel (28 to 36 surface cells a brick
 | colour, adaptive (flat tiles as one value) | 5.2 | 54-70 | 43.4 | 6 | 43% of tiles flat |
 | ORM (occlusion, roughness, metal), BC7 | 7.2 | 76-98 | 35.0 | 26 | (texture BC7: 36.1 dB) |
 | ORM as RGB8 tiles | 21.7 | 227-292 | 38.3 | 17 | |
-| roughness + metal BC5, occlusion BC4 | 10.9 | 114-146 | 37.8 | 18 | |
-| **roughness + metal BC5, no occlusion** | **7.2** | **76-98** | **39.0** | **17** | |
+| **roughness + metal BC5, occlusion BC4** | **10.9** | **114-146** | **37.8** | **18** | |
+| roughness + metal only, BC5 | 7.2 | 76-98 | 37.2 | 17 | two channels scored |
 | normal, BC5 (z rebuilt) | 7.2 | 76-98 | 38.9 | 18 | 0.89 deg mean (texture BC5: 0.42) |
 | normal, adaptive | 6.2 | 65-83 | 38.9 | 18 | 0.92 deg, 25% flat |
 
-At texel-sized tiles (half the bytes): colour 41.4 dB, ORM BC7 32.7, roughness + metal BC5 36.7, normals 1.2
+At texel-sized tiles (half the bytes): colour 41.4 dB, ORM BC7 32.7, ORM as BC5 + BC4 35.5, normals 1.2
 degrees. FLIGHT_ROWS Raw results: `docs/unified/u1/*-materials.json`.
 
 What it shows:
 
 - **The whole brick fits.** Shape (537 B with its tile table) plus colour, roughness/metal and normals at full
-  quality (0.75 texel) is 765 to 830 B a brick at cell = texel: about half the 1.5 KB target. With materials
+  quality (0.75 texel) is 765 to 830 B a brick at cell = texel: about half the 1.5 KB target (occlusion as well
+  adds 40 to 50 B). With materials
   twice as fine as the shape it is 1,450 to 1,710 B, over at the dense end, so there the adaptive tile size is
   needed (it takes 10 to 30% off), or the shape cell is matched to the texture.
 - **ORM should not be one BC7 tile.** BC7 mode 6 puts a block's texels on one colour line, and occlusion,
-  roughness and metal vary independently: 3 dB lost against RGB8 tiles. Roughness and metal as BC5 (two
-  independent channels) lose nothing (39.0 dB, better than RGB8's 38.3 since BC5 keeps each channel's own ends)
-  at the same 16 B a block. Occlusion is the one map a path tracer computes for itself, so the store keeps it only
-  when asked (BC4, 8 B a block); prop import does keep it.
+  roughness and metal vary independently: 3.3 dB lost against RGB8 tiles (35.0 against 38.3). Roughness and metal
+  as BC5 (two channels, each with its own ends, 16 B a block) plus occlusion as BC4 (8 B) lose 0.4 dB (37.8).
+  Occlusion is the one map a path tracer computes for itself, so it can be left out (BC5 alone: 16 B a block);
+  prop import keeps it.
 - **Normals in BC5** lose about 0.5 dB against RGB8 tiles and read within 0.9 degrees of the map (the texture in
   BC5 is 0.4 degrees): the tile re-bake, not the codec, is most of the error, as for colour.
 - **BC7 mode 6 is the floor.** A full BC7 encoder (multi-subset modes) would lift colour and would make a
   three-channel ORM tile workable; it is the first thing to add if tile quality matters more than bake time.
 
-STORE_SECTION
+### A textured prop as brick stores (end to end)
+
+`python -m orrunfx.unified.materials <prop.gltf> --store <folder>` imports each mesh as its own store
+(`import_parts`: shape from the mesh, tiles baked from all four maps, cell = 0.75 texel with 8 x 8 tiles), saves
+it, opens it and scores reads from the store (its own lookups and the real BC blocks) against the textures.
+SciFi Helmet (`docs/unified/u1/SciFiHelmet-store.json`):
+
+| Read from the store | PSNR dB | 99% error | Read (numpy) |
+|---|---:|---:|---:|
+| colour (BC7) | 41.4 | 6 | 15 us |
+| roughness + metal (BC5) | 35.6 | 17 | 17 us |
+| occlusion (BC4) | 36.9 | 10 | 14 us |
+| normal (BC5) | 38.9 (0.83 degrees mean) | 17 | 15 us |
+
+120,422 bricks, 1.1 tiles a brick: 784 B a brick in memory and 1,058 B on disk with every level, inside the
+targets. That is 94 MB against 38 MB for the three maps as RGB8 textures, because at a cell of 0.75 texel the
+shape (512 B a brick) is far finer than the mesh needs: the shape cell should follow the shape and the tiles go
+to r = 16 (texel half a cell), the "materials 2x finer" row above. Reads through the store are 1.6 to 2.1 dB under
+the harness's numbers for the same tile texel (colour 43.5, roughness + metal 37.2); the store bakes 8 x 8 tiles
+over a brick twice as wide and its distance comes from the approximate mesh distance, and which of these costs
+the 2 dB is not pinned down yet. Import took 25 minutes in numpy here, almost all in the mesh distance (a KD
+tree over 30M surface samples) and the least-squares bakes.
 
 ### Not in U1
 
@@ -397,3 +419,7 @@ STORE_SECTION
 - A compiled or GPU reader and writer (the reference is numpy), a full BC7 encoder, adaptive tile size inside
   the store format (it is measured, not stored), an exact mesh distance for imports (the import uses the nearest
   of dense surface samples, within about a quarter cell), and custom channels read across brick edges.
+- Sharp edges. Trilinear 8-bit corners round a hard edge off within a cell: the renderer's first field render
+  (FR1) of the hard object shows the bore rim and chamfers as the main error against a mesh. Keeping edges needs
+  edge data in the store (a feature point or normals per edge cell, as dual contouring keeps them) or finer
+  bricks near edges; which one is the owner's call, asked in the renderer thread.
