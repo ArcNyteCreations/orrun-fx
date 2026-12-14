@@ -1,0 +1,78 @@
+{
+ "format": "orrunfx.stream/1",
+ "kind": "bricks",
+ "version": 1,
+ "name": "assembly",
+ "brick": 8,
+ "cell": 0.024049215299429397,
+ "origin": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "band": 4.0,
+ "lipschitz": 1.0,
+ "dense_top": false,
+ "top": [
+  0,
+  0,
+  0
+ ],
+ "top0": [
+  0,
+  0,
+  0
+ ],
+ "levels": 0,
+ "level_bricks": [],
+ "level_tiles": [],
+ "level_edges": [],
+ "edges": {
+  "angle_deg": null,
+  "planes": 3,
+  "bytes": 10,
+  "offset_cells": 2.0
+ },
+ "shape": false,
+ "bounds": [
+  [
+   -0.7695748895817474,
+   -0.9600987315921801,
+   -0.40371100018342077
+  ],
+  [
+   3.303439930821834,
+   0.8617069856524138,
+   0.3658638893983266
+  ]
+ ],
+ "facings": [
+  "+x",
+  "-x",
+  "+y",
+  "-y",
+  "+z",
+  "-z"
+ ],
+ "tile_axes": [
+  [
+   1,
+   2
+  ],
+  [
+   0,
+   2
+  ],
+  [
+   0,
+   1
+  ]
+ ],
+ "tile_channels": {},
+ "voxel_channels": {},
+ "layers": [],
+ "refs": [
+  "refs/00"
+ ],
+ "instances": 2
+}

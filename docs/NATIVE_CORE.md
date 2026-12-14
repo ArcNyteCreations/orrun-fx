@@ -331,6 +331,24 @@ Measured (4 CPUs, random splats): 10M splats 5.6-5.9 s with 1.7-2.1 GB peak extr
 `splat_levels` (numpy twin: 21 s, 4.2 GB). RAM is constant in n: ~300 B per splat of a bucket (900 B with the
 twin), four buckets in flight at most, fewer when RAM is short.
 
+### Brick stores (the unified field, U1)
+
+The unified material field's brick store (`orrunfx.unified.bricks`, [UNIFIED_FIELD.md](UNIFIED_FIELD.md) "U1:
+the brick store") is a third `orrunfx.stream/1` folder kind: meta `kind: "bricks"` (with its own `version`),
+`meta.json` written last, raw little-endian files numpy (and a GPU upload) maps as they are. Per level `l`:
+`L{l}.coord.i32` (bricks x 3, sorted by Morton key), `L{l}.key.u64` (the keys, for a binary search),
+`L{l}.sdf.u8` (bricks x 512: the distance at the 8^3 cell corners), and where the store has surface tiles
+`L{l}.facing.u8` (a 6-bit facing mask), `L{l}.tile_first.u32` and one `L{l}.<channel>.<bc7|bc5|bc4>` file of GPU
+blocks per tile channel; custom channels are `L{l}.<name>.<u8|u16|f16|f32>`. Sharp edges (level 0 only, and
+only for the cells an edge or corner passes through): `L0.edge_cell.u32` (sorted cell ids, brick index * 512 +
+z * 64 + y * 8 + x) and `L0.edge_planes.u8` (10 bytes a cell: a header byte with the plane count and max/min,
+then 2 or 3 planes as an octahedral normal and an offset; UNIFIED_FIELD.md "Sharp edges"). Edit layers are brick stores in
+`layers/NN-name/`, referenced stores in `refs/NN/`, instances in `instances.f32` (3x4 each) and
+`instances.ref.u32`. It is not built from points, so it has no `order.npy` or chunk tables, and
+`stream.open_lod` refuses it (no `level_nodes`); read it with `bricks.open_store`. Nothing in it is Rust yet: the
+reference reader is numpy (2 to 3 us a distance read, 4 to 7 us a tile read on 4 CPUs), and a compiled or GPU
+reader belongs with the views from bricks (U2) and Orrun Render (U4), under the same 1.5x gate as every kernel.
+
 ### Splat levels
 
 `lod.splat_levels` runs in the compiled core (`splatlod.rs`) when every float input is float32 or float16 and the

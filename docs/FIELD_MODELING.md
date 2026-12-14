@@ -155,6 +155,23 @@ changes the UI.
 | **F6 Clean topology** | Well-made quad meshes from a field, for animation, UVs and hand editing, not a dense triangle soup. A cross field (the directions quads should follow) comes from the field itself: exact principal curvature directions from its second derivatives, snapped to sharp edges and to the boundaries between `shape` regions, which the field knows exactly. Quads are then laid out along that cross field (field-aligned parametrisation, after Instant Meshes, BSD-3, and QuadriFlow, MIT; our own code, checked against theirs as a baseline), vertices are projected back onto the exact surface, and sharp edges and seams become edge loops. Controls: target face count or edge length, density by curvature, loops kept around chosen shapes (holes, bolts). UV seams placed on sharp edges and shape boundaries, then unwrapped. | On the gate set (filleted hull with bores, L bracket with chamfers, pod hatch with panel lines, a revolved knob): at least 95% quads and 90% of vertices with four edges; at least 98% of every sharp edge's length lies on mesh edges; distance to the true surface under 0.2% of the part's size (95th percentile); 95% of quad corners between 60° and 120°; no flipped or degenerate faces; UV stretch within 10% for 95% of the area; and a 5,000-quad result from a 400-cell field in under 30 s using under 2 GB. Blender's QuadriFlow remesher and Instant Meshes run on the same set as references. |
 | **F7 Scale and quality** | Narrow-band meshing on the GPU (Warp, reusing `model/gpu.py`); adaptive cells (fewer faces on flat areas); split vertices in cells crossed twice (thin walls); mesh to field (import a model and keep editing it with fields); crack fields for glass (curved conchoidal shards), concrete and stone, and shards colliding by their own fields instead of convex hulls. | Hero mesh at 1024 effective cells under 5 s on the 4090 in under 4 GB of GPU memory; cloth drapes over a field with no mesh in between. |
 
+### Fields and the brick store (unified field U1)
+
+The unified material field ([UNIFIED_FIELD.md](UNIFIED_FIELD.md)) stores each object as a brick store
+(`orrunfx.unified.bricks`): a sparse tree of 8 x 8 x 8-cell bricks with the distance, surface tiles (colour,
+roughness, metal, normals) and custom channels. A field model goes in with `BrickStore.from_field(model, cell)`
+(its own Lipschitz bound decides which bricks it may skip), and a brick store answers the field interface
+(`distance`, `gradient`, `bounds`; `lipschitz` is a number on it), so the narrow-band mesher and anything else that takes a field
+model reads it as one. The hard-surface edges and corners a field model makes stay sharp in the store: the cells
+an edge passes through keep 2 or 3 planes (found from the model's gradient, about 10 bytes a cell), where plain
+8-bit corners would round them off within a cell. Nothing in the graph makes one yet: the node and the views from bricks (splats, quads,
+particles) are U2. Because U1 is the direction, F5 (splat output), F7 (scale and quality: mesh to field, adaptive
+cells) and F8 (sculpting) are on hold until they can build on the brick store instead of beside it: F8's sculpt
+layers are the store's `offset` layers (a signed displacement in the object's bricks, with opacity, tags and an
+optional bone frame), its "finer bricks only where detail was brushed" is the store's levels, and F7's "mesh to
+field" is the store's mesh import (`unified.materials.import_parts`, an approximate distance until an exact mesh
+distance is in the core).
+
 ### Field sculpting (F8)
 
 Organic detail (creatures, faces, rock, worn edges) is sculpted in Orrun FX on fields, not in Blender and
