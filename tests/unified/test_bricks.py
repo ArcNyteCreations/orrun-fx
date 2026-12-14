@@ -274,5 +274,34 @@ def test_offset_layer_sculpts_and_keeps_tags(tmp_path):
     assert np.abs(st.sample_sdf(q) - (sphere()(q) + bump(q))).max() < 0.1 * st.cell
     back = B.open_store(B.save(st, tmp_path / "s"))
     assert back.layers[0].op == "offset" and back.layers[0].tags == {"tissue": "skin"}
-    assert back.layers[0].bind["bone"] == "head"
+    bind = back.layers[0].bind
+    assert bind is not None and bind["bone"] == "head"
     np.testing.assert_array_equal(back.sample_sdf(q), st.sample_sdf(q))
+
+
+def test_a_textured_prop_imports_as_brick_stores(tmp_path):
+    from orrunfx.unified import colour as C
+    from orrunfx.unified import materials as M
+
+    from test_colour import _cube  # same folder (pytest puts it on the path)
+
+    cube = _cube(64)
+    grey = C.Part(cube.points, cube.tris, cube.uv, np.full((64, 64, 3), (255, 100, 30), np.uint8))
+    flat = C.Part(cube.points, cube.tris, cube.uv, np.full((64, 64, 3), (128, 128, 255), np.uint8))
+    asm = M.import_parts({"colour": [cube], "orm": [grey], "normal": [flat]}, step=1.0)
+    assert len(asm.refs) == 1 and len(asm.inst_ref) == 1
+    s = C.sample([cube], 4000, np.random.default_rng(0))
+    got = asm.sample("colour", s.p, s.n.astype(np.float64))
+    assert 10 * np.log10(255**2 / np.mean((got - s.c) ** 2)) > 24  # hard-edged checks through BC7 mode 6
+    rm = asm.sample("roughmetal", s.p, s.n.astype(np.float64))
+    np.testing.assert_allclose(rm.mean(0), [100, 30], atol=2)
+    back = B.open_store(B.save(asm, tmp_path / "prop"))
+    np.testing.assert_array_equal(back.sample("colour", s.p, s.n.astype(np.float64)), got)
+
+
+def test_point_stream_reader_refuses_a_brick_store(ball, tmp_path):
+    from orrunfx.core import stream
+
+    B.save(ball, tmp_path / "b")
+    with pytest.raises(ValueError, match="brick store"):
+        stream.open_lod(tmp_path / "b")

@@ -270,6 +270,48 @@ def budget(rows: list[dict]) -> dict:
     return out
 
 
+def measure_store(maps: dict[str, list[C.Part]], folder: str | Path, test: int = 200_000, step: float = 0.75,
+                  log=print) -> dict:
+    """Import a prop as brick stores (``import_parts``), save it and score every map read back from the store
+    (bit-exact BC tiles, the store's own lookups) against the textures, with bytes and read times."""
+    from . import bricks as B
+
+    t0 = time.perf_counter()
+    asm = import_parts(maps, step=step, log=log)
+    import_s = time.perf_counter() - t0
+    dst = B.save(asm, folder)
+    back = B.open_store(dst)
+    te = C.sample(maps["colour"], test, np.random.default_rng(1))
+    n = te.n.astype(np.float64)
+    out: dict = {"import_s": import_s, "step": step, "disk_b": B.folder_bytes(dst), "parts": len(asm.refs),
+                 "bricks": sum(len(r.levels[0]) for r in asm.refs), "tiles": sum(r.levels[0].ntiles for r in asm.refs),
+                 "memory_b": sum(sum(r.nbytes(0).values()) for r in asm.refs),
+                 "texture_rgb8_b": sum(x.shape[0] * x.shape[1] * 3 for m in MAPS
+                                       for x in {id(pt.texture): pt.texture for pt in maps[m]}.values())}
+    out["memory_b_per_brick"] = out["memory_b"] / out["bricks"]
+    out["disk_b_per_brick"] = out["disk_b"] / out["bricks"]
+    d = back.sample_sdf(te.p)
+    out["surface_error_cells"] = float(np.percentile(np.abs(d), 99) / asm.refs[0].cell)
+    reads = {}
+    for name, m, cols in (("colour", "colour", [0, 1, 2]), ("roughmetal", "orm", [1, 2]), ("occlusion", "orm", [0]),
+                          ("normal", "normal", [0, 1, 2])):
+        want = np.zeros((len(te.p), 3), np.float32)
+        for j, pt in enumerate(maps[m]):
+            sel = te.part == j
+            want[sel] = C.bilinear(pt.texture, te.uv[sel])
+        t1 = time.perf_counter()
+        got = back.sample(name, te.p, n)
+        reads[name] = {**_psnr(got[:, :len(cols)], want[:, cols]), "read_us": (time.perf_counter() - t1) / len(te.p) * 1e6}
+        if name == "normal":
+            reads[name].update(_angle(got, want))
+        log(f"{name:10s} {reads[name]['psnr_db']:6.2f} dB read {reads[name]['read_us']:.1f} us a point")
+    out["reads"] = reads
+    log(f"store: {out['bricks']:,} bricks, {out['memory_b_per_brick']:.0f} B a brick in memory, "
+        f"{out['disk_b_per_brick']:.0f} B on disk; {out['memory_b'] / 1e6:.1f} MB against {out['texture_rgb8_b'] / 1e6:.1f} MB "
+        f"of RGB8 textures")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.unified.materials", description=__doc__.split("\n\n")[0])
     ap.add_argument("gltf", help="a .gltf with base colour, metallic-roughness, occlusion and normal textures")
@@ -277,8 +319,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--test", type=int, default=500_000)
     ap.add_argument("--per-texel", type=int, default=2, help="bake grid samples along one texture texel")
     ap.add_argument("--steps", type=float, nargs="+", default=[1.0, 0.75])
+    ap.add_argument("--store", help="instead: import the prop as brick stores, save them in this folder and score "
+                                    "reads from the store against the textures")
     a = ap.parse_args(argv)
     t0 = time.perf_counter()
+    if a.store:
+        result = measure_store(load_maps(a.gltf), a.store, test=a.test, log=lambda s: print(s, file=sys.stderr))
+        result["prop"] = Path(a.gltf).stem
+        result["seconds"] = time.perf_counter() - t0
+        text = json.dumps(result, indent=1)
+        if a.out:
+            Path(a.out).write_text(text + "\n")
+        else:
+            print(text)
+        return 0
     result = measure(load_maps(a.gltf), test=a.test, per_texel=a.per_texel, steps=tuple(a.steps),
                      log=lambda s: print(s, file=sys.stderr))
     result["prop"] = Path(a.gltf).stem
@@ -289,6 +343,62 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(text)
     return 0
+
+
+
+# -- a textured prop as brick stores -------------------------------------------------------------------------------
+def mesh_distance(part: C.Part, spacing: float, seed: int = 0):
+    """An approximate signed distance to a triangle mesh: the nearest of dense surface samples (``spacing`` apart,
+    so within about ``spacing / 2``), signed by that sample's face normal. Open or double-sided meshes get the
+    sign of the side they face. A stand-in until an exact mesh distance (a BVH) is in the core."""
+    from scipy.spatial import KDTree
+
+    area = C.surface_area([part])
+    n = int(min(max(area / spacing**2 * 2, 1000), 30_000_000))
+    s = C.sample([part], n, np.random.default_rng(seed))
+    tree = KDTree(s.p)
+
+    def distance(p: np.ndarray) -> np.ndarray:
+        p = np.asarray(p, np.float64)
+        out = np.empty(len(p))
+        for a in range(0, len(p), 1_000_000):
+            q = p[a:a + 1_000_000]
+            d, i = tree.query(q, workers=-1)
+            sign = np.where(((q - s.p[i]) * s.n[i]).sum(1) < 0, -1.0, 1.0)
+            out[a:a + 1_000_000] = sign * d
+        return out
+
+    return distance
+
+
+def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: int = 2, r: int = 8,
+                 log=lambda _s: None):
+    """Each mesh of a prop as its own brick store (its own tiles: what kept Flight Helmet 3.4 dB better), placed
+    in one assembly store by identity instances. The brick cell is chosen so an r x r tile's texel is ``step``
+    texture texels; colour (BC7, sRGB), roughness + metal (BC5), occlusion (BC4) and normals (BC5) are baked from
+    the textures by least squares."""
+    from . import bricks as B
+
+    parts = maps["colour"]
+    t = C.texel_size(parts)
+    cell = step * t * r / B.BRICK
+    assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
+    for j, part in enumerate(parts):
+        lo, hi = part.points.min(0), part.points.max(0)
+        st = B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=j), (lo, hi), cell, name=part.name or f"part{j}")
+        origin = st.origin
+        for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
+                                       ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", "normal", None)):
+            src = maps["orm" if pick is not None else name][j]
+            P, D, V = raster([src], step * t / per_texel, origin)
+            if pick is not None:
+                V = V[:, list(pick)]
+            st.bake_tiles(B.TileChannel(name, codec, r, enc, (255.0, 255.0, 255.0) if name == "occlusion" else
+                                        (128.0, 128.0, 255.0) if name == "normal" else (128.0, 128.0, 128.0)),
+                          P.astype(np.float64) + origin, D.astype(np.int64) % DIRS, V)
+        log(f"part {j} {st.name}: {len(st.levels[0]):,} bricks, {st.levels[0].ntiles:,} tiles")
+        assembly.instance(st, np.eye(3, 4)[None])
+    return assembly
 
 
 if __name__ == "__main__":

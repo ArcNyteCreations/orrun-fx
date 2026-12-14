@@ -615,7 +615,10 @@ class BrickStore:
         L = self.levels[lv]
         bits = (L.facing.astype(np.int64)[:, None] >> np.arange(DIRS)) & 1
         bi, f = np.nonzero(bits)  # row-major: bricks in order, facings ascending, as the tiles are laid out
-        return bi, f, L.decoded(ch)[..., :3] if ch.encoding != "normal" else L.decoded(ch)
+        img = L.decoded(ch) if ch.name in L.tiles else np.zeros((len(bi), ch.r * ch.r, 3), np.float32)
+        if img.shape[-1] < 3:  # one- and two-channel codecs: pad to the 3 channels the tile code works in
+            img = np.concatenate([img, np.zeros(img.shape[:-1] + (3 - img.shape[-1],), np.float32)], -1)
+        return bi, f, img[..., :3]
 
     def _write_tiles(self, L: Level, ch: TileChannel, bi, f, img) -> None:
         nt = L.ntiles
