@@ -35,6 +35,7 @@ EDGE_PLANES = 3
 EDGE_BYTES = 1 + 3 * EDGE_PLANES
 EDGE_RANGE = 2.0  # plane offsets span +- this many cells from the cell centre
 SMOOTH_H = 0.5  # FR3 smooth normals: cube stencil half-width in cells (field_gpu.SMOOTH_H)
+SMOOTH_H_EDGE = 0.15  # the cube's half size where a corner lands in a sharp-edge cell
 
 
 def morton(coord: np.ndarray) -> np.ndarray:
@@ -335,12 +336,21 @@ class BrickSet:
         ``h`` cells (default ``SMOOTH_H``) each side, or ``central`` differences (FR1, default h 0.5)."""
         p = np.asarray(p, np.float64).reshape(-1, 3)
         if stencil == "cube":
-            e = (SMOOTH_H if h is None else h) * self.cell_at(level)
-            g = np.zeros_like(p)
-            for k in range(8):
-                s = np.array([2 * (k & 1) - 1, 2 * ((k >> 1) & 1) - 1, 2 * ((k >> 2) & 1) - 1], np.float64)
-                g += np.outer(self.sample(p + s * e, level, edges), s)
-            return g / (8 * e)
+            def cube(pp, hh):
+                e = hh * self.cell_at(level)
+                g = np.zeros_like(pp)
+                touch = np.zeros(len(pp), bool)
+                for k in range(8):
+                    s = np.array([2 * (k & 1) - 1, 2 * ((k >> 1) & 1) - 1, 2 * ((k >> 2) & 1) - 1], np.float64)
+                    g += np.outer(self.sample(pp + s * e, level, edges), s)
+                    if edges and h is None:
+                        touch |= self.in_edge_cell(pp + s * e, level)
+                return g / (8 * e), touch
+
+            g, touch = cube(p, SMOOTH_H if h is None else h)
+            if touch.any():  # the GPU's rule: a corner in a sharp-edge cell shrinks the cube (no rounding over it)
+                g[touch] = cube(p[touch], SMOOTH_H_EDGE)[0]
+            return g
         e = (0.5 if h is None else h) * self.cell_at(level)
         g = np.empty_like(p)
         for k in range(3):
@@ -348,6 +358,22 @@ class BrickSet:
             o[k] = e
             g[:, k] = (self.sample(p + o, level, edges) - self.sample(p - o, level, edges)) / (2 * e)
         return g
+
+    def in_edge_cell(self, p: np.ndarray, level: int = 0) -> np.ndarray:
+        """Whether world points (m x 3) are in a sharp-edge cell of ``level``."""
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        lv = self.levels[level] if level < len(self.levels) else None
+        out = np.zeros(len(p), bool)
+        if lv is None or not len(lv.edge_cell):
+            return out
+        u = (p - self.origin) / self.cell_at(level)
+        b = np.floor(u / BRICK).astype(np.int64)
+        j = lv.find(b)
+        have = j >= 0
+        if have.any():
+            i0 = np.clip(np.floor(u[have] - b[have] * BRICK).astype(np.int64), 0, BRICK - 1)
+            out[have] = lv.edge_index(j[have], i0) >= 0
+        return out
 
     def nbytes(self, level: int | None = None) -> int:
         """Bytes of the stored arrays (coords + distances), one level or all."""

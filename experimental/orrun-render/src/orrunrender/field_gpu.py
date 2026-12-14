@@ -36,6 +36,7 @@ APRON3 = APRON * APRON * APRON
 ROOT_STEPS = 22  # bisection steps on [0, 1] of a cell crossing: 2^-22 of a cell
 TIE_SLACK = 1.000001
 SMOOTH_H = 0.5  # FR3: the smooth normal's stencil, cells each side (field.SMOOTH_H)
+SMOOTH_H_EDGE = 0.15  # ... where it touches a sharp-edge cell (field.SMOOTH_H_EDGE)
 EDGE_COS_LO = 0.9945  # cos 6 deg: below this angle between smooth and cell normal, the smooth one
 EDGE_COS_HI = 0.9781  # cos 12 deg: past this, the cell's own (an edge the stencil straddles)
 vec8i = wp.types.vector(length=8, dtype=int)
@@ -186,15 +187,15 @@ def cell_gradient(a: wp.array(dtype=wp.float16), b: int, cx: int, cy: int, cz: i
 
 
 @wp.func
-def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> float:
+def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> wp.vec2:
     """Distance (cells) at brick-cell coords ``p`` of brick row ``b`` that may lie in any of its 26 neighbours
     (a face neighbour by its row, others by key), edge cells by their planes; with no brick there, ``p`` clamped
-    into ``b``."""
+    into ``b``. Second slot: 1 in a sharp-edge cell."""
     ox = int(wp.floor(p[0] * 0.125))
     oy = int(wp.floor(p[1] * 0.125))
     oz = int(wp.floor(p[2] * 0.125))
     if ox == 0 and oy == 0 and oz == 0:
-        return sample_brick_e(fld, b, p)
+        return sample_brick_ef(fld, b, p)
     n = wp.abs(ox) + wp.abs(oy) + wp.abs(oz)
     j = int(-1)
     if n == 1:
@@ -214,7 +215,7 @@ def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> float:
         ky = wp.int64(KEY_Y)
         j = find_brick(fld, inst, fld.b_key[b] + (wp.int64(ox) * ky + wp.int64(oy)) * ky + wp.int64(oz))
     if j >= 0:
-        return sample_brick_e(fld, j, p - wp.vec3(8.0 * float(ox), 8.0 * float(oy), 8.0 * float(oz)))
+        return sample_brick_ef(fld, j, p - wp.vec3(8.0 * float(ox), 8.0 * float(oy), 8.0 * float(oz)))
     # no brick there (a sparse store's diagonal gap; a U1 store keeps every brick within 1.8 cells, so a stencil
     # 0.87 cells from the surface never lands in one): the brick's field extended linearly past its face, a
     # better stand-in for the coarser level the CPU reference reads than the clamped (constant) value
@@ -223,7 +224,7 @@ def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> float:
     iy = wp.min(int(wp.floor(q[1])), 7)
     iz = wp.min(int(wp.floor(q[2])), 7)
     g = cell_gradient(fld.apron, b, ix, iy, iz, q - wp.vec3(float(ix), float(iy), float(iz)))
-    return sample_brick_e(fld, b, q) + wp.dot(g, p - q)
+    return wp.vec2(sample_brick_e(fld, b, q) + wp.dot(g, p - q), 0.0)
 
 
 @wp.func
@@ -233,15 +234,23 @@ def smooth_gradient(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> wp.vec3:
     ``BrickSet.gradient``. FR1's central difference half a cell each side carried the 8-bit distances'
     rounding in its 6 samples; the 8 cube corners average more of it (U0 smooth object, against the true normals:
     median 0.44 -> 0.28 deg, p99 1.17 -> 1.09; SciFi Helmet's FR2 store against its face normals: median 4.3 -> 2.8
-    deg)."""
+    deg). Where a corner lands in a sharp-edge cell the cube shrinks to SMOOTH_H_EDGE, so the normal doesn't
+    round over the crease (SciFi Helmet close-up, pixels next to edge cells against the mesh's faces: p50 1.95 ->
+    0.92 deg, p90 18.6 -> 9.7)."""
+    g = wp.vec3(0.0)
+    edge = float(0.0)
+    for k in range(8):
+        s = wp.vec3(float(2 * (k & 1) - 1), float(2 * ((k >> 1) & 1) - 1), float(2 * ((k >> 2) & 1) - 1))
+        v = sample_any(fld, inst, b, p + s * SMOOTH_H)
+        g += s * v[0]
+        edge += v[1]
+    if edge == 0.0:
+        return g * (1.0 / (8.0 * SMOOTH_H))
     g = wp.vec3(0.0)
     for k in range(8):
-        sx = float(2 * (k & 1) - 1)
-        sy = float(2 * ((k >> 1) & 1) - 1)
-        sz = float(2 * ((k >> 2) & 1) - 1)
-        s = wp.vec3(sx, sy, sz)
-        g += s * sample_any(fld, inst, b, p + s * SMOOTH_H)
-    return g * (1.0 / (8.0 * SMOOTH_H))
+        s = wp.vec3(float(2 * (k & 1) - 1), float(2 * ((k >> 1) & 1) - 1), float(2 * ((k >> 2) & 1) - 1))
+        g += s * sample_any(fld, inst, b, p + s * SMOOTH_H_EDGE)[0]
+    return g * (1.0 / (8.0 * SMOOTH_H_EDGE))
 
 
 @wp.func
@@ -419,8 +428,9 @@ def edge_root(fld: FieldTree, e: int, pa: wp.vec3, pb: wp.vec3) -> wp.vec2:
 
 
 @wp.func
-def sample_brick_e(fld: FieldTree, b: int, p: wp.vec3) -> float:
-    """``sample_brick`` with the brick's sharp-edge cells read from their planes (the U1 store's distance)."""
+def sample_brick_ef(fld: FieldTree, b: int, p: wp.vec3) -> wp.vec2:
+    """``sample_brick`` with the brick's sharp-edge cells read from their planes (the U1 store's distance), and
+    1 in the second slot where ``p`` is in an edge cell."""
     if fld.b_edge[b][1] > 0:
         q = wp.vec3(wp.clamp(p[0], 0.0, 8.0), wp.clamp(p[1], 0.0, 8.0), wp.clamp(p[2], 0.0, 8.0))
         ix = wp.min(int(wp.floor(q[0])), 7)
@@ -428,8 +438,14 @@ def sample_brick_e(fld: FieldTree, b: int, p: wp.vec3) -> float:
         iz = wp.min(int(wp.floor(q[2])), 7)
         e = edge_find(fld, b, ix, iy, iz)
         if e >= 0:
-            return edge_value(fld, e, q - wp.vec3(float(ix) + 0.5, float(iy) + 0.5, float(iz) + 0.5))[0]
-    return sample_brick(fld.apron, b, p)
+            return wp.vec2(edge_value(fld, e, q - wp.vec3(float(ix) + 0.5, float(iy) + 0.5, float(iz) + 0.5))[0], 1.0)
+    return wp.vec2(sample_brick(fld.apron, b, p), 0.0)
+
+
+@wp.func
+def sample_brick_e(fld: FieldTree, b: int, p: wp.vec3) -> float:
+    """``sample_brick`` with the brick's sharp-edge cells read from their planes (the U1 store's distance)."""
+    return sample_brick_ef(fld, b, p)[0]
 
 
 @wp.struct

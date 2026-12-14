@@ -124,7 +124,9 @@ doc section "Photoreal humans in extreme close-up" places the work:
   same camera and lamps, 512 px, 256 spp; FLIP mean / on creases; specks per 1000 crease px, field vs Cycles):
   wide 0.020 / 0.027, 2.3 vs 2.4; mid 0.030 / 0.045, 3.2 vs 3.7; close 0.040 / 0.080, 4.9 vs 1.9 (fails).
   Noise floor (two Cycles seeds): 0.010-0.014. The close-up misses on a panel groove about one cell wide: normals
-  20 deg off for a pixel either side of its creases (the smooth stencil straddles them; > 3 planes needed).
+  20 deg off for a pixel either side of its creases (> 3 planes needed there). Where the smooth cube touches an
+  edge cell it shrinks to 0.15 cell (`SMOOTH_H_EDGE`): pixels next to edge cells vs the mesh faces p50 1.95 ->
+  0.92 deg, p90 18.6 -> 9.7; the groove's worst pixels stay (store resolution).
 - FR2 judges' asks placed: denoiser, firefly clamp, filmic display transform -> FR4.
 
 ## For FR4 (next thread)
