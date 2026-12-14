@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from . import character_view as CV
 from . import cloth_view as ClothV
 from . import shader_check as SC
+from .stage.glass import colour as token_colour
 from .theme import TOKENS
 
 # Unit cube corners and faces (outward normals), for drawing boxes.
@@ -134,6 +135,10 @@ class ViewportControls:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
+        # Stage (Gamma phase 3): on_hover(name | None) when the object under the mouse changes; on_painted() after
+        # every frame drawn, so the selection marks and the edit box follow the camera and the sim
+        self.on_hover = self.on_painted = None
+        self._hover_name: str | None = None
         # on_pick_node(node): a click on the displayed mesh where a field node made it (its ``shape`` faces)
         self.on_pick_node = None
         # field modeling tools (F4): tool "field" with field_kind pull | bevel | slot | loopcut; the window gets
@@ -645,6 +650,8 @@ class ViewportControls:
             if changed:
                 self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
                 self.update()
+        if not e.buttons():
+            self._hover_at(e.position())
         if self._tool_drag is not None:
             self._tool_move(e)
             return
@@ -1079,6 +1086,70 @@ class ViewportControls:
     def ghost_offset(self, name: str) -> np.ndarray | None:
         return self.ghost[1] if self.ghost and self.ghost[0] == name else None
 
+    # -- Stage selection: where an object is on screen, and what is under the mouse ------------------------
+    def object_corners(self, name: str) -> np.ndarray | None:
+        """World points round an object as this frame shows it: a box's 8 corners (a body where the sim carried
+        it), or the corners of a character's or garment's bounds. None when it is hidden or has no shape here."""
+        from .picking import object_boxes
+        from .stage.selection import box_corners
+
+        if self.scene is None or name in self.hidden:
+            return None
+        for n, c, R, half in object_boxes(self.scene, self.snapshot, self.hidden):
+            if n == name:
+                off = self.ghost_offset(name)
+                return box_corners(c if off is None else c + off, R, half)
+        b = CV.bounds({k: v for k, v in self.characters().items() if k == name})
+        if b is None:
+            b = ClothV.bounds({k: v for k, v in self.cloth().items() if k == name})
+        if b is None:
+            return None
+        lo, hi = np.asarray(b[0], float), np.asarray(b[1], float)
+        return box_corners((lo + hi) / 2, np.eye(3), (hi - lo) / 2)
+
+    def object_rect(self, name: str):
+        """The object's box on screen (QRectF, in the first view), or None when it is not in view."""
+        from .stage.selection import screen_rect
+
+        pts = self.object_corners(name)
+        if pts is None:
+            return None
+        x0, w, _ = self.views()[0]
+        return screen_rect(self.camera, pts, w, max(1, self.height()), x0)
+
+    def frame_object(self, name: str) -> bool:
+        """Frame one object (the edit box's Frame); False when it has no shape in this frame."""
+        pts = self.object_corners(name)
+        if pts is None:
+            return False
+        self.camera.frame(pts.min(0), pts.max(0))
+        self.update()
+        return True
+
+    def _hover_at(self, pos) -> None:
+        """The object under the mouse (select tool, no button held): tell the window when it changes."""
+        if self.on_hover is None or self.scene is None:
+            return
+        from .picking import pick
+
+        name = None
+        if self.tool == "select":
+            o, d = self._ray(pos)
+            name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        if name != self._hover_name:
+            self._hover_name = name
+            self.on_hover(name)
+
+    def leaveEvent(self, e):
+        if self._hover_name is not None and self.on_hover is not None:
+            self._hover_name = None
+            self.on_hover(None)
+        super().leaveEvent(e)
+
+    def painted(self) -> None:
+        if self.on_painted is not None:
+            self.on_painted()
+
 
 class Viewport(ViewportControls, QWidget):
     def __init__(self, parent=None):
@@ -1134,6 +1205,7 @@ class Viewport(ViewportControls, QWidget):
             p.restore()
         self.paint_field_label(p)
         p.end()
+        self.painted()
 
     def _segments(self, p, pts: np.ndarray, w, h, colour: QColor, width: float) -> None:
         """Line pairs, projected and drawn ``width`` logical pixels wide (Qt scales by the pixel ratio)."""
@@ -1440,8 +1512,13 @@ class Viewport(ViewportControls, QWidget):
             shade = float(self.solid_shade(n, 0.45, 1.0)[0])
             col = QColor.fromRgbF(*(min(1.0, c * shade) for c in (base.redF(), base.greenF(), base.blueF())), 1.0)
             p.setBrush(QBrush(col))
-            edge = QColor(TOKENS["active"]) if selected else QColor(0, 0, 0, 90)
-            p.setPen(QPen(edge, 2.0 if selected else 1.0))
+            if selected:  # white over a dark keyline (Stage); Classic's keyline is clear (its orange alone)
+                p.setPen(QPen(token_colour(TOKENS["sel.keyline"]), 4.0))
+                p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(token_colour(TOKENS["sel.line"]), 2.0))
+            else:
+                p.setPen(QPen(QColor(0, 0, 0, 90), 1.0))
             p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
         p.setPen(Qt.NoPen)
 

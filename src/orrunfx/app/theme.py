@@ -175,6 +175,10 @@ TOKENS = {
     # Gamma text roles on the bed: value, key, tertiary (hints, units) and the edge of an editable field
     "text.value": "#f2f7fa", "text.key": "#b6c6cf", "text.tertiary": "#9bb0bc", "field.edge": "#8798a4",
     "signal": "#38e0ff",  # cyan: live data only (playhead, cache range, live readouts)
+    # scrub fields (edit box): a dark bed, a neutral grey fill bar for the value; focus is the amber ring, never cyan
+    "field.bed": "rgba(0, 0, 0, 0.38)", "field.fill": "rgba(235, 245, 255, 0.16)",
+    # selection (phase 3): Classic keeps Blender's active orange; Stage is white over a dark keyline (bible)
+    "sel.line": "#ffa028", "sel.keyline": "rgba(0, 0, 0, 0)",
     # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
     # only, and amber means "on or focused" (owner, 2026-12-14).
     "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
@@ -228,6 +232,7 @@ THEMES: dict[str, dict] = {
         "bg.stage": "#03060a",
         "state.cached": "#41e29a", "state.warning": "#ffd23f", "state.error": "#ff5c60",
         "glass.bed": "rgba(6, 12, 18, 0.88)",
+        "sel.line": "#ffffff", "sel.keyline": "rgba(6, 12, 18, 0.85)",  # selection: white + keyline + brackets
     },
 }
 THEME = {"name": "classic"}

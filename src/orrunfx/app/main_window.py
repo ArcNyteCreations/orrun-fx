@@ -207,6 +207,19 @@ PANELS = {
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
 OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object
+# The edit box's few fields per kind (Gamma phase 3: "a few scrub fields for its most used values"); the Lens
+# keeps the full set. A kind not listed shows the first two numbers of its first Lens section.
+EDIT_FIELDS = {
+    "rigid_box": ("position", "density"),
+    "breakable": ("position", "pieces"),
+    "fluid_block": ("spacing", "viscosity"),
+    "gas_domain": ("voxel_size", "buoyancy", "vorticity"),
+    "gas_source": ("center", "temperature", "fuel"),
+    "metal_sheet": ("position", "thickness"),
+    "mesh_collider": ("position", "friction"),
+    "character": ("position",),
+    "garment": ("pressure", "sew_time"),
+}
 
 
 class KeyButton(QWidget):
@@ -4365,6 +4378,7 @@ class MainWindow(QMainWindow):
             self.params_layout.addWidget(hint)
             self.params_layout.addStretch(1)
         self._refresh_dope()
+        self._stage_edit_sync()
 
     def _refresh_dope(self) -> None:
         """The Dope Sheet follows the selected character and its keys (asked again only when they change)."""
@@ -4764,8 +4778,10 @@ class MainWindow(QMainWindow):
                 dock.setVisible(dock.objectName() in extras)
 
     def _stage_placed(self) -> None:
-        """Stage moved its parts: the handle chips and the shelf find their places again."""
+        """Stage moved its parts: the handle chips, the shelf and the edit box find their places again."""
         self._place_handle_bar()
+        if getattr(self, "sel_layer", None) is not None:
+            self.sel_layer.request_sync()
         shelf = getattr(self, "shelf", None)
         if self.stage is None or shelf is None or shelf.parent() is not self.viewport:
             return
@@ -5760,6 +5776,15 @@ class MainWindow(QMainWindow):
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(self._frame_graph)
             self.stage.drawers["Graph"].add_header_button(self.graph_frame_btn)
+            from .stage.editbox import StageSelection
+
+            # selection marks, the edit box and the hover box over the shot (Gamma phase 3)
+            self.sel_layer = StageSelection(self.viewport, self.stage)
+            self.sel_layer.box.on_edit = self._edit
+            self.sel_layer.box.on_action = self._edit_box_action
+            self.sel_layer.extra_blocked = self._floating_parts
+            self.viewport.on_painted = self.sel_layer.request_sync
+            self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)
         self.stage.animate = False
         for name in STAGE_DRAWERS:
@@ -5873,6 +5898,91 @@ class MainWindow(QMainWindow):
 
     def _open_selection(self) -> None:
         self.toggle_drawer("Lens", True)
+
+    # -- Stage selection: marks, the edit box and the hover box (Gamma phase 3) ----------------------------
+    def _stage_fields(self, name: str) -> tuple[str, list]:
+        """(type words, the edit box's fields) for an object: its kind's few most used numbers."""
+        from .stage.editbox import FieldDef
+
+        obj = self.engine.get_object(name)
+        kind = obj["kind"]
+        words = "character" if kind == "mesh_collider" and obj.get("source") else kind.replace("_", " ")
+        maker = self.engine.describe_graph().get("makers", {}).get(name, name)
+        if maker != name:  # a node's copy: its values are the node's to change (the Lens says so)
+            return f"{words} · made by {maker}", []
+        if self._anim_node_of(name):  # an animated object shows its values on the current frame
+            plain = self.engine.scene.graph["nodes"][name]["params"]
+            obj = {**obj, **{k: v for k, v in self._values_now(name, plain).items() if k in obj}}
+        keys = EDIT_FIELDS.get(kind)
+        if keys is None:
+            first = PANELS.get(kind, (("", [k for k in obj if k not in ("kind", "name", "solver")]),))[0][1]
+            keys = tuple(first)
+        out = []
+        for key in keys:
+            spec, v = self._spec(kind, name, key), obj.get(key)
+            if spec is None or spec.text or spec.choices or spec.toggle or v is None or isinstance(v, bool):
+                continue
+            if isinstance(v, (list, tuple)):
+                if not v or any(not isinstance(x, (int, float)) for x in v):
+                    continue
+                out.append(FieldDef(key, spec.label, list(v), spec, tuple("xyz"[: len(v)])))
+            elif isinstance(v, (int, float)):
+                out.append(FieldDef(key, spec.label, v, spec))
+            if EDIT_FIELDS.get(kind) is None and len(out) == 2:
+                break
+        return words, out
+
+    def _stage_edit_sync(self) -> None:
+        """The edit box follows the selection and its values (after a pick, an edit, an undo, a new frame)."""
+        layer = getattr(self, "sel_layer", None)
+        if layer is None:
+            return
+        name = self.selected
+        if not name or name not in self.engine.scene.object_names():
+            layer.set_selection([])
+            return
+        try:
+            words, fields = self._stage_fields(name)
+        except (CommandError, KeyError):  # removed by a queued command meanwhile
+            layer.set_selection([])
+            return
+        layer.set_selection([name], words, fields)
+
+    def _stage_hover(self, name: str | None) -> None:
+        layer = getattr(self, "sel_layer", None)
+        if layer is None:
+            return
+        detail = ""
+        if name:
+            try:
+                words, fields = self._stage_fields(name)
+            except (CommandError, KeyError):
+                name = None
+            else:
+                detail = words
+                f = next((f for f in fields if not isinstance(f.value, list)), None)
+                if f is not None:
+                    unit = f" {f.spec.unit}" if f.spec.unit else ""
+                    detail += f" · {f.label.lower()} {P._fmt(f.value)}{unit}"
+        layer.set_hover(name, detail)
+
+    def _edit_box_action(self, word: str, name: str) -> None:
+        if word == "Lens":
+            self._open_selection()
+        elif word == "Frame":
+            if not self.viewport.frame_object(name):
+                self.notice(f"{name} has no shape in this frame to frame", 3000)
+        elif word == "Hide":
+            self.set_hidden(name, True)
+            self.notice(f"Hid {name}. Alt+H shows everything", 4000)
+
+    def _floating_parts(self) -> list:
+        """What else floats over the shot that the edit box keeps clear of: the tool shelf and the handle bar."""
+        out = []
+        for w in (getattr(self, "shelf", None), getattr(self, "handle_bar", None)):
+            if w is not None and w.isVisible() and w.parent() is self.viewport:
+                out.append(w.geometry().adjusted(-8, -8, 8, 8))
+        return out
 
     def _stage_focus_changed(self, _old, new) -> None:
         if getattr(self, "stage", None) is None:

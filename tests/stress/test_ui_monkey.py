@@ -501,7 +501,7 @@ def a_window(r, w):
                 w.show_quick_start()
                 w.quick_start.close()
         elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
-            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection"])
+            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -511,6 +511,20 @@ def a_window(r, w):
                 w.stage.view_buttons[r.choice(list(w.stage.view_buttons))].click()
             elif k == "frame":
                 w.stage.frame_btn.click()
+            elif k == "edit_box":  # the selection's edit box (Gamma phase 3): a field stepped, an action, the grip
+                box = w.sel_layer.box
+                if box.isVisible() and box.name:
+                    j = r.random()
+                    if j < 0.5 and box.fields:
+                        f = r.choice(list(box.fields.values()))
+                        QTest.keyClick(f, r.choice([Qt.Key_Up, Qt.Key_Down]), r.choice([Qt.NoModifier, Qt.ShiftModifier]))
+                        f.committed.emit(f.value)  # as the step timer would, without waiting for it
+                    elif j < 0.8:
+                        box.buttons[r.choice(list(box.buttons))].click()
+                    else:
+                        box.grip.moved.emit(QPoint(r.randint(-50, 2000), r.randint(-50, 1200)))
+            elif k == "hover":  # the hover box follows the object under the mouse
+                w.viewport._hover_at(QPointF(r.uniform(0, w.viewport.width()), r.uniform(0, w.viewport.height())))
             else:
                 w.stage.chip.click()
         else:
