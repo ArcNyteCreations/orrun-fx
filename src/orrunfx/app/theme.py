@@ -188,6 +188,8 @@ TOKENS = {
     "latch.fill": "#3a444c", "latch.mark": "#ff9f2e", "latch.mark.size": 8,
     "focus.ring": "#ff9f2e", "focus.outline": "#ffffff",
     "chamfer.button": 6,  # slab corner cut
+    "chamfer.l": 18,  # the two glass Ls: outer corner, both ends and the inner corner (bible "Layout")
+    "l.arm": 48, "l.leg": 46, "l.leg.icons": 50,  # arm thickness, leg width (sideways words / icons, 1366)
 }
 
 # The node look (node networks N1, render/node_look.py): obsidian cards, family colours, wire colours. One set
@@ -212,7 +214,9 @@ THEMES: dict[str, dict] = {
         "text": "#f2f7fa", "text.dim": "#b6c6cf", "text.faint": "#9bb0bc", "text.link": "#8fd6ff",  # Gamma roles
         "text.disabled": "#8b95a1",  # still reads as off, but legible (judges, round 10)
         # cyan is live data (Gamma, owner 2026-12-14); focus is amber
-        "accent": "#38e0ff", "accent.soft": "rgba(56, 224, 255, 0.22)", "accent.fill": "#0e6f96",
+        "accent": "#38e0ff",  # painted live data only (playheads, cache bars); never a fill or an edge in the QSS
+        # pressed, checked and selected fills are the latched grey; selected rows a quiet white (Gamma phase 2)
+        "accent.soft": "rgba(242, 247, 250, 0.10)", "accent.fill": "#3a444c",
         "active": "#38e0ff", "select": "#2a8fc4",
         # states: each has its own colour and shape
         "state.cooking": "#ffb347", "state.stale": "#b0bac6", "state.asleep": "#b0bac6",
@@ -288,12 +292,12 @@ QTreeWidget::item, QListWidget::item {{ min-height: {row - 4}px; }}
 QMenu {{ background: {t["glass.menu"]}; border: 1px solid {t["rim.outer.shade"]}; border-top: 1px solid {t["rim.outer"]};
     border-radius: 0; padding: 4px; }}
 QMenu::item {{ padding: 5px 24px 5px 10px; border-radius: 0; border-left: 2px solid transparent; }}
-QMenu::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]}; border-left: 2px solid {t["accent"]}; }}
+QMenu::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]}; border-left: 2px solid {t["text.value"]}; }}
 QMenu::tearoff {{ height: 5px; margin: 0 8px 3px 8px; border-top: 1px dashed {t["border.glass"]}; }}
 QFrame#palettePopup {{ background: transparent; border: none; }}
 QFrame#palettePopup QLineEdit {{ background: {t["bg.input"]}; }}
 QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]};
-    border-left: 2px solid {t["accent"]}; }}
+    border-left: 2px solid {t["text.value"]}; }}
 QToolTip {{ border: 1px solid {t["rim.outer"]}; background: {t["glass.fallback"]}; color: {t["text.value"]}; }}
 QLabel#stageScene {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
 QLabel#stageSaved, QLabel#stageCook, QLabel#stageSoon {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}
@@ -311,7 +315,9 @@ QFrame#stageDrawer QFrame#areaHeader {{ background: transparent; border: none; b
 QFrame#stageDrawer QGraphicsView {{ background: transparent; border: none; }}
 QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}
 QFrame#stageDrawer QFrame#propTabs {{ background: rgba(4, 7, 11, 0.28); border-right: 1px solid {t["border"]}; }}
-QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["accent"]}; }}
+QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["text.value"]}; }}
+QMainWindow::separator:hover {{ background: {t["rim.outer"]}; }}
+QFrame#viewportFrame {{ border: none; }}  /* the view is frameless: the shot runs edge to edge (Gamma) */
 QFrame#stageDrawer QTreeWidget::item:selected:!first {{ border-left: none; }}
 QFrame#stageDrawer QDoubleSpinBox, QFrame#stageDrawer QSpinBox, QFrame#stageDrawer QLineEdit,
 QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border.strong"]}; }}

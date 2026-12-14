@@ -501,6 +501,19 @@ def a_window(r, w):
             else:
                 w.show_quick_start()
                 w.quick_start.close()
+        elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
+            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection"])
+            if k == "ruler":
+                w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
+            elif k == "ruler_key":
+                QTest.keyClick(w.stage.ruler, r.choice([Qt.Key_Left, Qt.Key_Right]),
+                               r.choice([Qt.NoModifier, Qt.ShiftModifier]))
+            elif k == "view_mode":
+                w.stage.view_buttons[r.choice(list(w.stage.view_buttons))].click()
+            elif k == "frame":
+                w.stage.frame_btn.click()
+            else:
+                w.stage.chip.click()
         else:
             b = w.stage.verb_buttons[r.choice(list(w.stage.verb_buttons))]
             if b.isEnabled():

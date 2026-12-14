@@ -56,6 +56,69 @@ def chamfer_path(rect: QRectF, cut: float | None = None) -> QPainterPath:
     return path
 
 
+def polygon_path(pts: list[QPointF]) -> QPainterPath:
+    """A closed path through pts (clockwise on screen, so (-dy, dx) points inside)."""
+    path = QPainterPath(pts[0])
+    for q in pts[1:]:
+        path.lineTo(q)
+    path.closeSubpath()
+    return path
+
+
+def inset_polygon(pts: list[QPointF], by: float) -> list[QPointF]:
+    """pts moved inward by ``by`` px, edge by edge (each edge slides along its inward normal; neighbours meet
+    where their slid lines cross). Works for the L shapes' 90 and 45 degree corners, convex or not."""
+    n = len(pts)
+    lines = []
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        dx, dy = b.x() - a.x(), b.y() - a.y()
+        ln = max(1e-9, (dx * dx + dy * dy) ** 0.5)
+        nx, ny = -dy / ln * by, dx / ln * by
+        lines.append((QPointF(a.x() + nx, a.y() + ny), QPointF(dx, dy)))
+    out = []
+    for i in range(n):
+        (p1, d1), (p2, d2) = lines[i - 1], lines[i]
+        den = d1.x() * d2.y() - d1.y() * d2.x()
+        if abs(den) < 1e-9:  # parallel neighbours: keep the slid point
+            out.append(p2)
+            continue
+        t = ((p2.x() - p1.x()) * d2.y() - (p2.y() - p1.y()) * d2.x()) / den
+        out.append(QPointF(p1.x() + d1.x() * t, p1.y() + d1.y() * t))
+    return out
+
+
+def l_points(w: float, h: float, corner: str, arm: float, leg: float, cut: float) -> list[QPointF]:
+    """The outline of a glass L in a w x h box, clockwise (bible "Layout": the main L top left, its mirror bottom
+    right). arm: the horizontal bar's thickness; leg: the upright's width. Chamfers stay top left and bottom
+    right only: the main L cuts its outer corner and both ends' bottom-right corners, the mirror cuts its outer
+    corner (bottom right) and both ends' top-left corners; the inner corner takes a cut of the same glass.
+
+    The shape's outer line sits half a pixel in, on whole pixels, like chamfer_path's callers."""
+    c = float(cut)
+    x0, y0, x1, y1 = 0.5, 0.5, w - 0.5, h - 0.5
+    if corner == "tl":
+        ay, lx = y0 + arm, x0 + leg  # arm bottom, leg right edge
+        ci = min(c, (x1 - lx) / 2, (y1 - ay) / 2) if c else 0.0
+        pts = [(x0 + c, y0), (x1, y0), (x1, ay - c), (x1 - c, ay), (lx + ci, ay), (lx, ay + ci), (lx, y1 - c),
+               (lx - c, y1), (x0, y1), (x0, y0 + c)]
+    elif corner == "br":
+        ay, lx = y1 - arm, x1 - leg  # arm top, leg left edge
+        ci = min(c, (lx - x0) / 2, (ay - y0) / 2) if c else 0.0
+        pts = [(lx + c, y0), (x1, y0), (x1, y1 - c), (x1 - c, y1), (x0, y1), (x0, ay + c), (x0 + c, ay),
+               (lx - ci, ay), (lx, ay - ci), (lx, y0 + c)]
+    else:
+        raise ValueError("corner must be 'tl' or 'br'")
+    out: list[QPointF] = []
+    for x, y in pts:  # drop zero-length edges (a zero cut)
+        q = QPointF(x, y)
+        if not out or (abs(out[-1].x() - x) > 1e-6 or abs(out[-1].y() - y) > 1e-6):
+            out.append(q)
+    if len(out) > 1 and abs(out[0].x() - out[-1].x()) < 1e-6 and abs(out[0].y() - out[-1].y()) < 1e-6:
+        out.pop()
+    return out
+
+
 def rim_width(rect: QRectF) -> float:
     """The glass rim's band: full width on panels, thinner on bars and small parts (Rafe's re-judge: check the
     rim's cost at small sizes)."""
@@ -70,15 +133,17 @@ def _edges(path: QPainterPath) -> list[tuple[QPointF, QPointF]]:
     return [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
 
 
-def glass_rim(p: QPainter, rect: QRectF, cut: float, focused: bool = False) -> None:
+def glass_rim(p: QPainter, rect: QRectF, cut: float, focused: bool = False, shape: list[QPointF] | None = None,
+              band: float | None = None) -> None:
     """The glass rim (bible "Material"): from the outside in, a bright outer line, a dark line, a pale band and
     a thin inner line. Straight edges catch light on the top and left; the two chamfers are cut-glass facets,
     bright at the top left and in shade at the bottom right. Never steel, never cyan.
 
-    The outline is chamfer_path(rect, cut); it runs clockwise on screen, so (-dy, dx) points into the glass."""
-    path = chamfer_path(rect, cut)
+    The outline is chamfer_path(rect, cut), or the polygon ``shape`` (an L); it runs clockwise on screen, so
+    (-dy, dx) points into the glass."""
+    path = chamfer_path(rect, cut) if shape is None else polygon_path(shape)
     cut = max(0.0, min(float(cut), rect.width() / 2, rect.height() / 2))
-    band = rim_width(rect)
+    band = rim_width(rect) if band is None else band
     p.save()
     p.setBrush(Qt.NoBrush)
     p.setClipPath(path)
@@ -88,7 +153,7 @@ def glass_rim(p: QPainter, rect: QRectF, cut: float, focused: bool = False) -> N
     p.setClipping(False)
     # the inner line, where the band meets the text bed; white on the focused panel (no glow, no cyan)
     p.setPen(QPen(colour(TOKENS["text.value"] if focused else TOKENS["rim.inner"]), 1.5 if focused else 1.25))
-    p.drawPath(inset_path(rect, cut, band))
+    p.drawPath(inset_path(rect, cut, band) if shape is None else polygon_path(inset_polygon(shape, band)))
     fw = float(TOKENS["facet.width"])
     for a, b in _edges(path):
         dx, dy = b.x() - a.x(), b.y() - a.y()
@@ -289,6 +354,8 @@ def paint_glass(
     behind: tuple[QImage, QRectF] | None = None,
     adapt: bool = True,
     bed: bool = True,
+    shape: list[QPointF] | None = None,
+    band: float | None = None,
 ) -> QPainterPath:
     """Paint one piece of Gamma glass into rect and return its outline (for clipping its contents).
 
@@ -297,7 +364,8 @@ def paint_glass(
     chamfers. No grain, glow or haze (bible "No decoration").
     trim: ignored. Gamma has no cyan corner trim; the layout phase drops the argument.
     behind: (blurred shot, source rect) from Backdrop.region; None paints the plain-tint fallback.
-    bed: False leaves the bed out (a surface whose rows lay their own beds)."""
+    bed: False leaves the bed out (a surface whose rows lay their own beds).
+    shape: a clockwise polygon (l_points) in place of the chamfered rect; band: the rim's width for it."""
     del trim
     if tier not in TINTS:
         raise ValueError(f"tier must be one of {tuple(TINTS)}")
@@ -305,7 +373,8 @@ def paint_glass(
     p.setRenderHint(QPainter.Antialiasing, True)
     c = float(TOKENS["chamfer"] if cut is None else cut)
     r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)  # the outer line sits on whole pixels
-    path = chamfer_path(r, c)
+    path = chamfer_path(r, c) if shape is None else polygon_path(shape)
+    band = rim_width(r) if band is None else band
     p.setClipPath(path)
     if behind is not None and tier != "plate":
         img, src = behind
@@ -323,8 +392,9 @@ def paint_glass(
         p.fillPath(path, colour(TOKENS["glass.fallback"]))
     p.setClipping(False)
     if bed:
-        p.fillPath(inset_path(r, c, rim_width(r) + 1), colour(TOKENS["glass.textbed"]))
-    glass_rim(p, r, c, focused)
+        inner = inset_path(r, c, band + 1) if shape is None else polygon_path(inset_polygon(shape, band + 1))
+        p.fillPath(inner, colour(TOKENS["glass.textbed"]))
+    glass_rim(p, r, c, focused, shape, band)
     p.restore()
     return path
 
@@ -366,3 +436,47 @@ class MenuChamfer(QObject):
             p.end()
             return True
         return False
+
+
+class LatchMarks(QObject):
+    """Stage: a button that the stylesheet paints (the timeline's Auto-cook, the Lens tabs, the start screen)
+    latches and shows focus the same way as a StageButton, so "on" and "here" read one way everywhere (owner,
+    2026-12-14). Checked: the stylesheet gives the latched grey, this adds the amber square in the top-left corner,
+    clear of icon and words. Focused: a 2 px white outline with a 2 px amber ring inside it. StageButton paints its
+    own and is skipped."""
+
+    def __init__(self, parent: QObject | None = None):
+        super().__init__(parent)
+        self.on = True
+        self._painting = False
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QAbstractButton, QCheckBox, QRadioButton
+
+        if (not self.on or e.type() != QEvent.Paint or self._painting or not isinstance(obj, QAbstractButton)
+                or hasattr(obj, "kind")):  # kind: a StageButton
+            return False
+        own_mark = isinstance(obj, (QCheckBox, QRadioButton))  # they draw their own tick or dot
+        latched = obj.isCheckable() and obj.isChecked() and not own_mark
+        focused = obj.hasFocus() and obj.focusPolicy() != Qt.NoFocus
+        if not (latched or focused):
+            return False
+        self._painting = True  # the button paints itself first, then the square goes on top
+        try:
+            obj.event(e)
+        finally:
+            self._painting = False
+        p = QPainter(obj)
+        r = QRectF(obj.rect())
+        if latched:
+            m = float(TOKENS["latch.mark.size"]) - 2
+            p.fillRect(QRectF(4, 4, m, m), colour(TOKENS["latch.mark"]))
+        if focused:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(colour(TOKENS["focus.outline"]), 2))
+            p.drawRect(r.adjusted(1, 1, -1, -1))
+            p.setPen(QPen(colour(TOKENS["focus.ring"]), 2))
+            p.drawRect(r.adjusted(3, 3, -3, -3))
+        p.end()
+        return True
