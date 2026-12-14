@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Hair H8b: the Groom verb in Stage: its workspace, the shelf's Groom tab, Shift smooths, Esc puts the brush down."""
 
-import time
-
 import pytest
 
 pytest.importorskip("PySide6")
@@ -16,6 +14,7 @@ from orrunfx.app.main_window import MainWindow
 from orrunfx.app.names import GROOM
 from orrunfx.app.stage.window import VERBS
 from orrunfx.hair.nodes import BRUSHES
+from orrunfx_testing import wait_until
 
 
 @pytest.fixture(scope="module")
@@ -35,11 +34,7 @@ def stage(app):
 
 
 def wait(app, cond, timeout=120):
-    end = time.monotonic() + timeout
-    while not cond():
-        app.processEvents()
-        assert time.monotonic() < end, "timed out"
-        time.sleep(0.01)
+    wait_until(cond, timeout, pump=app.processEvents)
 
 
 def _groom_scene(app, w):

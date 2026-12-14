@@ -449,7 +449,9 @@ class Scene:
 
     def add_field(self, name: str, bricks, material: int = 0, matrix=None) -> FieldInstance:
         """FR1: a brick store (``field.BrickSet``) as an object, placed by ``matrix`` (3x4 or 4x4 local-to-world,
-        default identity). Field surfaces can't emit light, and subsurface on the field is phase FR6."""
+        default identity). Field surfaces can't emit light, and subsurface on the field is phase FR6. FR2: a store
+        with surface tiles (``field_tiles``) shades with them: colour replaces the material's base colour,
+        roughmetal its roughness and metallic, normal tiles bend the shading normal."""
         if not 0 <= material < len(self.materials):
             raise ValueError(f"material {material} does not exist")
         mat = self.materials[material]
@@ -463,6 +465,10 @@ class Scene:
             raise ValueError(f"field {name}: the matrix is singular")
         if not len(bricks.levels) or not len(bricks.levels[0]):
             raise ValueError(f"field {name} has no level-0 bricks")
+        lv0 = bricks.levels[0]
+        if getattr(lv0, "facing", None) is not None and "roughmetal" in getattr(lv0, "tiles", {}) and mat.bsdf is None:
+            raise ValueError(f"field {name} has roughness/metal tiles (FR2): give it a Principled material "
+                             "(add_material(..., bsdf=Principled())), whose roughness and metallic the tiles replace")
         inst = FieldInstance(str(name), bricks, m, int(material))
         self.fields.append(inst)
         return inst
