@@ -123,5 +123,9 @@ def test_pose_tool_follows_the_walk(app, window):
     # the paw ends a planted stride near its limits, so it gets most of the way (a wrong frame would miss by metres)
     assert np.linalg.norm(w.rig.positions[paw] - target) < 0.5 * np.linalg.norm([0.05, 0.05])
     wait(app, lambda: "dog" in (getattr(w.viewport, "live_characters", None) or {}))
+    # the key's rebuild (auto-cook off) leaves the playhead on the posed frame: it threw it back to frame 0, and the
+    # flesh followed the dog back to the walk's start (issue 308; judges 2026-12-14: an edit never moves it)
+    wait(app, lambda: not w.busy)
+    assert w.slider.value() == end
     pts = w.viewport.characters()["dog"]["mesh"]["points"]
     assert np.linalg.norm(pts[:, :2].mean(0) - np.asarray(root[:2])) < 0.6

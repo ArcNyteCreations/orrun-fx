@@ -410,6 +410,9 @@ def work_word(command: str, args: dict) -> str:
     return word.format(name=args.get("name") or args.get("node") or "it", end=args.get("end", "the end"))
 
 
+_RUNNING_ON: list = []  # worker threads still finishing a command after their window closed
+
+
 class MainWindow(QMainWindow):
     command = Signal(str, dict)  # to the worker thread
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
@@ -2905,6 +2908,11 @@ class MainWindow(QMainWindow):
     def _scene_changed(self, target: int) -> None:
         """The scene was edited: rebuild, then re-cook up to target if auto-cook is on."""
         self._clear_cache()
+        here = self.slider.value()
+        # auto-cook off: the rebuilt frame 0 must not take the playhead away from the frame being worked on (judges
+        # Mira and Theo, 2026-12-14: an edit never moves the playhead; the Pose tool's dog jumped back to frame 0)
+        if not (self.auto_cook and target > 0) and here > 0:
+            self._keep_playhead = here
         self.send("build")
         if self.auto_cook and target > 0:
             self.cook_to(target)
@@ -3987,6 +3995,17 @@ class MainWindow(QMainWindow):
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
             self._count_played_frame()
+        # held through every rebuild an edit (or a burst of them) sends, until a real frame arrives
+        if snap.frame != 0 or self.cooking is not None or self.play_timer.isActive():
+            self._keep_playhead = None
+        elif getattr(self, "_keep_playhead", None) is not None:
+            here = self.slider.value()
+            self.slider.update()  # the playhead stays; the simulation shows its first frame until a cook
+            self.notice(f"Frame {here} is not cooked since the edit: simulated objects show frame 0 until you cook",
+                        6000)
+            self._show(snap)
+            self.frame_label.setText(f"F {here:03d}")
+            return
         self.slider.blockSignals(True)
         self.slider.setValue(snap.frame)
         self.slider.blockSignals(False)
@@ -6429,7 +6448,14 @@ class MainWindow(QMainWindow):
         self.stop_agent_link()
         self.stop()
         self.thread.quit()
-        self.thread.wait(5000)
+        if not self.thread.wait(5000):
+            # A long build or step is still running and cannot be interrupted. Deleting a running QThread aborts
+            # the whole process (seen closing a window mid character build). Let it finish on its own: unparent
+            # it and keep it alive until it does.
+            self.thread.setParent(None)
+            held = (self.thread, self.worker)
+            _RUNNING_ON.append(held)
+            self.thread.finished.connect(lambda h=held: _RUNNING_ON.remove(h) if h in _RUNNING_ON else None)
         self.worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
         if self.autosave_path is not None:
             self.engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
