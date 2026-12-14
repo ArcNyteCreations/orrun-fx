@@ -8,9 +8,10 @@ is measured, not estimated:
 
 * **orm**: occlusion (R), roughness (G), metal (B), glTF's packing, as one BC7 tile; and split as roughness +
   metal in BC5 plus occlusion in BC4 (the same 16 + 8 bytes a block, no colour line shared between channels).
-* **normal**: the tangent-space normal map's x and y in BC5, z rebuilt on read. Scored on the map's values (PSNR)
-  and as the angle between the stored and the real normal. In the brick store the frame is the tile's facing
-  frame; here it is the texture's own tangent frame, so the numbers are what any re-bake into tiles pays.
+* **normal**: the normal map's x and y in BC5, z rebuilt on read. Scored on the map's values (PSNR) and as the
+  angle between the stored and the real normal. In the brick store (``import_parts``) the frame is the facing
+  frame (``facing_normals``: no UVs or mesh tangents needed to read it); in ``measure`` it is the texture's own
+  tangent frame, so those numbers are what any re-bake into tiles pays.
 * **flat tiles**: how many tiles hold one value (max deviation <= 2 of 255) and could be stored as 4 bytes (one
   value and a size byte), the simplest adaptive tile size.
 
@@ -96,12 +97,22 @@ def load_maps(path: str | Path) -> dict[str, list[C.Part]]:
             idx = C._accessor(g, buffers, prim["indices"]).reshape(-1, 3).astype(np.int64) if "indices" in prim \
                 else np.arange(len(p)).reshape(-1, 3)
             p = p @ m[:3, :3].T + m[:3, 3]
+            att = prim["attributes"]
+            vn = vt = None
+            if "NORMAL" in att:  # normals take the inverse transpose; tangents the matrix itself
+                vn = C._accessor(g, buffers, att["NORMAL"]).astype(np.float64) @ np.linalg.inv(m[:3, :3])
+                vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-30)
+                if "TANGENT" in att:
+                    vt = C._accessor(g, buffers, att["TANGENT"]).astype(np.float64).copy()
+                    vt[:, :3] = vt[:, :3] @ m[:3, :3].T
+                    vt[:, :3] /= np.maximum(np.linalg.norm(vt[:, :3], axis=1, keepdims=True), 1e-30)
+                    vt[:, 3] *= np.sign(np.linalg.det(m[:3, :3])) or 1.0
             nm = image(mat.get("normalTexture", {}).get("index"))
             if nm is None:
                 nm = np.full((4, 4, 3), (128, 128, 255), np.uint8)
             name = g["meshes"][node["mesh"]].get("name", "")
             for key, tex in (("colour", colour), ("orm", orm(mat)), ("normal", nm)):
-                out[key].append(C.Part(p, idx, uv, tex, name))
+                out[key].append(C.Part(p, idx, uv, tex, name, vn, vt))
         for c in node.get("children", []):
             walk(c, m)
 
@@ -305,6 +316,9 @@ def measure_store(maps: dict[str, list[C.Part]], folder: str | Path, test: int =
         for j, pt in enumerate(maps[m]):
             sel = te.part == j
             want[sel] = C.bilinear(pt.texture, te.uv[sel])
+            if name == "normal":
+                assert te.tri is not None and te.bary is not None
+                want[sel] = facing_normals(pt, te.tri[sel], te.bary[sel], want[sel], B.facing_of(te.n[sel]))
         t1 = time.perf_counter()
         got = back.sample(name, te.p, n)
         reads[name] = {**_psnr(got[:, :len(cols)], want[:, cols]), "read_us": (time.perf_counter() - t1) / len(te.p) * 1e6}
@@ -394,6 +408,62 @@ def mesh_distance(part: C.Part, spacing: float, seed: int = 0):
     return distance
 
 
+def _vertex_tangents(part: C.Part) -> np.ndarray:
+    """(n, 4) vertex tangents + bitangent sign from the UVs (per-face dP/du summed per vertex), for meshes
+    without glTF tangents."""
+    a, b, c = (part.points[part.tris[:, k]] for k in range(3))
+    ua, ub, uc = (part.uv[part.tris[:, k]] for k in range(3))
+    e1, e2, d1, d2 = b - a, c - a, ub - ua, uc - ua
+    det = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
+    inv = np.where(np.abs(det) > 1e-30, 1 / np.where(det == 0, 1, det), 0)[:, None]
+    tu = (e1 * d2[:, 1:2] - e2 * d1[:, 1:2]) * inv
+    tv = (e2 * d1[:, 0:1] - e1 * d2[:, 0:1]) * inv
+    T, Bv = np.zeros_like(part.points), np.zeros_like(part.points)
+    for k in range(3):
+        np.add.at(T, part.tris[:, k], tu)
+        np.add.at(Bv, part.tris[:, k], tv)
+    n = part.normals if part.normals is not None else np.cross(T, Bv)
+    w = np.where((np.cross(n, T) * Bv).sum(1) < 0, -1.0, 1.0)
+    return np.concatenate([T, w[:, None]], 1)
+
+
+def shading_frames(part: C.Part, tri: np.ndarray, bary: np.ndarray):
+    """Mesh normal, tangent and bitangent (each (m, 3), world) at points given by triangle and barycentrics:
+    vertex normals and tangents interpolated (face normals and UV tangents where the file has none)."""
+    tv = part.tris[tri]
+    a, b, c = (part.points[tv[:, k]] for k in range(3))
+    if part.normals is not None:
+        n = sum(bary[:, k:k + 1] * part.normals[tv[:, k]] for k in range(3))
+    else:
+        n = np.cross(b - a, c - a)
+    n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
+    tg = part.tangents if part.tangents is not None else _vertex_tangents(part)
+    t = sum(bary[:, k:k + 1] * tg[tv[:, k], :3] for k in range(3))
+    t = t - (t * n).sum(1, keepdims=True) * n
+    t = t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-30)
+    w = np.where(tg[tv[:, 0], 3] < 0, -1.0, 1.0)[:, None]
+    return n, t, np.cross(n, t) * w
+
+
+def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.ndarray,
+                   facing: np.ndarray) -> np.ndarray:
+    """Normal-map texels (m, 3) 0..255 in the mesh's tangent frame -> the brick store's facing frame, 0..255.
+    The true normal ``N = normalize(x T + y B + z n)`` (glTF: ``v / 255 * 2 - 1``); with ``n`` the mesh normal and
+    ``(a_u, a_v)`` the facing's in-plane axes, ``T_f = normalize(e_au - (n . e_au) n)``, ``B_f = n x T_f``, stored
+    as ``(N . T_f, N . B_f, N . n)`` mapped by ``(v + 1) * 127.5`` (BC5 keeps the first two; z is rebuilt)."""
+    n, t, b = shading_frames(part, tri, bary)
+    x = np.asarray(values, np.float64) / 255 * 2 - 1
+    N = x[:, :1] * t + x[:, 1:2] * b + x[:, 2:3] * n
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-30)
+    au = np.array([1, 0, 0])[np.asarray(facing) // 2]  # first in-plane axis: y for x facings, else x
+    e = np.eye(3)[au]
+    tf = e - (e * n).sum(1, keepdims=True) * n
+    tf /= np.maximum(np.linalg.norm(tf, axis=1, keepdims=True), 1e-30)
+    bf = np.cross(n, tf)
+    out = np.stack([(N * tf).sum(1), (N * bf).sum(1), (N * n).sum(1)], 1)
+    return ((np.clip(out, -1, 1) + 1) * 127.5).astype(np.float32)
+
+
 def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: int = 2, r: int = 8,
                  log=lambda _s: None):
     """Each mesh of a prop as its own brick store (its own tiles: what kept Flight Helmet 3.4 dB better), placed
@@ -413,7 +483,9 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
                                        ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", "normal", None)):
             src = maps["orm" if pick is not None else name][j]
-            P, D, V = raster([src], step * t / per_texel, origin)
+            P, D, V, T, W = raster([src], step * t / per_texel, origin, where=True)
+            if name == "normal":  # into the facing frame: a renderer has no UVs or mesh tangents
+                V = facing_normals(src, T, W, V, D.astype(np.int64) % DIRS)
             if pick is not None:
                 V = V[:, list(pick)]
             st.bake_tiles(B.TileChannel(name, codec, r, enc, (255.0, 255.0, 255.0) if name == "occlusion" else
