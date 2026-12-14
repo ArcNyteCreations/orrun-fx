@@ -201,6 +201,7 @@ def test_the_through_measure_counts_crossings_not_the_nearest_face():
 
 
 @pytest.mark.slow
+@pytest.mark.gpu_repeat
 @pytest.mark.parametrize("seed", SEEDS)
 def test_a_hood_falls_over_long_hair_and_the_hair_stays_under_it(seed):
     """Gate: a square of cloth dropped over a head of 25 cm hair drapes over it; of the fibre points hanging
@@ -209,11 +210,14 @@ def test_a_hood_falls_over_long_hair_and_the_hair_stays_under_it(seed):
     the cloth knows nothing of the hair and drapes onto the skin between guides (two-way, next)."""
     e = _hood(True)
     _run_hood(e, seed)
-    assert _through(e) < 0.05
+    v = _through(e)
+    print(f"hood one-way seed {seed}: through {v:.4%} (worst must stay under 5%)")
+    assert v < 0.05, f"hood one-way seed {seed}: through {v:.4%}, worst allowed 5%"
     assert e.get_scene_stats()["hair"]["objects"]["mane"]["cloth_pushes"] > 0
 
 
 @pytest.mark.slow
+@pytest.mark.gpu_repeat
 @pytest.mark.parametrize("seed", SEEDS)
 def test_a_hood_rests_on_the_hair_when_the_hair_pushes_back(seed):
     """Gate (H7c-2): the same hood, two way, over 150 guides standing for 600 hairs each (a head's ~90k): the
@@ -221,7 +225,9 @@ def test_a_hood_rests_on_the_hair_when_the_hair_pushes_back(seed):
     points beside it end up through it (0 on the CPU; 0.9-2.1% before the cloth felt the hair's volume)."""
     e = _hood(True, "lagged", 600.0)
     _run_hood(e, seed)
-    assert _through(e) < 0.01
+    v = _through(e)
+    print(f"hood two-way seed {seed}: through {v:.4%} (worst must stay under 1%)")
+    assert v < 0.01, f"hood two-way seed {seed}: through {v:.4%}, worst allowed 1%"
     assert np.abs(e.sim.solvers["cloth"].surface()[1]).max() < 5.0  # the cloth settles; nothing is kicked
 
 
@@ -279,6 +285,7 @@ def test_hair_object_version_1_keeps_the_cloth_off_the_hairs_volume():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_repeat
 @pytest.mark.slow
 def test_repeatable_hood_over_hair_is_bit_identical_on_cuda():
     """#365: repeatable mode reaches the hair kernels (hair-hair grid, cloth pushes and their lagged forces), so
@@ -293,3 +300,68 @@ def test_repeatable_hood_over_hair_is_bit_identical_on_cuda():
         e.step(12)
         runs.append((e.sim.solvers["hair"].points("mane"), e.sim.solvers["cloth"].surface()[0]))
     assert np.array_equal(runs[0][0], runs[1][0]) and np.array_equal(runs[0][1], runs[1][1])
+
+
+def _paint(cloth: tuple, hair: np.ndarray, axes: tuple[int, int, int], size: int = 640) -> np.ndarray:
+    """An orthographic, depth-tested picture: the cloth (points, triangles) as solid shaded grey triangles and
+    the hair (points sampled densely along the fibres) in red, seen from +``axes[2]`` with ``axes[0]`` to the
+    right and ``axes[1]`` up. Red shows only where a fibre is nearer than the cloth: hair outside it."""
+    pts, tri = cloth
+    allp = np.concatenate([pts, hair])
+    lo, hi = allp[:, axes[:2]].min(0), allp[:, axes[:2]].max(0)
+    k = (size - 20) / float((hi - lo).max())
+
+    def screen(p):
+        return np.stack([10 + (p[:, axes[0]] - lo[0]) * k, size - 11 - (p[:, axes[1]] - lo[1]) * k], 1), p[:, axes[2]]
+
+    img = np.full((size, size, 3), 24, np.uint8)
+    depth = np.full((size, size), -np.inf)
+    xy, d = screen(pts)
+    for t in tri:
+        q, z = xy[t], d[t]
+        x0, y0 = np.floor(q.min(0)).astype(int).clip(0, size - 1)
+        x1, y1 = np.ceil(q.max(0)).astype(int).clip(0, size - 1)
+        X, Y = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        m = np.array([[q[1, 0] - q[0, 0], q[2, 0] - q[0, 0]], [q[1, 1] - q[0, 1], q[2, 1] - q[0, 1]]])
+        if abs(np.linalg.det(m)) < 1e-9:
+            continue
+        uv = np.linalg.solve(m, np.stack([X.ravel() - q[0, 0], Y.ravel() - q[0, 1]]))
+        inside = (uv[0] >= 0) & (uv[1] >= 0) & (uv.sum(0) <= 1)
+        if not inside.any():
+            continue
+        zz = z[0] + uv[0] * (z[1] - z[0]) + uv[1] * (z[2] - z[0])
+        px, py = X.ravel()[inside].astype(int), Y.ravel()[inside].astype(int)
+        zz = zz[inside]
+        nrm = np.cross(pts[t[1]] - pts[t[0]], pts[t[2]] - pts[t[0]])
+        shade = int(90 + 140 * abs(nrm[axes[2]]) / max(float(np.linalg.norm(nrm)), 1e-12))
+        near = zz > depth[py, px]
+        depth[py[near], px[near]] = zz[near]
+        img[py[near], px[near]] = (shade, shade, min(255, shade + 10))
+    hx, hd = screen(hair)
+    for dx in (0, 1):  # fibres two pixels wide
+        u = (hx[:, 0] + dx).astype(int).clip(0, size - 1)
+        w = hx[:, 1].astype(int).clip(0, size - 1)
+        near = hd > depth[w, u] + 1e-4
+        img[w[near], u[near]] = (230, 50, 40)
+    return img
+
+
+@pytest.mark.gpu
+@pytest.mark.look_still
+@pytest.mark.slow
+def test_hood_over_hair_stills_for_the_look_judges():
+    """Two stills of the two-way hood after 20 frames for the look judges (crown from above, side): fibres in
+    front of the cloth (red) are hair outside it; the hood should sit on the hair, not float high."""
+    from orrunfx_testing import look_still
+
+    e = _hood(True, "lagged", 600.0)
+    e.step(20)
+    pts, _, tri, _ = e.sim.solvers["cloth"].surface()
+    P = e.sim.solvers["hair"].points("mane")
+    t = np.linspace(0.0, 1.0, 16)[:, None]
+    hair = (P[:, :-1, None] * (1 - t) + P[:, 1:, None] * t).reshape(-1, 3)
+    flip = np.array([1.0, -1.0, 1.0])  # the side view looks along +y: the nearest is the most negative y
+    for name, axes, sgn in (("hood_crown", (0, 1, 2), np.ones(3)), ("hood_side", (0, 2, 1), flip)):
+        img = _paint((pts * sgn, tri), hair * sgn, axes)
+        assert img.shape == (640, 640, 3) and img.dtype == np.uint8
+        look_still(name, img)
