@@ -1,19 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Node editor for the procedural graph (see core/nodegraph.py), styled after
-Blender's node editor (GPL theme values in theme.py).
+"""Node editor for the procedural graph (see core/nodegraph.py).
 
-The editor only draws what ``describe_graph`` returns and reports what the
-user did (wire drawn, wire or node deleted, node moved, node asked for); the
-window turns those into commands, so an agent can do everything the editor can.
+Nodes tell their story (node networks N1, the look in render/node_look.py): a sentence from their own settings,
+what came out (counts), cook time and cache lamp, at three zoom levels (far, mid, near). Near nodes have up to
+three settings to scrub and a preview (P); hold I for a node's info card.
+
+The editor only draws what ``describe_graph`` and ``get_node_status`` return and reports what the user did (wire
+drawn, wire or node deleted, node moved, node asked for, setting scrubbed); the window turns those into
+commands, so an agent can do everything the editor can.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from concurrent.futures import ThreadPoolExecutor
+
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
-    QFont,
-    QFontMetrics,
+    QFontMetricsF,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -24,51 +28,131 @@ from PySide6.QtWidgets import (
     QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsView,
+    QLineEdit,
     QMenu,
 )
 
+from ..render import node_look as L
 from .theme import TOKENS
 
-NODE_W = 170.0
-HEADER_H = 24.0
-ROW_H = 20.0
-SOCKET_R = 5.0
-# socket colours by data type, following Blender's data-type colours
-SOCKET_COLOUR = {k: TOKENS[f"socket.{k}"] for k in ("objects", "solver", "coupling", "geometry", "field")}
+NODE_W = L.W["mid"]  # the default (mid) width; far nodes are narrower, near ones the same
+SOCKET_R = L.SOCKET / 2
+# socket and wire colours by data type
+SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
+                 for k in ("objects", "solver", "coupling", "geometry", "field")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)"}
 
-
-FLAG_W = 14.0  # width of the flag strips on the node's left (bypass) and right (display, template) edges: wide
-# enough for a letter and a full-height target (judges r12: 9 px strips told the flags apart by colour only)
+FLAG_W = L.FLAG_W  # the B T D slabs in the header; the click target is the slab plus its gap, header high
 FLAG_LETTER = {"bypass": "B", "template": "T", "display": "D"}
-FLAG_TIPS = {"bypass": "Bypass  (Q): pass the input straight through, as if this node were not there",
-             "display": "Display  (R): show this node in the viewport",
-             "template": "Template  (W): also show this node as a faint wireframe"}
+# zoom levels (node networks N1): far below 80 %, near from 130 %; a little hysteresis so a zoom does not flicker
+LOD_FAR, LOD_NEAR, LOD_SLACK = 0.8, 1.3, 0.05
+HEAVY_MS = 50.0  # a node whose last cook took longer shows no preview until P turns it on
+SPREAD = L.SPREAD  # graph units -> editor units (render/node_look.py)
+
+
+def to_view(pos) -> QPointF:
+    return QPointF(float(pos[0]) * SPREAD[0], float(pos[1]) * SPREAD[1])
+
+
+def to_graph(pt: QPointF) -> list[float]:
+    return [round(pt.x() / SPREAD[0], 2), round(pt.y() / SPREAD[1], 2)]
+
+
+SHOWN = ("geometry", "objects")  # outputs a preview can draw (fields wait on the unified field, U1)
+
+
+def scrub_value(v: float, spec: dict) -> float | int:
+    """A scrubbed or typed value kept inside the setting's limits (whole numbers stay whole)."""
+    lo, hi = spec.get("min"), spec.get("max")
+    if lo is not None:
+        v = max(v, float(lo))
+    if hi is not None:
+        v = min(v, float(hi))
+    if spec.get("integer"):
+        return int(round(v))  # an integer setting refuses 5.0
+    return round(v, max(int(spec.get("decimals", 3)), 0) + 2)
+
+
+def _tokens() -> dict:
+    return {**L.NODE_TOKENS, **{k: v for k, v in TOKENS.items() if k in L.NODE_TOKENS}}
 
 
 class NodeItem(QGraphicsItem):
-    def __init__(self, node: dict):
+    """One node: drawn by render/node_look.py at the view's zoom level (far, mid or near)."""
+
+    FLAG_TIPS = {
+        "display": "Display flag (R): the viewport and the spreadsheet show this node's result",
+        "template": "Template flag (W): also show this node faintly, as a guide",
+        "bypass": "Bypass flag (Q): pass the input through unchanged, as if this node were not there",
+    }
+
+    def __init__(self, node: dict, ntype: dict | None = None, lod: str = "mid"):
         super().__init__()
         self.node = node
-        self.status: dict = {}  # from get_node_status: error, upstream_error, time_dependent, cooked, cached
+        self.ntype = ntype or {}
+        self.lod = lod
+        self.status: dict = {}  # from get_node_status: error, counts, cook_ms, kept, summary...
         self.edges: list[EdgeItem] = []
-        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable
-                      | QGraphicsItem.ItemSendsGeometryChanges)
-        self.setPos(*node["pos"])
-        rows = max(len(node["inputs"]), len(node["outputs"]), 1)
-        self.h = HEADER_H + rows * ROW_H + 8
+        self.look = L.State()
+        self.preview = False  # near level: the result's thumbnail (P)
+        self.room = float("inf")  # near level: how much it may grow below (the view keeps neighbours clear)
+        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
+        # drawn once per zoom step and reused while panning: 200 nodes pan as bitmaps
+        self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
+        self.setPos(to_view(node["pos"]))
         self._base_tip = node.get("help") or node["title"]
         self.setToolTip(self._base_tip)
         self.setAcceptHoverEvents(True)
         self._hover = False
-        self.flash = False  # briefly ringed after a viewport handle changed this node
-        self.wire_kind: str | None = None  # while a wire is drawn: its type (inputs that take it glow)
+        self.lay = L.layout(node, self.status, lod, _tokens(), self.ntype)
 
+    # -- state -----------------------------------------------------------------------------------------
     @property
     def flags(self) -> dict:
         return self.node.get("flags", {})
+
+    @property
+    def h(self) -> float:
+        return self.lay.h
+
+    @property
+    def w(self) -> float:
+        return self.lay.w
+
+    @property
+    def flash(self) -> bool:
+        return self.look.flash
+
+    @flash.setter
+    def flash(self, on: bool) -> None:
+        self.look.flash = on
+        self.update()
+
+    @property
+    def wire_kind(self) -> str | None:
+        return self.look.wire_kind
+
+    @wire_kind.setter
+    def wire_kind(self, kind: str | None) -> None:
+        self.look.wire_kind = kind
+
+    def relayout(self) -> None:
+        """Lay the node out again (zoom level, sentence, preview changed); wires follow its sockets."""
+        lay = L.layout(self.node, self.status, self.lod, _tokens(), self.ntype, preview=self.preview, room=self.room)
+        if (lay.w, lay.h) != (self.lay.w, self.lay.h):
+            self.prepareGeometryChange()
+        self.lay = lay
+        for e in self.edges:
+            e.update_path()
+        self.update()
+
+    def set_lod(self, lod: str) -> None:
+        if lod != self.lod:
+            self.lod = lod
+            self.relayout()
 
     def set_status(self, status: dict) -> None:
         self.status = status or {}
@@ -84,58 +168,57 @@ class NodeItem(QGraphicsItem):
             tip += "\n\nChanges over time (keyframes or expressions)"
         self._base_tip = tip
         self.setToolTip(tip)
-        self.update()
+        self.relayout()
 
+    def title_layout(self) -> tuple[QRectF, str]:
+        """Where the name goes and its text: long names end in "…" before the badges, type and flags (judges
+        r12: titles ran over them); the tooltip keeps the whole name."""
+        hd = L.header(self.node, self.status, self.lay, _tokens())
+        return hd.title, hd.title_text
+
+    @property
+    def outdated(self) -> bool:
+        return self.node.get("version", 1) < self.node.get("latest_version", 1)
+
+    @property
+    def heavy(self) -> bool:
+        """Slow or simulated: no preview unless asked for (P)."""
+        return (self.node.get("kind") in ("solver", "output") or bool(self.status.get("time_dependent"))
+                or (self.status.get("cook_ms") or 0.0) > HEAVY_MS)
+
+    # -- hit tests ---------------------------------------------------------------------------------------
     def flag_at(self, local: QPointF) -> str | None:
-        """Which flag strip a point (item coordinates) is on."""
-        if not 0 <= local.y() <= self.h:
+        """Which flag slab a point (item coordinates) is on: the slab and its gap, the header's full height."""
+        if "flags" not in self.node or not 0 <= local.y() <= self.lay.head.bottom():
             return None
-        if 0 <= local.x() <= FLAG_W:
-            return "bypass"
-        if NODE_W - FLAG_W <= local.x() <= NODE_W:
-            return "display"
-        if NODE_W - 2 * FLAG_W <= local.x() < NODE_W - FLAG_W:
-            return "template"
+        for f, r in self.lay.flags.items():
+            if r.left() - L.FLAG_GAP / 2 <= local.x() <= r.right() + L.FLAG_GAP / 2 + (6 if f == "display" else 0):
+                return f
         return None
 
-    def hoverEnterEvent(self, e):
-        self._hover = True
-        self.update()
-
-    def hoverLeaveEvent(self, e):
-        self._hover = False
-        self.update()
-
-    FLAG_TIPS = {
-        "display": "Display flag (R): the viewport and the spreadsheet show this node's result",
-        "template": "Template flag (W): also show this node faintly, as a guide",
-        "bypass": "Bypass flag (Q): pass the input through unchanged, as if this node were not there",
-    }
-
-    def hoverMoveEvent(self, e):
-        f = self.flag_at(e.pos())
-        self.setCursor(Qt.PointingHandCursor if f else Qt.ArrowCursor)
-        if "flags" in self.node:
-            on = f and self.flags.get(f)
-            self.setToolTip(f"{self.FLAG_TIPS[f]}. {'On' if on else 'Off'}: click to turn it {'off' if on else 'on'}"
-                            if f else self._base_tip)
+    def param_at(self, local: QPointF) -> str | None:
+        """The key setting whose scrub field is under a point (near level), or None."""
+        for name, _label, _row, fr in self.lay.params:
+            if fr.adjusted(-2, -3, 2, 3).contains(local):
+                return name
+        return None
 
     def socket_type(self, name: str) -> str:
         return self.node.get("socket_types", {}).get(name, "objects")
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-SOCKET_R - 2, -6, NODE_W + 2 * SOCKET_R + 4, self.h + 12)  # room for the flash ring
+        return QRectF(-L.SOCKET - 6, -10, self.lay.w + 2 * L.SOCKET + 12, self.lay.h + 26)  # sockets, rings, shadow
+
+    def shape(self) -> QPainterPath:
+        return L.card_path(self.lay, 2.0)
 
     def socket_pos(self, name: str, is_input: bool) -> QPointF:
-        names = self.node["inputs"] if is_input else self.node["outputs"]
-        i = names.index(name)
-        return self.pos() + QPointF(0.0 if is_input else NODE_W, HEADER_H + (i + 0.5) * ROW_H + 4)
+        return self.pos() + (self.lay.inputs if is_input else self.lay.outputs)[name]
 
     def socket_at(self, scene_pt: QPointF) -> tuple[str, bool] | None:
-        for is_input, names in ((True, self.node["inputs"]), (False, self.node["outputs"])):
-            for n in names:
-                p = self.socket_pos(n, is_input)
-                if (p - scene_pt).manhattanLength() <= SOCKET_R * 2.2:
+        for is_input, socks in ((True, self.lay.inputs), (False, self.lay.outputs)):
+            for n, c in socks.items():
+                if (self.pos() + c - scene_pt).manhattanLength() <= SOCKET_R * 2.4:
                     return n, is_input
         return None
 
@@ -147,17 +230,15 @@ class NodeItem(QGraphicsItem):
         if hit and (inputs or not hit[1]):
             return hit
         local = scene_pt - self.pos()
-        f = QFont()
-        f.setPixelSize(TOKENS["size.xs"])
-        fm = QFontMetrics(f)
-        for is_input, names in ((True, self.node["inputs"]), (False, self.node["outputs"])):
+        fm = QFontMetricsF(L.font(_tokens(), L.SIZES["io"]))
+        w, row = self.lay.w, self.lay.row
+        for is_input, socks in ((True, self.lay.inputs), (False, self.lay.outputs)):
             if is_input and not inputs:
                 continue
-            for i, n in enumerate(names):
-                y = HEADER_H + i * ROW_H + 4
-                w = fm.horizontalAdvance(n.capitalize()) + 16  # the words, from the dot side
-                on_words = local.x() <= w if is_input else local.x() >= NODE_W - w
-                if y <= local.y() < y + ROW_H and on_words and -SOCKET_R * 2 <= local.x() <= NODE_W + SOCKET_R * 2:
+            for n, c in socks.items():
+                words = fm.horizontalAdvance(n) + L.PAD + 6  # the words, from the dot side
+                on_words = local.x() <= words if is_input else local.x() >= w - words
+                if abs(local.y() - c.y()) < row / 2 and on_words and -SOCKET_R * 2 <= local.x() <= w + SOCKET_R * 2:
                     return n, is_input
         return None
 
@@ -168,165 +249,56 @@ class NodeItem(QGraphicsItem):
         hit = self.port_row_at(scene_pt)
         if hit and hit[1]:
             return hit[0], self.socket_type(hit[0]) == kind
-        if not QRectF(0, 0, NODE_W, self.h).contains(scene_pt - self.pos()):
+        if not QRectF(0, 0, self.lay.w, self.lay.h).contains(scene_pt - self.pos()):
             return None, False
         fits = [n for n in self.node["inputs"] if self.socket_type(n) == kind]
         taken = {e.edge["in"] for e in self.edges if e.b is self}
         free = [n for n in fits if n not in taken]
         return ((free or fits)[0], True) if fits else (None, False)
 
+    # -- events ----------------------------------------------------------------------------------------
+    def hoverEnterEvent(self, e):
+        self._hover = True
+        self.look.hover = True
+
+    def hoverLeaveEvent(self, e):
+        self._hover = False
+        self.look.hover = False
+
+    def hoverMoveEvent(self, e):
+        f = self.flag_at(e.pos())
+        prm = self.param_at(e.pos())
+        self.setCursor(Qt.CursorShape.PointingHandCursor if f else Qt.CursorShape.SizeHorCursor if prm else Qt.CursorShape.ArrowCursor)
+        if f and "flags" in self.node:
+            on = self.flags.get(f)
+            self.setToolTip(f"{self.FLAG_TIPS[f]}. {'On' if on else 'Off'}: click to turn it {'off' if on else 'on'}")
+        elif prm:
+            spec = self.lay.specs.get(prm, {})
+            unit = f" ({spec['unit']})" if spec.get("unit") else ""
+            self.setToolTip(f"{spec.get('label', prm)}{unit}: drag to scrub (Shift fine), click to type")
+        else:
+            self.setToolTip(self._base_tip)
+
     def paint(self, p: QPainter, *_):
-        t = TOKENS
-        p.setRenderHint(QPainter.Antialiasing)
-        body = QRectF(0, 0, NODE_W, self.h)
-        path = QPainterPath()
-        path.addRoundedRect(body, 5, 5)
-        p.fillPath(path, QColor(t["node.body"]))
-        head = QPainterPath()
-        head.addRoundedRect(QRectF(0, 0, NODE_W, HEADER_H), 5, 5)
-        head.addRect(QRectF(0, HEADER_H / 2, NODE_W, HEADER_H / 2))
-        p.fillPath(head.simplified(), QColor(t[f"node.{self.node['class']}"]))
-        outline = QColor(t["select"]) if self.isSelected() else QColor(255, 255, 255, 38)
-        p.setPen(QPen(outline, 2 if self.isSelected() else 1))
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(path)
-        if self.flash:  # a viewport handle just changed this node: ring it so the user sees which one
-            ring = QPainterPath()
-            ring.addRoundedRect(body.adjusted(-4, -4, 4, 4), 8, 8)
-            p.setPen(QPen(QColor(t["active"]), 3))
-            p.drawPath(ring)
-        f = QFont(p.font())
-        f.setPixelSize(t["size.sm"])
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor(t["text"]))
-        r, title = self.title_layout(p.fontMetrics())
-        p.drawText(r, Qt.AlignVCenter | Qt.AlignLeft, title)
-        f.setBold(False)
-        f.setPixelSize(t["size.xs"])
-        p.setFont(f)
-        for is_input, names in ((True, self.node["inputs"]), (False, self.node["outputs"])):
-            for i, n in enumerate(names):
-                y = HEADER_H + (i + 0.5) * ROW_H + 4
-                x = 0.0 if is_input else NODE_W
-                p.setPen(QPen(QColor(0, 0, 0, 160), 1))
-                colour = QColor(SOCKET_COLOUR.get(self.socket_type(n), TOKENS["socket.other"]))
-                if is_input and self.wire_kind is not None:  # a wire is being drawn: show where it can go
-                    if self.socket_type(n) == self.wire_kind:
-                        rim = p.pen()
-                        p.setPen(QPen(QColor(t["text.hi"]), 2))
-                        p.drawEllipse(QPointF(x, y), SOCKET_R + 3, SOCKET_R + 3)
-                        p.setPen(rim)
-                    else:
-                        colour.setAlphaF(0.3)
-                p.setBrush(colour)
-                p.drawEllipse(QPointF(x, y), SOCKET_R, SOCKET_R)
-                p.setPen(QColor(t["text.dim"]))
-                r = QRectF(12, y - ROW_H / 2, NODE_W - 24, ROW_H)
-                p.drawText(r, Qt.AlignVCenter | (Qt.AlignLeft if is_input else Qt.AlignRight), n.capitalize())
-        if "flags" in self.node:
-            self._paint_flags(p)
-        self._paint_badges(p)
-
-    def _paint_flags(self, p: QPainter) -> None:
-        """Flag strips on the node's edges (Houdini's flag buttons): bypass on the left in the warning colour,
-        display and template on the right in the accent colour. Off flags show faintly on hover."""
-        t = TOKENS
-        f = self.flags
-        strips = (("bypass", QRectF(0, 0, FLAG_W, self.h), t["state.warning"]),
-                  ("template", QRectF(NODE_W - 2 * FLAG_W, 0, FLAG_W, self.h), t["flag.template"]),
-                  ("display", QRectF(NODE_W - FLAG_W, 0, FLAG_W, self.h), t["flag.display"]))
-        for name, r, colour in strips:
-            on = bool(f.get(name))
-            if not on and not self._hover:
-                continue
-            c = QColor(colour)
-            if not on:
-                c.setAlphaF(0.22)
-            path = QPainterPath()
-            path.addRoundedRect(r, 4, 4)
-            if name == "bypass":
-                path.addRect(QRectF(r.center().x(), 0, FLAG_W / 2, self.h))
-            else:
-                path.addRect(QRectF(r.left(), 0, FLAG_W / 2, self.h))
-            body = QPainterPath()
-            body.addRoundedRect(QRectF(0, 0, NODE_W, self.h), 5, 5)
-            p.fillPath(path.simplified().intersected(body), c)
-            # a letter names each flag, so colour is never the only cue (judges r12, WCAG 1.4.1)
-            fl = QFont(p.font())
-            fl.setPixelSize(TOKENS["size.xs"])
-            fl.setBold(True)
-            p.setFont(fl)
-            txt = QColor(t["bg.input"]) if on else QColor(t["text"])
-            p.setPen(txt)
-            p.drawText(QRectF(r.left(), 0, r.width(), HEADER_H), Qt.AlignCenter, FLAG_LETTER[name])
-        if f.get("bypass"):  # a bypassed node fades, like Houdini's yellow, dimmed nodes
-            dim = QPainterPath()
-            dim.addRoundedRect(QRectF(FLAG_W, 0, NODE_W - FLAG_W, self.h), 5, 5)
-            p.fillPath(dim, QColor(20, 20, 20, 110))
-
-    def title_layout(self, fm) -> tuple[QRectF, str]:
-        """Where the title goes and its text: long titles end in "…" inside the header band, before the flags
-        and badges (judges r12: titles ran over them); the tooltip keeps the whole title."""
-        left = 6 + (FLAG_W if "flags" in self.node else 4)
-        w = NODE_W - left - (2 * FLAG_W if "flags" in self.node else 0) - 4 - self._badges_w()
-        return QRectF(left, 0, w, HEADER_H), fm.elidedText(self.node["title"], Qt.ElideRight, int(w))
-
-    def _badges_w(self) -> float:
-        """Header width the status badges take (the title stops before them)."""
-        st = self.status
-        n = bool(st.get("error") or st.get("upstream_error")) + bool(st.get("time_dependent")) + self.outdated
-        return 17.0 * n + (6.0 if n else 0.0)
-
-    def _paint_badges(self, p: QPainter) -> None:
-        """Status badges in the header: error, waiting on a broken input, changes over time."""
-        st = self.status
-        x = NODE_W - (2 * FLAG_W if "flags" in self.node else 0) - 14
-        y = HEADER_H / 2
-        p.setRenderHint(QPainter.Antialiasing)
-        if st.get("error") or st.get("upstream_error"):
-            c = QColor(TOKENS["state.error"])
-            if not st.get("error"):
-                c.setAlphaF(0.55)
-            p.setPen(Qt.NoPen)
-            p.setBrush(c)
-            p.drawEllipse(QPointF(x, y), 7, 7)
-            p.setPen(QPen(QColor("#1d1d1d"), 2))
-            p.drawLine(QPointF(x, y - 3.5), QPointF(x, y + 1))
-            p.drawPoint(QPointF(x, y + 3.5))
-            x -= 17
-            if st.get("error"):  # a red outline round the whole node, too
-                p.setPen(QPen(QColor(TOKENS["state.error"]), 2))
-                p.setBrush(Qt.NoBrush)
-                p.drawRoundedRect(QRectF(0, 0, NODE_W, self.h), 5, 5)
-        if st.get("time_dependent"):
-            c = QColor(TOKENS["state.cooking"])
-            p.setPen(QPen(c, 1.6))
-            p.setBrush(Qt.NoBrush)
-            p.drawEllipse(QPointF(x, y), 6, 6)
-            p.drawLine(QPointF(x, y), QPointF(x, y - 3.8))
-            p.drawLine(QPointF(x, y), QPointF(x + 2.8, y + 1.2))
-            x -= 17
-        if self.outdated:  # an older node version: "v1" in amber until the artist upgrades it
-            p.setPen(QColor(TOKENS["state.warning"]))
-            f = p.font()
-            f.setPointSizeF(max(6.0, f.pointSizeF() * 0.8))
-            f.setBold(True)
-            p.setFont(f)
-            p.drawText(QRectF(x - 14, 0, 24, HEADER_H), Qt.AlignCenter, f"v{self.node.get('version', 1)}")
-
-    @property
-    def outdated(self) -> bool:
-        return self.node.get("version", 1) < self.node.get("latest_version", 1)
+        self.look.selected = self.isSelected()
+        L.paint_node(p, self.node, self.status, self.lay, _tokens(), self.look)
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionHasChanged:
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             for e in self.edges:
                 e.update_path()
+        elif change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
+            self.update()
         return super().itemChange(change, value)
 
 
 class EdgeItem(QGraphicsPathItem):
+    """A wire: its colour is the data type, its thickness the element count (log), a pill names the count on
+    long wires and on hover, it fades when nothing flows, coupling is dashed, and a dot runs along it only while
+    the node it feeds cooks."""
+
+    LONG = 360.0  # wires longer than this carry their count pill
+
     def __init__(self, edge: dict, a: NodeItem, b: NodeItem):
         super().__init__()
         self.edge, self.a, self.b = edge, a, b
@@ -335,30 +307,59 @@ class EdgeItem(QGraphicsPathItem):
         self.setZValue(-1)
         self.fixed = edge.get("fixed", False)
         self.type = a.socket_type(edge["out"])
-        self.setFlag(QGraphicsItem.ItemIsSelectable, not self.fixed)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, not self.fixed)
+        self.setAcceptHoverEvents(True)
+        self.hover = False
+        self.dot: float | None = None  # 0..1 along the wire while the target cooks
         mode = f" ({edge['mode']} coupling)" if edge.get("mode") else ""
         self.setToolTip(f"{edge['from']} → {edge['to']}{mode}. Select and press X to remove")
         self.update_path()
 
-    def shape(self):  # a wider target than the 2 px line
+    def shape(self):  # a wider target than the line
         from PySide6.QtGui import QPainterPathStroker
 
         stroker = QPainterPathStroker()
         stroker.setWidth(10)
         return stroker.createStroke(self.path())
 
+    def boundingRect(self) -> QRectF:
+        return self.path().boundingRect().adjusted(-70, -14, 70, 14)  # thick pens and the count pill
+
     def update_path(self):
+        self.prepareGeometryChange()
         self.setPath(wire(self.a.socket_pos(self.edge["out"], False), self.b.socket_pos(self.edge["in"], True)))
 
+    def carried(self) -> tuple[int, str] | None:
+        """(count, unit) flowing along this wire, from the source node's footer counts."""
+        if self.a.status.get("error") or self.a.status.get("upstream_error"):
+            return None
+        return L.wire_count(self.a.status, self.edge["out"])
+
+    @property
+    def faint(self) -> bool:
+        got = self.carried()
+        return bool(self.a.flags.get("bypass")) or (got is not None and got[0] == 0)
+
+    def hoverEnterEvent(self, e):
+        self.hover = True
+        self.update()
+
+    def hoverLeaveEvent(self, e):
+        self.hover = False
+        self.update()
+
     def paint(self, p, option, widget=None):
-        colour = QColor(SOCKET_COLOUR.get(self.type, TOKENS["socket.other"]))
-        if self.isSelected():
-            colour = QColor(TOKENS["text.hi"])
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor(0, 0, 0, 140), 4))
-        p.drawPath(self.path())
-        p.setPen(QPen(colour, 2))
-        p.drawPath(self.path())
+        got = self.carried()
+        t = _tokens()
+        L.paint_wire(p, self.path(), self.type, t, count=got[0] if got else None, faint=self.faint,
+                     selected=self.isSelected())
+        if self.dot is not None:
+            at = self.path().pointAtPercent(self.dot)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(L.NODE_TOKENS["nodecard.value"]))
+            p.drawEllipse(at, 4.0, 4.0)
+        if got and got[0] and (self.hover or (self.path().length() > self.LONG and self.a.lod != "far")):
+            L.paint_pill(p, self.path().pointAtPercent(0.5), got[0], got[1], t)
 
 
 GRID = 24  # node editor dot grid, scene units
@@ -367,24 +368,38 @@ WIRE_STYLE = "curved"  # Preferences > Editing > Node Editor > Wire Style
 
 
 def wire(a: QPointF, b: QPointF) -> QPainterPath:
-    path = QPainterPath(a)
-    if WIRE_STYLE == "straight":
-        path.lineTo(b)
-        return path
-    if WIRE_STYLE == "angled":
-        if b.x() > a.x() + 24:  # forward: across, down, across
-            mx = (a.x() + b.x()) * 0.5
-            pts = [(mx, a.y()), (mx, b.y())]
-        else:  # backward: out, round the middle, and back in
-            my = (a.y() + b.y()) * 0.5
-            pts = [(a.x() + 12, a.y()), (a.x() + 12, my), (b.x() - 12, my), (b.x() - 12, b.y())]
-        for x, y in pts:
-            path.lineTo(x, y)
-        path.lineTo(b)
-        return path
-    dx = max(40.0, abs(b.x() - a.x()) * 0.5)
-    path.cubicTo(a + QPointF(dx, 0), b - QPointF(dx, 0), b)
-    return path
+    return L.wire_path(a, b, WIRE_STYLE)
+
+
+class _PreviewSignal(QObject):
+    done = Signal(object, object)  # (node, content key), QImage or None
+
+
+_POOL: ThreadPoolExecutor | None = None
+
+
+def _pool() -> ThreadPoolExecutor:
+    """One plain Python thread draws every preview, one at a time. Not a QThreadPool: deleting a view would wait
+    there for a running preview while holding the interpreter, and the preview needs it to finish."""
+    global _POOL
+    if _POOL is None:
+        _POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="node-preview")
+    return _POOL
+
+
+def _draw_preview(provider, key: tuple, scale: float, out: _PreviewSignal) -> None:
+    """Draw one node's preview off the UI thread; the geometry comes from the view's preview_provider."""
+    img = None
+    try:
+        geo = provider(key[0]) if provider is not None else None
+        if geo is not None:
+            img = L.preview_image(geo, int(L.W["near"] - 2 * L.PAD), int(L.PREVIEW_H), scale)
+    except Exception:  # noqa: BLE001 - a preview never breaks the editor; the node says "no preview"
+        img = None
+    try:
+        out.done.emit(key, img)
+    except RuntimeError:  # the view closed while this was drawing
+        pass
 
 
 class NodeView(QGraphicsView):
@@ -396,20 +411,21 @@ class NodeView(QGraphicsView):
     flagToggled = Signal(str, str)  # node id, flag: display, bypass or template
     assetRequested = Signal(list)  # node ids to package as an asset
     unpackRequested = Signal(str)  # asset node id to unpack into its inner nodes
+    paramChanged = Signal(str, str, object)  # node id, parameter, value: a scrub field on a near node
     message = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setScene(QGraphicsScene(self))
-        self.setRenderHint(QPainter.Antialiasing)
-        self.setDragMode(QGraphicsView.RubberBandDrag)
-        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setFrameShape(QGraphicsView.NoFrame)
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFrameShape(QGraphicsView.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # the edge cues (drawForeground) sit in screen space, so a scroll repaints the whole view
-        self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.items_by_id: dict[str, NodeItem] = {}
         self.edges: list[EdgeItem] = []
         self._pan = None
@@ -422,6 +438,25 @@ class NodeView(QGraphicsView):
         self.user_view = False  # until the user zooms or pans, the view keeps everything framed
         self.status: dict[str, dict] = {}  # node id -> status (error, time_dependent, ...)
         self._flash: set[str] = set()  # nodes ringed for a moment (flash_node)
+        # node networks N1
+        self.lod = "mid"  # far, mid or near: follows the zoom
+        self.lod_lock: str | None = None  # hold every node at one level whatever the zoom (set_lod_lock)
+        self.drawer = False  # in a drawer: framed (Home, opening) it shows the far level; a zoom by hand decides
+        self.info_provider = None  # node id -> engine.node_info(...) dict, for the info card (hold I)
+        self.preview_provider = None  # node id -> Geometry | None; called on a worker thread
+        self._info: tuple[str, dict] | None = None  # (node, info) while I is held
+        self._preview_on: dict[str, bool] = {}  # P per node; unset = on unless the node is heavy
+        self._previews: dict[tuple, object] = {}  # (node, content key) -> QImage
+        self._preview_jobs: set[tuple] = set()
+        self._preview_done = _PreviewSignal(self)
+        self._preview_done.done.connect(self._on_preview)
+        self._scrub: dict | None = None  # a scrub field being dragged
+        self._typing: QLineEdit | None = None
+        self._cooking: set[str] = set()
+        self._dot_t = 0.0
+        self._dot_timer = QTimer(self)
+        self._dot_timer.setInterval(33)
+        self._dot_timer.timeout.connect(self._step_dots)
         self.scene().selectionChanged.connect(self._on_selection)
 
     # -- model --------------------------------------------------------------------------------
@@ -433,8 +468,11 @@ class NodeView(QGraphicsView):
         self.scene().clear()
         self.items_by_id, self.edges = {}, []
         for n in graph["nodes"]:
-            item = NodeItem(n)
-            item.set_status(self.status.get(n["id"], {}))
+            item = NodeItem(n, self.node_types.get(n["type"]), self.lod)
+            item.look.cooking = n["id"] in self._cooking
+            item.status = self.status.get(n["id"], {})
+            item.preview = self._wants_preview(item)
+            item.set_status(item.status)
             self.scene().addItem(item)
             item.setSelected(n["id"] in selected)
             item.flash = n["id"] in self._flash
@@ -462,6 +500,9 @@ class NodeView(QGraphicsView):
                 self.ensureVisible(items, 40, 40)
             else:
                 self.frame_all()
+        if self.lod == "near":
+            self._fit_near()
+        self._request_previews()
 
     def scrollContentsBy(self, dx, dy):
         super().scrollContentsBy(dx, dy)
@@ -479,16 +520,169 @@ class NodeView(QGraphicsView):
             self.frame_all()
 
     def set_status(self, status: dict[str, dict]) -> None:
-        """Badges for every node, from get_node_status()["nodes"]."""
+        """What every node says (sentence, counts, cook time, lamp, problems), from get_node_status()["nodes"]."""
         self.status = dict(status)
         for k, item in self.items_by_id.items():
             item.set_status(self.status.get(k, {}))
+            if item.preview != self._wants_preview(item):
+                item.preview = self._wants_preview(item)
+                item.relayout()
+        for e in self.edges:
+            e.update()
+        self._request_previews()
+
+    # -- zoom levels (node networks N1) ---------------------------------------------------------------
+    def lod_for(self, scale: float) -> str:
+        """The zoom level for a view scale, with a little hysteresis around the current one."""
+        if self.lod_lock:
+            return self.lod_lock
+        if self.drawer and not self.user_view:
+            return "far"
+        far = LOD_FAR + (LOD_SLACK if self.lod == "far" else 0.0)
+        near = LOD_NEAR - (LOD_SLACK if self.lod == "near" else 0.0)
+        return "far" if scale < far else "near" if scale >= near else "mid"
+
+    def set_lod_lock(self, lod: str | None) -> None:
+        """Hold every node at one zoom level (a drawer: "far"), or None to follow the zoom again."""
+        self.lod_lock = lod if lod in L.LODS else None
+        self._update_lod()
+
+    def _update_lod(self) -> None:
+        lod = self.lod_for(self.transform().m11())
+        if lod == self.lod:
+            return
+        self.lod = lod
+        for item in self.items_by_id.values():
+            item.preview = self._wants_preview(item)
+            item.lod = lod
+        self._fit_near()
+        self._request_previews()
+
+    def _fit_near(self) -> None:
+        """Near level: each node grows (settings, preview) only into the free space below it, so it never covers
+        a neighbour; a selected node shows everything and sits on top. Other levels lay out as they are."""
+        items = list(self.items_by_id.values())
+        if self.lod != "near":
+            for it in items:
+                it.room = float("inf")
+                it.setZValue(0)
+                it.relayout()
+            return
+        base = {it: L.layout(it.node, it.status, "near", _tokens(), it.ntype, room=0.0).h for it in items}
+        for it in items:
+            if it.isSelected():
+                it.room = float("inf")
+                it.setZValue(1)
+            else:
+                x0, x1, top = it.pos().x() - 12, it.pos().x() + it.lay.w + 12, it.pos().y() + base[it]
+                below = [o.pos().y() for o in items if o is not it and o.pos().y() >= it.pos().y() + 1
+                         and o.pos().x() < x1 and o.pos().x() + o.lay.w > x0]
+                it.room = max(0.0, min(below) - top - 16) if below else float("inf")
+                it.setZValue(0)
+            it.relayout()
+
+    # -- previews (near level, P) ---------------------------------------------------------------------
+    def _wants_preview(self, item: NodeItem) -> bool:
+        if item.lod != "near" and self.lod != "near":
+            return False
+        types = item.node.get("socket_types", {})
+        if self.preview_provider is None or not any(types.get(o) in SHOWN for o in item.node.get("outputs", [])):
+            return False
+        return self._preview_on.get(item.node["id"], not item.heavy)
+
+    def clear_scrubs(self) -> None:
+        """Drop the values scrub fields show ahead of the graph (an edit was refused)."""
+        for item in self.items_by_id.values():
+            if item.look.scrub:
+                item.look.scrub.clear()
+                item.update()
+
+    def toggle_preview(self, node_id: str) -> bool:
+        """P: show or hide a node's preview (near level). Returns whether it is on now."""
+        item = self.items_by_id.get(node_id)
+        if item is None:
+            return False
+        on = not self._preview_on.get(node_id, not item.heavy)  # the stored choice, at any zoom level
+        self._preview_on[node_id] = on
+        item.preview = on and self.lod == "near" and self.preview_provider is not None
+        item.relayout()
+        if on and self.lod != "near":
+            self.message.emit("Previews show when you zoom in close (near level)")
+        self._request_previews()
+        return on
+
+    def _request_previews(self) -> None:
+        if self.preview_provider is None:
+            return
+        for k, item in self.items_by_id.items():
+            if not item.preview:
+                continue
+            key = (k, item.status.get("key"))
+            img = self._previews.get(key)
+            item.look.preview_image = img
+            # a failed preview (None kept) shows "no preview" until the node's content changes, not drawn again
+            if key not in self._previews and key not in self._preview_jobs and key[1] is not None:
+                self._preview_jobs.add(key)
+                item.look.preview_pending = True
+                _pool().submit(_draw_preview, self.preview_provider, key, max(1.0, self.devicePixelRatioF()),
+                               self._preview_done)
+            item.update()
+
+    def _on_preview(self, key: tuple, img) -> None:
+        self._preview_jobs.discard(key)
+        if len(self._previews) > 256:
+            self._previews.clear()
+        self._previews[key] = img
+        item = self.items_by_id.get(key[0])
+        if item is not None and item.status.get("key") == key[1]:
+            item.look.preview_image = img
+            item.look.preview_pending = False
+            item.update()
+
+    # -- cooking ----------------------------------------------------------------------------------------
+    def set_cooking(self, node_ids) -> None:
+        """Nodes cooking now: amber lamps, and a dot runs along the wires into them (only while cooking)."""
+        self._cooking = set(node_ids or ())
+        for k, item in self.items_by_id.items():
+            on = k in self._cooking
+            if item.look.cooking != on:
+                item.look.cooking = on
+                item.update()
+        if self._cooking:
+            self._dot_timer.start()
+        else:
+            self._dot_timer.stop()
+            for e in self.edges:
+                if e.dot is not None:
+                    e.dot = None
+                    e.update()
+
+    def _step_dots(self) -> None:
+        self._dot_t = (self._dot_t + 0.04) % 1.0
+        for e in self.edges:
+            on = e.b.node["id"] in self._cooking
+            e.dot = self._dot_t if on else None
+            if on:
+                e.update()
+
+    def downstream(self, node_id: str) -> set[str]:
+        """A node and everything it feeds (the nodes an edit to it makes cook again)."""
+        out, todo = set(), [node_id]
+        while todo:
+            k = todo.pop()
+            if k in out:
+                continue
+            out.add(k)
+            todo += [e.b.node["id"] for e in self.edges if e.a.node["id"] == k]
+        return out
 
     def select_object(self, name: str | None) -> None:
         self._syncing = True
         for item in self.items_by_id.values():
             item.setSelected(name is not None and item.node.get("object") == name)
         self._syncing = False
+        if self.lod == "near":
+            self._fit_near()
 
     FLASH_MS = 1000
 
@@ -513,6 +707,8 @@ class NodeView(QGraphicsView):
         for k, item in self.items_by_id.items():
             item.setSelected(k == node_id)
         self._syncing = False
+        if self.lod == "near":
+            self._fit_near()
 
     def selected_link(self) -> dict | None:
         for e in self.edges:
@@ -524,20 +720,28 @@ class NodeView(QGraphicsView):
         return [k for k, i in self.items_by_id.items() if i.isSelected()]
 
     # framing never zooms out past this: at 75 % node words were 7-9 px (handoff r13); a graph too big to fit
-    # centres on the selected node instead, and the wheel still zooms further out
+    # centres on the selected node instead, and the wheel still zooms further out. Far nodes write bigger
+    # (16 px names, 14 px numbers), so a framed drawer may go to 75 % and still keep 12 px.
     MIN_FRAME = 0.9
+    MIN_FRAME_FAR = 0.75
 
     def frame_all(self) -> None:
         r = self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
         if r.isValid():
-            self.fitInView(r, Qt.KeepAspectRatio)
+            self._update_lod()  # the level framing will show (a drawer: far), so the frame fits its sizes
+            r = self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
+            self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             s = self.transform().m11()
-            if s > 1.2 or s < self.MIN_FRAME:  # stay readable (never bigger than 120 % either)
+            least = self.MIN_FRAME_FAR if self.lod == "far" and (self.drawer or self.lod_lock) else self.MIN_FRAME
+            if s > 1.2 or s < least:  # stay readable (never bigger than 120 % either)
                 self.resetTransform()
-                k = min(max(s, self.MIN_FRAME), 1.2)
+                k = min(max(s, least), 1.2)
                 self.scale(k, k)
                 picked = [self.items_by_id[n] for n in self.selected_nodes()]
+                if not picked and k > s:  # it does not all fit: show where the shot comes from (the display node)
+                    picked = [i for i in self.items_by_id.values() if i.flags.get("display")]
                 self.centerOn(picked[0].sceneBoundingRect().center() if picked and k > s else r.center())
+        self._update_lod()
 
     def frame_selected(self) -> None:
         """F: centre the selected nodes (Houdini/Blender habit), zooming out only if they do not fit."""
@@ -551,12 +755,15 @@ class NodeView(QGraphicsView):
         r = r.adjusted(-40, -40, 40, 40)
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         if r.width() > shown.width() or r.height() > shown.height():
-            self.fitInView(r, Qt.KeepAspectRatio)
+            self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
         self.centerOn(r.center())
+        self._update_lod()
 
     def _on_selection(self) -> None:
-        if self._syncing:
+        if self._syncing:  # a rebuild (items going away) or select_node/select_object, which fit themselves
             return
+        if self.lod == "near":
+            self._fit_near()
         picked = [i.node for i in self.items_by_id.values() if i.isSelected()]
         objs = [n["object"] for n in picked if "object" in n]
         self.nodeSelected.emit(picked[0]["id"] if picked else None)
@@ -591,6 +798,17 @@ class NodeView(QGraphicsView):
     def drawForeground(self, p: QPainter, rect: QRectF) -> None:
         """A fade and an arrow on each edge that has nodes past it, so a cut-off graph says so (judges 12-13: at
         1366 the Graph clipped node cards with no scroll cue). Middle-drag pans, Home frames all."""
+        self._draw_edges(p)
+        if self._info is not None and self._info[0] in self.items_by_id:  # the card goes over the edge fades
+            item = self.items_by_id[self._info[0]]
+            p.save()
+            p.resetTransform()
+            r = self.mapFromScene(item.sceneBoundingRect()).boundingRect()
+            L.paint_info_card(p, QPointF(r.right() + 8, r.top()), item.node, self._info[1], _tokens(),
+                              QRectF(self.viewport().rect()))
+            p.restore()
+
+    def _draw_edges(self, p: QPainter) -> None:
         sides = self.overflow()
         if not any(sides.values()):
             return
@@ -623,21 +841,28 @@ class NodeView(QGraphicsView):
             g.setColorAt(0, edge)
             g.setColorAt(1, clear)
             p.fillRect(r, g)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(arrow)
             p.drawPolygon(tri)
         p.restore()
 
     # -- interaction ------------------------------------------------------------------------------
     def mousePressEvent(self, e):
-        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier):
+        if e.button() == Qt.MouseButton.MiddleButton or (e.button() == Qt.MouseButton.LeftButton and e.modifiers() & Qt.KeyboardModifier.AltModifier):
             self._pan = e.position()
             self.user_view = True
-            self.setCursor(Qt.ClosedHandCursor)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
             return
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.MouseButton.LeftButton:
             sp = self.mapToScene(e.position().toPoint())
-            for item in self.items_by_id.values():
+            covered = False  # a grown, selected near node on top hides the fields of the node under it
+            for item in sorted(self.items_by_id.values(), key=lambda i: -i.zValue()):
+                prm = item.param_at(item.mapFromScene(sp)) if item.lod == "near" and not covered else None
+                covered = covered or item.sceneBoundingRect().contains(sp)
+                if prm is not None:
+                    v = float(item.look.scrub.get(prm, item.node["params"].get(prm, 0.0)))
+                    self._scrub = {"item": item, "param": prm, "x": e.position().x(), "start": v, "drag": False}
+                    return
                 hit = item.port_row_at(sp, inputs=False) or item.socket_at(sp)  # an output's words, any dot
                 if "flags" in item.node and hit is None:
                     flag = item.flag_at(item.mapFromScene(sp))
@@ -651,7 +876,7 @@ class NodeView(QGraphicsView):
                                           "select it and press X")
                         return
                     tmp = QGraphicsPathItem()
-                    tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), TOKENS["socket.other"])), 2, Qt.DashLine))
+                    tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), TOKENS["socket.other"])), 2, Qt.PenStyle.DashLine))
                     self.scene().addItem(tmp)
                     self._wire = (item, name, tmp)
                     self._show_wire_targets(item.socket_type(name))
@@ -660,6 +885,17 @@ class NodeView(QGraphicsView):
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
+        if self._scrub is not None:
+            sc = self._scrub
+            dx = e.position().x() - sc["x"]
+            if sc["drag"] or abs(dx) > 3:
+                sc["drag"] = True
+                spec = sc["item"].lay.specs.get(sc["param"], {})
+                fine = 0.1 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0
+                sc["item"].look.scrub[sc["param"]] = scrub_value(sc["start"] + round(dx / 4) * float(
+                    spec.get("step") or 0.01) * fine, spec)
+                sc["item"].update()
+            return
         if self._pan is not None:
             d = e.position() - self._pan
             self._pan = e.position()
@@ -675,11 +911,23 @@ class NodeView(QGraphicsView):
             drop = self._drop_at(sp, item, kind)
             refused = drop is not None and not drop[2]
             colour = TOKENS["state.error"] if refused else SOCKET_COLOUR.get(kind, TOKENS["socket.other"])
-            tmp.setPen(QPen(QColor(colour), 2, Qt.SolidLine if refused else Qt.DashLine))
+            tmp.setPen(QPen(QColor(colour), 2, Qt.PenStyle.SolidLine if refused else Qt.PenStyle.DashLine))
             return
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
+        if self._scrub is not None:
+            sc, self._scrub = self._scrub, None
+            item, prm = sc["item"], sc["param"]
+            if sc["drag"]:
+                v = item.look.scrub.get(prm, sc["start"])
+                if v != sc["start"]:
+                    self.paramChanged.emit(item.node["id"], prm, v)  # the refresh clears the shown value
+                else:
+                    item.look.scrub.pop(prm, None)
+            else:  # a click without a drag types
+                self.start_typing(item, prm)
+            return
         if self._pan is not None:
             self._pan = None
             self.unsetCursor()
@@ -714,10 +962,12 @@ class NodeView(QGraphicsView):
             for k, i in self.items_by_id.items():
                 if k in self._press_pos:
                     i.setPos(round(i.pos().x() / GRID) * GRID, round(i.pos().y() / GRID) * GRID)
-        moved = {k: [i.pos().x(), i.pos().y()] for k, i in self.items_by_id.items()
+        moved = {k: to_graph(i.pos()) for k, i in self.items_by_id.items()
                  if k in self._press_pos and (i.pos() - self._press_pos[k]).manhattanLength() > 0.5}
         self._press_pos = {}
         if moved:
+            if self.lod == "near":
+                self._fit_near()
             self.nodesMoved.emit(moved)
 
     def _drop_at(self, sp: QPointF, source: NodeItem, kind: str) -> tuple[NodeItem, str | None, bool] | None:
@@ -726,7 +976,7 @@ class NodeView(QGraphicsView):
             if other is source:
                 continue
             target, fits = other.drop_target(sp, kind)
-            if target is not None or QRectF(0, 0, NODE_W, other.h).contains(sp - other.pos()):
+            if target is not None or QRectF(0, 0, other.w, other.h).contains(sp - other.pos()):
                 return other, target, fits
         return None
 
@@ -742,32 +992,128 @@ class NodeView(QGraphicsView):
         if 0.25 <= s <= 2.5:
             self.user_view = True
             self.scale(f, f)
+            self._update_lod()
+
+    def start_typing(self, item: NodeItem, param: str) -> QLineEdit:
+        """Type a value into a near node's scrub field (a click without a drag). Return keeps it, Esc does not."""
+        self._end_typing(commit=False)
+        fr = next(f for n, _l, _r, f in item.lay.params if n == param)
+        r = self.mapFromScene(item.mapToScene(fr)).boundingRect()
+        spec = item.lay.specs.get(param, {})
+        ed = QLineEdit(self.viewport())
+        ed.setObjectName("nodeScrubEdit")
+        ed.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ed.setFrame(False)
+        ed.setFont(L.font(_tokens(), max(12.0, L.SIZES["field"] * self.transform().m11()), mono=True))
+        ed.setStyleSheet(f"background: {TOKENS.get('glass.textbed', '#070b10')}; color: {L.NODE_TOKENS['nodecard.value']};")
+        ed.setGeometry(r.adjusted(1, 1, -1, -1))
+        ed.setText(L.param_text(float(item.node["params"].get(param, 0.0)), spec))
+        ed.selectAll()
+        ed.setProperty("node", item.node["id"])
+        ed.setProperty("param", param)
+        ed.returnPressed.connect(lambda: self._end_typing(commit=True))
+        ed.editingFinished.connect(lambda: self._end_typing(commit=False))
+        ed.installEventFilter(self)
+        self._typing = ed
+        ed.show()
+        ed.setFocus(Qt.FocusReason.OtherFocusReason)
+        return ed
+
+    def _end_typing(self, commit: bool) -> None:
+        ed, self._typing = self._typing, None
+        if ed is None:
+            return
+        node, param = ed.property("node"), ed.property("param")
+        text = ed.text().replace(",", ".")
+        ed.blockSignals(True)
+        ed.hide()
+        ed.deleteLater()
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+        item = self.items_by_id.get(node)
+        if not commit or item is None:
+            return
+        try:
+            v = scrub_value(float(text), item.lay.specs.get(param, {}))
+        except ValueError:
+            self.message.emit(f"{text!r} is not a number")
+            return
+        if v != item.node["params"].get(param):
+            item.look.scrub[param] = v
+            item.update()
+            self.paramChanged.emit(node, param, v)
+
+    def eventFilter(self, obj, e) -> bool:
+        if obj is self._typing and e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
+            self._end_typing(commit=False)
+            return True
+        return super().eventFilter(obj, e)
+
+    def _node_under_cursor(self) -> NodeItem | None:
+        pt = self.mapToScene(self.mapFromGlobal(self.cursor().pos()))
+        for item in self.items_by_id.values():
+            if item.sceneBoundingRect().contains(pt) and item.shape().contains(item.mapFromScene(pt)):
+                return item
+        picked = self.selected_nodes()
+        return self.items_by_id.get(picked[0]) if picked else None
+
+    def show_info(self, node_id: str | None) -> dict | None:
+        """The info card for a node (hold I), or None to hide it. Returns what the card shows."""
+        if node_id is None or self.info_provider is None or node_id not in self.items_by_id:
+            self._info = None
+            self.viewport().update()
+            return None
+        try:
+            info = self.info_provider(node_id)
+        except Exception as e:  # noqa: BLE001 - say why instead of showing nothing
+            info = {"node": node_id, "error": str(e), "counts": {}, "attributes": [], "groups": {}}
+        self._info = (node_id, info)
+        self.viewport().update()
+        return info
+
+    def keyReleaseEvent(self, e):
+        if e.key() == Qt.Key.Key_I and not e.isAutoRepeat():
+            self.show_info(None)
+            return
+        super().keyReleaseEvent(e)
 
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_I and not e.modifiers():
+            if not e.isAutoRepeat():
+                item = self._node_under_cursor()
+                self.show_info(item.node["id"] if item else None)
+                if item is None:
+                    self.message.emit("Hold I over a node (or with one selected) to see what it made")
+            return
+        if e.key() == Qt.Key.Key_P and not e.modifiers():
+            item = self._node_under_cursor()
+            if item is not None:
+                self.toggle_preview(item.node["id"])
+            return
         # frame all: Blender's Home, Houdini's H, and A (judges 12-13 tried it); F with nothing selected
-        if e.key() == Qt.Key_Home or (e.key() in (Qt.Key_A, Qt.Key_H) and not e.modifiers()) or (
-                e.key() == Qt.Key_F and not self.selected_nodes()):
+        if e.key() == Qt.Key.Key_Home or (e.key() in (Qt.Key.Key_A, Qt.Key.Key_H) and not e.modifiers()) or (
+                e.key() == Qt.Key.Key_F and not self.selected_nodes()):
             self.user_view = False
             self.frame_all()
-        elif e.key() == Qt.Key_F:
+        elif e.key() == Qt.Key.Key_F:
             self.user_view = True
             self.frame_selected()
-        elif e.key() in (Qt.Key_Q, Qt.Key_W, Qt.Key_R) and not e.modifiers() and self.selected_nodes():
-            flag = {Qt.Key_Q: "bypass", Qt.Key_W: "template", Qt.Key_R: "display"}[e.key()]
+        elif e.key() in (Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_R) and not e.modifiers() and self.selected_nodes():
+            flag = {Qt.Key.Key_Q: "bypass", Qt.Key.Key_W: "template", Qt.Key.Key_R: "display"}[e.key()]
             for k in self.selected_nodes()[:1] if flag == "display" else self.selected_nodes():
                 self.flagToggled.emit(k, flag)
-        elif e.key() == Qt.Key_Tab or (e.key() == Qt.Key_A and e.modifiers() & Qt.ShiftModifier):
+        elif e.key() == Qt.Key.Key_Tab or (e.key() == Qt.Key.Key_A and e.modifiers() & Qt.KeyboardModifier.ShiftModifier):
             self.add_menu(self.mapToScene(self.mapFromGlobal(self.cursor().pos()))).popup(self.cursor().pos())
         else:
             super().keyPressEvent(e)
 
     def event(self, e):
         # the window's W (select tool) shortcut must not steal the editor's flag keys while nodes are selected
-        if (e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_Q, Qt.Key_W, Qt.Key_R)
+        if (e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_R)
                 and not e.modifiers() and self.selected_nodes()):
             e.accept()
             return True
-        elif (e.type() == QEvent.ShortcutOverride and e.key() in (Qt.Key_F, Qt.Key_Home, Qt.Key_A, Qt.Key_H)
+        elif (e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_F, Qt.Key.Key_Home, Qt.Key.Key_A, Qt.Key.Key_H,
+                                                                     Qt.Key.Key_I, Qt.Key.Key_P)
               and not e.modifiers()):
             e.accept()  # F and Home frame the graph here, not the shot
         return super().event(e)
@@ -797,7 +1143,7 @@ class NodeView(QGraphicsView):
             r = self.items_by_id[sel[0]].sceneBoundingRect()
             at = QPointF(r.left(), r.bottom() + 40)
         at = self.free_spot(at)
-        pos = [round(at.x()), round(at.y())]
+        pos = [round(v) for v in to_graph(at)]
         m = QMenu(self)
         if sel:
             m.addSection("Selection")

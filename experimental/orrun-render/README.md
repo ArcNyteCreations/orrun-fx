@@ -507,6 +507,50 @@ Measured (any machine; these are geometry, not times):
 - The trilinear gradient is faceted at cell scale; the central-difference normal (step half a cell) is 4x more
   accurate on smooth surfaces. FR1 picks the default by FLIP against the mesh render.
 
+## What FR1 adds: the field as a primitive of the path tracer
+
+`Scene.add_field(name, bricks, material, matrix)` puts a brick store (`field.BrickSet`) in the scene under a 3x4
+local-to-world matrix; several instances can share one store, which is uploaded once. `orrunrender.field_gpu`
+traces it next to triangles and splats, in every kernel that traces (path tracing RGB and spectral, the real-time
+cache updates, shadow rays, splat peeling, AOVs and Cryptomatte):
+
+- **Two levels, like S2's splat chunks:** a top-level BVH over instance boxes, then each store's BVH over its
+  level-0 bricks in local space (the ray goes in by the inverse matrix, unnormalised, so `t` is unchanged).
+- **Bricks upload with their apron:** 9^3 corner distances per brick in cells, float16 (1458 B), plus the six
+  face neighbours' rows (24 B). Inside a brick: a 3D DDA over cells, sign-change cells only, the cubic along the
+  ray split at its extrema and bisected, exactly as the CPU reference; hits agree with `field.intersect` to 0.0005
+  cell on the U0 objects.
+- **Normals:** `Renderer(field_normals="smooth")` (the default) takes the central difference half a cell each side,
+  reading across brick faces through the face neighbours, and keeps the hit cell's own normal where the two part
+  by more than 6-12 degrees (a sharp edge the stencil straddles), blended so no seam shows. `"cell"` is the
+  faceted trilinear gradient.
+- Field surfaces can't be lights yet, and subsurface on the field is FR6 (`add_field` refuses both). The real-time
+  cache has no field entries until FR4: field hits are path traced on there (same light, more noise).
+- `python -m orrunrender.bench.field out --mesh-res 512` (from the main repo) renders the U0 objects as bricks and
+  as meshes and scores them.
+
+Measured (CPU, 256 px, 256 spp; FLIP against the exact surface as a 512-cell sharp dual-contouring mesh; the
+"mesh view" is the same mesher at the bricks' own 64 cells):
+
+| Object, material | Mesh view | Bricks, smooth normals | Bricks, cell normals | Two seeds of the reference |
+|---|---:|---:|---:|---:|
+| U0 smooth, diffuse | 0.0036 | 0.0042 | 0.0047 | 0.0006 |
+| U0 smooth, glossy metal | 0.0121 | **0.0078** | 0.0132 | 0.0017 |
+| U0 hard, diffuse | **0.0008** | 0.0291 | 0.0286 | 0.0007 |
+| U0 hard, glossy metal | **0.0061** | 0.0283 | 0.0282 | 0.0047 |
+
+- **Smooth normals hold up and are the default:** on curved surfaces they beat both the faceted normals (1.7x on
+  the glossy highlight) and the mesh view; normal p99 on the smooth object 1.18 vs 5.3 degrees (4.5x).
+- **Sharp edges show.** On the hard object 71% of the bricks' error sits in the 12% of pixels at its edges: the
+  bricks round each edge by up to a third of a cell, and the rounded edge catches light as a thin bright line; the
+  bore's rim is jagged. 2.4% of the object's pixels miss at its silhouette (rays grazing the rounded edge); the
+  bricks never cover a pixel the exact surface doesn't. The rest is faint stripes on flat faces at an angle to the
+  grid, from the 8-bit distances. The mesh view keeps edges sharp because its mesher reads the exact field; the
+  bricks hold only 8-bit samples, so this needs edge data in the store (a U1 question), not a renderer fix.
+- Field ball in the Cornell box vs a 128x256 mesh ball, same seed: FLIP 0.009 (path traced and spectral), mean
+  within 0.1%; furnace error 0.001%.
+- Not yet measured: speed on the 4090 (rays per second, and `wp.Volume` NanoVDB leaves against plain arrays).
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13

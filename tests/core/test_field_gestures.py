@@ -54,8 +54,17 @@ def test_bevel_sets_the_seam_of_the_boolean_or_the_boxs_own_corners():
     assert out["node"] == "cut"
     assert e.get_node("cut")["params"]["seam"] == "round" and e.get_node("cut")["params"]["radius"] == 0.02
     # next to the box's top front edge, far from the hole
-    out = e.field_bevel("cut", [0.5, -3.0, 0.69], [0, 1.0, 0], 0.03, mode="chamfer")
+    out = e.field_bevel("cut", [0.5, -3.0, 0.69], [0, 1.0, 0], 0.03)
     assert out["node"] == "hull" and e.get_node("hull")["params"]["corner_radius"] == pytest.approx(0.03)
+    e.undo()
+    # a chamfer there is a real 45° cut of just that edge (a box's own corners only round), not a fillet: a
+    # point 1 cm in from both faces is 7.1 mm outside the chamfer's plane, but 1.7 mm inside a fillet of 3 cm
+    out = e.field_bevel("cut", [0.5, -3.0, 0.69], [0, 1.0, 0], 0.03, mode="chamfer")
+    assert out["bevelled"] == "one edge (chamfer)" and e.get_node(out["node"])["type"] == "field_edge_bevel"
+    assert e.get_node("hull")["params"]["corner_radius"] == 0.0
+    d = e.field(out["node"]).distance(np.array([[0.5, -0.29, 0.69], [0.5, -0.3, 0.6], [0.5, -0.2, 0.7]]))
+    assert d[0] == pytest.approx(0.01 / np.sqrt(2), abs=1e-4)
+    assert np.allclose(d[1:], 0.0, atol=1e-6)  # both faces stay where they were away from the edge
     with pytest.raises(CommandError, match="mode"):
         e.field_bevel("cut", [0.5, -3.0, 0.69], [0, 1.0, 0], 0.03, mode="wavy")
 

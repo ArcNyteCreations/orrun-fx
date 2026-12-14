@@ -98,8 +98,9 @@ class VisionCommands:
         return preview.compare(before, after, names, width=width, path=path)
 
     def graph_image(self, width: int = 1536, path: str | None = None) -> dict:
-        """See the node graph: nodes as boxes (type and first settings inside), wires between them, coupling wires
-        in orange, and nodes with problems outlined in red with the problem in the caption."""
+        """See the node graph as the node editor draws it: each node with what it does in a sentence, its sockets,
+        what came out (counts) and its cook time; wires as thick as what they carry, coupling wires dashed; nodes
+        with problems outlined in red with the reason on the node and in the caption."""
         from ..render import preview
 
         g = self.describe_graph()
@@ -107,7 +108,11 @@ class VisionCommands:
         g = {**g, "warnings": list(g.get("warnings", [])) + list(status.get("warnings", []) if isinstance(status, dict)
                                                                  else []),
              "errors": list(status.get("errors", [])) if isinstance(status, dict) else []}  # fmt: skip
-        return preview.render_graph(g, width=width, path=path)
+        try:
+            status = getattr(self, "node_status")()["nodes"]  # Engine's (this is its mixin)  # noqa: B009
+        except Exception:  # noqa: BLE001 - the picture still shows the graph without counts
+            status = {}
+        return preview.render_graph(g, width=width, path=path, status=status)
 
     def capture_view(self, width: int = 1024, path: str | None = None) -> dict:
         """See exactly what the artist sees: their viewport, from their camera, at the frame on their timeline.
