@@ -160,7 +160,9 @@ def cache_entry(cd: CacheData, kind: int, prim: int, x: wp.vec3, d: wp.vec3, ng:
                 verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
                 g_rt: wp.array(dtype=wp.mat33), g_surfel: wp.array(dtype=int)) -> int:
     """Index into cd.e for a hit of ray direction d (kind 1 triangle with geometric normal ng, kind 2
-    Gaussian); -1 = no entry (hair)."""
+    Gaussian); -1 = no entry (hair, and the field until FR4)."""
+    if kind == 3:
+        return -1
     if kind == 1:
         side = int(0)
         if wp.dot(ng, d) > 0.0:
