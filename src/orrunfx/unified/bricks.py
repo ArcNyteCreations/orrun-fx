@@ -33,8 +33,12 @@ the brick.
 **Edit layers** (``edit``, ``paint``): sparse brick stores on the same grid with an operation (union, subtract,
 intersect, replace for shape; paint for tiles), blend and opacity. Reads apply them in order; ``resolve`` writes a
 store with them applied. **Instances** (``instance``): other stores placed by a 3x4 transform; reads take the
-nearest surface among the store and its instances. A store with no bricks of its own and only instances is an
-assembly (a forest, a prop of several meshes).
+nearest surface among the store and its instances. An instance with a ``priority`` above 0 and a ``cover`` box (in
+its own local space) is a hero region instead: inside the box it replaces what lies below it (the store and plain
+instances), and across ``band`` metres in from the box faces shape and channels blend smoothly, so a character's
+0.25 mm hand store and its 1 mm body store, both baked from the same skin, meet without a seam (format version 2).
+A store with no bricks of its own and only instances is an assembly (a forest, a prop of several meshes, a
+character).
 
 Nothing in the app uses this yet; ``python -m orrunfx.unified.budget`` measures it against U0's targets.
 """
@@ -53,7 +57,8 @@ from ..core.stream import FORMAT
 from . import blocks as BC
 
 KIND = "bricks"
-VERSION = 1
+VERSION = 2  # 2: hero instances (priority, cover box, blend band) and the bc6h/f16 codecs. A store is written with
+# the oldest version that holds it, so stores without either stay version 1; version 1 files read as before.
 BRICK = 8
 BAND = 4.0  # cells of narrow band each side of the surface (the quantised range)
 HEADROOM = 1024  # level-0 bricks of grid below a new object, for edits that grow it
@@ -284,6 +289,9 @@ class BrickStore:
     refs: list[BrickStore] = field(default_factory=list)
     inst_ref: np.ndarray = field(default_factory=lambda: np.zeros(0, np.uint32))
     inst_xf: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 4), np.float32))
+    inst_priority: np.ndarray = field(default_factory=lambda: np.zeros(0, np.uint8))  # 0: nearest-surface union
+    inst_cover: np.ndarray = field(default_factory=lambda: np.zeros((0, 2, 3), np.float32))  # local lo, hi
+    inst_band: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))  # metres
     name: str = ""
     folder: Path | None = None
     edge_angle: float | None = None  # the threshold the sharp-edge cells were found with (None: no edge data)
@@ -493,8 +501,29 @@ class BrickStore:
         b = np.floor((np.asarray(p, np.float64) - self.origin) / (BRICK * self.cell_at(lv))).astype(np.int64)
         return self.levels[lv].find(b) >= 0
 
+    def _hero_weights(self, p: np.ndarray):
+        """Hero instances over points ``p``: (points, instance, weight, local points) for the points inside each
+        hero's cover box, lowest priority first; the weight rises smoothly from 0 on the box faces to 1 a band
+        inside."""
+        self._pad_instances()
+        heroes = np.nonzero(self.inst_priority > 0)[0]
+        out = []
+        for i in heroes[np.argsort(self.inst_priority[heroes], kind="stable")]:
+            xf = self.inst_xf[i].astype(np.float64)
+            lp = (p - xf[:, 3]) @ np.linalg.inv(xf[:, :3]).T  # one transform for every point
+            lo, hi = self.inst_cover[i].astype(np.float64)
+            inside = np.minimum(lp - lo, hi - lp).min(1)
+            sel = np.nonzero(inside > 0)[0]
+            if not len(sel):
+                continue
+            band = float(self.inst_band[i])
+            t = np.clip(inside[sel] / band, 0, 1) if band > 0 else np.ones(len(sel))
+            out.append((sel, int(i), (t * t * (3 - 2 * t)).astype(np.float32), lp[sel]))
+        return out
+
     def _pairs(self, p: np.ndarray):
-        """(point, instance) pairs whose point is inside the instance's bounding sphere (plus the band)."""
+        """(point, plain instance) pairs whose point is inside the instance's bounding sphere (plus the band).
+        Hero instances (priority above 0) are placed by ``_hero_weights`` instead."""
         from scipy.spatial import KDTree
 
         m = len(self.inst_ref)
@@ -512,15 +541,19 @@ class BrickStore:
             cen[sel] = np.einsum("mij,j->mi", xf[:, :, :3], c) + xf[:, :, 3]
             s = np.linalg.norm(xf[:, :, :3], ord=2, axis=(1, 2))
             rad[sel] = s * (np.linalg.norm(rhi - rlo) / 2 + ref.far())
+        self._pad_instances()
+        keep = np.nonzero(self.inst_priority == 0)[0]
+        if not len(keep):
+            return np.zeros(0, np.int64), np.zeros(0, np.int64)
         tp = KDTree(p)
-        ti = KDTree(cen)
-        coo = ti.sparse_distance_matrix(tp, float(np.max(rad)), output_type="coo_matrix")
-        inst, pt, dist = coo.row.astype(np.int64), coo.col.astype(np.int64), coo.data
+        ti = KDTree(cen[keep])
+        coo = ti.sparse_distance_matrix(tp, float(np.max(rad[keep])), output_type="coo_matrix")
+        inst, pt, dist = keep[coo.row.astype(np.int64)], coo.col.astype(np.int64), coo.data
         ok = dist <= rad[inst]
         # sparse_distance_matrix drops exact zero distances; add points sitting on an instance centre
         z = ti.query(p, k=1)
         on = np.nonzero(z[0] == 0)[0]
-        inst, pt = np.concatenate([inst[ok], z[1][on].astype(np.int64)]), np.concatenate([pt[ok], on])
+        inst, pt = np.concatenate([inst[ok], keep[z[1][on].astype(np.int64)]]), np.concatenate([pt[ok], on])
         return pt, inst
 
     def _local(self, p: np.ndarray, inst: np.ndarray):
@@ -533,9 +566,20 @@ class BrickStore:
 
     def sample_sdf(self, p: np.ndarray, level: int = 0, nearest: bool = False):
         """Signed distance at world points ``p`` (m, 3): the store's bricks with its edit layers applied, and its
-        instances (union). ``nearest``: also return which surface is nearest (-1 the store itself, else the
-        instance number)."""
+        instances (union; hero instances blended in over their cover). ``nearest``: also return which surface is
+        nearest (-1 the store itself, else the instance number; a hero where its weight is 1/2 or more)."""
         p = np.asarray(p, np.float64).reshape(-1, 3)
+        d, who = self._plain_sdf(p, level)
+        for sel, i, w, lp in self._hero_weights(p):  # hero stores take over inside their cover
+            ref = self.refs[int(self.inst_ref[i])]
+            smin = np.linalg.svd(self.inst_xf[i].astype(np.float64)[:, :3], compute_uv=False)[-1]
+            e = ref.sample_sdf(lp, level) * np.float32(smin)
+            d[sel] = d[sel] + w * (e - d[sel])
+            who[sel[w >= 0.5]] = i
+        return (d, who) if nearest else d
+
+    def _plain_sdf(self, p: np.ndarray, level: int):
+        """Distance and nearest surface (-1 the store, else an instance) of the store and its plain instances."""
         d = self._own_sdf(p, level)
         who = np.full(len(p), -1, np.int64)
         pt, inst = self._pairs(p)
@@ -554,7 +598,7 @@ class BrickStore:
             who[best_pt[closer]] = best_i[closer]
         if not self.levels and not self.layers:
             d = np.where(np.isfinite(d), d, np.float32(self.far_assembly()))
-        return (d, who) if nearest else d
+        return d, who
 
     def far_assembly(self) -> float:
         return max([ref.far() for ref in self.refs] + [0.0])
@@ -626,12 +670,16 @@ class BrickStore:
             self._tiles_from_finer(ch, lv)
         return {"samples": int(len(points)), "outside": int((~inside).sum()), "tiles": int(len(key))}
 
-    def _set_tiles(self, lv: int, ch: TileChannel, bi: np.ndarray, f: np.ndarray, img: np.ndarray) -> None:
+    def _set_tiles(self, lv: int, ch: TileChannel, bi: np.ndarray, f: np.ndarray, img: np.ndarray,
+                   blocks: np.ndarray | None = None) -> None:
         """Store tiles (brick index, facing, (t, r*r, 3) texels) at a level, merging the facing masks of every
-        tile channel there (a brick's tiles are in facing order; channels share the layout)."""
+        tile channel there (a brick's tiles are in facing order; channels share the layout). ``blocks`` (t, blocks
+        a tile, bytes) gives tiles already encoded (rows of all zero bytes are encoded from ``img``), so a partial
+        re-bake keeps the rest bit for bit and skips their encoding."""
         L = self.levels[lv]
         ok = bi >= 0
         bi, f, img = bi[ok], f[ok], img[ok]
+        blocks = None if blocks is None else np.asarray(blocks)[ok]
         mask = L.facing.astype(np.int64).copy()
         np.bitwise_or.at(mask, bi, 1 << f)
         if (mask != L.facing).any() and any(k != ch.name for k in L.tiles):  # new facings: re-lay the channels already there
@@ -643,7 +691,7 @@ class BrickStore:
         else:
             L.facing = mask.astype(np.uint8)
             L.tile_first = self._firsts(L.facing)
-        self._write_tiles(L, ch, bi, f, img)
+        self._write_tiles(L, ch, bi, f, img, blocks)
 
     @staticmethod
     def _firsts(mask: np.ndarray) -> np.ndarray:
@@ -660,16 +708,25 @@ class BrickStore:
             img = np.concatenate([img, np.zeros(img.shape[:-1] + (3 - img.shape[-1],), np.float32)], -1)
         return bi, f, img[..., :3]
 
-    def _write_tiles(self, L: Level, ch: TileChannel, bi, f, img) -> None:
+    def _write_tiles(self, L: Level, ch: TileChannel, bi, f, img, blocks=None) -> None:
         nt = L.ntiles
         full = np.zeros((nt, ch.r * ch.r, 3), np.float32)
         full[:] = np.asarray(ch.default, np.float32)[:3]
         ti = L.tile_index(bi, f)
         full[ti] = img[..., :3]
         k = ch.r // 4
-        blk = full.reshape(nt, k, 4, k, 4, 3).transpose(0, 1, 3, 2, 4, 5).reshape(nt * k * k, 16, 3)
-        L.tiles[ch.name] = BC.CODECS[ch.codec][2](blk) if len(blk) else \
-            np.zeros((0, BC.CODECS[ch.codec][0]), np.uint8)
+        nbytes = BC.CODECS[ch.codec][0]
+        blk = full.reshape(nt, k, 4, k, 4, 3).transpose(0, 1, 3, 2, 4, 5).reshape(nt, k * k, 16, 3)
+        out = np.zeros((nt, k * k, nbytes), np.uint8)
+        todo = np.ones(nt, bool)
+        if blocks is not None:
+            have = np.asarray(blocks).reshape(len(ti), k * k, nbytes)
+            given = have.any((1, 2))
+            out[ti[given]] = have[given]
+            todo[ti[given]] = False
+        if todo.any():
+            out[todo] = BC.CODECS[ch.codec][2](blk[todo].reshape(-1, 16, 3)).reshape(-1, k * k, nbytes)
+        L.tiles[ch.name] = out.reshape(nt * k * k, nbytes)
         L._decoded.pop(ch.name, None)
 
     def _tiles_from_finer(self, ch: TileChannel, lv: int) -> None:
@@ -791,10 +848,12 @@ class BrickStore:
 
     def sample(self, name: str, p: np.ndarray, n: np.ndarray | None = None, level: int = 0) -> np.ndarray:
         """Channel ``name`` at world points ``p`` (m, 3) with surface normals ``n`` (tile channels; default: the
-        field's gradient), from the nearest surface among the store and its instances, edit layers applied."""
+        field's gradient), from the nearest surface among the store and its plain instances, edit layers applied,
+        with hero instances blended over it inside their cover."""
         p = np.asarray(p, np.float64).reshape(-1, 3)
         n = self.normal(p, level) if n is None and name not in self.voxel_channels else n
-        _d, who = self.sample_sdf(p, level, nearest=True)
+        nn = None if n is None else np.asarray(n, np.float64)
+        _d, who = self._plain_sdf(p, level)
         own = who < 0
         out = None
         if own.any() and not self.levels:  # an assembly: nothing near those points, read the channel's default
@@ -805,21 +864,30 @@ class BrickStore:
             out = np.zeros((len(p), len(dv)), np.float32)
             out[own] = dv
         elif own.any():
-            v = self._own_sample(name, p[own], None if n is None else np.asarray(n)[own], level)
+            v = self._own_sample(name, p[own], None if nn is None else nn[own], level)
             out = np.zeros((len(p), v.shape[1]), np.float32)
             out[own] = v
         for ri, ref in enumerate(self.refs):
             sel = np.nonzero(~own & (self.inst_ref[np.maximum(who, 0)] == ri))[0]
             if not len(sel):
                 continue
-            lp, _s, A, _Ai = self._local(p[sel], who[sel])
-            # a world normal goes to local space by the transpose of the linear part
-            ln = None if n is None else np.einsum("mji,mj->mi", A, np.asarray(n, np.float64)[sel])
-            v = ref.sample(name, lp, ln, level)
+            v = self._ref_sample(ref, name, p[sel], None if nn is None else nn[sel], who[sel], level)
             if out is None:
                 out = np.zeros((len(p), v.shape[1]), np.float32)
             out[sel] = v
+        for sel, i, w, _lp in self._hero_weights(p):  # each hero blends over what lies under it, by its weight
+            ref = self.refs[int(self.inst_ref[i])]
+            v = self._ref_sample(ref, name, p[sel], None if nn is None else nn[sel], np.full(len(sel), i), level)
+            if out is None:
+                out = np.zeros((len(p), v.shape[1]), np.float32)
+            out[sel] = out[sel] + w[:, None] * (v - out[sel])
         return np.zeros((len(p), 1), np.float32) if out is None else out
+
+    def _ref_sample(self, ref: BrickStore, name: str, p: np.ndarray, n, inst: np.ndarray, level: int) -> np.ndarray:
+        lp, _s, A, _Ai = self._local(p, inst)
+        # a world normal goes to local space by the transpose of the linear part
+        ln = None if n is None else np.einsum("mji,mj->mi", A, n)
+        return ref.sample(name, lp, ln, level)
 
     def _channel_spec(self, name: str):
         '''The spec of a channel here or in any referenced store (None if no store has it).'''
@@ -989,12 +1057,27 @@ class BrickStore:
             for name, vch in self.voxel_channels.items():
                 out.add_channel(vch, lambda q, nm=name, lv=0: self._voxel_read(self.voxel_channels[nm], q, lv))
         out.refs, out.inst_ref, out.inst_xf = list(self.refs), self.inst_ref.copy(), self.inst_xf.copy()
+        self._pad_instances()
+        out.inst_priority, out.inst_cover = self.inst_priority.copy(), self.inst_cover.copy()
+        out.inst_band = self.inst_band.copy()
         return out
 
     # -- instances ------------------------------------------------------------------------------------------------
-    def instance(self, ref: BrickStore, transforms) -> np.ndarray:
+    def instance(self, ref: BrickStore, transforms, priority: int = 0, cover=None, band: float = 0.0) -> np.ndarray:
         """Place ``ref`` (another store) at each transform ((m, 3, 4) or (m, 4, 4) local-to-world). Returns the
-        new instance numbers. The referenced store is kept once however many times it is placed."""
+        new instance numbers. The referenced store is kept once however many times it is placed. ``priority``
+        1 .. 254 with ``cover`` (a local (lo, hi) box) makes it a hero region that replaces what lies under it
+        inside the box, blending over ``band`` metres in from the box faces (see the module notes)."""
+        if not 0 <= int(priority) <= 254:
+            raise ValueError("priority is 0 .. 254")
+        if priority and cover is None:
+            raise ValueError("a hero instance (priority above 0) needs a cover box")
+        if priority:
+            lo, hi = np.asarray(cover, np.float64).reshape(2, 3)
+            if not (lo < hi).all():
+                raise ValueError("a cover box needs lo < hi on every axis")
+            if not 0 <= band <= (hi - lo).min() / 2:
+                raise ValueError("the blend band must be 0 .. half the cover box's smallest side")
         xf = np.asarray(transforms, np.float64)
         xf = xf.reshape(-1, xf.shape[-2], 4)[:, :3, :]
         ri = next((i for i, r in enumerate(self.refs) if r is ref), None)
@@ -1002,9 +1085,22 @@ class BrickStore:
             self.refs.append(ref)
             ri = len(self.refs) - 1
         start = len(self.inst_ref)
+        self._pad_instances()
         self.inst_ref = np.concatenate([self.inst_ref, np.full(len(xf), ri, np.uint32)])
         self.inst_xf = np.concatenate([self.inst_xf, xf.astype(np.float32)])
+        box = np.zeros((2, 3), np.float32) if cover is None else np.asarray(cover, np.float32).reshape(2, 3)
+        self.inst_priority = np.concatenate([self.inst_priority, np.full(len(xf), int(priority), np.uint8)])
+        self.inst_cover = np.concatenate([self.inst_cover, np.broadcast_to(box, (len(xf), 2, 3))])
+        self.inst_band = np.concatenate([self.inst_band, np.full(len(xf), float(band), np.float32)])
         return np.arange(start, len(self.inst_ref))
+
+    def _pad_instances(self) -> None:
+        """Priority arrays as long as the instance list (stores built before version 2 have none)."""
+        m = len(self.inst_ref)
+        if len(self.inst_priority) != m:
+            self.inst_priority = np.zeros(m, np.uint8)
+            self.inst_cover = np.zeros((m, 2, 3), np.float32)
+            self.inst_band = np.zeros(m, np.float32)
 
     # -- sizes ----------------------------------------------------------------------------------------------------
     def nbytes(self, level: int | None = None) -> dict:
@@ -1018,7 +1114,10 @@ class BrickStore:
             for ly in self.layers:
                 out[f"layer:{ly.name}"] = sum(ly.store.nbytes().values())
             if len(self.inst_ref):
-                out["instances"] = self.inst_ref.nbytes + self.inst_xf.nbytes
+                self._pad_instances()
+                out["instances"] = self.inst_ref.nbytes + self.inst_xf.nbytes + (
+                    self.inst_priority.nbytes + self.inst_cover.nbytes + self.inst_band.nbytes
+                    if (self.inst_priority > 0).any() else 0)
         return out
 
 
@@ -1287,11 +1386,21 @@ def save(store: BrickStore, folder: str | Path) -> Path:
         sub = f"refs/{i:02d}"
         save(ref, folder / sub)
         refs.append(sub)
+    store._pad_instances()
+    heroes = int((store.inst_priority > 0).sum())
     if len(store.inst_ref):
         _write(folder / "instances.f32", store.inst_xf.reshape(-1, 12), "<f4")
         _write(folder / "instances.ref.u32", store.inst_ref, "<u4")
+    if heroes:
+        _write(folder / "instances.priority.u8", store.inst_priority, "<u1")
+        _write(folder / "instances.cover.f32", store.inst_cover.reshape(-1, 6), "<f4")
+        _write(folder / "instances.band.f32", store.inst_band, "<f4")
     lo, hi = store.bounds()
-    meta = {"format": FORMAT, "kind": KIND, "version": VERSION, "name": store.name, "brick": BRICK,
+    # the oldest version that reads it: 2 only for hero instances or the half-float skin codecs (bc6h, f16)
+    v2 = heroes or any(c.codec in ("bc6h", "f16") for c in store.tile_channels.values()) or \
+        any(json.loads((folder / sub / "meta.json").read_text())["version"] >= 2
+            for sub in refs + [ly["path"] for ly in layers])
+    meta = {"format": FORMAT, "kind": KIND, "version": 2 if v2 else 1, "name": store.name, "brick": BRICK,
             "cell": store.cell, "origin": [float(x) for x in store.origin], "band": store.band,
             "lipschitz": store.lipschitz, "dense_top": store.dense_top, "top": list(store.top),
             "top0": list(store.top0),
@@ -1304,7 +1413,7 @@ def save(store: BrickStore, folder: str | Path) -> Path:
             "bounds": [[float(x) for x in lo], [float(x) for x in hi]],
             "facings": ["+x", "-x", "+y", "-y", "+z", "-z"], "tile_axes": [[1, 2], [0, 2], [0, 1]],
             "tile_channels": tiles_meta, "voxel_channels": {k: c.meta() for k, c in store.voxel_channels.items()},
-            "layers": layers, "refs": refs, "instances": int(len(store.inst_ref))}
+            "layers": layers, "refs": refs, "instances": int(len(store.inst_ref)), "hero_instances": heroes}
     tmp = folder / "meta.json.tmp"
     tmp.write_text(json.dumps(meta, indent=1))
     os.replace(tmp, folder / "meta.json")
@@ -1376,6 +1485,11 @@ def open_store(folder: str | Path) -> BrickStore:
     if meta["instances"]:
         st.inst_xf = np.fromfile(folder / "instances.f32", "<f4").reshape(-1, 3, 4)
         st.inst_ref = np.fromfile(folder / "instances.ref.u32", "<u4")
+        st._pad_instances()
+    if meta.get("hero_instances"):
+        st.inst_priority = np.fromfile(folder / "instances.priority.u8", "<u1")
+        st.inst_cover = np.fromfile(folder / "instances.cover.f32", "<f4").reshape(-1, 2, 3)
+        st.inst_band = np.fromfile(folder / "instances.band.f32", "<f4")
     return st
 
 

@@ -461,3 +461,79 @@ def test_uv_tangents_follow_mirrored_uvs():
     np.testing.assert_allclose(n[0], [0, 0, 1], atol=1e-9)
     np.testing.assert_allclose(t[0], [1, 0, 0], atol=1e-9)
     np.testing.assert_allclose(b[0], [0, -1, 0], atol=1e-9)  # dP/dv
+
+
+# -- hero instances (format 2) ------------------------------------------------------------------------------------
+def _hero_scene():
+    box = (np.full(3, -0.6), np.full(3, 0.6))
+    body = B.BrickStore.from_distance(sphere(r=0.5), box, 0.04)
+    body.add_channel(B.VoxelChannel("v", "f16", 1, 8), lambda q: np.zeros(len(q)))
+    hero = B.BrickStore.from_distance(sphere(r=0.52), box, 0.01)
+    hero.add_channel(B.VoxelChannel("v", "f16", 1, 8), lambda q: np.ones(len(q)))
+    asm = B.BrickStore(np.zeros(3), 0.01, dense_top=False)
+    eye = np.eye(4)
+    asm.instance(body, eye[None])
+    cover = np.array([[0.2, -0.6, -0.6], [0.6, 0.6, 0.6]])  # the hero covers x > 0.2, blending over 0.1
+    asm.instance(hero, eye[None], priority=1, cover=cover, band=0.1)
+    return asm
+
+
+def test_hero_instance_replaces_and_blends(tmp_path):
+    asm = _hero_scene()
+    d = np.array([[1.0, 0, 0], [0, 0, 1.0], [0.6, 0, 0.8]])
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    # deep in the hero's box the hero's surface wins, outside it the body's
+    q = np.array([[0.51, 0.0, 0.0], [0.0, 0.0, 0.51]])
+    got = asm.sample_sdf(q)
+    np.testing.assert_allclose(got, [0.51 - 0.52, 0.51 - 0.5], atol=0.004)
+    # across the band (x 0.2 .. 0.3) the two blend smoothly, with no step
+    x = np.linspace(0.15, 0.35, 41)
+    p = np.stack([x, np.zeros_like(x), np.sqrt(np.maximum(0.51**2 - x**2, 0))], 1)
+    s = asm.sample_sdf(p)
+    assert np.abs(np.diff(s)).max() < 0.002
+    v = asm.sample("v", p)[:, 0]
+    assert v[0] == pytest.approx(0, abs=1e-3) and v[-1] == pytest.approx(1, abs=1e-3)
+    assert np.all(np.diff(v) >= -1e-4) and 0.3 < v[20] < 0.7
+    B.save(asm, tmp_path / "asm")
+    back = B.open_store(tmp_path / "asm")
+    meta = json.loads((tmp_path / "asm" / "meta.json").read_text())
+    assert meta["hero_instances"] and meta["version"] == 2
+    B.save(_hero_scene().refs[0], tmp_path / "plain")  # nothing new in it: still version 1
+    assert json.loads((tmp_path / "plain" / "meta.json").read_text())["version"] == 1
+    np.testing.assert_array_equal(back.inst_priority, asm.inst_priority)
+    np.testing.assert_allclose(back.sample_sdf(p), s, atol=1e-6)
+
+
+def test_hero_instance_needs_a_cover():
+    st = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.05)
+    asm = B.BrickStore(np.zeros(3), 0.05, dense_top=False)
+    with pytest.raises(ValueError):
+        asm.instance(st, np.eye(4)[None], priority=1)
+    with pytest.raises(ValueError):
+        asm.instance(st, np.eye(4)[None], priority=300, cover=np.zeros((2, 3)))
+
+
+# -- half-float skin codecs (bc6h, f16) ------------------------------------------------------------------------------
+def test_half_float_codecs_keep_physical_values():
+    rng = np.random.default_rng(3)
+    g = np.linspace(0, 1, 4)
+    u, v = np.meshgrid(g, g)
+    base = rng.uniform(0.02, 1.4, (300, 1, 3))
+    tex = (base * (1 + 0.05 * (u.ravel() + v.ravel())[None, :, None])).astype(np.float32)
+    f16 = BC.f16_decode(BC.f16_encode(tex))
+    np.testing.assert_allclose(f16, tex, rtol=1e-3)
+    bc6 = BC.bc6h_decode(BC.bc6h_encode(tex))
+    assert BC.bc6h_encode(tex).shape == (300, 16)
+    assert np.abs(bc6 / tex - 1).max() < 0.02
+
+
+def test_bc6h_tile_channel_round_trips_a_store(tmp_path):
+    st = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.02)
+    p, n = _grid_on_sphere(st)
+    vals = np.stack([0.03 + 0.02 * p[:, 0], np.full(len(p), 0.7), 0.06 + 0.01 * p[:, 2]], 1)
+    st.bake_tiles(B.TileChannel("skin_epi", "bc6h", 4, "skin", (0.03, 0.7, 0.06)), p, B.facing_of(n), vals)
+    got = st.sample("skin_epi", p, n)
+    assert np.abs(got - vals).max() < 0.004
+    B.save(st, tmp_path / "s")
+    assert json.loads((tmp_path / "s" / "meta.json").read_text())["version"] == 2
+    np.testing.assert_array_equal(B.open_store(tmp_path / "s").sample("skin_epi", p, n), got)

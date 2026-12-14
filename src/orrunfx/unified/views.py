@@ -365,7 +365,30 @@ def quads(store: B.BrickStore, level: int = 0, region=None, chunk: int = 1024) -
             mm = Affine(x).mesh(mi)
             mm.instance = np.full(len(mm.Q), i, np.int64)
             parts.append(mm)
-    return _join_meshes(parts, st.cell)
+    out = _join_meshes(parts, st.cell)
+    if out.instance is not None and len(out.Q):
+        keep = _hero_keep(st, out.V[out.Q].mean(1), out.instance)
+        if not keep.all():
+            used = np.unique(out.Q[keep])
+            remap = np.full(len(out.V), -1, np.int64)
+            remap[used] = np.arange(len(used))
+            out = Mesh(out.V[used], remap[out.Q[keep]], out.N[used], out.cell, out.brick[keep], out.instance[keep])
+    return out
+
+
+def _hero_keep(st: B.BrickStore, P: np.ndarray, inst: np.ndarray) -> np.ndarray:
+    """Which elements (world points ``P``, from instance ``inst``, -1 the store's own) a view keeps where hero
+    instances (bricks format 2) cover: each point belongs to the highest-priority hero whose weight there is 1/2 or
+    more, else to the plain surfaces, so the body and a hero store never both show (the seam is where the read's
+    blend is half way)."""
+    st._pad_instances()
+    if not (st.inst_priority > 0).any():
+        return np.ones(len(P), bool)
+    owner = np.full(len(P), -1, np.int64)
+    for sel, i, w, _lp in st._hero_weights(np.asarray(P, np.float64)):  # lowest priority first: last wins
+        owner[sel[w >= 0.5]] = i
+    hero = (inst >= 0) & (st.inst_priority[np.maximum(inst, 0)] > 0)
+    return np.where(hero, owner == inst, owner == -1)
 
 
 def _join_meshes(parts: list[Mesh], cell: float) -> Mesh:
@@ -468,6 +491,11 @@ def splats(store: B.BrickStore, level: int = 0, region=None, colour: str | None 
     if any(p.instance is not None for p in parts):
         out.instance = np.concatenate([np.full(len(p), -1, np.int64) if p.instance is None else p.instance
                                        for p in parts])
+        keep = _hero_keep(st, out.P, out.instance)
+        if not keep.all():
+            inst = out.instance[keep]
+            out = Splats(*(getattr(out, k)[keep] for k in ("P", "N", "radius", "colour", "brick")))
+            out.instance = inst
     return out
 
 

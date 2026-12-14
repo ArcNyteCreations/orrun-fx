@@ -158,6 +158,11 @@ class Family:
                 fam.values = {k.replace("|", "/"): z[k] for k in z.files}
         if fmt == "splatchar-family/1":
             fam.migrate_v1()
+        for mid, m in fam.members.items():  # traits the species gained since the file was written: defaults
+            if m.founder:
+                for tname, t in fam.species.traits.items():
+                    if t.kind not in ("shape", "proportions", "height"):
+                        fam.values.setdefault(f"{mid}/{tname}", fam._encode(tname, fam._default_value(tname)))
         return fam
 
     def migrate_v1(self) -> list[str]:
