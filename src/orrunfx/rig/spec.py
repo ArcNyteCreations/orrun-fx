@@ -66,7 +66,8 @@ class RigError(ValueError):
 
 
 def fk_channel(ik_id: str) -> str:
-    """The Pose channel that switches IK chain ``ik_id`` to FK (>= 0.5) or IK (< 0.5): keyable like any other."""
+    """The Pose channel that switches IK chain ``ik_id`` to FK (>= 0.5) or IK (< 0.5), held between keys
+    (``rig_ik_fk`` sets and keys it, snapping the pose across the switch)."""
     return f"{ik_id}.fk"
 
 

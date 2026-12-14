@@ -502,7 +502,7 @@ class RigCommands:
             j = BN.add_bone(rig, name, h, t, parent, kind, limits)
             made = [name]
             if self._mirror_default(self._rest_field(r), mirror, name):
-                made += BN.mirror_bones(rig, [name])
+                made += BN.mirror_bones(rig, [name], set(BN.bindable_parts(self._rest_field(r))))
         except S.RigError as e:
             raise _err(str(e)) from None
         self._set_rig(r, rig, f"bone {name}")
@@ -521,6 +521,8 @@ class RigCommands:
         r, _ = self._rig_nodes(node)
         rig = self._rig(r)
         f = self._rest_field(r)
+        if count is not None and not (isinstance(count, int) and 1 <= count <= 64):
+            raise _err("count must be 1 to 64 bones")
         try:
             if points is not None:
                 pts = [S._vec(p, "a chain point") for p in points]
@@ -533,8 +535,6 @@ class RigCommands:
                                 None if count is None else int(count))  # fmt: skip
             else:
                 raise S.RigError("give the chain's points or a stroke's rays")
-            if count is not None and not 1 <= int(count) <= 64:
-                raise S.RigError("count must be 1 to 64 bones")
             lo, hi = f.bounds()
             base = BN.side_name(name, pts[0][0], 0.015 * float(np.max(np.subtract(hi, lo))))
             names = BN.add_chain(rig, base, pts, parent, kind)
@@ -544,7 +544,7 @@ class RigCommands:
                 out_ik = BN.add_ik(rig, names, pl)["id"]
             made = list(names)
             if self._mirror_default(f, mirror, base):
-                made += BN.mirror_bones(rig, names)
+                made += BN.mirror_bones(rig, names, set(BN.bindable_parts(f)))
         except S.RigError as e:
             raise _err(str(e)) from None
         self._set_rig(r, rig, f"chain {base}")
@@ -583,7 +583,7 @@ class RigCommands:
         if not isinstance(bones, list) or not bones:
             raise _err("bones must list the bones to mirror, such as ['upper_arm.L']")
         try:
-            made = BN.mirror_bones(rig, bones)
+            made = BN.mirror_bones(rig, bones, set(BN.bindable_parts(self._rest_field(r))))
         except S.RigError as e:
             raise _err(str(e)) from None
         if not made:

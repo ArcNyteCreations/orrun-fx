@@ -329,6 +329,14 @@ def default_pole(rig: dict, bones: list[str]) -> dict:
             d = np.array([0.0, -1.0, 0.0]) if abs(a[2]) >= abs(a[0]) else np.array([0.0, 1.0, 0.0])
         d = d - float(d @ a) * a
         d = d / np.linalg.norm(d)
+    j = next((x for x in rig["joints"] if x["kind"] == "hinge" and x.get("child") == bones[1]), None)
+    if j is not None:  # a hinge knee bends only across its axis: keep the pole in that plane
+        u = np.asarray(j["axis"], np.float64)
+        u = u / np.linalg.norm(u)
+        dd = d - float(d @ u) * u
+        if float(np.linalg.norm(dd)) < 1e-6:
+            dd = np.cross(u, a)
+        d = dd / np.linalg.norm(dd)
     return {"body": S.WORLD, "point": [float(x) for x in knee + L * d]}
 
 
@@ -354,9 +362,11 @@ def chain_up(rig: dict, bone: str, limit: int = 8) -> list[str]:
     return out[::-1]
 
 
-def mirror_bones(rig: dict, names: list[str]) -> list[str]:
+def mirror_bones(rig: dict, names: list[str], parts: set[str] | None = None) -> list[str]:
     """Copy bones ``names`` (with a side) to the other side of x = 0 in place, with their joints, limits and parts
-    (a part's mirror by name, when there is one). Bones already there are updated. Answers the new names."""
+    (a part's mirror by name, when ``parts``, the field's parts, has it). Bones already there are updated. An IK
+    chain ending on a mirrored bone is mirrored when every joint it turns has its own mirror. Answers the new
+    names."""
     made = []
     plan = []
     for b in names:
@@ -373,9 +383,8 @@ def mirror_bones(rig: dict, names: list[str]) -> list[str]:
         mp = mirror_name(p) if p != S.WORLD else None
         mp = mp if mp and mp in rig["bodies"] else p
         axis = None
-        if j.get("axis") is not None:  # a mirrored hinge turns about the mirrored axis, sign kept as R1 likes it
-            a = np.asarray([-j["axis"][0], j["axis"][1], j["axis"][2]], np.float64)
-            axis = [float(x) for x in a]
+        if j.get("axis") is not None:  # a reflection flips the turn: axis (x, -y, -z) keeps the angles and limits
+            axis = [float(j["axis"][0]), -float(j["axis"][1]), -float(j["axis"][2])]
         lim = j.get("limits")
         nj = add_bone(rig, m, mirror_point(bone["head"]), mirror_point(bone["tail"]), mp, j["kind"],
                       list(lim) if lim is not None else None, axis)  # fmt: skip
@@ -388,7 +397,7 @@ def mirror_bones(rig: dict, names: list[str]) -> list[str]:
     for b, m in plan:
         for part in rig["bodies"][b]["parts"]:
             mpart = mirror_name(part)
-            if mpart and mpart not in rig["bodies"][m]["parts"]:
+            if mpart and (parts is None or mpart in parts) and mpart not in rig["bodies"][m]["parts"]:
                 o = owner.get(mpart)
                 if o is not None and o != m:
                     rig["bodies"][o]["parts"] = [x for x in rig["bodies"][o]["parts"] if x != mpart]
@@ -400,9 +409,12 @@ def mirror_bones(rig: dict, names: list[str]) -> list[str]:
             continue
         mb = mirror_name(end)
         mid = mirror_name(j["id"]) or f"{j['id']}.mirror"
-        if any(x["id"] == mid for x in rig["joints"]):
+        chain = [mirror_name(c) for c in j["chain"]]
+        ids = {x["id"] for x in rig["joints"]}
+        if any(c is None or c not in ids or c in j["chain"] for c in chain):
+            continue  # part of the limb has no other side yet: mirror the whole chain to get its IK
+        if mid in ids:
             rig["joints"] = [x for x in rig["joints"] if x["id"] != mid]
-        chain = [mirror_name(c) or c for c in j["chain"]]
         nj = {"id": mid, "kind": "ik", "end": {"body": mb, "point": mirror_point(j["end"]["point"])}, "chain": chain}
         if j.get("pole") is not None:
             pb = j["pole"].get("body", S.WORLD)
@@ -441,6 +453,10 @@ def remove_bone(rig: dict, name: str) -> set[str]:
         for k in ("pole", "target"):
             if isinstance(x.get(k), dict) and x[k].get("body") == name:
                 x[k] = {"body": S.WORLD, "point": x[k]["point"]}
+    from .commands import _bodies_of, _cascade
+
+    gone |= {x["id"] for x in rig["joints"] if name in _bodies_of(x)}  # pins, aims, rams on it (children re-hung)
+    gone = _cascade(rig, gone)
     rig["joints"] = [x for x in rig["joints"] if x["id"] not in gone]
     rig["bodies"].pop(name)
     return gone

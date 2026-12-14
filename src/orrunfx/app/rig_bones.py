@@ -148,10 +148,20 @@ class BoneTools:
         what = f"from {self.bone}'s tail" if self.bone else "head first, then tail"
         self.win.notice(f"Click a limb for a bone ({what}), or drag along it for a chain · Esc cancels", 5000)
 
+    def rest_ray(self, pos: QPointF, part: str | None = None) -> tuple[list[float], list[float]]:
+        """The view ray under ``pos`` in the rest model: bones are built at rest, so a click on a posed part is
+        taken back through that part's bone (``part``: the one under the stroke's start)."""
+        o, d = (np.asarray(v, float) for v in self.view._ray(pos))
+        part = part or self._pick(pos, "part")
+        body = next((b for b, ps in (self.info.get("bodies") or {}).items() if part in ps), None) if part else None
+        R, t = self._T(body)
+        R = np.asarray(R, float)
+        return [float(x) for x in R.T @ (o - np.asarray(t, float))], [float(x) for x in R.T @ d]
+
     def _medial(self, pos: QPointF) -> list | None:
-        o, d = self.view._ray(pos)
+        o, d = self.rest_ray(pos)
         try:
-            return self.engine.rig_medial(self.rig_node, [float(x) for x in o], [float(x) for x in d])["point"]
+            return self.engine.rig_medial(self.rig_node, o, d)["point"]
         except Exception:  # noqa: BLE001 - a click past the model: nothing there
             return None
 
@@ -331,8 +341,8 @@ class BoneTools:
     def bone_press(self, e, pos: QPointF) -> bool | None:
         """A left press in a bone tool; None lets R1's handling run."""
         if self.tool == "build" and self.bone_placing:
-            o, d = self.view._ray(pos)
-            self.stroke = {"press": pos, "rays": [[[float(x) for x in o], [float(x) for x in d]]], "far": False}
+            part = self._pick(pos, "part")
+            self.stroke = {"press": pos, "part": part, "rays": [list(self.rest_ray(pos, part))], "far": False}
             return True
         b = self.bone_at(pos)
         if self.tool == "pose" and b is not None:
@@ -361,8 +371,7 @@ class BoneTools:
             st = self.stroke
             if math.hypot(pos.x() - st["press"].x(), pos.y() - st["press"].y()) > STROKE_PX:
                 st["far"] = True
-            o, d = self.view._ray(pos)
-            st["rays"].append([[float(x) for x in o], [float(x) for x in d]])
+            st["rays"].append(list(self.rest_ray(pos, st["part"])))
             if self.overlay is not None:
                 self.overlay.update()
             return True

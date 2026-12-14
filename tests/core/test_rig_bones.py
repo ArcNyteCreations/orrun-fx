@@ -236,3 +236,45 @@ def test_bones_export_as_a_skeleton(bot, tmp_path):
     assert out["bodies"] == 17 and "JOINT arm.L.2" in text and "JOINT tail.6" in text
     h = EX.hierarchy(S.parse(e.scene.graph["nodes"][bot["R"]]["params"]["rig"]))
     assert h["arm.L.2"]["parent"] == "arm.L.1" and h["spine"]["parent"] == ""
+
+
+def test_a_mirrored_hinge_bends_the_mirror_way_and_mirrors_only_real_parts():
+    rig = S.empty()
+    BN.add_bone(rig, "upper.L", [0.3, 0, 1.4], [0.56, 0, 1.4])
+    BN.add_bone(rig, "fore.L", [0.56, 0, 1.4], [0.8, 0, 1.4], "upper.L", "hinge", [0.0, 150.0], [0.0, 1.0, 0.0])
+    rig["bodies"]["fore.L"]["parts"] = ["fore_L", "glove_L"]
+    BN.mirror_bones(rig, ["upper.L", "fore.L"], parts={"fore_L", "fore_R", "glove_L"})
+    assert rig["bodies"]["fore.R"]["parts"] == ["fore_R"], "glove_R isn't in the model: not bound"
+    sv = K.Solver(rig, K.rest_of(rig))
+    T = sv.pose({"fore.L": 90.0, "fore.R": 90.0}).T
+    tl = K.apply(T["fore.L"], [0.8, 0, 1.4])
+    tr = K.apply(T["fore.R"], [-0.8, 0, 1.4])
+    assert np.allclose(tr, [-tl[0], tl[1], tl[2]], atol=1e-9), "the same value bends both sides as mirror images"
+    assert S.joint(rig, "fore.R")["limits"] == [0.0, 150.0]
+
+
+def test_mirroring_part_of_an_ik_limb_skips_its_ik_and_a_bone_with_a_pin_can_go():
+    rig = S.empty()
+    BN.add_chain(rig, "arm.L", [[0.3, 0, 1.4], [0.56, 0, 1.4], [0.8, 0, 1.4]])
+    BN.add_ik(rig, ["arm.L.1", "arm.L.2"])
+    made = BN.mirror_bones(rig, ["arm.L.2"])
+    S.check(rig)
+    assert made == ["arm.R.2"] and [j["id"] for j in S.iks(rig)] == ["arm.L.2.ik"], "no IK over a half-made limb"
+    rig["joints"].append({"id": "strap", "kind": "pin", "a": {"body": "arm.L.2", "point": [0.7, 0, 1.4]},
+                          "b": {"body": "arm.R.2", "point": [-0.7, 0, 1.4]}})  # fmt: skip
+    gone = BN.remove_bone(rig, "arm.L.2")
+    S.check(rig)
+    assert {"arm.L.2", "arm.L.2.ik", "strap"} <= gone
+
+
+def test_an_unreachable_target_costs_no_more_than_before():
+    """The bent restart is only for a straight chain whose target is within reach."""
+    b = _rig_robot()
+    rig = S.parse(b["e"].scene.graph["nodes"][b["R"]]["params"]["rig"])
+    sv = K.Solver(rig, K.rest_of(rig))
+    calls = []
+    lm = sv._lm
+    sv._lm = lambda *a, **k: (calls.append(1), lm(*a, **k))[1]
+    p = sv.pose({"arm.L.2.ik": [3.0, 0.0, 1.42]})
+    assert next(r for r in p.rows if r["id"] == "arm.L.2.ik")["state"] == "out of reach"
+    assert len(calls) <= 21, "the walk from rest only (1 + 4 + 16 solves)"

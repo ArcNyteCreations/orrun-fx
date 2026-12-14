@@ -148,6 +148,7 @@ class Solver:
         self._exprs = {}
         self.depth = {b: i for i, b in enumerate(self.order)}
         self._variants: dict[frozenset, Solver] = {}
+        self._straights: dict[str, float | None] = {}
 
     # -- IK / FK ---------------------------------------------------------------------------------------------
     def fk_of(self, values: dict | None) -> frozenset:
@@ -318,6 +319,37 @@ class Solver:
                     out.append(self._pole_error(T, j, goal))
         return np.concatenate([np.atleast_1d(np.asarray(o, np.float64)) for o in out]) if out else np.zeros(0)
 
+    def _straight(self, j: dict) -> float | None:
+        """An IK chain's reach (m) when it is straight at rest (it can't start to fold by itself), else None."""
+        key = j["id"]
+        if key not in self._straights:
+            js = self.chain_order(j)
+            T = self.fk(self.rest_values())
+            root = self._pivot(T, js[0]["child"])
+            end = self._pt(T, j["end"])
+            L = float(sum(np.linalg.norm(self._pivot(T, b["child"]) - self._pivot(T, a["child"]))
+                          for a, b in zip(js, js[1:], strict=False)) + np.linalg.norm(end - self._pivot(T, js[-1]["child"])))  # fmt: skip
+            self._straights[key] = L if abs(float(np.linalg.norm(end - root)) - L) < 1e-6 * max(L, 1e-9) else None
+        return self._straights[key]
+
+    def _stuck_straight(self, ch: dict, x: np.ndarray) -> bool:
+        """A straight-at-rest IK chain whose target is within reach but not reached: worth starting bent."""
+        T = self.fk(self._unpack(x, ch))
+        for j in self.loops:
+            if j["kind"] != "ik" or len(j["chain"]) < 2:
+                continue
+            L = self._straight(j)
+            if L is None:
+                continue
+            root = self._pivot(T, self.chain_order(j)[0]["child"])
+            goal = np.asarray(ch[j["id"]], np.float64)
+            if (
+                float(np.linalg.norm(goal - root)) < L * (1 - 1e-6)
+                and float(np.linalg.norm(self._pt(T, j["end"]) - goal)) > LOOP_TOL
+            ):
+                return True
+        return False
+
     def chain_order(self, j: dict) -> list[dict]:
         """An IK chain's joints from the root down (by how deep each child hangs)."""
         js = [self.by_id[c] for c in j["chain"]]
@@ -458,7 +490,7 @@ class Solver:
                     x, err = self._lm(c, frame, fps, x)
                 if err < LOOP_TOL:
                     break
-            if err >= LOOP_TOL and any(j["kind"] == "ik" for j in self.loops):
+            if err >= LOOP_TOL and self._stuck_straight(ch, x):
                 # a chain straight at rest can't start to bend (its pull along itself has no slope): start it a
                 # little bent each way in turn, the same every time (scrubbing stays exact)
                 ang = np.asarray(
