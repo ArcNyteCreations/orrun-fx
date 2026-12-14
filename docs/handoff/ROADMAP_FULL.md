@@ -38,7 +38,6 @@ Live state always wins over this file:
 | 344 | Review backlog phase 4 | Crash-safe writes (B15-B19 area) | ready, auto-merge |
 | 343 | Compiled core / security | `cache_read` fuzz target through `CacheReader::read` (B10 follow-up) | |
 | 340 | UI design | Gamma phase 2 layout (glass Ls, frameless view, icon legs at 1366) | phase 1 (PR 333) merged |
-| 307 | Rig | A8 part 3: USD skeletal animation in, follow-through for tails and wings, quick long clips | handoff in project files `anatomical-rig/handoff/a8-3-handoff.md` |
 | 324 | CI (Dependabot) | Bump 11 GitHub Actions | review: actions are pinned by SHA since PR 316 |
 
 Open CI issues: **#259 "CI broken on main"** (gpu-tests: `test_folds::test_a_panel_folds_up_along_its_fold_line`
@@ -195,7 +194,7 @@ Docs `docs/characters/anatomical-rig.md`, `docs/ANIMATION.md`, notes `docs/hando
 - Done: A1-A7 (muscles as rods, ligaments, joint limits, body build limits motion, IK control rig in Stage, Dope
   Sheet, onion skins, pose library, live flesh, scene format 4), A8 parts 1-2 (BVH import, own walking rig,
   retarget to any skeleton, mocap as keys, root track format 5, Pose Lens mapping). 4090 drag 8.7 ms (gate 16).
-- **PR 307 open:** A8 part 3 (UsdSkel import, follow-through tails/wings, 60 s clip 27 s -> 3.6 s).
+- Done: A8 part 3 (PR 307: UsdSkel import, follow-through tails/wings, 60 s clip 27 s -> 3.6 s).
 - Next: mapping saved with the character; slide after resampling to scene fps; root row in Dope Sheet /
   hand-keyed root; follow-through on hand-keyed animation; GPU limit checks / retarget IK on GPU; narrow Lens
   clipping. Then **A9 "one body for every solver"** (layered body query: `BodyQuery.query`, `body_query_point`,

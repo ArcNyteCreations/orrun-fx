@@ -69,6 +69,7 @@ from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
+from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
@@ -86,7 +87,7 @@ from .dope_sheet import DopeSheet
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
 RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
-             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh")
+             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion")
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -103,11 +104,14 @@ from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
 from .timeline import TimelineWidget
 from .viewport import Viewport
 from .widgets import Area, AreaHeader, EditorFocus, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
+from .geo_jobs import GeoJobs
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
-                 "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset")
+                 "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
+                 "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
+                 "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
@@ -475,6 +479,8 @@ class MainWindow(QMainWindow):
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
         self.engine = engine or Engine()
+        # an edit that breaks a node is kept: the node turns red with the reason (node networks N2, Houdini's way)
+        self.engine.keep_broken_edits = True
         self.autosave_path: Path | None = None  # this session's crash-recovery file (start_autosave)
         self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame
@@ -517,6 +523,7 @@ class MainWindow(QMainWindow):
         self._live_timer.setInterval(30)
         self._live_timer.timeout.connect(self._flush_live)
 
+        self.geo_jobs = GeoJobs()  # node status and overlay meshes, cooked off the UI thread (B16)
         self.thread = QThread(self)
         self.worker = SimWorker(self.engine)
         self.worker.moveToThread(self.thread)
@@ -530,6 +537,7 @@ class MainWindow(QMainWindow):
         # a MainWindow slot, so Qt queues it onto the UI thread (a bare lambda would run in the worker)
         self.worker.agentProgress.connect(self._on_agent_progress)
         self.worker.progressed.connect(self._on_progress)
+        self.worker.simCrashed.connect(self._on_sim_crashed)
         self.thread.start()
         # agents (Claude, Hermes) share this scene over the live link; start_agent_link opens it
         self.agent_link = AgentLink(self)
@@ -1122,10 +1130,24 @@ class MainWindow(QMainWindow):
         self.node_view.flagToggled.connect(self.toggle_flag)
         self.node_view.assetRequested.connect(self.package_asset)
         self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
-        self.node_view.paramChanged.connect(
-            lambda k, prm, v: self._graph_edit("set_node_param", name=k, param=prm, value=v))
+        self.node_view.editRequested.connect(self._network_edit)
+        self.node_view.clip_provider = lambda ids: self.engine.copy_nodes(ids)
+        self.node_view.paramChanged.connect(self._node_param_scrubbed)
         self._preview_frame = 0.0  # the frame node previews draw (read on the preview thread, never the slider)
         self.node_view.info_provider = lambda k: self.engine.node_info(k, float(self.slider.value()))
+        # node networks N3: levels, subnets, assets in place, help cards, the full view
+        self.node_view.asset_provider = self.engine.look_inside_asset
+        self.node_view.help_provider = self.engine.node_help
+        self.node_view.levelChanged.connect(self._on_graph_level)
+        self.node_view.collapseRequested.connect(
+            lambda ids: self._graph_edit("create_subnet", nodes=list(ids), label="Subnet"))
+        self.node_view.unpackSubnetRequested.connect(lambda k: self._graph_edit("explode_subnet", net=k))
+        self.node_view.promoteRequested.connect(lambda net, prm: self._graph_edit("promote_param", net=net, param=prm))
+        self.node_view.editAssetRequested.connect(self.edit_asset_in_place)
+        self.node_view.finishAssetRequested.connect(
+            lambda net, save: self._graph_edit("finish_asset_edit", net=net, save=bool(save)))
+        self.node_view.exampleRequested.connect(lambda t, pos: self._graph_edit("add_node_example", type=t, pos=pos))
+        self.node_view.fullViewRequested.connect(self.toggle_graph_full)
         self.node_view.preview_provider = self._node_preview
         self.node_view.node_types = self.engine.describe_node_types()
         self.selected_node: str | None = None  # a node that is not an object (Array, a solver…)
@@ -1849,7 +1871,7 @@ class MainWindow(QMainWindow):
         rel = float(opts.get("release", 0.0))
         release = None
         if rel > 0:
-            frame = self.engine.sim.frame if self.engine.sim is not None else 0
+            frame = self.worker.sim_frame
             release = (frame + len(path) - 1) / self.engine.scene.settings.fps + rel
         where = CT.where(loc)
         self.send("drag", object=g.name, where=where, points=path, stiffness=stiff, release=release)
@@ -2077,6 +2099,29 @@ class MainWindow(QMainWindow):
         self.send(command, **args)
         self._scene_changed(target_frame)
 
+    # network layout from the editor: boxes, notes and dots never cook, so playback and the cooked frames stay
+    LAYOUT_EDITS = ("move_network_items", "set_wire_dots", "set_network_box", "set_sticky_note", "delete_sticky_note")
+
+    def _network_edit(self, command: str, args: dict) -> None:
+        if command in self.LAYOUT_EDITS or (command == "delete_network_box" and not args.get("with_nodes")):
+            self.send(command, **args)
+        else:
+            self._graph_edit(command, **args)
+
+    def _node_param_scrubbed(self, node: str, param: str, value) -> None:
+        """A scrub field on a near node: like the properties panel, an animated setting is keyed at this frame
+        and one driven by an expression is left alone; any other setting is set."""
+        chan = A.channel_name(param, None)
+        state = self._chan_state(node, chan)
+        if state == "expression":
+            self.node_view.clear_scrubs()
+            self.notice(f"{node}.{chan} is driven by an expression; right-click its field in Properties to edit it")
+            return
+        if state in ("keyed", "animated"):
+            self._anim_edit("set_keyframe", node, chan, frame=float(self.slider.value()), value=value)
+            return
+        self._graph_edit("set_node_param", name=node, param=param, value=value)
+
     def _node_preview(self, node: str):
         """A node's geometry for its preview in the node editor (runs on the preview thread)."""
         try:
@@ -2089,6 +2134,9 @@ class MainWindow(QMainWindow):
 
     def add_node(self, node_type: str, pos: list | None = None) -> None:
         """Objects arrive wired to their solver and ready to simulate; other nodes arrive loose."""
+        if node_type == "__subnet__":  # an empty subnet at the level the Graph shows (N3)
+            self._graph_edit("create_subnet", nodes=[], label="Subnet", pos=pos, net=self.node_view.current_net)
+            return
         if node_type in OBJECT_NODES:
             self.add_object(node_type)
             return
@@ -2099,8 +2147,8 @@ class MainWindow(QMainWindow):
         from ..core import nodegraph as NG
 
         name = NG.Graph(self.engine.scene.graph).unique_id(node_type, numbered=True)
-        self._graph_edit("create_node", type=node_type, name=name, pos=pos)
-        self.add_link(wire[0], wire[1], name, wire[2])  # Houdini: a node added with one selected follows it
+        # Houdini: a node added with one selected follows it, wired in the same undo step
+        self._graph_edit("create_wired_node", type=node_type, name=name, pos=pos, source=wire[0], output=wire[1])
 
     def _wire_from_selected(self, node_type: str):
         """(source, output, input) to wire a new node of node_type under the one selected node, or None."""
@@ -2142,6 +2190,13 @@ class MainWindow(QMainWindow):
                 self.shelf.set_tab(self.SHELF_TAB[ws])
 
     def _on_graph_node(self, node_id) -> None:
+        if node_id in ((self.engine.scene.graph or {}).get("nets") or {}):  # a subnet: its Lens (N3)
+            self.selected_node = node_id
+            self.selected = None
+            self.viewport.selected = None
+            self.show_props("object")
+            self._fill_props()
+            return
         self.spreadsheet.show_node(node_id)
         self.anim_node = node_id if node_id in self.engine.scene.graph["nodes"] else None
         self._refresh_anim()
@@ -2213,6 +2268,14 @@ class MainWindow(QMainWindow):
             self.deselect()
 
     def delete_selected(self) -> None:
+        decor = self.node_view.delete_selected_decor()  # boxes, notes and reroute dots (their nodes stay)
+        nodes = [k for k in self.node_view.selected_nodes() if k in self.engine.scene.graph["nodes"]]
+        if decor and not nodes:
+            return
+        if len(nodes) > 1:  # several nodes: one undo step
+            self.selected_node = None
+            self._graph_edit("delete_nodes", nodes=nodes)
+            return
         link = self.node_view.selected_link()
         if link is not None:
             self._graph_edit("disconnect", source=link["from"], output=link["out"], target=link["to"], input=link["in"])
@@ -2513,7 +2576,7 @@ class MainWindow(QMainWindow):
         if img.width() > w:
             img = img.scaledToWidth(w, Qt.SmoothTransformation)
         shown = self.slider.value()
-        sim_frame = self.engine.sim.frame if self.engine.sim is not None else 0
+        sim_frame = self.worker.sim_frame
         parts = [f"the artist's viewport, frame {shown} on their timeline", f"{self.workspace} workspace"]
         if self.selected:
             parts.append(f"{self.selected} selected")
@@ -2565,6 +2628,34 @@ class MainWindow(QMainWindow):
         self.send("bake", end=end, fresh=fresh)
         self._work = (f"Baking to frame {end}", time.monotonic())  # never the stale "first use compiles" text
         self._stage_sync()
+
+    def _on_sim_crashed(self, frame: int, resumed: int, log: str) -> None:
+        """The sim's own process died (a solver or driver crash, B15). The app and the scene are fine: say so
+        on a toast with the frame and the log, and drop the frames the restarted process will cook again."""
+        from .errors import Toast
+
+        self.stop()
+        if self.cooking is not None:
+            self._end_cook()
+        if resumed >= 0:
+            for f in [f for f in self.frames if f > resumed]:
+                del self.frames[f]  # cooked again from the checkpoint, so play never mixes two runs
+            self.slider.cached_to = max(self.frames) if self.frames else 0
+            self.slider.update()
+            after = (f"Play carries on from frame {resumed}, the last checkpoint." if resumed > 0
+                     else "Play starts again from frame 0.")
+        else:
+            after = "It could not start again: check the log, then press Play to try once more."
+        reason = f"The simulation crashed at frame {frame}. The app and your scene are fine. {after}"
+        try:
+            details = Path(log).read_text("utf-8", "replace")
+        except OSError:
+            details = ""
+        if getattr(self, "crash_toast", None) is None:
+            self.crash_toast = Toast(self)
+        self.crash_toast.show_error("Simulation crashed", f"{reason}\nLog: {log}", details)
+        self.notice(f"Simulation crashed at frame {frame}; log: {log}", 12000)
+        self._log("error", f"simulation crashed at frame {frame} (resumed from {resumed})", {"log": log})
 
     def _on_progress(self, name: str, done: int, total: int, message: str) -> None:
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
@@ -3234,6 +3325,9 @@ class MainWindow(QMainWindow):
     def toggle_maximize(self, area=None) -> None:
         """The area fills the window (and back), like Blender's maximize area. Ctrl+Space picks the area
         under the mouse; each area's header has a button; with no area given, the viewport."""
+        if area is self.node_dock and getattr(self, "stage", None) is not None:
+            self.toggle_graph_full()  # Stage: the Graph's full view (the shot in an inset)
+            return
         if (getattr(self, "stage", None) is not None and getattr(self, "_max_state", None) is None
                 and (area is None or area == "viewport")):
             # Stage: the shot is already the window; Ctrl+Space folds every drawer away and back (a panel's
@@ -3972,6 +4066,10 @@ class MainWindow(QMainWindow):
             self.notice(said, 8000)
         if name == "bake":
             self._bake_finished(result)
+        if name in ("drag", "pinch") and self.worker.sim_process and isinstance(result, dict) and result.get("frame"):
+            self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
+            self.send("build")
+            self.cook_to(int(result["frame"]))
         if name in ("create_object", "create_pyro"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
@@ -3990,13 +4088,17 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS:
+                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
+        if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
+            b = result["broken"]
+            self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
                     "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
-                    "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS:
+                    "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
         if name in ("undo", "redo") and origin == "UI":
@@ -4046,15 +4148,17 @@ class MainWindow(QMainWindow):
             frames = result["frames"]
             self.notice(f"Imported {result['name']}: {result['triangles']:,} triangles, "
                         + (f"{frames} frames" if frames > 1 else "rest pose"))
-        if name == "char_rig_bvh_limbs":
+        if name in ("char_rig_bvh_limbs", "char_rig_motion_limbs"):
             self.rig.motion_read(result)
-        if name == "char_rig_import_bvh" and isinstance(result, dict) and "imported" in result:
+        if name in ("char_rig_import_bvh", "char_rig_import_motion") and isinstance(result, dict) and "imported" in result:
             fps = float(self.engine.scene.settings.fps)
             slide = max(result.get("foot_slide_mm", {}).values(), default=0.0)
             end = round(result["end"] * fps)
             past = f" · ends at frame {end}, past the shot's end" if end > self.end_frame else ""
+            swung = result.get("follow_m") or {}
+            swing = f" · follow-through swings up to {100 * max(swung.values()):.0f} cm" if swung else ""
             self.notice(f"Imported {result['imported']} keys onto {result['name']} · feet slide {slide:.0f} mm at most · "
-                        f"{result['limit_violations']} poses past the limits{past}", 8000)  # fmt: skip
+                        f"{result['limit_violations']} poses past the limits{swing}{past}", 8000)  # fmt: skip
         if name in CREATE_EDITS:
             self._on_create_done(name, result)
         if name in EDIT_COMMANDS and name not in EDIT_READS:  # Edit mode: the op list changed the field
@@ -4199,6 +4303,8 @@ class MainWindow(QMainWindow):
             parts.append(f"{len(sheets)} metal {'sheet' if len(sheets) == 1 else 'sheets'}, {dented} dented")
         if fluid:
             parts.append(f"{fluid['particles']:,} particles")
+            if snap.points is not None and snap.points_total > len(snap.points):  # thinned for the view (B19)
+                parts.append(f"{len(snap.points):,} drawn")
             if fluid["mean_density"] > 0:  # not computed until the first step
                 parts.append(f"mean density {fluid['mean_density']:.0f} kg/m³")
         if snap.step_ms:
@@ -4615,6 +4721,10 @@ class MainWindow(QMainWindow):
             self._fill_params(self.selected)
         elif self.selected_node and self.selected_node in self.engine.scene.graph["nodes"]:
             self._fill_node_params(self.selected_node)
+        elif self.selected_node and self.selected_node in (self.engine.scene.graph.get("nets") or {}):
+            from . import subnet_lens
+
+            subnet_lens.fill(self, self.selected_node)
         else:
             hint = QLabel("Nothing selected. Click an object in the shot, a node in the Graph or a row in Find "
                           "to see its settings here. Add puts a new object in.")
@@ -4739,7 +4849,7 @@ class MainWindow(QMainWindow):
                 text=isinstance(values[key], str), toggle=isinstance(values[key], bool),
                 help=FALLBACK_HELP.get(key, ""))
             if spec.choices or spec.text or spec.toggle:
-                lab = QLabel(spec.label)
+                lab = self._field_label(spec.label, owner, key)
                 lab.setObjectName("fieldLabel")
                 lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 lab.setToolTip(spec.help)
@@ -4750,7 +4860,7 @@ class MainWindow(QMainWindow):
                 row += 1
             elif spec.vector:
                 for i, (axis, v) in enumerate(zip("XYZ", values[key], strict=False)):
-                    lab = QLabel(f"{spec.label} {axis}" if i == 0 else axis)
+                    lab = self._field_label(f"{spec.label} {axis}" if i == 0 else axis, owner, key)
                     lab.setObjectName("fieldLabel")
                     lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     lab.setToolTip(spec.help)
@@ -4762,7 +4872,7 @@ class MainWindow(QMainWindow):
                 grid.setRowMinimumHeight(row, 6)
                 row += 1
             else:
-                lab = QLabel(spec.label)
+                lab = self._field_label(spec.label, owner, key)
                 lab.setObjectName("fieldLabel")
                 lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 lab.setToolTip(spec.help)
@@ -4772,6 +4882,15 @@ class MainWindow(QMainWindow):
                 self._anim_decor(grid, row, spin, owner, key, None)
                 row += 1
         panel.body_layout.addLayout(grid)
+
+    @staticmethod
+    def _field_label(text: str, owner: str, key: str) -> QLabel:
+        """A setting's name. A node's can be dragged onto a subnet in the Graph to show it there (N3)."""
+        if owner.startswith(NODE_OWNER):
+            from .node_nets import ParamLabel
+
+            return ParamLabel(text, f"{owner[len(NODE_OWNER):]}.{key}")
+        return QLabel(text)
 
     def _spec(self, kind: str, owner: str, key: str) -> P.ParamSpec | None:
         if owner.startswith(NODE_OWNER):
@@ -5032,35 +5151,54 @@ class MainWindow(QMainWindow):
         self._graph_edit("set_node_flag", node=node, flag=flag, on=on)
 
     def _refresh_flags(self) -> None:
-        """Node badges, and the displayed and template nodes in the viewport, for the current frame."""
+        """Node badges, and the displayed and template nodes in the viewport, for the current frame. The status
+        and the meshes cook on the geometry thread (geo_jobs.py, B16): a cook holding the engine's geometry lock
+        never freezes a scrub or a flag toggle; the newest request wins."""
         from . import geo_overlay as O
 
         frame = float(self.slider.value())
         self._preview_frame = frame
-        try:
-            status = self.engine.node_status(frame)
-        except Exception as e:
-            self._log("error", f"node status: {e}", {})
+        engine = self.engine
+        g = engine.scene.graph  # one snapshot: edits publish a new scene object
+        field_view = self._field_view_args()
+
+        def work():
+            try:
+                status = engine.node_status(frame)
+            except Exception as e:  # noqa: BLE001 - logged on the UI thread; the view keeps what it shows
+                return f"node status: {e}"
+
+            def mesh(node):
+                st = status["nodes"].get(node, {})
+                if st.get("error") or st.get("upstream_error"):
+                    return None
+                try:
+                    return O.build(engine.geometry(node, frame=frame), node)
+                except CommandError:
+                    return None
+
+            disp = status["display"]
+            display = mesh(disp) if disp else None
+            live, err = self._live_field_of(engine, disp, frame, None, *field_view) if display else (None, None)
+            templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
+                                     if n.get("flags", {}).get("template") and k != disp) if m]
+            return status, display, live, err, templates
+
+        self.geo_jobs.submit("flags", work, self._apply_flags)
+
+    def _apply_flags(self, result) -> None:
+        if isinstance(result, str):
+            self._log("error", result, {})
             return
+        status, display, live, err, templates = result
+        if err:
+            self._log("error", f"live field view: {err}", {})
         if self.pending == 0:
             self.node_view.set_cooking(())
         self.node_view.set_status(status["nodes"])
-        g = self.engine.scene.graph
-
-        def mesh(node):
-            st = status["nodes"].get(node, {})
-            if st.get("error") or st.get("upstream_error"):
-                return None
-            try:
-                return O.build(self.engine.geometry(node, frame=frame), node)
-            except CommandError:
-                return None
-
-        disp = status["display"]
-        self.viewport.overlay_display = mesh(disp) if disp else None
-        self.viewport.overlay_field = self._live_field(disp, frame) if self.viewport.overlay_display else None
-        self.viewport.overlay_templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
-                                                       if n.get("flags", {}).get("template") and k != disp) if m]
+        self.viewport.overlay_display = display
+        self.viewport.overlay_field = live
+        self.viewport.overlay_templates = templates
         self._refresh_handles()
         self._sync_field_shelf()
         self.viewport.update()
@@ -5617,44 +5755,62 @@ class MainWindow(QMainWindow):
             return
         node, values, frame = pending
         self._preview_t = time.monotonic()
-        disp = self.engine.scene.graph.get("display")
-        if not disp or disp not in self.engine.scene.graph["nodes"]:
+        engine = self.engine
+        disp = engine.scene.graph.get("display")
+        if not disp or disp not in engine.scene.graph["nodes"]:
             return
-        data = copy.deepcopy(self.engine.scene.graph)
+        data = copy.deepcopy(engine.scene.graph)
         try:
-            G.Graph(data).set_values_at(node, values, frame, self.engine.scene.settings.fps)
+            G.Graph(data).set_values_at(node, values, frame, engine.scene.settings.fps)
         except (G.GraphError, ValueError):
             return
-        live = self._live_field(disp, frame, data)
-        self.viewport.overlay_field = live
-        if live is not None and getattr(self.viewport, "traced_field", lambda: None)() is not None:
-            self.viewport.update()  # traced exactly on the GPU: no mesh to make while dragging
-            return
-        try:
-            geo = self.engine.geometry(disp, frame=frame, graph=data)
-        except (G.GraphError, CommandError, ValueError):
-            return
-        self.viewport.overlay_display = O.build(geo, disp)
-        self.viewport.update()
+        field_view = self._field_view_args()
+        traced = getattr(self.viewport, "traced_field", lambda: None)() is not None
 
-    def _live_field(self, node: str | None, frame: float, graph: dict | None = None):
-        """The displayed field node, packed for the GPU trace (F4 live field view), or None: not a field node,
-        or a recipe the GPU program can't express yet (then its mesh is shown)."""
-        if not node or not getattr(self.viewport, "live_fields", False):
-            return None
+        def work():  # on the geometry thread (B16): the drag never waits on a cook's geometry lock
+            live, err = self._live_field_of(engine, disp, frame, data, *field_view)
+            if live is not None and traced:
+                return live, None, err  # traced exactly on the GPU: no mesh to make while dragging
+            try:
+                geo = engine.geometry(disp, frame=frame, graph=data)
+            except (G.GraphError, CommandError, ValueError):
+                return live, False, err
+            return live, O.build(geo, disp), err
+
+        def apply(result):
+            live, mesh, err = result
+            if err:
+                self._log("error", f"live field view: {err}", {})
+            if not self._handle_dragging():
+                return  # the drag ended (or was cancelled) while this cooked
+            self.viewport.overlay_field = live
+            if mesh is not False and mesh is not None:
+                self.viewport.overlay_display = mesh
+            self.viewport.update()
+
+        self.geo_jobs.submit("handle", work, apply)
+
+    def _field_view_args(self) -> tuple:
+        """What the live field view needs, read on the UI thread: on or off, and the Shapes list's hide/solo."""
+        return bool(getattr(self.viewport, "live_fields", False)), dict(self.shape_view)
+
+    @staticmethod
+    def _live_field_of(engine, node, frame, graph, live_on, shape_view):
+        """(LiveField or None, error text or None): safe on the geometry thread (no widget is touched)."""
+        if not node or not live_on:
+            return None, None
         from .gl_field import live_field
 
         try:
-            f = self.engine.field(node, frame=frame, graph=graph)
-            hidden, solo = self.shape_view.get(node, (set(), None))
+            f = engine.field(node, frame=frame, graph=graph)
+            hidden, solo = shape_view.get(node, (set(), None))
             if f is not None and (hidden or solo):  # the Shapes list's solo and hide: the view only
                 from ..fields.shapes import view
 
                 f = view(f, hidden, solo)
-            return live_field(node, f)
+            return live_field(node, f), None
         except Exception as e:  # noqa: BLE001 - the mesh is still shown
-            self._log("error", f"live field view: {e}", {})
-            return None
+            return None, str(e)
 
     # -- keyframes and expressions in the properties pane --------------------------------------------------
     def _anim_node_of(self, owner: str) -> str | None:
@@ -6161,6 +6317,53 @@ class MainWindow(QMainWindow):
             self.drawer_actions[name] = a
         self.window_menu.insertSeparator(first)
 
+    # -- node networks N3 ------------------------------------------------------------------------------------
+    def _graph_caption(self, scene) -> str:
+        """The Graph drawer's caption: where in the network you are, and how many nodes it holds."""
+        from ..core import nets as NETS
+
+        graph = scene.graph or {"nodes": {}}
+        net = self.node_view.current_net
+        if net is None or net not in NETS.nets(graph):
+            return _count(len(graph.get("nodes", {})), "graph", "node")
+        label = NETS.nets(graph)[net].get("label", net).lower()
+        return _count(len(NETS.members(graph, net)), f"graph › {label}", "node")
+
+    def _on_graph_level(self, net) -> None:
+        """The Graph now shows subnet ``net`` (None: the top): new nodes from the app land there."""
+        self.engine.view_net = net
+        self._stage_sync() if getattr(self, "stage", None) is not None else None
+
+    def edit_asset_in_place(self, node: str) -> None:
+        """E inside an asset: it opens as a subnet you can change, and the Graph stays inside it."""
+        self.node_view.pending_net = node
+        self.node_view.asset_look = None
+        self._graph_edit("edit_asset", node=node)
+
+    @property
+    def graph_full(self) -> bool:
+        return self.node_view.full_view
+
+    def toggle_graph_full(self, on: bool | None = None) -> None:
+        """The Graph fills the stage between the rail and the Lens, the shot as an inset that follows the display
+        flag (Ctrl+Space over the Graph, or its Full view button); again goes back to the drawer."""
+        on = (not self.graph_full) if on is None else bool(on)
+        if self.stage is None:
+            if on != (self.maximized is self.node_dock):
+                self.node_dock.show()
+                self.toggle_maximize(self.node_dock)  # maximized: any call restores
+            self.node_view.set_full_view(on)
+            return
+        self.stage.full = {"Graph"} if on else set()
+        if on and "Graph" not in self.stage_open:
+            self.toggle_drawer("Graph", True)
+        self.node_view.drawer = not on  # full view: zoom levels follow the zoom, framing keeps mid
+        self.node_view.set_full_view(on)
+        if hasattr(self, "graph_full_btn"):
+            self.graph_full_btn.setText("Drawer" if on else "Full view")
+        self.stage.place()
+        QTimer.singleShot(0, self._frame_graph)
+
     def _frame_graph(self) -> None:
         self.node_view.user_view = False
         self.node_view.frame_all()
@@ -6203,6 +6406,10 @@ class MainWindow(QMainWindow):
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(self._frame_graph)
             self.stage.drawers["Graph"].add_header_button(self.graph_frame_btn)
+            self.graph_full_btn = StageButton("Full view", "The Graph fills the stage, the shot in an inset  "
+                                                           "(Ctrl+Space over the graph)")
+            self.graph_full_btn.clicked.connect(lambda _=False: self.toggle_graph_full())
+            self.stage.drawers["Graph"].add_header_button(self.graph_full_btn)
             # the Lens card is as tall as what it holds (owner: an empty Lens was far too big)
             self.stage.drawers["Lens"].fit = self._lens_fit
             self.stage.on_tools = self._toggle_tools
@@ -6326,6 +6533,12 @@ class MainWindow(QMainWindow):
             self.stage_open.append(name)
         elif not on and is_open:
             self.stage_open.remove(name)
+            if name == "Graph" and self.graph_full:  # closing the Graph leaves its full view too
+                self.stage.full = set()
+                self.node_view.drawer = True
+                self.node_view.set_full_view(False)
+                if hasattr(self, "graph_full_btn"):
+                    self.graph_full_btn.setText("Full view")
         self._stage_apply()
 
     def close_last_drawer(self) -> bool:
@@ -6580,7 +6793,7 @@ class MainWindow(QMainWindow):
                 "Lens": (_count(n_obj, "lens · find", "object") if self.prop_tab == "find"
                          else f"lens · {picked or 'nothing selected'}"),
                 "Timeline": f"frame {self.slider.value()} · {self.end_frame}",
-                "Graph": _count(len((scene.graph or {}).get("nodes", {})), "graph", "node")}
+                "Graph": self._graph_caption(scene)}
         for name, text in caps.items():
             self.stage.drawers[name].set_caption(text)
         frame = self.slider.value()
@@ -6608,6 +6821,7 @@ class MainWindow(QMainWindow):
         self.stop_agent_link()
         self.stop()
         self.thread.quit()
+        self.geo_jobs.close()
         worker, engine, autosave = self.worker, self.engine, self.autosave_path
         self.autosave_path = None
 
@@ -6667,6 +6881,8 @@ class MainWindow(QMainWindow):
             except (OSError, ValueError, KeyError, TypeError) as err:
                 self.notice(f"Could not recover the autosave: {err}", 8000)
                 return "failed"
+            # the crashed session's bake: baking the recovered scene again carries on from its last checkpoint
+            baked = self.autosave_path is not None and R.adopt_cache(left.path, self.autosave_path)
             self.stop()
             self.cancel_cook()
             self.preset = None
@@ -6677,7 +6893,8 @@ class MainWindow(QMainWindow):
             self.recovered_from = str(path)
             self.send("load_scene", path=str(path))
             self.send("build")
-            self.notice(f"Recovered the scene ({left.describe()}). Save it with Ctrl+S.", 8000)
+            self.notice(f"Recovered the scene ({left.describe()}). Save it with Ctrl+S."
+                        + (" Bake carries on from the last checkpoint." if baked else ""), 8000)
         elif choice == "discard":
             R.discard(left)
         for older in found[1:]:  # only the newest is offered; older crashes are kept as files, not asked about

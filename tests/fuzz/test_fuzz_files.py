@@ -110,6 +110,8 @@ def test_hand_edited_json(data):
     b'{"characters": 1}', b'{"characters": "abc"}', b'{"characters": {"a": 1}}',
     # settings.sleep is true or false (issue 266)
     b'{"settings": {"sleep": Infinity}}', b'{"settings": {"sleep": "yes"}}', b'{"settings": {"sleep": 1}}',
+    # an old file whose gas_domains is not a list (found at ORRUNFX_FUZZ_SCALE=100): migration 6 skips it
+    b'{"gas_domains": true}', b'{"gas_domains": 1}', b'{"gas_domains": "abc"}', b'{"gas_domains": {"a": 1}}',
 ])  # fmt: skip
 def test_hostile_files(raw):
     _load_bytes(raw)
