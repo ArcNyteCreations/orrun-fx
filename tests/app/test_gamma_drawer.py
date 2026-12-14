@@ -172,3 +172,32 @@ def test_a_bad_frame_or_a_resize_does_not_pile_up_the_lift(small, app):
     centre = np.array(vp.camera.target, float) + vp.camera.basis()[2] * (
         st.lift_px() * vp.camera.distance / (0.5 * vp.height() / np.tan(0.5 * vp.camera.fov)))
     assert _screen_y(small, centre) == pytest.approx(vp.height() / 2 - st.lift_px(), abs=1.0)
+
+
+def test_find_and_lens_cards_are_as_tall_as_what_they_hold(small, app):
+    """Owner (phase 4 shots): an empty Lens was a tall empty slab. Side cards shrink to their content and grow when
+    it grows, up to the room the side has; Pattern still takes the whole side."""
+    st = small.stage
+    small.load_preset("heavy_splash")
+    for _ in range(3):
+        app.processEvents()
+    for n in list(small.stage_open):
+        _toggle(small, app, n, False)
+    _toggle(small, app, "Find", True)
+    _toggle(small, app, "Lens", True)
+    side = st.floor_y() - st.top_y()
+    lens, find = st.drawers["Lens"], st.drawers["Find"]
+    assert not small.selected
+    assert lens.height() < side * 0.4, "nothing selected: a small card"
+    assert find.height() < side, "a few objects: Find ends under its last row"
+    rows = find.height()
+    small.outliner.collapseAll()
+    st.place()
+    assert find.height() < rows, "collapsed groups: a shorter card"
+    small.select("block")
+    for _ in range(3):
+        app.processEvents()
+    st.place()
+    assert lens.height() > side * 0.4, "an object's settings: the card grows"
+    _toggle(small, app, "Pattern", True)
+    assert st.drawers["Pattern"].height() >= side - 1, "Pattern needs the room"
