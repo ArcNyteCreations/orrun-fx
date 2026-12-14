@@ -57,8 +57,8 @@ def test_quiet_frame_at_rest(stage):
         assert part.isVisible()
         assert part.parent() is w.viewport  # over the shot, not beside it
     assert (
-        w.stage.pill.geometry().top() >= 0
-        and w.stage.chip.geometry().bottom() <= w.viewport.height()
+        w.stage.main_l.geometry().top() >= 0
+        and w.stage.view_l.geometry().bottom() <= w.viewport.height()
     )
 
 
@@ -81,7 +81,6 @@ def test_rail_has_ten_verbs_in_fixed_order_and_tells_the_truth(stage):
         b = stage.stage.verb_buttons[v.name]
         assert b.isEnabled(), "never a dead control: a verb still being built says so when pressed"
         assert b.ready == (v.workspace is not None)
-        assert (b.hint == "soon") == (v.workspace is None)
         assert b.toolTip(), "every verb says what it opens, or that it is not ready yet"
         assert set(v.drawers) <= set(DRAWERS)
     assert stage.stage.verb_buttons["Model"].isChecked()  # Layout workspace = Model
@@ -130,7 +129,8 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     assert (
         d["Find"].is_open and d["Find"].parent() is w.viewport
     )  # over the shot, docked to its edge
-    assert d["Find"].geometry().left() > w.stage.rail.geometry().right()
+    leg_right = w.stage.main_l.x() + w.stage.main_l.leg_w
+    assert d["Find"].geometry().left() > leg_right and d["Find"].geometry().top() > w.stage.main_l.arm_h
     assert d["Lens"].is_open and d["Lens"].geometry().right() < vw
     assert d["Find"].body is not None and d["Find"].body.isAncestorOf(w.outliner)
     assert d["Lens"].body.isAncestorOf(w.params)
@@ -150,7 +150,7 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     assert d["Find"].geometry().bottom() < d["Graph"].geometry().top(), (
         "side drawers end above the bottom one"
     )
-    assert w.stage.chip.geometry().bottom() < d["Graph"].geometry().top()
+    assert d["Graph"].geometry().bottom() < w.stage.view_l.y() + w.stage.view_l.height() - w.stage.view_l.arm_h
     assert set(w.stage_open) == {"Find", "Lens", "Graph"}
     assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(
         w.stage_open
@@ -172,7 +172,7 @@ def test_frame_parts_never_move_when_the_selection_changes(stage, app):
         app.processEvents()
     QTest.qWait(300)
     w._stage_sync()  # at rest: the frame shows the loaded scene
-    before = [p.geometry() for p in (w.stage.rail, w.stage.pill, w.stage.status)]
+    before = [p.geometry() for p in (w.stage.main_l, w.stage.view_l)]
     name = w.engine.scene.object_names()[0]
     w.select(name)
     w._stage_sync()
@@ -181,7 +181,7 @@ def test_frame_parts_never_move_when_the_selection_changes(stage, app):
     w._stage_sync()
     assert w.stage.chip.text() == "Nothing selected"
     assert [
-        p.geometry() for p in (w.stage.rail, w.stage.pill, w.stage.status)
+        p.geometry() for p in (w.stage.main_l, w.stage.view_l)
     ] == before
     assert w.stage.scene_label.text() == w.scene_label.text()  # one name, everywhere
 
@@ -263,9 +263,9 @@ def test_round3_fixes(stage, app):
     st = w.stage
     soon = [n for n, b in st.verb_buttons.items() if not b.ready]
     assert soon and all(not st.verb_buttons[n].isVisible() for n in soon), "unbuilt verbs fold away at rest"
-    assert st.more_btn.isVisible() and st.more_btn.text() == f"{len(soon)} more"
+    assert st.more_btn.isVisible() and st.word(st.more_btn) == f"{len(soon)} more"
     st.more_btn.click()
-    assert all(st.verb_buttons[n].isVisible() for n in soon) and st.more_btn.text() == "fewer"
+    assert all(st.verb_buttons[n].isVisible() for n in soon) and st.word(st.more_btn) == "fewer"
     st.more_btn.click()
     assert not st.verb_buttons["Sculpt"].isVisible()
     st.animate = False
@@ -337,9 +337,9 @@ def test_round4_fixes(stage, app):
     texts = [a.text() for a in w.stage_menu.actions()]
     assert texts[0] == "New from template" and "Floating boxes" in texts[1:7], texts[:7]
     st.more_btn.click()
-    assert st.more_btn.text() == "fewer" and st.more_btn.hint == ""
+    assert st.word(st.more_btn) == "fewer" and st.more_btn.hint == ""
     st.more_btn.click()
-    assert st.more_btn.hint == "soon"
+    assert st.word(st.more_btn).endswith("more")
     assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 13
     assert st.drawers["Graph"].adapt is False and st.drawers["Lens"].adapt is True
 
@@ -350,10 +350,10 @@ def test_round5_fixes(stage, app):
     w = stage
     st = w.stage
     assert st.add_btn.property("primary") is True
-    assert len(st.pill.findChildren(type(st.pill), "stageDivider")) == 0  # dividers are plain widgets
+    assert len(st.main_l.findChildren(type(st.main_l), "stageDivider")) == 0  # dividers are plain widgets
     from PySide6.QtWidgets import QWidget
 
-    assert len([c for c in st.pill.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 4
+    assert len([c for c in st.main_l.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 2
     w._stage_verb("Model")
     w.toggle_drawer("Find", False)
     w.toggle_drawer("Lens", False)
@@ -368,8 +368,12 @@ def test_round5_fixes(stage, app):
 
 
 def test_folded_soon_verbs_are_named(stage, app):
-    """Judge round 6: the folded "6 more" row says which verbs are coming, without opening it."""
+    """Judge round 6: the folded "6 more" row says which verbs are coming, without opening it. At 1366 the leg is
+    icons and the names are the button's tooltip; at 1920 they run sideways under it."""
+    stage.resize(1920, 1080)
+    QApplication.processEvents()
     chrome = stage.stage
+    assert chrome.more_btn.toolTip().count(",") >= 3
     soon = [n for n, b in chrome.verb_buttons.items() if not b.ready]
     assert soon and all(n in chrome.soon_label.text() for n in soon)
     assert not chrome.soon_label.isHidden()
@@ -472,9 +476,9 @@ def test_past_the_cache_the_status_says_not_cooked(stage):
 def test_the_title_pill_keeps_its_width_while_frames_cook(stage):
     w = stage
     w.stage.set_scene("untitled", False, None)
-    a = w.stage.pill.width()
+    a = (w.stage.main_l.width(), w.stage.view_l.width())
     w.stage.set_scene("untitled", False, 120)
-    assert w.stage.pill.width() == a
+    assert (w.stage.main_l.width(), w.stage.view_l.width()) == a
 
 
 def test_lens_fields_show_focus(stage):

@@ -10,6 +10,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 
@@ -209,6 +210,19 @@ PANELS = {
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
 OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object
+# The edit box's few fields per kind (Gamma phase 3: "a few scrub fields for its most used values"); the Lens
+# keeps the full set. A kind not listed shows the first two numbers of its first Lens section.
+EDIT_FIELDS = {
+    "rigid_box": ("position", "density"),
+    "breakable": ("position", "pieces"),
+    "fluid_block": ("spacing", "viscosity"),
+    "gas_domain": ("voxel_size", "buoyancy", "vorticity"),
+    "gas_source": ("center", "temperature", "fuel"),
+    "metal_sheet": ("position", "thickness"),
+    "mesh_collider": ("position", "friction"),
+    "character": ("position",),
+    "garment": ("pressure", "sew_time"),
+}
 
 
 class KeyButton(QWidget):
@@ -2957,6 +2971,9 @@ class MainWindow(QMainWindow):
         self.viewport.set_shading(mode)
         mode = self.viewport.shading  # Lit falls back to Solid on GPUs without float targets
         self.shading_buttons[mode].setChecked(True)
+        stage = getattr(self, "stage", None)
+        if stage is not None:
+            stage.set_view_mode(mode)
         if self.settings is not None:
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in SHADINGS)[mode]} shading", 2000)
@@ -4301,6 +4318,11 @@ class MainWindow(QMainWindow):
         ws = getattr(self, "workspace", "")
         on = (not stage) or ws == "Animate" or (ws in self.RIG_TAB_IN and bool(self.characters()))
         self.shelf.set_tab_visible("Rig", on)
+        # the Groom brushes only work on hair: in Stage their tab shows in Groom (it also kept the Dress shelf
+        # from fitting between the drawers at 1366 x 768 on Windows fonts)
+        from .names import GROOM
+
+        self.shelf.set_tab_visible(GROOM["tab"], (not stage) or ws == "Groom")
 
     def _shelf_key(self, workspace: str) -> str:
         return f"stage/shelf/{workspace}" if getattr(self, "stage", None) is not None else f"shelf/visible/{workspace}"
@@ -4452,6 +4474,7 @@ class MainWindow(QMainWindow):
             self.params_layout.addWidget(hint)
             self.params_layout.addStretch(1)
         self._refresh_dope()
+        self._stage_edit_sync()
 
     def _refresh_dope(self) -> None:
         """The Dope Sheet follows the selected character and its keys (asked again only when they change)."""
@@ -4753,6 +4776,7 @@ class MainWindow(QMainWindow):
         the object live (judges r12: they only changed after the move)."""
         self.notice(f"Moving {name}   Δ {off[0]:+.3f}  {off[1]:+.3f}  {off[2]:+.3f} m   ·   click or Return places, "
                     "Esc or right-click cancels, arrows nudge (Shift fine), Shift-drag up and down", 600000)
+        self._edit_box_moving(name, off)
         spins = {a: s for (n, k, a), s in getattr(self, "_lens_spins", {}).items()
                  if n == name and k == "position" and a is not None}
         if not spins:
@@ -4785,6 +4809,22 @@ class MainWindow(QMainWindow):
                     except RuntimeError:  # the field was rebuilt
                         pass
         self.notice(f"Moved {name}" if kept else f"Move cancelled: {name} is back where it was", 2500)
+        if not kept:
+            self._edit_box_moving(name, None)
+
+    def _edit_box_moving(self, name: str, off) -> None:
+        """G: the edit box's Position follows the move live, like the Lens (None: back where it was)."""
+        layer = getattr(self, "sel_layer", None)
+        if layer is None or layer.box.name != name:
+            return
+        try:
+            base = list(self.engine.get_object(name)["position"])  # the scene changes only when the move ends
+        except (CommandError, KeyError, TypeError):
+            return
+        for i, a in enumerate("xyz"[: len(base)]):
+            f = layer.box.fields.get(("position", a))
+            if f is not None:
+                f.set_value(base[i] + (float(off[i]) if off is not None else 0.0))
 
     def _choice(self, name, key, value, spec: P.ParamSpec) -> QComboBox:
         c = QComboBox()
@@ -4863,17 +4903,22 @@ class MainWindow(QMainWindow):
                 dock.setVisible(dock.objectName() in extras)
 
     def _stage_placed(self) -> None:
-        """Stage moved its parts: the handle chips and the shelf find their places again."""
+        """Stage moved its parts: the handle chips, the shelf and the edit box find their places again."""
         self._place_handle_bar()
+        if getattr(self, "sel_layer", None) is not None:
+            self.sel_layer.request_sync()
         shelf = getattr(self, "shelf", None)
         if self.stage is None or shelf is None or shelf.parent() is not self.viewport:
             return
         slots = self.stage.slots()
         left = [r for n, r in slots.items() if n in ("Find", "Pattern")]
-        x = (max(r.right() for r in left) + 1 + TOKENS["space.2"]) if left else TOKENS["space.2"]
-        y = self.stage.pill.geometry().bottom() + 1 + TOKENS["space.2"] if hasattr(self.stage, "pill") else 56
-        right = [r.left() for r in slots.values() if r.left() > x]  # the Lens, Graph... drawers on the right
-        room = (min(right) - TOKENS["space.2"] if right else self.viewport.width() - TOKENS["space.2"]) - x
+        # the tool shelf is horizontal, in the view under the toolbar arm, right of the left drawer (bible)
+        gap = int(TOKENS["space.2"])
+        x = (max(r.right() for r in left) + 1 + gap) if left else self.stage.left_x()
+        y = self.stage.top_y()
+        right = [r.left() for n, r in slots.items() if r.left() > x and STAGE_DRAWERS[n][0] == "right"]
+        room = (min(right) - gap if right else self.stage.right_x()) - x
+        shelf.set_compact(self.stage.compact)  # icon tiles at 1366 x 768, like the legs
         shelf.set_max_width(max(room, shelf.CELL + 12))  # tools wrap to a second row rather than run under a drawer
         shelf.move(x, y)
 
@@ -4883,8 +4928,9 @@ class MainWindow(QMainWindow):
             return
         bar.adjustSize()
         lift = 12
-        if getattr(self, "stage", None) is not None:  # Stage: sit above the selection chip, never over it
-            lift = self.viewport.height() - self.stage.chip.y() + TOKENS["space.2"]
+        stage = getattr(self, "stage", None)
+        if stage is not None:  # Stage: sit above the bottom arm, never over it
+            lift = self.viewport.height() - stage.floor_y() + int(TOKENS["space.2"])
         bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - lift)
         hint = getattr(getattr(self, "stage", None), "hint", None)
         if hint is not None and hint.isVisible():  # the hint line goes above the bar (judges 12-13: it covered it)
@@ -5921,6 +5967,10 @@ class MainWindow(QMainWindow):
             self.toggle_maximize()
         self._classic_margins = self.contentsMargins()
         self.setContentsMargins(0, 0, 0, 0)
+        central = self.centralWidget().layout() if self.centralWidget() is not None else None
+        if central is not None:  # frameless view (Gamma bible "Layout")
+            central.setContentsMargins(0, 0, 0, 0)
+            central.setSpacing(0)
         if self.stage is None:
             self.stage_menu = QMenu(self)
             self.stage_menu.aboutToShow.connect(self._fill_stage_menu)
@@ -5932,6 +5982,9 @@ class MainWindow(QMainWindow):
             self.stage.redo_btn.clicked.connect(self.redo)
             self.stage.play_btn.clicked.connect(self.toggle_play)
             self.stage.cancel_btn.clicked.connect(self.cancel_cook)
+            self.stage.on_scrub = self.slider.setValue  # the bottom arm's mini ruler
+            self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
+            self.stage.set_view_modes(SHADINGS, self.viewport.shading)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
@@ -5942,6 +5995,15 @@ class MainWindow(QMainWindow):
             self.graph_full_btn.clicked.connect(lambda _=False: self.toggle_graph_full())
             self.stage.drawers["Graph"].add_header_button(self.graph_full_btn)
             self.node_view.drawer = True  # framed, the drawer shows the whole network at the far level
+            from .stage.editbox import StageSelection
+
+            # selection marks, the edit box and the hover box over the shot (Gamma phase 3)
+            self.sel_layer = StageSelection(self.viewport, self.stage)
+            self.sel_layer.box.on_edit = self._edit
+            self.sel_layer.box.on_action = self._edit_box_action
+            self.sel_layer.extra_blocked = self._floating_parts
+            self.viewport.on_painted = self.sel_layer.request_sync
+            self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)
         self.stage.animate = False
         for name in STAGE_DRAWERS:
@@ -5962,6 +6024,13 @@ class MainWindow(QMainWindow):
 
             self._menu_chamfer = MenuChamfer(self)
             QApplication.instance().installEventFilter(self._menu_chamfer)
+        if getattr(self, "_latch_marks", None) is None:  # stylesheet buttons latch like StageButtons: amber square
+            from .stage.glass import LatchMarks
+
+            self._latch_marks = LatchMarks(self)
+            qapp = QApplication.instance()
+            if qapp is not None:
+                qapp.installEventFilter(self._latch_marks)
         self.stage_open = []
         for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar()):
             if w is not None:
@@ -6057,6 +6126,93 @@ class MainWindow(QMainWindow):
     def _open_selection(self) -> None:
         self.toggle_drawer("Lens", True)
 
+    # -- Stage selection: marks, the edit box and the hover box (Gamma phase 3) ----------------------------
+    def _stage_fields(self, name: str) -> tuple[str, list]:
+        """(type words, the edit box's fields) for an object: its kind's few most used numbers."""
+        from .stage.editbox import FieldDef
+
+        obj = self.engine.get_object(name)
+        kind = obj["kind"]
+        words = "character" if kind == "mesh_collider" and obj.get("source") else kind.replace("_", " ")
+        maker = self.engine.describe_graph().get("makers", {}).get(name, name)
+        if maker != name:  # a node's copy: its values are the node's to change (the Lens says so)
+            return f"{words} · made by {maker}", []
+        if self._anim_node_of(name):  # an animated object shows its values on the current frame
+            plain = self.engine.scene.graph["nodes"][name]["params"]
+            obj = {**obj, **{k: v for k, v in self._values_now(name, plain).items() if k in obj}}
+        keys = EDIT_FIELDS.get(kind)
+        if keys is None:
+            first = PANELS.get(kind, (("", [k for k in obj if k not in ("kind", "name", "solver")]),))[0][1]
+            keys = tuple(first)
+        out = []
+        for key in keys:
+            spec, v = self._spec(kind, name, key), obj.get(key)
+            if spec is None or spec.text or spec.choices or spec.toggle or v is None or isinstance(v, bool):
+                continue
+            if isinstance(v, (list, tuple)):
+                if not v or any(not isinstance(x, (int, float)) for x in v):
+                    continue
+                out.append(FieldDef(key, spec.label, list(v), spec, tuple("xyz"[: len(v)])))
+            elif isinstance(v, (int, float)):
+                out.append(FieldDef(key, spec.label, v, spec))
+            if EDIT_FIELDS.get(kind) is None and len(out) == 2:
+                break
+        return words, out
+
+    def _stage_edit_sync(self) -> None:
+        """The edit box follows the selection and its values (after a pick, an edit or an undo: whenever the Lens
+        is filled again)."""
+        layer = getattr(self, "sel_layer", None)
+        if layer is None:
+            return
+        name = self.selected
+        if not name or name not in self.engine.scene.object_names():
+            layer.set_selection([])
+            return
+        try:
+            words, fields = self._stage_fields(name)
+        except (CommandError, KeyError):  # removed by a queued command meanwhile
+            layer.set_selection([])
+            return
+        layer.set_selection([name], words, fields)
+
+    def _stage_hover(self, name: str | None) -> None:
+        layer = getattr(self, "sel_layer", None)
+        if layer is None:
+            return
+        detail = ""
+        if name:
+            try:
+                words, fields = self._stage_fields(name)
+            except (CommandError, KeyError):
+                name = None
+            else:
+                detail = words
+                f = next((f for f in fields if not isinstance(f.value, list)), None)
+                if f is not None:
+                    unit = f" {f.spec.unit}" if f.spec.unit else ""
+                    detail += f" · {f.label.lower()} {P._fmt(f.value)}{unit}"
+        layer.set_hover(name, detail)
+
+    def _edit_box_action(self, word: str, name: str) -> None:
+        if word == "Lens":
+            self._open_selection()
+        elif word == "Frame":
+            if not self.viewport.frame_object(name):
+                self.notice(f"{name} has no shape in this frame to frame", 3000)
+        elif word == "Hide":  # gone from the view, so no longer selected: its box goes with it
+            self.set_hidden(name, True)
+            self.deselect()
+            self.notice(f"Hid {name}. Alt+H shows everything", 4000)
+
+    def _floating_parts(self) -> list:
+        """What else floats over the shot that the edit box keeps clear of: the tool shelf and the handle bar."""
+        out = []
+        for w in (getattr(self, "shelf", None), getattr(self, "handle_bar", None)):
+            if w is not None and w.isVisible() and w.parent() is self.viewport:
+                out.append(w.geometry().adjusted(-8, -8, 8, 8))
+        return out
+
     def _stage_focus_changed(self, _old, new) -> None:
         if getattr(self, "stage", None) is None:
             return
@@ -6136,6 +6292,8 @@ class MainWindow(QMainWindow):
         saved = bool(self.scene_path) and self._undo_top() is self._saved_top
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
+        fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
+        self.stage.set_camera(f"persp {round(12.0 / math.tan(fov / 2))}mm" if fov else "persp")
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
         adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
         label = f"{picked} · hidden (Alt+H)" if picked and picked in self.viewport.hidden else picked
