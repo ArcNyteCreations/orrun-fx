@@ -395,7 +395,7 @@ def _merge(ctx, inputs, p):
               "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 4.0, 0.01,
                                  help="Uniform scale about the world origin; sizes scale too")},
       defaults={"translate": (0.0, 0.0, 0.0), "scale": 1.0},
-      summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale}]")  # fmt: skip
+      summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale!=1}]")  # fmt: skip
 def _transform(ctx, inputs, p):
     """Move and scale everything on the wire."""
     t, s = p["translate"], p["scale"]
@@ -1347,8 +1347,8 @@ class Graph:
             key = run.keys.get(k)
             if key is not None:
                 st["key"] = key
-            if times is not None and key is not None and key in times:
-                st["cook_ms"] = round(times[key] * 1000.0, 3)
+            if times is not None and key is not None and (sec := times.get(key)) is not None:  # one read: may be trimmed
+                st["cook_ms"] = round(sec * 1000.0, 3)
 
     def _assemble(self, solvers: list[dict], res: Cooked) -> None:
         by_kind: dict[str, dict] = {}

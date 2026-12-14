@@ -353,6 +353,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self.last_broken: dict | None = None
         self.scene = scene or Scene()
         self._cook_cache: dict = {}
+        self._times_lock = threading.Lock()  # guards _cook_times (the worker's _note and the UI's node_status)
         self._cook_times: dict[str, float] = {}  # content key -> seconds of its last cook (the node footer)
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
@@ -446,16 +447,18 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def _note(self, cooked: G.Cooked) -> None:
         self._report = {"cooked": cooked.cooked, "reused": cooked.reused, "warnings": cooked.warnings,
                         "makers": cooked.makers}
-        self._cook_times.update(cooked.times)
+        with self._times_lock:
+            self._cook_times.update(cooked.times)
         self._trim_times()
 
     def _trim_times(self) -> None:
         """Cook times by content key (the node editor's footer): a cap, not a cache. Status runs add to it every
         frame of playback (a time-dependent node's key changes each frame), so it is trimmed there too."""
-        times = self._cook_times
-        if len(times) > 4096:
-            for k in list(times)[: len(times) - 2048]:
-                del times[k]
+        with self._times_lock:  # the command worker (_note) and the UI (node_status) both trim
+            times = self._cook_times
+            if len(times) > 4096:
+                for k in list(times)[: len(times) - 2048]:
+                    times.pop(k, None)
 
     def _edit(self, label: str, change, verify=None) -> Any:
         """Run ``change(graph)``, recook, and keep the edit as one undo step.
@@ -2026,6 +2029,18 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         return {"node": node, "values": values, "keyed": keyed}
 
     # -- geometry (attributes, groups, spreadsheet) ------------------------------------------------
+    def _geo_evaluate(self, g: G.Graph, node: str, frame: float, graph: dict) -> dict:
+        """Cook ``node`` for inspection on a private copy of the inspection cache, holding the lock only to copy
+        and to merge back: a heavy node cooking for a preview must not stall the UI's node_status."""
+        with self._geo_lock:
+            if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
+                self._geo_cache.clear()
+            cache = dict(self._geo_cache)
+        value = g.evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
+        with self._geo_lock:
+            self._geo_cache.update(cache)
+        return value
+
     def geometry(self, node: str, output: str | None = None, frame: float = 0.0, graph: dict | None = None):
         """The Geometry a node outputs (objects wires are shown as points with attributes). For the UI and
         scripts; agents use get_geometry. Safe to call from another thread than the command worker. ``graph``
@@ -2046,13 +2061,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if not outs:
             raise CommandError(f"node {node!r} ({t.label}) outputs no geometry or objects"
                                + (f" on {output!r}" if output else ""))
-        with self._geo_lock:
-            if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
-                self._geo_cache.clear()
-            try:
-                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps, disk=_node_disk())[outs[0].name]
-            except G.GraphError as e:
-                raise CommandError(str(e)) from None
+        try:
+            value = self._geo_evaluate(g, node, frame, graph)[outs[0].name]
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
         if isinstance(value, Geometry):
             return value
         if isinstance(value, FieldModel):
@@ -2078,11 +2090,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         outs = [s for s in g.type_of(node).outputs if s.type == "field"]
         if not outs:
             return None
-        with self._geo_lock:
-            try:
-                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps, disk=_node_disk())[outs[0].name]
-            except G.GraphError:
-                return None
+        try:
+            value = self._geo_evaluate(g, node, frame, graph)[outs[0].name]
+        except G.GraphError:
+            return None
         return value if isinstance(value, FieldModel) else None
 
     @_guarded(mutates=False)
