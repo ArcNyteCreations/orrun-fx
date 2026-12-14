@@ -17,6 +17,11 @@ import os
 
 import pytest
 
+# every graph edit checks that it changed no node it shares with the live scene (core/commands.py _edit)
+# (not on nightly runs, whose speed limits are strict: the check dumps the whole graph several times per edit)
+if not any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMING", "ORRUNFX_NIGHTLY")):
+    os.environ.setdefault("ORRUNFX_CHECK_FORKS", "1")
+
 try:
     from hypothesis import HealthCheck, settings
 except ImportError:  # a job that installs only what its own tests need (e.g. the Blender render job)
