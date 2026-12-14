@@ -78,9 +78,9 @@ def test_sph_dam_break_keeps_mass_and_never_gains_energy():
 _ALL = LO_X | HI_X | LO_Y | HI_Y | LO_Z | HI_Z
 
 
-def _gas_box(dx, buoyancy):
+def _gas_box(dx, buoyancy, advection="maccormack"):
     s = GasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=dx, vorticity=0.0, closed=_ALL,
-                              buoyancy=buoyancy), device="cpu")
+                              buoyancy=buoyancy, scalar_advection=advection), device="cpu")
     s.grid.set_tiles(np.ones(s.grid.tiles_shape, bool))
     x = (np.indices(s.grid.shape).transpose(1, 2, 3, 0) + 0.5) * dx
     blob = np.exp(-((x - [0.4, 0.4, 0.2]) ** 2).sum(-1) / 0.01).astype(np.float32)
@@ -89,9 +89,10 @@ def _gas_box(dx, buoyancy):
     return s, float(blob.sum())
 
 
-def test_gas_mass_is_exact_in_a_still_closed_box():
+@pytest.mark.parametrize("advection", ["maccormack", "conservative"])
+def test_gas_mass_is_exact_in_a_still_closed_box(advection):
     """No forces, no sources, no decay: 240 full steps (advect, walls, projection) keep the smoke's mass."""
-    s, m0 = _gas_box(0.05, buoyancy=0.0)
+    s, m0 = _gas_box(0.05, buoyancy=0.0, advection=advection)
     for _ in range(240):
         s.step(1 / 48)
     assert s.grid.dense("density").sum() / m0 == pytest.approx(1.0, abs=2e-3)
@@ -109,6 +110,21 @@ def test_gas_mass_drift_stays_bounded_while_hot_smoke_rises():
         ratios.append(float(s.grid.dense("density").sum()) / m0)
     assert min(ratios) > 0.55, f"smoke mass fell to {min(ratios):.0%} of the start"
     assert max(ratios) < 1.02, f"smoke mass grew to {max(ratios):.0%} of the start"
+
+
+def test_gas_mass_is_kept_while_hot_smoke_rises_with_conservative_advection():
+    """The same rising plume with flux-form advection (gas_domain version 2): what leaves one voxel enters the
+    next and the box is closed, so the total only moves by float rounding (measured: under 1e-6 at 5 cm and
+    2.5 cm, 2026-12-13), while the plume still rises as far as with MacCormack."""
+    s, m0 = _gas_box(0.05, buoyancy=1.0, advection="conservative")
+    ratios = []
+    for _ in range(120):
+        s.step(1 / 48)
+        ratios.append(float(s.grid.dense("density").sum()) / m0)
+    assert min(ratios) > 1 - 1e-4 and max(ratios) < 1 + 1e-4, f"smoke mass drifted to {min(ratios):.5f}-{max(ratios):.5f}"
+    d = s.grid.dense("density")
+    rise = float((d * np.indices(d.shape)[2]).sum() / d.sum()) * 0.05
+    assert rise > 0.55, f"the plume's centre only reached {rise:.2f} m (it starts at 0.2 m, the lid is at 0.8 m)"
 
 
 @pytest.mark.slow

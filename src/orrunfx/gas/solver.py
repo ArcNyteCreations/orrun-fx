@@ -24,6 +24,7 @@ from .grid import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z, TileGrid
 from .pressure import PressureSolver
 from .sources import SPHERE, k_emit_scalar, k_emit_velocity
 
+ADVECTION = ("conservative", "maccormack")  # how scalars are carried (GasSettings.scalar_advection)
 SIDES = {"-x": LO_X, "+x": HI_X, "-y": LO_Y, "+y": HI_Y, "-z": LO_Z, "+z": HI_Z}
 
 
@@ -77,6 +78,11 @@ class GasSettings:
     pressure_iterations: int = 200
     multigrid: bool = True
     maccormack: bool = True
+    # scalars (smoke, heat, fuel...): "maccormack" (backtrace, sharp, does not keep mass) or "conservative"
+    # (finite volume: what leaves one voxel enters the next, so mass stays; substeps to a total Courant of
+    # ``courant``). Velocity is always carried by MacCormack (or first order with ``maccormack=False``).
+    scalar_advection: str = "maccormack"
+    courant: float = 0.9
     seed: int = 0
 
 
@@ -101,6 +107,8 @@ class GasSolver:
         self.forces: list[Callable[[GasSolver, float], None]] = []  # extra forces (turbulence, fields)
         self.colliders: list[Callable[[GasSolver], None]] = []  # rasterize solids into solid/su/sv/sw
         self.uses_expansion = False
+        self._courant_buf: wp.array | None = None
+        self.last_flux_substeps = 0
         self.time = 0.0
         self.steps = 0
         self.last = {}
@@ -228,12 +236,39 @@ class GasSolver:
         # velocity: every component carried by the old velocity, into fresh buffers, then swapped in
         for axis, name in enumerate(("u", "v", "w")):
             self._advect_field(name, axis, u, v, w, dt, False, g[name + "2"])
-        for c in self.channels.values():
-            out = g["tmp_c"]
-            self._advect_field(c.name, 3, u, v, w, dt, c.nonneg, out)
-            wp.copy(g[c.name], out)
+        if self.s.scalar_advection == "conservative":
+            self._advect_scalars_flux(u, v, w, dt)
+        else:
+            for c in self.channels.values():
+                out = g["tmp_c"]
+                self._advect_field(c.name, 3, u, v, w, dt, c.nonneg, out)
+                wp.copy(g[c.name], out)
         for name in ("u", "v", "w"):
             g.fields[name], g.fields[name + "2"] = g.fields[name + "2"], g.fields[name]
+
+    def flux_substeps(self, dt: float) -> int:
+        """Substeps the flux-form advection needs to keep its total Courant number under ``courant``."""
+        g = self.grid
+        if not g.n_active:
+            return 1
+        out = self._courant_buf
+        if out is None or out.shape[0] < g.n_active:
+            out = self._courant_buf = wp.zeros(max(g.n_active, 64), dtype=float, device=self.device)
+        wp.launch(ops.k_max_courant, g.n_active, [g.view, g["u"], g["v"], g["w"], out], device=self.device)
+        c = float(out.numpy()[: g.n_active].max()) * dt / g.dx
+        return max(1, math.ceil(c / max(self.s.courant, 1e-3)))
+
+    def _advect_scalars_flux(self, u, v, w, dt: float) -> None:
+        g, d, n = self.grid, self.device, self.grid.threads
+        sub = self.flux_substeps(dt)
+        h = dt / sub
+        tmp = g["tmp_c"]
+        for c in self.channels.values():
+            f = g[c.name]
+            for _ in range(sub):
+                wp.launch(ops.k_advect_flux, n, [g.view, u, v, w, f, tmp, h, int(c.nonneg)], device=d)
+                wp.copy(f, tmp)
+        self.last_flux_substeps = sub
 
     def _forces(self, dt: float) -> None:
         g, d, n, s = self.grid, self.device, self.grid.threads, self.s
