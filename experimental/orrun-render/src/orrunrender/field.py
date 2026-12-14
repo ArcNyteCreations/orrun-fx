@@ -60,6 +60,11 @@ class BrickLevel:
         self.sdf = np.ascontiguousarray(self.sdf, np.uint8).reshape(-1, BRICK**3)
         if self.facing is not None:
             self.facing = np.ascontiguousarray(self.facing, np.uint8).reshape(-1)
+            if len(self.facing) and int(self.facing.max()) >= 64:
+                raise ValueError("a brick's facing mask has bits past the six facings (corrupt or newer format)")
+            if self.tile_first is None:  # tiles follow the bricks in the order given
+                pop = np.array([bin(i).count("1") for i in range(64)], np.int64)[self.facing]
+                self.tile_first = (np.cumsum(pop) - pop).astype(np.uint32)
             self.tile_first = np.ascontiguousarray(self.tile_first, np.uint32).reshape(-1)
         self.key = morton(self.coord)
         if len(self.key) > 1 and np.any(np.diff(self.key.astype(np.int64)) <= 0):
@@ -67,10 +72,7 @@ class BrickLevel:
             self.coord, self.sdf, self.key = self.coord[order], self.sdf[order], self.key[order]
             if self.facing is not None:  # tile_first points into the tile arrays: it moves with its brick
                 self.facing = self.facing[order]
-                self.tile_first = self.tile_first[order] if self.tile_first is not None else None
-        if self.facing is not None and self.tile_first is None:
-            pop = np.array([bin(i).count("1") for i in range(64)], np.int64)[self.facing]
-            self.tile_first = (np.cumsum(pop) - pop).astype(np.uint32)
+                self.tile_first = self.tile_first[order]
 
     @property
     def ntiles(self) -> int:

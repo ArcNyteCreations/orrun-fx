@@ -907,6 +907,7 @@ class FieldUpload:
             t.b_nb = wp.full(6, -1, dtype=int, device=dev)
             self._empty_tiles(dev, 1)
             self.nbytes = 0
+            self.tile_bytes = 0
             return
         inv, wlo, whi, bvh_ids, base, mat, cell, nbr_, ir, it0 = [], [], [], [], [], [], [], [], [], []
         for inst in instances:

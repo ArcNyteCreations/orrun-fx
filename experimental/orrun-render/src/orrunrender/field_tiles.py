@@ -64,6 +64,8 @@ class TileChannel:
     def __post_init__(self):
         if self.codec in CODEC_WIDTH:
             self.width = CODEC_WIDTH[self.codec]
+        elif self.codec == "raw" and self.encoding == "normal":
+            self.width = 2  # facing-frame x, y; z is rebuilt
         elif self.codec != "raw":
             raise ValueError(f"tile channel {self.name}: unknown codec {self.codec!r}")
         if self.r % 4 or self.r <= 0:
@@ -456,6 +458,7 @@ def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndar
             src = old_first[br].astype(np.int64) + _POP[old_mask[br] & ((1 << bf) - 1)]
             new[tile_index(bs, br, bf, level)] = tex[src]
             lv.tiles[k] = np.rint(new).astype(np.uint8)
+            bs.channels[k] = TileChannel(k, "raw", och.r, och.encoding, och.default, och.width)  # re-laid decoded
     ti = tile_index(bs, rows, F, level)
     a = F // 2
     ua = np.array([u for u, _ in AXES])[a]

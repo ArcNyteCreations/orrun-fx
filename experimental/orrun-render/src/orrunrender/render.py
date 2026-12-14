@@ -1641,7 +1641,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         if n_lights > 0 or lamps.sun_on != 0:
                             n_side = wp.vec3(0.0)
                             if h.kind != 2:
-                                n_side = n
+                                n_side = ng  # the shadow ray's side: the geometric one (normal tiles bend n)
                             ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - ng * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
                                                  tri_area, tri_light_pmf, tri_mat, lamps)
                             if ls.pdf > 0.0:
@@ -1663,8 +1663,11 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                         bs = closures_sample(cl, ub)
                         if bs.ok == 0:
                             break
-                        if fs.ok == 1 and gbvh.fld.ao == 1:  # occlusion tiles: less indirect light (glTF)
-                            beta = beta * shade_occlusion(gbvh.fld, fs)
+                        if fs.ok == 1:
+                            if bs.refract == 0 and bs.sss == 0 and wp.dot(bs.wo, ng) <= 0.0:
+                                break  # a lobe around a tile-bent normal went under the surface: that share is lost
+                            if gbvh.fld.ao == 1:  # occlusion tiles: less indirect light (glTF)
+                                beta = beta * shade_occlusion(gbvh.fld, fs)
                         beta = wp.cw_mul(beta, wp.vec3(bs.w[0], bs.w[1], bs.w[2]))
                         if bounce == 0:
                             pw_d = v3(bs.pd)
@@ -2224,7 +2227,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                         if n_lights > 0 or lamps.sun_on != 0:
                             n_side = wp.vec3(0.0)
                             if h.kind != 2:
-                                n_side = n
+                                n_side = ng  # the shadow ray's side: the geometric one (normal tiles bend n)
                             ls = wp.static(sample_lamp if LAMPS else sample_tri)(ul, origin, x - ng * RAY_EPS, n_side, n_pick, light_tri, lt, n_lights, verts, tris,
                                                  tri_area, tri_light_pmf, tri_mat, lamps)
                             if ls.pdf > 0.0:
@@ -2246,8 +2249,11 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                         bs = closures_sample(cl, ub)
                         if bs.ok == 0:
                             break
-                        if fs.ok == 1 and gbvh.fld.ao == 1:  # occlusion tiles: less indirect light (glTF)
-                            beta = beta * shade_occlusion(gbvh.fld, fs)
+                        if fs.ok == 1:
+                            if bs.refract == 0 and bs.sss == 0 and wp.dot(bs.wo, ng) <= 0.0:
+                                break  # a lobe around a tile-bent normal went under the surface: that share is lost
+                            if gbvh.fld.ao == 1:  # occlusion tiles: less indirect light (glTF)
+                                beta = beta * shade_occlusion(gbvh.fld, fs)
                         beta = wp.cw_mul(beta, bs.w)
                         if bounce == 0:
                             pw_d = bs.pd
