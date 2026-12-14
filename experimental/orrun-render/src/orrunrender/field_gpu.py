@@ -41,6 +41,7 @@ SMOOTH_H_EDGE = 0.15  # ... where it touches a sharp-edge cell (field.SMOOTH_H_E
 EDGE_COS_LO = 0.9945  # cos 6 deg: below this angle between smooth and cell normal, the smooth one
 EDGE_COS_HI = 0.9781  # cos 12 deg: past this, the cell's own (an edge the stencil straddles)
 vec8i = wp.types.vector(length=8, dtype=int)
+vec8f = wp.types.vector(length=8, dtype=float)
 SEAM = 1.0  # FR2 default facing pick (field_tiles.seam_weight); chosen by the seam measurement
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # the order of inst_r / inst_t0
 # FR6 float channels (tile channel 4 + k): biophysical skin, then the detail recipe (orrunrender.recipe)
@@ -110,6 +111,16 @@ class FieldTree:
     e_cell: wp.array(dtype=int)
     e_head: wp.array(dtype=int)
     e_pl: wp.array(dtype=wp.vec4)
+    # FR6 hero instances (bricks version 2, C1): per instance its priority (0 plain), cover box (local), band
+    # (local units), smallest scale (local distance -> world) and store origin; the hero instances' numbers
+    inst_hero: wp.array(dtype=int)
+    inst_clo: wp.array(dtype=wp.vec3)
+    inst_chi: wp.array(dtype=wp.vec3)
+    inst_band: wp.array(dtype=float)
+    inst_smin: wp.array(dtype=float)
+    inst_org: wp.array(dtype=wp.vec3)
+    heroes: wp.array(dtype=int)
+    n_hero: int
 
 
 @wp.struct
@@ -791,6 +802,239 @@ def _to_world(m: wp.mat44, g: wp.vec3, d: wp.vec3) -> wp.vec3:
     return -wp.normalize(d)
 
 
+# -- FR6: hero instances (bricks version 2) -----------------------------------------------------------------------
+# A hero (priority > 0) replaces what lies below it (the union of the plain instances) inside its cover box, blended
+# over the box's inner band: f = lerp(below, hero, w), w = smoothstep(inside / band) (field_store.Store.distance is
+# the reference). On a ray: plain instances skip the cover boxes; a hero's core (w = 1) is its own walk; the band
+# is marched on the blended distance with point reads. Heroes must not overlap each other (FieldUpload refuses).
+HERO_FAR = 4.0  # cells: a point with no level-0 brick reads as outside, at the band's edge
+HERO_STEPS = 1024
+MAX_HEROES = 8
+
+
+@wp.func
+def point_dist(fld: FieldTree, i: int, x: wp.vec3) -> wp.vec2:
+    """World distance of instance ``i`` at world ``x`` from its level-0 bricks; second slot 1 if a brick holds x."""
+    pl = wp.transform_point(fld.inst_inv[i], x)
+    c = fld.inst_cell[i]
+    g = (pl - fld.inst_org[i]) / (8.0 * c)
+    bx = wp.int64(int(wp.floor(g[0])) + KEY_OFF)
+    by = wp.int64(int(wp.floor(g[1])) + KEY_OFF)
+    bz = wp.int64(int(wp.floor(g[2])) + KEY_OFF)
+    ky = wp.int64(KEY_Y)
+    b = find_brick(fld, i, (bx * ky + by) * ky + bz)
+    if b < 0:
+        return wp.vec2(HERO_FAR * c * fld.inst_smin[i], 0.0)
+    v = sample_brick_e(fld, b, (pl - fld.b_lo[b]) / c)
+    return wp.vec2(v * c * fld.inst_smin[i], 1.0)
+
+
+@wp.func
+def below_dist(fld: FieldTree, x: wp.vec3) -> wp.vec3:
+    """The plain instances' union at world ``x``: (distance, valid, which instance or -1)."""
+    best = wp.vec3(1.0e30, 0.0, -1.0)
+    q = wp.bvh_query_aabb(fld.tlas, x, x)
+    i = int(0)
+    while wp.bvh_query_next(q, i):
+        if fld.inst_hero[i] == 0:
+            pd = point_dist(fld, i, x)
+            if pd[0] < best[0]:
+                best = wp.vec3(pd[0], pd[1], float(i))
+    return best
+
+
+@wp.func
+def hero_w(fld: FieldTree, h: int, x: wp.vec3) -> float:
+    pl = wp.transform_point(fld.inst_inv[h], x)
+    lo = fld.inst_clo[h]
+    hi = fld.inst_chi[h]
+    inside = wp.min(wp.min(wp.min(pl[0] - lo[0], pl[1] - lo[1]), wp.min(pl[2] - lo[2], hi[0] - pl[0])),
+                    wp.min(hi[1] - pl[1], hi[2] - pl[2]))
+    a = wp.clamp(inside / wp.max(fld.inst_band[h], 1.0e-30), 0.0, 1.0)
+    return a * a * (3.0 - 2.0 * a)
+
+
+@wp.func
+def blended(fld: FieldTree, h: int, x: wp.vec3) -> wp.vec4:
+    """(f, valid, w, below instance) of hero ``h`` over the plain union at world ``x``."""
+    w = hero_w(fld, h, x)
+    bd = below_dist(fld, x)
+    hd = point_dist(fld, h, x)
+    f = bd[0] + w * (hd[0] - bd[0])
+    ok = float(1.0)
+    if w < 1.0 and bd[1] == 0.0:
+        ok = 0.0
+    if w > 0.0 and hd[1] == 0.0:
+        ok = 0.0
+    if w == 0.0:
+        f = bd[0]
+    return wp.vec4(f, ok, w, bd[2])
+
+
+@wp.func
+def _box_span(m: wp.mat44, lo: wp.vec3, hi: wp.vec3, o: wp.vec3, d: wp.vec3) -> wp.vec2:
+    """Ray parameter range inside a local box (empty: x > y)."""
+    ol = wp.transform_point(m, o)
+    dl = wp.transform_vector(m, d)
+    ta = float(-1.0e30)
+    tb = float(1.0e30)
+    for k in range(3):
+        if dl[k] != 0.0:
+            t0 = (lo[k] - ol[k]) / dl[k]
+            t1 = (hi[k] - ol[k]) / dl[k]
+            ta = wp.max(ta, wp.min(t0, t1))
+            tb = wp.min(tb, wp.max(t0, t1))
+        elif ol[k] < lo[k] or ol[k] > hi[k]:
+            tb = -1.0e30
+    return wp.vec2(ta, tb)
+
+
+@wp.func
+def _segment(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, a: float, b: float) -> FieldHit:
+    """Instance ``i``'s own walk over (a, b) only."""
+    if b <= a or a >= fh.t:
+        return fh
+    tmp = fh
+    tmp.t = wp.min(fh.t, b)
+    tmp.inst = -1
+    r = _instance(tmp, fld, i, o, d, a)
+    if r.inst == i and r.t < fh.t:
+        return r
+    return fh
+
+
+@wp.func
+def _plain_cut(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
+    """A plain instance's walk on the parts of the ray outside every hero's cover box."""
+    sa = vec8f(1.0e30)
+    sb = vec8f(1.0e30)
+    n = int(0)
+    for k in range(fld.n_hero):
+        if k < MAX_HEROES:
+            h = fld.heroes[k]
+            sp = _box_span(fld.inst_inv[h], fld.inst_clo[h], fld.inst_chi[h], o, d)
+            if sp[0] < sp[1] and sp[1] > tmin and sp[0] < fh.t:
+                j = n  # insertion by entry
+                for _s in range(MAX_HEROES):
+                    if j > 0:
+                        if sa[j - 1] > sp[0]:
+                            sa[j] = sa[j - 1]
+                            sb[j] = sb[j - 1]
+                            j -= 1
+                sa[j] = sp[0]
+                sb[j] = sp[1]
+                n += 1
+    s0 = tmin
+    for k in range(n):
+        fh = _segment(fh, fld, i, o, d, s0, sa[k])
+        s0 = wp.max(s0, sb[k])
+    return _segment(fh, fld, i, o, d, s0, fh.t)
+
+
+@wp.func
+def _blend_hit(fh: FieldHit, fld: FieldTree, h: int, x: wp.vec3, t: float, d: wp.vec3) -> FieldHit:
+    """Fill a hit on a hero's band: normal from the blended distance; tiles from the hero where w >= 0.5, else
+    from the plain surface below (C1: single-surface picks switch at 0.5)."""
+    e = 0.5 * fld.inst_cell[h] * fld.inst_smin[h]
+    g = wp.vec3(0.0)
+    for k in range(3):
+        dk = wp.vec3(0.0)
+        dk[k] = e
+        g[k] = blended(fld, h, x + dk)[0] - blended(fld, h, x - dk)[0]
+    bl = blended(fld, h, x)
+    s = h
+    if bl[2] < 0.5 and bl[3] >= 0.0:
+        s = int(bl[3])
+    pd = point_dist(fld, s, x)
+    if pd[1] == 0.0:  # no brick of that surface here: the other one's
+        if s == h and bl[3] >= 0.0:
+            s = int(bl[3])
+        else:
+            s = h
+    m = fld.inst_inv[s]
+    pl = wp.transform_point(m, x)
+    c = fld.inst_cell[s]
+    gg = (pl - fld.inst_org[s]) / (8.0 * c)
+    ky = wp.int64(KEY_Y)
+    b = find_brick(fld, s, (wp.int64(int(wp.floor(gg[0])) + KEY_OFF) * ky + wp.int64(int(wp.floor(gg[1])) + KEY_OFF)) * ky
+                   + wp.int64(int(wp.floor(gg[2])) + KEY_OFF))
+    if b < 0:
+        return fh
+    n = wp.normalize(g)
+    if wp.length(g) == 0.0:
+        n = -wp.normalize(d)
+    fh.t = t
+    fh.inst = s
+    fh.normal = n
+    fh.ng = n
+    fh.b = b
+    pc = (pl - fld.b_lo[b]) / c
+    fh.p = wp.vec3(wp.clamp(pc[0], 0.0, 8.0), wp.clamp(pc[1], 0.0, 8.0), wp.clamp(pc[2], 0.0, 8.0))
+    # local normal: world normals map to local by the transpose of local-to-world's linear part
+    a = wp.inverse(wp.mat33(m[0, 0], m[0, 1], m[0, 2], m[1, 0], m[1, 1], m[1, 2], m[2, 0], m[2, 1], m[2, 2]))
+    nl = wp.transpose(a) * n
+    fh.nl = wp.normalize(nl)
+    return fh
+
+
+@wp.func
+def _band_march(fh: FieldHit, fld: FieldTree, h: int, o: wp.vec3, d: wp.vec3, a: float, b: float) -> FieldHit:
+    """First sign change of the blended distance over (a, b): bounded steps, then bisection."""
+    b = wp.min(b, fh.t)
+    if b <= a:
+        return fh
+    mn = 0.25 * fld.inst_cell[h] * fld.inst_smin[h]
+    mx = HERO_FAR * fld.inst_cell[h] * fld.inst_smin[h]  # past the band's edge the reads say only "far"
+    t0 = a
+    f0 = blended(fld, h, o + d * t0)
+    for _it in range(HERO_STEPS):
+        if t0 < b:
+            t1 = wp.min(t0 + wp.clamp(0.9 * wp.abs(f0[0]), mn, mx), b)
+            f1 = blended(fld, h, o + d * t1)
+            if f0[1] > 0.0 and f1[1] > 0.0 and (f0[0] < 0.0) != (f1[0] < 0.0):
+                lo = t0
+                hi = t1
+                flo = f0[0]
+                for _k in range(24):
+                    mid = 0.5 * (lo + hi)
+                    fm = blended(fld, h, o + d * mid)[0]
+                    if (fm < 0.0) == (flo < 0.0):
+                        lo = mid
+                        flo = fm
+                    else:
+                        hi = mid
+                tt = 0.5 * (lo + hi)
+                return _blend_hit(fh, fld, h, o + d * tt, tt, d)
+            t0 = t1
+            f0 = f1
+    return fh
+
+
+@wp.func
+def _hero(fh: FieldHit, fld: FieldTree, h: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
+    m = fld.inst_inv[h]
+    lo = fld.inst_clo[h]
+    hi = fld.inst_chi[h]
+    sp = _box_span(m, lo, hi, o, d)
+    ta = wp.max(sp[0], tmin)
+    tb = wp.min(sp[1], fh.t)
+    if ta >= tb:
+        return fh
+    bd = wp.vec3(fld.inst_band[h])
+    cs = _box_span(m, lo + bd, hi - bd, o, d)
+    ca = wp.max(cs[0], ta)
+    cb = wp.min(cs[1], tb)
+    if ca >= cb:  # the ray stays in the band
+        return _band_march(fh, fld, h, o, d, ta, tb)
+    fh = _band_march(fh, fld, h, o, d, ta, ca)
+    if fh.t <= ca:
+        return fh
+    fh = _segment(fh, fld, h, o, d, ca, cb)
+    if fh.t <= cb:
+        return fh
+    return _band_march(fh, fld, h, o, d, cb, tb)
+
+
 @wp.func
 def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float) -> FieldHit:
     """Nearest field crossing in (tmin, tmax) along o + t d (``inst`` = -1 if none)."""
@@ -806,7 +1050,13 @@ def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float
         cb = boxes_after(fld.tlas, o, d, fh.t * TIE_SLACK, done)
         for k in range(cb.n):  # dynamic loop, as in trace
             if k < 8:
-                fh = _instance(fh, fld, cb.c[k], o, d, tmin)
+                i = cb.c[k]
+                if fld.n_hero == 0:
+                    fh = _instance(fh, fld, i, o, d, tmin)
+                elif fld.inst_hero[i] > 0:
+                    fh = _hero(fh, fld, i, o, d, tmin)
+                else:
+                    fh = _plain_cut(fh, fld, i, o, d, tmin)
         more = 0
         if cb.n == 8:
             more = 1
@@ -1714,12 +1964,14 @@ class FieldUpload:
             t.b_lo = wp.zeros(1, dtype=wp.vec3, device=dev)
             t.apron = wp.zeros(APRON3, dtype=wp.float16, device=dev)
             t.b_nb = wp.full(6, -1, dtype=int, device=dev)
+            self._heroes(dev, [], [], [], [], [], [])
             self.edge_bytes = self._edges(dev, [np.zeros((1, 2), np.int32)], [], [], [])
             self._empty_tiles(dev, 1)
             self.nbytes = 0
             self.tile_bytes = 0
             return
         inv, wlo, whi, bvh_ids, base, mat, cell, nbr_, ir, it0 = [], [], [], [], [], [], [], [], [], []
+        hp, hlo, hhi, hband, hsmin, horg = [], [], [], [], [], []
         for inst in instances:
             row, bvh, c, slo, shi = stores[id(inst.bricks)]
             nbr_.append(len(inst.bricks.levels[0]))
@@ -1728,6 +1980,16 @@ class FieldUpload:
             m = np.eye(4)
             m[:3, :] = inst.matrix
             inv.append(np.linalg.inv(m))
+            pri = int(getattr(inst, "priority", 0))
+            cov = np.asarray(getattr(inst, "cover", None) if pri > 0 else np.zeros(6), np.float64).reshape(6)
+            hp.append(pri)
+            hlo.append(cov[:3])
+            hhi.append(cov[3:])
+            hband.append(float(getattr(inst, "band", 0.0)) if pri > 0 else 0.0)
+            hsmin.append(float(np.linalg.svd(m[:3, :3], compute_uv=False)[-1]))
+            horg.append(inst.bricks.origin)
+            if pri > 0:  # a hero's box takes in its cover box: its band is marched wherever the ray meets the cover
+                slo, shi = np.minimum(slo, cov[:3]), np.maximum(shi, cov[3:])
             corners = np.array([[x, y, z] for x in (slo[0], shi[0]) for y in (slo[1], shi[1]) for z in (slo[2], shi[2])])
             cw = corners @ m[:3, :3].T + m[:3, 3]
             wlo.append(cw.min(0))
@@ -1747,6 +2009,7 @@ class FieldUpload:
         t.inst_inv = wp.array(np.array(inv, np.float32), dtype=wp.mat44, device=dev)
         t.inst_mat = wp.array(np.array(mat, np.int32), dtype=int, device=dev)
         t.inst_cell = wp.array(np.array(cell, np.float32), dtype=float, device=dev)
+        self._heroes(dev, hp, hlo, hhi, hband, hsmin, horg, inv)
         t.b_lo = wp.array(np.concatenate(lo_all), dtype=wp.vec3, device=dev)
         apr = np.concatenate(apr_all).ravel()
         t.apron = wp.array(apr, dtype=wp.float16, device=dev)
@@ -1773,6 +2036,28 @@ class FieldUpload:
         self.tile_bytes = self._upload_texels(dev, tex, spectral)
         self.edge_bytes = self._edges(dev, be_all, ec_all, eh_all, ep_all)
         self.nbytes = int(apr.nbytes + rows * (12 + 24 + 16) + self.tile_bytes + self.edge_bytes)
+
+    def _heroes(self, dev, pri, lo, hi, band, smin, org, inv=None) -> None:
+        """FR6 hero instances (bricks version 2): per-instance arrays and the hero list. Heroes whose cover boxes
+        overlap are refused (the GPU blends each hero over the plain union only; field_store blends in order)."""
+        t = self.tree
+        n = max(len(pri), 1)
+        pad = (lambda a, shape: np.asarray(a, np.float32).reshape(shape) if len(a) else np.zeros(shape, np.float32))
+        t.inst_hero = wp.array(np.asarray(pri if pri else [0], np.int32), dtype=int, device=dev)
+        t.inst_clo = wp.array(pad(lo, (n, 3)), dtype=wp.vec3, device=dev)
+        t.inst_chi = wp.array(pad(hi, (n, 3)), dtype=wp.vec3, device=dev)
+        t.inst_band = wp.array(pad(band, (n,)), dtype=float, device=dev)
+        t.inst_smin = wp.array(pad(smin, (n,)) if smin else np.ones(1, np.float32), dtype=float, device=dev)
+        t.inst_org = wp.array(pad(org, (n, 3)), dtype=wp.vec3, device=dev)
+        heroes = [i for i, p in enumerate(pri) if p > 0]
+        if len(heroes) > MAX_HEROES:
+            raise ValueError(f"{len(heroes)} hero instances; the renderer blends at most {MAX_HEROES}")
+        for a in range(len(heroes)):
+            for b in range(a + 1, len(heroes)):
+                if _covers_overlap(inv, lo, hi, heroes[a], heroes[b]):
+                    raise ValueError("hero instances' cover boxes overlap; the renderer blends one hero at a point")
+        t.heroes = wp.array(np.asarray(heroes or [0], np.int32), dtype=int, device=dev)
+        t.n_hero = len(heroes)
 
     def _edges(self, dev, be, ec, eh, ep) -> int:
         """FR3 sharp-edge records on the device; returns their bytes (8 a brick + 56 a record)."""
@@ -1875,6 +2160,29 @@ def edge_arrays(lv) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     head = (cnt | (concave.astype(np.int64) << 2)).astype(np.int32)
     pl = np.concatenate([nrm, off[..., None]], -1).astype(np.float32)
     return be, (ec % F.BRICK**3).astype(np.int32), head, pl
+
+
+def _covers_overlap(inv, lo, hi, a: int, b: int) -> bool:
+    """Do two heroes' cover boxes (local boxes placed by the inverses of ``inv``) overlap? Separating axis test."""
+    def box(i):
+        m = np.linalg.inv(np.asarray(inv[i], np.float64))
+        A = m[:3, :3]
+        c = A @ ((np.asarray(lo[i]) + np.asarray(hi[i])) / 2) + m[:3, 3]
+        return c, A, (np.asarray(hi[i]) - np.asarray(lo[i])) / 2
+    ca, Aa, ea = box(a)
+    cb, Ab, eb = box(b)
+    axes = [Aa[:, k] for k in range(3)] + [Ab[:, k] for k in range(3)]
+    axes += [np.cross(Aa[:, i], Ab[:, j]) for i in range(3) for j in range(3)]
+    for ax in axes:
+        nrm = np.linalg.norm(ax)
+        if nrm < 1e-12:
+            continue
+        ax = ax / nrm
+        ra = np.abs(Aa.T @ ax) @ ea
+        rb = np.abs(Ab.T @ ax) @ eb
+        if abs((cb - ca) @ ax) > ra + rb:
+            return False
+    return True
 
 
 def pack_keys(coord: np.ndarray) -> np.ndarray:
