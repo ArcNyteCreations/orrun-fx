@@ -109,6 +109,14 @@ PRINCIPLED_FURNACE = {
 }
 
 
+def field_sphere(centre, radius: float, cell: float):
+    """A sphere as a unified-field brick set (``orrunrender.field.from_sdf``), cell ``cell``."""
+    from ..field import from_sdf  # noqa: PLC0415
+
+    c = np.asarray(centre, np.float64)
+    return from_sdf(lambda p: np.linalg.norm(p - c, axis=1) - radius, c - radius, c + radius, cell)
+
+
 def furnace(kind: str = "mesh", albedo: float = 0.8, width: int = 64, height: int = 64) -> Scene:
     s = Scene(camera=Camera(position=(0, -3, 0), target=(0, 0, 0), fov_deg=40, width=width, height=height),
               environment=(1.0, 1.0, 1.0), max_bounces=32)
@@ -132,6 +140,10 @@ def furnace(kind: str = "mesh", albedo: float = 0.8, width: int = 64, height: in
         # Principled BSDF (orrunrender.principled) on a white sphere: energy-conserving lobes give back the sky
         m = s.add_material((albedo,) * 3, bsdf=PRINCIPLED_FURNACE[kind])
         s.add_mesh("sphere", *uv_sphere((0, 0, 0), 0.8, 48, 96), m)
+    elif kind == "field":
+        # FR1: the sphere as unified-field bricks (32 cells across its radius)
+        m = s.add_material((albedo,) * 3)
+        s.add_field("sphere", field_sphere((0, 0, 0), 0.8, 0.025), m)
     elif kind == "gaussian":
         # one opaque round 3D Gaussian: every ray that stops on it sees a convex shape lit by a white sky
         s.add_gaussians(Gaussians([[0, 0, 0]], [[0.3, 0.3, 0.3]], [[1, 0, 0, 0]], [1.0], [[albedo] * 3]))

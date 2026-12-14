@@ -17,14 +17,7 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsTextItem
 from ..core.network_edit import visible
 from ..render import node_look as L
 
-DECOR_TOKENS = {
-    "box.edge": "rgba(235, 245, 255, 0.12)", "box.fill": "rgba(120, 160, 200, 0.035)",
-    "box.tab": "rgba(120, 160, 200, 0.08)", "box.title": "#b6c6cf", "box.count": "#9bb0bc",
-    "box.bar": "#0e151d",  # a folded box's body
-    "note.paper": "#e9dfb8", "note.amber": "#f2cf94", "note.cyan": "#c4e3ec", "note.grey": "#cfd5da",
-    "note.text": "#1b1f22", "note.shadow": "rgba(0, 0, 0, 0.50)",
-    "dot.edge": "rgba(0, 0, 0, 0.75)",
-}  # fmt: skip
+DECOR_TOKENS = L.DECOR_TOKENS  # boxes, notes and dots (render/node_look.py, beside the node tokens)
 # box colours (core/network_edit.BOX_COLOURS) -> the token that tints the frame and the name
 BOX_TINT = {"none": "box.title", "geometry": "wire.geometry", "objects": "wire.objects", "solver": "wire.solver",
             "field": "wire.field", "coupling": "wire.coupling", "amber": "nodecard.flag.mark",
