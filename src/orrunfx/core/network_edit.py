@@ -362,7 +362,7 @@ def swap_node(g: G.Graph, node: str, type_name: str) -> dict:
 PAD = 24.0  # graph units around the nodes a new box holds
 
 
-def fit_rect(g: G.Graph, ids: list[str], size=(130.0, 70.0)) -> list[float]:
+def fit_rect(g: G.Graph, ids: list[str], size=(116.0, 52.0)) -> list[float]:
     """A box rect around nodes ``ids`` (graph units; ``size`` is a node's footprint there)."""
     xs = [g.nodes[k]["pos"][0] for k in ids]
     ys = [g.nodes[k]["pos"][1] for k in ids]

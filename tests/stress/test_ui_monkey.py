@@ -1147,6 +1147,48 @@ def a_node_look(r, w):
         v.set_lod_lock(r.choice(["far", None, None]))
 
 
+def a_network_edit(r, w):
+    """Network editing (N2): copy, paste, duplicate, cut, box, note, swap, align, reroute dots and folding, by
+    key and by menu, on whatever is selected, as someone tidying a network fast would."""
+    v = w.node_view
+    items = list(v.items_by_id.values())
+    v.scene().clearSelection()
+    for it in r.sample(items, min(len(items), r.randint(0, 3))):
+        it.setSelected(True)
+    v.setFocus()
+    op = r.choice(["copy", "paste", "dup", "cut", "box", "note", "swap", "align", "dot", "fold", "delete"])
+    keys = {"copy": (Qt.Key_C, Qt.ControlModifier), "paste": (Qt.Key_V, Qt.ControlModifier),
+            "dup": (Qt.Key_D, Qt.ShiftModifier), "cut": (Qt.Key_X, Qt.ControlModifier),
+            "box": (Qt.Key_O, Qt.ShiftModifier), "note": (Qt.Key_P, Qt.ShiftModifier)}
+    if op in keys:
+        QTest.keyClick(v, keys[op][0], keys[op][1])
+        if op == "note":
+            QApplication.processEvents()
+            QTest.keyClicks(v, r.choice(["wave side +X", "", "keep < 400 pieces"]))
+            QTest.keyClick(v, Qt.Key_Escape)
+        if v._typing is not None:  # a new box's name
+            v._typing.setText(r.choice(["Wall", "", "Sim"]))
+            v._end_typing(commit=True)
+    elif op == "swap" and items:
+        m = v.swap_menu(r.choice(items).node["id"])
+        subs = [a.menu() for a in m.actions() if a.menu()]
+        acts = [a for s in subs for a in s.actions()]
+        if acts:
+            r.choice(acts).trigger()
+    elif op == "align":
+        v.align(r.choice(["row", "column"]))
+    elif op == "dot" and v.edges:
+        e = r.choice(v.edges)
+        e.add_dot(e.path().pointAtPercent(r.random()) + QPointF(0, r.randint(-60, 60)))
+    elif op == "fold" and v.boxes:
+        b = r.choice(list(v.boxes.values()))
+        v.request("set_network_box", {"box": b.id, "folded": not b.folded})
+    elif op == "delete":
+        for x in r.sample(list(v.boxes.values()) + list(v.notes.values()), min(2, len(v.boxes) + len(v.notes))):
+            x.setSelected(True)
+        w.delete_selected()
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -1157,7 +1199,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3),
 ]  # fmt: skip
 
 
