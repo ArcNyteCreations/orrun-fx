@@ -30,6 +30,7 @@ import warp as wp
 
 from . import field as F
 from . import field_tiles as FT
+from . import recipe as recipe_mod
 
 APRON = F.BRICK + 1  # corners per side with the +1 apron
 APRON3 = APRON * APRON * APRON
@@ -42,7 +43,12 @@ EDGE_COS_HI = 0.9781  # cos 12 deg: past this, the cell's own (an edge the stenc
 vec8i = wp.types.vector(length=8, dtype=int)
 SEAM = 1.0  # FR2 default facing pick (field_tiles.seam_weight); chosen by the seam measurement
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # the order of inst_r / inst_t0
-FCHANNELS = ("skin_epi", "skin_derm")  # FR6 float channels (channel 4 + k), the order of inst_rf / inst_tf
+# FR6 float channels (tile channel 4 + k): biophysical skin, then the detail recipe (orrunrender.recipe)
+FCHANNELS = ("skin_epi", "skin_derm", "ridge_phase", "ridge_depth", "pores", "tension_dir", "relief")
+NF = 8  # float channel slots an instance (f_r / f_t0 rows)
+RECIPE_STEPS = 64  # march steps per cell of a displaced brick
+RECIPE_MIN_STEP = 0.02  # cells
+RECIPE_FD_MM = 0.004  # the relief normal's central-difference step
 FILTERS = {name: k for k, name in enumerate(FT.FILTERS)}  # FieldTree.filt
 FILTER = FT.FILTER
 
@@ -75,11 +81,20 @@ class FieldTree:
     tex_rm: wp.array(dtype=wp.float16)  # roughness, metallic (0..1) a texel
     tex_ao: wp.array(dtype=wp.float16)  # occlusion (0..1)
     tex_nrm: wp.array(dtype=wp.float16)  # facing-frame normal x, y (-1..1)
-    # FR6 float channels (FCHANNELS: biophysical skin), the physical values, 3 half floats a texel in one atlas
-    inst_rf: wp.array(dtype=wp.vec4i)  # per instance: tile r of each float channel (0 = none)
-    inst_tf: wp.array(dtype=wp.vec4i)  # per instance: first texel of its store's tiles in tex_f3
+    # FR6 float channels (FCHANNELS), the physical values: 3 half floats a texel in tex_f3, except ridge_phase
+    # (cycles, which need float32) in tex_ph
+    f_r: wp.array(dtype=int)  # NF per instance: tile r of each float channel (0 = none)
+    f_t0: wp.array(dtype=int)  # NF per instance: first texel of its store's tiles in its atlas
     tex_f3: wp.array(dtype=wp.float16)
-    mm_unit: float  # scene units per millimetre (1e-3 / Scene.unit_scale): skin_epi's epidermis_mm
+    tex_ph: wp.array(dtype=float)
+    mm_unit: float  # scene units per millimetre (1e-3 / Scene.unit_scale): skin and recipe values are in mm
+    # FR6 relief displacement (orrunrender.recipe): per brick (depth bound in cells, slope bound); per instance its
+    # store's singular points (first, count) into sg_p / sg_n (store-local) and sg_s (spiral sign)
+    b_dh: wp.array(dtype=wp.vec2)
+    inst_sg: wp.array(dtype=wp.vec2i)
+    sg_p: wp.array(dtype=wp.vec3)
+    sg_n: wp.array(dtype=wp.vec3)
+    sg_s: wp.array(dtype=float)
     sp_basis: wp.array(dtype=wp.vec3)  # spectral: uplift coefficients of the primaries (field_refl4's correction)
     sp_minv: wp.mat33  # ... and the inverse of their RGB matrix
     seam: float  # 1 = hard facing pick; below 1 the second facing blends in past q = seam (field_tiles)
@@ -532,6 +547,7 @@ def sample_brick_e(fld: FieldTree, b: int, p: wp.vec3) -> float:
 
 @wp.struct
 class _BrickHit:
+    disp: int  # FR6: 1 = the hit is on the relief-displaced surface
     t: float
     p: wp.vec3  # brick-cell coords of the hit
     cell: wp.vec3  # the hit cell (as floats)
@@ -540,12 +556,17 @@ class _BrickHit:
 
 
 @wp.func
-def walk_brick(fld: FieldTree, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float) -> _BrickHit:
+def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float) -> _BrickHit:
     """3D DDA over brick ``b``'s cells for the ray o + t d (brick-cell coords) between tn and tf: the first
-    crossing (t = -1 if none). Sharp-edge cells (FR3) are solved against their planes, whatever their corners."""
+    crossing (t = -1 if none). Sharp-edge cells (FR3) are solved against their planes, whatever their corners.
+    FR6: in a brick with relief (``b_dh``) the surface is d - h = 0 (h <= 0 down to -H): cells within H inside the
+    surface are marched too (steps |g| / (1 + L) along the ray, at least RECIPE_MIN_STEP cells, bisection at the
+    first sign change)."""
     a = fld.apron
     has_e = fld.b_edge[b][1] > 0
+    dh = fld.b_dh[b]
     r = _BrickHit()
+    r.disp = 0
     r.t = -1.0
     r.e = -1
     r.k = 0
@@ -604,6 +625,49 @@ def walk_brick(fld: FieldTree, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: fl
                     r.e = e
                     r.k = int(er[1])
                     return r
+        elif dh[0] > 0.0 and mn < 0.0 and mx >= -dh[0] and t_exit > t:
+            cf = wp.vec3(float(cx), float(cy), float(cz))
+            gc = cell_gradient(a, b, cx, cy, cz, wp.vec3(0.5, 0.5, 0.5))
+            if wp.length(gc) > 0.0:
+                ra = recipe_at(fld, inst, b, cf + wp.vec3(0.5, 0.5, 0.5), wp.normalize(gc))
+                cc = fld.inst_cell[inst]
+                kh = fld.mm_unit / cc  # mm -> cells
+                dl = wp.length(d)
+                s0 = t
+                p0 = o + d * s0
+                g0 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(fld, inst, b, ra, p0) * kh
+                found = int(0)
+                for _it in range(RECIPE_STEPS):
+                    if found == 0 and s0 < t_exit:
+                        s1 = wp.min(s0 + wp.max(wp.abs(g0) / (1.0 + dh[1]), RECIPE_MIN_STEP) / dl, t_exit)
+                        p1 = o + d * s1
+                        g1 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(
+                            fld, inst, b, ra, p1) * kh
+                        if (g0 < 0.0) != (g1 < 0.0):
+                            lo = s0
+                            hi = s1
+                            glo = g0
+                            for _k in range(16):
+                                mid = 0.5 * (lo + hi)
+                                pm = o + d * mid
+                                gm = _tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf) - recipe_h_at(
+                                    fld, inst, b, ra, pm) * kh
+                                if (gm < 0.0) == (glo < 0.0):
+                                    lo = mid
+                                    glo = gm
+                                else:
+                                    hi = mid
+                            r.t = 0.5 * (lo + hi)
+                            w = o + d * r.t - cf
+                            r.p = cf + wp.vec3(wp.clamp(w[0], 0.0, 1.0), wp.clamp(w[1], 0.0, 1.0),
+                                               wp.clamp(w[2], 0.0, 1.0))
+                            r.cell = cf
+                            r.disp = 1
+                            found = 1
+                        s0 = s1
+                        g0 = g1
+                if found == 1:
+                    return r
         elif mn < 0.0 and mx >= 0.0 and t_exit > t:
             cf = wp.vec3(float(cx), float(cy), float(cz))
             pa = o + d * t - cf
@@ -649,6 +713,7 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
     best_cell = wp.vec3(0.0)
     best_e = int(-1)
     best_k = int(0)
+    best_d = int(0)
     while wp.bvh_query_next(q, li, fh.t * TIE_SLACK):
         b = base + li
         oc = (ol - fld.b_lo[b]) * inv_c
@@ -664,7 +729,7 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
             elif oc[k] < 0.0 or oc[k] > 8.0:
                 tf = -1.0
         if tn < tf:
-            bh = walk_brick(fld, b, oc, dc, tn, tf)
+            bh = walk_brick(fld, i, b, oc, dc, tn, tf)
             if bh.t >= 0.0 and bh.t < fh.t:
                 fh.t = bh.t
                 fh.inst = i
@@ -673,6 +738,7 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
                 best_cell = bh.cell
                 best_e = bh.e
                 best_k = bh.k
+                best_d = bh.disp
     if best_b >= 0 and fh.inst == i:
         geo = wp.vec3(0.0)
         g = wp.vec3(0.0)
@@ -695,6 +761,9 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
                     w = wp.clamp((c - EDGE_COS_HI) / (EDGE_COS_LO - EDGE_COS_HI), 0.0, 1.0)
                     w = w * w * (3.0 - 2.0 * w)
                     g = g / lc * (1.0 - w) + gs / ls * w
+            if best_d == 1 and wp.length(g) > 0.0:  # FR6: the relief-displaced surface (shading = geometry)
+                g = recipe_normal(fld, i, best_b, best_p, wp.normalize(g))
+                geo = g
         fh.normal = _to_world(m, g, d)
         fh.ng = _to_world(m, geo, d)
         fh.b = best_b
@@ -933,7 +1002,7 @@ def cubic_w(t: float, kind: int) -> wp.vec4:
 def ch_r(fld: FieldTree, inst: int, ch: int) -> int:
     """Tile size r of channel ``ch`` of an instance's store (0 = it has none)."""
     if ch >= 4:
-        return fld.inst_rf[inst][ch - 4]
+        return fld.f_r[NF * inst + ch - 4]
     return fld.inst_r[inst][ch]
 
 
@@ -943,7 +1012,9 @@ def texel(fld: FieldTree, inst: int, ch: int, t: int, i: int) -> wp.vec3:
     as a facing-frame vector with z rebuilt; 4 + k: float channel k of FCHANNELS, physical values)."""
     r = ch_r(fld, inst, ch)
     if ch >= 4:
-        tf = fld.inst_tf[inst][ch - 4] + t * r * r + i
+        tf = fld.f_t0[NF * inst + ch - 4] + t * r * r + i
+        if ch == 6:  # ridge_phase
+            return wp.vec3(fld.tex_ph[tf], 0.0, 0.0)
         return wp.vec3(float(fld.tex_f3[3 * tf]), float(fld.tex_f3[3 * tf + 1]), float(fld.tex_f3[3 * tf + 2]))
     ti = fld.inst_t0[inst][ch] + t * r * r + i
     if ch == 0:
@@ -1037,6 +1108,195 @@ def tile_read(fld: FieldTree, inst: int, ch: int, b: int, t: int, f: int, uv: wp
     return v
 
 
+# -- FR6: relief from the detail recipe (orrunrender.recipe is the reference) --------------------------------------
+@wp.func
+def fmix32(h: wp.uint32) -> wp.uint32:
+    h = h ^ (h >> wp.uint32(16))
+    h = h * wp.uint32(0x85EBCA6B)
+    h = h ^ (h >> wp.uint32(13))
+    h = h * wp.uint32(0xC2B2AE35)
+    return h ^ (h >> wp.uint32(16))
+
+
+@wp.func
+def hash3(cx: int, cy: int, cz: int, seed: wp.uint32) -> wp.vec3:
+    """Three floats in [0, 1) from an integer cell (recipe.hash3)."""
+    h = fmix32(wp.uint32(cx) * wp.uint32(73856093) ^ wp.uint32(cy) * wp.uint32(19349663)
+               ^ wp.uint32(cz) * wp.uint32(83492791) ^ seed)
+    out = wp.vec3(0.0)
+    for k in range(3):
+        h = fmix32(h + wp.uint32(0x68E31DA4) + wp.uint32(k))
+        out[k] = float(h >> wp.uint32(8)) / 16777216.0
+    return out
+
+
+@wp.func
+def tangent_t(n: wp.vec3) -> wp.vec3:
+    """recipe.tangent_frame's t: the axis least along n, made normal to it."""
+    a = wp.vec3(wp.abs(n[0]), wp.abs(n[1]), wp.abs(n[2]))
+    e = wp.vec3(1.0, 0.0, 0.0)
+    if a[1] < a[0] and a[1] <= a[2]:
+        e = wp.vec3(0.0, 1.0, 0.0)
+    elif a[2] < a[0] and a[2] < a[1]:
+        e = wp.vec3(0.0, 0.0, 1.0)
+    return wp.normalize(e - n * wp.dot(n, e))
+
+
+@wp.func
+def _smoothstep(a: float, b: float, x: float) -> float:
+    t = wp.clamp((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+@wp.func
+def _slot(fld: FieldTree, inst: int, k: int, tb: int, t: int, f: int, uv: wp.vec2) -> wp.vec3:
+    if t < 0 or fld.f_r[NF * inst + k] == 0:
+        return wp.vec3(0.0)
+    return tile_read(fld, inst, 4 + k, tb, t, f, uv)
+
+
+@wp.func
+def recipe_h(fld: FieldTree, inst: int, tb: int, t: int, f: int, uv: wp.vec2, pl: wp.vec3, n: wp.vec3) -> float:
+    """Relief height h (mm, <= 0) at store-local point ``pl`` with unit local normal ``n``, the recipe tiles read
+    from tile ``t`` (brick row ``tb``, facing ``f``) at in-tile ``uv`` (recipe.height)."""
+    ph = _slot(fld, inst, 2, tb, t, f, uv)[0]
+    rd = _slot(fld, inst, 3, tb, t, f, uv)[0]
+    po = _slot(fld, inst, 4, tb, t, f, uv)
+    td = _slot(fld, inst, 5, tb, t, f, uv)
+    rl = _slot(fld, inst, 6, tb, t, f, uv)
+    pm = pl / fld.mm_unit
+    phi = 2.0 * wp.pi * ph
+    sg = fld.inst_sg[inst]
+    for k in range(sg[1]):
+        j = sg[0] + k
+        nk = fld.sg_n[j]
+        tk = tangent_t(nk)
+        bk = wp.cross(nk, tk)
+        v = pl - fld.sg_p[j]
+        phi += fld.sg_s[j] * wp.atan2(wp.dot(v, bk), wp.dot(v, tk))
+    h = float(0.0)
+    cphi = wp.cos(phi)
+    if rd > 0.0:
+        h -= rd * wp.pow(wp.max((1.0 - cphi) * 0.5, 0.0), 1.5)
+    crest = float(1.0)
+    if rd > 0.005:
+        crest = _smoothstep(0.55, 0.85, 0.5 * (1.0 + cphi))
+    if po[0] > 0.5 and crest > 0.0:  # pores
+        sp = 10.0 / wp.sqrt(po[0])
+        rho = 0.5 * po[1]
+        q = pm / sp
+        c0 = wp.vec3(wp.floor(q[0]), wp.floor(q[1]), wp.floor(q[2]))
+        best = float(0.0)
+        for ox in range(-1, 2):
+            for oy in range(-1, 2):
+                for oz in range(-1, 2):
+                    cx = int(c0[0]) + ox
+                    cy = int(c0[1]) + oy
+                    cz = int(c0[2]) + oz
+                    pt = (wp.vec3(float(cx), float(cy), float(cz)) + hash3(cx, cy, cz, wp.uint32(0x9E3779B9))) * sp
+                    v = pt - pm
+                    dn = wp.dot(v, n)
+                    r = wp.length(v - n * dn)
+                    if wp.abs(dn) < 0.5 * sp and r < rho:
+                        x = r / rho
+                        best = wp.min(best, -rho * (1.0 - x * x) * (1.0 - x * x))
+        h += best * crest
+    if rl[0] > 1.0e-5:  # microrelief: Worley edges, the metric stretched along Langer's lines
+        a = wp.min(wp.sqrt(td[0] * td[0] + td[1] * td[1]), 1.0)
+        ang = 0.5 * wp.atan2(td[1], td[0])
+        ax = f // 2
+        tv = wp.vec3(0.0)
+        if ax == 0:
+            tv = wp.vec3(0.0, wp.cos(ang), wp.sin(ang))
+        elif ax == 1:
+            tv = wp.vec3(wp.cos(ang), 0.0, wp.sin(ang))
+        else:
+            tv = wp.vec3(wp.cos(ang), wp.sin(ang), 0.0)
+        cs = wp.max(rl[1], 1.0e-3)
+        kk = 1.0 - 1.0 / ((1.0 + a) * (1.0 + a))  # the metric |v|^2 - kk (v.t)^2: cells stretch along t
+        q = pm / cs
+        c0 = wp.vec3(wp.floor(q[0]), wp.floor(q[1]), wp.floor(q[2]))
+        f1 = float(1.0e30)
+        f2 = float(1.0e30)
+        for ox in range(-1, 2):
+            for oy in range(-1, 2):
+                for oz in range(-1, 2):
+                    cx = int(c0[0]) + ox
+                    cy = int(c0[1]) + oy
+                    cz = int(c0[2]) + oz
+                    v = wp.vec3(float(cx), float(cy), float(cz)) + hash3(cx, cy, cz, wp.uint32(0x85EBCA6B)) - q
+                    vt = wp.dot(v, tv)
+                    dd = wp.sqrt(wp.max(wp.dot(v, v) - kk * vt * vt, 0.0))
+                    if dd < f1:
+                        f2 = f1
+                        f1 = dd
+                    elif dd < f2:
+                        f2 = dd
+        e = 0.5 * (f2 - f1) * cs
+        w = wp.max(0.06 * cs, rl[0])
+        h -= rl[0] * wp.exp(-(e / w) * (e / w))
+    return h
+
+
+@wp.struct
+class RecipeAt:
+    """Where a cell of a displaced brick reads its recipe: facing, tile (-1 none), its brick and the uv shift."""
+
+    f: int
+    t: int
+    tb: int
+    shift: wp.vec2
+    n: wp.vec3  # the local unit normal the relief is laid on
+
+
+@wp.func
+def recipe_at(fld: FieldTree, inst: int, b: int, pc: wp.vec3, n: wp.vec3) -> RecipeAt:
+    """The recipe tile for in-brick cell coords ``pc`` with local normal ``n`` (its main facing)."""
+    ra = RecipeAt()
+    ax = wp.vec3(wp.abs(n[0]), wp.abs(n[1]), wp.abs(n[2]))
+    a0 = int(0)
+    if ax[1] > ax[a0]:
+        a0 = 1
+    if ax[2] > ax[a0]:
+        a0 = 2
+    ra.f = 2 * a0
+    if n[a0] < 0.0:
+        ra.f += 1
+    local = pc * (1.0 / 8.0)
+    ta = tile_at(fld, inst, b, local, ra.f)
+    ra.t = ta.t
+    ra.tb = ta.b
+    ra.shift = ta.uv - _uv(ra.f, local)
+    ra.n = n
+    return ra
+
+
+@wp.func
+def recipe_h_at(fld: FieldTree, inst: int, b: int, ra: RecipeAt, pc: wp.vec3) -> float:
+    """h (mm) at in-brick cell coords ``pc`` of brick ``b`` with the cell's recipe context."""
+    c = fld.inst_cell[inst]
+    pl = fld.b_lo[b] + pc * c
+    return recipe_h(fld, inst, ra.tb, ra.t, ra.f, _uv(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n)
+
+
+@wp.func
+def recipe_normal(fld: FieldTree, inst: int, b: int, pc: wp.vec3, n: wp.vec3) -> wp.vec3:
+    """Unit local normal of the displaced surface d - h = 0 at a hit: n minus the tangential gradient of h (central
+    differences, RECIPE_FD_MM)."""
+    ra = recipe_at(fld, inst, b, pc, n)
+    if ra.t < 0:
+        return n
+    c = fld.inst_cell[inst]
+    e = RECIPE_FD_MM * fld.mm_unit / c  # in cells
+    g = wp.vec3(0.0)
+    for k in range(3):
+        dk = wp.vec3(0.0)
+        dk[k] = e
+        g[k] = (recipe_h_at(fld, inst, b, ra, pc + dk) - recipe_h_at(fld, inst, b, ra, pc - dk)) / (2.0 * RECIPE_FD_MM)
+    gt = g - n * wp.dot(g, n)
+    return wp.normalize(n - gt)
+
+
 @wp.func
 def facing_frame_t(nl: wp.vec3, f: int) -> wp.vec3:
     """Tangent of the facing frame (see field_tiles): the facing's first in-tile axis made normal to ``nl``."""
@@ -1076,8 +1336,10 @@ def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_wo
     if inst < 0 or b < 0:
         return fs
     rr = fld.inst_r[inst]
-    rf = fld.inst_rf[inst]
-    if rr[0] + rr[1] + rr[2] + rr[3] + rf[0] + rf[1] + rf[2] + rf[3] == 0:
+    nr = rr[0] + rr[1] + rr[2] + rr[3]
+    for k in range(NF):
+        nr += fld.f_r[NF * inst + k]
+    if nr == 0:
         return fs
     ax = wp.vec3(wp.abs(nl[0]), wp.abs(nl[1]), wp.abs(nl[2]))
     a0 = int(0)
@@ -1219,7 +1481,7 @@ def shade_roughmetal(fld: FieldTree, fs: FieldShade, rough: float, metal: float)
 def _skin_at(fld: FieldTree, fs: FieldShade, k: int, fallback: wp.vec3) -> wp.vec3:
     """Float channel k (FCHANNELS) of a field hit, facings blended like the other channels; ``fallback`` where the
     store has none (or no tile is near)."""
-    if fs.ok == 0 or fld.inst_rf[fs.inst][k] == 0:
+    if fs.ok == 0 or fld.f_r[NF * fs.inst + k] == 0:
         return fallback
     v = wp.vec3(0.0)
     if fs.wb < 1.0:
@@ -1328,8 +1590,9 @@ class FieldUpload:
         mask_all, tfirst_all, key_all, lk_all, lkr_all = [], [], [], [], []
         be_all, ec_all, eh_all, ep_all = [], [], [], []
         n_edges = 0
-        tex = {name: [] for name in CHANNELS + FCHANNELS}
-        tex_n = dict.fromkeys(CHANNELS + FCHANNELS, 0)
+        tex = {name: [] for name in CHANNELS + ("f3", "ph")}
+        tex_n = dict.fromkeys(CHANNELS + ("f3", "ph"), 0)
+        dh_all, sg_all, store_sg = [], [], {}
         store_r: dict[int, tuple] = {}
         store_t0: dict[int, tuple] = {}
         rows = 0
@@ -1392,14 +1655,27 @@ class FieldUpload:
                     rs.append(0)
                     t0s.append(0)
                     continue
-                if ch.encoding != "skin":
-                    raise ValueError(f"tile channel {name} must be skin, not {ch.encoding}")
+                if ch.encoding != FT.SHADED[name]:
+                    raise ValueError(f"tile channel {name} must be {FT.SHADED[name]}, not {ch.encoding}")
+                vals = FT.texels(bs, name, 0).astype(np.float64)
+                if ch.encoding == "recipe":
+                    k = len(ch.scale)
+                    vals = vals[..., :k] * np.asarray(ch.scale) + np.asarray(ch.offset)
+                atlas = "ph" if name == "ridge_phase" else "f3"
                 rs.append(ch.r)
-                t0s.append(tex_n["skin_epi"])  # one atlas for every float channel, counted under the first
-                tex["skin_epi"].append(FT.texels(bs, name, 0))
-                tex_n["skin_epi"] += lv.ntiles * ch.r * ch.r
-            rs += [0] * (8 - len(rs))
-            t0s += [0] * (8 - len(t0s))
+                t0s.append(tex_n[atlas])
+                pad = np.zeros(vals.shape[:-1] + (1 if atlas == "ph" else 3,))
+                pad[..., :min(vals.shape[-1], pad.shape[-1])] = vals[..., :pad.shape[-1]]
+                tex[atlas].append(pad)
+                tex_n[atlas] += lv.ntiles * ch.r * ch.r
+            rs += [0] * (4 + NF - len(rs))
+            t0s += [0] * (4 + NF - len(t0s))
+            hb, lb = recipe_mod.bounds(bs)
+            dh_all.append(np.stack([hb * self.tree.mm_unit / c, lb], 1).astype(np.float32))
+            sing = getattr(bs, "recipe_singular", None)
+            sing = np.zeros((0, 7)) if sing is None else np.asarray(sing, np.float64).reshape(-1, 7)
+            store_sg[id(bs)] = (len(sg_all), len(sing))
+            sg_all.extend(sing.tolist())
             store_r[id(bs)] = tuple(rs)
             store_t0[id(bs)] = tuple(t0s)
             rows += len(lv)
@@ -1462,8 +1738,14 @@ class FieldUpload:
         ir, it0 = np.array(ir, np.int32), np.array(it0, np.int32)
         t.inst_r = wp.array(ir[:, :4], dtype=wp.vec4i, device=dev)
         t.inst_t0 = wp.array(it0[:, :4], dtype=wp.vec4i, device=dev)
-        t.inst_rf = wp.array(ir[:, 4:], dtype=wp.vec4i, device=dev)
-        t.inst_tf = wp.array(it0[:, 4:], dtype=wp.vec4i, device=dev)
+        t.f_r = wp.array(ir[:, 4:].ravel(), dtype=int, device=dev)
+        t.f_t0 = wp.array(it0[:, 4:].ravel(), dtype=int, device=dev)
+        t.b_dh = wp.array(np.concatenate(dh_all), dtype=wp.vec2, device=dev)
+        self.displaced = bool(np.concatenate(dh_all)[:, 0].max() > 0)
+        sg = np.array(sg_all, np.float64).reshape(-1, 7)
+        t.inst_sg = wp.array(np.array([store_sg[id(i.bricks)] for i in instances], np.int32), dtype=wp.vec2i,
+                             device=dev)
+        self._singular(dev, sg)
         nax = [int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis") for inst in instances]
         t.inst_nax = wp.array(np.array(nax, np.int32), dtype=int, device=dev)
         t.b_mask = wp.array(np.concatenate(mask_all), dtype=int, device=dev)
@@ -1495,15 +1777,28 @@ class FieldUpload:
         t.inst_nb = wp.zeros(n, dtype=int, device=dev)
         t.inst_r = wp.zeros(n, dtype=wp.vec4i, device=dev)
         t.inst_t0 = wp.zeros(n, dtype=wp.vec4i, device=dev)
-        t.inst_rf = wp.zeros(n, dtype=wp.vec4i, device=dev)
-        t.inst_tf = wp.zeros(n, dtype=wp.vec4i, device=dev)
+        t.f_r = wp.zeros(NF * n, dtype=int, device=dev)
+        t.f_t0 = wp.zeros(NF * n, dtype=int, device=dev)
+        t.b_dh = wp.zeros(1, dtype=wp.vec2, device=dev)
+        t.inst_sg = wp.zeros(n, dtype=wp.vec2i, device=dev)
+        self.displaced = False
+        self._singular(dev, np.zeros((0, 7)))
         t.inst_nax = wp.zeros(n, dtype=int, device=dev)
         t.b_mask = wp.zeros(1, dtype=int, device=dev)
         t.b_tfirst = wp.zeros(1, dtype=int, device=dev)
         t.b_key = wp.zeros(1, dtype=wp.int64, device=dev)
         t.lk_key = wp.zeros(1, dtype=wp.int64, device=dev)
         t.lk_row = wp.zeros(1, dtype=int, device=dev)
-        self._upload_texels(dev, {k: [] for k in CHANNELS + FCHANNELS}, False)
+        self._upload_texels(dev, {k: [] for k in CHANNELS + ("f3", "ph")}, False)
+
+    def _singular(self, dev, sg: np.ndarray) -> None:
+        t = self.tree
+        sg = np.concatenate([sg, np.zeros((1, 7))]) if not len(sg) else sg
+        nrm = sg[:, 3:6] / np.maximum(np.linalg.norm(sg[:, 3:6], axis=1, keepdims=True), 1e-30)
+        t.sg_p = wp.array(sg[:, :3].astype(np.float32), dtype=wp.vec3, device=dev)
+        t.sg_n = wp.array(nrm.astype(np.float32), dtype=wp.vec3, device=dev)
+        t.sg_s = wp.array(sg[:, 6].astype(np.float32), dtype=float, device=dev)
+        self._keep += [t.sg_p, t.sg_n, t.sg_s]
 
     def _upload_texels(self, dev, tex: dict, spectral: bool) -> int:
         """The decoded tiles as atlases: colour RGBA8 (+ per-texel spectra), the rest float16 0..1 (normals -1..1)."""
@@ -1538,11 +1833,13 @@ class FieldUpload:
         t.tex_ao = wp.array(np.concatenate([ao.ravel(), [1.0]]).astype(np.float16), dtype=wp.float16, device=dev)
         nrm = cat("normal", 2) / 127.5 - 1.0
         t.tex_nrm = wp.array(np.concatenate([nrm.ravel(), [0.0]]).astype(np.float16), dtype=wp.float16, device=dev)
-        f3 = cat("skin_epi", 3)  # FR6: every float channel's texels (physical values)
+        f3 = cat("f3", 3)  # FR6: the float channels' texels (physical values)
         t.tex_f3 = wp.array(np.concatenate([f3.ravel(), [0.0]]).astype(np.float16), dtype=wp.float16, device=dev)
-        self._keep += [t.tex_col, t.tex_coef, t.tex_rm, t.tex_ao, t.tex_nrm, t.tex_f3]
+        ph = cat("ph", 1)
+        t.tex_ph = wp.array(np.concatenate([ph.ravel(), [0.0]]).astype(np.float32), dtype=float, device=dev)
+        self._keep += [t.tex_col, t.tex_coef, t.tex_rm, t.tex_ao, t.tex_nrm, t.tex_f3, t.tex_ph]
         return int(len(col) * 4 + (len(col) * 12 if spectral else 0) + rm.size * 2 + ao.size * 2 + nrm.size * 2
-                   + f3.size * 2)
+                   + f3.size * 2 + ph.size * 4)
 
 
 def edge_arrays(lv) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

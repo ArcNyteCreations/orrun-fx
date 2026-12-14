@@ -251,6 +251,9 @@ class BrickSet:
     # FR3: the dense top level's box in bricks (U1 meta ``top0`` and ``top``): corners past it read clamped into it,
     # as the U1 store does. None (the FR0 stand-in, a sparse U1 store): past the top's bricks reads the band's edge.
     top_box: tuple | None = None
+    # FR6: the detail recipe's singular points (cores, deltas, minutiae), rows (x, y, z, nx, ny, nz, s) in local
+    # units, s = +-1 (orrunrender.recipe); None = none
+    recipe_singular: np.ndarray | None = None
     _aprons: dict = field(default_factory=dict, init=False, repr=False)
 
     def cell_at(self, level: int) -> float:
@@ -476,7 +479,8 @@ def from_arrays(z) -> BrickSet:
                                  z[f"L{l}.tile_first"] if has else None,
                                  {k: np.asarray(z[f"L{l}.{k}"]) for k in channels if f"L{l}.{k}" in z}))
     return BrickSet(cell=float(z["cell"]), origin=np.asarray(z["origin"], np.float64), levels=levels,
-                    band=float(z["band"]), channels=channels)
+                    band=float(z["band"]), channels=channels,
+                    recipe_singular=np.asarray(z["recipe_singular"]) if "recipe_singular" in z else None)
 
 
 def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
@@ -493,6 +497,8 @@ def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
         from . import field_tiles as FT
 
         out[f"{prefix}channels"] = np.array(FT.channels_to_json(bs.channels))
+    if bs.recipe_singular is not None:
+        out[f"{prefix}recipe_singular"] = np.asarray(bs.recipe_singular, np.float64)
     return out
 
 

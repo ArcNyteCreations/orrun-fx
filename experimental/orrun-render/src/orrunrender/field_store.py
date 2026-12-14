@@ -40,7 +40,7 @@ KIND = "bricks"
 VERSION = 1  # the newest store version this reader knows
 SHAPE_OPS = ("union", "subtract", "intersect", "replace", "offset")
 KEEP = 1.8  # U1 keeps a brick below the top when a corner is within this many cells of the surface
-_BC_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8, "bc6h": 16, "f16": 96}  # FR6: skin tiles in bc6h / f16
+_BC_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8, "bc6h": 16, "f16": 96, "r32f": 64}  # FR6: skin, recipe
 _DT = {"u8": "<u1", "u16": "<u2", "f16": "<f2", "f32": "<f4"}
 
 
@@ -390,7 +390,7 @@ def _flatten(st: Store, live: list[Layer]) -> F.BrickSet:
             ec, ep = _kept_edges(st, bs, old, coord, row_old, lv)
         levels.append(F.BrickLevel(coord.astype(np.int32), sdf, facing, tile_first, tiles, ec, ep))
     return F.BrickSet(cell=bs.cell, origin=bs.origin, levels=levels, band=bs.band, channels=dict(bs.channels),
-                      top_box=top_box)
+                      top_box=top_box, recipe_singular=bs.recipe_singular)
 
 
 def _same_grid(a: F.BrickSet, b: F.BrickSet) -> bool:
@@ -456,7 +456,9 @@ def open_store(folder: str | Path) -> Store:
     for k, v in meta.get("tile_channels", {}).items():
         if v["codec"] not in _BC_BYTES:
             raise ValueError(f"{folder}: tile channel {k} has codec {v['codec']!r}, which this reader can't decode")
-        channels[k] = FT.TileChannel(k, v["codec"], int(v["r"]), v["encoding"], tuple(v["default"]))
+        channels[k] = FT.TileChannel(k, v["codec"], int(v["r"]), v["encoding"], tuple(v["default"]),
+                                     scale=tuple(v["scale"]) if "scale" in v else None,
+                                     offset=tuple(v["offset"]) if "offset" in v else None)
     bricks = None
     nlev = int(meta.get("levels", 0))
     if nlev:
@@ -484,8 +486,10 @@ def open_store(folder: str | Path) -> Store:
                 raise ValueError(f"{folder}: level {lv} bricks are not in key order (corrupt store)")
             levels.append(level)
         top_box = (tuple(meta.get("top0", (0, 0, 0))), tuple(meta["top"])) if meta.get("dense_top") else None
+        sing = (meta.get("recipe") or {}).get("singular")  # FR6: the detail recipe's singular points (C2 format)
         bricks = F.BrickSet(cell=float(meta["cell"]), origin=np.asarray(meta["origin"], np.float64), levels=levels,
-                            band=float(meta["band"]), channels=channels, top_box=top_box)
+                            band=float(meta["band"]), channels=channels, top_box=top_box,
+                            recipe_singular=None if not sing else np.asarray(sing, np.float64).reshape(-1, 7))
     st = Store(meta.get("name", ""), bricks, meta, folder=folder)
     st.layers = [Layer(m["name"], m["op"], None if m["op"] == "paint" else open_store(_inside(folder, m["path"])),
                        m.get("blend", "hard"),
