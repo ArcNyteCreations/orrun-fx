@@ -73,6 +73,52 @@ cost or risk, P3 = polish.
 | B44 | P3 | USDA export is built point by point in Python, with the whole file in RAM. O(n²) hull pairs in rigid_newton. | ARCH-5/17 | core/cache.py:244 | no |
 | B45 | P3 | Judge harness: drive.sh didn't export its env (`\` before `AG=`), so the Warp cache wasn't shared. Fixed here and in the project-files copy. | lead | judges-harness/drive.sh:15 | yes |
 
+## Round 2 (2026-12-13): more Rust? and Vael
+
+Asked by the owner: would Orrun FX gain long term from moving more into Rust? The four code judges were rerun on
+that question (`review/2026-12-13/rust-*.md`, brief `RUST_ROUND_BRIEF.md`) and Vael, the alien visitor judge, ran
+once on the app and, for the first time, on the code and language choices (`judges/2026-12-13/vael.md`).
+
+**Verdict (all five agree): only these parts.** Orrun FX stays a Python + Qt + Warp app. Rust stays a small CPU
+core for measured hot loops and binary file readers/writers, grown one kernel at a time under NATIVE_CORE.md's
+1.5x gate. No move for the UI, node graph, commands, scene format, MCP/live link or the Warp solvers: measured graph
+overhead is 0.13 ms per node, a Warp launch 7.5 us, scene save/load 8/16 ms, and a call into the core 0.26 us
+("move the loop, keep the caller"). Python is already memory safe; the real risks found are logic and trust bugs
+that Rust would not fix. The first job is hardening the Rust that exists: today it is the one place a file can
+kill the process.
+
+Existing items this round adds evidence to (owned by their phase; details in the reports):
+- **B10 is now P1, verified.** A 4 KB `.orc` with a valid checksum and `raw` = 2^40, 2^50 or 2^62 aborts the
+  whole app (SIGABRT, exit 134) in `cache.rs` (`vec![0u8; total]`, :406/:466-470); the Python twin raises
+  `OSError` on the same file. Two parts of 2^63 wrap to 0 and raise `PanicException`, which `except Exception`
+  misses. Repro files: three judges and the lead reproduced it. Fix: `checked_add`, cap `raw` by payload length
+  and file length, `try_reserve`, return `OSError`; regression test runs both readers in a subprocess.
+- **B39** (landed in PR 316, which covers most of this) was asked to also cover: `cargo fmt --check`, `clippy -D warnings`, `cargo test` in a path-filtered job with
+  `timeout-minutes`; fuzzing with *valid-checksum* hostile headers (today's byte-flip fuzz is stopped by the CRC
+  before any header logic runs); `cargo deny` on the 50-crate Cargo.lock (note `zstd-sys` is C); pin
+  `rust-toolchain` instead of `@stable`.
+- **B44**: write USD through the bundled `pxr` (measured 263 ms to 4 ms for 200k points, half the size) and stream
+  per frame; fluid points are written with only 5 significant digits (`.5g`). Not a Rust job.
+
+| ID | Sev | Item | Source | Where | Verified |
+|---|---|---|---|---|---|
+| B46 | P2 | Panics cross the PyO3 boundary despite lib.rs:8's promise: `segment_first(n_out=2**62)` raises `PanicException: capacity overflow`. Fix: check every caller-given size before allocating, map panics to `ValueError` in every `#[pyfunction]`. | rust-security | native/orrunfx-core/src/lib.rs | no |
+| B47 | P2 | Commands are O(scene) in Python: `describe()` deep-copies every node to return one, and each edit round-trips the whole scene through to_dict/JSON for undo. `set_node_param` takes 12-17 ms at 400-500 nodes; building a 500-node chain takes 7.4 s (quadratic). Fix in Python, not Rust. | rust-researcher | core/commands.py:385,1456; nodegraph.py:1283 | no |
+| B48 | P2 | Native dispatch: one helper on `native.has()` for every wrapper (framecache.py:280,287 test `available()`, so an older wheel gives AttributeError, not the twin); move `meshstream._levels_np` and `lod.splat_levels` twins into native.py (`native.mesh_levels` has none); `orrunfx_core.pyi` stub; a test with a fake core missing each kernel; a grep test that every `_core.<name>` has a twin. Extends ARCH-17. | rust-principles, rust-architecture | core/native.py, framecache.py | no |
+| B49 | P2 | `splatchar` `_read_ply` loops forever on a header with a second `element` line and no `end_header`, and sizes `np.empty(n)` straight from the header. Fix in Python with caps. | rust-security | packages/splatchar/src/splatchar/paint/scene.py:318 | no |
+| B50 | P3 | Source and pip users silently run the numpy twins (16-200x slower for LOD kernels) and, on Python 3.13, write raw caches (no stdlib zstd): ship abi3 wheels for manylinux and macOS arm64, document `maturin develop`. Until then nothing may require the core. Add a twin-tier rule to NATIVE_CORE.md: bit-exact fallback vs test-only oracle (`splat_levels` is already not bit-exact). | rust-architecture, rust-researcher | packaging, docs/NATIVE_CORE.md | no |
+| B51 | P3 | Commit a benchmark script that prints the NATIVE_CORE.md table (Rust, twin, single-thread Rust, machine/load); today's numbers are hand-copied and `pack_splats` did not reproduce (89 vs 33 ms). Gate new kernels on it. | rust-researcher | docs/NATIVE_CORE.md | no |
+| B52 | P3 | Rust candidates once golden-byte tests exist: VDB write/read (`gas/vdb.py`, ~1 s write and 0.4 s read per 16.8M-voxel gas frame, reads other people's files) and OBJ import (`cloth/hardware.py:28`, 1.2 s for 26 MB; std Rust 81 ms). New mesh topology ops (weld, connectivity) start in Rust. | rust-researcher, rust-security | gas/vdb.py, cloth/hardware.py | no |
+| B53 | P3 | Rust rules in the agent docs: Rust only through native.py, twin first, check sizes before allocating (OOM is an abort), `py.detach` borrows of live numpy buffers need a copy, no `unsafe` without a SAFETY note. None of the agent docs mention Rust today. | rust-principles, rust-security | docs/AGENT_WORKFLOW.md | no |
+| B54 | P3 | docs/ARCHITECTURE.md says the viewport is Slang (:80) and "C++ only where a library requires it" (:91); the code has a GL viewport and a Rust core. Mark target vs current. | Vael | docs/ARCHITECTURE.md | no |
+| B55 | P2 | Stage search (Ctrl+K) finds nothing for "garment" or "sew a shirt". | Vael | Stage search | fixed in PR 319 |
+| B56 | P3 | Render verb silently hides Lens, opens the Timeline and switches to Lit; Undo is enabled right after "Empty scene"; the title-pill menu lists the 5 preset scenes with no heading. | Vael | Stage | fixed in PR 319 |
+
+Not moving, by decision of this round: the Qt UI (no Rust UI toolkit), node graph and Engine, MCP and live link
+(an auth point gains nothing from a native boundary), the scene format, and the Warp solvers (crash isolation
+comes from the sim process, not the language). The phase-3 wgpu viewport is a one-way door: spike GPU-driven
+drawing from Python first.
+
 ## Owner decisions
 **Declined by the owner (2026-12-13), and not to be raised again:** the owner trusts their collaborators and
 won't make these repo-setting changes:
