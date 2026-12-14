@@ -157,11 +157,13 @@ investigating this now.
   non-destructive layers. **U1 built** (`orrunfx.unified.bricks`): u8 narrow-band distance, levels, BC7/BC5/BC4
   surface tiles, custom channels, layers incl. sculpt offsets, instances (52 B), stream/1 folders (kind
   "bricks"); ~700 B a brick in memory and ~900 B on disk with colour, roughness/metal and normals on U0's
-  objects. ORM is not one BC7 tile (1-3 dB lost): roughness + metal BC5, occlusion BC4 when wanted. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
+  objects. ORM is not one BC7 tile (1-3 dB lost): roughness + metal BC5, occlusion BC4 when wanted.
+  **U2 built** (`orrunfx.unified.views`): splats, quads, particles, strands from bricks on demand; 2.4-2.7 us a
+  splat on 4 CPUs (target 6), posing as a deform view (0.3 us a splat, was 6.4), Field Views node. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
   Poly Haven CC0 scans as gate reference.
 - "Physics as compression" test (idea 2) can now run against U0 numbers.
 - **Hold list** (still in force with U1 approved; held items move into U2 views and U4 renderer): splat/mesh LOD work in Rust, field modeling
-  F5/F7/F8 (F6 waits for U2), new field-solver bridges, splat-only renderer features after S2.
+  F5/F7/F8 (F6 can start on U2's quads), new field-solver bridges, splat-only renderer features after S2.
 
 ### 2.3 Compiled core (Rust) and streaming - Active (on hold for LOD items)
 
@@ -184,7 +186,7 @@ Doc `docs/FIELD_MODELING.md`.
 - Done: F1 fields in graph, F2 profiles/greebles/lattices, F3 real materials per part, F4/F4b live GPU view +
   BoxCutter-style tools in Stage; FS1 damage, FS2 melt/erosion/pour/acid, FS3 welds/morph/ice/harden, FS4 field
   colliders, FS5 inner structure (PR 289), FS6 growth: rust/ice/frost/moss/crystals (PR 294).
-- Planned: **F5** splat output, **F6** clean quads with measured gate (waits for U2), **F7** GPU meshing,
+- Planned: **F5** splat output, **F6** clean quads with measured gate (U2 built: starts from its quads and edge planes), **F7** GPU meshing,
   adaptive cells, mesh-to-field, crack fields; **F8** field sculpting (layered sparse clay, tablet pressure,
   sculpt attached relative to base shape). F5/F7/F8 on the U1 hold list.
 - Leftovers: growth reading the scene (ice from spray, frost from gas temp, shade from lights), icicles, salt

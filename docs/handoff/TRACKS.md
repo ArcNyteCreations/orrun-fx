@@ -100,7 +100,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
 - One adaptive field per object (shape, matter, spectral light, motion) in a sparse tree of 8x8x8-cell bricks,
   read and written by the modeler, every solver and the renderer. Splats, quads, particles and strands are
   throwaway views made from bricks. U0 done (Tora's go, Dec 14); U1 approved by Tora Dec 14 after the colour
-  quality study, with renderer work to support it. U2 and later need their own go.
+  quality study, with renderer work to support it. U2 approved Dec 14 (built); U3 and later need their own go.
 - U0 measured (`python -m orrunfx.unified.baseline`): a surface brick (8x8x8 cells) holds 32 quads on hard
   surfaces, 54 on smooth ones, at any resolution. Target it set: a static surface brick with every channel at most
   1.5 KB in memory (3 B per voxel; the compact splat store costs 1.66 KB a brick on the hard object), at most
@@ -114,7 +114,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   tile size where memory matters. PBR maps measured in U1: roughness + metal in BC5 (not one BC7 ORM tile, which
   loses 1 to 3 dB), normals in BC5 (0.7-0.9 degrees), occlusion BC4 only when wanted (the path tracer computes it).
 - Hold list (Dec 14; still in force now that U1 is the direction: held work moves into U2 views and U4 renderer): don't start splat/mesh LOD work in Rust (splat_levels,
-  mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 waits for U2), new
+  mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 can start on U2's quads), new
   field-solver bridges (welds from sim contacts, rigid bodies or ZOZO vs fields, moulds) or splat-only renderer
   features after S2. Safe to keep building: Stage UI, CI/security backlog, cloth, hair, rig/animation, gas and
   sparse solvers, the renderer's core, USD/VDB export.
@@ -130,6 +130,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   `orrunfx.stream/1` folders (kind "bricks") Orrun Render reads with numpy. U0's objects at 512 cells: about
   700 B a brick in memory and 900 B on disk with colour, roughness/metal and normals (1.2 KB / 1.6 KB with
   materials twice as fine as the shape); targets 1.5 KB / 3.5 KB. Textured props import as one store per mesh.
+  **U2 built** (owner's go Dec 14; `orrunfx.unified.views`, UNIFIED_FIELD.md "U2"): splats, quads, particles and strands made from a store on demand (dual contouring on the bricks' corners, sharp edges from the stored planes), 2.4-2.7 us a splat with colour on 4 CPUs (target 6; U0's chain 6.1), quads 2.4 us, posing a deform view (linear blend skin, 0.3 us a splat; was 6.4), instances and levels, regions remade bit-identically; the Field Views node hands them on as geometry.
 - U4 also draws the viewport straight from bricks (solid, x-ray, lit); at 30 fps on a 4090, splats are dropped
   except as a weak-GPU fallback and export format. Seam rules and "no pop when entering the shot" rules are in the doc.
 - Nature: plants grow from botany rules (port Infinigen's BSD-3 rules, no Blender dependency) on top of FS6 Field

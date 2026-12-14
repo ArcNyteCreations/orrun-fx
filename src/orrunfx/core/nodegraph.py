@@ -1685,3 +1685,4 @@ from . import geo_nodes  # noqa: E402,F401  (registers the geometry node types)
 
 from ..hair import nodes as _hair_nodes  # noqa: E402,F401  (registers the hair node types)
 from . import field_nodes  # noqa: E402,F401  (registers the field modeling node types)
+from . import brick_nodes  # noqa: E402,F401  (registers Field Views: views from brick stores)
