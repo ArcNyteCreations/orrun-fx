@@ -386,14 +386,20 @@ class Shelf(QFrame):
         self.adjustSize()
 
     def set_tab(self, name: str) -> None:
+        if not self.tabs.isTabVisible(TABS.index(name)):
+            self.set_tab_visible(name, True)
         self.tabs.setCurrentIndex(TABS.index(name))
 
     def set_tab_visible(self, name: str, on: bool) -> None:
         """Show or hide one tab (a tab whose tools have nothing to work on stays out of the way)."""
         i = TABS.index(name)
+        if self.tabs.isTabVisible(i) == on:
+            return
         self.tabs.setTabVisible(i, on)
         if not on and self.tabs.currentIndex() == i:
             self.tabs.setCurrentIndex(next(k for k in range(len(TABS)) if self.tabs.isTabVisible(k)))
+        px, self._max_width = self._max_width, -1  # the tab row changed width: fit it again
+        self.set_max_width(px)
 
     def current_tab(self) -> str:
         return TABS[self.tabs.currentIndex()]

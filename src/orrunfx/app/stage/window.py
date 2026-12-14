@@ -403,6 +403,8 @@ class StageChrome(QObject):
         bl.addWidget(self.cancel_btn)
         self.play_btn = StageButton("Play", "Play or pause the shot  (Space)")
         self.play_btn.setObjectName("stagePlay")
+        self._playing = False
+        self._play_icon_only = False
         bl.addWidget(self.play_btn)
         self._view_lay = QVBoxLayout(self.view_l.leg)
         self._view_lay.setContentsMargins(0, 0, 0, 0)
@@ -572,10 +574,24 @@ class StageChrome(QObject):
         self.place()
 
     def set_playing(self, on: bool) -> None:
-        word = "Pause" if on else "Play"
-        if self.play_btn.text() != word:
-            self.play_btn.setText(word)
-            self._replace()
+        self._playing = on
+        self._play_face(self._play_icon_only)
+        self._replace()
+
+    def _play_face(self, icon_only: bool) -> None:
+        """Play shows its word, or (bottom arm short of room) only its icon; its name stays for tooltips and focus."""
+        word = "Pause" if self._playing else "Play"
+        self._play_icon_only = icon_only
+        self.play_btn.setAccessibleName(word)
+        if icon_only:
+            if self.play_btn.text():
+                self.play_btn.setText("")
+            self.play_btn.setIcon(icon("pause" if self._playing else "play", size=16))
+        else:
+            self.play_btn.setIcon(QIcon())
+            if self.play_btn.text() != word:
+                self.play_btn.setText(word)
+        self.play_btn.updateGeometry()
 
     def set_cancel(self, on: bool) -> None:
         if self.cancel_btn.isHidden() == on:
@@ -597,7 +613,7 @@ class StageChrome(QObject):
     # -- folding (1366 x 768 and narrower) --------------------------------------------------------------
     def word(self, b: StageButton) -> str:
         """A button's word, shown or not (a folded leg shows the icon; the word stays its name)."""
-        return self._words[b][0] if b in self._words else b.text()
+        return self._words[b][0] if b in self._words else (b.text() or b.accessibleName())
 
     def _label(self, b: StageButton) -> None:
         """Show a leg button as its sideways word, or, folded, as its icon (the word stays its name)."""
@@ -767,21 +783,39 @@ class StageChrome(QObject):
             w.setVisible(True)
         if self.chip.text() != self._chip_full:
             self.chip.setText(self._chip_full)
+            self.chip.updateGeometry()
+        if self._play_icon_only:
+            self._play_face(False)
         for drop in (None, self.cam_label, self.cache_label):  # shed the least needed readouts first
             if drop is not None:
                 drop.setVisible(False)
-            need = cut + PAD + lay.minimumSize().width() + leg_w + MARGIN
+            lay.invalidate()  # a hidden readout leaves the minimum only once the layout is asked again
+            need = cut + 2 * PAD + lay.minimumSize().width() + leg_w  # the view L's width: arm + its cut, pads, leg
             if W - MARGIN - start >= need:
                 break
             start = max(least, W - MARGIN - need)
             if W - MARGIN - start >= need:
                 break
-        short = cut + PAD + lay.minimumSize().width() + leg_w + MARGIN - (W - MARGIN - start)
-        if short > 0:  # still short (wide system fonts at 200% zoom): the selection name is shortened, never a button
-            fm = self.chip.fontMetrics()
-            keep = max(fm.horizontalAdvance("Wwww…"), fm.horizontalAdvance(self._chip_full) - short)
-            self.chip.setText(fm.elidedText(self._chip_full, Qt.TextElideMode.ElideRight, keep))
+        def short() -> int:
             lay.invalidate()
+            return cut + 2 * PAD + lay.minimumSize().width() + leg_w - (W - MARGIN - start)
+
+        # still short (wide system fonts at 200% zoom): the selection name shortens, then Play keeps only its icon;
+        # no button is ever cut
+        fm = self.chip.fontMetrics()
+        floor = fm.horizontalAdvance("Wwww…")
+        for fold_play in (False, False, True, False, False):
+            over = short()
+            if over <= 0:
+                break
+            if fold_play:
+                self._play_face(True)
+                continue
+            keep = max(floor, fm.horizontalAdvance(self.chip.text()) - over)
+            text = fm.elidedText(self._chip_full, Qt.TextElideMode.ElideRight, keep)
+            if text != self.chip.text():
+                self.chip.setText(text)
+                self.chip.updateGeometry()
         vw = W - MARGIN - start
         leg = self._view_lay.sizeHint()
         vh = arm_h + PAD + leg.height() + cut + PAD

@@ -4250,6 +4250,11 @@ class MainWindow(QMainWindow):
         ws = getattr(self, "workspace", "")
         on = (not stage) or ws == "Animate" or (ws in self.RIG_TAB_IN and bool(self.characters()))
         self.shelf.set_tab_visible("Rig", on)
+        # the Groom brushes only work on hair: in Stage their tab shows in Groom (it also kept the Dress shelf
+        # from fitting between the drawers at 1366 x 768 on Windows fonts)
+        from .names import GROOM
+
+        self.shelf.set_tab_visible(GROOM["tab"], (not stage) or ws == "Groom")
 
     def _shelf_key(self, workspace: str) -> str:
         return f"stage/shelf/{workspace}" if getattr(self, "stage", None) is not None else f"shelf/visible/{workspace}"
