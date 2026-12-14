@@ -1,0 +1,1 @@
+Tora declined all three repo-setting items (secrets in a GitHub Environment, approval for outside collaborators' workflows, PC runners under a separate account): "I trust them". Not to be raised again.

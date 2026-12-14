@@ -69,7 +69,9 @@ def test_the_gpu_job_honours_the_quarantine_except_nightly():
     assert "labels=flaky" in lookup and "Flaky test: " in lookup
     q = test["env"]["ORRUNFX_QUARANTINE"]
     assert "needs.start.outputs.quarantine" in q and "schedule" in q and "inputs.nightly" in q
-    assert all("--reruns 1" in s["run"] for s in test["steps"] if "pytest -q --gpu -p no:cacheprovider" in s.get("run", ""))
+    # every GPU pytest reruns a failure once, except the gpu_repeat gates, whose every run must pass
+    assert all("--reruns 1" in s["run"] for s in test["steps"]
+               if "pytest -q --gpu -p no:cacheprovider" in s.get("run", "") and "gpu_repeat" not in s["run"])
 
 
 def test_apt_installs_retry():

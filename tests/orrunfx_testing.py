@@ -116,3 +116,35 @@ def wait_until(cond, timeout: float = 300, *, pump=None, step: float = 0.01, wha
         if pump is not None:
             pump()
         time.sleep(step)
+
+
+def look_still(name: str, image) -> "os.PathLike | None":
+    """Save a still for the look judges when ``ORRUNFX_LOOK_OUT`` names a folder (the GPU nightly sets it for
+    tests marked ``look_still``; .github/workflows/gpu-tests.yml posts them to the "Look check: gpu-nightly"
+    issue). ``image`` is an HxWx3/4 uint8 array or a QImage. Returns the path, or None when not collecting."""
+    out = os.environ.get("ORRUNFX_LOOK_OUT")
+    if not out:
+        return None
+    from pathlib import Path
+
+    path = Path(out) / f"{name}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if hasattr(image, "save"):  # QImage
+        image.save(str(path))
+    else:  # plain PNG with the standard library (Pillow is not a dev dependency)
+        import struct
+        import zlib
+
+        import numpy as np
+
+        px = np.ascontiguousarray(image, dtype=np.uint8)
+        h, w, c = px.shape
+        raw = b"".join(b"\0" + px[y].tobytes() for y in range(h))
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 6 if c == 4 else 2, 0, 0, 0)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw))
+                         + chunk(b"IEND", b""))
+    return path
