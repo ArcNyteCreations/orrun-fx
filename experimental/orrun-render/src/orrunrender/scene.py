@@ -449,7 +449,8 @@ class Scene:
 
     def add_field(self, name: str, bricks, material: int = 0, matrix=None) -> FieldInstance:
         """FR1: a brick store (``field.BrickSet``) as an object, placed by ``matrix`` (3x4 or 4x4 local-to-world,
-        default identity). Field surfaces can't emit light, and subsurface on the field is phase FR6. FR2: a store
+        default identity). Field surfaces can't emit light. FR6: subsurface and biophysical skin walk inside the field
+        (inside = negative distance; the walk leaves where the distance turns positive). FR2: a store
         with surface tiles (``field_tiles``) shades with them: colour replaces the material's base colour,
         roughmetal its roughness and metallic, normal tiles bend the shading normal."""
         if not 0 <= material < len(self.materials):
@@ -457,8 +458,6 @@ class Scene:
         mat = self.materials[material]
         if mat.is_emissive:
             raise ValueError("field surfaces can't be lights yet; use a mesh or a lamp")
-        if mat.subsurface > 0 or mat.skin is not None:
-            raise ValueError("subsurface on the field is phase FR6; use a surface material")
         m = np.eye(4) if matrix is None else np.asarray(matrix, dtype=np.float64)
         m = m[:3, :4].reshape(3, 4).copy()
         if abs(np.linalg.det(m[:, :3])) < 1e-12:
@@ -469,6 +468,10 @@ class Scene:
         if getattr(lv0, "facing", None) is not None and "roughmetal" in getattr(lv0, "tiles", {}) and mat.bsdf is None:
             raise ValueError(f"field {name} has roughness/metal tiles (FR2): give it a Principled material "
                              "(add_material(..., bsdf=Principled())), whose roughness and metallic the tiles replace")
+        tiles = getattr(lv0, "tiles", {}) if getattr(lv0, "facing", None) is not None else {}
+        if any(k in tiles for k in ("skin_epi", "skin_derm")) and mat.skin is None:
+            raise ValueError(f"field {name} has skin tiles (FR6): give it a skin material (add_material(..., "
+                             "skin=SkinParams(...))), whose values stand where the store has no tile")
         inst = FieldInstance(str(name), bricks, m, int(material))
         self.fields.append(inst)
         return inst

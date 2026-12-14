@@ -42,6 +42,7 @@ EDGE_COS_HI = 0.9781  # cos 12 deg: past this, the cell's own (an edge the stenc
 vec8i = wp.types.vector(length=8, dtype=int)
 SEAM = 1.0  # FR2 default facing pick (field_tiles.seam_weight); chosen by the seam measurement
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # the order of inst_r / inst_t0
+FCHANNELS = ("skin_epi", "skin_derm")  # FR6 float channels (channel 4 + k), the order of inst_rf / inst_tf
 FILTERS = {name: k for k, name in enumerate(FT.FILTERS)}  # FieldTree.filt
 FILTER = FT.FILTER
 
@@ -74,6 +75,11 @@ class FieldTree:
     tex_rm: wp.array(dtype=wp.float16)  # roughness, metallic (0..1) a texel
     tex_ao: wp.array(dtype=wp.float16)  # occlusion (0..1)
     tex_nrm: wp.array(dtype=wp.float16)  # facing-frame normal x, y (-1..1)
+    # FR6 float channels (FCHANNELS: biophysical skin), the physical values, 3 half floats a texel in one atlas
+    inst_rf: wp.array(dtype=wp.vec4i)  # per instance: tile r of each float channel (0 = none)
+    inst_tf: wp.array(dtype=wp.vec4i)  # per instance: first texel of its store's tiles in tex_f3
+    tex_f3: wp.array(dtype=wp.float16)
+    mm_unit: float  # scene units per millimetre (1e-3 / Scene.unit_scale): skin_epi's epidermis_mm
     sp_basis: wp.array(dtype=wp.vec3)  # spectral: uplift coefficients of the primaries (field_refl4's correction)
     sp_minv: wp.mat33  # ... and the inverse of their RGB matrix
     seam: float  # 1 = hard facing pick; below 1 the second facing blends in past q = seam (field_tiles)
@@ -924,10 +930,21 @@ def cubic_w(t: float, kind: int) -> wp.vec4:
 
 
 @wp.func
+def ch_r(fld: FieldTree, inst: int, ch: int) -> int:
+    """Tile size r of channel ``ch`` of an instance's store (0 = it has none)."""
+    if ch >= 4:
+        return fld.inst_rf[inst][ch - 4]
+    return fld.inst_r[inst][ch]
+
+
+@wp.func
 def texel(fld: FieldTree, inst: int, ch: int, t: int, i: int) -> wp.vec3:
     """Texel ``i`` of tile ``t`` of channel ``ch`` (0 colour sRGB 0..255, 1 roughmetal, 2 occlusion, 3 normal
-    as a facing-frame vector with z rebuilt)."""
-    r = fld.inst_r[inst][ch]
+    as a facing-frame vector with z rebuilt; 4 + k: float channel k of FCHANNELS, physical values)."""
+    r = ch_r(fld, inst, ch)
+    if ch >= 4:
+        tf = fld.inst_tf[inst][ch - 4] + t * r * r + i
+        return wp.vec3(float(fld.tex_f3[3 * tf]), float(fld.tex_f3[3 * tf + 1]), float(fld.tex_f3[3 * tf + 2]))
     ti = fld.inst_t0[inst][ch] + t * r * r + i
     if ch == 0:
         return wp.vec3(float(fld.tex_col[4 * ti]), float(fld.tex_col[4 * ti + 1]), float(fld.tex_col[4 * ti + 2]))
@@ -945,7 +962,7 @@ def tile_read(fld: FieldTree, inst: int, ch: int, b: int, t: int, f: int, uv: wp
     """Channel ``ch`` of tile ``t`` (of brick row ``b``, facing ``f``) at in-tile coords ``uv`` by the tree's
     filter (``FieldTree.filt``). Past the tile's border the taps read the neighbour brick's tile of the same
     facing (the texel grids continue from brick to brick); with none there, the tile's own edge texel."""
-    r = fld.inst_r[inst][ch]
+    r = ch_r(fld, inst, ch)
     rf = float(r)
     if fld.filt == 0:
         bl = bilin(r, uv)
@@ -1059,7 +1076,8 @@ def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_wo
     if inst < 0 or b < 0:
         return fs
     rr = fld.inst_r[inst]
-    if rr[0] + rr[1] + rr[2] + rr[3] == 0:
+    rf = fld.inst_rf[inst]
+    if rr[0] + rr[1] + rr[2] + rr[3] + rf[0] + rf[1] + rf[2] + rf[3] == 0:
         return fs
     ax = wp.vec3(wp.abs(nl[0]), wp.abs(nl[1]), wp.abs(nl[2]))
     a0 = int(0)
@@ -1198,6 +1216,37 @@ def shade_roughmetal(fld: FieldTree, fs: FieldShade, rough: float, metal: float)
 
 
 @wp.func
+def _skin_at(fld: FieldTree, fs: FieldShade, k: int, fallback: wp.vec3) -> wp.vec3:
+    """Float channel k (FCHANNELS) of a field hit, facings blended like the other channels; ``fallback`` where the
+    store has none (or no tile is near)."""
+    if fs.ok == 0 or fld.inst_rf[fs.inst][k] == 0:
+        return fallback
+    v = wp.vec3(0.0)
+    if fs.wb < 1.0:
+        v += tile_read(fld, fs.inst, 4 + k, fs.ba, fs.ta, fs.fa, fs.ua) * (1.0 - fs.wb)
+    if fs.wb > 0.0:
+        v += tile_read(fld, fs.inst, 4 + k, fs.bb, fs.tb, fs.fb, fs.ub) * fs.wb
+    return wp.vec3(wp.max(v[0], 0.0), wp.max(v[1], 0.0), wp.max(v[2], 0.0))  # cubic filters overshoot
+
+
+@wp.func
+def shade_skin_a(fld: FieldTree, fs: FieldShade, ska: wp.vec4) -> wp.vec4:
+    """FR6: the kernels' skin vector a = (melanin, eumelanin share, blood, oxygenation) of a field hit, from the
+    skin tiles (skin_epi, skin_derm); the material's own values where the store has none."""
+    e = _skin_at(fld, fs, 0, wp.vec3(ska[0], ska[1], 0.0))
+    dm = _skin_at(fld, fs, 1, wp.vec3(ska[2], ska[3], 0.0))
+    return wp.vec4(wp.min(e[0], 1.0), wp.min(e[1], 1.0), wp.min(dm[0], 1.0), wp.min(dm[1], 1.0))
+
+
+@wp.func
+def shade_skin_b(fld: FieldTree, fs: FieldShade, skb: wp.vec3) -> wp.vec3:
+    """FR6: skin vector b = (epidermis thickness in scene units, scatter multiplier, on) from the tiles."""
+    e = _skin_at(fld, fs, 0, wp.vec3(0.0, 0.0, skb[0] / fld.mm_unit))
+    dm = _skin_at(fld, fs, 1, wp.vec3(0.0, 0.0, skb[1]))
+    return wp.vec3(e[2] * fld.mm_unit, dm[2], skb[2])
+
+
+@wp.func
 def shade_occlusion(fld: FieldTree, fs: FieldShade) -> float:
     """Occlusion (1 = open) of a field hit; 1 where the store has none."""
     if fs.ok == 0 or fld.inst_r[fs.inst][2] == 0:
@@ -1263,7 +1312,7 @@ class FieldUpload:
     """The scene's field instances on one device (keeps the BVHs and arrays alive)."""
 
     def __init__(self, instances, device, smooth: bool = True, seam: float = SEAM, ao: bool = False,
-                 spectral: bool = False, filt: str = FILTER):
+                 spectral: bool = False, filt: str = FILTER, unit_scale: float = 1.0):
         dev = device
         if filt not in FILTERS:
             raise ValueError(f"tile filter {filt!r}: one of {', '.join(FILTERS)}")
@@ -1272,14 +1321,15 @@ class FieldUpload:
         self.tree.smooth = 1 if smooth else 0
         self.tree.seam = float(seam)
         self.tree.ao = 1 if ao else 0
+        self.tree.mm_unit = 1.0e-3 / float(unit_scale)
         self._keep = []
         stores: dict[int, tuple[int, object, int]] = {}  # id(BrickSet) -> (first row, bvh, store index)
         lo_all, apr_all, nb_all = [], [], []
         mask_all, tfirst_all, key_all, lk_all, lkr_all = [], [], [], [], []
         be_all, ec_all, eh_all, ep_all = [], [], [], []
         n_edges = 0
-        tex = {name: [] for name in CHANNELS}
-        tex_n = dict.fromkeys(CHANNELS, 0)
+        tex = {name: [] for name in CHANNELS + FCHANNELS}
+        tex_n = dict.fromkeys(CHANNELS + FCHANNELS, 0)
         store_r: dict[int, tuple] = {}
         store_t0: dict[int, tuple] = {}
         rows = 0
@@ -1336,6 +1386,20 @@ class FieldUpload:
                 t0s.append(tex_n[name])
                 tex[name].append(FT.texels(bs, name, 0))
                 tex_n[name] += lv.ntiles * ch.r * ch.r
+            for name in FCHANNELS:
+                ch = bs.channels.get(name)
+                if not has_tiles or ch is None or name not in lv.tiles:
+                    rs.append(0)
+                    t0s.append(0)
+                    continue
+                if ch.encoding != "skin":
+                    raise ValueError(f"tile channel {name} must be skin, not {ch.encoding}")
+                rs.append(ch.r)
+                t0s.append(tex_n["skin_epi"])  # one atlas for every float channel, counted under the first
+                tex["skin_epi"].append(FT.texels(bs, name, 0))
+                tex_n["skin_epi"] += lv.ntiles * ch.r * ch.r
+            rs += [0] * (8 - len(rs))
+            t0s += [0] * (8 - len(t0s))
             store_r[id(bs)] = tuple(rs)
             store_t0[id(bs)] = tuple(t0s)
             rows += len(lv)
@@ -1395,8 +1459,11 @@ class FieldUpload:
         t.apron = wp.array(apr, dtype=wp.float16, device=dev)
         t.b_nb = wp.array(np.concatenate(nb_all).ravel(), dtype=int, device=dev)
         t.inst_nb = wp.array(np.array(nbr_, np.int32), dtype=int, device=dev)
-        t.inst_r = wp.array(np.array(ir, np.int32), dtype=wp.vec4i, device=dev)
-        t.inst_t0 = wp.array(np.array(it0, np.int32), dtype=wp.vec4i, device=dev)
+        ir, it0 = np.array(ir, np.int32), np.array(it0, np.int32)
+        t.inst_r = wp.array(ir[:, :4], dtype=wp.vec4i, device=dev)
+        t.inst_t0 = wp.array(it0[:, :4], dtype=wp.vec4i, device=dev)
+        t.inst_rf = wp.array(ir[:, 4:], dtype=wp.vec4i, device=dev)
+        t.inst_tf = wp.array(it0[:, 4:], dtype=wp.vec4i, device=dev)
         nax = [int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis") for inst in instances]
         t.inst_nax = wp.array(np.array(nax, np.int32), dtype=int, device=dev)
         t.b_mask = wp.array(np.concatenate(mask_all), dtype=int, device=dev)
@@ -1428,13 +1495,15 @@ class FieldUpload:
         t.inst_nb = wp.zeros(n, dtype=int, device=dev)
         t.inst_r = wp.zeros(n, dtype=wp.vec4i, device=dev)
         t.inst_t0 = wp.zeros(n, dtype=wp.vec4i, device=dev)
+        t.inst_rf = wp.zeros(n, dtype=wp.vec4i, device=dev)
+        t.inst_tf = wp.zeros(n, dtype=wp.vec4i, device=dev)
         t.inst_nax = wp.zeros(n, dtype=int, device=dev)
         t.b_mask = wp.zeros(1, dtype=int, device=dev)
         t.b_tfirst = wp.zeros(1, dtype=int, device=dev)
         t.b_key = wp.zeros(1, dtype=wp.int64, device=dev)
         t.lk_key = wp.zeros(1, dtype=wp.int64, device=dev)
         t.lk_row = wp.zeros(1, dtype=int, device=dev)
-        self._upload_texels(dev, dict.fromkeys(CHANNELS, []), False)
+        self._upload_texels(dev, {k: [] for k in CHANNELS + FCHANNELS}, False)
 
     def _upload_texels(self, dev, tex: dict, spectral: bool) -> int:
         """The decoded tiles as atlases: colour RGBA8 (+ per-texel spectra), the rest float16 0..1 (normals -1..1)."""
@@ -1469,8 +1538,11 @@ class FieldUpload:
         t.tex_ao = wp.array(np.concatenate([ao.ravel(), [1.0]]).astype(np.float16), dtype=wp.float16, device=dev)
         nrm = cat("normal", 2) / 127.5 - 1.0
         t.tex_nrm = wp.array(np.concatenate([nrm.ravel(), [0.0]]).astype(np.float16), dtype=wp.float16, device=dev)
-        self._keep += [t.tex_col, t.tex_coef, t.tex_rm, t.tex_ao, t.tex_nrm]
-        return int(len(col) * 4 + (len(col) * 12 if spectral else 0) + rm.size * 2 + ao.size * 2 + nrm.size * 2)
+        f3 = cat("skin_epi", 3)  # FR6: every float channel's texels (physical values)
+        t.tex_f3 = wp.array(np.concatenate([f3.ravel(), [0.0]]).astype(np.float16), dtype=wp.float16, device=dev)
+        self._keep += [t.tex_col, t.tex_coef, t.tex_rm, t.tex_ao, t.tex_nrm, t.tex_f3]
+        return int(len(col) * 4 + (len(col) * 12 if spectral else 0) + rm.size * 2 + ao.size * 2 + nrm.size * 2
+                   + f3.size * 2)
 
 
 def edge_arrays(lv) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

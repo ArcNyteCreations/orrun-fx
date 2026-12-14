@@ -40,6 +40,7 @@ from .principled import PMat, closures_eval, closures_sample, closures_setup, sa
 from .field_gpu import FILTER as FIELD_FILTER
 from .field_gpu import SEAM as FIELD_SEAM
 from .field_gpu import (FieldShade, FieldTree, FieldUpload, colour_texels, field_normals, texel_linear, field_shade, field_trace, shade_colour,
+                        shade_skin_a, shade_skin_b,
                         shade_occlusion, shade_roughmetal)
 from .principled import c4 as rgb4
 from .hair import capsule_hit, capsule_inside, capsule_normal, hair_eval, hair_frame, hair_sample
@@ -1705,6 +1706,9 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                     rough = mat_sss_rough[mi]
                     ska = mat_ska[mi]
                     skb = mat_skb[mi]
+                    if h.kind == 3 and skb[2] > 0.0:  # FR6: per-surface skin from the store's skin tiles
+                        ska = shade_skin_a(gbvh.fld, fs, ska)
+                        skb = shade_skin_b(gbvh.fld, fs, skb)
                 else:
                     sss_w = g_sss[h.prim]
                     rad = g_sss_r[h.prim]
@@ -1758,6 +1762,8 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             beta = wp.cw_mul(beta, wp.vec3(t_in[0], t_in[1], t_in[2]))
                             if h.kind == 1:  # start just under the surface: well inside one mean free path
                                 p_in = x - n * wp.min(RAY_EPS, 0.01 / max4(sig))
+                            if h.kind == 3:  # FR6: the field's inside is its negative distance; step under ng
+                                p_in = x - ng * wp.min(RAY_EPS, 0.01 / max4(sig))
                             wk = sss_walk(mesh, gbvh, g_pos, g_rt, g_inv_s, g_op, g_surfel, p_in, n, wo, skip_in,
                                           sig, a4, wp.vec4(beta[0], beta[1], beta[2], 0.0), wp.randi(rng))
                             if wk.ok == 0:
@@ -2292,6 +2298,9 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                     rough = mat_sss_rough[mi]
                     ska = mat_ska[mi]
                     skb = mat_skb[mi]
+                    if h.kind == 3 and skb[2] > 0.0:  # FR6: per-surface skin from the store's skin tiles
+                        ska = shade_skin_a(gbvh.fld, fs, ska)
+                        skb = shade_skin_b(gbvh.fld, fs, skb)
                 else:
                     sss_w = g_sss[h.prim]
                     rc = g_sss_rc[h.prim]
@@ -2329,6 +2338,8 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             beta = wp.cw_mul(beta, exp4(-epi4 / wp.max(wp.abs(wp.dot(wo, n)), 0.2)))
                             if h.kind == 1:  # start just under the surface: well inside one mean free path
                                 p_in = x - n * wp.min(RAY_EPS, 0.01 / max4(sig))
+                            if h.kind == 3:  # FR6: the field's inside is its negative distance; step under ng
+                                p_in = x - ng * wp.min(RAY_EPS, 0.01 / max4(sig))
                             wk = sss_walk(mesh, gbvh, g_pos, g_rt, g_inv_s, g_op, g_surfel, p_in, n, wo, skip_in,
                                           sig, a4, beta, wp.randi(rng))
                             if wk.ok == 0:
@@ -2864,8 +2875,8 @@ class Renderer:
             raise ValueError("field_normals is 'smooth' (central difference, the default) or 'cell' (faceted)")
         for f in scene.fields:  # checked again here: materials can change after add_field
             fm = scene.materials[f.material]
-            if fm.is_emissive or fm.subsurface > 0 or fm.skin is not None:
-                raise ValueError(f"field {f.name}: field surfaces can't be lights or subsurface yet (FR6)")
+            if fm.is_emissive:
+                raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")
         self.view_weighted = int(view_weighted)  # N9: cache entries lit where the camera sees them (2: a point per ray)
         self.young_cnt = int(young_cnt)  # N9: cache updates trace on past younger entries (0 = off)
         self._src = scene  # the caller's scene: its camera is the one rendered, even when moved later
@@ -3012,7 +3023,8 @@ class Renderer:
         # indirect light (glTF's meaning; off by default: the path tracer finds the occlusion of the shape itself)
         # FR3: field_filter, how tiles are read between texels (field_gpu.FILTERS)
         self.fields = FieldUpload(scene.fields, dev, smooth=field_normals == "smooth", seam=field_seam, ao=field_ao,
-                                  spectral=spectral, filt=field_filter)
+                                  spectral=spectral, filt=field_filter,
+                                  unit_scale=float(getattr(scene, "unit_scale", 1.0)))
         self._build_tlas()
 
         cam = scene.camera

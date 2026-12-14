@@ -107,13 +107,13 @@ def test_inside_and_window(device):
     assert np.isfinite(t[0]) and np.isinf(t[1])
 
 
-def test_scene_refuses_lights_and_subsurface_and_round_trips(tmp_path):
+def test_scene_refuses_lights_and_round_trips(tmp_path):
     bs = S.field_sphere((0, 0, 0), 0.3, 1 / 32)
     s = Scene()
     with pytest.raises(ValueError, match="light"):
         s.add_field("x", bs, s.add_material(emission=(1, 1, 1)))
-    with pytest.raises(ValueError, match="FR6"):
-        s.add_field("x", bs, s.add_material(subsurface=1.0))
+    s.add_field("sss", bs, s.add_material(subsurface=1.0))  # FR6: subsurface walks inside the field
+    s.fields.clear()
     m = s.add_material((0.2, 0.4, 0.6))
     s.add_field("a", bs, m, np.diag([2.0, 1, 1, 1]))
     s.add_field("b", bs, m)

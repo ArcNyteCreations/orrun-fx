@@ -40,7 +40,7 @@ KIND = "bricks"
 VERSION = 1  # the newest store version this reader knows
 SHAPE_OPS = ("union", "subtract", "intersect", "replace", "offset")
 KEEP = 1.8  # U1 keeps a brick below the top when a corner is within this many cells of the surface
-_BC_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8}
+_BC_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8, "bc6h": 16, "f16": 96}  # FR6: skin tiles in bc6h / f16
 _DT = {"u8": "<u1", "u16": "<u2", "f16": "<f2", "f32": "<f4"}
 
 
