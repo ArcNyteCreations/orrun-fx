@@ -15,8 +15,6 @@ import math
 import time
 from typing import TYPE_CHECKING, Any, cast
 
-from typing import Any
-
 import numpy as np
 from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
@@ -142,15 +140,12 @@ class ViewportControls:
     """Display toggles and camera views shared by the software and GPU viewports."""
 
     TOOLS = ("select", "move", "add", "groom", "field")
-    # set by the viewport classes this is mixed into
-    scene: Any
-    snapshot: Any
-    update: Any
 
     if TYPE_CHECKING:  # set by the window or the widget class this mixes into
         scene: Any
         snapshot: Any
         camera: Any
+        update: Any
 
     def _init_controls(self) -> None:
         self.tool = "select"
