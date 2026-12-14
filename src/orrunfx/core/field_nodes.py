@@ -1169,7 +1169,7 @@ def preview_geometry(f: FieldModel) -> Geometry:
     with sharp creases; anything else is meshed from the field."""
     def make():
         g = cage_surface(f)
-        return g if g is not None else field_geometry(f, PREVIEW_RESOLUTION, who=f.root)
+        return g if g is not None else _crisp(field_geometry(f, PREVIEW_RESOLUTION, who=f.root))
 
     return f.cached(("preview", PREVIEW_RESOLUTION), make)
 
@@ -1227,7 +1227,27 @@ def cage_surface(f: FieldModel) -> Geometry | None:
     return g
 
 
-def _split_sharp(P: np.ndarray, T: np.ndarray, creases) -> tuple[np.ndarray, np.ndarray]:
+def _crisp(g: Geometry) -> Geometry:
+    """The preview mesh with its points split where faces fold more than SMOOTH_ANGLE: the viewport works out
+    per-point normals, and one point shared round a sharp edge shades it as a soft roll."""
+    if not g.count("prim"):
+        return g
+    tris, prim = g.triangles()
+    if len(prim) != g.count("prim"):  # not all triangles: leave it as it is
+        return g
+    V, T, src = _split_sharp(np.asarray(g.P, np.float64), np.asarray(tris, np.int64), set(), with_source=True)
+    out = Geometry.from_polys(V, T)
+    for info in g.attrib_info("point"):
+        if info.name != "P":
+            out.set_attrib("point", info.name, np.asarray(g.attrib("point", info.name))[src], type=info.type)
+    for info in g.attrib_info("prim"):
+        out.set_attrib("prim", info.name, np.asarray(g.attrib("prim", info.name))[prim], type=info.type)
+    for info in g.attrib_info("detail"):
+        out.set_attrib("detail", info.name, g.attrib("detail", info.name), type=info.type)
+    return out
+
+
+def _split_sharp(P: np.ndarray, T: np.ndarray, creases, with_source: bool = False):
     """Give each smooth fan of triangles round a point its own copy of the point: fans part at crease edges
     and at edges folding more than SMOOTH_ANGLE, so per-point normals keep those edges sharp."""
     fn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
@@ -1260,5 +1280,7 @@ def _split_sharp(P: np.ndarray, T: np.ndarray, creases) -> tuple[np.ndarray, np.
                 parent[r1] = r0
     roots = np.array([find(c) for c in range(3 * len(T))])
     uniq, inv = np.unique(roots, return_inverse=True)
-    newP = P[T.reshape(-1)[uniq]]
-    return newP, inv.reshape(-1, 3).astype(np.int64)
+    src = T.reshape(-1)[uniq]
+    if with_source:
+        return P[src], inv.reshape(-1, 3).astype(np.int64), src
+    return P[src], inv.reshape(-1, 3).astype(np.int64)
