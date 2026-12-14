@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
-from orrunfx.app.node_editor import NodeView  # noqa: E402
+from orrunfx.app.node_editor import NodeView, to_graph  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
 
 
@@ -157,7 +157,7 @@ def test_add_menu_lists_every_node_type(view, engine):
     sub = next(a.menu() for a in menu.actions() if a.menu() is not None and "Array" in browse(a.menu()))
     next(a for a in sub.actions() if a.text() == "Array").trigger()
     spot = view.free_spot(QPointF(120, 40))
-    assert asked == [("array", [round(spot.x()), round(spot.y())])]
+    assert asked == [("array", [round(v) for v in to_graph(spot)])]  # graph units (the editor spreads them)
 
 
 def test_a_new_node_never_lands_on_another(view):

@@ -1043,7 +1043,7 @@ class MainWindow(QMainWindow):
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
         self.node_view = NodeView()
-        EditorFocus.install(self.node_view, (Qt.Key_Home, Qt.Key_F, Qt.Key_Tab, Qt.Key_A, Qt.Key_H))
+        EditorFocus.install(self.node_view, (Qt.Key.Key_Home, Qt.Key.Key_F, Qt.Key.Key_Tab, Qt.Key.Key_A, Qt.Key.Key_H, Qt.Key.Key_I, Qt.Key.Key_P))
         self.node_view.objectSelected.connect(self._on_node_select)
         self.node_view.nodesMoved.connect(lambda pos: self.send("set_node_layout", positions=pos))
         self.node_view.nodeSelected.connect(self._on_graph_node)
@@ -1052,6 +1052,11 @@ class MainWindow(QMainWindow):
         self.node_view.flagToggled.connect(self.toggle_flag)
         self.node_view.assetRequested.connect(self.package_asset)
         self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
+        self.node_view.paramChanged.connect(
+            lambda k, prm, v: self._graph_edit("set_node_param", name=k, param=prm, value=v))
+        self._preview_frame = 0.0  # the frame node previews draw (read on the preview thread, never the slider)
+        self.node_view.info_provider = lambda k: self.engine.node_info(k, float(self.slider.value()))
+        self.node_view.preview_provider = self._node_preview
         self.node_view.node_types = self.engine.describe_node_types()
         self.selected_node: str | None = None  # a node that is not an object (Array, a solver…)
         self.anim_node: str | None = None  # the node whose keys the Curves editor and timeline show
@@ -1995,8 +2000,18 @@ class MainWindow(QMainWindow):
         target_frame = self.slider.value()
         self.cancel_cook()
         self.stop()
+        node = args.get("target") or args.get("node") or args.get("name")
+        if isinstance(node, str) and node in self.node_view.items_by_id:  # amber lamps until the reply
+            self.node_view.set_cooking(self.node_view.downstream(node))
         self.send(command, **args)
         self._scene_changed(target_frame)
+
+    def _node_preview(self, node: str):
+        """A node's geometry for its preview in the node editor (runs on the preview thread)."""
+        try:
+            return self.engine.geometry(node, frame=self._preview_frame)
+        except Exception:  # noqa: BLE001 - no preview, never an error
+            return None
 
     def add_link(self, source: str, output: str, target: str, input: str) -> None:
         self._graph_edit("connect", source=source, output=output, target=target, input=input)
@@ -3782,6 +3797,8 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self.pending == 0:
+            self.node_view.set_cooking(())
         from .export import done_text
 
         said = done_text(name, result) if origin == "UI" else None
@@ -3912,6 +3929,10 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self.pending == 0:
+            self.node_view.set_cooking(())
+        if message.startswith("set_node_param:"):
+            self.node_view.clear_scrubs()  # a refused scrub must not keep showing its value
         q = getattr(self, "_history_queued", None)
         verb = message.split(":", 1)[0]
         if q and verb in q and origin == "UI":
@@ -4745,11 +4766,14 @@ class MainWindow(QMainWindow):
         from . import geo_overlay as O
 
         frame = float(self.slider.value())
+        self._preview_frame = frame
         try:
             status = self.engine.node_status(frame)
         except Exception as e:
             self._log("error", f"node status: {e}", {})
             return
+        if self.pending == 0:
+            self.node_view.set_cooking(())
         self.node_view.set_status(status["nodes"])
         g = self.engine.scene.graph
 
@@ -5825,6 +5849,7 @@ class MainWindow(QMainWindow):
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(self._frame_graph)
             self.stage.drawers["Graph"].add_header_button(self.graph_frame_btn)
+            self.node_view.drawer = True  # framed, the drawer shows the whole network at the far level
         # the panels move into the drawers (docked glass slots over the shot)
         self.stage.animate = False
         for name in STAGE_DRAWERS:
