@@ -190,6 +190,8 @@ jobs:
           }
           Get-ChildItem "C:\Python*", "$env:LOCALAPPDATA\Programs\Python" -Directory -ErrorAction SilentlyContinue | ForEach-Object { Rename-Item $_.FullName "$($_.FullName).hidden" }
           Remove-Item "$env:LOCALAPPDATA\Microsoft\WindowsApps\python*.exe" -Force -ErrorAction SilentlyContinue
+          # the Python launcher the image puts in C:\Windows (py.exe, pyw.exe)
+          foreach ($f in "py.exe", "pyw.exe") { if (Test-Path "$env:SystemRoot\$f") { Rename-Item "$env:SystemRoot\$f" "$f.hidden"; Write-Host "hid $env:SystemRoot\$f" } }
       - name: Clean-machine test
         shell: pwsh
         env:
