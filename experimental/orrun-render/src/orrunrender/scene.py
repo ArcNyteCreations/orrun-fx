@@ -17,6 +17,8 @@ Units and conventions
   an opacity in [0, 1] and an albedo. A Gaussian whose third scale is 0 is a flat 2D surfel (a disc in
   its local XY plane), which is what the splat skin is made of. Both are cut off at 3 standard
   deviations, as in 3DGRT.
+- Fields (FR1): a unified-field brick store (``orrunrender.field.BrickSet``) under a 3x4 local-to-world matrix,
+  with one material. Several instances may share one store. The surface is the store's level-0 zero set.
 """
 
 from __future__ import annotations
@@ -68,6 +70,15 @@ class Mesh:
     name: str
     vertices: np.ndarray  # (n, 3) float
     triangles: np.ndarray  # (m, 3) int
+    material: int = 0
+
+
+@dataclass
+class FieldInstance:
+    """A unified-field object: a brick store (``field.BrickSet``) placed by a 3x4 local-to-world ``matrix``."""
+    name: str
+    bricks: object
+    matrix: np.ndarray
     material: int = 0
 
 
@@ -337,6 +348,7 @@ class Scene:
     camera_prev: Camera | None = None
     camera_next: Camera | None = None
     lamps: list[Lamp] = field(default_factory=list)
+    fields: list[FieldInstance] = field(default_factory=list)
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -361,7 +373,7 @@ class Scene:
             return LampGeometry(self, set(), {}, None)
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
-                   self.camera_next, [la for la in self.lamps if la.kind == "sun"])
+                   self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields))
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
@@ -435,6 +447,26 @@ class Scene:
         self.meshes.append(mesh)
         return mesh
 
+    def add_field(self, name: str, bricks, material: int = 0, matrix=None) -> FieldInstance:
+        """FR1: a brick store (``field.BrickSet``) as an object, placed by ``matrix`` (3x4 or 4x4 local-to-world,
+        default identity). Field surfaces can't emit light, and subsurface on the field is phase FR6."""
+        if not 0 <= material < len(self.materials):
+            raise ValueError(f"material {material} does not exist")
+        mat = self.materials[material]
+        if mat.is_emissive:
+            raise ValueError("field surfaces can't be lights yet; use a mesh or a lamp")
+        if mat.subsurface > 0 or mat.skin is not None:
+            raise ValueError("subsurface on the field is phase FR6; use a surface material")
+        m = np.eye(4) if matrix is None else np.asarray(matrix, dtype=np.float64)
+        m = m[:3, :4].reshape(3, 4).copy()
+        if abs(np.linalg.det(m[:, :3])) < 1e-12:
+            raise ValueError(f"field {name}: the matrix is singular")
+        if not len(bricks.levels) or not len(bricks.levels[0]):
+            raise ValueError(f"field {name} has no level-0 bricks")
+        inst = FieldInstance(str(name), bricks, m, int(material))
+        self.fields.append(inst)
+        return inst
+
     def add_gaussians(self, g: Gaussians) -> None:
         self.gaussians = g if self.gaussians is None else Gaussians.concat([self.gaussians, g])
 
@@ -467,7 +499,16 @@ class Scene:
             "gaussians": self.gaussians is not None,
             "lamps": [{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()}
                       for la in self.lamps],
+            "fields": [],
         }
+        stores: dict[int, int] = {}
+        for f in self.fields:
+            if id(f.bricks) not in stores:
+                stores[id(f.bricks)] = len(stores)
+                from .field import to_arrays
+                arrays.update(to_arrays(f.bricks, f"store{stores[id(f.bricks)]}/"))
+            meta["fields"].append({"name": f.name, "store": stores[id(f.bricks)], "material": f.material,
+                                   "matrix": np.asarray(f.matrix).tolist()})
         for i, m in enumerate(self.meshes):
             arrays[f"mesh{i}_v"] = m.vertices
             arrays[f"mesh{i}_t"] = m.triangles
@@ -514,6 +555,14 @@ class Scene:
                        for la in meta.get("lamps", [])]
         for i, m in enumerate(meta["meshes"]):
             scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"])
+        loaded: dict[int, object] = {}
+        for f in meta.get("fields", []):
+            k = int(f["store"])
+            if k not in loaded:
+                from .field import from_arrays
+                pre = f"store{k}/"
+                loaded[k] = from_arrays({n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)})
+            scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]))
         if meta["gaussians"]:
             ior, rough = meta.get("gaussian_sss", [1.4, 1.0])
             scene.gaussians = Gaussians(arrays["g_pos"], arrays["g_scale"], arrays["g_rot"], arrays["g_op"], arrays["g_alb"],

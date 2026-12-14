@@ -371,6 +371,8 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
     sc.world = world
 
     mats = [_material(bpy, f"m{i}", m) for i, m in enumerate(scene.materials)]
+    if scene.fields:
+        raise NotImplementedError("field objects don't export yet: give the reference their mesh view")
     for mesh in scene.meshes:
         me = bpy.data.meshes.new(mesh.name)
         me.from_pydata(mesh.vertices.tolist(), [], mesh.triangles.tolist())

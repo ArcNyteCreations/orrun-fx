@@ -31,9 +31,22 @@ from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. FR1, FR2 need n
 - Trilinear gradient normals are faceted (smooth object p99 5.3 deg); central difference of the field at half a cell
   is 1.2 deg. FR1 chooses the default by FLIP.
 
-## For FR1 (next thread)
-- Warp kernel version of `field.intersect` as a third primitive in `trace`/`transmittance` (render.py), reuse the S2
-  two-level BVH walk (`chunks_after`) for bricks under instances; upload the 9^3 apron as u8 or f16.
-- Test: Warp result == `field.intersect` on `bricks_u0.npz` (CPU device), FLIP vs a mesh render of the same field,
-  furnace on a field sphere. Also measure `wp.Volume` (NanoVDB, 8^3 leaves) on the 4090 against plain arrays.
+## FR1 done (field in the Warp tracer)
+- `orrunrender.field_gpu`: FieldTree rides inside SplatTree (`gbvh.fld`), so every `trace`/`transmittance`/
+  `peel_splats` sees it with no signature change. Hit kind 3, prim = instance; `hit_mat()` gives its material.
+  Instance TLAS -> per-store brick BVH (batches of 8, no nested BVH queries). Apron f16 in cells + 6 face-neighbour
+  rows per brick (1482 B/brick on device).
+- Normals: smooth (default) = central difference across brick faces, falling back (blended 6-12 deg) to the cell
+  gradient at edges. Smooth object glossy FLIP 0.0078 vs cell 0.0132 vs mesh view 0.0121.
+- **Sharp edges ARE visible** (hard object FLIP 0.029 vs mesh view 0.0008; 71% of it at edges): rounded edges
+  catch light, bore rim jagged, faint stripes on faces at an angle to the grid. Needs edge data in the store (U1).
+  Pictures: project files `orrun-fx/renderer/fr1/`.
+- Cache (real-time) mode: field has no entries until FR4; `cache_update_kernel` traces on through field hits like a
+  young entry. Emissive and subsurface field materials refused (FR6 for SSS).
+- Still to measure on the 4090: field rays/s, and `wp.Volume` (NanoVDB 8^3 leaves) vs plain arrays.
+
+## For FR2 (next thread)
+- Tiles by brick and facing (BC7 colour/orm, BC5 normal) on the field hit: the hit already knows instance, brick row
+  and in-brick position (`_instance` in field_gpu keeps `best_b`, `best_p`); add them to FieldHit.
+- FR4 caches glue to brick facings: kind 3 in `cache_entry` returns -1 today.
 - Don't retry list (ROADMAP_FULL 2.1) applies to FR4 caches.
