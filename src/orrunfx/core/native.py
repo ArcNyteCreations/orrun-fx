@@ -28,6 +28,18 @@ def available() -> bool:
     return _core is not None
 
 
+def has(name: str) -> bool:
+    """True when the compiled core is in use and has kernel ``name``: an older wheel may lack new ones, and then
+    that kernel's twin runs instead of an AttributeError."""
+    return available() and hasattr(_core, name)
+
+
+def wants(name: str, use_native: bool | None = None) -> bool:
+    """Whether a wrapper runs compiled kernel ``name``: ``use_native`` when given (tests), else ``has(name)``.
+    Every wrapper decides through this, so a missing kernel always falls back to its twin (TWINS below)."""
+    return has(name) if use_native is None else bool(use_native)
+
+
 def version() -> str | None:
     return getattr(_core, "__version__", None)
 
@@ -65,7 +77,7 @@ def transform_points(p, m, pivot=(0.0, 0.0, 0.0), translate=(0.0, 0.0, 0.0), mas
             raise ValueError(f"mask has {mask.size} entries for {len(p)} points")
         if mask.all():
             mask = None
-    native_ = available() if use_native is None else use_native
+    native_ = wants("transform_points", use_native)
     if spill.would_spill(p.nbytes):  # the output goes to disk (core/spill.py): fill it span by span
         out = spill.empty(p.shape, np.float64)
         for s, e in rows.spans(len(p)):  # the Rust core is parallel inside a span; the twin per span
@@ -94,7 +106,7 @@ def unit_rows(a: np.ndarray, mask=None, use_native: bool | None = None) -> np.nd
             raise ValueError(f"mask has {mask.size} entries for {len(a)} rows")
         if mask.all():
             mask = None
-    if (available() if use_native is None else use_native):
+    if wants("unit_rows", use_native):
         _core.unit_rows(a, mask)
         return a
     rows.run(lambda s, e: _unit_rows_np(a[s:e], None if mask is None else mask[s:e]), len(a))  # in place, by span
@@ -116,7 +128,7 @@ def any_out_of_range(verts, n_points: int, use_native: bool | None = None) -> bo
     v = np.ascontiguousarray(verts, dtype=np.int64).ravel()
     if not len(v):
         return False
-    if (available() if use_native is None else use_native):
+    if wants("any_out_of_range", use_native):
         return bool(_core.any_out_of_range(v, int(n_points)))
     return bool(v.min() < 0 or v.max() >= n_points)
 
@@ -131,7 +143,7 @@ def _owners(owner, n_out: int, check: bool = True) -> np.ndarray:
 
 def segment_first(owner, n_out: int, use_native: bool | None = None) -> np.ndarray:
     """Index of the first element of each owner (-1 where an owner has none)."""
-    use = available() if use_native is None else use_native
+    use = wants("segment_first", use_native)
     o = _owners(owner, n_out, check=not use)
     if use:
         return _core.segment_first(o, int(n_out))
@@ -150,7 +162,7 @@ def segment_reduce(values, owner, n_out: int, op: str, use_native: bool | None =
     vals = np.asarray(values, dtype=np.float64)
     shape = (n_out, *vals.shape[1:])
     v2 = np.ascontiguousarray(vals.reshape(len(vals), -1)) if vals.ndim != 2 else np.ascontiguousarray(vals)
-    use = available() if use_native is None else use_native
+    use = wants("segment_reduce", use_native)
     o = _owners(owner, n_out, check=not use)
     if len(v2) != len(o):
         raise ValueError(f"{len(v2)} values for {len(o)} owners")
@@ -180,7 +192,7 @@ def segment_reduce_into(out: np.ndarray, values, owner, op: str, use_native: boo
     v2 = np.ascontiguousarray(vals.reshape(len(vals), -1))
     if v2.shape[1] != o2.shape[1]:
         raise ValueError("out and values differ in columns")
-    use = available() if use_native is None else use_native
+    use = wants("segment_reduce_into", use_native)
     o = _owners(owner, n_out, check=not use)
     if len(v2) != len(o):
         raise ValueError(f"{len(v2)} values for {len(o)} owners")
@@ -205,7 +217,7 @@ def chunk_bounds(points, chunk: int, use_native: bool | None = None) -> tuple[np
     p = _points3(points)
     if chunk < 1:
         raise ValueError("chunk must be at least 1")
-    if (available() if use_native is None else use_native):
+    if wants("chunk_bounds", use_native):
         return _core.chunk_bounds(p, int(chunk))
     starts = np.arange(0, len(p), chunk)
     if not len(starts):
@@ -229,7 +241,7 @@ def morton_order(points, lo=None, hi=None, use_native: bool | None = None) -> np
     fixed-size index chunks of the sorted points are compact in space. Ties keep index order."""
     p = _points3(points)
     lo, hi = _box(p, lo, hi)
-    if (available() if use_native is None else use_native):
+    if wants("morton_order", use_native):
         return _core.morton_order(p, lo, hi)
     return np.argsort(morton_codes(p, lo, hi, use_native=False), kind="stable").astype(np.int64)
 
@@ -247,7 +259,7 @@ def morton_codes(points, lo=None, hi=None, use_native: bool | None = None) -> np
     Points sharing ``code >> 3 * L`` share an octree cell L levels above the finest."""
     p = _points3(points)
     lo, hi = _box(p, lo, hi)
-    if (available() if use_native is None else use_native):
+    if wants("morton_codes", use_native):
         return _core.morton_codes(p, lo, hi)
     w = np.asarray(hi) - np.asarray(lo)
     scale = np.where(w > 0, _LEVELS / np.where(w > 0, w, 1.0), 0.0)
@@ -268,7 +280,7 @@ def lod_cluster(points, radius, first, use_native: bool | None = None):
         raise ValueError("one radius per point")
     if not len(f) or f[0] != 0 or (np.diff(f) <= 0).any() or f[-1] >= n:
         raise ValueError("first must start at 0 and rise, inside the points")
-    if (available() if use_native is None else use_native):
+    if wants("lod_cluster", use_native):
         return _core.lod_cluster(p, r, f)
     cnt = np.diff(np.append(f, n))
     p64 = p.astype(np.float64)
@@ -280,17 +292,12 @@ def lod_cluster(points, radius, first, use_native: bool | None = None):
 
 
 # -- LOD selection and mesh levels (docs/NATIVE_CORE.md "Streamed results") ------------------------------
-def has(name: str) -> bool:
-    """True when the compiled core is in use and has kernel ``name`` (an older wheel may lack new ones)."""
-    return _core is not None and hasattr(_core, name)
-
-
 def lod_select(max_error, nodes, lo, hi, eye, ppu: float, max_error_px: float, budget: int | None = None,
                visible=None, use_native: bool | None = None) -> tuple[np.ndarray, float]:
     """(level per chunk, error bound used): ``PointLOD.select``'s choice for one view. ``max_error``/``nodes``
     (levels, k), ``lo``/``hi`` (k, 3) float64 chunk boxes, ``ppu`` pixels per unit at distance 1. Level -1 =
     not drawn (``visible`` False). Over ``budget`` nodes, the bound rises (binary search) until it fits."""
-    if (has("lod_select") if use_native is None else use_native):
+    if wants("lod_select", use_native):
         vis = None if visible is None else np.ascontiguousarray(visible, dtype=bool)
         lvl, tau = _core.lod_select(np.ascontiguousarray(max_error, np.float64), np.ascontiguousarray(nodes, np.int64),
                                     np.ascontiguousarray(lo, np.float64), np.ascontiguousarray(hi, np.float64),
@@ -333,15 +340,91 @@ def lod_select(max_error, nodes, lo, hi, eye, ppu: float, max_error_px: float, b
     return lvl.astype(np.int64), tau
 
 
-def mesh_levels(sc, so, inv, pu, chunk: int, depth: int):
-    """The coarse levels of one mesh bucket (compiled; the numpy twin is ``meshstream._levels_np``)."""
-    return _core.mesh_levels(np.ascontiguousarray(sc, np.uint64), np.ascontiguousarray(so, np.int64),
-                             np.ascontiguousarray(inv, np.int64).reshape(-1, 3), np.ascontiguousarray(pu, np.float64),
-                             int(chunk), int(depth))
+def mesh_levels(sc, so, inv, pu, chunk: int, depth: int, use_native: bool | None = None):
+    """The coarse levels of one mesh bucket (core/meshstream.py): ``sc``/``so`` the Morton-sorted codes of the
+    corner points and their order, ``inv`` (m, 3) each triangle's corner points, ``pu`` (nu, 3) the points.
+    Returns ([(corners (t, 3, 3) float32, chunk of each triangle)], max_error (levels, k))."""
+    inv = np.ascontiguousarray(inv, np.int64).reshape(-1, 3)
+    nu = len(sc)
+    if len(so) != nu or np.size(pu) != 3 * nu or chunk <= 0 or not len(inv) or not 0 < depth <= 21:
+        raise ValueError("mesh_levels: sc, so and pu need one row per corner point")  # the kernel's checks
+    if (len(so) and (np.min(so) < 0 or np.max(so) >= nu)) or np.min(inv) < 0 or np.max(inv) >= nu:
+        raise ValueError("mesh_levels: an index is outside the corner points")
+    if wants("mesh_levels", use_native):
+        return _core.mesh_levels(np.ascontiguousarray(sc, np.uint64), np.ascontiguousarray(so, np.int64), inv,
+                                 np.ascontiguousarray(pu, np.float64), int(chunk), int(depth))
+    return _mesh_levels_np(np.asarray(sc, np.uint64), np.asarray(so, np.int64), inv, np.asarray(pu, np.float64),
+                           int(chunk), int(depth))
+
+
+def _canonical(T: np.ndarray) -> np.ndarray:
+    """Each triangle's cluster ids rotated so the smallest comes first (winding kept)."""
+    r = np.argmin(T, axis=1)
+    i = np.arange(len(T))
+    return np.stack([T[i, r], T[i, (r + 1) % 3], T[i, (r + 2) % 3]], axis=1)
+
+
+def _dedupe(ck: np.ndarray, T: np.ndarray, ncl: int, k: int) -> tuple[np.ndarray, np.ndarray]:
+    """Triangles once per chunk, sorted by chunk then cluster ids (one 64-bit key when they fit in it)."""
+    if float(ncl) ** 3 * k < 2.0 ** 63:
+        n = np.uint64(ncl)
+        key = ((ck.astype(np.uint64) * n + T[:, 0].astype(np.uint64)) * n + T[:, 1].astype(np.uint64)) * n \
+            + T[:, 2].astype(np.uint64)
+        _, first = np.unique(key, return_index=True)
+    else:
+        o = np.lexsort((T[:, 2], T[:, 1], T[:, 0], ck))
+        r = np.concatenate([ck[o, None], T[o]], axis=1)
+        keep = np.ones(len(o), bool)
+        keep[1:] = (r[1:] != r[:-1]).any(axis=1)
+        first = o[keep]
+    return ck[first], T[first]
+
+
+def _mesh_levels_np(sc, so, inv, PU, chunk: int, depth: int):
+    """numpy twin of the ``mesh_levels`` kernel (same bits)."""
+    m = len(inv)
+    chunk_id = np.arange(m, dtype=np.int64) // chunk
+    k = int(chunk_id[-1]) + 1
+    starts = np.minimum(np.arange(k + 1, dtype=np.int64) * chunk, m)
+    levels = []
+    errors = [np.zeros(k)]
+    nu = len(sc)
+    last = m
+    last_clusters = nu
+    for d in range(depth - 1, -1, -1):
+        key = sc >> np.uint64(3 * (depth - d))
+        new = np.empty(nu, bool)
+        new[0] = True
+        np.not_equal(key[1:], key[:-1], out=new[1:])
+        ncl = int(new.sum())
+        if ncl == last_clusters and d:
+            continue  # nothing merged since the last check: same triangles
+        last_clusters = ncl
+        cid = np.empty(nu, np.int64)
+        cid[so] = np.cumsum(new) - 1
+        T = cid[inv]
+        ok = (T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])
+        Tk, ck = _canonical(T[ok]), chunk_id[ok]
+        if len(Tk):
+            ck, Tk = _dedupe(ck, Tk, ncl, k)
+        count = len(Tk)
+        if count * 2 > last and count:
+            continue
+        cnt = np.bincount(cid, minlength=ncl).astype(np.float64)
+        mean = np.stack([np.bincount(cid, PU[:, a], minlength=ncl) for a in range(3)], axis=1) / cnt[:, None]
+        moved = np.sqrt(((PU - mean[cid]) ** 2).sum(axis=1))
+        err = np.maximum.reduceat(moved[inv].max(axis=1), starts[:-1])
+        errors.append(np.maximum(err, errors[-1]))  # a coarser level is never finer than the one before
+        levels.append((mean[Tk].astype(np.float32), ck))
+        last = count
+        if not count:
+            break
+    return levels, np.stack(errors)
 
 
 def splat_levels(p, scale, rot, color, opacity, material, shell, order, firsts) -> list[tuple]:
-    """The levels of one splat LOD (compiled; the numpy twin is ``lod.splat_levels``): the leaves in LOD order,
+    """Call only through ``lod.splat_levels``, which picks this or its twin (``lod.native_splat_levels``).
+    The levels of one splat LOD (compiled): the leaves in LOD order,
     then per entry of ``firsts`` (each coarse level's node starts, finest first), (center, color, scale, rot,
     opacity, material, shell).
     Float inputs must already be float32 (or float16): the caller falls back to the twin otherwise."""
@@ -360,7 +443,7 @@ def unique_pairs(a, b, use_native: bool | None = None) -> np.ndarray:
     b = np.ascontiguousarray(b, dtype=np.int64).ravel()
     if len(a) != len(b):
         raise ValueError("a and b need the same length")
-    if (has("unique_pairs") if use_native is None else use_native):
+    if wants("unique_pairs", use_native):
         return _core.unique_pairs(a, b)
     return np.unique(np.sort(np.stack([a, b], axis=1), axis=1), axis=0).reshape(-1, 2)
 
@@ -434,7 +517,7 @@ def pack_splats(scale, rot, albedo, opacity, material=None, flags=None, use_nati
     f = np.zeros(n, np.uint8) if flags is None else np.ascontiguousarray(flags, dtype=np.uint8)
     if f.shape != (n,):
         raise ValueError("one flags byte per splat")
-    if (available() if use_native is None else use_native):
+    if wants("pack_splats", use_native):
         return _core.pack_splats(s, r, a, o, m, f).view(SPLAT_RECORD)
     bad = ((~np.isfinite(s)) | (s < 0)).any(axis=1) | (~np.isfinite(r)).any(axis=1) | (r == 0).all(axis=1) \
         | (~np.isfinite(a)).any(axis=1) | ~np.isfinite(o)
@@ -458,7 +541,7 @@ def unpack_splats(records, use_native: bool | None = None) -> dict:
     rec = np.ascontiguousarray(records)
     if rec.dtype != SPLAT_RECORD:
         raise ValueError("records must be SPLAT_RECORD")
-    if (available() if use_native is None else use_native):
+    if wants("unpack_splats", use_native):
         s, r, a, o, m, f = _core.unpack_splats(rec.view(np.uint8).ravel(), _exp_table())
         return {"scale": s, "rot": r, "albedo": a, "opacity": o, "material": m, "flags": f}
     return {
@@ -483,7 +566,7 @@ def quantize_chunks(points, lo, hi, chunk: int, use_native: bool | None = None) 
     lod.quantize: rint((p - lo) / max(hi - lo, 1e-9) * 65535), clamped."""
     p = _points3(points)
     lo, hi, _ = _chunk_boxes(len(p), lo, hi, chunk)
-    if (available() if use_native is None else use_native):
+    if wants("quantize_chunks", use_native):
         return _core.quantize_chunks(p, lo, hi, int(chunk))
     if not np.isfinite(p).all():
         raise ValueError("positions must be finite")
@@ -500,7 +583,7 @@ def dequantize_chunks(q, lo, hi, chunk: int, use_native: bool | None = None) -> 
         raise ValueError("q must be (n, 3) uint16")
     q = np.ascontiguousarray(q)
     lo, hi, _ = _chunk_boxes(len(q), lo, hi, chunk)
-    if (available() if use_native is None else use_native):
+    if wants("dequantize_chunks", use_native):
         return _core.dequantize_chunks(q, lo, hi, int(chunk))
     c = np.arange(len(q)) // chunk
     lo64 = lo.astype(np.float64)[c]
@@ -519,7 +602,7 @@ def concat(arrays, use_native: bool | None = None) -> np.ndarray:
     """``np.concatenate(arrays)`` along the first axis, the copy spread over threads by the compiled core when
     the arrays are big, of one numeric dtype and one row shape. The same bytes as numpy either way."""
     arrays = [np.asarray(a) for a in arrays]
-    use = available() if use_native is None else use_native
+    use = wants("concat_bytes", use_native)
     if not use or not arrays or len({(a.dtype, a.shape[1:]) for a in arrays}) != 1 or arrays[0].dtype == object \
             or arrays[0].ndim == 0 or sum(a.nbytes for a in arrays) < CONCAT_MIN_BYTES:
         if arrays and arrays[0].ndim and spill.would_spill(sum(a.nbytes for a in arrays)):
@@ -536,10 +619,44 @@ def concat_offset(arrays, offsets, use_native: bool | None = None) -> np.ndarray
     prim starts), in one pass over threads by the compiled core."""
     arrays = [np.ascontiguousarray(a, dtype=np.int64).ravel() for a in arrays]
     offsets = [int(o) for o in offsets]
-    use = available() if use_native is None else use_native
+    use = wants("concat_offset_i64", use_native)
     if not use or sum(a.nbytes for a in arrays) < CONCAT_MIN_BYTES:
         return np.concatenate([a + np.int64(o) for a, o in zip(arrays, offsets)]) if arrays \
             else np.zeros(0, dtype=np.int64)
     out = spill.empty(sum(len(a) for a in arrays), dtype=np.int64)
     _core.concat_offset_i64(out, arrays, offsets)
     return out
+
+
+# -- twins ----------------------------------------------------------------------------------------------
+# Every kernel of the compiled core, the wrapper that runs it or its numpy twin, and how close the twin is
+# (docs/NATIVE_CORE.md "Twin tiers"). Code reaches a kernel only through these wrappers;
+# tests/core/test_native_twins.py checks that every ``_core.<name>`` in the source is listed here and that each
+# wrapper still gives the twin's answer when the wheel lacks that one kernel (an older or partial build).
+BIT_EXACT = "same bits"
+CLOSE = "within rounding"
+TWINS: dict[str, tuple[str, str]] = {
+    "transform_points": ("orrunfx.core.native.transform_points", BIT_EXACT),
+    "unit_rows": ("orrunfx.core.native.unit_rows", BIT_EXACT),
+    "any_out_of_range": ("orrunfx.core.native.any_out_of_range", BIT_EXACT),
+    "segment_first": ("orrunfx.core.native.segment_first", BIT_EXACT),
+    "segment_reduce": ("orrunfx.core.native.segment_reduce", BIT_EXACT),
+    "segment_reduce_into": ("orrunfx.core.native.segment_reduce_into", BIT_EXACT),
+    "chunk_bounds": ("orrunfx.core.native.chunk_bounds", BIT_EXACT),
+    "morton_order": ("orrunfx.core.native.morton_order", BIT_EXACT),
+    "morton_codes": ("orrunfx.core.native.morton_codes", BIT_EXACT),
+    "lod_cluster": ("orrunfx.core.native.lod_cluster", BIT_EXACT),
+    "lod_select": ("orrunfx.core.native.lod_select", BIT_EXACT),
+    "mesh_levels": ("orrunfx.core.native.mesh_levels", BIT_EXACT),
+    "splat_levels": ("orrunfx.core.lod.splat_levels", CLOSE),
+    "unique_pairs": ("orrunfx.core.native.unique_pairs", BIT_EXACT),
+    "pack_splats": ("orrunfx.core.native.pack_splats", BIT_EXACT),
+    "unpack_splats": ("orrunfx.core.native.unpack_splats", BIT_EXACT),
+    "quantize_chunks": ("orrunfx.core.native.quantize_chunks", BIT_EXACT),
+    "dequantize_chunks": ("orrunfx.core.native.dequantize_chunks", BIT_EXACT),
+    "concat_bytes": ("orrunfx.core.native.concat", BIT_EXACT),
+    "concat_offset_i64": ("orrunfx.core.native.concat_offset", BIT_EXACT),
+    "CacheWriter": ("orrunfx.core.framecache.open_writer", BIT_EXACT),
+    "CacheReader": ("orrunfx.core.framecache.open_reader", BIT_EXACT),
+}
+

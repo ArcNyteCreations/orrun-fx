@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Nothing panics or aborts across the compiled core's Python boundary (backlog B46).
+
+A Rust panic reaches Python as pyo3's PanicException, a BaseException that slips past ``except Exception``;
+a failed allocation aborts the whole app. So every ``#[pyfunction]`` body runs through ``guard`` (a panic
+becomes ValueError) and every size a caller gives is allocated with ``filled``/``count`` (ValueError when
+the memory can't be had). The calls run in a subprocess, so an abort fails the test instead of killing pytest.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from orrunfx.core import native
+
+SRC = Path(__file__).resolve().parents[2] / "native" / "orrunfx-core" / "src"
+needs_native = pytest.mark.skipif(not native.available(), reason="orrunfx_core (compiled core) not installed")
+
+
+def test_every_pyfunction_body_runs_through_guard():
+    unguarded = []
+    for f in sorted(SRC.glob("*.rs")):
+        text = f.read_text(encoding="utf-8")
+        for m in re.finditer(r"^#\[pyfunction\].*?\bfn (\w+)\b.*?\{\n(.*?)\n", text, re.DOTALL | re.MULTILINE):
+            if not m.group(2).strip().startswith(f'guard("{m.group(1)}"'):
+                unguarded.append(f"{f.name}:{m.group(1)}")
+    assert not unguarded, f"#[pyfunction] bodies not wrapped in guard(...): {unguarded}"
+
+
+def test_no_vec_macro_sized_by_a_caller_in_the_kernels_entry_points():
+    """``vec![x; n]`` aborts the process when n is huge; caller-sized outputs use ``filled``."""
+    text = (SRC / "lib.rs").read_text(encoding="utf-8") + (SRC / "splats.rs").read_text(encoding="utf-8")
+    assert not re.findall(r"vec!\[[^\]]*;\s*n_out", text)
+
+
+HOSTILE = r"""
+import numpy as np, orrunfx_core as c
+owner = np.zeros(4, np.int64)
+calls = {
+    "segment_first huge n_out": lambda: c.segment_first(owner, 2**62),
+    "segment_reduce n_out*k overflows": lambda: c.segment_reduce(np.zeros((4, 8)), owner, 2**62, "sum"),
+    "segment_reduce bad op": lambda: c.segment_reduce(np.zeros((4, 1)), owner, 4, "mean"),
+    "chunk_bounds chunk 0": lambda: c.chunk_bounds(np.zeros((4, 3), np.float32), 0),
+    "unpack_splats ragged": lambda: c.unpack_splats(np.zeros(21, np.uint8), np.zeros(65536, np.float32)),
+    "quantize_chunks chunk 0": lambda: c.quantize_chunks(np.zeros((4, 3), np.float32), np.zeros((1, 3), np.float32),
+                                                         np.ones((1, 3), np.float32), 0),
+}
+for name, call in calls.items():
+    try:
+        call()
+    except Exception as e:  # a PanicException (BaseException) would escape this and fail the run
+        print(name, "->", type(e).__name__)
+    else:
+        print(name, "-> no error")
+"""
+
+
+@needs_native
+def test_hostile_sizes_raise_value_error_not_panic_or_abort():
+    r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
+    assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
+    lines = r.stdout.strip().splitlines()
+    assert len(lines) == 6, r.stdout
+    for line in lines:
+        assert line.endswith("-> ValueError"), line
+
+
+def test_no_unsafe_without_a_safety_note():
+    for f in sorted(SRC.rglob("*.rs")):
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            code = line.split("//")[0]
+            if re.search(r"\bunsafe\b", code):
+                assert i and "SAFETY:" in lines[i - 1], f"{f.name}:{i + 1}: unsafe without a // SAFETY: note"
