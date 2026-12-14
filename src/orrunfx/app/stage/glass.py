@@ -414,6 +414,14 @@ class Backdrop(QObject):
 
 MUTE_SATURATION = 0.3  # how much colour the frost keeps of the shot behind it
 MUTE_CEILING = 0.3  # the brightest channel the frost lets through (0..1)
+MUTE_FLOOR_LIGHT = 0.55  # Light glass: the darkest channel it lets through, so pale glass stays pale over a dark sim
+
+
+def light_glass() -> bool:
+    """Stage wears the pale blue glass (Appearance: Light, owner 2026-12-14)."""
+    from ..theme import THEME
+
+    return THEME.get("name") == "stage" and THEME.get("appearance") == "light"
 
 
 def mute(img: QImage) -> QImage:
@@ -430,8 +438,11 @@ def mute(img: QImage) -> QImage:
     rgb = px[..., :3]
     grey = rgb @ np.array([0.0722, 0.7152, 0.2126], np.float32)  # luma weights in B, G, R order
     rgb = grey[..., None] + (rgb - grey[..., None]) * MUTE_SATURATION
-    peak = rgb.max(axis=2, keepdims=True)
-    rgb = np.where(peak > MUTE_CEILING, rgb * (MUTE_CEILING / np.maximum(peak, 1e-6)), rgb)
+    if light_glass():  # pale glass: lift the shot instead of dimming it
+        rgb = MUTE_FLOOR_LIGHT + rgb * (1.0 - MUTE_FLOOR_LIGHT)
+    else:
+        peak = rgb.max(axis=2, keepdims=True)
+        rgb = np.where(peak > MUTE_CEILING, rgb * (MUTE_CEILING / np.maximum(peak, 1e-6)), rgb)
     out = np.empty((h, w, 4), np.uint8)
     out[..., :3] = np.clip(np.minimum(rgb, px[..., 3:4]) * 255.0 + 0.5, 0, 255).astype(np.uint8)
     out[..., 3] = buf[:, : w * 4].reshape(h, w, 4)[..., 3]
@@ -449,23 +460,44 @@ def luminance(c: QColor) -> float:
 
 
 TEXT_BED_LUMINANCE = 0.12  # brightest glass a #e6eaf0 label still reads on at 4.5:1 (WCAG AA)
+LIGHT_BED_LUMINANCE = 0.30  # dimmest pale glass the dark Light text (#0c1721) still reads on at 4.5:1, with room
 
 
 def frost_alpha(img: QImage, src: QRectF, tint: QColor) -> float:
     """How thick the frost must be over this part of the shot: the token's alpha where the shot is dark, more
     where its brightest patch would push text under 4.5:1. Blending in sRGB darkens mid tones further than this
-    linear estimate, so the answer errs on the readable side."""
+    linear estimate, so the answer errs on the readable side. A pale tint (Light glass, dark text) works the other
+    way round: it thickens over the shot's darkest patch until the glass is light enough for dark text."""
     base = tint.alphaF()
     part = img.copy(src.toAlignedRect())
     if part.isNull() or part.width() < 1 or part.height() < 1:
         return base
     cells = part.scaled(4, 4, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-    bright = max(luminance(QColor(cells.pixel(x, y))) for x in range(cells.width()) for y in range(cells.height()))
+    lums = [luminance(QColor(cells.pixel(x, y))) for x in range(cells.width()) for y in range(cells.height())]
+    lt = luminance(tint)
+    if lt > 0.5:  # pale glass
+        dark = min(lums)
+        if dark >= LIGHT_BED_LUMINANCE:
+            return base
+        need = (LIGHT_BED_LUMINANCE - dark) / max(1e-6, lt - dark)
+        return min(0.97, max(base, need))
+    bright = max(lums)
     if bright <= TEXT_BED_LUMINANCE:
         return base
-    lt = luminance(tint)
     need = (bright - TEXT_BED_LUMINANCE) / max(1e-6, bright - lt)
     return min(0.94, max(base, need))
+
+
+def latch_square(p: QPainter, r: QRectF) -> None:
+    """The amber latch square; on Light glass it carries a dark edge so it holds on the pale fill."""
+    p.fillRect(r, colour(TOKENS["latch.mark"]))
+    edge = colour(TOKENS["latch.mark.edge"])
+    if edge.alpha() > 0:
+        p.save()
+        p.setPen(QPen(edge, 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(r.adjusted(-0.5, -0.5, 0.5, 0.5))
+        p.restore()
 
 
 def paint_glass(
@@ -604,7 +636,7 @@ class LatchMarks(QObject):
         r = QRectF(obj.rect())
         if latched:
             m = float(TOKENS["latch.mark.size"]) - 2
-            p.fillRect(QRectF(4, 4, m, m), colour(str(TOKENS["latch.mark"])))
+            latch_square(p, QRectF(4, 4, m, m))
         if focused:
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(colour(str(TOKENS["focus.outline"])), 2))

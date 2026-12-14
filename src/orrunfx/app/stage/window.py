@@ -30,7 +30,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 
 from ..theme import TOKENS
 from ..icons import icon
-from .components import GlassFrame, GlassL, MiniRuler, SideLabel, StageButton, state_mark, ui_font
+from .components import GlassFrame, GlassL, HeatScale, MiniRuler, SideLabel, StageButton, state_mark, ui_font
 from .glass import Backdrop
 from .selection import centre_third
 
@@ -285,6 +285,14 @@ class Drawer(GlassFrame):
         return self.isVisible() and not self._closing
 
 
+MODE_ROW = (
+    ("object", "Object", "Object mode: pick, place and move whole objects  (Tab: Edit mode, Ctrl+Tab: the mode pie)"),
+    ("edit", "Edit", "Edit mode: faces, edges, corners and parts of a field model  (Tab)"),
+    ("sculpt", "Sculpt", "Sculpt mode: brushes on a character's field (being built)"),
+    ("rig", "Rig", "Rig mode: hinges, pistons, bones, pose and weights (being built)"),
+)
+
+
 class StageChrome(QObject):
     """The frame parts, as children of the viewport, placed on every resize."""
 
@@ -333,6 +341,20 @@ class StageChrome(QObject):
         self.saved_label.setFont(ui_font("size.xs"))
         al.addWidget(self.saved_label)
         al.addSpacing(_n("space.1"))
+        al.addWidget(_divider())
+        # the modes (hands-on modelling): one latched segment row; Tab toggles Edit, Ctrl+Tab is the pie
+        self.on_mode: Callable[[str], None] | None = None
+        self.mode_buttons: dict[str, StageButton] = {}
+        for key, word, tip in MODE_ROW:
+            b = StageButton(word, tip, checkable=True, kind="slab")
+            b.setObjectName(f"stageMode_{key}")
+            b.setAccessibleName(f"{word} mode")
+            b.clicked.connect(lambda _=False, k=key: self._mode(k))
+            al.addWidget(b)
+            self.mode_buttons[key] = b
+        self.mode_buttons["object"].setChecked(True)
+        for k in ("sculpt", "rig"):  # still being built: clickable, and they say so (never a dead control)
+            self.mode_buttons[k].ready = False
         al.addWidget(_divider())
         self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)", kind="slab")
         self.add_btn.setPopupMode(StageButton.ToolButtonPopupMode.InstantPopup)
@@ -407,6 +429,12 @@ class StageChrome(QObject):
         self.cam_label.setObjectName("stageCam")
         self.cam_label.setFont(ui_font("size.xs", mono=True))
         bl.addWidget(self.cam_label)
+        # the mode word (Edit · 3 faces of hull): only outside Object mode, so the arm says which mode you are in
+        self.mode_label = QLabel("")
+        self.mode_label.setObjectName("stageModeWord")
+        self.mode_label.setFont(ui_font("size.sm", bold=True))
+        self.mode_label.setVisible(False)
+        bl.addWidget(self.mode_label)
         self.chip = StageButton("Nothing selected", "The selection. Click to open it in the Lens")
         self.chip.setObjectName("stageSelection")
         self.chip.setMaximumWidth(240)
@@ -431,6 +459,12 @@ class StageChrome(QObject):
         self.cache_label.setObjectName("stageCache")
         self.cache_label.setFont(ui_font("size.xs", mono=True))
         bl.addWidget(self.cache_label)
+        # Heatmap's scale: only while that view mode is on; a click picks the quantity (on_heat)
+        self.on_heat = None
+        self.heat_scale = HeatScale()
+        self.heat_scale.clicked.connect(lambda: self.on_heat is not None and self.on_heat())
+        self.heat_scale.setVisible(False)
+        bl.addWidget(self.heat_scale)
         self.ruler = MiniRuler()
         self.ruler.scrubbed.connect(self._scrub)
         bl.addWidget(self.ruler, 1)
@@ -455,6 +489,15 @@ class StageChrome(QObject):
         self._view_lay.setContentsMargins(0, 0, 0, 0)
         self._view_lay.setSpacing(_n("space.1"))
         self.view_buttons: dict[str, StageButton] = {}
+        # the leg's overflow: when the leg would run into the main L (200 % zoom on 1366 x 768), the modes that do not
+        # fit move into this button's menu; the latched mode always stays on the leg
+        self.view_more = StageButton("More", "More view modes  (Z)")
+        self.view_more.setObjectName("stageViewMore")
+        self.view_more.setAccessibleName("More view modes")
+        self.view_more.clicked.connect(self._view_more_menu)
+        self.view_more.setVisible(False)
+        self._view_lay.addWidget(self.view_more)
+        self._words[self.view_more] = ("More", "options")
         # -- the hint line: what the app just did or what the armed tool wants ------------------------
         self.hint = GlassFrame("chrome", host)
         self.hint.setObjectName("stageHint")
@@ -521,12 +564,40 @@ class StageChrome(QObject):
             b.setAccessibleName(f"{word} view")
             b.setObjectName("stageViewMode")
             b.clicked.connect(lambda _=False, k=key: self._view_mode(k))
-            self._view_lay.addWidget(b)
+            self._view_lay.insertWidget(self._view_lay.indexOf(self.view_more), b)
             self.view_buttons[key] = b
             self._words[b] = (word, icon_name)
         self.set_view_mode(current)
         self._fold(self.compact)
         self.place()
+
+    def _view_more_menu(self) -> None:
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QMenu
+
+        m = QMenu(self.view_more)
+        for k, b in self.view_buttons.items():
+            if b.isHidden():
+                word, icon_name = self._words[b]
+                m.addAction(icon(icon_name or "options"), word, lambda k=k: self._view_mode(k))
+        m.popup(QCursor.pos())
+
+    def _fit_view_leg(self, room: int) -> None:
+        """Show as many view modes as fit in ``room`` px of leg; the rest go into the More button's menu."""
+        for b in self.view_buttons.values():
+            b.setVisible(True)
+        self.view_more.setVisible(False)
+        self._view_lay.invalidate()
+        if self._view_lay.sizeHint().height() <= room:
+            return
+        self.view_more.setVisible(True)
+        for b in reversed(list(self.view_buttons.values())):  # the last modes leave first, never the latched one
+            if b.isChecked():
+                continue
+            b.setVisible(False)
+            self._view_lay.invalidate()
+            if self._view_lay.sizeHint().height() <= room:
+                return
 
     def _view_mode(self, key: str) -> None:
         self.set_view_mode(key)
@@ -536,6 +607,17 @@ class StageChrome(QObject):
     def set_view_mode(self, key: str | None) -> None:
         for k, b in self.view_buttons.items():
             b.setChecked(k == key)
+        if key in self.view_buttons and self.view_buttons[key].isHidden():  # picked from More: it joins the leg
+            self.place()
+
+    def set_heat_scale(self, word: str, unit: str, rng, shown: bool) -> None:
+        """Heatmap's scale in the bottom arm: the quantity and its (min, max) for this frame (None: no data)."""
+        self.heat_scale.set_scale(word, unit, rng)
+        if self.heat_scale.isVisible() != shown:
+            self.heat_scale.setVisible(shown)
+            # the scale must not crush the ruler: keep it scrubbable, so narrow windows shed CAM and the cache first
+            self.ruler.setMinimumWidth(140 if shown else 48)
+        self._replace()
 
     def set_camera(self, text: str) -> None:
         """The view's camera, as the bottom arm shows it (e.g. "persp 33mm")."""
@@ -591,11 +673,53 @@ class StageChrome(QObject):
         text = name or "Nothing selected"
         if name and place and place[0]:
             text = f"{name} · {place[0]} of {place[1]}"
+        if self.mode != "object":  # Edit mode owns the chip; the object's name comes back with Object mode
+            self._object_chip = text
+            return
         if self._chip_full != text:
             self._chip_full = text
             self.chip.setText(text)
             self.chip.setToolTip(f"{text}. Click to open it in the Lens" if name else
                                  "The selection. Click to open it in the Lens")
+            self._replace()
+
+    def _mode(self, key: str) -> None:
+        before = self.mode
+        if self.on_mode is not None:
+            self.on_mode(key)
+        if self.mode == before:  # refused (or the same): keep the old latch
+            for k, b in self.mode_buttons.items():
+                b.setChecked(k == before)
+
+    mode = "object"
+
+    def set_mode(self, mode: str, words: str | None = None) -> None:
+        """Latch the mode's button and show the mode word in the view arm (none in Object mode)."""
+        self.mode = mode
+        for k, b in self.mode_buttons.items():
+            b.setChecked(k == mode)
+        word = next((w for k, w, _t in MODE_ROW if k == mode), "") if mode != "object" else ""
+        if self.mode_label.text() != word:
+            self.mode_label.setText(word)
+            self.mode_label.setVisible(bool(word))
+            self._replace()
+        # the chip says what the mode has selected (1 edge of hull); back in Object mode, the object again
+        if mode != "object":
+            if self._object_chip is None:
+                self._object_chip = self._chip_full
+            what = (words or "").split(" · ", 1)[-1] if words and " · " in words else ""
+            self._set_chip(what if what and not what.startswith(("face", "edge", "vertex", "part")) else
+                           f"Nothing selected · {what or 'face'} select")
+        elif self._object_chip is not None:
+            self._set_chip(self._object_chip)
+            self._object_chip = None
+
+    _object_chip: str | None = None
+
+    def _set_chip(self, text: str) -> None:
+        if self._chip_full != text:  # layout shortens the chip from _chip_full when room runs out
+            self._chip_full = text
+            self.chip.setText(text)
             self._replace()
 
     def set_hint(self, text: str, ms: int = 4000) -> None:
@@ -669,7 +793,9 @@ class StageChrome(QObject):
         self.frame_btn.setText(f"{frame:04d}" if short else f"{frame:04d} / {end:04d}")
         self.frame_btn.setToolTip(f"Frame {frame} of {end}. Click to open the Timeline")
         fm = self.frame_btn.fontMetrics()  # digits change every frame: keep the slot wide enough for 4 + 4
-        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000" if short else "0000 / 0000") + 2 * _n("space.3"))
+        # + the latch square's lead: the button latches while the Timeline is open and must not clip the digits
+        lead = _n("latch.mark.size") + _n("space.1") + 7
+        self.frame_btn.setMinimumWidth(fm.horizontalAdvance("0000" if short else "0000 / 0000") + 2 * _n("space.3") + lead)
         self.frame_btn.updateGeometry()
 
     def set_status(self, state: str, word: str, frame: int, end: int) -> None:
@@ -730,6 +856,9 @@ class StageChrome(QObject):
                 b.setText(word)
                 b.hint = "Ctrl K" if b is self.search_btn else ""
             b.setAccessibleName(word)
+            b.updateGeometry()
+        for (_k, word, _tip), b in zip(MODE_ROW, self.mode_buttons.values(), strict=True):
+            b.setText(word[0] if tight else word)  # one letter each; the name stays in the tooltip and for readers
             b.updateGeometry()
         self.scene_label.setMaximumWidth(140 if tight else 16777215)
         if not tight:
@@ -945,6 +1074,10 @@ class StageChrome(QObject):
                 self.chip.setText(text)
                 self.chip.updateGeometry()
         vw = W - MARGIN - start
+        # the leg may rise only as far as the main L allows: above its foot only where it is clear of it sideways
+        main = self.main_l.geometry()
+        ceiling = main_bottom + MARGIN if W - MARGIN - leg_w <= main.right() + MARGIN else MARGIN
+        self._fit_view_leg(H - MARGIN - arm_h - PAD - cut - PAD - ceiling)
         leg = self._view_lay.sizeHint()
         vh = arm_h + PAD + leg.height() + cut + PAD
         self.view_l.shape_to(vw, vh, arm_h, leg_w)
@@ -1003,8 +1136,8 @@ class StageChrome(QObject):
         arm = [self.menu_btn, self.add_btn, self.undo_btn, self.redo_btn, self.search_btn,
                *self.drawer_buttons.values()]
         leg = [*self.verb_buttons.values(), self.more_btn, self.tool_btn]
-        bottom = [self.prev_btn, self.chip, self.next_btn, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
-        modes = list(self.view_buttons.values())
+        bottom = [self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
+        modes = [*self.view_buttons.values(), self.view_more]
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]
 
     def _chain_focus(self) -> None:

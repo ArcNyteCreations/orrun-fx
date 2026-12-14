@@ -382,7 +382,7 @@ def a_timeline(r, w):
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
-                   "create", "start", "menus", "shelf",
+                   "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu", "export"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
@@ -471,8 +471,15 @@ def a_window(r, w):
             w.shelf.move_tool(r.choice(list(w.shelf.buttons)), r.randint(0, 4))
         else:
             w.set_shelf_visible(not w.shelf_visible())
-    elif op == "shading":  # Solid, Lit (film look) or Debug
+    elif op == "shading":  # Wire, Solid, X-ray, Heatmap, Color, Debug or Lit (film look)
         w.shading_buttons[r.choice(list(w.shading_buttons))].click()
+    elif op == "view_mode_options":  # Heatmap's quantity (Z menu or the bottom arm's scale) and Color's grouping
+        from orrunfx.app import view_modes as VM
+
+        if r.random() < 0.5:
+            w.set_heat(r.choice(list(VM.HEAT_QUANTITIES)))
+        else:
+            w.set_color_by(r.choice(list(VM.COLOR_BY)))
     elif op == "solid":  # Solid's lighting, matcap, cavity and outline, from the header arrow's menu
         from orrunfx.app import matcap as MC
 
@@ -1129,6 +1136,60 @@ def a_assets(r, w):
         w.node_view.add_menu().deleteLater()
 
 
+def a_edit_mode(r, w):
+    """Edit mode on a field (M1): Tab in, pick elements, run a tool with typed numbers or cancel it, repair ops,
+    Tab out. Refusals (corners need the cage, an inset wider than its face) are expected and must not desync."""
+    from orrunfx.fields.edit_commands import EDIT_COMMANDS  # noqa: F401 - the app imports it too
+
+    em = w.edit_mode
+    g = w.engine.scene.graph
+    if em.mode != "edit":
+        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_box", "field_cylinder", "field_edit")]
+        if not fields:
+            w._graph_edit("create_node", type="field_box", name="mk_hull")
+            return
+        if g.get("display") not in fields:
+            w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
+            return
+        w.viewport.setFocus()
+        QTest.keyClick(w.viewport, Qt.Key_Tab)
+        return
+    vp = w.viewport
+    vp.setFocus()
+    step = r.choice(["pick", "pick", "mode", "tool", "tool", "select", "repair", "out", "undo"])
+    if step == "pick":
+        feats = em.pickable()
+        if feats:
+            em.select([r.choice(feats).name], r.choice(["set", "add"]))
+    elif step == "mode":
+        QTest.keyClick(vp, r.choice([Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4]))
+    elif step == "tool":
+        key, mod = r.choice([(Qt.Key_G, Qt.NoModifier), (Qt.Key_E, Qt.NoModifier), (Qt.Key_I, Qt.NoModifier),
+                             (Qt.Key_B, Qt.ControlModifier), (Qt.Key_R, Qt.ControlModifier), (Qt.Key_S, Qt.NoModifier),
+                             (Qt.Key_R, Qt.NoModifier), (Qt.Key_V, Qt.NoModifier), (Qt.Key_X, Qt.NoModifier)])
+        QTest.keyClick(vp, key, mod)
+        if em.modal is not None:
+            for ch in r.choice(["2", "0.5", "-1", "", "12"]):
+                QTest.keyClick(vp, ch)
+            QTest.keyClick(vp, r.choice([Qt.Key_Return, Qt.Key_Return, Qt.Key_Escape]))
+    elif step == "select":
+        key, mod = r.choice([(Qt.Key_A, Qt.NoModifier), (Qt.Key_A, Qt.AltModifier), (Qt.Key_Equal, Qt.ControlModifier),
+                             (Qt.Key_Minus, Qt.ControlModifier), (Qt.Key_L, Qt.ControlModifier),
+                             (Qt.Key_H, Qt.NoModifier), (Qt.Key_H, Qt.AltModifier), (Qt.Key_Z, Qt.AltModifier)])
+        QTest.keyClick(vp, key, mod)
+    elif step == "repair":
+        en = em.edit_node()
+        box = getattr(w, "edit_panel", None)
+        if en and box is not None and box._ops and box._ops["ops"]:
+            i = r.randrange(len(box._ops["ops"]))
+            acts = [a for a in box.repair_menu(i).actions() if not a.isSeparator()]
+            r.choice(acts).trigger()
+    elif step == "undo":
+        QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
+    else:
+        QTest.keyClick(vp, Qt.Key_Tab)
+
+
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
@@ -1193,7 +1254,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_edit_mode, 4),
 ]  # fmt: skip
 
 
