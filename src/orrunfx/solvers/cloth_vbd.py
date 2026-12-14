@@ -1047,6 +1047,10 @@ class ClothSolver:
         P = np.ascontiguousarray(points, np.float32)
         Vel = np.ascontiguousarray(velocities, np.float32)
         wm = mesh.mesh  # the Warp mesh the collision pipeline queries
+        m = self.model
+        assert m is not None
+        lo_a, hi_a, rad_a = m.shape_collision_aabb_lower, m.shape_collision_aabb_upper, m.shape_collision_radius
+        assert wm is not None and lo_a is not None and hi_a is not None and rad_a is not None  # set at finalize
         if P.shape != tuple(wm.points.shape) + (3,):
             raise ValueError(f"{source}: hair volume {name!r} has {len(P)} points, the cloth built it with "
                              f"{wm.points.shape[0]}")
@@ -1061,14 +1065,12 @@ class ClothSolver:
         wm.velocities.assign(Vel)
         wm.refit()
         # the broad phase culls by the shape's local bounds (static shape: local = world)
-        m = self.model
-        lo, hi = m.shape_collision_aabb_lower.numpy(), m.shape_collision_aabb_upper.numpy()
+        lo, hi, rad = lo_a.numpy(), hi_a.numpy(), rad_a.numpy()
         lo[shape], hi[shape] = P.min(0), P.max(0)
-        m.shape_collision_aabb_lower.assign(lo)
-        m.shape_collision_aabb_upper.assign(hi)
-        rad = m.shape_collision_radius.numpy()
-        rad[shape] = float(np.linalg.norm(P, axis=1).max())
-        m.shape_collision_radius.assign(rad)
+        rad[shape] = float(np.sqrt(np.max(np.einsum("ij,ij->i", P, P))))
+        lo_a.assign(lo)
+        hi_a.assign(hi)
+        rad_a.assign(rad)
 
     def reaction_forces(self, source: str) -> ForceBatch | None:
         ids = self._mirror_arr.get(source)

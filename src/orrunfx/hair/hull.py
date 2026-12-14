@@ -71,7 +71,7 @@ def hull_centre(roots, body=None, body_pos=None, body_rot=None) -> tuple[np.ndar
     roots = np.asarray(roots, np.float64).reshape(-1, 3)
     if body is not None:
         centre = np.asarray(body.origin, np.float64) + body.voxel * (np.asarray(body.values.shape) - 1) / 2.0
-        if body_pos is not None:
+        if body_pos is not None and body_rot is not None:
             x, y, z, w = (float(c) for c in body_rot)
             R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                           [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
