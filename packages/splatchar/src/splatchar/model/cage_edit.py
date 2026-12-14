@@ -799,6 +799,8 @@ def _collapse(c: Cage, remap: dict[int, int], what: str) -> Cage:
         if len(set(g)) >= 3 and len(set(g)) == len(g):
             faces.append(g)
             names.append(n)
+    if len(faces) < 4:  # a closed cage needs at least a tetrahedron
+        raise CageError(f"{what} would flatten the cage to nothing")
     c.faces, c.names = faces, names
     c.creases = {_ekey(remap.get(a, a), remap.get(b, b)) for a, b in c.creases if remap.get(a, a) != remap.get(b, b)}
     c.weights = {_ekey(remap.get(a, a), remap.get(b, b)): w for (a, b), w in c.weights.items()
@@ -912,6 +914,8 @@ def dissolve_faces(c: Cage, faces: list[int]) -> tuple[Cage, dict[str, str]]:
     if len(sel) < 2:
         raise CageError("dissolve faces needs two or more faces next to each other")
     bnd = _boundary(out, set(sel))
+    if not bnd:
+        raise CageError("dissolving every face would leave nothing: keep at least one face out")
     nxt = {}
     for a, b in bnd:
         if a in nxt:

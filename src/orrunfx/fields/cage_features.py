@@ -237,6 +237,9 @@ def _edge_feature(cv: CageView, name: str, es: list, fa: list[int]) -> F.Feature
         n0, n1 = n1, n0
     info = {"cage": True, "edges": chain, "pts": pts, "closed": closed, "length": length, "rim": False,
             "n0": n0, "n1": n1}  # fmt: skip
+    ws = [1.0 if (min(e), max(e)) in cv.cage.creases else float(cv.cage.weights.get((min(e), max(e)), 0.0))
+          for e in chain]  # fmt: skip
+    info["weight"] = max(ws)  # the crease weight (Shift+E starts from it)
     if len(chain) == 1:
         E = cv.to_world(cv.cage.verts[chain[0][0]])
         Bp = cv.to_world(cv.cage.verts[chain[0][1]])

@@ -256,3 +256,15 @@ def test_features_on_a_cage_draw_on_the_surface_and_pick_back():
     hit = S.pick(f, [0.0, 0.0, 0.5], [0.0, 0.0, -1.0], "face")
     assert hit.name == "pin.+z"
     assert S.loop(r, "pin.wall#0|pin.wall#1") != [], "a loop on a cage"
+
+
+def test_merge_takes_where_in_at_and_crease_weights_show_on_edges():
+    e = _hull()
+    corners = ["hull.+x+y+z", "hull.+x-y+z"]
+    o = e.field_edit_op("hull", "merge", corners, at="first")
+    ops = e.field_edit_ops(o["node"])["ops"]
+    assert [x["op"] for x in ops] == ["cage", "merge"] and ops[1]["at"] == "first", "at = where, not a position"
+    assert o["row"]["status"] == "ok"
+    e.field_edit_op(o["node"], "crease", "hull.+z|hull.-y", 0.4)
+    r = e.field(o["node"]).recipe()
+    assert F.resolve(r, "hull.+z|hull.-y").info["weight"] == pytest.approx(0.4)

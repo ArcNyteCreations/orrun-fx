@@ -36,6 +36,11 @@ PICK_PX = 12.0  # how near the cursor an edge or corner must be to be picked (px
 SNAP_TARGETS = ("increment", "vertex", "edge", "face")
 PIVOTS = ("median", "individual", "cursor")
 PROFILE_CYCLE = ("round", "chamfer", "smooth", "curve")
+FALLOFF_CYCLE = ("smooth", "sphere", "root", "sharp", "linear", "constant")
+MERGE_ITEMS = [("centre", "At Center"), ("first", "At First"), ("last", "At Last"), ("distance", "By Distance")]
+EDGE_ITEMS = [("bridge", "Bridge Faces"), ("slide", "Edge Slide"), ("crease", "Crease"), ("dissolve", "Dissolve")]
+EXTRUDE_ITEMS = [("extrude", "Extrude Region"), ("spin", "Spin"), ("cage", "Convert to Cage")]
+VECTOR_MOVES = ("part", "edge", "corner")  # moved by a vector in the view plane; faces move along their normal
 MM = 1000.0
 
 
@@ -75,6 +80,12 @@ def _ring(c, ax, rad, n=32) -> np.ndarray:
 def shown_of(r, feat) -> Shown:
     """The drawable geometry of a resolved feature."""
     k = feat.kind
+    if feat.info.get("cage"):  # a poly cage's features are drawn on its smooth surface
+        if k == "face":
+            return Shown(feat.name, k, feat.owner, feat.info["loop"], True, feat.point, feat.normal, True, feat.info)
+        if k == "edge":
+            return Shown(feat.name, k, feat.owner, feat.info["pts"], False, feat.point, feat.normal, True, feat.info)
+        return Shown(feat.name, k, feat.owner, feat.point[None], False, feat.point, feat.normal, True, feat.info)
     if k == "face":
         if feat.info.get("flat") and "u" in feat.info:
             u, v, c = feat.info["u"], feat.info["v"], feat.point
@@ -222,7 +233,7 @@ class PieMenu(QWidget):
 class Modal:
     """A tool running from its key until a click, Return or Esc (Blender's modal operators)."""
 
-    kind: str  # move | rotate | scale | extrude | inset | bevel | loopcut | slide
+    kind: str  # move | rotate | scale | extrude | inset | bevel | loopcut | slide | cslide | knife | crease | spin
     targets: list[str]
     start: QPointF
     cursor: QPointF
@@ -238,10 +249,13 @@ class Modal:
     hover_edge: str | None = None
     op_index: int | None = None  # slide: the loop cut op it changes
     pivot: np.ndarray | None = None
+    path: list = field(default_factory=list)  # knife: [(name, t, world point)] clicked so far
+    steps: int = 8  # spin
+    spin_axis: np.ndarray | None = None
 
 
 EDIT_NOTE = ("Edit mode · 1 2 3 4 vertex edge face part · G R S move rotate scale · E I Ctrl+B Ctrl+R extrude inset "
-             "bevel loop cut · Tab: Object mode")
+             "bevel loop cut · K knife · M merge · Ctrl+E edge · O proportional · Tab: Object mode")
 
 
 class EditMode(QObject):
@@ -276,6 +290,9 @@ class EditMode(QObject):
         self.overlay: EditOverlay | None = None
         self.pie: PieMenu | None = None
         self.eraser = False
+        self.prop_on = False  # proportional editing (O): moves on a cage pull their neighbours along
+        self.prop_curve = "smooth"
+        self.prop_radius = 0.05  # metres
 
     # -- the viewport ----------------------------------------------------------------------------------------
     @property
@@ -699,36 +716,174 @@ class EditMode(QObject):
             self._label()
             self._repaint()
             return
+        if kind == "knife":
+            self.start_knife()
+            return
         if not sel:
             self.win.notice("Select something first (1 2 3 4 pick what you select)", 3000)
             return
-        need = {"move": ("face", "part"), "rotate": ("part",), "scale": ("part",), "extrude": ("face",),
-                "inset": ("face",), "bevel": ("edge",)}[kind]  # fmt: skip
+        need = {"move": ("face", "part", "edge", "corner"), "rotate": ("part", "face", "edge", "corner"),
+                "scale": ("part", "face", "edge", "corner"), "extrude": ("face",), "inset": ("face",),
+                "bevel": ("edge",), "crease": ("edge",), "spin": ("face",), "cslide": ("edge",)}[kind]  # fmt: skip
         if k not in need:
-            if kind in ("move", "rotate", "scale") and k in ("corner", "edge"):
-                if kind == "move" and k == "edge" and len(sel) == 1 and self._loopcut_of(sel[0]) is not None:
-                    self.start_slide(sel[0])
-                    return
-                self.win.notice(f"{'Moving' if kind == 'move' else kind.title() + 'ing'} {k}s needs the poly cage "
-                                "(Edit mode phase M2): on boxes, cylinders and spheres move faces (3) or parts (4). "
-                                "G G on a loop cut's edge slides it", 7000)  # fmt: skip
-            else:
-                words = {"face": "faces (3)", "part": "parts (4)", "edge": "edges (2)"}
-                self.win.notice(f"{kind.title()} works on {' or '.join(words[n] for n in need)}", 4000)
+            words = {"face": "faces (3)", "part": "parts (4)", "edge": "edges (2)", "corner": "corners (1)"}
+            self.win.notice(f"{kind.title()} works on {' or '.join(words[n] for n in need)}", 4000)
+            return
+        if kind == "spin" and len(sel) != 1:
+            self.win.notice("Spin sweeps one face: select it alone", 4000)
             return
         piv = None
-        if k == "part":
+        if kind in ("move", "rotate", "scale", "spin"):  # the median of what is selected
             cs = [s.centre for s in (self._resolve_shown(n) for n in sel) if s is not None]
             piv = np.mean(cs, 0) if cs else None
         self.modal = Modal(kind, sel, pos, pos, pivot=piv,
-                           value=[0.0, 0.0, 0.0] if (k == "part" and kind == "move") else
-                           (1.0 if kind == "scale" else 0.0))  # fmt: skip
+                           value=[0.0, 0.0, 0.0] if (k in VECTOR_MOVES and kind == "move") else
+                           (1.0 if kind == "scale" else (90.0 if kind == "spin" else 0.0)))  # fmt: skip
+        if kind == "crease":
+            s0 = self._resolve_shown(sel[0])
+            self.modal.value = 1.0 if s0 is None else float(s0.info.get("weight", 0.0))
+        if kind == "spin":
+            self._spin_hinge(self.modal, pos)
         if kind == "bevel":
             self.modal.profile = self.win.field_tool_settings.get("bevel_mode", "round") \
                 if hasattr(self.win, "field_tool_settings") else "round"
         self.view.setFocus()
         self._label()
         self._repaint()
+
+    def start_knife(self) -> None:
+        """K: click corners and edges to draw a cut across faces; Return cuts, Esc gives up (Blender's knife)."""
+        pos = QPointF(self.view.mapFromGlobal(self.view.cursor().pos()))
+        self.modal = Modal("knife", [], pos, pos)
+        self.view.setFocus()
+        self._label()
+        self._repaint()
+
+    def knife_point(self, pos: QPointF) -> bool:
+        """A knife click: the corner under the cursor, else where on the edge under it."""
+        m = self.modal
+        name = self.feature_at(pos, "corner")
+        if name is not None:
+            s = self._resolve_shown(name)
+            if s is not None:
+                m.path.append((name, None, s.centre))
+                self._label()
+                return True
+        name = self.feature_at(pos, "edge")
+        s = self._resolve_shown(name) if name else None
+        if s is None or s.closed or len(s.info.get("edges", [None])) != 1:
+            self.win.notice("Knife: click corners or edges (one edge at a time) to draw the cut; Return cuts", 3000)
+            return False
+        if m.path and m.path[-1][0] == name:
+            return False
+        xy, _ = self._project(s.pts)
+        best, at = 1e18, s.centre
+        for i in range(len(xy) - 1):  # the nearest point on the drawn edge, back in the world
+            a, b = xy[i], xy[i + 1]
+            ab = b - a
+            u = float(np.clip(((pos.x() - a[0]) * ab[0] + (pos.y() - a[1]) * ab[1]) / max(float(ab @ ab), 1e-9), 0, 1))
+            d = math.hypot(a[0] + u * ab[0] - pos.x(), a[1] + u * ab[1] - pos.y())
+            if d < best:
+                best, at = d, s.pts[i] + u * (s.pts[i + 1] - s.pts[i])
+        m.path.append((name, at, at))
+        self._label()
+        return True
+
+    def _spin_hinge(self, m: Modal, pos: QPointF) -> None:
+        """Spin turns about the selected face's side nearest the cursor (a hinge); X Y Z pick a world axis."""
+        s = self._resolve_shown(m.targets[0])
+        if s is None or not s.closed:
+            return
+        xy, _ = self._project(s.pts)
+        n = len(xy)
+        best, k = 1e18, 0
+        for i in range(n):
+            a, b = xy[i], xy[(i + 1) % n]
+            mid = 0.5 * (a + b)
+            d = math.hypot(mid[0] - pos.x(), mid[1] - pos.y())
+            if d < best:
+                best, k = d, i
+        a, b = s.pts[k], s.pts[(k + 1) % n]
+        d = b - a
+        if np.linalg.norm(d) > 1e-12:
+            m.spin_axis = d / np.linalg.norm(d)
+            m.pivot = 0.5 * (a + b)
+
+    def toggle_proportional(self, cycle: bool = False) -> None:
+        """O: proportional editing on or off; Shift+O: the falloff curve. Wheel or Page Up/Down sets the size."""
+        if cycle:
+            self.prop_curve = FALLOFF_CYCLE[(FALLOFF_CYCLE.index(self.prop_curve) + 1) % len(FALLOFF_CYCLE)]
+            self.prop_on = True
+        else:
+            self.prop_on = not self.prop_on
+        self.win.notice(f"Proportional editing {'on' if self.prop_on else 'off'} · {self.prop_curve} · "
+                        f"{self.prop_radius * MM:.0f} mm (wheel while moving: size)", 3000)  # fmt: skip
+        self.changed.emit()
+
+    def merge_pie(self) -> None:
+        """M: merge the selected corners (or a part's close corners, By Distance)."""
+        if not self.selection:
+            self.win.notice("Merge (M): select corners (1), or a part (4) to merge by distance", 3000)
+            return
+        self.pie = PieMenu(self.view, "Merge", MERGE_ITEMS)
+
+        def chose(k):
+            sel = list(self.selection)
+            if k == "distance":
+                owners = list(dict.fromkeys(self._owner(n) for n in sel))
+                self._send_op("merge", owners, 1e-4)
+            elif self._sel_kind() == "part":
+                self.win.notice("Merge at a point takes corners (1), edges (2) or faces (3)", 3000)
+            else:
+                self._send_op("merge", sel, None, at=k)
+                self.selection = []
+
+        self.pie.chosen.connect(chose)
+        self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
+
+    def edge_pie(self) -> None:
+        """Ctrl+E: Bridge Faces, Edge Slide, Crease, Dissolve."""
+        self.pie = PieMenu(self.view, "Edge", EDGE_ITEMS)
+
+        def chose(k):
+            if k == "bridge":
+                self.one_key("bridge")
+            elif k == "slide":
+                self.start("cslide")
+            elif k == "crease":
+                self.start("crease")
+            else:
+                self.one_key("dissolve")
+
+        self.pie.chosen.connect(chose)
+        self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
+
+    def extrude_pie(self) -> None:
+        """Alt+E: Extrude Region, Spin, Convert to Cage."""
+        self.pie = PieMenu(self.view, "Extrude", EXTRUDE_ITEMS)
+
+        def chose(k):
+            if k == "cage":
+                self.to_cage()
+            else:
+                self.start(k)
+
+        self.pie.chosen.connect(chose)
+        self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
+
+    def to_cage(self) -> None:
+        """Turn the selected parts (or the parts of what is selected) into poly cages, one undo step."""
+        owners = list(dict.fromkeys(self._owner(n) for n in self.selection))
+        if not owners:
+            self.win.notice("Convert to Cage: select a part (4) or anything on it", 3000)
+            return
+        self._send_op("cage", owners, None)
+
+    @staticmethod
+    def _owner(name: str) -> str:
+        from ..fields import features as F
+
+        return F.owners_of(name)[0]
 
     def _loopcut_of(self, edge: str) -> int | None:
         """The loop cut op whose pieces meet at this edge (G G slides it)."""
@@ -790,8 +945,18 @@ class EditMode(QObject):
                 m.slide = self._slide_from(m, pos)
             self._label()
             return
-        if m.kind == "slide":
+        if m.kind in ("slide", "cslide"):
             m.value = m.slide = self._slide_from(m, pos)
+            self._label()
+            return
+        if m.kind == "knife":
+            self._label()
+            return
+        if m.kind == "crease":
+            s0 = self._resolve_shown(m.targets[0])
+            w0 = 0.0 if s0 is None else float(s0.info.get("weight", 0.0))
+            v = w0 + dx / 200.0 * fine
+            m.value = float(np.clip(round(v * 10) / 10 if snap else v, 0.0, 1.0))
             self._label()
             return
         first = self._resolve_shown(m.targets[0])
@@ -827,7 +992,7 @@ class EditMode(QObject):
             elif snap:
                 vec = np.round(vec * MM) / MM
             m.value = [float(v) for v in vec]
-        elif m.kind == "rotate":
+        elif m.kind in ("rotate", "spin"):
             c = self._project((m.pivot if m.pivot is not None else at)[None])[0][0]
             a0 = math.atan2(m.start.y() - c[1], m.start.x() - c[0])
             a1 = math.atan2(pos.y() - c[1], pos.x() - c[0])
@@ -885,10 +1050,12 @@ class EditMode(QObject):
             v = float(m.typed.replace(",", "."))
         except ValueError:
             return None
-        if m.kind in ("rotate", "scale"):
+        if m.kind in ("rotate", "scale", "spin"):
             return v
-        if m.kind in ("slide",):
+        if m.kind in ("slide", "cslide"):
             return max(-0.95, min(0.95, v))
+        if m.kind == "crease":
+            return max(0.0, min(1.0, v))
         return v / MM
 
     def modal_key(self, e) -> bool:
@@ -902,15 +1069,28 @@ class EditMode(QObject):
         if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.confirm()
             return True
-        if k in (Qt.Key.Key_X, Qt.Key.Key_Y, Qt.Key.Key_Z) and m.kind in ("move", "rotate", "scale"):
+        if k == Qt.Key.Key_Backspace and m.kind == "knife" and not m.typed and m.path:
+            m.path.pop()
+            self._label()
+            return True
+        if k in (Qt.Key.Key_X, Qt.Key.Key_Y, Qt.Key.Key_Z) and m.kind in ("move", "rotate", "scale", "spin"):
             ax = {Qt.Key.Key_X: 0, Qt.Key.Key_Y: 1, Qt.Key.Key_Z: 2}[k]
             m.axis = None if m.axis == ax else ax
+            if m.kind == "spin" and m.axis is None:
+                self._spin_hinge(m, m.cursor)
             self.modal_move(m.cursor, e.modifiers())
             return True
-        if k == Qt.Key.Key_G and m.kind == "move":  # G G: slide the loop cut under the selection
+        if k in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown) and self._prop_applies(m):
+            self.prop_radius = float(min(10.0, max(1e-3, self.prop_radius * (1.25 if k == Qt.Key.Key_PageUp else 0.8))))
+            self._label()
+            return True
+        if k == Qt.Key.Key_G and m.kind == "move":  # G G: slide the loop cut under the selection (or the edge loop)
             if len(m.targets) == 1 and self._kind_of(m.targets[0]) == "edge":
                 self.modal = None
-                self.start_slide(m.targets[0])
+                if self._loopcut_of(m.targets[0]) is not None:
+                    self.start_slide(m.targets[0])
+                else:
+                    self.start("cslide")
                 return True
         if k == Qt.Key.Key_C and m.kind == "bevel":
             m.profile = PROFILE_CYCLE[(PROFILE_CYCLE.index(m.profile) + 1) % len(PROFILE_CYCLE)]
@@ -948,11 +1128,23 @@ class EditMode(QObject):
             m.count = int(min(64, max(1, m.count + step)))
             self._label()
             return True
+        if m.kind == "spin":
+            m.steps = int(min(256, max(1, m.steps + step)))
+            self._label()
+            return True
+        if self._prop_applies(m):
+            self.prop_radius = float(min(10.0, max(1e-3, self.prop_radius * (1.1 if step > 0 else 1 / 1.1))))
+            self._label()
+            return True
         return False
+
+    def _prop_applies(self, m: Modal) -> bool:
+        return self.prop_on and m.kind in ("move", "rotate", "scale") and bool(m.targets) \
+            and self._kind_of(m.targets[0]) != "part"
 
     def _final_value(self, m: Modal) -> Any:
         tv = self.typed_value(m) if m.typed else None
-        if m.kind == "move" and self._kind_of(m.targets[0]) == "part":
+        if m.kind == "move" and self._kind_of(m.targets[0]) in VECTOR_MOVES:
             if tv is not None:
                 vec = [0.0, 0.0, 0.0]
                 vec[m.axis if m.axis is not None else 0] = tv
@@ -995,7 +1187,36 @@ class EditMode(QObject):
             self.modal = None
             self._send_op("loopcut", m.targets, None, count=m.count, slide=round(m.slide, 4))
             return
+        if m.kind == "knife":
+            if len(m.path) < 2:
+                self.win.notice("Knife: click at least two corners or edges, then Return", 3000)
+                return
+            self.modal = None
+            path = [{"at": n} if p is None else {"at": n, "p": [round(float(x), 9) for x in p]}
+                    for n, p, _ in m.path]  # fmt: skip
+            self._send_op("knife", [m.path[0][0]], None, path=path)
+            return
         self.modal = None
+        if m.kind == "cslide":
+            self._send_op("slide", m.targets, float(self._final_value(m)))
+            return
+        if m.kind == "crease":
+            self._send_op("crease", m.targets, float(self._final_value(m)))
+            return
+        if m.kind == "spin":
+            deg = float(self._final_value(m))
+            if not 0.0 < abs(deg) < 360.0:
+                self.win.notice("Spin turns by more than 0 and less than 360 degrees", 3000)
+                self._clear_label()
+                return
+            ax = np.eye(3)[m.axis] if m.axis is not None else m.spin_axis
+            opts = {"steps": int(m.steps)}
+            if ax is not None:
+                opts["axis"] = [round(float(x), 9) for x in ax]
+            if m.pivot is not None:
+                opts["pivot"] = [round(float(x), 9) for x in m.pivot]
+            self._send_op("spin", m.targets, deg, **opts)
+            return
         if m.kind == "slide":
             en = self.edit_node()
             v = self._final_value(m)
@@ -1018,6 +1239,8 @@ class EditMode(QObject):
             v = 0.0
         if m.kind in ("rotate", "scale") and m.pivot is not None and self.pivot != "individual" and len(m.targets) > 1:
             opts["pivot"] = [float(x) for x in m.pivot]
+        if self._prop_applies(m):
+            opts["falloff"] = {"radius": round(self.prop_radius, 6), "curve": self.prop_curve}
         self._send_op(m.kind, m.targets, v, **opts)
 
     def _send_op(self, kind: str, targets: list[str], value, **opts) -> None:
@@ -1026,7 +1249,7 @@ class EditMode(QObject):
                 "frame": float(self.win.slider.value()), **opts}  # fmt: skip
         if value is not None:
             args["value"] = value
-        if self.insert_at >= 0 and self.edit_node():
+        if self.insert_at >= 0 and self.edit_node() and "at" not in opts:  # merge's at says where it merges
             args["at"] = self.insert_at  # moves on when the op lands (on_done), not if it is refused
         self._pending = (kind, list(targets))
         self.win.send_args("field_edit_op", args)
@@ -1049,8 +1272,16 @@ class EditMode(QObject):
         if m.kind == "loopcut":
             text = (f"Loop cut ×{m.count}  (wheel: more or fewer)" if m.stage == 0 else
                     f"Loop cut ×{m.count}: slide {m.slide:+.2f}  (click places, right-click keeps it centred)")
-        elif m.kind == "slide":
+        elif m.kind in ("slide", "cslide"):
             text = f"Edge slide {float(v):+.2f}{typed}"
+        elif m.kind == "knife":
+            text = (f"Knife: {len(m.path)} point{'s' if len(m.path) != 1 else ''}  (click corners and edges · "
+                    "Backspace: undo a point · Return: cut · Esc: cancel)")  # fmt: skip
+        elif m.kind == "crease":
+            text = f"Crease {float(v):.2f}  (0 smooth, 1 sharp){typed}"
+        elif m.kind == "spin":
+            about = f"world {'XYZ'[m.axis]}" if m.axis is not None else "the face's near side"
+            text = f"Spin {float(v):+.1f}° × {m.steps} steps about {about}{typed}\nwheel: steps · X Y Z: axis"
         elif m.kind == "rotate":
             text = f"Rotate {max(v, key=abs):+.1f}°{ax}{typed}"
         elif m.kind == "scale":
@@ -1068,6 +1299,8 @@ class EditMode(QObject):
             text = f"{m.kind.title()} {float(v) * MM:+.2f} mm{typed}"
         if self.snap_on:
             text += f"  · snap {self.snap_target}"
+        if self._prop_applies(m):
+            text += f"  · proportional {self.prop_curve} {self.prop_radius * MM:.0f} mm (wheel)"
         self.label = (text, m.cursor)
         self.win.status_left.setText(text.split("\n")[0]) if hasattr(self.win, "status_left") else None
         if self.overlay is not None:
@@ -1087,7 +1320,13 @@ class EditMode(QObject):
             self.active_op = result.get("index")
             if self.insert_at >= 0 and "ids" in result:
                 self.insert_at += len(result["ids"])
-            if pend and pend[0] in ("extrude", "inset") and result.get("ids"):
+            if result.get("promoted"):
+                names = ", ".join(result["promoted"])
+                self.win.notice(f"{names} {'is' if len(result['promoted']) == 1 else 'are'} now a poly cage "
+                                "(Ctrl+Z keeps the primitive; Back to Parametric in the edit box)", 6000)  # fmt: skip
+            if result.get("selection"):
+                self.selection = list(result["selection"])
+            elif pend and pend[0] in ("extrude", "inset") and result.get("ids"):
                 from ..fields import features as F
 
                 roles = [F.split(t)[1] for t in pend[1]]
@@ -1150,11 +1389,22 @@ class EditMode(QObject):
                 self.win.notice("Grid Fill (F) closes a hole: select the hole's wall (3) or the cutter (4)", 4000)
                 return
             self._send_op("fill", sel, None)
+        elif kind == "delete" and k != "part":  # a cage stays closed: X on its elements dissolves them
+            self.one_key("dissolve")
         elif kind == "delete":
-            if k != "part":
-                self.win.notice("Delete (X) removes parts (4); faces, edges and corners need the poly cage (M2)", 5000)
-                return
             self._send_op("delete", sel, None)
+            self.selection = []
+        elif kind == "dissolve":
+            if k == "part":
+                self.win.notice("Dissolve (Ctrl+X) takes corners (1), edges (2) or faces (3); X deletes parts", 4000)
+                return
+            self._send_op("dissolve", sel, None)
+            self.selection = []
+        elif kind == "bridge":
+            if k != "face" or len(sel) != 2:
+                self.win.notice("Bridge joins two faces of a cage: select both (3), e.g. two insets facing", 4000)
+                return
+            self._send_op("bridge", sel, None)
             self.selection = []
 
     # -- the edit box and status ------------------------------------------------------------------------------
@@ -1168,7 +1418,21 @@ class EditMode(QObject):
         owners = sorted({F.owners_of(s)[0] for s in self.selection})
         of = owners[0] if len(owners) == 1 else f"{len(owners)} parts"
         n = len(self.selection)
-        return f"Edit · {n} {k}{'s' if n != 1 else ''} of {of}" if k != "part" else f"Edit · {n} part{'s' * (n != 1)}"
+        cage = self._cage_parts()
+        if len(owners) == 1 and owners[0] in cage:
+            of += " (cage)"
+        prop = f" · proportional {self.prop_radius * MM:.0f} mm" if self.prop_on else ""
+        return (f"Edit · {n} {k}{'s' if n != 1 else ''} of {of}" if k != "part" else
+                f"Edit · {n} part{'s' * (n != 1)}") + prop  # fmt: skip
+
+    def _cage_parts(self) -> set[str]:
+        f = self.field()
+        if f is None:
+            return set()
+        try:
+            return {k for k, n in f.recipe().nodes.items() if n.get("kind") == "cage"}
+        except Exception:  # noqa: BLE001 - a field that can't build has no cages to show
+            return set()
 
     def selection_rect(self):
         """The selection's screen rect (the edit box sits beside it), or None."""
@@ -1418,10 +1682,21 @@ class EditMode(QObject):
             if s is not None and not s.closed:
                 polys += self._cut_rings(s, m.count, m.slide)
                 self._mark(p, s, hover=True)
-        elif m.kind == "slide":
+        elif m.kind in ("slide", "cslide", "crease"):
             s = self._resolve_shown(m.targets[0])
             if s is not None:
                 self._mark(p, s, hover=True)
+        elif m.kind == "knife":
+            pts = [q for _, _, q in m.path]
+            if pts:
+                xy, z = self._project(np.asarray(pts))
+                if (z > 0.01).all():
+                    line = [QPointF(float(a), float(b)) for a, b in xy] + [m.cursor]
+                    for pen_ in (QPen(_col("edit.keyline"), 4), QPen(_col("edit.select"), 2)):
+                        p.setPen(pen_)
+                        p.drawPolyline(QPolygonF(line))
+                    for q in line[:-1]:
+                        p.fillRect(QRectF(q.x() - 3, q.y() - 3, 6, 6), _col("edit.select"))
         else:
             for name in m.targets:
                 s = self._resolve_shown(name)
@@ -1449,6 +1724,9 @@ class EditMode(QObject):
                         t = t if t @ other < 0 else -t
                         t /= np.linalg.norm(t)
                         polys.append((s.pts + float(v) * t, False))
+                elif s.kind in ("edge", "corner") and m.kind == "move" and isinstance(v, list):
+                    moved = s.pts + np.asarray(v, float)
+                    polys.append((moved, s.closed) if len(moved) > 1 else (np.stack([s.pts[0], moved[0]]), False))
                 elif s.kind == "part":
                     piv = m.pivot if m.pivot is not None else s.centre
                     pts = s.pts
@@ -1584,7 +1862,7 @@ class EditMode(QObject):
 
     KEYS = {Qt.Key.Key_G, Qt.Key.Key_R, Qt.Key.Key_S, Qt.Key.Key_E, Qt.Key.Key_I, Qt.Key.Key_B, Qt.Key.Key_A, Qt.Key.Key_H, Qt.Key.Key_L, Qt.Key.Key_V,
             Qt.Key.Key_F, Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_W, Qt.Key.Key_C, Qt.Key.Key_Period, Qt.Key.Key_Z, Qt.Key.Key_Plus,
-            Qt.Key.Key_Minus, Qt.Key.Key_Equal, Qt.Key.Key_Tab, *SELECT_KEYS}  # fmt: skip
+            Qt.Key.Key_Minus, Qt.Key.Key_Equal, Qt.Key.Key_Tab, Qt.Key.Key_K, Qt.Key.Key_M, Qt.Key.Key_O, *SELECT_KEYS}  # fmt: skip
 
     def _handles_key(self, e) -> bool:
         if self.modal is not None:
@@ -1603,11 +1881,12 @@ class EditMode(QObject):
         if ctrl + shift + alt > 1:
             return False
         if ctrl:
-            return k in (Qt.Key.Key_B, Qt.Key.Key_R, Qt.Key.Key_L, Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus)
+            return k in (Qt.Key.Key_B, Qt.Key.Key_R, Qt.Key.Key_L, Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus,
+                         Qt.Key.Key_X, Qt.Key.Key_E)  # fmt: skip
         if shift:
-            return k in (Qt.Key.Key_S, Qt.Key.Key_G, Qt.Key.Key_H)
+            return k in (Qt.Key.Key_S, Qt.Key.Key_G, Qt.Key.Key_H, Qt.Key.Key_E, Qt.Key.Key_O)
         if alt:
-            return k in (Qt.Key.Key_A, Qt.Key.Key_H)
+            return k in (Qt.Key.Key_A, Qt.Key.Key_H, Qt.Key.Key_E)
         return k not in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus)
 
     def _key_press(self, e) -> bool:
@@ -1647,8 +1926,21 @@ class EditMode(QObject):
             self.snap_pie()
         elif k == Qt.Key.Key_S:
             self.start("scale")
+        elif k == Qt.Key.Key_E and ctrl:
+            self.edge_pie()
+        elif k == Qt.Key.Key_E and shift:
+            self.start("crease")
+        elif k == Qt.Key.Key_E and alt:
+            self.extrude_pie()
         elif k == Qt.Key.Key_E:
             self.start("extrude")
+        elif k == Qt.Key.Key_K:
+            self.start("knife")
+        elif k == Qt.Key.Key_M:
+            self.merge_pie()
+        elif k == Qt.Key.Key_O:
+            self.toggle_proportional(cycle=shift)
+
         elif k == Qt.Key.Key_I:
             self.start("inset")
         elif k == Qt.Key.Key_B and ctrl:
@@ -1678,6 +1970,8 @@ class EditMode(QObject):
             self.one_key("rip")
         elif k == Qt.Key.Key_F:
             self.one_key("fill")
+        elif k == Qt.Key.Key_X and ctrl:
+            self.one_key("dissolve")
         elif k in (Qt.Key.Key_X, Qt.Key.Key_Delete):
             self.one_key("delete")
         elif k == Qt.Key.Key_W:
@@ -1704,7 +1998,10 @@ class EditMode(QObject):
     def _mouse_press(self, e) -> bool:
         mods = e.modifiers()
         if self.modal is not None:
-            if e.button() == Qt.MouseButton.LeftButton:
+            if e.button() == Qt.MouseButton.LeftButton and self.modal.kind == "knife":
+                self.knife_point(e.position())
+                self._repaint()
+            elif e.button() == Qt.MouseButton.LeftButton:
                 self.modal.cursor = e.position()
                 self.confirm()
             elif e.button() == Qt.MouseButton.RightButton:

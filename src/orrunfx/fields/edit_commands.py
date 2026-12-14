@@ -251,8 +251,8 @@ class FieldEditCommands:
         return {"ops": ops, "report": rep, "rollback": int(p.get("rollback", -1)), "counts": counts,
                 "story": story(ops, rep)}  # fmt: skip
 
-    def field_edit_op(self, node: str, op: str, target: str | list, value=None, at: int = -1, frame: float = 0.0,
-                      **options) -> dict:
+    def field_edit_op(self, node: str, op: str, target: str | list, value=None, at: int | str | list = -1,
+                      frame: float = 0.0, **options) -> dict:  # fmt: skip
         """Add one Edit mode op on a named feature of ``node``'s field: move (a face along its normal by
         ``value`` m, or a part by [x, y, z]), rotate (a part by [x, y, z] degrees about its centre or
         ``pivot``), scale (a part by [x, y, z] factors), extrude (a flat face by ``value`` m; negative cuts a
@@ -262,7 +262,7 @@ class FieldEditCommands:
         (Grid Fill: close the hole a cutter made), delete (a part). Poly cage ops (M2): move, rotate and scale of
         faces, edges and corners (``falloff`` {radius, curve, connected}: proportional editing), knife (``path``
         [{at: corner or edge, t}]), bridge (two faces), slide (an edge loop, ``value`` -1..1), merge (corners,
-        ``at`` centre/first/last/[x,y,z]; a part: by distance ``value``), dissolve (faces, edges or corners), spin
+        ``at`` centre/first/last/[x,y,z] instead of a position; a part: by distance ``value``), dissolve (faces, edges or corners), spin
         (a face, ``value`` degrees, ``steps``, ``axis``, ``pivot``), crease (edges, weight 0-1), cage (turn a part
         into a poly cage). An op a primitive can't express turns its shape into a cage first, in the same undo
         step (``promoted`` in the result). Ops go into the Field Edit node ``node`` or a new one placed after it;
@@ -272,6 +272,10 @@ class FieldEditCommands:
         rotate, scale, extrude, inset, bridge, merge, dissolve, slide, crease) take them as one op (``with``)."""
         from .model import FieldError
 
+        if op == "merge" and at is not None and not isinstance(at, int):  # merge's ``at`` is where, not a position
+            options["at"], at = at, -1
+        if not isinstance(at, int) or isinstance(at, bool):
+            raise _err("at is the position in the op list (a whole number); only merge takes a point there")
         targets = [target] if isinstance(target, str) else list(target) if isinstance(target, (list, tuple)) else None
         if not targets or not all(isinstance(t, str) for t in targets):
             raise _err("target must be a feature name such as hull.+z, or a list of them")
@@ -291,6 +295,8 @@ class FieldEditCommands:
             except FieldError as e:
                 raise _err(str(e)) from None
         ops = ED.parse(g["nodes"][host]["params"].get("ops", "[]")) if host else []
+        if op == "knife" and isinstance(options.get("path"), list):
+            options["path"] = _knife_ts(f, node, options["path"])
         # moving the face an extrude or inset made: that op gets deeper instead
         if len(targets) == 1 and op == "move" and feats[0].kind == "face" and host and isinstance(value, (int, float)):
             maker = next((i for i, o in enumerate(ops) if o["id"] == feats[0].owner and o["op"] in ("extrude", "inset")),
@@ -697,3 +703,43 @@ def story(ops: list[dict], report: list[dict]) -> str:
     cages = [o["target"] for o in ops if o["op"] == "cage" and o.get("on", True)]
     badge = f" · cage: {', '.join(cages)}" if cages else ""
     return f"{head[0].upper()}{head[1:]} named faces and edges ({tail}){badge}"
+
+
+def _knife_ts(f, node: str, path: list) -> list:
+    """Knife points given as {at: edge, p: [x, y, z]} (a click in the viewport) become {at, t}: where along the
+    cage edge, from its first corner. A primitive's edge is measured on the cage it turns into."""
+    from .model import FieldError
+
+    if not any(isinstance(q, dict) and "p" in q for q in path):
+        return path
+    owners = []
+    for q in path:
+        if isinstance(q, dict) and isinstance(q.get("at"), str):
+            owners += [o for o in F.owners_of(q["at"]) if o not in owners]
+    r = f.recipe()
+    todo = [o for o in owners if r.nodes.get(o, {}).get("kind") in _promotable()]
+    if todo:
+        probe = [{"op": "cage", "target": o, "id": f"{node}:kn{k}"} for k, o in enumerate(todo)]
+        try:
+            f2, _ = ED.apply(f, probe, f"{node}:kn")
+        except FieldError as e:
+            raise _err(str(e)) from None
+        r = f2.recipe()
+    out = []
+    for q in path:
+        if not (isinstance(q, dict) and "p" in q):
+            out.append(q)
+            continue
+        try:
+            ft = F.resolve(r, q["at"])
+            pt = np.asarray(q["p"], np.float64).reshape(3)
+        except (FieldError, ValueError, TypeError) as e:
+            raise _err(f"knife point {q.get('at')}: {e}") from None
+        if ft.kind == "corner":
+            out.append({"at": q["at"]})
+            continue
+        if ft.kind != "edge" or "E" not in ft.info or not ft.info.get("cage"):
+            raise _err(f"{q['at']}: a cut goes through corners and single cage edges")
+        t = float((pt - ft.info["E"]) @ ft.info["d"]) / max(float(ft.info["s1"]), 1e-12)
+        out.append({"at": q["at"], "t": round(float(np.clip(t, 0.02, 0.98)), 4)})
+    return out

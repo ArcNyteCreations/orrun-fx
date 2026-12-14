@@ -3775,6 +3775,10 @@ class MainWindow(QMainWindow):
               for name, hp in _plug_help().items()],
             *[Entry(f"{kind.title()} the displayed field", "Action", lambda k=kind: self.repeat_displayed_field(k))
               for kind in ("mirror", "array", "radial")],
+            Entry("Convert to Cage", "Action", self.displayed_field_to_cage,
+                  hint="Remesh the displayed field to quads and fit a poly cage to it, for box modelling"),
+            Entry("Import Cage (OBJ)…", "File", lambda: self.import_cage(),
+                  hint="A low-poly mesh in as a poly cage; OBJ groups name its faces"),
             Entry(f"Live field view {'off' if self.viewport.live_fields else 'on'}", "View",
                   lambda: self.set_live_fields(None)),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
@@ -5408,6 +5412,23 @@ class MainWindow(QMainWindow):
         st = self.field_tool_settings
         st["panel_loop"] = not st["panel_loop"]
         self.set_field_tool("panel")
+
+    def displayed_field_to_cage(self) -> None:
+        """Convert to Cage: remesh the displayed field to quads (F6) and fit a poly cage to it (M2)."""
+        disp = self.engine.scene.graph.get("display")
+        if not disp or self.engine.field(disp) is None:
+            self.notice("Show a field node first (its display flag), then convert it to a cage", 4000)
+            return
+        self.send("field_to_cage", node=disp)
+
+    def import_cage(self, path: str | None = None) -> None:
+        """Import Cage (OBJ): a low-poly mesh in as a poly cage (its groups name the faces)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import Cage", "", "Wavefront OBJ (*.obj)")
+        if path:
+            from pathlib import Path as _P
+
+            self.send("field_cage_import", path=path, name=_P(path).stem.replace(" ", "_") or "cage")
 
     def repeat_displayed_field(self, kind: str) -> None:
         """Mirror (X), array (4 along X, a part's width apart) or radially repeat (6 round Z) the displayed field."""
