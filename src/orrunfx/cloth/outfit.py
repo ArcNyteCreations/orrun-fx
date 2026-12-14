@@ -651,7 +651,7 @@ def _hood(o: Outfit, mat: str, f: Frame, neck: dict, z_top: float, panels: list,
     k = len(neck["front"]) // 2
     sc = o.body.height / 1.75
     head = next(pt for pt in f.parts if pt[0] == "head")
-    (hx, hy, hz), (ha, hb, hh) = head[1], head[2]
+    (_hx, hy, hz), (ha, hb, hh) = head[1], head[2]
     # front +u is the character's left; back +u is the right. Each half's run from the centre front:
     halves = {
         "l": [*neck["front"][:k][::-1], *neck["back"][k:][::-1]],
@@ -824,7 +824,7 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
     # leg, so the inseam begins between the legs instead of having to pass between them while sewing,
     # and from the tops of the thighs up around the hips, blending between the two in the crotch. The
     # rings hug the boxes (superellipses), so the two legs' rings do not touch.
-    ta, tb = la * 2**0.25 + 0.008, lb * 2**0.25 + 0.012
+    ta = la * 2**0.25 + 0.008
     if X - ta < 0.004:
         raise OutfitError("trousers: the legs are too close together to dress")
     # angles (degrees, 0 = +x, 90 = back) at a row's smallest and largest u

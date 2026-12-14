@@ -22,7 +22,7 @@ import warp as wp
 from . import ops
 from .grid import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z, TileGrid
 from .pressure import PressureSolver
-from .sources import BOX, SPHERE, k_emit_scalar, k_emit_velocity
+from .sources import SPHERE, k_emit_scalar, k_emit_velocity
 
 SIDES = {"-x": LO_X, "+x": HI_X, "-y": LO_Y, "+y": HI_Y, "-z": LO_Z, "+z": HI_Z}
 
