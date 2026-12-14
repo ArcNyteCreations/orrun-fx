@@ -56,6 +56,7 @@ BEGIN = {b: k for k, (b, _e, _l) in KINDS.items()}
 END = {e: k for k, (_b, e, _l) in KINDS.items()}
 MAX_PASSES = 100_000  # a for-each or repeat zone runs at most this many passes in one cook
 MAX_BAKE_FRAMES = 100_000
+MAX_SIM_FRAMES = 20_000  # frames one cook of a simulation zone may run to catch up
 OVER = ("piece", "point", "primitive", "object", "copy")
 _I_RE = re.compile(r"\bI\b")
 
@@ -133,6 +134,7 @@ class ZoneCache:
 
 CACHE = ZoneCache()
 STATS: dict[str, dict] = {}  # end node content key -> {"passes", "seconds", "frames_run"} of its last cook
+LAST: dict[str, dict] = {}  # end node id -> the same, whatever the frame (describe_zone)
 _STATS_LOCK = threading.Lock()
 
 
@@ -303,9 +305,13 @@ def _pass(run: G._Run, end: str, begin: str, steps: list[str], start_out: dict, 
     return {s.name: _wired(run, end, s.name, look) for s in run.g.type_of(end).inputs if s.type != ZONE}
 
 
-def _record(run: G._Run, end: str, **stats) -> None:
+def _record(run: G._Run, end: str, last: bool = True, **stats) -> None:
     with _STATS_LOCK:
         STATS[run.key(end)] = stats
+        if last:
+            LAST[end] = stats
+        while len(LAST) > 4096:
+            LAST.pop(next(iter(LAST)))
         while len(STATS) > 4096:
             STATS.pop(next(iter(STATS)))
 
@@ -332,8 +338,9 @@ def cook_end(run: G._Run, end: str, value_of, salt: str = "") -> dict:
         out, n = _repeat(run, end, b, steps, start_in, bp, value_of, salt)
         _record(run, end, passes=n, seconds=time.perf_counter() - t0)
         return out
-    out, n = _simulate(run, end, b, steps, start_in, bp, value_of)
-    _record(run, end, passes=n, seconds=time.perf_counter() - t0, frames_run=n)
+    out, n = _simulate(run, end, b, steps, start_in, bp, value_of, salt)
+    # a state kept from before ran nothing: describe_zone keeps the last real run
+    _record(run, end, last=n > 0, passes=n, seconds=time.perf_counter() - t0, frames_run=n)
     return out
 
 
@@ -382,7 +389,7 @@ def _repeat(run, end, b, steps, start_in, bp, value_of, salt) -> tuple[dict, int
     return state, n
 
 
-def _simulate(run, end, b, steps, start_in, bp, value_of) -> tuple[dict, int]:
+def _simulate(run, end, b, steps, start_in, bp, value_of, salt: str = "") -> tuple[dict, int]:
     mark = ZoneMark("simulation", b)
     start, sub = int(bp["start"]), max(1, int(bp["substeps"]))
     frame = run.frame
@@ -392,8 +399,12 @@ def _simulate(run, end, b, steps, start_in, bp, value_of) -> tuple[dict, int]:
 
     if frame <= start:
         return norm(start_in), 0
-    ident = identity(run, end)
+    # inside another zone, each of its passes has a simulation of its own (salt), reading that pass's values
+    ident = identity(run, end) + salt
     last = int(math.floor(frame))
+    if last - start > MAX_SIM_FRAMES:
+        raise GraphError(f"node {end!r}: frame {last} is {last - start} frames past the simulation's start; a "
+                         f"cook runs at most {MAX_SIM_FRAMES}. Move the start frame closer or bake in parts")
 
     def skey(f: int) -> str:
         return f"sim|{ident}|{f}"
@@ -403,7 +414,7 @@ def _simulate(run, end, b, steps, start_in, bp, value_of) -> tuple[dict, int]:
         return got, 0
 
     def outer_at(r: G._Run):
-        if r.frame == run.frame:
+        if r.frame == run.frame or salt:  # nested: the enclosing pass's values (at this frame) are the inputs
             return value_of
 
         def look(x: str) -> dict:
@@ -518,7 +529,7 @@ def connected(g: Geometry) -> np.ndarray:
 def split(geo: Geometry | None, objs: Bundle | None, over: str, attribute: str, copies: int) -> list[tuple]:
     """The passes of a for-each: [(piece geometry, piece objects)]."""
     if over == "copy":
-        return [(geo, objs)] * int(copies)
+        return [(geo if geo is not None else Geometry(), objs if objs is not None else Bundle())] * int(copies)
     if over == "object":
         b = objs or Bundle()
         out = []
@@ -706,7 +717,11 @@ def _baked_now(run: G._Run, k: str) -> tuple[str, int] | None:
     if r is None:
         return None
     f = int(math.floor(run.frame))
-    return (r[0], f) if r[1] <= f <= r[2] else None
+    if not r[1] <= f <= r[2]:
+        return None
+    geo, js = frame_paths(run.params_of(k)["folder"], r[0], f)
+    # frames gone from disk (deleted, or an undo back to a replaced bake): live again rather than broken
+    return (r[0], f) if geo.is_file() and js.is_file() else None
 
 
 def _bake_deps(run: G._Run, k: str) -> list[str]:
@@ -770,6 +785,8 @@ def delete_bake(folder: str, bake_id: str) -> bool:
 for _end in END:
     G.RUN_COOKS[_end] = cook_end
     G.RUN_DEPS[_end] = _end_deps
+# a simulation's state depends on every frame before this one, not only on the settings at this frame
+G.KEY_EXTRA["sim_end"] = identity
 G.RUN_COOKS["bake"] = _bake_cook
 G.RUN_DEPS["bake"] = _bake_deps
 

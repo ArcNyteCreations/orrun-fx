@@ -68,7 +68,7 @@ class ZoneCommands:
         def change(g):
             b = g.unique_id(base, numbered=True)
             g.add_node(bt, b, pos=at)
-            e = g.add_node(et, f"{b}_end", pos=None if at is None else [at[0] + 360.0, at[1]])
+            e = g.add_node(et, g.unique_id(f"{b}_end"), pos=None if at is None else [at[0] + 360.0, at[1]])
             g.connect(b, "zone", e, "zone")
             for k in (b, e):
                 if net is not None:
@@ -87,9 +87,7 @@ class ZoneCommands:
         end = node if node in ends else next((e for e, b in ends.items() if b == node), None)
         if end is None:
             raise _err()(f"{node!r} is not the start or end of a zone")
-        g = G.Graph(data)
-        run = G._Run(g, {}, G.Cooked(), 0.0, self.scene.settings.fps)
-        stats = Z.STATS.get(run.key(end), {})
+        stats = Z.LAST.get(end, {})
         return {"kind": Z.END[data["nodes"][end]["type"]], "start": ends[end], "end": end,
                 "body": sorted(Z.body_of(data, end)), "passes": stats.get("passes"),
                 "ms": None if "seconds" not in stats else round(stats["seconds"] * 1000.0, 3)}
@@ -121,12 +119,12 @@ class ZoneCommands:
             for f in range(s, e + 1):
                 out = live.evaluate(node, cache, frame=float(f), fps=fps)
                 total += Z.write_frame(p["folder"], bid, f, out)
-        except G.GraphError as err:
-            Z.delete_bake(p["folder"], bid)
-            raise _err()(f"bake stopped: {err}") from None
         except OSError as err:
             Z.delete_bake(p["folder"], bid)
             raise _err()(f"bake could not write to {Z.bake_dir(p['folder'])}: {err}") from None
+        except Exception as err:  # noqa: BLE001 - a frame that does not cook or write: nothing is left behind
+            Z.delete_bake(p["folder"], bid)
+            raise _err()(f"bake stopped: {err}") from None
         old = Z._bake_range(p)
 
         def change(g):
@@ -142,7 +140,7 @@ class ZoneCommands:
 
     def clear_node_bake(self, node: str) -> dict:
         """Delete a Bake node's frames on disk: it cooks what feeds it again. One undo step (an undo brings the
-        setting back, not the files: the node then asks for a new bake)."""
+        setting back, not the files: the node then cooks live until baked again)."""
         data = _graph(self)
         n = _bake_node(data, node)
         old = Z._bake_range(n["params"])

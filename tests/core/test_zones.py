@@ -296,8 +296,33 @@ def test_bake_round_trip_reads_without_cooking_upstream():
     ev.run([bake])
     assert "line" in ev.plan  # past the baked range it is live again
     assert Z.delete_bake("", bid)
-    with pytest.raises(G.GraphError, match="not on disk"):
-        cook(g, bake, frame=3.0)
+    Z.CACHE.clear()
+    # frames deleted on disk (or a bake undone after a rebake) cook live again instead of failing
+    assert np.array_equal(cook(g, bake, frame=3.0)["geometry"].P, live[3].P)
+
+
+def test_bake_failure_leaves_no_partial_frames(monkeypatch):
+    from orrunfx.core.commands import CommandError, Engine
+
+    eng = Engine()
+    eng.create_node("line", "line")
+    bake = eng.create_node("bake", "keep", {"start": 1, "end": 4})["id"]
+    eng.connect("line", "geometry", bake, "geometry")
+    calls = []
+
+    def boom(folder, bid, frame, value):
+        calls.append(frame)
+        if len(calls) == 2:
+            raise ValueError("cannot write this")
+        return real(folder, bid, frame, value)
+
+    real = Z.write_frame
+    monkeypatch.setattr(Z, "write_frame", boom)
+    with pytest.raises(CommandError, match="bake stopped"):
+        eng.bake_node(bake)
+    root = Z.bake_dir("")
+    assert not root.exists() or not any(p.is_file() for p in root.rglob("*"))
+    assert not eng.scene.graph["nodes"][bake]["params"].get("baked")
 
 
 def test_bake_objects_round_trip():
@@ -310,3 +335,64 @@ def test_bake_objects_round_trip():
     back = Z.read_frame("", "fedcba9876543210", 0)
     assert back["objects"] == out["objects"]
     assert isinstance(back["geometry"], Geometry)
+
+
+def test_simulation_inside_for_each_keeps_one_state_per_piece():
+    g = G.Graph(G.empty())
+    src = three_boxes(g)
+    fb, fe = zone(g, "foreach", "each", "each_end")
+    g.connect(src, "geometry", fb, "geometry")
+    sb, se = zone(g, "simulation", "sim", "sim_end")
+    g.set_param(sb, "start", 1)
+    g.connect(fb, "piece", sb, "geometry")
+    t = g.add_node("transform_geometry", "drift")
+    g.set_param(t, "translate", (0.0, 1.0, 0.0))  # (I inside the simulation is its step, not the for-each pass)
+    g.connect(sb, "geometry", t, "geometry")
+    g.connect(t, "geometry", se, "geometry")
+    g.connect(se, "geometry", fe, "piece")
+    whole = cook(g, src)["geometry"]
+    out = cook(g, fe, frame=4.0, workers=4)["geometry"]
+    # each piece runs its own simulation from its own start: all three boxes stay where they were in x and z
+    # (a state shared between passes would give three copies of the first box), three steps up in y
+    assert np.allclose(np.sort(out.P[:, 0]), np.sort(whole.P[:, 0]))
+    assert np.allclose(np.sort(out.P[:, 1]), np.sort(whole.P[:, 1] + 3.0))
+
+
+def test_simulation_key_follows_earlier_keyframes():
+    g = G.Graph(G.empty())
+    pts = g.add_node("line", "line")
+    b, e = zone(g, "simulation")
+    g.set_param(b, "start", 1)
+    g.connect(pts, "geometry", b, "geometry")
+    t = g.add_node("transform_geometry", "push")
+    g.connect(b, "geometry", t, "geometry")
+    g.connect(t, "geometry", e, "geometry")
+    g.set_keyframe(t, "translate.x", 1.0, 0.0, "linear")
+    g.set_keyframe(t, "translate.x", 6.0, 0.0, "linear")
+    key = lambda: G._Run(g, {}, G.Cooked(), 6.0).key(e)  # noqa: E731
+    before = key()
+    a = cook(g, e, frame=6.0)["geometry"]
+    g.set_keyframe(t, "translate.x", 3.0, 1.0, "linear")  # the value at frame 6 is unchanged, the history is not
+    assert key() != before
+    b2 = cook(g, e, frame=6.0)["geometry"]
+    assert not np.allclose(a.P[:, 0], b2.P[:, 0])
+
+
+def test_copy_mode_without_input_is_empty():
+    g = G.Graph(G.empty())
+    b, e = zone(g, "foreach")
+    g.set_param(b, "over", "copy")
+    g.set_param(b, "copies", 3)
+    out = cook(g, e)
+    assert out["geometry"].count("point") == 0
+
+
+def test_create_zone_twice_gets_unique_ends():
+    from orrunfx.core.commands import Engine
+
+    eng = Engine()
+    first = eng.create_zone("repeat")
+    eng.delete_node(first["start"])  # repeat1_end stays, so the next start reuses the name repeat1
+    second = eng.create_zone("repeat")
+    assert second["end"] != first["end"]
+    assert {second["start"], second["end"], first["end"]} <= set(eng.scene.graph["nodes"])

@@ -1402,9 +1402,13 @@ def check_consistent(w):
             "nodes": [{"id": k} for k in graph["nodes"]], "edges": graph["links"]}
         assert set(v.items_by_id) == {n["id"] for n in level["nodes"]}, "node editor out of step with the graph"
         edges = {(e.edge["from"], e.edge["out"], e.edge["to"], e.edge["in"]) for e in v.edges}
-        # a zone's pairing wire is drawn as the zone region, not as a wire (N4)
-        zones = {(z["begin"], "zone", z["end"], "zone") for z in v.zones}
-        assert edges | zones == {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]}, "wires out of step"
+        # a zone's pairing wire is drawn as the zone region, not as a wire (N4), also where it crosses a subnet
+        from orrunfx.app import node_zones as NZ
+
+        shown_nodes = {n["id"]: n for n in level["nodes"]}
+        want = {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]
+                if not NZ.is_zone_wire(e, {**shown_nodes, **{k: n for k, n in graph["nodes"].items()}})}
+        assert edges == want, "wires out of step"
     G.Graph(graph).validate()
     names = scene.object_names()
     assert len(names) == len(set(names)), f"duplicate object names {names}"

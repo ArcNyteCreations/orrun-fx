@@ -56,7 +56,10 @@ def find(graph: dict) -> list[dict]:
 
 
 def is_zone_wire(edge: dict, nodes: dict) -> bool:
-    return edge.get("in") == "zone" and nodes.get(edge.get("to"), {}).get("type") in Z.END
+    """True for a zone's pairing wire, also where it crosses a subnet edge (then only ``real`` names the zone
+    socket; only zone nodes have sockets named "zone")."""
+    real = edge.get("real") or edge
+    return real.get("in") == "zone" or (edge.get("in") == "zone" and nodes.get(edge.get("to"), {}).get("type") in Z.END)
 
 
 def title(z: dict, begin: dict | None = None) -> str:

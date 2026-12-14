@@ -164,6 +164,7 @@ NODE_TYPES: dict[str, NodeType] = {}  # name -> the newest version (what new nod
 # name -> cook(run, node_id, value_of) -> outputs, and name -> deps(run, node_id) -> the nodes it reads now
 RUN_COOKS: dict[str, Callable] = {}
 RUN_DEPS: dict[str, Callable] = {}
+KEY_EXTRA: dict[str, Callable] = {}  # name -> extra(run, node_id) -> text hashed into its content key
 NODE_VERSIONS: dict[str, dict[int, NodeType]] = {}  # name -> every version still shipped, so old scenes cook
 
 
@@ -1540,8 +1541,9 @@ class _Run:
             t = self.g.type_of(node_id)
             # simulations, and nodes whose own data holds keys (Field Edit ops): one value per frame
             frame = self.frame if t.time_dependent or (t.timed is not None and t.timed(n["params"])) else None
-            blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame],
-                              sort_keys=True)
+            extra = KEY_EXTRA.get(t.name)
+            blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame,
+                               *(() if extra is None else (extra(self, node_id),))], sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 
