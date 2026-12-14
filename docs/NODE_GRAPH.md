@@ -97,6 +97,37 @@ Boxes, notes and dots are drawing aids saved in the graph (`graph.boxes`, `graph
 scene format 7) that never cook, so they keep the simulation. Each carries an optional `net` key for the subnet it
 lives in (node networks N3). X or Delete removes selected boxes, notes and dots; their nodes stay.
 
+## Networks: subnets and help
+
+Node networks N3 (plan: the "Node networks: audit and plan" doc). There is **one graph**, no separate SOP/DOP
+contexts: a subnet only groups part of it into a network of its own (`core/nets.py`).
+
+- **Subnet node.** Select nodes and press **Shift+C** (or Ctrl+G, or *Collapse into Subnet* in the Add menu):
+  they move into a subnet that takes their place, drawn as a card with a second card behind it. *Subnets and
+  assets › Subnet* in the Add menu makes an empty one. Its sockets are the wires that cross its edge (named by
+  the inner socket) plus the open ends inside, so the network keeps flowing; drop a wire on its body to pick
+  which input inside it feeds.
+- **Enter goes in, U comes back up** (a double-click goes in too). Inside, the **path bar** on top says where you
+  are (`Scene › Harbour › Sea wall`, how many nodes, the cook time) and each name is a click back up. Wires from
+  outside come in from the **From outside** rail on the left; wires that leave go to the **To outside** rail.
+  A wire drawn from the left rail is the real outside wire. New nodes land in the level you are looking at.
+- **Promoted settings.** Drag a setting's name from an inner node's Lens onto the subnet (or onto the path bar
+  while inside it): it shows in the subnet's Lens and changes the inner node. Right-click it there to put it in a
+  group (a heading in the Lens), rename it or take it off. **Unpack** puts the nodes back on the level above.
+- **Assets** open in place: see [ASSETS.md](ASSETS.md#look-inside-and-edit-in-place-node-networks-n3).
+- **Help card (F1)** over a node: what it does, the sentence it writes with default settings, its sockets and
+  settings, and an example network (*Add example* drops it in, one undo step). It is the same card agents read
+  (`node_help`, and the node reference in the skill), from `core/node_help.py`.
+- **Full view.** *Full view* in the Graph drawer (or Ctrl+Space over it) gives the network the whole view between
+  the two L bars and the Lens; the shot shows in an inset (bottom left) that follows the display flag. *Drawer* (in
+  the path bar or the drawer) goes back. The drawer's 25 % height was too small for a real network.
+- **Scene format 8** stores `graph.nets` and a node's `net`. Cooking, cache keys and node ids ignore both, so
+  making, entering or unpacking a subnet never recooks.
+- **Agents:** `create_subnet`, `explode_subnet`, `set_subnet`, `move_to_subnet`, `promote_param`,
+  `set_promoted`, `unpromote_param`, `describe_subnet(net)` (one level as the editor shows it, each subnet with
+  the inner `[node, socket]` behind its sockets), `graph_image(net=...)`, `node_help`, `add_node_example`.
+  `describe_graph` lists every node with its `net`.
+
 ## Limits for now
 
 - One solver of each kind and one tank reach the Output.

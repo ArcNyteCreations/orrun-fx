@@ -317,6 +317,7 @@ class StageChrome(QObject):
         self.on_view_lift: Callable[[int, bool], None] | None = None
         self._lift_for: str | None = None  # the bottom drawer the current lift was made for
         self.compact = False  # legs as icons (below COMPACT_W)
+        self.full: set[str] = set()  # drawers in full view (the Graph: the stage is the network, N3)
         self.tight = False  # the toolbar arm drops words for icons (very narrow windows, 200 % zoom)
         self._words: dict[StageButton, tuple[str, str | None]] = {}  # leg button -> (word, icon) for folding
         # -- the main L: toolbar arm and verb leg ----------------------------------------------------
@@ -923,8 +924,9 @@ class StageChrome(QObject):
         open_ = getattr(self, "open", [])
         out: dict[str, QRect] = {}
         bottom: QRect | None = None
+        full = set(self.full) & set(open_)  # a bottom drawer in full view (the Graph, N3)
         for n in open_:
-            if DRAWERS[n][0] == "bottom":
+            if DRAWERS[n][0] == "bottom" and n not in full:
                 out[n] = bottom = QRect(*self._bottom_slot(n, H, top, left, right, floor, row))
         for n in open_:
             side = DRAWERS[n][0]
@@ -939,6 +941,9 @@ class StageChrome(QObject):
                 if fit is not None:  # a card as tall as its content, never taller than the side allows
                     h = min(h, max(row * 3, fit))
                 out[n] = QRect(x, top, w, h)
+        for n in full:  # the whole view between the two Ls, up to an open right drawer
+            edge = min([r.left() - MARGIN for k, r in out.items() if DRAWERS[k][0] == "right"] or [right])
+            out[n] = QRect(left, top, max(row * 8, edge - left), max(row * 4, floor - top))
         return out
 
     def _bottom_slot(self, n, H, top, left, right, floor, row) -> tuple[int, int, int, int]:
