@@ -99,6 +99,7 @@ class Link:
         self.key_actions = _key_actions(window)
         self.appliers = {
             "interface.scale": self._theme, "theme.preset": self._theme, "theme.colours": self._theme,
+            "theme.appearance": self._theme,
             "interface.tooltips": self._tooltips, "interface.mouse_hints": self._mouse_hints,
             "interface.animate_panels": self._animate_panels, "interface.start_screen": lambda v: None,  # read at start
             "interface.error_seconds": self._error_seconds,
@@ -132,6 +133,17 @@ class Link:
             "system.undo_steps": self._undo, "system.undo_memory_mb": self._undo,
         }  # fmt: skip
         self.unwatch = prefs.watch(self._on_change)
+        self._scheme_hook = None  # Follow system: Qt tells us when the computer switches dark/light
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            hints = QGuiApplication.styleHints() if QGuiApplication.instance() is not None else None
+            if hints is not None and hasattr(hints, "colorSchemeChanged"):
+                hints.colorSchemeChanged.connect(self._system_scheme)
+                self._scheme_hook = hints
+                window.destroyed.connect(self._unhook_scheme)  # a window deleted without closing lets go too
+        except ImportError:
+            pass
         self._starting = True
         for key in prefs.settings:
             self._apply(key, prefs.get(key))
@@ -150,10 +162,11 @@ class Link:
         """The window closes cleanly: the recovery copy is not needed (Blender keeps quit.blend; the scene
         file is the user's own save)."""
         self.unwatch()
+        self._unhook_scheme()
         from . import theme as T
 
         T.set_tokens(T.FACTORY)  # the theme is per window here; the next window applies its own preferences
-        T.THEME["name"] = "classic"
+        T.THEME["name"], T.THEME["appearance"] = "classic", "dark"
         if self._tooltip_filter is not None:
             from PySide6.QtWidgets import QApplication
 
@@ -169,13 +182,29 @@ class Link:
         preset = self.prefs.get("theme.preset")
         if preset == "classic" and getattr(self.w, "layout_mode", "classic") == "stage":
             preset = "stage"  # the Stage layout wears its own token set unless another preset is picked
-        t = T.build_tokens(preset, self.prefs.get("theme.colours"), self.prefs.get("interface.scale"))
-        T.THEME["name"] = preset
+        appearance = T.resolve_appearance(self.prefs.get("theme.appearance"))
+        t = T.build_tokens(preset, self.prefs.get("theme.colours"), self.prefs.get("interface.scale"), appearance)
+        T.THEME["name"], T.THEME["appearance"] = preset, appearance
         if T.set_tokens(t) or not self._starting:
             T.refresh_app_theme()
             self.w.setStyleSheet(T.stylesheet())
             self.w.show_mouse_hints(getattr(self.w, "hint_area", "viewport"))
             self.w.viewport.update()
+            if hasattr(self.w.viewport, "update_compare_labels"):
+                self.w.viewport.update_compare_labels()  # their colours live in the labels' HTML
+
+    def _unhook_scheme(self, *_):
+        if self._scheme_hook is not None:
+            try:
+                self._scheme_hook.colorSchemeChanged.disconnect(self._system_scheme)
+            except (RuntimeError, TypeError):  # already gone with the application
+                pass
+            self._scheme_hook = None
+
+    def _system_scheme(self, _scheme=None) -> None:
+        """The computer switched dark/light: only Follow system follows it."""
+        if self.prefs.get("theme.appearance") == "system":
+            self._theme()
 
     def _tooltips(self, on: bool) -> None:
         from PySide6.QtCore import QEvent, QObject

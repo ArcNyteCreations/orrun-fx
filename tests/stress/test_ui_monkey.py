@@ -382,7 +382,7 @@ def a_timeline(r, w):
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
-                   "create", "start", "menus", "shelf",
+                   "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu", "export"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
@@ -471,8 +471,15 @@ def a_window(r, w):
             w.shelf.move_tool(r.choice(list(w.shelf.buttons)), r.randint(0, 4))
         else:
             w.set_shelf_visible(not w.shelf_visible())
-    elif op == "shading":  # Solid, Lit (film look) or Debug
+    elif op == "shading":  # Wire, Solid, X-ray, Heatmap, Color, Debug or Lit (film look)
         w.shading_buttons[r.choice(list(w.shading_buttons))].click()
+    elif op == "view_mode_options":  # Heatmap's quantity (Z menu or the bottom arm's scale) and Color's grouping
+        from orrunfx.app import view_modes as VM
+
+        if r.random() < 0.5:
+            w.set_heat(r.choice(list(VM.HEAT_QUANTITIES)))
+        else:
+            w.set_color_by(r.choice(list(VM.COLOR_BY)))
     elif op == "solid":  # Solid's lighting, matcap, cavity and outline, from the header arrow's menu
         from orrunfx.app import matcap as MC
 
@@ -502,7 +509,8 @@ def a_window(r, w):
                 w.show_quick_start()
                 w.quick_start.close()
         elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
-            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover"])
+            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover", "walk",
+                          "tools"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -524,6 +532,10 @@ def a_window(r, w):
                         box.buttons[r.choice(list(box.buttons))].click()
                     else:
                         box.grip.moved.emit(QPoint(r.randint(-50, 2000), r.randint(-50, 1200)))
+            elif k == "walk":  # the bottom arm's ‹ › walk the scene (panels round)
+                r.choice([w.stage.prev_btn, w.stage.next_btn]).click()
+            elif k == "tools":  # the verb leg's foot shows or hides the verb's tools beside the verb
+                w.stage.tool_btn.click()
             elif k == "hover":  # the hover box follows the object under the mouse
                 w.viewport._hover_at(QPointF(r.uniform(0, w.viewport.width()), r.uniform(0, w.viewport.height())))
             else:
