@@ -349,6 +349,7 @@ class Scene:
     camera_next: Camera | None = None
     lamps: list[Lamp] = field(default_factory=list)
     fields: list[FieldInstance] = field(default_factory=list)
+    volumes: list = field(default_factory=list)  # FR6: volume.Volume (smoke, fire); one per scene for now
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -373,7 +374,7 @@ class Scene:
             return LampGeometry(self, set(), {}, None)
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
-                   self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields))
+                   self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields), list(self.volumes))
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
@@ -476,6 +477,17 @@ class Scene:
         self.fields.append(inst)
         return inst
 
+    def add_volume(self, vol) -> None:
+        """FR6: a participating medium (``volume.Volume``: Cycles' Principled Volume over sparse grids, e.g.
+        ``volume.pyro_volume(read_vdb(path), ambient)``). Grids are in scene units; density and emission are
+        per metre (``unit_scale``). One volume per scene: merge grids onto one lattice for more."""
+        from .volume import Volume
+        if not isinstance(vol, Volume):
+            raise TypeError("add_volume takes a volume.Volume")
+        if self.volumes:
+            raise ValueError("one volume per scene for now: put the grids on one lattice")
+        self.volumes.append(vol)
+
     def add_gaussians(self, g: Gaussians) -> None:
         self.gaussians = g if self.gaussians is None else Gaussians.concat([self.gaussians, g])
 
@@ -518,6 +530,18 @@ class Scene:
                 arrays.update(to_arrays(f.bricks, f"store{stores[id(f.bricks)]}/"))
             meta["fields"].append({"name": f.name, "store": stores[id(f.bricks)], "material": f.material,
                                    "matrix": np.asarray(f.matrix).tolist()})
+        meta["volumes"] = []
+        for i, v in enumerate(self.volumes):
+            grids = {}
+            for gname in ("density", "temperature_grid", "flame"):
+                g = getattr(v, gname)
+                if g is not None:
+                    arrays[f"vol{i}_{gname}_tiles"] = g.tiles
+                    arrays[f"vol{i}_{gname}_blocks"] = g.blocks
+                    grids[gname] = {"voxel_size": g.voxel_size, "translation": list(g.translation)}
+            meta["volumes"].append({"grids": grids, **{k: (list(x) if isinstance(x, tuple) else x)
+                                    for k, x in v.__dict__.items()
+                                    if k not in ("density", "temperature_grid", "flame")}})
         for i, m in enumerate(self.meshes):
             arrays[f"mesh{i}_v"] = m.vertices
             arrays[f"mesh{i}_t"] = m.triangles
@@ -572,6 +596,12 @@ class Scene:
                 pre = f"store{k}/"
                 loaded[k] = from_arrays({n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)})
             scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]))
+        for i, vm in enumerate(meta.get("volumes", [])):
+            from .volume import Grid, Volume
+            gr = {k: Grid(arrays[f"vol{i}_{k}_tiles"], arrays[f"vol{i}_{k}_blocks"], float(g["voxel_size"]),
+                          tuple(g["translation"])) for k, g in vm["grids"].items()}
+            kw = {k: (tuple(x) if isinstance(x, list) else x) for k, x in vm.items() if k != "grids"}
+            scene.add_volume(Volume(gr["density"], gr.get("temperature_grid"), gr.get("flame"), **kw))
         if meta["gaussians"]:
             ior, rough = meta.get("gaussian_sss", [1.4, 1.0])
             scene.gaussians = Gaussians(arrays["g_pos"], arrays["g_scale"], arrays["g_rot"], arrays["g_op"], arrays["g_alb"],
