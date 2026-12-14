@@ -12,7 +12,7 @@ from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QPolygon, QRegion
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QWidget
 
 from ..theme import MIN_TARGET, TOKENS
-from .glass import chamfer_path, colour, cut_path, l_points, paint_glass, paint_obsidian
+from .glass import chamfer_path, colour, cut_path, l_points, latch_square, paint_glass, paint_obsidian
 
 # Every state has its own colour AND shape, so colour never carries meaning alone.
 STATES = {
@@ -273,9 +273,9 @@ class StageButton(QToolButton):
         if on and not down:  # latched (owner, 2026-12-14): grey fill and an amber square at the leading edge
             m = _px("latch.mark.size")
             if self.text():
-                p.fillRect(QRectF(r.left() + 5, r.center().y() - m / 2, m, m), _c("latch.mark"))
+                latch_square(p, QRectF(r.left() + 5, r.center().y() - m / 2, m, m))
             else:  # icon only: the square sits in the top-left corner, clear of the icon
-                p.fillRect(QRectF(r.left() + 4, r.top() + 4, m - 2, m - 2), _c("latch.mark"))
+                latch_square(p, QRectF(r.left() + 4, r.top() + 4, m - 2, m - 2))
         p.setFont(self.font())
         pad = _px("space.3" if slab else "space.2")
         lead = pad if not (on and self.text()) else max(pad, 5 + _px("latch.mark.size") + _px("space.1") + 2)

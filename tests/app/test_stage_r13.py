@@ -210,8 +210,8 @@ def test_f6_cycles_areas_and_f10_opens_the_menus(stage, app):
     w = stage
     w.toggle_drawer("Find", True)
     app.processEvents()
-    assert w.cycle_area() == "Find"
-    assert w.stage.drawers["Find"].focused
+    assert w.cycle_area() == "Lens"  # Find is the Lens card's page
+    assert w.stage.drawers["Lens"].focused
     nxt = w.cycle_area()
     assert nxt in w.stage_open or nxt == "viewport"
     from orrunfx.app.keymap import KEYMAP
