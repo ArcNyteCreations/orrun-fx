@@ -18,6 +18,7 @@ The tile contents don't change the fixed-size codecs' bytes; quality per map is 
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import platform
 import sys
@@ -134,7 +135,8 @@ def measure(obj: str = "hard", resolution: int = 512, fine: bool = False, instan
     out["tiles_per_brick"] = st.levels[0].ntiles / n0
     out["memory_b_per_brick"] = _per_brick(mem, n0)
     out["memory_total_b_per_brick"] = sum(mem.values()) / n0
-    with tempfile.TemporaryDirectory(prefix="orrunfx-u1-") as tmp:
+    # Windows can't delete files that are still memory-mapped: drop the reader's maps before the folder goes
+    with tempfile.TemporaryDirectory(prefix="orrunfx-u1-", ignore_cleanup_errors=True) as tmp:
         dst = B.save(st, Path(folder or tmp) / f"{obj}-{resolution}")
         disk = B.folder_bytes(dst)
         files: dict[str, int] = {}
@@ -158,6 +160,8 @@ def measure(obj: str = "hard", resolution: int = 512, fine: bool = False, instan
         out["surface_error_cells"] = {"mean": float(np.abs(d).mean() / cell), "p99": float(np.percentile(np.abs(d), 99) / cell)}
         want = procedural(q, "colour")
         out["colour_psnr_db"] = float(10 * np.log10(255**2 / np.mean((c - want) ** 2)))
+        del st2
+        gc.collect()
     out["memory_total_b"] = int(sum(mem.values()))
     out["disk_total_b"] = int(disk)
     u0 = Path(__file__).resolve().parents[3] / "docs" / "unified" / "u0" / f"{obj}-{resolution}.json"
