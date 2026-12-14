@@ -101,6 +101,14 @@ and cache readouts first. Nothing of the frame or the shelf enters the middle th
 Tab runs the toolbar arm, the verb leg, the bottom arm, then the view modes. Stylesheet buttons latch and show
 focus the same way as Stage buttons (grey + amber square, amber ring inside white; `LatchMarks`).
 
+The view-mode leg shows only modes that work today: Solid (MatCap is one of its lighting options), Lit and Debug.
+Wire, X-ray, Heatmap, Color and Rendered are their own planned build phase (owner, 2026-12-14): Wire draws edges
+and points only; X-ray shows surfaces at about 35 % so inner parts show; Heatmap colours by one chosen quantity
+(speed, pressure, heat, stress, cook time) with a colour-blind-safe ramp and a scale in the bottom arm; Color gives
+each object (or solver) a flat, unlit colour; Rendered is the Orrun Render preview once it exists. Each joins the
+leg only when it works in the GL and the software viewport, with a golden image and a monkey-test action, and none
+uses signal cyan or latch amber.
+
 ## Design system
 
 The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`, checked by `tests/app/test_design_system.py`), so the UI cannot drift as it grows. `app/ui_lint.py` counts colours written into code, spacing off the grid, type sizes off the scale and menu items not in Title Case; `tests/app/test_ui_lint.py` lets those counts only go down from `tests/app/ui_lint_baseline.json` (run `python -m orrunfx.app.ui_lint` to see each finding). Shortcuts all live in `app/keymap.py`.
