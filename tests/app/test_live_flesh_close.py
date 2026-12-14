@@ -80,3 +80,31 @@ def test_the_pose_tool_shut_down_starts_no_flesh():
     rc._show_flesh()
     rc._flesh_ready()
     assert rc.flesh is None and rc.closed
+
+
+def test_a_window_deleted_without_close_stops_the_flesh(app, monkeypatch):
+    """Test teardown can delete a window without closeEvent: the flesh stops and no callback runs."""
+    from PySide6.QtWidgets import QWidget
+
+    proc, calls = _SlowProc(), []
+    import orrunfx.core.liveflesh as LF
+
+    monkeypatch.setattr(LF, "shared", lambda: proc)
+    monkeypatch.setattr(RC, "_flesh_device", lambda: "cpu")
+    win = QWidget()
+    win.selected = "bob"
+    rc = RC.RigControls(win)
+    rc.on, rc.name = True, "bob"
+    rc.flesh = f = RC.LiveFlesh(
+        "bob", {"package": "pkg", "position": [0, 0, 0]}, lambda: (calls.append(1), rc._flesh_ready())
+    )
+    f.request({"hip": [0, 0, 0]})
+    assert proc.started.wait(5)
+    import shiboken6
+
+    shiboken6.delete(win)  # no close(), no closeEvent
+    proc.go.set()
+    f._thread.join(5)
+    for _ in range(20):
+        app.processEvents()
+    assert rc.closed and rc.flesh is None and not f._thread.is_alive() and calls == []

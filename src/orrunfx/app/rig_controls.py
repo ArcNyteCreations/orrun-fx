@@ -158,6 +158,9 @@ class RigControls:
         self.flesh: LiveFlesh | None = None
         self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
         self.closed = False  # the window is closing: the live flesh is gone for good
+        gone = getattr(window, "destroyed", None)
+        if gone is not None:  # a window deleted without closeEvent (test teardown) stops the flesh too (#388)
+            gone.connect(lambda *_: self.shutdown())
 
     def shutdown(self) -> None:
         """The window is closing: stop the live flesh so nothing reaches a torn-down window."""
@@ -334,7 +337,7 @@ class RigControls:
 
     def _flesh_ready(self) -> None:
         """Called on the UI thread when the live flesh has a new mesh."""
-        if self.flesh is None or self.closed:
+        if self.flesh is None or self.closed or not _alive(self.w):
             return
         if not (self.on and self.flesh_on) or getattr(self.w, "selected", None) != self.name:
             return  # a pose that finished after the tool was turned off or the selection moved on
@@ -758,6 +761,16 @@ class LiveFlesh:
             self.done, self.done_at = n, time.perf_counter()
             if not self._emit():
                 return
+
+
+def _alive(w) -> bool:
+    """Is the window's Qt object still there (not deleted under its Python wrapper)?"""
+    try:
+        import shiboken6
+
+        return shiboken6.isValid(w)
+    except (ImportError, TypeError):
+        return True
 
 
 def _placed(points, position, act_at):
