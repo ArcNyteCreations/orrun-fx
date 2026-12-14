@@ -610,6 +610,15 @@ def _prolong(fine: Level, coarse: Level, X: np.ndarray) -> np.ndarray:
     return X[coarse.members[first]]
 
 
+def _warp_ok() -> bool:
+    """Warp importable (it is a dependency, but a broken install falls back to the numpy sweep: same result)."""
+    try:
+        from . import quadmesh_wp  # noqa: F401
+    except Exception:  # noqa: BLE001 - any import failure means numpy
+        return False
+    return True
+
+
 def solve(
     levels: list[Level],
     edge: float,
@@ -663,7 +672,7 @@ def solve(
             O = O - lv.N * _dot(lv.N, O - lv.V)[:, None]
             O = _round4(O, Qs[li], np.cross(lv.N, Qs[li]), lv.V, Ss[li])
             _pin_pos(lv, Qs[li], O, np.arange(len(lv.V)), Ss[li])
-        if kernel == "warp":
+        if kernel == "warp" and _warp_ok():
             from .quadmesh_wp import Sweeper
 
             O = Sweeper(lv, [c for c, *_ in graphs[li].sets]).run(Qs[li], O, Ss[li], iters)
