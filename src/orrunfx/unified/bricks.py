@@ -120,7 +120,7 @@ class TileChannel:
 
     @property
     def width(self) -> int:
-        return 3 if self.encoding == "normal" else BC.CODECS[self.codec][1]
+        return 3 if self.encoding.startswith("normal") else BC.CODECS[self.codec][1]
 
     def meta(self) -> dict:
         return {"codec": self.codec, "r": self.r, "encoding": self.encoding, "width": self.width,
@@ -218,7 +218,7 @@ class Level:
             t = len(dec) // (k * k)
             c = dec.shape[-1]
             dec = dec.reshape(t, k, k, 4, 4, c).transpose(0, 1, 3, 2, 4, 5).reshape(t, ch.r * ch.r, c)
-            if ch.encoding == "normal":
+            if ch.encoding.startswith("normal"):
                 dec = np.concatenate([dec, BC.normal_z(dec)[..., None]], -1)
             out = self._decoded[ch.name] = dec.astype(np.float32)
         return out

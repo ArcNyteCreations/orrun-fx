@@ -197,7 +197,7 @@ class Store:
         _d, who = self.distance(p, level, nearest=True)
         own = who < 0
         ch = self.channel(name)
-        width = 3 if ch is None or ch.encoding == "normal" else ch.width
+        width = 3 if ch is None or ch.encoding in FT.NORMALS else ch.width
         out = np.zeros((len(p), width))
         dv = np.zeros(width) if ch is None else np.asarray(ch.default, np.float64)[:width]
         if own.any():
@@ -301,7 +301,7 @@ def read_tiles(bs: F.BrickSet, name: str, p: np.ndarray, n: np.ndarray, level: i
     (v + 1) * 127.5, z rebuilt per texel): own tile, nearest of
     26 neighbours, second facing, coarser levels, default."""
     ch = bs.channels.get(name)
-    width = 3 if ch is not None and ch.encoding == "normal" else (ch.width if ch is not None else 3)
+    width = 3 if ch is not None and ch.encoding in FT.NORMALS else (ch.width if ch is not None else 3)
     out = np.zeros((len(p), width))
     if ch is None:
         return out
@@ -314,9 +314,9 @@ def read_tiles(bs: F.BrickSet, name: str, p: np.ndarray, n: np.ndarray, level: i
         if bs.levels[lv].facing is None or name not in bs.levels[lv].tiles:
             continue
         for f in (f0, f1):
-            v, got = FT.read_facing(bs, name, p[left], f[left], lv)
+            v, got = FT.read_facing(bs, name, p[left], f[left], lv, filt="clamped")  # U1 reads clamped bilinear
             v = v[got][:, :width]
-            out[left[got]] = (v + 1.0) * 127.5 if ch.encoding == "normal" else v
+            out[left[got]] = (v + 1.0) * 127.5 if ch.encoding in FT.NORMALS else v
             left = left[~got]
             if not len(left):
                 break

@@ -8,7 +8,19 @@ could not be read from project sessions; this plan is the field plan of record u
 ## Phases (one PR each, fresh thread per phase)
 FR0 CPU reference + U0 test data (this PR) -> FR1 field primitive in the Warp tracer -> FR2 BC7 tile materials ->
 FR3 U1 reader (waits on the U1 PR) -> FR4 brick-glued light caches, denoiser, motion vectors -> FR5 viewport straight
-from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. FR1, FR2 need nothing from U1.
+from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. Splats are import/export only (owner, Dec 14): FR5 has no
+splat fallback for weak GPUs. FR1, FR2 need nothing from U1.
+
+Owner bar for humans (Dec 14): a macro shot of a finger must look photoreal, close enough to see vellus hair. Plan
+doc section "Photoreal humans in extreme close-up" places the work:
+- FR4: the N3b skin exit-light cache on brick facings.
+- FR6: the six SkinParams (melanin, eumelanin, blood, oxygenation, epidermis_mm, scatter) as 16-bit surface channels
+  in bricks (not 8-bit BC tiles; dermal blood is about 0.002), a bake and a renderer read; SSS on fine skin levels
+  (fingerprint ridges ~0.45 mm apart need ~0.05 mm cells, local only). Lifts `Scene.add_field`'s subsurface refusal.
+  Local finer levels are a store format change in the unified-field track; U5 detail codes only if plain levels cost
+  too much.
+- FR8: strand hair primitive (curve BVH, Huang BSDF), vellus hair; the splat-hair path is dropped.
+- FR7: the R8 hero scene plus the finger macro gate (vs a matched-light photo and Mitsuba 3), after FR8.
 
 ## Brick contract (agreed with "Unified field: build U1 brick store", branch claude/project-thread-k341gs)
 - `orrunfx.stream/1` folder, meta kind `bricks`, raw little-endian files numpy can map; one store = one object.

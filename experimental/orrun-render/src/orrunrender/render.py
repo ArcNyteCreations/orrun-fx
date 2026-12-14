@@ -37,6 +37,7 @@ from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
 from .principled import PMat, closures_eval, closures_sample, closures_setup, safe_div4
+from .field_gpu import FILTER as FIELD_FILTER
 from .field_gpu import SEAM as FIELD_SEAM
 from .field_gpu import (FieldShade, FieldTree, FieldUpload, colour_texels, field_normals, texel_linear, field_shade, field_trace, shade_colour,
                         shade_occlusion, shade_roughmetal, valid_shading_normal)
@@ -2856,7 +2857,8 @@ class Renderer:
     def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
                  cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True,
                  young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None,
-                 field_normals: str = "smooth", field_seam: float = FIELD_SEAM, field_ao: bool = False):
+                 field_normals: str = "smooth", field_seam: float = FIELD_SEAM, field_ao: bool = False,
+                 field_filter: str = FIELD_FILTER):
         wp.init()
         if field_normals not in ("smooth", "cell"):
             raise ValueError("field_normals is 'smooth' (central difference, the default) or 'cell' (faceted)")
@@ -3008,8 +3010,9 @@ class Renderer:
         # FR1: unified-field instances (their BVHs and bricks); the splat tree carries them to every trace
         # FR2: tiles; field_seam 1 = hard facing pick (field_tiles.seam_weight), field_ao: occlusion tiles darken
         # indirect light (glTF's meaning; off by default: the path tracer finds the occlusion of the shape itself)
+        # FR3: field_filter, how tiles are read between texels (field_gpu.FILTERS)
         self.fields = FieldUpload(scene.fields, dev, smooth=field_normals == "smooth", seam=field_seam, ao=field_ao,
-                                  spectral=spectral)
+                                  spectral=spectral, filt=field_filter)
         self._build_tlas()
 
         cam = scene.camera

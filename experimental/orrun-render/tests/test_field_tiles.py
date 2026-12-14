@@ -73,9 +73,10 @@ def test_bake_gives_back_the_analytic_material(ball):
     assert ang.mean() < 1.6 and np.percentile(ang, 99) < 9.0  # measured 1.23 mean, 7.3 p99 (rings 2.9 texels apart)
 
 
-@pytest.mark.parametrize("seam", [1.0, 0.8])
-def test_warp_reads_equal_the_cpu_reference(device, ball, seam):
-    up = G.FieldUpload([FieldInstance("b", ball, np.eye(3, 4))], device, seam=seam)
+@pytest.mark.parametrize("seam,filt", [(1.0, "bilinear"), (0.8, "bilinear"), (1.0, "clamped"), (1.0, "bspline"),
+                                       (1.0, "catmull-rom")])
+def test_warp_reads_equal_the_cpu_reference(device, ball, seam, filt):
+    up = G.FieldUpload([FieldInstance("b", ball, np.eye(3, 4))], device, seam=seam, filt=filt)
     o, d = rays_at(ball)
     out = G.shade_rays(up, o, d, device=device)
     hit = np.isfinite(out["t"])
@@ -86,11 +87,18 @@ def test_warp_reads_equal_the_cpu_reference(device, ball, seam):
     away = FT.second_facing(nl)[1] < 0.97  # leave out hits within float noise of a facing tie
     for name, key, cols, tol in (("colour", "colour", slice(0, 3), 2e-3), ("roughmetal", "roughmetal", slice(0, 2), 2e-3),
                                  ("occlusion", "roughmetal", slice(2, 3), 2e-3)):
-        ref = FT.read(ball, name, x, nl, seam)
+        ref = FT.read(ball, name, x, nl, seam, filt=filt)
         assert np.abs(ref - out[key][hit][:, cols])[away].max() < tol, name
-    ref = FT.read(ball, "normal", x, nl, seam)
+    ref = FT.read(ball, "normal", x, nl, seam, filt=filt)
     ang = np.degrees(np.arccos(np.clip((ref * out["normal"][hit]).sum(1), -1, 1)))
-    assert ang[away].max() < 0.2
+    # the stand-in ball keeps fewer bricks than U1 does: where the normal's stencil lands in a missing (diagonal)
+    # brick the GPU extends its brick linearly and the CPU reads the coarser level (0.45 deg apart at most)
+    gap = np.zeros(len(x), bool)
+    for k in range(8):
+        s = np.array([2 * (k & 1) - 1, 2 * ((k >> 1) & 1) - 1, 2 * ((k >> 2) & 1) - 1]) * F.SMOOTH_H
+        gap |= ball.levels[0].find(np.floor((x - ball.origin) / ball.cell_at(0) / F.BRICK + s / F.BRICK)
+                                   .astype(np.int64)) < 0
+    assert ang[away & ~gap].max() < 0.2 and ang[away].max() < 0.6 and gap.mean() < 0.01
 
 
 def test_missing_tile_reads_the_nearest_neighbour(device):

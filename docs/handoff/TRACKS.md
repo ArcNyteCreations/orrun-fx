@@ -44,9 +44,11 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   with Blender pass names, Cryptomatte, light groups, Glossy/Transmission passes.
 - Benches: `renderer-bench` label on a PR runs on the 4090 (or a pod). Phase PRs auto-merge (squash) on green.
 - **Reads the unified field (U4, owner's go Dec 14):** both modes (real-time viewport, film-quality finals) trace
-  field bricks directly; splats stay as weak-GPU fallback and export. Phases FR0 harness (CPU reference, PR 348) ->
+  field bricks directly; splats are import/export only (owner, Dec 14). Phases FR0 harness (CPU reference, PR 348) ->
   FR1 GPU field hits (done; sharp edges: U1 now stores edge cells, FR3 reads them) -> FR2 BC7 tile materials (done) -> FR3 U1 reader + edge data -> FR4 brick-glued caches + motion
-  vectors -> FR5 viewport from bricks -> FR6 film mode (SSS by distance sign, volumes, EXR) -> FR7 = R8 hero gate.
+  vectors -> FR5 viewport from bricks -> FR6 film mode (per-surface skin channels, SSS by distance sign on fine skin levels, volumes, EXR) -> FR8 strand
+  hair primitive (vellus hair) -> FR7 = R8 hero gate + finger macro gate (photoreal close-up). FR4 also moves the N3b skin
+  exit-light cache onto brick facings.
   Plan doc https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `notes/renderer-field.md`.
 - Next: S2 (in flight), hybrid sphere colour, N9 4090 numbers. **After Thursday only:** Open4DGS importer
   (check MIT vs AGPL parts first) and a study of its compact per-splat motion format; adopt OpenUSD
