@@ -105,7 +105,9 @@ The view-mode leg shows only modes that work today: Solid (MatCap is one of its 
 Wire, X-ray, Heatmap, Color and Rendered are their own planned build phase (owner, 2026-12-14): Wire draws edges
 and points only; X-ray shows surfaces at about 35 % so inner parts show; Heatmap colours by one chosen quantity
 (speed, pressure, heat, stress, cook time) with a colour-blind-safe ramp and a scale in the bottom arm; Color gives
-each object (or solver) a flat, unlit colour; Rendered is the Orrun Render preview once it exists. Each joins the
+each object (or solver) a flat, unlit colour. Rendered is the renderer track's own work (Orrun Render's real-time
+viewport path tracing, docs/handoff/TRACKS.md): this phase only adds its button and the hook, shown once the owner
+promotes the renderer into the app. Each joins the
 leg only when it works in the GL and the software viewport, with a golden image and a monkey-test action, and none
 uses signal cyan or latch amber.
 
