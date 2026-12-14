@@ -349,7 +349,9 @@ float edgeDist(int slot, ivec3 c, vec3 rel, out float gap) {
 
 // the store's distance at p: the finest level with a brick there (trilinear in its 9^3 slot), level 0's sharp-edge
 // cells from their planes; past every brick the band's edge of the top level (outside)
-float sdf(vec3 p, out float gap) {
+// ``exact``: blend the 8 corners in float (the hardware filter's 8-bit weights terrace normals in close-ups); the
+// march keeps the hardware filter, the hit's bisection and its normal use the float blend
+float sdfAt(vec3 p, out float gap, bool exact) {
     gap = 1e30;
     for (int l = 0; l < nlev; ++l) {
         float c = cell0 * float(1 << l);
@@ -363,8 +365,21 @@ float sdf(vec3 p, out float gap) {
         if (slot < 0) continue;
         vec3 local = clamp(g - vec3(b) * 8.0, 0.0, 8.0);
         ivec3 s = ivec3(slot % slots.x, (slot / slots.x) % slots.y, slot / (slots.x * slots.y));
-        vec3 uvw = (vec3(s) * 9.0 + local + 0.5) / vec3(textureSize(atlas, 0));
-        float d = (texture(atlas, uvw).r * 2.0 - 1.0) * band * c;
+        float q;
+        if (exact) {
+            ivec3 i0 = min(ivec3(floor(local)), ivec3(7)) + s * 9;
+            vec3 f = local - vec3(i0 - s * 9);
+            vec4 z0 = vec4(texelFetch(atlas, i0, 0).r, texelFetch(atlas, i0 + ivec3(1, 0, 0), 0).r,
+                           texelFetch(atlas, i0 + ivec3(0, 1, 0), 0).r, texelFetch(atlas, i0 + ivec3(1, 1, 0), 0).r);
+            vec4 z1 = vec4(texelFetch(atlas, i0 + ivec3(0, 0, 1), 0).r, texelFetch(atlas, i0 + ivec3(1, 0, 1), 0).r,
+                           texelFetch(atlas, i0 + ivec3(0, 1, 1), 0).r, texelFetch(atlas, i0 + ivec3(1, 1, 1), 0).r);
+            vec4 z = mix(z0, z1, f.z);
+            vec2 y = mix(z.xz, z.yw, f.x);
+            q = mix(y.x, y.y, f.y);
+        } else {
+            q = texture(atlas, (vec3(s) * 9.0 + local + 0.5) / vec3(textureSize(atlas, 0))).r;
+        }
+        float d = (q * 2.0 - 1.0) * band * c;
         if (l == 0 && hasEdges != 0) {
             ivec3 ci = clamp(ivec3(floor(local)), ivec3(0), ivec3(7));
             float e = edgeDist(slot, ci, p - (origin + (vec3(b * 8 + ci) + 0.5) * c), gap);
@@ -374,11 +389,15 @@ float sdf(vec3 p, out float gap) {
     }
     return band * cell0 * float(1 << (nlev - 1));
 }
-float sdf(vec3 p) { float g; return sdf(p, g); }
+float sdf(vec3 p, out float gap) { return sdfAt(p, gap, false); }
+float sdf(vec3 p) { float g; return sdfAt(p, g, false); }
+float sdfExact(vec3 p) { float g; return sdfAt(p, g, true); }
 
 vec3 normalAt(vec3 x, float e) {
-    return normalize(vec3(1, -1, -1) * sdf(x + e * vec3(1, -1, -1)) + vec3(-1, -1, 1) * sdf(x + e * vec3(-1, -1, 1))
-                   + vec3(-1, 1, -1) * sdf(x + e * vec3(-1, 1, -1)) + vec3(1, 1, 1) * sdf(x + e * vec3(1, 1, 1)));
+    return normalize(vec3(1, -1, -1) * sdfExact(x + e * vec3(1, -1, -1))
+                   + vec3(-1, -1, 1) * sdfExact(x + e * vec3(-1, -1, 1))
+                   + vec3(-1, 1, -1) * sdfExact(x + e * vec3(-1, 1, -1))
+                   + vec3(1, 1, 1) * sdfExact(x + e * vec3(1, 1, 1)));
 }
 
 vec2 slab(vec3 o, vec3 d) {
@@ -403,7 +422,7 @@ float crossing(vec3 o, vec3 d, float t, float far, inout int steps, out float cl
         if ((f < 0.0) != (fp < 0.0)) {
             float a = t, b = tn;
             for (int k = 0; k < 14; ++k) {
-                float m = 0.5 * (a + b), fm = sdf(o + m * d);
+                float m = 0.5 * (a + b), fm = sdfExact(o + m * d);
                 if ((fm < 0.0) == (fp < 0.0)) a = m; else b = m;
             }
             return 0.5 * (a + b);
