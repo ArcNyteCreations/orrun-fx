@@ -110,9 +110,7 @@ def _filter_overlapping_hulls(b, hulls: list, min_volume: float = 1.0e-9) -> Non
         return
     lo = np.array([h[2].min(axis=0) for h in hulls])
     hi = np.array([h[2].max(axis=0) for h in hulls])
-    names = [h[0] for h in hulls]
-    cand = [(i, j) for i in range(len(hulls)) for j in range(i + 1, len(hulls))
-            if names[i] != names[j] and (lo[i] < hi[j]).all() and (lo[j] < hi[i]).all()]
+    cand = _box_pairs(lo, hi, [h[0] for h in hulls])
     if not cand:
         return
     import manifold3d as m3
@@ -124,6 +122,22 @@ def _filter_overlapping_hulls(b, hulls: list, min_volume: float = 1.0e-9) -> Non
                 solid[k] = m3.Manifold.hull_points(hulls[k][2].astype(float))
         if (solid[i] ^ solid[j]).volume() > min_volume:
             b.add_shape_collision_filter_pair(hulls[i][1], hulls[j][1])
+
+
+def _box_pairs(lo: np.ndarray, hi: np.ndarray, owner: list) -> list[tuple[int, int]]:
+    """Pairs (i, j), i < j, sorted, of boxes from different owners whose interiors overlap: sweep and prune on x
+    (each box meets only the boxes that start inside its x span), not every pair (B44: O(n^2) in pieces)."""
+    _, group = np.unique(np.asarray(owner, dtype=object).astype(str), return_inverse=True)
+    order = np.argsort(lo[:, 0], kind="stable")
+    starts = lo[order, 0]
+    out: list[tuple[int, int]] = []
+    for a, i in enumerate(order):
+        js = order[a + 1:np.searchsorted(starts, hi[i, 0], side="left")]
+        if not len(js):
+            continue
+        hit = js[(group[js] != group[i]) & (lo[js] < hi[i]).all(axis=1) & (lo[i] < hi[js]).all(axis=1)]
+        out += [(int(min(i, j)), int(max(i, j))) for j in hit]
+    return sorted(out)
 
 
 class NewtonRigidSolver:
