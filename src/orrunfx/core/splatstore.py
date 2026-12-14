@@ -252,7 +252,7 @@ def save(store: SplatStore, path) -> None:
     ``orrunrender.splatfile`` reads, without importing Orrun FX."""
     from ..scene.scene import atomic_savez
 
-    atomic_savez(path, format=np.array(FORMAT), **to_arrays(store))
+    atomic_savez(path, {"format": np.array(FORMAT), **to_arrays(store)})
 
 
 def load(path) -> SplatStore:

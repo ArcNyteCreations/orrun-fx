@@ -61,10 +61,11 @@ class HairSplats:
         p.parent.mkdir(parents=True, exist_ok=True)
         from ..scene.scene import atomic_savez
 
-        return atomic_savez(p, compressed=True, format=np.array(FORMAT), columns=np.array(HAIR_COLUMNS),
-                            positions=self.positions, rotations=self.rotations, scales=self.scales,
-                            opacities=self.opacities, albedos=self.albedos, hair=self.hair, fibre=self.fibre,
-                            segment=self.segment, ids=self.ids, kinds=np.array(self.kinds, dtype=str))
+        return atomic_savez(p, {"format": np.array(FORMAT), "columns": np.array(HAIR_COLUMNS),
+                                "positions": self.positions, "rotations": self.rotations, "scales": self.scales,
+                                "opacities": self.opacities, "albedos": self.albedos, "hair": self.hair,
+                                "fibre": self.fibre, "segment": self.segment, "ids": self.ids,
+                                "kinds": np.array(self.kinds, dtype=str)}, compressed=True)
 
     @classmethod
     def load_npz(cls, path: str | Path) -> HairSplats:

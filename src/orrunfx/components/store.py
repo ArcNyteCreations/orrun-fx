@@ -78,11 +78,11 @@ def write_settings(values: dict, home: Path | None = None) -> None:
     p = settings_path(home)
     p.parent.mkdir(parents=True, exist_ok=True)
     merged = {**read_settings(home), **values}
-    # atomic (a torn file lost every setting, the HF token too) and, through mkstemp, readable by the user only
+    # atomic (a torn file lost every setting, the HF token too) and readable by the user only
     # (review 2026-12-13, PRI-8/9)
     from ..scene.scene import atomic_write_text
 
-    atomic_write_text(p, json.dumps(merged, indent=2))
+    atomic_write_text(p, json.dumps(merged, indent=2), private=True)
 
 
 def comfyui_dir(home: Path | None = None) -> Path:

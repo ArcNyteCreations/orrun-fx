@@ -203,8 +203,8 @@ class HairCommands:
         try:
             from ..scene.scene import atomic_savez
 
-            atomic_savez(p, compressed=True, triangles=tri, times=np.array([t for t, _ in out]),
-                         points=np.stack([x for _, x in out]))
+            atomic_savez(p, {"triangles": tri, "times": np.array([t for t, _ in out]),
+                             "points": np.stack([x for _, x in out])}, compressed=True)
         except OSError as e:
             raise _err(f"could not write {p}: {e.strerror or e}") from None
         return {"path": str(p), "frames": len(out), "vertices": int(out[0][1].shape[0]), "triangles": len(tri),

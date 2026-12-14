@@ -126,7 +126,8 @@ drawing from Python first.
   huggingface.co, which this environment's network blocks, and those components belong to the paused Sound
   track. **B14 deferred:** pinning the Actions runner tarball would break pods whenever GitHub retires the
   pinned runner version; the pod job guard (B2) covers the abuse path.
-- Phase 4: B18 done (atomic settings, markers, splat/hair npz, playblast info; settings.json is user-only).
+- Phase 4: B18 done (atomic settings, markers, splat/hair npz and usda, playblast info; settings.json is
+  user-only, every other atomic write gets the usual file mode, so exports stay readable by other tools).
   **B17 kept by design:** every finished edit is durable in the autosave (tests/crash/crash_worker.py "edit"
   mode checks exactly that), and a 40-object scene writes in about 1 ms; making it lazy would trade that
   guarantee away, so revisit only with a measured big scene. **B15, B16, B19 left for their own threads:** B15 is

@@ -899,10 +899,11 @@ def retry_sharing(fn, *args, attempts: int = 40, wait: float = 0.025):
             time.sleep(wait)
 
 
-def atomic_savez(path, compressed: bool = False, **arrays) -> Path:
+def atomic_savez(path, arrays: dict, compressed: bool = False, private: bool = False) -> Path:
     """``np.savez`` (or ``savez_compressed``) that never leaves a half-written file: written next to ``path``,
     flushed to disk, then renamed over it (review 2026-12-13, PRI-8). Like numpy, adds ``.npz`` when missing.
-    A file object is written to directly."""
+    ``arrays`` maps names to arrays, as numpy's keywords (a dict, so no array name can collide with an option).
+    A file object is written to directly. ``private``: as in :func:`atomic_write_text`."""
     import numpy as np
 
     save = np.savez_compressed if compressed else np.savez
@@ -919,7 +920,7 @@ def atomic_savez(path, compressed: bool = False, **arrays) -> Path:
             save(f, **arrays)
             f.flush()
             os.fsync(f.fileno())
-        retry_sharing(os.replace, tmp, p)
+        _publish(tmp, p, private)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -929,8 +930,29 @@ def atomic_savez(path, compressed: bool = False, **arrays) -> Path:
     return p
 
 
-def atomic_write_text(path: Path, text: str) -> None:
-    """Write to a temporary file next to ``path``, flush it to disk, then rename it over ``path``."""
+def _umask() -> int:
+    if not hasattr(os, "umask"):
+        return 0o022
+    um = os.umask(0o022)
+    os.umask(um)
+    return um
+
+
+_UMASK = _umask()  # read once at import: os.umask can only be read by setting it, which races other threads
+
+
+def _publish(tmp: str, path: Path, private: bool) -> None:
+    """Give the finished temporary file the mode a plain ``open(path, "w")`` would (mkstemp makes it user-only),
+    unless ``private``, then rename it over ``path``."""
+    if not private:
+        os.chmod(tmp, 0o666 & ~_UMASK)
+    retry_sharing(os.replace, tmp, path)
+
+
+def atomic_write_text(path: Path, text: str, private: bool = False) -> None:
+    """Write to a temporary file next to ``path``, flush it to disk, then rename it over ``path``.
+    ``private`` keeps the file readable by its owner only (settings that hold tokens); otherwise it gets the
+    usual mode for a new file, so exports and saved scenes stay readable by other tools and users."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
@@ -938,7 +960,7 @@ def atomic_write_text(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        retry_sharing(os.replace, tmp, path)
+        _publish(tmp, path, private)
     except BaseException:
         try:
             os.unlink(tmp)
