@@ -186,12 +186,19 @@ TOKENS = {
     "slab.edge": "rgba(235, 245, 255, 0.22)", "slab.top": "rgba(255, 255, 255, 0.12)", "slab.bottom": "rgba(0, 0, 0, 0.30)",
     "slab.hover": "rgba(255, 255, 255, 0.10)", "slab.hover.edge": "rgba(235, 245, 255, 0.55)",
     "slab.down": "rgba(0, 0, 0, 0.45)", "slab.down.top": "#000000", "slab.down.bottom": "rgba(255, 255, 255, 0.15)",
-    # in-view buttons are obsidian: a dark glossy face set into the glass, lit along the top, edged all round
-    "obsidian.top": "rgba(46, 58, 70, 0.96)", "obsidian.bottom": "rgba(5, 9, 13, 0.96)",
-    "obsidian.edge": "rgba(205, 225, 240, 0.30)", "obsidian.lit": "rgba(255, 255, 255, 0.30)",
-    "obsidian.gloss": "rgba(255, 255, 255, 0.07)", "obsidian.hover.edge": "rgba(235, 245, 255, 0.60)",
+    # in-view buttons are obsidian: black volcanic glass, polished. A deep body, a curved reflection of the light
+    # above it, cool bounce light along the bottom, a dark outer keyline and a fine lit edge that fades from the
+    # top-left cut (owner, 2026-12-14: "a little bigger than their font", one corner cut)
+    "obsidian.top": "#151b22", "obsidian.bottom": "#030508",
+    "obsidian.reflect": "rgba(225, 238, 255, 0.20)",  # the curved highlight in the upper part of the face
+    "obsidian.bounce": "rgba(120, 150, 205, 0.16)",  # cool light thrown back up along the bottom
+    "obsidian.keyline": "rgba(0, 0, 0, 0.85)", "obsidian.lit": "rgba(255, 255, 255, 0.75)",
+    "obsidian.edge": "rgba(205, 225, 245, 0.16)", "obsidian.hover.edge": "rgba(235, 245, 255, 0.55)",
+    "obsidian.pad": 5,  # px of face above and below the words (the click target stays MIN_TARGET)
     # the glass catches light: a soft sheen from the top-left that fades out before the middle
-    "glass.sheen": "rgba(210, 235, 255, 0.14)",
+    "glass.sheen": "rgba(210, 235, 255, 0.12)",
+    "rim.glint": "rgba(255, 255, 255, 0.95)",  # where the light runs along the polished top and left edges
+    "rim.bevel": "rgba(200, 230, 255, 0.20)",  # the rounded edge of the glass, bright at its lip
     "flat.rule": "rgba(235, 245, 255, 0.14)", "flat.hover": "rgba(255, 255, 255, 0.08)",
     "flat.hover.edge": "rgba(235, 245, 255, 0.40)", "flat.down": "rgba(0, 0, 0, 0.45)",
     # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
