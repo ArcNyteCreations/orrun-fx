@@ -460,6 +460,10 @@ void main() {
         vec3 xc = o + tclose * d;
         vec3 Nc = normalAt(xc, max(0.5 * cell0, 0.5 * pixel * tclose));
         if (abs(dot(Nc, d)) > 0.45) discard;
+        // a real silhouette has solid just past the closest pass; a distance that only dips towards zero (a cut
+        // whose cutter barely clears the face leaves such a valley across the opening) has none: no skin over it
+        float tolc = pixel * max(ortho != 0 ? 1.0 : tclose, 1e-3);
+        if (sdf(xc - Nc * (abs(sdf(xc)) + max(tolc, 0.25 * cell0))) >= 0.0) discard;
         cover = clamp(1.5 - closest, 0.0, 1.0);
         if (cover <= 0.0) discard;
         t = tclose;
