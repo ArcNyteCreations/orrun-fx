@@ -336,4 +336,13 @@ def test_pattern_bar_never_cuts_its_fields():
     bar.resize(bar.needed() - 20, 60)
     bar.reflow()
     assert bar.two_rows and bar.rows[1].count() == len(bar.actions) + 1  # the buttons and a stretch
+    assert bar.split == 0
+    bar.resize(300, 90)  # narrower than the fields at their smallest: the last ones wrap, none is cut
+    bar.reflow()
+    assert bar.split > 0 and bar.field_rows[1].count() == bar.split + 1
+    first = bar.fields[: len(bar.fields) - bar.split]
+    assert sum(f.minimumSizeHint().width() for f in first) + 4 * (len(first) - 1) + 16 <= 300 or len(first) == 1
+    bar.resize(bar.needed() + 20, 60)
+    bar.reflow()
+    assert bar.split == 0 and not bar.two_rows
     w.close()

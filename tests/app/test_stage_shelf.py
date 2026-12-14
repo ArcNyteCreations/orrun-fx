@@ -51,6 +51,8 @@ def test_cloth_tools_sit_at_the_pattern_panels_foot(app, size):
     for key, b in sh.buttons.items():
         if b.tool.tab == "Cloth":
             assert box.contains(b.geometry().translated(sh.pages["Cloth"].pos())), key  # every tool whole
+    combo = w.pattern_garment  # empty: "No garment yet" whole, not cut to "No garme" at 1366
+    assert combo.width() >= combo.fontMetrics().horizontalAdvance(combo.placeholderText()) + 16
     if size == (1366, 768):
         mid = centre_third(w.viewport.width(), w.viewport.height())
         assert not sh.geometry().intersects(mid) and not pattern.intersects(mid)

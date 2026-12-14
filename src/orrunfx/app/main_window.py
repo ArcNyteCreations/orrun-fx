@@ -99,7 +99,7 @@ from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
 from .timeline import TimelineWidget
 from .viewport import Viewport
-from .widgets import Area, AreaHeader, EditorFocus, PropPanel, ReflowBar, icon_button, join
+from .widgets import Area, AreaHeader, EditorFocus, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
@@ -1124,7 +1124,7 @@ class MainWindow(QMainWindow):
         # a slim bar over the window: which garment, the selected panel's fabric, mirror, frame (the buttons
         # drop to a second row when the window is too narrow for the fields: ReflowBar)
         actions: list = []
-        self.pattern_garment = QComboBox()
+        self.pattern_garment = PlaceholderCombo()
         self.pattern_garment.setToolTip("The garment shown in the pattern window")
         self.pattern_garment.setPlaceholderText("No garment yet")  # judges 12-13: a blank, unlabelled first field
         self.pattern_garment.setEnabled(False)
@@ -1137,7 +1137,6 @@ class MainWindow(QMainWindow):
         for combo in (self.pattern_garment, self.pattern_fabric):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(6)
-        self.pattern_garment.setMinimumContentsLength(12)  # "No garment yet" whole (cut to "No gan" at 1366)
         self.pattern_layer = QSpinBox()
         self.pattern_layer.setRange(-1, 20)
         self.pattern_layer.setSpecialValueText("Layer auto")  # "Layer: garment's" was cut to "garment's"
