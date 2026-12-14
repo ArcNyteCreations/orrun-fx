@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PySide6.QtCore import (
     QEvent,
+    QObject,
     QPoint,
     QSettings,
     QSize,
@@ -411,6 +412,23 @@ def work_word(command: str, args: dict) -> str:
 
 
 _RUNNING_ON: list = []  # worker threads still finishing a command after their window closed
+
+
+class _AfterStop(QObject):
+    """Lives on the main thread, so a closed window's ``finished`` reaches it queued, after the thread's run has
+    returned, never inside the thread that is stopping."""
+
+    def __init__(self, held, wind_down):
+        super().__init__(QApplication.instance())
+        self.held, self.wind_down = held, wind_down
+
+    @Slot()
+    def stopped(self):
+        self.held[0].wait()
+        self.wind_down()
+        if self.held in _RUNNING_ON:
+            _RUNNING_ON.remove(self.held)
+        self.deleteLater()
 
 
 class MainWindow(QMainWindow):
@@ -2817,6 +2835,7 @@ class MainWindow(QMainWindow):
 
     def _clear_cache(self) -> None:
         self.frames.clear()
+        self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
         self._baked_frames = 0
         self._baked_gas = 0
         self.slider.cached_to = 0
@@ -4005,6 +4024,8 @@ class MainWindow(QMainWindow):
                         6000)
             self._show(snap)
             self.frame_label.setText(f"F {here:03d}")
+            self.time_label.setText(f"{here / (self.engine.scene.settings.fps or 24.0):.2f} s")
+            self._time_changed(here)
             return
         self.slider.blockSignals(True)
         self.slider.setValue(snap.frame)
@@ -6448,18 +6469,27 @@ class MainWindow(QMainWindow):
         self.stop_agent_link()
         self.stop()
         self.thread.quit()
-        if not self.thread.wait(5000):
+        worker, engine, autosave = self.worker, self.engine, self.autosave_path
+        self.autosave_path = None
+
+        def wind_down():
+            worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
+            if autosave is not None:
+                engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+
+        if self.thread.wait(5000):
+            wind_down()
+        else:
             # A long build or step is still running and cannot be interrupted. Deleting a running QThread aborts
-            # the whole process (seen closing a window mid character build). Let it finish on its own: unparent
-            # it and keep it alive until it does.
-            self.thread.setParent(None)
-            held = (self.thread, self.worker)
+            # the whole process (seen closing a window mid character build), and closing its sim process or its
+            # autosave under it breaks the command it runs. Let it finish on its own: unparent the thread, keep
+            # it alive, and wind down once it has stopped (_AfterStop, on the main thread).
+            thread = self.thread
+            thread.setParent(None)
+            held = (thread, worker)
             _RUNNING_ON.append(held)
-            self.thread.finished.connect(lambda h=held: _RUNNING_ON.remove(h) if h in _RUNNING_ON else None)
-        self.worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
-        if self.autosave_path is not None:
-            self.engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
-            self.autosave_path = None
+
+            thread.finished.connect(_AfterStop(held, wind_down).stopped)
         super().closeEvent(e)
 
     # -- autosave and crash recovery (recovery.py) ---------------------------------------------------

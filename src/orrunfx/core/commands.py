@@ -867,6 +867,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             self._invalidate()
             return self.get_object(name)
         keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",)}.get(kind, ("lo", "hi"))
+        if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
+            raise CommandError(f"{kind} objects cannot be moved this way yet")
         moved = {k: tuple(a + b for a, b in zip(getattr(obj, k), offset, strict=True)) for k in keys}
         node = self._source_node(name)
         params = self.scene.graph["nodes"][node]["params"]  # move the node's own start, before any modifiers
@@ -2231,7 +2233,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             raise CommandError("scene is empty")
         p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
                                       Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc")
-        # (an unsaved scene's bake is this engine's own: two open windows sharing one file collided, WinError 32)
+        # With autosave on (the app) the bake sits beside this session's recovery file, so it resumes after a crash.
+        # Only with autosave off (tests, ORRUNFX_AUTOSAVE=0) is it a temp file, and that one is this engine's own:
+        # two windows or test workers sharing one bake.orc collided (WinError 32, ui-stress, issue 259).
         p.parent.mkdir(parents=True, exist_ok=True)
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now

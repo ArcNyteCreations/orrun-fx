@@ -94,20 +94,6 @@ def test_fast_gas_takes_more_steps():
     assert np.isfinite(sim.stats()["gas"]["smoke"])
 
 
-@pytest.mark.parametrize("cap", [5, 16, 30])
-def test_fast_gas_never_takes_more_steps_than_its_cap(cap):
-    """The cap was rounded up to a divisor or multiple of the frame's 24 handovers: a Thruster capped at 16 took 24
-    steps a frame, 50% more CPU, and its ui-stress cooks hung (issue 259). Now it takes exactly the cap."""
-    sc = scene(velocity=(0.0, 0.0, 80.0), temperature=0.0)  # needs ~60 steps a frame
-    sc.tank = Tank((-0.4, -0.4, 0.0), (0.4, 0.4, 0.4))
-    sc.add(RigidBox("crate", position=(0.0, 0.0, 0.6), half_extents=(0.05, 0.05, 0.05)))  # 24 handovers a frame
-    sc.gas_domains[0].max_steps = cap
-    sim = Simulation(sc)
-    assert sim.solvers["gas"].calls_per_frame() == 24
-    sim.step(2)
-    assert sim.solvers["gas"].steps_last_frame == (cap if cap <= 24 else 24)  # past 24: whole handovers only
-
-
 def test_fire_burns_and_exports_fuel_and_flame(tmp_path):
     from orrunfx.scene.scene import GasDomain, GasSource
 

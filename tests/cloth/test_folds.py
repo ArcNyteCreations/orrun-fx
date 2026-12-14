@@ -80,6 +80,9 @@ def test_a_panel_folds_up_along_its_fold_line():
         sim.step(36)
         x = sim.solvers["cloth"].positions("g")
         far = x[np.argsort(x[:, 0])[:5]]  # the free left edge
-        assert far[:, 2].mean() > 1.06  # it stays folded up, near a right angle
+        # Flat is 1.0, a right angle 1.1. Measured on the 4090 (ZOZO CUDA, 3 runs, issue 221): from frame 12 the
+        # free edge swings between 1.030 and 1.065 and never settles; CPU reads 1.071. A fold that let go would
+        # fall back to 1.0, so the limit sits under the lowest measured swing, not at one lucky reading.
+        assert far[:, 2].mean() > 1.02  # it stays folded up
     finally:
         sim.close()

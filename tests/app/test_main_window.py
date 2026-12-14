@@ -12,6 +12,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.core.commands import CommandError  # noqa: E402
 from orrunfx.app.theme import TOKENS, stylesheet  # noqa: E402
 from orrunfx.app.viewport import OrbitCamera, quat_to_matrix  # noqa: E402
 
@@ -372,4 +373,26 @@ def test_objects_with_unset_or_nested_values_open_in_the_lens(app):
         w.select(name)
         assert [lab for lab in w.params.findChildren(QLabel) if lab.text() == text], f"{name}: shows {text}"
     w.select("fur")
+    for name in ("mould", "fur"):  # moving one is a plain refusal, never an internal error
+        with pytest.raises(CommandError, match="cannot be moved"):
+            w.engine.translate_object(name, [0.0, 0.0, 1.0])
     w.close()
+
+
+def test_closing_a_window_mid_command_waits_for_it_before_winding_down(app):
+    """A command longer than closeEvent's 5 s wait (a character build) kept running while the window deleted its
+    thread, which aborted the whole process. The thread is now kept alive until the command ends, and only then are
+    its sim process and autosave wound down, on the main thread."""
+    from orrunfx.app import main_window as M
+
+    w = MainWindow()
+    w.show()
+    calls = []
+    w.worker.shutdown = lambda: calls.append(w.thread.isRunning())
+    w.engine.slow_for_test = lambda: time.sleep(6.5) or {}
+    w.send("slow_for_test")
+    wait(app, lambda: w.busy, timeout=10)
+    w.close()
+    assert len(M._RUNNING_ON) == 1 and calls == []  # still running: held, nothing closed under it
+    wait(app, lambda: not M._RUNNING_ON and calls, timeout=30)
+    assert calls == [False]  # wound down once, after the thread stopped
