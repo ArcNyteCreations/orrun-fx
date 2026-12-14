@@ -60,11 +60,15 @@ def test_text_on_the_bed_reads_over_a_white_shot(stage_tokens):
 
 
 def test_no_grain_on_the_glass(stage_tokens):
-    """Bible "No decoration": no noise on the bed. The frosted body is a top-to-bottom gradient, so every row
-    of the bed is one flat colour (the old frost had a noise tile)."""
+    """Bible "No decoration": no noise on the bed. The frosted body is a top-to-bottom gradient and the sheen a
+    soft diagonal one, so along a row the colour only ever drifts smoothly, in one direction (the old frost had
+    a noise tile, which jumps up and down from pixel to pixel)."""
     img = _glass(shot=QColor("#203040"))
     for y in range(30, 110, 7):
-        assert len({img.pixel(x, y) for x in range(40, 200)}) == 1, y
+        row = [QColor(img.pixel(x, y)).lightness() for x in range(40, 200)]
+        steps = [b - a for a, b in zip(row, row[1:])]
+        assert all(abs(d) <= 1 for d in steps), y
+        assert not (any(d > 0 for d in steps) and any(d < 0 for d in steps)), y  # no up-and-down: no grain
 
 
 def test_rim_is_glass_not_steel_and_lit_from_the_top_left(stage_tokens):

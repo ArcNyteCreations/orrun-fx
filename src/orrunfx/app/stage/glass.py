@@ -394,6 +394,15 @@ def paint_glass(
     if bed:
         inner = inset_path(r, c, band + 1) if shape is None else polygon_path(inset_polygon(shape, band + 1))
         p.fillPath(inner, colour(TOKENS["glass.textbed"]))
+    # the sheen: light caught on the glass from the top left, gone before the middle (no glow, no animation)
+    reach = max(40.0, min(r.width(), r.height()) * 1.2)
+    sheen = QLinearGradient(r.topLeft(), r.topLeft() + QPointF(reach, reach))
+    lit = colour(TOKENS["glass.sheen"])
+    clear = QColor(lit)
+    clear.setAlphaF(0.0)
+    sheen.setColorAt(0.0, lit)
+    sheen.setColorAt(0.55, clear)
+    p.fillPath(path, QBrush(sheen))
     glass_rim(p, r, c, focused, shape, band)
     p.restore()
     return path

@@ -8,7 +8,7 @@ field, Lens section and table arrive with the Lens (S2).
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QPolygon, QRegion
+from PySide6.QtGui import QBrush, QFont, QFontMetrics, QLinearGradient, QPainter, QPen, QPolygon, QRegion
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QWidget
 
 from ..theme import MIN_TARGET, TOKENS
@@ -239,15 +239,22 @@ class StageButton(QToolButton):
             p.drawLine(QPointF(r.left() + 1, r.bottom() - 1), QPointF(r.right() - cut, r.bottom() - 1))
             p.setPen(QPen(_c(edge), 1))
             p.drawPath(path)
-        else:
-            fill = "flat.down" if down else "latch.fill" if on else "flat.hover" if hover else None
-            if fill:
-                p.fillPath(path, _c(fill))
-            if hover and not (down or on):
-                p.setPen(QPen(_c("flat.hover.edge"), 1))
-                p.drawPath(path)
-            elif not down:  # a quiet rule along the bottom says "this is a control"
-                p.fillRect(QRectF(r.left(), r.bottom() - 1, r.width(), 1), _c("flat.rule"))
+        else:  # obsidian: a dark glossy face set into the glass, so it reads as a control apart from its bar
+            if on and not down:
+                p.fillPath(path, _c("latch.fill"))
+            else:
+                face = QLinearGradient(r.topLeft(), r.bottomLeft())
+                face.setColorAt(0.0, _c("obsidian.bottom" if down else "obsidian.top"))
+                face.setColorAt(1.0, _c("obsidian.bottom"))
+                p.fillPath(path, QBrush(face))
+                if not down:  # the gloss: the upper half catches a little more light
+                    p.fillRect(QRectF(r.left() + 1, r.top() + 1, r.width() - 2, r.height() / 2 - 1), _c("obsidian.gloss"))
+                if hover:
+                    p.fillPath(path, _c("flat.hover"))
+            p.setPen(QPen(_c("obsidian.hover.edge" if hover and not down else "obsidian.edge"), 1))
+            p.drawPath(path)
+            p.setPen(QPen(_c("slab.down.top" if down else "obsidian.lit"), 1))  # the lit top edge, dark when pressed
+            p.drawLine(QPointF(r.left() + 1, r.top() + 1), QPointF(r.right() - 1, r.top() + 1))
         if self.hasFocus():  # focus: amber inside white, everywhere
             p.setPen(QPen(_c("focus.outline"), 2))
             p.drawPath(chamfer_path(r.adjusted(1, 1, -1, -1), max(0, cut - 1)))
