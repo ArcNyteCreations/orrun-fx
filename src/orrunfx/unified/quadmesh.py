@@ -1238,6 +1238,70 @@ def _folded(P: np.ndarray, Fa: np.ndarray, nrm: np.ndarray) -> np.ndarray:
     return out
 
 
+def _thin_features(d: Dense, width: float) -> bool:
+    """Whether two creases run side by side (parallel tangents) less than ``width`` apart somewhere: a groove's
+    or a rib's two walls. Neighbours along the same crease are not counted (their offset is along it)."""
+    from scipy.spatial import cKDTree
+
+    sel = np.nonzero(d.on_crease & ~d.corner)[0]
+    if len(sel) < 2:
+        return False
+    P, T = d.V[sel], d.T[sel]
+    pairs = cKDTree(P).query_pairs(width, output_type="ndarray")
+    if not len(pairs):
+        return False
+    a, b = pairs[:, 0], pairs[:, 1]
+    par = np.abs(_dot(T[a], T[b])) > 0.9
+    off = P[b] - P[a]
+    perp = np.linalg.norm(off - T[a] * _dot(off, T[a])[:, None], axis=1)
+    hits = par & (perp > 2.5 * d.cell) & (perp < width)
+    # more than a stray pair: a real stretch of side-by-side crease
+    return int(np.unique(a[hits]).size) > 0.02 * len(sel)
+
+
+def _settle(P, polys, on, cor, cr, fn, edge, fit_first: bool = True):
+    """Relax onto the surface, then collapse whatever is still folded or needle-thin and settle locally."""
+    if fit_first:
+        P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=6)
+    for _ in range(3):
+        grad = _unit(np.asarray(fn.gradient(P), np.float64))
+        if not _flipped(P, _as_array(polys), grad).any() and not _needles(P, polys):
+            break
+        P, polys = collapse_bad(P, polys, grad, on | cor, rounds=1, hard=cor)
+        polys = cleanup(P, polys)
+        P, on, cor, polys = _compact(P, polys, on, cor)
+        P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=2)
+    return P, on, cor, polys
+
+
+def _subdivide(P, polys, on, cor, cr):
+    """Each n-sided face split into n quads around its centre, through its edges' midpoints. A midpoint of an
+    edge along a crease goes onto the crease (and stays a crease vertex)."""
+    E = _neighbours(polys, len(P))
+    key = {(int(a), int(b)): k for k, (a, b) in enumerate(E)}
+    mid = 0.5 * (P[E[:, 0]] + P[E[:, 1]])
+    m_on = on[E[:, 0]] & on[E[:, 1]]
+    if m_on.any():
+        c, dist, _ = cr.snap(mid[m_on])
+        ok = dist < 0.25 * np.linalg.norm(P[E[m_on, 0]] - P[E[m_on, 1]], axis=1)
+        idx = np.nonzero(m_on)[0]
+        mid[idx[ok]] = c[ok]
+        m_on[idx[~ok]] = False
+    n0, ne = len(P), len(E)
+    ctr = np.stack([P[np.asarray(f)].mean(0) for f in polys])
+    out = []
+    for fi, f in enumerate(polys):
+        k = len(f)
+        ms = [n0 + key[_ekey(f[a], f[(a + 1) % k])] for a in range(k)]
+        c = n0 + ne + fi
+        for a in range(k):
+            out.append([f[a], ms[a], c, ms[a - 1]])
+    P2 = np.concatenate([P, mid, ctr])
+    on2 = np.concatenate([on, m_on, np.zeros(len(polys), bool)])
+    cor2 = np.concatenate([cor, np.zeros(ne + len(polys), bool)])
+    return P2, on2, cor2, out
+
+
 # -- result ---------------------------------------------------------------------------------------------------------
 @dataclass
 class QuadMesh:
@@ -1279,9 +1343,13 @@ def _as_array(faces: list) -> np.ndarray:
 
 def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: float | None = None,
            crease_angle: float = CREASE_ANGLE, iters: int = 30, seed: int = 0, uv: bool = True,
-           conformal: float = 1.0, kernel: str = "warp", log=None) -> QuadMesh:
+           conformal: float = 1.0, kernel: str = "warp", subdivide: bool | str = "auto", log=None) -> QuadMesh:
     """Clean quads for ``store`` (with ``model``, the exact field it was made from, when there is one): about
-    ``faces`` quads, or quads of edge length ``edge``."""
+    ``faces`` quads, or quads of edge length ``edge``. With ``subdivide`` the layout is made at twice the edge
+    and split once (each face into quads around a centre point), which leaves all quads and three in four
+    vertices regular by construction; without it, at the edge itself, which follows features down to one edge
+    wide. ``"auto"`` (the default) subdivides unless two creases run side by side closer than two edges (panel
+    grooves, thin ribs), which a layout at twice the edge cannot hold."""
     t0 = time.perf_counter()
     times = {}
     d = dense(store, model, crease_angle)
@@ -1289,6 +1357,11 @@ def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: f
     if edge is None:
         edge = float(np.sqrt(area / max(int(faces or 5000), 1)))
     times["dense"] = time.perf_counter() - t0
+    final = edge
+    if subdivide == "auto":
+        subdivide = not _thin_features(d, 2 * edge)
+    if subdivide:
+        edge = 2 * edge
     t = time.perf_counter()
     levels = hierarchy(d, edge)
     Q, O, S = solve(levels, edge, model, iters, seed, conformal=conformal, kernel=kernel)
@@ -1313,15 +1386,12 @@ def remesh(store: B.BrickStore, model=None, *, faces: int | None = None, edge: f
     sharp_set = {_ekey(*e) for e in _neighbours(polys, len(P)) if on[e[0]] and on[e[1]]}
     polys = pair_triangles(P, polys, sharp_set)
     P, on, cor, polys = _compact(P, polys, on, cor)
-    P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=6)
-    for _ in range(3):  # anything still folded: collapse it and settle locally
-        grad = _unit(np.asarray(fn.gradient(P), np.float64))
-        if not _flipped(P, _as_array(polys), grad).any() and not _needles(P, polys):
-            break
-        P, polys = collapse_bad(P, polys, grad, on | cor, rounds=1, hard=cor)
-        polys = cleanup(P, polys)
-        P, on, cor, polys = _compact(P, polys, on, cor)
-        P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=2)
+    P, on, cor, polys = _settle(P, polys, on, cor, cr, fn, edge)
+    if subdivide:
+        P, on, cor, polys = _subdivide(P, polys, on, cor, cr)
+        edge = final
+        P, on, cor = fit(P, polys, on, cor, cr, fn, edge, iters=4)
+        P, on, cor, polys = _settle(P, polys, on, cor, cr, fn, edge, fit_first=False)
     F = _as_array(polys)
     Nn = _unit(np.asarray(fn.gradient(P), np.float64))
     E = _neighbours(polys, len(P))
