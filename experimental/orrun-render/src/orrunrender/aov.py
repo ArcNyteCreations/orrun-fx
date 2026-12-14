@@ -43,7 +43,7 @@ import warp as wp
 from . import spectral as sp
 from .hair import hair_albedo, hair_frame
 from .principled import PMat, c4, closures_setup
-from .field_gpu import FieldShade, field_normals, field_shade, shade_colour, shade_roughmetal, valid_shading_normal
+from .field_gpu import FieldShade, field_normals, field_shade, shade_colour, shade_roughmetal
 from .render import RAY_EPS, Renderer, SplatTree, gaussian_normal, onb_cosine, trace
 from .scene import Camera, Scene
 

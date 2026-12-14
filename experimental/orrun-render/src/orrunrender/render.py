@@ -40,7 +40,7 @@ from .principled import PMat, closures_eval, closures_sample, closures_setup, sa
 from .field_gpu import FILTER as FIELD_FILTER
 from .field_gpu import SEAM as FIELD_SEAM
 from .field_gpu import (FieldShade, FieldTree, FieldUpload, colour_texels, field_normals, texel_linear, field_shade, field_trace, shade_colour,
-                        shade_occlusion, shade_roughmetal, valid_shading_normal)
+                        shade_occlusion, shade_roughmetal)
 from .principled import c4 as rgb4
 from .hair import capsule_hit, capsule_inside, capsule_normal, hair_eval, hair_frame, hair_sample
 from .scene import CUTOFF_SIGMA, Scene

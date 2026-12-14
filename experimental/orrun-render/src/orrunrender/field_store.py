@@ -326,6 +326,13 @@ def read_tiles(bs: F.BrickSet, name: str, p: np.ndarray, n: np.ndarray, level: i
 
 def _flatten(st: Store, live: list[Layer]) -> F.BrickSet:
     bs = st.bricks
+    for ly in live:
+        if not _same_grid(bs, ly.store.bricks):
+            # the flat set only has bricks on the base grid; a layer on another grid could add surface where the
+            # base has none, which would vanish from the render while ``Store.distance`` still shows it
+            raise ValueError(f"layer {ly.name!r} is on another brick grid than its store; flattening it is not "
+                             "supported (resample the layer onto the store's grid)")
+    top_box = bs.top_box
     levels = []
     for lv in range(len(bs.levels)):
         old = bs.levels[lv]
@@ -337,19 +344,32 @@ def _flatten(st: Store, live: list[Layer]) -> F.BrickSet:
         coord = np.unique(np.concatenate(cand), axis=0)
         cl = bs.cell_at(lv)
         corner = np.array([(x, y, z) for z in range(F.BRICK) for y in range(F.BRICK) for x in range(F.BRICK)], np.int64)
-        sdf = np.empty((len(coord), F.BRICK ** 3), np.uint8)
-        keep = np.ones(len(coord), bool)
-        per = 2048
-        for s in range(0, len(coord), per):
-            pts = bs.origin + ((coord[s:s + per, None, :] * F.BRICK + corner[None]) * cl).reshape(-1, 3)
-            d = st.own_distance(pts, lv).reshape(-1, F.BRICK ** 3)
-            sdf[s:s + per] = bs.quant(d, lv)
-            if lv < bs.top or bs.top_box is None:
-                keep[s:s + per] = np.abs(d).min(1) <= KEEP * cl
-        if lv == bs.top and bs.top_box is not None:  # the dense top keeps its own box
-            t0 = np.asarray(bs.top_box[0])
-            inbox = ((coord >= t0) & (coord < t0 + np.asarray(bs.top_box[1]))).all(1)
-            keep |= inbox
+
+        def resample(coord):
+            sdf = np.empty((len(coord), F.BRICK ** 3), np.uint8)
+            near = np.zeros(len(coord), bool)
+            for s in range(0, len(coord), 2048):
+                pts = bs.origin + ((coord[s:s + 2048, None, :] * F.BRICK + corner[None]) * cl).reshape(-1, 3)
+                d = st.own_distance(pts, lv).reshape(-1, F.BRICK ** 3)
+                sdf[s:s + 2048] = bs.quant(d, lv)
+                near[s:s + 2048] = np.abs(d).min(1) <= KEEP * cl
+            return sdf, near
+
+        sdf, keep = resample(coord)
+        if lv == bs.top and bs.top_box is not None:
+            # the dense top stays dense: its box grows to take in any layer surface past it, and every brick in
+            # the box is kept (corners past the box are clamped into it, so a brick outside it would read wrong)
+            t0 = np.asarray(bs.top_box[0], np.int64)
+            t1 = t0 + np.asarray(bs.top_box[1], np.int64)
+            if keep.any():
+                t0 = np.minimum(t0, coord[keep].min(0))
+                t1 = np.maximum(t1, coord[keep].max(0) + 1)
+            if [tuple(t0), tuple(t1 - t0)] != [tuple(bs.top_box[0]), tuple(bs.top_box[1])]:
+                g = np.stack(np.meshgrid(*[np.arange(a, b) for a, b in zip(t0, t1)], indexing="ij"), -1).reshape(-1, 3)
+                coord = g[np.lexsort(g.T[::-1])]
+                sdf, keep = resample(coord)
+                top_box = (tuple(int(v) for v in t0), tuple(int(v) for v in t1 - t0))
+            keep[:] = True
         coord, sdf = coord[keep], sdf[keep]
         row_old = old.find(coord)
         facing = tile_first = None
@@ -370,7 +390,7 @@ def _flatten(st: Store, live: list[Layer]) -> F.BrickSet:
             ec, ep = _kept_edges(st, bs, old, coord, row_old, lv)
         levels.append(F.BrickLevel(coord.astype(np.int32), sdf, facing, tile_first, tiles, ec, ep))
     return F.BrickSet(cell=bs.cell, origin=bs.origin, levels=levels, band=bs.band, channels=dict(bs.channels),
-                      top_box=bs.top_box)
+                      top_box=top_box)
 
 
 def _same_grid(a: F.BrickSet, b: F.BrickSet) -> bool:

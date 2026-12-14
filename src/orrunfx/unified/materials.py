@@ -376,22 +376,22 @@ def exact_mesh_distance(part: C.Part, device: str | None = None):
     error of up to a quarter cell rippled the normals (Orrun Render FR3: the close-up "weave")."""
     import warp as wp
 
-    wp.config.quiet = True
     wp.init()
     dev = wp.get_device(device)
-    mesh = wp.Mesh(points=wp.array(np.asarray(part.points, np.float32), dtype=wp.vec3, device=dev),
+    pts = np.asarray(part.points, np.float64)
+    ctr = 0.5 * (pts.min(0) + pts.max(0))  # mesh and queries both centred in float64, then float32: keeps precision
+    mesh = wp.Mesh(points=wp.array((pts - ctr).astype(np.float32), dtype=wp.vec3, device=dev),
                    indices=wp.array(np.asarray(part.tris, np.int32).ravel(), dtype=int, device=dev))
-    big = float(np.linalg.norm(part.points.max(0) - part.points.min(0))) * 4 + 1.0
+    big = float(np.linalg.norm(pts.max(0) - pts.min(0))) * 4 + 1.0
 
     def distance(p: np.ndarray) -> np.ndarray:
         p = np.asarray(p, np.float64)
         out = np.empty(len(p))
         for a in range(0, len(p), 4_000_000):
             q = p[a:a + 4_000_000]
-            ctr = q.mean(0) if len(q) else np.zeros(3)  # float32 near the points: keep the precision
             qp = wp.array((q - ctr).astype(np.float32), dtype=wp.vec3, device=dev)
             d = wp.zeros(len(q), dtype=float, device=dev)
-            wp.launch(_kernels(), len(q), [mesh.id, qp, wp.vec3(*ctr.astype(np.float32)), big, d], device=dev)
+            wp.launch(_kernels(), len(q), [mesh.id, qp, big, d], device=dev)
             out[a:a + len(q)] = d.numpy()
         return out
 
@@ -404,10 +404,9 @@ def _kernels():  # built on first use, so importing this module needs no Warp
     import warp as wp
 
     @wp.kernel
-    def mesh_distance_kernel(mesh: wp.uint64, q: wp.array(dtype=wp.vec3), ctr: wp.vec3, big: float,
-                             out: wp.array(dtype=float)):
+    def mesh_distance_kernel(mesh: wp.uint64, q: wp.array(dtype=wp.vec3), big: float, out: wp.array(dtype=float)):
         i = wp.tid()
-        p = q[i] + ctr
+        p = q[i]
         r = wp.mesh_query_point_sign_normal(mesh, p, big)
         if r.result:
             c = wp.mesh_eval_position(mesh, r.face, r.u, r.v)

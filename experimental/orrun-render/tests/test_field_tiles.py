@@ -101,6 +101,30 @@ def test_warp_reads_equal_the_cpu_reference(device, ball, seam, filt):
     assert ang[away & ~gap].max() < 0.2 and ang[away].max() < 0.6 and gap.mean() < 0.01
 
 
+def test_axis_frame_normals_read_the_same_on_gpu_and_cpu(device):
+    """FR3 ``normal-axis`` tiles (the true normal in the facing's axes, as U1's mesh import now bakes them): the
+    kernel's read equals the CPU reference's and gives back the engraved normals as well as the FR2 frame does."""
+    bs = S.field_sphere((0.0, 0.0, 0.0), 0.4, 1 / 40)
+    p, n = FT.surface_samples(bs, 3)
+    ch, fn = FM.CHANNELS["normal"]
+    FT.bake(bs, FT.TileChannel(**{**ch.__dict__, "encoding": "normal-axis"}), fn, p, n)
+    q, m = FT.surface_samples(bs, 2)
+    nn = FT.read(bs, "normal", q, m)
+    ang = np.degrees(np.arccos(np.clip((nn * FM.engraved(q, m)).sum(1), -1, 1)))
+    assert ang.mean() < 1.6 and np.percentile(ang, 99) < 9.0
+    up = G.FieldUpload([FieldInstance("b", bs, np.eye(3, 4))], device)
+    o, d = rays_at(bs)
+    out = G.shade_rays(up, o, d, device=device)
+    hit = np.isfinite(out["t"])
+    x = o[hit] + d[hit] * out["t"][hit, None]
+    g = bs.gradient(x)
+    nl = g / np.linalg.norm(g, axis=1, keepdims=True)
+    away = FT.second_facing(nl)[1] < 0.97
+    ref = FT.read(bs, "normal", x, nl)
+    ang = np.degrees(np.arccos(np.clip((ref * out["normal"][hit]).sum(1), -1, 1)))
+    assert np.percentile(ang[away], 99) < 0.2
+
+
 def test_missing_tile_reads_the_nearest_neighbour(device):
     """A brick that lost its tile for a facing reads the nearest neighbour's tile of that facing, on both sides."""
     bs = S.field_sphere((0.0, 0.0, 0.0), 0.4, 1 / 40)

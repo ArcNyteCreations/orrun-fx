@@ -186,32 +186,6 @@ def cell_gradient(a: wp.array(dtype=wp.float16), b: int, cx: int, cy: int, cz: i
 
 
 @wp.func
-def sample_near(fld: FieldTree, b: int, p: wp.vec3, k: int) -> wp.vec2:
-    """Trilinear distance at brick-cell coords ``p`` that may lie past brick ``b``'s faces along axis ``k`` only,
-    read from the face neighbour there, or (no neighbour) at ``p`` clamped to ``b``. Returns (distance, the
-    coordinate along ``k`` actually read, in ``b``'s frame)."""
-    nb = fld.b_nb
-    q = p
-    bb = b
-    x = p[k]
-    if p[k] > 8.0:
-        j = nb[b * 6 + 2 * k]
-        if j >= 0:
-            bb = j
-            q[k] = p[k] - 8.0
-        else:
-            x = 8.0
-    elif p[k] < 0.0:
-        j = nb[b * 6 + 2 * k + 1]
-        if j >= 0:
-            bb = j
-            q[k] = p[k] + 8.0
-        else:
-            x = 0.0
-    return wp.vec2(sample_brick_e(fld, bb, q), x)
-
-
-@wp.func
 def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> float:
     """Distance (cells) at brick-cell coords ``p`` of brick row ``b`` that may lie in any of its 26 neighbours
     (a face neighbour by its row, others by key), edge cells by their planes; with no brick there, ``p`` clamped

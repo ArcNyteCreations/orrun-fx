@@ -149,7 +149,7 @@ def flip(ref_srgb: np.ndarray, test_srgb: np.ndarray, mask: np.ndarray | None = 
     return float(err[mask].mean() if mask is not None and mask.any() else err.mean()), err
 
 
-def compare(ref: np.ndarray, test: np.ndarray, noise: np.ndarray | None, mask: np.ndarray) -> dict:
+def compare(ref: np.ndarray, test: np.ndarray, noise: np.ndarray | None, mask: np.ndarray) -> tuple[dict, np.ndarray]:
     """The report row of one view: FLIP over the frame and the edge mask, the noise floor, and the speck check."""
     r, t = to_srgb(ref), to_srgb(test)
     fall, err = flip(r, t)
