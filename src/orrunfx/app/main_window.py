@@ -110,7 +110,8 @@ SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
-                 "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example")
+                 "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
+                 "create_zone", "bake_node", "clear_node_bake")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
@@ -393,7 +394,8 @@ WORK_WORDS = {"create_object": "Adding {name}", "create_pyro": "Adding {name}", 
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
-              "bake": "Baking to frame {end}"}
+              "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
+              "create_zone": "Adding a zone"}
 
 
 def plain_step(label) -> str:
@@ -2115,6 +2117,9 @@ class MainWindow(QMainWindow):
         """Objects arrive wired to their solver and ready to simulate; other nodes arrive loose."""
         if node_type == "__subnet__":  # an empty subnet at the level the Graph shows (N3)
             self._graph_edit("create_subnet", nodes=[], label="Subnet", pos=pos, net=self.node_view.current_net)
+            return
+        if node_type.startswith("__zone_"):  # a zone's start and end, paired (N4)
+            self._graph_edit("create_zone", kind=node_type[len("__zone_"):-2], pos=pos, net=self.node_view.current_net)
             return
         if node_type in OBJECT_NODES:
             self.add_object(node_type)
@@ -4851,8 +4856,11 @@ class MainWindow(QMainWindow):
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
-            self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
+            keys = [k for k in t.params if not (t.name == "bake" and k == "baked")]  # Bake's state: its own panel
+            self._rows(panel, node["type"], NODE_OWNER + node_id, values, keys, t.params)
             self.params_layout.addWidget(panel)
+        if t.name == "bake":  # N4: bake the frames to disk, or go back to live
+            self._fill_bake_lens(node_id, node["params"])
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.category == "field":  # F4: the shapes that went into it (view-only hide/solo, drag to reorder)
@@ -4862,6 +4870,30 @@ class MainWindow(QMainWindow):
             if shapes is not None:
                 self.params_layout.addWidget(shapes)
         self.params_layout.addStretch(1)
+
+    def _fill_bake_lens(self, node_id: str, params: dict) -> None:
+        """A Bake node: what is on disk, Bake Frames (cook the range and keep it) and Delete Bake (live again)."""
+        from ..core import zones as Z
+
+        got = Z._bake_range(params)
+        panel = PropPanel("Bake")
+        state = QLabel(f"Frames {got[1]} to {got[2]} are on disk; nothing before this node cooks there"
+                       if got else "Live: it cooks what feeds it at every frame")
+        state.setObjectName("faint")
+        state.setWordWrap(True)
+        panel.body_layout.addWidget(state)
+        row = QHBoxLayout()
+        self.bake_node_btn = QPushButton("Bake Frames" if not got else "Bake Again")
+        self.bake_node_btn.setToolTip(f"Cook frames {params['start']} to {params['end']} and keep them on disk")
+        self.bake_node_btn.clicked.connect(lambda: self._graph_edit("bake_node", node=node_id))
+        self.clear_bake_btn = QPushButton("Delete Bake")
+        self.clear_bake_btn.setToolTip("Delete the frames on disk: the node cooks what feeds it again")
+        self.clear_bake_btn.setEnabled(got is not None)
+        self.clear_bake_btn.clicked.connect(lambda: self._graph_edit("clear_node_bake", node=node_id))
+        row.addWidget(self.bake_node_btn)
+        row.addWidget(self.clear_bake_btn)
+        panel.body_layout.addLayout(row)
+        self.params_layout.addWidget(panel)
 
     def _fill_solver_lens(self, node_id: str) -> None:
         """A solver node has no settings of its own: the Lens shows what it simulates (each wired in node, a click

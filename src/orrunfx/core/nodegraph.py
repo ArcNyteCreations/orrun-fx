@@ -160,6 +160,10 @@ def _socket(sockets, name, t, what) -> Socket:
 
 
 NODE_TYPES: dict[str, NodeType] = {}  # name -> the newest version (what new nodes get)
+# node types whose cook needs the cook pass itself, not only their inputs (zone ends and Bake, core/zones.py):
+# name -> cook(run, node_id, value_of) -> outputs, and name -> deps(run, node_id) -> the nodes it reads now
+RUN_COOKS: dict[str, Callable] = {}
+RUN_DEPS: dict[str, Callable] = {}
 NODE_VERSIONS: dict[str, dict[int, NodeType]] = {}  # name -> every version still shipped, so old scenes cook
 
 
@@ -191,10 +195,17 @@ class Ctx:
     node_id: str
     frame: float = 0.0
     fps: float = 24.0
+    dt: float | None = None  # seconds one step covers inside a simulation zone (core/zones.py); else one frame
+    iteration: int = 0  # the pass of the innermost for-each or repeat zone this cook is in (0 outside zones)
 
     @property
     def time(self) -> float:
         return self.frame / self.fps
+
+    @property
+    def step(self) -> float:
+        """Seconds to advance by: a simulation zone's step (frame / substeps), else one frame."""
+        return self.dt if self.dt is not None else 1.0 / self.fps
 
 
 def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(), params=None, defaults=None,
@@ -890,7 +901,7 @@ class Graph:
             elif self.data.get("display") == node_id:
                 self.data.pop("display")
             return
-        if flag == "bypass" and on and t.category in ("solver", "output"):
+        if flag == "bypass" and on and t.category in ("solver", "output", "zone"):
             raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
         if flag == "template" and on and not any(s.type in SHOWN_TYPES for s in t.outputs):
             raise GraphError(f"{t.label} has no geometry or objects to show as a template")
@@ -1060,8 +1071,9 @@ class Graph:
         n = self._node(node_id)
         return bool(n.get("anim") or n.get("expr"))
 
-    def channel_value(self, node_id: str, channel: str, frame: float, fps: float = 24.0, _stack=()) -> float:
-        """One channel's value at a frame: keyframes (or the plain value), then the expression on top."""
+    def channel_value(self, node_id: str, channel: str, frame: float, fps: float = 24.0, _stack=(), it: int = 0) -> float:
+        """One channel's value at a frame: keyframes (or the plain value), then the expression on top. ``it`` is
+        the pass of the zone the node cooks in (``I`` in expressions, core/zones.py)."""
         spec, comp = self._channel(node_id, channel)
         n = self._node(node_id)
         here = f"{node_id}.{channel}"
@@ -1079,12 +1091,12 @@ class Graph:
             def ch(ref: str) -> float:
                 try:
                     node, chan = _split_ref(ref, self)
-                    return self.channel_value(node, chan, frame, fps, (*_stack, here))
+                    return self.channel_value(node, chan, frame, fps, (*_stack, here), it)
                 except GraphError as e:
                     raise A.RefError(str(e)) from None
 
             try:
-                value = A.parse(text).evaluate({"F": frame, "T": frame / fps, "FPS": fps, "value": value}, ch)
+                value = A.parse(text).evaluate({"F": frame, "T": frame / fps, "FPS": fps, "value": value, "I": it}, ch)
             except A.AnimationError as e:
                 raise GraphError(f"{here}: {e}") from None
             except A.RefError as e:
@@ -1093,8 +1105,9 @@ class Graph:
                 raise GraphError(str(e)) from None
         return self._check_value(node_id, channel, spec, value, frame)
 
-    def params_at(self, node_id: str, frame: float, fps: float = 24.0) -> dict:
-        """A node's parameters at a frame, with keyframes and expressions applied (plain JSON values)."""
+    def params_at(self, node_id: str, frame: float, fps: float = 24.0, it: int = 0) -> dict:
+        """A node's parameters at a frame, with keyframes and expressions applied (plain JSON values). ``it``:
+        the zone pass, ``I`` in expressions."""
         n = self._node(node_id)
         params = n["params"]
         chans = set(n.get("anim", {})) | set(n.get("expr", {}))
@@ -1103,7 +1116,7 @@ class Graph:
         out = dict(params)
         for chan in sorted(chans):
             param, comp = A.split_channel(chan)
-            v = self.channel_value(node_id, chan, frame, fps)
+            v = self.channel_value(node_id, chan, frame, fps, it=it)
             if comp is None:
                 out[param] = v
             else:
@@ -1362,6 +1375,8 @@ class Graph:
             key = run.keys.get(k)
             if key is not None:
                 st["key"] = key
+                if self.type_of(k).name in zones.END and (z := zones.STATS.get(key)) is not None:
+                    st["zone"] = {"passes": z["passes"], "ms": round(z["seconds"] * 1000.0, 3)}
             if times is not None and key is not None and (sec := times.get(key)) is not None:  # one read: may be trimmed
                 st["cook_ms"] = round(sec * 1000.0, 3)
 
@@ -1491,9 +1506,26 @@ class _Run:
         self.values: dict[str, dict] = {}
         self.secs: dict[str, float] = {}  # node -> seconds its cook took in this run (cache hits are not listed)
         self._inner = 0.0  # seconds of upstream cooks inside the cook being timed
+        self.it = 0  # the zone pass this run cooks (I in expressions); a zone forks a run per pass
+        self.dt: float | None = None  # a simulation zone's step, seconds
+        self.memo: dict = {}  # per pass facts that only depend on the wiring (zone bodies, core/zones.py)
         self.by_input: dict[tuple[str, str], list[dict]] = {}
         for e in graph._data_links():  # index once: looking wires up per node was quadratic in big graphs
             self.by_input.setdefault((e["to"], e["in"]), []).append(e)
+
+    def fork(self, frame: float | None = None, it: int = 0, dt: float | None = None, own=None) -> _Run:
+        """A run for one pass of a zone: the same graph, wires and cache, at ``frame`` (default this run's) with
+        pass ``it`` and step ``dt``. Nodes outside ``own`` (a set) keep this run's keys and parameters."""
+        r = _Run.__new__(_Run)
+        r.g, r.cache, r.res, r.given = self.g, self.cache, Cooked(), self.given
+        r.frame = self.frame if frame is None else frame
+        r.fps, r.it, r.dt = self.fps, it, dt
+        r.params, r.keys, r.values, r.secs, r._inner = {}, {}, {}, {}, 0.0
+        r.by_input, r.memo = self.by_input, self.memo
+        if own is not None and r.frame == self.frame:
+            r.params = _Shared(self.params, own, lambda k: self.params_of(k))
+            r.keys = _Shared(self.keys, own, lambda k: self.key(k))
+        return r
 
     def incoming(self, node_id: str, socket: str) -> list[dict]:
         return self.by_input.get((node_id, socket), [])
@@ -1517,7 +1549,7 @@ class _Run:
         """Parameters at this run's frame (keyframes and expressions applied); the key hashes these, so an
         animated node recooks only when its values actually change."""
         if node_id not in self.params:
-            self.params[node_id] = self.g.params_at(node_id, self.frame, self.fps)
+            self.params[node_id] = self.g.params_at(node_id, self.frame, self.fps, self.it)
         return self.params[node_id]
 
     def value(self, node_id: str) -> dict:
@@ -1547,6 +1579,12 @@ class _Run:
         """Run one node's cook on its inputs, read from upstream with ``value_of(node)``. Shared by this serial
         walk and the parallel evaluator (core/evaluator.py), so both cook a node the same way."""
         t = self.g.type_of(node_id)
+        run_cook = RUN_COOKS.get(t.name)
+        if run_cook is not None and not self.g.nodes[node_id].get("flags", {}).get("bypass"):
+            try:  # a zone end runs its zone; a baked Bake reads its files (core/zones.py)
+                return run_cook(self, node_id, value_of)
+            except GeometryError as e:
+                raise GraphError(f"node {node_id!r}: {e}") from None
         inputs: dict[str, Any] = {}
         for s in t.inputs:
             if s.type in RELATION_TYPES:
@@ -1558,9 +1596,38 @@ class _Run:
         try:
             if self.g.nodes[node_id].get("flags", {}).get("bypass"):
                 return _bypassed(t, inputs)
-            return t.cook(Ctx(node_id, self.frame, self.fps), inputs, p)
+            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it), inputs, p)
         except GeometryError as e:  # an attribute or group a node needs is missing, etc.
             raise GraphError(f"node {node_id!r}: {e}") from None
+
+
+class _Shared(dict):
+    """Keys or parameters of a zone pass: a node outside the zone's own nodes answers from the parent run."""
+
+    def __init__(self, parent: dict, own, ask: Callable[[str], Any]):
+        super().__init__()
+        self._own, self._ask = own, ask
+
+    def __contains__(self, k) -> bool:
+        return k not in self._own or dict.__contains__(self, k)
+
+    def __getitem__(self, k):
+        if k in self._own:
+            return dict.__getitem__(self, k)
+        return self._ask(k)
+
+    def get(self, k, default=None):
+        return self[k] if k in self else default
+
+
+def deps(run: _Run, node_id: str) -> list[str]:
+    """The nodes a cook of ``node_id`` reads in this run: its wired inputs, or what a zone end or a baked Bake
+    reads instead (core/zones.py). A bypassed node reads its inputs."""
+    t = run.g.type_of(node_id)
+    hook = RUN_DEPS.get(t.name)
+    if hook is not None and not run.g.nodes[node_id].get("flags", {}).get("bypass"):
+        return hook(run, node_id)
+    return [e["from"] for s in t.inputs if s.type not in RELATION_TYPES for e in run.incoming(node_id, s.name)]
 
 
 def _bypassed(t: NodeType, inputs: dict) -> dict:
@@ -1715,3 +1782,4 @@ from . import geo_nodes  # noqa: E402,F401  (registers the geometry node types)
 
 from ..hair import nodes as _hair_nodes  # noqa: E402,F401  (registers the hair node types)
 from . import field_nodes  # noqa: E402,F401  (registers the field modeling node types)
+from . import zones  # noqa: E402,F401  (registers the zone node types and Bake: node networks N4)
