@@ -85,6 +85,8 @@ def build_dict(scene: Scene, spp: int, folder: str) -> dict:
     env = np.asarray(scene.environment, dtype=float)
     if env.max() > 0:
         d["env"] = {"type": "constant", "radiance": {"type": "rgb", "value": env.tolist()}}
+    if scene.fields:
+        raise NotImplementedError("field objects don't export yet: give the reference their mesh view")
     for i, mesh in enumerate(scene.meshes):
         mat = scene.materials[mesh.material]
         path = os.path.join(folder, f"m{i}.obj")

@@ -47,16 +47,19 @@ def item(w, k):
     return w.node_view.items_by_id[k]
 
 
-def test_flag_strip_hit_areas():
+def test_flag_strip_hit_areas(app):
     from orrunfx.app.node_editor import NodeItem
 
     it = NodeItem({"id": "n", "title": "N", "pos": [0, 0], "inputs": [], "outputs": ["geometry"], "flags": {}})
-    y = it.h / 2
-    assert it.flag_at(QPointF(FLAG_W / 2, y)) == "bypass"
-    assert it.flag_at(QPointF(NODE_W - FLAG_W / 2, y)) == "display"
-    assert it.flag_at(QPointF(NODE_W - FLAG_W * 1.5, y)) == "template"
-    assert it.flag_at(QPointF(NODE_W / 2, y)) is None
-    assert it.flag_at(QPointF(FLAG_W / 2, it.h + 5)) is None
+    # B T D slabs in the header (node look N1): each slab and its gap, the header's full height
+    y = it.lay.head.center().y()
+    for f in ("bypass", "template", "display"):
+        assert it.flag_at(QPointF(it.lay.flags[f].center().x(), y)) == f
+        assert it.flag_at(QPointF(it.lay.flags[f].center().x(), 1)) == f  # the whole header height
+    assert it.lay.flags["bypass"].right() < it.lay.flags["template"].left() < it.lay.flags["display"].left()
+    assert it.lay.flags["display"].right() <= NODE_W and it.lay.flags["display"].width() >= FLAG_W
+    assert it.flag_at(QPointF(NODE_W / 3, y)) is None  # the name
+    assert it.flag_at(QPointF(it.lay.flags["display"].center().x(), it.h - 5)) is None  # below the header
 
 
 def test_clicking_strips_and_hotkeys_toggle_flags(app, window):
