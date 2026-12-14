@@ -292,7 +292,12 @@ class Evaluator:
         if self.cancel is not None and self.cancel.is_set() and len(timings) < len(plan):
             raise CookCancelled("cook cancelled")
         if failed:
-            raise failed[min(failed)]
+            i = min(failed)
+            try:  # the node that broke, for an edit kept broken (commands._edit) and its red node
+                failed[i].node = plan[i]
+            except (AttributeError, TypeError):
+                pass
+            raise failed[i]
         for k in plan:
             (self.res.reused if k in hit else self.res.cooked).append(k)
         return {k: values[k] for k in targets}

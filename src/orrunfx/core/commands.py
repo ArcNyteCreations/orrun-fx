@@ -35,6 +35,7 @@ from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
 from ..fields.commands import FIELD_COMMANDS, FieldCommands, FieldGestureCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
+from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
 from ..cloth import materials
@@ -218,10 +219,13 @@ def _guarded(mutates: bool):
                 return method(self, *args, **kwargs)
             before = self._before = self._snap()
             state = (self.scene, self.sim, self.recorder, list(self._undo), list(self._redo), self._report)
+            self.last_broken = None
             try:
                 result = method(self, *args, **kwargs)
                 V.validate_scene(self.scene, self._valid)
                 self._after_change()
+                if self.last_broken and isinstance(result, dict):  # kept, but a node no longer cooks: say which
+                    result = {**result, "broken": dict(self.last_broken)}
                 return result
             except Exception as e:
                 scene, self.sim, self.recorder, self._undo, self._redo, self._report = state
@@ -334,7 +338,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              CharacterCommands, VisionCommands,
-             HealthCommands):
+             HealthCommands, NetworkEditCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -342,6 +346,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     """
 
     def __init__(self, scene: Scene | None = None):
+        # an edit that leaves a node unable to cook is kept (the node turns red, the result says why) instead of
+        # refused; the app turns it on, agents on their own engine keep the refusal (node networks N2)
+        self.keep_broken_edits = False
+        self.last_broken: dict | None = None
         self.scene = scene or Scene()
         self._cook_cache: dict = {}
         self._cook_times: dict[str, float] = {}  # content key -> seconds of its last cook (the node footer)
@@ -418,8 +426,17 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             g = G.Graph(scene.graph)
             if check:
                 g.validate()
-            cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
         except (G.GraphError, KeyError, TypeError, AttributeError, ValueError) as e:
+            raise CommandError(f"the scene's node graph does not cook: {e}") from None
+        try:
+            cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
+        except G.GraphError as e:
+            # a graph saved (or undone to) with a broken node: it opens, the node is red and says why, and the
+            # scene keeps the objects it was saved with. A graph that is not even valid is refused above.
+            self._report = {"cooked": [], "reused": [], "warnings": [], "makers": {},
+                            "broken": {"node": getattr(e, "node", None), "error": str(e)}}
+            return
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
         cooked.apply(scene)
         self._note(cooked)
@@ -451,11 +468,19 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         check = os.environ.get("ORRUNFX_CHECK_FORKS") == "1" and json.dumps(old.graph, sort_keys=True)
         try:
             result = change(g)
+        except G.GraphError as e:  # the edit itself cannot be made (types, sockets, loops, limits): refused
+            raise CommandError(str(e)) from None
+        try:
             cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
                 verify(cooked)
+            broken = None
         except G.GraphError as e:
-            raise CommandError(str(e)) from None
+            # the edit is fine but a node no longer cooks: kept when keep_broken_edits (the node turns red with
+            # the reason, Houdini's way); otherwise refused as before
+            if not self.keep_broken_edits or verify is not None:
+                raise CommandError(str(e)) from None
+            cooked, broken = None, {"node": getattr(e, "node", None), "error": str(e)}
         finally:  # a refused edit that wrote into a shared node is reported too (the refusal is its __context__)
             if check and json.dumps(old.graph, sort_keys=True) != check:
                 raise AssertionError(f"{label!r} changed a node shared with the live graph in place; write through "
@@ -470,10 +495,16 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         # Publish a new scene object instead of changing the old one in place: the UI thread may be
         # drawing the old one right now, and must never see it half changed.
         scene = _with_graph(old, g.data)
-        cooked.apply(scene)
+        if cooked is not None:
+            cooked.apply(scene)
         self.scene = scene
         self._forked = g.data
-        self._note(cooked)
+        if cooked is not None:
+            self._note(cooked)
+        else:  # broken: the scene keeps what the last good cook made
+            self._report = {**self._report, "cooked": [], "reused": []}
+        self._report = {**self._report, "broken": broken}
+        self.last_broken = broken
         if _sim_changed(old, scene):
             self._invalidate()
         elif self.sim is not None:
@@ -1465,7 +1496,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def graph_status(self) -> dict:
         """What the last cook did: nodes that ran, nodes reused from the cache, and warnings."""
-        return {k: list(self._report[k]) for k in ("cooked", "reused", "warnings")}
+        out = {k: list(self._report[k]) for k in ("cooked", "reused", "warnings")}
+        if self._report.get("broken"):  # a node that does not cook: the scene keeps the last good cook
+            out["broken"] = dict(self._report["broken"])
+        return out
 
     @_guarded(mutates=False)
     def profile_graph(self, node: str | None = None, frame: float = 0.0, workers: int | None = None,
@@ -2135,6 +2169,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         g = G.Graph(scene.graph) if scene.graph else None
         out["outdated_nodes"] = [k for k, n in g.nodes.items()
                                  if n.get("version", 1) < G.NODE_TYPES[n["type"]].version] if g else []
+        if self._report.get("broken"):  # saved with a node that does not cook: it opens red, with the reason
+            out["broken"] = dict(self._report["broken"])
         return out
 
     # -- running -------------------------------------------------------------------
@@ -2611,6 +2647,8 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
 for _name in PATTERN_COMMANDS:
     setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points",
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
+for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
+    setattr(Engine, _name, _guarded(mutates=_name not in NETWORK_READS)(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
@@ -2629,7 +2667,7 @@ COMMANDS = [
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
-    *PATTERN_COMMANDS, *HAIR_COMMANDS,
+    *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS,

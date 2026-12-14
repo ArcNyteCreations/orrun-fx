@@ -847,6 +847,9 @@ class Graph:
         self.data["links"] = [e for e in self.links if node_id not in (e["from"], e["to"])]
         if self.data.get("display") == node_id:
             self.data.pop("display")
+        from .network_edit import forget_node
+
+        forget_node(self.data, node_id)  # it leaves the network boxes it was in
 
     def set_param(self, node_id: str, param: str, value: Any) -> None:
         n = self._mut(node_id)
@@ -1219,6 +1222,9 @@ class Graph:
         loop = self._find_loop()
         if loop is not None:
             raise GraphError(f"the graph has a loop through {loop!r}")
+        from .network_edit import check
+
+        check(self.data)  # network boxes, sticky notes and wire dots (drawing aids: they never cook)
 
     def _find_loop(self) -> str | None:
         """A node on a cycle of data wires, or None. One depth-first pass: linear in the graph size."""
@@ -1405,6 +1411,9 @@ class Graph:
         nodes = [self.describe_node(k) for k in self.nodes]
         edges = [{**e, "fixed": False} for e in self.links]
         out = {"nodes": nodes, "edges": edges}
+        for key in ("boxes", "notes"):  # network boxes and sticky notes (core/network_edit.py)
+            if self.data.get(key):
+                out[key] = copy.deepcopy(self.data[key])
         if self.display_node():
             out["display"] = self.display_node()
         return out
