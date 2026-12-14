@@ -332,7 +332,7 @@ class BrickStore:
         for lv in range(top, -1, -1):
             cl = store.cell_at(lv)
             if cull and (lv < top or not dense_top):  # cheap test on the brick centre first (Lipschitz bound)
-                ctr = store.origin + (cand + 0.5) * BRICK * cl
+                ctr = store.origin + (np.asarray(cand, np.float64) + 0.5) * (BRICK * cl)
                 dc = np.concatenate([np.asarray(distance(ctr[s:s + batch]), np.float64)
                                      for s in range(0, len(ctr), batch)]) if len(ctr) else np.zeros(0)
                 reach = lipschitz * (np.sqrt(3) * 0.5 * BRICK * cl + keep * cl)
