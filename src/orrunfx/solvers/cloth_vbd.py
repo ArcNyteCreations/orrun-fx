@@ -308,6 +308,32 @@ class ClothSolver:
                 mesh = newton.Mesh(frames[-1].astype(np.float32), tri_ids, is_solid=False)
                 b.add_shape_mesh(-1, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=mu), label=c.name)
 
+        # hair volumes (two-way hair, rule cloth <-> hair lagged): a closed shell round each Hair Object's fibres,
+        # moved at every handover (set_volume_collider), so the cloth rests on the hair (#365). It starts as the
+        # groom's own shell; the hair hands over its live one before the first step.
+        self._hair_volumes: dict[str, tuple[int, newton.Mesh]] = {}
+        self._volume_seen: dict[str, np.ndarray] = {}  # shell points when the cloth last looked (sleep)
+        lagged_to = {r["target"] for r in scene.coupling
+                     if r["source"] == self.name and r.get("mode", "lagged") == "lagged"}
+        for h in scene.hair:
+            if h.solver in lagged_to and h.cloth_rests_on_hair:
+                from ..hair import cooked
+                from ..hair.cloth_contact import FRICTION
+                from ..hair.hull import HairHull, roots_centre
+
+                got = cooked.get(h.groom)
+                if got is None:
+                    continue  # no groom cooked: the hair solver refuses the scene itself
+                st = got[0]
+                P = np.asarray(st.points, np.float64).reshape(len(st), -1, 3)
+                hull = HairHull()
+                start = hull.points(P, *roots_centre(P[:, 0]))
+                mesh = newton.Mesh(start, index32(hull.triangles, "hair volume triangles", ravel=True), is_solid=True)
+                cfg = newton.ModelBuilder.ShapeConfig(mu=FRICTION, has_shape_collision=False)
+                self._hair_volumes[h.name] = (b.add_shape_mesh(-1, mesh=mesh, cfg=cfg, label=f"hair volume {h.name}"),
+                                              mesh)
+                self._volume_seen[h.name] = start
+
         # hardware: dynamic rigid pieces solved with the cloth
         self.hardware = [h for h in scene.hardware if h.solver == self.name]
         self._hw_init_vel = []
@@ -717,6 +743,7 @@ class ClothSolver:
 
     # -- sleeping garments (docs/SPARSE_SOLVERS.md) ----------------------------------------------
     SLEEP_SPEED = 2.0e-3  # m/s: every vertex of a piece slower than this counts as still
+    VOLUME_WAKE = 1.0e-3  # m a hair volume under sleeping cloth may shift before the cloth wakes
     QUIET_TIME = 0.5  # s still before a piece sleeps
 
     def _sleep_reset(self) -> None:
@@ -1008,6 +1035,42 @@ class ClothSolver:
             if float(np.abs(host).max(initial=0.0)) > 1e-6:
                 self._wake_all()  # pushed: sleeping cloth wakes at this handover
         self._surface_forces[source] = f
+
+    def set_volume_collider(self, source: str, name: str, points: np.ndarray, velocities: np.ndarray) -> None:
+        """Move Hair Object ``name``'s volume shell (``HairSolver.volume_hulls``): the same topology every time,
+        points (V, 3) and their velocities (V, 3), which the cloth's friction against it uses. Unknown names (a
+        Hair Object version 1, or another solver's) are ignored."""
+        got = self._hair_volumes.get(name)
+        if got is None:
+            return
+        shape, mesh = got
+        P = np.ascontiguousarray(points, np.float32)
+        Vel = np.ascontiguousarray(velocities, np.float32)
+        wm = mesh.mesh  # the Warp mesh the collision pipeline queries
+        m = self.model
+        assert m is not None
+        lo_a, hi_a, rad_a = m.shape_collision_aabb_lower, m.shape_collision_aabb_upper, m.shape_collision_radius
+        assert wm is not None and lo_a is not None and hi_a is not None and rad_a is not None  # set at finalize
+        if P.shape != tuple(wm.points.shape) + (3,):
+            raise ValueError(f"{source}: hair volume {name!r} has {len(P)} points, the cloth built it with "
+                             f"{wm.points.shape[0]}")
+        if self.sleep_on and any(self.asleep.values()):
+            # the hair under sleeping cloth has moved by more than a cloth's thickness: what rests on it may slide
+            if float(np.abs(P - self._volume_seen[name]).max(initial=0.0)) > self.VOLUME_WAKE:
+                self._wake_all()
+                self._volume_seen[name] = P
+        else:
+            self._volume_seen[name] = P
+        wm.points.assign(P)
+        wm.velocities.assign(Vel)
+        wm.refit()
+        # the broad phase culls by the shape's local bounds (static shape: local = world)
+        lo, hi, rad = lo_a.numpy(), hi_a.numpy(), rad_a.numpy()
+        lo[shape], hi[shape] = P.min(0), P.max(0)
+        rad[shape] = float(np.sqrt(np.max(np.einsum("ij,ij->i", P, P))))
+        lo_a.assign(lo)
+        hi_a.assign(hi)
+        rad_a.assign(rad)
 
     def reaction_forces(self, source: str) -> ForceBatch | None:
         ids = self._mirror_arr.get(source)
