@@ -380,6 +380,7 @@ class ViewportControls:
             b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
         if b is not None:
             self.camera.frame(*b)
+            self._framed()
         self.update()
 
     def ground_height(self) -> float:
@@ -428,6 +429,64 @@ class ViewportControls:
     def set_view(self, name: str) -> None:
         self.camera.set_view(name)
         self.frame_all()
+
+    def set_view_lift(self, px: float, animate: bool = False) -> None:
+        """Lift the shot by ``px`` screen pixels (0: back where it was) by panning the camera along its up axis.
+
+        The Stage calls this when the timeline drawer opens or closes (bible: the view shifts up so the subject
+        stays visible above the drawer, and returns when it closes). The pan is kept as a world vector, so closing
+        takes back exactly what opening added, even if the user orbited in between; the camera moves at no other
+        time. ``animate`` eases it over the drawer's slide (off for Reduce motion and tests)."""
+        cam = self.camera
+        h = max(1, self.height())
+        s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
+        _, _, u = cam.basis()
+        want = -u * (float(px) * cam.distance / s) if px else np.zeros(3)
+        have = getattr(self, "_view_lift", None)
+        have = np.zeros(3) if have is None else have
+        delta = want - have
+        self._view_lift = want
+        self._lift_px = float(px)
+        anim = getattr(self, "_lift_anim", None)
+        if anim is not None:  # a slide still running finishes at once: the next one starts from where it lands
+            anim.stop()
+            self._lift_step(1.0)
+        if not np.any(delta):
+            return
+        if not animate:
+            cam.target = cam.target + delta
+            self.update()
+            return
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+
+        self._lift_left = (delta, 0.0)  # the whole move, and how much of it is done
+        anim = QVariantAnimation(self)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setDuration(TOKENS["motion.drawer"])
+        anim.setEasingCurve(QEasingCurve.OutCubic)  # the same curve as the drawer, so they move as one
+        anim.valueChanged.connect(lambda v: self._lift_step(float(v)))
+        self._lift_anim = anim
+        anim.start()
+
+    def _framed(self) -> None:
+        """The camera was just framed afresh: framing centres the whole window, so lift again for an open drawer."""
+        anim = getattr(self, "_lift_anim", None)
+        if anim is not None:
+            anim.stop()
+            self._lift_left = None
+        self._view_lift = None
+        if getattr(self, "_lift_px", 0.0):
+            self.set_view_lift(self._lift_px)
+
+    def _lift_step(self, t: float) -> None:
+        left = getattr(self, "_lift_left", None)
+        if left is None:
+            return
+        delta, done = left
+        self.camera.target = self.camera.target + delta * (t - done)
+        self._lift_left = None if t >= 1.0 else (delta, t)
+        self.update()
 
     # -- mouse: MMB / Alt+LMB orbit, Shift+MMB / RMB pan, wheel zoom, LMB uses the tool ------
     def _ray(self, pos):
@@ -1123,6 +1182,7 @@ class ViewportControls:
         if pts is None:
             return False
         self.camera.frame(pts.min(0), pts.max(0))
+        self._framed()
         self.update()
         return True
 
@@ -1187,6 +1247,7 @@ class Viewport(ViewportControls, QWidget):
         self.scene = scene
         if scene is not None and scene.tank is not None:
             self.camera.frame(scene.tank.lo, scene.tank.hi)
+            self._framed()
         self.update()
 
     def set_snapshot(self, snap) -> None:

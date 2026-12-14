@@ -2897,6 +2897,7 @@ class MainWindow(QMainWindow):
             return
         c, h = np.array(box.position, float), np.array(box.half_extents, float)
         self.viewport.camera.frame(c - 2.5 * h, c + 2.5 * h)
+        self.viewport._framed()  # an open timeline drawer keeps the framed box above it
         self.viewport.update()
 
     def set_shading(self, mode: str) -> None:
@@ -4813,6 +4814,12 @@ class MainWindow(QMainWindow):
         shelf.set_max_width(max(room, shelf.CELL + 12))  # tools wrap to a second row rather than run under a drawer
         shelf.move(x, y)
 
+    def _stage_lift(self, px: int, animate: bool) -> None:
+        """A bottom drawer opened or closed: the shot shifts up above it, or back (Gamma phase 4)."""
+        self.viewport.set_view_lift(px, animate)
+        if getattr(self, "sel_layer", None) is not None:  # the marks and the edit box follow the moved shot
+            self.sel_layer.request_sync()
+
     def _place_handle_bar(self) -> None:
         bar = getattr(self, "handle_bar", None)
         if bar is None or not bar.isVisible():
@@ -4820,10 +4827,11 @@ class MainWindow(QMainWindow):
         bar.adjustSize()
         lift = 12
         if getattr(self, "stage", None) is not None:  # Stage: sit above the selection chip, never over it
-            lift = self.viewport.height() - self.stage.floor_y() + TOKENS["space.2"]
+            lift = self.viewport.height() - self.stage.free_floor() + TOKENS["space.2"]
         bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - lift)
         hint = getattr(getattr(self, "stage", None), "hint", None)
-        if hint is not None and hint.isVisible():  # the hint line goes above the bar (judges 12-13: it covered it)
+        # the hint line goes above the bar (judges 12-13: it covered it); with a drawer open it sits in its title row
+        if hint is not None and hint.isVisible() and self.stage.free_floor() == self.stage.floor_y():
             hint.move(hint.x(), bar.y() - TOKENS["space.2"] - hint.height())
 
     def handle_target(self, graph: dict | None = None) -> str | None:
@@ -5786,6 +5794,7 @@ class MainWindow(QMainWindow):
             self.stage.play_btn.clicked.connect(self.toggle_play)
             self.stage.cancel_btn.clicked.connect(self.cancel_cook)
             self.stage.on_scrub = self.slider.setValue  # the bottom arm's mini ruler
+            self.stage.on_view_lift = self._stage_lift  # the shot moves up while the timeline drawer is open
             self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
             self.stage.set_view_modes(SHADINGS, self.viewport.shading)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))

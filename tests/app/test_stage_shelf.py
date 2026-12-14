@@ -76,7 +76,7 @@ def test_wide_system_fonts_put_the_tabs_on_their_own_row(app, monkeypatch):
     """Windows fonts run wider: the tabs did not fit beside the grip and buttons even compact (CI on PR 299)."""
     from orrunfx.app import shelf as SH
 
-    wide = SH.STYLE.replace("font-size: 12px", "font-size: 20px")
+    wide = SH.STYLE.replace("font-size: 12px", "font-size: 24px")
     assert wide != SH.STYLE
     monkeypatch.setattr(SH, "STYLE", wide)
     w = _dress(app, 1366, 768)
@@ -84,7 +84,7 @@ def test_wide_system_fonts_put_the_tabs_on_their_own_row(app, monkeypatch):
     assert sh._tab_row.indexOf(tabs) >= 0  # under the grip row
     assert all(tabs.tabRect(i).right() <= tabs.width() for i in range(tabs.count()) if tabs.isTabVisible(i)), \
         ([tabs.tabRect(i).right() for i in range(tabs.count())], tabs.width(), sh.width())
-    # (no Lens check here: at 20 px even shortened names can need more than the gap; real fonts are checked above)
+    # (no Lens check here: at 24 px even shortened names can need more than the gap; real fonts are checked above)
     sh.set_max_width(None)  # torn off: back on one row
     assert sh._tab_row.indexOf(tabs) < 0
     w.close()

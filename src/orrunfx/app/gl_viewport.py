@@ -389,6 +389,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         self.scene = scene
         if scene is not None and scene.tank is not None:
             self.camera.frame(scene.tank.lo, scene.tank.hi)
+            self._framed()
         self.update()
 
     def set_snapshot(self, snap) -> None:

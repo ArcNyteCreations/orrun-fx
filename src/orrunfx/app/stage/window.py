@@ -32,6 +32,7 @@ from ..theme import TOKENS
 from ..icons import icon
 from .components import GlassFrame, GlassL, MiniRuler, SideLabel, StageButton, state_mark, ui_font
 from .glass import Backdrop
+from .selection import centre_third
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,7 @@ DRAWERS = {
 }
 
 MARGIN = 8  # px between a frame part and the window edge (4 px grid)
+DRAWER_MAX = 0.25  # a bottom drawer is at most a quarter of the window's height (bible "Timeline drawer")
 COMPACT_W = 1400  # below this width the legs fold to icons (bible "1366 x 768"; the mockup's rule)
 PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little air
 
@@ -92,11 +94,12 @@ def _divider() -> QWidget:
 
 
 class Drawer(GlassFrame):
-    """A docked drawer: frosted glass in a fixed slot on one edge of the stage (design system, "Drawer").
+    """A drawer: frosted glass in a fixed slot over the shot (design bible "Timeline drawer and panels").
 
     It holds an existing panel (the outliner, the properties, the timeline, the node network), has a title, a
-    close button and a mono footer caption, and slides in from its edge when it opens. It never floats, never
-    auto-hides and never moves at rest.
+    close button and a mono footer caption, and slides in from its edge when it opens. Side drawers (Find, Lens,
+    Pattern) are cards floating at the sides; a bottom drawer (Timeline, Graph) grows upward from the bottom arm.
+    None auto-hides or moves at rest.
     """
 
     def __init__(
@@ -281,6 +284,10 @@ class StageChrome(QObject):
         self.on_place: Callable[[], None] | None = None  # called after the parts move (others dodge them)
         self.on_scrub: Callable[[int], None] | None = None  # the mini ruler moved the playhead
         self.on_view_mode: Callable[[str], None] | None = None  # a view-mode button on the right leg
+        # a bottom drawer opened or closed: lift the shot by this many px (0: back), animated or not (bible:
+        # the view shifts up as the drawer opens and returns when it closes; the camera moves at no other time)
+        self.on_view_lift: Callable[[int, bool], None] | None = None
+        self._lift_for: str | None = None  # the bottom drawer the current lift was made for
         self.compact = False  # legs as icons (below COMPACT_W)
         self.tight = False  # the toolbar arm drops words for icons (very narrow windows, 200 % zoom)
         self._words: dict[StageButton, tuple[str, str | None]] = {}  # leg button -> (word, icon) for folding
@@ -385,7 +392,8 @@ class StageChrome(QObject):
         self.ruler = MiniRuler()
         self.ruler.scrubbed.connect(self._scrub)
         bl.addWidget(self.ruler, 1)
-        self.frame_btn = StageButton("", "The current frame. Click to open the Timeline")
+        # latched while the Timeline drawer is open (bible); the frame number itself never leaves the arm
+        self.frame_btn = StageButton("", "The current frame. Click to open or close the Timeline", checkable=True)
         self.frame_btn.setObjectName("stageFrame")
         self.frame_btn.setFont(ui_font("size.sm", mono=True))
         self.frame_btn.clicked.connect(lambda: self.on_drawer("Timeline"))
@@ -491,6 +499,7 @@ class StageChrome(QObject):
         """Open exactly these drawers (the rest close); only a change moves anything."""
         for n, b in self.drawer_buttons.items():
             b.setChecked(n in open_)
+        self.frame_btn.setChecked("Timeline" in open_)
         self.open = [n for n in DRAWERS if n in open_]
         for n, d in self.drawers.items():
             if n not in open_:
@@ -661,35 +670,74 @@ class StageChrome(QObject):
         return self.host.height() - MARGIN - TOKENS["l.arm"] - MARGIN
 
     def slots(self) -> dict[str, QRect]:
-        """Where each open drawer sits: fixed slots from the viewport size and which drawers are open."""
+        """Where each open drawer sits: fixed slots from the viewport size and which drawers are open.
+
+        A bottom drawer grows upward from the bottom arm (bible "Timeline drawer"): it starts where the arm starts,
+        ends at the view-mode leg, is at most a quarter of the window high and never reaches into the centre third.
+        Side panels float at the sides, beside the toolbar arm and the legs, and stop above a bottom drawer only
+        where the two would meet."""
         H = self.host.height()
         row = TOKENS["size.row"]
         top, left, right, floor = self.top_y(), self.left_x(), self.right_x(), self.floor_y()
         open_ = getattr(self, "open", [])
         out: dict[str, QRect] = {}
-        low = floor
+        bottom: QRect | None = None
         for n in open_:
-            if DRAWERS[n][0] == "bottom":  # the timeline is a strip; the graph needs room
-                # the Dope Sheet (a posed character's keys) grows the strip by its rows, up to a third
-                extra = int(getattr(self, "timeline_extra", 0))
-                bottom_h = (min(168 + extra, max(168, int(H * 0.34))) if n == "Timeline"
-                            else max(200, min(320, int(H * 0.34))))
-                bottom_h = min(bottom_h, max(row * 3, floor - top - row * 2))
-                out[n] = QRect(left, floor - bottom_h, right - left, bottom_h)
-                low = floor - bottom_h - MARGIN
+            if DRAWERS[n][0] == "bottom":
+                out[n] = bottom = QRect(*self._bottom_slot(n, H, top, left, right, floor, row))
         for n in open_:
             side = DRAWERS[n][0]
             if side in ("left", "right"):
                 w = self.drawer_width(n, open_)
                 x = left if side == "left" else right - w
+                low = floor
+                if bottom is not None and x < bottom.right() + MARGIN and x + w + MARGIN > bottom.left():
+                    low = bottom.top() - MARGIN
                 out[n] = QRect(x, top, w, max(row * 4, low - top))
         return out
 
+    def _bottom_slot(self, n, H, top, left, right, floor, row) -> tuple[int, int, int, int]:
+        # the Timeline is a strip that the Dope Sheet (a posed character's keys) grows by its rows; the Graph needs
+        # room. Both stop at a quarter of the window and at the centre third's lower edge (re-judge, Ingrid)
+        extra = int(getattr(self, "timeline_extra", 0))
+        h = 168 + extra if n == "Timeline" else max(200, int(H * 0.3))
+        mid = centre_third(self.host.width(), H)
+        h = min(h, int(H * DRAWER_MAX), floor - (mid.bottom() + 1))
+        h = max(h, min(row * 3, floor - top - row * 2))  # a tiny window still shows a ruler and a track
+        x = self.view_l.x() if hasattr(self, "view_l") else left
+        x = max(left, min(x, right - row * 8))
+        return x, floor - h, right - x, h
+
+    def lift_px(self) -> int:
+        """How far the shot moves up for the open bottom drawer: the free view above it keeps the subject centred."""
+        r = next((r for n, r in self.slots().items() if DRAWERS[n][0] == "bottom"), None)
+        return 0 if r is None else max(0, (self.host.height() - r.top()) // 2)
+
+    def free_floor(self) -> int:
+        """The last free row above the bottom arm, or above the open bottom drawer."""
+        tops = [r.top() for n, r in self.slots().items() if DRAWERS[n][0] == "bottom"]
+        return min(tops) - MARGIN if tops else self.floor_y()
+
+    def _sync_lift(self, animate: bool) -> None:
+        """Move the shot only when a bottom drawer opens, closes or swaps; never on a resize or a growing strip."""
+        now = next((n for n in getattr(self, "open", []) if DRAWERS[n][0] == "bottom"), None)
+        if now == self._lift_for:
+            return
+        self._lift_for = now
+        if self.on_view_lift is not None:
+            self.on_view_lift(self.lift_px() if now else 0, animate)
+
     def _usual_width(self, n: str) -> int:
+        """A side panel's width when the user has not dragged it: it stops short of the centre third (bible "Panels
+        float"), down to 200 px on a very small window."""
         W = self.host.width()
+        mid = centre_third(W, self.host.height())
         if DRAWERS[n][0] == "right":
-            return max(280, min(360, int(W * 0.27)))
-        return max(400, min(640, int(W * 0.34))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
+            w, room = max(280, min(360, int(W * 0.27))), self.right_x() - (mid.right() + 1) - MARGIN
+        else:
+            w = max(400, min(640, int(W * 0.34))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
+            room = mid.left() - MARGIN - self.left_x()
+        return max(200, min(w, room))
 
     def drawer_width(self, n: str, open_=None) -> int:
         """A side drawer's width: the user's (its grip) or the usual one, always leaving the other side's
@@ -778,14 +826,21 @@ class StageChrome(QObject):
         self._place_view(W, H, main_bottom)
         self.hint.resize(min(self.hint.sizeHint().width(), max(120, self.right_x() - self.left_x())),
                          TOKENS["size.row"] + TOKENS["space.2"])
-        hy = self.view_l.y() + self.view_l.height() - TOKENS["l.arm"] - MARGIN - self.hint.height()
-        self.hint.move(max(self.left_x(), (W - self.hint.width()) // 2), hy)
         slots = self.slots()
+        low = next((r for n, r in slots.items() if DRAWERS[n][0] == "bottom"), None)
+        if low is None:
+            hy = self.view_l.y() + self.view_l.height() - TOKENS["l.arm"] - MARGIN - self.hint.height()
+            hx = (W - self.hint.width()) // 2
+        else:  # in the open drawer's title row, between its title and its buttons, so it stays below the centre
+            hy = low.top() + TOKENS["space.2"] // 2
+            hx = low.left() + (low.width() - self.hint.width()) // 2
+        self.hint.move(max(self.left_x(), hx), hy)
         for n, r in slots.items():
             self.drawers[n].open_at(r, animate=opening and self.animate and self.host.isVisible())
         for w in (*self.drawers.values(), *self.parts, self.hint):
             w.raise_()
         self._chain_focus()
+        self._sync_lift(opening and self.animate and self.host.isVisible())
         self._placed_key = self._layout_key()
         if self.on_place is not None:
             self.on_place()
@@ -813,6 +868,8 @@ class StageChrome(QObject):
             self._note = ""
             for d in self.drawers.values():
                 d.close_(False)
+            self.open = []
+            self._sync_lift(False)  # leaving the Stage gives the shot back where it was
         if on:
             self.place()
 
