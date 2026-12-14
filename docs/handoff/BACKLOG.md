@@ -133,6 +133,12 @@ drawing from Python first.
   guarantee away, so revisit only with a measured big scene. **B15, B16, B19 left for their own threads:** B15 is
   the sim-process track (Stage side first), B16 touches main_window.py (the Stage bug thread is editing it),
   B19 is a viewport LOD design.
+- Crash safety (PRE_RELEASE 2.2), one PR: **B15** sims play in their own process by default, crash toast with
+  frame and log, drag/pinch through `Engine.sim_elsewhere`, recovery moves the bake cache to the new session
+  (kill test automated; 4090 steps in KILL_TEST.md). **B16** node status and overlay meshes cook on a geometry
+  thread (app/geo_jobs.py). **B17** revisited with a measured big scene (20k objects: 280 ms per autosave): copies
+  slower than 20 ms go to an autosave thread, small scenes stay durable per edit; play keys on `Engine.changes`
+  instead of a deep compare. **B19** viewport fluid capped at 2M particles, gathered on the device.
 
 ## Owner decisions
 **Declined by the owner (2026-12-13), and not to be raised again:** the owner trusts their collaborators and

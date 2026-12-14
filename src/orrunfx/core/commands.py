@@ -22,6 +22,7 @@ import time
 import zlib
 from dataclasses import asdict, fields
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from ..audio.commands import (
@@ -107,6 +108,10 @@ UNDO_LIMIT = 200
 
 MAX_SCENE_BYTES = 64 * 1024 * 1024
 AUTOSAVE_SIM_SECONDS = 5.0
+# A recovery copy that writes (JSON + atomic write) faster than this is written before the command returns, so
+# every finished edit is on disk. A bigger scene's copy is written on the autosave thread instead (B17), newest
+# first, so edits never wait on the disk; the scene itself is still copied on the engine thread.
+AUTOSAVE_SYNC_MS = 20.0
 CHECKPOINT_SECONDS = 30.0  # while recording to a file: save the whole sim state at most this often (core/checkpoint.py)
 
 
@@ -348,6 +353,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
         self.sim: Simulation | None = None
+        # The frame of a sim this engine does not run itself (the app plays sims in their own process,
+        # app/worker.py): drag and pinch act at that frame, and the play process runs the change again
+        # instead of this engine. None when the sim, if any, is self.sim.
+        self.sim_elsewhere: Callable[[], int] | None = None
+        self.changes = 0  # finished edits so far (a scene replaced by load or undo also changes self.scene)
         self.recorder: CacheRecorder | None = None
         self._resume_recording = False
         self._checkpointed_at = time.monotonic()
@@ -907,7 +917,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         obj = self._find(object)
         if not isinstance(obj, Garment | Strap):
             raise CommandError(f"{object!r} is not a garment or strap")
-        frame = self.sim.frame if self.sim is not None else 0
+        frame = self.frame_now()
         fps = self.scene.settings.fps
         try:
             rows = [[float(c) for c in p] for p in points]
@@ -928,11 +938,17 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self._run_again(frame, "with the drag")  # back to where the run was, now with the drag in it
         return {"attachment": asdict(a), "frame": frame}
 
+    def frame_now(self) -> int:
+        """The frame the simulation is at, here or in the app's play process (sim_elsewhere)."""
+        if self.sim is not None:
+            return self.sim.frame
+        return int(self.sim_elsewhere()) if self.sim_elsewhere is not None else 0
+
     def _run_again(self, frame: int, why: str) -> None:
         """Simulate the run again from the start up to ``frame``, re-recording it: for something a running
         solver cannot take mid-run (a drag, a pinch's snaps). Nothing when ``frame`` is 0."""
-        if not frame:
-            return
+        if not frame or self.sim_elsewhere is not None:
+            return  # nothing ran yet, or the play process runs it again from the start on its next step
         if self.recorder:
             self.recorder.clear()
         sim = self._ensure_sim()
@@ -2365,9 +2381,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     def disable_autosave(self, delete: bool = True) -> None:
         """Stop autosaving (on a clean exit), deleting the recovery file by default."""
-        if self.autosave_path and delete:
-            self.autosave_path.unlink(missing_ok=True)
-        self.autosave_path = None
+        path, self.autosave_path = self.autosave_path, None
+        self.flush_autosave()  # a write still queued must not bring the file back after the delete
+        if path and delete:
+            path.unlink(missing_ok=True)
 
     @classmethod
     def recover(cls, path: str | Path) -> Engine:
@@ -2408,23 +2425,47 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         return True
 
     def _after_change(self) -> None:
+        self.changes += 1  # what the app's play process checks before reusing a built sim (app/worker.py)
         if self.autosave_path is not None:
             self._write_autosave()
 
     def _write_autosave(self) -> None:
         from .. import __version__
         from ..scene import fileformat
-        from ..scene.scene import atomic_write_text
 
         # the scene carries its format header like a saved file, so recovering it never re-runs migrations
         # meant for older files (a headerless scene reads as format 0)
-        doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.sim.frame if self.sim else 0,
+        doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.frame_now(),
                "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
+        self._autosaved_at = time.monotonic()
+        path = self.autosave_path
+        if path is None:
+            return
+        if self._autosave_ms <= AUTOSAVE_SYNC_MS:
+            self._write_autosave_doc(path, doc)
+            return
+        w = self._autosave_writer
+        if w is None:
+            w = self._autosave_writer = _LatestWriter(self._write_autosave_doc)
+        w.put(path, doc)
+
+    def _write_autosave_doc(self, path: Path, doc: dict) -> None:
+        from ..scene.scene import atomic_write_text
+
+        t0 = time.perf_counter()
         try:
-            atomic_write_text(self.autosave_path, json.dumps(doc, separators=(",", ":"), allow_nan=False))
+            atomic_write_text(path, json.dumps(doc, separators=(",", ":"), allow_nan=False))
         except OSError:
             pass  # a full disk must not stop the user working; the previous autosave stays intact
-        self._autosaved_at = time.monotonic()
+        self._autosave_ms = (time.perf_counter() - t0) * 1000.0
+
+    def flush_autosave(self, timeout: float = 30.0) -> bool:
+        """Wait until the newest recovery copy is on disk (it may be on the autosave thread). False on timeout."""
+        w = self._autosave_writer
+        return w is None or w.flush(timeout)
+
+    _autosave_ms = 0.0  # how long the last recovery copy took to write
+    _autosave_writer: _LatestWriter | None = None
 
     # -- helpers -----------------------------------------------------------------
     def _find(self, name: str):
@@ -2517,6 +2558,38 @@ def _burns(vdb: Path) -> bool:
         return "flame" in read_vdb(vdb)
     except Exception:  # noqa: BLE001 - only says how Blender shades it
         return False
+
+
+class _LatestWriter:
+    """Writes on its own thread; a newer item replaces one still waiting (the autosave thread, B17)."""
+
+    def __init__(self, write):
+        self.write = write
+        self.cv = threading.Condition()
+        self.item: tuple | None = None
+        self.busy = False
+        threading.Thread(target=self._run, name="orrunfx-autosave", daemon=True).start()
+
+    def put(self, *item) -> None:
+        with self.cv:
+            self.item = item
+            self.cv.notify_all()
+
+    def flush(self, timeout: float) -> bool:
+        with self.cv:
+            return self.cv.wait_for(lambda: self.item is None and not self.busy, timeout)
+
+    def _run(self) -> None:
+        while True:
+            with self.cv:
+                self.cv.wait_for(lambda: self.item is not None)
+                item, self.item, self.busy = self.item or (), None, True
+            try:
+                self.write(*item)
+            finally:
+                with self.cv:
+                    self.busy = False
+                    self.cv.notify_all()
 
 
 def _same_scene(path: Path, scene: Scene) -> bool:

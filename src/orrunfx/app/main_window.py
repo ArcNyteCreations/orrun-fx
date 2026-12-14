@@ -101,6 +101,7 @@ from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
 from .timeline import TimelineWidget
 from .viewport import Viewport
 from .widgets import Area, AreaHeader, EditorFocus, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
+from .geo_jobs import GeoJobs
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
@@ -475,6 +476,7 @@ class MainWindow(QMainWindow):
         self._live_timer.setInterval(30)
         self._live_timer.timeout.connect(self._flush_live)
 
+        self.geo_jobs = GeoJobs()  # node status and overlay meshes, cooked off the UI thread (B16)
         self.thread = QThread(self)
         self.worker = SimWorker(self.engine)
         self.worker.moveToThread(self.thread)
@@ -488,6 +490,7 @@ class MainWindow(QMainWindow):
         # a MainWindow slot, so Qt queues it onto the UI thread (a bare lambda would run in the worker)
         self.worker.agentProgress.connect(self._on_agent_progress)
         self.worker.progressed.connect(self._on_progress)
+        self.worker.simCrashed.connect(self._on_sim_crashed)
         self.thread.start()
         # agents (Claude, Hermes) share this scene over the live link; start_agent_link opens it
         self.agent_link = AgentLink(self)
@@ -1801,7 +1804,7 @@ class MainWindow(QMainWindow):
         rel = float(opts.get("release", 0.0))
         release = None
         if rel > 0:
-            frame = self.engine.sim.frame if self.engine.sim is not None else 0
+            frame = self.worker.sim_frame
             release = (frame + len(path) - 1) / self.engine.scene.settings.fps + rel
         where = CT.where(loc)
         self.send("drag", object=g.name, where=where, points=path, stiffness=stiff, release=release)
@@ -2465,7 +2468,7 @@ class MainWindow(QMainWindow):
         if img.width() > w:
             img = img.scaledToWidth(w, Qt.SmoothTransformation)
         shown = self.slider.value()
-        sim_frame = self.engine.sim.frame if self.engine.sim is not None else 0
+        sim_frame = self.worker.sim_frame
         parts = [f"the artist's viewport, frame {shown} on their timeline", f"{self.workspace} workspace"]
         if self.selected:
             parts.append(f"{self.selected} selected")
@@ -2517,6 +2520,34 @@ class MainWindow(QMainWindow):
         self.send("bake", end=end, fresh=fresh)
         self._work = (f"Baking to frame {end}", time.monotonic())  # never the stale "first use compiles" text
         self._stage_sync()
+
+    def _on_sim_crashed(self, frame: int, resumed: int, log: str) -> None:
+        """The sim's own process died (a solver or driver crash, B15). The app and the scene are fine: say so
+        on a toast with the frame and the log, and drop the frames the restarted process will cook again."""
+        from .errors import Toast
+
+        self.stop()
+        if self.cooking is not None:
+            self._end_cook()
+        if resumed >= 0:
+            for f in [f for f in self.frames if f > resumed]:
+                del self.frames[f]  # cooked again from the checkpoint, so play never mixes two runs
+            self.slider.cached_to = max(self.frames) if self.frames else 0
+            self.slider.update()
+            after = (f"Play carries on from frame {resumed}, the last checkpoint." if resumed > 0
+                     else "Play starts again from frame 0.")
+        else:
+            after = "It could not start again: check the log, then press Play to try once more."
+        reason = f"The simulation crashed at frame {frame}. The app and your scene are fine. {after}"
+        try:
+            details = Path(log).read_text("utf-8", "replace")
+        except OSError:
+            details = ""
+        if getattr(self, "crash_toast", None) is None:
+            self.crash_toast = Toast(self)
+        self.crash_toast.show_error("Simulation crashed", f"{reason}\nLog: {log}", details)
+        self.notice(f"Simulation crashed at frame {frame}; log: {log}", 12000)
+        self._log("error", f"simulation crashed at frame {frame} (resumed from {resumed})", {"log": log})
 
     def _on_progress(self, name: str, done: int, total: int, message: str) -> None:
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
@@ -3835,6 +3866,8 @@ class MainWindow(QMainWindow):
             self.notice(said, 8000)
         if name == "bake":
             self._bake_finished(result)
+        if name in ("drag", "pinch") and self.worker.sim_process and isinstance(result, dict) and result.get("frame"):
+            self._scene_changed(int(result["frame"]))  # the play process runs it again from the start, to this frame
         if name in ("create_object", "create_pyro"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
@@ -4035,6 +4068,8 @@ class MainWindow(QMainWindow):
             parts.append(f"{len(sheets)} metal {'sheet' if len(sheets) == 1 else 'sheets'}, {dented} dented")
         if fluid:
             parts.append(f"{fluid['particles']:,} particles")
+            if snap.points is not None and snap.points_total > len(snap.points):  # thinned for the view (B19)
+                parts.append(f"{len(snap.points):,} drawn")
             if fluid["mean_density"] > 0:  # not computed until the first step
                 parts.append(f"mean density {fluid['mean_density']:.0f} kg/m³")
         if snap.step_ms:
@@ -4848,35 +4883,48 @@ class MainWindow(QMainWindow):
         self._graph_edit("set_node_flag", node=node, flag=flag, on=on)
 
     def _refresh_flags(self) -> None:
-        """Node badges, and the displayed and template nodes in the viewport, for the current frame."""
+        """Node badges, and the displayed and template nodes in the viewport, for the current frame. The status
+        and the meshes cook on the geometry thread (geo_jobs.py, B16): a cook holding the engine's geometry lock
+        never freezes a scrub or a flag toggle; the newest request wins."""
         from . import geo_overlay as O
 
         frame = float(self.slider.value())
         self._preview_frame = frame
-        try:
-            status = self.engine.node_status(frame)
-        except Exception as e:
-            self._log("error", f"node status: {e}", {})
-            return
+        engine = self.engine
+        g = engine.scene.graph  # one snapshot: edits publish a new scene object
+        field_view = self._field_view_args()
+
+        def work():
+            status = engine.node_status(frame)
+
+            def mesh(node):
+                st = status["nodes"].get(node, {})
+                if st.get("error") or st.get("upstream_error"):
+                    return None
+                try:
+                    return O.build(engine.geometry(node, frame=frame), node)
+                except CommandError:
+                    return None
+
+            disp = status["display"]
+            display = mesh(disp) if disp else None
+            live, err = self._live_field_of(engine, disp, frame, None, *field_view) if display else (None, None)
+            templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
+                                     if n.get("flags", {}).get("template") and k != disp) if m]
+            return status, display, live, err, templates
+
+        self.geo_jobs.submit("flags", work, self._apply_flags)
+
+    def _apply_flags(self, result) -> None:
+        status, display, live, err, templates = result
+        if err:
+            self._log("error", f"live field view: {err}", {})
         if self.pending == 0:
             self.node_view.set_cooking(())
         self.node_view.set_status(status["nodes"])
-        g = self.engine.scene.graph
-
-        def mesh(node):
-            st = status["nodes"].get(node, {})
-            if st.get("error") or st.get("upstream_error"):
-                return None
-            try:
-                return O.build(self.engine.geometry(node, frame=frame), node)
-            except CommandError:
-                return None
-
-        disp = status["display"]
-        self.viewport.overlay_display = mesh(disp) if disp else None
-        self.viewport.overlay_field = self._live_field(disp, frame) if self.viewport.overlay_display else None
-        self.viewport.overlay_templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
-                                                       if n.get("flags", {}).get("template") and k != disp) if m]
+        self.viewport.overlay_display = display
+        self.viewport.overlay_field = live
+        self.viewport.overlay_templates = templates
         self._refresh_handles()
         self._sync_field_shelf()
         self.viewport.update()
@@ -5433,44 +5481,60 @@ class MainWindow(QMainWindow):
             return
         node, values, frame = pending
         self._preview_t = time.monotonic()
-        disp = self.engine.scene.graph.get("display")
-        if not disp or disp not in self.engine.scene.graph["nodes"]:
+        engine = self.engine
+        disp = engine.scene.graph.get("display")
+        if not disp or disp not in engine.scene.graph["nodes"]:
             return
-        data = copy.deepcopy(self.engine.scene.graph)
+        data = copy.deepcopy(engine.scene.graph)
         try:
-            G.Graph(data).set_values_at(node, values, frame, self.engine.scene.settings.fps)
+            G.Graph(data).set_values_at(node, values, frame, engine.scene.settings.fps)
         except (G.GraphError, ValueError):
             return
-        live = self._live_field(disp, frame, data)
-        self.viewport.overlay_field = live
-        if live is not None and getattr(self.viewport, "traced_field", lambda: None)() is not None:
-            self.viewport.update()  # traced exactly on the GPU: no mesh to make while dragging
-            return
-        try:
-            geo = self.engine.geometry(disp, frame=frame, graph=data)
-        except (G.GraphError, CommandError, ValueError):
-            return
-        self.viewport.overlay_display = O.build(geo, disp)
-        self.viewport.update()
+        field_view = self._field_view_args()
+        traced = getattr(self.viewport, "traced_field", lambda: None)() is not None
 
-    def _live_field(self, node: str | None, frame: float, graph: dict | None = None):
-        """The displayed field node, packed for the GPU trace (F4 live field view), or None: not a field node,
-        or a recipe the GPU program can't express yet (then its mesh is shown)."""
-        if not node or not getattr(self.viewport, "live_fields", False):
-            return None
+        def work():  # on the geometry thread (B16): the drag never waits on a cook's geometry lock
+            live, _err = self._live_field_of(engine, disp, frame, data, *field_view)
+            if live is not None and traced:
+                return live, None  # traced exactly on the GPU: no mesh to make while dragging
+            try:
+                geo = engine.geometry(disp, frame=frame, graph=data)
+            except (G.GraphError, CommandError, ValueError):
+                return live, False
+            return live, O.build(geo, disp)
+
+        def apply(result):
+            if not self._handle_dragging():
+                return  # the drag ended (or was cancelled) while this cooked
+            live, mesh = result
+            self.viewport.overlay_field = live
+            if mesh is not False and mesh is not None:
+                self.viewport.overlay_display = mesh
+            self.viewport.update()
+
+        self.geo_jobs.submit("handle", work, apply)
+
+    def _field_view_args(self) -> tuple:
+        """What the live field view needs, read on the UI thread: on or off, and the Shapes list's hide/solo."""
+        return bool(getattr(self.viewport, "live_fields", False)), dict(self.shape_view)
+
+    @staticmethod
+    def _live_field_of(engine, node, frame, graph, live_on, shape_view):
+        """(LiveField or None, error text or None): safe on the geometry thread (no widget is touched)."""
+        if not node or not live_on:
+            return None, None
         from .gl_field import live_field
 
         try:
-            f = self.engine.field(node, frame=frame, graph=graph)
-            hidden, solo = self.shape_view.get(node, (set(), None))
+            f = engine.field(node, frame=frame, graph=graph)
+            hidden, solo = shape_view.get(node, (set(), None))
             if f is not None and (hidden or solo):  # the Shapes list's solo and hide: the view only
                 from ..fields.shapes import view
 
                 f = view(f, hidden, solo)
-            return live_field(node, f)
+            return live_field(node, f), None
         except Exception as e:  # noqa: BLE001 - the mesh is still shown
-            self._log("error", f"live field view: {e}", {})
-            return None
+            return None, str(e)
 
     # -- keyframes and expressions in the properties pane --------------------------------------------------
     def _anim_node_of(self, owner: str) -> str | None:
@@ -6410,6 +6474,7 @@ class MainWindow(QMainWindow):
         self.stop()
         self.thread.quit()
         self.thread.wait(5000)
+        self.geo_jobs.close()
         self.worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
         if self.autosave_path is not None:
             self.engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
@@ -6452,6 +6517,8 @@ class MainWindow(QMainWindow):
             except (OSError, ValueError, KeyError, TypeError) as err:
                 self.notice(f"Could not recover the autosave: {err}", 8000)
                 return "failed"
+            # the crashed session's bake: baking the recovered scene again carries on from its last checkpoint
+            baked = self.autosave_path is not None and R.adopt_cache(left.path, self.autosave_path)
             self.stop()
             self.cancel_cook()
             self.preset = None
@@ -6462,7 +6529,8 @@ class MainWindow(QMainWindow):
             self.recovered_from = str(path)
             self.send("load_scene", path=str(path))
             self.send("build")
-            self.notice(f"Recovered the scene ({left.describe()}). Save it with Ctrl+S.", 8000)
+            self.notice(f"Recovered the scene ({left.describe()}). Save it with Ctrl+S."
+                        + (" Bake carries on from the last checkpoint." if baked else ""), 8000)
         elif choice == "discard":
             R.discard(left)
         for older in found[1:]:  # only the newest is offered; older crashes are kept as files, not asked about

@@ -41,7 +41,7 @@ fall back to slow numpy twins of the Rust core without abi3 wheels, B50.)
   the same commit.
 
 ### 2.2 Crash safety ("never lose hours of work")
-- [ ] **PR 344** (review phase 4, crash-safe writes) merged.
+- [x] **PR 344** (review phase 4, crash-safe writes) merged.
 - [ ] **B15:** sims run in a separate process by default (`ORRUNFX_SIM_PROCESS` default flipped), with the Stage
   side finished (crash toast with frame and log path, Cancel wired to `Engine.cancel_bake`, no `engine.sim.frame`
   reads in process mode).

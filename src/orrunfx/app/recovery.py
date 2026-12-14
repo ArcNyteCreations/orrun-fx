@@ -151,5 +151,40 @@ def write_recovered(left: Leftover) -> Path:
     return out
 
 
+def cache_files(autosave: Path) -> list[Path]:
+    """The frame cache a session's bake writes beside its autosave (Engine.bake): frames and checkpoints, the
+    scene they were baked from, and the smoke and fire VDBs."""
+    return [autosave.with_suffix(s) for s in (".orc", ".scene.json", ".gas")]
+
+
+def adopt_cache(left: Path, autosave: Path) -> bool:
+    """Move a crashed session's bake cache to this session's autosave names, so baking the recovered scene
+    again carries on from its last checkpoint (the bake checks the scene is the same). Anything already there
+    is replaced. False when there was nothing to move or a move failed (the next bake then starts over)."""
+    import shutil
+
+    moved = False
+    for src, dst in zip(cache_files(left), cache_files(autosave), strict=True):
+        if not src.exists():
+            continue
+        try:
+            if dst.is_dir():
+                shutil.rmtree(dst)
+            else:
+                dst.unlink(missing_ok=True)
+            src.replace(dst)
+            moved = True
+        except OSError:
+            return False
+    return moved
+
+
 def discard(left: Leftover) -> None:
+    import shutil
+
     left.path.unlink(missing_ok=True)
+    for f in cache_files(left.path):  # its bake cache too: it can be gigabytes
+        if f.is_dir():
+            shutil.rmtree(f, ignore_errors=True)
+        else:
+            f.unlink(missing_ok=True)
