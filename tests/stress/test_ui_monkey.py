@@ -29,6 +29,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
 from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
@@ -666,10 +667,8 @@ def a_window(r, w):
         from orrunfx.app import main_window as MW
 
         w.act_check_updates.trigger()
-        end = time.monotonic() + 2
-        while time.monotonic() < end and not [b for b in w.findChildren(MW.QMessageBox) if b.isVisible()]:
-            QApplication.processEvents()
-            time.sleep(0.01)
+        wait_until(lambda: [b for b in w.findChildren(MW.QMessageBox) if b.isVisible()], 10,
+                   pump=QApplication.processEvents)
         for b in w.findChildren(MW.QMessageBox):
             b.close()
     elif op == "components":  # Help > Components: tick things about, never start a download
