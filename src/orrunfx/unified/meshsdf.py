@@ -31,7 +31,7 @@ def weld(points: np.ndarray, tris: np.ndarray, tol: float = WELD) -> tuple[np.nd
     P = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
     if not len(P):
         return P, np.zeros((0, 3), np.int64)
-    ext = float((P.max(0) - P.min(0)).max()) or 1.0
+    ext = float(np.max(P.max(0) - P.min(0))) or 1.0
     q = np.round((P - P.min(0)) / (tol * ext)).astype(np.int64)
     _, first, inv = np.unique(q, axis=0, return_index=True, return_inverse=True)
     u = P[first]
@@ -144,6 +144,7 @@ def distance(points: np.ndarray, tris: np.ndarray, use_native: bool | None = Non
     V, T = weld(points, tris)
     if native.wants("sdf_eval", use_native):
         core = native._core
+        assert core is not None
         prog = program(0)
 
         def run(p):

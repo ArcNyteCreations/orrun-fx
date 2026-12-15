@@ -166,8 +166,9 @@ def index(store, use_native: bool | None = None) -> BrickIndex:
     coords = [np.ascontiguousarray(L.coord, np.int32) for L in store.levels]
     edges = np.ascontiguousarray(store.levels[0].edge_cell if store.levels else np.zeros(0), np.uint32)
     if native.wants("brick_index", use_native):
-        top, child, slot, bits, first = native._core.brick_index(coords, [int(x) for x in top0],
-                                                                  [int(x) for x in dims], edges)
+        core = native._core
+        assert core is not None
+        top, child, slot, bits, first = core.brick_index(coords, [int(x) for x in top0], [int(x) for x in dims], edges)
         return BrickIndex(top0, dims, top, [np.zeros((0, 8), np.uint32)] + list(child), slot, bits, first)
     return build_np(coords, top0, dims, edges)
 
@@ -181,8 +182,9 @@ def lookup(store, level: int, query, cells, use_native: bool | None = None):
         top0, dims = _top_grid(store)
         coords = [np.ascontiguousarray(L.coord, np.int32) for L in store.levels]
         edges = np.ascontiguousarray(store.levels[0].edge_cell, np.uint32)
-        return native._core.brick_find(coords, [int(x) for x in top0], [int(x) for x in dims], edges, int(level),
-                                       q, ce)
+        core = native._core
+        assert core is not None
+        return core.brick_find(coords, [int(x) for x in top0], [int(x) for x in dims], edges, int(level), q, ce)
     ix = index(store, use_native=False)
     rows, at = ix.find(level, q)
     ok = (ce[:, 1] >= 0) & (ce[:, 1] < 512)

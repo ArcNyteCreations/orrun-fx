@@ -136,6 +136,7 @@ def distance(model, program: str | None = None, use_native: bool | None = None):
         program = compile_model(model)
     if program is not None and native.wants("sdf_eval", use_native):
         core = native._core
+        assert core is not None
 
         def run(p):
             return core.sdf_eval(program, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)))

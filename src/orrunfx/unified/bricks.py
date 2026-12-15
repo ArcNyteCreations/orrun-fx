@@ -341,9 +341,11 @@ class BrickStore:
             store.top0 = tuple(int(x) for x in b0)
             store.top = tuple(int(x) for x in b1 - b0 + 1)
         if program is not None and native.wants("brick_build", use_native):
-            out = native._core.brick_build(program, [float(x) for x in store.origin], store.cell, int(levels),
-                                           store.band, float(lipschitz), float(keep), bool(cull), bool(dense_top),
-                                           [int(x) for x in b0], [int(x) for x in b1], int(batch), meshes)
+            core = native._core
+            assert core is not None
+            out = core.brick_build(program, [float(x) for x in store.origin], store.cell, int(levels), store.band,
+                                   float(lipschitz), float(keep), bool(cull), bool(dense_top), [int(x) for x in b0],
+                                   [int(x) for x in b1], int(batch), meshes)
             store.levels = [Level(c, s) for c, s in out]
             if edges is not None and store.levels and len(store.levels[0]):
                 find_edges(store, distance, edges, batch=batch)
@@ -612,11 +614,13 @@ class BrickStore:
             from .layout import _top_grid
 
             top0, dims = _top_grid(self)
-            return native._core.brick_apron([np.ascontiguousarray(lv.coord, np.int32) for lv in self.levels],
-                                            [np.ascontiguousarray(lv.sdf, np.uint8) for lv in self.levels],
-                                            [float(x) for x in self.origin], float(self.cell), float(self.band),
-                                            bool(self.dense_top), [int(x) for x in top0], [int(x) for x in dims],
-                                            int(level), float(self.far()))
+            core = native._core
+            assert core is not None
+            return core.brick_apron([np.ascontiguousarray(lv.coord, np.int32) for lv in self.levels],
+                                    [np.ascontiguousarray(lv.sdf, np.uint8) for lv in self.levels],
+                                    [float(x) for x in self.origin], float(self.cell), float(self.band),
+                                    bool(self.dense_top), [int(x) for x in top0], [int(x) for x in dims], int(level),
+                                    float(self.far()))
         out = np.empty((n, 9, 9, 9), np.uint8)
         out[:, :8, :8, :8] = np.asarray(L.sdf).reshape(n, 8, 8, 8)
         g = np.array([(x, y, z) for z in range(9) for y in range(9) for x in range(9)
