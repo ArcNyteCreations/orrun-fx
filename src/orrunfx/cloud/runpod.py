@@ -18,7 +18,7 @@ Usage::
     python -m orrunfx.cloud.runpod terminate POD_ID
     python -m orrunfx.cloud.runpod pick --repo OWNER/NAME [--local-label local-gpu] [--kind short|long]
     python -m orrunfx.cloud.runpod pick-gpu [--tier light|heavy] [--est-minutes N] [--approved]
-    python -m orrunfx.cloud.runpod pick-image [--image ghcr.io/toraech/splatchar-gpu-runner:latest]
+    python -m orrunfx.cloud.runpod pick-image [--image ghcr.io/arcnytecreations/splatchar-gpu-runner:latest]
 
 Routing (Tora's rules, docs/CLOUD_GPU.md): only big renders, expected to run
 longer than 30 minutes, wait for the free local 4090 when it is busy. Every
@@ -68,7 +68,7 @@ DEFAULT_IMAGE = "nvidia/cuda:12.8.1-runtime-ubuntu24.04"
 # without a floor the fallback chain once landed on a 12.4 host and Warp saw no GPU (#381). Raise it with Warp.
 MIN_CUDA = "13.0"
 # Built by .github/workflows/gpu-image.yml; used whenever it can be pulled without a login.
-PREBUILT_IMAGE = "ghcr.io/toraech/orrun-fx-gpu-runner:latest"
+PREBUILT_IMAGE = "ghcr.io/arcnytecreations/orrun-fx-gpu-runner:latest"  # moved with the repo; must be a public package
 
 # Runs inside the pod. Secrets arrive as env vars, never on the command line.
 RUNNER_BOOTSTRAP = r"""set -euo pipefail
