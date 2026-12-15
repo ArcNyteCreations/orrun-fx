@@ -235,12 +235,19 @@ jobs:
       - name: Nightly extreme tests
         if: env.NIGHTLY == 'true'
         env:
-          ORRUNFX_FUZZ_SCALE: ${{ needs.start.outputs.target == 'local' && '100' || '10' }}
-          ORRUNFX_SOAK_MINUTES: ${{ needs.start.outputs.target == 'local' && '120' || '10' }}
+          # On the 4090: the soak (CPU + GPU) runs 30 min each and fuzz x25 nightly, so the nightly fits in about
+          # 2 hours and frees the PC for the day's GPU work; Sundays (UTC) run the full 2-hour soak and fuzz x100
+          # (owner 2026-12-15). Pods stay at 10 min / x10.
+          LOCAL: ${{ needs.start.outputs.target == 'local' }}
           ORRUNFX_CRASH_ROUNDS: "40"
           # keeps failing examples between nights so they are retried first (the local runner keeps this folder)
           ORRUNFX_HYPOTHESIS_DB: ${{ runner.tool_cache }}/orrunfx-hypothesis
         run: |
+          if [ "$LOCAL" != "true" ]; then soak=10; fuzz=10
+          elif [ "$(date -u +%u)" = 7 ]; then soak=120; fuzz=100  # weekly full soak
+          else soak=30; fuzz=25; fi
+          echo "soak ${soak} min, fuzz x${fuzz}"
+          export ORRUNFX_SOAK_MINUTES=$soak ORRUNFX_FUZZ_SCALE=$fuzz
           "$VPY" -m pytest -q --nightly --gpu -p no:cacheprovider --durations=25 \
             tests/fuzz tests/property tests/physics tests/golden tests/huge tests/crash tests/soak \
             tests/audio/modal/test_sound_render.py::test_full_sound_gate_on_the_gpu

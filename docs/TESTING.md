@@ -213,7 +213,7 @@ eight kinds of extreme tests. The fast versions run on every pull request
 | Golden images: viewport render (exact) and simulated reference shots | `tests/golden` | yes | + GPU viewport |
 | Huge scenes: 1k objects edited one at a time, undo memory | `tests/huge` | yes | 10k objects, 10k rigid bodies and 1M-30M particles on the GPU |
 | Crash safety: hard-kill mid-save, mid-edit, mid-simulation; autosave recovery | `tests/crash` | 6 kills each | 40 kills each |
-| Soak: hours of scene switching, simulating, undo, export, save/load; memory and speed watched | `tests/soak` | 20 s | 2 h CPU + 2 h GPU |
+| Soak: hours of scene switching, simulating, undo, export, save/load; memory and speed watched | `tests/soak` | 20 s | 30 min CPU + 30 min GPU on the 4090 nightly; 2 h each on Sundays (UTC) |
 | AI agent tester: Claude drives the engine through MCP looking for bugs | `tests/agent` | harness only | 40 turns (needs the `ANTHROPIC_API_KEY` secret) |
 
 ### Running them
