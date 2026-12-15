@@ -28,6 +28,8 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 from . import field as F
 from . import field_tiles as FT
 
@@ -35,11 +37,15 @@ APRON = F.BRICK + 1  # corners per side with the +1 apron
 APRON3 = APRON * APRON * APRON
 ROOT_STEPS = 22  # bisection steps on [0, 1] of a cell crossing: 2^-22 of a cell
 TIE_SLACK = 1.000001
+SMOOTH_H = 0.5  # FR3: the smooth normal's stencil, cells each side (field.SMOOTH_H)
+SMOOTH_H_EDGE = 0.15  # ... where it touches a sharp-edge cell (field.SMOOTH_H_EDGE)
 EDGE_COS_LO = 0.9945  # cos 6 deg: below this angle between smooth and cell normal, the smooth one
 EDGE_COS_HI = 0.9781  # cos 12 deg: past this, the cell's own (an edge the stencil straddles)
 vec8i = wp.types.vector(length=8, dtype=int)
 SEAM = 1.0  # FR2 default facing pick (field_tiles.seam_weight); chosen by the seam measurement
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # the order of inst_r / inst_t0
+FILTERS = {name: k for k, name in enumerate(FT.FILTERS)}  # FieldTree.filt
+FILTER = FT.FILTER
 
 
 @wp.struct
@@ -64,6 +70,7 @@ class FieldTree:
     inst_nb: wp.array(dtype=int)  # per instance: its store's brick count
     inst_r: wp.array(dtype=wp.vec4i)  # per instance: tile r of colour, roughmetal, occlusion, normal (0 = none)
     inst_t0: wp.array(dtype=wp.vec4i)  # per instance: first texel of its store in each channel's atlas
+    inst_nax: wp.array(dtype=int)  # per instance: 1 = normal tiles in the facing's axes ("normal-axis", FR3)
     tex_col: wp.array(dtype=wp.uint8)  # colour texels, RGBA8 (sRGB-encoded, as BC7 decodes)
     tex_coef: wp.array(dtype=wp.vec3)  # spectral uplift coefficients of each colour texel (spectral renders)
     tex_rm: wp.array(dtype=wp.float16)  # roughness, metallic (0..1) a texel
@@ -73,6 +80,15 @@ class FieldTree:
     sp_minv: wp.mat33  # ... and the inverse of their RGB matrix
     seam: float  # 1 = hard facing pick; below 1 the second facing blends in past q = seam (field_tiles)
     ao: int  # 1 = occlusion tiles darken indirect light (glTF's meaning); 0 = read but not applied
+    filt: int  # FR3 tile filter: 0 bilinear clamped to the tile (FR2), 1 bilinear, 2 cubic B-spline,
+    # 3 Catmull-Rom; 1-3 read across brick borders from the neighbour's tile of the same facing (no seams)
+    # FR3 sharp edges: per brick (first record, count) into the edge records, sorted by cell; per record its cell
+    # (z*64 + y*8 + x), header (plane count | concave << 2) and 3 planes (unit normal, offset in cells from the
+    # cell centre)
+    b_edge: wp.array(dtype=wp.vec2i)
+    e_cell: wp.array(dtype=int)
+    e_head: wp.array(dtype=int)
+    e_pl: wp.array(dtype=wp.vec4)
 
 
 @wp.struct
@@ -83,6 +99,8 @@ class FieldHit:
     b: int  # the hit brick's row
     p: wp.vec3  # the hit in the brick's cells (local, [0, 8]^3)
     nl: wp.vec3  # the local (store-space) normal, unit
+    ng: wp.vec3  # FR3: unit world normal of the surface actually hit (the hit cell's trilinear gradient, or the
+    # active plane of a sharp-edge cell): new rays leave on its side; ``normal`` is the shading normal
 
 
 @wp.struct
@@ -170,46 +188,71 @@ def cell_gradient(a: wp.array(dtype=wp.float16), b: int, cx: int, cy: int, cz: i
     return wp.vec3(gx, gy, gz)
 
 
-@wp.func
-def sample_near(a: wp.array(dtype=wp.float16), nb: wp.array(dtype=int), b: int, p: wp.vec3, k: int) -> wp.vec2:
-    """Trilinear distance at brick-cell coords ``p`` that may lie past brick ``b``'s faces along axis ``k`` only,
-    read from the face neighbour there, or (no neighbour) at ``p`` clamped to ``b``. Returns (distance, the
-    coordinate along ``k`` actually read, in ``b``'s frame)."""
-    q = p
-    bb = b
-    x = p[k]
-    if p[k] > 8.0:
-        j = nb[b * 6 + 2 * k]
-        if j >= 0:
-            bb = j
-            q[k] = p[k] - 8.0
+@wp.func(inline=False)
+def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> wp.vec2:
+    """Distance (cells) at brick-cell coords ``p`` of brick row ``b`` that may lie in any of its 26 neighbours
+    (a face neighbour by its row, others by key), edge cells by their planes; with no brick there, ``p`` clamped
+    into ``b``. Second slot: 1 in a sharp-edge cell."""
+    ox = int(wp.floor(p[0] * 0.125))
+    oy = int(wp.floor(p[1] * 0.125))
+    oz = int(wp.floor(p[2] * 0.125))
+    if ox == 0 and oy == 0 and oz == 0:
+        return sample_brick_ef(fld, b, p)
+    n = wp.abs(ox) + wp.abs(oy) + wp.abs(oz)
+    j = int(-1)
+    if n == 1:
+        k = int(0)
+        sgn = ox
+        if oy != 0:
+            k = 1
+            sgn = oy
+        elif oz != 0:
+            k = 2
+            sgn = oz
+        if sgn > 0:
+            j = fld.b_nb[b * 6 + 2 * k]
         else:
-            x = 8.0
-    elif p[k] < 0.0:
-        j = nb[b * 6 + 2 * k + 1]
-        if j >= 0:
-            bb = j
-            q[k] = p[k] + 8.0
-        else:
-            x = 0.0
-    return wp.vec2(sample_brick(a, bb, q), x)
+            j = fld.b_nb[b * 6 + 2 * k + 1]
+    else:
+        ky = wp.int64(KEY_Y)
+        j = find_brick(fld, inst, fld.b_key[b] + (wp.int64(ox) * ky + wp.int64(oy)) * ky + wp.int64(oz))
+    if j >= 0:
+        return sample_brick_ef(fld, j, p - wp.vec3(8.0 * float(ox), 8.0 * float(oy), 8.0 * float(oz)))
+    # no brick there (a sparse store's diagonal gap; a U1 store keeps every brick within 1.8 cells, so a stencil
+    # 0.87 cells from the surface never lands in one): the brick's field extended linearly past its face, a
+    # better stand-in for the coarser level the CPU reference reads than the clamped (constant) value
+    q = wp.vec3(wp.clamp(p[0], 0.0, 8.0), wp.clamp(p[1], 0.0, 8.0), wp.clamp(p[2], 0.0, 8.0))
+    ix = wp.min(int(wp.floor(q[0])), 7)
+    iy = wp.min(int(wp.floor(q[1])), 7)
+    iz = wp.min(int(wp.floor(q[2])), 7)
+    g = cell_gradient(fld.apron, b, ix, iy, iz, q - wp.vec3(float(ix), float(iy), float(iz)))
+    return wp.vec2(sample_brick_e(fld, b, q) + wp.dot(g, p - q), 0.0)
 
 
-@wp.func
-def smooth_gradient(a: wp.array(dtype=wp.float16), nb: wp.array(dtype=int), b: int, p: wp.vec3) -> wp.vec3:
-    """Central difference of the trilinear distance half a cell each side of ``p`` (brick-cell coords), reading
-    across the brick's faces from its face neighbours (one-sided where a neighbour is absent): the same normal as
-    the CPU reference's ``BrickSet.gradient``."""
+@wp.func(inline=False)
+def smooth_gradient(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> wp.vec3:
+    """FR3 smooth normal: the gradient from the field at the 8 corners of a cube SMOOTH_H cells each side of ``p``
+    (brick-cell coords), read across brick borders, sharp-edge cells by their planes: the CPU reference's
+    ``BrickSet.gradient``. FR1's central difference half a cell each side carried the 8-bit distances'
+    rounding in its 6 samples; the 8 cube corners average more of it (U0 smooth object, against the true normals:
+    median 0.44 -> 0.28 deg, p99 1.17 -> 1.09; SciFi Helmet's FR2 store against its face normals: median 4.3 -> 2.8
+    deg). Where a corner lands in a sharp-edge cell the cube shrinks to SMOOTH_H_EDGE, so the normal doesn't
+    round over the crease (SciFi Helmet close-up, pixels next to edge cells against the mesh's faces: p50 1.95 ->
+    0.92 deg, p90 18.6 -> 9.7)."""
     g = wp.vec3(0.0)
-    for k in range(3):
-        pa = p
-        pb = p
-        pa[k] = p[k] - 0.5
-        pb[k] = p[k] + 0.5
-        fa = sample_near(a, nb, b, pa, k)
-        fb = sample_near(a, nb, b, pb, k)
-        g[k] = (fb[0] - fa[0]) / wp.max(fb[1] - fa[1], 1.0e-6)
-    return g
+    edge = float(0.0)
+    for k in range(8):
+        s = wp.vec3(float(2 * (k & 1) - 1), float(2 * ((k >> 1) & 1) - 1), float(2 * ((k >> 2) & 1) - 1))
+        v = sample_any(fld, inst, b, p + s * SMOOTH_H)
+        g += s * v[0]
+        edge += v[1]
+    if edge == 0.0:
+        return g * (1.0 / (8.0 * SMOOTH_H))
+    g = wp.vec3(0.0)
+    for k in range(8):
+        s = wp.vec3(float(2 * (k & 1) - 1), float(2 * ((k >> 1) & 1) - 1), float(2 * ((k >> 2) & 1) - 1))
+        g += s * sample_any(fld, inst, b, p + s * SMOOTH_H_EDGE)[0]
+    return g * (1.0 / (8.0 * SMOOTH_H_EDGE))
 
 
 @wp.func
@@ -287,19 +330,221 @@ def first_root(c000: float, c100: float, c010: float, c110: float, c001: float, 
     return -1.0
 
 
+@wp.func
+def edge_find(fld: FieldTree, b: int, cx: int, cy: int, cz: int) -> int:
+    """The edge record of cell (cx, cy, cz) of brick row ``b`` (binary search in its records), -1 if none."""
+    be = fld.b_edge[b]
+    if be[1] == 0:
+        return -1
+    key = cx + 8 * cy + 64 * cz
+    lo = be[0]
+    hi = be[0] + be[1] - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        k = fld.e_cell[mid]
+        if k == key:
+            return mid
+        if k < key:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+
+@wp.func
+def _plane(fld: FieldTree, e: int, k: int, rel: wp.vec3) -> float:
+    pl = fld.e_pl[3 * e + k]
+    return pl[0] * rel[0] + pl[1] * rel[1] + pl[2] * rel[2] - pl[3]
+
+
+@wp.func
+def edge_planes_value(fld: FieldTree, e: int, rel: wp.vec3) -> wp.vec2:
+    """(max (convex) or min (concave) of edge record ``e``'s planes, active plane) at ``rel``: the distance on
+    and inside the surface, and piecewise linear, which the root solve needs."""
+    h = fld.e_head[e]
+    cnt = wp.max(h & 3, 1)
+    concave = (h >> 2) & 1
+    best = _plane(fld, e, 0, rel)
+    kb = int(0)
+    for k in range(1, 3):
+        if k < cnt:
+            v = _plane(fld, e, k, rel)
+            if (concave == 1 and v < best) or (concave == 0 and v > best):
+                best = v
+                kb = k
+    return wp.vec2(best, float(kb))
+
+
+@wp.func
+def edge_value(fld: FieldTree, e: int, rel: wp.vec3) -> wp.vec2:
+    """(distance in cells, active plane) of edge record ``e`` at ``rel`` (cells from the cell centre)."""
+    h = fld.e_head[e]
+    cnt = wp.max(h & 3, 1)
+    concave = (h >> 2) & 1
+    best = _plane(fld, e, 0, rel)
+    kb = int(0)
+    for k in range(1, 3):
+        if k < cnt:
+            v = _plane(fld, e, k, rel)
+            if (concave == 1 and v < best) or (concave == 0 and v > best):
+                best = v
+                kb = k
+    if (best > 0.0) == (concave == 1):  # inside the surface: the max (min) of the planes is exact
+        return wp.vec2(best, float(kb))
+    sg = float(1.0)  # outside the planes' solid: the true distance to it (U1's edge_distance since c785811)
+    if concave == 1:
+        sg = -1.0
+    return wp.vec2(sg * solid_distance(fld, e, cnt, rel, sg), float(kb))
+
+
+@wp.func
+def _pn(fld: FieldTree, e: int, k: int) -> wp.vec3:
+    pl = fld.e_pl[3 * e + k]
+    return wp.vec3(pl[0], pl[1], pl[2])
+
+
+@wp.func(inline=False)
+def solid_distance(fld: FieldTree, e: int, cnt: int, rel: wp.vec3, sg: float) -> float:
+    """Distance from ``rel`` (outside) to the solid where every plane value times ``sg`` is <= 0: the nearest
+    valid face, edge or corner (the CPU reference's ``field._solid_distance``)."""
+    ev = wp.vec3(0.0)
+    for k in range(3):
+        if k < cnt:
+            ev[k] = sg * _plane(fld, e, k, rel)
+    best = float(1.0e30)
+    for k in range(3):
+        if k < cnt:
+            if ev[k] > 0.0:
+                ok = int(1)
+                for j in range(3):
+                    if j != k and j < cnt:
+                        if ev[j] - ev[k] * wp.dot(_pn(fld, e, j), _pn(fld, e, k)) > 1.0e-6:
+                            ok = 0
+                if ok == 1:
+                    best = wp.min(best, ev[k])
+    for i in range(3):
+        for j in range(3):
+            if i < j and j < cnt:
+                c = wp.dot(_pn(fld, e, i), _pn(fld, e, j))
+                den = 1.0 - c * c
+                if den > 1.0e-6:
+                    a = (ev[i] - c * ev[j]) / den
+                    b = (ev[j] - c * ev[i]) / den
+                    if a > 0.0 and b > 0.0:
+                        ok = int(1)
+                        for k in range(3):
+                            if k != i and k != j and k < cnt:
+                                if ev[k] - a * wp.dot(_pn(fld, e, i), _pn(fld, e, k)) - b * wp.dot(_pn(fld, e, j), _pn(fld, e, k)) > 1.0e-6:
+                                    ok = 0
+                        if ok == 1:
+                            best = wp.min(best, wp.sqrt(wp.max(a * ev[i] + b * ev[j], 0.0)))
+    if best >= 1.0e30 and cnt == 3:
+        nm = wp.matrix_from_rows(_pn(fld, e, 0), _pn(fld, e, 1), _pn(fld, e, 2))
+        if wp.abs(wp.determinant(nm)) > 1.0e-9:
+            best = wp.length(wp.inverse(nm) * ev)
+    if best >= 1.0e30:
+        best = ev[0]
+        for k in range(3):
+            if k < cnt:
+                best = wp.max(best, ev[k])
+    return best
+
+
+@wp.func(inline=False)
+def edge_root(fld: FieldTree, e: int, pa: wp.vec3, pb: wp.vec3) -> wp.vec2:
+    """First s in [0, 1] where edge record ``e``'s distance changes sign along pa + s (pb - pa) (cells from the
+    cell centre) and the plane active there; s = -1 if none. Linear between plane crossings: exact."""
+    h = fld.e_head[e]
+    cnt = wp.max(h & 3, 1)
+    ab = pb - pa
+    # crossings of plane pairs inside (0, 1), sorted (unused ones stay at 2)
+    c0 = float(2.0)
+    c1 = float(2.0)
+    c2 = float(2.0)
+    for i in range(3):
+        for j in range(3):
+            if i < j and j < cnt:
+                ai = _plane(fld, e, i, pa)
+                aj = _plane(fld, e, j, pa)
+                pli = fld.e_pl[3 * e + i]
+                plj = fld.e_pl[3 * e + j]
+                bi = pli[0] * ab[0] + pli[1] * ab[1] + pli[2] * ab[2]
+                bj = plj[0] * ab[0] + plj[1] * ab[1] + plj[2] * ab[2]
+                if bi != bj:
+                    x = (aj - ai) / (bi - bj)
+                    if x > 0.0 and x < 1.0:
+                        if x < c0:
+                            c2 = c1
+                            c1 = c0
+                            c0 = x
+                        elif x < c1:
+                            c2 = c1
+                            c1 = x
+                        else:
+                            c2 = wp.min(c2, x)
+    lo = float(0.0)
+    flo = edge_planes_value(fld, e, pa)[0]
+    for j in range(4):
+        hi = float(1.0)
+        if j == 0:
+            hi = c0
+        elif j == 1:
+            hi = c1
+        elif j == 2:
+            hi = c2
+        if hi <= 1.0 and hi > lo:
+            fhi = edge_planes_value(fld, e, pa + ab * hi)[0]
+            if (flo < 0.0) != (fhi < 0.0):
+                x = lo
+                if flo != fhi:
+                    x = lo + (hi - lo) * flo / (flo - fhi)
+                k = edge_planes_value(fld, e, pa + ab * (0.5 * (lo + hi)))[1]
+                return wp.vec2(x, k)
+            lo = hi
+            flo = fhi
+    return wp.vec2(-1.0, 0.0)
+
+
+@wp.func
+def sample_brick_ef(fld: FieldTree, b: int, p: wp.vec3) -> wp.vec2:
+    """``sample_brick`` with the brick's sharp-edge cells read from their planes (the U1 store's distance), and
+    1 in the second slot where ``p`` is in an edge cell."""
+    if fld.b_edge[b][1] > 0:
+        q = wp.vec3(wp.clamp(p[0], 0.0, 8.0), wp.clamp(p[1], 0.0, 8.0), wp.clamp(p[2], 0.0, 8.0))
+        ix = wp.min(int(wp.floor(q[0])), 7)
+        iy = wp.min(int(wp.floor(q[1])), 7)
+        iz = wp.min(int(wp.floor(q[2])), 7)
+        e = edge_find(fld, b, ix, iy, iz)
+        if e >= 0:
+            return wp.vec2(edge_value(fld, e, q - wp.vec3(float(ix) + 0.5, float(iy) + 0.5, float(iz) + 0.5))[0], 1.0)
+    return wp.vec2(sample_brick(fld.apron, b, p), 0.0)
+
+
+@wp.func
+def sample_brick_e(fld: FieldTree, b: int, p: wp.vec3) -> float:
+    """``sample_brick`` with the brick's sharp-edge cells read from their planes (the U1 store's distance)."""
+    return sample_brick_ef(fld, b, p)[0]
+
+
 @wp.struct
 class _BrickHit:
     t: float
     p: wp.vec3  # brick-cell coords of the hit
     cell: wp.vec3  # the hit cell (as floats)
+    e: int  # FR3: the sharp-edge record of the hit cell (-1: a trilinear cell) ...
+    k: int  # ... and the plane active at the hit
 
 
-@wp.func
-def walk_brick(a: wp.array(dtype=wp.float16), b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float) -> _BrickHit:
+@wp.func(inline=False)
+def walk_brick(fld: FieldTree, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float) -> _BrickHit:
     """3D DDA over brick ``b``'s cells for the ray o + t d (brick-cell coords) between tn and tf: the first
-    crossing (t = -1 if none)."""
+    crossing (t = -1 if none). Sharp-edge cells (FR3) are solved against their planes, whatever their corners."""
+    a = fld.apron
+    has_e = fld.b_edge[b][1] > 0
     r = _BrickHit()
     r.t = -1.0
+    r.e = -1
+    r.k = 0
     base = b * APRON3
     eps = 1.0e-4 / wp.max(wp.max(wp.abs(d[0]), wp.abs(d[1])), wp.max(wp.abs(d[2]), 1.0e-20))  # 1e-4 cell
     p = o + d * (tn + eps)
@@ -339,7 +584,23 @@ def walk_brick(a: wp.array(dtype=wp.float16), b: int, o: wp.vec3, d: wp.vec3, tn
         c111 = _corner(a, base, cx + 1, cy + 1, cz + 1)
         mn = wp.min(wp.min(wp.min(c000, c100), wp.min(c010, c110)), wp.min(wp.min(c001, c101), wp.min(c011, c111)))
         mx = wp.max(wp.max(wp.max(c000, c100), wp.max(c010, c110)), wp.max(wp.max(c001, c101), wp.max(c011, c111)))
-        if mn < 0.0 and mx >= 0.0 and t_exit > t:
+        e = int(-1)
+        if has_e:
+            e = edge_find(fld, b, cx, cy, cz)
+        if e >= 0:
+            if t_exit > t:
+                ctr = wp.vec3(float(cx) + 0.5, float(cy) + 0.5, float(cz) + 0.5)
+                er = edge_root(fld, e, o + d * t - ctr, o + d * t_exit - ctr)
+                if er[0] >= 0.0:
+                    cf = wp.vec3(float(cx), float(cy), float(cz))
+                    r.t = t + er[0] * (t_exit - t)
+                    w = o + d * r.t - cf
+                    r.p = cf + wp.vec3(wp.clamp(w[0], 0.0, 1.0), wp.clamp(w[1], 0.0, 1.0), wp.clamp(w[2], 0.0, 1.0))
+                    r.cell = cf
+                    r.e = e
+                    r.k = int(er[1])
+                    return r
+        elif mn < 0.0 and mx >= 0.0 and t_exit > t:
             cf = wp.vec3(float(cx), float(cy), float(cz))
             pa = o + d * t - cf
             pb = o + d * t_exit - cf
@@ -368,7 +629,7 @@ def walk_brick(a: wp.array(dtype=wp.float16), b: int, o: wp.vec3, d: wp.vec3, tn
     return r
 
 
-@wp.func
+@wp.func(inline=False)
 def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
     m = fld.inst_inv[i]
     ol = wp.transform_point(m, o)
@@ -382,6 +643,8 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
     best_b = int(-1)
     best_p = wp.vec3(0.0)
     best_cell = wp.vec3(0.0)
+    best_e = int(-1)
+    best_k = int(0)
     while wp.bvh_query_next(q, li, fh.t * TIE_SLACK):
         b = base + li
         oc = (ol - fld.b_lo[b]) * inv_c
@@ -397,36 +660,39 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
             elif oc[k] < 0.0 or oc[k] > 8.0:
                 tf = -1.0
         if tn < tf:
-            bh = walk_brick(fld.apron, b, oc, dc, tn, tf)
+            bh = walk_brick(fld, b, oc, dc, tn, tf)
             if bh.t >= 0.0 and bh.t < fh.t:
                 fh.t = bh.t
                 fh.inst = i
                 best_b = b
                 best_p = bh.p
                 best_cell = bh.cell
+                best_e = bh.e
+                best_k = bh.k
     if best_b >= 0 and fh.inst == i:
-        g = cell_gradient(fld.apron, best_b, int(best_cell[0]), int(best_cell[1]), int(best_cell[2]),
-                          best_p - best_cell)
-        if fld.smooth == 1:
-            gs = smooth_gradient(fld.apron, fld.b_nb, best_b, best_p)
-            # where the smooth normal leaves the hit cell's own normal by more than a facet's worth, the stencil
-            # straddles a sharp edge: keep the cell's normal there (blended, so no seam shows)
-            lc = wp.length(g)
-            ls = wp.length(gs)
-            if lc > 0.0 and ls > 0.0:
-                c = wp.dot(g, gs) / (lc * ls)
-                w = wp.clamp((c - EDGE_COS_HI) / (EDGE_COS_LO - EDGE_COS_HI), 0.0, 1.0)
-                w = w * w * (3.0 - 2.0 * w)
-                g = g / lc * (1.0 - w) + gs / ls * w
-        # local -> world normal: the inverse transpose of local-to-world = the transpose of world-to-local
-        gw = wp.vec3(m[0, 0] * g[0] + m[1, 0] * g[1] + m[2, 0] * g[2],
-                     m[0, 1] * g[0] + m[1, 1] * g[1] + m[2, 1] * g[2],
-                     m[0, 2] * g[0] + m[1, 2] * g[1] + m[2, 2] * g[2])
-        ln = wp.length(gw)
-        if ln > 0.0:
-            fh.normal = gw / ln
+        geo = wp.vec3(0.0)
+        g = wp.vec3(0.0)
+        if best_e >= 0:  # a sharp-edge cell: its active plane is the surface, exactly (shading and geometry)
+            pl = fld.e_pl[3 * best_e + best_k]
+            geo = wp.vec3(pl[0], pl[1], pl[2])
+            g = geo
         else:
-            fh.normal = -wp.normalize(d)
+            geo = cell_gradient(fld.apron, best_b, int(best_cell[0]), int(best_cell[1]), int(best_cell[2]),
+                                best_p - best_cell)
+            g = geo
+            if fld.smooth == 1:
+                gs = smooth_gradient(fld, i, best_b, best_p)
+                # where the smooth normal leaves the hit cell's own normal by more than a facet's worth, the
+                # stencil straddles a sharp edge: keep the cell's normal there (blended, so no seam shows)
+                lc = wp.length(g)
+                ls = wp.length(gs)
+                if lc > 0.0 and ls > 0.0:
+                    c = wp.dot(g, gs) / (lc * ls)
+                    w = wp.clamp((c - EDGE_COS_HI) / (EDGE_COS_LO - EDGE_COS_HI), 0.0, 1.0)
+                    w = w * w * (3.0 - 2.0 * w)
+                    g = g / lc * (1.0 - w) + gs / ls * w
+        fh.normal = _to_world(m, g, d)
+        fh.ng = _to_world(m, geo, d)
         fh.b = best_b
         fh.p = best_p
         lg = wp.length(g)
@@ -438,6 +704,18 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
 
 
 @wp.func
+def _to_world(m: wp.mat44, g: wp.vec3, d: wp.vec3) -> wp.vec3:
+    """A local normal to world: the inverse transpose of local-to-world = the transpose of world-to-local."""
+    gw = wp.vec3(m[0, 0] * g[0] + m[1, 0] * g[1] + m[2, 0] * g[2],
+                 m[0, 1] * g[0] + m[1, 1] * g[1] + m[2, 1] * g[2],
+                 m[0, 2] * g[0] + m[1, 2] * g[1] + m[2, 2] * g[2])
+    ln = wp.length(gw)
+    if ln > 0.0:
+        return gw / ln
+    return -wp.normalize(d)
+
+
+@wp.func(inline=False)
 def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float) -> FieldHit:
     """Nearest field crossing in (tmin, tmax) along o + t d (``inst`` = -1 if none)."""
     fh = FieldHit()
@@ -474,9 +752,11 @@ class FieldShade:
     inst: int
     fa: int  # main facing
     ta: int
+    ba: int  # FR3: the brick row whose tile ``ta`` is (the hit's own, or the neighbour it fell back to)
     ua: wp.vec2
     fb: int  # second facing
     tb: int
+    bb: int
     ub: wp.vec2
     wb: float  # weight of the second facing (0 = hard pick)
     n: wp.vec3  # world shading normal (unit, outward)
@@ -525,15 +805,17 @@ def _uv(f: int, local: wp.vec3) -> wp.vec2:
 @wp.struct
 class _TileAt:
     t: int
+    b: int  # the brick row of tile t
     uv: wp.vec2
 
 
-@wp.func
+@wp.func(inline=False)
 def tile_at(fld: FieldTree, inst: int, b: int, local: wp.vec3, f: int) -> _TileAt:
     """The tile for facing ``f`` at in-brick coords ``local`` ([0, 1]^3) of brick ``b``: its own, else the nearest
     of the 26 neighbours' (by the gap from the point to the neighbour's box), read at the shifted position."""
     r = _TileAt()
     r.t = tile_of(fld, b, f)
+    r.b = b
     r.uv = _uv(f, local)
     if r.t >= 0:
         return r
@@ -558,6 +840,7 @@ def tile_at(fld: FieldTree, inst: int, b: int, local: wp.vec3, f: int) -> _TileA
                             if t >= 0:
                                 best = gap
                                 r.t = t
+                                r.b = j
                                 r.uv = _uv(f, local - o)
     return r
 
@@ -594,6 +877,152 @@ def srgb_to_linear(c: float) -> float:
 
 
 @wp.func
+def _axis_key(ax: int) -> wp.int64:
+    ky = wp.int64(KEY_Y)
+    if ax == 0:
+        return ky * ky
+    if ax == 1:
+        return ky
+    return wp.int64(1)
+
+
+@wp.func
+def nb_tile(fld: FieldTree, inst: int, b: int, f: int, du: int, dv: int) -> int:
+    """The tile of facing ``f`` in the brick ``du``, ``dv`` bricks along the facing's in-tile axes from row ``b``
+    (or one brick in front of or behind it, where the surface steps), -1 if none."""
+    a = f // 2
+    ua = int(1)
+    va = int(2)
+    if a == 1:
+        ua = 0
+    elif a == 2:
+        ua = 0
+        va = 1
+    key = fld.b_key[b] + wp.int64(du) * _axis_key(ua) + wp.int64(dv) * _axis_key(va)
+    for s in range(3):
+        dw = int(0)
+        if s == 1:
+            dw = -1
+        elif s == 2:
+            dw = 1
+        j = find_brick(fld, inst, key + wp.int64(dw) * _axis_key(a))
+        if j >= 0:
+            t = tile_of(fld, j, f)
+            if t >= 0:
+                return t
+    return -1
+
+
+@wp.func
+def cubic_w(t: float, kind: int) -> wp.vec4:
+    """Weights of the 4 taps around t in [0, 1): B-spline (kind 2) or Catmull-Rom (3)."""
+    t2 = t * t
+    t3 = t2 * t
+    if kind == 2:
+        return wp.vec4((1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0, (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0,
+                       (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, t3 / 6.0)
+    return wp.vec4(0.5 * (-t3 + 2.0 * t2 - t), 0.5 * (3.0 * t3 - 5.0 * t2 + 2.0), 0.5 * (-3.0 * t3 + 4.0 * t2 + t),
+                   0.5 * (t3 - t2))
+
+
+@wp.func
+def texel(fld: FieldTree, inst: int, ch: int, t: int, i: int) -> wp.vec3:
+    """Texel ``i`` of tile ``t`` of channel ``ch`` (0 colour sRGB 0..255, 1 roughmetal, 2 occlusion, 3 normal
+    as a facing-frame vector with z rebuilt)."""
+    r = fld.inst_r[inst][ch]
+    ti = fld.inst_t0[inst][ch] + t * r * r + i
+    if ch == 0:
+        return wp.vec3(float(fld.tex_col[4 * ti]), float(fld.tex_col[4 * ti + 1]), float(fld.tex_col[4 * ti + 2]))
+    if ch == 1:
+        return wp.vec3(float(fld.tex_rm[2 * ti]), float(fld.tex_rm[2 * ti + 1]), 0.0)
+    if ch == 2:
+        return wp.vec3(float(fld.tex_ao[ti]), 0.0, 0.0)
+    x = float(fld.tex_nrm[2 * ti])
+    y = float(fld.tex_nrm[2 * ti + 1])
+    return wp.vec3(x, y, wp.sqrt(wp.max(1.0 - x * x - y * y, 0.0)))
+
+
+@wp.func(inline=False)
+def tile_read(fld: FieldTree, inst: int, ch: int, b: int, t: int, f: int, uv: wp.vec2) -> wp.vec3:
+    """Channel ``ch`` of tile ``t`` (of brick row ``b``, facing ``f``) at in-tile coords ``uv`` by the tree's
+    filter (``FieldTree.filt``). Past the tile's border the taps read the neighbour brick's tile of the same
+    facing (the texel grids continue from brick to brick); with none there, the tile's own edge texel."""
+    r = fld.inst_r[inst][ch]
+    rf = float(r)
+    if fld.filt == 0:
+        bl = bilin(r, uv)
+        v = wp.vec3(0.0)
+        for k in range(4):
+            v += texel(fld, inst, ch, t, bl.i[k]) * bl.w[k]
+        return v
+    x = uv[0] * rf - 0.5
+    y = uv[1] * rf - 0.5
+    fx = wp.floor(x)
+    fy = wp.floor(y)
+    tx = x - fx
+    ty = y - fy
+    n = int(4)
+    lo = int(-1)
+    wx = wp.vec4(0.0)
+    wy = wp.vec4(0.0)
+    if fld.filt == 1:
+        n = 2
+        lo = 0
+        wx = wp.vec4(1.0 - tx, tx, 0.0, 0.0)
+        wy = wp.vec4(1.0 - ty, ty, 0.0, 0.0)
+    else:
+        wx = cubic_w(tx, fld.filt)
+        wy = cubic_w(ty, fld.filt)
+    ix0 = int(fx) + lo
+    iy0 = int(fy) + lo
+    # the taps span at most two bricks per axis: the tiles of those (du, dv) pairs, looked up once
+    du0 = int(wp.floor(float(ix0) / rf))
+    dv0 = int(wp.floor(float(iy0) / rf))
+    t00 = t
+    if du0 != 0 or dv0 != 0:
+        t00 = nb_tile(fld, inst, b, f, du0, dv0)
+    t10 = int(-2)
+    t01 = int(-2)
+    t11 = int(-2)
+    v = wp.vec3(0.0)
+    for j in range(4):
+        if j < n:
+            iy = iy0 + j
+            dv = int(wp.floor(float(iy) / rf))
+            for k in range(4):
+                if k < n:
+                    ix = ix0 + k
+                    du = int(wp.floor(float(ix) / rf))
+                    tt = t00
+                    if du != du0 and dv != dv0:
+                        if t11 == -2:
+                            t11 = nb_tile(fld, inst, b, f, du, dv)
+                            if du == 0 and dv == 0:
+                                t11 = t
+                        tt = t11
+                    elif du != du0:
+                        if t10 == -2:
+                            t10 = nb_tile(fld, inst, b, f, du, dv)
+                            if du == 0 and dv == 0:
+                                t10 = t
+                        tt = t10
+                    elif dv != dv0:
+                        if t01 == -2:
+                            t01 = nb_tile(fld, inst, b, f, du, dv)
+                            if du == 0 and dv == 0:
+                                t01 = t
+                        tt = t01
+                    lx = ix - du * r
+                    ly = iy - dv * r
+                    if tt < 0:  # no neighbour tile there: the own tile's edge texel
+                        tt = t
+                        lx = wp.clamp(ix, 0, r - 1)
+                        ly = wp.clamp(iy, 0, r - 1)
+                    v += texel(fld, inst, ch, tt, ly * r + lx) * (wx[k] * wy[j])
+    return v
+
+
+@wp.func
 def facing_frame_t(nl: wp.vec3, f: int) -> wp.vec3:
     """Tangent of the facing frame (see field_tiles): the facing's first in-tile axis made normal to ``nl``."""
     e = wp.vec3(1.0, 0.0, 0.0)
@@ -604,23 +1033,22 @@ def facing_frame_t(nl: wp.vec3, f: int) -> wp.vec3:
 
 
 @wp.func
-def _tile_normal(fld: FieldTree, inst: int, f: int, t: int, uv: wp.vec2, nl: wp.vec3) -> wp.vec3:
-    r = fld.inst_r[inst][3]
-    bl = bilin(r, uv)
-    base = fld.inst_t0[inst][3] + t * r * r
-    v = wp.vec3(0.0)
-    for k in range(4):
-        ti = base + bl.i[k]
-        x = float(fld.tex_nrm[2 * ti])
-        y = float(fld.tex_nrm[2 * ti + 1])
-        z = wp.sqrt(wp.max(1.0 - x * x - y * y, 0.0))
-        v += wp.vec3(x, y, z) * bl.w[k]
+def _tile_normal(fld: FieldTree, inst: int, f: int, b: int, t: int, uv: wp.vec2, nl: wp.vec3) -> wp.vec3:
+    v = tile_read(fld, inst, 3, b, t, f, uv)
+    if fld.inst_nax[inst] == 1:  # the facing's own axes: no surface normal in the read
+        a = f // 2
+        s = 1.0 - 2.0 * float(f % 2)
+        if a == 0:
+            return wp.vec3(s * v[2], v[0], v[1])
+        if a == 1:
+            return wp.vec3(v[0], s * v[2], v[1])
+        return wp.vec3(v[0], v[1], s * v[2])
     tt = facing_frame_t(nl, f)
     bb = wp.cross(nl, tt)
     return tt * v[0] + bb * v[1] + nl * v[2]
 
 
-@wp.func
+@wp.func(inline=False)
 def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_world: wp.vec3) -> FieldShade:
     """Tiles and shading normal of a field hit (instance, brick row, in-brick cells, local unit normal)."""
     fs = FieldShade()
@@ -654,6 +1082,7 @@ def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_wo
     local = p * (1.0 / 8.0)
     ra = tile_at(fld, inst, b, local, fs.fa)
     fs.ta = ra.t
+    fs.ba = ra.b
     fs.ua = ra.uv
     if fld.seam < 1.0:
         q = ax[a1] / wp.max(ax[a0], 1.0e-30)
@@ -663,12 +1092,14 @@ def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_wo
             rb = tile_at(fld, inst, b, local, fs.fb)
             if rb.t >= 0:
                 fs.tb = rb.t
+                fs.bb = rb.b
                 fs.ub = rb.uv
                 fs.wb = w
     if fs.ta < 0:  # no tile of the main facing near: the second facing's (the bake picked it there)
         if fs.tb < 0:
             rb = tile_at(fld, inst, b, local, fs.fb)
             fs.tb = rb.t
+            fs.bb = rb.b
             fs.ub = rb.uv
         if fs.tb < 0:
             return fs
@@ -677,9 +1108,9 @@ def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_wo
     if rr[3] > 0:
         v = wp.vec3(0.0)
         if fs.wb < 1.0:
-            v += _tile_normal(fld, inst, fs.fa, fs.ta, fs.ua, nl) * (1.0 - fs.wb)
+            v += _tile_normal(fld, inst, fs.fa, fs.ba, fs.ta, fs.ua, nl) * (1.0 - fs.wb)
         if fs.wb > 0.0:
-            v += _tile_normal(fld, inst, fs.fb, fs.tb, fs.ub, nl) * fs.wb
+            v += _tile_normal(fld, inst, fs.fb, fs.bb, fs.tb, fs.ub, nl) * fs.wb
         # local -> world like the geometric normal: the transpose of world-to-local
         m = fld.inst_inv[inst]
         gw = wp.vec3(m[0, 0] * v[0] + m[1, 0] * v[1] + m[2, 0] * v[2],
@@ -691,15 +1122,9 @@ def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_wo
 
 
 @wp.func
-def _rgb_at(fld: FieldTree, inst: int, t: int, uv: wp.vec2) -> wp.vec3:
-    r = fld.inst_r[inst][0]
-    bl = bilin(r, uv)
-    base = fld.inst_t0[inst][0] + t * r * r
-    c = wp.vec3(0.0)
-    for k in range(4):
-        ti = 4 * (base + bl.i[k])
-        c += wp.vec3(float(fld.tex_col[ti]), float(fld.tex_col[ti + 1]), float(fld.tex_col[ti + 2])) * bl.w[k]
-    c = c * (1.0 / 255.0)
+def _rgb_at(fld: FieldTree, inst: int, f: int, b: int, t: int, uv: wp.vec2) -> wp.vec3:
+    c = tile_read(fld, inst, 0, b, t, f, uv) * (1.0 / 255.0)
+    c = wp.vec3(wp.clamp(c[0], 0.0, 1.0), wp.clamp(c[1], 0.0, 1.0), wp.clamp(c[2], 0.0, 1.0))  # Catmull-Rom overshoots
     return wp.vec3(srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]))
 
 
@@ -717,9 +1142,9 @@ def shade_colour(fld: FieldTree, fs: FieldShade, fallback: wp.vec3) -> wp.vec3:
         return fallback
     c = wp.vec3(0.0)
     if fs.wb < 1.0:
-        c += _rgb_at(fld, fs.inst, fs.ta, fs.ua) * (1.0 - fs.wb)
+        c += _rgb_at(fld, fs.inst, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb)
     if fs.wb > 0.0:
-        c += _rgb_at(fld, fs.inst, fs.tb, fs.ub) * fs.wb
+        c += _rgb_at(fld, fs.inst, fs.fb, fs.bb, fs.tb, fs.ub) * fs.wb
     return c
 
 
@@ -756,18 +1181,9 @@ def colour_texels(fld: FieldTree, fs: FieldShade) -> ShadeTexels:
 
 
 @wp.func
-def _lin_at(fld: FieldTree, inst: int, ch: int, t: int, uv: wp.vec2) -> wp.vec2:
-    r = fld.inst_r[inst][ch]
-    bl = bilin(r, uv)
-    base = fld.inst_t0[inst][ch] + t * r * r
-    v = wp.vec2(0.0)
-    for k in range(4):
-        ti = base + bl.i[k]
-        if ch == 1:
-            v += wp.vec2(float(fld.tex_rm[2 * ti]), float(fld.tex_rm[2 * ti + 1])) * bl.w[k]
-        else:
-            v += wp.vec2(float(fld.tex_ao[ti]), 0.0) * bl.w[k]
-    return v
+def _lin_at(fld: FieldTree, inst: int, ch: int, f: int, b: int, t: int, uv: wp.vec2) -> wp.vec2:
+    v = tile_read(fld, inst, ch, b, t, f, uv)
+    return wp.vec2(wp.clamp(v[0], 0.0, 1.0), wp.clamp(v[1], 0.0, 1.0))
 
 
 @wp.func
@@ -777,9 +1193,9 @@ def shade_roughmetal(fld: FieldTree, fs: FieldShade, rough: float, metal: float)
         return wp.vec2(rough, metal)
     v = wp.vec2(0.0)
     if fs.wb < 1.0:
-        v += _lin_at(fld, fs.inst, 1, fs.ta, fs.ua) * (1.0 - fs.wb)
+        v += _lin_at(fld, fs.inst, 1, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb)
     if fs.wb > 0.0:
-        v += _lin_at(fld, fs.inst, 1, fs.tb, fs.ub) * fs.wb
+        v += _lin_at(fld, fs.inst, 1, fs.fb, fs.bb, fs.tb, fs.ub) * fs.wb
     return v
 
 
@@ -790,9 +1206,9 @@ def shade_occlusion(fld: FieldTree, fs: FieldShade) -> float:
         return 1.0
     v = float(0.0)
     if fs.wb < 1.0:
-        v += _lin_at(fld, fs.inst, 2, fs.ta, fs.ua)[0] * (1.0 - fs.wb)
+        v += _lin_at(fld, fs.inst, 2, fs.fa, fs.ba, fs.ta, fs.ua)[0] * (1.0 - fs.wb)
     if fs.wb > 0.0:
-        v += _lin_at(fld, fs.inst, 2, fs.tb, fs.ub)[0] * fs.wb
+        v += _lin_at(fld, fs.inst, 2, fs.fb, fs.bb, fs.tb, fs.ub)[0] * fs.wb
     return v
 
 
@@ -818,14 +1234,43 @@ def valid_shading_normal(ng: wp.vec3, wo: wp.vec3, n: wp.vec3) -> wp.vec3:
     return wp.normalize(n * (1.0 - hi) + ng * hi)
 
 
+@wp.struct
+class FieldNormals:
+    ng: wp.vec3
+    n: wp.vec3
+
+
+@wp.func
+def field_normals(fg: wp.vec3, fn: wp.vec3, fs: FieldShade, d: wp.vec3) -> FieldNormals:
+    """FR3: the normals a field hit is lit with, both toward the ray ``d``. ``ng`` is the surface actually hit
+    (``FieldHit.ng``): new rays leave on its side, so a smooth normal that leans past the real surface near a
+    rounded edge can't send them back into it (the dark specks). ``n`` shades: the smooth normal (or the
+    normal tiles' ``fs.n``), kept valid against ``ng``."""
+    out = FieldNormals()
+    flip = wp.dot(fg, d) > 0.0
+    ng = fg
+    ns = fn
+    if fs.ok == 1:
+        ns = fs.n
+    if flip:
+        ng = -ng
+        ns = -ns
+    out.ng = ng
+    out.n = valid_shading_normal(ng, -d, ns)
+    return out
+
+
 # -- upload --------------------------------------------------------------------------------------------------
 class FieldUpload:
     """The scene's field instances on one device (keeps the BVHs and arrays alive)."""
 
     def __init__(self, instances, device, smooth: bool = True, seam: float = SEAM, ao: bool = False,
-                 spectral: bool = False):
+                 spectral: bool = False, filt: str = FILTER):
         dev = device
+        if filt not in FILTERS:
+            raise ValueError(f"tile filter {filt!r}: one of {', '.join(FILTERS)}")
         self.tree = FieldTree()
+        self.tree.filt = FILTERS[filt]
         self.tree.smooth = 1 if smooth else 0
         self.tree.seam = float(seam)
         self.tree.ao = 1 if ao else 0
@@ -833,6 +1278,8 @@ class FieldUpload:
         stores: dict[int, tuple[int, object, int]] = {}  # id(BrickSet) -> (first row, bvh, store index)
         lo_all, apr_all, nb_all = [], [], []
         mask_all, tfirst_all, key_all, lk_all, lkr_all = [], [], [], [], []
+        be_all, ec_all, eh_all, ep_all = [], [], [], []
+        n_edges = 0
         tex = {name: [] for name in CHANNELS}
         tex_n = dict.fromkeys(CHANNELS, 0)
         store_r: dict[int, tuple] = {}
@@ -868,6 +1315,13 @@ class FieldUpload:
             key_all.append(key)
             lk_all.append(key[order])
             lkr_all.append((order + rows).astype(np.int32))
+            be, ec, eh, ep = edge_arrays(lv)
+            be[:, 0] += n_edges
+            n_edges += len(ec)
+            be_all.append(be)
+            ec_all.append(ec)
+            eh_all.append(eh)
+            ep_all.append(ep)
             has_tiles = lv.facing is not None and lv.ntiles > 0
             mask_all.append(lv.facing.astype(np.int32) if has_tiles else np.zeros(len(lv), np.int32))
             tfirst_all.append(lv.tile_first.astype(np.int32) if has_tiles else np.zeros(len(lv), np.int32))
@@ -878,7 +1332,7 @@ class FieldUpload:
                     rs.append(0)
                     t0s.append(0)
                     continue
-                if FT.SHADED[name] != ch.encoding:
+                if FT.SHADED[name] != ch.encoding and not (name == "normal" and ch.encoding in FT.NORMALS):
                     raise ValueError(f"tile channel {name} must be {FT.SHADED[name]}, not {ch.encoding}")
                 rs.append(ch.r)
                 t0s.append(tex_n[name])
@@ -905,13 +1359,16 @@ class FieldUpload:
             t.b_lo = wp.zeros(1, dtype=wp.vec3, device=dev)
             t.apron = wp.zeros(APRON3, dtype=wp.float16, device=dev)
             t.b_nb = wp.full(6, -1, dtype=int, device=dev)
+            self.edge_bytes = self._edges(dev, [np.zeros((1, 2), np.int32)], [], [], [])
             self._empty_tiles(dev, 1)
             self.nbytes = 0
             self.tile_bytes = 0
             return
         inv, wlo, whi, bvh_ids, base, mat, cell, nbr_, ir, it0 = [], [], [], [], [], [], [], [], [], []
+        self._boxes = []  # per instance: its store's local box (FR4 set_matrix moves it)
         for inst in instances:
             row, bvh, c, slo, shi = stores[id(inst.bricks)]
+            self._boxes.append((slo, shi))
             nbr_.append(len(inst.bricks.levels[0]))
             ir.append(store_r[id(inst.bricks)])
             it0.append(store_t0[id(inst.bricks)])
@@ -944,19 +1401,60 @@ class FieldUpload:
         t.inst_nb = wp.array(np.array(nbr_, np.int32), dtype=int, device=dev)
         t.inst_r = wp.array(np.array(ir, np.int32), dtype=wp.vec4i, device=dev)
         t.inst_t0 = wp.array(np.array(it0, np.int32), dtype=wp.vec4i, device=dev)
+        nax = [int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis") for inst in instances]
+        t.inst_nax = wp.array(np.array(nax, np.int32), dtype=int, device=dev)
         t.b_mask = wp.array(np.concatenate(mask_all), dtype=int, device=dev)
         t.b_tfirst = wp.array(np.concatenate(tfirst_all), dtype=int, device=dev)
         t.b_key = wp.array(np.concatenate(key_all), dtype=wp.int64, device=dev)
         t.lk_key = wp.array(np.concatenate(lk_all), dtype=wp.int64, device=dev)
         t.lk_row = wp.array(np.concatenate(lkr_all), dtype=int, device=dev)
         self.tile_bytes = self._upload_texels(dev, tex, spectral)
-        self.nbytes = int(apr.nbytes + rows * (12 + 24 + 16) + self.tile_bytes)
+        self.edge_bytes = self._edges(dev, be_all, ec_all, eh_all, ep_all)
+        self.nbytes = int(apr.nbytes + rows * (12 + 24 + 16) + self.tile_bytes + self.edge_bytes)
+
+    def set_matrix(self, i: int, matrix) -> None:
+        """FR4: move instance ``i`` to a new 3x4 (or 4x4) local-to-world ``matrix``: its world-to-local transform and
+        its box in the instance BVH (refitted). The bricks, their BVH and everything glued to them stay as they are."""
+        m = np.eye(4)
+        m[:3, :] = np.asarray(matrix, dtype=np.float64)[:3]
+        if not 0 <= int(i) < self.tree.n:
+            raise IndexError(f"field instance {i}: there are {self.tree.n}")
+        if abs(np.linalg.det(m[:3, :3])) < 1e-12:  # as Scene.add_field
+            raise ValueError(f"field instance {i}: the matrix is singular")
+        t = self.tree
+        inv = t.inst_inv.numpy().copy()
+        inv[i] = np.linalg.inv(m)
+        t.inst_inv.assign(inv.astype(np.float32))
+        slo, shi = self._boxes[i]
+        corners = np.array([[x, y, z] for x in (slo[0], shi[0]) for y in (slo[1], shi[1]) for z in (slo[2], shi[2])])
+        cw = corners @ m[:3, :3].T + m[:3, 3]
+        lo, hi = self._tlo.numpy().copy(), self._thi.numpy().copy()
+        lo[i], hi[i] = cw.min(0), cw.max(0)
+        self._tlo.assign(lo.astype(np.float32))
+        self._thi.assign(hi.astype(np.float32))
+        self._tlas.refit()
+
+    def _edges(self, dev, be, ec, eh, ep) -> int:
+        """FR3 sharp-edge records on the device; returns their bytes (8 a brick + 56 a record)."""
+        t = self.tree
+        cat = (lambda parts, shape, dt: np.concatenate(parts).astype(dt) if parts and sum(len(x) for x in parts)
+               else np.zeros(shape, dt))
+        t.b_edge = wp.array(np.concatenate(be).astype(np.int32), dtype=wp.vec2i, device=dev)
+        cells = cat(ec, (1,), np.int32)
+        t.e_cell = wp.array(cells, dtype=int, device=dev)
+        t.e_head = wp.array(cat(eh, (1,), np.int32), dtype=int, device=dev)
+        t.e_pl = wp.array(cat(ep, (3, 4), np.float32).reshape(-1, 4), dtype=wp.vec4, device=dev)
+        self._keep += [t.b_edge, t.e_cell, t.e_head, t.e_pl]
+        n = sum(len(x) for x in ec)
+        self.n_edges = n
+        return int(t.b_edge.shape[0] * 8 + n * (4 + 4 + 48))
 
     def _empty_tiles(self, dev, n: int) -> None:
         t = self.tree
         t.inst_nb = wp.zeros(n, dtype=int, device=dev)
         t.inst_r = wp.zeros(n, dtype=wp.vec4i, device=dev)
         t.inst_t0 = wp.zeros(n, dtype=wp.vec4i, device=dev)
+        t.inst_nax = wp.zeros(n, dtype=int, device=dev)
         t.b_mask = wp.zeros(1, dtype=int, device=dev)
         t.b_tfirst = wp.zeros(1, dtype=int, device=dev)
         t.b_key = wp.zeros(1, dtype=wp.int64, device=dev)
@@ -999,6 +1497,24 @@ class FieldUpload:
         t.tex_nrm = wp.array(np.concatenate([nrm.ravel(), [0.0]]).astype(np.float16), dtype=wp.float16, device=dev)
         self._keep += [t.tex_col, t.tex_coef, t.tex_rm, t.tex_ao, t.tex_nrm]
         return int(len(col) * 4 + (len(col) * 12 if spectral else 0) + rm.size * 2 + ao.size * 2 + nrm.size * 2)
+
+
+def edge_arrays(lv) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A level's sharp-edge records as the device reads them: per brick (first, count), per record its in-brick
+    cell, header and 3 planes (unit normal, offset in cells)."""
+    n = len(lv)
+    ec = np.asarray(getattr(lv, "edge_cell", np.zeros(0)), np.int64)
+    be = np.zeros((n, 2), np.int32)
+    if not len(ec):
+        return be, np.zeros(0, np.int32), np.zeros(0, np.int32), np.zeros((0, 3, 4), np.float32)
+    rows = ec // F.BRICK**3
+    be[:, 0] = np.searchsorted(rows, np.arange(n))
+    be[:, 1] = np.bincount(rows, minlength=n)
+    rec = np.asarray(lv.edge_planes)
+    cnt, concave, nrm, off = F.edge_planes(rec, 1.0)
+    head = (cnt | (concave.astype(np.int64) << 2)).astype(np.int32)
+    pl = np.concatenate([nrm, off[..., None]], -1).astype(np.float32)
+    return be, (ec % F.BRICK**3).astype(np.int32), head, pl
 
 
 def pack_keys(coord: np.ndarray) -> np.ndarray:

@@ -47,6 +47,7 @@ BLOCK_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8}
 CODEC_WIDTH = {"bc7": 3, "bc5": 2, "bc4": 1}
 # the channels the renderer shades with, and their encoding
 SHADED = {"colour": "srgb", "roughmetal": "linear", "occlusion": "linear", "normal": "normal"}
+NORMALS = ("normal", "normal-axis")  # normal tile encodings: the facing frame (FR2), or the facing's axes (FR3)
 _POP = np.array([bin(i).count("1") for i in range(64)], np.int64)
 
 
@@ -64,13 +65,14 @@ class TileChannel:
     def __post_init__(self):
         if self.codec in CODEC_WIDTH:
             self.width = CODEC_WIDTH[self.codec]
-        elif self.codec == "raw" and self.encoding == "normal":
+        elif self.codec == "raw" and self.encoding in NORMALS:
             self.width = 2  # facing-frame x, y; z is rebuilt
         elif self.codec != "raw":
             raise ValueError(f"tile channel {self.name}: unknown codec {self.codec!r}")
         if self.r % 4 or self.r <= 0:
             raise ValueError(f"tile channel {self.name}: r must be a multiple of 4, not {self.r}")
-        if self.name in SHADED and SHADED[self.name] != self.encoding:
+        if self.name in SHADED and SHADED[self.name] != self.encoding and not (
+                self.name == "normal" and self.encoding in NORMALS):
             raise ValueError(f"tile channel {self.name} must be {SHADED[self.name]}, not {self.encoding}")
 
 
@@ -185,6 +187,19 @@ def facing_frame(n: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return t, np.cross(n, t)
 
 
+def axis_frame(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    """Normal tiles encoded "normal-axis" (U1 ``facing_normals``): (x, y, z) along the facing's in-tile axes and
+    its own direction -> local vectors (m, 3)."""
+    f = np.asarray(f, np.int64)
+    ax = np.array(AXES)[f // 2]
+    rr = np.arange(len(f))
+    out = np.zeros((len(f), 3))
+    out[rr, ax[:, 0]] = v[:, 0]
+    out[rr, ax[:, 1]] = v[:, 1]
+    out[rr, f // 2] = np.where(f % 2 == 0, 1.0, -1.0) * v[:, 2]
+    return out
+
+
 def normal_xyz(xy: np.ndarray) -> np.ndarray:
     """Facing-frame unit vectors (..., 3) from stored (x, y) in 0..255, z rebuilt >= 0 (per texel)."""
     v = np.asarray(xy, np.float32) / 127.5 - 1.0
@@ -224,14 +239,16 @@ def tile_index(bs: BrickSet, rows: np.ndarray, f: np.ndarray, level: int = 0) ->
     return np.where(has, lv.tile_first[np.maximum(rows, 0)].astype(np.int64) + below, -1)
 
 
-def locate(bs: BrickSet, p: np.ndarray, f: np.ndarray, level: int = 0) -> tuple[np.ndarray, np.ndarray]:
+def locate(bs: BrickSet, p: np.ndarray, f: np.ndarray, level: int = 0, coords: bool = False):
     """Tile (-1 = none near) and in-brick coords (m, 3; in [0, 1] in the tile's own brick, possibly outside after
-    the neighbour fallback) of local points ``p`` read for facing ``f``."""
+    the neighbour fallback) of local points ``p`` read for facing ``f``; with ``coords``, also the brick coords
+    whose tile it is."""
     lv = bs.levels[level]
     g = (np.asarray(p, np.float64).reshape(-1, 3) - bs.origin) / (BRICK * bs.cell_at(level))
     b = np.floor(g).astype(np.int64)
     local = g - b
     ti = tile_index(bs, lv.find(b), f, level)
+    home = b.copy()
     miss = np.nonzero(ti < 0)[0]
     if len(miss):
         best = np.full(len(miss), np.inf)
@@ -244,7 +261,8 @@ def locate(bs: BrickSet, p: np.ndarray, f: np.ndarray, level: int = 0) -> tuple[
             best[take] = d2[take]
             ti[miss[take]] = j[take]
             local[miss[take]] = lm[take] - o
-    return ti, local
+            home[miss[take]] = b[miss[take]] + o
+    return (ti, local, home) if coords else (ti, local)
 
 
 def texels(bs: BrickSet, name: str, level: int = 0) -> np.ndarray:
@@ -256,30 +274,116 @@ def texels(bs: BrickSet, name: str, level: int = 0) -> np.ndarray:
     return cache[name]
 
 
-def read_facing(bs: BrickSet, name: str, p: np.ndarray, f: np.ndarray, level: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """Bilinear values (m, c; 0..255; normals as facing-frame unit vectors, blended unnormalised) of channel
-    ``name`` for facing ``f`` at local points ``p``, and which points found a tile."""
+FILTERS = ("clamped", "bilinear", "bspline", "catmull-rom")  # field_gpu.FILTERS, same numbers
+FILTER = "bilinear"  # the default tile filter (FR3; docs/handoff/notes/renderer-field.md "FR3")
+
+
+def cubic_weights(t: np.ndarray, kind: str) -> np.ndarray:
+    """(m, 4) weights of the taps at -1, 0, 1, 2 around t in [0, 1): cubic B-spline or Catmull-Rom."""
+    t = np.asarray(t, np.float64)
+    t2, t3 = t * t, t * t * t
+    if kind == "bspline":
+        return np.stack([(1 - t) ** 3 / 6, (3 * t3 - 6 * t2 + 4) / 6, (-3 * t3 + 3 * t2 + 3 * t + 1) / 6, t3 / 6], 1)
+    return np.stack([0.5 * (-t3 + 2 * t2 - t), 0.5 * (3 * t3 - 5 * t2 + 2), 0.5 * (-3 * t3 + 4 * t2 + t),
+                     0.5 * (t3 - t2)], 1)
+
+
+def neighbour_tile(bs: BrickSet, coord: np.ndarray, f: np.ndarray, du: np.ndarray, dv: np.ndarray,
+                   level: int = 0) -> np.ndarray:
+    """Tile of facing ``f`` in the brick ``du``, ``dv`` along the facing's in-tile axes from ``coord`` (or one brick
+    in front of or behind it, where the surface steps), -1 if none: the GPU's ``nb_tile``."""
+    lv = bs.levels[level]
+    f = np.asarray(f, np.int64)
+    a = f // 2
+    eu = np.eye(3, dtype=np.int64)[np.array([u for u, _ in AXES])[a]]
+    ev = np.eye(3, dtype=np.int64)[np.array([v for _, v in AXES])[a]]
+    ea = np.eye(3, dtype=np.int64)[a]
+    base = np.asarray(coord, np.int64) + eu * np.asarray(du)[:, None] + ev * np.asarray(dv)[:, None]
+    out = np.full(len(f), -1, np.int64)
+    for dw in (0, -1, 1):
+        left = out < 0
+        if not left.any():
+            break
+        j = tile_index(bs, lv.find(base[left] + dw * ea[left]), f[left], level)
+        out[np.nonzero(left)[0]] = j
+    return out
+
+
+def filter_taps(bs: BrickSet, ti: np.ndarray, coord: np.ndarray, f: np.ndarray, uv: np.ndarray, r: int,
+                filt: str = FILTER, level: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The texels a read takes and their weights: tile (m, K), texel in it (m, K), weight (m, K), for reads at
+    in-tile coords ``uv`` (m, 2) of tiles ``ti`` (of bricks ``coord``, facings ``f``). ``clamped`` = bilinear
+    inside the tile, clamped at its border (FR2); ``bilinear``, ``bspline`` (cubic B-spline) and ``catmull-rom``
+    read across brick borders from the neighbour's tile of the same facing (the texel grids continue from brick to
+    brick), and the tile's own edge texel where there is none: the GPU's ``tile_read``."""
+    if filt not in FILTERS:
+        raise ValueError(f"tile filter {filt!r}: one of {', '.join(FILTERS)}")
+    ti = np.asarray(ti, np.int64)
+    uv = np.asarray(uv, np.float64).reshape(-1, 2)
+    if filt == "clamped":
+        idx, w = bilinear(uv[:, 0] * r, uv[:, 1] * r, r)
+        return np.repeat(ti[:, None], 4, 1), idx, w
+    x = uv[:, 0] * r - 0.5
+    y = uv[:, 1] * r - 0.5
+    fx, fy = np.floor(x), np.floor(y)
+    if filt == "bilinear":
+        lo, n = 0, 2
+        wx = np.stack([1 - (x - fx), x - fx], 1)
+        wy = np.stack([1 - (y - fy), y - fy], 1)
+    else:
+        lo, n = -1, 4
+        wx, wy = cubic_weights(x - fx, filt), cubic_weights(y - fy, filt)
+    ix0 = fx.astype(np.int64) + lo
+    iy0 = fy.astype(np.int64) + lo
+    tiles, tex_i, ws = [], [], []
+    for j in range(n):
+        iy = iy0 + j
+        dv = np.floor_divide(iy, r)
+        for k in range(n):
+            ix = ix0 + k
+            du = np.floor_divide(ix, r)
+            tt = ti.copy()
+            off = np.nonzero((du != 0) | (dv != 0))[0]
+            if len(off):
+                tt[off] = neighbour_tile(bs, coord[off], np.asarray(f)[off], du[off], dv[off], level)
+            lx, ly = ix - du * r, iy - dv * r
+            miss = tt < 0
+            tt[miss] = ti[miss]
+            lx[miss] = np.clip(ix[miss], 0, r - 1)
+            ly[miss] = np.clip(iy[miss], 0, r - 1)
+            tiles.append(tt)
+            tex_i.append(ly * r + lx)
+            ws.append(wx[:, k] * wy[:, j])
+    return np.stack(tiles, 1), np.stack(tex_i, 1), np.stack(ws, 1)
+
+
+def read_facing(bs: BrickSet, name: str, p: np.ndarray, f: np.ndarray, level: int = 0,
+                filt: str = FILTER) -> tuple[np.ndarray, np.ndarray]:
+    """Values (m, c; 0..255; normals as facing-frame unit vectors, blended unnormalised) of channel ``name`` for
+    facing ``f`` at local points ``p`` read by ``filt`` (:func:`filter_taps`), and which points found a tile."""
     ch = bs.channels[name]
-    ti, local = locate(bs, p, f, level)
+    ti, local, bc = locate(bs, p, f, level, coords=True)
     got = ti >= 0
-    c = 3 if ch.encoding == "normal" else ch.width
+    c = 3 if ch.encoding in NORMALS else ch.width
     out = np.zeros((len(ti), c))
-    if got.any():
-        a = np.asarray(f)[got] // 2
-        rows = np.arange(int(got.sum()))
-        ua = np.array([u for u, _ in AXES])[a]
-        va = np.array([v for _, v in AXES])[a]
-        lg = local[got]
-        idx, w = bilinear(lg[rows, ua] * ch.r, lg[rows, va] * ch.r, ch.r)
-        tex = texels(bs, name, level)
-        vals = tex[ti[got][:, None], idx]  # (g, 4, width)
-        if ch.encoding == "normal":
-            vals = normal_xyz(vals[..., :2])
-        out[got] = np.einsum("nk,nkc->nc", w, vals)
+    if not got.any():
+        return out, got
+    a = np.asarray(f)[got] // 2
+    rows = np.arange(int(got.sum()))
+    ua = np.array([u for u, _ in AXES])[a]
+    va = np.array([v for _, v in AXES])[a]
+    lg = local[got]
+    uv = np.stack([lg[rows, ua], lg[rows, va]], 1)
+    tt, tx, w = filter_taps(bs, ti[got], bc[got], np.asarray(f)[got], uv, ch.r, filt, level)
+    vals = texels(bs, name, level)[tt, tx]  # (g, K, width)
+    if ch.encoding in NORMALS:
+        vals = normal_xyz(vals[..., :2])
+    out[got] = np.einsum("nk,nkc->nc", w, vals)[:, :c]
     return out, got
 
 
-def read(bs: BrickSet, name: str, p: np.ndarray, n: np.ndarray, seam: float = 1.0, level: int = 0) -> np.ndarray:
+def read(bs: BrickSet, name: str, p: np.ndarray, n: np.ndarray, seam: float = 1.0, level: int = 0,
+         filt: str = FILTER) -> np.ndarray:
     """The renderer's read of channel ``name`` at local points ``p`` with unit local normals ``n`` (the reference
     the GPU matches). Colour: linear RGB 0..1 (each facing read bilinearly in sRGB, as the tiles were fitted, then
     decoded; facings blend in linear light). Linear channels: 0..1. Normals: unit perturbed normals in local space.
@@ -289,22 +393,24 @@ def read(bs: BrickSet, name: str, p: np.ndarray, n: np.ndarray, seam: float = 1.
     f0 = facing_of(n)
     f1, q = second_facing(n)
     wb = seam_weight(q, seam)
-    v0, g0 = read_facing(bs, name, p, f0, level)
-    v1, g1 = read_facing(bs, name, p, f1, level)
+    v0, g0 = read_facing(bs, name, p, f0, level, filt)
+    v1, g1 = read_facing(bs, name, p, f1, level, filt)
     wb = np.where(g1, wb, 0.0)
     wa = np.where(g0, 1.0 - wb, 0.0)
     wb = np.where(g0, wb, np.where(g1, 1.0, 0.0))
-    if ch.encoding == "srgb":
-        v0, v1 = srgb_to_linear(v0 / 255.0), srgb_to_linear(v1 / 255.0)
+    if ch.encoding == "srgb":  # (clipped: Catmull-Rom overshoots)
+        v0, v1 = srgb_to_linear(np.clip(v0 / 255.0, 0, 1)), srgb_to_linear(np.clip(v1 / 255.0, 0, 1))
     elif ch.encoding == "linear":
-        v0, v1 = v0 / 255.0, v1 / 255.0
+        v0, v1 = np.clip(v0 / 255.0, 0, 1), np.clip(v1 / 255.0, 0, 1)
+    elif ch.encoding == "normal-axis":
+        v0, v1 = axis_frame(v0, f0), axis_frame(v1, f1)
     else:
         t0, b0 = facing_frame(n, f0)
         t1, b1 = facing_frame(n, f1)
         v0 = v0[:, :1] * t0 + v0[:, 1:2] * b0 + v0[:, 2:3] * n
         v1 = v1[:, :1] * t1 + v1[:, 1:2] * b1 + v1[:, 2:3] * n
     out = wa[:, None] * v0 + wb[:, None] * v1
-    if ch.encoding == "normal":
+    if ch.encoding in NORMALS:
         out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-30)
     out[(wa + wb) == 0] = np.nan
     return out
@@ -369,11 +475,12 @@ def _dilate(img: np.ndarray, filled: np.ndarray) -> np.ndarray:
 
 
 def fit_tiles(keys: np.ndarray, local_uv: np.ndarray, values: np.ndarray, r: int, iters: int = 40,
-              lam_rel: float = 0.02) -> np.ndarray:
+              lam_rel: float = 0.02, taps: tuple | None = None, ntiles: int | None = None) -> np.ndarray:
     """Texels (tiles, r*r, c) whose bilinear read best fits ``values`` (m, c) at in-tile coords ``local_uv``
     (m, 2 in [0, 1]) of tile ``keys`` (m,): least squares with a small pull toward the plain texel average,
-    by Jacobi-preconditioned conjugate gradients (the U1 bake, ``colour_quality.Tiles.fit``)."""
-    nt = int(keys.max()) + 1 if len(keys) else 0
+    by Jacobi-preconditioned conjugate gradients (the U1 bake, ``colour_quality.Tiles.fit``). ``taps`` (tile,
+    texel, weight; each (m, K), from :func:`filter_taps`) fits for another read (FR3)."""
+    nt = (int(keys.max()) + 1 if len(keys) else 0) if ntiles is None else ntiles
     r2 = r * r
     m = nt * r2
     c = values.shape[1]
@@ -382,8 +489,11 @@ def fit_tiles(keys: np.ndarray, local_uv: np.ndarray, values: np.ndarray, r: int
     cnt = np.bincount(near, minlength=m).astype(np.float64)
     avg = np.stack([np.bincount(near, values[:, i], minlength=m) for i in range(c)], 1) / np.maximum(cnt, 1)[:, None]
     avg = _dilate(avg.reshape(nt, r, r, c), (cnt > 0).reshape(nt, r, r)).reshape(m, c)
-    idx, w = bilinear(tx, ty, r)
-    idx = idx + (keys * r2)[:, None]
+    if taps is None:
+        idx, w = bilinear(tx, ty, r)
+        idx = idx + (keys * r2)[:, None]
+    else:
+        idx, w = taps[0] * r2 + taps[1], taps[2]
 
     def A(x):
         return np.einsum("nk,nkc->nc", w, x[idx])
@@ -412,12 +522,13 @@ def fit_tiles(keys: np.ndarray, local_uv: np.ndarray, values: np.ndarray, r: int
 
 
 def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndarray, overlap: float = 1.0,
-         level: int = 0) -> dict:
+         level: int = 0, fit_for: str = "clamped") -> dict:
     """Bake channel ``ch`` (codec raw) at ``level`` from ``fn(points, normals) -> values`` on surface samples (local
     points and unit normals, e.g. from :func:`surface_samples`). Colour/linear channels: values 0..255 as stored;
     ``normal``: unit perturbed normals in local space (encoded into each sample's facing frame here). With
     ``overlap`` < 1, a sample whose q (second axis over main) is above it is also baked into its second facing's
-    tile. Every channel of a store shares one tile layout: the facing mask grows as channels add tiles."""
+    tile. Every channel of a store shares one tile layout: the facing mask grows as channels add tiles.
+    ``fit_for``: the read the texels are fitted for (U1 fits ``clamped``; FR3 measures the others)."""
     if ch.codec != "raw":
         raise ValueError("the stand-in bake writes raw tiles; BC encoding is the U1 writer's")
     lv = bs.levels[level]
@@ -435,6 +546,10 @@ def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndar
         t, b = facing_frame(N, F)
         V = np.stack([(V * t).sum(1), (V * b).sum(1)], 1)
         V = (np.clip(V, -1, 1) + 1.0) * 127.5
+    elif ch.encoding == "normal-axis":
+        ax = np.array(AXES)[F // 2]
+        rr = np.arange(len(F))
+        V = (np.clip(np.stack([V[rr, ax[:, 0]], V[rr, ax[:, 1]]], 1), -1, 1) + 1.0) * 127.5
     g = (P - bs.origin) / (BRICK * bs.cell_at(level))
     bc = np.floor(g).astype(np.int64)
     rows = lv.find(bc)
@@ -465,11 +580,17 @@ def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndar
     va = np.array([v for _, v in AXES])[a]
     rr = np.arange(len(ti))
     uv = np.stack([local[rr, ua], local[rr, va]], 1)
-    uniq, inv = np.unique(ti, return_inverse=True)
-    img = fit_tiles(inv, uv, V, ch.r)
     tex = np.empty((lv.ntiles, ch.r * ch.r, ch.width), np.float32)
     tex[:] = np.asarray(ch.default, np.float32)[:ch.width]
-    tex[uniq] = img[..., :ch.width]
+    if fit_for == "clamped":
+        uniq, inv = np.unique(ti, return_inverse=True)
+        img = fit_tiles(inv, uv, V, ch.r)
+        tex[uniq] = img[..., :ch.width]
+    else:  # the taps reach neighbour tiles: one system over every tile of the level
+        taps = filter_taps(bs, ti, lv.coord[rows].astype(np.int64), F, uv, ch.r, fit_for, level)
+        img = fit_tiles(ti, uv, V, ch.r, taps=taps, ntiles=lv.ntiles)
+        uniq = np.unique(taps[0])
+        tex[uniq] = img[uniq][..., :ch.width]
     lv.tiles[ch.name] = np.rint(tex).astype(np.uint8)
     bs.channels[ch.name] = ch
     lv.__dict__.setdefault("_decoded", {}).clear()
