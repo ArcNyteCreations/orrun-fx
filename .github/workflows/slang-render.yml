@@ -163,6 +163,8 @@ jobs:
           ONLY: ${{ inputs.only || 'flip,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
+          # Warp reference pictures kept on the runner between runs, reused while the Warp sources are unchanged
+          export SLANG_BENCH_REF_CACHE="$RUNNER_TOOL_CACHE/orrun-slang-refs"
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
       - name: D3D12 portability compile-check (diagnostics, not a gate)
         if: always() && runner.os == 'Windows' && inputs.cmd == ''
