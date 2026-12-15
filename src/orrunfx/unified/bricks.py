@@ -1074,10 +1074,11 @@ class BrickStore:
         if priority and cover is None:
             raise ValueError("a hero instance (priority above 0) needs a cover box")
         if priority:
-            lo, hi = np.asarray(cover, np.float64).reshape(2, 3)
-            if not (lo < hi).all():
+            cov = np.asarray(cover, np.float64).reshape(2, 3)
+            side = cov[1] - cov[0]
+            if not (side > 0).all():
                 raise ValueError("a cover box needs lo < hi on every axis")
-            if not 0 <= band <= (hi - lo).min() / 2:
+            if not 0 <= band <= float(np.min(side)) / 2:
                 raise ValueError("the blend band must be 0 .. half the cover box's smallest side")
         xf = np.asarray(transforms, np.float64)
         xf = xf.reshape(-1, xf.shape[-2], 4)[:, :3, :]
