@@ -22,8 +22,9 @@ binding system.
 - **Twin tiers.** `native.TWINS` lists every kernel, the wrapper that runs it and its tier:
   - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but one.
   - *within rounding*: the twin is a fallback that agrees to float rounding, not bit for bit, and its test
-    says what "close" means. Only `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
-    below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
+    says what "close" means. `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
+    below) and `sdf_eval` (field programs: the recipe rotates with a BLAS matmul and sums with einsum, whose
+    order depends on the CPU, so no fixed order gives its bits; "Brick core" below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
   A twin is never only a test oracle: the app runs it whenever the wheel is missing or lacks the kernel.
 - **Python reaches a kernel only through its wrapper**, which decides with `native.wants(name, use_native)`
   (`has(name)` by default), so an older wheel without a new kernel runs the twin, not an AttributeError.
@@ -331,6 +332,26 @@ Measured (4 CPUs, random splats): 10M splats 5.6-5.9 s with 1.7-2.1 GB peak extr
 `splat_levels` (numpy twin: 21 s, 4.2 GB). RAM is constant in n: ~300 B per splat of a bucket (900 B with the
 twin), four buckets in flight at most, fewer when RAM is short.
 
+### Brick stores (the unified field, U1)
+
+The unified material field's brick store (`orrunfx.unified.bricks`, [UNIFIED_FIELD.md](UNIFIED_FIELD.md) "U1:
+the brick store") is a third `orrunfx.stream/1` folder kind: meta `kind: "bricks"` (with its own `version`),
+`meta.json` written last, raw little-endian files numpy (and a GPU upload) maps as they are. Per level `l`:
+`L{l}.coord.i32` (bricks x 3, sorted by Morton key), `L{l}.key.u64` (the keys, for a binary search),
+`L{l}.sdf.u8` (bricks x 512: the distance at the 8^3 cell corners), and where the store has surface tiles
+`L{l}.facing.u8` (a 6-bit facing mask), `L{l}.tile_first.u32` and one `L{l}.<channel>.<bc7|bc5|bc4>` file of GPU
+blocks per tile channel; custom channels are `L{l}.<name>.<u8|u16|f16|f32>`. Sharp edges (level 0 only, and
+only for the cells an edge or corner passes through): `L0.edge_cell.u32` (sorted cell ids, brick index * 512 +
+z * 64 + y * 8 + x) and `L0.edge_planes.u8` (10 bytes a cell: a header byte with the plane count and max/min,
+then 2 or 3 planes as an octahedral normal and an offset; UNIFIED_FIELD.md "Sharp edges"). Edit layers are brick stores in
+`layers/NN-name/`, referenced stores in `refs/NN/`, instances in `instances.f32` (3x4 each) and
+`instances.ref.u32`. It is not built from points, so it has no `order.npy` or chunk tables, and
+`stream.open_lod` refuses it (no `level_nodes`); read it with `bricks.open_store`. Nothing in it is Rust yet: the
+reference reader is numpy (2 to 3 us a distance read, 4 to 7 us a tile read on 4 CPUs), and a compiled or GPU
+reader belongs with the views from bricks (U2, numpy on threads today: 2.4-2.7 us a splat, 2.1 us a particle,
+whose level-0 reads are the first place a compiled reader would pay) and Orrun Render (U4), under the same 1.5x
+gate as every kernel.
+
 ### Splat levels
 
 `lod.splat_levels` runs in the compiled core (`splatlod.rs`) when every float input is float32 or float16 and the
@@ -463,3 +484,23 @@ for pods, render farms and agents.
 
 Not planned: a UI in Rust, rewriting Warp kernels, or porting the sims. The study found Python wasn't their
 bottleneck.
+
+## Brick core (unified field)
+
+The unified field's brick build and reads (stack judge round 2026-12-15: the brick core moves to Rust, numpy
+stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
+
+- `sdf_eval`: a field recipe compiled to a program (`orrunfx.unified.sdf_native.compile_model`: shapes,
+  booleans with every blend, morph, groove, shell, offset, displace, mirror, array, radial, transforms) and
+  evaluated the way the recipe's numpy code is, batch for batch, including where it culls. Recipes with cage,
+  edge, damage, band or scatter nodes give None and use the recipe. Within rounding of the recipe (above).
+- `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
+  the same program in the same batches. Also builds from an exact triangle-mesh distance (`meshsdf`: BVH,
+  angle-weighted pseudonormal sign; same bits as the brute-force numpy twin). Without the core, meshes over
+  `meshsdf.TWIN_MAX` triangles fall back to the old sampled approximation (`materials.mesh_distance`).
+- `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
+  and the 9^3 apron built on it.
+
+Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds in 0.48 s instead of 3.06 s
+(303 to 143 MB over start); with sharp edges, 6.3 s instead of 12.6 s (the edge pass is still numpy). The
+SciFi helmet's bricks take 18 s instead of 505 s. The apron is 20x faster.

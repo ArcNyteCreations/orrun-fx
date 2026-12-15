@@ -104,7 +104,11 @@ def test_pull_requests_get_a_quick_windows_check():
     assert win["strategy"]["matrix"]["python"] == (
         "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[\"3.13\"]'"
         " || '[\"3.12\", \"3.13\"]') }}")
-    assert win["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.where.outputs.shards) }}"
+    assert win["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.where.outputs.winshards) }}"
+    assert "nwinshards" in win["env"]["ORRUNFX_SHARD"]
+    # main's full Windows run is split too, so no part needs more than the PC runner's 60 minutes
+    parts = next(st for st in data["jobs"]["where"]["steps"] if st.get("id") == "parts")
+    assert "MAIN_WIN_N" in parts["env"] and "w=$MAIN_WIN_N" in parts["run"]
     # the required check names are the result jobs over every part
     assert data["jobs"]["windows-result"]["name"] == "windows-latest / Python 3.13"
     assert data["jobs"]["linux-result"]["name"] == "ubuntu-latest / Python 3.13"

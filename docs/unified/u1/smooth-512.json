@@ -1,0 +1,110 @@
+{
+ "object": "smooth",
+ "resolution": 512,
+ "cell_m": 0.0021714843750000002,
+ "machine": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+ "cpus": 4,
+ "build_shape_s": 7.172658469999988,
+ "level_bricks": [
+  12113,
+  2984,
+  761,
+  182,
+  37,
+  36
+ ],
+ "shape_memory_b_per_brick": {
+  "coord": 12.0,
+  "key": 8.0,
+  "sdf": 512.0
+ },
+ "edges": {
+  "angle_deg": 30.0,
+  "cells": 0,
+  "bytes_per_brick": 0.0,
+  "points_in_edge_cells": 0,
+  "planes": {
+   "mean": 0.0,
+   "p99": 0.0,
+   "max": 0.0
+  },
+  "trilinear": {
+   "mean": 0.0,
+   "p99": 0.0,
+   "max": 0.0
+  },
+  "elsewhere": {
+   "mean": 0.004094374596779641,
+   "p99": 0.01224916193910306,
+   "max": 0.017025972756197598
+  }
+ },
+ "surface_samples": 1431193,
+ "sample_s": 5.222358740000004,
+ "bake_colour_s": 6.242943022000077,
+ "bake_colour": {
+  "samples": 1431193,
+  "outside": 0,
+  "tiles": 10419
+ },
+ "bake_orm_s": 6.415376759999958,
+ "bake_orm": {
+  "samples": 1431193,
+  "outside": 0,
+  "tiles": 10419
+ },
+ "bake_normal_s": 4.769913911999993,
+ "bake_normal": {
+  "samples": 1431193,
+  "outside": 0,
+  "tiles": 10419
+ },
+ "tile_r": 8,
+ "tiles_level0": 10419,
+ "tiles_per_brick": 0.8601502517955915,
+ "memory_b_per_brick": {
+  "coord": 12.0,
+  "key": 8.0,
+  "sdf": 512.0,
+  "facing": 1.0,
+  "tile_first": 4.0,
+  "tile:colour": 55.04961611491785,
+  "tile:orm": 55.04961611491785,
+  "tile:normal": 55.04961611491785
+ },
+ "memory_total_b_per_brick": 702.1488483447536,
+ "disk_b_per_brick": 943.0762816808387,
+ "disk_files_b_per_brick": {
+  "facing.u8": 1.3302237265747543,
+  "sdf.u8": 681.0745480062742,
+  "tile_first.u32": 5.320894906299017,
+  "coord.i32": 15.962684718897053,
+  "orm.bc7": 76.20506893420293,
+  "normal.bc5": 76.20506893420293,
+  "key.u64": 10.641789812598034,
+  "colour.bc7": 76.20506893420293,
+  "meta.json": 0.13093370758689013
+ },
+ "read_sdf_us": 1.540461515000402,
+ "read_colour_us": 2.396818089999897,
+ "surface_error_cells": {
+  "mean": 0.003971451427787542,
+  "p99": 0.011624041013419628
+ },
+ "colour_psnr_db": 52.71647979921286,
+ "memory_total_b": 8505129,
+ "disk_total_b": 11423483,
+ "u0_bricks": 11966,
+ "memory_b_per_u0_brick": 710.7746113989638,
+ "disk_b_per_u0_brick": 954.6617917432726,
+ "memory_b_per_cm2": 419.6803813815525,
+ "meets_memory_target": true,
+ "meets_disk_target": true,
+ "forest": {
+  "instances": 10000,
+  "object_b": 11421897,
+  "instance_b": 52.0,
+  "total_b": 11941897,
+  "copies_b": 114218970000
+ }
+}

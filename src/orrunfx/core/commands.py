@@ -49,6 +49,7 @@ from ..scene.scene import (
     Attachment,
     Breakable,
     Character,
+    FieldCollider,
     FluidBlock,
     Garment,
     Hardware,
@@ -56,6 +57,7 @@ from ..scene.scene import (
     Scene,
     GasDomain,
     GasSource,
+    HairObject,
     Settings,
     Strap,
     MeshCollider,
@@ -80,6 +82,7 @@ from .cache import CacheRecorder
 from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
+from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .vision import VISION_COMMANDS, VisionCommands
 
 KINDS = {
@@ -97,6 +100,16 @@ KINDS = {
     "gas_domain": GasDomain,
     "gas_source": GasSource,
 }
+# Every kind of object a scene can hold, for naming the kind of one found by name. Field colliders and hair are
+# made by graph nodes only (field_collider command, Hair Object node), so create_object does not offer them;
+# looking them up in KINDS alone raised StopIteration (ui-stress seed 27411).
+OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
+
+
+def _kind_of(obj) -> str:
+    return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
+
+
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
 SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
@@ -346,7 +359,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, RigCommands,
              CharacterCommands, VisionCommands,
              HealthCommands, NetworkEditCommands):
@@ -840,13 +853,13 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
     @_guarded(mutates=False)
     def get_object(self, name: str) -> dict:
         obj = self._find(name)
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         return {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
 
     @_guarded(mutates=True)
     def set_param(self, name: str, param: str, value: Any) -> dict:
         obj = self._find(name)
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         settable = (P.SPECS.get(kind) if not self._in_scene(obj) else None) or {
             f.name for f in fields(obj) if f.name not in ("name", "solver")}
         if not isinstance(param, str) or param not in settable:
@@ -911,7 +924,7 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         obj = self._find(name)
         if not isinstance(offset, (list, tuple)) or len(offset) != 3 or not all(V.is_number(v) for v in offset):
             raise CommandError("offset needs 3 finite numbers (x, y, z)")
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         if self._in_scene(obj):
             keys = {"hardware": ("position",), "strap": ("start", "end"), "breakable": ("position",),
                     "metal_sheet": ("position",)}
@@ -924,6 +937,8 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
             self._invalidate()
             return self.get_object(name)
         keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",)}.get(kind, ("lo", "hi"))
+        if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
+            raise CommandError(f"{kind} objects cannot be moved this way yet")
         moved = {k: tuple(a + b for a, b in zip(getattr(obj, k), offset, strict=True)) for k in keys}
         node = self._source_node(name)
         params = self.scene.graph["nodes"][node]["params"]  # move the node's own start, before any modifiers
@@ -1571,12 +1586,15 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
     def node_cache_info(self) -> dict:
         """The disk node cache (slow geometry nodes kept across restarts): folder, files, bytes used and the
         budget, hits, misses, writes and the last error. ``enabled`` is false when ORRUNFX_NODE_CACHE=0. ``lod``
-        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too)."""
+        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too);
+        ``zones`` the memory kept for zone passes and simulation-zone frames."""
         from . import stream
+
+        from . import zones
 
         c = _node_disk()
         out = {"enabled": False} if c is None else {"enabled": True, **c.info()}
-        return {**out, "lod": stream.cache_info()}
+        return {**out, "lod": stream.cache_info(), "zones": zones.CACHE.info()}
 
     @_guarded(mutates=False)
     def clear_node_cache(self) -> dict:
@@ -1584,6 +1602,9 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         drawn right now, stay). Changes no scene: the next cook of a slow node writes it again."""
         from . import stream
 
+        from . import zones
+
+        zones.CACHE.clear()  # zone passes and simulation-zone frames in memory (core/zones.py)
         lod = {"deleted": stream.clear_cache(), **stream.cache_info()}  # LOD open in the viewport stays
         c = _node_disk()
         if c is None:
@@ -2344,7 +2365,10 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         if not self.scene.object_names():
             raise CommandError("scene is empty")
         p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
-                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / "bake.orc")
+                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc")
+        # With autosave on (the app) the bake sits beside this session's recovery file, so it resumes after a crash.
+        # Only with autosave off (tests, ORRUNFX_AUTOSAVE=0) is it a temp file, and that one is this engine's own:
+        # two windows or test workers sharing one bake.orc collided (WinError 32, ui-stress, issue 259).
         p.parent.mkdir(parents=True, exist_ok=True)
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now
@@ -2800,6 +2824,8 @@ for _name in PATTERN_COMMANDS:
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
+for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
     setattr(Engine, _name, _guarded(mutates=_name not in NETWORK_READS)(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
@@ -2823,7 +2849,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",

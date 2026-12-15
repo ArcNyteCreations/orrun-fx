@@ -10,12 +10,16 @@ on the worker thread; the window only draws snapshots and sends commands.
 
 from __future__ import annotations
 
+import html
 import math
+import sys
+import threading
 import time
 from pathlib import Path
 
 from PySide6.QtCore import (
     QEvent,
+    QObject,
     QPoint,
     QSettings,
     QSize,
@@ -111,7 +115,8 @@ SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
-                 "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example")
+                 "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
+                 "create_zone", "bake_node", "clear_node_bake")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
@@ -394,7 +399,8 @@ WORK_WORDS = {"create_object": "Adding {name}", "create_pyro": "Adding {name}", 
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
-              "bake": "Baking to frame {end}"}
+              "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
+              "create_zone": "Adding a zone"}
 
 
 def plain_step(label) -> str:
@@ -432,9 +438,30 @@ def work_word(command: str, args: dict) -> str:
     return word.format(name=args.get("name") or args.get("node") or "it", end=args.get("end", "the end"))
 
 
+_RUNNING_ON: list = []  # worker threads still finishing a command after their window closed
+
+
+class _AfterStop(QObject):
+    """Lives on the main thread, so a closed window's ``finished`` reaches it queued, after the thread's run has
+    returned, never inside the thread that is stopping."""
+
+    def __init__(self, held, wind_down):
+        super().__init__(QApplication.instance())
+        self.held, self.wind_down = held, wind_down
+
+    @Slot()
+    def stopped(self):
+        self.held[0].wait()
+        self.wind_down()
+        if self.held in _RUNNING_ON:
+            _RUNNING_ON.remove(self.held)
+        self.deleteLater()
+
+
 class MainWindow(QMainWindow):
     command = Signal(str, dict)  # to the worker thread
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
+    updateChecked = Signal(object, bool)  # an updates.Result from the check's thread, and whether it was asked for
 
     def __init__(self, engine: Engine | None = None, end_frame: int = 240, preset_spacing: float = 0.05,
                  settings: QSettings | None = None, prefs=None, layout: str | None = None):
@@ -568,6 +595,8 @@ class MainWindow(QMainWindow):
 
         self.prefs = prefs if prefs is not None else Preferences()
         self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
+        if getattr(sys, "frozen", False) and self.prefs.get("updates.check_on_start"):
+            QTimer.singleShot(4000, lambda: self.check_updates(manual=False))  # the installed app only, never tests
         self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
@@ -641,6 +670,9 @@ class MainWindow(QMainWindow):
                            tip="New scene, templates, recent scenes and checks of this PC")
         self.act_components = A("Components…", self.show_components, None, "file_refresh",
                                 tip="Download and check the outside tools and models orrun-fx uses")
+        self.act_check_updates = A("Check for Updates…", lambda: self.check_updates(), None, None,
+                                   tip="Ask GitHub whether a newer orrun-fx is out on your release channel")
+        self.updateChecked.connect(self._update_checked)
         self.act_shading = A("Viewport Shading…", lambda: self.shading_menu().popup(QCursor.pos()), "Z",
                              "shading_rendered", tip="Wire, Solid, X-ray, Heatmap, Color, Debug or Lit")
         A("Select Tool", lambda: self.set_tool("select"), "W")
@@ -871,7 +903,8 @@ class MainWindow(QMainWindow):
             self.presets_menu.addSeparator() if a is None else self.presets_menu.addAction(a)
         self.file_menu.insertMenu(self.file_menu.actions()[1], self.presets_menu)
         self.window_menu = menu("Window", [self.act_max])
-        menu("Help", [*self.help_actions, None, self.act_start_screen, self.act_components, None, self.act_about])
+        menu("Help", [*self.help_actions, None, self.act_start_screen, self.act_components, self.act_check_updates,
+                      None, self.act_about])
         h.addSpacing(16)
 
         # workspace tabs
@@ -2122,6 +2155,9 @@ class MainWindow(QMainWindow):
         if node_type == "__subnet__":  # an empty subnet at the level the Graph shows (N3)
             self._graph_edit("create_subnet", nodes=[], label="Subnet", pos=pos, net=self.node_view.current_net)
             return
+        if node_type.startswith("__zone_"):  # a zone's start and end, paired (N4)
+            self._graph_edit("create_zone", kind=node_type[len("__zone_"):-2], pos=pos, net=self.node_view.current_net)
+            return
         if node_type in OBJECT_NODES:
             self.add_object(node_type)
             return
@@ -2876,6 +2912,38 @@ class MainWindow(QMainWindow):
         self.quick_start = QuickStart(self)
         self.quick_start.show()
 
+    def check_updates(self, manual: bool = True) -> None:
+        """Help > Check for Updates (and once at start in the installed app): ask GitHub, off the UI thread,
+        whether a newer release is out on the user's channel (docs/RELEASES.md). Nothing is downloaded."""
+        from .. import updates
+
+        chosen = self.prefs.get("updates.channel")
+        if chosen == "off" and not manual:
+            return
+        channel = chosen if chosen in updates.CHANNELS else updates.default_channel()
+
+        def run() -> None:
+            result = updates.check(channel)
+            try:
+                self.updateChecked.emit(result, manual)
+            except RuntimeError:  # the window closed while GitHub answered
+                pass
+
+        threading.Thread(target=run, name="update-check", daemon=True).start()
+
+    def _update_checked(self, result, manual: bool) -> None:
+        if not manual:
+            if result.newer:  # a quiet line at start; failures stay quiet (offline is normal)
+                self.notice(result.message() + " Help > Check for Updates", 20000)
+            return
+        text = html.escape(result.message())  # an offline error reads "<urlopen error ...>"
+        if result.newer:
+            text += f'<br><br><a href="{html.escape(result.newer.url, quote=True)}">Open the release page</a>'
+        box = QMessageBox(QMessageBox.Icon.Information, "Check for Updates", text, QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        box.open()
+
     def about(self) -> None:
         QMessageBox.about(
             self, "About orrun-fx",
@@ -2939,6 +3007,7 @@ class MainWindow(QMainWindow):
 
     def _clear_cache(self) -> None:
         self.frames.clear()
+        self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
         self._baked_frames = 0
         self._baked_gas = 0
         self.slider.cached_to = 0
@@ -3030,6 +3099,11 @@ class MainWindow(QMainWindow):
     def _scene_changed(self, target: int) -> None:
         """The scene was edited: rebuild, then re-cook up to target if auto-cook is on."""
         self._clear_cache()
+        here = self.slider.value()
+        # auto-cook off: the rebuilt frame 0 must not take the playhead away from the frame being worked on (judges
+        # Mira and Theo, 2026-12-14: an edit never moves the playhead; the Pose tool's dog jumped back to frame 0)
+        if not (self.auto_cook and target > 0) and here > 0:
+            self._keep_playhead = here
         self.send("build")
         if self.auto_cook and target > 0:
             self.cook_to(target)
@@ -3436,7 +3510,7 @@ class MainWindow(QMainWindow):
             self.node_dock.show()
             self.params_dock.show()
             self.spreadsheet_dock.raise_()
-            QTimer.singleShot(0, self._size_fx)  # sizes stick only once the docks have moved
+            QTimer.singleShot(0, self, self._size_fx)  # sizes stick only once the docks have moved
 
     def _size_fx(self) -> None:
         if self.workspace != "FX" or self.dockWidgetArea(self.node_dock) != Qt.RightDockWidgetArea:
@@ -4232,6 +4306,19 @@ class MainWindow(QMainWindow):
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
             self._count_played_frame()
+        # held through every rebuild an edit (or a burst of them) sends, until a real frame arrives
+        if snap.frame != 0 or self.cooking is not None or self.play_timer.isActive():
+            self._keep_playhead = None
+        elif getattr(self, "_keep_playhead", None) is not None:
+            here = self.slider.value()
+            self.slider.update()  # the playhead stays; the simulation shows its first frame until a cook
+            self.notice(f"Frame {here} is not cooked since the edit: simulated objects show frame 0 until you cook",
+                        6000)
+            self._show(snap)
+            self.frame_label.setText(f"F {here:03d}")
+            self.time_label.setText(f"{here / (self.engine.scene.settings.fps or 24.0):.2f} s")
+            self._time_changed(here)
+            return
         self.slider.blockSignals(True)
         self.slider.setValue(snap.frame)
         self.slider.blockSignals(False)
@@ -4801,6 +4888,26 @@ class MainWindow(QMainWindow):
         grid.setColumnStretch(1, 1)
         row = 0
         for key in keys:
+            v = values[key]
+            known = (specs or {}).get(key) or self._spec(kind, owner, key)
+            plain = isinstance(v, bool | int | float | str) or (
+                isinstance(v, list) and all(isinstance(x, int | float) and not isinstance(x, bool) for x in v))
+            if v is None or (known is None and not plain):
+                # Not a value a box can hold: unset (the solver picks it: a buckle's density from its material,
+                # a snap that never lets go) or nested data (a field collider's keyframes). Number boxes got
+                # None or a dict and crashed the window (ui-stress seeds 29625, 30015, 27411).
+                lab = QLabel(known.label if known else FALLBACK_LABELS.get(key, key.replace("_", " ").capitalize()))
+                lab.setObjectName("fieldLabel")
+                lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                note = QLabel("auto" if v is None else f"{len(v)} item{'s' * (len(v) != 1)}"
+                              if isinstance(v, list | dict) else str(v))
+                note.setObjectName("faint")
+                note.setToolTip("Not set: the solver chooses this value" if v is None else
+                                "Change it from the agent panel or a script")
+                grid.addWidget(lab, row, 0)
+                grid.addWidget(note, row, 1)
+                row += 1
+                continue
             # No spec (an unknown key, or the node was just removed by the worker mid-refresh): show the value
             # as what it is. A text value in a number box crashed the window (ui-stress seed 7415, issue 96).
             spec = (specs or {}).get(key) or self._spec(kind, owner, key) or P.ParamSpec(
@@ -4870,8 +4977,11 @@ class MainWindow(QMainWindow):
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
-            self._rows(panel, node["type"], NODE_OWNER + node_id, values, list(t.params), t.params)
+            keys = [k for k in t.params if not (t.name == "bake" and k == "baked")]  # Bake's state: its own panel
+            self._rows(panel, node["type"], NODE_OWNER + node_id, values, keys, t.params)
             self.params_layout.addWidget(panel)
+        if t.name == "bake":  # N4: bake the frames to disk, or go back to live
+            self._fill_bake_lens(node_id, node["params"])
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.category == "field":  # F4: the shapes that went into it (view-only hide/solo, drag to reorder)
@@ -4881,6 +4991,30 @@ class MainWindow(QMainWindow):
             if shapes is not None:
                 self.params_layout.addWidget(shapes)
         self.params_layout.addStretch(1)
+
+    def _fill_bake_lens(self, node_id: str, params: dict) -> None:
+        """A Bake node: what is on disk, Bake Frames (cook the range and keep it) and Delete Bake (live again)."""
+        from ..core import zones as Z
+
+        got = Z._bake_range(params)
+        panel = PropPanel("Bake")
+        state = QLabel(f"Frames {got[1]} to {got[2]} are on disk; nothing before this node cooks there"
+                       if got else "Live: it cooks what feeds it at every frame")
+        state.setObjectName("faint")
+        state.setWordWrap(True)
+        panel.body_layout.addWidget(state)
+        row = QHBoxLayout()
+        self.bake_node_btn = QPushButton("Bake Frames" if not got else "Bake Again")
+        self.bake_node_btn.setToolTip(f"Cook frames {params['start']} to {params['end']} and keep them on disk")
+        self.bake_node_btn.clicked.connect(lambda: self._graph_edit("bake_node", node=node_id))
+        self.clear_bake_btn = QPushButton("Delete Bake")
+        self.clear_bake_btn.setToolTip("Delete the frames on disk: the node cooks what feeds it again")
+        self.clear_bake_btn.setEnabled(got is not None)
+        self.clear_bake_btn.clicked.connect(lambda: self._graph_edit("clear_node_bake", node=node_id))
+        row.addWidget(self.bake_node_btn)
+        row.addWidget(self.clear_bake_btn)
+        panel.body_layout.addLayout(row)
+        self.params_layout.addWidget(panel)
 
     def _fill_solver_lens(self, node_id: str) -> None:
         """A solver node has no settings of its own: the Lens shows what it simulates (each wired in node, a click
@@ -5701,7 +5835,7 @@ class MainWindow(QMainWindow):
             self._flush_preview()
         elif not getattr(self, "_preview_timer_on", False):
             self._preview_timer_on = True
-            QTimer.singleShot(int(wait * 1000) + 1, self._flush_preview)
+            QTimer.singleShot(int(wait * 1000) + 1, self, self._flush_preview)
 
     def _flush_preview(self) -> None:
         import copy
@@ -6321,7 +6455,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "graph_full_btn"):
             self.graph_full_btn.setText("Drawer" if on else "Full view")
         self.stage.place()
-        QTimer.singleShot(0, self._frame_graph)
+        QTimer.singleShot(0, self, self._frame_graph)
 
     def _frame_graph(self) -> None:
         self.node_view.user_view = False
@@ -6778,17 +6912,34 @@ class MainWindow(QMainWindow):
         self.stage.set_playing(self.play_timer.isActive())
 
     def closeEvent(self, e):
+        self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()
         self.stop_agent_link()
         self.stop()
         self.thread.quit()
-        self.thread.wait(5000)
         self.geo_jobs.close()
-        self.worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
-        if self.autosave_path is not None:
-            self.engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
-            self.autosave_path = None
+        worker, engine, autosave = self.worker, self.engine, self.autosave_path
+        self.autosave_path = None
+
+        def wind_down():
+            worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
+            if autosave is not None:
+                engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+
+        if self.thread.wait(5000):
+            wind_down()
+        else:
+            # A long build or step is still running and cannot be interrupted. Deleting a running QThread aborts
+            # the whole process (seen closing a window mid character build), and closing its sim process or its
+            # autosave under it breaks the command it runs. Let it finish on its own: unparent the thread, keep
+            # it alive, and wind down once it has stopped (_AfterStop, on the main thread).
+            thread = self.thread
+            thread.setParent(None)
+            held = (thread, worker)
+            _RUNNING_ON.append(held)
+
+            thread.finished.connect(_AfterStop(held, wind_down).stopped)
         super().closeEvent(e)
 
     # -- autosave and crash recovery (recovery.py) ---------------------------------------------------

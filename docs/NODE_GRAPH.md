@@ -31,7 +31,8 @@ Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_gr
 | Modify | Merge, Transform, Array, Randomize, Set Density, Sound Material, Fracture, Glue |
 | Geometry | Grid, Box, Sphere, Line, Objects to Points (see [GEOMETRY.md](GEOMETRY.md)) |
 | Attributes and groups | Attribute Create, Attribute Randomize, Attribute Promote, Attribute Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Scatter, Copy to Points |
-| Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Field Profile (extrude or revolve an outline), Field Curve (tubes along lines), Field Copy to Points, Field Material (real material per part); Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
+| Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Field Profile (extrude or revolve an outline), Field Curve (tubes along lines), Field Copy to Points, Field Material (real material per part); Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh, Field Views (the field as bricks, shown as a mesh, splats, points or strands; [UNIFIED_FIELD.md](UNIFIED_FIELD.md) "U2") (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
+| Loops and simulation | For Each, Repeat and Simulation zones (start and end), Step Particles, Bake (see [Zones](#zones-loops-and-simulation-node-networks-n4)) |
 | Solvers | Rigid Solver, Fluid Solver |
 | Output | Output (one per graph) |
 
@@ -127,6 +128,38 @@ contexts: a subnet only groups part of it into a network of its own (`core/nets.
   `set_promoted`, `unpromote_param`, `describe_subnet(net)` (one level as the editor shows it, each subnet with
   the inner `[node, socket]` behind its sockets), `graph_image(net=...)`, `node_help`, `add_node_example`.
   `describe_graph` lists every node with its `net`.
+
+## Zones: loops and simulation (node networks N4)
+
+A **zone** is a start node and an end node paired by a zone wire, with the nodes wired between them as its
+body (`core/zones.py`). *Add › Loops and simulation* adds both at once; agents use `create_zone(kind)`. The
+Graph draws a zone as a tinted region with a header (`FOR EACH PIECE · 384 runs · 0.9 ms each`), not the
+pairing wire. The graph stays one DAG, so keys, copy/paste, subnets and undo work as for any nodes.
+
+| Zone | What one pass gets | What the end gives |
+| --- | --- | --- |
+| **For Each** | a piece (by a prim or point attribute's values, or connected parts when the attribute is empty), a point, a primitive, an object, or a copy of everything | every pass merged |
+| **Repeat** | the last pass's result (the input on the first) | the last pass's result |
+| **Simulation** | the state at the frame before (what is wired in at and before the start frame) | the state at this frame |
+
+- **`I` in an expression** is the pass (for each: the piece number; repeat: the pass; simulation: the step).
+- **For-each passes run side by side** on the evaluator's pool when every body node is pool-safe, and each
+  pass's nodes are cached on their own (`zones.CACHE`, `ORRUNFX_ZONE_CACHE_MB`, default 1024): changing a node
+  near the end of the body recooks only it and what follows, in every pass. At most 100 000 passes.
+- **Simulation zones** step `substeps` times a frame (`Ctx.step` seconds each; **Step Particles** moves points by
+  `v` under gravity and drag). States are kept per frame by the zone's identity (everything upstream of it,
+  keys and expressions included), so scrubbing back is instant and stepping on runs one frame; any upstream
+  edit starts over. Nodes outside the zone that the body reads are cooked at each step's frame.
+- A body node read from outside the zone, or shown with the display flag, gives the first pass. Zone starts and
+  ends cannot be bypassed. Zones nest.
+
+**Bake** keeps frames *From frame* to *To frame* of what is wired in on disk: *Bake Frames* in the Lens or
+`bake_node(node)`. Once baked it reads those frames back and nothing upstream cooks there (outside the range it
+is live). *Delete Bake* / `clear_node_bake` goes back to live; an undo of it brings the setting back but not the
+files, and the node then says to bake again. Files: the node cache format for geometry plus JSON for objects,
+in the node's *Folder*, else `ORRUNFX_BAKE_DIR`, else `<user cache>/orrun-fx/bakes`.
+
+Held until the unified field (U1/U2) lands: zones that loop over fields, and fields inside a simulation zone.
 
 ## Limits for now
 

@@ -30,7 +30,7 @@ These are the rules that let people trust a 1.0.
 - **Versions:** semantic versioning. Major = scene format or API break (rare, with migrations); minor = features; patch = fixes.
 - **Cadence:** a minor release about every three months, patches as needed.
 - **LTS:** one release a year is long-term support with two years of fixes, like Blender's LTS, for productions that must not change mid-film.
-- **Channels:** stable, plus an opt-in preview channel built from main.
+- **Channels:** stable, plus an opt-in preview channel of release candidates ([RELEASES.md](RELEASES.md)).
 
 ## Models
 

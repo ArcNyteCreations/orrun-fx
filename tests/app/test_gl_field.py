@@ -156,6 +156,46 @@ def test_the_traced_field_covers_the_same_pixels_as_its_mesh(gl_app, make, node)
         w.close()
 
 
+def test_cuts_made_in_edit_mode_are_traced_not_skinned_over(gl_app):
+    """An extrude down through the part and a chamfer: their cutters reach only a hair past the faces, so the cut's
+    distance bound dips to about zero across the opening. The trace must not stop there and draw the uncut face."""
+    from orrunfx.app.main_window import MainWindow
+
+    e = Engine()
+    e.create_node("field_box", "hull", {"size": [1.0, 0.6, 0.2], "center": [0, 0, 0.5]})
+    e.set_node_flag("hull", "display")
+    n = e.field_edit_op("hull", "inset", "hull.+z", 0.0, thickness=0.12)["node"]
+    e.field_edit_op(n, "extrude", f"{n}:1.+z", -0.2)  # a window right through
+    e.field_edit_op(n, "bevel", "hull.-x|hull.+y", 0.06, profile="chamfer")
+    assert [r["status"] for r in e.field_edit_ops(n)["report"]] == ["ok"] * 3
+    e.set_node_flag("hull", "display")
+    w = MainWindow(engine=e, end_frame=96)
+    w.resize(1000, 700)
+    w.show()
+    try:
+        w.set_solid(light="flat", cavity=False, outline=False)
+        v = w.viewport
+        v.show_grid = False
+        v.camera.frame(np.array([-0.6, -0.4, 0.3]), np.array([0.6, 0.4, 0.7]))
+        v.camera.pitch = 1.1  # steep enough to look through the window
+        gl_app.processEvents()
+        bg = _rgb(v.grabFramebuffer())
+        w.toggle_flag(n, "display")
+        wait_until(lambda: w.viewport.overlay_field is not None, 60, pump=gl_app.processEvents,
+                   what="the field overlay never appeared")
+        assert v.traced_field() is not None and v.field_pass_error is None
+        gl_app.processEvents()
+        traced = _mask(v.grabFramebuffer(), bg)
+        w.set_live_fields(False)
+        v.overlay_display.edges = v.overlay_display.edges[:0]
+        gl_app.processEvents()
+        meshed = _mask(v.grabFramebuffer(), bg)
+        iou = (traced & meshed).sum() / (traced | meshed).sum()
+        assert iou > 0.95, iou  # with the window skinned over it was about 0.72
+    finally:
+        w.close()
+
+
 def melted_engine() -> Engine:
     """A bar with a torch pit (Field Melt: the thin band kind)."""
     import json
