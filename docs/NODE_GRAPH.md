@@ -31,7 +31,7 @@ Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_gr
 | Modify | Merge, Transform, Array, Randomize, Set Density, Sound Material, Fracture, Glue |
 | Geometry | Grid, Box, Sphere, Line, Objects to Points (see [GEOMETRY.md](GEOMETRY.md)) |
 | Attributes and groups | Attribute Create, Attribute Randomize, Attribute Promote, Attribute Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Scatter, Copy to Points |
-| Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Field Profile (extrude or revolve an outline), Field Curve (tubes along lines), Field Copy to Points, Field Material (real material per part); Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
+| Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Field Profile (extrude or revolve an outline), Field Curve (tubes along lines), Field Copy to Points, Field Material (real material per part); Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh, Field Views (the field as bricks, shown as a mesh, splats, points or strands; [UNIFIED_FIELD.md](UNIFIED_FIELD.md) "U2") (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
 | Loops and simulation | For Each, Repeat and Simulation zones (start and end), Step Particles, Bake (see [Zones](#zones-loops-and-simulation-node-networks-n4)) |
 | Solvers | Rigid Solver, Fluid Solver |
 | Output | Output (one per graph) |

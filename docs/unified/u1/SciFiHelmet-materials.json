@@ -1,0 +1,426 @@
+{
+ "texel_m": 0.003122385301014182,
+ "surface_texels": 2670865.8837397164,
+ "per_texel": 2,
+ "test_points": 500000,
+ "rows": [
+  {
+   "map": "colour",
+   "store": "texture rgb8",
+   "step": 1.0,
+   "bytes": 12582912,
+   "b_per_brick": [
+    131.9128519874174,
+    169.60223826953666
+   ],
+   "psnr_db": 168.13080360867912,
+   "p99_error": 0.0
+  },
+  {
+   "map": "colour",
+   "store": "texture bc7",
+   "step": 1.0,
+   "bytes": 4194304,
+   "b_per_brick": [
+    43.97095066247247,
+    56.53407942317889
+   ],
+   "psnr_db": 54.918496612632325,
+   "p99_error": 1.933830976486206
+  },
+  {
+   "map": "colour",
+   "store": "tiles bc7",
+   "step": 1.0,
+   "bytes": 4311984,
+   "b_per_brick": [
+    45.2046479514529,
+    58.120261651868006
+   ],
+   "psnr_db": 41.396496450700454,
+   "p99_error": 8.2184476852417,
+   "bake_s": 42.86899140100013
+  },
+  {
+   "map": "colour",
+   "store": "tiles rgb8",
+   "step": 1.0,
+   "bytes": 12935952,
+   "b_per_brick": [
+    135.6139438543587,
+    174.360784955604
+   ],
+   "psnr_db": 41.6412515495304,
+   "p99_error": 7.74339485168457
+  },
+  {
+   "map": "colour",
+   "store": "adaptive (flat tiles as one value)",
+   "step": 1.0,
+   "bytes": 3462391,
+   "b_per_brick": [
+    36.29794689063757,
+    46.668788859391164
+   ],
+   "psnr_db": 41.3593758139173,
+   "p99_error": 8.217966079711914,
+   "flat_tiles": 0.3194223355188702,
+   "tiles": 269499
+  },
+  {
+   "map": "colour",
+   "store": "tiles bc7",
+   "step": 0.75,
+   "bytes": 7230160,
+   "b_per_brick": [
+    75.79732147259283,
+    97.45369903619077
+   ],
+   "psnr_db": 43.5217010592214,
+   "p99_error": 5.93424129486084,
+   "bake_s": 50.95937584300009
+  },
+  {
+   "map": "colour",
+   "store": "tiles rgb8",
+   "step": 0.75,
+   "bytes": 21690480,
+   "b_per_brick": [
+    227.39196441777844,
+    292.36109710857227
+   ],
+   "psnr_db": 43.84136272906832,
+   "p99_error": 5.408997535705566
+  },
+  {
+   "map": "colour",
+   "store": "adaptive (flat tiles as one value)",
+   "step": 0.75,
+   "bytes": 5170133,
+   "b_per_brick": [
+    54.201045766215515,
+    69.68705884227708
+   ],
+   "psnr_db": 43.43015305932277,
+   "p99_error": 5.93424129486084,
+   "flat_tiles": 0.42759551655841643,
+   "tiles": 451885
+  },
+  {
+   "map": "orm",
+   "store": "texture rgb8",
+   "step": 1.0,
+   "bytes": 12582912,
+   "b_per_brick": [
+    131.9128519874174,
+    169.60223826953666
+   ],
+   "psnr_db": 168.13080360867912,
+   "p99_error": 0.0
+  },
+  {
+   "map": "orm",
+   "store": "texture bc7",
+   "step": 1.0,
+   "bytes": 4194304,
+   "b_per_brick": [
+    43.97095066247247,
+    56.53407942317889
+   ],
+   "psnr_db": 36.07867915924977,
+   "p99_error": 24.594646453857422
+  },
+  {
+   "map": "orm",
+   "store": "tiles bc7",
+   "step": 1.0,
+   "bytes": 4311984,
+   "b_per_brick": [
+    45.2046479514529,
+    58.120261651868006
+   ],
+   "psnr_db": 32.715027926690865,
+   "p99_error": 34.331722259521484,
+   "bake_s": 37.44089942300002
+  },
+  {
+   "map": "orm",
+   "store": "tiles bc5 (rough, metal) + bc4 (occl.)",
+   "step": 1.0,
+   "bytes": 6467976,
+   "b_per_brick": [
+    67.80697192717935,
+    87.180392477802
+   ],
+   "psnr_db": 35.53456175781871,
+   "p99_error": 23.8209228515625
+  },
+  {
+   "map": "orm",
+   "store": "tiles bc5 (rough, metal only)",
+   "step": 1.0,
+   "bytes": 4311984,
+   "b_per_brick": [
+    45.2046479514529,
+    58.120261651868006
+   ],
+   "psnr_db": 34.967775657690474,
+   "p99_error": 22.79751968383789,
+   "note": "scored on the two kept channels (PSNR of the 3-channel run less 10 log10(3/2), exact: channel 0 had no error)"
+  },
+  {
+   "map": "orm",
+   "store": "tiles rgb8",
+   "step": 1.0,
+   "bytes": 12935952,
+   "b_per_brick": [
+    135.6139438543587,
+    174.360784955604
+   ],
+   "psnr_db": 35.91418941805753,
+   "p99_error": 22.954734802246094
+  },
+  {
+   "map": "orm",
+   "store": "adaptive (flat tiles as one value)",
+   "step": 1.0,
+   "bytes": 4260292,
+   "b_per_brick": [
+    44.66273530476717,
+    57.42351682041493
+   ],
+   "psnr_db": 32.714792756640854,
+   "p99_error": 34.331722259521484,
+   "flat_tiles": 0.0916775201392213,
+   "tiles": 269499
+  },
+  {
+   "map": "orm",
+   "store": "tiles bc7",
+   "step": 0.75,
+   "bytes": 7230160,
+   "b_per_brick": [
+    75.79732147259283,
+    97.45369903619077
+   ],
+   "psnr_db": 34.98257238774913,
+   "p99_error": 26.16332244873047,
+   "bake_s": 51.534069028999966
+  },
+  {
+   "map": "orm",
+   "store": "tiles bc5 (rough, metal) + bc4 (occl.)",
+   "step": 0.75,
+   "bytes": 10845240,
+   "b_per_brick": [
+    113.69598220888922,
+    146.18054855428613
+   ],
+   "psnr_db": 37.82932355134311,
+   "p99_error": 17.987838745117188
+  },
+  {
+   "map": "orm",
+   "store": "tiles bc5 (rough, metal only)",
+   "step": 0.75,
+   "bytes": 7230160,
+   "b_per_brick": [
+    75.79732147259283,
+    97.45369903619077
+   ],
+   "psnr_db": 37.21896684535499,
+   "p99_error": 17.047618865966797,
+   "note": "scored on the two kept channels (PSNR of the 3-channel run less 10 log10(3/2), exact: channel 0 had no error)"
+  },
+  {
+   "map": "orm",
+   "store": "tiles rgb8",
+   "step": 0.75,
+   "bytes": 21690480,
+   "b_per_brick": [
+    227.39196441777844,
+    292.36109710857227
+   ],
+   "psnr_db": 38.26454859437122,
+   "p99_error": 17.120641708374023
+  },
+  {
+   "map": "orm",
+   "store": "adaptive (flat tiles as one value)",
+   "step": 0.75,
+   "bytes": 6922351,
+   "b_per_brick": [
+    72.57040841324735,
+    93.30481081703229
+   ],
+   "psnr_db": 34.9816284007816,
+   "p99_error": 26.167150497436523,
+   "flat_tiles": 0.12932051296236874,
+   "tiles": 451885
+  },
+  {
+   "map": "normal",
+   "store": "texture rgb8",
+   "step": 1.0,
+   "bytes": 12582912,
+   "b_per_brick": [
+    131.9128519874174,
+    169.60223826953666
+   ],
+   "psnr_db": 168.13080360867912,
+   "p99_error": 0.0,
+   "angle_mean_deg": 3.191164549250848e-07,
+   "angle_p99_deg": 1.4787793334710982e-06
+  },
+  {
+   "map": "normal",
+   "store": "texture bc5",
+   "step": 1.0,
+   "bytes": 4194304,
+   "b_per_brick": [
+    43.97095066247247,
+    56.53407942317889
+   ],
+   "psnr_db": 48.09198249529363,
+   "p99_error": 5.755382061004639,
+   "angle_mean_deg": 0.42250421199047855,
+   "angle_p99_deg": 3.0855344370796236
+  },
+  {
+   "map": "normal",
+   "store": "tiles bc5 (x, y; z rebuilt)",
+   "step": 1.0,
+   "bytes": 4311984,
+   "b_per_brick": [
+    45.2046479514529,
+    58.120261651868006
+   ],
+   "psnr_db": 36.929131772508235,
+   "p99_error": 23.28671646118164,
+   "bake_s": 40.730870748999905,
+   "angle_mean_deg": 1.2115672042389882,
+   "angle_p99_deg": 11.990155016338058
+  },
+  {
+   "map": "normal",
+   "store": "tiles rgb8 (z rebuilt)",
+   "step": 1.0,
+   "bytes": 12935952,
+   "b_per_brick": [
+    135.6139438543587,
+    174.360784955604
+   ],
+   "psnr_db": 37.3251005408692,
+   "p99_error": 22.52992820739746,
+   "angle_mean_deg": 1.0660945165310018,
+   "angle_p99_deg": 11.502298448115397
+  },
+  {
+   "map": "normal",
+   "store": "adaptive (flat tiles as one value)",
+   "step": 1.0,
+   "bytes": 3934980,
+   "b_per_brick": [
+    41.25232969231985,
+    53.03870960441124
+   ],
+   "psnr_db": 36.921850981810806,
+   "p99_error": 23.28671646118164,
+   "flat_tiles": 0.18453129696214085,
+   "tiles": 269499,
+   "angle_mean_deg": 1.2351889906849904,
+   "angle_p99_deg": 11.990155016338058
+  },
+  {
+   "map": "normal",
+   "store": "tiles bc5 (x, y; z rebuilt)",
+   "step": 0.75,
+   "bytes": 7230160,
+   "b_per_brick": [
+    75.79732147259283,
+    97.45369903619077
+   ],
+   "psnr_db": 38.906202205018744,
+   "p99_error": 18.193363189697266,
+   "bake_s": 54.63227235299996,
+   "angle_mean_deg": 0.8878364316947513,
+   "angle_p99_deg": 9.097490466380123
+  },
+  {
+   "map": "normal",
+   "store": "tiles rgb8 (z rebuilt)",
+   "step": 0.75,
+   "bytes": 21690480,
+   "b_per_brick": [
+    227.39196441777844,
+    292.36109710857227
+   ],
+   "psnr_db": 39.37356039531456,
+   "p99_error": 17.450241088867188,
+   "angle_mean_deg": 0.7588835338322939,
+   "angle_p99_deg": 8.614389891938266
+  },
+  {
+   "map": "normal",
+   "store": "adaptive (flat tiles as one value)",
+   "step": 0.75,
+   "bytes": 6187864,
+   "b_per_brick": [
+    64.87042013408889,
+    83.40482588668571
+   ],
+   "psnr_db": 38.88931431450984,
+   "p99_error": 18.190488815307617,
+   "flat_tiles": 0.25435011120085865,
+   "tiles": 451885,
+   "angle_mean_deg": 0.9246014461908971,
+   "angle_p99_deg": 9.097490466380123
+  }
+ ],
+ "budget": {
+  "full quality (0.75 texel)": {
+   "materials_b": [
+    227.39196441777847,
+    292.3610971085723
+   ],
+   "brick_b": [
+    764.3919644177785,
+    829.3610971085723
+   ],
+   "brick_b_materials_2x_finer": [
+    1446.5678576711139,
+    1706.4443884342893
+   ]
+  },
+  "texel-sized": {
+   "materials_b": [
+    135.6139438543587,
+    174.360784955604
+   ],
+   "brick_b": [
+    672.6139438543587,
+    711.360784955604
+   ],
+   "brick_b_materials_2x_finer": [
+    1079.4557754174348,
+    1234.443139822416
+   ]
+  },
+  "adaptive, texel-sized": {
+   "materials_b": [
+    122.21301188772458,
+    157.13101528421734
+   ],
+   "brick_b": [
+    659.2130118877246,
+    694.1310152842174
+   ],
+   "brick_b_materials_2x_finer": [
+    1025.8520475508983,
+    1165.5240611368695
+   ]
+  }
+ },
+ "prop": "SciFiHelmet",
+ "seconds": 497.31427251700006
+}

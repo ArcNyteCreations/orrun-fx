@@ -760,6 +760,24 @@
    ]
   }
  },
+ "field_views@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "count": 100000,
+   "droop": 0.0,
+   "faces": "triangles",
+   "length": 0.02,
+   "level": 0,
+   "resolution": 128,
+   "seed": 0,
+   "view": "mesh"
+  }
+ },
  "field_weld@1": {
   "inputs": [
    "a",
@@ -1155,6 +1173,34 @@
   }
  },
  "hair_object@1": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "air": 1.0,
+   "damping": 1.0,
+   "dry_time": 1200.0,
+   "fur": 0,
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "represents": 1.0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "hair_object@2": {
   "inputs": [
    "fibres",
    "body"

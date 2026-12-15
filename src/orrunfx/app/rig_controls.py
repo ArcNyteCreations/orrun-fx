@@ -157,6 +157,18 @@ class RigControls:
         self.flesh_on = True
         self.flesh: LiveFlesh | None = None
         self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
+        self.closed = False  # the window is closing: the live flesh is gone for good
+        gone = getattr(window, "destroyed", None)
+        if gone is not None:  # a window deleted without closeEvent (test teardown) stops the flesh too (issue 388)
+            gone.connect(lambda *_: self.shutdown())
+
+    def shutdown(self) -> None:
+        """The window is closing: stop the live flesh so nothing reaches a torn-down window."""
+        self.closed = True
+        self.flesh_on = False
+        if self.flesh is not None:
+            self.flesh.close()
+            self.flesh = None
 
     # ---------------------------------------------------------------- state
     def set_on(self, on: bool) -> None:
@@ -300,7 +312,7 @@ class RigControls:
     def _show_flesh(self) -> None:
         """Pose the body's flesh to the controls (a separate, light flesh solver; no cook). Built on a background
         thread the first time; a slow body is redrawn at most every few frames while dragging."""
-        if not (self.on and self.flesh_on and self.name and self.lim is not None):
+        if self.closed or not (self.on and self.flesh_on and self.name and self.lim is not None):
             return
         sel = getattr(self.w, "selected", None)
         if sel != self.name:
@@ -325,7 +337,9 @@ class RigControls:
 
     def _flesh_ready(self) -> None:
         """Called on the UI thread when the live flesh has a new mesh."""
-        if self.flesh is None or not (self.on and self.flesh_on) or getattr(self.w, "selected", None) != self.name:
+        if self.flesh is None or self.closed or not _alive(self.w):
+            return
+        if not (self.on and self.flesh_on) or getattr(self.w, "selected", None) != self.name:
             return  # a pose that finished after the tool was turned off or the selection moved on
         mesh = self.flesh.mesh
         vp = self.w.viewport
@@ -633,7 +647,8 @@ class LiveFlesh:
         self.done_at = 0.0  # perf_counter time that mesh came back
         self.device = _flesh_device()
         self._bridge = _Bridge()
-        self._bridge.done.connect(ready)
+        self._ready = ready
+        self._bridge.done.connect(self._deliver)
         self._want = None
         self._ghost_want: list | None = None
         self.ghosts: list[tuple[str, dict]] = []  # (token, mesh) of the onion skins asked for last
@@ -662,13 +677,31 @@ class LiveFlesh:
             self._cv.notify()
 
     def close(self) -> None:
+        """Stop: no mesh is delivered after this returns, not even one already queued for the UI thread (issue 388:
+        a pose that finished during teardown ran ``ready`` on a closed window and crashed the process)."""
         with self._cv:
             self._stop = True
+            self._ready = None
             self._cv.notify()
         try:
             self._bridge.done.disconnect()
         except (RuntimeError, TypeError):
             pass
+
+    def _deliver(self) -> None:
+        """On the UI thread: hand a finished mesh to ``ready`` unless closed meanwhile."""
+        ready = self._ready
+        if ready is not None and not self._stop:
+            ready()
+
+    def _emit(self) -> bool:
+        """Signal a finished mesh, unless closed (checked under the lock ``close`` takes, so no signal is sent
+        after ``close`` returns). False when closed."""
+        with self._cv:
+            if self._stop:
+                return False
+            self._bridge.done.emit()
+        return True
 
     def _pose_ghosts(self, proc, build, ghosts) -> None:
         out = []
@@ -709,9 +742,8 @@ class LiveFlesh:
                 except FleshError as e:
                     self.error = str(e)
                     continue
-                if self._stop:
+                if not self._emit():
                     return
-                self._bridge.done.emit()
                 continue
             n, euler, act_at = want
             try:
@@ -727,9 +759,18 @@ class LiveFlesh:
             self.ms = ms
             self.mesh = {"points": _placed(pts, self.position, act_at), "triangles": tris}
             self.done, self.done_at = n, time.perf_counter()
-            if self._stop:
+            if not self._emit():
                 return
-            self._bridge.done.emit()
+
+
+def _alive(w) -> bool:
+    """Is the window's Qt object still there (not deleted under its Python wrapper)?"""
+    try:
+        import shiboken6
+
+        return shiboken6.isValid(w)
+    except (ImportError, TypeError):
+        return True
 
 
 def _placed(points, position, act_at):

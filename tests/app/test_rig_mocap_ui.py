@@ -116,8 +116,7 @@ def test_pose_tool_follows_the_walk(app, window):
     root = root_at(w.engine.scene.find("dog"), end / 24)
     pos = np.array(list(w.rig.positions.values()))
     assert np.linalg.norm(pos[:, :2].mean(0) - np.asarray(root[:2])) < 0.6 and np.hypot(*root[:2]) > 0.5
-    # the live flesh is posed on the travelled body (checked before the drag below: its key edit rebuilds the scene,
-    # and with auto-cook off that rebuild's frame 0 takes the playhead back whenever it lands)
+    # the live flesh is posed on the travelled body (checked before the drag below, whose key edit rebuilds the scene)
 
     def placed():
         if "dog" not in (getattr(w.viewport, "live_characters", None) or {}):
@@ -132,6 +131,10 @@ def test_pose_tool_follows_the_walk(app, window):
     w._on_handle(g, paw, {"to": list(target)}, True)
     # the paw ends a planted stride near its limits, so it gets most of the way (a wrong frame would miss by metres)
     assert np.linalg.norm(w.rig.positions[paw] - target) < 0.5 * np.linalg.norm([0.05, 0.05])
+    # the key's rebuild (auto-cook off) leaves the playhead on the posed frame: it threw it back to frame 0
+    # (issue 308; judges 2026-12-14: an edit never moves the playhead)
+    wait(app, lambda: not w.busy)
+    assert w.slider.value() == end
 
 
 WALK_USD = str(Path(__file__).parent.parent / "data" / "motion" / "biped_walk.usda")

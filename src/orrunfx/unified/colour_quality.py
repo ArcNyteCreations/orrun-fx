@@ -48,12 +48,13 @@ _AX = ((1, 2), (0, 2), (0, 1))  # in-plane axes of each facing axis (as colour._
 
 
 # -- an even bake grid ----------------------------------------------------------------------------------------------
-def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int = 6_000_000):
+def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int = 6_000_000, where: bool = False):
     """Surface points on an even grid: every triangle is projected along its main axis and sampled at the centres
     of a ``spacing`` grid aligned to ``origin`` (so samples sit evenly inside every tile texel whose size is a
     multiple of ``spacing``). Returns points relative to ``origin`` (float32), part number * 6 + facing (int16),
-    colour (float32 0..255, the texture read bilinearly at the point's UV)."""
-    P, D, Cc = [], [], []
+    colour (float32 0..255, the texture read bilinearly at the point's UV). ``where`` also returns each point's
+    triangle (int64, within its part) and barycentric weights (n, 3)."""
+    P, D, Cc, T, W = [], [], [], [], []
     for j, pt in enumerate(parts):
         a3, _b3, _c3, cr, area = C._tri_geometry(pt)
         nrm = cr / np.maximum(np.linalg.norm(cr, axis=1), 1e-30)[:, None]
@@ -102,6 +103,11 @@ def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int =
                 P.append((p - origin).astype(np.float32))
                 D.append((face[t] + DIRS * j).astype(np.int16))
                 Cc.append(C.bilinear(pt.texture, uv).astype(np.float32))
+                if where:
+                    T.append(t)
+                    W.append(np.concatenate([l0, l1, l2], 1))
+    if where:
+        return np.concatenate(P), np.concatenate(D), np.concatenate(Cc), np.concatenate(T), np.concatenate(W)
     return np.concatenate(P), np.concatenate(D), np.concatenate(Cc)
 
 
