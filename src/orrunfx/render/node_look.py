@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """How a node looks (node networks N1, approved 2026-12-14): one painter for the node editor and graph_image.
 
-A node is an obsidian card with one cut corner (top left), a 2 px top edge and an icon in its family colour,
-its name with the type in grey, and B T D flags as small letter slabs (on = latch grey + amber square, like
+A node is an obsidian card with one cut corner (top left). Its family (seven: geometry, modify, field, emitter,
+simulate, hair, output) shows as a colour AND a shape: a crest standing on the top edge, a medallion round the
+icon, a glowing stripe down the left and a wash across the header; a solver's header is a solid slab (node-look
+judges 2026-12-15). The name sits over the type in family-coloured caps, with B T D flags as small letter slabs (on = latch grey + amber square, like
 every Gamma button). Below the header it says what it does in a sentence written from its own settings
 (core/node_story.py), lists its sockets (the shape says the kind: circle geometry, square objects, diamond
 field, hexagon solver, ring coupling), and ends in a footer with what came out (cyan numbers), its cook time
@@ -41,10 +43,12 @@ NODE_TOKENS = {
     "nodecard.field.bed": "rgba(0, 0, 0, 0.45)", "nodecard.field.edge": "rgba(135, 152, 164, 0.55)",
     "nodecard.field.fill": "rgba(255, 255, 255, 0.10)", "nodecard.preview": "#05090d",
     "nodecard.pill": "rgba(5, 9, 13, 0.92)", "nodecard.pill.edge": "rgba(235, 245, 255, 0.18)",
-    # family colours: the top edge and the icon
-    "family.geo": "#1d9c7e", "family.obj": "#2fb3a0", "family.mod": "#4c7fb8", "family.sol": "#8a7ff0",
-    "family.out": "#c0566a", "family.fld": "#5d89ad", "family.asset": "#c9952c", "family.sub": "#9fb0bf",
-    "family.hair": "#a8743a", "family.zone": "#4fa3c7",
+    # seven families (node-look judges 2026-12-15: Rafe's card, Theo's landmarks, Vael's crests). A family shows
+    # as a colour AND a shape: the crest on the top edge, the medallion round the icon. Modify and hair are
+    # nudged from Rafe's mockup away from the cyan (live) and amber (latched) state colours.
+    "family.geo": "#3fd494", "family.mod": "#9eb5d0", "family.fld": "#c48cff", "family.emi": "#ff6bb0",
+    "family.sim": "#5c7cff", "family.hair": "#bca275", "family.out": "#eef2f7",
+    "nodecard.slab.ink": "#070a0e", "nodecard.slab.sub": "#1d2530", "nodecard.medal.cut": "#06080c",
     # wires and sockets by data type
     "wire.geometry": "#4cb8ff", "wire.objects": "#00d6a3", "wire.solver": "#8a8aff", "wire.coupling": "#c7a363",
     "wire.field": "#e8913a", "wire.other": "#a1a1a1",
@@ -65,7 +69,9 @@ DECOR_TOKENS = {
     "dot.edge": "rgba(0, 0, 0, 0.75)",
     # zones (N4): the tinted region behind a zone's start, body and end, and its header line
     "zone.fill": "rgba(76, 184, 255, 0.045)", "zone.edge": "rgba(76, 184, 255, 0.30)",
-    "zone.sim.fill": "rgba(138, 138, 255, 0.055)", "zone.sim.edge": "rgba(138, 138, 255, 0.34)",
+    "zone.sim.fill": "rgba(92, 124, 255, 0.06)", "zone.sim.edge": "rgba(92, 124, 255, 0.30)",
+    # a zone's corners: bold brackets, so a sim zone is a landmark from far out (Theo, node-look judges)
+    "zone.bracket": "rgba(158, 181, 208, 0.85)", "zone.sim.bracket": "#5c7cff",
     "zone.title": "#a9d4ec", "zone.count": "#4cb8ff", "zone.note": "#8fa6b3", "zone.broken": "#ff7a6e",
 }  # fmt: skip
 # text on the card that must stay readable: (text, background, ratio), checked in tests/app/test_design_system.py
@@ -83,9 +89,17 @@ LODS = ("far", "mid", "near")
 # boxes of the first editor. These nodes are bigger, so drawings spread the same layout by these factors (the
 # editor divides again when it reports a move): old scenes open without overlaps; the scene format is unchanged.
 SPREAD = (2.0, 2.4)
-FAMILY = {"object": "obj", "collider": "obj", "modify": "mod", "attribute": "mod", "geometry": "geo",
-          "field": "fld", "solver": "sol", "output": "out", "hair": "hair", "asset": "asset", "subnet": "sub",
-          "zone": "zone", "simulation": "zone", "particles": "zone", "gas": "zone"}
+# a node's kind (its category; a source node's kind is "object") -> one of seven families
+FAMILY = {"geometry": "geo", "modify": "mod", "attribute": "mod", "field": "fld", "object": "emi", "collider": "emi",
+          "particles": "emi", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair",
+          "output": "out", "asset": "out", "subnet": "out"}
+FAMILY_WORD = {"geo": "Geometry", "mod": "Modify", "fld": "Field", "emi": "Emitter", "sim": "Simulate", "hair": "Hair",
+               "out": "Output"}
+# the medallion round the icon, and the crest on the top edge: the family as a shape, so colour never carries
+# it alone (colour-blind people, the 50k overview where the words are gone)
+MEDAL = {"geo": "square", "mod": "circle", "fld": "diamond", "emi": "triangle", "sim": "hexagon", "hair": "capsule",
+         "out": "octagon"}
+CREST = {"geo": "slab", "mod": "teeth", "fld": "scallop", "emi": "saw", "sim": "tier", "hair": "comb", "out": "arrow"}
 UNIT_WORD = {"points": "pts", "faces": "faces", "pieces": "pieces", "objects": "objects", "solvers": "solvers"}
 UNIT_ONE = {"points": "pt", "faces": "face", "pieces": "piece", "objects": "object", "solvers": "solver"}
 
@@ -96,7 +110,7 @@ def unit_word(kind: str, n: float) -> str:
 # sizes in scene units (1 unit = 1 px at 100 %). Text never goes under 12 px at 100 % (Gamma floor).
 W = {"far": 172.0, "mid": 232.0, "near": 232.0}
 CUT = 9.0  # the one cut corner, top left
-HEAD = {"far": 30.0, "mid": 30.0, "near": 30.0}
+HEAD = {"far": 30.0, "mid": 42.0, "near": 42.0}  # mid/near: the name over the type in family colour
 ROW = {"far": 11.0, "mid": 19.0, "near": 19.0}  # socket rows
 FOOT = 22.0
 PAD = 10.0
@@ -106,7 +120,10 @@ SCRUB_H = 26.0
 PREVIEW_H = 88.0
 STORY_LINES = {"far": 0, "mid": 0, "near": 2}  # title only at mid; the sentence is the hover card (Gamma reskin)
 ERROR_LINES = 2  # a broken node still says why, in red, at every level but far
-SIZES = {"title": 15, "type": 12, "story": 14, "io": 13, "foot": 12, "flag": 12, "param": 13, "field": 12,
+STRIPE = 5.0  # the family stripe down the left side
+MEDAL_D = 22.0  # the medallion's size (the icon inside is 13)
+CREST_H = {"far": 5.0, "mid": 7.0, "near": 7.0}
+SIZES = {"title": 16, "type": 12, "story": 14, "io": 13, "foot": 12, "flag": 12, "param": 13, "field": 12,
          "pill": 12, "far.title": 16, "far.foot": 14}
 
 
@@ -162,6 +179,111 @@ def short_count(n: float) -> str:
 
 def family(node: dict) -> str:
     return FAMILY.get(node.get("kind", ""), "mod")
+
+
+def is_solver(node: dict) -> bool:
+    """A solver is a landmark (Theo): its header is a solid slab of its family colour."""
+    kinds = node.get("socket_types", {})
+    return node.get("kind") == "solver" or any(kinds.get(o) == "solver" for o in node.get("outputs", ()))
+
+
+def medal_path(shape: str, c: QPointF, d: float) -> QPainterPath:
+    """The medallion: a family shape round the icon, ``d`` across, centred on ``c``."""
+    r = d / 2.0
+    x, y = c.x(), c.y()
+    path = QPainterPath()
+    if shape == "square":
+        path.addRoundedRect(QRectF(x - r * 0.86, y - r * 0.86, r * 1.72, r * 1.72), 2.5, 2.5)
+    elif shape == "circle":
+        path.addEllipse(c, r * 0.95, r * 0.95)
+    elif shape == "capsule":
+        path.addRoundedRect(QRectF(x - r * 0.6, y - r, r * 1.2, 2 * r), r * 0.6, r * 0.6)
+    else:
+        pts = {"diamond": [(0, -1), (1, 0), (0, 1), (-1, 0)],
+               "triangle": [(0, -1), (0.98, 0.82), (-0.98, 0.82)],
+               "hexagon": [(0, -1), (0.87, -0.5), (0.87, 0.5), (0, 1), (-0.87, 0.5), (-0.87, -0.5)],
+               "octagon": [(-0.4, -0.95), (0.4, -0.95), (0.95, -0.4), (0.95, 0.4), (0.4, 0.95), (-0.4, 0.95),
+                           (-0.95, 0.4), (-0.95, -0.4)]}[shape]
+        path.addPolygon(QPolygonF([QPointF(x + px * r, y + py * r) for px, py in pts]))
+        path.closeSubpath()
+    return path
+
+
+def crest_path(kind: str, x0: float, x1: float, h: float) -> QPainterPath:
+    """The crest (Vael): the family's shape standing on the card's top edge (y = 0 up to -h), x0..x1."""
+    w = max(1.0, x1 - x0)
+    pts: list[tuple[float, float]] = [(x0, 0.0)]
+    if kind == "slab":
+        pts += [(x0, -h), (x1, -h)]
+    elif kind == "teeth":
+        n = max(3, round(w / 22))
+        t = w / n
+        for i in range(n):
+            a = x0 + i * t
+            pts += [(a, -h), (a + t * 0.55, -h), (a + t * 0.55, 0.0), (a + t, 0.0)]
+    elif kind == "saw":
+        n = max(3, round(w / 18))
+        t = w / n
+        for i in range(n):
+            a = x0 + i * t
+            pts += [(a + t * 0.5, -h), (a + t, 0.0)]
+    elif kind == "tier":
+        m = w * 0.18
+        pts += [(x0, -h * 0.45), (x0 + m, -h * 0.45), (x0 + m, -h), (x1 - m, -h), (x1 - m, -h * 0.45),
+                (x1, -h * 0.45)]
+    elif kind == "comb":
+        n = max(6, round(w / 7))
+        t = w / n
+        for i in range(n):
+            a = x0 + i * t
+            pts += [(a + t * 0.3, -h), (a + t * 0.6, -h), (a + t * 0.9, 0.0)]
+    elif kind == "arrow":
+        pts += [(x0, -h), (x1 - h * 2.5, -h)]
+    if kind == "scallop":  # waves: curves, not a polygon
+        n = max(3, round(w / 26))
+        t = w / n
+        path = QPainterPath(QPointF(x0, 0.0))
+        for i in range(n):
+            a = x0 + i * t
+            path.quadTo(QPointF(a + t / 2, -h * 1.9), QPointF(a + t, 0.0))
+        path.closeSubpath()
+        return path
+    pts.append((x1, 0.0))
+    path = QPainterPath()
+    path.addPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
+    path.closeSubpath()
+    return path
+
+
+def paint_crest(p: QPainter, node: dict, lay: Layout, t: dict, h: float, glow: bool = True) -> None:
+    fam = colour(t, f"family.{family(node)}")
+    path = crest_path(CREST[family(node)], CUT + 10, lay.w - 8, h)
+    if glow:
+        halo = QColor(fam)
+        halo.setAlphaF(0.30)
+        p.setPen(QPen(halo, 3.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.fillPath(path, fam)
+    lit = QColor(255, 255, 255, 120)
+    p.setPen(QPen(lit, 0.8))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(path)
+
+
+def paint_medal(p: QPainter, node: dict, c: QPointF, t: dict, d: float = MEDAL_D, slab: bool = False) -> None:
+    """The medallion with the type's icon inside: family colour on the card, dark on a solver's slab."""
+    fam = colour(t, f"family.{family(node)}")
+    ink = colour(t, "nodecard.slab.ink") if slab else fam
+    path = medal_path(MEDAL[family(node)], c, d)
+    fill = QColor(ink)
+    fill.setAlphaF(0.22 if slab else 0.16)
+    p.setBrush(fill)
+    p.setPen(QPen(ink, 1.5))
+    p.drawPath(path)
+    s = d * 0.6
+    paint_icon(p, icon_name(node), QPointF(c.x() - s / 2, c.y() - s / 2), ink, s)
 
 
 def main_counts(status: dict, node: dict) -> list[tuple[str, int]]:
@@ -244,12 +366,14 @@ TYPE_ICON = {
     **{k: "points" for k in ("particle_source", "particle_attract", "particle_collide", "particle_kill",
                              "particle_follow_gas")},
 }
-FAMILY_ICON = {"obj": "box", "mod": "move", "geo": "mesh", "fld": "shape", "sol": "solver", "out": "out",
-               "hair": "hair", "asset": "asset", "sub": "copy", "zone": "loop"}
+FAMILY_ICON = {"emi": "box", "mod": "move", "geo": "mesh", "fld": "shape", "sim": "solver", "out": "out",
+               "hair": "hair"}
+KIND_ICON = {"asset": "asset", "subnet": "copy", "zone": "loop"}  # kinds that share a family but not an icon
 
 
 def icon_name(node: dict) -> str:
-    return TYPE_ICON.get(node.get("type", ""), FAMILY_ICON.get(family(node), "box"))
+    kind = node.get("kind", "")
+    return TYPE_ICON.get(node.get("type", ""), KIND_ICON.get(kind) or FAMILY_ICON.get(family(node), "box"))
 
 
 def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.0) -> None:
@@ -543,6 +667,7 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
         p.fillPath(back, colour(t, "nodecard.bottom"))
         p.setPen(QPen(colour(t, "nodecard.rim"), 1))
         p.drawPath(back)
+    paint_crest(p, node, lay, t, CREST_H[lay.lod])  # the type stays readable on a bypassed card
     p.setOpacity(0.55 if bypassed else 1.0)
     g = QLinearGradient(0, 0, 0, lay.h)
     g.setColorAt(0.0, colour(t, "nodecard.top"))
@@ -565,8 +690,28 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
         p.setPen(QPen(colour(t, "nodecard.rule"), 1))
         p.drawLine(QPointF(0, lay.foot.top()), QPointF(lay.w, lay.foot.top()))
         p.restore()
+    # the header in its family's colour: a wash fading to the right, or a solid slab on a solver (Theo)
+    slab = is_solver(node)
+    p.save()
+    p.setClipPath(body)
+    if slab:
+        sg = QLinearGradient(0, 0, 0, lay.head.bottom())
+        sg.setColorAt(0.0, QColor(fam).lighter(112))
+        sg.setColorAt(1.0, fam)
+        p.fillRect(lay.head, QBrush(sg))
+    else:
+        wash = QLinearGradient(0, 0, lay.w, 0)
+        a, b = QColor(fam), QColor(fam)
+        a.setAlphaF(0.22)
+        b.setAlphaF(0.04)
+        wash.setColorAt(0.0, a)
+        wash.setColorAt(0.85, b)
+        p.fillRect(lay.head, QBrush(wash))
+    p.restore()
     if lay.lod != "far":
-        p.setPen(QPen(colour(t, "nodecard.rule"), 1))
+        line = QColor(fam) if not slab else colour(t, "nodecard.shadow")
+        line.setAlphaF(0.45 if not slab else 0.9)
+        p.setPen(QPen(line, 1))
         p.drawLine(QPointF(0, lay.head.bottom()), QPointF(lay.w, lay.head.bottom()))
     # rim: dim all round, lit along the top and the left (and the cut)
     p.setBrush(Qt.BrushStyle.NoBrush)
@@ -580,15 +725,22 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     p.setPen(QPen(glint, 1))
     p.drawPolyline(QPolygonF([QPointF(1.5, lay.h * 0.6), QPointF(1.5, CUT + 0.6), QPointF(CUT + 0.6, 1.5),
                               QPointF(lay.w * 0.7, 1.5)]))
-    # the family's edge: 3 px down the left side from the cut (Gamma reskin: a type-coloured edge, the icon keeps
-    # the colour too, so colour never carries the type alone)
+    # the family stripe down the left side, with a soft glow (Rafe); the crest, the medallion and the stripe
+    # all carry the family, so colour never carries it alone
     edge = QPainterPath()
-    edge.addPolygon(QPolygonF([QPointF(0, CUT), QPointF(3, CUT - 3), QPointF(3, lay.h), QPointF(0, lay.h)]))
+    edge.addPolygon(QPolygonF([QPointF(0, CUT), QPointF(STRIPE, CUT - STRIPE), QPointF(STRIPE, lay.h),
+                               QPointF(0, lay.h)]))
     edge.closeSubpath()
-    fam_edge = QColor(fam)
-    fam_edge.setAlphaF(0.95)
-    p.fillPath(edge, fam_edge)
-    _paint_header(p, node, status, lay, t, fam, show_off=st.hover or st.selected)
+    halo = QColor(fam)
+    halo.setAlphaF(0.22)
+    p.setPen(QPen(halo, 5.0))
+    p.drawLine(QPointF(-1.0, CUT + 2), QPointF(-1.0, lay.h - 1))
+    sg = QLinearGradient(0, 0, 0, lay.h)
+    sg.setColorAt(0.0, fam)
+    dim = QColor(fam).darker(190)
+    sg.setColorAt(1.0, dim)
+    p.fillPath(edge, QBrush(sg))
+    _paint_header(p, node, status, lay, t, fam, show_off=st.hover or st.selected, slab=slab)
     if lay.story_lines:
         _paint_story(p, lay, t, error=broken or bool(status.get("upstream_error")), bypassed=bypassed)
     for name, label, r, fr in lay.params:
@@ -598,6 +750,10 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     _paint_io(p, node, lay, t, st)
     _paint_footer(p, node, status, lay, t, st)
     p.setOpacity(1.0)
+    if st.cooking:  # live: cyan (Gamma), drawn just outside the rim
+        p.setPen(QPen(colour(t, "nodecard.signal"), 1.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(card_path(lay, 1.5))
     if broken:
         p.setPen(QPen(colour(t, "nodecard.error"), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -613,9 +769,9 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
 
 
 def paint_overview(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict, st: State | None = None) -> None:
-    """A card seen from far out (under 40 % zoom): a block with its family's colour across the header and down
-    the left edge, no words (they would be 4 px). Broken, selected, flashing and cooking still show, drawn thick
-    enough to see at that zoom."""
+    """A card seen from far out (under 40 % zoom): a block of its family's colour with the family's medallion
+    cut out of it and its crest on top, no words (they would be 4 px), so families read by colour and by
+    shape. Broken, selected, flashing and cooking still show, drawn thick enough to see at that zoom."""
     st = st or State()
     t = tokens
     fam = colour(t, f"family.{family(node)}")
@@ -624,20 +780,24 @@ def paint_overview(p: QPainter, node: dict, status: dict, lay: Layout, tokens: d
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     if node.get("flags", {}).get("bypass"):
         p.setOpacity(0.55)
-    p.fillPath(body, colour(t, "nodecard.mid"))
+    paint_crest(p, node, lay, t, 9.0, glow=False)
+    g = QLinearGradient(0, 0, 0, lay.h)
+    g.setColorAt(0.0, QColor(fam).lighter(108))
+    g.setColorAt(1.0, QColor(fam).darker(135))
+    p.fillPath(body, QBrush(g))
     p.save()
     p.setClipPath(body)
-    band = QColor(fam)
-    band.setAlphaF(0.85)
-    p.fillRect(QRectF(0, 0, lay.w, lay.head.bottom()), band)
-    p.fillRect(QRectF(0, 0, 8, lay.h), band)
-    if node.get("flags", {}).get("display"):  # the node the shot shows: a lit block at the header's end
-        p.fillRect(QRectF(lay.w - 26, 0, 26, lay.head.bottom()), colour(t, "nodecard.flag.on"))
+    if node.get("flags", {}).get("display"):  # the node the shot shows: a dark block at the right end
+        p.fillRect(QRectF(lay.w - 26, 0, 26, lay.h), colour(t, "nodecard.flag.on"))
     if st.cooking:
-        p.fillRect(QRectF(0, lay.h - 10, lay.w, 10), colour(t, "nodecard.cooking"))
+        p.fillRect(QRectF(0, lay.h - 10, lay.w, 10), colour(t, "nodecard.signal"))
     p.restore()
+    d = min(lay.h * 0.62, 40.0)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(colour(t, "nodecard.medal.cut"))
+    p.drawPath(medal_path(MEDAL[family(node)], QPointF(lay.w * 0.3, lay.h / 2), d))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(colour(t, "nodecard.rim"), 2))
+    p.setPen(QPen(colour(t, "nodecard.shadow"), 2))
     p.drawPath(body)
     p.setOpacity(1.0)
     if status.get("error"):
@@ -667,7 +827,7 @@ class Header:
 def header(node: dict, status: dict, lay: Layout, t: dict) -> Header:
     """The header's layout: title (elided before the badges, type and flags), type in grey when it fits."""
     h = lay.head
-    x0 = PAD + 16 + 7
+    x0 = STRIPE + 6 + MEDAL_D + 8
     right = min((r.left() for r in lay.flags.values()), default=lay.w - 6) - 6
     version = clock = None
     if node.get("version", 1) < node.get("latest_version", 1):
@@ -679,25 +839,27 @@ def header(node: dict, status: dict, lay: Layout, t: dict) -> Header:
         clock = QPointF(right - 6, h.center().y() + 1)
         right -= 16
     fm = QFontMetricsF(font(t, SIZES["far.title" if lay.lod == "far" else "title"], bold=True))
-    type_txt = node.get("type_label") or ""
-    type_rect = None
-    if lay.lod != "far" and type_txt and type_txt != node.get("title"):
-        ym = QFontMetricsF(font(t, SIZES["type"]))
-        need, room, tw = fm.horizontalAdvance(node.get("title", "")), right - x0, ym.horizontalAdvance(type_txt)
-        if room - need >= tw + 8 or room - 60 >= tw + 8:  # the type only when the name keeps 60 px
-            type_rect = QRectF(right - tw, h.top(), tw, h.height())
-            right -= tw + 8
     w = max(0.0, right - x0)
-    return Header(QRectF(x0, h.top(), w, h.height()), fm.elidedText(node.get("title", ""), Qt.TextElideMode.ElideRight, w),
-                  type_rect, type_txt if type_rect is not None else "", version, clock)
+    title = fm.elidedText(node.get("title", ""), Qt.TextElideMode.ElideRight, w)
+    if lay.lod == "far":
+        return Header(QRectF(x0, h.top(), w, h.height()), title, None, "", version, clock)
+    # mid and near: the name on top, under it the type (or the family when the name is the type) in caps
+    type_txt = node.get("type_label") or ""
+    if not type_txt or type_txt == node.get("title"):
+        type_txt = FAMILY_WORD[family(node)]
+    ym = QFontMetricsF(font(t, SIZES["type"], bold=True))
+    top = QRectF(x0, h.top() + 3, w, h.height() * 0.55)
+    sub = QRectF(x0, top.bottom() - 2, w, h.bottom() - top.bottom())
+    return Header(top, title, sub, ym.elidedText(type_txt.upper(), Qt.TextElideMode.ElideRight, w), version, clock)
 
 
 def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, fam: QColor,
-                  show_off: bool = True) -> None:
+                  show_off: bool = True, slab: bool = False) -> None:
     """show_off: draw the B T D flags that are off too (hover or selected); at rest only the flags that are on
     show, as small latched squares (glass-look judges: chip-like B T D read as a flow builder)."""
     h = lay.head
-    paint_icon(p, icon_name(node), QPointF(PAD, h.center().y() - 8 + 1), fam)
+    paint_medal(p, node, QPointF(STRIPE + 6 + MEDAL_D / 2, h.center().y()), t, MEDAL_D * (0.85 if lay.lod == "far" else 1.0),
+                slab=slab)
     hd = header(node, status, lay, t)
     if hd.version is not None:
         p.setFont(font(t, SIZES["type"], mono=True))
@@ -713,11 +875,14 @@ def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, f
         p.drawLine(c, c + QPointF(0, -3.5))
         p.drawLine(c, c + QPointF(2.6, 1.2))
     if hd.type_rect is not None:
-        p.setFont(font(t, SIZES["type"]))
-        p.setPen(colour(t, "nodecard.tertiary"))
-        p.drawText(hd.type_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, hd.type_text)
+        f = font(t, SIZES["type"], bold=True)
+        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 112)
+        p.setFont(f)
+        tc = colour(t, "nodecard.slab.sub") if slab else QColor(fam).lighter(118)
+        p.setPen(tc)
+        p.drawText(hd.type_rect, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, hd.type_text)
     p.setFont(font(t, SIZES["far.title" if lay.lod == "far" else "title"], bold=True))
-    p.setPen(colour(t, "nodecard.value"))
+    p.setPen(colour(t, "nodecard.slab.ink" if slab else "nodecard.value"))
     p.drawText(hd.title, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, hd.title_text)
     flags = node.get("flags", {})
     ff = font(t, SIZES["flag"], bold=True)
@@ -853,12 +1018,12 @@ def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, s
     p.setFont(num_f if not cooking else unit_f)
     tw = QFontMetricsF(p.font()).horizontalAdvance(text)
     if text:
-        p.setPen(colour(t, "nodecard.key" if not cooking else "nodecard.cooking"))
+        p.setPen(colour(t, "nodecard.key" if not cooking else "nodecard.signal"))
         p.drawText(QPointF(right - tw, base), text)
     lamp = QRectF(right - tw - (6 if text else 0) - 7, r.center().y() - 3.5, 7, 7)
     kept = status.get("kept")
     if cooking:
-        p.fillRect(lamp, colour(t, "nodecard.cooking"))
+        p.fillRect(lamp, colour(t, "nodecard.signal"))
     elif kept == "memory":
         p.fillRect(lamp, colour(t, "nodecard.ok"))
     elif kept == "disk":

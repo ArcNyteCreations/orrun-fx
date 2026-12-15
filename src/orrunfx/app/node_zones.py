@@ -108,6 +108,15 @@ def paint(p: QPainter, zones: list[dict], items: dict, status: dict, nodes: dict
         p.fillPath(path, _c("zone.sim.fill" if sim else "zone.fill"))
         p.setPen(QPen(_c("zone.sim.edge" if sim else "zone.edge"), 1.2))
         p.drawPath(path)
+        # bold corner brackets: the zone is a landmark, readable when the header's words are too small
+        arm = min(34.0, r.width() / 4, r.height() / 4)
+        p.setPen(QPen(_c("zone.sim.bracket" if sim else "zone.bracket"), 3.5, Qt.PenStyle.SolidLine,
+                      Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.MiterJoin))
+        p.drawPolyline([QPointF(r.left(), r.top() + cut + arm), QPointF(r.left(), r.top() + cut),
+                        QPointF(r.left() + cut, r.top()), QPointF(r.left() + cut + arm, r.top())])  # the cut corner
+        for cx, cy, sx, sy in ((r.right(), r.top(), -1, 1), (r.left(), r.bottom(), 1, -1),
+                               (r.right(), r.bottom(), -1, -1)):
+            p.drawPolyline([QPointF(cx, cy + sy * arm), QPointF(cx, cy), QPointF(cx + sx * arm, cy)])
         st = status.get(z["end"], {})
         bad = st.get("error") or st.get("upstream_error")
         x, y = r.left() + 14, r.top() + 8

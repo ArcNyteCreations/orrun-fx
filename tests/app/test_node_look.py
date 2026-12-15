@@ -261,3 +261,99 @@ def test_scrub_keeps_whole_numbers_whole():
     assert v == 5 and isinstance(v, int)
     assert scrub_value(12.0, {"integer": True, "max": 9}) == 9
     assert isinstance(scrub_value(0.123456, {"decimals": 2}), float)
+
+
+# --- the 2026-12-15 card look (owner's pick: Rafe's card, Theo's solver slab + zone brackets, Vael's crests) ---
+
+def _kinds():
+    from orrunfx.core.nodegraph import NODE_TYPES
+    return {"collider" if t.name == "tank" else {"source": "object"}.get(t.category, t.category)
+            for t in NODE_TYPES.values()} | {"subnet", "asset"}
+
+
+def test_every_kind_has_a_family_with_its_own_shapes():
+    for kind in _kinds():
+        assert kind in L.FAMILY, kind
+    fams = set(L.FAMILY.values())
+    assert 6 <= len(fams) <= 9  # the panel: few enough to learn, enough to tell apart
+    for f in fams:
+        assert f"family.{f}" in L.NODE_TOKENS and f in L.MEDAL and f in L.CREST and f in L.FAMILY_WORD
+    assert len({L.MEDAL[f] for f in fams}) == len(fams) and len({L.CREST[f] for f in fams}) == len(fams)
+    for f in fams:  # each shape is a real, non-empty outline
+        assert not L.medal_path(L.MEDAL[f], QPointF(0, 0), 20).isEmpty()
+        r = L.crest_path(L.CREST[f], 0, 100, 7).boundingRect()
+        assert r.top() >= -7.01 and r.bottom() <= 0.01 and r.width() > 50
+
+
+def test_family_colours_stay_clear_of_the_state_colours():
+    def dist(a, b):
+        ca, cb = L.colour(L.NODE_TOKENS, a), L.colour(L.NODE_TOKENS, b)
+        return sum((x - y) ** 2 for x, y in zip(ca.getRgbF()[:3], cb.getRgbF()[:3])) ** 0.5
+    states = [k for k in ("nodecard.signal", "nodecard.error", "nodecard.flag.mark") if k in L.NODE_TOKENS]
+    assert states
+    fams = sorted(f"family.{f}" for f in set(L.FAMILY.values()))
+    for f in fams:
+        for s in states:
+            assert dist(f, s) > 0.12, (f, s)
+    for i, a in enumerate(fams):
+        for b in fams[i + 1:]:
+            assert dist(a, b) > 0.12, (a, b)
+
+
+def _card(app, kind, outputs=("out",), sockets=None, lod="mid"):
+    node = {"id": "n", "type": "x", "kind": kind, "title": "Node", "type_label": "Some Type", "inputs": [],
+            "outputs": list(outputs), "socket_types": sockets or {o: "geometry" for o in outputs}, "params": {}}
+    lay = L.layout(node, {}, lod, L.NODE_TOKENS)
+    img = QImage(int(lay.w) + 40, int(lay.h) + 40, QImage.Format.Format_ARGB32)
+    img.fill(0)
+    p = QPainter(img)
+    p.translate(20, 20)
+    L.paint_node(p, node, {}, lay, L.NODE_TOKENS)
+    p.end()
+    return node, lay, img
+
+
+def test_the_crest_rides_above_the_card_in_family_colour(app):
+    node, lay, img = _card(app, "field")
+    fam = L.colour(L.NODE_TOKENS, "family.fld")
+    above = [img.pixelColor(x, 20 - 3) for x in range(20 + int(L.CUT) + 14, 20 + int(lay.w) - 12)]
+    hits = [c for c in above if c.alpha() > 200 and abs(c.hueF() - fam.hueF()) < 0.06]
+    assert len(hits) > len(above) // 4  # the crest's teeth/scallops show above the top edge
+    assert img.pixelColor(20 + int(lay.w) // 2, 20 - 12).alpha() == 0  # and nothing further up
+
+
+def test_a_solver_header_is_a_solid_slab_with_dark_ink(app):
+    _, lay, img = _card(app, "simulation", outputs=("state",), sockets={"state": "solver"})
+    _, lay2, plain = _card(app, "simulation")
+    y = 20 + 6
+    slab = img.pixelColor(20 + int(lay.w) - 30, y)
+    wash = plain.pixelColor(20 + int(lay2.w) - 30, y)
+    assert slab.lightness() > wash.lightness() + 40  # the slab is the bright family colour, the wash is dark
+    assert L.is_solver({"kind": "simulation", "outputs": ["state"], "socket_types": {"state": "solver"}})
+    assert not L.is_solver({"kind": "simulation", "outputs": ["out"], "socket_types": {"out": "geometry"}})
+
+
+def test_mid_cards_name_the_type_under_the_title(app):
+    node, lay, _ = _card(app, "geometry")
+    h = L.header(node, {}, lay, L.NODE_TOKENS)
+    assert h.type_text == "SOME TYPE" and h.type_rect.top() >= h.title.bottom() - 2
+    node["type_label"] = "Node"  # the type says nothing new: the family word stands in
+    assert L.header(node, {}, lay, L.NODE_TOKENS).type_text == "GEOMETRY"
+    far = L.layout(node, {}, "far", L.NODE_TOKENS)
+    assert not L.header(node, {}, far, L.NODE_TOKENS).type_text  # far: the name alone
+
+
+def test_overview_block_keeps_the_family_shape(app):
+    node = {"id": "a", "title": "T", "kind": "hair", "inputs": [], "outputs": ["out"], "socket_types": {}}
+    lay = L.layout(node, {}, "far", L.NODE_TOKENS)
+    img = QImage(int(lay.w) + 40, int(lay.h) + 40, QImage.Format.Format_ARGB32)
+    img.fill(0)
+    p = QPainter(img)
+    p.translate(20, 20)
+    L.paint_overview(p, node, {}, lay, L.NODE_TOKENS)
+    p.end()
+    cut = img.pixelColor(20 + int(lay.w * 0.3), 20 + int(lay.h / 2))
+    body = img.pixelColor(20 + int(lay.w * 0.6), 20 + int(lay.h / 2))
+    assert cut.lightness() < 30 < body.lightness()  # the medallion is cut out of the bright block
+    row = [img.pixelColor(x, 20 - 4).alpha() for x in range(20 + int(L.CUT) + 12, 20 + int(lay.w) - 10)]
+    assert sum(a > 150 for a in row) > len(row) // 4  # and the crest stands on top
