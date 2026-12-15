@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter
+from PySide6.QtGui import QColor, QFont
 
 from .. import character_view as CV
 from .. import cloth_view as ClothV
@@ -115,6 +115,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._raster = None
         self._targets = None
         self._overlay_tex = None
+        self._text = None
 
     # -- the frame -----------------------------------------------------------------------------------------------
     def encode_frame(self, enc, width: int, height: int):
@@ -129,8 +130,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R.begin(enc, col, nrm, dep)
         self._frame_scale = width / max(1, self.width())  # device pixels per logical pixel in this frame
         if self.shading == "rendered" and self._paint_rendered(enc, width, height):
-            self._paint_2d(R, width, height)
             R.end()
+            self._paint_2d(enc, col, width)
             return col
         for x0, w, what in self.views():  # one view, or two side by side in Compare (same camera)
             px0 = round(x0 * self._frame_scale)
@@ -144,8 +145,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._solid_fx(enc, px0, pw, height)
             self._paint_overlays(vp, eye, pw, height)
         R.set_viewport(0, width)
-        self._paint_2d(R, width, height)
         R.end()
+        self._paint_2d(enc, col, width)
         self._last_raster = R
         return col
 
@@ -156,8 +157,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._rendered.frame_done(ms)
         self.painted()
 
-    def render_to_image(self, width=None, height=None):
-        img = super().render_to_image(width, height)
+    def render_to_image(self, width=None, height=None, chrome: bool = False):
+        img = super().render_to_image(width, height, chrome)
         if self._raster is not None:
             self._raster.frame_done()
         return img
@@ -910,17 +911,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _overlay_2d(self) -> bool:
         return len(self.views()) > 1 or self.shader_check or (self.field_label and self.field_drag is not None)
 
-    def _paint_2d(self, R, width: int, height: int) -> None:
-        """Compare's labels, Shader Check's names and the field tool's tag: painted with QPainter into one
-        transparent layer at the frame's size and blended over it (the GPU text atlas replaces this layer)."""
+    def _paint_2d(self, enc, col, width: int) -> None:
+        """Compare's labels, Shader Check's names and the field tool's tag: GPU text (vk/text.py: hinted glyphs from
+        Qt's own rasteriser at device pixels), drawn by the same label code as the other viewports' QPainter."""
         if not self._overlay_2d():
             return
-        img = QImage(width, height, QImage.Format_RGBA8888_Premultiplied)
-        img.fill(0)
-        scale = width / max(1, self.width())
-        p = QPainter(img)
-        p.scale(scale, scale)
-        p.setRenderHint(QPainter.TextAntialiasing)
+        from .text import GpuText, TextPainter
+
+        p = TextPainter(width / max(1, self.width()))
         views = self.views()
         if len(views) > 1:
             self._paint_compare(p, views)
@@ -928,8 +926,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._label_shader_check(p, self.height())
         if self.field_label and self.field_drag is not None:
             self.paint_field_label(p)
-        p.end()
-        R.image_layer(img)
+        if getattr(self, "_text", None) is None:
+            self._text = GpuText(self.device)
+        self._text.draw(enc, col, p)
 
     def _paint_compare(self, p, views) -> None:
         """Compare: a divider and, over each half, which output it shows (or why it is empty)."""

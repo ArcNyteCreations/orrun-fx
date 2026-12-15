@@ -371,26 +371,4 @@ Targets surfel_fs(SurfOut i) {
     return t;
 }
 
-// ---------------------------------------------------------------- a 2D layer (premultiplied RGBA) over the frame
-struct LayerArgs { Texture2D<float4> img; };
-ParameterBlock<LayerArgs> L;
 
-[shader("vertex")]
-BgOut layer_vs(uint vid : SV_VertexID) {
-    BgOut o;
-    float2 p = float2(float((vid << 1) & 2), float(vid & 2));
-    o.uv = float2(p.x, 1.0 - p.y);  // row 0 of the image at the top
-    o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0);
-    return o;
-}
-
-[shader("fragment")]
-Targets layer_fs(BgOut i) {
-    uint w, h;
-    L.img.GetDimensions(w, h);
-    int2 px = clamp(int2(i.uv * float2(w, h)), int2(0), int2(w - 1, h - 1));
-    Targets t;
-    t.color = L.img.Load(int3(px, 0));
-    t.normal = float4(0.0);
-    return t;
-}

@@ -632,7 +632,8 @@ class StageSelection(QObject):
         _stack_on_top([w for w in (self.box, self.hover_box) if w.isVisible()])
         self.marks.set_marks(rects, hover_rect, line)
         self.marks.show()
-        kids = [c for c in self.viewport.children() if isinstance(c, QWidget)]
+        kids = [c for c in self.viewport.children()  # (a Vulkan view's own native window doesn't count)
+                if isinstance(c, QWidget) and c.objectName() != "vkNativeSurface"]
         if kids and kids[0] is not self.marks:  # under every piece of glass (restacking repaints: only when needed)
             self.marks.lower()
 

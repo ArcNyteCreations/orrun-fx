@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Qt widgets over a Vulkan canvas, drawn in its frame (the Stage's glass Ls, drawers, hint line, rig and edit boxes).
+
+A native window (the swapchain) hides every Qt widget stacked over it, so the canvas draws them itself:
+
+- the widgets stay real Qt widgets, children of the canvas, at their real places: layouts, focus, keyboard, text
+  input (a real line edit, so IME and the caret behave), tooltips, the UI tree (``dump_ui``) and screen readers all
+  see them as before. The native window lets the mouse through (``WA_TransparentForMouseEvents``), so clicks reach
+  them where they are;
+- each one paints nothing on screen (``_Hide``, a graphics effect that draws nothing); when it repaints (a hover, a
+  new value, a slide), the canvas marks it and asks for a frame;
+- marked widgets are painted into a picture (``QWidget.render``) with their glass left out: ``stage.glass``
+  records each glass shape (polygon, tier, focus, bed) instead of painting it, and ``glass.GlassCompositor`` draws
+  the glass on the GPU (live blur, lit rim, text bed) under the picture. Unchanged widgets keep their textures.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from PySide6.QtCore import QEvent, QObject, QPoint
+from PySide6.QtGui import QImage, QPainter, QRegion
+from PySide6.QtWidgets import QGraphicsEffect, QWidget
+
+from .glass import GlassLayer, GlassShape
+
+
+class _Hide(QGraphicsEffect):
+    """Draws nothing on screen; draws the widget only while the canvas captures it."""
+
+    def __init__(self, layer: ChromeLayer, widget: QWidget):
+        super().__init__(widget)
+        self.layer = layer
+        self.widget = widget
+        self.capture = False
+
+    def draw(self, painter) -> None:  # noqa: D401 - Qt override
+        if self.capture:
+            self.drawSource(painter)
+        else:
+            self.layer.mark(self.widget)
+
+
+class _Entry:
+    __slots__ = ("dirty", "tex", "size", "shapes", "effect")
+
+    def __init__(self, effect):
+        self.dirty = True
+        self.tex = None
+        self.size = (0, 0)
+        self.shapes: list[dict] = []
+        self.effect = effect
+
+
+class ChromeLayer(QObject):
+    """The Qt children of ``host`` (a ``VkSurfaceWidget``), drawn into its frames. ``skip`` widgets stay Qt's
+    (the native surface itself)."""
+
+    def __init__(self, host: QWidget, skip=()):
+        super().__init__(host)
+        self.host = host
+        self.skip = set(skip)
+        self.entries: dict[QWidget, _Entry] = {}
+        self.quiet = False  # the host's own repaint: children repainting with it changed nothing
+        self.captures = 0
+        host.installEventFilter(self)
+        for c in host.children():
+            self._adopt(c)
+
+    # -- children ------------------------------------------------------------------------------------------------
+    def _adopt(self, c) -> None:
+        if not isinstance(c, QWidget) or c in self.skip or c in self.entries or c.isWindow():
+            return
+        if c.graphicsEffect() is not None:  # a widget with its own effect stays as it is (none today)
+            return
+        eff = _Hide(self, c)
+        c.setGraphicsEffect(eff)
+        self.entries[c] = _Entry(eff)
+        c.destroyed.connect(lambda *_a, w=c: self.entries.pop(w, None))
+
+    def eventFilter(self, obj, e):  # noqa: N802
+        t = e.type()
+        if obj is self.host and t == QEvent.Type.ChildPolished:  # a new child, fully made
+            self._adopt(e.child())
+            self.host.request_frame()
+        elif obj is self.host and t == QEvent.Type.ChildRemoved:
+            self.entries.pop(e.child(), None)
+            self.host.request_frame()
+        return False
+
+    def mark(self, w: QWidget) -> None:
+        if self.quiet:
+            return
+        en = self.entries.get(w)
+        if en is not None:
+            en.dirty = True
+        self.host.request_frame()
+
+    def mark_all(self) -> None:
+        for en in self.entries.values():
+            en.dirty = True
+
+    def composes(self, w: QWidget) -> bool:
+        """True when ``w`` is drawn by the canvas (it or one of its parents is a composed child)."""
+        while w is not None and w is not self.host:
+            if w in self.entries:
+                return True
+            w = w.parentWidget()
+        return False
+
+    # -- pictures ------------------------------------------------------------------------------------------------
+    def _capture(self, w: QWidget, en: _Entry, dpr: float, device) -> None:
+        import slangpy as spy
+
+        from ..stage import glass as SG
+
+        pw, ph = max(1, round(w.width() * dpr)), max(1, round(w.height() * dpr))
+        img = QImage(pw, ph, QImage.Format_RGBA8888_Premultiplied)
+        img.setDevicePixelRatio(dpr)
+        img.fill(0)
+        rec: list[dict] = []
+        prev = SG.GPU_GLASS
+        SG.GPU_GLASS = rec
+        en.effect.capture = True
+        try:
+            p = QPainter(img)
+            w.render(p, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+            p.end()
+        finally:
+            en.effect.capture = False
+            SG.GPU_GLASS = prev
+        a = np.frombuffer(img.constBits(), np.uint8, count=img.sizeInBytes()).reshape(ph, img.bytesPerLine())
+        a = np.array(a[:, :4 * pw], np.uint8, copy=True).reshape(ph, pw, 4)
+        en.tex = device.create_texture(format=spy.Format.rgba8_unorm, width=pw, height=ph,
+                                       usage=spy.TextureUsage.shader_resource, data=a) if a[..., 3].any() else None
+        en.shapes = rec
+        en.size = (pw, ph)
+        en.dirty = False
+        self.captures += 1
+
+    def layers(self, device, dpr: float) -> list[GlassLayer]:
+        """The visible composed children, back to front, as glass layers in frame pixels (re-captured if marked)."""
+        out = []
+        for c in self.host.children():
+            en = self.entries.get(c)
+            if en is None and isinstance(c, QWidget):
+                self._adopt(c)
+                en = self.entries.get(c)
+            if en is None or not c.isVisible() or c.width() < 1 or c.height() < 1:
+                continue
+            size = (max(1, round(c.width() * dpr)), max(1, round(c.height() * dpr)))
+            if en.dirty or en.size != size:
+                self._capture(c, en, dpr, device)
+            ox, oy = c.x() * dpr, c.y() * dpr
+            shapes = [GlassShape(np.asarray(s["points"], np.float32) + (ox, oy), s["tier"], s["focused"], s["bed"],
+                                 s["adapt"], s["band"], key=(id(c), i)) for i, s in enumerate(en.shapes)]
+            out.append(GlassLayer(shapes, en.tex, (ox, oy, ox + en.size[0], oy + en.size[1])))
+        return out
+
+    def drop_textures(self) -> None:
+        """The device was lost: every picture is captured again on the new one."""
+        for en in self.entries.values():
+            en.tex = None
+            en.dirty = True

@@ -100,7 +100,6 @@ class Raster:
                 "sphere": ("raster.slang", "sphere_vs", "sphere_fs"),
                 "surfel": ("raster.slang", "surfel_vs", "surfel_fs"),
                 "field": ("field_view.slang", "box_vs", "field_fs"),
-                "layer": ("raster.slang", "layer_vs", "layer_fs"),
                 "sky": ("film.slang", "film_full_vs", "sky_fs"), "ground": ("film.slang", "ground_vs", "ground_fs"),
                 "lit": ("film.slang", "film_mesh_vs", "lit_fs"), "depth": ("film.slang", "film_mesh_vs", "depth_fs"),
                 "glass": ("film.slang", "film_mesh_vs", "glass_fs"),
@@ -117,9 +116,8 @@ class Raster:
         if pipe is not None:
             return pipe
         spy = self.spy
-        premul = prog == "layer"
         add = st.blend == "add"
-        src = spy.BlendFactor.one if premul or add else spy.BlendFactor.src_alpha
+        src = spy.BlendFactor.one if add else spy.BlendFactor.src_alpha
         dst = spy.BlendFactor.one if add else spy.BlendFactor.inv_src_alpha
         blend = {"enable_blend": True, "color": {"src_factor": src, "dst_factor": dst},
                  "alpha": {"src_factor": spy.BlendFactor.one, "dst_factor": dst}} if st.blend else {}
@@ -414,20 +412,6 @@ class Raster:
             d["boxes"] = self.buffer(boxes.reshape(-1, 4), cols=4)
         st = State(blend=alpha < 1.0, depth_write=alpha >= 1.0)
         self._draw("surfel", st, 6 * n, d)
-
-    def image_layer(self, img) -> None:
-        """A premultiplied RGBA8 QImage (the frame's size) blended over everything drawn so far."""
-        spy = self.spy
-        w, h = img.width(), img.height()
-        a = np.frombuffer(img.constBits(), np.uint8, count=img.sizeInBytes()).reshape(h, img.bytesPerLine())
-        a = np.array(a[:, :4 * w], np.uint8, copy=True).reshape(h, w, 4)
-        tex = self.dev.create_texture(format=spy.Format.rgba8_unorm, width=w, height=h,
-                                      usage=spy.TextureUsage.shader_resource, data=a)
-        self._frame_keep.append(tex)
-        x0, y0, vw, vh = self._viewport
-        self._viewport = (0, 0, *self.size)
-        self._draw("layer", ON_TOP, 3, {}, {"L": {"img": tex}})
-        self._viewport = (x0, y0, vw, vh)
 
     # -- the field view ------------------------------------------------------------------------------------------
     def _field_textures(self, packed: dict):

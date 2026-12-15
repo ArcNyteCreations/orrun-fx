@@ -6,14 +6,16 @@ viewport now, the node editor's canvas next).
 the process's render device (``orrunrender.slang.shared_device``: one device, many swapchains) and returns the RGBA8
 texture to show. The widget then
 
-- presents it: a native child window (``WA_NativeWindow``) with its own swapchain, recreated when the window id
+- presents it: a native child window (``_Native``, ``WA_NativeWindow``) with its own swapchain, recreated when the window id
   changes (a dock torn off), resized with the widget, sized in device pixels (HiDPI, a move to another monitor);
 - makes pictures of it off screen: ``render_to_image(width, height)`` renders the same frame (overlays included) at
   any size with no window at all (thumbnails, playblast, agent screenshots, the glass stage's backdrop copies);
 - rebuilds after a device loss (driver reset): the device is dropped, a new one made, and ``device_lost()`` asks the
   subclass to upload its GPU copies again (the CPU side owns the data).
 
-Qt can't draw over a native window, so everything in the view is drawn in the Vulkan frame (overlays, glass, text).
+Qt can't draw over a native window, so everything in the view is drawn in the Vulkan frame (overlays, glass, text):
+the native window is a child under the canvas's other children, which stay real Qt widgets (input, focus, screen
+readers) but are drawn by the GPU (``chrome.py``: their glass by ``glass.py``, their contents as pictures).
 Where no native surface can be made (the offscreen Qt platform in CI, a window system Vulkan can't present to), the
 same frame is read back and painted by Qt: identical pixels, only slower (``present_mode`` says which).
 """
@@ -23,7 +25,7 @@ from __future__ import annotations
 import sys
 import time
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
@@ -66,30 +68,63 @@ def _window_handle(widget):
     raise RuntimeError(f"no Vulkan surface on {sys.platform}")
 
 
-class VkSurfaceWidget(QWidget):
-    """Base of the app's Vulkan-drawn canvases. Subclasses implement ``encode_frame`` and may implement
-    ``device_lost``; ``update()`` schedules a frame, ``wants_frames()`` True keeps frames coming (a converging
-    still view, an animation)."""
+class _Native(QWidget):
+    """The native child window the swapchain presents to. It sits under every other child of the canvas and lets
+    the mouse through to them (they are drawn into the frame: chrome.py)."""
 
-    pushes_frames = True  # view_image.pushes_frames: this view hands frames to backdrop_sink itself
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    def __init__(self, host):
+        super().__init__(host)
+        self.host = host
+        self.setObjectName("vkNativeSurface")
         self.setAttribute(Qt.WA_NativeWindow)
         self.setAttribute(Qt.WA_PaintOnScreen)
         self.setAttribute(Qt.WA_NoSystemBackground)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAutoFillBackground(False)
+
+    def paintEngine(self):  # noqa: N802 - Qt name: the swapchain owns the window's pixels
+        return None
+
+    def paintEvent(self, e):  # noqa: N802 - exposed (shown, uncovered, resized): a fresh frame
+        self.host.request_frame()
+
+
+class VkSurfaceWidget(QWidget):
+    """Base of the app's Vulkan-drawn canvases. Subclasses implement ``encode_frame`` and may implement
+    ``device_lost``; ``update()`` schedules a frame, ``wants_frames()`` True keeps frames coming (a converging
+    still view, an animation). Qt children of the canvas are drawn into its frames (``chrome.ChromeLayer``)."""
+
+    pushes_frames = True  # view_image.pushes_frames: this view hands frames to backdrop_sink itself
+    composes_children = True  # its Qt children are drawn by the GPU (chrome.py); Backdrop and the palette read it
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.setAutoFillBackground(False)
         self.backdrop_sink = None
+        self.glass_backdrop = None  # stage.glass.Backdrop: its ``enabled`` (Reduce transparency) turns the frost off
         self.present_mode = "none"  # "swapchain" or "readback" once a frame was shown
         self.surface_error: str | None = None
         self.frame_ms = 0.0
+        self.glass_ms = 0.0
         self._api = self._dev = None
         self._surf = None
         self._surf_wid = None
         self._surf_size = (0, 0)
         self._backdrop_t = 0.0
         self._readback_img: QImage | None = None
+        self._pending = False
+        self._own_paint = False
+        self._native = _Native(self)
+        self._native.lower()
+        from .chrome import ChromeLayer
+
+        self.chrome = ChromeLayer(self, skip=(self._native,))
+        self._glass = None
+        self._present = None
 
     # -- the device ----------------------------------------------------------------------------------------------
     @property
@@ -111,27 +146,27 @@ class VkSurfaceWidget(QWidget):
     def frame_done(self, ms: float) -> None:
         """Called after each shown frame with its wall time (frame budgets)."""
 
-    # -- Qt plumbing ---------------------------------------------------------------------------------------------
-    def paintEngine(self):  # noqa: N802 - Qt name
-        return None if self.present_mode != "readback" else super().paintEngine()
+    def glass_light(self) -> tuple[float, float]:
+        """Screen direction towards the key light, for the glass rims (a canvas with a scene light overrides it)."""
+        from ..glass_tokens import LIGHT_DIR
 
-    def device_size(self) -> tuple[int, int]:
-        r = self.devicePixelRatioF()
-        return max(1, round(self.width() * r)), max(1, round(self.height() * r))
+        return LIGHT_DIR
 
-    def resizeEvent(self, e):  # noqa: N802
-        super().resizeEvent(e)
-        self.update()
+    # -- frames ----------------------------------------------------------------------------------------------------
+    def update(self, *args) -> None:  # noqa: D401 - Qt name: a new frame (the canvas itself is never Qt-painted)
+        self.request_frame()
 
-    def paintEvent(self, e):  # noqa: N802
-        if not self.isVisible():
-            return
-        if self.present_mode == "readback" and self._readback_img is not None \
-                and not e.rect().contains(self.rect()):
-            # a child (a panel over the view) asked for part of it: the last frame, not a new one
-            p = QPainter(self)
-            p.drawImage(QRect(0, 0, self.width(), self.height()), self._readback_img)
-            p.end()
+    def repaint(self, *args) -> None:
+        self.request_frame()
+
+    def request_frame(self) -> None:
+        if not self._pending:
+            self._pending = True
+            QTimer.singleShot(0, self._frame_tick)
+
+    def _frame_tick(self) -> None:
+        self._pending = False
+        if not self.isVisible() or self.width() < 1 or self.height() < 1:
             return
         try:
             self._show_frame()
@@ -141,7 +176,37 @@ class VkSurfaceWidget(QWidget):
             self._rebuild()
             self._show_frame()
         if self.wants_frames():
-            self.update()
+            self.request_frame()
+
+    def device_size(self) -> tuple[int, int]:
+        r = self.devicePixelRatioF()
+        return max(1, round(self.width() * r)), max(1, round(self.height() * r))
+
+    def resizeEvent(self, e):  # noqa: N802
+        super().resizeEvent(e)
+        self._native.setGeometry(0, 0, self.width(), self.height())
+        self.request_frame()
+
+    def showEvent(self, e):  # noqa: N802
+        super().showEvent(e)
+        self._native.setGeometry(0, 0, self.width(), self.height())
+        self._native.lower()
+        self.request_frame()
+
+    def paintEvent(self, e):  # noqa: N802
+        if self.present_mode == "readback" and self._readback_img is not None:  # no native window: Qt shows it
+            p = QPainter(self)
+            p.drawImage(QRect(0, 0, self.width(), self.height()), self._readback_img)
+            p.end()
+        if self._own_paint:  # the frame just read back: Qt paints the children over it in this same pass, and
+            self._own_paint = False  # nothing in them changed (chrome.quiet until the pass is over)
+            self.chrome.quiet = True
+            QTimer.singleShot(0, self._unquiet)
+        else:  # Qt repainted the canvas's area (shown, uncovered): a fresh frame
+            self.request_frame()
+
+    def _unquiet(self) -> None:
+        self.chrome.quiet = False
 
     def _lost(self, exc: Exception) -> bool:
         s = str(exc).lower()
@@ -151,6 +216,10 @@ class VkSurfaceWidget(QWidget):
         from orrunrender.slang import drop_device
 
         self._surf = None
+        self._glass = None
+        self._present = None
+        self._backdrop_tex = None
+        self.chrome.drop_textures()
         if self._api is not None:
             drop_device(self._api)
         self._api = self._dev = None
@@ -161,22 +230,51 @@ class VkSurfaceWidget(QWidget):
             return False
         import slangpy as spy
 
-        wid = int(self.winId())
+        wid = int(self._native.winId())
         if self._surf is None or self._surf_wid != wid:
             try:
-                self._surf = self.device.create_surface(_window_handle(self))
+                self._surf = self.device.create_surface(_window_handle(self._native))
                 self._surf_wid = wid
                 self._surf_size = (0, 0)
             except Exception as exc:  # noqa: BLE001 - no surface here: show the frames through Qt
                 self.surface_error = f"{type(exc).__name__}: {exc}"
                 self.present_mode = "readback"
-                self.setAttribute(Qt.WA_PaintOnScreen, False)
+                self._native.hide()  # the canvas paints the frames itself; its children paint in the same pass
                 return False
         if self._surf_size != (w, h):
             self._surf.configure(width=w, height=h, vsync=True, format=spy.Format.rgba8_unorm)
             self._surf_size = (w, h)
         self.present_mode = "swapchain"
         return True
+
+    def _compose_chrome(self, enc, tex):
+        """The Qt children drawn over the frame (glass on the GPU, their pictures on top): a copy of ``tex``, so
+        the canvas's own target (an accumulating render, a cached frame) is never drawn into."""
+        import slangpy as spy
+
+        from ..glass_tokens import LIGHT_DIR  # noqa: F401 - the default light
+        from ..stage.glass import light_glass
+        from .glass import GlassCompositor
+
+        dpr = self.devicePixelRatioF()
+        layers = self.chrome.layers(self.device, dpr)
+        if not layers:
+            return tex
+        t0 = time.perf_counter()
+        out = self._present
+        if out is None or (out.width, out.height) != (tex.width, tex.height):
+            U = spy.TextureUsage
+            out = self._present = self.device.create_texture(
+                format=spy.Format.rgba8_unorm, width=tex.width, height=tex.height,
+                usage=U.render_target | U.shader_resource | U.unordered_access | U.copy_source | U.copy_destination)
+        enc.blit(out, tex)
+        if self._glass is None:
+            self._glass = GlassCompositor(self.device)
+        bd = self.glass_backdrop
+        self._glass.compose(enc, out, layers, px=dpr, light=self.glass_light(),
+                            frost=bd is None or bool(bd.enabled), light_glass=light_glass())
+        self.glass_ms = (time.perf_counter() - t0) * 1e3
+        return out
 
     def _show_frame(self) -> None:
         w, h = self.device_size()
@@ -185,24 +283,23 @@ class VkSurfaceWidget(QWidget):
         on_surface = self._ensure_surface(w, h)
         enc = dev.create_command_encoder()
         tex = self.encode_frame(enc, w, h)
+        small = self._backdrop_encode(enc, tex)  # the shot alone: no glass in the copies
+        tex = self._compose_chrome(enc, tex)
         if on_surface:
             img = self._surf.acquire_next_image()
-            if img is None:  # minimised or mid-resize: try again with the next paint
+            if img is None:  # minimised or mid-resize: try again with the next frame
                 dev.submit_command_buffer(enc.finish())
                 return
             enc.blit(img, tex)
-            small = self._backdrop_encode(enc, tex)
             dev.submit_command_buffer(enc.finish())
             del img
             self._surf.present()
         else:
-            small = self._backdrop_encode(enc, tex)
             dev.submit_command_buffer(enc.finish())
             dev.wait()
             self._readback_img = image_from_rgba(tex.to_numpy().reshape(h, w, 4))
-            p = QPainter(self)
-            p.drawImage(QRect(0, 0, self.width(), self.height()), self._readback_img)
-            p.end()
+            self._own_paint = True
+            QWidget.update(self)
         if small is not None:
             dev.wait()
             sw, sh = small.width, small.height
@@ -211,7 +308,8 @@ class VkSurfaceWidget(QWidget):
         self.frame_done(self.frame_ms)
 
     def _backdrop_encode(self, enc, tex):
-        """A 1/16-size copy for the glass stage, at most every BACKDROP_EVERY s: one GPU blit, a tiny read back."""
+        """A 1/16-size copy for glass outside the canvas, at most every BACKDROP_EVERY s: one GPU blit, a tiny
+        read back."""
         if self.backdrop_sink is None:
             return None
         now = time.monotonic()
@@ -231,8 +329,9 @@ class VkSurfaceWidget(QWidget):
         return small
 
     # -- pictures --------------------------------------------------------------------------------------------------
-    def render_to_image(self, width: int | None = None, height: int | None = None) -> QImage:
-        """The frame as seen (overlays included), rendered off screen at the widget's device size or the size asked."""
+    def render_to_image(self, width: int | None = None, height: int | None = None, chrome: bool = False) -> QImage:
+        """The frame as seen (the view's overlays included), rendered off screen at the widget's device size or the
+        size asked. ``chrome`` adds the Qt children drawn over it (the Stage's glass), at the widget's own size only."""
         if width is None or height is None:
             width, height = self.device_size()
         w, h = max(1, int(width)), max(1, int(height))
@@ -241,6 +340,8 @@ class VkSurfaceWidget(QWidget):
                 dev = self.device
                 enc = dev.create_command_encoder()
                 tex = self.encode_frame(enc, w, h)
+                if chrome and (w, h) == self.device_size():
+                    tex = self._compose_chrome(enc, tex)
                 dev.submit_command_buffer(enc.finish())
                 dev.wait()
                 img = image_from_rgba(tex.to_numpy().reshape(h, w, 4))
@@ -250,5 +351,5 @@ class VkSurfaceWidget(QWidget):
                     raise
                 self._rebuild()
         if (w, h) != self.device_size():
-            self.update()  # the view's own size comes back with the next frame
+            self.request_frame()  # the view's own size comes back with the next frame
         return img
