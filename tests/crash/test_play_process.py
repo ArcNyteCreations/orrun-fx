@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from orrunfx.app.worker import SimWorker  # noqa: E402
-from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 
 pytestmark = pytest.mark.timeout(600)
 
@@ -57,5 +57,18 @@ def test_a_crash_in_play_is_reported_and_play_carries_on(monkeypatch):
         assert len(crashes) == 1 and crashes[0][0] == 2 and crashes[0][1] >= 2
         assert e.scene.object_names()
         monkeypatch.delenv("ORRUNFX_TEST_CRASH_AT")
+    finally:
+        w.shutdown()
+
+
+def test_a_refused_edit_keeps_the_play_process():
+    e, w, frames, _ = _worker()
+    try:
+        w._run("step", {"frames": 2})
+        first = w.live
+        with pytest.raises(CommandError):
+            e.set_param("heavy", "density", -5.0)  # refused: the scene rolls back to an equal copy
+        w._run("step", {"frames": 1})
+        assert w.live is first and frames[-1].frame == 3  # play carries on, never back to frame 0
     finally:
         w.shutdown()

@@ -148,6 +148,7 @@ def test_pose_library_in_the_lens(app, window):
     select(w, "hero")
     w.rig.set_on(True)
     w._fill_props()
+    wait(app, lambda: not w.busy)  # the engine has no lock: never call it while the worker runs (issue 269)
     for p in w.rig.poses():
         w.engine.char_rig_delete_pose("hero", p)
     w._fill_props()
@@ -233,7 +234,9 @@ def test_paste_mirrored_flip_and_blend(app, window):
     w.findChild(QPushButton, "rig_flip").click()
     wait(app, lambda: "upperarm.R" in w.engine.char_rig_pose("hero", 0.5)["pose"])
     assert w.engine.char_rig_pose("hero", 0.5)["pose"]["upperarm.R"]["flex"] == pytest.approx(40.0, abs=0.05)
-    # blend: a library pose applied halfway
+    # blend: a library pose applied halfway. The flip's rebuild may still be on the worker: the engine has no lock,
+    # so calling it from here meanwhile raced the worker, and the pose key could be lost (issue 269, a 90 s wait)
+    wait(app, lambda: not w.busy)
     for name in w.rig.poses():
         w.engine.char_rig_delete_pose("hero", name)
     w.engine.char_rig_save_pose("hero", "up", pose={"upperarm.R": {"flex": 80.0}})

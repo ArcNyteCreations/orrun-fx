@@ -264,3 +264,16 @@ def test_an_attachment_can_hold_a_line_across_a_panel():
     assert np.allclose(u, 0.2, atol=0.006) and np.ptp(v) >= 0.06  # a line across the middle, edge to edge
     with pytest.raises(ValueError, match="share"):
         c.select("g", "p:@1.5")
+
+
+def test_a_scene_with_only_a_buckle_reports_its_stats():
+    """ui-stress seed 30015: cloth hardware with no cloth beside it has no particle array, and the scene stats
+    (asked after every build) crashed reading it."""
+    s = Scene()
+    s.hardware.append(frame())
+    sim = Simulation(s)
+    try:
+        stats = sim.stats()["cloth"]
+        assert stats["objects"] == {} and "buckle" in stats["hardware"]
+    finally:
+        sim.close()

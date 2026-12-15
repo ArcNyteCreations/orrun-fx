@@ -29,6 +29,8 @@ def field_store(f, resolution: int, who: str = "field"):
     ext = float(np.max(hi - lo))
     if not np.isfinite(ext) or ext > MAX_EXTENT:
         raise GraphError(f"node {who!r}: the field is endless (a half space?); intersect it with a box first")
+    if ext <= 0:
+        raise GraphError(f"node {who!r}: the field is empty (no size to make bricks over)")
     cell = ext / int(resolution)
     try:
         return f.cached(("bricks", int(resolution)),  # one store per field and resolution, shared by views
@@ -70,10 +72,14 @@ def _views(ctx, inputs, p):
     st = field_store(f, int(round(p["resolution"])), ctx.node_id)
     lv = int(round(p["level"]))
     kind = p["view"]
-    key = ("view", ctx.node_id, int(round(p["resolution"])), kind, lv if kind != "points" else 0, p["faces"],
+    key = (int(round(p["resolution"])), kind, lv if kind != "points" else 0, p["faces"],
            int(p["count"]), float(p["length"]), float(p["droop"]), int(p["seed"]))
-    try:
-        return {"geometry": f.cached(key, lambda: _make(V, st, kind, lv, p))}
+    try:  # one view kept per node: changing a parameter replaces it instead of piling up every combination
+        slot = f.cached(("view", ctx.node_id), dict)
+        if slot.get("key") != key:
+            slot.clear()
+            slot.update(key=key, geometry=_make(V, st, kind, lv, p))
+        return {"geometry": slot["geometry"]}
     except ValueError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 

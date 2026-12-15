@@ -6,9 +6,12 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QStyle,
+    QStyleOptionComboBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -169,10 +172,33 @@ class EditorFocus(QObject):
         return not isinstance(f, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit))
 
 
+class PlaceholderCombo(QComboBox):
+    """A combo box never narrower than its placeholder text (Qt sizes combos by their items only, so an empty
+    one showing "No garment yet" was cut to "No garme" at 1366 wide)."""
+
+    def _text_size(self, base: QSize) -> QSize:
+        text = self.placeholderText()
+        if not text:
+            return base
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        fm = self.fontMetrics()
+        need = self.style().sizeFromContents(QStyle.ContentsType.CT_ComboBox, opt,
+                                             QSize(fm.horizontalAdvance(text), fm.height()), self)
+        return QSize(max(base.width(), need.width()), base.height())
+
+    def sizeHint(self) -> QSize:
+        return self._text_size(super().sizeHint())
+
+    def minimumSizeHint(self) -> QSize:
+        return self._text_size(super().minimumSizeHint())
+
+
 class ReflowBar(QFrame):
     """A slim tool bar of fields (combo boxes that stretch) and icon buttons: one row when the window is wide
     enough for every field at its natural width, else the buttons drop to a second row, so a field is never cut
-    to a few letters (the 2D pattern bar at 1366 px showed "One s" and "canva")."""
+    to a few letters (the 2D pattern bar at 1366 px showed "One s" and "canva"). When even the fields alone are
+    wider than the bar at their smallest (a narrow Pattern card), the later fields wrap to a row of their own."""
 
     def __init__(self, fields: list, actions: list, stretch: tuple = ()):
         super().__init__()
@@ -185,11 +211,14 @@ class ReflowBar(QFrame):
         for _ in range(2):
             row = QHBoxLayout()
             row.setSpacing(4)
-            outer.addLayout(row)
             self.rows.append(row)
-        for f in self.fields:
-            self.rows[0].addWidget(f, 1 if f in self.stretch else 0)
+        self.field_rows = [self.rows[0], QHBoxLayout()]  # the fields' own second row, used only when they wrap
+        self.field_rows[1].setSpacing(4)
+        for row in (self.rows[0], self.field_rows[1], self.rows[1]):
+            outer.addLayout(row)
         self.two_rows = None
+        self.split = None
+        self._split(0)
         self._place(False)
 
     def needed(self) -> int:
@@ -198,6 +227,27 @@ class ReflowBar(QFrame):
         ws = [min(w.sizeHint().width(), w.maximumWidth()) for w in self.fields + self.actions if not w.isHidden()]
         m = self.layout().contentsMargins()
         return sum(ws) + sp * max(0, len(ws) - 1) + m.left() + m.right()
+
+    def _min_width(self, ws: list) -> int:
+        lay = self.layout()
+        assert lay is not None
+        m = lay.contentsMargins()
+        return sum(w.minimumSizeHint().width() for w in ws) + self.rows[0].spacing() * max(0, len(ws) - 1) \
+            + m.left() + m.right()
+
+    def _split(self, n: int) -> None:
+        """Keep the first len(fields) - n fields on the first row and the last n on the second."""
+        if n == self.split:
+            return
+        self.split = n
+        for r in self.field_rows:
+            while r.count():
+                r.takeAt(0)  # the fields and the second row's stretch
+        cut = len(self.fields) - n
+        for i, f in enumerate(self.fields):
+            self.field_rows[0 if i < cut else 1].addWidget(f, 1 if f in self.stretch else 0)
+        if n:
+            self.field_rows[1].addStretch(1)  # a wrapped field sits under the first, not centred
 
     def _place(self, two: bool) -> None:
         if two == self.two_rows:
@@ -216,6 +266,11 @@ class ReflowBar(QFrame):
 
     def reflow(self) -> None:
         self._place(self.width() < self.needed())
+        shown = [f for f in self.fields if not f.isHidden()]
+        n = 0
+        while n < len(shown) - 1 and self.width() < self._min_width(shown[: len(shown) - n]):
+            n += 1
+        self._split(n and len(self.fields) - self.fields.index(shown[len(shown) - n]))
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)

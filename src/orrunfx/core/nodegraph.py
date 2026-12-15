@@ -134,6 +134,7 @@ class NodeType:
     version: int = 1  # a behaviour change ships as a new version; old scenes keep the old one (docs/SCENE_FORMAT.md)
     upgrade: Callable | None = None  # params of version - 1 -> params of this version
     summary: str = ""  # the sentence on the node, from its settings (core/node_story.py): display only
+    timed: Callable | None = None  # params -> whether keys kept inside the params change it by frame (Field Edit)
 
     def input(self, name: str) -> Socket:
         return _socket(self.inputs, name, self, "input")
@@ -198,7 +199,8 @@ class Ctx:
 
 def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(), params=None, defaults=None,
          help: str = "", makes: str | None = None, solver: str | None = None, time_dependent: bool = False,
-         version: int = 1, upgrade: Callable | None = None, summary: str | None = None):
+         version: int = 1, upgrade: Callable | None = None, summary: str | None = None,
+         timed: Callable | None = None):
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
@@ -222,7 +224,7 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
         story = summary if summary is not None else known[version - 1].summary if version - 1 in known else ""
         t = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
                      dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
-                     time_dependent, version, upgrade, story)
+                     time_dependent, version, upgrade, story, timed)
         known[version] = t
         if name not in NODE_TYPES or version > NODE_TYPES[name].version:
             NODE_TYPES[name] = t
@@ -395,7 +397,7 @@ def _merge(ctx, inputs, p):
               "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 4.0, 0.01,
                                  help="Uniform scale about the world origin; sizes scale too")},
       defaults={"translate": (0.0, 0.0, 0.0), "scale": 1.0},
-      summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale}]")  # fmt: skip
+      summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale!=1}]")  # fmt: skip
 def _transform(ctx, inputs, p):
     """Move and scale everything on the wire."""
     t, s = p["translate"], p["scale"]
@@ -761,10 +763,11 @@ class Graph:
 
     # -- editing ---------------------------------------------------------------------------------
     def unique_id(self, base: str, numbered: bool = False) -> str:
-        if base not in self.nodes and not numbered:
+        nets = self.data.get("nets") or {}  # subnet ids share the namespace (core/nets.py)
+        if base not in self.nodes and base not in nets and not numbered:
             return base
         n = 1
-        while f"{base}{n}" in self.nodes:
+        while f"{base}{n}" in self.nodes or f"{base}{n}" in nets:
             n += 1
         return f"{base}{n}"
 
@@ -779,6 +782,8 @@ class Graph:
             raise GraphError("a node id is a non-empty name")
         if node_id in self.nodes:
             raise GraphError(f"node {node_id!r} already exists")
+        if node_id in (self.data.get("nets") or {}):
+            raise GraphError(f"{node_id!r} is a subnet; give the node another name")
         if t.category == "output" and self.of_type(type_name):
             raise GraphError("the graph already has an Output node")
         values = dict(t.defaults)
@@ -847,6 +852,9 @@ class Graph:
         self.data["links"] = [e for e in self.links if node_id not in (e["from"], e["to"])]
         if self.data.get("display") == node_id:
             self.data.pop("display")
+        from .network_edit import forget_node
+
+        forget_node(self.data, node_id)  # it leaves the network boxes it was in
 
     def set_param(self, node_id: str, param: str, value: Any) -> None:
         n = self._mut(node_id)
@@ -1107,7 +1115,10 @@ class Graph:
     def time_dependent(self, node_id: str) -> bool:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
-        if n.get("expr") or self.type_of(node_id).time_dependent:
+        t = self.type_of(node_id)
+        if n.get("expr") or t.time_dependent:
+            return True
+        if t.timed is not None and t.timed(n.get("params", {})):
             return True
         return any(len({k[1] for k in keys}) > 1 for keys in n.get("anim", {}).values())
 
@@ -1219,6 +1230,16 @@ class Graph:
         loop = self._find_loop()
         if loop is not None:
             raise GraphError(f"the graph has a loop through {loop!r}")
+        from .network_edit import check
+
+        check(self.data)  # network boxes, sticky notes and wire dots (drawing aids: they never cook)
+        if "nets" in self.data:
+            from . import nets as N
+
+            try:
+                N.check(self.data, lambda k: self.type_of(k).params)
+            except N.NetError as e:
+                raise GraphError(str(e)) from None
 
     def _find_loop(self) -> str | None:
         """A node on a cycle of data wires, or None. One depth-first pass: linear in the graph size."""
@@ -1341,8 +1362,8 @@ class Graph:
             key = run.keys.get(k)
             if key is not None:
                 st["key"] = key
-            if times is not None and key is not None and key in times:
-                st["cook_ms"] = round(times[key] * 1000.0, 3)
+            if times is not None and key is not None and (sec := times.get(key)) is not None:  # one read: may be trimmed
+                st["cook_ms"] = round(sec * 1000.0, 3)
 
     def _assemble(self, solvers: list[dict], res: Cooked) -> None:
         by_kind: dict[str, dict] = {}
@@ -1405,6 +1426,11 @@ class Graph:
         nodes = [self.describe_node(k) for k in self.nodes]
         edges = [{**e, "fixed": False} for e in self.links]
         out = {"nodes": nodes, "edges": edges}
+        for key in ("boxes", "notes"):  # network boxes and sticky notes (core/network_edit.py)
+            if self.data.get(key):
+                out[key] = copy.deepcopy(self.data[key])
+        if self.data.get("nets"):
+            out["nets"] = copy.deepcopy(self.data["nets"])
         if self.display_node():
             out["display"] = self.display_node()
         return out
@@ -1426,6 +1452,8 @@ class Graph:
                 d[extra] = copy.deepcopy(n[extra])
         d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
                                                                  for f in ("bypass", "template")}}
+        if n.get("net"):
+            d["net"] = n["net"]  # the subnet it lives in (core/nets.py)
         if t.makes:
             d["object"] = k
         if t.solver:
@@ -1477,7 +1505,9 @@ class _Run:
             ups = [[s.name, [[self.key(e["from"]), e["out"]] for e in self.incoming(node_id, s.name)]]
                    for s in self.g.type_of(node_id).inputs]
             bypass = bool(n.get("flags", {}).get("bypass"))
-            frame = self.frame if self.g.type_of(node_id).time_dependent else None  # simulations: one value per frame
+            t = self.g.type_of(node_id)
+            # simulations, and nodes whose own data holds keys (Field Edit ops): one value per frame
+            frame = self.frame if t.time_dependent or (t.timed is not None and t.timed(n["params"])) else None
             blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame],
                               sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
@@ -1686,3 +1716,4 @@ from . import geo_nodes  # noqa: E402,F401  (registers the geometry node types)
 from ..hair import nodes as _hair_nodes  # noqa: E402,F401  (registers the hair node types)
 from . import field_nodes  # noqa: E402,F401  (registers the field modeling node types)
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
+from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

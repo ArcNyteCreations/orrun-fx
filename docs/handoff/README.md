@@ -14,9 +14,10 @@ Never share the owner's login. You work under your own GitHub and Claude account
 3. [TRACKS.md](TRACKS.md): every roadmap track, its state, its open PR and its next step.
    [ROADMAP_FULL.md](ROADMAP_FULL.md) (every track, including paused and queued ones) and
    [PRE_RELEASE.md](PRE_RELEASE.md) (what the first pre-release candidate, `0.1.0-rc.1` on the preview channel,
-   needs: scope, blockers, order) are the plan that is meant to happen; they were missing from the first handoff
-   (owner, Dec 14). Where their UI items disagree with later decisions, the Gamma design bible and its PR chain
-   (PRs 333, 340 and the phases after) win. Scope (PRE_RELEASE section 1) and Windows-only are still the owner's call.
+   needs: scope, blockers, order) are the plan. All three were rewritten on Dec 14 to the owner's locked-in
+   direction (unified field, bricks rendered directly by Orrun Render, splats import/export only, no temporary
+   tech; priority renderer, node networks, hands-on modelling, characters on bricks). The pre-release scope
+   (PRE_RELEASE section 1) and Windows-only are confirmed by the owner.
 4. [SETUP.md](SETUP.md): access, the cloud environment setup script, secrets, CI and auto-merge mechanics,
    local test gotchas.
 5. [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md): text to paste into your Claude project's instructions.
@@ -30,17 +31,18 @@ Never share the owner's login. You work under your own GitHub and Claude account
 A free, open (GPL-3.0-or-later) Houdini-class simulation and VFX app for a film: Python + NVIDIA Warp solvers
 (rigid, SPH liquid, sparse smoke/fire, VBD and ZOZO cloth, destruction, hair, muscle flesh), a node graph, a Qt
 desktop app with its own "Stage" UI, an MCP server so AI agents can drive it, a Rust compiled core for hot paths
-and huge out-of-core scenes, anatomical characters (`packages/splatchar`), and an isolated experimental path
-tracer, Orrun Render (`experimental/orrun-render`). Blender is used only for compositing.
+and huge out-of-core scenes, anatomical characters (`packages/splatchar`), and its own path tracer, Orrun Render
+(`experimental/orrun-render`, isolated until promoted), which is being built to trace the unified material
+field's bricks directly, real-time and at film quality. Blender is used only for compositing.
 
-The north star: bold over familiar, and future-proof for a "living town" scene (about 10 billion splats or
-polygons, live sims, a rigged character interacting) without ever losing hours of work to a crash.
+The north star: bold over familiar, and future-proof for a "living town" scene (about 10 billion elements, live
+sims, a rigged character interacting) without ever losing hours of work to a crash.
 
 ## Repositories
 
 | Repo | State | You need |
 |---|---|---|
-| `ToraEch/orrun-fx` | **Active.** All work happens here. Public. | Write access |
+| `ArcNyteCreations/orrun-fx` | **Active.** All work happens here. Public. | Write access |
 | `ToraEch/insideout` | Frozen (old Blender add-on; character generation moved into orrun-fx). | Read only, optional |
 | `ToraEch/Anatomical-splat-character` | Archived; fully imported into `orrun-fx/packages/splatchar` with history. | Read only, optional |
 
@@ -51,7 +53,7 @@ polygons, live sims, a rigged character interacting) without ever losing hours o
 2. **Know what Write access means here**, and decide you're fine with it:
    - Their branches are same-repo branches, so CI runs them with the repo's secrets. GPU jobs rent RunPod pods
      on your RunPod key and prepaid credit, and some jobs run on your PC runners (the job guard lets through
-     same-repo PRs of `ToraEch/orrun-fx`, whoever pushed them).
+     same-repo PRs of `ArcNyteCreations/orrun-fx`, whoever pushed them).
    - Someone with Write can write a workflow that reads repo secrets. Only add someone you trust with your
      RunPod key. If in doubt, rotate `RUNPOD_API_KEY` and `GH_RUNNER_PAT` after Thursday.
    - Main is protected by required checks only (no reviews), and auto-merge is on, so their green PRs merge
@@ -69,7 +71,7 @@ polygons, live sims, a rigged character interacting) without ever losing hours o
 
 1. Accept the GitHub invite. Connect your GitHub to Claude (claude.ai/connect-github) and install the Claude
    GitHub App on the repo if your org needs it.
-2. Create a Claude project with `ToraEch/orrun-fx` as its repository. Paste
+2. Create a Claude project with `ArcNyteCreations/orrun-fx` as its repository. Paste
    [PROJECT_INSTRUCTIONS.md](PROJECT_INSTRUCTIONS.md) into the project instructions.
 3. Set up your cloud environment as in [SETUP.md](SETUP.md) (setup script with the log-trimming hook; network
    allowlist).
@@ -97,4 +99,5 @@ polygons, live sims, a rigged character interacting) without ever losing hours o
      acting on it.
 5. Pick tracks from [TRACKS.md](TRACKS.md). Start each phase in a fresh thread, give it the track's section and
    its note from `notes/`, and keep at most about 6 threads running at once.
-6. Before handing back: append to `docs/handoff/CHANGES.md` (one line per merged PR, and any new decision).
+6. The changes log is generated from merged PR titles (`docs/handoff/CHANGES.md`): title PRs `Area: what changed`
+   and log each new decision as one file in `docs/handoff/decisions/`. Never append rows by hand.

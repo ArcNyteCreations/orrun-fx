@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Anatomical rig A8 part 2 in the window: the Pose Lens's Motion capture rows (read a BVH, edit the limb mapping,
-Import from the playhead) and the Pose tool's controls and live flesh following the keys' root track."""
+"""Anatomical rig A8 parts 2 and 3 in the window: the Pose Lens's Motion capture rows (read a BVH or USD file,
+edit the limb mapping and follow-through, Import from the playhead) and the Pose tool's controls and live flesh following the keys' root track."""
 
 import os
 from pathlib import Path
@@ -116,12 +116,50 @@ def test_pose_tool_follows_the_walk(app, window):
     root = root_at(w.engine.scene.find("dog"), end / 24)
     pos = np.array(list(w.rig.positions.values()))
     assert np.linalg.norm(pos[:, :2].mean(0) - np.asarray(root[:2])) < 0.6 and np.hypot(*root[:2]) > 0.5
+    # the live flesh is posed on the travelled body (checked before the drag below, whose key edit rebuilds the scene)
+
+    def placed():
+        if "dog" not in (getattr(w.viewport, "live_characters", None) or {}):
+            return False
+        pts = w.viewport.characters()["dog"]["mesh"]["points"]
+        return np.linalg.norm(pts[:, :2].mean(0) - np.asarray(root[:2])) < 0.6
+
+    wait(app, placed)
     paw = "forepaw.L"
     target = w.rig.positions[paw] + np.array([0.0, -0.05, 0.05])
     g = w.viewport.handles[0]
     w._on_handle(g, paw, {"to": list(target)}, True)
     # the paw ends a planted stride near its limits, so it gets most of the way (a wrong frame would miss by metres)
     assert np.linalg.norm(w.rig.positions[paw] - target) < 0.5 * np.linalg.norm([0.05, 0.05])
-    wait(app, lambda: "dog" in (getattr(w.viewport, "live_characters", None) or {}))
-    pts = w.viewport.characters()["dog"]["mesh"]["points"]
-    assert np.linalg.norm(pts[:, :2].mean(0) - np.asarray(root[:2])) < 0.6
+    # the key's rebuild (auto-cook off) leaves the playhead on the posed frame: it threw it back to frame 0
+    # (issue 308; judges 2026-12-14: an edit never moves the playhead)
+    wait(app, lambda: not w.busy)
+    assert w.slider.value() == end
+
+
+WALK_USD = str(Path(__file__).parent.parent / "data" / "motion" / "biped_walk.usda")
+
+
+def test_usd_motion_with_follow_through(app, window):
+    """A8 part 3: a USD skeletal animation reads into the same rows; the dog's tail is listed as swinging after the
+    body, the Follow slider sets how loosely, and Import keys the walk with the tail swung."""
+    from PySide6.QtWidgets import QSlider
+
+    w = window
+    select(w, "dog")
+    w.rig.pick_motion("dog", WALK_USD)
+    wait(app, lambda: w.rig.motion_for("dog") is not None)
+    assert "biped_walk.usda" in find(w, QLabel, "rig_motion_about").text()
+    assert w.rig.motion["kind"] == "usd" and w.rig.motion["up"] == "y" and w.rig.motion["unit"] == 0.01
+    assert "Tail 1" in find(w, QLabel, "rig_motion_tail_tail.0").text()
+    assert find(w, QComboBox, "rig_motion_map_leg.L.1").findData("follow") < 0  # a leg never follows through
+    slider = find(w, QSlider, "rig_motion_follow")
+    assert slider.value() == 50
+    slider.setValue(80)
+    assert w.rig.motion["follow"] == 0.8
+    find(w, QPushButton, "rig_motion_import").click()
+    wait(app, lambda: len(w.engine.get_object("dog")["keys"]) > 10)
+    wait(app, lambda: "Imported" in w.notice_label.text())
+    assert "follow-through swings" in w.notice_label.text()
+    w.rig.pick_motion("dog", WALK_USD)  # read again: the slider keeps its place
+    wait(app, lambda: find(w, QSlider, "rig_motion_follow") is not None and w.rig.motion.get("follow") == 0.8)
