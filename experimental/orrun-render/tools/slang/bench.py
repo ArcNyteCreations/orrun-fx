@@ -254,6 +254,10 @@ def bench_compile(apis) -> dict:
             res[f"{api}_cold"] = _run_child("slang", api, td, salt)
             res[f"{api}_warm"] = _run_child("slang", api, td, salt)
         log("compile", {api: [res[f"{api}_cold"], res[f"{api}_warm"]]})
+    if os.environ.get("SLANG_BENCH_WARP_COMPILE") != "1":
+        # Warp's cold compile is only a comparison number (3 s in runs 1-2, before FR6/FR9 grew the Warp kernels;
+        # their cold NVRTC was 1237 s on a 4090 pod). Every run paid it again on the one 4090 PC. Opt in to measure.
+        return res
     with tempfile.TemporaryDirectory() as td:
         try:
             res["warp_cold"] = _run_child("warp", "-", td, timeout=3000)
