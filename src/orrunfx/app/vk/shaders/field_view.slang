@@ -5,6 +5,7 @@
 // X-ray (every layer, see through). Lit and Rendered trace the store with the path tracer instead.
 
 import raster;
+import film;
 
 static const int MAX_LEVELS = 8;
 static const int STEPS = 256;
@@ -24,7 +25,9 @@ struct FieldView {
     int has_edges;
     float alpha;
     float grid_step;
-    float3 pad;
+    int ortho;  // 1: parallel rays along ortho_dir (the shadow map's view)
+    float2 pad;
+    float4 ortho_dir;
     Texture3D<int> index;
     Texture3D<float> atlas;
     Texture2D<float4> ranges;
@@ -137,7 +140,7 @@ float crossing(float3 o, float3 d, float t, float far, inout int steps, out floa
     float fp = sdf(o + t * d);
     while (steps < STEPS) {
         steps += 1;
-        float tol = V.pixel * max(t, 1e-3);
+        float tol = V.pixel * (V.ortho != 0 ? 1.0 : max(t, 1e-3));
         float af = abs(fp);
         if (af / tol < closest) { closest = af / tol; tclose = t; }
         float tn = t + max(0.9 * af / lip, 0.5 * tol);
@@ -158,7 +161,7 @@ float crossing(float3 o, float3 d, float t, float far, inout int steps, out floa
 }
 
 float wire_lines(float3 x, float3 N, float3 d, float t) {
-    float w = V.pixel * max(t, 1e-3);
+    float w = V.pixel * (V.ortho != 0 ? 1.0 : max(t, 1e-3));
     float gap;
     sdf_at(x, gap, false);
     float l = 1.0 - smoothstep(0.6 * w, 1.4 * w, gap);
@@ -202,6 +205,10 @@ float depth_of(float3 x) {
 DepthTargets field_fs(BoxOut i) {
     DepthTargets t;
     float3 o = F.eye.xyz, d = normalize(i.wpos - F.eye.xyz);
+    if (V.ortho != 0) {
+        d = normalize(V.ortho_dir.xyz);
+        o = i.wpos - d * dot(V.hi.xyz - V.lo.xyz, float3(1.0)) * 2.0;
+    }
     float2 span = slab(o, d);
     if (span.y <= span.x) discard;
     int steps = 0;
@@ -212,6 +219,7 @@ DepthTargets field_fs(BoxOut i) {
     float cell0 = V.origin.w;
     if (sdf(o + t0 * d) < 0.0 && mode != 1 && mode != 2) {
         t.depth = depth_of(o + t0 * d);
+        if (mode == 4) return t;
         t.normal = float4(0.0, 0.0, 1.0, 1.0);
         t.color = float4(base * 0.35, 1.0);
         return t;
@@ -219,7 +227,7 @@ DepthTargets field_fs(BoxOut i) {
     float tt = crossing(o, d, t0, span.y, steps, closest, tclose);
     float cover = 1.0;
     if (tt < 0.0) {
-        if (closest > 1.5) discard;
+        if (closest > 1.5 || mode == 4) discard;
         float3 xc = o + tclose * d;
         float3 Nc = normal_at(xc, max(0.5 * cell0, 0.5 * V.pixel * tclose));
         if (abs(dot(Nc, d)) > 0.45) discard;
@@ -231,6 +239,7 @@ DepthTargets field_fs(BoxOut i) {
     }
     float3 x = o + tt * d;
     t.depth = depth_of(x);
+    if (mode == 4) return t;
     float3 N = normal_at(x, max(0.5 * cell0, 0.5 * V.pixel * tt));
     float3 Vv = -d;
     if (dot(N, Vv) < 0.0) N = -N;
@@ -258,6 +267,12 @@ DepthTargets field_fs(BoxOut i) {
         }
         if (acc_a < 0.004) discard;
         t.color = float4(acc / acc_a, acc_a);
+        return t;
+    }
+    if (mode == 3) {  // Lit: the film's key light, sky and shadow map, in linear HDR
+        float3 Lk = normalize(G.key_dir.xyz);
+        float3 albedo = pow(base, float3(2.2));
+        t.color = float4(shade_m(albedo, G.rough, G.metallic, N, Vv, Lk, G.key_col.rgb, shadow_at(x, N, Lk)), cover);
         return t;
     }
     float3 L = normalize(F.light.xyz);

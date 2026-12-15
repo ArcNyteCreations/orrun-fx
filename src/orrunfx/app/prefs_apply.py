@@ -247,9 +247,11 @@ class Link:
             set_q(msaa=msaa, shadow=shadow)
 
     def _supersample(self, on: bool) -> None:
-        from .gl_film import LOOK
+        look = getattr(self.w.viewport, "film_look", None)  # the Vulkan view keeps its own
+        if look is None:
+            from .gl_film import LOOK as look
 
-        LOOK["supersample"] = bool(on)  # read each frame (FilmPipeline.render_scale)
+        look["supersample"] = bool(on)  # read each frame (the Lit pass's render scale)
         self.w.viewport.update()
 
     def _start_shading(self, mode: str) -> None:

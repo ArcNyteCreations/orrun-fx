@@ -61,7 +61,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._init_controls()
         self.ready = True  # the device is made with the first frame; a failure there falls back (make_viewport)
         self.error: str | None = None
-        self.film = None  # Lit arrives with the film pass (until then set_shading keeps Solid)
+        self.film = True  # Lit: the film pass (film.py), made with the first Lit frame
+        self._film_pass = None
+        self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
         self.field_pass = True  # the field view traces bricks on this GPU (gl_field's packing on the CPU)
         self._drag = None
         self._raster = None
@@ -74,6 +76,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._veil_flat = False
         self._veil = 0.0
         self._overlay_tex = None
+        self.film_look = {"msaa": 4, "shadow_size": 2048}
 
     # -- the data API (same as the other viewports) ----------------------------------------------------------------
     def set_scene(self, scene) -> None:
@@ -93,13 +96,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.update_compare_labels()
 
     def set_film_quality(self, msaa: int | None = None, shadow: int | None = None) -> None:
-        """Preferences > Viewport: kept for the Lit pass (LOOK)."""
-        from ..gl_film import LOOK
-
+        """Preferences > Viewport: MSAA samples and shadow map size for Lit."""
         if msaa is not None:
-            LOOK["msaa"] = int(msaa)
+            self.film_look["msaa"] = int(msaa)
         if shadow is not None:
-            LOOK["shadow_size"] = int(shadow)
+            self.film_look["shadow_size"] = int(shadow)
         self.update()
 
     def update_compare_labels(self) -> None:
@@ -107,6 +108,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.update()
 
     def device_lost(self) -> None:
+        self._film_pass = None
         self._raster = None
         self._targets = None
         self._overlay_tex = None
@@ -127,6 +129,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             px0 = round(x0 * self._frame_scale)
             pw = max(1, round(w * self._frame_scale))
             R.set_viewport(px0, pw)
+            if self.shading == "lit":
+                self._paint_lit(enc, px0, pw, height, what)
+                continue
             vp, eye = self._paint_opaque(pw, height, what)
             self._paint_overlays(vp, eye, pw, height)
         R.set_viewport(0, width)
@@ -227,7 +232,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _colour(self, rgb, kind: str | None = None, name: str | None = None, selected: bool = False,
                 dim: float = 1.0):
-        """A mesh's colour in the current view mode (the GL view's ``_base``)."""
+        """A mesh's colour in the current view mode (the GL view's ``_base``); Lit keeps every object's own."""
+        if self._film is not None:
+            return rgb
         if self._veil_flat:
             return VM.wire_colour()
         if kind is not None:
@@ -238,7 +245,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 return tuple(dim * x for x in c)
         return rgb
 
-    def _mesh(self, pos, nrm, idx=None, *, base, state=None, veil=None, keep=None, **kw):
+    def _mesh(self, pos, nrm, idx=None, *, base, state=None, veil=None, keep=None, rough=None, metallic=None,
+              linear=False, **kw):
+        if self._film is not None:  # Lit: the film's program (shadow depth or PBR) with this surface's material
+            prog, st, r0, m0 = self._film
+            kw.pop("inside", None)
+            self._raster.mesh(pos, nrm, idx, base=base, state=st, keep=keep, prog=prog,
+                              extra=(float(rough if rough is not None else r0),
+                                     float(metallic if metallic is not None else m0), float(linear), 0.0), **kw)
+            return
         st = state or self._mesh_state
         self._raster.mesh(pos, nrm, idx, base=base, veil=self._veil if veil is None else veil, state=st,
                           flat=self._veil_flat, keep=keep, **kw)
@@ -300,8 +315,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return out
 
     def _draw_boxes(self):
-        base = _rgb("solver.rigid")
-        if self._edges_only:  # Wire and X-ray: colliders as their outlines
+        base = _rgb("char.clay" if self._film is not None else "solver.rigid")
+        if self._edges_only and self._film is None:  # Wire and X-ray: colliders as their outlines
             alpha = 1.0 if self.shading == "wire" else VM.XRAY_EDGE_ALPHA * 2
             for name, m in self._boxes():
                 rgb = self.mode_colour("rigid", name) or VM.wire_colour()
@@ -393,8 +408,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             base = SHEET_METAL
             if name == self.selected:
                 base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
+            steel = self._film_material("sheet_steel")
             self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
-                       base=self._colour(base, "metal", name, selected=name == self.selected))
+                       base=self._colour(base, "metal", name, selected=name == self.selected), **steel)
 
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()
@@ -411,7 +427,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     base = tuple(0.5 * b for b in base)
                 elif name == self.selected:
                     base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
-                self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)),
+                self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), **self._film_material("clay"),
                            base=self._colour(base, "character", name, selected=name == self.selected,
                                              dim=0.5 if name in ghosts else 1.0))
         if "surfels" in what and surfels:
@@ -439,7 +455,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if not cloth:
             return
         st = self._mesh_state
-        if not st.blend and not st.wire:  # garments lie on the skin: pulled a hair towards the eye (no z-fight)
+        if not st.blend and not st.wire and self._film is None:  # garments lie on the skin: pulled towards the eye
             st = State(bias=-4.0, cull=st.cull, depth_test=st.depth_test, depth_write=st.depth_write)
         for name, c in cloth.items():
             pts = np.ascontiguousarray(c["points"], np.float32)
@@ -454,11 +470,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
-                self._mesh(pts, nrm, tris, base=rgb, state=st)
+                self._mesh(pts, nrm, tris, base=rgb, state=st, **self._film_material(fabric, "cotton"))
             for fpts, ftris, frgb in c.get("fasteners", ()):
                 if not len(ftris):
                     continue
                 fpts = np.ascontiguousarray(fpts, np.float32)
+                if self._film is not None:  # the film reads linear colours as they are
+                    self._mesh(fpts, CV.vertex_normals(fpts, ftris), ftris, base=frgb, linear=True)
+                    continue
                 base = tuple(min(1.0, x ** (1 / 2.2)) for x in frgb)
                 self._mesh(fpts, CV.vertex_normals(fpts, ftris), ftris, base=self._colour(base, "cloth", name),
                            state=st)
@@ -476,6 +495,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             model = np.eye(4)
             model[:3, :3] *= r
             model[:3, 3] = c
+            if self._film is not None:
+                self._mesh(v, n, base=m.base_color, model=model, keep=("sphere", (v, n)), rough=m.roughness,
+                           metallic=m.metallic, linear=True)
+                continue
             self._mesh(v, n, base=tuple(float(x) ** (1 / 2.2) for x in m.base_color), model=model,
                        keep=("sphere", (v, n)))
 
@@ -496,6 +519,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R, pixel, mode = self._raster, self._field_pixel(), self.shading
         display = _rgb("geo.display")
         step = grid_step(live)
+        if self._film is not None:
+            prog, st = self._film[0], self._film[1]
+            if prog == "depth":
+                ext = float(np.max(np.asarray(live.hi) - np.asarray(live.lo)))
+                R.field(live, base=display, pixel=2.0 * ext / max(1, self._film_pass.shadow_n), mode=4,
+                        grid_step=step, state=st, ortho_dir=self._shadow_dir)
+            else:
+                R.field(live, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False))
+            return True
         if mode == "xray":
             if self._edges_only:
                 return True  # one pass draws every layer and its lines
@@ -529,7 +561,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         nrm = O.shading_normals(m)
         display = _rgb("geo.display")
         st = self._mesh_state
-        if not st.blend and not st.wire:
+        if not st.blend and not st.wire and self._film is None:
             st = State(bias=1.0)  # edges drawn later sit on top of the faces
         count = int(np.asarray(m.tris).size)
         runs = m.material_runs if sum(r[1] for r in m.material_runs) * 3 == count else []
@@ -651,6 +683,81 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._lines(outer, (key.redF(), key.greenF(), key.blueF(), key.alphaF()))
             else:
                 self._lines(outer, (r, g, b, 0.6))
+
+    # -- Lit ---------------------------------------------------------------------------------------------------
+    def _film_material(self, name, fallback=None) -> dict:
+        """Roughness and metalness of a library material for the Lit pass ({} outside Lit)."""
+        if self._film is None or self._film_pass is None:
+            return {}
+        from ...look import LIBRARY
+
+        look = self._film_pass.look
+        if fallback is not None and name not in LIBRARY and name not in look.materials:
+            name = fallback
+        m = look.material(name)
+        return {"rough": m.roughness, "metallic": m.metallic}
+
+    def lit_bounds(self):
+        b = self.scene_bounds()
+        if b is not None and self.shader_check:
+            rb = SC.bounds(self.shader_spheres())
+            b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
+        return b
+
+    def fluid_points(self):
+        """(count, radius, points) of the liquid for Lit (0 when hidden or none)."""
+        snap = self.snapshot
+        if not self.show_particles or snap is None or snap.points is None or not len(snap.points):
+            return 0, 0.0, None
+        if self.scene is not None and any(f.name in self.hidden for f in self.scene.fluids):
+            return 0, 0.0, None
+        pos = snap.points
+        off = self.ghost_offset(self.scene.fluids[0].name) if self.scene is not None and self.scene.fluids else None
+        if off is not None:
+            pos = pos + off
+        spacing = self.scene.fluids[0].spacing if self.scene and self.scene.fluids else 0.04
+        return len(pos), 0.5 * spacing, np.asarray(pos, np.float32)
+
+    def _film_draw(self, prog: str, state, what, look=None, shadow_dir=None) -> None:
+        """The scene's surfaces through a film program: "depth" (the shadow map) or "lit" (HDR)."""
+        plastic = look.material("plastic").roughness if look is not None else 0.5
+        self._film = (prog, state, plastic, 0.0)
+        self._shadow_dir = shadow_dir
+        try:
+            if self.show_bodies:
+                self._draw_boxes()
+                self._draw_pieces()
+                self._draw_sheets()
+            self._film = (prog, state, look.material("clay").roughness if look is not None else 0.5, 0.0)
+            self._draw_characters(what, surfels=prog == "lit")
+            self._draw_cloth()
+            self._film = (prog, state, 0.5, 0.0)
+            self._draw_overlay_faces()
+            self._draw_shader_check()
+        finally:
+            self._film = None
+
+    def _paint_lit(self, enc, x0: int, w: int, h: int, what) -> None:
+        """Lit (film.py), then the thin overlays drawn over the film frame."""
+        from .film import FilmPass
+
+        if self._film_pass is None:
+            self._film_pass = FilmPass(self._raster)
+        self._film_pass.render(enc, self, x0, w, h, what)
+        R = self._raster
+        eye, view, proj, _, _ = self._camera(w, h)
+        R.set_camera(view, proj, eye, LIGHT)
+        self._vp, self._view_px = R.view_proj, (w, h)
+        tank = self.scene.tank if self.scene is not None else None
+        if tank is not None and self.show_tank:
+            lo, hi = np.array(tank.lo, float), np.array(tank.hi, float)
+            self._lines(CUBE_EDGES * ((hi - lo) / 2) + (lo + hi) / 2, (0.85, 0.9, 0.95, 0.28))
+        if self.show_bodies:
+            self._draw_selection()
+        self._draw_overlay_lines()
+        self._draw_seam_lines()
+        self._draw_arrange_points()
+        self._draw_handles()
 
     # -- points ------------------------------------------------------------------------------------------------
     def _sprite_style(self, kind: str, values: str | None = None):

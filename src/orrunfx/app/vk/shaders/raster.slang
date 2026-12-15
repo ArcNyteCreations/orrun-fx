@@ -81,14 +81,16 @@ float3 studio(float3 col, float3 N, float3 V, float3 L) {
 // ---------------------------------------------------------------- backdrop
 struct BgOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 
-[shader("vertex")]
-BgOut bg_vs(uint vid : SV_VertexID) {
+BgOut full_vert(uint vid, float z) {  // a triangle over the whole target (uv 0..1, y up)
     BgOut o;
     float2 p = float2(float((vid << 1) & 2), float(vid & 2));
     o.uv = p;
-    o.pos = float4(p * 2.0 - 1.0, 0.9999, 1.0);
+    o.pos = float4(p * 2.0 - 1.0, z, 1.0);
     return o;
 }
+
+[shader("vertex")]
+BgOut bg_vs(uint vid : SV_VertexID) { return full_vert(vid, 0.9999); }
 
 [shader("fragment")]
 Targets bg_fs(BgOut i) {
@@ -147,7 +149,9 @@ struct MeshOut {
 };
 
 [shader("vertex")]
-MeshOut mesh_vs(uint vid : SV_VertexID) {
+MeshOut mesh_vs(uint vid : SV_VertexID) { return mesh_vert(vid); }
+
+MeshOut mesh_vert(uint vid) {
     uint k = D.first + vid;
     uint v = D.indexed != 0 ? D.idx[k] : k;
     float4 w = mul(D.model, float4(D.pos[v], 1.0));
@@ -239,7 +243,9 @@ struct SphereOut {
 static const float2 QUAD[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1) };
 
 [shader("vertex")]
-SphereOut sphere_vs(uint vid : SV_VertexID) {
+SphereOut sphere_vs(uint vid : SV_VertexID) { return sphere_vert(vid); }
+
+SphereOut sphere_vert(uint vid) {
     uint k = D.first + vid / 6;
     SphereOut o;
     o.uv = QUAD[vid % 6];

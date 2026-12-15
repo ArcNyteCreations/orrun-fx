@@ -38,7 +38,7 @@ def vk_proj(proj) -> np.ndarray:
 class State:
     """Fixed-function state of one draw (a pipeline per distinct state)."""
 
-    blend: bool = False
+    blend: bool | str = False  # True: alpha blending, "add": additive
     depth_test: bool = True
     depth_write: bool = True
     cull: str = "none"  # none, back, front
@@ -48,6 +48,8 @@ class State:
     depth_func: str = "less"
 
 
+FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "fluid_depth", "tonemap",
+                           "field"})
 OPAQUE = State()
 OVERLAY = State(blend=True, depth_write=False, normals=False)
 ON_TOP = State(blend=True, depth_test=False, depth_write=False, normals=False)
@@ -80,6 +82,9 @@ class Raster:
             address_u=spy.TextureAddressingMode.clamp_to_edge, address_v=spy.TextureAddressingMode.clamp_to_edge,
             address_w=spy.TextureAddressingMode.clamp_to_edge)
         self.rp = None
+        self._frame: dict = {}
+        self.film_block: dict | None = None  # the Lit pass's G block (film.py), bound for its programs
+        self._formats = ((), None)
         self.size = (1, 1)
         self.view = self.proj = self.view_proj = np.eye(4)
         self.eye = np.zeros(3)
@@ -96,25 +101,34 @@ class Raster:
                 "surfel": ("raster.slang", "surfel_vs", "surfel_fs"),
                 "field": ("field_view.slang", "box_vs", "field_fs"),
                 "layer": ("raster.slang", "layer_vs", "layer_fs"),
+                "sky": ("film.slang", "film_full_vs", "sky_fs"), "ground": ("film.slang", "ground_vs", "ground_fs"),
+                "lit": ("film.slang", "film_mesh_vs", "lit_fs"), "depth": ("film.slang", "film_mesh_vs", "depth_fs"),
+                "glass": ("film.slang", "film_mesh_vs", "glass_fs"),
+                "sphere_shadow": ("film.slang", "film_sphere_vs", "sphere_shadow_fs"),
+                "fluid_depth": ("film.slang", "film_sphere_vs", "fluid_depth_fs"),
+                "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"),
             }[name]
             p = self._programs[name] = self.dev.load_program(str(SHADERS / file), [vs, fs])
         return p
 
     def _pipeline(self, prog: str, st: State):
-        key = (prog, st)
+        key = (prog, st, self._formats)
         pipe = self._pipes.get(key)
         if pipe is not None:
             return pipe
         spy = self.spy
         premul = prog == "layer"
-        blend = {"enable_blend": True,
-                 "color": {"src_factor": spy.BlendFactor.one if premul else spy.BlendFactor.src_alpha,
-                           "dst_factor": spy.BlendFactor.inv_src_alpha},
-                 "alpha": {"src_factor": spy.BlendFactor.one, "dst_factor": spy.BlendFactor.inv_src_alpha}} \
-            if st.blend else {}
-        targets = [{"format": getattr(spy.Format, COLOR_FORMAT), **blend},
-                   {"format": getattr(spy.Format, NORMAL_FORMAT), **blend,
-                    **({} if st.normals else {"write_mask": spy.RenderTargetWriteMask.none})}]
+        add = st.blend == "add"
+        src = spy.BlendFactor.one if premul or add else spy.BlendFactor.src_alpha
+        dst = spy.BlendFactor.one if add else spy.BlendFactor.inv_src_alpha
+        blend = {"enable_blend": True, "color": {"src_factor": src, "dst_factor": dst},
+                 "alpha": {"src_factor": spy.BlendFactor.one, "dst_factor": dst}} if st.blend else {}
+        targets = []
+        for i, fmt in enumerate(self._formats[0]):
+            t = {"format": fmt, **blend}
+            if i == 1 and not st.normals:
+                t["write_mask"] = spy.RenderTargetWriteMask.none
+            targets.append(t)
         raster = {"cull_mode": getattr(spy.CullMode, st.cull), "fill_mode":
                   spy.FillMode.wireframe if st.wire else spy.FillMode.solid}
         if st.bias:
@@ -123,7 +137,7 @@ class Raster:
         pipe = self.dev.create_render_pipeline(
             program=self._program(prog), input_layout=self.dev.create_input_layout(input_elements=[], vertex_streams=[]),
             primitive_topology=spy.PrimitiveTopology.triangle_list, targets=targets, rasterizer=raster,
-            depth_stencil={"format": getattr(spy.Format, DEPTH_FORMAT), "depth_test_enable": st.depth_test,
+            depth_stencil={"format": self._formats[1], "depth_test_enable": st.depth_test,
                            "depth_write_enable": st.depth_write,
                            "depth_func": getattr(spy.ComparisonFunc, st.depth_func)})
         self._pipes[key] = pipe
@@ -174,6 +188,24 @@ class Raster:
             }
         return self._empty
 
+    def _default_film(self) -> dict:
+        """The Lit block for programs that read it outside Lit (the field view): no shadow, plain sky."""
+        if getattr(self, "_film_default", None) is None:
+            spy = self.spy
+            sm = self.dev.create_texture(format=spy.Format.r32_float, width=1, height=1,
+                                         usage=spy.TextureUsage.shader_resource, data=np.ones((1, 1), np.float32))
+            self._film_default = film_block_defaults(spy, sm, self.shadow_sampler())
+        return self._film_default
+
+    def shadow_sampler(self):
+        if getattr(self, "_shadow_cmp", None) is None:
+            spy = self.spy
+            self._shadow_cmp = self.dev.create_sampler(
+                min_filter=spy.TextureFilteringMode.linear, mag_filter=spy.TextureFilteringMode.linear,
+                address_u=spy.TextureAddressingMode.clamp_to_edge, address_v=spy.TextureAddressingMode.clamp_to_edge,
+                reduction_op=spy.TextureReductionOp.comparison, comparison_func=spy.ComparisonFunc.less_equal)
+        return self._shadow_cmp
+
     def matcap(self, key, image) -> None:
         """Solid's MatCap sphere (an (h, w, 3) uint8 image), uploaded when it changes."""
         if self._matcap is not None and self._matcap_key == key:
@@ -215,17 +247,22 @@ class Raster:
 
     def begin(self, enc, color, normal, depth, clear=(0.0, 0.0, 0.0, 1.0), load: bool = False) -> None:
         """Start the pass on ``color`` / ``normal`` / ``depth`` textures (cleared unless ``load``)."""
+        self.begin_targets(enc, [color, normal], depth, [clear, (0.0, 0.0, 0.0, 0.0)], load)
+
+    def begin_targets(self, enc, colors, depth, clears=None, load: bool = False, clear_depth: bool | None = None):
+        """Start a pass on any colour targets (none: depth only, a shadow map) and a depth target."""
         spy = self.spy
-        self.size = (color.width, color.height)
+        ref = colors[0] if colors else depth
+        self.size = (ref.width, ref.height)
         op = spy.LoadOp.load if load else spy.LoadOp.clear
+        dop = op if clear_depth is None else (spy.LoadOp.clear if clear_depth else spy.LoadOp.load)
+        clears = clears or [(0.0, 0.0, 0.0, 0.0)] * len(colors)
         self.rp = enc.begin_render_pass({
-            "color_attachments": [
-                {"view": color.create_view({}), "load_op": op, "store_op": spy.StoreOp.store,
-                 "clear_value": [float(c) for c in clear]},
-                {"view": normal.create_view({}), "load_op": op, "store_op": spy.StoreOp.store,
-                 "clear_value": [0.0, 0.0, 0.0, 0.0]}],
-            "depth_stencil_attachment": {"view": depth.create_view({}), "depth_load_op": op,
+            "color_attachments": [{"view": c.create_view({}), "load_op": op, "store_op": spy.StoreOp.store,
+                                   "clear_value": [float(v) for v in cl]} for c, cl in zip(colors, clears, strict=True)],
+            "depth_stencil_attachment": {"view": depth.create_view({}), "depth_load_op": dop,
                                          "depth_store_op": spy.StoreOp.store, "depth_clear_value": 1.0}})
+        self._formats = (tuple(c.format for c in colors), depth.format)
         self._viewport = (0, 0, *self.size)
         self.draws = 0
 
@@ -252,6 +289,10 @@ class Raster:
         f = cur["F"]
         for k, v in self._frame.items():
             f[k] = v
+        if prog in FILM_PROGRAMS:
+            g = cur["G"]
+            for k, v in (self.film_block or self._default_film()).items():
+                g[k] = v
         e = self._empty_bufs()
         dd = cur["D"]
         full = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
@@ -288,13 +329,16 @@ class Raster:
     def backdrop(self, top, bottom) -> None:
         self._draw("bg", State(depth_test=False, depth_write=False), 3, {"tint": top, "foam": bottom})
 
+    def fullscreen(self, prog: str, state: State, blocks: dict | None = None, d: dict | None = None) -> None:
+        self._draw(prog, state, 3, d or {}, blocks)
+
     def grid(self, centre, extent: float, minor, major, fade: float) -> None:
         self._draw("grid", OVERLAY, 6, {"centre": centre, "extra": (extent, fade, 0, 0), "tint": minor,
                                         "foam": major})
 
     def mesh(self, pos, nrm, idx=None, *, model=None, base=(1, 1, 1), veil: float = 0.0, inside=None,
              first: int = 0, count: int | None = None, state: State = OPAQUE, flat: bool = False,
-             keep: tuple | None = None) -> None:
+             keep: tuple | None = None, prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0)) -> None:
         """Triangles (``idx`` rows, or every three of ``pos``) lit as Solid (or flat), ``veil`` see-through.
         ``keep`` = (name, owner): the vertex buffers stay while ``owner``'s arrays are the same objects.
         ``first`` / ``count``: a range of the index (or vertex) list."""
@@ -313,12 +357,12 @@ class Raster:
         n = (np.asarray(idx).size if idx is not None else len(pos)) if count is None else count
         d = {"model": np.eye(4) if model is None else model, "base": (*base[:3], 1.0 - veil), "first": first,
              "indexed": int(bi is not None), "stripes": int(bv is not None), "lighting_override": int(flat),
-             "pos": bp, "nrm": bn}
+             "pos": bp, "nrm": bn, "extra": extra}
         if bi is not None:
             d["idx"] = bi
         if bv is not None:
             d["val"] = bv
-        self._draw("mesh", state, int(n), d)
+        self._draw(prog, state, int(n), d)
 
     def lines(self, pts, rgba, width: float = 1.0, depth: bool = True, keep: tuple | None = None) -> None:
         """Segments (pairs of points) ``width`` device pixels wide, blended; ``depth`` False draws on top."""
@@ -334,7 +378,7 @@ class Raster:
         self._draw("line", st, 3 * n, {"pos": b, "tint": rgba, "extra": (float(width), 0, 0, 0)})
 
     def spheres(self, pos, values, radius: float, deep, foam, light_view, mode: int = 0, rng=(0.0, 1.0),
-                alpha: float = 1.0) -> None:
+                alpha: float = 1.0, prog: str = "sphere", state: State | None = None, blocks=None) -> None:
         """Round sprites with true depth (particles, smoke, debris). mode 0: deep to foam by value, 1: Heatmap's
         ramp over ``rng``, 2: flat deep."""
         pos = np.asarray(pos)
@@ -344,8 +388,8 @@ class Raster:
              "tint": deep, "foam": foam, "centre": light_view, "alpha": alpha}
         if values is not None:
             d["val"], d["indexed"] = self.buffer(values), 1
-        st = State(blend=alpha < 1.0, depth_write=alpha >= 1.0)
-        self._draw("sphere", st, 6 * len(pos), d)
+        st = state or State(blend=alpha < 1.0, depth_write=alpha >= 1.0)
+        self._draw(prog, st, 6 * len(pos), d, blocks)
 
     def surfels(self, block, override=None, alpha: float = 1.0, shrink: float = 1.0) -> None:
         """One SplatBlock of the compact store (core/splatstore), records decoded in the shader."""
@@ -412,8 +456,9 @@ class Raster:
         return self.kept("field:%x" % id(packed), (packed,), make)
 
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
-              edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE) -> None:
-        """Trace ``live`` (gl_field.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray."""
+              edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None) -> None:
+        """Trace ``live`` (gl_field.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
+        block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map)."""
         spy = self.spy
         pk = live.packed
         t_idx, t_at, t_rg, t_rc = self._field_textures(pk)
@@ -426,11 +471,28 @@ class Raster:
              "origin": spy.float4(*pk["origin"], float(pk["cell"])), "lo": spy.float4(*live.lo, float(pk["band"])),
              "hi": spy.float4(*live.hi, float(pk["lip"])), "line_col": spy.float4(*line[:3], float(edge_alpha)),
              "pixel": float(pixel), "mode": int(mode), "has_edges": int(bool(pk["edges"])), "alpha": float(alpha),
-             "grid_step": float(grid_step), "pad": spy.float3(0, 0, 0), "index": t_idx, "atlas": t_at,
+             "grid_step": float(grid_step), "ortho": int(ortho_dir is not None), "pad": spy.float2(0, 0),
+             "ortho_dir": spy.float4(*_f4(ortho_dir if ortho_dir is not None else (0, 0, 1))), "index": t_idx,
+             "atlas": t_at,
              "ranges": t_rg, "recs": t_rc}
-        st = State(blend=state.blend or mode in (1, 2), depth_test=state.depth_test,
-                   depth_write=state.depth_write, cull="front", normals=state.normals)
+        st = State(blend=state.blend or mode in (1, 2, 3), depth_test=state.depth_test,
+                   depth_write=state.depth_write, cull="none" if ortho_dir is not None else "front",
+                   normals=state.normals, bias=state.bias)
         self._draw("field", st, 36, {"base": (*base[:3], 1.0)}, {"V": v})
+
+
+def film_block_defaults(spy, shadow_map, shadow_cmp) -> dict:
+    """Every field of film.slang's Film block, neutral: no shadow, a grey studio sky."""
+    eye4 = spy.float4x4(np.eye(4, dtype=np.float32))
+    g = (0.5, 0.5, 0.5, 0.0)
+    return {"light_vp": eye4, "inv_view_proj": eye4, "inv_view": eye4, "inv_proj": eye4,
+            "zenith": spy.float4(*g), "horizon": spy.float4(*g), "ground": spy.float4(*g),
+            "key_dir": spy.float4(0.35, -0.5, 0.8, 0.0), "key_col": spy.float4(3.0, 3.0, 3.0, 0.0),
+            "absorb": spy.float4(6.0, 2.2, 1.2, 0.0), "scatter": spy.float4(0.06, 0.22, 0.3, 0.0),
+            "ground_centre": spy.float4(0, 0, 0, 1), "ground_albedo": spy.float4(0.5, 0.5, 0.5, 0.0),
+            "proj_xy": spy.float4(1, 1, 0, 0), "shadow_texel": 0.0, "shadow_offset": 0.0, "rough": 0.5,
+            "metallic": 0.0, "linear_base": 0.0, "exposure": 1.0, "fade": 10.0, "ss": 1, "fxaa": 0, "has_shadow": 0,
+            "pad": spy.float2(0, 0), "shadow_map": shadow_map, "shadow_cmp": shadow_cmp}
 
 
 def make_targets(device, width: int, height: int, color_format: str = COLOR_FORMAT):

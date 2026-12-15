@@ -123,14 +123,23 @@ PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times
 
 
 def make_viewport():
-    """GPU viewport when OpenGL 3.3 is available, otherwise the software one.
+    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the OpenGL one, else the dots view.
 
-    Set ORRUNFX_VIEWPORT=software to force the fallback.
+    ORRUNFX_VIEWPORT=vulkan|gl|software picks one (falling back down the same list when it can't start).
     """
     import os
     import sys
 
-    if os.environ.get("ORRUNFX_VIEWPORT", "").lower() != "software":
+    want = os.environ.get("ORRUNFX_VIEWPORT", "").lower()
+    if want in ("", "vulkan", "vk"):
+        try:
+            from .vk.viewport import VulkanViewport, vulkan_available
+
+            if vulkan_available():
+                return VulkanViewport()
+        except Exception:  # noqa: BLE001 - no SlangPy or no Vulkan device: the next viewport down
+            pass
+    if want != "software":
         try:
             from .gl_viewport import GLViewport, gl_available
 

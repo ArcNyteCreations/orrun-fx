@@ -181,10 +181,28 @@ def test_view_modes_look_different(vk_app):
         vp.set_shading("teapot")
 
 
-def test_lit_keeps_solid_until_the_film_pass(vk_app):
-    vp, _ = _fluid_view("lit")
-    assert vp.shading == "solid"
+def test_lit_draws_a_film_frame(vk_app):
+    vp, lit = _fluid_view("lit")
+    assert vp.shading == "lit"
+    lum = lit.mean(-1)  # a real picture: a range of tones, nothing blown out or black, no NaN holes
+    assert 25 < lum.mean() < 170
+    assert lum.std() > 8
+    assert (lum < 2).mean() < 0.02 and (lum > 253).mean() < 0.02
+    assert ((lit[..., 2] - lit[..., 0]) > 25).mean() > 0.01  # the water reads as water
+    _, solid = _fluid_view("solid")
+    assert np.abs(lit - solid).mean() > 3
     vp.close()
+
+
+def test_light_fits_the_tank():
+    from orrunfx.app.vk.film import light_radius, ortho
+
+    c, r = light_radius((0, 0, 0), (1.0, 0.4, 0.5), 3.0)
+    assert np.allclose(c, (0.5, 0.2, 0.25)) and r >= np.linalg.norm((1.0, 0.4, 0.5)) / 2
+    c, r = light_radius(None, None, 3.0)
+    assert r == 3.0
+    m = ortho(-1, 1, -1, 1, 0.1, 10)
+    assert np.allclose(m @ np.array([1, 1, -10, 1.0]), (1, 1, 1, 1))
 
 
 def _field_engine():
