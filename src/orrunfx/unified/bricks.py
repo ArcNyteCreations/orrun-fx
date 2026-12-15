@@ -1293,6 +1293,8 @@ def edge_distance(planes: np.ndarray, rel: np.ndarray, cell: float) -> np.ndarra
 _NEIGH26 = np.array([o for o in _CORNERS[(_CORNERS < 3).all(1)] - 1 if o.any()], np.int64)  # z, then y, then x
 _THROUGH = 0.03  # cells: a crease on a cell face runs through the cells on both sides (and the stored planes
 # are a quantisation step, 0.016 cell, and a degree of normal off the true ones)
+CREASE_SLACK = 0.25  # cells: how far outside its cell a cell's own fitted crease can sit (5-20% of them on the
+# reference parts are past 0.03, none past 0.25)
 
 
 def _cross(u, v):
@@ -1300,15 +1302,16 @@ def _cross(u, v):
                      u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]], 1)
 
 
-def crease_through(planes: np.ndarray) -> np.ndarray:
+def crease_through(planes: np.ndarray, margin: float = _THROUGH) -> np.ndarray:
     """Whether edge records' creases pass through their own cell (the cube +-0.5 cell round the centre, widened
-    by ``_THROUGH``): with 2 planes their line, with 3 any of the three rays from the corner (the part of each
-    plane pair's line where the third plane is below zero for max, above for min). Cell units. A record whose
-    crease misses its cell is a face cell beside a crease, whose planes only sharpen the read."""
-    return _crease_rays(planes).any(1)
+    by ``margin`` cells): with 2 planes their line, with 3 any of the three rays from the corner (the part of each
+    plane pair's line where the third plane is below zero for max, above for min). A record whose crease misses
+    its cell is a face cell beside a crease, whose planes only sharpen the read. Code that wants the creases
+    (dual contouring, F6) passes ``CREASE_SLACK``: a cell's own fit can put its crease that far outside."""
+    return _crease_rays(planes, margin).any(1)
 
 
-def _crease_rays(planes: np.ndarray) -> np.ndarray:
+def _crease_rays(planes: np.ndarray, margin: float = _THROUGH) -> np.ndarray:
     """(m, 3) whether each plane pair's crease passes through the record's cell: pairs (1, 2), (0, 2), (0, 1),
     i.e. column k is the pair without plane k (2-plane records: column 2 only)."""
     pl = np.asarray(planes)
@@ -1316,7 +1319,7 @@ def _crease_rays(planes: np.ndarray) -> np.ndarray:
     sg = np.where((pl[:, 0] >> 2) & 1, -1.0, 1.0)
     n = [oct_decode(pl[:, 1 + 3 * k:3 + 3 * k]).astype(np.float64) for k in range(EDGE_PLANES)]
     o = [(pl[:, 3 + 3 * k].astype(np.float64) - 128) / 127 * EDGE_RANGE for k in range(EDGE_PLANES)]
-    lim = 0.5 + _THROUGH
+    lim = 0.5 + margin
     out = np.zeros((len(pl), 3), bool)
     for i, j, k in ((0, 1, 2), (0, 2, 1), (1, 2, 0)):
         c = _dot3(n[i], n[j])
@@ -1338,7 +1341,7 @@ def _crease_rays(planes: np.ndarray) -> np.ndarray:
         par = np.abs(g1) < 1e-12
         tb = -g0 / np.where(par, 1.0, g1)
         three = cnt == 3
-        lo = np.where(three & par & (g0 > _THROUGH), np.inf, np.where(three & ~par & (g1 < 0), np.maximum(lo, tb), lo))
+        lo = np.where(three & par & (g0 > margin), np.inf, np.where(three & ~par & (g1 < 0), np.maximum(lo, tb), lo))
         hi = np.where(three & ~par & (g1 > 0), np.minimum(hi, tb), hi)
         out[:, k] = line & ((k == 2) | three) & (lo <= hi)
     return out

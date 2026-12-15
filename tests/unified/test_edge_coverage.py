@@ -29,6 +29,7 @@ def _rot(z_deg: float, x_deg: float = 0.0) -> np.ndarray:
 
 def _box(c, h, R=None):
     R = np.eye(3) if R is None else R
+
     def d(p):
         q = np.abs((np.asarray(p, np.float64) - c) @ R) - h
         return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
@@ -36,8 +37,8 @@ def _box(c, h, R=None):
 
 
 def _box_creases(c, h, R=None):
-    R = np.eye(3) if R is None else R
     """The 12 edges of a box as segments (a, b)."""
+    R = np.eye(3) if R is None else R
     out = []
     for ax in range(3):
         o = [k for k in range(3) if k != ax]
