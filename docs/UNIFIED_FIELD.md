@@ -599,11 +599,33 @@ the meaning of a texel are new. A reader that doesn't know a channel's `encoding
   | `tension_dir` | bc5 | Langer's lines as a doubled angle (cos 2a, sin 2a) x anisotropy, in the facing's in-tile axes | 2/255, -1 |
   | `relief` | bc5 | microrelief depth mm, Worley cell size mm | 0.1/255, 0.8/255; 0, 0.2 |
 
-  Store meta `"recipe": {"singular": [[x, y, z, nx, ny, nz, s], ...]}` lists ridge singular points (cores, deltas)
-  in store-local units: the phase (radians) gets s x the angle around each point's normal. The height function is
-  `orrunrender.recipe.height` (CPU reference; `field_gpu.recipe_h` reads the same), relief finer than a pixel's
+  Store meta `"recipe": {"singular": [[x, y, z, nx, ny, nz, s], ...]}` lists ridge singular points in store-local
+  units: the phase (radians) gets s x the angle around each point's normal. Characters (C2) use them for minutiae
+  (ridge endings and forks, s = +-1); pattern cores and deltas are already in the baked phase. The height function
+  is `orrunrender.recipe.height` (CPU reference; `field_gpu.recipe_h` reads the same), relief finer than a pixel's
   footprint fades (all kept below half its feature size, none from twice it). Per-brick bounds (deepest h, steepest
-  slope) let the renderer skip bricks the relief can't reach.
+  slope) let the renderer skip bricks the relief can't reach. C2 made the height Lipschitz everywhere, so the bounds
+  hold: within 0.1 mm of a singular point the ridge blends to its mean depth (a spiral's phase gradient grows as
+  1/distance); pores sit on one fixed jittered lattice (spacing 10/sqrt(600) mm) and density picks which points are
+  pits (each with its own threshold, softened by 0.05), and a pit fades out as its centre goes 0.3 to 0.5 spacings
+  off the tangent plane; furrows sit on fixed octave lattices (0.2 x 2^k mm), a cell size between two blending
+  them, and Langer's direction is lifted along the facing axis into the tangent plane. (A lattice scaled by a
+  tile's density or cell size slid every pit and furrow wherever that value changed.) The writer sets each texel
+  to the recipe at its own surface point: where the line through the texel centre along the facing axis crosses
+  the surface facing the tile's way (`character.recipe_maps.bake_recipe_tiles`), not by a least-squares fit.
+- **Crease curves** (C2): `"recipe": {"creases": {"points": [[x, y, z], ...], "depth_mm": [...], "width_mm": [...],
+  "start": [...]}}` holds rest-space polylines (store-local units; `start` is each curve's first point) for flexion
+  creases, knuckle wrinkles and the nail fold, each point with a depth D and half width W in mm. At distance r (mm)
+  from a segment, D and W interpolated along it, the height is -D (1 - (r/W)^2)^2 for r < W; where creases overlap
+  the deepest wins; each fades under the footprint as a feature of size 2W. The renderer lists each level-0 brick's
+  segments at load (`recipe.crease_lists`: a segment's box grown by W), and the per-brick bounds add the deepest D
+  and the slope 1.54 D / W.
+- **Colour follows relief** (C2): where a skin hit has relief, the skin tiles' melanin is scaled by 1 + 0.35 s and
+  blood by 1 - 0.25 s, s = clamp(-h / 0.1 mm, 0, 1) (`recipe.colour_coupling`): furrows, creases and pores are
+  darker, crests pinker.
+- **Writer** (`unified/bricks.py`): `TileChannel(..., scale, offset)` with `stored()` / `physical()`, codec `r32f`,
+  and `BrickStore.recipe` (`singular`, `creases`) written to and read from the meta. Any of them makes a version 2
+  store. Generator: `orrunfx.character.recipe_maps` (docs/characters/C2.md).
 
 ## U2: views from bricks (built)
 

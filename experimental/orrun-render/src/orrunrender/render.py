@@ -1837,6 +1837,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                     ska = mat_ska[mi]
                     skb = mat_skb[mi]
                     if h.kind == 3 and skb[2] > 0.0:  # FR6: per-surface skin from the store's skin tiles
+                        fs.fp = h.t * gbvh.fld.px_angle / gbvh.fld.mm_unit  # C2: by the ray's own distance, as the march
                         ska = shade_skin_a(gbvh.fld, fs, ska)
                         skb = shade_skin_b(gbvh.fld, fs, skb)
                 else:
@@ -2532,6 +2533,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                     ska = mat_ska[mi]
                     skb = mat_skb[mi]
                     if h.kind == 3 and skb[2] > 0.0:  # FR6: per-surface skin from the store's skin tiles
+                        fs.fp = h.t * gbvh.fld.px_angle / gbvh.fld.mm_unit  # C2: by the ray's own distance, as the march
                         ska = shade_skin_a(gbvh.fld, fs, ska)
                         skb = shade_skin_b(gbvh.fld, fs, skb)
                 else:
