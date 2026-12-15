@@ -170,7 +170,7 @@ class VkSurfaceWidget(QWidget):
     def request_frame(self) -> None:
         if not self._pending:
             self._pending = True
-            QTimer.singleShot(0, self._frame_tick)
+            QTimer.singleShot(0, self, self._frame_tick)
 
     def _frame_tick(self) -> None:
         self._pending = False
@@ -209,7 +209,7 @@ class VkSurfaceWidget(QWidget):
         if self._own_paint:  # the frame just read back: Qt paints the children over it in this same pass, and
             self._own_paint = False  # nothing in them changed (chrome.quiet until the pass is over)
             self.chrome.quiet = True
-            QTimer.singleShot(0, self._unquiet)
+            QTimer.singleShot(0, self, self._unquiet)
         else:  # Qt repainted the canvas's area (shown, uncovered): a fresh frame
             self.request_frame()
 
@@ -317,7 +317,7 @@ class VkSurfaceWidget(QWidget):
             img = self._surf.acquire_next_image()
             if img is None:  # minimised or mid-resize: try again shortly
                 dev.submit_command_buffer(enc.finish())
-                QTimer.singleShot(16, self.request_frame)
+                QTimer.singleShot(16, self, self.request_frame)
                 return
             enc.blit(img, tex)
             dev.submit_command_buffer(enc.finish())
