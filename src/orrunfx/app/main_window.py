@@ -5314,7 +5314,7 @@ class MainWindow(QMainWindow):
             self._log("error", f"field view: the GPU could not build the brick trace ({fp_err}); fields are shown "
                                "as meshes", {})
             if live is not None and display is None:  # cooked before the viewport knew: mesh it now
-                QTimer.singleShot(0, self._refresh_flags)
+                QTimer.singleShot(0, self, self._refresh_flags)
         self._bake_fine(live)
         self._refresh_handles()
         self._sync_field_shelf()
