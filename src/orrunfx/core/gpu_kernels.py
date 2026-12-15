@@ -87,6 +87,8 @@ def _aot(module) -> None:
     import warp as wp
 
     rec = _recording
+    if rec is None:  # stop() ran while a module was loading
+        return
     ident = module.get_module_identifier()
     with _lock:
         if ident in rec["seen"]:
@@ -191,7 +193,11 @@ def install(folder: str | os.PathLike | None = None) -> dict:
     want = {f".sm{a}.cubin" for a in archs if a in man["archs"]}
     if man.get("ptx_arch"):
         want.add(f".sm{man['ptx_arch']}.ptx")
-    dst = Path(wp.config.kernel_cache_dir)
+    cache = wp.config.kernel_cache_dir  # set by wp.init() above
+    if not cache:
+        report["skipped"] = "Warp has no kernel cache folder"
+        return report
+    dst = Path(cache)
     for name in man["modules"]:
         sd, dd = src / man["warp"] / name, dst / name
         if not sd.is_dir():
