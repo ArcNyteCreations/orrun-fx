@@ -148,6 +148,19 @@ def _edges():
     return [L.edge_cell, L.edge_planes]
 
 
+def _brick_gen():
+    from orrunfx.unified import bricks
+    from orrunfx.unified import gen as GN
+
+    g = GN.new_gen(bricks.BrickStore.from_field(_field(), 0.04))
+    g2, d = g.edit({"kind": "sphere", "centre": (0.1, 0.1, 0.1), "radius": 0.15}, "subtract", 0.02)
+    g3, d3 = g2.edit({"kind": "capsule", "a": (-0.2, 0, 0), "b": (0.2, 0, 0), "radius": 0.1}, "offset", 0, 0.01)
+    out = [*g3.level(0), *g3.edges(), np.array([g3.hash(), g.hash()]), np.array([g3.bytes_alone([g2]), g3.nbytes()])]
+    for x in (*d["levels"], *d3["levels"]):
+        out += [x["changed"], x["added"], x["removed"]]
+    return out
+
+
 def _tile_lsq():
     from orrunfx.unified import colour_quality as Q
 
@@ -198,6 +211,7 @@ CALLS = {
     "brick_apron": lambda t: _apron(),
     "brick_edges": lambda t: _edges(),
     "tile_lsq": lambda t: _tile_lsq(),
+    "BrickGen": lambda t: _brick_gen(),
 }
 
 

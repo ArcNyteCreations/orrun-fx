@@ -23,7 +23,8 @@ POLLED = {
     "geo_overlay.py": "the stream pick is a Future the paint checks with .done() on the UI thread",
     "playblast.py": "the effort thread is only joined: _step polls is_alive() from a QTimer on the UI thread",
 }
-# QThread + moveToThread workers: Qt queues their signals to the GUI-thread QObjects they are connected to.
+# QThread + moveToThread workers, and threads that only emit the window's own signals (main_window's update check):
+# Qt queues those signals to the GUI-thread QObjects they are connected to.
 QTHREAD_WORKERS = {"main_window.py", "components_dialog.py"}
 
 

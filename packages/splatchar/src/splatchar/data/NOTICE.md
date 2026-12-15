@@ -10,6 +10,7 @@ that this list and those fields agree.
 | `anny_skeleton.json` | CC0-1.0 | Anny 0.6.2 default rig (MPFB2 `rig.default.json`), with tongue, breast, facial-expression and zero-weight bones removed. |
 | `family_presets.json` | GPL-3.0-or-later | Face and body presets for family traits, written by splatchar contributors. |
 | `mhr_neutral.json` | Apache-2.0 | MHR, Copyright (c) Meta Platforms, Inc. and affiliates, Apache License 2.0, https://github.com/facebookresearch/MHR |
+| `skin_optics.npz` | BSD-3-Clause (tables); free to use (haemoglobin) | CIE 1931 2-degree colour matching functions and the CIE D65 illuminant, 360-830 nm, as tabulated in Mitsuba 3 (BSD-3-Clause; the CIE tables themselves are published standards); molar extinction of HbO2 and Hb compiled by S. Prahl from W. B. Gratzer and N. Kollias (https://omlc.org/spectra/hemoglobin/). The same tables as Orrun Render's `cie.npz` and `haemoglobin.npz`. |
 | `muscle_atlas.json` | GPL-3.0-or-later | Muscle attachments and actions compiled by splatchar contributors from standard anatomy; names follow Terminologia Anatomica 2 as listed by Z-Anatomy (CC BY-SA 4.0). No Z-Anatomy geometry. |
 | `zanatomy_mhr.json` | CC-BY-SA-4.0 | Derived from Z-Anatomy (https://github.com/Z-Anatomy/Models-of-human-anatomy), CC BY-SA 4.0, itself based on BodyParts3D, (c) The Database Center for Life Science, CC BY-SA 2.1 JP. Changes: retargeted to MHR's skeleton and reduced to round-cone chains. The non-commercial Z-Anatomy parts (internal ear, kidney) are not used. |
 

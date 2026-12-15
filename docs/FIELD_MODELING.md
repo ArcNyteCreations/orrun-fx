@@ -91,7 +91,7 @@ would need over 60 million samples near the surface is refused with a message.
 | Field Transform wraps its input in a one-child union carrying the transform. | The recipe already supports transforms on operations (the GPU path too), so nothing new in the maths. |
 | Only uniform scale. | Non-uniform scale breaks the distance property that meshing, offsets and shells rely on; use a shape's own sizes. |
 | The narrow-band test uses the field's Lipschitz bound (`Recipe.lipschitz`) and a two-cell margin. | Round, chamfer and groove seams can overestimate distance a little; the bound keeps every surface block. |
-| A field node's preview is a 64-cell mesh, cached on the field value. | Display flag, template flag and Spreadsheet work on field nodes today; F4 replaces the preview with a GPU ray-marched view. |
+| A field node's viewport form is its brick store, traced on the GPU in every view mode (no mesh); the Spreadsheet and node previews list one point per surface cell of its 96-cell quick store (P, N, shape, part, material, inside, scorch). | Display and template flags draw bricks; the mesher runs for export only (Field to Mesh). |
 
 ## For agents
 
@@ -381,17 +381,22 @@ tests/destruction/test_rebar_hang.py).
   one band (a grown part shows its mesh).
 
 **F4 (built so far, in Solid shading):**
-- **Live field view** (`app/gl_field.py`, View > Shading > Live Field View, on by default). The displayed field
-  node's recipe compiles to the flat stack program of `splatchar.model.gpu` (push a shape, combine the top two,
-  shell or offset the top, push or pop a frame). The program is packed into a float texture, six RGBA texels
-  per instruction, and one GLSL fragment shader runs it for every pixel of the field's bounding box. Each ray is
-  sphere-traced by distance / Lipschitz bound, the crossing is bisected, the normal comes from four more
-  samples, and the shader writes the true depth, so the field sits in the same depth buffer as meshes, grid
-  and handles. Editing never compiles a shader: a new recipe is just a new texture, so a handle drag or a Pull
-  redraws the exact surface each frame with no re-meshing. Not traced yet (these show the 64-cell mesh, as
-  before): damage, profile, polyline, lattice and scatter kinds, and Lit shading, which needs the mesh for
-  shadows. Test: the traced image covers the same pixels as the mesh (IoU > 0.95), and the packed program
-  gives the recipe's distances near the surface to 1e-5.
+- **Field view** (`app/gl_field.py`; was the live recipe trace, replaced Dec 14 so no field is ever meshed for
+  the view). The displayed field node, and every template-flagged one, is baked into a U1 brick store (a quick
+  bake of 96 cells across without edge planes at once and on every handle-drag frame, then the full bake of 256
+  cells with sharp-edge planes on its own thread) and the store is packed into three textures: every brick of
+  every level as a 9 x 9 x 9 slot of 8-bit distances (`BrickStore.apron`: the 9th corner from the neighbour or the
+  coarser level, so hardware trilinear reads a cell as the store does), a per-level index of slots, and the
+  level-0 sharp-edge records. One GLSL shader marches each pixel of the bricks' box (finest level with a brick at
+  the point; coarser levels give a safe clamped step), bisects the sign change, takes the normal from a
+  tetrahedron of samples and writes the true depth. The same march draws Solid, Heatmap, Color and Debug; Wire
+  (brick-grid lines about 16 across, sharp creases where edge planes meet, outlines, on up to 4 layers); X-ray
+  (every layer, see-through); and Lit (the film's key light, sky and shadow map, and the shadow map's depth pass).
+  Picking and the groom skin march the same bricks on the CPU (`ray_hit`). The mesher (`fields/mesh.py`) runs only
+  for export: Field to Mesh, Blender, USD. Rendered is Orrun Render's Warp view (FR5). Tests: the packed textures
+  read like the store; the traced pixels match the CPU march (IoU > 0.97); with the mesher patched to raise,
+  every view mode draws cage, surface pattern, damage and scatter recipes. Still to do: per-part material
+  colours in Solid (the old mesh coloured faces by Field Material) and the Inside rings on cut faces.
 - **Handles** for every field shape, in the shape's own turned frame: sizes, lengths, radii, the
   half-space offset, and the fillets (a box's corner radius, a cylinder's rim radius: drag the dot down
   the side).
