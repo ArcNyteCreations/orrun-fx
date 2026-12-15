@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sculpting fields by hand (M3, docs/SCULPT_MODE.md): the sculpt grid, every brush, symmetry and masks, Sculpt
-Layer strokes that re-apply upstream, and the character exit tests of the plan:
+"""Sculpting fields by hand (M3, docs/SCULPT_MODE.md): the mask grid, every brush on brick generations, symmetry and
+masks, Sculpt Layer strokes that re-apply upstream, and the character exit tests of the plan:
 
 * a Muscle layer sculpted on the biceps follows the muscle when the elbow bends and the biceps flexes;
 * an elbow corrective sculpted at 120 degrees blends in by the joint's angle, with no pop from 0 to 160 degrees;
@@ -17,8 +17,9 @@ import pytest
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.sculpt import layer as LY
 from orrunfx.sculpt.body import BodyLayer, BodyState, Frames, SculptedBody, key_weights, tissue_gate
-from orrunfx.sculpt.brushes import BRUSHES, Stroke, StrokeError, falloff, mirrors, replay
+from orrunfx.sculpt.brushes import BRUSHES, Stroke, StrokeError, falloff, mirrors
 from orrunfx.sculpt.canvas import SPAN, Canvas, Lazy
+from orrunfx.sculpt.gens import LayerGens, replay
 
 R = 0.1
 CELL = 0.004
@@ -38,10 +39,26 @@ def _stroke(brush, **kw):
     return Stroke.from_dict(d)
 
 
-def _sculpt(brush, mask=None, **kw):
-    g = Canvas(CELL)
-    replay(g, Lazy(CELL, _ball), _stroke(brush, **kw), mask)
-    return g
+def _new_layer() -> LayerGens:
+    return LayerGens.start(CELL, (0.0, 0.0, R))
+
+
+def _grid(lg: LayerGens, key=None):
+    return lg.grids()[key] if key in lg.works else LayerGens.start(CELL, (0, 0, R)).grids().get(key, _Zero())
+
+
+class _Zero:
+    def sample(self, p):
+        return np.zeros(len(np.asarray(p).reshape(-1, 3)))
+
+    def digest(self):
+        return "zero"
+
+
+def _sculpt(brush, lg=None, **kw):
+    lg = lg or _new_layer()
+    replay(lg, None, _stroke(brush, **kw), _ball)
+    return _grid(lg)
 
 
 TOP = np.array([[0.0, 0.0, R]])
@@ -95,24 +112,25 @@ def test_every_brush_replays_and_is_deterministic():
     for b in BRUSHES:
         a, c = _sculpt(b), _sculpt(b)
         assert a.digest() == c.digest(), b
+        if b != "mask":
+            assert a.work.hash() == c.work.hash(), b
 
 
 def test_smooth_flattens_a_bump_and_flatten_pulls_to_the_plane():
-    g = Canvas(CELL)
-    base = Lazy(CELL, _ball)
-    replay(g, base, _stroke("draw", strength=1.0))
-    bump = g.sample(TOP)[0]
-    replay(g, base, _stroke("smooth", strength=1.0, radius=0.04))
-    assert g.sample(TOP)[0] > bump + 1e-4, "smooth takes the bump down"
+    lg = _new_layer()
+    replay(lg, None, _stroke("draw", strength=1.0), _ball)
+    bump = _grid(lg).sample(TOP)[0]
+    replay(lg, None, _stroke("smooth", strength=1.0, radius=0.04), _ball)
+    assert _grid(lg).sample(TOP)[0] > bump + 1e-4, "smooth takes the bump down"
     f = _sculpt("flatten", strength=1.0)
     assert f.sample(np.array([[0.0, 0.0, R + 0.0]]))[0] > 0.0, "flatten shaves the dome towards the plane"
 
 
 def test_grab_moves_the_surface_with_the_cursor():
     st = {"brush": "grab", "radius": 0.03, "strength": 1.0, "dabs": [[0, 0, R, 1], [0, 0, R + 0.01, 1]]}
-    g = Canvas(CELL)
-    replay(g, Lazy(CELL, _ball), Stroke.from_dict(st))
-    d = _ball(np.array([[0, 0, R + 0.008]]))[0] + g.sample(np.array([[0, 0, R + 0.008]]))[0]
+    lg = _new_layer()
+    replay(lg, None, Stroke.from_dict(st), _ball)
+    d = _ball(np.array([[0, 0, R + 0.008]]))[0] + _grid(lg).sample(np.array([[0, 0, R + 0.008]]))[0]
     assert d < 0, "the top was pulled out about 1 cm"
 
 
@@ -126,11 +144,11 @@ def test_symmetry_mirrors_and_radial_copies():
 
 
 def test_mask_protects_what_it_covers():
-    mask = Canvas(CELL)
-    replay(Canvas(CELL), Lazy(CELL, _ball), _stroke("mask", strength=1.0, radius=0.05), mask)
-    g = Canvas(CELL)
-    replay(g, Lazy(CELL, _ball), _stroke("draw"), mask)
-    assert abs(g.sample(TOP)[0]) < 1e-5, "a masked area does not move"
+    lg = _new_layer()
+    replay(lg, None, _stroke("mask", strength=1.0, radius=0.05), _ball)
+    assert lg.mask.blocks and None not in lg.works, "the mask brush paints the mask, not the shape"
+    replay(lg, None, _stroke("draw"), _ball)
+    assert abs(_grid(lg).sample(TOP)[0]) < 1e-5, "a masked area does not move"
 
 
 def test_falloffs_and_bad_strokes():
@@ -150,11 +168,16 @@ def test_falloffs_and_bad_strokes():
 def test_replay_cache_equals_a_full_replay():
     s1 = _stroke("draw").to_dict()
     s2 = _stroke("pinch").to_dict()
-    a, _ = LY.cook(LY.parse([s1]), "ball-cache", _ball, CELL)
-    b, _ = LY.cook(LY.parse([s1, s2]), "ball-cache", _ball, CELL)  # starts from the remembered first stroke
-    c, _ = LY.cook(LY.parse([s1, s2]), "ball-fresh", _ball, CELL)
-    assert b[None].digest() == c[None].digest()
-    assert a[None].digest() != b[None].digest()
+    a = LY.cook(LY.parse([s1]), "ball-cache", _ball, CELL)
+    b = LY.cook(LY.parse([s1, s2]), "ball-cache", _ball, CELL)  # starts from the remembered first stroke
+    c = LY.cook(LY.parse([s1, s2]), "ball-fresh", _ball, CELL)
+    assert b.works[None].hash() == c.works[None].hash()
+    assert a.works[None].hash() != b.works[None].hash()
+    # the second state shares every page the pinch did not change with the first
+    from orrunfx_core import sculpt_changed
+
+    changed = len(sculpt_changed(b.works[None], a.works[None]))
+    assert 0 < changed < b.works[None].count(0)
 
 
 # -- the Sculpt Layer node and commands ----------------------------------------------------------------------------
@@ -226,9 +249,9 @@ def _layer(st, tissue, strokes, driver=""):
     body = SculptedBody(st)
     frames = Frames.capture(st, tissue)
     gate = tissue_gate(st, tissue, posed=True)
-    grids, _ = LY.cook(LY.parse(strokes), f"arm|{tissue}|{json.dumps(strokes)[:64]}", body.sdf,
-                       0.003 if tissue != "detail" else 0.001, gate)  # fmt: skip
-    return BodyLayer(tissue, tissue, grids, frames, 1.0, driver)
+    state = LY.cook(LY.parse(strokes), f"arm|{tissue}|{json.dumps(strokes)[:64]}", body.sdf,
+                    0.003 if tissue != "detail" else 0.001, gate)  # fmt: skip
+    return BodyLayer(tissue, tissue, state.grids(), frames, 1.0, driver)
 
 
 def _bulge(plain: SculptedBody, sculpted: SculptedBody, n=56):

@@ -163,25 +163,16 @@ def _sculpt_layer(ctx, inputs, p):
             return {"field": f}
         lo, hi = f.bounds()
         cell = float(p["cell"]) or LY.auto_cell(lo, hi, p["tissue"])
-        grids, _ = LY.cook(spec, f.key(), f.distance, cell)
-        grid = grids.get(None)
-        for k, g in grids.items():  # keyed strokes on a plain field have no joint: they count fully
-            if k is not None:
-                grid = g if grid is None else _summed(grid, g)
-        if grid is None or not grid.blocks:
+        state = LY.cook(spec, f.key(), f.distance, cell)
+        made = LY.band_node(f.root, state, opacity)
+        if made is None:
             return {"field": f}
-        nd, _store = LY.band_node(f.root, grid, opacity)  # _store: alive until the field holds it
+        nd, _store = made  # _store: alive until the field holds it
         try:
             return {"field": FieldModel.build(who, nd, [f])}
         except FieldError as e:
             raise GraphError(f"node {who!r}: {e}") from None
     return {"field": _body_field(who, body.with_layer(_body_layer(who, body, spec, p, opacity)))}
-
-
-def _summed(a, b):
-    out = a.copy()
-    out.add(b)
-    return out
 
 
 def _body_layer(who, body, spec, p, opacity):
@@ -207,6 +198,7 @@ def _body_layer(who, body, spec, p, opacity):
     gate = tissue_gate(rest.state, tissue, posed=True)
     gate_fn = None if gate is None else (lambda q: gate(to_now(q)))
     fkey = hashlib.sha1(json.dumps(frames.to_dict(), sort_keys=True).encode()).hexdigest()
-    grids, _ = LY.cook(spec, f"{rest.key()}|{tissue}|{fkey}", lambda q: rest.sdf(to_now(q)), cell, gate_fn)
-    reach = max((float(np.abs(b).max()) for g in grids.values() for b in g.blocks.values()), default=0.0)
+    state = LY.cook(spec, f"{rest.key()}|{tissue}|{fkey}", lambda q: rest.sdf(to_now(q)), cell, gate_fn)
+    grids = {k: g for k, g in state.grids().items() if not g.empty()}
+    reach = max((g.extent() for g in grids.values()), default=0.0)
     return BodyLayer(who, tissue, grids, frames, opacity, str(p["driver"]), LY.support(spec, cell, reach))
