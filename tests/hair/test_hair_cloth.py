@@ -129,6 +129,9 @@ def _hood(contact: bool, mode: str = "one_way", represents: float = 1.0) -> Engi
                                                    position=(0, 0, 1.16))], [], resolution=0.015))
     if contact:
         e.set_coupling("cloth", "hair", mode)
+    # the hair's contact with VBD cloth is what these gates hold to; on a machine with ZOZO, "auto" would pick it
+    # for one way, and two ZOZO sessions can't run at once (the nightly's repeat runs clashed on its lock)
+    e.scene.settings.cloth_backend = "vbd"
     e._invalidate()
     return e
 
