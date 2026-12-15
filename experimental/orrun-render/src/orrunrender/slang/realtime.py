@@ -31,6 +31,7 @@ FIELD_GAP = 2.0
 ALPHA_MIN = 0.03
 YOUNG_CNT = 8
 CACHE_RAYS = 4
+STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 INF = np.float32(3.0e38)
 
 
@@ -58,7 +59,7 @@ def rt_off(dev, prog):
     bufs = {k: z4 for k in ("e", "ei", "f_cen", "f_s_p", "f_s_n", "f_o2w", "gb_pos", "gb_nrm", "gb_alb")}
     bufs.update({k: zi for k in ("f_ibase", "f_soff", "f_slot", "f_brick", "f_s_off", "gb_ins")})
     bufs.update(sus=_zeros(dev, 1, 8), f_split=_buf(dev, np.zeros(2, np.float32)), u_site=_zeros(dev, 1, 8))
-    _fill_rt(spy.ShaderCursor(obj), bufs, {"on": 0, "res": 0, "smooth": 1, "gb_on": 0, "n_sites": 0})
+    _fill_rt(spy.ShaderCursor(obj), bufs, {"on": 0, "res": 0, "smooth": 1, "gb_on": 0, "n_sites": 0, "lod_spread": 0.0})
     return obj, bufs  # keep the buffers with the block
 
 
@@ -232,18 +233,15 @@ class RealtimeFrame:
         for i, m in enumerate(r.inst_mats):
             self._o2w[3 * i:3 * i + 3] = m
         bufs["f_o2w"] = _buf(dev, self._o2w)
-        bufs.update(gb_pos=_zeros(dev, npix, 16), gb_nrm=_zeros(dev, npix, 16), gb_alb=_zeros(dev, npix, 16),
-                    gb_ins=_zeros(dev, npix, 4))
         self.rt_bufs = bufs
         self.rt = dev.create_shader_object(spy.ReflectionCursor(r.prog)["RT"])
-        _fill_rt(spy.ShaderCursor(self.rt), bufs, {"on": 1, "res": lay.res, "smooth": int(smooth), "gb_on": 1,
-                                                    "n_sites": len(lay.sites)})
+        self._rt_flags = {"on": 1, "res": lay.res, "smooth": int(smooth), "gb_on": 1, "n_sites": len(lay.sites)}
         self.setup_s = time.perf_counter() - t0
         # kernels
         t0 = time.perf_counter()
         self.k_update = dev.create_compute_kernel(dev.load_program("rt_update.slang", ["cache_update"]))
         self.k_post = {e: dev.create_compute_kernel(dev.load_program("post.slang", [e]))
-                       for e in ("temporal", "atrous", "clamp_hot", "remod", "display")}
+                       for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")}
         self.compile_s = time.perf_counter() - t0
         # denoiser state (denoise.Denoiser defaults)
         if passes is None:
@@ -251,27 +249,53 @@ class RealtimeFrame:
         self.dn = {"max_history": float(max_history), "passes": int(passes), "sigma_n": float(sigma_n),
                    "sigma_p": float(sigma_p), "sigma_l": float(sigma_l), "plane_tol": float(plane_tol),
                    "hot": float(hot), "hot_passes": int(hot_passes)}
+        self._ident = np.tile(np.eye(4, dtype=np.float32)[:3], (max(len(r.inst_mats), 1), 1))
+        self._to_prev = _buf(dev, self._ident)
+        self._post_prog = dev.load_program("post.slang", ["temporal"])  # the block's layout lives in it: keep it
+        self.view, self.exposure = view, float(exposure)
+        self.frames = 0
+        self._moved = False
+        self.resize(w, h)
+
+    def resize(self, width: int, height: int) -> None:
+        """New frame size (a widget resize): the per-pixel buffers are made again, the cache and scene stay."""
+        r, dev = self.r, self.dev
+        w, h = max(int(width), 1), max(int(height), 1)
+        npix = w * h
+        r.width, r.height = w, h
+        r.scene.camera.width, r.scene.camera.height = w, h
+        r.accum = _zeros(dev, npix, 16)
+        r.u_sum = _zeros(dev, npix, 16)  # FR5 still view: full paths, kept apart from the cached samples
+        spy.ShaderCursor(r.res)["g_accum"] = r.accum
+        if not hasattr(r, "res_u"):  # the scene block once more, accumulating into u_sum
+            r.res_u = dev.create_shader_object(spy.ReflectionCursor(r.prog)["R"])
+            r._fill(spy.ShaderCursor(r.res_u))  # noqa: SLF001
+        spy.ShaderCursor(r.res_u)["g_accum"] = r.u_sum
+        r.samples = 0
+        for k in ("gb_pos", "gb_nrm", "gb_alb"):
+            self.rt_bufs[k] = _zeros(dev, npix, 16)
+        self.rt_bufs["gb_ins"] = _zeros(dev, npix, 4)
+        cam = r.scene.camera
+        spread = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / w if r.flags["g_lod"] else 0.0
+        _fill_rt(spy.ShaderCursor(self.rt), self.rt_bufs, dict(self._rt_flags, lod_spread=float(spread)))
         pb = {k: _zeros(dev, npix, 16) for k in ("h_irr", "h_alb", "h_pos", "h_nrm", "o_irr", "o_alb", "dem", "tmp", "out")}
         pb["o_mv"] = _zeros(dev, npix, 8)
-        self._ident = np.tile(np.eye(4, dtype=np.float32)[:3], (max(len(r.inst_mats), 1), 1))
-        pb["to_prev"] = _buf(dev, self._ident)
+        pb["to_prev"] = self._to_prev
         self.post_bufs = pb
-        self._post_prog = dev.load_program("post.slang", ["temporal"])  # the block's layout lives in it: keep it
         self.post = dev.create_shader_object(spy.ReflectionCursor(self._post_prog)["PR"])
         cur = spy.ShaderCursor(self.post)
         cur["width"], cur["height"] = w, h
         cur["accum"] = r.accum
+        cur["u_sum"] = r.u_sum
         for k in ("gb_pos", "gb_nrm", "gb_alb", "gb_ins"):
-            cur[k] = bufs[k]
+            cur[k] = self.rt_bufs[k]
         for k, v in pb.items():
             cur[k] = v
         self.img = dev.create_texture(format=spy.Format.rgba8_unorm, width=w, height=h,
                                       usage=spy.TextureUsage.unordered_access | spy.TextureUsage.shader_resource
                                       | spy.TextureUsage.copy_source)
-        self.view, self.exposure = view, float(exposure)
         self.prev_cam = None
-        self.frames = 0
-        self._moved = False
+        self.u_samples = 0
 
     # -- scene changes ---------------------------------------------------------------------------------------------
     def move_instance(self, i: int, matrix) -> None:
@@ -290,10 +314,11 @@ class RealtimeFrame:
         r.bufs["g_inst"].copy_from_numpy(np.ascontiguousarray(r.np_inst).view(np.uint8))
         self._o2w[3 * i:3 * i + 3] = m[:3, :]
         self.rt_bufs["f_o2w"].copy_from_numpy(self._o2w)
-        r.il.write(i, {"transform": spy.float3x4(m[:3, :].astype(np.float32)), "instance_id": i, "instance_mask": 0xFF,
-                       "instance_contribution_to_hit_group_index": 0,
-                       "flags": spy.AccelerationStructureInstanceFlags.none,
-                       "acceleration_structure": r.inst_blas[i].handle})
+        from .renderer import tlas_instance
+
+        for j, (k, lvl, blas, mask) in enumerate(r.il_entries):  # every level of the instance
+            if k == i:
+                r.il.write(j, tlas_instance(m[:3, :], k, lvl, blas, mask))
         self._tlas_dirty = True
 
     def _rebuild_tlas(self, enc) -> None:
@@ -316,7 +341,10 @@ class RealtimeFrame:
         cur["RT"] = self.rt
         cur["g_frame"] = frame
 
-    def encode(self, enc, seed: int | None = None) -> None:
+    def encode(self, enc, seed: int | None = None, update: bool = True, clear: bool = True,
+               rays: int | None = None) -> None:
+        """Record one cached frame: cache update (``update``), 1-spp cached path trace added to the frame's samples
+        (``clear``: start them over, as every moving frame does), denoiser, display."""
         r = self.r
         w, h = r.width, r.height
         seed = self.frames if seed is None else int(seed)
@@ -324,14 +352,14 @@ class RealtimeFrame:
             self._rebuild_tlas(enc)
             self._tlas_dirty = False
         if self._moved:
-            self.post_bufs["to_prev"].copy_from_numpy(self._ident)
+            self._to_prev.copy_from_numpy(self._ident)
         frame = r._frame(self.frames, 1, seed)  # noqa: SLF001
         n_sites = len(self.layout.sites)
-        if n_sites:
+        if n_sites and update:
             with enc.begin_compute_pass() as pe:
                 cur = spy.ShaderCursor(pe.bind_pipeline(self.k_update.pipeline))
                 self._bind_scene(cur, frame)
-                cur["g_upd"]["rays"] = self.cache_rays
+                cur["g_upd"]["rays"] = int(rays or self.cache_rays)
                 cur["g_upd"]["seed"] = int(seed) + 15485863
                 cur["g_upd"]["alpha_min"] = ALPHA_MIN
                 cur["g_upd"]["young_cnt"] = YOUNG_CNT
@@ -339,11 +367,15 @@ class RealtimeFrame:
                 cur["g_upd"]["cam_pos"] = frame["cam_pos"]
                 cur["g_upd"]["dispatch_w"] = DISPATCH_W
                 pe.dispatch([DISPATCH_W, (n_sites + DISPATCH_W - 1) // DISPATCH_W, 1])
-        enc.clear_buffer(r.accum)
+        if clear:
+            enc.clear_buffer(r.accum)
+            r.samples = 0
+        frame = r._frame(r.samples, 1, seed)  # noqa: SLF001
         with enc.begin_compute_pass() as pe:
             cur = spy.ShaderCursor(pe.bind_pipeline(r.kernel.pipeline))
             self._bind_scene(cur, frame)
             pe.dispatch([DISPATCH_W, (w * h + DISPATCH_W - 1) // DISPATCH_W, 1])
+        r.samples += 1
         self._encode_post(enc)
         self.prev_cam = _cam(r.scene.camera)
         if self._moved:  # the motion is used once: next frame starts from identity unless moved again
@@ -351,18 +383,18 @@ class RealtimeFrame:
             self._moved = False
             self._clear_motion = True
         elif getattr(self, "_clear_motion", False):
-            self.post_bufs["to_prev"].copy_from_numpy(self._ident)
+            self._to_prev.copy_from_numpy(self._ident)
             self._clear_motion = False
         self.frames += 1
-        r.samples = 1
 
     def _pass(self, enc, entry: str, **args) -> None:
         r = self.r
         base = {"cur": _cam(r.scene.camera), "prev": self.prev_cam or _cam(r.scene.camera),
-                "has_prev": int(self.prev_cam is not None), "inv_spp": 1.0, "max_history": self.dn["max_history"],
+                "has_prev": int(self.prev_cam is not None), "inv_spp": 1.0 / max(r.samples, 1), "max_history": self.dn["max_history"],
                 "plane_tol": self.dn["plane_tol"], "step": 1, "sigma_n": self.dn["sigma_n"],
                 "sigma_p": self.dn["sigma_p"], "sigma_l": self.dn["sigma_l"], "hot": self.dn["hot"],
-                "gain": float(2.0 ** self.exposure), "agx": int(self.view == "agx"), "src": 0, "dst": 1, "wide": 1}
+                "gain": float(2.0 ** self.exposure), "agx": int(self.view == "agx"), "src": 0, "dst": 1, "wide": 1,
+                "wa": 0.0, "wb": 0.0}
         base.update(args)
         with enc.begin_compute_pass() as pe:
             cur = spy.ShaderCursor(pe.bind_pipeline(self.k_post[entry].pipeline))
@@ -392,6 +424,28 @@ class RealtimeFrame:
             src = dst
         self._pass(enc, "remod", src=src)
         self._pass(enc, "display", src=OUT)
+
+    def encode_unbiased(self, enc, seed: int) -> None:
+        """FR5 still view: one full path a pixel (level 0, no cache) into u_sum, then the still blend + display:
+        the cached image counts as STILL_CACHE_WEIGHT full paths, so its bias fades as K / (K + n)."""
+        r = self.r
+        w, h = r.width, r.height
+        if self.u_samples == 0:
+            enc.clear_buffer(r.u_sum)
+        frame = r._frame(self.u_samples, 1, seed)  # noqa: SLF001
+        with enc.begin_compute_pass() as pe:
+            cur = spy.ShaderCursor(pe.bind_pipeline(r.kernel.pipeline))
+            cur["R"] = r.res_u
+            cur["RT"] = r.rt_obj
+            cur["g_frame"] = frame
+            pe.dispatch([DISPATCH_W, (w * h + DISPATCH_W - 1) // DISPATCH_W, 1])
+        self.u_samples += 1
+        k = float(STILL_CACHE_WEIGHT) if r.samples else 0.0
+        n = self.u_samples
+        wa, wb = k / ((k + n) * max(r.samples, 1)), 1.0 / (k + n)
+        self._pass(enc, "blend", wa=wa, wb=wb)
+        self._pass(enc, "display", src=2)
+        self.frames += 1
 
     def frame(self, seed: int | None = None) -> float:
         """Record and run one frame; returns its wall time in ms (CPU record + GPU, with a wait)."""

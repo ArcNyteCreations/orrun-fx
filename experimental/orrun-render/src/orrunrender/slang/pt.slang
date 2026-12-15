@@ -224,6 +224,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
         float3 d = normalize(fr.cam_fwd.xyz + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
         float3 o = fr.cam_pos.xyz;
+        // FR5: the viewport's camera rays trace the brick level that matches their footprint (dithered)
+        s_lod = NO_LOD;
+        if (RT.on == 1 && R.g_lod == 1 && RT.lod_spread > 0.0) s_lod = float4(0.0, RT.lod_spread, randf(rng), -1.0);
         float3 beta = float3(1.0);
         float3 radiance = float3(0.0);
         float pdf_bsdf = 0.0;
@@ -242,6 +245,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 break;
             }
             float3 x = o + h.t * d;
+            // FR5: rays after the first hit keep its footprint, and its level for that instance
+            if (s_lod.x > 0.0 || s_lod.y > 0.0) s_lod = float4(s_lod.x + s_lod.y * h.t, 0.0, s_lod.z, float(h.inst * 64 + h.lvl));
             int m = R.g_inst[h.inst].mat;
             FieldShade fs = field_shade(h.inst, h.b, h.p, h.nl, h.normal);
             float3 albedo = shade_colour(fs, R.g_mat_albedo[m].xyz);
@@ -256,7 +261,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             int pid = R.g_mat_pidx[m];
             // FR4 real-time frame (RT.on): the G-buffer at the first hit; past it, a diffuse-enough surface gives
             // its cached light and the path ends (glossy, metal and glass trace on, so reflections stay exact)
-            if (bounce == 0 && s == 0) gbuffer_write(pix, x, n, albedo, h.inst);
+            if (bounce == 0 && s == 0) gbuffer_write(pix, x, n, albedo, h.inst, h.lvl);
             if (bounce >= 1 && RT.on == 1)
             {
                 float3 dif = albedo;

@@ -40,6 +40,7 @@ struct PostRes
     RWStructuredBuffer<float4> tmp;
     RWStructuredBuffer<float4> out;
     StructuredBuffer<float4> to_prev;   // per field instance, 3 rows: this frame's world -> last frame's world
+    StructuredBuffer<float4> u_sum;     // FR5 still view: the full paths' sum
 };
 ParameterBlock<PostRes> PR;
 
@@ -61,6 +62,8 @@ struct PassArgs
     int src;   // which buffer a pass reads: 0 dem, 1 tmp, 2 out
     int dst;
     int wide;  // clamp_hot: the wide blur's buffer
+    float wa;  // blend: weights of the cached sum and of the full paths' sum
+    float wb;
 };
 ConstantBuffer<PassArgs> g_pass;
 
@@ -311,6 +314,16 @@ void remod(uint3 tid: SV_DispatchThreadID)
     PR.h_alb[pix] = PR.o_alb[pix];
     PR.h_pos[pix] = PR.gb_pos[pix];
     PR.h_nrm[pix] = PR.gb_nrm[pix];
+}
+
+// FR5 still view: out = cached sum x wa + full paths' sum x wb (Renderer.frame_device's still blend)
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void blend(uint3 tid: SV_DispatchThreadID)
+{
+    if (int(tid.x) >= PR.width || int(tid.y) >= PR.height) return;
+    int pix = int(tid.y) * PR.width + int(tid.x);
+    PR.out[pix] = float4(PR.accum[pix].xyz * g_pass.wa + PR.u_sum[pix].xyz * g_pass.wb, 0.0);
 }
 
 // --- display: AgX (Troy Sobotka's design, Wrensch's analytic fit), as display.py ---------------------------------

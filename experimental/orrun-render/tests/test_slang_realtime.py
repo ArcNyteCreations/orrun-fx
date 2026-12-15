@@ -122,3 +122,78 @@ def test_moving_instance_motion_vectors():
     # the next frame, with no new motion, has none
     rf.frame()
     assert np.abs(rf.motion()[rf.rt_bufs["gb_ins"].to_numpy().view(np.int32).reshape(h, w) == 0]).max() < 1e-3
+
+
+# --- FR5: levels of detail and the frame loop ---------------------------------------------------------------------
+def _far_sphere(res=64, dist=30.0, fov=4.0):
+    import math
+
+    from orrunrender.field import from_sdf
+    from orrunrender.scene import Camera, Scene
+
+    R, CELL = 0.8, 0.01  # 80 cells across the radius: 5 levels
+    c = np.zeros(3)
+    bs = from_sdf(lambda p: np.linalg.norm(p - c, axis=1) - R, c - R, c + R, CELL)
+    s = Scene(camera=Camera(position=(0.0, -dist, 0.0), target=(0, 0, 0), fov_deg=fov, width=res, height=res),
+              environment=(0.15, 0.17, 0.2), max_bounces=3)
+    s.add_lamp("sun", power=3.0, angle=math.radians(2.0))
+    s.add_field("s", bs, s.add_material((0.7, 0.55, 0.4)))
+    expect = math.log2(2 * math.tan(math.radians(fov / 2)) / res * (dist - R - 5 * CELL) / CELL)
+    return s, expect
+
+
+def test_camera_rays_pick_the_level_of_their_footprint():
+    from orrunrender.slang import SlangRenderer
+    from orrunrender.slang.realtime import RealtimeFrame
+
+    sc, expect = _far_sphere()
+    out = {}
+    for lod in (False, True):
+        rf = RealtimeFrame(SlangRenderer(sc, "vulkan", field_lod=lod))
+        for _ in range(12):
+            rf.frame()
+        ins = rf.rt_bufs["gb_ins"].to_numpy().view(np.int32).reshape(64, 64)
+        lv = rf.rt_bufs["gb_pos"].to_numpy().view(np.float32).reshape(64, 64, 4)[..., 3][ins >= 0]
+        out[lod] = (ins >= 0).sum(), lv, rf.linear()
+    n0, lv0, im0 = out[False]
+    n1, lv1, im1 = out[True]
+    assert (lv0 == 0).all()
+    # a pixel is 3.2 level-0 cells where the rays reach the store: levels 1 and 2, dithered to a mean of log2(3.2)
+    assert set(np.unique(lv1)) == {1, 2} and abs(lv1.mean() - expect) < 0.05
+    assert abs(int(n1) - int(n0)) <= 0.01 * n0  # silhouette pixels only
+    assert abs(im1.mean() - im0.mean()) / im0.mean() < 0.01  # coarse hits shade from level 0
+
+
+def test_still_view_converges_to_the_full_paths():
+    from orrunrender.slang import SlangRenderer
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc = _scene(40)
+    ref = SlangRenderer(sc, "vulkan").render(256, seed=11)
+    vp = SlangViewport(sc, api="vulkan", warm=8)
+    info = vp.frame()
+    assert info.moving
+    e_moving = np.abs(vp.linear() - ref).mean() / ref.mean()
+    for _ in range(64):
+        info = vp.frame()
+    assert not info.moving and info.still_n == 64
+    e_still = np.abs(vp.linear() - ref).mean() / ref.mean()
+    assert e_still < 0.5 * e_moving and e_still < 0.03, (e_still, e_moving)
+    # a camera move is a moving frame again (and a new size resizes the frame)
+    cam = vp.scene.camera
+    cam2 = type(cam)(position=tuple(np.asarray(cam.position) * 1.01), target=cam.target, fov_deg=cam.fov_deg,
+                     width=32, height=24)
+    vp.set_camera(cam2)
+    info = vp.frame()
+    assert info.moving and vp.image8().shape == (24, 32, 3)
+
+
+def test_budget_steps_cache_rays_down():
+    from orrunrender.slang.viewport import RAYS_STEPS, SlangViewport
+
+    vp = SlangViewport(_scene(24), api="vulkan", warm=0, target_fps=1.0e6)  # every frame is over budget
+    rays = []
+    for k in range(3):
+        vp.move_field(0, np.asarray(vp.r.inst_mats[0]) + np.array([[0, 0, 0, 0.001 * (k + 1)]] * 3))
+        rays.append(vp.frame().cache_rays)
+    assert rays[-1] == RAYS_STEPS[-1]

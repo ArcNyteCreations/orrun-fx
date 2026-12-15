@@ -24,6 +24,7 @@ struct RtRes
     int res;           // entries a side of a brick facing (8, 4, 2, 1); 0 = no entries
     int smooth;        // 1: the camera reads the settled entries around its hit bilinearly (field_smooth)
     int gb_on;         // 1: write the G-buffer
+    float lod_spread;  // FR5: camera rays' footprint growth per unit distance (2 tan(fov/2) / width); 0 = level 0 only
     RWStructuredBuffer<float4> e;    // xyz: irradiance (direct + indirect), w: update count
     RWStructuredBuffer<float4> ei;   // xyz: its indirect part, w: moving average of the update weight
     RWStructuredBuffer<float2> sus;  // N3c: unshadowed / shadowed direct light (luminance), moving averages
@@ -211,10 +212,10 @@ FieldRead bounce_read(int inst, int b, float3 p, float3 nl, float3 ng, float3 d)
     return o;
 }
 
-void gbuffer_write(int pix, float3 x, float3 n, float3 alb, int inst)
+void gbuffer_write(int pix, float3 x, float3 n, float3 alb, int inst, int lvl = 0)
 {
     if (RT.gb_on == 0) return;
-    RT.gb_pos[pix] = float4(x, 0.0);
+    RT.gb_pos[pix] = float4(x, float(lvl));  // w: the brick level the camera ray hit (FR5)
     RT.gb_nrm[pix] = float4(n, 0.0);
     RT.gb_alb[pix] = float4(alb, 0.0);
     RT.gb_ins[pix] = inst;

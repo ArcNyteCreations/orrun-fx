@@ -79,6 +79,11 @@ struct SceneRes
     StructuredBuffer<float4> g_p_sheen;
     RWStructuredBuffer<float4> g_accum;
     uint g_dispatch_w;
+    // FR5 levels of detail (viewport camera rays): coarser levels' rows come after every level-0 row
+    int g_lod;                          // 1: coarse levels uploaded (TLAS has one instance per level, mask 1 << level)
+    float g_lod_px;                     // a level is used while its cell is at most this many ray footprints
+    StructuredBuffer<int> g_lv_base;    // per store x 9 levels: first global row of the level (-1 = not uploaded)
+    StructuredBuffer<float4> g_inst_box; // per instance 2: its store's local box lo (w: world scale), hi (w: levels)
 };
 
 ParameterBlock<SceneRes> R;
