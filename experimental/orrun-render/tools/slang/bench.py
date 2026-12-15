@@ -130,18 +130,30 @@ def _warp_source_hash() -> str:
 
 
 def warp_render(scene, spp, seed, case=None, **kw):
-    """Warp's picture. With ``case`` and SLANG_BENCH_REF_CACHE set (the 4090 PC keeps that folder between runs),
-    the picture is reused while the Warp sources are unchanged: Warp is the frozen oracle, and its compiles plus
-    reference renders took 2.7 h of one run after FR6/FR9 grew its kernels."""
+    """Warp's picture. With ``case`` and SLANG_BENCH_REF_CACHE set (the 4090 PC keeps that folder between runs,
+    pods restore it from the Actions cache), the picture is reused while the Warp sources are unchanged: Warp is the
+    frozen oracle, and its compiles plus reference renders took 2.7 h of one run after FR6/FR9 grew its kernels.
+
+    SLANG_BENCH_REF_OPT=N (pods) draws the picture with Warp compiled at -ON in a child process: -O1 compiles in
+    minutes where the default -O3 took 76 min on a cold 4090, and gives the same picture up to float rounding. The
+    child keeps that build away from the speed section, whose Warp timings stay at -O3."""
     cache = os.environ.get("SLANG_BENCH_REF_CACHE")
+    opt = os.environ.get("SLANG_BENCH_REF_OPT", "")
     f = None
     if case and cache:
         import hashlib
         import pickle
 
         key = hashlib.sha256(pickle.dumps((scene, spp, seed, sorted(kw.items())))).hexdigest()[:16]
-        f = Path(cache) / _warp_source_hash() / f"{case}_{key}.npy"
+        f = Path(cache) / _warp_source_hash() / f"{case}_{key}{f'_O{int(opt)}' if opt else ''}.npy"
         if f.exists():
+            return np.load(f)
+        if opt:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory() as td:
+                job = Path(td) / "job.pkl"
+                job.write_bytes(pickle.dumps((scene, spp, seed, kw)))
+                subprocess.run([sys.executable, __file__, "_warp_ref", str(job), str(f), str(int(opt))], check=True)
             return np.load(f)
     from orrunrender.render import Renderer
 
@@ -150,6 +162,21 @@ def warp_render(scene, spp, seed, case=None, **kw):
         f.parent.mkdir(parents=True, exist_ok=True)
         np.save(f, np.asarray(img))
     return img
+
+
+def warp_ref_child(job: str, out: str, opt: str) -> None:
+    """``bench.py _warp_ref JOB OUT N``: one Warp reference picture with Warp compiled at -ON (see warp_render)."""
+    import pickle
+
+    import warp as wp
+
+    wp.config.optimization_level = int(opt)
+    from orrunrender.render import Renderer
+
+    scene, spp, seed, kw = pickle.loads(Path(job).read_bytes())
+    tmp = Path(out).with_suffix(".part.npy")
+    np.save(tmp, np.asarray(Renderer(scene, device="cuda:0", **kw).render(spp, seed=seed)))
+    tmp.replace(out)  # whole pictures only: a run cut by its timeout leaves no half-written cache file
 
 
 def slang_render(scene, api, spp, seed, **kw):
@@ -491,6 +518,9 @@ def main(argv=None) -> None:
     if argv and argv[0] == "_compile":
         kind, api, cache, salt = argv[1:5]
         compile_child(kind, api, cache, None if int(salt) < 0 else int(salt))
+        return
+    if argv and argv[0] == "_warp_ref":
+        warp_ref_child(*argv[1:4])
         return
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
