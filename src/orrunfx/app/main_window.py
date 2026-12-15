@@ -5277,6 +5277,7 @@ class MainWindow(QMainWindow):
         engine = self.engine
         g = engine.scene.graph  # one snapshot: edits publish a new scene object
         field_view = self._field_view_args()
+        mesh_fields = self._fields_need_mesh()
 
         def work():
             try:
@@ -5299,7 +5300,7 @@ class MainWindow(QMainWindow):
                 if st.get("error") or st.get("upstream_error"):
                     return None, None, None
                 live, err, is_field = self._live_field_of(engine, node, frame, None, view)
-                return (None if is_field else mesh(node)), live, err
+                return (mesh(node) if mesh_fields or not is_field else None), live, err
 
             disp = status["display"]
             display, live, err = shown(disp, field_view) if disp else (None, None, None)
@@ -5331,8 +5332,11 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_template_fields = template_fields
         fp_err = getattr(self.viewport, "field_pass_error", None)
         if (live is not None or template_fields) and fp_err and not getattr(self, "_field_pass_logged", False):
-            self._field_pass_logged = True  # once: the GPU could not build the brick trace, so fields are not drawn
-            self._log("error", f"field view: the GPU could not build the brick trace ({fp_err})", {})
+            self._field_pass_logged = True  # once: the GPU could not build the brick trace, so fields show meshes
+            self._log("error", f"field view: the GPU could not build the brick trace ({fp_err}); fields are shown "
+                               "as meshes", {})
+            if live is not None and display is None:  # cooked before the viewport knew: mesh it now
+                QTimer.singleShot(0, self, self._refresh_flags)
         self._bake_fine(live)
         self._refresh_handles()
         self._sync_field_shelf()
@@ -5955,10 +5959,11 @@ class MainWindow(QMainWindow):
         except (G.GraphError, ValueError):
             return
         field_view = self._field_view_args()
+        mesh_fields = self._fields_need_mesh()
 
         def work():  # on the geometry thread (B16): the drag never waits on a cook's geometry lock
             live, err, is_field = self._live_field_of(engine, disp, frame, data, field_view)
-            if is_field:
+            if is_field and not mesh_fields:
                 return live, None, err  # a field: its quick bricks, traced; no mesh while dragging
             try:
                 geo = engine.geometry(disp, frame=frame, graph=data)
@@ -5978,6 +5983,11 @@ class MainWindow(QMainWindow):
             self.viewport.update()
 
         self.geo_jobs.submit("handle", work, apply)
+
+    def _fields_need_mesh(self) -> bool:
+        """True when this OpenGL viewport cannot trace bricks (its field shader failed to build): field nodes are
+        then shown as their mesh, as before the brick view, rather than as nothing. Read on the UI thread."""
+        return getattr(self.viewport, "field_pass_error", None) is not None
 
     def _field_view_args(self) -> dict:
         """What the field view needs, read on the UI thread: the Shapes list's hide/solo."""
@@ -6005,7 +6015,7 @@ class MainWindow(QMainWindow):
                 f = view(f, hidden, solo)
             from .gl_field import shown_live
 
-            return (shown_live(f) if not fine else None) or live_field(node, f, fine), None, True
+            return (shown_live(f, node) if not fine else None) or live_field(node, f, fine), None, True
         except Exception as e:  # noqa: BLE001 - shown as an error; a field is never meshed for the view
             return None, str(e), True
 
@@ -6018,7 +6028,8 @@ class MainWindow(QMainWindow):
 
         def apply(fine):
             cur = self.viewport.overlay_field
-            if fine is not None and cur is not None and cur.field is live.field and not self._handle_dragging():
+            if (fine is not None and cur is not None and cur.field is live.field and cur.node == live.node
+                    and not self._handle_dragging()):
                 self.viewport.overlay_field = fine
                 self.viewport.update()
 

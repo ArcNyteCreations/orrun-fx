@@ -139,9 +139,13 @@ def test_no_field_and_no_surface():
 
 def test_a_refresh_keeps_the_full_bake():
     f = engine().field("cut")
-    assert GF.shown_live(f) is None
+    assert GF.shown_live(f, "cut") is None
     fine = GF.live_field("cut", f, fine=True)
-    assert GF.shown_live(f) is fine
+    assert GF.shown_live(f, "cut") is fine
+    # two nodes can yield the same field object: the kept bake names the node asked about, so a Pull drag on
+    # one never edits the other (main, after PR 405)
+    other = GF.shown_live(f, "copy")
+    assert other.node == "copy" and other.store is fine.store and GF.shown_live(f, "cut") is fine
 
 
 @pytest.mark.parametrize("node", ["knurl", "hits", "riveted"])
@@ -226,6 +230,42 @@ def test_the_traced_bricks_cover_the_pixels_the_cpu_march_hits(gl_app, no_mesher
         assert cpu.sum() > 100
         iou = (cpu & gpu).sum() / (cpu | gpu).sum()
         assert iou > 0.97, iou
+    finally:
+        w.close()
+
+
+def test_a_viewport_whose_field_shader_failed_shows_fields_as_meshes(gl_app):
+    """A GPU that cannot build the brick trace drew a displayed field as nothing (main, after PR 405): the field
+    is meshed instead, as before the brick view, and its bricks stay for picking and the modeling tools."""
+    w, v = _window(gl_app, engine())
+    try:
+        v.field_pass, v.field_pass_error = None, "test: no brick trace"
+        w.toggle_flag("cut", "display")
+        wait_until(lambda: v.overlay_display is not None, 60, pump=gl_app.processEvents, what="no field mesh")
+        assert v.traced_field() is None and v.overlay_field is not None
+    finally:
+        w.close()
+
+
+def test_fields_are_meshed_for_the_view_only_when_the_field_shader_failed():
+    """The same choice, without an OpenGL context: the window meshes a displayed field only for a viewport that
+    says its brick trace failed."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(engine=engine(), end_frame=24)
+    try:
+        assert not w._fields_need_mesh()
+        w.toggle_flag("cut", "display")
+        wait_until(lambda: w.viewport.overlay_field is not None, 60, pump=app.processEvents, what="no field")
+        assert w.viewport.overlay_display is None  # bricks only
+        w.viewport.field_pass_error = "test: no brick trace"
+        assert w._fields_need_mesh()
+        w._refresh_flags()
+        wait_until(lambda: w.viewport.overlay_display is not None, 60, pump=app.processEvents, what="no mesh")
     finally:
         w.close()
 
