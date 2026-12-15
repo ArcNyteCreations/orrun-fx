@@ -434,6 +434,7 @@ class BrickGen:
             # recompute the bricks in reach: old read, the edit, quantise, the keep rule
             out_keys, out_pages = [], []
             changed, added = [], []
+            todo = np.asarray(todo, np.int64).reshape(-1, 3)
             if len(todo):
                 tk = B.morton(todo)
                 order = np.argsort(tk, kind="stable")
@@ -483,7 +484,7 @@ def _chunked(keys: np.ndarray, pages: list) -> tuple[list[int], list[Chunk]]:
     cuts = np.nonzero(np.diff(cid))[0] + 1
     starts = np.concatenate([[0], cuts])
     ends = np.concatenate([cuts, [len(keys)]])
-    return ([int(cid[a]) for a in starts], [Chunk(keys[a:b], pages[a:b]) for a, b in zip(starts, ends, strict=True)])
+    return ([int(cid[a]) for a in starts], [Chunk(keys[a:b], tuple(pages[a:b])) for a, b in zip(starts, ends, strict=True)])
 
 
 def _fork(level, changes: dict, removed: set):

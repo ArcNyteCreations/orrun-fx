@@ -95,7 +95,10 @@ impl Chunk {
             })
             .collect();
         let total: usize = lens.iter().sum();
-        if lens.iter().any(|l| *l < PAGE || !(l - PAGE).is_multiple_of(EDGE_REC)) || head + total != raw.len()
+        if lens
+            .iter()
+            .any(|l| *l < PAGE || !(l - PAGE).is_multiple_of(EDGE_REC))
+            || head + total != raw.len()
         {
             return Err("a brick chunk's pages do not add up".into());
         }
@@ -133,6 +136,49 @@ impl Level {
 
     fn count(&self) -> usize {
         self.chunks.iter().map(|c| c.keys.len()).sum()
+    }
+
+    /// (key, coords) of the bricks inside the box c0..=c1, looked up by chunk (a chunk is an 8^3 block).
+    fn in_box(&self, c0: [i64; 3], c1: [i64; 3]) -> Vec<(u64, [i64; 3])> {
+        let mut out = Vec::new();
+        if (0..3).any(|k| c1[k] < c0[k] || c1[k] < 0) {
+            return out;
+        }
+        let b0 = [c0[0].max(0) >> 3, c0[1].max(0) >> 3, c0[2].max(0) >> 3];
+        let b1 = [
+            c1[0].min(MAX_COORD - 1) >> 3,
+            c1[1].min(MAX_COORD - 1) >> 3,
+            c1[2].min(MAX_COORD - 1) >> 3,
+        ];
+        let blocks = (0..3)
+            .map(|k| (b1[k] - b0[k] + 1) as u128)
+            .product::<u128>();
+        let mut take = |c: &Chunk| {
+            for k in &c.keys {
+                let p = unmorton(*k);
+                if in_box(p, c0, c1) {
+                    out.push((*k, p));
+                }
+            }
+        };
+        if blocks > self.cids.len() as u128 {
+            for (cid, c) in self.cids.iter().zip(&self.chunks) {
+                if in_box(unmorton(*cid), b0, b1) {
+                    take(c);
+                }
+            }
+        } else {
+            for x in b0[0]..=b1[0] {
+                for y in b0[1]..=b1[1] {
+                    for z in b0[2]..=b1[2] {
+                        if let Ok(j) = self.cids.binary_search(&morton([x, y, z])) {
+                            take(&self.chunks[j]);
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn keys(&self) -> Vec<u64> {
@@ -620,7 +666,7 @@ fn edit(
     let mut new_levels: Vec<Level> = vec![Level::default(); nl];
     let mut dirty: Vec<Option<Dirty>> = (0..nl).map(|_| None).collect();
     let (mut new_top0, mut new_top) = (g.top0, g.top);
-    let mut present_above: HashSet<u64> = HashSet::new();
+    let mut removed_above: Vec<u64> = Vec::new();
     for lv in (0..nl).rev() {
         let cl = g.cell_at(lv);
         let side = BRICK as f64 * cl;
@@ -635,17 +681,11 @@ fn edit(
             c0[k] = (((lo[k] - pad - g.origin[k]) / side).floor() as i64).max(0);
             c1[k] = ((hi[k] + pad - g.origin[k]) / side).floor() as i64;
         }
-        let okeys = levels[lv].keys();
-        let ocoord: Vec<[i64; 3]> = okeys.iter().map(|k| unmorton(*k)).collect();
-        let affect: Vec<bool> = ocoord
-            .iter()
-            .map(|c| op == Op::Intersect || in_box(*c, c0, c1))
-            .collect();
         let dense = lv == top && g.dense_top;
         let mut todo: Vec<[i64; 3]>;
-        let mut stay: Vec<u64> = Vec::new();
         let mut removed_cascade: Vec<u64> = Vec::new();
         if dense {
+            let okeys = levels[lv].keys();
             let t0 = g.top0;
             let t1 = [
                 t0[0] + g.top[0] - 1,
@@ -670,34 +710,49 @@ fn edit(
                 .into_iter()
                 .filter(|c| op == Op::Intersect || in_box(*c, c0, c1) || !was.contains(&morton(*c)))
                 .collect();
-            for (i, k) in okeys.iter().enumerate() {
-                if !affect[i] {
-                    stay.push(*k);
+        } else {
+            // the old bricks the edit reaches (every one for intersect), found by chunk, not by a full scan
+            let old: Vec<(u64, [i64; 3])> = if op == Op::Intersect {
+                levels[lv]
+                    .keys()
+                    .into_iter()
+                    .map(|k| (k, unmorton(k)))
+                    .collect()
+            } else {
+                levels[lv].in_box(c0, c1)
+            };
+            let parent_ok = |c: [i64; 3]| {
+                lv == top
+                    || new_levels[lv + 1]
+                        .find(morton([c[0] >> 1, c[1] >> 1, c[2] >> 1]))
+                        .is_some()
+            };
+            todo = Vec::with_capacity(old.len());
+            for (k, c) in &old {
+                if parent_ok(*c) {
+                    todo.push(*c);
+                } else {
+                    removed_cascade.push(*k);
                 }
             }
-        } else {
-            let mut old_todo = Vec::new();
-            for (i, k) in okeys.iter().enumerate() {
-                let c = ocoord[i];
-                let pok =
-                    lv == top || present_above.contains(&morton([c[0] >> 1, c[1] >> 1, c[2] >> 1]));
-                if !pok {
-                    removed_cascade.push(*k);
-                } else if affect[i] {
-                    old_todo.push(c);
-                } else {
-                    stay.push(*k);
+            // a brick whose parent this edit removed goes with it, wherever it is
+            for pk in &removed_above {
+                let p = unmorton(*pk);
+                for d in KIDS {
+                    let c = [p[0] * 2 + d[0], p[1] * 2 + d[1], p[2] * 2 + d[2]];
+                    let k = morton(c);
+                    if levels[lv].find(k).is_some() && (op == Op::Intersect || !in_box(c, c0, c1)) {
+                        removed_cascade.push(k);
+                    }
                 }
             }
             let new_c: Vec<[i64; 3]> = if lv == top {
                 box_bricks(c0, c1)
             } else {
                 let mut out = Vec::new();
-                for pk in &present_above {
-                    let p = unmorton(*pk);
-                    if !(0..3).all(|k| p[k] * 2 + 1 >= c0[k] && p[k] * 2 <= c1[k]) {
-                        continue;
-                    }
+                let p0 = [c0[0] >> 1, c0[1] >> 1, c0[2] >> 1];
+                let p1 = [c1[0] >> 1, c1[1] >> 1, c1[2] >> 1];
+                for (_, p) in new_levels[lv + 1].in_box(p0, p1) {
                     for d in KIDS {
                         let c = [p[0] * 2 + d[0], p[1] * 2 + d[1], p[2] * 2 + d[2]];
                         if in_box(c, c0, c1) {
@@ -707,9 +762,11 @@ fn edit(
                 }
                 out
             };
-            let have: HashSet<u64> = okeys.iter().copied().collect();
-            todo = old_todo;
-            todo.extend(new_c.into_iter().filter(|c| !have.contains(&morton(*c))));
+            todo.extend(
+                new_c
+                    .into_iter()
+                    .filter(|c| levels[lv].find(morton(*c)).is_none()),
+            );
         }
         let mut tk: Vec<(u64, [i64; 3])> = todo.iter().map(|c| (morton(*c), *c)).collect();
         tk.sort_unstable_by_key(|x| x.0);
@@ -771,13 +828,10 @@ fn edit(
         }
         removed.extend(removed_cascade);
         removed.sort_unstable();
+        removed.dedup();
+        removed_above = removed.clone();
         let rset: HashSet<u64> = removed.iter().copied().collect();
         new_levels[lv] = levels[lv].fork(&changes, &rset);
-        present_above = stay
-            .iter()
-            .copied()
-            .chain(changes.keys().copied())
-            .collect();
         dirty[lv] = Some(Dirty {
             changed,
             added,
@@ -1220,6 +1274,37 @@ mod tests {
     fn unmorton_inverts_morton() {
         for c in [[0, 0, 0], [1, 2, 3], [2_097_151, 5, 77], [12345, 54321, 1]] {
             assert_eq!(unmorton(morton(c)), c);
+        }
+    }
+
+    #[test]
+    fn in_box_finds_what_a_scan_finds() {
+        let mut keys: Vec<u64> = Vec::new();
+        for x in 0..40i64 {
+            for y in 0..40i64 {
+                for z in [3i64, 17, 30] {
+                    keys.push(morton([x, y, z + (x * y) % 5]));
+                }
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        let pages: Vec<Page> = keys.iter().map(|_| Page::from(vec![0u8; PAGE])).collect();
+        let l = Level::from_sorted(keys.clone(), pages);
+        // a small box (chunk lookups) and a big one (a pass over the chunks)
+        for (c0, c1) in [
+            ([5, 6, 2], [11, 9, 19]),
+            ([0, 0, 0], [500, 500, 500]),
+            ([9, 9, 9], [8, 20, 20]),
+        ] {
+            let mut got: Vec<u64> = l.in_box(c0, c1).into_iter().map(|x| x.0).collect();
+            got.sort_unstable();
+            let want: Vec<u64> = keys
+                .iter()
+                .copied()
+                .filter(|k| in_box(unmorton(*k), c0, c1))
+                .collect();
+            assert_eq!(got, want);
         }
     }
 

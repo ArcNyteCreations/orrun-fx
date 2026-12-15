@@ -747,6 +747,9 @@ class Scene:
     markers: list[dict[str, Any]] = field(default_factory=list)
     # Node editor layout: node id -> [x, y]. View-only; it never changes the simulation.
     node_layout: dict[str, list[float]] = field(default_factory=dict)
+    # Brick objects (docs/BRICK_EDITS.md): {"name", "store": "sha256:<hex>"}; the stores are saved next to the
+    # scene file by content hash (unified/genstore.py), never inline.
+    bricks: list[dict[str, str]] = field(default_factory=list)
     # The procedural node graph this scene is cooked from (see core/nodegraph.py), as plain data.
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
@@ -843,6 +846,7 @@ class Scene:
             coupling=list(data.get("coupling", [])),
             markers=[dict(m) for m in data.get("markers", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
+            bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
         )
 
