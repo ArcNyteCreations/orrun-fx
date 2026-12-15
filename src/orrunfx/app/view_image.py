@@ -15,6 +15,8 @@ offers its own picture:
 itself (the glass stage then takes those copies instead of grabbing on a timer)."""
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget
 
@@ -22,10 +24,12 @@ from PySide6.QtWidgets import QWidget
 def view_image(viewport: QWidget, width: int | None = None, height: int | None = None) -> QImage:
     """The viewport's picture as a QImage (at ``width`` x ``height`` when the viewport can render to a size;
     otherwise its own size, for the caller to scale)."""
-    if hasattr(viewport, "render_to_image"):
-        return viewport.render_to_image(width, height)
-    if hasattr(viewport, "grabFramebuffer"):
-        return viewport.grabFramebuffer()
+    render: Callable[[int | None, int | None], QImage] | None = getattr(viewport, "render_to_image", None)
+    if render is not None:
+        return render(width, height)
+    grab_fb: Callable[[], QImage] | None = getattr(viewport, "grabFramebuffer", None)
+    if grab_fb is not None:
+        return grab_fb()
     return viewport.grab().toImage()
 
 
