@@ -31,9 +31,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "slang-measure"))
-ROOT = HERE.parents[1]
+ROOT = HERE.parents[3]  # repository root
 RES, SPP, REF_SPP = 512, 256, 4096
 W, H = 1920, 1080
 
@@ -85,19 +83,32 @@ def golden_scene(res=RES):
     return s
 
 
-def instanced_scene(n_side=100, w=W, h=H):
-    import scenes as S
+def instanced_scene(n_side=100, w=W, h=H, seed=1):
+    """n_side^2 instances of the two U0 stores (alternating) on a jittered grid, random turn and scale, seen from
+    above at a grazing angle so rays cross many instance boxes (the slang-measure scene, same seed)."""
+    from orrunrender.bench.field import u0_bricks
     from orrunrender.principled import Principled
     from orrunrender.scene import Camera
 
-    ms = S.instanced(n_side, 8, 8)
-    ext = n_side * 1.6
+    hard, smooth = u0_bricks("hard"), u0_bricks("smooth")
+    rng = np.random.default_rng(seed)
+    sp = 1.6
+    ext = n_side * sp
     s = _sun_scene(Camera(position=(-0.08 * ext, -0.08 * ext, 0.12 * ext + 2.0), target=(0.6 * ext, 0.6 * ext, 0.0),
                           fov_deg=55.0, width=w, height=h))
     m0 = s.add_material((0.7, 0.55, 0.4))
     m1 = s.add_material((0.5, 0.6, 0.7), bsdf=Principled(metallic=1.0, roughness=0.15))
-    for k, f in enumerate(ms.fields):
-        s.add_field(f.name, f.bricks, m0 if k % 3 else m1, f.matrix)
+    k = 0
+    for j in range(n_side):
+        for i in range(n_side):
+            a = rng.uniform(0, 2 * np.pi)
+            sc = rng.uniform(0.6, 1.4)
+            c, sn = math.cos(a), math.sin(a)
+            m = np.zeros((3, 4))
+            m[:3, :3] = sc * np.array([[c, -sn, 0], [sn, c, 0], [0, 0, 1]])
+            m[:, 3] = [i * sp + rng.uniform(-0.3, 0.3), j * sp + rng.uniform(-0.3, 0.3), 0.0]
+            s.add_field(f"i{k}", hard if (i + j) % 2 == 0 else smooth, m0 if k % 3 else m1, m)
+            k += 1
     return s
 
 
@@ -108,7 +119,7 @@ def warp_render(scene, spp, seed, **kw):
 
 
 def slang_render(scene, api, spp, seed, **kw):
-    from slang_render import SlangRenderer
+    from orrunrender.slang import SlangRenderer
 
     return SlangRenderer(scene, api, **kw).render(spp, seed=seed)
 
@@ -161,7 +172,7 @@ def _best(fn, reps=5):
 
 def bench_speed(apis) -> list:
     from orrunrender.render import Renderer
-    from slang_render import SlangRenderer
+    from orrunrender.slang import SlangRenderer
 
     rows = []
     for name, make in (("fr1_hard_glossy_1080p", lambda: fr1_scene("hard", "glossy", w=W, h=H)),
@@ -212,7 +223,7 @@ def compile_child(kind: str, api: str, cache: str, salt: int | None) -> None:
         t1 = time.perf_counter()
         Renderer(sc, device="cuda:0").render(1, seed=0)
     else:
-        from slang_render import SlangRenderer, make_device
+        from orrunrender.slang import SlangRenderer, make_device
 
         t1 = time.perf_counter()
         dev = make_device(api, cache=Path(cache), salt=salt)
@@ -258,7 +269,7 @@ def bench_qt(apis, frames=200) -> dict:
     import slangpy as spy
     from PySide6 import QtCore, QtWidgets
 
-    from slang_render import SlangRenderer
+    from orrunrender.slang import SlangRenderer
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     out = {}
@@ -340,7 +351,7 @@ def bench_qt(apis, frames=200) -> dict:
 def bench_host(apis) -> dict:
     import slangpy as spy
 
-    from slang_render import BUF, SlangRenderer, _tlas
+    from orrunrender.slang.renderer import BUF, SlangRenderer, _tlas
 
     out = {}
     for api in apis:
@@ -410,7 +421,7 @@ def bench_host(apis) -> dict:
 
 # -- app checks ------------------------------------------------------------------------------------------------
 def bench_app(apis) -> dict:
-    import slang_render as SR
+    import orrunrender.slang as SR
 
     out = {}
     sc = fr1_scene("hard", "glossy", res=256)

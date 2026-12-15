@@ -3,21 +3,27 @@ CPU, same seed. Runs on a hosted Linux job (no GPU). Lavapipe is the shipped sof
 shaders must give the same pictures there."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
 spy = pytest.importorskip("slangpy")
+
+
+def _vulkan_ok() -> bool:
+    try:
+        spy.Device(type=spy.DeviceType.vulkan).close()
+        return True
+    except Exception:  # noqa: BLE001  (no Vulkan driver at all, not even lavapipe)
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _vulkan_ok(), reason="no Vulkan device (install mesa-vulkan-drivers)")
 
 
 def _pair(scene, spp=16, **kw):
     from orrunrender.render import Renderer
 
-    from slang_render import SlangRenderer
+    from orrunrender.slang import SlangRenderer
 
     w = Renderer(scene, device="cpu", **kw).render(spp, seed=3)
     s = SlangRenderer(scene, "vulkan", **kw).render(spp, seed=3)
@@ -50,7 +56,7 @@ def test_tiles_match_warp():
 
 
 def test_render_picture_rebuilds_after_device_drop():
-    import slang_render as SR
+    import orrunrender.slang as SR
 
     sc = _fr1("diffuse")
     a = SR.render_picture(sc, spp=4, api="vulkan")
