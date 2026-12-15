@@ -111,7 +111,7 @@ def knuckles(model: G.GrownHandModel, skin_hand: np.ndarray, maps) -> dict:
         proud = float(np.nanmin(d))
         out[f] = {"tissue_mm": round(tissue[f] * 1e3, 2), "proud_mm": round(proud * 1e3, 2),
                   "pass": bool(KNUCKLE_TISSUE[0] <= tissue[f] <= KNUCKLE_TISSUE[1] and proud >= KNUCKLE_PROUD)}
-    out["pass"] = all(v["pass"] for v in out.values())
+    out["pass"] = all(bool(v["pass"]) for v in out.values() if isinstance(v, dict))
     return out
 
 
@@ -120,7 +120,7 @@ G_FINGERS = ("index", "middle", "ring", "pinky")
 
 def tips_reach_palm(model: G.GrownHandModel, skin_hand: np.ndarray) -> dict:
     """Each fingertip pad's nearest palm skin (skin bound to the palm's bones), in the pose."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     h = model.hand
     names = list(h.bones)
@@ -129,13 +129,13 @@ def tips_reach_palm(model: G.GrownHandModel, skin_hand: np.ndarray) -> dict:
                                                                 "trapez", "scaphoid", "lunate", "triquetrum"))
                 and b != "mc_thumb"]
     palm = skin_hand[np.isin(first, palm_ids) & (model.skin[:, 0] > 0.01)]
-    tree = cKDTree(palm)
+    tree = KDTree(palm)
     out = {}
     for f in G_FINGERS:
         pad = skin_hand[first == names.index(f"dp_{f}")]
         d = float(tree.query(pad)[0].min())
         out[f] = {"mm": round(d * 1e3, 2), "pass": bool(d <= TIP_TO_PALM)}
-    out["pass"] = all(v["pass"] for v in out.values())
+    out["pass"] = all(bool(v["pass"]) for v in out.values() if isinstance(v, dict))
     return out
 
 
@@ -250,7 +250,8 @@ def run(out: Path = OUT, fist: bool = True) -> dict:
         deep[cp.rest_inside] = 0.0
         rep["fist_check"] = {"inside_other_skin_mm": round(float(deep.max()) * 1e3, 4),
                              "vertices": int((deep > 0.00005).sum()), "pass": bool(deep.max() <= 0.00005 + 1e-9)}
-        rep["fist"] = {"tips_to_palm": tips_reach_palm(model, posed_ctrl),
+        tips = tips_reach_palm(model, posed_ctrl)
+        rep["fist"] = {"tips_to_palm": tips,
                        "crease_left_mm": round(float(ps.solver.get("crease_left_mm", 0.0)), 4),
                        "left_inside_other_skin_mm": round(ps.residual * 1e3, 4),
                        "contact_iterations": int(ps.iterations),
@@ -259,8 +260,7 @@ def run(out: Path = OUT, fist: bool = True) -> dict:
     pictures(out, model, model.to_world(model.skin), model.faces, fist_world, fist_maps)
     gates = [rep["shape"]["pass"], *[v["pass"] for v in rep["containment"].values()]]
     if fist:
-        gates += [rep["knuckles"]["pass"], rep["fist"]["pass"], rep["fist"]["tips_to_palm"]["pass"],
-                  rep["fist_check"]["pass"]]
+        gates += [rep["knuckles"]["pass"], rep["fist"]["pass"], tips["pass"], rep["fist_check"]["pass"]]
     rep["pass"] = all(gates)
     (out / "grown.json").write_text(json.dumps(rep, indent=1))
     return rep

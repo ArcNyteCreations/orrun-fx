@@ -37,6 +37,7 @@ tets near the stores it carries. Every store carried by one shell must lie insid
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -158,7 +159,7 @@ def hand_pose(
                 sn = np.linalg.norm(ax_)
                 if sn < 1e-12:
                     continue
-                W = rotate_joint(W, sk.parents, j, _rot(ax_, min(np.degrees(np.arctan2(sn, a @ b)), 30.0)))
+                W = rotate_joint(W, sk.parents, j, _rot(ax_, min(float(np.degrees(np.arctan2(sn, a @ b))), 30.0)))
     return W
 
 
@@ -183,11 +184,11 @@ class CharacterPose:
     """A member's posing sheet and its shell. Build with :meth:`build`; pose with :meth:`pose`."""
 
     src: CharacterSource
-    character: object  # splatchar.package.Character of the member (skeleton, body = the member mesh)
+    character: Any  # splatchar.package.Character of the member (skeleton, body = the member mesh)
     surface: SkinSurface
     keep: np.ndarray  # sheet vertices of the whole surface the (cropped) shell uses
     tris: np.ndarray  # the shell sheet's triangles (indices into ``keep``)
-    shell: object  # orrunrender.shell.ShellMap
+    shell: Any  # orrunrender.shell.ShellMap (experimental package: untyped here)
     last: PosedSheet | None = None
     rest_inside: np.ndarray | None = None  # sheet vertices inside other skin at rest (contact leaves them)
     contact_reach: float = 0.02  # how far a vertex inside other skin looks for the skin it went in at
@@ -209,7 +210,7 @@ class CharacterPose:
         """The member's skin sheet (its interpolating Loop surface ``levels`` deep) and the FR9 shell over it.
         ``region``: (lo, hi) world box; the shell keeps the triangles with a corner inside it (default: all).
         ``character``: the member's ``splatchar`` Character (skeleton and flesh); default from ``src``."""
-        from orrunrender.shell import ShellMap
+        from orrunrender.shell import ShellMap  # ty: ignore[import-not-found]
 
         surf = SkinSurface.from_mesh(src.mesh_points, src.mesh_faces, levels)
         tris = np.asarray(surf.faces, np.int64)
@@ -327,7 +328,7 @@ def _inside_kernel():
         i = wp.tid()
         s = wp.mesh_query_point_sign_winding_number(mesh, p[i] + n[i] * eps, reach, 2.0, 0.5)
         out[i] = 0
-        if s.result and s.sign < 0.0:
+        if s.result and s.sign < 0.0:  # ty: ignore[missing-attribute]
             out[i] = 1
 
     return inside
@@ -442,17 +443,17 @@ def _ray_kernel():
         for _k in range(8):
             if going == 1:
                 q = wp.mesh_query_ray(mesh, o, d, reach - travelled)
-                if not q.result:
+                if not q.result:  # ty: ignore[missing-attribute]
                     going = 0
                 else:
-                    hit = o + d * q.t
-                    if wp.dot(q.normal, n[i]) < -0.2:
-                        depth[i] = travelled + q.t
+                    hit = o + d * q.t  # ty: ignore[missing-attribute]
+                    if wp.dot(q.normal, n[i]) < -0.2:  # ty: ignore[missing-attribute]
+                        depth[i] = travelled + q.t  # ty: ignore[missing-attribute]
                         target[i] = hit
                         going = 0
                     else:
                         o = hit + d * 0.00002
-                        travelled = travelled + q.t + 0.00002
+                        travelled = travelled + q.t + 0.00002  # ty: ignore[missing-attribute]
 
     return back_hit
 
@@ -496,7 +497,7 @@ def penetration(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: floa
     """Skin inside other skin: per sheet vertex its depth (m; 0 outside) and the point it went in at (the
     closest point of the skin it is inside: the nearest face within ``reach`` facing against its own normal,
     since its own skin faces with it). ``only``: a mask of the vertices to test. Returns (depth (v,), target (v, 3); nan where none)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     v = np.asarray(verts, np.float64)
     tris = np.asarray(tris, np.int64)
@@ -519,7 +520,7 @@ def penetration(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: floa
     for sel in (fr <= cut, fr > cut):
         idx = np.nonzero(sel)[0]
         if len(idx):
-            tiers.append((cKDTree(cen[idx]), idx, reach + float(fr[idx].max())))
+            tiers.append((KDTree(cen[idx]), idx, reach + float(fr[idx].max())))
     # vectorised over (vertex, candidate face) pairs, in chunks of vertices
     step = 256
     for s0 in range(0, len(ins), step):

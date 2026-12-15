@@ -19,11 +19,15 @@ from __future__ import annotations
 
 import functools
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from . import posing as P
 from .skin_surface import CharacterSource, SkinSurface, _unit
+
+if TYPE_CHECKING:
+    from splatchar.grown import GrownHand
 
 SKIN_LEVELS = 2  # Loop levels over the ~1.2 mm template: ~0.3 mm triangles, as fine as the hero store's cell
 TEMPLATE_VOXEL = 0.0015
@@ -75,7 +79,7 @@ class GrownHandModel:
     """A member's grown hand in its world: the anatomy, the frame (3x4, hand -> world), the rest skin (hand
     frame) and its binding to the bones."""
 
-    hand: object  # splatchar.grown.GrownHand
+    hand: GrownHand
     xf: np.ndarray
     side: str
     skin: np.ndarray  # rest skin vertices, hand frame
@@ -202,7 +206,7 @@ class GrownHandPose(P.CharacterPose):
     """C3's posing sheet for a grown hand: the anatomy moves the skin (bones -> carried skin -> posed envelope ->
     membrane), then C3's contact, sliding and shell."""
 
-    model: GrownHandModel | None = None
+    grown: GrownHandModel | None = None
     iters: int = 8
     ctrl_inside: np.ndarray | None = None  # control-mesh vertices inside other skin at rest (and the seam band)
     last_ctrl: np.ndarray | None = None  # the last pose's control mesh (hand frame)
@@ -213,7 +217,7 @@ class GrownHandPose(P.CharacterPose):
                   reach: float = SHELL_REACH, inner: float = P.SHELL_IN, outer: float = P.SHELL_OUT):
         """The grown hand's sheet (its skin's interpolating Loop surface ``levels`` deep) and the FR9 shell over
         the part from ``reach`` m up the forearm on (the hero store's reach; the cap and seam stay out)."""
-        from orrunrender.shell import ShellMap
+        from orrunrender.shell import ShellMap  # ty: ignore[import-not-found]
 
         surf = SkinSurface.from_mesh(src.mesh_points, src.mesh_faces, levels)
         tris = np.asarray(surf.faces, np.int64)
@@ -224,7 +228,13 @@ class GrownHandPose(P.CharacterPose):
         sh = ShellMap.build(surf.points[keep], tris, inner=inner, outer=outer, subdivide=P.SHELL_SUBDIVIDE,
                             name="skin")
         return cls(src, HandSkeleton(src), surf, keep, tris, sh, contact_reach=CONTACT_REACH,
-                   contact_method="nearest", model=model)
+                   contact_method="nearest", grown=model)
+
+    @property
+    def model(self) -> GrownHandModel:
+        if self.grown is None:
+            raise ValueError("a GrownHandPose needs its grown hand: build it with GrownHandPose.for_model")
+        return self.grown
 
     def hand_world(self, world: np.ndarray) -> np.ndarray:
         """Grown-hand joint matrices (hand frame, its own joint order) from source-skeleton world matrices."""
@@ -287,7 +297,7 @@ class GrownHandPose(P.CharacterPose):
             self.rest_inside = P.inside_other_skin(self.surface.points, faces) | far
         self.crease = contact  # member_points (called by CharacterPose.pose) skips the crease pass with it
         ps = super().pose(world, solver, contact, device)
-        if contact and self.shell.subdiv is None:
+        if contact and self.shell.subdiv is None and ps.closed is not None:
             # the shell's own contact passes run on its cropped (open) sheet, which has no inside: a last pass on
             # the whole closed skin catches what relaxing left in other skin
             faces = np.asarray(self.surface.faces, np.int64)
