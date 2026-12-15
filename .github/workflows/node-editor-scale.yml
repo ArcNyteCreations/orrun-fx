@@ -11,9 +11,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: node-editor-scale-${{ github.ref }}
-  cancel-in-progress: true
+concurrency:  # one run per commit: a new push does not cancel a finished variant's sibling still running
+  group: node-editor-scale-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   bench:
