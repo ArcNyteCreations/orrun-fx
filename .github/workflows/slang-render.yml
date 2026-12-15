@@ -25,6 +25,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lavapipe:
+    # Software fallback (Mesa lavapipe, CPU Vulkan): same shaders, same pictures as the Warp renderer on CPU
+    if: github.repository == 'ArcNyteCreations/orrun-fx'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - name: Install lavapipe + Python deps
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1
+          uv venv --seed --python 3.13 .svenv
+          .svenv/bin/python -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" "slangpy==0.43.1" scipy pytest
+      - name: Slang on lavapipe vs Warp on CPU
+        timeout-minutes: 15
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: .svenv/bin/python -m pytest -q experimental/slang-render/test_lavapipe.py
+
   measure:
     if: github.repository == 'ArcNyteCreations/orrun-fx'
     runs-on: [self-hosted, local-gpu]

@@ -176,7 +176,7 @@ def bench_speed(apis) -> list:
             t = _best(lambda: r.render(16, seed=1, _image=False))
             row["warp_mpaths_s"] = npix * 16 / t / 1e6
             row["warp_ms_per_spp"] = t / 16 * 1e3
-            del r
+            r = None  # free the Warp renderer before the Slang runs
             for api in apis:
                 try:
                     s = SlangRenderer(sc, api)
@@ -186,7 +186,7 @@ def bench_speed(apis) -> list:
                     row[f"{api}_ms_per_spp"] = t / 16 * 1e3
                     row[f"{api}_x_warp"] = row[f"{api}_mpaths_s"] / row["warp_mpaths_s"]
                     row[f"{api}_setup"] = s.timings
-                    del s
+                    s = None
                 except Exception as e:  # noqa: BLE001
                     row[f"{api}_error"] = f"{type(e).__name__}: {e}"
                     traceback.print_exc()
