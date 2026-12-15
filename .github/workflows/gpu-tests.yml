@@ -129,7 +129,10 @@ jobs:
           GPU_INPUT: ${{ inputs.gpu || '' }}
           EST: ${{ inputs.est_minutes || '0' }}
           APPROVED: ${{ inputs.approved || false }}
-          MINUTES: ${{ inputs.minutes || (github.event_name == 'schedule' && '45') || '60' }}
+          # The pod's hard deadline (it stops itself then; billing ends when the job exits). The nightly runs the
+          # whole GPU suite, the repeated gates and the look stills: a 45/60-minute deadline cut it off mid-run
+          # ("runner lost communication", 2026-12-15), so it gets 120.
+          MINUTES: ${{ inputs.minutes || ((github.event_name == 'schedule' || inputs.nightly == true) && '120') || '60' }}
           PYTHONPATH: src
         run: |
           resp=$(curl -sS -w '\n%{http_code}' -X POST \

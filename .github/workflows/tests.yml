@@ -56,6 +56,10 @@ jobs:
       # CI_PR_SHARDS (default 2) and CI_QUEUE_SHARDS (default 3; raise both once 60 runners are confirmed). Under a low job cap fewer parts finish sooner.
       shards: ${{ steps.parts.outputs.list }}
       nshards: ${{ steps.parts.outputs.n }}
+      # Windows parts: as above on PRs and in the queue; main and nightly full runs split in CI_MAIN_WIN_SHARDS
+      # (default 3), since one Windows job ran past its 60 minutes (the cap that keeps the PC runner free).
+      winshards: ${{ steps.parts.outputs.winlist }}
+      nwinshards: ${{ steps.parts.outputs.winn }}
       durkey: ${{ steps.durations.outputs.cache-matched-key }}
       quarantine: ${{ steps.quarantine.outputs.ids }}
       # PRs: only the test files the change can affect ("all" on main/nightly or when unsure; "none" = nothing)
@@ -65,11 +69,15 @@ jobs:
         env:
           PR_N: ${{ vars.CI_PR_SHARDS || '2' }}
           QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '3' }}
+          MAIN_WIN_N: ${{ vars.CI_MAIN_WIN_SHARDS || '3' }}
         run: |
-          case "${{ github.event_name }}" in pull_request) n=$PR_N ;; merge_group) n=$QUEUE_N ;; *) n=1 ;; esac
+          case "${{ github.event_name }}" in pull_request) n=$PR_N; w=$PR_N ;; merge_group) n=$QUEUE_N; w=$QUEUE_N ;; *) n=1; w=$MAIN_WIN_N ;; esac
           case "$n" in ''|*[!0-9]*|0) n=1 ;; esac
+          case "$w" in ''|*[!0-9]*|0) w=1 ;; esac
           echo "n=$n" >> "$GITHUB_OUTPUT"
           echo "list=[$(seq -s, 1 "$n")]" >> "$GITHUB_OUTPUT"
+          echo "winn=$w" >> "$GITHUB_OUTPUT"
+          echo "winlist=[$(seq -s, 1 "$w")]" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
       - id: quarantine
         # tests with an open `flaky` issue (titled "Flaky test: <test id>", opened by the CI doctor) are skipped
@@ -122,7 +130,6 @@ jobs:
       - name: Test times from main
         # written by main's Linux 3.13 job (every test's setup and call seconds); the newest one wins
         id: durations
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: test-durations.json
@@ -153,7 +160,9 @@ jobs:
           echo "$sel"
       - id: pick
         # Fork PRs never get the PC runner (the PC's job guard refuses them too; see packaging/runners).
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        # Merge queue runs stay on GitHub's runners: the PC's guard refuses merge_group, and the queue's
+        # check is the one that lands code on main, so it runs on the clean hosted image.
+        if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}  # empty on fork PRs, which then stay on GitHub's runners
           GH_ACTIONS_TOKEN: ${{ github.token }}
@@ -168,7 +177,9 @@ jobs:
     # Matrix jobs must run (not be skipped) to report their check names; on docs-only PRs every step skips.
     needs: where
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60  # full suite 25-45 min on free runners (Dec 2026); PRs usually far less (test impact)
+    # PR parts usually take 10-20 min. Main's full run is one Linux job per Python (3.13 writes coverage and the
+    # test-time map, which need the whole suite) and passed 60 min on 2026-12-15; it never blocks anyone.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 60 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -307,11 +318,11 @@ jobs:
       fail-fast: false
       matrix:
         python: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["3.13"]' || '["3.12", "3.13"]') }}
-        shard: ${{ fromJSON(needs.where.outputs.shards) }}
+        shard: ${{ fromJSON(needs.where.outputs.winshards) }}
     env:
       QT_QPA_PLATFORM: offscreen
       ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
-      ORRUNFX_SHARD: ${{ needs.where.outputs.nshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nshards) || '' }}
+      ORRUNFX_SHARD: ${{ needs.where.outputs.nwinshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nwinshards) || '' }}
       ORRUNFX_DURATIONS_MAP: test-durations.json
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
       PYTEST_CI: --reruns 1 --timeout=600 --timeout-method=thread
