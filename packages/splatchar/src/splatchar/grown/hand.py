@@ -41,10 +41,20 @@ GROUPS = ("palm",) + DIGITS  # the parts whose skins can press on each other
 # SDs (p95 - p5) / 3.29 (normal). Hand length: wrist crease to the middle fingertip; hand breadth: across the
 # knuckles II-V; palm length: wrist crease to the middle finger's palmar base crease.
 _P = {
-    "female": {"hand_length": (16.5, 19.9), "hand_breadth": (7.2, 8.5), "hand_circumference": (17.3, 20.2),
-               "palm_length": (10.0, 11.9), "wrist_circumference": (14.2, 16.8)},
-    "male": {"hand_length": (17.7, 21.0), "hand_breadth": (8.1, 9.6), "hand_circumference": (19.5, 23.0),
-             "palm_length": (10.7, 12.7), "wrist_circumference": (16.2, 19.1)},
+    "female": {
+        "hand_length": (16.5, 19.9),
+        "hand_breadth": (7.2, 8.5),
+        "hand_circumference": (17.3, 20.2),
+        "palm_length": (10.0, 11.9),
+        "wrist_circumference": (14.2, 16.8),
+    },
+    "male": {
+        "hand_length": (17.7, 21.0),
+        "hand_breadth": (8.1, 9.6),
+        "hand_circumference": (19.5, 23.0),
+        "palm_length": (10.7, 12.7),
+        "wrist_circumference": (16.2, 19.1),
+    },
 }
 ANSUR = {s: {k: ((a + b) / 200.0, (b - a) / 329.0) for k, (a, b) in d.items()} for s, d in _P.items()}
 STATURE = {"female": (1.628, 0.064), "male": (1.756, 0.069)}  # same survey, m
@@ -80,17 +90,20 @@ CAPSULES = {
     # interossei and lumbricals between the metacarpals, palmar fat and the palmar aponeurosis
     "palm_proximal": ([("mc_index", 0.25, (0.0, 0.006, 0.0))], [("mc_pinky", 0.25, (0.0, 0.006, 0.0))], 0.008),
     "palm_distal": ([("mc_index", 0.85, (0.0, 0.004, 0.0))], [("mc_pinky", 0.85, (0.0, 0.004, 0.0))], 0.0075),
-    "web_index_middle": ([("pp_index", 0.50, (0.0, 0.002, -0.004))], [("pp_middle", 0.50, (0.0, 0.002, 0.004))],
-                         0.0045),
-    "web_middle_ring": ([("pp_middle", 0.50, (0.0, 0.002, -0.004))], [("pp_ring", 0.50, (0.0, 0.002, 0.004))],
-                        0.0045),
-    "web_ring_pinky": ([("pp_ring", 0.50, (0.0, 0.002, -0.004))], [("pp_pinky", 0.50, (0.0, 0.002, 0.004))],
-                       0.0045),
+    "web_index_middle": (
+        [("pp_index", 0.50, (0.0, 0.002, -0.004))],
+        [("pp_middle", 0.50, (0.0, 0.002, 0.004))],
+        0.0045,
+    ),
+    "web_middle_ring": ([("pp_middle", 0.50, (0.0, 0.002, -0.004))], [("pp_ring", 0.50, (0.0, 0.002, 0.004))], 0.0045),
+    "web_ring_pinky": ([("pp_ring", 0.50, (0.0, 0.002, -0.004))], [("pp_pinky", 0.50, (0.0, 0.002, 0.004))], 0.0045),
 }
 for _a, _b in (("index", "middle"), ("middle", "ring"), ("ring", "pinky")):
-    CAPSULES[f"interosseous_{_a}_{_b}"] = ([(f"mc_{_a}", 0.15, (0.0, 0.0, 0.0)), (f"mc_{_b}", 0.15, (0.0, 0.0, 0.0))],
-                                           [(f"mc_{_a}", 0.62, (0.0, 0.0, 0.0)), (f"mc_{_b}", 0.62, (0.0, 0.0, 0.0))],
-                                           0.0060)  # stops short of the heads: the valleys between knuckles
+    CAPSULES[f"interosseous_{_a}_{_b}"] = (
+        [(f"mc_{_a}", 0.15, (0.0, 0.0, 0.0)), (f"mc_{_b}", 0.15, (0.0, 0.0, 0.0))],
+        [(f"mc_{_a}", 0.62, (0.0, 0.0, 0.0)), (f"mc_{_b}", 0.62, (0.0, 0.0, 0.0))],
+        0.0060,
+    )  # stops short of the heads: the valleys between knuckles
 # a phalanx's shaft is narrower than its heads; flesh fills the waist (m added mid-shaft: back, palm, sides)
 SHAFT_FILL = (0.0008, 0.0020, 0.0018)
 K_FINGER = 0.005  # smooth-minimum width within a finger
@@ -201,8 +214,14 @@ class HandParams:
     sex: float = 1.0  # 0 female .. 1 male (picks the ANSUR reference)
 
     def key(self) -> tuple:
-        return (round(self.hand_length, 6), round(self.hand_breadth, 6), round(self.digit_ratio, 5),
-                tuple(round(x, 4) for x in self.bone_shape), round(self.tissue, 4), round(self.sex, 4))
+        return (
+            round(self.hand_length, 6),
+            round(self.hand_breadth, 6),
+            round(self.digit_ratio, 5),
+            tuple(round(x, 4) for x in self.bone_shape),
+            round(self.tissue, 4),
+            round(self.sex, 4),
+        )
 
 
 def _ref(sex: float, name: str) -> tuple[float, float]:
@@ -259,20 +278,35 @@ def hand_skeleton_traits():
     from ..family.species import TraitSpec
 
     return {
-        "hand_length": TraitSpec("hand_length", "scalar", 0.80, "Hand length (own part, SD)", 0.2, mean=0.0,
-                                 sigma=1.0, low=-3.0, high=3.0),
-        "hand_breadth": TraitSpec("hand_breadth", "scalar", 0.70, "Hand breadth (own part, SD)", 0.2, mean=0.0,
-                                  sigma=1.0, low=-3.0, high=3.0),
-        "digit_ratio": TraitSpec("digit_ratio", "scalar", 0.66, "Index to ring finger ratio (2D:4D)", 0.3,
-                                 mean=0.956, sigma=0.03, low=0.85, high=1.07),
-        "finger_bones_1": TraitSpec("finger_bones_1", "scalar", 0.75, "Finger bone shape 1 (SD)", 0.3, mean=0.0,
-                                    sigma=1.0, low=-2.5, high=2.5),
-        "finger_bones_2": TraitSpec("finger_bones_2", "scalar", 0.75, "Finger bone shape 2 (SD)", 0.3, mean=0.0,
-                                    sigma=1.0, low=-2.5, high=2.5),
-        "finger_bones_3": TraitSpec("finger_bones_3", "scalar", 0.75, "Finger bone shape 3 (SD)", 0.3, mean=0.0,
-                                    sigma=1.0, low=-2.5, high=2.5),
-        "hand_tissue": TraitSpec("hand_tissue", "scalar", 0.50, "Hand soft tissue (SD)", 0.4, mean=0.0, sigma=1.0,
-                                 low=-2.5, high=2.5),
+        "hand_length": TraitSpec(
+            "hand_length", "scalar", 0.80, "Hand length (own part, SD)", 0.2, mean=0.0, sigma=1.0, low=-3.0, high=3.0
+        ),
+        "hand_breadth": TraitSpec(
+            "hand_breadth", "scalar", 0.70, "Hand breadth (own part, SD)", 0.2, mean=0.0, sigma=1.0, low=-3.0, high=3.0
+        ),
+        "digit_ratio": TraitSpec(
+            "digit_ratio",
+            "scalar",
+            0.66,
+            "Index to ring finger ratio (2D:4D)",
+            0.3,
+            mean=0.956,
+            sigma=0.03,
+            low=0.85,
+            high=1.07,
+        ),
+        "finger_bones_1": TraitSpec(
+            "finger_bones_1", "scalar", 0.75, "Finger bone shape 1 (SD)", 0.3, mean=0.0, sigma=1.0, low=-2.5, high=2.5
+        ),
+        "finger_bones_2": TraitSpec(
+            "finger_bones_2", "scalar", 0.75, "Finger bone shape 2 (SD)", 0.3, mean=0.0, sigma=1.0, low=-2.5, high=2.5
+        ),
+        "finger_bones_3": TraitSpec(
+            "finger_bones_3", "scalar", 0.75, "Finger bone shape 3 (SD)", 0.3, mean=0.0, sigma=1.0, low=-2.5, high=2.5
+        ),
+        "hand_tissue": TraitSpec(
+            "hand_tissue", "scalar", 0.50, "Hand soft tissue (SD)", 0.4, mean=0.0, sigma=1.0, low=-2.5, high=2.5
+        ),
     }
 
 
@@ -391,8 +425,19 @@ class GrownHand:
         for b in bones:
             bones[b][:, 1] = yc + (bones[b][:, 1] - yc) * by
         jpos[:, 1] = yc + (jpos[:, 1] - yc) * by
-        hand = cls(p, bones, dict(hb.faces), list(hb.joints), hb.parent.copy(), jpos, hb.joint_axes.copy(),
-                   list(hb.joint_bone), {}, hb.palm.copy(), device)
+        hand = cls(
+            p,
+            bones,
+            dict(hb.faces),
+            list(hb.joints),
+            hb.parent.copy(),
+            jpos,
+            hb.joint_axes.copy(),
+            list(hb.joint_bone),
+            {},
+            hb.palm.copy(),
+            device,
+        )
         hand.frames = {b: hand._frame(b) for b in bones}
         return hand
 
@@ -416,8 +461,9 @@ class GrownHand:
         if radial[1] < 0 and grp != "thumb":  # radial = towards the thumb (+y)
             radial = -radial
         s = (v - c) @ along
-        return Frame(c + along * 0.5 * (s.max() + s.min()), np.stack([along, back, radial]),
-                     0.5 * float(s.max() - s.min()))
+        return Frame(
+            c + along * 0.5 * (s.max() + s.min()), np.stack([along, back, radial]), 0.5 * float(s.max() - s.min())
+        )
 
     # -- joints and posing --------------------------------------------------------------------------------------
     def rest_world(self) -> np.ndarray:
@@ -465,8 +511,12 @@ class GrownHand:
         perp = r - np.outer(s, fr.axes[0])
         n = _unit(perp)
         cb, cr = n @ fr.axes[1], n @ fr.axes[2]
-        t = (d * np.maximum(cb, 0) ** 2 + pa * np.maximum(-cb, 0) ** 2 + ra * np.maximum(cr, 0) ** 2
-             + ul * np.maximum(-cr, 0) ** 2)
+        t = (
+            d * np.maximum(cb, 0) ** 2
+            + pa * np.maximum(-cb, 0) ** 2
+            + ra * np.maximum(cr, 0) ** 2
+            + ul * np.maximum(-cr, 0) ** 2
+        )
         if b.startswith(("pp_", "mp_", "dp_")):  # fill the shaft's waist
             u = np.clip(s / max(fr.length, 1e-6), -1, 1)
             fb, fp, fs = SHAFT_FILL
@@ -541,8 +591,9 @@ class GrownHand:
         for b in self.bones:
             self.mesh(b)
         # Warp's CPU launches release the GIL: one thread per core over the bones
-        ds = dict(zip(self.bones, _pool().map(lambda b: self._meshes[b].distance(qs[b]), list(self.bones)),
-                      strict=True))
+        ds = dict(
+            zip(self.bones, _pool().map(lambda b: self._meshes[b].distance(qs[b]), list(self.bones)), strict=True)
+        )
         for b in self.bones:
             q, d = qs[b], ds[b]
             near = d < FAR
@@ -551,8 +602,12 @@ class GrownHand:
                 t[near] = self.thickness(b, q[near])
             terms[b] = np.where(near, d - t, FAR)
         # the palm blends its bones broadly, but not round the metacarpal heads: knuckles stand out of the back
-        heads = np.array([X[b][:3, :3] @ (self.frames[b].centre + self.frames[b].axes[0] * self.frames[b].length)
-                          + X[b][:3, 3] for b in (f"mc_{f}" for f in FINGERS)])
+        heads = np.array(
+            [
+                X[b][:3, :3] @ (self.frames[b].centre + self.frames[b].axes[0] * self.frames[b].length) + X[b][:3, 3]
+                for b in (f"mc_{f}" for f in FINGERS)
+            ]
+        )
         near = np.linalg.norm(p[:, None, :] - heads[None], axis=2).min(1)
         kp = K_PALM * (1.0 - KNUCKLE_SHARP * np.clip(1.0 - near / (KNUCKLE_R * self.size_scale()), 0.0, 1.0))
         groups = {g: np.full(len(p), FAR) for g in ("palm",) + DIGITS}
@@ -575,8 +630,10 @@ class GrownHand:
             if g == "palm":
                 other = np.min([groups[f][sel] + CONTACT_BASE * base[f][sel] for f in DIGITS], axis=0)
             else:
-                other = np.min([groups["palm"][sel] + CONTACT_BASE * base[g][sel]]
-                               + [groups[f][sel] for f in DIGITS if f != g], axis=0)
+                other = np.min(
+                    [groups["palm"][sel] + CONTACT_BASE * base[g][sel]] + [groups[f][sel] for f in DIGITS if f != g],
+                    axis=0,
+                )
             out[sel] = np.maximum(union[sel], 0.5 * (groups[g][sel] - other))
         return out
 
@@ -666,11 +723,20 @@ class GrownHand:
             M = np.stack([X[names[i]] for i in order[:, k]])
             if rest_X is not None:
                 M = M @ np.linalg.inv(np.stack([rest_X[names[i]] for i in order[:, k]]))
-            out += w[:, k:k + 1] * (np.einsum("nij,nj->ni", M[:, :3, :3], v) + M[:, :3, 3])
+            out += w[:, k : k + 1] * (np.einsum("nij,nj->ni", M[:, :3, :3], v) + M[:, :3, 3])
         return out
 
-    def fit_skin(self, v0: np.ndarray, tris: np.ndarray, rest_len: np.ndarray, world=None, iters: int = 12,
-                 cut: float | None = None, fixed: np.ndarray | None = None, owner=None) -> np.ndarray:
+    def fit_skin(
+        self,
+        v0: np.ndarray,
+        tris: np.ndarray,
+        rest_len: np.ndarray,
+        world=None,
+        iters: int = 12,
+        cut: float | None = None,
+        fixed: np.ndarray | None = None,
+        owner=None,
+    ) -> np.ndarray:
         """Settle skin vertices on the (posed) envelope: project onto it, then slide along it as a membrane
         (edge springs at ``rest_len``, tangential moves only), ``iters`` times. ``fixed``: vertices that stay.
         ``owner``: each vertex's part (``skin_owner``), for skin pressed on skin (``envelope``)."""
@@ -686,8 +752,9 @@ class GrownHand:
             x = x2
         return self.unfold(x, tris, world, fixed, owner)
 
-    def keep_off_bones(self, x: np.ndarray, world=None, least: float = SKIN, skip=("radius", "ulna"),
-                       h: float = 0.0001) -> np.ndarray:
+    def keep_off_bones(
+        self, x: np.ndarray, world=None, least: float = SKIN, skip=("radius", "ulna"), h: float = 0.0001
+    ) -> np.ndarray:
         """Skin points moved out to at least ``least`` from every bone (the skin itself never thins below that):
         along each near bone's distance gradient."""
         x = np.asarray(x, np.float64).copy()
@@ -700,8 +767,13 @@ class GrownHand:
             if not len(near):
                 continue
             p = x[near]
-            g = np.stack([(self.bone_distance(b, p + e, X[b]) - self.bone_distance(b, p - e, X[b])) / (2 * h)
-                          for e in np.eye(3) * h], 1)
+            g = np.stack(
+                [
+                    (self.bone_distance(b, p + e, X[b]) - self.bone_distance(b, p - e, X[b])) / (2 * h)
+                    for e in np.eye(3) * h
+                ],
+                1,
+            )
             x[near] = p + _unit(g) * (least - d[near])[:, None]
         return x
 
@@ -872,5 +944,15 @@ def mirror(hand_points: np.ndarray) -> np.ndarray:
     return out
 
 
-__all__ = ["ANSUR", "GrownHand", "HandBones", "HandParams", "hand_params", "hand_skeleton_traits", "mirror",
-           "reference", "smin", "replace"]
+__all__ = [
+    "ANSUR",
+    "GrownHand",
+    "HandBones",
+    "HandParams",
+    "hand_params",
+    "hand_skeleton_traits",
+    "mirror",
+    "reference",
+    "smin",
+    "replace",
+]

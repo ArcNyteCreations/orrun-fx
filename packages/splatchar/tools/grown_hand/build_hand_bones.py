@@ -38,8 +38,12 @@ import numpy as np
 import scipy.io as sio
 from scipy.spatial import cKDTree
 
-FINGERS = {"index": ("Index", "second"), "middle": ("Middle", "third"), "ring": ("Ring", "fourth"),
-           "pinky": ("Little", "fifth")}
+FINGERS = {
+    "index": ("Index", "second"),
+    "middle": ("Middle", "third"),
+    "ring": ("Ring", "fourth"),
+    "pinky": ("Little", "fifth"),
+}
 ORDINAL = {"thumb": "first", "index": "second", "middle": "third", "ring": "fourth", "pinky": "fifth"}
 MC = {"thumb": "First", "index": "Second", "middle": "Third", "ring": "Fourth", "pinky": "Fifth"}
 CARPALS = ("Capitate", "Hamate", "Lunate", "Pisiform", "Scaphoid", "Trapezium", "Trapezoid", "Triquetrum")
@@ -216,7 +220,7 @@ def main(zpath, mpath, out):
             vv = s * v @ R.T + T
             bones[f"{bn}_{f}"] = (vv, fa)
             # modes at one standard deviation (soup rows -> welded vertices), in the rest frame
-            mo = ev[off:off + n, :, :N_MODES] * sd[:N_MODES] / 1000.0 * s  # (n, 3, k) metres
+            mo = ev[off : off + n, :, :N_MODES] * sd[:N_MODES] / 1000.0 * s  # (n, 3, k) metres
             acc = np.zeros((len(v), 3, N_MODES))
             np.add.at(acc, inv, mo)
             acc /= np.bincount(inv, minlength=len(v))[:, None, None]
@@ -263,9 +267,15 @@ def main(zpath, mpath, out):
         used, inv = np.unique(tri, return_inverse=True)
         bones[b] = _cap(v[used], inv.reshape(-1, 3))
 
-    data = {"bones": np.array(list(bones)), "joints": np.array(jn), "joint_parent": np.array(jp, np.int32),
-            "joint_pos": np.array(jpos, np.float32), "joint_axes": np.array(jax, np.float32),
-            "joint_bones": np.array(jbone), "palm": palm.astype(np.float32)}
+    data = {
+        "bones": np.array(list(bones)),
+        "joints": np.array(jn),
+        "joint_parent": np.array(jp, np.int32),
+        "joint_pos": np.array(jpos, np.float32),
+        "joint_axes": np.array(jax, np.float32),
+        "joint_bones": np.array(jbone),
+        "palm": palm.astype(np.float32),
+    }
     for k, (v, f) in bones.items():
         data[f"v_{k}"] = v.astype(np.float32)
         data[f"f_{k}"] = f.astype(np.int32)

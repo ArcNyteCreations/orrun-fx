@@ -36,7 +36,7 @@ def test_traits_are_appended_and_heritable():
     from splatchar.family.species import _human_traits
 
     names = list(_human_traits())
-    assert names[-len(t):] == list(t)  # last, so seeded founders keep every older trait's draw
+    assert names[-len(t) :] == list(t)  # last, so seeded founders keep every older trait's draw
     assert all(0.4 <= s.heritability <= 0.9 for s in t.values())
 
 

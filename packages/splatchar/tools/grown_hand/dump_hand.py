@@ -13,8 +13,20 @@ import sys
 import bpy
 import numpy as np
 
-KEYS = ("metacarpal bone.", "finger of hand.", "capitate bone.", "hamate bone.", "lunate bone.", "pisiform bone.",
-        "scaphoid bone.", "trapezium bone.", "trapezoid bone.", "triquetrum bone.", "radius.", "ulna.")
+KEYS = (
+    "metacarpal bone.",
+    "finger of hand.",
+    "capitate bone.",
+    "hamate bone.",
+    "lunate bone.",
+    "pisiform bone.",
+    "scaphoid bone.",
+    "trapezium bone.",
+    "trapezoid bone.",
+    "triquetrum bone.",
+    "radius.",
+    "ulna.",
+)
 
 
 def main(blend: str, out: str) -> None:
