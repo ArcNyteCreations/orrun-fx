@@ -6782,6 +6782,7 @@ class MainWindow(QMainWindow):
         self.prefs_link.closing()
         self.stop_agent_link()
         self.stop()
+        self.rig._clear_flesh()  # its thread would call back into this window after it is deleted (#388)
         self.thread.quit()
         self.thread.wait(5000)
         self.geo_jobs.close()

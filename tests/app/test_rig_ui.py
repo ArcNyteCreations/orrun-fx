@@ -110,3 +110,19 @@ def test_rest_and_mirror_key(app, window):
     w.rig.reset()
     assert np.allclose(w.rig.q, 0.0)
     wait(app, lambda: not any(any(abs(v) > 1e-6 for v in e) for e in w.engine.get_object("hero")["keys"][0]["pose"].values()))
+
+
+def test_closing_the_window_stops_the_live_flesh(app):
+    """The live flesh's thread called back into a closed, deleted window and crashed the worker (#388)."""
+
+    class Flesh:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    w = MainWindow(engine=Engine(), end_frame=24)
+    w.rig.flesh = f = Flesh()
+    w.close()
+    assert f.closed and w.rig.flesh is None
+    w.rig._flesh_ready()  # a result queued before the close finds nothing to do
