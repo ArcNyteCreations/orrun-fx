@@ -58,9 +58,11 @@ def cmd_list(m: Manifest, as_json: bool) -> int:
     rows = []
     for c in m:
         st = status(c)
+        if c.hidden and not st.installed:  # paused (components.toml `hidden`): not offered
+            continue
         rows.append({"id": c.id, "name": c.name, "product": c.product, "group": c.group, "required": c.required,
                      "bundled": c.bundle, "licence": c.licence, "size": c.size, "supported": c.supported(),
-                     "installed": st.installed, "where": st.where, "version": st.version or c.version})
+                     "installed": st.installed, "where": st.where, "version": st.version or c.version, "hidden": c.hidden})
     if as_json:
         print(json.dumps(rows, indent=2))
         return 0

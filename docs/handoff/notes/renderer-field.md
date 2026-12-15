@@ -168,5 +168,33 @@ doc section "Photoreal humans in extreme close-up" places the work:
 
 ## For FR5 (next)
 - Read stores with `field_store.open_store(...).field_instances(matrix)`; the golden store stays the contract test.
+- Speeds are CPU-only so far (one 512 px, 256 spp field render ~15-20 min on 4 cloud CPUs); measure on the 4090.
 - The viewport frame goes through `display.display_device` on the device (no float read-back).
 - Don't retry list (ROADMAP_FULL 2.1) applies.
+
+## FR6 done (film mode: skin, relief, volumes, passes) - branch claude/project-thread-t30huj
+- Subsurface and biophysical skin on field surfaces: the random walk runs inside the field (inside = negative
+  distance) and leaves where it turns positive; entry steps under the geometric normal by min(RAY_EPS, 0.01 mfp).
+  Skin tiles (`skin_epi`, `skin_derm`) replace the material's SkinParams per texel. Field surfaces still can't emit.
+- Skin storage gate: BC6H vs f16 dE2000 per texel p99 1.5 (r = 8) / 0.80 (r = 16), rendered p99 0.87 at 1024 spp.
+  Call (owner rule "more accurate by default", agreed with C1): hero stores f16, bc6h for body/LOD.
+  Bench: `bench/skin_gate.py` (`data/skin_lab_jacobian.json`).
+- Detail recipe = hit-time displacement: `recipe.py` (CPU reference), `field_gpu.recipe_h` / `walk_brick`'s displaced
+  march (bounded step from per-brick H, L, then bisection), FD normal. GPU vs CPU: ridges 3e-5 mm, pores 1e-5,
+  microrelief 1e-3 mm. Footprint fade uses the camera's pixel angle x the ray's own t (secondary rays fade less).
+- Volumes (`volume.py`, `Scene.add_volume`, one per scene): Cycles' Principled Volume (pyro look in `pyro_volume`)
+  over sparse 8^3 leaves, delta tracking with spectral weights, ratio-tracked shadows, HG NEE, blackbody emission
+  (Planck spectrum in spectral renders). Closed-form tests: Beer-Lambert, absorption colour, furnace, fire,
+  sun single scatter. The cached viewport (FR4/FR5) doesn't see volumes yet. Gotcha: never
+  `wp.rand_init(wp.randi(rng))` - it replays the parent's stream (shadow rays re-drew their own collision: 2x dark).
+- Passes: `volume_direct` / `volume_indirect` (EXR `VolumeDir`/`VolumeInd`) for paths that scattered first in a volume.
+- Hero instances (bricks version 2, C1 reference `unified/bricks.py` on er4tid): `field_store` reads version 2
+  (`instances.priority/cover/band`), `Store.distance`/`read` blend lerp(plain union, hero, w) lowest priority first,
+  material pick at w >= 0.5; `Store.add_to(scene)` places them (`field_instances` refuses hero stores). GPU
+  (`field_gpu._hero/_plain_cut/_band_march`): plain instances skip cover boxes, a hero's core (w = 1) is its own walk,
+  the band is marched on the blended distance (point reads, bounded steps, bisection); hits within 1e-3 of the CPU
+  surface (tests/test_field_heroes.py; 5e-3 where a store has only coarser levels: those aprons are f16). With heroes
+  the upload also carries every store's levels 1..top, so band reads with no level-0 brick fall to the coarser level
+  as the CPU does (a hero standing out of the body works). GPU limits: heroes must not overlap (refused), at most 8;
+  tiles in the band come from one surface (w >= 0.5) instead of the lerp. Revisit at the FR7 finger gate if the
+  wrist/neck band shows.

@@ -465,6 +465,26 @@ class TileGrid:
         tiles = self.active_tiles()
         return (tiles[:, None, :] * TILE + lijk[None]).reshape(-1, 3)
 
+    def voxel_index(self, ijk) -> np.ndarray:
+        """Linear field index of each voxel ``(n, 3)``, or -1 where it is outside the domain or its tile is
+        inactive (the host twin of the kernels' ``index``)."""
+        ijk = np.asarray(ijk, dtype=np.int64).reshape(-1, 3)
+        out = np.full(len(ijk), -1, dtype=np.int64)
+        inside = np.all((ijk >= 0) & (ijk < np.array(self.shape)), axis=1)
+        if not self.n_active or not inside.any():
+            return out
+        t = ijk[inside] // TILE
+        lin = np.ravel_multi_index(tuple(t.T), self.tiles_shape)
+        tiles = self.active_tiles()
+        act = np.ravel_multi_index(tuple(tiles.T.astype(np.int64)), self.tiles_shape)
+        order = np.argsort(act, kind="stable")
+        pos = np.minimum(np.searchsorted(act[order], lin), len(act) - 1)
+        hit = act[order][pos] == lin
+        slots = self._active[order][pos].astype(np.int64)
+        local = (ijk[inside] % TILE) @ np.array([64, 8, 1], dtype=np.int64)
+        out[np.nonzero(inside)[0]] = np.where(hit, slots * TILE_VOXELS + local, -1)
+        return out
+
     def values(self, name: str) -> np.ndarray:
         """Active voxels of a field, in ``voxel_coords`` order."""
         f = self.fields[name].numpy().reshape(-1, TILE_VOXELS)

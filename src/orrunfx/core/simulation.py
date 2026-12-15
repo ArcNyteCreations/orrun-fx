@@ -59,6 +59,9 @@ def resolve_cloth_backend(scene: Scene, requested: str | None = None) -> str:
     field_rules = [r for r in scene.coupling if r["source"] == "field"]
     if getattr(scene, "field_colliders", None) and (not field_rules or any(r["target"] == "cloth" for r in field_rules)):
         return "vbd"  # field parts as colliders (FS4): the VBD backend reads them (ZOZO does not yet)
+    if any(r["source"] == "cloth" and r["target"] == "hair" and r.get("mode", "lagged") == "lagged"
+           for r in scene.coupling):
+        return "vbd"  # hair pushing back on cloth (a hood resting on the hair): ZOZO would keep it one way (#365)
     sources = {r["source"] for r in scene.coupling if r["target"] == "cloth"}
     two_way = any(o.solver in sources and not isinstance(o, AnimatedBox) for o in scene.colliders())
     return "zozo" if available()[0] and not two_way else "vbd"
