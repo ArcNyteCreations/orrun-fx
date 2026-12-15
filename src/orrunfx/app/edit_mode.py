@@ -850,6 +850,8 @@ class EditMode(QObject):
         return True
 
     def _knife_on_face(self, m: Modal, pos: QPointF) -> bool:
+        if m.plane is None:
+            return False
         p0, nrm = m.plane
         o, d = self.view._ray(pos)
         o, d = np.asarray(o, float), np.asarray(d, float)

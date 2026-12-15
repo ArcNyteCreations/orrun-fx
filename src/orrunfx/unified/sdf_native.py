@@ -64,8 +64,9 @@ def compile_model(model, meshes: list | None = None) -> str | None:
             from splatchar.model.cage import Cage
 
             V, T = Cage.from_dict(n["cage"]).subdivide(int(n.get("levels", 2))).triangles()
-            meshes.append((np.ascontiguousarray(V, np.float64), np.ascontiguousarray(T, np.int64)))
-            e = {"kind": "mesh", "mesh": len(meshes) - 1, "xf": None}
+            ms: list = meshes if meshes is not None else []  # never empty-handed: checked above
+            ms.append((np.ascontiguousarray(V, np.float64), np.ascontiguousarray(T, np.int64)))
+            e = {"kind": "mesh", "mesh": len(ms) - 1, "xf": None}
             rnd = float(n.get("round", 0.0))
             if rnd:  # the recipe's cage is its surface's distance less the round
                 out.append(e)

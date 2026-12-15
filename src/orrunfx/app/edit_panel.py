@@ -214,9 +214,10 @@ class EditPanel(GlassFrame):
     def _fit(self) -> None:
         """Size the box to its contents at its fixed width (wrapped readouts and the cage badge need the height
         for that width, which adjustSize alone misses), then place it."""
-        if not self.isVisible():
+        lay = self.layout()
+        if not self.isVisible() or lay is None:
             return
-        h = self.layout().totalHeightForWidth(self.width())
+        h = lay.totalHeightForWidth(self.width())
         if h > 0 and h != self.height():
             self.setFixedHeight(h)
         self.place()
