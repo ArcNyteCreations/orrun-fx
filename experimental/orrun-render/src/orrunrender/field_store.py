@@ -37,10 +37,10 @@ from . import field_tiles as FT
 
 FORMAT = "orrunfx.stream/1"
 KIND = "bricks"
-VERSION = 1  # the newest store version this reader knows
+VERSION = 2  # the newest store version this reader knows (2: hero instances, bc6h/f16 tiles; C1)
 SHAPE_OPS = ("union", "subtract", "intersect", "replace", "offset")
 KEEP = 1.8  # U1 keeps a brick below the top when a corner is within this many cells of the surface
-_BC_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8}
+_BC_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8, "bc6h": 16, "f16": 96, "r32f": 64}  # FR6: skin, recipe
 _DT = {"u8": "<u1", "u16": "<u2", "f16": "<f2", "f32": "<f4"}
 
 
@@ -68,6 +68,27 @@ class Store:
     inst_ref: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int64))
     inst_xf: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 4)))
     folder: Path | None = None
+    # version 2 hero instances (C1): priority 0 = plain; above 0 the instance blends over what lies below it inside
+    # its cover box (lo xyz, hi xyz in the referenced store's frame) with w = smoothstep(inside / band)
+    inst_priority: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int64))
+    inst_cover: np.ndarray = field(default_factory=lambda: np.zeros((0, 6)))
+    inst_band: np.ndarray = field(default_factory=lambda: np.zeros(0))
+
+    def heroes(self) -> np.ndarray:
+        """Hero instance numbers, lowest priority first (the order they apply in)."""
+        if not len(self.inst_priority):
+            return np.zeros(0, np.int64)
+        h = np.nonzero(self.inst_priority > 0)[0]
+        return h[np.argsort(self.inst_priority[h], kind="stable")]
+
+    def hero_weight(self, p: np.ndarray, i: int) -> np.ndarray:
+        """w of hero instance ``i`` at world points: smoothstep(clamp(inside / band, 0, 1)), inside = the local
+        point's distance to the cover box's nearest face (0 outside)."""
+        lp, _s, _A = self._local(np.asarray(p, np.float64).reshape(-1, 3), np.full(len(p), i, np.int64))
+        lo, hi = self.inst_cover[i, :3], self.inst_cover[i, 3:]
+        inside = np.minimum((lp - lo).min(1), (hi - lp).min(1))
+        x = np.clip(inside / max(float(self.inst_band[i]), 1e-30), 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
 
     # -- shape ---------------------------------------------------------------------------------------------------
     def far(self) -> float:
@@ -131,9 +152,26 @@ class Store:
         ``sample_sdf``; an instance's distance is scaled by its transform's smallest singular value). With
         ``nearest``, also which surface is nearest (-1 this store, else the instance number)."""
         p = np.asarray(p, np.float64).reshape(-1, 3)
+        d, who = self._plain(p, level)
+        for i in self.heroes():
+            w = self.hero_weight(p, i)
+            k = np.nonzero(w > 0)[0]
+            if not len(k):
+                continue
+            lp, smin, _A = self._local(p[k], np.full(len(k), i, np.int64))
+            e = self.refs[int(self.inst_ref[i])].distance(lp, level) * smin
+            d[k] = d[k] + w[k] * (e - d[k])
+            who[k[w[k] >= 0.5]] = i  # single-surface picks (material) switch to the hero at w >= 0.5
+        return (d, who) if nearest else d
+
+    def _plain(self, p: np.ndarray, level: int):
+        """Own bricks and the nearest plain instance (the union below the heroes), and which surface it is."""
         d = self.own_distance(p, level)
         who = np.full(len(p), -1, np.int64)
         pt, inst = self._pairs(p)
+        if len(self.inst_priority):  # heroes don't take part in the nearest-surface union; they blend after it
+            keep = self.inst_priority[inst] == 0
+            pt, inst = pt[keep], inst[keep]
         if len(pt):
             lp, smin, _A = self._local(p[pt], inst)
             e = np.empty(len(pt))
@@ -149,7 +187,7 @@ class Store:
             who[bp[closer]] = bi[closer]
         if self.bricks is None and not self.layers:
             d = np.where(np.isfinite(d), d, self.far_assembly())
-        return (d, who) if nearest else d
+        return d, who
 
     def finest_cell(self) -> float:
         cells = [self.bricks.cell] if self.bricks is not None else []
@@ -207,11 +245,25 @@ class Store:
                 if any(ly.enabled and ly.op not in SHAPE_OPS for ly in self.layers):
                     raise ValueError(f"store {self.name!r} has paint layers: resolve() it with Orrun FX first")
                 out[own] = read_tiles(self.bricks, name, p[own], n[own], level)
+        heroes = self.heroes()
+        below = who
+        if len(heroes):  # what lies below the heroes: the nearest plain surface (own or a plain instance)
+            _d, below = self._plain(p, level)
+            own = below < 0
+            if own.any():
+                out[own] = dv if self.bricks is None else read_tiles(self.bricks, name, p[own], n[own], level)
         for ri, ref in enumerate(self.refs):
-            sel = np.nonzero(~own & (self.inst_ref[np.maximum(who, 0)] == ri))[0]
+            sel = np.nonzero(~own & (self.inst_ref[np.maximum(below, 0)] == ri))[0]
             if len(sel):
-                lp, _s, A = self._local(p[sel], who[sel])
+                lp, _s, A = self._local(p[sel], below[sel])
                 out[sel] = ref.read(name, lp, np.einsum("mji,mj->mi", A, n[sel]), level)
+        for i in heroes:  # tile channels blend by w like the distance (C1, docs/UNIFIED_FIELD.md version 2)
+            w = self.hero_weight(p, i)
+            k = np.nonzero(w > 0)[0]
+            if len(k):
+                lp, _s, A = self._local(p[k], np.full(len(k), i, np.int64))
+                hv = self.refs[int(self.inst_ref[i])].read(name, lp, np.einsum("mji,mj->mi", A, n[k]), level)
+                out[k] = out[k] + w[k, None] * (hv - out[k])
         return out
 
     def channel(self, name: str):
@@ -232,14 +284,28 @@ class Store:
         if any(ly.op not in SHAPE_OPS for ly in live):
             raise ValueError(f"store {self.name!r} has paint layers: resolve() it with Orrun FX first")
         if self.bricks is None or not live:
-            return Store(self.name, self.bricks, self.meta, [], refs, self.inst_ref, self.inst_xf, self.folder)
-        return Store(self.name, _flatten(self, live), self.meta, [], refs, self.inst_ref, self.inst_xf, self.folder)
+            return Store(self.name, self.bricks, self.meta, [], refs, self.inst_ref, self.inst_xf, self.folder,
+                         self.inst_priority, self.inst_cover, self.inst_band)
+        return Store(self.name, _flatten(self, live), self.meta, [], refs, self.inst_ref, self.inst_xf, self.folder,
+                     self.inst_priority, self.inst_cover, self.inst_band)
 
     def field_instances(self, matrix=None) -> list[tuple[str, F.BrickSet, np.ndarray]]:
         """(name, brick set, 3x4 local-to-world) for every object this store places, layers flattened, for
-        ``Scene.add_field``; ``matrix`` places the whole store."""
+        ``Scene.add_field``; ``matrix`` places the whole store. Stores with hero instances: use :meth:`add_to`."""
         flat = self.flatten() if self.layers or self.refs else self
-        return _instances(flat, np.eye(4) if matrix is None else _m44(matrix))
+        out = _instances(flat, np.eye(4) if matrix is None else _m44(matrix))
+        if any(len(x) > 3 for x in out):
+            raise ValueError(f"store {self.name!r} has hero instances: place it with add_to(scene)")
+        return out
+
+    def add_to(self, scene, material: int = 0, matrix=None) -> list:
+        """Add every object this store places to ``scene`` (``Scene.add_field``), heroes with their cover and band;
+        ``material`` for all of them. Returns the FieldInstances."""
+        flat = self.flatten() if self.layers or self.refs else self
+        out = []
+        for x in _instances(flat, np.eye(4) if matrix is None else _m44(matrix)):
+            out.append(scene.add_field(x[0], x[1], material, x[2], x[3] if len(x) > 3 else None))
+        return out
 
 
 def _m44(m) -> np.ndarray:
@@ -254,7 +320,13 @@ def _instances(st: Store, m: np.ndarray) -> list:
     if st.bricks is not None and st.bricks.levels and len(st.bricks.levels[0]):
         out.append((st.name, st.bricks, m[:3, :].copy()))
     for i, xf in enumerate(st.inst_xf):
-        out += _instances(st.refs[int(st.inst_ref[i])], m @ _m44(xf))
+        sub = _instances(st.refs[int(st.inst_ref[i])], m @ _m44(xf))
+        if len(st.inst_priority) and st.inst_priority[i] > 0:
+            if len(sub) != 1:
+                raise ValueError(f"store {st.name!r}: hero instance {i} places {len(sub)} objects; a hero is one store")
+            # cover and band are in the referenced store's frame, which is the placed object's own
+            sub = [sub[0] + ((int(st.inst_priority[i]), st.inst_cover[i].copy(), float(st.inst_band[i])),)]
+        out += sub
     return out
 
 
@@ -390,7 +462,7 @@ def _flatten(st: Store, live: list[Layer]) -> F.BrickSet:
             ec, ep = _kept_edges(st, bs, old, coord, row_old, lv)
         levels.append(F.BrickLevel(coord.astype(np.int32), sdf, facing, tile_first, tiles, ec, ep))
     return F.BrickSet(cell=bs.cell, origin=bs.origin, levels=levels, band=bs.band, channels=dict(bs.channels),
-                      top_box=top_box)
+                      top_box=top_box, recipe_singular=bs.recipe_singular)
 
 
 def _same_grid(a: F.BrickSet, b: F.BrickSet) -> bool:
@@ -456,7 +528,9 @@ def open_store(folder: str | Path) -> Store:
     for k, v in meta.get("tile_channels", {}).items():
         if v["codec"] not in _BC_BYTES:
             raise ValueError(f"{folder}: tile channel {k} has codec {v['codec']!r}, which this reader can't decode")
-        channels[k] = FT.TileChannel(k, v["codec"], int(v["r"]), v["encoding"], tuple(v["default"]))
+        channels[k] = FT.TileChannel(k, v["codec"], int(v["r"]), v["encoding"], tuple(v["default"]),
+                                     scale=tuple(v["scale"]) if "scale" in v else None,
+                                     offset=tuple(v["offset"]) if "offset" in v else None)
     bricks = None
     nlev = int(meta.get("levels", 0))
     if nlev:
@@ -484,8 +558,10 @@ def open_store(folder: str | Path) -> Store:
                 raise ValueError(f"{folder}: level {lv} bricks are not in key order (corrupt store)")
             levels.append(level)
         top_box = (tuple(meta.get("top0", (0, 0, 0))), tuple(meta["top"])) if meta.get("dense_top") else None
+        sing = (meta.get("recipe") or {}).get("singular")  # FR6: the detail recipe's singular points (C2 format)
         bricks = F.BrickSet(cell=float(meta["cell"]), origin=np.asarray(meta["origin"], np.float64), levels=levels,
-                            band=float(meta["band"]), channels=channels, top_box=top_box)
+                            band=float(meta["band"]), channels=channels, top_box=top_box,
+                            recipe_singular=None if not sing else np.asarray(sing, np.float64).reshape(-1, 7))
     st = Store(meta.get("name", ""), bricks, meta, folder=folder)
     st.layers = [Layer(m["name"], m["op"], None if m["op"] == "paint" else open_store(_inside(folder, m["path"])),
                        m.get("blend", "hard"),
@@ -498,4 +574,11 @@ def open_store(folder: str | Path) -> Store:
         st.inst_ref = _map(folder / "instances.ref.u32", "<u4", (m,)).astype(np.int64)
         if len(st.inst_ref) and int(st.inst_ref.max()) >= len(st.refs):
             raise ValueError(f"{folder}: an instance names a reference the store does not have")
+        if meta.get("hero_instances"):
+            st.inst_priority = _map(folder / "instances.priority.u8", "<u1", (m,)).astype(np.int64)
+            st.inst_cover = _map(folder / "instances.cover.f32", "<f4", (m, 6)).astype(np.float64)
+            st.inst_band = _map(folder / "instances.band.f32", "<f4", (m,)).astype(np.float64)
+            hero = st.inst_priority > 0
+            if hero.any() and ((st.inst_cover[hero, :3] >= st.inst_cover[hero, 3:]).any() or (st.inst_band[hero] <= 0).any()):
+                raise ValueError(f"{folder}: a hero instance has an empty cover box or no band")
     return st

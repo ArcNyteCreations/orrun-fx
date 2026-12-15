@@ -80,6 +80,11 @@ class FieldInstance:
     bricks: object
     matrix: np.ndarray
     material: int = 0
+    # FR6 hero instance (bricks version 2): priority > 0 blends this store over the plain instances inside its
+    # cover box (local lo xyz, hi xyz) across ``band`` (local units); see field_store.Store.distance
+    priority: int = 0
+    cover: tuple | None = None
+    band: float = 0.0
     # FR4: where the instance is at the previous and next frame (3x4), for the Vector pass; None = not moving.
     # Not saved with the scene (a per-frame value, like Scene.camera_prev).
     matrix_prev: np.ndarray | None = None
@@ -353,6 +358,7 @@ class Scene:
     camera_next: Camera | None = None
     lamps: list[Lamp] = field(default_factory=list)
     fields: list[FieldInstance] = field(default_factory=list)
+    volumes: list = field(default_factory=list)  # FR6: volume.Volume (smoke, fire); one per scene for now
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -377,7 +383,7 @@ class Scene:
             return LampGeometry(self, set(), {}, None)
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
-                   self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields))
+                   self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields), list(self.volumes))
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
@@ -451,7 +457,7 @@ class Scene:
         self.meshes.append(mesh)
         return mesh
 
-    def add_field(self, name: str, bricks, material: int = 0, matrix=None) -> FieldInstance:
+    def add_field(self, name: str, bricks, material: int = 0, matrix=None, hero=None) -> FieldInstance:
         """FR1: a brick store (``field.BrickSet``) as an object, placed by ``matrix`` (3x4 or 4x4 local-to-world,
         default identity). Field surfaces can't emit light. FR6: subsurface and biophysical skin walk inside the field
         (inside = negative distance; the walk leaves where the distance turns positive). FR2: a store
@@ -472,9 +478,30 @@ class Scene:
         if getattr(lv0, "facing", None) is not None and "roughmetal" in getattr(lv0, "tiles", {}) and mat.bsdf is None:
             raise ValueError(f"field {name} has roughness/metal tiles (FR2): give it a Principled material "
                              "(add_material(..., bsdf=Principled())), whose roughness and metallic the tiles replace")
+        tiles = getattr(lv0, "tiles", {}) if getattr(lv0, "facing", None) is not None else {}
+        if any(k in tiles for k in ("skin_epi", "skin_derm")) and mat.skin is None:
+            raise ValueError(f"field {name} has skin tiles (FR6): give it a skin material (add_material(..., "
+                             "skin=SkinParams(...))), whose values stand where the store has no tile")
         inst = FieldInstance(str(name), bricks, m, int(material))
+        if hero is not None:  # (priority, cover (6,), band)
+            pri, cov, band = hero
+            cov = tuple(map(float, np.asarray(cov, np.float64).reshape(6)))
+            if int(pri) <= 0 or not all(cov[k] < cov[k + 3] for k in range(3)) or float(band) <= 0:
+                raise ValueError(f"field {name}: a hero needs priority > 0, a cover box with lo < hi and a band > 0")
+            inst.priority, inst.cover, inst.band = int(pri), cov, float(band)
         self.fields.append(inst)
         return inst
+
+    def add_volume(self, vol) -> None:
+        """FR6: a participating medium (``volume.Volume``: Cycles' Principled Volume over sparse grids, e.g.
+        ``volume.pyro_volume(read_vdb(path), ambient)``). Grids are in scene units; density and emission are
+        per metre (``unit_scale``). One volume per scene: merge grids onto one lattice for more."""
+        from .volume import Volume
+        if not isinstance(vol, Volume):
+            raise TypeError("add_volume takes a volume.Volume")
+        if self.volumes:
+            raise ValueError("one volume per scene for now: put the grids on one lattice")
+        self.volumes.append(vol)
 
     def add_gaussians(self, g: Gaussians) -> None:
         self.gaussians = g if self.gaussians is None else Gaussians.concat([self.gaussians, g])
@@ -517,7 +544,20 @@ class Scene:
                 from .field import to_arrays
                 arrays.update(to_arrays(f.bricks, f"store{stores[id(f.bricks)]}/"))
             meta["fields"].append({"name": f.name, "store": stores[id(f.bricks)], "material": f.material,
-                                   "matrix": np.asarray(f.matrix).tolist()})
+                                   "matrix": np.asarray(f.matrix).tolist(),
+                                   "hero": None if not f.priority else [f.priority, list(f.cover), f.band]})
+        meta["volumes"] = []
+        for i, v in enumerate(self.volumes):
+            grids = {}
+            for gname in ("density", "temperature_grid", "flame"):
+                g = getattr(v, gname)
+                if g is not None:
+                    arrays[f"vol{i}_{gname}_tiles"] = g.tiles
+                    arrays[f"vol{i}_{gname}_blocks"] = g.blocks
+                    grids[gname] = {"voxel_size": g.voxel_size, "translation": list(g.translation)}
+            meta["volumes"].append({"grids": grids, **{k: (list(x) if isinstance(x, tuple) else x)
+                                    for k, x in v.__dict__.items()
+                                    if k not in ("density", "temperature_grid", "flame")}})
         for i, m in enumerate(self.meshes):
             arrays[f"mesh{i}_v"] = m.vertices
             arrays[f"mesh{i}_t"] = m.triangles
@@ -571,7 +611,13 @@ class Scene:
                 from .field import from_arrays
                 pre = f"store{k}/"
                 loaded[k] = from_arrays({n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)})
-            scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]))
+            scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]), f.get("hero"))
+        for i, vm in enumerate(meta.get("volumes", [])):
+            from .volume import Grid, Volume
+            gr = {k: Grid(arrays[f"vol{i}_{k}_tiles"], arrays[f"vol{i}_{k}_blocks"], float(g["voxel_size"]),
+                          tuple(g["translation"])) for k, g in vm["grids"].items()}
+            kw = {k: (tuple(x) if isinstance(x, list) else x) for k, x in vm.items() if k != "grids"}
+            scene.add_volume(Volume(gr["density"], gr.get("temperature_grid"), gr.get("flame"), **kw))
         if meta["gaussians"]:
             ior, rough = meta.get("gaussian_sss", [1.4, 1.0])
             scene.gaussians = Gaussians(arrays["g_pos"], arrays["g_scale"], arrays["g_rot"], arrays["g_op"], arrays["g_alb"],

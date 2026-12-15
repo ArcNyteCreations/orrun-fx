@@ -652,7 +652,9 @@ def _sim_end(ctx, inputs, p):
       summary="Moves points by their velocity, gravity {gravity}[, drag {drag}]")
 def _particle_step(ctx, inputs, p):
     """Moves each point by its velocity ``v`` over one step (``Ctx.step``: a simulation zone's step, else one
-    frame), after adding gravity and drag to ``v``. Points without ``v`` start at rest."""
+    frame), after adding gravity and drag to ``v``, and adds the step to ``age`` where points have one
+    (Particle Source gives it). Points without ``v`` start at rest. Gas voxels (N5) stay where they are."""
+    from .gas_nodes import gas_mask
     from .geo_nodes import _need
 
     g = _need(inputs, ctx).copy()
@@ -661,9 +663,17 @@ def _particle_step(ctx, inputs, p):
     v = np.array(g.read("point", "v"), dtype=np.float64) if g.has_attrib("point", "v") else np.zeros((n, 3))
     if v.shape != (n, 3):
         raise GeometryError(f"v must be a 3-vector point attribute; it is {v.shape}")
-    v = (v + np.asarray(p["gravity"], dtype=np.float64) * dt) * math.exp(-float(p["drag"]) * dt)
+    move = ~gas_mask(g)
+    v[move] = (v[move] + np.asarray(p["gravity"], dtype=np.float64) * dt) * math.exp(-float(p["drag"]) * dt)
     g.set_attrib("point", "v", v)
-    g.attribs["point"]["P"] = g.P + v * dt
+    P = np.array(g.P, dtype=np.float64)
+    P[move] += v[move] * dt
+    g.attribs["point"]["P"] = P
+    if g.has_attrib("point", "age"):
+        age = np.array(g.read("point", "age"), dtype=np.float64)
+        if age.shape == (n,):
+            age[move] += dt
+            g.set_attrib("point", "age", age)
     return {"geometry": g}
 
 
