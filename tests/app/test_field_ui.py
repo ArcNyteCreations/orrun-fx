@@ -228,8 +228,11 @@ def test_the_plug_tool_drops_a_bolt_where_you_click(app, window):
     QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c)
     wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 3)  # washer, hex head, their union
+    # the node editor shows the new nodes (the UI monkey found it stale after a plug, seed 35717)
+    wait(app, lambda: set(window.node_view.items_by_id) == set(window.engine.scene.graph["nodes"]))
     window.repeat_displayed_field("mirror")
     wait(app, lambda: any(x["type"] == "field_mirror" for x in window.engine.scene.graph["nodes"].values()))
+    wait(app, lambda: set(window.node_view.items_by_id) == set(window.engine.scene.graph["nodes"]))
 
 
 def test_the_panel_line_tool_cuts_along_a_drag(app, window):

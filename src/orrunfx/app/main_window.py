@@ -73,6 +73,7 @@ from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
+from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
 from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
@@ -4224,6 +4225,17 @@ class MainWindow(QMainWindow):
                         f"{result['limit_violations']} poses past the limits{swing}{past}", 8000)  # fmt: skip
         if name in CREATE_EDITS:
             self._on_create_done(name, result)
+        if name in FIELD_COMMANDS and name not in FIELD_READS and name != "field_collider" and isinstance(result, dict):
+            # a field tool (plug, repeat, draw cut...) added or changed field nodes: the node editor, outliner and
+            # undo buttons follow, and the shot rebuilds with the new field (field_collider does its own above);
+            # an agent steps the scene itself, so its edits only drop the old frames (as undo does)
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            if origin == "UI":
+                self._scene_changed(self.slider.value())
+            else:
+                self._clear_cache()
         if (name in EDIT_COMMANDS and name not in EDIT_READS) or (name in SCULPT_COMMANDS and name not in SCULPT_READS):
             self._refresh_scene()  # Edit mode's ops or Sculpt mode's strokes changed the field
             self._refresh_markers()
