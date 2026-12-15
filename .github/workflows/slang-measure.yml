@@ -1,0 +1,71 @@
+# Stack round 2026-12-15: Slang + Vulkan RT / D3D12 / CUDA-OptiX and Warp + OptiX against the Warp brick tracer
+# (experimental/slang-measure). Same rays for every backend: rays/s, per-ray match, cold compile, Qt embedding,
+# SlangPy call cost. Runs only on the measurement branch, on the local RTX 4090 (Windows: Vulkan, D3D12 and the
+# Qt test need the real driver, not a Linux pod). Measurement only: nothing here ships.
+name: slang-measure
+
+on:
+  push:
+    branches: [claude/project-thread-e61528]
+    paths:
+      - experimental/slang-measure/**
+      - .github/workflows/slang-measure.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slang-measure-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    if: github.repository == 'ArcNyteCreations/orrun-fx'
+    runs-on: [self-hosted, local-gpu]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: nvidia-smi
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - name: Install (own venv)
+        run: |
+          uv venv --seed --python 3.13 .svenv
+          if [ -x .svenv/Scripts/python.exe ]; then VPY=$PWD/.svenv/Scripts/python.exe; else VPY=$PWD/.svenv/bin/python; fi
+          "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" "slangpy==0.43.1" flip-evaluator \
+            "PySide6-Essentials>=6.8"
+          "$VPY" -m pip install -q "warp-optix==0.4.0" || echo "::warning::warp-optix did not install on this Python"
+          "$VPY" -m pip list 2>/dev/null | grep -i -E "warp|slang|optix|pyside|numpy|flip"
+          echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - name: Rays/s and per-ray match (FR1 bricks, 10k instances, 2M hair segments, 2M triangles)
+        timeout-minutes: 60
+        working-directory: experimental/slang-measure
+        run: '"$VPY" measure.py --out "$GITHUB_WORKSPACE/slang-out"'
+      - name: Cold and warm compile
+        if: always()
+        timeout-minutes: 30
+        working-directory: experimental/slang-measure
+        run: '"$VPY" cold_compile.py "$GITHUB_WORKSPACE/slang-out"'
+      - name: Qt embedding (Vulkan and D3D12 surfaces, readback fallback)
+        if: always()
+        timeout-minutes: 10
+        working-directory: experimental/slang-measure
+        run: '"$VPY" qt_embed.py "$GITHUB_WORKSPACE/slang-out"'
+      - name: Report
+        if: always()
+        working-directory: experimental/slang-measure
+        run: |
+          "$VPY" report.py "$GITHUB_WORKSPACE/slang-out" > /dev/null || true
+          cat "$GITHUB_WORKSPACE/slang-out/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+          echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: slang-measure-${{ github.run_id }}
+          path: slang-out/
+          retention-days: 30
