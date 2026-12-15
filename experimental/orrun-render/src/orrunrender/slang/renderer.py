@@ -30,10 +30,10 @@ MAX_LEVELS = 9  # StoreInfo.child_lo/hi hold levels 1..8
 STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_base", "<i4"), ("top0", "<i4", 4),
                      ("dims", "<i4", 4), ("pad", "<i4", 4)])
 INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("pad", "<i4"), ("r", "<i4", 4),
-                    ("t0", "<i4", 4), ("w2o", "<f4", (3, 4))])
+                    ("t0", "<i4", 4), ("w2o", "<f4", (3, 4)), ("fx", "<i4", 4)])
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
                                          "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "pad0", "pad1")])
-assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 96 and PMAT_DT.itemsize == 48
+assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 48
 
 
 def make_device(api: str, cache: Path | None = None, salt: int | None = None) -> spy.Device:
@@ -80,11 +80,14 @@ def _aabb_blas(device, lo: np.ndarray, hi: np.ndarray):
     return _build(device, d, spy.AccelerationStructureKind.bottom_level), buf
 
 
-def _tlas(device, blases, mats):
+def _tlas(device, blases, mats, masks=None):
+    """Top level over (blas, 3x4 local-to-world) pairs; instance k gets instance index k and ``masks[k]`` (default
+    0xFF: every ray query sees it)."""
     il = device.create_acceleration_structure_instance_list(len(mats))
     for k, (m, blas) in enumerate(zip(mats, blases)):
         il.write(k, {"transform": spy.float3x4(np.asarray(m, np.float32)), "instance_id": k,
-                     "instance_mask": 0xFF, "instance_contribution_to_hit_group_index": 0,
+                     "instance_mask": 0xFF if masks is None else int(masks[k]),
+                     "instance_contribution_to_hit_group_index": 0,
                      "flags": spy.AccelerationStructureInstanceFlags.none, "acceleration_structure": blas.handle})
     d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
@@ -122,13 +125,7 @@ class SlangRenderer:
         from orrunrender import principled as P
         from orrunrender.render import SOBOL_DIRECTIONS
 
-        if scene.meshes or (scene.gaussians is not None and len(scene.gaussians)):
-            raise ValueError("the Slang FR1 core renders field instances only (no meshes or splats yet)")
-        if any(la.kind != "sun" for la in scene.lamps):
-            raise ValueError("the Slang FR1 core has the sun only (no point, spot or area lamps yet)")
-        for m in scene.materials:
-            if m.is_emissive or m.subsurface > 0 or m.skin is not None:
-                raise ValueError("the Slang FR1 core has no emissive or subsurface materials yet")
+        self._check(scene)
         self.api = api
         self.scene = scene
         self.timings: dict[str, float] = {}
@@ -226,6 +223,7 @@ class SlangRenderer:
             m[:3, :] = inst.matrix
             mats.append(m[:3, :])
             insts[k]["store"], insts[k]["mat"] = si, inst.material
+            insts[k]["fx"][0] = k
             insts[k]["nax"] = int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis")
             insts[k]["r"], insts[k]["t0"] = st_r[si], st_t0[si]
             insts[k]["w2o"] = np.linalg.inv(m)[:3, :]
@@ -241,8 +239,8 @@ class SlangRenderer:
         ao = cat([t.reshape(-1, t.shape[-1])[:, :1] for t in tex["occlusion"]], np.float64, np.zeros((0, 1))) / 255.0
         nrm = cat([t.reshape(-1, t.shape[-1])[:, :2] for t in tex["normal"]], np.float64, np.zeros((0, 2))) / 127.5 - 1.0
         arrays = {
-            "g_store": np.array(st_rows, STORE_DT),
-            "g_inst": insts,
+            "g_store": np.array(st_rows, STORE_DT) if st_rows else np.zeros(1, STORE_DT),
+            "g_inst": insts if len(insts) else np.zeros(1, INST_DT),
             "g_apron": cat(apr_all, np.float16, [0]).ravel(),
             "g_blo": cat(lo_all, np.float32, np.zeros((1, 4))),
             "g_nb": cat(nb_all, np.int32, [-1]).ravel(),
@@ -284,6 +282,8 @@ class SlangRenderer:
         assert len(tab) == 134176 + 3072, "principled table layout changed: update principled.slang OFF_*"
         arrays.update(g_mat_albedo=alb, g_mat_pidx=pidx, g_pmats=pm, g_ptab=tab.astype(np.float32),
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
+        self.stores = stores
+        self._extra(scene, arrays, stores)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
 
@@ -292,6 +292,52 @@ class SlangRenderer:
                      for k, v in arrays.items()}
         self.timings["upload_s"] = time.perf_counter() - t0
         t0 = time.perf_counter()
+        self._accel(scene, st_boxes, stores, mats)
+        self.timings["bvh_s"] = time.perf_counter() - t0
+        self.flags = {"g_smooth": 1 if field_normals == "smooth" else 0,
+                      "g_seam": float(G.SEAM if field_seam is None else field_seam),
+                      "g_ao": 1 if field_ao else 0,
+                      "g_filt": G.FILTERS[field_filter or G.FILTER],
+                      "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0}
+        self.flags.update(getattr(self, "_flags", {}))
+        self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
+        self.clear()
+
+        # sun (Scene.with_lamp_geometry: the same parameters the Warp renderer uploads)
+        sun = scene.with_lamp_geometry().sun
+        self.sun = sun
+        t0 = time.perf_counter()
+        prog = self._program()
+        self.kernel = dev.create_compute_kernel(prog)
+        self.timings["compile_s"] = time.perf_counter() - t0
+        # the scene block R: written once here, then bound with one call a dispatch
+        self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
+        self._fill(spy.ShaderCursor(self.res))
+        self.samples = 0
+        self.seconds = 0.0
+
+    def _check(self, scene) -> None:
+        """Refuse what this core can't render (FilmRenderer takes full scenes)."""
+        if scene.meshes or (scene.gaussians is not None and len(scene.gaussians)):
+            raise ValueError("the Slang FR1 core renders field instances only (meshes: orrunrender.slang.FilmRenderer)")
+        if any(la.kind != "sun" for la in scene.lamps):
+            raise ValueError("the Slang FR1 core has the sun only (lamps: orrunrender.slang.FilmRenderer)")
+        for m in scene.materials:
+            if m.is_emissive or m.subsurface > 0 or m.skin is not None:
+                raise ValueError("the Slang FR1 core has no emissive or subsurface materials (FilmRenderer has)")
+        if scene.volumes or any(int(getattr(f, "priority", 0)) > 0 for f in scene.fields):
+            raise ValueError("the Slang FR1 core has no volumes or hero instances (FilmRenderer has)")
+
+    def _extra(self, scene, arrays: dict, stores: dict) -> None:
+        """Hook: more scene arrays (FilmRenderer). The base binds the film block's empty defaults."""
+        from .film import empty_arrays
+
+        arrays.update(empty_arrays())
+
+    def _accel(self, scene, st_boxes, stores, mats) -> None:
+        """BLAS per store (procedural brick boxes), TLAS over the field instances."""
+        dev = self.dev
         blases = []
         for lo, hi in st_boxes:
             b, buf = _aabb_blas(dev, lo, hi)
@@ -300,26 +346,9 @@ class SlangRenderer:
         self.tlas, il = _tlas(dev, [blases[stores[id(i.bricks)]] for i in scene.fields], mats)
         self.blases = blases
         self.keep += blases + [il]
-        self.timings["bvh_s"] = time.perf_counter() - t0
-        self.flags = {"g_smooth": 1 if field_normals == "smooth" else 0,
-                      "g_seam": float(G.SEAM if field_seam is None else field_seam),
-                      "g_ao": 1 if field_ao else 0,
-                      "g_filt": G.FILTERS[field_filter or G.FILTER]}
-        self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
-        self.clear()
 
-        # sun (Scene.with_lamp_geometry: the same parameters the Warp renderer uploads)
-        sun = scene.with_lamp_geometry().sun
-        self.sun = sun
-        t0 = time.perf_counter()
-        prog = dev.load_program("pt.slang", ["pt_main"])
-        self.kernel = dev.create_compute_kernel(prog)
-        self.timings["compile_s"] = time.perf_counter() - t0
-        # the scene block R: written once here, then bound with one call a dispatch
-        self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
-        self._fill(spy.ShaderCursor(self.res))
-        self.samples = 0
-        self.seconds = 0.0
+    def _program(self):
+        return self.dev.load_program("pt.slang", ["pt_main"])
 
     def clear(self) -> None:
         self.accum.copy_from_numpy(np.zeros((self.width * self.height, 4), np.float32))

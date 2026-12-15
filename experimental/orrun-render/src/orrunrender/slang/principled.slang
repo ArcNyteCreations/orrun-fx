@@ -46,6 +46,8 @@ struct BsdfEval
 {
     float4 f;
     float pdf;
+    float4 f_d;  // the diffuse closures' part of f (diffuse, sheen), for the render passes
+    float4 f_g;  // the glossy part (coat, metal, specular; glass when wo is on the reflection side)
 };
 
 struct BsdfSample
@@ -56,11 +58,15 @@ struct BsdfSample
     int ok;
     int refract;
     int sss;
+    float4 pd;   // share of w that is diffuse / glossy (the rest is transmission), Cycles'
+    float4 pg;   // bsdf_eval_pass_diffuse_weight / _glossy_weight for the light passes
 };
 
 float avg4(float4 v) { return (v.x + v.y + v.z + v.w) * 0.25; }
 float max4(float4 v) { return max(max(v.x, v.y), max(v.z, v.w)); }
 float4 c4(float3 c) { return float4(c, (c.x + c.y + c.z) / 3.0); }
+float sdiv(float a, float b) { return b != 0.0 ? a / b : 0.0; }
+float4 safe_div4(float4 a, float4 b) { return float4(sdiv(a.x, b.x), sdiv(a.y, b.y), sdiv(a.z, b.z), sdiv(a.w, b.w)); }
 float4 mix4(float4 a, float4 b, float t) { return a * (1.0 - t) + b * t; }
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 float4 sat4(float4 v) { return clamp(v, 0.0, 1.0); }
@@ -523,36 +529,42 @@ BsdfEval closures_eval(Closures c, float3 wo)
         float p = cos_no * INV_PI;
         f += c.w_diff * p;
         sp += c.s_diff * p;
+        out_.f_d += c.w_diff * p;
     }
     if (c.s_sheen > 0.0 && cos_no > 0.0)
     {
         float p = sheen_eval(c, wo);
         f += c.w_sheen * p;
         sp += c.s_sheen * p;
+        out_.f_d += c.w_sheen * p;
     }
     if (c.s_coat > 0.0)
     {
         Lobe lb = ggx_eval(1, c, c.coat_alpha, c.coat_eta, c.coat_es, wo);
         f += c.w_coat * lb.f;
         sp += c.s_coat * lb.pdf;
+        out_.f_g += c.w_coat * lb.f;
     }
     if (c.s_metal > 0.0)
     {
         Lobe lb = ggx_eval(2, c, c.metal_alpha, 1.0, c.metal_es, wo);
         f += c.w_metal * lb.f;
         sp += c.s_metal * lb.pdf;
+        out_.f_g += c.w_metal * lb.f;
     }
     if (c.s_glass > 0.0)
     {
         Lobe lb = ggx_eval(3, c, c.glass_alpha, c.glass_eta, c.glass_es, wo);
         f += c.w_glass * lb.f;
         sp += c.s_glass * lb.pdf;
+        if (cos_no > 0.0) out_.f_g += c.w_glass * lb.f;  // Cycles: glossy on the reflection side, else transmission
     }
     if (c.s_spec > 0.0)
     {
         Lobe lb = ggx_eval(4, c, c.spec_alpha, c.spec_eta, c.spec_es, wo);
         f += c.w_spec * lb.f;
         sp += c.s_spec * lb.pdf;
+        out_.f_g += c.w_spec * lb.f;
     }
     out_.f = f;
     out_.pdf = sp / sw;
@@ -583,6 +595,7 @@ BsdfSample closures_sample(Closures c, float4 u)
         out_.sss = 1;
         out_.ok = 1;
         out_.w = c.w_sss * (sw / c.s_sss);
+        out_.pd = float4(1.0);  // light out of a subsurface walk is diffuse (Cycles' subsurface.h)
         return out_;
     }
     if (k == 5 || k == 0)
@@ -608,6 +621,8 @@ BsdfSample closures_sample(Closures c, float4 u)
         out_.w = e.f / e.pdf;
         out_.pdf = e.pdf;
         out_.ok = 1;
+        out_.pd = safe_div4(e.f_d, e.f);
+        out_.pg = safe_div4(e.f_g, e.f);
         return out_;
     }
     float alpha = c.spec_alpha;
@@ -628,6 +643,7 @@ BsdfSample closures_sample(Closures c, float4 u)
         float p = ls.pdf * (sk / sw);
         out_.pdf = p;
         out_.w = wk * ls.f / p;
+        if (ls.refract == 0) out_.pg = float4(1.0);  // one closure: glossy, or transmission if it refracted
         return out_;
     }
     BsdfEval e = closures_eval(c, ls.wo);
@@ -638,5 +654,7 @@ BsdfSample closures_sample(Closures c, float4 u)
     }
     out_.pdf = e.pdf;
     out_.w = e.f / e.pdf;
+    out_.pd = safe_div4(e.f_d, e.f);
+    out_.pg = safe_div4(e.f_g, e.f);
     return out_;
 }

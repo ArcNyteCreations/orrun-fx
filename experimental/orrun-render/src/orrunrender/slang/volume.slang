@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// FR6 participating media (orrunrender/volume.py, line for line): Cycles' Principled Volume over sparse 8^3 leaves,
+// delta tracking with spectral weights against per-leaf majorants (null collisions), emission picked up at every
+// tentative collision, ratio-tracked shadows, a DDA over the leaf grid skipping empty leaves, HG phase function.
+
+import res;
+import sampler;
+
+static const float SIGMA_SB = 5.670373e-8 * 1.0e-6 / 3.14159265358979;
+static const float BB_STEP = 20.0;
+static const int BB_ROWS = 2501;
+static const float BB_MIN_K = 400.0;
+static const int MAX_COLLISIONS = 200000;
+static const float VOL_PI = 3.14159265358979;
+
+struct VolEvent
+{
+    int kind;     // 0 passed through, 1 scattered at t, 2 absorbed
+    float t;
+    float4 beta;
+    float4 le;    // emission picked up (already times the path weight)
+};
+
+int floor8(int i) { return i >= 0 ? i / 8 : -((7 - i) / 8); }
+
+int vox(VolInfo v, int i, int j, int k)
+{
+    int ti = floor8(i);
+    int tj = floor8(j);
+    int tk = floor8(k);
+    int ci = ti - v.lo.x;
+    int cj = tj - v.lo.y;
+    int ck = tk - v.lo.z;
+    if (ci < 0 || cj < 0 || ck < 0 || ci >= v.dim.x || cj >= v.dim.y || ck >= v.dim.z) return -1;
+    int row = R.g_vol_leaf[(ck * v.dim.y + cj) * v.dim.x + ci];
+    if (row < 0) return -1;
+    return row * 512 + (i - ti * 8) * 64 + (j - tj * 8) * 8 + (k - tk * 8);
+}
+
+struct Corners
+{
+    int i[8];
+    float w[8];
+};
+
+// Trilinear corners around g (voxel units, voxel i spans [i, i + 1))
+Corners corners(VolInfo v, float3 g)
+{
+    float3 f = g - float3(0.5);
+    float3 fl = floor(f);
+    int i0 = int(fl.x);
+    int j0 = int(fl.y);
+    int k0 = int(fl.z);
+    float3 a = f - fl;
+    Corners c;
+    for (int n = 0; n < 8; n++)
+    {
+        int di = n & 1;
+        int dj = (n >> 1) & 1;
+        int dk = (n >> 2) & 1;
+        float wx = di == 1 ? a.x : 1.0 - a.x;
+        float wy = dj == 1 ? a.y : 1.0 - a.y;
+        float wz = dk == 1 ? a.z : 1.0 - a.z;
+        c.i[n] = vox(v, i0 + di, j0 + dj, k0 + dk);
+        c.w[n] = wx * wy * wz;
+    }
+    return c;
+}
+
+float read_dens(Corners c)
+{
+    float s = 0.0;
+    for (int n = 0; n < 8; n++)
+        if (c.i[n] >= 0) s += R.g_vol_dens[c.i[n]] * c.w[n];
+    return s;
+}
+
+float read_temp(Corners c)
+{
+    float s = 0.0;
+    for (int n = 0; n < 8; n++)
+        if (c.i[n] >= 0) s += R.g_vol_temp[c.i[n]] * c.w[n];
+    return s;
+}
+
+float read_flame(Corners c)
+{
+    float s = 0.0;
+    for (int n = 0; n < 8; n++)
+        if (c.i[n] >= 0) s += R.g_vol_flame[c.i[n]] * c.w[n];
+    return s;
+}
+
+float planck_v(float lam_nm, float temp)
+{
+    float lam = lam_nm * 1.0e-9;
+    return 1.19104e-16 / (lam * lam * lam * lam * lam) / (exp(1.438777e-2 / (lam * temp)) - 1.0);
+}
+
+float4 bb_row(float temp)
+{
+    float x = clamp(temp / BB_STEP, 0.0, float(BB_ROWS - 1) - 1.0e-3);
+    int i = int(x);
+    float f = x - float(i);
+    return R.g_bb_tab[i] * (1.0 - f) + R.g_bb_tab[i + 1] * f;
+}
+
+float sig_poly(float3 c, float lam)
+{
+    if (c.z > 1.0e5) return 1.0;
+    if (c.z < -1.0e5) return 0.0;
+    float t = (lam - 360.0) / 470.0;
+    float x = (c.x * t + c.y) * t + c.z;
+    return 0.5 + x / (2.0 * sqrt(1.0 + x * x));
+}
+
+float4 spec4(float3 c, float4 lam)
+{
+    return float4(sig_poly(c, lam.x), sig_poly(c, lam.y), sig_poly(c, lam.z), sig_poly(c, lam.w));
+}
+
+// The scattering colour at the path's wavelengths (spectral) or as (r, g, b, g) (RGB)
+float4 vol_col4(float4 lam, int spec)
+{
+    VolInfo v = R.g_vol[0];
+    if (spec == 1) return spec4(v.col_c.xyz, lam);
+    return float4(v.col.x, v.col.y, v.col.z, v.col.y);
+}
+
+float4 vol_k4(float4 lam, int spec)
+{
+    VolInfo v = R.g_vol[0];
+    if (spec == 1) return max(float4(1.0) - spec4(v.sac_c.xyz, lam), float4(0.0));
+    return float4(v.kab.x, v.kab.y, v.kab.z, v.kab.y);
+}
+
+float4 vol_emit(VolInfo v, Corners c, float4 lam, int spec)
+{
+    float b = v.kab.w;
+    int has_t = v.dim.w & 1;
+    int has_f = (v.dim.w >> 1) & 1;
+    if (has_f == 1)
+        b = b * read_flame(c);
+    else  // no flame grid: the grid's active voxels emit, faded over the last half voxel
+    {
+        float occ = 0.0;
+        for (int q = 0; q < 8; q++)
+            if (c.i[q] >= 0) occ += c.w[q];
+        b = b * occ;
+    }
+    if (b <= 0.0) return float4(0.0);
+    float temp = v.tint.w;
+    if (has_t == 1) temp = v.sac_c.w * read_temp(c) + v.tint.w;
+    if (temp <= 0.0) return float4(0.0);
+    float t2 = temp * temp;
+    float inten = SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0)) * v.tint_c.w;
+    if (inten <= 0.0) return float4(0.0);
+    if (temp < BB_MIN_K) return float4(0.0);
+    float4 row = bb_row(temp);
+    if (spec == 1)
+    {
+        float4 tint = spec4(v.tint_c.xyz, lam);
+        float k = inten * row.w;
+        return float4(tint.x * planck_v(lam.x, temp), tint.y * planck_v(lam.y, temp), tint.z * planck_v(lam.z, temp),
+                      tint.w * planck_v(lam.w, temp)) * k;
+    }
+    float3 rgb = v.tint.xyz * row.xyz * inten;
+    return float4(rgb.x, rgb.y, rgb.z, rgb.y);
+}
+
+float avg4v(float4 a) { return 0.25 * (a.x + a.y + a.z + a.w); }
+float max4v(float4 a) { return max(max(a.x, a.y), max(a.z, a.w)); }
+
+// Delta tracking (shadow = 0) or ratio tracking (shadow = 1) along o + t d over [t0, t1)
+VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4, float4 lam, int spec, int shadow,
+                 int seed, float4 beta)
+{
+    VolEvent ev;
+    ev.kind = 0;
+    ev.t = t1;
+    ev.beta = beta;
+    ev.le = float4(0.0);
+    VolInfo v = R.g_vol[0];
+    if (v.lo.w == 0) return ev;
+    float inv_vs = v.org.w;
+    float3 og = (o - v.org.xyz) * inv_vs + float3(0.5);
+    float3 dg = d * inv_vs;
+    float ta = t0;
+    float tb = t1;
+    for (int a = 0; a < 3; a++)
+    {
+        float bmin = float(v.lo[a] * 8);
+        float bmax = float((v.lo[a] + v.dim[a]) * 8);
+        if (abs(dg[a]) < 1.0e-20)
+        {
+            if (og[a] < bmin || og[a] > bmax) return ev;
+        }
+        else
+        {
+            float tn = (bmin - og[a]) / dg[a];
+            float tf = (bmax - og[a]) / dg[a];
+            ta = max(ta, min(tn, tf));
+            tb = min(tb, max(tn, tf));
+        }
+    }
+    if (ta >= tb) return ev;
+    float tm = 0.5 * (ta + min(tb, ta + 1.0e-4 / inv_vs));
+    float3 p = og + dg * tm;
+    int3 cell = int3(0);
+    int3 stp = int3(0);
+    float3 tnext = float3(1.0e30);
+    float3 tdel = float3(1.0e30);
+    for (int a = 0; a < 3; a++)
+    {
+        int c = int(floor(p[a] / 8.0)) - v.lo[a];
+        c = clamp(c, 0, v.dim[a] - 1);
+        cell[a] = c;
+        if (dg[a] > 1.0e-20)
+        {
+            stp[a] = 1;
+            tnext[a] = (float((v.lo[a] + c + 1) * 8) - og[a]) / dg[a];
+            tdel[a] = 8.0 / dg[a];
+        }
+        else if (dg[a] < -1.0e-20)
+        {
+            stp[a] = -1;
+            tnext[a] = (float((v.lo[a] + c) * 8) - og[a]) / dg[a];
+            tdel[a] = -8.0 / dg[a];
+        }
+    }
+    // rand_init(seed) = pcg(seed) would replay the caller's stream: offset it (volume.py)
+    uint r = rand_init(uint(seed), 0x2545F491u);
+    float t = ta;
+    int count = 0;
+    float dscale = v.col_c.w;
+    while (t < tb)
+    {
+        float te = min(min(tnext.x, tnext.y), min(tnext.z, tb));
+        float m = R.g_vol_maj[(cell.z * v.dim.y + cell.y) * v.dim.x + cell.x];
+        if (m > 0.0)
+        {
+            float tt = t;
+            while (count < MAX_COLLISIONS)
+            {
+                count += 1;
+                tt = tt - log(1.0 - randf(r)) / m;
+                if (tt >= te) break;
+                Corners c8 = corners(v, og + dg * tt);
+                float rho = read_dens(c8) * dscale;
+                float4 ss = col4 * rho;
+                float4 sa = max(float4(1.0) - col4, float4(0.0)) * k4 * rho;
+                float4 sn = max(float4(m) - ss - sa, float4(0.0));
+                if (shadow == 1)
+                {
+                    ev.beta = ev.beta * (1.0 / m);
+                    ev.beta = ev.beta * sn;
+                    float mb = max4v(ev.beta);
+                    if (mb <= 0.0)
+                    {
+                        ev.kind = 2;
+                        return ev;
+                    }
+                    if (mb < 0.05)
+                    {
+                        if (randf(r) >= mb * 10.0)
+                        {
+                            ev.kind = 2;
+                            ev.beta = float4(0.0);
+                            return ev;
+                        }
+                        ev.beta = ev.beta / (mb * 10.0);
+                    }
+                }
+                else
+                {
+                    if (v.kab.w > 0.0) ev.le = ev.le + ev.beta * vol_emit(v, c8, lam, spec) * (1.0 / m);
+                    float pa = avg4v(sa) / m;
+                    float ps = avg4v(ss) / m;
+                    float u = randf(r);
+                    if (u < pa)
+                    {
+                        ev.kind = 2;
+                        ev.t = tt;
+                        ev.beta = float4(0.0);
+                        return ev;
+                    }
+                    if (u < pa + ps)
+                    {
+                        ev.kind = 1;
+                        ev.t = tt;
+                        ev.beta = ev.beta * ss * (1.0 / (m * ps));
+                        return ev;
+                    }
+                    float pn = 1.0 - pa - ps;
+                    if (pn > 0.0) ev.beta = ev.beta * sn * (1.0 / (m * pn));
+                }
+            }
+        }
+        t = te;
+        if (te >= tb) break;
+        int ax = 0;
+        if (tnext.y < tnext[ax]) ax = 1;
+        if (tnext.z < tnext[ax]) ax = 2;
+        cell[ax] = cell[ax] + stp[ax];
+        if (cell[ax] < 0 || cell[ax] >= v.dim[ax]) break;
+        tnext[ax] = tnext[ax] + tdel[ax];
+    }
+    return ev;
+}
+
+float hg_eval(float g, float cos_t)
+{
+    float den = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (4.0 * 3.14159265358979 * den * sqrt(den));
+}
+
+float3 hg_sample(float g, float3 d, float u1, float u2)
+{
+    float cos_t = 1.0 - 2.0 * u1;
+    if (abs(g) > 1.0e-3)
+    {
+        float s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
+        cos_t = (1.0 + g * g - s * s) / (2.0 * g);
+    }
+    cos_t = clamp(cos_t, -1.0, 1.0);
+    float sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+    float phi = 6.28318530717959 * u2;
+    float3 a = abs(d.x) > 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 t = normalize(cross(a, d));
+    float3 b = cross(d, t);
+    return normalize(t * (sin_t * cos(phi)) + b * (sin_t * sin(phi)) + d * cos_t);
+}
+
+float vol_g() { return R.g_vol[0].col.w; }
+
+// Ratio-tracking transmittance at the path's four channels
+float4 vol_shadow(float3 o, float3 d, float dist, float4 col4, float4 k4, int seed)
+{
+    return vol_run(o, d, 0.0, dist, col4, k4, float4(0.0), 0, 1, seed, float4(1.0)).beta;
+}

@@ -1,0 +1,526 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Film mode on Slang: ``FilmRenderer(scene, api)`` renders what ``orrunrender.render.Renderer`` renders for film
+(meshes, emissive triangles, point/spot/area lamps and the sun, Principled or Lambert materials, subsurface and
+biophysical skin, field stores with their FR2/FR3/FR6 tiles, detail-recipe relief and hero instances, one volume,
+light passes and light groups) with the same sample streams, so the two compare image for image. Splats and hair
+are not here (splats are import/export only; hair is the FR8 port). ``film.slang`` is the kernel.
+
+Scene data goes to the one parameter block R (res.slang): ``empty_arrays`` are the defaults every Slang program
+binds (the FR1 core too), ``FilmRenderer._extra`` fills them from the scene.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import slangpy as spy
+
+from .renderer import BUF, AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
+
+NF = 8  # float channel slots per instance (field_gpu.NF)
+SCENE_MASK, LAMP_MASK, HERO_MASK = 0x01, 0x02, 0x04
+APRON3 = 729
+PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect", "trans_direct",
+              "trans_indirect", "volume_direct", "volume_indirect")  # render.LIGHT_PASS_NAMES
+
+LAMP_DT = np.dtype([("sun_dir", "<f4", 4), ("sun_rgb", "<f4", 4), ("sun_spec", "<f4", 4), ("sun_on", "<i4"),
+                    ("sun_lg", "<i4"), ("sun_kind", "<i4"), ("n_lamp_tris", "<i4"), ("lamp_base", "<i4"),
+                    ("n_lights", "<i4"), ("p_sun", "<f4"), ("env_lg", "<i4"), ("lt_depth", "<i4"),
+                    ("pad", "<i4", 3)])
+VOL_DT = np.dtype([(k, "<f4", 4) for k in ("org",)] + [("lo", "<i4", 4), ("dim", "<i4", 4)]
+                  + [(k, "<f4", 4) for k in ("col", "kab", "col_c", "sac_c", "tint", "tint_c")])
+HERO_DT = np.dtype([(k, "<f4", 4) for k in ("clo", "chi", "org", "wlo", "whi")]
+                   + [("priority", "<i4"), ("pad0", "<i4"), ("pad1", "<i4"), ("pad2", "<i4")])
+STORELV_DT = np.dtype([("t0", "<i4", 4), ("t1", "<i4", 4), ("cl0", "<i4", 4), ("cl1", "<i4", 4), ("info", "<f4", 4)])
+assert LAMP_DT.itemsize == 96 and VOL_DT.itemsize == 144 and HERO_DT.itemsize == 96 and STORELV_DT.itemsize == 80
+
+
+def empty_arrays() -> dict[str, np.ndarray]:
+    """One-row stand-ins for every film-mode buffer of SceneRes (what a scene without them binds)."""
+    f4 = np.zeros((1, 4), np.float32)
+    lamps = np.zeros(1, LAMP_DT)
+    lamps["sun_dir"] = (0.0, 0.0, 1.0, 1.0)
+    lamps["p_sun"] = 1.0
+    lamps["sun_lg"] = lamps["env_lg"] = -1
+    return {
+        "g_verts": np.array([[1e6, 1e6, 1e6, 0.0]], np.float32), "g_tris": np.zeros((1, 4), np.int32),
+        "g_tri_area": np.ones(1, np.float32), "g_tri_pmf": np.zeros(1, np.float32),
+        "g_light_tri": np.zeros(1, np.int32), "g_lt_lo": f4, "g_lt_hi": f4, "g_lt_power": np.zeros(1, np.float32),
+        "g_lt_link": np.array([[-1, -1, -1, 0]], np.int32), "g_lt_leaf_of": np.zeros(1, np.int32),
+        "g_lt_light_of_tri": np.full(1, -1, np.int32), "g_mat_emit": f4, "g_mat_espec": f4,
+        "g_mat_info": np.array([[-1, 0, 0, 0]], np.int32), "g_spot_a": np.array([[0, 0, 0, -2.0]], np.float32),
+        "g_spot_b": f4, "g_lamps": lamps,
+        "g_mat_sss": np.array([[0.0, 1.4, 1.0, 0.0]], np.float32), "g_mat_sss_r": np.ones((1, 4), np.float32),
+        "g_mat_ska": f4, "g_mat_skb": f4, "g_skin_ta": np.zeros((2, 4), np.float32),
+        "g_skin_tb": np.ones((2, 4), np.float32),
+        "g_f_r": np.zeros(NF, np.int32), "g_f_t0": np.zeros(NF, np.int32), "g_tex_f3": np.zeros(3, np.float16),
+        "g_tex_ph": np.zeros(1, np.float32), "g_b_dh": np.zeros((1, 2), np.float32),
+        "g_inst_sg": np.zeros((1, 2), np.int32), "g_sg_p": f4, "g_sg_n": f4,
+        "g_hero": np.zeros(1, HERO_DT), "g_heroes": np.zeros(1, np.int32), "g_store_lv": np.zeros(1, STORELV_DT),
+        "g_cl_apron": np.zeros(APRON3, np.float16),
+        "g_vol": np.zeros(1, VOL_DT), "g_vol_leaf": np.full(1, -1, np.int32), "g_vol_maj": np.zeros(1, np.float32),
+        "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
+        "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
+        "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
+        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32),
+    }
+
+
+def _f4(a, w=0.0) -> np.ndarray:
+    a = np.asarray(a, np.float64).reshape(-1, 3)
+    return np.concatenate([a, np.full((len(a), 1), w)], 1).astype(np.float32)
+
+
+def _tree_depth(parent: np.ndarray) -> int:
+    """Most edges from any node up to the root (parent -1)."""
+    depth = np.zeros(len(parent), np.int64)
+    for k in range(len(parent)):  # nodes are few (2 x lights); a plain walk is fine
+        d, q = 0, int(parent[k])
+        while q >= 0:
+            d, q = d + 1, int(parent[q])
+        depth[k] = d
+    return int(depth.max()) if len(depth) else 0
+
+
+def _tri_blas(device, verts: np.ndarray, tris: np.ndarray):
+    # only the vertices these triangles use (lavapipe's BLAS build crashes on a few triangles over a large shared
+    # vertex buffer); triangle order, so primitive indices, stay
+    used, local = np.unique(np.asarray(tris).ravel(), return_inverse=True)
+    verts = np.asarray(verts)[used]
+    tris = local.reshape(-1, 3)
+    vb = device.create_buffer(usage=AS_IN, data=np.ascontiguousarray(verts, np.float32))
+    ib = device.create_buffer(usage=AS_IN, data=np.ascontiguousarray(tris, np.uint32).ravel())
+    g = spy.AccelerationStructureBuildInputTriangles()
+    g.vertex_buffers = [spy.BufferOffsetPair(vb)]
+    g.vertex_format = spy.Format.rgb32_float
+    g.vertex_count = len(verts)
+    g.vertex_stride = 12
+    g.index_buffer = spy.BufferOffsetPair(ib)
+    g.index_format = spy.IndexFormat.uint32
+    g.index_count = int(tris.size)
+    g.flags = spy.AccelerationStructureGeometryFlags.opaque
+    d = spy.AccelerationStructureBuildDesc()
+    d.inputs = [g]
+    d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
+    return _build(device, d, spy.AccelerationStructureKind.bottom_level), [vb, ib]
+
+
+class FilmRenderer(SlangRenderer):
+    """``Renderer``'s film path on Slang. ``passes``: light passes and light groups (``light_passes``,
+    ``light_group_images``), as ``Renderer(passes=True)``."""
+
+    def __init__(self, scene, api: str = "vulkan", device=None, passes: bool = False, spectral: bool = False,
+                 field_normals: str = "smooth", field_seam: float | None = None, field_ao: bool = False,
+                 field_filter: str | None = None):
+        if spectral:
+            raise NotImplementedError("spectral film mode on Slang comes with its own kernel (not yet)")
+        self.spectral = False
+        self.use_passes = int(bool(passes))
+        self._src = scene
+        geo = scene.with_lamp_geometry()
+        self._geo = geo
+        super().__init__(geo.scene, api, device=device, field_normals=field_normals, field_seam=field_seam,
+                         field_ao=field_ao, field_filter=field_filter)
+
+    # -- what it takes ----------------------------------------------------------------------------------------------
+    def _check(self, scene) -> None:
+        if scene.gaussians is not None and len(scene.gaussians):
+            raise ValueError("Slang film mode renders no splats (splats are import/export only)")
+        for f in scene.fields:
+            if scene.materials[f.material].is_emissive:
+                raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")
+
+    # -- scene arrays ------------------------------------------------------------------------------------------------
+    def _extra(self, scene, arrays: dict, stores: dict) -> None:
+        from .. import principled as principled_mod
+        from .. import skin as skin_mod
+        from .. import spectral as sp
+        from ..render import _skin_arrays, build_light_tree
+
+        a = empty_arrays()
+        geo = self._geo
+        us = float(getattr(scene, "unit_scale", 1.0))
+        # triangles: scene meshes, then the lamp meshes (Scene.with_lamp_geometry appends them last)
+        verts, tris, mats = scene.merged_triangles()
+        is_lamp = np.isin(mats, sorted(geo.one_sided)) if len(mats) else np.zeros(0, bool)
+        self.lamp_base = int(len(tris) - is_lamp.sum())
+        if not is_lamp[self.lamp_base:].all():
+            raise AssertionError("lamp triangles must come last")
+        self._tri = (np.asarray(verts, np.float64), np.asarray(tris, np.int64))
+        if len(tris):
+            e1 = verts[tris[:, 1]] - verts[tris[:, 0]]
+            e2 = verts[tris[:, 2]] - verts[tris[:, 0]]
+            area = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
+            # float32 as render.py, so both pick the same lights
+            emit = np.array([sp.emission_rgb(m) for m in scene.materials], np.float32)
+            lum = emit @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+            power = area * lum[mats]
+            light_idx = np.nonzero(power > 0)[0]
+            pmf = np.zeros(len(tris), np.float32)
+            if len(light_idx):
+                pmf[light_idx] = power[light_idx] / power[light_idx].sum()
+            self.n_lights = int(len(light_idx))
+            a["g_verts"] = _f4(verts)
+            tr4 = np.zeros((len(tris), 4), np.int32)
+            tr4[:, :3] = tris
+            tr4[:, 3] = mats
+            a["g_tris"] = tr4
+            a["g_tri_area"] = np.maximum(area, 1e-20).astype(np.float32)
+            a["g_tri_pmf"] = np.where(is_lamp, -pmf, pmf).astype(np.float32)
+            if self.n_lights:
+                a["g_light_tri"] = light_idx.astype(np.int32)
+                lv = verts[tris[light_idx]]
+                lt = build_light_tree(lv.mean(1), lv.min(1), lv.max(1), pmf[light_idx].astype(np.float64), len(tris),
+                                      light_idx.astype(np.int64), "cpu")
+                a["g_lt_lo"] = _f4(lt.lo.numpy())
+                a["g_lt_hi"] = _f4(lt.hi.numpy())
+                a["g_lt_power"] = lt.power.numpy().astype(np.float32)
+                link = np.zeros((len(lt.child_a.numpy()), 4), np.int32)
+                link[:, 0], link[:, 1], link[:, 2] = lt.child_a.numpy(), lt.child_b.numpy(), lt.parent.numpy()
+                a["g_lt_link"] = link
+                self.lt_depth = _tree_depth(link[:, 2])
+                a["g_lt_leaf_of"] = lt.leaf_of.numpy().astype(np.int32)
+                a["g_lt_light_of_tri"] = lt.light_of_tri.numpy().astype(np.int32)
+        else:
+            self.n_lights = 0
+        # materials: emission, light groups, spots, subsurface, skin
+        ms = scene.materials
+        self.light_groups = scene.light_groups()
+        gidx = {g: i for i, g in enumerate(self.light_groups)}
+        a["g_mat_emit"] = _f4([sp.emission_rgb(m) for m in ms])
+        info = np.zeros((len(ms), 4), np.int32)
+        info[:, 0] = [gidx.get(m.lightgroup, -1) for m in ms]
+        a["g_mat_info"] = info
+        sa = np.zeros((len(ms), 4), np.float32)
+        sa[:, 3] = -2.0
+        sb = np.zeros((len(ms), 4), np.float32)
+        for m, (direction, cos_half, smooth, centre) in geo.spot.items():
+            sa[m] = (*direction, cos_half)
+            sb[m] = (*centre, min(smooth, 1e30))
+        a["g_spot_a"], a["g_spot_b"] = sa, sb
+        sss = np.zeros((len(ms), 4), np.float32)
+        for i, m in enumerate(ms):
+            sss[i, :3] = (m.subsurface, m.subsurface_ior, m.subsurface_roughness)
+            if m.bsdf is not None:
+                sss[i, 1] = principled_mod.specular_eta(m.bsdf)
+                sss[i, 2] = m.bsdf.roughness ** 2
+        a["g_mat_sss"] = sss
+        a["g_mat_sss_r"] = _f4([m.subsurface_radius for m in ms])
+        ska, skb = _skin_arrays([m.skin for m in ms], us)
+        a["g_mat_ska"] = ska.astype(np.float32)
+        a["g_mat_skb"] = _f4(skb)
+        tab = skin_mod.tables(us)
+        a["g_skin_ta"], a["g_skin_tb"] = _f4(tab[:, 0:3]), _f4(tab[:, 3:6])
+        # lamps and the sun
+        lamps = a["g_lamps"]
+        sun = geo.sun
+        lamps["sun_on"] = int(sun is not None)
+        if sun is not None:
+            lamps["sun_dir"] = (*map(float, sun["dir"]), float(sun["cos"]))
+            lamps["sun_rgb"] = (*map(float, sun["rgb"]), float(sun["pdf"]))
+            lamps["sun_lg"] = int(gidx.get(sun["lightgroup"], -1))
+        lamps["n_lamp_tris"] = int(is_lamp.sum())
+        lamps["lamp_base"] = self.lamp_base
+        lamps["n_lights"] = self.n_lights
+        lamps["lt_depth"] = getattr(self, "lt_depth", 0)
+        lamps["p_sun"] = 0.5 if self.n_lights > 0 else 1.0
+        lamps["env_lg"] = int(gidx.get(scene.environment_lightgroup, -1))
+        self.has_lamps = bool(geo.one_sided or geo.sun is not None)
+        self.has_sss = bool((sss[:, 0] > 0).any() or (skb[:, 2] > 0).any())
+        self.has_mat = any(m.bsdf is not None for m in ms)
+        self._fields_fr6(scene, a, stores, us)
+        self._volume(scene, a, us)
+        # passes
+        npix = self.width * self.height if hasattr(self, "width") else scene.camera.width * scene.camera.height
+        self.n_groups = len(self.light_groups)
+        if self.use_passes:
+            a["g_passes"] = np.zeros((len(PASS_NAMES) * npix, 4), np.float32)
+            a["g_lg"] = np.zeros((max(self.n_groups, 1) * npix, 4), np.float32)
+        arrays.update(a)
+        cam = scene.camera
+        self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
+        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px}
+
+    def _fields_fr6(self, scene, a: dict, stores: dict, us: float) -> None:
+        """FR6 field data: float tile channels (skin, recipe), relief bounds and singular points, hero instances and
+        the coarser levels their point reads need."""
+        from .. import field as F
+        from .. import field_gpu as G
+        from .. import field_tiles as FT
+        from .. import recipe as recipe_mod
+
+        mm_unit = 1.0e-3 / us
+        order = sorted(stores.items(), key=lambda kv: kv[1])  # (id(bs), store index) in store order
+        by_id = {id(f.bricks): f.bricks for f in scene.fields}
+        f3, ph = [], []
+        n3 = nph = 0
+        st_r, st_t0, dh_all, sg_all, st_sg = {}, {}, [], [], {}
+        for key, si in order:
+            bs = by_id[key]
+            lv = bs.levels[0]
+            c = bs.cell_at(0)
+            has_tiles = lv.facing is not None and lv.ntiles > 0
+            rs, t0s = [], []
+            for name in G.FCHANNELS:
+                ch = bs.channels.get(name)
+                if not has_tiles or ch is None or name not in lv.tiles:
+                    rs.append(0)
+                    t0s.append(0)
+                    continue
+                if ch.encoding != FT.SHADED[name]:
+                    raise ValueError(f"tile channel {name} must be {FT.SHADED[name]}, not {ch.encoding}")
+                vals = FT.texels(bs, name, 0).astype(np.float64)
+                if ch.encoding == "recipe":
+                    k = len(ch.scale)
+                    vals = vals[..., :k] * np.asarray(ch.scale) + np.asarray(ch.offset)
+                vals = vals.reshape(-1, vals.shape[-1])
+                rs.append(ch.r)
+                if name == "ridge_phase":
+                    t0s.append(nph)
+                    ph.append(vals[:, 0])
+                    nph += len(vals)
+                else:
+                    t0s.append(n3)
+                    pad = np.zeros((len(vals), 3))
+                    pad[:, :min(vals.shape[1], 3)] = vals[:, :3]
+                    f3.append(pad)
+                    n3 += len(vals)
+            st_r[si] = rs + [0] * (NF - len(rs))
+            st_t0[si] = t0s + [0] * (NF - len(t0s))
+            hb, lb = recipe_mod.bounds(bs)
+            dh_all.append(np.stack([hb * mm_unit / c, lb], 1).astype(np.float32))
+            sing = getattr(bs, "recipe_singular", None)
+            sing = np.zeros((0, 7)) if sing is None else np.asarray(sing, np.float64).reshape(-1, 7)
+            st_sg[si] = (len(sg_all), len(sing))
+            sg_all.extend(sing.tolist())
+        if scene.fields:
+            fr = np.array([st_r[stores[id(f.bricks)]] for f in scene.fields], np.int32)
+            ft = np.array([st_t0[stores[id(f.bricks)]] for f in scene.fields], np.int32)
+            a["g_f_r"], a["g_f_t0"] = fr.ravel(), ft.ravel()
+            a["g_inst_sg"] = np.array([st_sg[stores[id(f.bricks)]] for f in scene.fields], np.int32)
+            for f in scene.fields:
+                if f.bricks.channels.keys() & set(G.RECIPE_CH):
+                    sv = np.linalg.svd(np.asarray(f.matrix, np.float64)[:3, :3], compute_uv=False)
+                    if np.abs(sv - 1.0).max() > 1e-6:
+                        raise ValueError(f"field {f.name}: a store with detail-recipe tiles (millimetre relief) must be "
+                                         "placed unscaled")
+        if f3:
+            a["g_tex_f3"] = np.concatenate(f3).astype(np.float16).ravel()
+        if ph:
+            a["g_tex_ph"] = np.concatenate(ph).astype(np.float32)
+        if dh_all:
+            a["g_b_dh"] = np.concatenate(dh_all)
+        self.displaced = bool(dh_all and np.concatenate(dh_all)[:, 0].max() > 0)
+        if sg_all:
+            sg = np.array(sg_all, np.float64).reshape(-1, 7)
+            nrm = sg[:, 3:6] / np.maximum(np.linalg.norm(sg[:, 3:6], axis=1, keepdims=True), 1e-30)
+            a["g_sg_p"] = np.concatenate([sg[:, :3], sg[:, 6:7]], 1).astype(np.float32)
+            a["g_sg_n"] = _f4(nrm)
+        # hero instances
+        heroes = [i for i, f in enumerate(scene.fields) if int(getattr(f, "priority", 0)) > 0]
+        self.n_hero = len(heroes)
+        if not scene.fields:
+            return
+        if len(heroes) > G.MAX_HEROES:
+            raise ValueError(f"{len(heroes)} hero instances; the renderer blends at most {G.MAX_HEROES}")
+        hero = np.zeros(len(scene.fields), HERO_DT)
+        inv, lo_c, hi_c = [], [], []
+        for i, f in enumerate(scene.fields):
+            bs = f.bricks
+            m = np.eye(4)
+            m[:3, :] = f.matrix
+            inv.append(np.linalg.inv(m))
+            pri = int(getattr(f, "priority", 0))
+            cov = np.asarray(f.cover if pri > 0 else np.zeros(6), np.float64).reshape(6)
+            lo_c.append(cov[:3])
+            hi_c.append(cov[3:])
+            sv = np.linalg.svd(m[:3, :3], compute_uv=False)
+            lv = bs.levels[0]
+            c = bs.cell_at(0)
+            blo = bs.origin + lv.coord * (F.BRICK * c)
+            slo, shi = blo.min(0), (blo + F.BRICK * c).max(0)
+            if pri > 0:
+                slo, shi = np.minimum(slo, cov[:3]), np.maximum(shi, cov[3:])
+            corners = np.array([[x, y, z] for x in (slo[0], shi[0]) for y in (slo[1], shi[1]) for z in (slo[2], shi[2])])
+            cw = corners @ m[:3, :3].T + m[:3, 3]
+            hero[i]["clo"] = (*cov[:3], float(f.band) if pri > 0 else 0.0)
+            hero[i]["chi"] = (*cov[3:], float(sv[-1]))
+            hero[i]["org"] = (*np.asarray(bs.origin, np.float64), c)
+            hero[i]["wlo"] = (*cw.min(0), 0.0)
+            hero[i]["whi"] = (*cw.max(0), 0.0)
+            hero[i]["priority"] = pri
+        for x in range(len(heroes)):
+            for y in range(x + 1, len(heroes)):
+                if G._covers_overlap(inv, lo_c, hi_c, heroes[x], heroes[y]):
+                    raise ValueError("hero instances' cover boxes overlap; the renderer blends one hero at a point")
+        a["g_hero"] = hero
+        if heroes:
+            a["g_heroes"] = np.array(heroes, np.int32)
+            self._coarse(scene, a, stores, by_id, order)
+
+    def _coarse(self, scene, a, stores, by_id, order) -> None:
+        """Every store's coarser levels (1 .. top) for the hero band's point reads, under the page table's rows."""
+        slv = np.zeros(max(len(order), 1), STORELV_DT)
+        aprs = []
+        rows = 0
+        for key, si in order:
+            bs = by_id[key]
+            nlv = len(bs.levels)
+            cl = np.zeros(8, np.int32)
+            for lvn in range(1, min(nlv, 9)):
+                lv = bs.levels[lvn]
+                c = bs.cell_at(lvn)
+                ap = bs.apron(lvn)
+                aprs.append((np.ascontiguousarray(ap.transpose(0, 3, 2, 1)).reshape(len(lv), -1) / c).astype(np.float16))
+                cl[lvn - 1] = rows
+                rows += len(lv)
+            slv[si]["cl0"], slv[si]["cl1"] = cl[:4], cl[4:]
+            slv[si]["info"] = (float(bs.band), float(nlv - 1), float(getattr(bs, "top", nlv - 1)), 0.0)
+            top_box = getattr(bs, "top_box", None)
+            if top_box is not None and getattr(bs, "top", nlv - 1) == nlv - 1:
+                lo = np.asarray(top_box[0], np.int64) * 8
+                slv[si]["t0"] = (*lo, 1)
+                slv[si]["t1"] = (*(lo + np.asarray(top_box[1], np.int64) * 8 - 1), 0)
+        a["g_store_lv"] = slv
+        if aprs:
+            a["g_cl_apron"] = np.concatenate(aprs).ravel()
+
+    def _volume(self, scene, a: dict, us: float) -> None:
+        from .. import volume as volume_mod
+
+        vols = getattr(scene, "volumes", [])
+        self.has_vol = bool(vols)
+        if not vols:
+            return
+        t = volume_mod.upload(vols[0], us, "cpu")
+        v = np.zeros(1, VOL_DT)
+        if t.n:
+            v["org"] = (*t.org, t.inv_vs)
+            v["lo"] = (*t.lo, 1)
+            v["dim"] = (*t.dim, int(t.has_t) | (int(t.has_f) << 1))
+            v["col"] = (*t.col, t.g)
+            v["kab"] = (*t.kab, t.bb)
+            v["col_c"] = (*t.col_c, t.dscale)
+            v["sac_c"] = (*t.sac_c, t.t_scale)
+            v["tint"] = (*t.tint, t.t_off)
+            v["tint_c"] = (*t.tint_c, t.escale)
+            a["g_vol_leaf"] = t.leaf.numpy().astype(np.int32)
+            a["g_vol_maj"] = t.maj.numpy().astype(np.float32)
+            a["g_vol_dens"] = t.dens.numpy().astype(np.float32)
+            a["g_vol_temp"] = t.temp.numpy().astype(np.float32)
+            a["g_vol_flame"] = t.flame.numpy().astype(np.float32)
+            a["g_bb_tab"] = np.asarray(t.bb_tab.numpy(), np.float32).reshape(-1, 4)
+        a["g_vol"] = v
+
+    # -- acceleration structures ------------------------------------------------------------------------------------
+    def _accel(self, scene, st_boxes, stores, mats) -> None:
+        dev = self.dev
+        blases, inst_blas, inst_m, masks = [], [], [], []
+        for lo, hi in st_boxes:
+            b, buf = _aabb_blas(dev, lo, hi)
+            blases.append(b)
+            self.keep.append(buf)
+        for f, m in zip(scene.fields, mats):
+            inst_blas.append(blases[stores[id(f.bricks)]])
+            inst_m.append(m)
+            masks.append(HERO_MASK if int(getattr(f, "priority", 0)) > 0 else SCENE_MASK)
+        verts, tris = self._tri
+        eye = np.eye(4)[:3, :]
+        if self.lamp_base > 0:
+            b, bufs = _tri_blas(dev, verts, tris[:self.lamp_base])
+            inst_blas.append(b)
+            inst_m.append(eye)
+            masks.append(SCENE_MASK)
+            self.keep += [b] + bufs
+        if self.lamp_base < len(tris):
+            b, bufs = _tri_blas(dev, verts, tris[self.lamp_base:])
+            inst_blas.append(b)
+            inst_m.append(eye)
+            masks.append(LAMP_MASK)
+            self.keep += [b] + bufs
+        if not inst_blas:  # nothing at all: a box far away keeps the TLAS valid
+            b, buf = _aabb_blas(dev, np.full((1, 3), 1e6, np.float32), np.full((1, 3), 1e6 + 1, np.float32))
+            inst_blas.append(b)
+            inst_m.append(eye)
+            masks.append(0x80)
+            self.keep += [b, buf]
+        self.tlas, il = _tlas(dev, inst_blas, inst_m, masks)
+        self.blases = blases
+        self.keep += blases + [il]
+
+    # -- the program and the frame ----------------------------------------------------------------------------------
+    def features(self) -> dict[str, int]:
+        return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
+                "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol)}
+
+    def _program(self):
+        feats = self.features()
+        name = "film_" + "".join(str(v) for v in feats.values())
+        src = "".join(f"#define {k} {v}\n" for k, v in feats.items()) + '#include "film.slang"\n'
+        mod = self.dev.load_module_from_source(name, src)
+        return self.dev.link_program([mod], [mod.entry_point("film_main")])
+
+    def _frame(self, sample0: int, n: int, seed: int) -> dict:
+        sc = self.scene
+        cam = sc.camera
+        pos, right, up, fwd = (np.asarray(v, np.float64) for v in cam.basis())
+        th = math.tan(math.radians(cam.fov_deg) / 2)
+        return {
+            "cam_pos": spy.float4(*pos, th), "cam_right": spy.float4(*right, 0.0), "cam_up": spy.float4(*up, 0.0),
+            "cam_fwd": spy.float4(*fwd, 0.0), "env": spy.float4(*map(float, sc.environment), 0.0),
+            "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
+            "n_samples": int(n), "seed": int(seed), "pad0": 0, "pad1": 0,
+        }
+
+    def _bind(self, cur, frame: dict) -> None:
+        cur["R"] = self.res
+        cur["g_film"] = frame
+
+    def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True):
+        cam = self.scene.camera
+        px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(self.width, 1)
+        if px != self.flags["g_px_angle"]:  # FR6: the relief's footprint fade follows the camera
+            self.flags["g_px_angle"] = px
+            spy.ShaderCursor(self.res)["g_px_angle"] = px
+        return super().render(spp, seed=seed, chunk=chunk, _image=_image)
+
+    # -- results ----------------------------------------------------------------------------------------------------
+    def clear(self) -> None:
+        super().clear()
+        if getattr(self, "use_passes", 0) and hasattr(self, "bufs"):
+            for k in ("g_passes", "g_lg"):
+                b = self.bufs[k]
+                b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
+
+    def reset(self) -> None:
+        self.clear()
+        self.seconds = 0.0
+
+    def light_passes(self, space: str = "srgb") -> dict[str, np.ndarray]:
+        """Running means of the light passes (``passes=True``; zeros otherwise), as ``Renderer.light_passes``."""
+        h, w = self.height, self.width
+        if not self.use_passes:
+            return {k: np.zeros((h, w, 3), np.float32) for k in PASS_NAMES}
+        raw = self.bufs["g_passes"].to_numpy().view(np.float32).reshape(len(PASS_NAMES), h, w, 4)[..., :3]
+        raw = raw.astype(np.float64) / max(self.samples, 1)
+        return {k: self._space(raw[i], space) for i, k in enumerate(PASS_NAMES)}
+
+    def light_group_images(self, space: str = "srgb") -> dict[str, np.ndarray]:
+        if not self.light_groups or not self.use_passes:
+            return {}
+        h, w = self.height, self.width
+        raw = self.bufs["g_lg"].to_numpy().view(np.float32)[: self.n_groups * h * w * 4]
+        raw = raw.reshape(self.n_groups, h, w, 4)[..., :3].astype(np.float64) / max(self.samples, 1)
+        return {g: self._space(raw[i], space) for i, g in enumerate(self.light_groups)}
+
+    def image(self, space: str = "srgb") -> np.ndarray:
+        return self._space(super().image().astype(np.float64), space)
+
+    @staticmethod
+    def _space(img: np.ndarray, space: str) -> np.ndarray:
+        from .. import spectral as sp
+
+        if space == "srgb":
+            return img.astype(np.float32)
+        return sp.xyz_to(img @ sp.SRGB_TO_XYZ.T, space)

@@ -18,6 +18,13 @@ static const float SMOOTH_H_EDGE = 0.15;
 static const float EDGE_COS_LO = 0.9945;
 static const float EDGE_COS_HI = 0.9781;
 static const uint NONE = 0xFFFFFFFFu;
+// FR6 (field_gpu.py): float tile channels and the detail recipe's relief
+static const int NF = 8;                 // float channel slots an instance (g_f_r / g_f_t0 rows)
+static const int RECIPE_STEPS = 64;      // march steps per cell of a displaced brick
+static const float RECIPE_MIN_STEP = 0.02;
+static const float RECIPE_FD_MM = 0.004; // the relief normal's central-difference step
+static const float RIDGE_MM = 0.45;      // nominal friction-ridge period, for the footprint fade
+static const float FIELD_PI = 3.14159265358979;
 
 
 
@@ -437,6 +444,7 @@ float3 smooth_gradient(int b, float3 p)
 
 struct BrickHit
 {
+    int disp;    // FR6: 1 = the hit is on the relief-displaced surface
     float t;
     float3 p;    // brick-cell coords of the hit
     int3 cell;
@@ -444,9 +452,13 @@ struct BrickHit
     int k;       // plane active at the hit
 };
 
-BrickHit walk_brick(int b, float3 o, float3 d, float tn, float tf)
+// FR6: in a brick with relief (g_b_dh) the surface is d - h = 0 (h <= 0 down to -H): cells within H inside the
+// surface are marched too (steps |g| / (1 + L) along the ray, at least RECIPE_MIN_STEP cells, bisection at the first
+// sign change).
+BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tn, float tf)
 {
     BrickHit r;
+    r.disp = 0;
     r.t = -1.0;
     r.p = float3(0.0);
     r.cell = int3(0);
@@ -500,6 +512,12 @@ BrickHit walk_brick(int b, float3 o, float3 d, float tn, float tf)
                 }
             }
         }
+        else if (R.g_b_dh[b].x > 0.0 && mn < 0.0 && mx >= -R.g_b_dh[b].x && t_exit > t)
+        {
+            BrickHit rd = relief_cell(inst, b, int3(cx, cy, cz), o, d, t, t_exit, c000, c100, c010, c110, c001, c101,
+                                      c011, c111);
+            if (rd.disp == 1) return rd;
+        }
         else if (mn < 0.0 && mx >= 0.0 && t_exit > t)
         {
             float3 cf = float3(cx, cy, cz);
@@ -522,8 +540,9 @@ BrickHit walk_brick(int b, float3 o, float3 d, float tn, float tf)
 }
 
 // The test of one candidate (instance's store s, brick prim of that store) for the object-space ray.
-BrickHit brick_candidate(int s, uint prim, float3 ol, float3 dl, float tmin, float tmax, out int b)
+BrickHit brick_candidate(int inst, uint prim, float3 ol, float3 dl, float tmin, float tmax, out int b)
 {
+    int s = R.g_inst[inst].store;
     StoreInfo st = R.g_store[s];
     b = st.base + int(prim);
     float inv_c = 1.0 / st.cell;
@@ -544,12 +563,13 @@ BrickHit brick_candidate(int s, uint prim, float3 ol, float3 dl, float tmin, flo
             tf = -1.0;
     }
     BrickHit h;
+    h.disp = 0;
     h.t = -1.0;
     h.p = float3(0.0);
     h.cell = int3(0);
     h.e = -1;
     h.k = 0;
-    if (tn < tf) h = walk_brick(b, oc, dc, tn, tf);
+    if (tn < tf) h = walk_brick(inst, b, oc, dc, tn, tf);
     return h;
 }
 
@@ -572,8 +592,7 @@ struct FieldHit
     float3 nl;     // local unit normal
 };
 
-// Nearest field crossing in (tmin, tmax) along o + t d.
-FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
+FieldHit field_miss(float tmax)
 {
     FieldHit fh;
     fh.t = tmax;
@@ -583,38 +602,25 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
     fh.ng = float3(0.0, 0.0, 1.0);
     fh.p = float3(0.0);
     fh.nl = float3(0.0, 0.0, 1.0);
-    RayDesc ray;
-    ray.Origin = o;
-    ray.Direction = d;
-    ray.TMin = tmin;
-    ray.TMax = tmax;
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, 0xff, ray);
-    BrickHit best;
-    best.e = -1;
-    best.k = 0;
-    best.p = float3(0.0);
-    best.cell = int3(0);
-    int best_b = -1;
-    while (q.Proceed())
-    {
-        if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
-        {
-            int inst = int(q.CandidateInstanceIndex());
-            int b;
-            BrickHit h = brick_candidate(R.g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), tmin, fh.t, b);
-            if (h.t >= 0.0 && h.t < fh.t)
-            {
-                fh.t = h.t;
-                fh.inst = inst;
-                best_b = b;
-                best = h;
-                q.CommitProceduralPrimitiveHit(h.t);
-            }
-        }
-    }
-    if (best_b < 0) return fh;
+    return fh;
+}
+
+BrickHit brick_none()
+{
+    BrickHit h;
+    h.disp = 0;
+    h.t = -1.0;
+    h.e = -1;
+    h.k = 0;
+    h.p = float3(0.0);
+    h.cell = int3(0);
+    return h;
+}
+
+// The normals of a brick hit (fh.t, fh.inst set): sharp-edge plane, cell gradient blended into the smooth one, or
+// (FR6) the relief-displaced surface's (shading = geometry there).
+FieldHit field_finish(FieldHit fh, BrickHit best, int best_b, float3 d)
+{
     InstInfo ii = R.g_inst[fh.inst];
     float3 geo;
     float3 g;
@@ -640,6 +646,11 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
                 g = g / lc * (1.0 - w) + gs / ls * w;
             }
         }
+        if (best.disp == 1 && length(g) > 0.0)
+        {
+            g = recipe_normal(fh.inst, best_b, best.p, normalize(g), fh.t * R.g_px_angle / R.g_mm_unit);
+            geo = g;
+        }
     }
     fh.normal = to_world(ii, g, d);
     fh.ng = to_world(ii, geo, d);
@@ -648,6 +659,41 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
     float lg = length(g);
     fh.nl = lg > 0.0 ? g / lg : float3(0.0, 0.0, 1.0);
     return fh;
+}
+
+// Nearest field crossing in (tmin, tmax) along o + t d (the FR1 core: field instances only).
+FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
+{
+    FieldHit fh = field_miss(tmax);
+    RayDesc ray;
+    ray.Origin = o;
+    ray.Direction = d;
+    ray.TMin = tmin;
+    ray.TMax = tmax;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, 0xff, ray);
+    BrickHit best = brick_none();
+    int best_b = -1;
+    while (q.Proceed())
+    {
+        if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
+        {
+            int inst = int(q.CandidateInstanceIndex());
+            int b;
+            BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
+                                         q.CandidateObjectRayDirection(), tmin, fh.t, b);
+            if (h.t >= 0.0 && h.t < fh.t)
+            {
+                fh.t = h.t;
+                fh.inst = inst;
+                best_b = b;
+                best = h;
+                q.CommitProceduralPrimitiveHit(h.t);
+            }
+        }
+    }
+    if (best_b < 0) return fh;
+    return field_finish(fh, best, best_b, d);
 }
 
 // Any field crossing in (tmin, tmax): shadow rays stop at the first brick with a root.
@@ -666,7 +712,7 @@ bool field_occluded(float3 o, float3 d, float tmin, float tmax)
         {
             int inst = int(q.CandidateInstanceIndex());
             int b;
-            BrickHit h = brick_candidate(R.g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
+            BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
                                          q.CandidateObjectRayDirection(), tmin, tmax, b);
             if (h.t >= 0.0 && h.t < tmax) return true;
         }
@@ -802,8 +848,23 @@ float4 cubic_w(float t, int kind)
                   0.5 * (t3 - t2));
 }
 
+// Tile size r of channel ch of an instance's store (0 = none): 0-3 colour, roughmetal, occlusion, normal; 4 + k the
+// FR6 float channel k (field_gpu.FCHANNELS)
+int ch_r(InstInfo ii, int ch)
+{
+    if (ch >= 4) return R.g_f_r[NF * ii.fx.x + ch - 4];
+    return ii.r[ch];
+}
+
 float3 texel(InstInfo ii, int ch, int t, int i)
 {
+    if (ch >= 4)
+    {
+        int rf = ch_r(ii, ch);
+        int tf = R.g_f_t0[NF * ii.fx.x + ch - 4] + t * rf * rf + i;
+        if (ch == 6) return float3(R.g_tex_ph[tf], 0.0, 0.0);  // ridge_phase: cycles, float32
+        return float3(float(R.g_tex_f3[3 * tf]), float(R.g_tex_f3[3 * tf + 1]), float(R.g_tex_f3[3 * tf + 2]));
+    }
     int r = ii.r[ch];
     int ti = ii.t0[ch] + t * r * r + i;
     if (ch == 0)
@@ -820,7 +881,7 @@ float3 texel(InstInfo ii, int ch, int t, int i)
 
 float3 tile_read(InstInfo ii, int ch, int b, int t, int f, float2 uv)
 {
-    int r = ii.r[ch];
+    int r = ch_r(ii, ch);
     float rf = float(r);
     if (R.g_filt == 0)
     {
@@ -928,7 +989,9 @@ FieldShade field_shade(int inst, int b, float3 p, float3 nl, float3 n_world)
     if (inst < 0 || b < 0) return fs;
     InstInfo ii = R.g_inst[inst];
     int4 rr = ii.r;
-    if (rr.x + rr.y + rr.z + rr.w == 0) return fs;
+    int nr = rr.x + rr.y + rr.z + rr.w;
+    for (int k = 0; k < NF; k++) nr += R.g_f_r[NF * inst + k];
+    if (nr == 0) return fs;
     float3 ax = abs(nl);
     int a0 = 0;
     if (ax.y > ax[a0]) a0 = 1;
@@ -1038,4 +1101,658 @@ float3 valid_shading_normal(float3 ng, float3 wo, float3 n)
         else lo = mid;
     }
     return normalize(n * (1.0 - hi) + ng * hi);
+}
+
+
+// --- FR6: per-surface skin from the skin tiles ----------------------------------------------------------------
+// Float channel k (FCHANNELS) of a field hit, facings blended like the other channels; fallback where the store has
+// none (or no tile is near)
+float3 skin_at(FieldShade fs, int k, float3 fallback)
+{
+    if (fs.ok == 0) return fallback;
+    InstInfo ii = R.g_inst[fs.inst];
+    if (R.g_f_r[NF * fs.inst + k] == 0) return fallback;
+    float3 v = float3(0.0);
+    if (fs.wb < 1.0) v += tile_read(ii, 4 + k, fs.ba, fs.ta, fs.fa, fs.ua) * (1.0 - fs.wb);
+    if (fs.wb > 0.0) v += tile_read(ii, 4 + k, fs.bb, fs.tb, fs.fb, fs.ub) * fs.wb;
+    return max(v, float3(0.0));  // cubic filters overshoot
+}
+
+// skin vector a = (melanin, eumelanin share, blood, oxygenation) of a field hit; the material's where there is none
+float4 shade_skin_a(FieldShade fs, float4 ska)
+{
+    float3 e = skin_at(fs, 0, float3(ska.x, ska.y, 0.0));
+    float3 dm = skin_at(fs, 1, float3(ska.z, ska.w, 0.0));
+    return float4(min(e.x, 1.0), min(e.y, 1.0), min(dm.x, 1.0), min(dm.y, 1.0));
+}
+
+// skin vector b = (epidermis thickness in scene units, scatter multiplier, on)
+float3 shade_skin_b(FieldShade fs, float3 skb)
+{
+    float3 e = skin_at(fs, 0, float3(0.0, 0.0, skb.x / R.g_mm_unit));
+    float3 dm = skin_at(fs, 1, float3(0.0, 0.0, skb.y));
+    return float3(e.z * R.g_mm_unit, dm.z, skb.z);
+}
+
+// --- FR6: relief from the detail recipe (orrunrender.recipe is the reference) --------------------------------
+uint fmix32(uint h)
+{
+    h = h ^ (h >> 16u);
+    h = h * 0x85EBCA6Bu;
+    h = h ^ (h >> 13u);
+    h = h * 0xC2B2AE35u;
+    return h ^ (h >> 16u);
+}
+
+float3 hash3(int cx, int cy, int cz, uint seed)
+{
+    uint h = fmix32(uint(cx) * 73856093u ^ uint(cy) * 19349663u ^ uint(cz) * 83492791u ^ seed);
+    float3 o = float3(0.0);
+    for (int k = 0; k < 3; k++)
+    {
+        h = fmix32(h + 0x68E31DA4u + uint(k));
+        o[k] = float(h >> 8u) / 16777216.0;
+    }
+    return o;
+}
+
+// recipe.tangent_frame's t: the axis least along n, made normal to it
+float3 tangent_t(float3 n)
+{
+    float3 a = abs(n);
+    float3 e = float3(1.0, 0.0, 0.0);
+    if (a.y < a.x && a.y <= a.z) e = float3(0.0, 1.0, 0.0);
+    else if (a.z < a.x && a.z < a.y) e = float3(0.0, 0.0, 1.0);
+    return normalize(e - n * dot(n, e));
+}
+
+float smoothstep_(float a, float b, float x)
+{
+    float t = clamp((x - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+float3 recipe_slot(InstInfo ii, int k, int tb, int t, int f, float2 uv)
+{
+    if (t < 0 || R.g_f_r[NF * ii.fx.x + k] == 0) return float3(0.0);
+    return tile_read(ii, 4 + k, tb, t, f, uv);
+}
+
+// Amplitude kept of relief of feature size s (mm) under a footprint fp (mm): 1 up to s / 2, 0 from 2 s
+float recipe_fade(float s, float fp) { return 1.0 - smoothstep_(0.5 * s, 2.0 * s, fp); }
+
+// Relief height h (mm, <= 0) at store-local point pl with unit local normal n, the recipe tiles read from tile t
+// (brick row tb, facing f) at in-tile uv, faded under footprint fp mm (recipe.height)
+float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n, float fp)
+{
+    float ph = recipe_slot(ii, 2, tb, t, f, uv).x;
+    float rd = recipe_slot(ii, 3, tb, t, f, uv).x;
+    float3 po = recipe_slot(ii, 4, tb, t, f, uv);
+    float3 td = recipe_slot(ii, 5, tb, t, f, uv);
+    float3 rl = recipe_slot(ii, 6, tb, t, f, uv);
+    float3 pm = pl / R.g_mm_unit;
+    float phi = 2.0 * FIELD_PI * ph;
+    int2 sg = R.g_inst_sg[ii.fx.x];
+    for (int k = 0; k < sg.y; k++)
+    {
+        int j = sg.x + k;
+        float3 nk = R.g_sg_n[j].xyz;
+        float3 tk = tangent_t(nk);
+        float3 bk = cross(nk, tk);
+        float3 v = pl - R.g_sg_p[j].xyz;
+        phi += R.g_sg_p[j].w * atan2(dot(v, bk), dot(v, tk));
+    }
+    float h = 0.0;
+    float cphi = cos(phi);
+    if (rd > 0.0) h -= rd * pow(max((1.0 - cphi) * 0.5, 0.0), 1.5) * recipe_fade(RIDGE_MM, fp);
+    float crest = 1.0;
+    if (rd > 0.005) crest = smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi));
+    float sp = 1.0;
+    float fpo = 0.0;
+    if (po.x > 0.5)
+    {
+        sp = 10.0 / sqrt(po.x);
+        fpo = recipe_fade(sp, fp);
+    }
+    if (po.x > 0.5 && crest > 0.0 && fpo > 0.0)  // pores
+    {
+        float rho = 0.5 * po.y;
+        float3 q = pm / sp;
+        float3 c0 = floor(q);
+        float best = 0.0;
+        for (int ox = -1; ox < 2; ox++)
+            for (int oy = -1; oy < 2; oy++)
+                for (int oz = -1; oz < 2; oz++)
+                {
+                    int cx = int(c0.x) + ox;
+                    int cy = int(c0.y) + oy;
+                    int cz = int(c0.z) + oz;
+                    float3 pt = (float3(float(cx), float(cy), float(cz)) + hash3(cx, cy, cz, 0x9E3779B9u)) * sp;
+                    float3 v = pt - pm;
+                    float dn = dot(v, n);
+                    float r = length(v - n * dn);
+                    if (abs(dn) < 0.5 * sp && r < rho)
+                    {
+                        float x = r / rho;
+                        best = min(best, -rho * (1.0 - x * x) * (1.0 - x * x));
+                    }
+                }
+        h += best * crest * fpo;
+    }
+    float frl = recipe_fade(max(rl.y, 1.0e-3), fp);
+    if (rl.x > 1.0e-5 && frl > 0.0)  // microrelief: Worley edges, the metric stretched along Langer's lines
+    {
+        float a = min(sqrt(td.x * td.x + td.y * td.y), 1.0);
+        float ang = 0.5 * atan2(td.y, td.x);
+        int ax = f / 2;
+        float3 tv;
+        if (ax == 0) tv = float3(0.0, cos(ang), sin(ang));
+        else if (ax == 1) tv = float3(cos(ang), 0.0, sin(ang));
+        else tv = float3(cos(ang), sin(ang), 0.0);
+        float cs = max(rl.y, 1.0e-3);
+        float kk = 1.0 - 1.0 / ((1.0 + a) * (1.0 + a));
+        float3 q = pm / cs;
+        float3 c0 = floor(q);
+        float f1 = 1.0e30;
+        float f2 = 1.0e30;
+        for (int ox = -1; ox < 2; ox++)
+            for (int oy = -1; oy < 2; oy++)
+                for (int oz = -1; oz < 2; oz++)
+                {
+                    int cx = int(c0.x) + ox;
+                    int cy = int(c0.y) + oy;
+                    int cz = int(c0.z) + oz;
+                    float3 v = float3(float(cx), float(cy), float(cz)) + hash3(cx, cy, cz, 0x85EBCA6Bu) - q;
+                    float vt = dot(v, tv);
+                    float dd = sqrt(max(dot(v, v) - kk * vt * vt, 0.0));
+                    if (dd < f1)
+                    {
+                        f2 = f1;
+                        f1 = dd;
+                    }
+                    else if (dd < f2)
+                        f2 = dd;
+                }
+        float e = 0.5 * (f2 - f1) * cs;
+        float w = max(0.06 * cs, rl.x);
+        h -= rl.x * exp(-(e / w) * (e / w)) * frl;
+    }
+    return h;
+}
+
+struct RecipeAt
+{
+    int f;
+    int t;
+    int tb;
+    float2 shift;
+    float3 n;   // the local unit normal the relief is laid on
+};
+
+// The recipe tile for in-brick cell coords pc with local normal n (its main facing)
+RecipeAt recipe_at(int b, float3 pc, float3 n)
+{
+    RecipeAt ra;
+    float3 ax = abs(n);
+    int a0 = 0;
+    if (ax.y > ax[a0]) a0 = 1;
+    if (ax.z > ax[a0]) a0 = 2;
+    ra.f = 2 * a0 + (n[a0] < 0.0 ? 1 : 0);
+    float3 local = pc * (1.0 / 8.0);
+    TileAt ta = tile_at(b, local, ra.f);
+    ra.t = ta.t;
+    ra.tb = ta.b;
+    ra.shift = ta.uv - uv_of(ra.f, local);
+    ra.n = n;
+    return ra;
+}
+
+// h (mm) at in-brick cell coords pc of brick b with the cell's recipe context
+float recipe_h_at(InstInfo ii, int b, RecipeAt ra, float3 pc, float fp)
+{
+    float c = R.g_store[ii.store].cell;
+    float3 pl = R.g_blo[b].xyz + pc * c;
+    return recipe_h(ii, ra.tb, ra.t, ra.f, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp);
+}
+
+// Unit local normal of the displaced surface d - h = 0 at a hit: n minus the tangential gradient of h
+float3 recipe_normal(int inst, int b, float3 pc, float3 n, float fp)
+{
+    RecipeAt ra = recipe_at(b, pc, n);
+    if (ra.t < 0) return n;
+    InstInfo ii = R.g_inst[inst];
+    float c = R.g_store[ii.store].cell;
+    float e = RECIPE_FD_MM * R.g_mm_unit / c;  // in cells
+    float3 g = float3(0.0);
+    for (int k = 0; k < 3; k++)
+    {
+        float3 dk = float3(0.0);
+        dk[k] = e;
+        g[k] = (recipe_h_at(ii, b, ra, pc + dk, fp) - recipe_h_at(ii, b, ra, pc - dk, fp)) / (2.0 * RECIPE_FD_MM);
+    }
+    float3 gt = g - n * dot(g, n);
+    return normalize(n - gt);
+}
+
+// The displaced march over one cell of a brick with relief (walk_brick): the first sign change of d - h along the ray
+BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, float t_exit, float c000, float c100,
+                     float c010, float c110, float c001, float c101, float c011, float c111)
+{
+    BrickHit r = brick_none();
+    float2 dh = R.g_b_dh[b];
+    float3 cf = float3(cell);
+    float3 gc = cell_gradient(b, cell.x, cell.y, cell.z, float3(0.5, 0.5, 0.5));
+    if (length(gc) <= 0.0) return r;
+    InstInfo ii = R.g_inst[inst];
+    RecipeAt ra = recipe_at(b, cf + float3(0.5, 0.5, 0.5), normalize(gc));
+    float cc = R.g_store[ii.store].cell;
+    float kh = R.g_mm_unit / cc;            // mm -> cells
+    float fpk = R.g_px_angle / R.g_mm_unit;  // footprint (mm) per unit of t: fade by the ray's own distance
+    float dl = length(d);
+    // the minimum step also covers the whole chord in RECIPE_STEPS (a grazing ray never stops short)
+    float mstep = max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(RECIPE_STEPS - 1));
+    float s0 = t;
+    float3 p0 = o + d * s0;
+    float g0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(ii, b, ra, p0, s0 * fpk) * kh;
+    for (int it = 0; it < RECIPE_STEPS; it++)
+    {
+        if (s0 >= t_exit) break;
+        float s1 = min(s0 + max(abs(g0) / (1.0 + dh.y), mstep) / dl, t_exit);
+        float3 p1 = o + d * s1;
+        float g1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(ii, b, ra, p1, s1 * fpk) * kh;
+        if ((g0 < 0.0) != (g1 < 0.0))
+        {
+            float lo = s0;
+            float hi = s1;
+            float glo = g0;
+            for (int k = 0; k < 16; k++)
+            {
+                float mid = 0.5 * (lo + hi);
+                float3 pm = o + d * mid;
+                float gm = tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf)
+                           - recipe_h_at(ii, b, ra, pm, mid * fpk) * kh;
+                if ((gm < 0.0) == (glo < 0.0))
+                {
+                    lo = mid;
+                    glo = gm;
+                }
+                else
+                    hi = mid;
+            }
+            r.t = 0.5 * (lo + hi);
+            r.p = cf + clamp(o + d * r.t - cf, 0.0, 1.0);
+            r.cell = cell;
+            r.disp = 1;
+            return r;
+        }
+        s0 = s1;
+        g0 = g1;
+    }
+    return r;
+}
+
+// --- FR6: hero instances (bricks version 2), field_gpu.py's reference --------------------------------------------
+// A hero (priority > 0) replaces what lies below it (the union of the plain instances) inside its cover box, blended
+// over the box's inner band: f = lerp(below, hero, w), w = smoothstep(inside / band). On a ray: plain instances skip
+// the cover boxes (brick_candidate_cut); a hero's core (w = 1) is its own walk; the band is marched on the blended
+// distance with point reads. Heroes sit in the TLAS under mask HERO_MASK, the rest under SCENE_MASK.
+static const float HERO_FAR = 4.0;
+static const int HERO_STEPS = 1024;
+static const int MAX_HEROES = 8;
+static const uint SCENE_MASK = 0x01u;
+static const uint LAMP_MASK = 0x02u;
+static const uint HERO_MASK = 0x04u;
+
+float3 w2o_point(InstInfo ii, float3 x)
+{
+    float4 x4 = float4(x, 1.0);
+    return float3(dot(ii.w2o0, x4), dot(ii.w2o1, x4), dot(ii.w2o2, x4));
+}
+
+float3 w2o_vector(InstInfo ii, float3 v)
+{
+    return float3(dot(ii.w2o0.xyz, v), dot(ii.w2o1.xyz, v), dot(ii.w2o2.xyz, v));
+}
+
+// coarse level apron read (as sample_brick on level 0)
+float sample_cl(int row, float3 p)
+{
+    int base = row * APRON3;
+    float3 q = clamp(p, 0.0, 8.0);
+    int ix = min(int(floor(q.x)), 7);
+    int iy = min(int(floor(q.y)), 7);
+    int iz = min(int(floor(q.z)), 7);
+    float3 w = q - float3(ix, iy, iz);
+    float c[8];
+    for (int k = 0; k < 8; k++)
+        c[k] = float(R.g_cl_apron[base + (ix + (k & 1)) + APRON * (iy + ((k >> 1) & 1)) + APRON * APRON * (iz + (k >> 2))]);
+    return tri(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], w);
+}
+
+// Local distance from instance i's coarser levels at local pl (BrickSet.sample past level 0): the first level with a
+// brick there; a dense top answers everywhere (clamped into its box); else the top's band edge
+float coarse_dist(int i, float3 pl)
+{
+    InstInfo ii = R.g_inst[i];
+    StoreInfo st = R.g_store[ii.store];
+    StoreLv sl = R.g_store_lv[ii.store];
+    float3 org = R.g_hero[i].org.xyz;
+    float far = HERO_FAR * st.cell;
+    int top = int(sl.info.y);
+    for (int lv = 1; lv <= top; lv++)
+    {
+        float c = st.cell * float(1 << lv);
+        far = sl.info.x * c;
+        float3 u = (pl - org) / c;
+        if (sl.t0.w == 1 && lv == top)
+            u = clamp(u, float3(sl.t0.xyz), float3(sl.t1.xyz));
+        int3 gb = int3(floor(u / 8.0));
+        int row = -1;
+        if (lv < st.levels)
+        {
+            int2 fr = ix_find(ii.store, lv, gb);
+            if (fr.x >= 0 && fr.y == lv) row = fr.x;
+        }
+        if (row >= 0)
+        {
+            int cb = lv <= 4 ? sl.cl0[lv - 1] : sl.cl1[lv - 5];
+            return sample_cl(cb + row, u - float3(gb * 8)) * c;
+        }
+    }
+    return far;
+}
+
+// World distance of instance i at world x from its level-0 bricks (coarser levels where it has none)
+float point_dist(int i, float3 x)
+{
+    InstInfo ii = R.g_inst[i];
+    HeroInfo hi = R.g_hero[i];
+    StoreInfo st = R.g_store[ii.store];
+    float3 pl = w2o_point(ii, x);
+    float c = st.cell;
+    int3 g = int3(floor((pl - hi.org.xyz) / (8.0 * c)));
+    int2 fr = ix_find(ii.store, 0, g);
+    if (fr.x < 0) return coarse_dist(i, pl) * hi.chi.w;
+    int b = st.base + fr.x;
+    float v = sample_brick_ef(b, (pl - R.g_blo[b].xyz) / c).x;
+    return v * c * hi.chi.w;
+}
+
+// Instance i's level-0 brick holding world x (-1 if none)
+int l0_brick(int i, float3 x)
+{
+    InstInfo ii = R.g_inst[i];
+    StoreInfo st = R.g_store[ii.store];
+    float3 pl = w2o_point(ii, x);
+    int3 g = int3(floor((pl - R.g_hero[i].org.xyz) / (8.0 * st.cell)));
+    int2 fr = ix_find(ii.store, 0, g);
+    return fr.x < 0 ? -1 : st.base + fr.x;
+}
+
+bool in_box(float3 x, float4 lo, float4 hi)
+{
+    return all(x >= lo.xyz) && all(x <= hi.xyz);
+}
+
+// The plain instances' union at world x: (distance, valid, which instance or -1). One point_dist call site: every
+// call site is inlined by the driver, so passes are folded into one loop.
+float3 below_dist(float3 x)
+{
+    float3 best = float3(1.0e30, 0.0, -1.0);
+    int n = R.g_n_inst;
+    // pass 0: plain instances whose world box holds x; pass 1 (none did): every plain instance (the CPU still reads
+    // each store, clamped into its dense top)
+    for (int k = 0; k < 2 * n; k++)
+    {
+        int i = k < n ? k : k - n;
+        if (k == n && best.z >= 0.0) break;
+        HeroInfo hi = R.g_hero[i];
+        if (hi.priority == 0 && (k >= n || in_box(x, hi.wlo, hi.whi)))
+        {
+            float pd = point_dist(i, x);
+            if (pd < best.x) best = float3(pd, 1.0, float(i));
+        }
+    }
+    return best;
+}
+
+float hero_w(int h, float3 x)
+{
+    HeroInfo hi = R.g_hero[h];
+    float3 pl = w2o_point(R.g_inst[h], x);
+    float3 lo = hi.clo.xyz;
+    float3 up = hi.chi.xyz;
+    float inside = min(min(min(pl.x - lo.x, pl.y - lo.y), min(pl.z - lo.z, up.x - pl.x)), min(up.y - pl.y, up.z - pl.z));
+    float a = clamp(inside / max(hi.clo.w, 1.0e-30), 0.0, 1.0);
+    return a * a * (3.0 - 2.0 * a);
+}
+
+// (f, valid, w, below instance) of hero h over the plain union at world x
+float4 blended(int h, float3 x)
+{
+    float w = hero_w(h, x);
+    float3 bd = below_dist(x);
+    float hd = point_dist(h, x);
+    float f = bd.x + w * (hd - bd.x);
+    float ok = 1.0;
+    if (w == 0.0 && bd.y == 0.0) ok = 0.0;
+    if (bd.z < 0.0)  // no plain instance here at all
+        f = (1.0 - w) * HERO_FAR * R.g_hero[h].org.w * R.g_hero[h].chi.w + w * hd;
+    if (w == 0.0) f = bd.x;
+    return float4(f, ok, w, bd.z);
+}
+
+// Ray parameter range inside instance i's local box (empty: x > y)
+float2 box_span(InstInfo ii, float3 lo, float3 hi, float3 o, float3 d)
+{
+    float3 ol = w2o_point(ii, o);
+    float3 dl = w2o_vector(ii, d);
+    float ta = -1.0e30;
+    float tb = 1.0e30;
+    for (int k = 0; k < 3; k++)
+    {
+        if (dl[k] != 0.0)
+        {
+            float t0 = (lo[k] - ol[k]) / dl[k];
+            float t1 = (hi[k] - ol[k]) / dl[k];
+            ta = max(ta, min(t0, t1));
+            tb = min(tb, max(t0, t1));
+        }
+        else if (ol[k] < lo[k] || ol[k] > hi[k])
+            tb = -1.0e30;
+    }
+    return float2(ta, tb);
+}
+
+float3x3 inverse3(float3x3 m)
+{
+    float3 a = m[0], b = m[1], c = m[2];
+    float3 r0 = cross(b, c);
+    float3 r1 = cross(c, a);
+    float3 r2 = cross(a, b);
+    float det = dot(a, r0);
+    // inverse = transpose(cofactors) / det; columns r0, r1, r2
+    return float3x3(r0.x, r1.x, r2.x, r0.y, r1.y, r2.y, r0.z, r1.z, r2.z) * (1.0 / det);
+}
+
+// A hit on a hero's band at x: g = central differences of the blended distance (k = 0..2: f(x + e_k) - f(x - e_k)),
+// bl = blended at x. Tiles from the hero where w >= 0.5, else from the plain surface below (C1: single-surface picks
+// switch at 0.5)
+FieldHit blend_hit(FieldHit fh, int h, float3 x, float t, float3 d, float3 g, float4 bl)
+{
+    int s = h;
+    if (bl.z < 0.5 && bl.w >= 0.0) s = int(bl.w);
+    int b = -1;
+    for (int k = 0; k < 2; k++)  // no level-0 brick of that surface here: the other one's
+    {
+        if (k == 1)
+        {
+            if (s == h && bl.w >= 0.0) s = int(bl.w);
+            else s = h;
+        }
+        b = l0_brick(s, x);
+        if (b >= 0) break;
+    }
+    if (b < 0) return fh;
+    InstInfo ii = R.g_inst[s];
+    float3 pl = w2o_point(ii, x);
+    float c = R.g_store[ii.store].cell;
+    float3 n = length(g) == 0.0 ? -normalize(d) : normalize(g);
+    fh.t = t;
+    fh.inst = s;
+    fh.normal = n;
+    fh.ng = n;
+    fh.b = b;
+    fh.p = clamp((pl - R.g_blo[b].xyz) / c, 0.0, 8.0);
+    // local normal: world normals map to local by the transpose of local-to-world's linear part
+    float3x3 w2o = float3x3(ii.w2o0.xyz, ii.w2o1.xyz, ii.w2o2.xyz);
+    float3x3 a = inverse3(w2o);
+    fh.nl = normalize(mul(transpose(a), n));
+    return fh;
+}
+
+// First sign change of the blended distance over (a, b): bounded steps, then 24 bisection steps, then the gradient
+// at the root. One state machine with ONE blended() call site (the driver inlines every call site).
+FieldHit band_march(FieldHit fh, int h, float3 o, float3 d, float a, float b)
+{
+    b = min(b, fh.t);
+    if (b <= a) return fh;
+    float sc = R.g_hero[h].org.w * R.g_hero[h].chi.w;
+    float mn = 0.25 * sc;
+    float mx = HERO_FAR * sc;
+    float e = 0.5 * sc;
+    int phase = 0;  // 0 first sample, 1 march, 2 bisect, 3 gradient samples
+    int it = 0;
+    float t0 = a;
+    float t1 = a;
+    float4 f0 = float4(0.0);
+    float lo = 0.0, hi = 0.0, flo = 0.0, tt = 0.0;
+    float3 g = float3(0.0);
+    float4 bl = float4(0.0);
+    for (int step = 0; step < HERO_STEPS + 24 + 8; step++)
+    {
+        float3 x;
+        if (phase <= 1) x = o + d * t1;
+        else if (phase == 2) x = o + d * (0.5 * (lo + hi));
+        else
+        {
+            x = o + d * tt;
+            int k = it >> 1;
+            if (k < 3) x[k] += (it & 1) == 0 ? e : -e;
+        }
+        float4 f = blended(h, x);
+        if (phase == 0)
+        {
+            f0 = f;
+            phase = 1;
+        }
+        else if (phase == 1)
+        {
+            if (f0.y > 0.0 && f.y > 0.0 && (f0.x < 0.0) != (f.x < 0.0))
+            {
+                lo = t0;
+                hi = t1;
+                flo = f0.x;
+                phase = 2;
+                it = 0;
+                continue;
+            }
+            t0 = t1;
+            f0 = f;
+            it++;
+        }
+        else if (phase == 2)
+        {
+            if ((f.x < 0.0) == (flo < 0.0))
+            {
+                lo = 0.5 * (lo + hi);
+                flo = f.x;
+            }
+            else
+                hi = 0.5 * (lo + hi);
+            it++;
+            if (it == 24)
+            {
+                tt = 0.5 * (lo + hi);
+                phase = 3;
+                it = 0;
+            }
+            continue;
+        }
+        else
+        {
+            int k = it >> 1;
+            if (k < 3)
+                g[k] += (it & 1) == 0 ? f.x : -f.x;
+            else
+                return blend_hit(fh, h, o + d * tt, tt, d, g, f);
+            it++;
+            continue;
+        }
+        // march: next sample
+        if (t0 >= b || it >= HERO_STEPS) break;
+        t1 = min(t0 + clamp(0.9 * abs(f0.x), mn, mx), b);
+    }
+    return fh;
+}
+
+// The heroes' cover-box spans along a ray, sorted by entry (what plain instances skip)
+struct HeroSpans
+{
+    float a[MAX_HEROES];
+    float b[MAX_HEROES];
+    int n;
+};
+
+HeroSpans hero_spans(float3 o, float3 d, float tmin, float tmax)
+{
+    HeroSpans hs;
+    hs.n = 0;
+    for (int k = 0; k < MAX_HEROES; k++)
+    {
+        hs.a[k] = 1.0e30;
+        hs.b[k] = 1.0e30;
+    }
+    for (int k = 0; k < min(R.g_n_hero, MAX_HEROES); k++)
+    {
+        int h = R.g_heroes[k];
+        float2 sp = box_span(R.g_inst[h], R.g_hero[h].clo.xyz, R.g_hero[h].chi.xyz, o, d);
+        if (sp.x < sp.y && sp.y > tmin && sp.x < tmax)
+        {
+            int j = hs.n;  // insertion by entry
+            for (int s = 0; s < MAX_HEROES; s++)
+            {
+                if (j > 0 && hs.a[j - 1] > sp.x)
+                {
+                    hs.a[j] = hs.a[j - 1];
+                    hs.b[j] = hs.b[j - 1];
+                    j -= 1;
+                }
+            }
+            hs.a[j] = sp.x;
+            hs.b[j] = sp.y;
+            hs.n += 1;
+        }
+    }
+    return hs;
+}
+
+// brick_candidate on the parts of the ray outside every hero's cover box (a plain instance with heroes about)
+BrickHit brick_candidate_cut(int inst, uint prim, float3 ol, float3 dl, float tmin, float tmax, HeroSpans hs, out int b)
+{
+    float s0 = tmin;
+    b = -1;
+    for (int k = 0; k <= hs.n; k++)
+    {
+        float e = k < hs.n ? hs.a[k] : tmax;
+        e = min(e, tmax);
+        if (e > s0)
+        {
+            BrickHit h = brick_candidate(inst, prim, ol, dl, s0, e, b);
+            if (h.t >= 0.0) return h;
+        }
+        if (k < hs.n) s0 = max(s0, hs.b[k]);
+        if (s0 >= tmax) break;
+    }
+    return brick_none();
 }
