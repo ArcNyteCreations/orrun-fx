@@ -1,0 +1,470 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""FR1 path tracer core: Slang (Vulkan and D3D12, one source) against Orrun Render's Warp renderer on the 4090.
+
+    python bench.py OUT [--apis vulkan,d3d12] [--only flip,speed,compile,qt,host,app]
+
+- flip: FR1 hard/smooth x diffuse/glossy, FR2 tiles (baked U0 hard), FR3 golden store (sharp edges, 3-level page
+  tables). Reference = Warp at REF_SPP. Noise floor = FLIP(Warp at SPP, other seed). Slang at SPP (other seed)
+  must sit within it. Same-seed FLIP (Slang vs Warp, same sample streams) shows the port is the same renderer.
+- speed: end-to-end paths per second at 1920x1080 (camera ray, shading, sun NEE + shadow ray, 3 bounces), best
+  of 5 batches of 16 spp: FR1 hard glossy (1 object) and 10,000 instances (mixed Lambert / metal).
+- compile: cold (fresh caches and a salted program no cache has seen) and warm, process start to first frame, in
+  subprocesses; Warp with an empty kernel cache.
+- qt: 1080p in a native child QWidget's swapchain, 1 spp a frame (moving camera: accumulation reset each frame).
+- host: SlangPy host costs (frame recording, buffer upload/streaming, BLAS/TLAS builds, instance writes).
+- app: headless render_picture, device rebuild after close (device-lost stand-in).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "slang-measure"))
+ROOT = HERE.parents[1]
+RES, SPP, REF_SPP = 512, 256, 4096
+W, H = 1920, 1080
+
+
+def log(tag, obj):
+    print(f"RESULT {tag} {json.dumps(obj)}", flush=True)
+
+
+# -- scenes ----------------------------------------------------------------------------------------------------
+def fr1_scene(name, mat, res=RES, w=None, h=None):
+    from orrunrender.bench.field import scene_for, u0_bricks
+
+    s = scene_for(name, res, mat, bricks=u0_bricks(name))
+    if w:
+        s.camera.width, s.camera.height = w, h
+    return s
+
+
+def tiles_scene(res=RES):
+    from orrunrender.bench import field_materials as FM
+    from orrunrender.bench.field import u0_bricks
+
+    bs = FM.bake_all(u0_bricks("hard"))
+    return FM.shot_scene([("hard", bs, None)], res, (1.3, -1.1, 0.9), (0, 0, 0))
+
+
+def _sun_scene(cam):
+    from orrunrender.scene import Scene, quat_from_axis_angle
+
+    s = Scene(camera=cam, environment=(0.15, 0.17, 0.2), max_bounces=3)
+    s.add_lamp("sun", power=3.0, rotation=tuple(quat_from_axis_angle([1.0, 0.6, 0.0], math.radians(40))),
+               angle=math.radians(2.0))
+    return s
+
+
+def golden_scene(res=RES):
+    from orrunrender import field_store as FS
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera
+
+    st = FS.open_store(ROOT / "tests/data/unified/golden-bricks/assembly")
+    lo, hi = (np.asarray(v, float) for v in st.bounds())
+    ctr, rad = (lo + hi) / 2, float(np.linalg.norm(hi - lo)) / 2
+    s = _sun_scene(Camera(position=tuple(ctr + np.array([1.5, -1.3, 1.0]) * rad), target=tuple(ctr), fov_deg=40.0,
+                          width=res, height=res))
+    m = s.add_material((0.7, 0.55, 0.4), bsdf=Principled(roughness=0.3))
+    for k, (name, b, mx) in enumerate(st.field_instances()):
+        s.add_field(f"{name}-{k}", b, m, mx)
+    return s
+
+
+def instanced_scene(n_side=100, w=W, h=H):
+    import scenes as S
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera
+
+    ms = S.instanced(n_side, 8, 8)
+    ext = n_side * 1.6
+    s = _sun_scene(Camera(position=(-0.08 * ext, -0.08 * ext, 0.12 * ext + 2.0), target=(0.6 * ext, 0.6 * ext, 0.0),
+                          fov_deg=55.0, width=w, height=h))
+    m0 = s.add_material((0.7, 0.55, 0.4))
+    m1 = s.add_material((0.5, 0.6, 0.7), bsdf=Principled(metallic=1.0, roughness=0.15))
+    for k, f in enumerate(ms.fields):
+        s.add_field(f.name, f.bricks, m0 if k % 3 else m1, f.matrix)
+    return s
+
+
+def warp_render(scene, spp, seed, **kw):
+    from orrunrender.render import Renderer
+
+    return Renderer(scene, device="cuda:0", **kw).render(spp, seed=seed)
+
+
+def slang_render(scene, api, spp, seed, **kw):
+    from slang_render import SlangRenderer
+
+    return SlangRenderer(scene, api, **kw).render(spp, seed=seed)
+
+
+# -- flip ------------------------------------------------------------------------------------------------------
+def bench_flip(apis, out: Path) -> list:
+    from orrunrender import metrics as M
+
+    cases = [(f"fr1_{n}_{m}", (lambda n=n, m=m: fr1_scene(n, m)), {}) for n in ("hard", "smooth")
+             for m in ("diffuse", "glossy")]
+    cases += [("fr2_tiles_hard", tiles_scene, {}), ("fr3_golden_edges", golden_scene, {})]
+    rows = []
+    for name, make, kw in cases:
+        row = {"case": name}
+        try:
+            sc = make()
+            ref = warp_render(sc, REF_SPP, 3, **kw)
+            w11 = warp_render(sc, SPP, 11, **kw)
+            w3 = warp_render(sc, SPP, 3, **kw)
+            row["warp_noise_floor"] = M.flip(w11, ref)
+            M.write_png(out / f"{name}_warp.png", M.to_srgb8(w11))
+            for api in apis:
+                try:
+                    s11 = slang_render(sc, api, SPP, 11, **kw)
+                    s3 = slang_render(sc, api, SPP, 3, **kw)
+                    row[f"{api}_vs_ref"] = M.flip(s11, ref)
+                    row[f"{api}_same_seed"] = M.flip(s3, w3)
+                    row[f"{api}_max_abs_same_seed"] = float(np.abs(s3 - w3).max())
+                    M.write_png(out / f"{name}_{api}.png", M.to_srgb8(s11))
+                except Exception as e:  # noqa: BLE001
+                    row[f"{api}_error"] = f"{type(e).__name__}: {e}"
+                    traceback.print_exc()
+        except Exception as e:  # noqa: BLE001
+            row["error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        log("flip", row)
+        rows.append(row)
+    return rows
+
+
+# -- speed -----------------------------------------------------------------------------------------------------
+def _best(fn, reps=5):
+    ts = []
+    for _ in range(reps):
+        t0 = time.perf_counter()
+        fn()
+        ts.append(time.perf_counter() - t0)
+    return min(ts)
+
+
+def bench_speed(apis) -> list:
+    from orrunrender.render import Renderer
+    from slang_render import SlangRenderer
+
+    rows = []
+    for name, make in (("fr1_hard_glossy_1080p", lambda: fr1_scene("hard", "glossy", w=W, h=H)),
+                       ("instanced_10000_1080p", lambda: instanced_scene(100))):
+        row = {"case": name}
+        try:
+            sc = make()
+            npix = sc.camera.width * sc.camera.height
+            row["instances"] = len(sc.fields)
+            r = Renderer(sc, device="cuda:0")
+            r.render(16, seed=1, _image=False)
+            t = _best(lambda: r.render(16, seed=1, _image=False))
+            row["warp_mpaths_s"] = npix * 16 / t / 1e6
+            row["warp_ms_per_spp"] = t / 16 * 1e3
+            del r
+            for api in apis:
+                try:
+                    s = SlangRenderer(sc, api)
+                    s.render(16, seed=1, _image=False)
+                    t = _best(lambda: s.render(16, seed=1, _image=False))
+                    row[f"{api}_mpaths_s"] = npix * 16 / t / 1e6
+                    row[f"{api}_ms_per_spp"] = t / 16 * 1e3
+                    row[f"{api}_x_warp"] = row[f"{api}_mpaths_s"] / row["warp_mpaths_s"]
+                    row[f"{api}_setup"] = s.timings
+                    del s
+                except Exception as e:  # noqa: BLE001
+                    row[f"{api}_error"] = f"{type(e).__name__}: {e}"
+                    traceback.print_exc()
+        except Exception as e:  # noqa: BLE001
+            row["error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        log("speed", row)
+        rows.append(row)
+    return rows
+
+
+# -- compile (each measurement in its own process) -------------------------------------------------------------
+def compile_child(kind: str, api: str, cache: str, salt: int | None) -> None:
+    t0 = time.perf_counter()
+    sc = fr1_scene("hard", "glossy", res=256)
+    if kind == "warp":
+        import warp as wp
+
+        wp.config.kernel_cache_dir = cache
+        wp.init()
+        from orrunrender.render import Renderer
+
+        t1 = time.perf_counter()
+        Renderer(sc, device="cuda:0").render(1, seed=0)
+    else:
+        from slang_render import SlangRenderer, make_device
+
+        t1 = time.perf_counter()
+        dev = make_device(api, cache=Path(cache), salt=salt)
+        r = SlangRenderer(sc, api, device=dev)
+        r.render(1, seed=0)
+    t2 = time.perf_counter()
+    print("COMPILE " + json.dumps({"to_first_frame_s": t2 - t1, "process_s": t2 - t0}), flush=True)
+
+
+def _run_child(kind, api, cache, salt=None, timeout=3600):
+    cmd = [sys.executable, str(Path(__file__)), "_compile", kind, api, cache, str(salt if salt is not None else -1)]
+    t0 = time.perf_counter()
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=os.environ.copy())
+    wall = time.perf_counter() - t0
+    for line in p.stdout.splitlines():
+        if line.startswith("COMPILE "):
+            d = json.loads(line[8:])
+            d["wall_s"] = wall
+            return d
+    return {"error": (p.stderr or p.stdout)[-1500:], "wall_s": wall}
+
+
+def bench_compile(apis) -> dict:
+    res = {}
+    for api in apis:
+        with tempfile.TemporaryDirectory() as td:
+            salt = int(time.time() * 1000) % 1000000007
+            res[f"{api}_cold"] = _run_child("slang", api, td, salt)
+            res[f"{api}_warm"] = _run_child("slang", api, td, salt)
+        log("compile", {api: [res[f"{api}_cold"], res[f"{api}_warm"]]})
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            res["warp_cold"] = _run_child("warp", "-", td, timeout=3000)
+        except subprocess.TimeoutExpired:
+            res["warp_cold"] = {"error": "over 3000 s"}
+        res["warp_warm"] = _run_child("warp", "-", td)
+    log("compile", {"warp": [res["warp_cold"], res["warp_warm"]]})
+    return res
+
+
+# -- qt --------------------------------------------------------------------------------------------------------
+def bench_qt(apis, frames=200) -> dict:
+    import slangpy as spy
+    from PySide6 import QtCore, QtWidgets
+
+    from slang_render import SlangRenderer
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    out = {}
+    for api in apis:
+        r: dict = {}
+        try:
+            sc = fr1_scene("hard", "glossy", w=W, h=H)
+            s = SlangRenderer(sc, api)
+            dev = s.dev
+            present = dev.create_compute_kernel(dev.load_program("pt.slang", ["present"]))
+            img = dev.create_texture(format=spy.Format.rgba8_unorm, width=W, height=H,
+                                     usage=spy.TextureUsage.unordered_access | spy.TextureUsage.shader_resource
+                                     | spy.TextureUsage.copy_source)
+
+            def frame(enc):
+                enc.clear_buffer(s.accum)
+                s.encode(enc, 1, seed=int(time.perf_counter() * 1e3) & 0xFFFF, chunk=1, sample0=0)
+                with enc.begin_compute_pass() as pe:
+                    so = pe.bind_pipeline(present.pipeline)
+                    cur = spy.ShaderCursor(so)
+                    cur["g_accum"] = s.accum
+                    cur["img"] = img
+                    cur["w"] = W
+                    cur["h"] = H
+                    cur["inv_spp"] = 1.0
+                    pe.dispatch([W, H, 1])
+
+            def offscreen():
+                enc = dev.create_command_encoder()
+                frame(enc)
+                dev.submit_command_buffer(enc.finish())
+
+            for _ in range(5):
+                offscreen()
+            dev.wait()
+            t0 = time.perf_counter()
+            for _ in range(frames):
+                offscreen()
+            dev.wait()
+            r["offscreen_ms"] = (time.perf_counter() - t0) / frames * 1e3
+            host = QtWidgets.QWidget()
+            host.resize(W, H)
+            host.setAttribute(QtCore.Qt.WidgetAttribute.WA_NativeWindow)
+            host.setAttribute(QtCore.Qt.WidgetAttribute.WA_PaintOnScreen)
+            host.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoSystemBackground)
+            host.show()
+            app.processEvents()
+            try:
+                surf = dev.create_surface(spy.WindowHandle(hwnd=int(host.winId())))
+                surf.configure(width=W, height=H, vsync=False)
+
+                def shown():
+                    enc = dev.create_command_encoder()
+                    frame(enc)
+                    tex = surf.acquire_next_image()
+                    enc.blit(tex, img)
+                    dev.submit_command_buffer(enc.finish())
+                    del tex
+                    surf.present()
+                    app.processEvents()
+
+                for _ in range(5):
+                    shown()
+                dev.wait()
+                t0 = time.perf_counter()
+                for _ in range(frames):
+                    shown()
+                dev.wait()
+                r["swapchain_ms"] = (time.perf_counter() - t0) / frames * 1e3
+            except Exception as e:  # noqa: BLE001
+                r["swapchain_error"] = f"{type(e).__name__}: {e}"
+            host.close()
+        except Exception as e:  # noqa: BLE001
+            r["error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        log("qt", {api: r})
+        out[api] = r
+    return out
+
+
+# -- host overhead (SlangPy) -----------------------------------------------------------------------------------
+def bench_host(apis) -> dict:
+    import slangpy as spy
+
+    from slang_render import BUF, SlangRenderer, _tlas
+
+    out = {}
+    for api in apis:
+        r: dict = {}
+        try:
+            sc = instanced_scene(100, 640, 360)
+            s = SlangRenderer(sc, api)
+            r["setup_10k_instances"] = dict(s.timings, bricks=s.n_bricks, mbytes=s.nbytes / 1e6)
+            dev = s.dev
+            # recording one 1-spp frame (bind ~45 resources + dispatch): CPU only, then CPU + GPU
+            n = 200
+            for _ in range(5):  # warm-up: first recordings create pipeline and descriptor state
+                enc = dev.create_command_encoder()
+                s.encode(enc, 1, 0, chunk=1, sample0=0)
+                dev.submit_command_buffer(enc.finish())
+            dev.wait()
+            t0 = time.perf_counter()
+            encs = []
+            for _ in range(n):
+                enc = dev.create_command_encoder()
+                s.encode(enc, 1, 0, chunk=1, sample0=0)
+                encs.append(enc.finish())
+            r["record_frame_ms"] = (time.perf_counter() - t0) / n * 1e3
+            t0 = time.perf_counter()
+            for cb in encs:
+                dev.submit_command_buffer(cb)
+            dev.wait()
+            r["submit_and_run_200_frames_ms"] = (time.perf_counter() - t0) / n * 1e3
+            # uploads: a 256 MB brick pool, and streaming 1,000 bricks (1.46 MB of aprons) into it
+            big = np.zeros(256 << 20, np.uint8)
+            t0 = time.perf_counter()
+            pool = dev.create_buffer(usage=BUF, data=big)
+            dev.wait()
+            r["upload_256mb_gbs"] = big.nbytes / (time.perf_counter() - t0) / 1e9
+            chunk = np.ones(1000 * 729 * 2, np.uint8)
+            ts = []
+            for k in range(20):
+                t0 = time.perf_counter()
+                enc = dev.create_command_encoder()
+                enc.upload_buffer_data(pool, k * chunk.nbytes, chunk)
+                dev.submit_command_buffer(enc.finish())
+                dev.wait()
+                ts.append(time.perf_counter() - t0)
+            r["stream_1000_bricks_ms"] = float(np.median(ts)) * 1e3
+            del pool
+            # moving 10,000 instances: Python instance writes + TLAS build
+            mats = [np.asarray(f.matrix, np.float32) for f in sc.fields]
+            blas = s.blases[0]
+            t0 = time.perf_counter()
+            il = dev.create_acceleration_structure_instance_list(len(mats))
+            for k, m in enumerate(mats):
+                il.write(k, {"transform": spy.float3x4(m), "instance_id": k, "instance_mask": 0xFF,
+                             "instance_contribution_to_hit_group_index": 0,
+                             "flags": spy.AccelerationStructureInstanceFlags.none,
+                             "acceleration_structure": blas.handle})
+            r["write_10k_instances_ms"] = (time.perf_counter() - t0) * 1e3
+            t0 = time.perf_counter()
+            _tlas(dev, [blas] * len(mats), mats)
+            r["tlas_10k_total_ms"] = (time.perf_counter() - t0) * 1e3
+        except Exception as e:  # noqa: BLE001
+            r["error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        log("host", {api: r})
+        out[api] = r
+    return out
+
+
+# -- app checks ------------------------------------------------------------------------------------------------
+def bench_app(apis) -> dict:
+    import slang_render as SR
+
+    out = {}
+    sc = fr1_scene("hard", "glossy", res=256)
+    for api in apis:
+        r: dict = {}
+        try:
+            t0 = time.perf_counter()
+            a = SR.render_picture(sc, spp=16, api=api)
+            r["render_picture_first_s"] = time.perf_counter() - t0
+            t0 = time.perf_counter()
+            SR.render_picture(sc, spp=16, api=api)
+            r["render_picture_again_s"] = time.perf_counter() - t0
+            # device-lost stand-in: close the device, render again from the scene's CPU-side bricks
+            SR.drop_device(api)
+            t0 = time.perf_counter()
+            b = SR.render_picture(sc, spp=16, api=api)
+            r["rebuild_after_close_s"] = time.perf_counter() - t0
+            r["rebuild_same_image"] = bool(np.array_equal(a, b))
+        except Exception as e:  # noqa: BLE001
+            r["error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        log("app", {api: r})
+        out[api] = r
+    return out
+
+
+def main(argv=None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "_compile":
+        kind, api, cache, salt = argv[1:5]
+        compile_child(kind, api, cache, None if int(salt) < 0 else int(salt))
+        return
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--apis", default="vulkan,d3d12")
+    ap.add_argument("--only", default="flip,speed,compile,qt,host,app")
+    a = ap.parse_args(argv)
+    a.out.mkdir(parents=True, exist_ok=True)
+    apis = a.apis.split(",")
+    report = {}
+    for part in a.only.split(","):
+        t0 = time.perf_counter()
+        try:
+            report[part] = globals()[f"bench_{part}"](apis, a.out) if part == "flip" else globals()[f"bench_{part}"](apis)
+        except Exception as e:  # noqa: BLE001
+            report[part] = {"error": f"{type(e).__name__}: {e}"}
+            traceback.print_exc()
+        print(f"-- {part} done in {time.perf_counter() - t0:.0f} s", flush=True)
+        (a.out / "report.json").write_text(json.dumps(report, indent=1, default=str))
+    print("REPORT_JSON " + json.dumps(report, default=str), flush=True)
+
+
+if __name__ == "__main__":
+    main()

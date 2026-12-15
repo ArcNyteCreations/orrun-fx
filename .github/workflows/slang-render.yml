@@ -1,0 +1,76 @@
+# FR1 path tracer core ported to Slang (experimental/slang-render), measured against the Warp renderer on the
+# local RTX 4090 for both Vulkan and D3D12: converged FLIP, samples/s (1 object, 10k instances), cold/warm
+# compile of the whole Slang renderer, 1080p frame in a Qt native surface, SlangPy host overhead, and the app
+# checks (headless render_picture, device rebuild, PyInstaller-frozen app). Runs only on the port branch.
+# Measurement only: nothing here ships yet.
+name: slang-render
+
+on:
+  push:
+    branches: [claude/project-thread-b585dd]
+    paths:
+      - experimental/slang-render/**
+      - .github/workflows/slang-render.yml
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "bench.py sections (comma list)"
+        default: "flip,speed,compile,qt,host,app"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slang-render-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    if: github.repository == 'ArcNyteCreations/orrun-fx'
+    runs-on: [self-hosted, local-gpu]
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: nvidia-smi
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - name: Install (own venv)
+        timeout-minutes: 20
+        run: |
+          uv venv --seed --python 3.13 .svenv
+          if [ -x .svenv/Scripts/python.exe ]; then VPY=$PWD/.svenv/Scripts/python.exe; else VPY=$PWD/.svenv/bin/python; fi
+          "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" "slangpy==0.43.1" flip-evaluator \
+            scipy "PySide6-Essentials>=6.8" "pyinstaller>=6.10"
+          "$VPY" -m pip list 2>/dev/null | grep -i -E "warp|slang|pyside|numpy|flip|scipy|pyinstaller"
+          echo "VPY=$VPY" >> "$GITHUB_ENV"
+          echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
+      - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
+        timeout-minutes: 190
+        working-directory: experimental/slang-render
+        run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "${{ inputs.only || ''flip,speed,compile,qt,host,app'' }}"'
+      - name: Frozen app renders headless (PyInstaller one-folder build)
+        if: always()
+        timeout-minutes: 25
+        run: |
+          mkdir -p "$RUNNER_TEMP/frz" && cd "$RUNNER_TEMP/frz"
+          "$VPY" -m PyInstaller --noconfirm "$GITHUB_WORKSPACE/experimental/slang-render/freeze_check.spec" > build.log 2>&1 \
+            || { tail -40 build.log; echo 'FROZEN_RESULT {"error": "build failed"}'; exit 0; }
+          EXE=$(ls dist/orrun_frozen_check/orrun_frozen_check* | head -1)
+          DATA="$GITHUB_WORKSPACE/experimental/orrun-render/tests/data"
+          for api in vulkan d3d12; do
+            env -u PYTHONPATH "$EXE" $api "$DATA" 2>&1 | tail -15 || true
+          done
+          cd "$GITHUB_WORKSPACE/experimental/slang-render" && "$VPY" freeze_entry.py vulkan 2>&1 | tail -3
+      - name: Report
+        if: always()
+        run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: slang-render-${{ github.run_id }}
+          path: slang-out/
+          retention-days: 30
