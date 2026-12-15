@@ -19,6 +19,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer
 
+from .view_image import view_image
+
 SOURCES = ("pose", "cache")
 
 
@@ -94,7 +96,7 @@ class Playblast(QObject):
             if self.source == "pose":
                 w.viewport.live_characters = self._posed(self.frame)
             w.viewport.update()
-            img = w.viewport.grabFramebuffer() if hasattr(w.viewport, "grabFramebuffer") else w.viewport.grab().toImage()
+            img = view_image(w.viewport)
             path = self.folder / f"{self.stem}_{self.frame:04d}.png"
             if not img.save(str(path)):
                 raise OSError(f"could not write {path}")
