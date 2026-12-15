@@ -89,6 +89,28 @@ def test_stage_glass_and_its_widgets_are_drawn_in_the_frame(vk_app):
     vp.close()
 
 
+def test_a_change_painted_in_the_canvas_own_pass_is_still_captured(vk_app):
+    """Readback mode: Qt repaints the children with the canvas's own frame (quiet), so marks there are held and
+    checked by picture: a button that changed in that same pass is captured (the view-mode leg kept showing Lit),
+    an unchanged one is not (no idle loop)."""
+    vp, f, lab, _btn = _panel(vk_app)
+    vp.render_to_image(chrome=True)
+    _settle(vk_app, 10)
+    before = vp.chrome.captures
+    vp.chrome.quiet = True
+    f.repaint()  # painted with the canvas, nothing changed
+    vp._unquiet()
+    _settle(vk_app)
+    assert vp.chrome.captures == before
+    vp.chrome.quiet = True
+    lab.setText("Density 9.99")
+    lab.repaint()  # changed, and painted in the canvas's own pass
+    vp._unquiet()
+    _settle(vk_app)
+    assert vp.chrome.captures == before + 1
+    vp.close()
+
+
 def test_widgets_on_the_glass_stay_real_qt_widgets(vk_app):
     """Clicks, focus and screen readers reach the real widgets: the native surface lets the mouse through and sits
     under them."""

@@ -215,6 +215,7 @@ class VkSurfaceWidget(QWidget):
 
     def _unquiet(self) -> None:
         self.chrome.quiet = False
+        self.chrome.verify_quiet(self.devicePixelRatioF())
 
     def _lost(self, exc: Exception) -> bool:
         s = str(exc).lower()

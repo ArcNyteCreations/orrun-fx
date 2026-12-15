@@ -65,7 +65,7 @@ def ink_tiles(alpha: np.ndarray) -> np.ndarray:
 
 
 class _Entry:
-    __slots__ = ("dirty", "tex", "size", "shapes", "effect", "ink", "tiles")
+    __slots__ = ("dirty", "tex", "size", "shapes", "effect", "ink", "tiles", "digest")
 
     def __init__(self, effect):
         self.dirty = True
@@ -75,6 +75,7 @@ class _Entry:
         self.effect = effect
         self.ink = (0, 0, 0, 0)  # the picture's inked box (px in the widget's picture)
         self.tiles = None  # (n, 4) inked runs of tiles inside that box (px from its corner)
+        self.digest = b""  # the last captured picture's hash (readback mode's check after a quiet pass)
 
 
 class ChromeLayer(QObject):
@@ -87,6 +88,7 @@ class ChromeLayer(QObject):
         self.skip = set(skip)
         self.entries: dict[QWidget, _Entry] = {}
         self.quiet = False  # the host's own repaint: children repainting with it changed nothing
+        self.held: set = set()  # children painted during a quiet pass (checked by verify_quiet)
         self.captures = 0
         host.installEventFilter(self)
         for c in host.children():
@@ -117,12 +119,27 @@ class ChromeLayer(QObject):
         return False
 
     def mark(self, w: QWidget) -> None:
-        if self.quiet:
+        if self.quiet:  # painted in the canvas's own readback pass: changed only if its picture did (verify_quiet)
+            self.held.add(w)
             return
         en = self.entries.get(w)
         if en is not None:
             en.dirty = True
         self.host.request_frame()
+
+    def verify_quiet(self, dpr: float) -> None:
+        """After the canvas's own readback pass: the children painted in it whose picture changed (a button that
+        updated in the same pass) are marked; unchanged ones are not, so an idle canvas stops asking for frames."""
+        held, self.held = self.held, set()
+        changed = False
+        for w in held:
+            en = self.entries.get(w)
+            if en is None or en.dirty or not w.isVisible():
+                continue
+            if self._picture(w, en, dpr)[1] != en.digest:
+                en.dirty = changed = True
+        if changed:
+            self.host.request_frame()
 
     def mark_all(self) -> None:
         for en in self.entries.values():
@@ -138,8 +155,10 @@ class ChromeLayer(QObject):
         return False
 
     # -- pictures ------------------------------------------------------------------------------------------------
-    def _capture(self, w: QWidget, en: _Entry, dpr: float, device) -> None:
-        import slangpy as spy
+    def _picture(self, w: QWidget, en: _Entry, dpr: float) -> tuple[np.ndarray, bytes, list[dict]]:
+        """``w`` and its children drawn as the canvas draws them (glass recorded, not painted): (h, w, 4) RGBA8
+        premultiplied, its hash, the glass shapes."""
+        import hashlib
 
         from ..stage import glass as SG
 
@@ -160,6 +179,15 @@ class ChromeLayer(QObject):
             SG.GPU_GLASS = prev
         a = np.frombuffer(img.constBits(), np.uint8, count=img.sizeInBytes()).reshape(ph, img.bytesPerLine())
         a = np.array(a[:, :4 * pw], np.uint8, copy=True).reshape(ph, pw, 4)
+        h = hashlib.blake2b(a.tobytes(), digest_size=16)
+        h.update(repr(rec).encode())  # the glass too (a focus ring is a shape flag, not pixels)
+        return a, h.digest(), rec
+
+    def _capture(self, w: QWidget, en: _Entry, dpr: float, device) -> None:
+        import slangpy as spy
+
+        a, en.digest, rec = self._picture(w, en, dpr)
+        pw, ph = a.shape[1], a.shape[0]
         ink_r, ink_c = np.nonzero(a[..., 3].any(axis=1)), np.nonzero(a[..., 3].any(axis=0))
         en.tex, en.ink, en.tiles = None, (0, 0, 0, 0), None
         if len(ink_r[0]):  # only the inked part goes to the GPU (an L's picture is mostly empty box)
