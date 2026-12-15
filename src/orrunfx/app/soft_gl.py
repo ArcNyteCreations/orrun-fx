@@ -103,7 +103,11 @@ def use_software(dll: Path) -> bool:
     except OSError:
         return False
     os.environ["ORRUNFX_SOFTWARE_GL"] = "1"
-    os.environ.setdefault("QT_OPENGL", "desktop")  # Qt loads "opengl32": the module already loaded above
+    # Qt loads the DLL named here (LoadLibrary of this very path: the module loaded above) and, as it isn't
+    # "opengl32.dll", takes pixel formats and buffer swaps from it too instead of gdi32 (which would go to
+    # System32's opengl32). PyOpenGL's bare "opengl32" resolves to the loaded module of that name: the same Mesa
+    os.environ["QT_OPENGL_DLL"] = str(dest)
+    os.environ.setdefault("QT_OPENGL", "desktop")
     os.environ.setdefault("LP_NUM_THREADS", str(max(1, (os.cpu_count() or 2) - 1)))  # llvmpipe's threads
     return True
 

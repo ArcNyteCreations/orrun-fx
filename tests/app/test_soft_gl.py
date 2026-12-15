@@ -53,8 +53,19 @@ DRAW = textwrap.dedent("""
     assert soft_gl.choose() == "software", "software OpenGL was not loaded"
     from PySide6.QtWidgets import QApplication
     app = QApplication([])
-    from orrunfx.app.gl_viewport import GLViewport, gl_available
-    assert gl_available(), "no OpenGL 3.3 from Mesa"
+    from orrunfx.app.gl_viewport import GLViewport, gl_available, gl_format
+    from PySide6.QtGui import QOpenGLContext, QOffscreenSurface
+    ctx = QOpenGLContext(); ctx.setFormat(gl_format())
+    made = ctx.create()
+    info = f"created={made} version={ctx.format().version()} profile={ctx.format().profile()}"
+    if made:
+        surf = QOffscreenSurface(); surf.setFormat(ctx.format()); surf.create()
+        if ctx.makeCurrent(surf):
+            f = ctx.functions()
+            info += f" renderer={f.glGetString(0x1F01)} gl={f.glGetString(0x1F02)}"
+            ctx.doneCurrent()
+    print(info)
+    assert gl_available(), "no OpenGL 3.3 from Mesa: " + info
     from orrunfx.app import gl_field as GF
     from orrunfx.core.commands import Engine
     e = Engine()
