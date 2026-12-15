@@ -207,7 +207,7 @@ eight kinds of extreme tests. The fast versions run on every pull request
 | Physics sanity: free fall, momentum, energy, still water, extreme settings, determinism | `tests/physics` | yes | + CPU vs GPU agreement |
 | Golden images: viewport render (exact) and simulated reference shots | `tests/golden` | yes | + GPU viewport |
 | Huge scenes: 1k objects edited one at a time, undo memory | `tests/huge` | yes | 10k objects, 10k rigid bodies and 1M-30M particles on the GPU |
-| Node editor at 50k nodes: pan, zoom, drag, click, open, edit against the brief's bars (`node_editor_bench.py`) | `tests/huge`, workflow `node-editor-scale` (hosted Windows/Linux warn, the PC's CPU runner fails a missed bar) | when the editor changes | the 50k gate |
+| Node editor at 50k nodes: pan, zoom, drag, click, open, edit against the brief's bars (`node_editor_bench.py`) | `tests/huge`, workflow `node-editor-scale` (hosted Windows/Linux warn, the PC's CPU runner fails a missed bar; the one-node edit bar only warns until the engine sends change lists) | when the editor changes | the 50k gate |
 | Crash safety: hard-kill mid-save, mid-edit, mid-simulation; autosave recovery | `tests/crash` | 6 kills each | 40 kills each |
 | Soak: hours of scene switching, simulating, undo, export, save/load; memory and speed watched | `tests/soak` | 20 s | 2 h CPU + 2 h GPU |
 | AI agent tester: Claude drives the engine through MCP looking for bugs | `tests/agent` | harness only | 40 turns (needs the `ANTHROPIC_API_KEY` secret) |
