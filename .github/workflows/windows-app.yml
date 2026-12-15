@@ -94,6 +94,23 @@ jobs:
           else
             echo "version=$base+ci.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"  # SemVer build metadata: same version
           fi
+      - name: Newest precompiled solver kernels (sim-kernels.yml, nightly on main)
+        # A miss (no nightly yet) only means an install whose first simulation compiles, as before
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: sim-kernels
+          key: sim-kernels-none
+          restore-keys: sim-kernels-
+          enableCrossOsArchive: true
+      - name: Ship them (packaging/build/kernels)
+        shell: bash
+        run: |
+          if [ -f sim-kernels/manifest.json ]; then
+            mkdir -p packaging/build && cp -r sim-kernels packaging/build/kernels
+            python -m orrunfx.core.gpu_kernels info packaging/build/kernels
+          else
+            echo "no recorded kernels yet: this installer compiles on first use"
+          fi
       - name: Build orrunfx.exe
         run: pyinstaller --noconfirm --distpath dist --workpath build packaging/orrunfx.spec
       - name: Bundle the components the installer ships (docs/COMPONENTS.md)

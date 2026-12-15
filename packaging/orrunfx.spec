@@ -57,6 +57,12 @@ if importlib.util.find_spec("orrunrender") is not None:
     hidden += h
     spy_dir = os.path.dirname(importlib.util.find_spec("slangpy").origin)
     binaries += [(f, ".") for f in glob.glob(os.path.join(spy_dir, "*slang-glslang*"))]
+# Precompiled GPU kernels for the solvers (core/gpu_kernels.py, recorded nightly by sim-kernels.yml and put in
+# packaging/build/kernels by windows-app.yml): copied into Warp's cache on first start, so a first simulation
+# loads machine code instead of compiling. The sources still ship: Warp finds a binary by their hash.
+kernels = os.path.join(here, "build", "kernels")
+if os.path.isfile(os.path.join(kernels, "manifest.json")):
+    datas += [(kernels, "kernels")]
 # The compiled core (native/orrunfx-core): a small Rust extension; without it the app uses numpy twins.
 if importlib.util.find_spec("orrunfx_core") is not None:
     d, b, h = collect_all("orrunfx_core")
