@@ -12,7 +12,7 @@ import json
 
 import numpy as np
 
-HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair", "bake_hair_hull")
+HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats", "bake_hair_hull")
 
 
 def _err(msg: str):
@@ -123,6 +123,17 @@ class HairCommands:
         maker = fur_maker(node, skin, skin.triangles()[0], st, p)
         fr = maker.make(skin.P, st.grid())
         return fr.to_strands(maker.b, st)
+
+    def export_hair_splats(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
+        """Deprecated (core/api.py DEPRECATED): Orrun Render reads hair as strands now, from the USD curves
+        export_hair writes, and splats are import/export only. A .usda or .usdc path writes those curves (the
+        same as export_hair); a .npz path is refused, since nothing reads hair splats any more."""
+        from ..core.commands import _path
+
+        if _path(path).suffix not in (".usda", ".usdc"):
+            raise _err("hair splats are retired: Orrun Render renders hair as strands from USD curves; "
+                       "use export_hair(node, path.usda)")
+        return self.export_hair(node, path, start, end)
 
     def export_hair(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
         """Write a node's fibres (Groom Fibres, Fibre Solver...) to USD for Cycles: round fibres as BasisCurves

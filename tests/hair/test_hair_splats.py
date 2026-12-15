@@ -58,3 +58,13 @@ def test_flat_kinds_are_not_hair_rows():
     assert np.isnan(g.hair).all()
     assert g.scales[:, 1].max() == pytest.approx(KINDS["feather"].width / 2, rel=0.05)  # wide along the vane
     assert (g.scales[:, 1] >= g.scales[:, 2] - 1e-9).all()  # never thinner across than through
+
+
+def test_deprecated_splat_export_forwards_to_usd_curves(tmp_path):
+    from orrunfx.core.commands import CommandError
+
+    e = _engine(count=20)
+    res = e.export_hair_splats("groom", str(tmp_path / "g.usda"))
+    assert res["curves"] == 20 and "BasisCurves" in (tmp_path / "g.usda").read_text()
+    with pytest.raises(CommandError, match="retired"):
+        e.export_hair_splats("groom", str(tmp_path / "g.npz"))
