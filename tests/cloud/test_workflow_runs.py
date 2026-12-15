@@ -141,9 +141,10 @@ def test_docs_only_prs_skip_tests_but_still_report_required_checks():
     for name in ("test", "test-windows"):
         assert "if" not in jobs[name] and jobs[name]["needs"] == "where"
         # (a failure() step only uploads golden-image diffs, which a docs-only run never has; RUN_TESTS
-        # adds "and test impact selected some tests"; the impact-map steps run on main pushes only)
+        # adds "and test impact selected some tests"; the impact-map steps run on main's nightly only)
         assert jobs[name]["env"]["RUN_TESTS"].startswith("${{ " + gate)
-        assert all(st["if"].startswith((gate, "env.RUN_TESTS == 'true'", "always() && github.event_name == 'push'"))
+        main_only = "always() && github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+        assert all(st["if"].startswith((gate, "env.RUN_TESTS == 'true'", main_only))
                    or st["if"] == "failure()" for st in jobs[name]["steps"])
     assert "'ubuntu-latest'" in jobs["test-windows"]["runs-on"]
     for name in ("zozo", "blender", "audio"):  # single-name jobs may simply be skipped

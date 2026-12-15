@@ -45,8 +45,8 @@ for. `tests/test_wait_loops.py` rejects new copies.
 
 ## What runs where (CI)
 
-Pull requests run a **quick tier** that catches a broken change in about 10 minutes; every merge to main and the
-nightly run **everything**, and a release is tagged only on a commit whose full runs passed. Owner 2026-12-14
+Pull requests run a **quick tier** that catches a broken change in about 10 minutes; the merge queue runs the
+whole suite on each candidate, the nightly runs **everything**, and a release is tagged only on a commit whose full runs passed. Owner 2026-12-14
 (4x speed plan): "be aggressive".
 
 | | Pull request (quick tier) | Merge to main, nightly, hand-started |
@@ -65,14 +65,14 @@ nightly run **everything**, and a release is tagged only on a commit whose full 
 **The quick tier** (`src/orrunfx/cloud/pr_tier.py`, plugin `tests/orrunfx_tier.py`) leaves to main and the
 nightly: `slow` tests, the UI monkey sessions, `tests/soak` and `tests/huge`, every test whose call took over 8 s
 on main, and every module whose module or class fixture took over 8 s (all of it, since the fixture's cost moves
-to whichever of its tests runs first). Times come from main's Linux 3.13 run, which writes each test's setup and
+to whichever of its tests runs first). Times come from the nightly's Linux 3.13 run on main, which writes each test's setup and
 call seconds (`ORRUNFX_DURATIONS_OUT`) to the Actions cache (`test-durations-*`); the `where` job reads the
 newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops out of the PR tier by itself.
 `tests/cloud/` and `tests/components/` always run. Locally: `ORRUNFX_PR_TIER=1 pytest -m "not slow and not
 serial"` is the PR tier without the measured list.
 
 **Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
-run as 4 parts each, in the merge queue as 6 (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS` override
+run as 4 parts each, in the merge queue as 4 too (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS` override
 these; set them lower if the job cap drops again). On main and nightly Linux is one job per Python (its 3.13 job measures
 coverage and the test times, which need the whole suite; 120-minute limit there) and Windows is 3 parts
 (`CI_MAIN_WIN_SHARDS`; Windows stays under 60 minutes so it never holds the PC runner). Each part keeps whole
@@ -83,13 +83,13 @@ that pass only when every part passed.
 
 **Merge queue** (`merge_group` in tests.yml and windows-app.yml). Once the queue is on for main, a PR with
 auto-merge joins it after its quick tier passes; the queue runs the full suite (slow and heavy tests included,
-Python 3.13, 6 parts per system) plus the installer on the merge candidate, and only a green candidate lands.
+Python 3.13, 4 parts per system) plus the installer on the merge candidate, and only a green candidate lands.
 Threads never wait for it: they stack their next phase (CLAUDE.md).
 
-**What catches what the PR left out.** Main's full run follows every merge (one at a time, newest merge
-waiting); a red main opens the `ci-broken` issue (CI doctor) and is fixed first. The release job runs
+**What catches what the PR left out.** The merge queue's full run on the candidate, then the nightly (merges to
+main start no `tests` run of their own since 2026-12-15: the next merge replaced it anyway); a red main opens the `ci-broken` issue (CI doctor) and is fixed first. The release job runs
 `python -m orrunfx.cloud.full_runs check --sha <tag commit> --dispatch <tag>`: `tests`, `gpu-tests` and
-`ui-stress` must each have passed a full run (push, nightly or hand-started) on exactly that commit. A missing
+`ui-stress` must each have passed a full run (nightly or hand-started) on exactly that commit. A missing
 one is started on the tag, and the release job fails until it has passed (then re-run the release job).
 
 **Gates nobody runs by hand** (owner, Dec 14). Marker `gpu_repeat`: a CUDA gate whose result varies run to run;
@@ -124,14 +124,14 @@ constraints file (`PIP_CONSTRAINT`) before `pip install`. After changing depende
 (the Rust release itself is pinned in `native/orrunfx-core/rust-toolchain.toml`).
 
 **Test impact selection** (`src/orrunfx/cloud/impact.py`, `where` job). A pull request runs only the test
-files its change can reach. Main's Linux Python 3.13 job records which test files ran which source files
+files its change can reach. The nightly's Linux Python 3.13 job on main records which test files ran which source files
 (`--cov-context=test`) and saves that map in the Actions cache (`test-impact-map-*`); PRs read the newest
 one. A changed test file always runs. Files the map doesn't know (new modules, test helpers) fall back to the
 static import graph. The whole suite runs instead when a shared file changes (pyproject, tests.yml, the root
 conftest and helpers, `orrunfx/__init__.py`), when a changed module is used by more than 80% of the test files,
 when a module is deleted, or when a changed file can't be mapped (native code, data folders with no module).
 Coverage and its 80% floor are measured only on full runs. Something the selection misses is caught by the
-full run on main right after the merge, where the CI doctor reports it.
+merge queue's full run on the candidate, or the nightly, where the CI doctor reports it.
 
 Windows tests run on GitHub's runners first, and on the PC's spare runner only when those are full (see docs/CLOUD_GPU.md). Main's branch
 protection requires only the checks every pull request reports; a skipped installer job counts as passed.
