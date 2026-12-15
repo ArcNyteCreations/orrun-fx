@@ -1,11 +1,15 @@
 name: tests
 
-# Pull requests get a quick Windows check (one Python, no slow simulations); merges to main and the
-# nightly run the full Windows suite on both Pythons. Linux always runs everything.
+# Pull requests run the quick tier (docs/TESTING.md "What runs where"): Python 3.13, the test files the change
+# can reach, no slow, timing or heavy tests (over 8 s on main), no coverage; audio and the compiled core on Linux
+# only. Every merge to main and the nightly run everything on both Pythons and both systems, and a release is
+# tagged only on a commit whose full runs passed (orrunfx.cloud.full_runs).
 on:
   push:
     branches: [main]
   pull_request:
+  # the merge queue: the full suite (sharded) on the merge candidate before it reaches main
+  merge_group:
   schedule:
     - cron: "37 10 * * *"  # nightly full run
   # A hand-started run is a nightly run. The CI doctor starts one when the schedule missed a night
@@ -43,10 +47,30 @@ jobs:
       zozo: ${{ steps.files.outputs.zozo }}
       blender: ${{ steps.files.outputs.blender }}
       native: ${{ steps.files.outputs.native }}
+      nativecore: ${{ steps.files.outputs.nativecore }}
+      # PRs: heavy tests left to main and the nightly (orrunfx.cloud.pr_tier, from main's measured times)
+      prskip: ${{ steps.tier.outputs.ids }}
+      # PRs and the merge queue split the Linux and Windows tests over parallel runners (GitHub Team: 60 jobs);
+      # every shard job reads the same times map (exact cache key), so the split is the same in all of them
+      # Part counts are repository variables (Settings > Variables), so they follow the runner limit without a PR:
+      # CI_PR_SHARDS (default 2) and CI_QUEUE_SHARDS (default 3; raise both once 60 runners are confirmed). Under a low job cap fewer parts finish sooner.
+      shards: ${{ steps.parts.outputs.list }}
+      nshards: ${{ steps.parts.outputs.n }}
+      durkey: ${{ steps.durations.outputs.cache-matched-key }}
       quarantine: ${{ steps.quarantine.outputs.ids }}
       # PRs: only the test files the change can affect ("all" on main/nightly or when unsure; "none" = nothing)
       tests: ${{ steps.impact.outputs.tests || 'all' }}
     steps:
+      - id: parts
+        env:
+          PR_N: ${{ vars.CI_PR_SHARDS || '2' }}
+          QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '3' }}
+        run: |
+          case "${{ github.event_name }}" in pull_request) n=$PR_N ;; merge_group) n=$QUEUE_N ;; *) n=1 ;; esac
+          case "$n" in ''|*[!0-9]*|0) n=1 ;; esac
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          echo "list=[$(seq -s, 1 "$n")]" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
       - id: quarantine
         # tests with an open `flaky` issue (titled "Flaky test: <test id>", opened by the CI doctor) are skipped
         # on pull requests and still run nightly; closing the issue ends it (docs/TESTING.md "Self-healing CI")
@@ -62,7 +86,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename')
           # packages/splatchar has its own char-* workflows, and nothing in src/orrunfx imports it yet
@@ -81,10 +105,11 @@ jobs:
           shared='^pyproject\.toml$|^\.github/workflows/tests\.yml$|^tests/conftest\.py$|^tests/orrunfx_testing\.py$|^src/orrunfx/__init__\.py$'
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields)/' audio
-          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|zozo|^packages/splatchar/src/splatchar/rig/' zozo
+          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core|coupling)/|blender' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
-          grep -E '^(audio|zozo|blender|native)=' "$GITHUB_OUTPUT" || true
+          want '^native/|^(src/orrunfx|tests)/core/|^tests/test_scene\.py$' nativecore
+          grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Test impact map from main
         # written by main's Linux 3.13 job (which tests ran which source files); the newest one wins
@@ -94,6 +119,26 @@ jobs:
           path: impact-map.json
           key: test-impact-map-none
           restore-keys: test-impact-map-
+      - name: Test times from main
+        # written by main's Linux 3.13 job (every test's setup and call seconds); the newest one wins
+        id: durations
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: test-durations.json
+          key: test-durations-none
+          restore-keys: test-durations-
+          enableCrossOsArchive: true
+      - id: tier
+        # The PR tier (src/orrunfx/cloud/pr_tier.py, docs/TESTING.md "What runs where"): tests over 8 s on main,
+        # and modules whose fixture is, run on main and nightly only. No map yet: only the static rules.
+        if: github.event_name == 'pull_request'
+        env:
+          PYTHONPATH: src
+        run: |
+          ids=$(python3 -m orrunfx.cloud.pr_tier heavy --map test-durations.json || true)
+          { echo "ids<<TIER_EOF"; echo "$ids"; echo "TIER_EOF"; } >> "$GITHUB_OUTPUT"
+          echo "$(echo "$ids" | grep -c . || true) heavy tests or modules left to main and the nightly"
       - id: impact
         # Test impact selection (src/orrunfx/cloud/impact.py, docs/TESTING.md): PRs run only the test files
         # their change can reach. Shared files, core modules most tests use, unmapped files: everything.
@@ -118,7 +163,8 @@ jobs:
           cat "$GITHUB_OUTPUT"
 
   test:
-    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    # The required check "ubuntu-latest / Python 3.13" is the `linux-result` job below, over every part.
+    name: ${{ matrix.os }} / Python ${{ matrix.python }} part ${{ matrix.shard }}
     # Matrix jobs must run (not be skipped) to report their check names; on docs-only PRs every step skips.
     needs: where
     runs-on: ${{ matrix.os }}
@@ -129,10 +175,17 @@ jobs:
         os: [ubuntu-latest]
         # PRs: Python 3.13 only, to free GitHub runner slots (Tora 2026-12-12); main and nightly run 3.12 too.
         # main's required checks list only "ubuntu-latest / Python 3.13" for Linux.
-        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.12", "3.13"]') }}
+        python: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["3.13"]' || '["3.12", "3.13"]') }}
+        shard: ${{ fromJSON(needs.where.outputs.shards) }}
     env:
       QT_QPA_PLATFORM: offscreen
       ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
+      ORRUNFX_SHARD: ${{ needs.where.outputs.nshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nshards) || '' }}
+      ORRUNFX_DURATIONS_MAP: test-durations.json
+      # PRs run the quick tier: no slow, timing or heavy tests (tests/orrunfx_tier.py); main and nightly run all
+      ORRUNFX_PR_TIER: ${{ github.event_name == 'pull_request' && '1' || '' }}
+      ORRUNFX_PR_SKIP: ${{ needs.where.outputs.prskip }}
+      QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
       # speed limits fail only on the nightly run; on PRs they warn (tests/orrunfx_testing.check_speed)
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
       # one rerun of a failed test (a pass then is reported as flaky); a hung test fails after 10 minutes
@@ -144,6 +197,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         if: needs.where.outputs.code == 'true'
+      - name: Test times map for the shard split (the exact one the plan job read)
+        if: needs.where.outputs.code == 'true' && needs.where.outputs.durkey != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: test-durations.json
+          key: ${{ needs.where.outputs.durkey }}
+          enableCrossOsArchive: true
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         if: needs.where.outputs.code == 'true'
         with:
@@ -185,14 +245,18 @@ jobs:
         if: env.RUN_TESTS == 'true'
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
-          COV: ${{ matrix.python == '3.13' && needs.where.outputs.tests == 'all' && format('--cov=orrunfx --cov-report={0}', github.event_name == 'push' && ' --cov-context=test' || '') || '' }}
-        run: python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
+          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-report={0}', github.event_name == 'push' && ' --cov-context=test' || '') || '' }}
+          # main's 3.13 run records every test's time for the PR tier's map (below)
+          ORRUNFX_DURATIONS_OUT: ${{ github.event_name == 'push' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
+        run: python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
-        if: env.RUN_TESTS == 'true'
+        # not on PRs or the merge queue: speed limits only warn there, so the run proved nothing (nightly enforces them)
+        if: env.RUN_TESTS == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
-          COV: ${{ matrix.python == '3.13' && needs.where.outputs.tests == 'all' && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=80{0}', github.event_name == 'push' && ' --cov-context=test' || '') || '' }}
+          ORRUNFX_DURATIONS_OUT: ${{ github.event_name == 'push' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
+          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=80{0}', github.event_name == 'push' && ' --cov-context=test' || '') || '' }}
         # exit 5 = no test in the selection is a timing test
         run: python -m pytest -q $PYTEST_CI -m serial $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
@@ -200,6 +264,17 @@ jobs:
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('.coverage') != ''
         run: PYTHONPATH=src python -m orrunfx.cloud.impact build-map --coverage .coverage --out impact-map.json
         shell: bash
+      - name: Test times map (setup and call seconds per test) for the PR tier
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python == '3.13'
+        run: PYTHONPATH=src python -m orrunfx.cloud.pr_tier build --inputs "$RUNNER_TEMP/durations" --out test-durations.json
+        shell: bash
+      - name: Save test times map
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('test-durations.json') != ''
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: test-durations.json
+          key: test-durations-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true  # the Windows shards read it too
       - name: Save test impact map
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('impact-map.json') != ''
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
@@ -210,11 +285,11 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
-          name: golden-diffs-ubuntu-latest-${{ matrix.python }}
+          name: golden-diffs-ubuntu-latest-${{ matrix.python }}-${{ matrix.shard }}
           if-no-files-found: ignore
           path: tests/golden/_out/
       - name: Coverage report
-        if: needs.where.outputs.code == 'true' && needs.where.outputs.tests == 'all' && (matrix.python == '3.13')
+        if: needs.where.outputs.code == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && (matrix.python == '3.13')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: coverage
@@ -222,7 +297,7 @@ jobs:
 
   test-windows:
     # Same check names as before ("windows-latest / Python 3.x"): main's branch protection requires them.
-    name: windows-latest / Python ${{ matrix.python }}
+    name: windows-latest / Python ${{ matrix.python }} part ${{ matrix.shard }}
     needs: where
     # a full Windows run takes about 25 minutes; a hung test must not hold the PC's runner for GitHub's 6 hours
     timeout-minutes: 60
@@ -231,20 +306,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.12", "3.13"]') }}
+        python: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["3.13"]' || '["3.12", "3.13"]') }}
+        shard: ${{ fromJSON(needs.where.outputs.shards) }}
     env:
       QT_QPA_PLATFORM: offscreen
       ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
+      ORRUNFX_SHARD: ${{ needs.where.outputs.nshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nshards) || '' }}
+      ORRUNFX_DURATIONS_MAP: test-durations.json
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
       PYTEST_CI: --reruns 1 --timeout=600 --timeout-method=thread
       SELECTED: ${{ needs.where.outputs.tests != 'all' && needs.where.outputs.tests != 'none' && needs.where.outputs.tests || '' }}
       RUN_TESTS: ${{ needs.where.outputs.code == 'true' && needs.where.outputs.tests != 'none' }}
+      ORRUNFX_PR_TIER: ${{ github.event_name == 'pull_request' && '1' || '' }}
+      ORRUNFX_PR_SKIP: ${{ needs.where.outputs.prskip }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         if: needs.where.outputs.code == 'true'
+      - name: Test times map for the shard split (the exact one the plan job read)
+        if: needs.where.outputs.code == 'true' && needs.where.outputs.durkey != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: test-durations.json
+          key: ${{ needs.where.outputs.durkey }}
+          enableCrossOsArchive: true
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         if: needs.where.outputs.code == 'true' && (runner.environment == 'github-hosted')
         with:
@@ -282,7 +369,7 @@ jobs:
           QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
         run: python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "${QUICK}not serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
-        if: env.RUN_TESTS == 'true'
+        if: env.RUN_TESTS == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)  # PRs, queue: limits only warn
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
@@ -292,9 +379,33 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
-          name: golden-diffs-windows-${{ matrix.python }}
+          name: golden-diffs-windows-${{ matrix.python }}-${{ matrix.shard }}
           if-no-files-found: ignore
           path: tests/golden/_out/
+
+  # The required checks keep their names: one result over every part of the split (branch protection and the
+  # merge queue require "ubuntu-latest / Python 3.13" and "windows-latest / Python 3.13").
+  linux-result:
+    name: ubuntu-latest / Python 3.13
+    needs: [where, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "parts: ${{ needs.test.result }}"
+          [ "${{ needs.where.result }}" = success ] && { [ "${{ needs.test.result }}" = success ] || [ "${{ needs.test.result }}" = skipped ]; }
+
+  windows-result:
+    name: windows-latest / Python 3.13
+    needs: [where, test-windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "parts: ${{ needs.test-windows.result }}"
+          [ "${{ needs.where.result }}" = success ] && { [ "${{ needs.test-windows.result }}" = success ] || [ "${{ needs.test-windows.result }}" = skipped ]; }
 
   native-core:
     # The compiled core (native/orrunfx-core, Rust): build its wheel on Linux and Windows, then run the core
@@ -302,13 +413,14 @@ jobs:
     # jobs run without it, so the numpy twins of every kernel stay tested too (docs/NATIVE_CORE.md).
     name: Compiled core / ${{ matrix.os }}
     needs: where
-    if: needs.where.outputs.code == 'true'
+    # PRs: only when the core or native code changes, Linux only; main and nightly build both
+    if: needs.where.outputs.code == 'true' && needs.where.outputs.nativecore == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25  # usually 3-6 minutes (1-2 warm)
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     env:
       ORRUNFX_REQUIRE_NATIVE: "1"
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
@@ -479,7 +591,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # PRs: Linux only; main and nightly add Windows (the studio PC's system)
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     env:
       ORRUNFX_REQUIRE_STEAM: "1"
     steps:
@@ -505,7 +618,7 @@ jobs:
     # every finished tests run also wakes it (watchdog, retries, flaky quarantine, the ci-broken issue).
     # A dispatch, not workflow_run (tests/cloud/test_runner_security.py). Fork PRs get a read-only token.
     name: wake the CI doctor
-    needs: [where, test, test-windows, zozo, blender, audio, native-core, rust]
+    needs: [where, test, test-windows, linux-result, windows-result, zozo, blender, audio, native-core, rust]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5

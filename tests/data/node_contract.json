@@ -366,6 +366,18 @@
    "edits": "[]"
   }
  },
+ "field_edit@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "ops": "[]",
+   "rollback": -1
+  }
+ },
  "field_erode@1": {
   "inputs": [
    "field"
@@ -1126,6 +1138,34 @@
    ]
   }
  },
+ "hair_object@2": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "air": 1.0,
+   "damping": 1.0,
+   "dry_time": 1200.0,
+   "fur": 0,
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "represents": 1.0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "hair_roots@1": {
   "inputs": [
    "skin"
@@ -1373,6 +1413,30 @@
     0.0
    ],
    "seed": 0
+  }
+ },
+ "rig@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "rig": "{\"bodies\": {}, \"joints\": []}"
+  }
+ },
+ "rig_pose@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "channels": "{}",
+   "mode": "kinematic",
+   "physics": "{}"
   }
  },
  "rigid_box@1": {
