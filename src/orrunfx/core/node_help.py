@@ -12,6 +12,7 @@ from __future__ import annotations
 from . import nodegraph as G
 
 SHAPES = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon", "coupling": "ring"}
+# the zone socket pairs a zone's start with its end: the card lists it apart (``zone``), the editor draws the zone
 # what feeds an input of each kind in an example network (a node with no inputs, or one already fed here)
 FEEDER = {"geometry": "grid", "objects": "rigid_box", "field": "field_box"}
 # example networks where the generic one would not show the node well: [(id, type, params)], [(a, out, b, in)]
@@ -30,6 +31,28 @@ EXAMPLES: dict[str, dict] = {
                "links": [("crate", "objects", "rigid_solver", "objects"), ("rigid_solver", "state", "output", "solvers")]},
     "hair_roots": {"nodes": [("head", "sphere_mesh", {}), ("hair_roots", "hair_roots", {})],
                    "links": [("head", "geometry", "hair_roots", "skin")]},
+    # zones (node networks N4): a start, the nodes it runs, and its end
+    **{k: {"nodes": [("ball", "sphere_mesh", {}), ("each_face", "foreach_begin", {"over": "primitive"}),
+                     ("shrink", "transform_geometry", {"scale": (0.9, 0.9, 0.9)}), ("faces", "foreach_end", {})],
+           "links": [("ball", "geometry", "each_face", "geometry"), ("each_face", "piece", "shrink", "geometry"),
+                     ("shrink", "geometry", "faces", "piece"), ("each_face", "zone", "faces", "zone")]}
+       for k in ("foreach_begin", "foreach_end")},
+    **{k: {"nodes": [("tile", "grid", {}), ("repeat", "repeat_begin", {"iterations": 5}),
+                     ("turn", "transform_geometry", {"rotate": (0.0, 0.0, 15.0), "scale": (0.9, 0.9, 0.9)}),
+                     ("spiral", "repeat_end", {})],
+           "links": [("tile", "geometry", "repeat", "geometry"), ("repeat", "geometry", "turn", "geometry"),
+                     ("turn", "geometry", "spiral", "geometry"), ("repeat", "zone", "spiral", "zone")]}
+       for k in ("repeat_begin", "repeat_end")},
+    **{k: {"nodes": [("drops", "line", {}), ("sim", "sim_begin", {}), ("fall", "particle_step", {}),
+                     ("state", "sim_end", {})],
+           "links": [("drops", "geometry", "sim", "geometry"), ("sim", "geometry", "fall", "geometry"),
+                     ("fall", "geometry", "state", "geometry"), ("sim", "zone", "state", "zone")]}
+       for k in ("sim_begin", "sim_end", "particle_step")},
+    "bake": {"nodes": [("drops", "line", {}), ("sim", "sim_begin", {}), ("fall", "particle_step", {}),
+                       ("state", "sim_end", {}), ("bake", "bake", {})],
+             "links": [("drops", "geometry", "sim", "geometry"), ("sim", "geometry", "fall", "geometry"),
+                       ("fall", "geometry", "state", "geometry"), ("sim", "zone", "state", "zone"),
+                       ("state", "geometry", "bake", "geometry")]},
     "copy_to_points": {"nodes": [("ground", "grid", {}), ("scatter", "scatter", {}),
                                  ("copy_to_points", "copy_to_points", {})],
                        "links": [("ground", "geometry", "scatter", "geometry"),
@@ -81,8 +104,11 @@ def card(name: str) -> dict:
     return {"type": name, "label": t.label, "category": t.category, "version": t.version, "help": t.help,
             "sentence": sentence,
             "inputs": [{"name": s.name, "type": s.type, "shape": SHAPES.get(s.type, "circle"), "many": s.multi}
-                       for s in t.inputs],
-            "outputs": [{"name": s.name, "type": s.type, "shape": SHAPES.get(s.type, "circle")} for s in t.outputs],
+                       for s in t.inputs if s.type != "zone"],
+            "outputs": [{"name": s.name, "type": s.type, "shape": SHAPES.get(s.type, "circle")} for s in t.outputs
+                        if s.type != "zone"],
+            "zone": ("start" if any(s.type == "zone" for s in t.outputs) else
+                     "end" if any(s.type == "zone" for s in t.inputs) else None),
             "params": params, "example": {**ex, "reads": chain}}
 
 
