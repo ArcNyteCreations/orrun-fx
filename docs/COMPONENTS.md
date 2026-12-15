@@ -35,6 +35,11 @@ License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc an
 fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
+Part of Orrun Render (`experimental/orrun-render`, the renderer moving into the app for rc.1), so not in the list:
+SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH LLVM-exception; about 84 MB), which compiles
+and runs the Slang renderer (`orrunrender.slang`) on Vulkan; the Vulkan driver comes with the graphics driver, and
+Mesa lavapipe (MIT) is the software fallback. It goes into `orrunfx.exe` with the renderer.
+
 Compiled into Orrun FX's own core, so not in the list: the Rust crates of the compiled core
 (`native/orrunfx-core`: PyO3, rayon, crc32fast and serde_json, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause). They are built into
 the small `orrunfx-core` wheel and frozen into `orrunfx.exe`; nothing is downloaded at run time. Building it
