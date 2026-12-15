@@ -36,6 +36,7 @@ from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
 from ..fields.commands import FIELD_COMMANDS, FieldCommands, FieldGestureCommands
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS, FieldEditCommands
+from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, SculptCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
@@ -346,7 +347,7 @@ def hardware_piece(hw, name: str, position=None):
 
 
 class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands,
+             FieldEditCommands, SculptCommands,
              CharacterCommands, VisionCommands,
              HealthCommands, NetworkEditCommands):
     """Holds one scene and, once built, its running simulation.
@@ -2808,6 +2809,8 @@ for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
                                                                     "field_melt_report"))(getattr(Engine, _name)))
 for _name in EDIT_COMMANDS:  # Edit mode: each op or repair is one undo step; picks, selections and readouts only read
     setattr(Engine, _name, _guarded(mutates=_name not in EDIT_READS)(getattr(Engine, _name)))
+for _name in SCULPT_COMMANDS:  # Sculpt mode: each stroke or layer change is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in SCULPT_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
@@ -2825,7 +2828,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip

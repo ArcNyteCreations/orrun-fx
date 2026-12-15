@@ -60,6 +60,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
              "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
              "field_to_cage", "field_cage_import"),
+    "sculpt": ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),

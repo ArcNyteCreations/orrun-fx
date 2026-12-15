@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Sculpt nodes (M3, docs/SCULPT_MODE.md): Character Body and Sculpt Layer.
+
+Character Body puts a character's field body (bones, muscles, organs, fat and skin, ``splatchar.body``) on a field
+wire, posed, flexed and with its bones' lengths changed. Sculpt Layer holds one layer of Sculpt mode's strokes: on a
+plain field they become a correction the field reads; on a Character Body each stroke lands on the layer's tissue and
+rides that tissue's frames when the body moves. A chain of Sculpt Layer nodes is the layer stack.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from functools import lru_cache
+
+import numpy as np
+
+from ..fields.model import FieldError, FieldModel
+from .field_nodes import FIELD_IN, FIELD_OUT, _need
+from .nodegraph import GraphError, node
+from .params import ParamSpec
+
+TEMPLATES = ("arm", "full_body")
+TEMPLATE_HELP = ("arm: a left arm with biceps and triceps (quick to try); full_body: the full anatomy body (bones, "
+                 "about 700 muscles, organs; slow on the CPU)")  # fmt: skip
+
+
+@lru_cache(maxsize=4)
+def template(name: str):
+    """The character behind a Character Body template (made once)."""
+    if name == "arm":
+        from splatchar.stub import stub_arm
+
+        return stub_arm("SculptArm", splats=False)
+    if name == "full_body":
+        from splatchar.full_body import zanatomy_body
+
+        return zanatomy_body("SculptBody")
+    raise GraphError(f"unknown body template {name!r}; one of {', '.join(TEMPLATES)}")
+
+
+def _json(text: str, what: str, who: str) -> dict:
+    try:
+        v = json.loads(text or "{}")
+    except json.JSONDecodeError as e:
+        raise GraphError(f"node {who!r}: {what} is not JSON ({e.msg})") from None
+    if not isinstance(v, dict):
+        raise GraphError(f"node {who!r}: {what} is an object such as {{\"lowerarm01.L\": [0, 0, 90]}}")
+    return v
+
+
+class BodyShape:
+    """A sculpted body as an ``external`` recipe shape."""
+
+    def __init__(self, body):
+        self.body = body
+        self.ref = "body-" + hashlib.sha1(body.key().encode()).hexdigest()[:20]
+
+    def distance(self, p):
+        return self.body.sdf(p)
+
+    def bounds(self):
+        lo, hi = self.body.bounds()
+        return lo - 0.01, hi + 0.01
+
+    def lipschitz(self) -> float:
+        return self.body.lipschitz()
+
+    def register(self) -> str:
+        from splatchar.model.recipe import EXTERNALS
+
+        EXTERNALS[self.ref] = self
+        return self.ref
+
+
+def body_of(f: FieldModel):
+    """The sculpted body a field is, or None when it is not a Character Body (or one a Sculpt Layer made)."""
+    from splatchar.model.recipe import EXTERNALS
+
+    n = f.nodes[f.root]
+    if n.get("kind") != "external":
+        return None
+    shape = EXTERNALS.get(n["ref"])
+    return getattr(shape, "body", None)
+
+
+def _body_field(name: str, body) -> FieldModel:
+    shape = BodyShape(body)
+    return FieldModel({name: {"kind": "external", "ref": shape.register()}}, name)  # it holds the shape alive
+
+
+@node("character_body", "Character Body", "field", "field", outputs=[FIELD_OUT],
+      params={"template": ParamSpec("Body", choices=TEMPLATES, help=TEMPLATE_HELP),
+              "pose": ParamSpec("Pose", text=True, max_len=200_000,
+                                help='Joint turns from rest, {"joint": [x, y, z] degrees} (joint-local XYZ)'),
+              "lengths": ParamSpec("Bone lengths", text=True, max_len=100_000,
+                                   help='Bones made longer or shorter, {"joint": scale}: a joint\'s bone runs to its '
+                                        "children, and sculpt layers stretch with it"),
+              "activations": ParamSpec("Flex", text=True, max_len=200_000,
+                                       help='Muscle activation 0..1, {"muscle": 0.8}: a flexed muscle shortens its '
+                                            "belly and bulges")},
+      defaults={"template": "arm", "pose": "{}", "lengths": "{}", "activations": "{}"},
+      summary="A character's field body (bones, muscles, fat and skin), posed and flexed, ready to sculpt")
+def _character_body(ctx, inputs, p):
+    """A character's field body: bones, organs and muscles under fat and skin, as one field Sculpt mode can work
+    on. Pose and flex it here; sculpt layers after it follow."""
+    from ..sculpt.body import BodyState, SculptedBody
+
+    who = ctx.node_id
+    pose = _json(p["pose"], "Pose", who)
+    lengths = _json(p["lengths"], "Bone lengths", who)
+    acts = _json(p["activations"], "Flex", who)
+    ch = template(p["template"])
+    for j in list(pose) + list(lengths):
+        if j not in ch.skeleton.joints:
+            raise GraphError(f"node {who!r}: the body has no joint {j!r}; joints: {', '.join(ch.skeleton.joints[:40])}")
+    try:
+        pose = {j: [float(x) for x in v] for j, v in pose.items()}
+        lengths = {j: float(np.clip(float(v), 0.25, 4.0)) for j, v in lengths.items()}
+        acts = {m: float(np.clip(float(v), 0.0, 1.0)) for m, v in acts.items()}
+    except (TypeError, ValueError):
+        raise GraphError(f"node {who!r}: pose is [x, y, z] degrees per joint, lengths and flex are numbers") from None
+    state = BodyState(ch, lengths, pose, acts)
+    return {"field": _body_field(who, SculptedBody(state))}
+
+
+@node("sculpt_layer", "Sculpt Layer", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"strokes": ParamSpec("Strokes", text=True, max_len=20_000_000,
+                                   help="Sculpt mode's strokes as data, in order (brush, radius, strength, dabs); "
+                                        "they re-apply whenever anything upstream changes (docs/SCULPT_MODE.md)"),
+              "tissue": ParamSpec("Tissue", choices=("surface", "bone", "muscle", "fat", "skin", "detail"),
+                                  help="On a Character Body: the tissue the strokes land on (surface: the skin, as on "
+                                       "any field)"),
+              "opacity": ParamSpec("Opacity", "", -2.0, 2.0, 0.0, 1.0, 0.01, 2,
+                                   help="How much of the layer shows (key it, or drive it, to make a blend shape)"),
+              "cell": ParamSpec("Detail", "m", 0.0, 0.1, 0.0, 0.01, 0.0001, 5,
+                                help="Grid cell of the layer (0: automatic)"),
+              "driver": ParamSpec("Driver joint", text=True, max_len=200,
+                                  help="Pose corrective: the joint whose angle blends in the strokes sculpted with a "
+                                       "key (0 at rest, full at the key)"),
+              "frames": ParamSpec("Rest frames", text=True, max_len=5_000_000,
+                                  help="The bones and muscles the layer rides, as they were when it was made")},
+      defaults={"strokes": "[]", "tissue": "surface", "opacity": 1.0, "cell": 0.0, "driver": "", "frames": ""},
+      summary="A sculpt layer: brush strokes that land on a tissue and re-apply when anything upstream changes")
+def _sculpt_layer(ctx, inputs, p):
+    """One layer of Sculpt mode strokes. On a plain field, the strokes become a correction to its distance; on a
+    Character Body, they land on the layer's tissue and follow it when the body is posed, flexed or resized."""
+    from ..sculpt import layer as LY
+    from ..sculpt.brushes import StrokeError
+
+    f = _need(ctx, inputs)
+    who = ctx.node_id
+    try:
+        spec = LY.parse(p["strokes"])
+    except StrokeError as e:
+        raise GraphError(f"node {who!r}: {e}") from None
+    body = body_of(f)
+    opacity = float(p["opacity"])
+    if body is None:
+        if not spec.strokes:
+            return {"field": f}
+        lo, hi = f.bounds()
+        cell = float(p["cell"]) or LY.auto_cell(lo, hi, p["tissue"])
+        grids, _ = LY.cook(spec, f.key(), f.distance, cell)
+        grid = grids.get(None)
+        for k, g in grids.items():  # keyed strokes on a plain field have no joint: they count fully
+            if k is not None:
+                grid = g if grid is None else _summed(grid, g)
+        if grid is None or not grid.blocks:
+            return {"field": f}
+        nd, _store = LY.band_node(f.root, grid, opacity)  # _store: alive until the field holds it
+        try:
+            return {"field": FieldModel.build(who, nd, [f])}
+        except FieldError as e:
+            raise GraphError(f"node {who!r}: {e}") from None
+    return {"field": _body_field(who, body.with_layer(_body_layer(who, body, spec, p, opacity)))}
+
+
+def _summed(a, b):
+    out = a.copy()
+    out.add(b)
+    return out
+
+
+def _body_layer(who, body, spec, p, opacity):
+    from ..sculpt import layer as LY
+    from ..sculpt.body import CELLS, BodyLayer, Frames, tissue_gate
+
+    tissue = p["tissue"] if p["tissue"] != "surface" else "skin"
+    cell = float(p["cell"]) or CELLS[tissue]
+    state = body.state
+    if p["frames"]:
+        try:
+            frames = Frames.from_dict(json.loads(p["frames"]))
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            raise GraphError(f"node {who!r}: Rest frames are not readable; clear them to take the body's") from None
+    else:
+        frames = Frames.capture(state, tissue)
+    same = frames.identity(state)
+    to_now = (lambda q: q) if same else (lambda q: frames.map(state, q, to_rest=False))
+    gate = tissue_gate(state, tissue, posed=True)
+    gate_fn = None if gate is None else (lambda q: gate(to_now(q)))
+    fkey = hashlib.sha1(json.dumps(frames.to_dict(), sort_keys=True).encode()).hexdigest()
+    grids, _ = LY.cook(spec, f"{body.key()}|{tissue}|{fkey}", lambda q: body.sdf(to_now(q)), cell, gate_fn)
+    return BodyLayer(who, tissue, grids, frames, opacity, str(p["driver"]))

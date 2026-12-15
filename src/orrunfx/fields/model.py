@@ -32,6 +32,12 @@ def _band_store(sid: str):
     return STORES.get(sid)
 
 
+def _external(ref: str):
+    from splatchar.model.recipe import EXTERNALS
+
+    return EXTERNALS.get(ref)
+
+
 class FieldModel:
     """An immutable field: recipe nodes (``{name: node dict}``) and the root's name."""
 
@@ -46,6 +52,7 @@ class FieldModel:
         self._cache: dict = {}
         # the band stores its band nodes read (splatchar.model.band.STORES holds them only weakly)
         self._stores = [_band_store(n["band"]) for n in nodes.values() if n.get("kind") == "band"]
+        self._stores += [_external(n["ref"]) for n in nodes.values() if n.get("kind") == "external"]
 
     @property
     def root(self) -> str:
