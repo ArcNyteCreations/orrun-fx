@@ -1,8 +1,11 @@
 """FR9: posed bodies through shell maps (CPU reference and the shell's own geometry).
 
 A character's brick stores hold its rest pose. Each frame the skin solver's posed surface (a triangle sheet: the
-XPBD skin sheet, or any posed mesh with the rest mesh's triangles) is extruded into a thin prism shell, and every
-prism is cut into three tetrahedra. A tet is an exact affine map between its posed and its rest shape, so a ray
+XPBD skin sheet, or any posed mesh with the rest mesh's triangles) is extruded into a thin shell of two prism
+layers, one under the sheet and one over it, and every prism is cut into three tetrahedra. The sheet is the face
+between the two layers, so a point on the rest sheet maps onto the posed sheet exactly (C3: with one prism through
+the whole thickness the sheet cut its tets, and where a pose bends the skin harder than at rest it landed up to a
+quarter of the layer off it). A tet is an exact affine map between its posed and its rest shape, so a ray
 crossing a posed tet is a straight segment in rest space with the same ray parameter ``t``: the renderer marches the
 rest bricks along it, and nothing is re-voxelized per frame (Porumbescu et al., "Shell Maps", SIGGRAPH 2005).
 
@@ -23,7 +26,7 @@ Renderer conditions (agreed with the Characters thread), and where they are met:
   divided by the tet's stretch (``fp_scale`` = cube root of |det| of posed -> rest).
 
 Prisms are split by a global rule (each triangle's corners in vertex-id order a < b < c; tets (a,b,c,A), (b,c,A,B),
-(c,A,B,C) with A = the outer copy of a), so the two prisms on a shared edge cut their shared quad along the same
+(c,A,B,C) with A = the copy of a one layer out), so the two prisms on a shared edge cut their shared quad along the same
 diagonal and the tets meet face to face: the map is continuous everywhere.
 
 Shell thickness is per vertex: at most ``inner`` / ``outer``, and less where the surface faces another part of the
@@ -59,13 +62,16 @@ def vertex_normals(verts: np.ndarray, tris: np.ndarray) -> np.ndarray:
     return n / np.maximum(ln, 1e-30)
 
 
-def prism_tets(tris: np.ndarray, nv: int) -> np.ndarray:
-    """(3 T, 4) tets of the prisms over triangles ``tris``: vertex v is the inner copy, nv + v the outer one."""
+def prism_tets(tris: np.ndarray, nv: int, layers: int = 2) -> np.ndarray:
+    """(3 T layers, 4) tets of the prisms over triangles ``tris``, ``layers`` prisms deep: shell vertex l nv + v is
+    sheet vertex v's copy in vertex layer l (0 = inner). Per triangle its prisms from the inside out, 3 tets each."""
     t = np.sort(np.asarray(tris, np.int64).reshape(-1, 3), axis=1)
-    a, b, c = t[:, 0], t[:, 1], t[:, 2]
-    A, B, C = a + nv, b + nv, c + nv
-    out = np.stack([np.stack([a, b, c, A], 1), np.stack([b, c, A, B], 1), np.stack([c, A, B, C], 1)], 1)
-    return out.reshape(-1, 4)
+    out = []
+    for lay in range(layers):
+        a, b, c = t[:, 0] + lay * nv, t[:, 1] + lay * nv, t[:, 2] + lay * nv
+        A, B, C = a + nv, b + nv, c + nv
+        out.append(np.stack([np.stack([a, b, c, A], 1), np.stack([b, c, A, B], 1), np.stack([c, A, B, C], 1)], 1))
+    return np.concatenate(out, 1).reshape(-1, 4)
 
 
 def _edges(tris: np.ndarray) -> np.ndarray:
@@ -127,6 +133,10 @@ class ShellMap:
     # the sheet at the previous / next frame (v, 3), for motion vectors (Vector pass, denoiser); None = as now
     prev: np.ndarray | None = field(default=None, repr=False)
     next: np.ndarray | None = field(default=None, repr=False)
+    # C3: per sheet vertex the share of its inner / outer layer a pose keeps where the full layer's tets would fold
+    # (``pose`` sets them; None = all kept)
+    keep_in: np.ndarray | None = field(default=None, repr=False)
+    keep_out: np.ndarray | None = field(default=None, repr=False)
 
     def __post_init__(self):
         self.rest = np.asarray(self.rest, np.float64).reshape(-1, 3)
@@ -141,11 +151,39 @@ class ShellMap:
         if self.rest_normals is None:
             self.rest_normals = vertex_normals(self.rest, self.tris)
         self.rest_normals = np.asarray(self.rest_normals, np.float64).reshape(-1, 3)
-        self.tets = prism_tets(self.tris, nv)
+        self.tets = prism_tets(self.tris, nv)  # inner prism (inner layer -> sheet), outer (sheet -> outer layer)
         self.rest_shell = self.layers(self.rest, self.rest_normals)
+        self._untwist()
         if self.posed is None:
             self.posed = self.rest.copy()
             self.posed_normals = self.rest_normals.copy()
+
+    def _untwist(self, rounds: int = 16) -> None:
+        """C3: a prism whose layer is deep for how fast the normals turn across its small triangle (a fingertip on a
+        coarse sheet) twists, and its three tets disagree in sign: the rest shell would map a piece of rest space
+        twice. Thin those vertices' layers (halving, smoothly over neighbours) until every tet has its prism's
+        sign. A straight prism's tets all share the sign of its sorted triangle's normal against the vertex normals."""
+        nv = len(self.rest)
+        t = np.sort(self.tris, axis=1)
+        fn = np.cross(self.rest[t[:, 1]] - self.rest[t[:, 0]], self.rest[t[:, 2]] - self.rest[t[:, 0]])
+        want = np.sign((fn * self.rest_normals[t].sum(1)).sum(1))
+        want = np.repeat(want, len(self.tets) // max(len(t), 1))  # each triangle's tets, inside out
+        e = _edges(self.tris)
+        for _ in range(rounds):
+            X = self.rest_shell[self.tets]
+            vol = np.einsum("ni,ni->n", np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), X[:, 3] - X[:, 0])
+            bad = (np.sign(vol) != want) & (want != 0)  # a degenerate triangle has no side to agree with
+            if not bad.any():
+                return
+            tv = self.tets[bad]
+            for k, side in ((self.h_in, tv[tv < nv]), (self.h_out, tv[tv >= 2 * nv] - 2 * nv)):
+                f = np.ones(nv)
+                f[np.unique(side)] = 0.5
+                for _s in range(2):
+                    np.minimum.at(f, e[:, 0], np.minimum(f[e[:, 1]] * 1.5, 1.0))
+                    np.minimum.at(f, e[:, 1], np.minimum(f[e[:, 0]] * 1.5, 1.0))
+                k *= f
+            self.rest_shell = self.layers(self.rest, self.rest_normals)
 
     # -- construction ------------------------------------------------------------------------------------------
     @classmethod
@@ -172,19 +210,23 @@ class ShellMap:
         sh.subdiv = S
         return sh
 
-    def layers(self, verts: np.ndarray, normals: np.ndarray) -> np.ndarray:
-        """(2 v, 3) shell vertices: the inner layer (v - h_in n), then the outer one (v + h_out n). Skin keeps its
+    def layers(self, verts: np.ndarray, normals: np.ndarray, keep_in=None, keep_out=None) -> np.ndarray:
+        """(3 v, 3) shell vertices: the inner layer (v - h_in n), the sheet (v), the outer layer (v + h_out n). Skin keeps its
         thickness when it stretches, so the posed shell uses the rest depths along the posed normals, except where
         the pose curves the sheet tighter than at rest (the inside of a bent joint): there a layer comes in to
         ``CURVE_SHARE`` of the posed radius of curvature, so it never folds. The sheet itself (where the surface
-        is) maps the same either way; only the empty room over or under it is squeezed."""
+        is) is a layer of its own, so it maps onto itself either way; only the room over or under it is squeezed."""
         v = np.asarray(verts, np.float64)
         n = np.asarray(normals, np.float64)
         h_in, h_out = self.h_in, self.h_out
         kv, kc = curvatures(v, self.tris, n)  # (the rest shell goes through the same rule, so a rest pose is exact)
         h_in = np.where(kv > 0, np.clip(CURVE_SHARE / np.maximum(kv, 1e-300), MIN_LAYER * h_in, h_in), h_in)
         h_out = np.where(kc > 0, np.clip(CURVE_SHARE / np.maximum(kc, 1e-300), MIN_LAYER * h_out, h_out), h_out)
-        return np.concatenate([v - n * h_in[:, None], v + n * h_out[:, None]])
+        if keep_in is not None:
+            h_in = h_in * keep_in
+        if keep_out is not None:
+            h_out = h_out * keep_out
+        return np.concatenate([v - n * h_in[:, None], v, v + n * h_out[:, None]])
 
     # -- posing --------------------------------------------------------------------------------------------------
     def pose(self, verts, normals=None) -> None:
@@ -201,6 +243,33 @@ class ShellMap:
         self.posed = v.copy()
         self.posed_normals = (vertex_normals(v, self.tris) if normals is None
                               else np.asarray(normals, np.float64).reshape(-1, 3))
+        self.keep_in = self.keep_out = None
+        self._squeeze()
+
+    def _squeeze(self, rounds: int = 16) -> None:
+        """C3: where the posed layers' tets would fold (a joint bent so far that the sheet turns faster than the
+        curvature rule sees, between its vertices: the sides of a clenched finger), halve both layers at those
+        tets' sheet vertices, round by round, down to ``MIN_LAYER`` of them. The sheet is a layer of its own, so it
+        still maps onto the posed sheet; only the room over and under the skin gets thinner."""
+        nv = len(self.rest)
+        if np.array_equal(self.posed, self.rest):
+            return
+        k = np.ones(nv)
+        e = _edges(self.tris)
+        for _ in range(rounds):
+            ps = self.layers(self.posed, self.posed_normals, k, k)
+            _A, _b, det = tet_maps(ps[self.tets], self.rest_shell[self.tets])
+            ratio = np.where(det > 0, 1.0 / np.maximum(det, 1e-300), -1.0)
+            bad = ratio < 4 * MIN_DET
+            if not bad.any():
+                break
+            vi = np.unique(self.tets[bad] % nv)
+            k[vi] = np.maximum(k[vi] * 0.5, MIN_LAYER)
+            for _s in range(2):  # a layer comes in smoothly: a step between neighbours twists their prisms
+                np.minimum.at(k, e[:, 0], np.maximum(k[e[:, 1]] * 1.5, MIN_LAYER))
+                np.minimum.at(k, e[:, 1], np.maximum(k[e[:, 0]] * 1.5, MIN_LAYER))
+        if (k < 1).any():
+            self.keep_in, self.keep_out = k, k.copy()
 
     def fine(self, verts) -> np.ndarray:
         """The shell's own sheet vertices for ``verts`` (the solver's, subdivided like ``pose`` does; as is if
@@ -215,16 +284,16 @@ class ShellMap:
         return vertex_normals(self.fine(verts), self.tris)
 
     def shell_at(self, verts) -> np.ndarray:
-        """Shell vertices (2 v, 3) for the sheet at ``verts`` (e.g. ``prev`` / ``next``): the posed shell itself when
+        """Shell vertices (3 v, 3) for the sheet at ``verts`` (e.g. ``prev`` / ``next``): the posed shell itself when
         ``verts`` is the posed sheet (same normals, so a still body has no motion), else with computed normals."""
         v = self.fine(verts)
         if self.posed is not None and v.shape == self.posed.shape and np.array_equal(v, self.posed):
             return self.posed_shell
-        return self.layers(v, vertex_normals(v, self.tris))
+        return self.layers(v, vertex_normals(v, self.tris), self.keep_in, self.keep_out)
 
     @property
     def posed_shell(self) -> np.ndarray:
-        return self.layers(self.posed, self.posed_normals)
+        return self.layers(self.posed, self.posed_normals, self.keep_in, self.keep_out)
 
     def maps(self, posed_shell: np.ndarray | None = None):
         """Per tet: A, b (rest = A x + b) and det(A) for the shell now (or ``posed_shell``)."""
@@ -232,7 +301,7 @@ class ShellMap:
         return tet_maps(Y, self.rest_shell[self.tets])
 
     def vertex_maps(self, posed_shell: np.ndarray | None = None) -> np.ndarray:
-        """(2 v, 3, 3) per shell vertex: its tets' linear maps A averaged by posed volume (the blended inverse
+        """(3 v, 3, 3) per shell vertex: its tets' linear maps A averaged by posed volume (the blended inverse
         deformation gradient the shading normal uses)."""
         ps = self.posed_shell if posed_shell is None else posed_shell
         Y = ps[self.tets]
@@ -246,11 +315,14 @@ class ShellMap:
         return acc / np.maximum(w, 1e-300)[:, None, None]
 
     def check(self, posed_shell: np.ndarray | None = None) -> dict:
-        """Folded or crushed tets in the shell now: the smallest posed/rest volume ratio and the count below
-        ``MIN_DET`` (a folded tet maps part of the rest store twice or inside out)."""
+        """Folded or crushed tets in the shell now: the smallest posed/rest volume ratio, the count below ``MIN_DET``
+        (``folded``: a folded tet maps part of the rest store twice or inside out; a layer squeezed to its floor in
+        squeezed skin can also come this thin) and the count turned inside out (``inverted``: the renderer refuses
+        a pose with any)."""
         _A, _b, det = self.maps(posed_shell)
         ratio = np.where(det > 0, 1.0 / np.maximum(det, 1e-300), -1.0)
-        return {"tets": len(det), "min_volume_ratio": float(ratio.min()), "folded": int((ratio < MIN_DET).sum())}
+        return {"tets": len(det), "min_volume_ratio": float(ratio.min()), "folded": int((ratio < MIN_DET).sum()),
+                "inverted": int((ratio < 0).sum())}
 
     # -- point maps (CPU) --------------------------------------------------------------------------------------------
     def locate(self, P, shell_verts: np.ndarray):
@@ -350,13 +422,93 @@ class ShellMap:
                             out["rest"][r] = ro + rd * best
         return out
 
+    # -- C3 dynamic wrinkles -----------------------------------------------------------------------------------------
+    def stretch(self, verts: np.ndarray | None = None) -> np.ndarray:
+        """(v, 2) per sheet vertex the principal in-plane stretches (lmin, lmax) of the posed sheet (or ``verts``)
+        against the rest sheet: each triangle's 2D deformation gradient, its singular values averaged over the
+        vertex's triangles by rest area. 1 = unchanged, < 1 compressed, > 1 stretched."""
+        P = self.posed if verts is None else self.fine(verts)
+        R = self.rest
+        t = self.tris
+        e1, e2 = R[t[:, 1]] - R[t[:, 0]], R[t[:, 2]] - R[t[:, 0]]
+        u = e1 / np.maximum(np.linalg.norm(e1, axis=1, keepdims=True), 1e-300)
+        nrm = np.cross(e1, e2)
+        area = 0.5 * np.linalg.norm(nrm, axis=1)
+        w = np.cross(nrm, u)
+        w /= np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-300)
+        Dm = np.stack([np.stack([(e1 * u).sum(1), (e2 * u).sum(1)], 1),
+                       np.stack([(e1 * w).sum(1), (e2 * w).sum(1)], 1)], 1)  # (t, 2, 2) rest edges in-plane
+        Ds = np.stack([P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]]], 2)  # (t, 3, 2)
+        ok = np.abs(np.linalg.det(Dm)) > 1e-300
+        F = np.zeros((len(t), 3, 2))
+        F[ok] = Ds[ok] @ np.linalg.inv(Dm[ok])
+        sv = np.linalg.svd(F, compute_uv=False)  # (t, 2), descending
+        acc = np.zeros((len(R), 2))
+        wsum = np.zeros(len(R))
+        for k in range(3):
+            np.add.at(acc, t[:, k], sv[:, ::-1] * area[:, None])
+            np.add.at(wsum, t[:, k], area)
+        out = np.ones((len(R), 2))
+        has = wsum > 0
+        out[has] = acc[has] / wsum[has, None]
+        return out
+
+    def wrinkle_gains(self, verts: np.ndarray | None = None) -> np.ndarray:
+        """(v, 2) per sheet vertex the C3 dynamic wrinkle gains (creases, relief) of the pose (``recipe.wrinkle_gain``
+        of :meth:`stretch`); all 1 at rest."""
+        from .recipe import wrinkle_gain
+
+        st = self.stretch(verts)
+        return wrinkle_gain(st[:, 0], st[:, 1])
+
+    def corner_gains(self, bricks, matrix=None, gains: np.ndarray | None = None) -> np.ndarray:
+        """(rows, 8, 2) wrinkle gains at the corners of the store's level-0 bricks (store placed in the rest world
+        by ``matrix``): each corner's closest point on the rest sheet, the gains of that triangle's vertices
+        interpolated there. Corners shared by two bricks get the same value, so the trilinear read
+        (``recipe.gain_at``) is continuous across bricks."""
+        from .recipe import brick_corners
+
+        g = self.wrinkle_gains() if gains is None else np.asarray(gains, np.float64).reshape(-1, 2)
+        m = np.eye(4) if matrix is None else np.vstack([np.asarray(matrix, np.float64).reshape(3, 4), [0, 0, 0, 1]])
+        c = brick_corners(bricks)
+        if not len(c):
+            return np.ones((0, 8, 2))
+        cache = self.__dict__.setdefault("_corner_cache", {})  # the corners' rest-sheet points never move
+        key = (id(bricks), len(c), m.tobytes())
+        if key not in cache:
+            pw = c.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+            uniq, inv = np.unique(np.round(pw, 9), axis=0, return_inverse=True)
+            face, bary = self.closest_on_rest(uniq)
+            cache[key] = (bricks, np.asarray(inv).ravel(), face, bary)
+        _bs, inv, face, bary = cache[key]
+        gv = np.einsum("nk,nkc->nc", bary, g[self.tris[face]])
+        return gv[inv].reshape(len(c), 8, 2)
+
+    def closest_on_rest(self, P) -> tuple[np.ndarray, np.ndarray]:
+        """(triangle, barycentrics (n, 3)) of each point's closest point on the rest sheet."""
+        if getattr(self, "_rest_mesh", None) is None:
+            pts = wp.array(self.rest.astype(np.float32), dtype=wp.vec3, device="cpu")
+            self._rest_mesh = (pts, wp.Mesh(points=pts, indices=wp.array(self.tris.astype(np.int32).ravel(),
+                                                                          dtype=int, device="cpu")))
+        P = np.asarray(P, np.float64).reshape(-1, 3)
+        face = wp.zeros(len(P), dtype=int, device="cpu")
+        uv = wp.zeros(len(P), dtype=wp.vec2, device="cpu")
+        wp.launch(_closest_kernel, dim=len(P), device="cpu", inputs=[
+            self._rest_mesh[1].id, wp.array(P.astype(np.float32), dtype=wp.vec3, device="cpu"), face, uv])
+        u = uv.numpy().astype(np.float64)
+        return face.numpy(), np.stack([u[:, 0], u[:, 1], 1.0 - u[:, 0] - u[:, 1]], 1)
+
     # -- coverage ------------------------------------------------------------------------------------------------
-    def coverage(self, bricks, matrix=None, relief: float = 0.0, margin: float = 0.0, samples: int = 20000,
-                 seed: int = 0) -> dict:
+    def coverage(self, bricks, matrix=None, relief: float = 0.0, margin: float = 0.0, samples: int | None = 20000,
+                 seed: int = 0, per_brick: int | None = None) -> dict:
         """Does the rest shell hold the store's surface? Samples level-0 surface points of ``bricks`` (placed in
         rest world by ``matrix``) and checks each lies in exactly one rest tet, at least ``relief`` (the deepest
-        detail-recipe displacement, scene units) + ``margin`` inside the shell's inner layer and ``margin`` under its
-        outer one. Returns counts and the worst clearances; ``ok`` when every sample passes."""
+        detail-recipe displacement, scene units: one value, or one per level-0 brick) + ``margin`` inside the
+        shell's inner layer and ``margin`` under its
+        outer one (``samples`` None: every surface cell; ``per_brick``: at most that many a level-0 brick, so every
+        brick is seen at a bounded cost). Returns counts and the worst clearances; ``ok`` when every
+        sample passes; ``brick_inner``: per level-0 brick the least clearance above the inner layer (inf where no
+        sample)."""
         from .field import BRICK
 
         m = np.eye(4) if matrix is None else np.vstack([np.asarray(matrix, np.float64).reshape(3, 4), [0, 0, 0, 1]])
@@ -370,32 +522,51 @@ class ShellMap:
                                 for i in (0, 1) for j in (0, 1) for k in (0, 1)])
         bi, cx, cy, cz = np.nonzero((mn < 0) & (mx >= 0))
         rng = np.random.default_rng(seed)
-        if len(bi) > samples:
+        if per_brick is not None:
+            rank = np.empty(len(bi), np.int64)
+            order = np.lexsort((rng.random(len(bi)), bi))
+            first = np.r_[0, np.flatnonzero(np.diff(bi[order])) + 1]
+            rank[order] = np.arange(len(bi)) - np.repeat(first, np.diff(np.r_[first, len(bi)]))
+            keep = rank < per_brick
+            bi, cx, cy, cz = bi[keep], cx[keep], cy[keep], cz[keep]
+        if samples is not None and len(bi) > samples:
             pick = rng.choice(len(bi), samples, replace=False)
             bi, cx, cy, cz = bi[pick], cx[pick], cy[pick], cz[pick]
         p = bricks.origin + (lv.coord[bi] * BRICK + np.stack([cx, cy, cz], 1) + 0.5) * c
-        for _ in range(3):  # project the cell centres onto the surface
+        for _ in range(3):  # project the cell centres onto the surface, at most a cell per step
             g = bricks.gradient(p)
             gl = np.linalg.norm(g, axis=1, keepdims=True)
-            p = p - bricks.sample(p)[:, None] * g / np.maximum(gl, 1e-30) ** 2
+            step = bricks.sample(p)[:, None] * g / np.maximum(gl, 1e-30) ** 2
+            sn = np.linalg.norm(step, axis=1, keepdims=True)
+            p = p - step * np.minimum(1.0, c / np.maximum(sn, 1e-30))
+        # cells that straddle a band edge (the clamped distance flips sign there with no surface) don't project
+        # onto anything: only samples that reached the surface count
+        on = np.abs(bricks.sample(p)) < 0.25 * c
+        p, bi = p[on], bi[on]
         pw = p @ m[:3, :3].T + m[:3, 3]
         tid, bary = self.locate(pw, self.rest_shell)
         holders = self.holders
-        # clearance to the inner / outer layer along the shell's thickness: the barycentric weight of the other
-        # layer's corners in the hit tet, times the local thickness
-        inner_w = np.zeros(len(pw))
-        outer_w = np.zeros(len(pw))
+        # clearance to the inner / outer layer along the shell's thickness: each corner of the hit tet's height
+        # over the inner layer (0, h_in or h_in + h_out by its vertex layer), interpolated
         nv = len(self.rest)
         tv = self.tets[np.maximum(tid, 0)]
-        is_out = tv >= nv
-        thick = (self.h_in + self.h_out)[tv % nv]
-        inner_w = (bary * is_out * thick).sum(1)  # distance above the inner layer
-        outer_w = (bary * ~is_out * thick).sum(1)  # distance below the outer layer
-        need_in = relief + margin
+        lay = tv // nv
+        rs = self.rest_shell  # the layers as built (curvature may have thinned them past h_in / h_out)
+        h_in = np.linalg.norm(rs[:nv] - self.rest, axis=1)
+        h_out = np.linalg.norm(rs[2 * nv:] - self.rest, axis=1)
+        hin, hout = h_in[tv % nv], h_out[tv % nv]
+        height = np.where(lay == 0, 0.0, np.where(lay == 1, hin, hin + hout))
+        inner_w = (bary * height).sum(1)  # distance above the inner layer
+        outer_w = (bary * (hin + hout - height)).sum(1)  # distance below the outer layer
+        rel = np.asarray(relief, np.float64)
+        need_in = (rel[bi] if rel.ndim else rel) + margin  # per level-0 brick, or one depth for all
         bad = (tid < 0) | (holders > 1) | (inner_w < need_in) | (outer_w < margin)
+        brick_inner = np.full(len(lv), np.inf)
+        np.minimum.at(brick_inner, bi, np.where(tid >= 0, inner_w, 0.0))
         return {"samples": len(pw), "outside": int((tid < 0).sum()), "overlap": int((holders > 1).sum()),
                 "min_inner": float(inner_w[tid >= 0].min(initial=np.inf)),
-                "min_outer": float(outer_w[tid >= 0].min(initial=np.inf)), "bad": int(bad.sum()), "ok": not bad.any()}
+                "min_outer": float(outer_w[tid >= 0].min(initial=np.inf)), "bad": int(bad.sum()), "ok": not bad.any(),
+                "brick_inner": brick_inner}
 
 
 def curvatures(v, tris, n) -> tuple[np.ndarray, np.ndarray]:
@@ -556,10 +727,21 @@ def _locate_kernel(bvh: wp.uint64, X: wp.array(dtype=wp.vec3d), P: wp.array(dtyp
 
 
 @wp.kernel
+def _closest_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), face: wp.array(dtype=int),
+                    uv: wp.array(dtype=wp.vec2)):
+    i = wp.tid()
+    q = wp.mesh_query_point_no_sign(mesh, P[i], 1.0e30)
+    face[i] = q.face
+    uv[i] = wp.vec2(q.u, q.v)
+
+
+@wp.kernel
 def _clear_kernel(mesh: wp.uint64, v: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), sign: float,
-                  hmax: wp.array(dtype=float), share: float, out: wp.array(dtype=float)):
+                  hmax: wp.array(dtype=float), share: float, cmin: wp.array(dtype=float), out: wp.array(dtype=float)):
     """Largest h <= hmax (bisection) whose probe v + sign n h / share is as far from the sheet as from the vertex's
-    own tangent plane (98%): nothing else (another finger, the body, a tight fold) comes nearer."""
+    own faces (98%; ``cmin`` = the smallest cosine between the vertex normal and its faces' normals, so the probe's
+    own one-ring at a kink of a coarse sheet counts as its own): nothing else (another finger, the body, a tight
+    fold) comes nearer."""
     i = wp.tid()
     lo = float(0.0)
     hi = hmax[i]
@@ -572,7 +754,7 @@ def _clear_kernel(mesh: wp.uint64, v: wp.array(dtype=wp.vec3), n: wp.array(dtype
         ok = True
         if q.result:
             c = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
-            ok = wp.length(c - (v[i] + n[i] * (sign * r))) >= 0.98 * r
+            ok = wp.length(c - (v[i] + n[i] * (sign * r))) >= 0.98 * r * cmin[i]
         if _k == 0 and ok:
             out[i] = hi
             return
@@ -592,6 +774,17 @@ def _clear_depth(v, tris, n, sign: float, hmax, share: float = None) -> np.ndarr
     mesh = wp.Mesh(points=vv, indices=wp.array(np.asarray(tris, np.int32).ravel(), dtype=int, device=dev))
     nn = wp.array(np.asarray(n, np.float32), dtype=wp.vec3, device=dev)
     hm = wp.array(np.asarray(hmax, np.float32), dtype=float, device=dev)
+    vf = np.asarray(v, np.float64)
+    t = np.asarray(tris, np.int64)
+    fn = np.cross(vf[t[:, 1]] - vf[t[:, 0]], vf[t[:, 2]] - vf[t[:, 0]])
+    fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
+    cm = np.ones(len(vf))
+    nf = np.asarray(n, np.float64)
+    for k in range(3):
+        np.minimum.at(cm, t[:, k], (fn * nf[t[:, k]]).sum(1))
+    cm = np.clip(cm, 0.5, 1.0)  # (a fold sharper than 120 degrees is a fold, not a kink)
     out = wp.zeros(len(v), dtype=float, device=dev)
-    wp.launch(_clear_kernel, dim=len(v), inputs=[mesh.id, vv, nn, float(sign), hm, float(share), out], device=dev)
+    wp.launch(_clear_kernel, dim=len(v), inputs=[mesh.id, vv, nn, float(sign), hm, float(share),
+                                                 wp.array(cm.astype(np.float32), dtype=float, device=dev), out],
+              device=dev)
     return out.numpy().astype(np.float64)

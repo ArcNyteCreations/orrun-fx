@@ -243,3 +243,20 @@ doc section "Photoreal humans in extreme close-up" places the work:
 - Open: curved (non-linear) prism maps if 3 um kinks show at FR7; the denoiser compares a shell pixel's history
   normal as it is now (a fast-turning patch may restart its history); per-frame `set_shell` round-trips the arrays
   through the host (fine for one character, revisit for crowds).
+
+## C3 changes to FR9/FR6 code (characters thread, branch claude/project-thread-j89yjo) - docs/characters/C3.md
+- Shell = two prism layers (inner layer -> sheet -> outer layer), 6 tets a triangle; shell vertices (3 v, 3)
+  [inner, sheet, outer]. A rest sheet point now maps onto the posed sheet exactly (it landed up to 0.87 mm off in
+  a fist with one prism through the thickness). `prism_tets(tris, nv, layers=2)`.
+- GPU walk: each tet span overlaps its neighbours by `SHELL_OVERLAP` (0.002 mm, scaled by mm_unit): skin on a
+  shared face fell between the float maps' spans (0.2 % pinholes in a posed fist, the CPU reference hit them).
+- Dynamic wrinkles: per-brick-corner gains `b_wg` (rows x 8, vec2 creases/relief) read trilinearly in
+  `recipe_h_at`; `FieldUpload._wrinkles` sets them from `ShellMap.wrinkle_gains` at `set_shell`, capped per corner
+  by the room under the surface (`recipe.gain_cap` from `ShellMap.coverage(...)["brick_inner"]`), and widens
+  `b_dh` with `recipe.gained_bounds`. A relief store carried by two shell instances is refused.
+- `ShellMap.coverage`: per_brick sampling (upload: COVER_PER_BRICK 64 cells a brick), clearance from the built layers, Newton steps at most a cell, non-converged samples dropped
+  (band-edge cells were flung far away and read as outside). Clearance from per-corner layer heights.
+- `ShellMap`: `_untwist` (rest), `_squeeze` (posed; one keep share for both layers), `stretch`, `wrinkle_gains`,
+  `corner_gains`, `closest_on_rest`; `_clear_kernel` allows for the normal's turn at coarse kinks.
+- Brick-core Rust port (thread cmsg_01RzvKMkekWVp91W5rw6M3XHU6kx7FHzw2E1yhobrBsPo7): C3 adds no brick build or
+  edit code; `recipe.gain_cap`/`gained_bounds` are read-side helpers using `Level.find` and corner keys.

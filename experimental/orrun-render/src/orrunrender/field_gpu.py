@@ -36,6 +36,8 @@ APRON = F.BRICK + 1  # corners per side with the +1 apron
 APRON3 = APRON * APRON * APRON
 ROOT_STEPS = 22  # bisection steps on [0, 1] of a cell crossing: 2^-22 of a cell
 TIE_SLACK = 1.000001
+COVER_PER_BRICK = 64  # surface cells a level-0 brick the shell upload checks (its relief room comes from them)
+SHELL_OVERLAP = 0.002  # mm: a shell tet's ray span reaches this far into its neighbours (no gaps on shared faces)
 SMOOTH_H = 0.5  # FR3: the smooth normal's stencil, cells each side (field.SMOOTH_H)
 SMOOTH_H_EDGE = 0.15  # ... where it touches a sharp-edge cell (field.SMOOTH_H_EDGE)
 EDGE_COS_LO = 0.9945  # cos 6 deg: below this angle between smooth and cell normal, the smooth one
@@ -106,6 +108,9 @@ class FieldTree:
     cr_a: wp.array(dtype=wp.vec3)
     cr_b: wp.array(dtype=wp.vec3)
     cr_dw: wp.array(dtype=wp.vec4)
+    # C3 dynamic wrinkles (recipe.gain_at): per level-0 brick row its 8 corners' gains (creases, relief), x fastest,
+    # read trilinearly; all 1 unless a shell's pose set them (FieldUpload.set_shell)
+    b_wg: wp.array(dtype=wp.vec2)
     sp_basis: wp.array(dtype=wp.vec3)  # spectral: uplift coefficients of the primaries (field_refl4's correction)
     sp_minv: wp.mat33  # ... and the inverse of their RGB matrix
     seam: float  # 1 = hard facing pick; below 1 the second facing blends in past q = seam (field_tiles)
@@ -1378,7 +1383,12 @@ def _shell(fh: FieldHit, fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, tmin: f
         for kk in range(cb.n):
             if kk < 8:
                 if cb.ta[kk] < fh.t:
-                    fh = _shell_tet(fh, fld, ib, fld.sh_tet0[s] + cb.k[kk], o, d, cb.ta[kk], wp.min(cb.tb[kk], fh.t))
+                    # neighbouring tets' float maps put their shared face a hair apart in rest space, and skin
+                    # often lies on one (C3: the sheet is a layer face): each span overlaps its neighbours by
+                    # SHELL_OVERLAP, so a root on a face can't fall in the gap
+                    e = SHELL_OVERLAP * fld.mm_unit
+                    fh = _shell_tet(fh, fld, ib, fld.sh_tet0[s] + cb.k[kk], o, d, wp.max(cb.ta[kk] - e, tmin),
+                                    wp.min(cb.tb[kk] + e, fh.t))
         if cb.n == 8 and cb.ta[7] < fh.t:
             more = 1
             t_done = cb.ta[7]
@@ -1812,9 +1822,10 @@ def relief_octave(pm: wp.vec3, cs: float, tv: wp.vec3, kk: float, dep: float) ->
 
 @wp.func
 def recipe_h(fld: FieldTree, inst: int, tb: int, t: int, f: int, uv: wp.vec2, pl: wp.vec3, n: wp.vec3,
-             fp: float) -> float:
+             fp: float, gr: float) -> float:
     """Relief height h (mm, <= 0) at store-local point ``pl`` with unit local normal ``n``, the recipe tiles read
-    from tile ``t`` (brick row ``tb``, facing ``f``) at in-tile ``uv``, faded under footprint ``fp`` mm (recipe.height)."""
+    from tile ``t`` (brick row ``tb``, facing ``f``) at in-tile ``uv``, faded under footprint ``fp`` mm (recipe.height);
+    the microrelief scaled by the C3 wrinkle gain ``gr``."""
     ph = _slot(fld, inst, 2, tb, t, f, uv)[0]
     rd = _slot(fld, inst, 3, tb, t, f, uv)[0]
     po = _slot(fld, inst, 4, tb, t, f, uv)
@@ -1898,7 +1909,7 @@ def recipe_h(fld: FieldTree, inst: int, tb: int, t: int, f: int, uv: wp.vec2, pl
         beta = oct_l - oct_k
         cb = RELIEF_BASE_MM * wp.pow(2.0, oct_k)
         hrl = (1.0 - beta) * relief_octave(pm, cb, tv, kk, rl[0]) + beta * relief_octave(pm, 2.0 * cb, tv, kk, rl[0])
-        h += hrl * frl
+        h += hrl * frl * gr
     return h
 
 
@@ -1957,12 +1968,33 @@ def crease_h(fld: FieldTree, b: int, pl: wp.vec3, fp: float) -> float:
 
 
 @wp.func
+def wrinkle_gain(fld: FieldTree, b: int, pc: wp.vec3) -> wp.vec2:
+    """C3 wrinkle gains (creases, relief) at in-brick cell coords ``pc`` of brick ``b``: trilinear in its corners'
+    (recipe.gain_at)."""
+    f = wp.vec3(wp.clamp(pc[0] * 0.125, 0.0, 1.0), wp.clamp(pc[1] * 0.125, 0.0, 1.0), wp.clamp(pc[2] * 0.125, 0.0, 1.0))
+    g = wp.vec2(0.0)
+    for i in range(8):
+        wx = 1.0 - f[0]
+        if i & 1:
+            wx = f[0]
+        wy = 1.0 - f[1]
+        if i & 2:
+            wy = f[1]
+        wz = 1.0 - f[2]
+        if i & 4:
+            wz = f[2]
+        g += fld.b_wg[b * 8 + i] * (wx * wy * wz)
+    return g
+
+
+@wp.func
 def recipe_h_at(fld: FieldTree, inst: int, b: int, ra: RecipeAt, pc: wp.vec3, fp: float) -> float:
     """h (mm) at in-brick cell coords ``pc`` of brick ``b`` with the cell's recipe context (tiles and creases)."""
     c = fld.inst_cell[inst]
     pl = fld.b_lo[b] + pc * c
-    return recipe_h(fld, inst, ra.tb, ra.t, ra.f, _uv(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp) + crease_h(
-        fld, b, pl, fp)
+    g = wrinkle_gain(fld, b, pc)
+    return recipe_h(fld, inst, ra.tb, ra.t, ra.f, _uv(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp,
+                    g[1]) + crease_h(fld, b, pl, fp) * g[0]
 
 
 @wp.func
@@ -2281,6 +2313,9 @@ class FieldUpload:
         self.tree.mm_unit = 1.0e-3 / float(unit_scale)
         self.tree.px_angle = 0.0  # set by the renderer from its camera (relief footprint fade)
         self._keep = []
+        self._relief: dict[int, tuple] = {}  # id(BrickSet) -> (first row, depth bound mm, slope bound) at rest
+        self._wcap: dict[int, np.ndarray] = {}  # id(BrickSet) -> (rows, 8) wrinkle gain caps (C3, the shell's room)
+        self._wg_ready = False
         stores: dict[int, tuple[int, object, int]] = {}  # id(BrickSet) -> (first row, bvh, store index)
         lo_all, apr_all, nb_all = [], [], []
         mask_all, tfirst_all, key_all, lk_all, lkr_all = [], [], [], [], []
@@ -2367,8 +2402,9 @@ class FieldUpload:
                 tex_n[atlas] += lv.ntiles * ch.r * ch.r
             rs += [0] * (4 + NF - len(rs))
             t0s += [0] * (4 + NF - len(t0s))
-            hb, lb = recipe_mod.bounds(bs, self.tree.mm_unit)
+            hb, lb, parts = recipe_mod.bounds(bs, self.tree.mm_unit, parts=True)
             dh_all.append(np.stack([hb * self.tree.mm_unit / c, lb], 1).astype(np.float32))
+            self._relief[id(bs)] = (stores[id(bs)][0], hb, lb, parts)  # C3: rest bounds the wrinkle gains scale
             cf, cc, ci, (ca, cb, cd, cw) = recipe_mod.crease_lists(bs, self.tree.mm_unit)
             cr_b_all.append(np.stack([cf + cr_n[1], cc], 1).astype(np.int32))
             cr_idx_all.append(ci + cr_n[0])
@@ -2468,6 +2504,10 @@ class FieldUpload:
         t.f_t0 = wp.array(it0[:, 4:].ravel(), dtype=int, device=dev)
         t.b_dh = wp.array(np.concatenate(dh_all), dtype=wp.vec2, device=dev)
         self.displaced = bool(np.concatenate(dh_all)[:, 0].max() > 0)
+        t.b_wg = wp.array(np.ones((len(t.b_dh) * 8, 2), np.float32), dtype=wp.vec2, device=dev)
+        self._wg_ready = True
+        for k in range(len(self.shells)):  # C3: the shells' poses set their stores' wrinkle gains
+            self._wrinkles(k)
         sg = np.array(sg_all, np.float64).reshape(-1, 7)
         t.inst_sg = wp.array(np.array([store_sg[id(i.bricks)] for i in instances], np.int32), dtype=wp.vec2i,
                              device=dev)
@@ -2563,18 +2603,31 @@ class FieldUpload:
                 groups[id(sh)] = []
                 self.shells.append(sh)
             groups[id(sh)].append(i)
+        self._sh_groups = [[instances[i] for i in groups[id(sh)]] for sh in self.shells]
         for sh in self.shells:  # the rest shell must hold every carried surface, with room for its relief
             for i in groups[id(sh)]:
                 inst = instances[i]
-                hb, _lb = recipe_mod.bounds(inst.bricks)
-                relief = float(np.max(hb, initial=0.0)) * self.tree.mm_unit
-                cov = sh.coverage(inst.bricks, inst.matrix, relief=relief, margin=0.05 * inst.bricks.cell_at(0),
-                                  samples=200000)
+                hb, _lb = recipe_mod.bounds(inst.bricks, self.tree.mm_unit)
+                others = [j for j, o in enumerate(instances) if j != i and o.bricks is inst.bricks]
+                if hb.max(initial=0.0) > 0 and others:
+                    raise ValueError(f"field {inst.name}: its store is also used by {instances[others[0]].name} and "
+                                     "has relief; a posed store's wrinkles (C3) are per store, so give a shell-carried "
+                                     "store to no other instance")
+                # the rest relief must fit under the surface; a pose (C3) deepens creases and furrows only as far
+                # as the room each brick has left (recipe.gain_cap), up to recipe.WRINKLE_MAX
+                relief = hb * self.tree.mm_unit
+                margin = 0.05 * inst.bricks.cell_at(0)
+                cov = sh.coverage(inst.bricks, inst.matrix, relief=relief, margin=margin, samples=None,
+                                  per_brick=COVER_PER_BRICK)
                 if not cov["ok"]:
                     raise ValueError(
                         f"shell {sh.name} doesn't hold field {inst.name}: of {cov['samples']} surface samples "
                         f"{cov['outside']} lie outside it, {cov['overlap']} where it overlaps itself; clearance "
-                        f"{cov['min_inner']:.3g} under / {cov['min_outer']:.3g} over the surface, relief {relief:.3g}")
+                        f"{cov['min_inner']:.3g} under / {cov['min_outer']:.3g} over the surface, relief up to "
+                        f"{np.max(relief, initial=0.0):.3g}")
+                if hb.max(initial=0.0) > 0:
+                    room = (cov["brick_inner"] - margin) / self.tree.mm_unit
+                    self._wcap[id(inst.bricks)] = recipe_mod.gain_cap(inst.bricks, room, self.tree.mm_unit)
         ish = np.full(max(len(instances), 1), -1, np.int32)
         ib, members, tv, t0 = [], [], [], []
         nv = nt = 0
@@ -2585,7 +2638,7 @@ class FieldUpload:
             members += g
             tv.append(sh.tets + nv)
             t0.append(nt)
-            nv += 2 * len(sh.rest)
+            nv += len(sh.rest_shell)
             nt += len(sh.tets)
         self._sh_nv = nv
         t.inst_shell = wp.array(ish, dtype=int, device=dev)
@@ -2632,7 +2685,7 @@ class FieldUpload:
         self.shell_bytes = int(nt * (16 + 36 + 12 + 4 + 24) + nv * (12 * 3 + 36))
 
     def set_shell(self, k: int, posed_shell=None, prev=None, next=None) -> None:
-        """FR9: shell ``k`` now (its ShellMap's posed sheet, or ``posed_shell`` (2 v, 3) shell vertices) and, for
+        """FR9: shell ``k`` now (its ShellMap's posed sheet, or ``posed_shell`` (3 v, 3) shell vertices) and, for
         motion vectors, its shell vertices at the previous / next frame (default: as now). Recomputes the tet and
         vertex maps and refits the shell's BVH; the bricks stay as they are."""
         t = self.tree
@@ -2647,7 +2700,7 @@ class FieldUpload:
             raise ValueError(f"shell {sh.name}: {int((det <= 0).sum())} posed tets are folded or flat; a thinner "
                              "shell (ShellMap.build inner/outer) or a smoother pose")
         VA = sh.vertex_maps(ps)
-        v0 = int(sum(2 * len(s.rest) for s in self.shells[:k]))
+        v0 = int(sum(len(s.rest_shell) for s in self.shells[:k]))
         t0 = int(t.sh_tet0.numpy()[k])
         nv = len(ps)
 
@@ -2673,10 +2726,42 @@ class FieldUpload:
                                 dtype=wp.uint64, device=self._sh_lo[k].device)
         else:
             self._sh_bvh[k].refit()
+        if self._wg_ready:
+            self._wrinkles(k, None if posed_shell is None else ps)
+
+    def _wrinkles(self, k: int, posed_shell=None) -> None:
+        """C3: shell ``k``'s pose sets the dynamic wrinkle gains at its stores' brick corners and scales their
+        relief bounds to match (``recipe.gained_bounds``). An explicit ``posed_shell`` (shell vertices, not a sheet)
+        carries no sheet stretch, so the gains stay at 1."""
+        sh = self.shells[k]
+        t = self.tree
+        g = None if posed_shell is None else np.ones((len(sh.rest), 2))
+        if g is None:
+            g = sh.wrinkle_gains()
+        wg = dh = None
+        for inst in self._sh_groups[k]:
+            rel = self._relief.get(id(inst.bricks))
+            if rel is None or not rel[1].any():
+                continue
+            if wg is None:
+                wg, dh = t.b_wg.numpy(), t.b_dh.numpy()
+            r0, hb, lb, parts = rel
+            bs = inst.bricks
+            cg = sh.corner_gains(bs, inst.matrix, g)
+            cap = self._wcap.get(id(bs))
+            if cap is not None:  # no deeper than the shell's room under the surface
+                cg = np.minimum(cg, cap[:, :, None])
+            H, L = recipe_mod.gained_bounds(bs, hb, lb, cg, t.mm_unit, parts)
+            n = len(hb)
+            wg[r0 * 8:(r0 + n) * 8] = cg.reshape(-1, 2)
+            dh[r0:r0 + n] = np.stack([H * t.mm_unit / bs.cell_at(0), L], 1)
+        if wg is not None:
+            t.b_wg.assign(wg.astype(np.float32))
+            t.b_dh.assign(dh.astype(np.float32))
 
     def set_shell_prev(self, k: int, prev) -> None:
-        """FR9: shell ``k``'s shell vertices (2 v, 3) at the previous frame only (the denoiser's motion)."""
-        v0 = int(sum(2 * len(s.rest) for s in self.shells[:k]))
+        """FR9: shell ``k``'s shell vertices (3 v, 3) at the previous frame only (the denoiser's motion)."""
+        v0 = int(sum(len(s.rest_shell) for s in self.shells[:k]))
         a = self.tree.sv_prev.numpy()
         p = np.asarray(prev, np.float32).reshape(-1, 3)
         a[v0:v0 + len(p)] = p
@@ -2733,6 +2818,7 @@ class FieldUpload:
         t.f_r = wp.zeros(NF * n, dtype=int, device=dev)
         t.f_t0 = wp.zeros(NF * n, dtype=int, device=dev)
         t.b_dh = wp.zeros(1, dtype=wp.vec2, device=dev)
+        t.b_wg = wp.array(np.ones((8, 2), np.float32), dtype=wp.vec2, device=dev)
         t.inst_sg = wp.zeros(n, dtype=wp.vec2i, device=dev)
         self.displaced = False
         self._singular(dev, np.zeros((0, 7)))
