@@ -285,8 +285,15 @@ def _human_traits() -> dict[str, TraitSpec]:
         "melanin", "scalar", 0.85, "Melanin", 0.2, mean=0.06, sigma=0.55, low=0.013, high=0.43, log=True
     )
     t["eumelanin"] = TraitSpec(
-        "eumelanin", "scalar", 0.70, "Eumelanin share (red-yellow 0 .. brown-black 1)", 0.3,
-        mean=0.7, sigma=0.12, low=0.0, high=1.0,
+        "eumelanin",
+        "scalar",
+        0.70,
+        "Eumelanin share (red-yellow 0 .. brown-black 1)",
+        0.3,
+        mean=0.7,
+        sigma=0.12,
+        low=0.0,
+        high=1.0,
     )
     # skin marks (C1 skin generator): freckling is largely MC1R-driven and highly heritable; naevus (mole)
     # count is about 60% heritable in twin studies
@@ -317,6 +324,19 @@ def _human_traits() -> dict[str, TraitSpec]:
         sigma=(14.0, 3.0, 8.0),
         low=(5.0, -5.0, -10.0),
         high=(90.0, 30.0, 45.0),
+    )
+    # friction ridges (C2 detail recipe). Last in the list, so founders drawn from a seed keep every older trait's
+    # draw. The fingertip pattern mix and ridge breadth run strongly in families (total ridge count heritability about
+    # 0.9, Holt; pattern type concordance well above chance in twins). Tendencies, not per-finger patterns: each
+    # member's own seed picks the patterns, as the dermal ridges form at random in detail (twins' prints differ).
+    t["whorls"] = TraitSpec(
+        "whorls", "scalar", 0.80, "Fingerprint whorls (tendency)", 0.4, mean=0.3, sigma=0.15, low=0.0, high=1.0
+    )
+    t["arches"] = TraitSpec(
+        "arches", "scalar", 0.80, "Fingerprint arches (tendency)", 0.4, mean=0.05, sigma=0.04, low=0.0, high=0.6
+    )
+    t["ridge_breadth"] = TraitSpec(
+        "ridge_breadth", "scalar", 0.90, "Friction ridge breadth (mm)", 0.3, mean=0.47, sigma=0.03, low=0.38, high=0.6
     )
     return t
 

@@ -57,7 +57,8 @@ from ..core.stream import FORMAT
 from . import blocks as BC
 
 KIND = "bricks"
-VERSION = 2  # 2: hero instances (priority, cover box, blend band) and the bc6h/f16 codecs. A store is written with
+VERSION = 2  # 2: hero instances (priority, cover box, blend band), the bc6h/f16/r32f codecs and the C2 detail recipe
+# (recipe tile channels with scale and offset, meta "recipe": singular points and crease curves). A store is written with
 # the oldest version that holds it, so stores without either stay version 1; version 1 files read as before.
 BRICK = 8
 BAND = 4.0  # cells of narrow band each side of the surface (the quantised range)
@@ -122,15 +123,36 @@ class TileChannel:
     r: int = 4
     encoding: str = "srgb"
     default: tuple = (128.0, 128.0, 128.0)
+    # "recipe" channels (C2 detail recipe, docs/UNIFIED_FIELD.md): physical = stored * scale + offset, per value
+    scale: tuple | None = None
+    offset: tuple | None = None
 
     @property
     def width(self) -> int:
         return 3 if self.encoding.startswith("normal") else BC.CODECS[self.codec][1]
 
+    def stored(self, physical: np.ndarray) -> np.ndarray:
+        """Physical values (m, width) -> the values the tiles hold (clamped to 0..255 for the 8-bit codecs)."""
+        v = np.asarray(physical, np.float64)
+        if self.scale is None:
+            return v
+        v = (v - np.asarray(self.offset or (0.0,) * len(self.scale))) / np.asarray(self.scale)
+        return v if self.codec in BC.FLOAT_CODECS else np.clip(v, 0.0, 255.0)
+
+    def physical(self, stored: np.ndarray) -> np.ndarray:
+        v = np.asarray(stored, np.float64)[..., :self.width]
+        if self.scale is None:
+            return v
+        return v * np.asarray(self.scale) + np.asarray(self.offset or (0.0,) * len(self.scale))
+
     def meta(self) -> dict:
-        return {"codec": self.codec, "r": self.r, "encoding": self.encoding, "width": self.width,
-                "default": [float(x) for x in self.default], "block_bytes": BC.CODECS[self.codec][0],
-                "blocks_per_tile": (self.r // 4) ** 2}
+        m = {"codec": self.codec, "r": self.r, "encoding": self.encoding, "width": self.width,
+             "default": [float(x) for x in self.default], "block_bytes": BC.CODECS[self.codec][0],
+             "blocks_per_tile": (self.r // 4) ** 2}
+        if self.scale is not None:
+            m["scale"] = [float(x) for x in self.scale]
+            m["offset"] = [float(x) for x in (self.offset or (0.0,) * len(self.scale))]
+        return m
 
 
 @dataclass
@@ -294,6 +316,10 @@ class BrickStore:
     inst_band: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))  # metres
     name: str = ""
     folder: Path | None = None
+    # C2 detail recipe extras (meta "recipe"): "singular" rows (x, y, z, nx, ny, nz, s) store-local, ridge phase
+    # spirals; "creases" {"points": (k, 3) store-local, "depth_mm": (k,), "width_mm": (k,), "start": (c,) first point
+    # of each curve} rest-space crease and nail-fold curves
+    recipe: dict = field(default_factory=dict)
     edge_angle: float | None = None  # the threshold the sharp-edge cells were found with (None: no edge data)
 
     # -- building ---------------------------------------------------------------------------------------------------
@@ -669,6 +695,52 @@ class BrickStore:
         for lv in range(1, len(self.levels)):
             self._tiles_from_finer(ch, lv)
         return {"samples": int(len(points)), "outside": int((~inside).sum()), "tiles": int(len(key))}
+
+    def tile_layout(self) -> tuple[np.ndarray, np.ndarray]:
+        """(brick index, facing) of every level-0 tile, in tile order (the layout all tile channels share)."""
+        L = self.levels[0]
+        if L.facing is None:
+            return np.zeros(0, np.int64), np.zeros(0, np.int64)
+        bits = (L.facing.astype(np.int64)[:, None] >> np.arange(DIRS)) & 1
+        return np.nonzero(bits)
+
+    def tile_texels(self, name: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(brick index, facing, texels (t, r*r, 3)) of every level-0 tile of channel ``name``, decoded (stored
+        values: ``TileChannel.physical`` turns them into physical ones)."""
+        return self._texels(0, self.tile_channels[name])
+
+    def put_texels(self, ch: TileChannel | str, bi: np.ndarray, f: np.ndarray, img: np.ndarray) -> None:
+        """Set level-0 texels (stored values, (t, r*r, c)) of a tile channel for bricks ``bi`` and facings ``f`` of
+        the store's existing tile layout, and rebuild its coarser levels: for texels computed directly instead of
+        fitted (``bake_tiles``). A channel new to the store starts at its default; the layout never grows here."""
+        if isinstance(ch, str):
+            ch = self.tile_channels[ch]
+        L0 = self.levels[0]
+        ti = L0.tile_index(np.asarray(bi, np.int64), np.asarray(f, np.int64)) if L0.facing is not None else \
+            np.full(len(bi), -1)
+        if (ti < 0).any():
+            raise ValueError(f"tile channel {ch.name}: put_texels names a brick facing with no tile")
+        blocks = None
+        if ch.name in L0.tiles:
+            have = self.tile_channels[ch.name]
+            if (have.codec, have.r) != (ch.codec, ch.r):
+                raise ValueError(f"tile channel {ch.name}: put_texels with {ch.codec} r={ch.r}, the store has "
+                                 f"{have.codec} r={have.r}")
+            abi, af, aimg = self._texels(0, ch)
+            aimg = aimg.copy()
+            k = ch.r // 4
+            blocks = np.asarray(L0.tiles[ch.name]).reshape(len(abi), k * k, -1).copy()
+            blocks[ti] = 0  # re-encoded from the new texels; every other tile keeps its blocks bit for bit
+        else:
+            abi, af = self.tile_layout()
+            aimg = np.empty((len(abi), ch.r * ch.r, 3), np.float32)
+            aimg[:] = np.asarray(ch.default, np.float32)[:3]
+        self.tile_channels[ch.name] = ch
+        v = np.asarray(img, np.float32).reshape(len(ti), ch.r * ch.r, -1)[..., :3]
+        aimg[ti, :, : v.shape[-1]] = v
+        self._set_tiles(0, ch, abi, af, aimg, blocks)
+        for lv in range(1, len(self.levels)):
+            self._tiles_from_finer(ch, lv)
 
     def _set_tiles(self, lv: int, ch: TileChannel, bi: np.ndarray, f: np.ndarray, img: np.ndarray,
                    blocks: np.ndarray | None = None) -> None:
@@ -1057,6 +1129,7 @@ class BrickStore:
             for name, vch in self.voxel_channels.items():
                 out.add_channel(vch, lambda q, nm=name, lv=0: self._voxel_read(self.voxel_channels[nm], q, lv))
         out.refs, out.inst_ref, out.inst_xf = list(self.refs), self.inst_ref.copy(), self.inst_xf.copy()
+        out.recipe = dict(self.recipe)
         self._pad_instances()
         out.inst_priority, out.inst_cover = self.inst_priority.copy(), self.inst_cover.copy()
         out.inst_band = self.inst_band.copy()
@@ -1076,7 +1149,7 @@ class BrickStore:
             lo, hi = np.asarray(cover, np.float64).reshape(2, 3)
             if not (lo < hi).all():
                 raise ValueError("a cover box needs lo < hi on every axis")
-            if not 0 <= band <= (hi - lo).min() / 2:
+            if not 0 <= band <= float(np.min(hi - lo)) / 2:
                 raise ValueError("the blend band must be 0 .. half the cover box's smallest side")
         xf = np.asarray(transforms, np.float64)
         xf = xf.reshape(-1, xf.shape[-2], 4)[:, :3, :]
@@ -1397,7 +1470,8 @@ def save(store: BrickStore, folder: str | Path) -> Path:
         _write(folder / "instances.band.f32", store.inst_band, "<f4")
     lo, hi = store.bounds()
     # the oldest version that reads it: 2 only for hero instances or the half-float skin codecs (bc6h, f16)
-    v2 = heroes or any(c.codec in ("bc6h", "f16") for c in store.tile_channels.values()) or \
+    v2 = heroes or bool(store.recipe) or any(c.codec in BC.FLOAT_CODECS or c.encoding == "recipe"
+                                             for c in store.tile_channels.values()) or \
         any(json.loads((folder / sub / "meta.json").read_text())["version"] >= 2
             for sub in refs + [ly["path"] for ly in layers])
     meta = {"format": FORMAT, "kind": KIND, "version": 2 if v2 else 1, "name": store.name, "brick": BRICK,
@@ -1414,6 +1488,8 @@ def save(store: BrickStore, folder: str | Path) -> Path:
             "facings": ["+x", "-x", "+y", "-y", "+z", "-z"], "tile_axes": [[1, 2], [0, 2], [0, 1]],
             "tile_channels": tiles_meta, "voxel_channels": {k: c.meta() for k, c in store.voxel_channels.items()},
             "layers": layers, "refs": refs, "instances": int(len(store.inst_ref)), "hero_instances": heroes}
+    if store.recipe:
+        meta["recipe"] = recipe_meta(store.recipe)
     tmp = folder / "meta.json.tmp"
     tmp.write_text(json.dumps(meta, indent=1))
     os.replace(tmp, folder / "meta.json")
@@ -1448,7 +1524,8 @@ def open_store(folder: str | Path) -> BrickStore:
         raise ValueError(f"{folder}: not an {FORMAT} brick store")
     if meta.get("version", 1) > VERSION:
         raise ValueError(f"{folder}: brick store version {meta['version']} is newer than this reader ({VERSION})")
-    tch = {k: TileChannel(k, v["codec"], v["r"], v["encoding"], tuple(v["default"]))
+    tch = {k: TileChannel(k, v["codec"], v["r"], v["encoding"], tuple(v["default"]),
+                          tuple(v["scale"]) if "scale" in v else None, tuple(v["offset"]) if "offset" in v else None)
            for k, v in meta["tile_channels"].items()}
     vch = {k: VoxelChannel(k, v["dtype"], v["width"], v["rate"], v["lo"], v["hi"], v["default"])
            for k, v in meta["voxel_channels"].items()}
@@ -1474,7 +1551,7 @@ def open_store(folder: str | Path) -> BrickStore:
     st = BrickStore(np.asarray(meta["origin"], np.float64), float(meta["cell"]), levels, band=float(meta["band"]),
                     lipschitz=float(meta["lipschitz"]), dense_top=bool(meta["dense_top"]), top=tuple(meta["top"]),
                     top0=tuple(meta.get("top0", (0, 0, 0))), tile_channels=tch, voxel_channels=vch,
-                    name=meta.get("name", ""), folder=folder,
+                    name=meta.get("name", ""), folder=folder, recipe=recipe_from_meta(meta.get("recipe")),
                     edge_angle=meta.get("edges", {}).get("angle_deg"))
     for m in meta["layers"]:
         if m["op"] not in OPS:
@@ -1491,6 +1568,35 @@ def open_store(folder: str | Path) -> BrickStore:
         st.inst_cover = np.fromfile(folder / "instances.cover.f32", "<f4").reshape(-1, 2, 3)
         st.inst_band = np.fromfile(folder / "instances.band.f32", "<f4")
     return st
+
+
+def recipe_meta(rec: dict) -> dict:
+    """The store's C2 recipe extras as JSON (docs/UNIFIED_FIELD.md, "Skin and detail-recipe tile channels")."""
+    out = {}
+    if rec.get("singular") is not None and len(rec["singular"]):
+        out["singular"] = np.asarray(rec["singular"], np.float64).reshape(-1, 7).tolist()
+    cr = rec.get("creases")
+    if cr is not None and len(cr["points"]):
+        out["creases"] = {"points": np.asarray(cr["points"], np.float64).reshape(-1, 3).tolist(),
+                          "depth_mm": np.asarray(cr["depth_mm"], np.float64).tolist(),
+                          "width_mm": np.asarray(cr["width_mm"], np.float64).tolist(),
+                          "start": np.asarray(cr["start"], np.int64).tolist()}
+    return out
+
+
+def recipe_from_meta(m: dict | None) -> dict:
+    if not m:
+        return {}
+    out = {}
+    if m.get("singular"):
+        out["singular"] = np.asarray(m["singular"], np.float64).reshape(-1, 7)
+    if m.get("creases"):
+        c = m["creases"]
+        out["creases"] = {"points": np.asarray(c["points"], np.float64).reshape(-1, 3),
+                          "depth_mm": np.asarray(c["depth_mm"], np.float64),
+                          "width_mm": np.asarray(c["width_mm"], np.float64),
+                          "start": np.asarray(c["start"], np.int64)}
+    return out
 
 
 def folder_bytes(folder: str | Path) -> int:
