@@ -6,6 +6,8 @@
 name: node-editor-scale
 
 on:
+  push:  # TEMP: measure before the PR opens (removed before the PR)
+    branches: [claude/project-thread-liit96]
   pull_request:
     paths:
       - src/orrunfx/app/node_editor.py
