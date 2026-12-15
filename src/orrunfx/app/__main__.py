@@ -211,8 +211,10 @@ def self_test(report_path: str) -> int:
         from ..audio.voice import fx
 
         x = np.sin(np.arange(12000) / 24000 * 2 * np.pi * 140).astype(np.float32)
+        # only what this run loads counts: a test process may hold them already from the audio tests
+        before = {m for m in ("pedalboard", "parselmouth") if m in sys.modules}
         y = fx.apply(x, 24000, "large_creature")
-        loaded = [m for m in ("pedalboard", "parselmouth") if m in sys.modules]
+        loaded = [m for m in ("pedalboard", "parselmouth") if m in sys.modules and m not in before]
         if loaded or not np.isfinite(y).all():
             raise RuntimeError(f"voice FX ran beside Warp ({loaded}) or gave NaN")
         return {"engine": fx.engine(), "isolated": fx.shares_process_with_warp(), "samples": int(y.shape[1])}
