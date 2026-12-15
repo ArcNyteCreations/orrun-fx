@@ -1,7 +1,7 @@
 """Warp + OptiX (NVIDIA warp-optix, alpha): the SAME Warp brick code (orrunrender.field_gpu.walk_brick and the
 normal functions) as an OptiX intersection program on hardware-traversed AABBs, so the RT cores do the BVH and
-instance work. Hair runs two ways: capsule_hit as a custom intersection, and OptiX's built-in ROUND_LINEAR
-curves (linear swept spheres, i.e. capsule chains). Triangles use the built-in triangle intersector.
+instance work. Hair (FR8 round cones) runs two ways: PR 406's round_cone_hit as a custom intersection, and
+OptiX's built-in ROUND_LINEAR curves with per-vertex radius (linear swept spheres = the same round cones). Triangles use the built-in triangle intersector.
 
 Rays are traversed with ``optix_traverse`` (hit objects, no closest-hit program): the raygen reads the hit's
 attributes and computes the normal, like the Warp tracer does after its loop."""
@@ -13,7 +13,8 @@ import warp as wp
 import warp_optix as wo
 
 from orrunrender import field_gpu as G
-from orrunrender.hair import capsule_hit, capsule_normal
+from scenes import cone_bounds
+from strand_fr8 import round_cone_hit
 
 RG = wo.ProgramKind.RAYGEN
 IS = wo.ProgramKind.INTERSECTION
@@ -109,8 +110,9 @@ def rg_hair(tlas: wp.uint64, org: wp.array(dtype=wp.vec4), dirs: wp.array(dtype=
         k = int(wp.optix_hit_object_get_primitive_index())
         c0 = cap0[k]
         c1 = cap1[k]
-        n = capsule_normal(o + t * d, wp.vec3(c0[0], c0[1], c0[2]), wp.vec3(c1[0], c1[1], c1[2]), c0[3])
-        out[i] = wp.vec4(t, n[0], n[1], n[2])
+        # the normal from the piece itself (built-in curves report no normal)
+        r = round_cone_hit(o, d, wp.vec3(c0[0], c0[1], c0[2]), wp.vec3(c1[0], c1[1], c1[2]), c0[3], c1[3])
+        out[i] = wp.vec4(t, r[1], r[2], r[3])
         hit[i] = k
     else:
         out[i] = wp.vec4(-1.0, 0.0, 0.0, 0.0)
@@ -122,10 +124,10 @@ def is_capsule(cap0: wp.array(dtype=wp.vec4), cap1: wp.array(dtype=wp.vec4)):
     k = int(wp.optix_get_primitive_index())
     c0 = cap0[k]
     c1 = cap1[k]
-    t = capsule_hit(wp.optix_get_object_ray_origin(), wp.optix_get_object_ray_direction(),
-                    wp.vec3(c0[0], c0[1], c0[2]), wp.vec3(c1[0], c1[1], c1[2]), c0[3], c1[3])
-    if t > wp.optix_get_ray_tmin() and t < wp.optix_get_ray_tmax():
-        wp.optix_report_intersection(t, 0)
+    r = round_cone_hit(wp.optix_get_object_ray_origin(), wp.optix_get_object_ray_direction(),
+                       wp.vec3(c0[0], c0[1], c0[2]), wp.vec3(c1[0], c1[1], c1[2]), c0[3], c1[3])
+    if r[0] > wp.optix_get_ray_tmin() and r[0] < wp.optix_get_ray_tmax():
+        wp.optix_report_intersection(r[0], 0)
 
 
 # -- triangles -------------------------------------------------------------------------------------------------
@@ -204,9 +206,9 @@ class OptixTracer:
             c0, c1 = scene.cap0, scene.cap1
             self.args = [wp.array(c0, dtype=wp.vec4, device=dev), wp.array(c1, dtype=wp.vec4, device=dev)]
             if hair_mode == "custom":
-                ext = np.abs(c1[:, :3]) * c0[:, 3:4] + c1[:, 3:4]
-                lw = wp.array(c0[:, :3] - ext, dtype=wp.vec3, device=dev)
-                hw = wp.array(c0[:, :3] + ext, dtype=wp.vec3, device=dev)
+                blo, bhi = cone_bounds(c0, c1)
+                lw = wp.array(blo, dtype=wp.vec3, device=dev)
+                hw = wp.array(bhi, dtype=wp.vec3, device=dev)
                 self.gas = wo.Accel([wo.aabbs(lw, hw)])
                 self.keep += [lw, hw]
                 self.build_s = time.perf_counter() - t0
@@ -214,11 +216,9 @@ class OptixTracer:
                 layout = wo.SbtLayout(hit_groups={"default": wo.HitGroup(intersection=is_capsule)})
                 self.pipe = wo.Pipeline(rg_hair, sbt=layout, attribute_words=2, max_traversable_depth=1, device=dev)
             else:
-                a = c0[:, :3] - c1[:, :3] * c0[:, 3:4]
-                b = c0[:, :3] + c1[:, :3] * c0[:, 3:4]
-                pts = np.stack([a, b], 1).reshape(-1, 3)
+                pts = np.stack([c0[:, :3], c1[:, :3]], 1).reshape(-1, 3)
                 pw = wp.array(pts, dtype=wp.vec3, device=dev)
-                ww = wp.array(np.repeat(c1[:, 3], 2).astype(np.float32), dtype=float, device=dev)
+                ww = wp.array(np.stack([c0[:, 3], c1[:, 3]], 1).ravel().astype(np.float32), dtype=float, device=dev)
                 iw = wp.array((np.arange(len(c0)) * 2).astype(np.uint32), dtype=wp.uint32, device=dev)
                 rl = wo.PrimitiveType.ROUND_LINEAR
                 self.gas = wo.Accel([wo.curves(pw, ww, iw, curve_type=rl)])

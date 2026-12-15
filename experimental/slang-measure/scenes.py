@@ -34,8 +34,8 @@ class Scene:
     kind: str  # "field", "hair" or "tri"
     rays: Rays
     fields: list = field(default_factory=list)  # FieldInstance list (kind field)
-    cap0: np.ndarray | None = None  # (m, 4) pos, half_len (kind hair)
-    cap1: np.ndarray | None = None  # (m, 4) axis, radius
+    cap0: np.ndarray | None = None  # (m, 4) pa, ra  (kind hair: FR8 round-cone pieces)
+    cap1: np.ndarray | None = None  # (m, 4) pb, rb
     vtx: np.ndarray | None = None  # (v, 3) (kind tri)
     idx: np.ndarray | None = None  # (t, 3) uint32
     note: str = ""
@@ -135,8 +135,9 @@ def instanced(n_side: int, width: int, height: int, seed: int = 1) -> Scene:
 
 
 def hair(n_strands: int, segs: int, width: int, height: int, radius: float = 35e-6, seed: int = 2) -> Scene:
-    """Hair as capsule segments (the Warp renderer's hair primitive): strands rooted on the upper half of a
-    10 cm head sphere, 20 cm long, falling under a little gravity with per-strand wiggle. Fibre radius 35 um."""
+    """Hair as FR8 round-cone pieces (PR 406's strand primitive): strands rooted on the upper half of a 10 cm
+    head sphere, 20 cm long, falling under a little gravity with per-strand wiggle. Fibre radius 35 um at the
+    root tapering to 60% at the tip."""
     rng = np.random.default_rng(seed)
     R = 0.1
     z = rng.uniform(-0.2, 1.0, n_strands)
@@ -160,15 +161,14 @@ def hair(n_strands: int, segs: int, width: int, height: int, radius: float = 35e
         pts[:, k + 1] = p_next
     a = pts[:, :-1].reshape(-1, 3)
     b = pts[:, 1:].reshape(-1, 3)
-    mid = 0.5 * (a + b)
-    ax = b - a
-    hl = 0.5 * np.linalg.norm(ax, axis=1)
-    ax = ax / (2 * hl[:, None])
-    cap0 = np.concatenate([mid, hl[:, None]], 1).astype(np.float32)
-    cap1 = np.concatenate([ax, np.full((len(ax), 1), radius)], 1).astype(np.float32)
+    taper = radius * (1.0 - 0.4 * np.arange(segs + 1) / segs)
+    ra = np.tile(taper[:-1], n_strands)
+    rb = np.tile(taper[1:], n_strands)
+    cap0 = np.concatenate([a, ra[:, None]], 1).astype(np.float32)
+    cap1 = np.concatenate([b, rb[:, None]], 1).astype(np.float32)
     rays = camera_rays((0.32, -0.34, 0.06), (0.0, 0.0, -0.02), 40.0, width, height)
     return Scene(f"hair_{len(cap0) // 1000}k", "hair", rays, cap0=cap0, cap1=cap1,
-                 note=f"{n_strands} strands x {segs} capsule segments = {len(cap0)} segments, radius {radius * 1e6:.0f} um")
+                 note=f"{n_strands} strands x {segs} round-cone pieces (FR8) = {len(cap0)} pieces, radius {radius * 1e6:.0f}-{radius * 0.6e6:.0f} um")
 
 
 def triangles(n_u: int, width: int, height: int) -> Scene:
@@ -187,6 +187,13 @@ def triangles(n_u: int, width: int, height: int) -> Scene:
 
 
 # -- field arrays (the same layout as orrunrender.field_gpu.FieldUpload) --------------------------------------
+def cone_bounds(cap0: np.ndarray, cap1: np.ndarray):
+    """AABB of each round cone: the boxes of its two end spheres."""
+    lo = np.minimum(cap0[:, :3] - cap0[:, 3:4], cap1[:, :3] - cap1[:, 3:4])
+    hi = np.maximum(cap0[:, :3] + cap0[:, 3:4], cap1[:, :3] + cap1[:, 3:4])
+    return lo.astype(np.float32), hi.astype(np.float32)
+
+
 def field_arrays(instances):
     """Per-store brick arrays (apron f16 x fastest in cells, lower corners, face neighbours) and per-instance
     store index + 3x4 local-to-world, exactly as FieldUpload builds them."""

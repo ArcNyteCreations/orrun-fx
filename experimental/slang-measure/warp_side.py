@@ -1,6 +1,6 @@
-"""The Warp reference tracers: the FR1 field traversal as the renderer runs it (orrunrender.field_gpu), capsule
-hair through a wp.Bvh (the renderer's hair primitive, capsule_hit), and triangles through wp.Mesh. All software
-traversal on CUDA cores."""
+"""The Warp reference tracers: the FR1 field traversal as the renderer runs it (orrunrender.field_gpu), hair as
+FR8 round-cone pieces through a wp.Bvh (round_cone_hit from PR 406, as strand_trace runs it), and triangles
+through wp.Mesh. All software traversal on CUDA cores."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ import numpy as np
 import warp as wp
 
 from orrunrender import field_gpu as G
-from orrunrender.hair import capsule_hit, capsule_normal
+from scenes import cone_bounds
+from strand_fr8 import round_cone_hit
 
 
 @wp.kernel
@@ -36,20 +37,19 @@ def _cap_k(bvh: wp.uint64, cap0: wp.array(dtype=wp.vec4), cap1: wp.array(dtype=w
     d = wp.vec3(d4[0], d4[1], d4[2])
     best = d4[3]
     bk = int(-1)
+    bn = wp.vec3(0.0)
     q = wp.bvh_query_ray(bvh, o, d)
     k = int(0)
     while wp.bvh_query_next(q, k, best):
         c0 = cap0[k]
         c1 = cap1[k]
-        t = capsule_hit(o, d, wp.vec3(c0[0], c0[1], c0[2]), wp.vec3(c1[0], c1[1], c1[2]), c0[3], c1[3])
-        if t > o4[3] and t < best:
-            best = t
+        r = round_cone_hit(o, d, wp.vec3(c0[0], c0[1], c0[2]), wp.vec3(c1[0], c1[1], c1[2]), c0[3], c1[3])
+        if r[0] > o4[3] and r[0] < best:
+            best = r[0]
             bk = k
+            bn = wp.vec3(r[1], r[2], r[3])
     if bk >= 0:
-        c0 = cap0[bk]
-        c1 = cap1[bk]
-        n = capsule_normal(o + best * d, wp.vec3(c0[0], c0[1], c0[2]), wp.vec3(c1[0], c1[1], c1[2]), c0[3])
-        out[i] = wp.vec4(best, n[0], n[1], n[2])
+        out[i] = wp.vec4(best, bn[0], bn[1], bn[2])
     else:
         out[i] = wp.vec4(-1.0, 0.0, 0.0, 0.0)
     hit[i] = bk
@@ -82,9 +82,9 @@ class WarpTracer:
             self.up = G.FieldUpload(scene.fields, self.dev)
         elif scene.kind == "hair":
             c0, c1 = scene.cap0, scene.cap1
-            ext = np.abs(c1[:, :3]) * c0[:, 3:4] + c1[:, 3:4]
-            lo = wp.array(c0[:, :3] - ext, dtype=wp.vec3, device=self.dev)
-            hi = wp.array(c0[:, :3] + ext, dtype=wp.vec3, device=self.dev)
+            blo, bhi = cone_bounds(c0, c1)
+            lo = wp.array(blo, dtype=wp.vec3, device=self.dev)
+            hi = wp.array(bhi, dtype=wp.vec3, device=self.dev)
             self.bvh = wp.Bvh(lo, hi)
             self.c0 = wp.array(c0, dtype=wp.vec4, device=self.dev)
             self.c1 = wp.array(c1, dtype=wp.vec4, device=self.dev)

@@ -87,7 +87,7 @@ class SlangTracer:
     """``mode``: "pipeline" (RT pipeline) or "query" (inline ray queries in compute)."""
 
     def __init__(self, scene, backend: str = "vulkan", mode: str = "pipeline", device=None, smooth: bool = True):
-        from scenes import field_arrays
+        from scenes import cone_bounds, field_arrays
 
         self.name = f"slang-{backend}-{'rtp' if mode == 'pipeline' else 'rq'}"
         self.scene = scene
@@ -120,8 +120,7 @@ class SlangTracer:
             entry = ("is_field", "ch_field", "rq_field")
         elif scene.kind == "hair":
             c0, c1 = scene.cap0, scene.cap1
-            ext = np.abs(c1[:, :3]) * c0[:, 3:4] + c1[:, 3:4]
-            blas, buf = _aabb_blas(dev, c0[:, :3] - ext, c0[:, :3] + ext)
+            blas, buf = _aabb_blas(dev, *cone_bounds(c0, c1))
             self.keep += [blas, buf]
             self.binds.update(g_cap0=dev.create_buffer(usage=BUF, data=c0), g_cap1=dev.create_buffer(usage=BUF, data=c1))
             self.tlas, il = _tlas(dev, [blas], [np.eye(3, 4)], [0])

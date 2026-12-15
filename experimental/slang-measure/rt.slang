@@ -1,7 +1,7 @@
 // Slang + Vulkan RT measurement (stack round 2026-12-15): the FR1 brick traversal of
 // experimental/orrun-render/src/orrunrender/field_gpu.py ported line for line, as an intersection shader on
-// hardware-traversed brick AABBs (one BLAS per store, a TLAS over instances), plus capsule hair (the Warp
-// renderer's capsule_hit) and triangles for reference. Rays come from a buffer so Warp and Slang trace the very
+// hardware-traversed brick AABBs (one BLAS per store, a TLAS over instances), plus hair as FR8 round cones
+// (PR 406's ray-relative round_cone_hit) and triangles for reference. Rays come from a buffer so Warp and Slang trace the very
 // same rays; each ray writes (t, normal) and the instance or primitive it hit.
 
 static const int APRON = 9;
@@ -25,7 +25,7 @@ uniform StructuredBuffer<int> g_nb;       // per brick 6 face neighbours (+x,-x,
 uniform StructuredBuffer<float4> g_store; // per store: cell, asfloat(first row)
 uniform int g_smooth;
 
-// hair: per capsule (pos, half_len), (axis, radius)
+// hair: per FR8 round-cone piece (pa, ra), (pb, rb)
 uniform StructuredBuffer<float4> g_cap0;
 uniform StructuredBuffer<float4> g_cap1;
 
@@ -48,7 +48,7 @@ struct BrickAttr
 
 struct CapAttr
 {
-    float pad;
+    float3 n;
 };
 
 float corner(int base, int x, int y, int z)
@@ -328,46 +328,86 @@ float3 field_normal(int b, float3 p, int cell, float3x4 w2o, float3 dworld)
     return ln > 0.0 ? gw / ln : -normalize(dworld);
 }
 
-// --- capsules: orrunrender.hair.capsule_hit -------------------------------------------------------------------
-float capsule_hit(float3 o, float3 d, float3 pos, float3 axis, float half_len, float radius)
+// --- hair: FR8 round cones (strands.round_cone_hit / round_cone_sdf, PR 406), ray-relative ---------------
+float round_cone_sdf(float3 x, float3 pa, float3 pb, float ra, float rb)
 {
-    float3 pa = pos - half_len * axis;
-    float3 ba = (2.0 * half_len) * axis;
-    float3 oa = o - pa;
-    float baba = dot(ba, ba);
-    float bard = dot(ba, d);
-    float baoa = dot(ba, oa);
-    float rdoa = dot(d, oa);
-    float oaoa = dot(oa, oa);
-    float a = baba - bard * bard;
-    float b = baba * rdoa - baoa * bard;
-    float c = baba * oaoa - baoa * baoa - radius * radius * baba;
-    float y = 0.0;
-    if (a > 1.0e-12 * baba)
-    {
-        float hh = b * b - a * c;
-        if (hh < 0.0) return -1.0;
-        float t = (-b - sqrt(hh)) / a;
-        y = baoa + t * bard;
-        if (y > 0.0 && y < baba) return t;
-    }
-    else
-        y = baoa;
-    float3 oc = oa;
-    if (y > 0.0) oc = o - (pos + half_len * axis);
-    float b2 = dot(d, oc);
-    float c2 = dot(oc, oc) - radius * radius;
-    float h2 = b2 * b2 - c2;
-    if (h2 > 0.0 && c2 > 0.0) return -b2 - sqrt(h2);
-    return -1.0;
+    float3 ba = pb - pa;
+    float l2 = dot(ba, ba);
+    float rr = ra - rb;
+    float a2 = l2 - rr * rr;
+    if (l2 <= 0.0 || a2 <= 0.0) return min(length(x - pa) - ra, length(x - pb) - rb);
+    float il2 = 1.0 / l2;
+    float3 pa_ = x - pa;
+    float y = dot(pa_, ba);
+    float z = y - l2;
+    float3 xv = pa_ * l2 - ba * y;
+    float x2 = dot(xv, xv);
+    float y2 = y * y * l2;
+    float z2 = z * z * l2;
+    float k = sign(rr) * rr * rr * x2;
+    if (sign(z) * a2 * z2 > k) return sqrt(x2 + z2) * il2 - rb;
+    if (sign(y) * a2 * y2 < k) return sqrt(x2 + y2) * il2 - ra;
+    return (sqrt(x2 * a2 * il2) + y * rr) * il2 - ra;
 }
 
-float3 capsule_normal(float3 x, float3 pos, float3 axis, float half_len)
+float4 round_cone_hit(float3 o, float3 d, float3 pa, float3 pb, float ra, float rb)
 {
-    float s = clamp(dot(x - pos, axis), -half_len, half_len);
-    float3 v = x - (pos + s * axis);
-    if (dot(v, v) < 1.0e-30) return normalize(cross(axis, float3(0.0, 0.0, 1.0)));
-    return normalize(v);
+    float3 mid = 0.5 * (pa + pb);
+    float reach = 0.5 * length(pb - pa) + max(ra, rb);
+    float3 om = o - mid;
+    if (dot(om, om) <= reach * reach)
+        if (round_cone_sdf(o, pa, pb, ra, rb) <= 0.0) return float4(-1.0, 0.0, 0.0, 0.0);
+    float t0 = dot(mid - o, d);
+    float3 oo = o + t0 * d;
+    float3 ba = pb - pa;
+    float3 oa = oo - pa;
+    float3 ob = oo - pb;
+    float rr = ra - rb;
+    float m0 = dot(ba, ba);
+    float m1 = dot(ba, oa);
+    float m2 = dot(ba, d);
+    float m3 = dot(d, oa);
+    float m5 = dot(oa, oa);
+    float m6 = dot(ob, d);
+    float m7 = dot(ob, ob);
+    float d2 = m0 - rr * rr;
+    float3 nrm = float3(0.0);
+    if (d2 > 1.0e-12 * m0 && m0 > 0.0)
+    {
+        float k2 = d2 - m2 * m2;
+        float k1 = d2 * m3 - m1 * m2 + m2 * rr * ra;
+        float k0 = d2 * m5 - m1 * m1 + m1 * rr * ra * 2.0 - m0 * ra * ra;
+        if (abs(k2) > 1.0e-12 * d2)
+        {
+            float h = k1 * k1 - k0 * k2;
+            if (h < 0.0) return float4(-1.0, 0.0, 0.0, 0.0);
+            float t = (-sqrt(h) - k1) / k2;
+            float y = m1 - ra * rr + t * m2;
+            if (y > 0.0 && y < d2)
+            {
+                float3 n = d2 * (oa + t * d) - ba * y;
+                float ln = length(n);
+                nrm = ln > 0.0 ? n / ln : -d;
+                if (t + t0 > 0.0) return float4(t + t0, nrm);
+                return float4(-1.0, 0.0, 0.0, 0.0);
+            }
+        }
+    }
+    float h1 = m3 * m3 - m5 + ra * ra;
+    float h2 = m6 * m6 - m7 + rb * rb;
+    float tb = 1.0e30;
+    if (h1 > 0.0)
+    {
+        float t = -m3 - sqrt(h1);
+        if (t + t0 > 0.0) { tb = t; nrm = (oa + t * d) / ra; }
+    }
+    if (h2 > 0.0)
+    {
+        float t = -m6 - sqrt(h2);
+        if (t + t0 > 0.0 && t < tb) { tb = t; nrm = (ob + t * d) / rb; }
+    }
+    if (tb < 1.0e29) return float4(tb + t0, nrm);
+    return float4(-1.0, 0.0, 0.0, 0.0);
 }
 
 // --- RT pipeline entry points ------------------------------------------------------------------------------
@@ -434,25 +474,20 @@ void is_capsule()
     uint k = PrimitiveIndex();
     float4 c0 = g_cap0[k];
     float4 c1 = g_cap1[k];
-    float t = capsule_hit(ObjectRayOrigin(), ObjectRayDirection(), c0.xyz, c1.xyz, c0.w, c1.w);
-    if (t > RayTMin() && t < RayTCurrent())
+    float4 r = round_cone_hit(ObjectRayOrigin(), ObjectRayDirection(), c0.xyz, c1.xyz, c0.w, c1.w);
+    if (r.x > RayTMin() && r.x < RayTCurrent())
     {
         CapAttr a;
-        a.pad = 0.0;
-        ReportHit(t, 0, a);
+        a.n = r.yzw;
+        ReportHit(r.x, 0, a);
     }
 }
 
 [shader("closesthit")]
 void ch_capsule(inout Payload pl, CapAttr a)
 {
-    uint k = PrimitiveIndex();
-    float4 c0 = g_cap0[k];
-    float4 c1 = g_cap1[k];
-    float t = RayTCurrent();
-    float3 x = WorldRayOrigin() + t * WorldRayDirection();
-    pl.tn = float4(t, capsule_normal(x, c0.xyz, c1.xyz, c0.w));
-    pl.id = int(k);
+    pl.tn = float4(RayTCurrent(), a.n);
+    pl.id = int(PrimitiveIndex());
 }
 
 [shader("closesthit")]
@@ -536,6 +571,7 @@ void rq_capsule(uint3 tid: SV_DispatchThreadID)
     q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xff, ray);
     float best_t = d.w;
     int best_k = -1;
+    float3 best_n = float3(0.0);
     while (q.Proceed())
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
@@ -543,20 +579,19 @@ void rq_capsule(uint3 tid: SV_DispatchThreadID)
             uint k = q.CandidatePrimitiveIndex();
             float4 c0 = g_cap0[k];
             float4 c1 = g_cap1[k];
-            float t = capsule_hit(o.xyz, d.xyz, c0.xyz, c1.xyz, c0.w, c1.w);
-            if (t > o.w && t < best_t)
+            float4 r = round_cone_hit(o.xyz, d.xyz, c0.xyz, c1.xyz, c0.w, c1.w);
+            if (r.x > o.w && r.x < best_t)
             {
-                best_t = t;
+                best_t = r.x;
                 best_k = int(k);
-                q.CommitProceduralPrimitiveHit(t);
+                best_n = r.yzw;
+                q.CommitProceduralPrimitiveHit(r.x);
             }
         }
     }
     if (best_k >= 0)
     {
-        float4 c0 = g_cap0[best_k];
-        float4 c1 = g_cap1[best_k];
-        g_out[i] = float4(best_t, capsule_normal(o.xyz + best_t * d.xyz, c0.xyz, c1.xyz, c0.w));
+        g_out[i] = float4(best_t, best_n);
         g_hit[i] = best_k;
     }
     else

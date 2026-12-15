@@ -100,37 +100,42 @@ def expand(backends: list[str], kind: str) -> list[str]:
 
 
 def brute_hair(scene, rays, idx) -> np.ndarray:
-    """float64 brute-force first capsule hit distance along each ray in ``idx`` (-1 = miss): the true answer."""
+    """float64 brute force: first hit distance of each ray in ``idx`` on any FR8 round cone (-1 = miss), by the
+    same exact formula as round_cone_hit evaluated in float64 from the ray's own origin."""
     c0 = scene.cap0.astype(np.float64)
     c1 = scene.cap1.astype(np.float64)
-    pos, hl, ax, r = c0[:, :3], c0[:, 3], c1[:, :3], c1[:, 3]
-    pa = pos - hl[:, None] * ax
-    ba = 2 * hl[:, None] * ax
-    baba = (ba * ba).sum(1)
+    pa, ra, pb, rb = c0[:, :3], c0[:, 3], c1[:, :3], c1[:, 3]
+    ba = pb - pa
+    rr = ra - rb
+    m0 = (ba * ba).sum(1)
+    d2 = m0 - rr * rr
     res = np.full(len(idx), -1.0)
     for j, i in enumerate(idx):
         o = rays.org[i, :3].astype(np.float64)
         d = rays.dir[i, :3].astype(np.float64)
+        d = d / np.linalg.norm(d)
         oa = o - pa
-        bard = ba @ d
-        baoa = (ba * oa).sum(1)
-        rdoa = oa @ d
-        oaoa = (oa * oa).sum(1)
-        a = baba - bard ** 2
-        b = baba * rdoa - baoa * bard
-        c = baba * oaoa - baoa ** 2 - r * r * baba
-        hh = b * b - a * c
+        ob = o - pb
+        m1 = (ba * oa).sum(1)
+        m2 = ba @ d
+        m3 = oa @ d
+        m5 = (oa * oa).sum(1)
+        m6 = ob @ d
+        m7 = (ob * ob).sum(1)
+        k2 = d2 - m2 * m2
+        k1 = d2 * m3 - m1 * m2 + m2 * rr * ra
+        k0 = d2 * m5 - m1 * m1 + m1 * rr * ra * 2.0 - m0 * ra * ra
+        h = k1 * k1 - k0 * k2
         with np.errstate(invalid="ignore", divide="ignore"):
-            t = (-b - np.sqrt(np.maximum(hh, 0))) / a
-        y = baoa + t * bard
-        tb = np.where((hh >= 0) & (y > 0) & (y < baba), t, np.inf)
-        for e in (-1, 1):
-            oc = o - (pos + e * hl[:, None] * ax)
-            b2 = oc @ d
-            c2 = (oc * oc).sum(1) - r * r
-            h2 = b2 * b2 - c2
-            tb = np.minimum(tb, np.where((h2 > 0) & (c2 > 0), -b2 - np.sqrt(np.maximum(h2, 0)), np.inf))
-        tb[tb <= 0] = np.inf
+            t = (-np.sqrt(np.maximum(h, 0)) - k1) / k2
+        y = m1 - ra * rr + t * m2
+        side = (h >= 0) & (y > 0) & (y < d2) & (t > 0)
+        tb = np.where(side, t, np.inf)
+        rest = ~((h >= 0) & (y > 0) & (y < d2))  # no side root inside the cone's span: try the end spheres
+        for mx, mm, r_ in ((m3, m5, ra), (m6, m7, rb)):
+            hs = mx * mx - mm + r_ * r_
+            ts = -mx - np.sqrt(np.maximum(hs, 0))
+            tb = np.where(rest & (hs > 0) & (ts > 0), np.minimum(tb, ts), tb)
         if np.isfinite(tb.min()):
             res[j] = float(tb.min())
     return res
