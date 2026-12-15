@@ -29,6 +29,7 @@ last), so a fix made at 120 degrees fades in without a pop.
 from __future__ import annotations
 
 import copy
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -135,6 +136,7 @@ class BodyState:
         """{muscle: (knots (T, 3), radii (T,))} at the pose (or at rest)."""
         pf = self.posed.inner if posed else self.rest.inner
         v = self.body.field._m_valid
+        assert pf.knots is not None and pf.knot_radii is not None, "a body with muscles"
         out = {}
         for i, name in enumerate(self.muscle_names):
             n = int(v[i].sum()) + 1
@@ -428,7 +430,7 @@ class BodyLayer:
 class SculptedBody:
     """A posed body with sculpt layers: the distance to its skin and to its inner tissues."""
 
-    def __init__(self, state: BodyState, layers: list[BodyLayer] = ()):
+    def __init__(self, state: BodyState, layers: Sequence[BodyLayer] = ()):
         self.state = state
         self.layers = list(layers)
 

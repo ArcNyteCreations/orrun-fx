@@ -724,7 +724,7 @@ class SculptMode(QObject):
             return True
         if not self._hover_queued:  # one trace at a time: moves that come while it waits share it
             self._hover_queued = True
-            QTimer.singleShot(30, self._hover_world)
+            QTimer.singleShot(30, self, self._hover_world)
         if self.overlay is not None:
             self.overlay.update()
         return False
