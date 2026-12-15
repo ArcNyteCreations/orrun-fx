@@ -259,7 +259,9 @@ class NodeItem(QGraphicsItem):
                 continue
             for n, c in socks.items():
                 label = self.node.get("socket_labels", {}).get(n, n)
-                words = fm.horizontalAdvance(label) + L.PAD + 6  # the words, from the dot side
+                # the words, from the dot side; never past 40% of the card, so its middle always grabs the node
+                # (a mid card has no story line, and its middle is an io row; wide fonts reached it on Windows)
+                words = min(fm.horizontalAdvance(label) + L.PAD + 6, w * 0.4)
                 on_words = local.x() <= words if is_input else local.x() >= w - words
                 if abs(local.y() - c.y()) < row / 2 and on_words and -SOCKET_R * 2 <= local.x() <= w + SOCKET_R * 2:
                     return n, is_input
