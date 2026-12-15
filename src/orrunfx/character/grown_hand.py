@@ -30,7 +30,8 @@ TEMPLATE_VOXEL = 0.0015
 CUT = -0.045  # the grown skin's mesh ends 4.5 cm up the forearm (past the hero store's 3 cm reach)
 SHEET_LEVELS = 1  # the posing sheet: ~0.65 mm triangles (C3's hand sheet was ~1.1 mm)
 SHELL_REACH = -0.034  # the shell covers the skin from this far up the forearm (the hero store reaches 3 cm)
-CONTACT_REACH = 0.015  # the anatomy step leaves skin up to ~1 cm inside other skin in a fist (C3: 0.02 m)
+CONTACT_REACH = 0.003  # skin contact is the anatomy's (``envelope``'s owner field): the mesh passes are local
+CREASE_REACH = 0.003  # skin folding into itself in a flexion crease (the control mesh's contact pass)
 SEAM = (-0.005, -0.030)  # from the wrist to 3 cm up the forearm the grown skin eases onto the member's skin
 JOINT_OF = {"pp": "1", "mp": "2", "dp": "3"}
 
@@ -190,6 +191,12 @@ class HandSkeleton:
         return self.joints.index(name)
 
 
+def _owner(m: GrownHandModel) -> np.ndarray:
+    from splatchar.grown.hand import skin_owner
+
+    return skin_owner(m.hand, m.bind[0])
+
+
 @dataclass
 class GrownHandPose(P.CharacterPose):
     """C3's posing sheet for a grown hand: the anatomy moves the skin (bones -> carried skin -> posed envelope ->
@@ -197,6 +204,8 @@ class GrownHandPose(P.CharacterPose):
 
     model: GrownHandModel | None = None
     iters: int = 8
+    ctrl_inside: np.ndarray | None = None  # control-mesh vertices inside other skin at rest (and the seam band)
+    last_ctrl: np.ndarray | None = None  # the last pose's control mesh (hand frame)
 
     @classmethod
     def for_model(cls, src: CharacterSource, model: GrownHandModel, levels: int = SHEET_LEVELS,
@@ -214,7 +223,7 @@ class GrownHandPose(P.CharacterPose):
         sh = ShellMap.build(surf.points[keep], tris, inner=inner, outer=outer, subdivide=P.SHELL_SUBDIVIDE,
                             name="skin")
         return cls(src, HandSkeleton(src), surf, keep, tris, sh, contact_reach=CONTACT_REACH,
-                   contact_method="ray", model=model)
+                   contact_method="nearest", model=model)
 
     def hand_world(self, world: np.ndarray) -> np.ndarray:
         """Grown-hand joint matrices (hand frame, its own joint order) from source-skeleton world matrices."""
@@ -237,10 +246,18 @@ class GrownHandPose(P.CharacterPose):
         X = m.hand.bone_transforms(hw)
         x = m.hand.carry(m.skin, m.bind, X)
         fixed = m.seam > 0.999
-        x = m.hand.fit_skin(x, m.faces, m.rest_len, world=hw, iters=self.iters, fixed=fixed)
+        x = m.hand.fit_skin(x, m.faces, m.rest_len, world=hw, iters=self.iters, fixed=fixed,
+                            owner=_owner(m))
         # the seam band follows its own (unposed) forearm skin
         x = np.where(m.seam[:, None] > 0, m.skin + (x - m.skin) * (1 - m.seam[:, None]), x)
-        return m.to_world(x), {"solver": "anatomy", "iterations": self.iters}
+        # parts pressing on each other meet on the envelope already; what is left is skin folding into itself in
+        # the flexion creases (the mesh, not the tissue): a short local contact pass flattens it
+        if self.ctrl_inside is None:
+            self.ctrl_inside = (m.seam > 0) | P.inside_other_skin(m.skin, m.faces)
+        x, _push, res, it = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH)
+        self.last_ctrl = x
+        return m.to_world(x), {"solver": "anatomy", "iterations": self.iters, "crease_left_mm": res * 1e3,
+                               "crease_iterations": it}
 
     def pose(self, world: np.ndarray, solver: str = "anatomy", contact: bool = True, device: str | None = None):
         if self.rest_inside is None:  # the forearm past the shell (cap and seam) takes no part in contact
@@ -358,11 +375,14 @@ def _unit_rows(v):
     return v / max(np.linalg.norm(v), 1e-20)
 
 
-def hand_maps(model: GrownHandModel, angles: dict[str, float], thumb_goal: np.ndarray | None = None) -> np.ndarray:
+def hand_maps(model: GrownHandModel, angles: dict[str, float], thumb_goal: np.ndarray | None = None,
+              thumb_lift: float = 0.0) -> np.ndarray:
     """Each grown-hand joint's rest -> posed map (J, 4, 4; hand frame) for flexion ``angles`` (degrees, by joint
     name: ``index1`` the MCP, ``index2`` the PIP...), each about its anatomical hinge axis carried by its parent.
     ``thumb_goal``: a hand-frame point the thumb tip reaches for (cyclic coordinate descent over its three joints,
-    at most 60 degrees a turn), after its own angles."""
+    at most 60 degrees a turn), after its own angles. ``thumb_lift``: the thumb's knuckle (MCP) is then raised
+    this far off the palm (by its base joint) and the tip reaches again with the two outer joints, so the
+    thumb arches over the fingers instead of lying through them."""
     h = model.hand
     J = len(h.joints)
     M = np.tile(np.eye(4), (J, 1, 1))
@@ -378,17 +398,27 @@ def hand_maps(model: GrownHandModel, angles: dict[str, float], thumb_goal: np.nd
         def pos(k):
             return M[k][:3, :3] @ h.joint_pos[k] + M[k][:3, 3]
 
+        def reach(j, src, dst, cap=60.0):
+            p = pos(j)
+            a, b = src - p, dst - p
+            ax = np.cross(a, b)
+            sn = np.linalg.norm(ax)
+            if sn < 1e-12:
+                return
+            R = _turn(ax, min(np.degrees(np.arctan2(sn, a @ b)), cap), p)
+            for c in [j] + kids[j]:
+                M[c] = R @ M[c]
+
         for _ in range(12):
             for j in reversed(chain):
-                p = pos(j)
-                a, b = pos(tip) - p, thumb_goal - p
-                ax = np.cross(a, b)
-                sn = np.linalg.norm(ax)
-                if sn < 1e-12:
-                    continue
-                R = _turn(ax, min(np.degrees(np.arctan2(sn, a @ b)), 60.0), p)
-                for c in [j] + kids[j]:
-                    M[c] = R @ M[c]
+                reach(j, pos(tip), thumb_goal)
+        if thumb_lift:
+            for _ in range(6):
+                k = chain[1]
+                reach(chain[0], pos(k), pos(k) + h.palm * (0.5 * thumb_lift))
+                for _i in range(12):
+                    for j in (chain[2], chain[1]):
+                        reach(j, pos(tip), thumb_goal)
     return M
 
 
@@ -413,30 +443,73 @@ def source_world(src: CharacterSource, model: GrownHandModel, maps: np.ndarray) 
     return W
 
 
-FIST_THUMB = 0.018  # thumb tip bone to the curled middle segments' axes: the two fingers' flesh radii (C3: 12 mm
-# from the member mesh's joints)
+FIST_PRESS = 0.002  # in a fist the other part's tissue stops this far off a finger's bones (soft tissue gives, bone stops)
+FIST_OVERCURL = 1.25  # a finger may close past C3's fist angles (times this) until its tissue meets the palm
+THUMB_LIFT = 0.005  # the thumb's knuckle raised off the fingers in a fist (it arches over them)
 
 
 def fist(src: CharacterSource, model: GrownHandModel, curl: float = 1.0, fingers=None,
-         thumb: float | None = FIST_THUMB) -> np.ndarray:
-    """Source-skeleton world matrices for a clenched fist (C3's angles: MCP, PIP, DIP per finger, ``curl`` 0..1)
-    with the thumb tip over the curled index and middle fingers' middle segments, ``thumb`` m out from them on the
-    palm side."""
+         thumb: bool = True) -> np.ndarray:
+    """Source-skeleton world matrices for a clenched fist: C3's angles (MCP, PIP, DIP per finger) times ``curl``,
+    each finger closing only until its tissue presses on the palm's (``fist_maps``), and the thumb's pad laid on
+    the curled index and middle fingers' middle segments until it presses on their tissue."""
+    return source_world(src, model, fist_maps(model, curl, fingers, thumb))
+
+
+def _posed_bone_points(h, world, bones, every: int = 3) -> np.ndarray:
+    X = h.bone_transforms(world)
+    return np.concatenate([h.bones[b][::every] @ X[b][:3, :3].T + X[b][:3, 3] for b in bones])
+
+
+def _clearance(h, maps, bones, against) -> float:
+    """How far ``against``'s tissue stays from ``bones`` (the least of their fields at the posed bone points; m,
+    negative where that tissue reaches into the bones)."""
+    world = maps @ h.rest_world()  # rest -> posed maps to posed joint frames
+    g, _t = h.group_fields(_posed_bone_points(h, world, bones), world)
+    return float(min(g[a].min() for a in against))
+
+
+def fist_maps(model: GrownHandModel, curl: float = 1.0, fingers=None, thumb: bool = True) -> np.ndarray:
+    """``fist``'s grown-hand joint maps (hand frame). A finger stops closing where the palm's tissue would come
+    nearer than ``FIST_PRESS`` to its middle and tip bones (soft tissue presses, bone stops); the thumb tip is
+    then moved out from the fingers' middle segments along the palm normal until the fingers' tissue stays
+    ``FIST_PRESS`` off its bones."""
+    h = model.hand
     fingers = P.FIST if fingers is None else fingers
-    ang = {f"{f}{k + 1}": a * curl for f, aa in fingers.items() for k, a in enumerate(aa)}
+    ang = {}
+    for f, aa in fingers.items():
+        lo, hi = 0.0, float(curl) * FIST_OVERCURL
+
+        def maps_at(c, f=f, aa=aa):
+            return hand_maps(model, {f"{f}{k + 1}": a * c for k, a in enumerate(aa)})
+
+        bones = (f"mp_{f}", f"dp_{f}")
+        if _clearance(h, maps_at(hi), bones, ("palm",)) < FIST_PRESS:  # closes until its tissue presses
+            for _ in range(10):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if _clearance(h, maps_at(mid), bones, ("palm",)) >= FIST_PRESS else (lo, mid)
+            hi = lo
+        ang.update({f"{f}{k + 1}": a * hi for k, a in enumerate(aa)})
     maps = hand_maps(model, ang)
-    goal = None
-    if thumb is not None and curl > 0:
-        h = model.hand
-        mids = []
-        for f in ("index", "middle"):
-            a, b = h.joints.index(f"{f}2"), h.joints.index(f"{f}3")
-            pa = maps[a][:3, :3] @ h.joint_pos[a] + maps[a][:3, 3]
-            pb = maps[b][:3, :3] @ h.joint_pos[b] + maps[b][:3, 3]
-            mids.append(0.5 * (pa + pb))
-        out = h.palm * thumb
-        tip = h.joints.index("thumb_null")
-        rest_tip = h.joint_pos[tip]
-        goal = rest_tip + (0.5 * (mids[0] + mids[1]) + out - rest_tip) * min(curl, 1.0)
-        maps = hand_maps(model, ang, goal)
-    return source_world(src, model, maps)
+    if not thumb or curl <= 0:
+        return maps
+    mids = []
+    for f in ("index", "middle"):
+        a, b = h.joints.index(f"{f}2"), h.joints.index(f"{f}3")
+        pa = maps[a][:3, :3] @ h.joint_pos[a] + maps[a][:3, 3]
+        pb = maps[b][:3, :3] @ h.joint_pos[b] + maps[b][:3, 3]
+        mids.append(0.5 * (pa + pb))
+    tip = h.joints.index("thumb_null")
+    rest_tip = h.joint_pos[tip]
+    centre = 0.5 * (mids[0] + mids[1])
+
+    def thumb_at(out):
+        goal = rest_tip + (centre + h.palm * out - rest_tip) * min(curl, 1.0)
+        return hand_maps(model, ang, goal, THUMB_LIFT)
+
+    bones, against = ("pp_thumb", "dp_thumb"), ("index", "middle")
+    lo, hi = 0.0, 0.04
+    for _ in range(10):  # the nearest the thumb comes with the fingers' tissue still off its bones
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if _clearance(h, thumb_at(mid), bones, against) >= FIST_PRESS else (mid, hi)
+    return thumb_at(hi)

@@ -280,7 +280,8 @@ class CharacterPose:
                 moved = np.linalg.norm(fine - before, axis=1) > 1e-9
                 if not moved.any():
                     break
-                fine, _p, res2, it2 = resolve_contact(fine, tris, skip=self.sheet_inside, only=moved)
+                fine, _p, res2, it2 = resolve_contact(fine, tris, skip=self.sheet_inside, only=moved,
+                                                      reach=self.contact_reach, method=self.contact_method)
                 res, it = max(res, res2), it + it2
                 if not crumpled(fine, tris).any():
                     break
@@ -335,9 +336,17 @@ def _inside_kernel():
 _KERNEL = None
 
 
-def inside_other_skin(verts, tris, at=None, normals=None, eps: float = CONTACT_EPS, reach: float = 1.0):
+def _warp_mesh(v, tris):
+    import warp as wp
+
+    return wp.Mesh(points=wp.array(np.asarray(v, np.float32), dtype=wp.vec3, device="cpu"),
+                   indices=wp.array(np.asarray(tris, np.int32).ravel(), dtype=int, device="cpu"))
+
+
+def inside_other_skin(verts, tris, at=None, normals=None, eps: float = CONTACT_EPS, reach: float = 1.0, mesh=None):
     """Per point (``at``, default the sheet's vertices; ``normals`` theirs) whether it lies inside another part of
-    the closed sheet (``verts``, ``tris``): tested ``eps`` out along its normal."""
+    the closed sheet (``verts``, ``tris``): tested ``eps`` out along its normal. ``mesh``: the sheet's Warp mesh,
+    when the caller already built it."""
     import warp as wp
 
     global _KERNEL
@@ -348,8 +357,8 @@ def inside_other_skin(verts, tris, at=None, normals=None, eps: float = CONTACT_E
     p = v if at is None else np.asarray(at, np.float64).reshape(-1, 3)
     n = vertex_normals(v, tris) if normals is None else np.asarray(normals, np.float64).reshape(-1, 3)
     dev = "cpu"
-    pts = wp.array(v.astype(np.float32), dtype=wp.vec3, device=dev)
-    mesh = wp.Mesh(points=pts, indices=wp.array(np.asarray(tris, np.int32).ravel(), dtype=int, device=dev))
+    if mesh is None:
+        mesh = _warp_mesh(v, tris)
 
     def run(sl):
         out = wp.zeros(sl.stop - sl.start, dtype=int, device=dev)
@@ -459,16 +468,14 @@ def penetration_ray(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: 
     v = np.asarray(verts, np.float64)
     tris = np.asarray(tris, np.int64)
     n = vertex_normals(v, tris) if normals is None else normals
-    ins = np.nonzero(inside_other_skin(v, tris, normals=n, eps=eps))[0]
-    if only is not None:
-        ins = ins[only[ins]]
+    mesh = _warp_mesh(v, tris)
+    ins = np.arange(len(v)) if only is None else np.nonzero(only)[0]
+    ins = ins[inside_other_skin(v, tris, at=v[ins], normals=n[ins], eps=eps, mesh=mesh)]
     depth = np.zeros(len(v))
     target = np.full((len(v), 3), np.nan)
     if not len(ins):
         return depth, target
     dev = "cpu"
-    mesh = wp.Mesh(points=wp.array(v.astype(np.float32), dtype=wp.vec3, device=dev),
-                   indices=wp.array(tris.astype(np.int32).ravel(), dtype=int, device=dev))
     dd = wp.zeros(len(ins), dtype=float, device=dev)
     tt = wp.zeros(len(ins), dtype=wp.vec3, device=dev)
     wp.launch(_RAY, dim=len(ins), device=dev,
@@ -490,9 +497,8 @@ def penetration(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: floa
     v = np.asarray(verts, np.float64)
     tris = np.asarray(tris, np.int64)
     n = vertex_normals(v, tris) if normals is None else normals
-    ins = np.nonzero(inside_other_skin(v, tris, normals=n, eps=eps))[0]
-    if only is not None:
-        ins = ins[only[ins]]
+    ins = np.arange(len(v)) if only is None else np.nonzero(only)[0]
+    ins = ins[inside_other_skin(v, tris, at=v[ins], normals=n[ins], eps=eps)]
     depth = np.zeros(len(v))
     target = np.full((len(v), 3), np.nan)
     if not len(ins):

@@ -34,6 +34,7 @@ import numpy as np
 DATA = Path(__file__).resolve().parent.parent / "data" / "grown_hand_bones.npz"
 FINGERS = ("index", "middle", "ring", "pinky")
 DIGITS = ("thumb",) + FINGERS
+GROUPS = ("palm",) + DIGITS  # the parts whose skins can press on each other
 
 # ANSUR II (2012 US Army anthropometric survey, public domain): 5th and 95th percentiles in cm as published in the
 # survey's summary tables (Gordon et al. 2014), read from the ANSUR II data explorer. Means are the mid-points and
@@ -54,6 +55,9 @@ DIGIT_RATIO = {"female": (0.965, 0.03), "male": (0.947, 0.03)}  # 2D:4D, Manning
 # tissue thickness (m) over each bone: back, palm, radial side, ulnar side, beyond the distal end (finger tips)
 # Adult means; the fat share of each scales with the member's soft-tissue trait (``HandParams.tissue``).
 SKIN = 0.0012  # skin (epidermis and dermis): never thinner than this over bone
+KNUCKLE_R = 0.014  # round a metacarpal head the palm's blend narrows (the knuckle's own shape) ...
+KNUCKLE_SHARP = 0.7  # ... by this share at the head
+KNUCKLE = 0.0028  # over a metacarpal head along its axis (skin and the extensor hood: the knuckle in a fist)
 TISSUE = {
     "pp": (0.0026, 0.0060, 0.0038, 0.0038, 0.0),
     "mp": (0.0023, 0.0050, 0.0034, 0.0034, 0.0),
@@ -85,8 +89,8 @@ CAPSULES = {
 }
 for _a, _b in (("index", "middle"), ("middle", "ring"), ("ring", "pinky")):
     CAPSULES[f"interosseous_{_a}_{_b}"] = ([(f"mc_{_a}", 0.15, (0.0, 0.0, 0.0)), (f"mc_{_b}", 0.15, (0.0, 0.0, 0.0))],
-                                           [(f"mc_{_a}", 0.80, (0.0, 0.0, 0.0)), (f"mc_{_b}", 0.80, (0.0, 0.0, 0.0))],
-                                           0.0065)
+                                           [(f"mc_{_a}", 0.62, (0.0, 0.0, 0.0)), (f"mc_{_b}", 0.62, (0.0, 0.0, 0.0))],
+                                           0.0060)  # stops short of the heads: the valleys between knuckles
 # a phalanx's shaft is narrower than its heads; flesh fills the waist (m added mid-shaft: back, palm, sides)
 SHAFT_FILL = (0.0008, 0.0020, 0.0018)
 K_FINGER = 0.005  # smooth-minimum width within a finger
@@ -98,6 +102,7 @@ THUMB_NEAR, THUMB_FAR = 0.022, 0.040  # the thumb round its MCP joint (its metac
 TEMPLATE_VOXEL = 0.0008  # template skin lattice (vertex spacing about this)
 FAR = 0.04  # a bone more than this from a point does not shape it
 MAX_STEP = 0.002  # longest projection step
+CONTACT_BASE = 0.05  # round a digit's own base its palm is not "other" tissue (added to the palm's field there)
 
 
 def _unit(v):
@@ -467,6 +472,10 @@ class GrownHand:
             fb, fp, fs = SHAFT_FILL
             fill = fb * np.maximum(cb, 0) ** 2 + fp * np.maximum(-cb, 0) ** 2 + fs * cr**2
             t = t + fill * (1 - u * u) * (0.5 if b.startswith("dp_") else 1.0)
+        if b.startswith("mc_") and b != "mc_thumb":  # over the head, along the axis: the knuckle
+            ca = s / np.maximum(np.linalg.norm(r, axis=1), 1e-9)
+            w = np.clip((ca - 0.55) / 0.35, 0, 1) * np.clip((s - 0.4 * fr.length) / (0.1 * fr.length + 1e-6), 0, 1)
+            t = t + (KNUCKLE - t) * w * w * (3 - 2 * w)
         if tip > 0:  # past the distal end (finger tips): towards the tip thickness
             w = np.clip((s - fr.length * 0.6) / (0.4 * fr.length + 0.004), 0, 1) ** 2
             t = t + (tip - t) * w * np.clip(1 - np.linalg.norm(perp, axis=1) / 0.012, 0, 1)
@@ -492,9 +501,39 @@ class GrownHand:
     def size_scale(self) -> float:
         return self.params.hand_length / ANSUR["male"]["hand_length"][0]
 
-    def envelope(self, p: np.ndarray, world: np.ndarray | None = None, parts: bool = False):
+    def envelope(self, p: np.ndarray, world: np.ndarray | None = None, parts: bool = False, owner=None):
         """The skin envelope's value at (posed) points ``p`` (negative inside), for joint world matrices ``world``.
-        ``parts``: also return each bone's ``distance - thickness`` (dict)."""
+        ``parts``: also return each bone's ``distance - thickness`` (dict).
+
+        ``owner``: per point the part (index into ``GROUPS``; -1 none) whose skin it is. A part's skin then sees
+        the other parts pressed against it as soft tissue does: where two parts' tissue overlaps (a fingertip on
+        the palm), the contact surface is where their fields are equal, ``max(union, (own - other) / 2)``. Both
+        skins meet there, flattened and never through each other: contact by construction. A digit never presses
+        on the palm round its own base, where the two blend (the base weight)."""
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        groups, terms = self.group_fields(p, world)
+        out = np.full(len(p), FAR)
+        J = self.joint_world(world)
+        base = {}
+        for f in DIGITS:
+            # a digit blends into the palm only round its base: a fingertip pressed on the palm stays two skins
+            j = self.joints.index("thumb2" if f == "thumb" else f"{f}1")
+            r0, r1 = (JOIN_NEAR, JOIN_FAR) if f != "thumb" else (THUMB_NEAR, THUMB_FAR)
+            s = self.size_scale()
+            w = np.clip((r1 * s - np.linalg.norm(p - J[j], axis=1)) / ((r1 - r0) * s), 0.0, 1.0)
+            k = (K_THUMB if f == "thumb" else K_JOIN) * w * w * (3 - 2 * w)
+            out = np.minimum(out, _smin_var(groups[f], groups["palm"], k))
+            if f == "thumb":  # for contact the whole first metacarpal is the thumb's base (the thenar wraps it)
+                j1 = self.joints.index("thumb1")
+                w = np.maximum(w, np.clip((r1 * s - np.linalg.norm(p - J[j1], axis=1)) / ((r1 - r0) * s), 0.0, 1.0))
+            base[f] = w
+        if owner is not None:
+            out = self._contact(out, groups, base, np.asarray(owner))
+        return (out, terms) if parts else out
+
+    def group_fields(self, p: np.ndarray, world: np.ndarray | None = None) -> tuple[dict, dict]:
+        """Each part's own tissue field (``GROUPS``: the palm with its capsules, each digit) at points ``p``, and
+        each bone's ``distance - thickness``."""
         p = np.asarray(p, np.float64).reshape(-1, 3)
         X = self.bone_transforms(world)
         terms = {}
@@ -511,46 +550,75 @@ class GrownHand:
             if near.any():
                 t[near] = self.thickness(b, q[near])
             terms[b] = np.where(near, d - t, FAR)
+        # the palm blends its bones broadly, but not round the metacarpal heads: knuckles stand out of the back
+        heads = np.array([X[b][:3, :3] @ (self.frames[b].centre + self.frames[b].axes[0] * self.frames[b].length)
+                          + X[b][:3, 3] for b in (f"mc_{f}" for f in FINGERS)])
+        near = np.linalg.norm(p[:, None, :] - heads[None], axis=2).min(1)
+        kp = K_PALM * (1.0 - KNUCKLE_SHARP * np.clip(1.0 - near / (KNUCKLE_R * self.size_scale()), 0.0, 1.0))
         groups = {g: np.full(len(p), FAR) for g in ("palm",) + DIGITS}
         for b, v in terms.items():
             g = bone_group(b)
             g = "palm" if g == "forearm" else g
-            groups[g] = smin(groups[g], v, K_PALM if g == "palm" else K_FINGER)
+            groups[g] = _smin_var(groups[g], v, kp) if g == "palm" else smin(groups[g], v, K_FINGER)
         for c in CAPSULES:
-            groups["palm"] = smin(groups["palm"], self._capsule(c, p, X), K_PALM * 0.6)
-        out = np.full(len(p), FAR)
-        J = self.joint_world(world)
-        for f in DIGITS:
-            # a digit blends into the palm only round its base: a fingertip pressed on the palm stays two skins
-            j = self.joints.index("thumb2" if f == "thumb" else f"{f}1")
-            r0, r1 = (JOIN_NEAR, JOIN_FAR) if f != "thumb" else (THUMB_NEAR, THUMB_FAR)
-            s = self.size_scale()
-            w = np.clip((r1 * s - np.linalg.norm(p - J[j], axis=1)) / ((r1 - r0) * s), 0.0, 1.0)
-            k = (K_THUMB if f == "thumb" else K_JOIN) * w * w * (3 - 2 * w)
-            out = np.minimum(out, _smin_var(groups[f], groups["palm"], k))
-        return (out, terms) if parts else out
+            groups["palm"] = _smin_var(groups["palm"], self._capsule(c, p, X), kp * 0.6)
+        return groups, terms
+
+    @staticmethod
+    def _contact(union, groups, base, owner):
+        """``envelope``'s contact surface for each point's own part (see there)."""
+        out = union.copy()
+        for gi, g in enumerate(GROUPS):
+            sel = owner == gi
+            if not sel.any():
+                continue
+            if g == "palm":
+                other = np.min([groups[f][sel] + CONTACT_BASE * base[f][sel] for f in DIGITS], axis=0)
+            else:
+                other = np.min([groups["palm"][sel] + CONTACT_BASE * base[g][sel]]
+                               + [groups[f][sel] for f in DIGITS if f != g], axis=0)
+            out[sel] = np.maximum(union[sel], 0.5 * (groups[g][sel] - other))
+        return out
 
     def joint_world(self, world: np.ndarray | None) -> np.ndarray:
         """Joint centres in the pose (rest when None)."""
         return self.joint_pos if world is None else np.asarray(world)[:, :3, 3]
 
-    def gradient(self, p: np.ndarray, world=None, h: float = 0.0001) -> tuple[np.ndarray, np.ndarray]:
+    def gradient(self, p: np.ndarray, world=None, h: float = 0.0001, owner=None) -> tuple[np.ndarray, np.ndarray]:
         """Envelope value and gradient (central differences) at points ``p``."""
         p = np.asarray(p, np.float64)
         off = np.concatenate([np.zeros((1, 3)), np.eye(3) * h, -np.eye(3) * h])
-        v = self.envelope((p[:, None, :] + off[None]).reshape(-1, 3), world).reshape(len(p), 7)
+        own = None if owner is None else np.repeat(np.asarray(owner), 7)
+        v = self.envelope((p[:, None, :] + off[None]).reshape(-1, 3), world, owner=own).reshape(len(p), 7)
         g = (v[:, 1:4] - v[:, 4:7]) / (2 * h)
         return v[:, 0], g
 
-    def project(self, p: np.ndarray, world=None, steps: int = 3) -> np.ndarray:
-        """Points moved onto the envelope (Newton steps along its gradient)."""
+    def project(self, p: np.ndarray, world=None, steps: int = 3, owner=None) -> np.ndarray:
+        """Points moved onto the envelope (Newton steps along its gradient); ``owner`` as in ``envelope``."""
         x = np.asarray(p, np.float64).copy()
+        own = None if owner is None else np.asarray(owner)
         for _ in range(steps):
-            e, g = self.gradient(x, world)
+            e, g = self.gradient(x, world, owner=own)
             gn = np.linalg.norm(g, axis=1)
-            ok = gn > 0.2  # off the plateau far from every bone the field says nothing: stay
+            # off the plateau far from every bone the field says nothing: stay. Where two parts press (owner)
+            # the field is a crease of two and its slope can be shallow: those steps are checked
+            ok = gn > (0.2 if own is None else 0.02)
             step = np.clip(e / np.maximum(gn, 1e-6), -MAX_STEP, MAX_STEP)
-            x[ok] -= (step[ok] / gn[ok])[:, None] * g[ok]
+            dx = np.zeros_like(x)
+            dx[ok] = -(step[ok] / gn[ok])[:, None] * g[ok]
+            if own is None:
+                x += dx
+                continue
+            # a step must bring the point nearer the surface, else half of it (up to three times)
+            todo = np.nonzero(ok)[0]
+            for _h in range(4):
+                if not len(todo):
+                    break
+                en = self.envelope(x[todo] + dx[todo], world, owner=own[todo])
+                good = np.abs(en) < np.abs(e[todo])
+                x[todo[good]] += dx[todo[good]]
+                todo = todo[~good]
+                dx[todo] *= 0.5
         return x
 
     # -- the skin -----------------------------------------------------------------------------------------------
@@ -602,18 +670,60 @@ class GrownHand:
         return out
 
     def fit_skin(self, v0: np.ndarray, tris: np.ndarray, rest_len: np.ndarray, world=None, iters: int = 12,
-                 cut: float | None = None, fixed: np.ndarray | None = None) -> np.ndarray:
+                 cut: float | None = None, fixed: np.ndarray | None = None, owner=None) -> np.ndarray:
         """Settle skin vertices on the (posed) envelope: project onto it, then slide along it as a membrane
-        (edge springs at ``rest_len``, tangential moves only), ``iters`` times. ``fixed``: vertices that stay."""
-        x = self.project(v0, world)
+        (edge springs at ``rest_len``, tangential moves only), ``iters`` times. ``fixed``: vertices that stay.
+        ``owner``: each vertex's part (``skin_owner``), for skin pressed on skin (``envelope``)."""
+        x = self.project(v0, world, owner=owner)
         e = _edges(tris)
         for _ in range(iters):
-            x = _membrane_step(x, e, rest_len, self.gradient(x, world)[1], fixed)
-            x2 = self.project(x, world, steps=2)
+            x = _membrane_step(x, e, rest_len, self.gradient(x, world, owner=owner)[1], fixed)
+            x2 = self.project(x, world, steps=2, owner=owner)
             if fixed is not None:
                 x2[fixed] = x[fixed]
             x = x2
+        return self.unfold(x, tris, world, fixed, owner)
+
+    def unfold(self, x: np.ndarray, tris: np.ndarray, world=None, fixed=None, owner=None, rounds: int = 8):
+        """Smooth out folds the fit left (a triangle turned back against its corners' normals, where the membrane
+        bunched skin into a tight spot): tangential Laplacian over the fold and two rings round it, back onto the
+        envelope, until none is left."""
+        x = np.asarray(x, np.float64).copy()
+        tris = np.asarray(tris, np.int64)
+        e = _edges(tris)
+        last = None
+        for _ in range(rounds):
+            bad = _folded(x, tris)
+            if not bad.any() or (last is not None and bad.sum() >= last):
+                break  # none left, or what is left is no fold this can open
+            last = int(bad.sum())
+            on = np.zeros(len(x), bool)
+            on[tris[bad].ravel()] = True
+            for _r in range(2):
+                on[e[on[e[:, 0]], 1]] = True
+                on[e[on[e[:, 1]], 0]] = True
+            if fixed is not None:
+                on &= ~fixed
+            for _k in range(3):
+                acc = np.zeros_like(x)
+                cnt = np.zeros(len(x))
+                np.add.at(acc, e[:, 0], x[e[:, 1]])
+                np.add.at(acc, e[:, 1], x[e[:, 0]])
+                np.add.at(cnt, e[:, 0], 1)
+                np.add.at(cnt, e[:, 1], 1)
+                lap = acc[on] / np.maximum(cnt[on], 1)[:, None] - x[on]
+                own = None if owner is None else np.asarray(owner)[on]
+                n = _unit(self.gradient(x[on], world, owner=own)[1])
+                x[on] += 0.5 * (lap - n * (lap * n).sum(1, keepdims=True))
+                x[on] = self.project(x[on], world, steps=2, owner=own)
         return x
+
+
+def skin_owner(hand: GrownHand, order: np.ndarray) -> np.ndarray:
+    """Each skin vertex's part (index into ``GROUPS``) from its nearest bone (``order[:, 0]`` of a binding)."""
+    names = list(hand.bones)
+    gi = np.array([GROUPS.index("palm" if bone_group(b) == "forearm" else bone_group(b)) for b in names])
+    return gi[np.asarray(order)[:, 0]]
 
 
 def _finger_len(jpos, idx, f):
@@ -698,6 +808,16 @@ def _clean(v, tris, short: float = 0.0):
     tris = tris[ok]
     used, inv = np.unique(tris, return_inverse=True)
     return v[used], inv.reshape(-1, 3)
+
+
+def _folded(v: np.ndarray, tris: np.ndarray, cmin: float = 0.0) -> np.ndarray:
+    """Triangles whose normal turns more than acos(``cmin``) from one of their corners' vertex normals."""
+    fn = np.cross(v[tris[:, 1]] - v[tris[:, 0]], v[tris[:, 2]] - v[tris[:, 0]])
+    vn = np.zeros_like(v)
+    for k in range(3):
+        np.add.at(vn, tris[:, k], fn)
+    fn, vn = _unit(fn), _unit(vn)
+    return (np.einsum("tkc,tc->tk", vn[tris], fn) < cmin).any(1)
 
 
 def _relax_on(hand: GrownHand, v, tris, cut, iters=4):

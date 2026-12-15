@@ -59,30 +59,37 @@ def bone_clearance(model: G.GrownHandModel, skin_hand: np.ndarray, maps=None) ->
 
 
 def knuckles(model: G.GrownHandModel, skin_hand: np.ndarray, maps) -> dict:
-    """In the fist: soft tissue over each metacarpal head along its axis, and the knuckle's height over the
-    valleys either side (skin extent along the axis in thin slabs across the hand)."""
+    """In the fist: soft tissue over each metacarpal head, out between its axis and the back of the hand (where a
+    fist's knuckles show), and how far the skin dips between neighbouring knuckles below the straight line joining
+    their tops (the knuckles sit on an arc, so a fixed direction would compare one knuckle with another's flank)."""
     h = model.hand
-    out = {}
+    tops, dirs, tissue = {}, {}, {}
     ys = {f: h.joint_pos[h.joints.index(f"{f}1"), 1] for f in G_FINGERS}
-    for i, f in enumerate(G_FINGERS):
+    for f in G_FINGERS:
         mc = h.bones[f"mc_{f}"]
-        a = h.frames[f"mc_{f}"].axes[0]
+        fr = h.frames[f"mc_{f}"]
+        a = fr.axes[0] + fr.axes[1]
+        a = a / np.linalg.norm(a)
         head = float((mc @ a).max())
-        y = ys[f]
-        near = skin_hand[(np.abs(skin_hand[:, 1] - y) < 0.0025) & (skin_hand @ a > head - 0.01)]
-        top = float((near @ a).max()) if len(near) else np.nan
-        valleys = []
-        for g in (G_FINGERS[i - 1] if i > 0 else None, G_FINGERS[i + 1] if i < 3 else None):
-            if g is None:
-                continue
-            ym = 0.5 * (y + ys[g])
-            vv = skin_hand[(np.abs(skin_hand[:, 1] - ym) < 0.0015) & (skin_hand @ a > head - 0.015)]
-            if len(vv):
-                valleys.append(float((vv @ a).max()))
-        tissue = top - head
-        proud = top - max(valleys) if valleys else np.nan
-        out[f] = {"tissue_mm": round(tissue * 1e3, 2), "proud_mm": round(proud * 1e3, 2),
-                  "pass": bool(KNUCKLE_TISSUE[0] <= tissue <= KNUCKLE_TISSUE[1] and proud >= KNUCKLE_PROUD)}
+        near = skin_hand[(np.abs(skin_hand[:, 1] - ys[f]) < 0.0025) & (skin_hand @ a > head - 0.01)]
+        k = int(np.argmax(near @ a))
+        tops[f], dirs[f], tissue[f] = near[k], a, float(near[k] @ a - head)
+    dips = {}
+    for f, g in zip(G_FINGERS[:-1], G_FINGERS[1:], strict=True):
+        mid = 0.5 * (tops[f] + tops[g])
+        n = dirs[f] + dirs[g]
+        n = n / np.linalg.norm(n)
+        r = skin_hand - mid
+        along = r @ n
+        perp = np.linalg.norm(r - np.outer(along, n), axis=1)
+        on = (perp < 0.0015) & (np.abs(along) < 0.01)
+        dips[(f, g)] = float(-along[on].max()) if on.any() else np.nan
+    out = {}
+    for i, f in enumerate(G_FINGERS):
+        d = [dips[p] for p in dips if f in p]
+        proud = float(np.nanmin(d))
+        out[f] = {"tissue_mm": round(tissue[f] * 1e3, 2), "proud_mm": round(proud * 1e3, 2),
+                  "pass": bool(KNUCKLE_TISSUE[0] <= tissue[f] <= KNUCKLE_TISSUE[1] and proud >= KNUCKLE_PROUD)}
     out["pass"] = all(v["pass"] for v in out.values())
     return out
 
@@ -212,13 +219,14 @@ def run(out: Path = OUT, fist: bool = True) -> dict:
         ps = cp.pose(W)
         rep["fist_pose_s"] = round(time.time() - t, 1)
         fist_maps = cp.hand_world(W)
-        posed_ctrl = model.to_hand(cp.member_points(W)[0])
+        posed_ctrl = cp.last_ctrl
         rep["containment"]["fist"] = bone_clearance(model, posed_ctrl, fist_maps)
         rep["knuckles"] = knuckles(model, posed_ctrl, fist_maps)
         rep["fist"] = {"tips_to_palm": tips_reach_palm(model, posed_ctrl),
+                       "crease_left_mm": round(float(ps.solver.get("crease_left_mm", 0.0)), 4),
                        "left_inside_other_skin_mm": round(ps.residual * 1e3, 4),
                        "contact_iterations": int(ps.iterations),
-                       "pass": bool(ps.residual <= 0.00005 + 1e-9)}
+                       "pass": bool(ps.residual <= 0.00005 + 1e-9 and ps.solver.get("crease_left_mm", 0.0) <= 0.05)}
         fist_world = model.to_world(posed_ctrl)
     pictures(out, model, model.to_world(model.skin), model.faces, fist_world, fist_maps)
     gates = [rep["shape"]["pass"], *[v["pass"] for v in rep["containment"].values()]]
