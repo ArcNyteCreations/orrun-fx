@@ -403,7 +403,7 @@ class Backdrop(QObject):
         """The part of the blurred shot behind panel, as (image, source rect in image pixels)."""
         if self.image is None and self.gpu and not self._asked:  # no frame yet: ask the viewport for one
             self._asked = True
-            QTimer.singleShot(0, self.source.update)
+            QTimer.singleShot(0, self.source, self.source.update)
         if self.image is None or not self.enabled:
             return None
         top = self.source.mapFromGlobal(panel.mapToGlobal(QPoint(0, 0)))  # any panel, child of the shot or not

@@ -448,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import QTimer
 
     if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash
-        QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
+        QTimer.singleShot(400, w, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
     start = None
     if not args.scene and not args.components:
         start = w.maybe_show_start_screen()
