@@ -114,7 +114,7 @@ HEAD = {"far": 30.0, "mid": 42.0, "near": 42.0}  # mid/near: the name over the t
 ROW = {"far": 11.0, "mid": 19.0, "near": 19.0}  # socket rows
 FOOT = 22.0
 PAD = 10.0
-SOCKET = 11.0
+SOCKET = 14.0  # big enough that the shape (circle, square, diamond, hexagon, ring) reads at mid zoom
 FLAG_W, FLAG_H, FLAG_GAP = 15.0, 18.0, 2.0
 SCRUB_H = 26.0
 PREVIEW_H = 88.0
@@ -438,7 +438,7 @@ def paint_socket(p: QPainter, kind: str, c: QPointF, tokens: dict, faded: bool =
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(c, SOCKET / 2 - 1.2, SOCKET / 2 - 1.2)
     else:
-        p.setPen(QPen(QColor(0, 0, 0, 190), 1.5))
+        p.setPen(QPen(colour(tokens, "nodecard.medal.cut"), 2.0))  # a dark outline: the shape reads on any card
         p.setBrush(col)
         p.drawPath(path)
     if ring:  # a wire being drawn can land here
