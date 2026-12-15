@@ -10,6 +10,7 @@
 import res;
 import field;
 import principled;
+import rt;
 
 static const float RAY_EPS = 1.0e-4;
 static const uint SOBOL_BLOCK = 16;
@@ -234,6 +235,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             float4 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
             if (h.inst < 0)
             {
+                if (bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
                 radiance += beta * env;
                 if (fr.sun_on != 0 && bounce > 0 && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
                     radiance += beta * sun_rgb * sun_mis(bounce, pdf_bsdf);
@@ -252,6 +254,27 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             float3 n = valid_shading_normal(ng, -d, ns);
             float3 origin = x + ng * RAY_EPS;
             int pid = R.g_mat_pidx[m];
+            // FR4 real-time frame (RT.on): the G-buffer at the first hit; past it, a diffuse-enough surface gives
+            // its cached light and the path ends (glossy, metal and glass trace on, so reflections stay exact)
+            if (bounce == 0 && s == 0) gbuffer_write(pix, x, n, albedo, h.inst);
+            if (bounce >= 1 && RT.on == 1)
+            {
+                float3 dif = albedo;
+                bool diffuse = true;
+                if (pid >= 0)
+                {
+                    PMat cpm = R.g_pmats[pid];
+                    float2 crm = fs.ok == 1 ? shade_roughmetal(fs, cpm.roughness, cpm.metallic) : float2(cpm.roughness, cpm.metallic);
+                    diffuse = !(crm.y > 0.5 || cpm.transmission > 0.5 || crm.x < 0.4);
+                    dif = albedo * (1.0 - crm.y);
+                }
+                FieldRead cb = bounce_read(h.inst, h.b, h.p, h.nl, h.ng, d);
+                if (diffuse && cb.w > 0.0)
+                {
+                    radiance += beta * dif * cb.e * INV_PI;
+                    break;
+                }
+            }
             if (pid >= 0)
             {
                 PMat pm = R.g_pmats[pid];
@@ -297,6 +320,32 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 o = bs.refract == 1 ? x - ng * RAY_EPS : origin;
                 d = bs.wo;
                 continue;
+            }
+            // FR4 (N3c) glued ratio estimator at the camera's hit: direct light = the cache's shadowed / unshadowed
+            // ratio here x a few unshadowed sun samples (no shadow ray), plus the cached indirect light; the path ends
+            if (bounce == 0 && RT.on == 1)
+            {
+                FieldRead cr = camera_read(h.inst, h.b, h.p, h.nl, h.ng, d);
+                if (cr.w > 0.0)
+                {
+                    float ratio = cr.su > 0.0 ? min(cr.ss / cr.su, 1.0) : 0.0;
+                    float3 cd = float3(0.0);
+                    for (int kk = 0; kk < RATIO_SAMPLES; kk++)
+                    {
+                        float4 ulk = float4(frac(ul.x + float(kk) * 0.7548777), frac(ul.y + float(kk) * 0.5698403),
+                                            frac(ul.z + float(kk) * 0.6180340), ul.w);
+                        LampSample lk = sample_sun(ulk, origin, origin, float3(0.0));
+                        float ck = dot(n, lk.wi);
+                        if (lk.pdf > 0.0 && ck > 0.0)
+                        {
+                            float pb = ck / PI;
+                            float wk = lk.pdf * lk.pdf / (lk.pdf * lk.pdf + pb * pb);
+                            cd += sun_rgb * (ck / PI * wk / lk.pdf);
+                        }
+                    }
+                    radiance += beta * albedo * (cd * (ratio / float(RATIO_SAMPLES)) + cr.ei * INV_PI);
+                    break;
+                }
             }
             // Lambert: next-event estimation on the sun, then a cosine-sampled bounce (f cos / pdf = albedo)
             LampSample ls = sample_sun(ul, origin, origin, float3(0.0));

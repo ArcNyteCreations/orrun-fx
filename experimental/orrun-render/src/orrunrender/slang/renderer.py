@@ -229,6 +229,7 @@ class SlangRenderer:
             insts[k]["nax"] = int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis")
             insts[k]["r"], insts[k]["t0"] = st_r[si], st_t0[si]
             insts[k]["w2o"] = np.linalg.inv(m)[:3, :]
+        self.np_inst, self.inst_mats = insts, mats  # FR4 real-time: instance motion, cache layout
 
         def cat(parts, dt, empty):
             parts = [np.asarray(p) for p in parts if len(p)]
@@ -286,6 +287,7 @@ class SlangRenderer:
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
+        self.np_store = arrays["g_store"]
 
         t0 = time.perf_counter()
         self.bufs = {k: dev.create_buffer(usage=BUF, data=np.ascontiguousarray(v).reshape(-1).view(np.uint8))
@@ -298,6 +300,7 @@ class SlangRenderer:
             blases.append(b)
             self.keep.append(buf)
         self.tlas, il = _tlas(dev, [blases[stores[id(i.bricks)]] for i in scene.fields], mats)
+        self.il, self.inst_blas = il, [blases[stores[id(i.bricks)]] for i in scene.fields]
         self.blases = blases
         self.keep += blases + [il]
         self.timings["bvh_s"] = time.perf_counter() - t0
@@ -318,6 +321,10 @@ class SlangRenderer:
         # the scene block R: written once here, then bound with one call a dispatch
         self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
         self._fill(spy.ShaderCursor(self.res))
+        # FR4: the real-time block RT (light cache + G-buffer); off for still renders (realtime.RealtimeFrame sets it)
+        from .realtime import rt_off
+        self.rt_obj, self._rt_keep = rt_off(dev, prog)
+        self.prog = prog
         self.samples = 0
         self.seconds = 0.0
 
@@ -355,6 +362,7 @@ class SlangRenderer:
 
     def _bind(self, cur, frame: dict) -> None:
         cur["R"] = self.res
+        cur["RT"] = self.rt_obj
         cur["g_frame"] = frame
 
     def encode(self, enc, spp: int, seed: int, chunk: int = 16, sample0: int | None = None) -> int:
