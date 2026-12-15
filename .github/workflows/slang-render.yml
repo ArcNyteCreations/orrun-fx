@@ -42,7 +42,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: slang-render-${{ github.ref }}
+  # one group per ref and tested checkout: dispatches for different threads run side by side
+  group: slang-render-${{ github.ref }}-${{ inputs.target }}-${{ inputs.checkout_ref }}-${{ inputs.cmd }}-${{ inputs.only }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # main runs finish (docs/TESTING.md)
 
 env:
