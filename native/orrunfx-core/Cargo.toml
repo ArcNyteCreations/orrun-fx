@@ -20,6 +20,8 @@ rayon = "1.12"
 zstd = "0.14"
 crc32fast = "1.5"
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# content hashes of brick generations (src/gen.rs)
+sha2 = "0.10"
 
 [profile.release]
 lto = "thin"

@@ -58,6 +58,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_plug", "field_plugs", "field_repeat", "field_bevel_edge",
                "field_panel_line", "field_torch", "field_melt_report", "field_jet", "field_acid",
                "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider", "field_grow"),
+    "bricks": ("bricks_from_field", "brick_edit", "brick_stroke", "brick_info", "list_bricks", "remove_bricks"),
     "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
              "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure"),
     "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
