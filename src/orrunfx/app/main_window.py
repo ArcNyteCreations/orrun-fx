@@ -10,7 +10,10 @@ on the worker thread; the window only draws snapshots and sends commands.
 
 from __future__ import annotations
 
+import html
 import math
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -458,6 +461,7 @@ class _AfterStop(QObject):
 class MainWindow(QMainWindow):
     command = Signal(str, dict)  # to the worker thread
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
+    updateChecked = Signal(object, bool)  # an updates.Result from the check's thread, and whether it was asked for
 
     def __init__(self, engine: Engine | None = None, end_frame: int = 240, preset_spacing: float = 0.05,
                  settings: QSettings | None = None, prefs=None, layout: str | None = None):
@@ -591,6 +595,8 @@ class MainWindow(QMainWindow):
 
         self.prefs = prefs if prefs is not None else Preferences()
         self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
+        if getattr(sys, "frozen", False) and self.prefs.get("updates.check_on_start"):
+            QTimer.singleShot(4000, lambda: self.check_updates(manual=False))  # the installed app only, never tests
         self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
@@ -664,6 +670,9 @@ class MainWindow(QMainWindow):
                            tip="New scene, templates, recent scenes and checks of this PC")
         self.act_components = A("Components…", self.show_components, None, "file_refresh",
                                 tip="Download and check the outside tools and models orrun-fx uses")
+        self.act_check_updates = A("Check for Updates…", lambda: self.check_updates(), None, None,
+                                   tip="Ask GitHub whether a newer orrun-fx is out on your release channel")
+        self.updateChecked.connect(self._update_checked)
         self.act_shading = A("Viewport Shading…", lambda: self.shading_menu().popup(QCursor.pos()), "Z",
                              "shading_rendered", tip="Wire, Solid, X-ray, Heatmap, Color, Debug or Lit")
         A("Select Tool", lambda: self.set_tool("select"), "W")
@@ -894,7 +903,8 @@ class MainWindow(QMainWindow):
             self.presets_menu.addSeparator() if a is None else self.presets_menu.addAction(a)
         self.file_menu.insertMenu(self.file_menu.actions()[1], self.presets_menu)
         self.window_menu = menu("Window", [self.act_max])
-        menu("Help", [*self.help_actions, None, self.act_start_screen, self.act_components, None, self.act_about])
+        menu("Help", [*self.help_actions, None, self.act_start_screen, self.act_components, self.act_check_updates,
+                      None, self.act_about])
         h.addSpacing(16)
 
         # workspace tabs
@@ -2901,6 +2911,38 @@ class MainWindow(QMainWindow):
             self.start_screen.close_screen()
         self.quick_start = QuickStart(self)
         self.quick_start.show()
+
+    def check_updates(self, manual: bool = True) -> None:
+        """Help > Check for Updates (and once at start in the installed app): ask GitHub, off the UI thread,
+        whether a newer release is out on the user's channel (docs/RELEASES.md). Nothing is downloaded."""
+        from .. import updates
+
+        chosen = self.prefs.get("updates.channel")
+        if chosen == "off" and not manual:
+            return
+        channel = chosen if chosen in updates.CHANNELS else updates.default_channel()
+
+        def run() -> None:
+            result = updates.check(channel)
+            try:
+                self.updateChecked.emit(result, manual)
+            except RuntimeError:  # the window closed while GitHub answered
+                pass
+
+        threading.Thread(target=run, name="update-check", daemon=True).start()
+
+    def _update_checked(self, result, manual: bool) -> None:
+        if not manual:
+            if result.newer:  # a quiet line at start; failures stay quiet (offline is normal)
+                self.notice(result.message() + " Help > Check for Updates", 20000)
+            return
+        text = html.escape(result.message())  # an offline error reads "<urlopen error ...>"
+        if result.newer:
+            text += f'<br><br><a href="{html.escape(result.newer.url, quote=True)}">Open the release page</a>'
+        box = QMessageBox(QMessageBox.Icon.Information, "Check for Updates", text, QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        box.open()
 
     def about(self) -> None:
         QMessageBox.about(

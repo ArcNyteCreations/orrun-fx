@@ -31,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import native
 from . import blocks as BC
 from . import colour as C
 from .colour_quality import DIRS, Tiles, _psnr, raster
@@ -538,6 +539,30 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
     return ((np.clip(out, -1, 1) + 1) * 127.5).astype(np.float32)
 
 
+def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0, use_native: bool | None = None,
+               edges: float | None = None):
+    """One mesh as a brick store from the exact mesh distance (``meshsdf``): built by the compiled core, or
+    without it by the numpy twin (same bits) for small meshes and Warp's BVH (:func:`exact_mesh_distance`) for
+    big ones. ``edges`` as in ``BrickStore.from_distance`` (None: no sharp-edge cells)."""
+    from . import bricks as B
+    from . import meshsdf
+
+    lo, hi = part.points.min(0), part.points.max(0)
+    V, T = meshsdf.weld(part.points, part.tris)
+    if not len(T):  # every triangle collapsed when welded: the sampled distance, as before
+        return B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=seed), (lo, hi), cell, name=name,
+                                          edges=None, use_native=use_native)
+    if native.wants("brick_build", use_native):
+        dist = meshsdf.distance(part.points, part.tris, use_native=use_native)[0] if edges is not None else None
+        return B.BrickStore.from_distance(dist, (lo, hi), cell, name=name, edges=edges, program=meshsdf.program(0),
+                                          meshes=[(V, T)], use_native=use_native)
+    if len(part.tris) <= meshsdf.TWIN_MAX:
+        dist = meshsdf.distance(part.points, part.tris, use_native=use_native)[0]
+    else:
+        dist = exact_mesh_distance(part)
+    return B.BrickStore.from_distance(dist, (lo, hi), cell, name=name, edges=edges, use_native=use_native)
+
+
 def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: int = 2, r: int = 8,
                  log=lambda _s: None, edges: float | None = None, normal_frame: str = "normal-axis"):
     """Each mesh of a prop as its own brick store (its own tiles: what kept Flight Helmet 3.4 dB better), placed
@@ -553,9 +578,7 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     cell = step * t * r / B.BRICK
     assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
     for j, part in enumerate(parts):
-        lo, hi = part.points.min(0), part.points.max(0)
-        st = B.BrickStore.from_distance(exact_mesh_distance(part), (lo, hi), cell, name=part.name or f"part{j}",
-                                        edges=edges)
+        st = part_store(part, cell, name=part.name or f"part{j}", seed=j, edges=edges)
         origin = st.origin
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
                                        ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", normal_frame, None)):
