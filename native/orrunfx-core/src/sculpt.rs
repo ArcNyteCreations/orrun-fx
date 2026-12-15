@@ -18,7 +18,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use numpy::ndarray::{Array2, Array3};
-use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray2, PyReadonlyArray3, PyUntypedArrayMethods};
+use numpy::{
+    IntoPyArray, PyArray2, PyArray3, PyReadonlyArray2, PyReadonlyArray3, PyUntypedArrayMethods,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -181,13 +183,18 @@ fn interp(t: f64, c: &[[f64; 2]]) -> f64 {
 }
 
 fn hash3(i: [i64; 3]) -> f64 {
-    let mut h = i[0].wrapping_mul(73856093) ^ i[1].wrapping_mul(19349663) ^ i[2].wrapping_mul(83492791);
+    let mut h =
+        i[0].wrapping_mul(73856093) ^ i[1].wrapping_mul(19349663) ^ i[2].wrapping_mul(83492791);
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
     ((h ^ (h >> 16)) & 0xFFFF) as f64 / 65535.0
 }
 
 fn value_noise(p: [f64; 3]) -> f64 {
-    let i = [p[0].floor() as i64, p[1].floor() as i64, p[2].floor() as i64];
+    let i = [
+        p[0].floor() as i64,
+        p[1].floor() as i64,
+        p[2].floor() as i64,
+    ];
     let mut f = [p[0] - i[0] as f64, p[1] - i[1] as f64, p[2] - i[2] as f64];
     for v in f.iter_mut() {
         *v = *v * *v * (3.0 - 2.0 * *v);
@@ -617,7 +624,9 @@ fn dab_rule(
                 blur = pt.blur(&blur);
             }
             let a = (0.5 + s).min(1.0);
-            (0..npts).map(|i| d[i] + a * w[i] * (blur[i] - d[i])).collect()
+            (0..npts)
+                .map(|i| d[i] + a * w[i] * (blur[i] - d[i]))
+                .collect()
         }
         Br::Pinch | Br::Crease | Br::Cloth => {
             let k = 0.2 * s * sign;
@@ -682,7 +691,8 @@ fn dab_rule(
                     let v = rel[i];
                     let d2 = if p.cube {
                         let q = [v[0].abs() - rr, v[1].abs() - rr, v[2].abs() - rr];
-                        len3(q[0].max(0.0), q[1].max(0.0), q[2].max(0.0)) + q[0].max(q[1]).max(q[2]).min(0.0)
+                        len3(q[0].max(0.0), q[1].max(0.0), q[2].max(0.0))
+                            + q[0].max(q[1]).max(q[2]).min(0.0)
                     } else {
                         dist[i] - rr
                     };
@@ -753,7 +763,7 @@ pub struct SculptStroke {
     work: Level,
     base: Level,
     blocks: HashMap<u64, Block>,
-    added: BTreeMap<u64, Page>,      // bricks filled into the work since the last commit
+    added: BTreeMap<u64, Page>, // bricks filled into the work since the last commit
     base_added: BTreeMap<u64, Page>, // and into the base
     p: Params,
     last: Option<[f64; 3]>,
@@ -918,7 +928,12 @@ impl SculptStroke {
         true
     }
 
-    fn patch_box(&self, c: [f64; 3], pressure: f64, delta: Option<[f64; 3]>) -> ([i64; 3], [i64; 3]) {
+    fn patch_box(
+        &self,
+        c: [f64; 3],
+        pressure: f64,
+        delta: Option<[f64; 3]>,
+    ) -> ([i64; 3], [i64; 3]) {
         let p = &self.p;
         let r = p.radius
             * if p.pressure_radius {
@@ -997,7 +1012,11 @@ type BoxOut = ([i64; 3], [i64; 3]);
 impl SculptStroke {
     /// A stroke with ``params`` (Stroke.to_dict's keys) on a layer's work generation, over its base.
     #[new]
-    fn new(work: PyRef<'_, BrickGen>, base: PyRef<'_, BrickGen>, params: &Bound<'_, PyDict>) -> PyResult<Self> {
+    fn new(
+        work: PyRef<'_, BrickGen>,
+        base: PyRef<'_, BrickGen>,
+        params: &Bound<'_, PyDict>,
+    ) -> PyResult<Self> {
         guard("SculptStroke", || {
             single_level(&work, "work")?;
             single_level(&base, "base")?;
@@ -1008,7 +1027,9 @@ impl SculptStroke {
                 ));
             }
             let org = [0, 1, 2].map(|k| (gw.origin[k] / gw.cell).round() as i64);
-            if (0..3).any(|k| (org[k] as f64 * gw.cell - gw.origin[k]).abs() > 1e-9 * gw.cell.max(1.0)) {
+            if (0..3)
+                .any(|k| (org[k] as f64 * gw.cell - gw.origin[k]).abs() > 1e-9 * gw.cell.max(1.0))
+            {
                 return Err(PyValueError::new_err(
                     "SculptStroke: the grid origin must sit on the layer's lattice",
                 ));
@@ -1033,11 +1054,18 @@ impl SculptStroke {
     /// The lattice box (g0, g1 inclusive) a dab at ``c`` reads.
     #[pyo3(signature = (c, pressure, delta=None))]
     fn patch(&self, c: [f64; 3], pressure: f64, delta: Option<[f64; 3]>) -> PyResult<BoxOut> {
-        guard("SculptStroke.patch", || Ok(self.patch_box(c, pressure, delta)))
+        guard("SculptStroke.patch", || {
+            Ok(self.patch_box(c, pressure, delta))
+        })
     }
 
     /// Brick coords in the lattice box [g0, g1] that neither the work nor the base holds yet, (m, 3).
-    fn missing<'py>(&self, py: Python<'py>, g0: [i64; 3], g1: [i64; 3]) -> PyResult<Bound<'py, PyArray2<i64>>> {
+    fn missing<'py>(
+        &self,
+        py: Python<'py>,
+        g0: [i64; 3],
+        g1: [i64; 3],
+    ) -> PyResult<Bound<'py, PyArray2<i64>>> {
         guard("SculptStroke.missing", || {
             let mut out = Vec::new();
             let mut n = 0;
@@ -1053,12 +1081,18 @@ impl SculptStroke {
                 out.extend(b);
                 n += 1;
             }
-            Ok(Array2::from_shape_vec((n, 3), out).expect("shape").into_pyarray(py))
+            Ok(Array2::from_shape_vec((n, 3), out)
+                .expect("shape")
+                .into_pyarray(py))
         })
     }
 
     /// World positions of bricks' 512 corners, (m * 512, 3), x fastest (a page's order).
-    fn corners<'py>(&self, py: Python<'py>, coords: PyReadonlyArray2<'_, i64>) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    fn corners<'py>(
+        &self,
+        py: Python<'py>,
+        coords: PyReadonlyArray2<'_, i64>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
         guard("SculptStroke.corners", || {
             let a = coords.as_array();
             if a.ncols() != 3 {
@@ -1087,11 +1121,17 @@ impl SculptStroke {
 
     /// Put the field under the layer into bricks no generation holds yet: ``values`` (m, 512) distances at
     /// ``corners(coords)``. The same page goes into the base and the work, so the layer's correction there is 0.
-    fn fill(&mut self, coords: PyReadonlyArray2<'_, i64>, values: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+    fn fill(
+        &mut self,
+        coords: PyReadonlyArray2<'_, i64>,
+        values: PyReadonlyArray2<'_, f64>,
+    ) -> PyResult<()> {
         guard("SculptStroke.fill", || {
             let (a, v) = (coords.as_array(), values.as_array());
             if a.ncols() != 3 || v.ncols() != PAGE || v.nrows() != a.nrows() {
-                return Err(PyValueError::new_err("fill: coords (m, 3) and values (m, 512)"));
+                return Err(PyValueError::new_err(
+                    "fill: coords (m, 3) and values (m, 512)",
+                ));
             }
             let scale = self.scale();
             for (r, vals) in a.rows().into_iter().zip(v.rows()) {
@@ -1132,11 +1172,17 @@ impl SculptStroke {
     ) -> PyResult<Option<Bound<'py, PyArray3<f64>>>> {
         guard("SculptStroke.dab", || {
             if !(c.iter().all(|v| v.is_finite()) && pressure.is_finite()) {
-                return Err(PyValueError::new_err("a dab's centre and pressure must be finite"));
+                return Err(PyValueError::new_err(
+                    "a dab's centre and pressure must be finite",
+                ));
             }
             let (g0, g1) = self.patch_box(c, pressure, delta);
             let n = Self::dims(g0, g1)?;
-            let pt = Patch { g0, n, cell: self.cell };
+            let pt = Patch {
+                g0,
+                n,
+                cell: self.cell,
+            };
             let arr = |a: &Option<PyReadonlyArray3<'_, f64>>| -> PyResult<Option<Vec<f64>>> {
                 match a {
                     None => Ok(None),
@@ -1153,7 +1199,11 @@ impl SculptStroke {
             let (gate, mask) = (arr(&gate)?, arr(&mask)?);
             let d = self.gather(g0, n, false)?;
             let need_start = whole_stroke(self.p.brush) || self.p.brush == Br::Layer;
-            let d0 = if need_start { self.gather(g0, n, true)? } else { Vec::new() };
+            let d0 = if need_start {
+                self.gather(g0, n, true)?
+            } else {
+                Vec::new()
+            };
             let p = self.p.clone();
             let last = self.last;
             let out = py.detach(|| {
@@ -1188,7 +1238,10 @@ impl SculptStroke {
     /// The work and base generations as they are now, and the bricks the work changed or added since the last
     /// commit (Morton keys): (work, base, {"changed": u64[], "added": u64[]}). Pages are rounded once from the
     /// stroke's float values; a brick that rounds back to its page keeps the page (shared, not dirty).
-    fn commit<'py>(&mut self, py: Python<'py>) -> PyResult<(BrickGen, BrickGen, Bound<'py, PyDict>)> {
+    fn commit<'py>(
+        &mut self,
+        py: Python<'py>,
+    ) -> PyResult<(BrickGen, BrickGen, Bound<'py, PyDict>)> {
         guard("SculptStroke.commit", || {
             let scale = self.scale();
             let mut changes: BTreeMap<u64, Page> = BTreeMap::new();
@@ -1280,7 +1333,10 @@ fn diff_at(work: &Level, base: &Level, org: [i64; 3], scale: f64, g: [i64; 3]) -
 fn check_pair(work: &BrickGen, base: &BrickGen) -> PyResult<()> {
     single_level(work, "work")?;
     single_level(base, "base")?;
-    if work.grid.origin != base.grid.origin || work.grid.cell != base.grid.cell || work.grid.band != base.grid.band {
+    if work.grid.origin != base.grid.origin
+        || work.grid.cell != base.grid.cell
+        || work.grid.band != base.grid.band
+    {
         return Err(PyValueError::new_err("work and base must share one grid"));
     }
     Ok(())
@@ -1338,7 +1394,13 @@ pub fn sculpt_correction<'py>(
                                 let wz = if dz == 1 { f[2] } else { 1.0 - f[2] };
                                 let w = wx * wy * wz;
                                 if w != 0.0 {
-                                    acc += w * diff_at(wl, bl, org, scale, [i0[0] + dx, i0[1] + dy, i0[2] + dz]);
+                                    acc += w * diff_at(
+                                        wl,
+                                        bl,
+                                        org,
+                                        scale,
+                                        [i0[0] + dx, i0[1] + dy, i0[2] + dz],
+                                    );
                                 }
                             }
                         }
@@ -1381,7 +1443,13 @@ pub fn sculpt_correction_stats<'py>(
                         mn = mn.min(v);
                         mx = mx.max(v);
                         for d in [[1, 0, 0], [0, 1, 0], [0, 0, 1]] {
-                            let u = diff_at(wl, bl, org, scale, [g[0] + d[0], g[1] + d[1], g[2] + d[2]]);
+                            let u = diff_at(
+                                wl,
+                                bl,
+                                org,
+                                scale,
+                                [g[0] + d[0], g[1] + d[1], g[2] + d[2]],
+                            );
                             slope = slope.max((u - v).abs());
                         }
                     }
@@ -1464,10 +1532,25 @@ mod tests {
     #[test]
     fn inflate_lowers_a_plane_by_the_dab_height() {
         let cell = 0.01;
-        let pt = Patch { g0: [-20, -20, -20], n: [41, 41, 41], cell };
+        let pt = Patch {
+            g0: [-20, -20, -20],
+            n: [41, 41, 41],
+            cell,
+        };
         let d: Vec<f64> = (0..pt.len()).map(|i| pt.point(i)[2]).collect();
         let p = params(Br::Inflate);
-        let DabOut::Values(dn, w) = dab_rule(&p, &pt, &d, &d, [0.0, 0.0, 0.0], 1.0, None, None, None, None) else {
+        let DabOut::Values(dn, w) = dab_rule(
+            &p,
+            &pt,
+            &d,
+            &d,
+            [0.0, 0.0, 0.0],
+            1.0,
+            None,
+            None,
+            None,
+            None,
+        ) else {
             panic!("no change")
         };
         let i = pt.idx(20, 20, 20);
@@ -1477,7 +1560,11 @@ mod tests {
 
     #[test]
     fn at_is_trilinear_and_clamped() {
-        let pt = Patch { g0: [0, 0, 0], n: [2, 2, 2], cell: 1.0 };
+        let pt = Patch {
+            g0: [0, 0, 0],
+            n: [2, 2, 2],
+            cell: 1.0,
+        };
         let v: Vec<f64> = (0..8).map(|i| pt.point(i)[0]).collect();
         assert!((pt.at(&v, [0.25, 0.5, 0.5]) - 0.25).abs() < 1e-12);
         assert!((pt.at(&v, [5.0, 0.5, 0.5]) - 1.0).abs() < 1e-12);
