@@ -1,10 +1,12 @@
 // Neural texture decode cost vs hardware BC fetches (neural bricks test, 2026-12-15). One thread = one shading
 // sample at a hashed uv: neural = two bilinear latent reads (f16 grids) + MLP (IN -> H -> H -> 8); BC = bilinear
 // samples of the four U1 BC textures (base BC7, normal BC5, rough/metal BC5, occlusion BC4).
-// Defines: NT_C (latent channels per grid), NT_IN (2C+4 padded to 8), NT_H, NT_COOPVEC.
+// Defines: up to three grids NT_C0/NT_D0, NT_C1/NT_D1, NT_C2/NT_D2 (channels, divisor of the map size; C = 0
+// absent), NT_IN (sum C + 8 PE, padded to 8), NT_H, NT_COOPVEC. Mirrors colour_nn.Ntc (2 hidden layers).
 
-uniform StructuredBuffer<half> g_t0;   // (S/4)^2 x C
-uniform StructuredBuffer<half> g_t1;   // (S/8)^2 x C
+uniform StructuredBuffer<half> g_t0;   // (S/D0)^2 x C0
+uniform StructuredBuffer<half> g_t1;   // (S/D1)^2 x C1
+uniform StructuredBuffer<half> g_t2;   // (S/D2)^2 x C2
 uniform StructuredBuffer<half> g_tw1;  // H x IN
 uniform StructuredBuffer<half> g_tw2;  // H x H
 uniform StructuredBuffer<half> g_tw3;  // 8 x H
@@ -39,7 +41,7 @@ float2 sample_uv(uint i)
     return hash_uv(i);
 }
 
-void grid_read(StructuredBuffer<half> g, int res, float2 uv, int off, inout float f[NT_IN])
+void grid_read<let NC : int>(StructuredBuffer<half> g, int res, float2 uv, int off, inout float f[NT_IN])
 {
     float2 p = uv * float(res) - 0.5;
     int2 i0 = int2(floor(p));
@@ -49,9 +51,9 @@ void grid_read(StructuredBuffer<half> g, int res, float2 uv, int off, inout floa
     {
         int2 q = clamp(i0 + int2(k & 1, k >> 1), int2(0), int2(res - 1));
         float wk = ((k & 1) == 1 ? w.x : 1.0 - w.x) * ((k >> 1) == 1 ? w.y : 1.0 - w.y);
-        int base = (q.y * res + q.x) * NT_C;
+        int base = (q.y * res + q.x) * NC;
         [unroll]
-        for (int c = 0; c < NT_C; c++) f[off + c] += wk * float(g[base + c]);
+        for (int c = 0; c < NC; c++) f[off + c] += wk * float(g[base + c]);
     }
 }
 
@@ -64,13 +66,23 @@ void ntc_decode(uint3 tid: SV_DispatchThreadID)
     float2 uv = sample_uv(i);
     float f[NT_IN];
     for (int k = 0; k < NT_IN; k++) f[k] = 0.0;
-    grid_read(g_t0, int(g_size / 4), uv, 0, f);
-    grid_read(g_t1, int(g_size / 8), uv, NT_C, f);
-    float2 fr = uv * float(g_size / 4) - 0.5;
-    f[2 * NT_C] = sin(6.2831853 * fr.x);
-    f[2 * NT_C + 1] = sin(6.2831853 * fr.y);
-    f[2 * NT_C + 2] = cos(6.2831853 * fr.x);
-    f[2 * NT_C + 3] = cos(6.2831853 * fr.y);
+    grid_read<NT_C0>(g_t0, int(g_size / NT_D0), uv, 0, f);
+#if NT_C1 > 0
+    grid_read<NT_C1>(g_t1, int(g_size / NT_D1), uv, NT_C0, f);
+#endif
+#if NT_C2 > 0
+    grid_read<NT_C2>(g_t2, int(g_size / NT_D2), uv, NT_C0 + NT_C1, f);
+#endif
+    static const int NF = NT_C0 + NT_C1 + NT_C2;
+    float2 fr = uv * float(g_size / NT_D0) - 0.5;
+    f[NF] = sin(6.2831853 * fr.x);
+    f[NF + 1] = sin(6.2831853 * fr.y);
+    f[NF + 2] = cos(6.2831853 * fr.x);
+    f[NF + 3] = cos(6.2831853 * fr.y);
+    f[NF + 4] = sin(3.1415927 * fr.x);
+    f[NF + 5] = sin(3.1415927 * fr.y);
+    f[NF + 6] = cos(3.1415927 * fr.x);
+    f[NF + 7] = cos(3.1415927 * fr.y);
     float s = 0.0;
 #if NT_COOPVEC
     CoopVec<half, NT_IN> x;

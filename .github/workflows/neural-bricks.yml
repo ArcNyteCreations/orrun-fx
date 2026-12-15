@@ -30,6 +30,7 @@ jobs:
     env:
       PYTHONUTF8: "1"
       NB_ASSETS: ${{ github.workspace }}/../nb-assets
+      NB_ONLY: colour  # run 1 measured hard,helmet,colour; the NTC tuning pass runs colour only
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: nvidia-smi
@@ -48,7 +49,7 @@ jobs:
       - name: Shape and colour tests
         timeout-minutes: 80
         working-directory: experimental/neural-bricks
-        run: '"$VPY" run.py --device cuda --out "$GITHUB_WORKSPACE/nb-out"'
+        run: '"$VPY" run.py --device cuda --only "$NB_ONLY" --out "$GITHUB_WORKSPACE/nb-out"'
       - name: Report
         if: always()
         run: cat "$GITHUB_WORKSPACE/nb-out/report.md" >> "$GITHUB_STEP_SUMMARY" || true

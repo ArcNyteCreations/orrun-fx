@@ -218,17 +218,27 @@ def colour_case(args) -> dict:
         log(f"   BC {'half' if half else 'full'}: {bpt} B/texel, base {rec['bc_half' if half else 'bc_full']['psnr_base']:.2f} dB")
     rec["ntc"] = {}
     best = None
-    cfgs = [CN.NtcConfig(8, 4), CN.NtcConfig(16, 4), CN.NtcConfig(16, 8)]
+    cfgs = [CN.NtcConfig(((4, 16, 4), (8, 16, 4)), name="A run-1 C16b4, long training"),  # 0.625 B/texel
+            CN.NtcConfig(((2, 4, 4), (4, 8, 4)), name="B 1/2+1/4"),  # 0.75
+            CN.NtcConfig(((2, 4, 4), (4, 8, 4), (8, 16, 4)), name="C 1/2+1/4+1/8"),  # 0.875
+            CN.NtcConfig(((2, 8, 2), (4, 8, 4), (8, 16, 4)), name="D 1/2 at 2 bits"),  # 0.875
+            CN.NtcConfig(((2, 4, 4), (4, 8, 4), (8, 16, 4)), H=96, name="E = C with H96"),  # 0.875
+            CN.NtcConfig(((2, 8, 4), (4, 8, 4), (8, 16, 4)), name="F 1/2 x8 (over budget)")]  # 1.375
+    models = {}
     for cfg in cfgs[:1] if args.quick else cfgs:
         dec, info = CN.train_ntc(cfg, maps, mask, args.device, seconds=args.ntc_s, steps=args.ntc_steps)
-        model = info.pop("model")
+        models[cfg.label()] = info.pop("model")
         r = rec["ntc"][cfg.label()] = {**info, **CN.score(maps, dec, mask)}
         log(f"   NTC {cfg.label()}: {r['bytes_per_texel']:.3f} B/texel, base {r['psnr_base']:.2f} dB, "
-            f"normal {r['psnr_normal']:.2f}, {r['train_s']:.0f} s")
-        best = model
+            f"normal {r['psnr_normal']:.2f}, rm {r['psnr_rough_metal']:.2f}, ao {r['psnr_ao']:.2f}, "
+            f"{r['train_s']:.0f} s, {r['steps']} steps")
+    best = models.get("C 1/2+1/4+1/8") or next(iter(models.values()), None)
+    big = models.get("E = C with H96")
     if best is not None:
         guard(rec, "decode_ntc_plain", lambda: NB.neural(best, size, False))
         guard(rec, "decode_ntc_coopvec", lambda: NB.neural(best, size, True))
+    if big is not None:
+        guard(rec, "decode_ntc_coopvec_H96", lambda: NB.neural(big, size, True))
 
     def bc_cost():
         from orrunfx.unified import blocks as BL
@@ -286,7 +296,7 @@ def md(report: dict) -> str:
             L.append(f"| {k} | {r['bytes_per_texel']:.3f} | {r['psnr_base']:.2f} | {r['psnr_normal']:.2f} | "
                      f"{r['normal_deg_mean']:.2f} | {r['psnr_rough_metal']:.2f} | {r['psnr_ao']:.2f} | "
                      f"{r.get('train_s', 0):.0f} |")
-        for k in ("decode_ntc_plain", "decode_ntc_coopvec", "decode_bc"):
+        for k in ("decode_ntc_plain", "decode_ntc_coopvec", "decode_ntc_coopvec_H96", "decode_bc"):
             r = col.get(k, {})
             if "coherent" in r:
                 L.append(f"\n{k}: coherent {r['coherent']['ns_per_sample']:.3f} ns/sample, hashed "
@@ -318,8 +328,8 @@ def main():
     ap.add_argument("--steps", type=int, default=6000)
     ap.add_argument("--batch-bricks", type=int, default=2048)
     ap.add_argument("--rebake-steps", type=int, default=300)
-    ap.add_argument("--ntc-s", type=float, default=150.0)
-    ap.add_argument("--ntc-steps", type=int, default=8000)
+    ap.add_argument("--ntc-s", type=float, default=330.0)
+    ap.add_argument("--ntc-steps", type=int, default=60000)
     ap.add_argument("--min-s", type=float, default=2.0)
     ap.add_argument("--quick", action="store_true", help="tiny sizes for a CPU/lavapipe smoke run")
     ap.add_argument("--only", default="hard,helmet,colour")

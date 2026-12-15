@@ -26,27 +26,31 @@ def _time(fn, dev, reps=5):
 
 def neural(model, size: int, coopvec: bool, n: int | None = None) -> dict:
     n = n or N_SAMPLES
-    C = model.cfg.C
-    H = model.cfg.H
-    IN = -(-(2 * C + 4) // 8) * 8
-    dev = make_device({"NT_C": C, "NT_IN": IN, "NT_H": H, "NT_COOPVEC": int(coopvec)})
+    cfg = model.cfg
+    H, IN = cfg.H, cfg.IN
+    gs = sorted(zip(cfg.grids, model.grids), key=lambda x: x[0][0])  # finest first (the PE follows it)
+    d = {"NT_IN": IN, "NT_H": H, "NT_COOPVEC": int(coopvec)}
+    for i in range(3):
+        d[f"NT_C{i}"] = gs[i][0][1] if i < len(gs) else 0
+        d[f"NT_D{i}"] = gs[i][0][0] if i < len(gs) else 1
+    dev = make_device(d)
     lin = [m for m in model.mlp if hasattr(m, "weight")]
     w1 = np.zeros((H, IN), np.float16)
-    w1[:, : 2 * C + 4] = lin[0].weight.detach().cpu().numpy()
-    # the kernel orders [f0, f1, sin x, sin y, cos x, cos y]; torch has [f0, f1, sin x, sin y, cos x, cos y] too
+    w1[:, : cfg.n_feat] = lin[0].weight.detach().cpu().numpy()  # timing only: feature order is not remapped
     w2 = lin[1].weight.detach().cpu().numpy().astype(np.float16)
     w3 = lin[2].weight.detach().cpu().numpy().astype(np.float16)
     b = np.concatenate([lin[0].bias.detach().cpu().numpy(), lin[1].bias.detach().cpu().numpy(),
                         lin[2].bias.detach().cpu().numpy()]).astype(np.float16)
-    g0 = model.g0.detach().cpu().numpy()[0].transpose(1, 2, 0).astype(np.float16)
-    g1 = model.g1.detach().cpu().numpy()[0].transpose(1, 2, 0).astype(np.float16)
+    grids = [g.detach().cpu().numpy()[0].transpose(1, 2, 0).astype(np.float16) for _, g in gs]
+    while len(grids) < 3:
+        grids.append(np.zeros(4, np.float16))
     mk = lambda a: dev.create_buffer(usage=BUF, data=np.ascontiguousarray(a).ravel())  # noqa: E731
     out = dev.create_buffer(usage=BUF, element_count=n, struct_size=4)
     t0 = time.perf_counter()
     k = dev.create_compute_kernel(dev.load_program("ntc.slang", ["ntc_decode"]))
     compile_s = time.perf_counter() - t0
     res = {"compile_s": compile_s}
-    v = {"g_t0": mk(g0), "g_t1": mk(g1), "g_tw1": mk(w1), "g_tw2": mk(w2), "g_tw3": mk(w3), "g_tb": mk(b),
+    v = {"g_t0": mk(grids[0]), "g_t1": mk(grids[1]), "g_t2": mk(grids[2]), "g_tw1": mk(w1), "g_tw2": mk(w2), "g_tw3": mk(w3), "g_tb": mk(b),
          "g_tout": out, "g_size": size, "g_count": n}
     for coh in (1, 0):
         v["g_coherent"] = coh
@@ -58,7 +62,8 @@ def neural(model, size: int, coopvec: bool, n: int | None = None) -> dict:
 def bc(encoded, size: int, n: int | None = None) -> dict:
     """``encoded``: name -> (format, (blocks, 16|8) uint8) at ``size``; falls back to RGBA8 if BC upload fails."""
     n = n or N_SAMPLES
-    dev = make_device({"NT_C": 4, "NT_IN": 16, "NT_H": 16, "NT_COOPVEC": 0})
+    dev = make_device({"NT_C0": 4, "NT_D0": 4, "NT_C1": 0, "NT_D1": 1, "NT_C2": 0, "NT_D2": 1, "NT_IN": 16,
+                       "NT_H": 16, "NT_COOPVEC": 0})
     texs, fmt_used = [], []
     for fmt, data in encoded:
         try:

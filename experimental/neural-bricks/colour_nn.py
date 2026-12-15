@@ -25,15 +25,25 @@ CH = {"base": 3, "normal": 2, "rough_metal": 2, "ao": 1}
 
 @dataclass
 class NtcConfig:
-    C: int
-    bits: int
+    """Latent grids as (divisor of the map size, channels, bits); one MLP (features + 8 PE -> H x layers -> 8)."""
+    grids: tuple
     H: int = 64
+    layers: int = 2
+    name: str = ""
 
     def bytes_per_texel(self) -> float:
-        return self.C * self.bits / 8 * (1 / 16 + 1 / 64)
+        return sum(c * b / 8 / (d * d) for d, c, b in self.grids)
 
     def label(self) -> str:
-        return f"C{self.C}b{self.bits}"
+        return self.name or "+".join(f"{c}x{b}b/{d}" for d, c, b in self.grids) + f"-H{self.H}"
+
+    @property
+    def n_feat(self) -> int:
+        return sum(c for _, c, _ in self.grids) + 8
+
+    @property
+    def IN(self) -> int:
+        return -(-self.n_feat // 8) * 8
 
 
 def uv_mask(size: int) -> np.ndarray:
@@ -132,33 +142,38 @@ class Ntc(nn.Module):
     def __init__(self, cfg: NtcConfig, size: int, device):
         super().__init__()
         self.cfg = cfg
-        self.g0 = nn.Parameter(torch.randn(1, cfg.C, size // 4, size // 4, device=device) * 0.1)
-        self.g1 = nn.Parameter(torch.randn(1, cfg.C, size // 8, size // 8, device=device) * 0.1)
-        self.mlp = nn.Sequential(nn.Linear(2 * cfg.C + 4, cfg.H), nn.ReLU(), nn.Linear(cfg.H, cfg.H), nn.ReLU(),
-                                 nn.Linear(cfg.H, 8)).to(device)
+        self.grids = nn.ParameterList([nn.Parameter(torch.randn(1, c, size // d, size // d, device=device) * 0.1)
+                                       for d, c, _ in cfg.grids])
+        dims = [cfg.n_feat] + [cfg.H] * cfg.layers
+        mods = []
+        for i in range(cfg.layers):
+            mods += [nn.Linear(dims[i], dims[i + 1]), nn.ReLU()]
+        self.mlp = nn.Sequential(*mods, nn.Linear(cfg.H, 8)).to(device)
         self.size = size
+        self.fine = size // min(d for d, _, _ in cfg.grids)
         self.noise = False
 
-    def q(self, g):
-        L = 2**self.cfg.bits - 1
+    def q(self, g, bits):
+        L = 2**bits - 1
         g = torch.clamp(g, -1, 1)
         if self.noise:
             return g + (torch.rand_like(g) - 0.5) * (2 / L)
         return g
 
     def hard_quantise(self):
-        L = 2**self.cfg.bits - 1
         with torch.no_grad():
-            for g in (self.g0, self.g1):
+            for g, (_, _, bits) in zip(self.grids, self.cfg.grids):
+                L = 2**bits - 1
                 g.copy_(torch.round((torch.clamp(g, -1, 1) + 1) / 2 * L) / L * 2 - 1)
 
     def forward(self, uv):  # uv (n, 2) in [0, 1]
         grid = (uv * 2 - 1)[None, None]
-        f0 = F.grid_sample(self.q(self.g0), grid, mode="bilinear", align_corners=False)[0, :, 0].T
-        f1 = F.grid_sample(self.q(self.g1), grid, mode="bilinear", align_corners=False)[0, :, 0].T
-        fr = uv * (self.size // 4) - 0.5
-        pe = torch.cat([torch.sin(2 * math.pi * fr), torch.cos(2 * math.pi * fr)], 1)
-        return torch.sigmoid(self.mlp(torch.cat([f0, f1, pe], 1)))
+        fs = [F.grid_sample(self.q(g, b), grid, mode="bilinear", align_corners=False)[0, :, 0].T
+              for g, (_, _, b) in zip(self.grids, self.cfg.grids)]
+        fr = uv * self.fine - 0.5
+        pe = torch.cat([torch.sin(2 * math.pi * fr), torch.cos(2 * math.pi * fr),
+                        torch.sin(math.pi * fr), torch.cos(math.pi * fr)], 1)
+        return torch.sigmoid(self.mlp(torch.cat(fs + [pe], 1)))
 
 
 def _target(maps: dict) -> np.ndarray:
@@ -173,13 +188,14 @@ def train_ntc(cfg: NtcConfig, maps: dict, mask: np.ndarray, device, seconds: flo
     tgt = torch.tensor(_target(maps), device=dev).reshape(-1, 8)
     ids = torch.tensor(np.flatnonzero(mask.ravel()), device=dev)
     m = Ntc(cfg, size, dev)
-    opt = torch.optim.Adam([{"params": [m.g0, m.g1], "lr": 1e-2}, {"params": m.mlp.parameters(), "lr": 2e-3}])
+    opt = torch.optim.Adam([{"params": list(m.grids), "lr": 1e-2}, {"params": m.mlp.parameters(), "lr": 2e-3}])
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: 0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * min(k / steps, 1))))
     if dev.type == "cuda":
         torch.cuda.synchronize()
     t0 = time.perf_counter()
     s = 0
     for s in range(steps):
-        if s == int(0.6 * steps) or time.perf_counter() - t0 > 0.6 * seconds:
+        if s >= int(0.7 * steps) or time.perf_counter() - t0 > 0.7 * seconds:
             m.noise = True
         pick = ids[torch.randint(0, len(ids), (batch,), device=dev)]
         uv = torch.stack([(pick % size).float() + 0.5, (pick // size).float() + 0.5], 1) / size
@@ -187,6 +203,7 @@ def train_ntc(cfg: NtcConfig, maps: dict, mask: np.ndarray, device, seconds: flo
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
+        sched.step()
         if time.perf_counter() - t0 > seconds:
             break
     m.noise = False
