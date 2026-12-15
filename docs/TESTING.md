@@ -22,6 +22,13 @@ The sessions and bursts in `test_ui_monkey.py` (rapid undo/redo, 60 nodes, keys 
 
 Bugs it found when it was added: a property field for an object that a queued undo had removed, a stale selection after a node edit, fast repeated adds picking the same name, the viewport drawing a scene the worker was changing, and `create_object` changing the graph and then reporting failure when the solver was cut off from the Output.
 
+**Worker results (issue 388).** A background thread's result reaches the window only through
+`app/ui_results.py` `UiResults`: queued to the GUI thread, dropped when a newer job of its kind started or the
+window is gone. `tests/app/test_ui_results.py` checks that delivery and fails when a module of `orrunfx.app` starts
+a thread or pool without it (unless its allow-list says the UI thread polls the result). The test suite sets
+`ORRUNFX_CHECK_THREADS=1`, which makes a delivery off the GUI thread raise; the monkey test's `a_late_results`
+and `test_late_worker_results_never_reach_what_is_gone` make answers stale before they land.
+
 **Coverage of new actions.** `tests/stress/test_monkey_coverage.py` lists every `self.act_*`, `self.*_btn` and
 `self.*_buttons` the app assigns and fails when the monkey test doesn't name one. Add a monkey step that presses a
 new action (menu actions without a dialog go into `MENU_ACTIONS`), or an `exempt` entry with a reason in

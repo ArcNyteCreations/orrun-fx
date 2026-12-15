@@ -524,7 +524,7 @@ class MainWindow(QMainWindow):
         self._live_timer.setInterval(30)
         self._live_timer.timeout.connect(self._flush_live)
 
-        self.geo_jobs = GeoJobs()  # node status and overlay meshes, cooked off the UI thread (B16)
+        self.geo_jobs = GeoJobs(parent=self)  # node status and overlay meshes, cooked off the UI thread (B16)
         self.thread = QThread(self)
         self.worker = SimWorker(self.engine)
         self.worker.moveToThread(self.thread)

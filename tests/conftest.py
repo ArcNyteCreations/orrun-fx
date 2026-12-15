@@ -21,6 +21,8 @@ import pytest
 # (not on nightly runs, whose speed limits are strict: the check dumps the whole graph several times per edit)
 if not any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMING", "ORRUNFX_NIGHTLY")):
     os.environ.setdefault("ORRUNFX_CHECK_FORKS", "1")
+# a worker result delivered off the GUI thread raises instead of touching widgets from a worker (app/ui_results.py)
+os.environ.setdefault("ORRUNFX_CHECK_THREADS", "1")
 
 try:
     from hypothesis import HealthCheck, settings

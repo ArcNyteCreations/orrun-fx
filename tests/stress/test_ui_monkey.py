@@ -984,6 +984,45 @@ def a_pose(r, w):
         {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror, "flip": w.rig.flip}[op]()
 
 
+def a_late_results(r, w):
+    """Ask a worker for something, then make the answer stale before it lands (issue 388's pattern): pose with the
+    live flesh and at once turn the tool off, move the selection or switch the flesh off; or toggle a flag and
+    scrub at once so a geometry job is overtaken. A result must land on the GUI thread or be dropped, never
+    reach what is gone (app/ui_results.py; ORRUNFX_CHECK_THREADS raises on a delivery off the GUI thread)."""
+    from PySide6.QtWidgets import QApplication
+
+    op = r.choice(["pose_off", "pose_deselect", "pose_flesh_off", "flags_scrub"])
+    if op == "flags_scrub":
+        nodes = list(w.engine.scene.graph["nodes"])
+        if nodes:
+            w.toggle_flag(r.choice(nodes), r.choice(["display", "template"]))
+            w.go_to(r.randint(0, 48))
+        QApplication.processEvents()
+        return
+    chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
+    if not chars:
+        return
+    w.selected = w.viewport.selected = r.choice(chars)
+    w._fill_props()
+    w.rig.set_on(True)
+    w.rig.set_flesh(True)
+    g = next((g for g in w.viewport.handles if getattr(g, "rig", False)), None)
+    parts = [p for p in w.rig.controls if p in w.rig.positions]
+    if g is not None and parts:
+        part = r.choice(parts)
+        g.hot = part
+        w._on_handle(g, part, {"by": [r.uniform(-0.3, 0.3) for _ in range(3)]}, True)
+    if op == "pose_off":
+        w.rig.set_on(False)
+    elif op == "pose_deselect":
+        w.selected = w.viewport.selected = None
+        w._fill_props()
+    else:
+        w.rig.set_flesh(False)
+    for _ in range(r.randint(0, 5)):  # sometimes the stale answer lands at once, sometimes later
+        QApplication.processEvents()
+
+
 def a_dope(r, w):
     """Animate a character (A7): Dope Sheet key moves, copies, mirrored pastes and deletes, several keys moved,
     stretched and deleted at once, onion skins, live flesh, the pose library (blended, and other bodies'); a limb's
@@ -1397,7 +1436,7 @@ ACTIONS = [
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_late_results, 2), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_edit_mode, 4), (a_rig_mode, 3),
 ]  # fmt: skip
 
@@ -1498,6 +1537,24 @@ def test_rapid_undo_redo_does_not_desync(app, window, errors):
         w.undo()
     settle(app, w)
     assert not errors.items, "\n".join(errors.items)
+    check_consistent(w)
+
+
+def test_late_worker_results_never_reach_what_is_gone(app, window, errors):
+    """Issue 388's pattern as a burst: live flesh and geometry jobs overtaken by the tool turning off, the selection
+    moving and scrubbing, again and again, with the character imported (a_late_results)."""
+    if not HAVE_USD:
+        pytest.skip("the test character is a USD package")
+    w = window
+    w.import_character(str(TEST_BODY))
+    settle(app, w)
+    r = random.Random(388)
+    for _ in range(30):
+        a_late_results(r, w)
+    settle(app, w)
+    pump(app, 0.5)
+    assert not errors.items, "\n".join(errors.items)
+    assert w.rig.results.parent() is w  # dropped with the window, whatever is still queued
     check_consistent(w)
 
 
