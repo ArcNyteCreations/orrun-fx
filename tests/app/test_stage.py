@@ -364,7 +364,7 @@ def test_round5_fixes(stage, app):
     w._stage_verb("Model")
     w.toggle_drawer("Find", False)
     w.toggle_drawer("Lens", False)
-    assert "Add puts objects in" in st._note
+    assert st._note.startswith("Empty scene") and "Add" in st._note
     w.add_object("rigid_box")
     for _ in range(200):
         if not w.busy and w.selected and "Lens" in w.stage_open:
@@ -491,8 +491,12 @@ def test_the_title_pill_keeps_its_width_while_frames_cook(stage):
 def test_lens_fields_show_focus(stage):
     from orrunfx.app.theme import TOKENS
 
-    assert "QFrame#stageDrawer QDoubleSpinBox:focus" in stage.styleSheet() + QApplication.instance().styleSheet()
-    assert TOKENS["border.focus"]
+    # the Gamma style paints fields and their focus ring (tests/app/test_gamma_reskin.py checks the pixels); the
+    # stylesheet must not take the painting back with a background or a border
+    assert QApplication.instance().property("orrunfx_gamma")
+    sheet = stage.styleSheet()
+    assert "QDoubleSpinBox:focus { background" not in sheet and "QDoubleSpinBox:focus {background" not in sheet
+    assert TOKENS["focus.ring"]
 
 
 def test_the_menu_button_lists_templates_at_the_top(stage):
