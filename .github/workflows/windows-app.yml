@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:  # the merge queue requires "build, install and self-test" too (always built there)
   workflow_dispatch:
 
 # One run per PR and one for main. On a PR a newer commit cancels the older run still going; on main a
@@ -106,7 +107,7 @@ jobs:
             "$(python -c 'import sys; print(sys.executable)')"
           python -c "import json; d = json.load(open('dist/orrunfx-sbom.cdx.json')); print(len(d['components']), 'components')"
       - name: Attest the installer (build provenance)
-        # anyone can check a downloaded installer: gh attestation verify <file> --repo ToraEch/orrun-fx
+        # anyone can check a downloaded installer: gh attestation verify <file> --repo ArcNyteCreations/orrun-fx
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:

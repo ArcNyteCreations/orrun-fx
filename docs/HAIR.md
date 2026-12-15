@@ -382,10 +382,15 @@ After each fibre substep (`hair/cloth_contact.py`), every free fibre point near 
 
 Gates (tests/hair/test_hair_cloth.py): a sheet rising at 0.5 m/s through hanging fibres sweeps them up and
 lets no free point through until it reaches the roots. A 60 cm square dropped over a head of 25 cm hair drapes
-over it; under 5% of the fibre points hanging beside it end up through it (about a third without the contact).
+over it; under 5% of the fibre points hanging beside it end up through it (3.6% measured, about 30% without the
+contact). "Through" means the fibre, walked from its root, crosses the cloth an odd number of times. The hood is
+chaotic (a 0.1 micrometre nudge moves the result several times over, on the CPU as on CUDA), so each hood gate
+runs four fixed nudged seeds and every one must pass (#365). The earlier measure (which side of the nearest face a
+point is on) misread folds: in one run 43 of 45 "through" points were still under the cloth, and it missed real ones.
 
-Known limit (one way): the cloth presses down to the skin, where real cloth would rest on the hair. Where cloth
-and scalp leave no room, a few fibres slip out. H7c-2 makes it two-way: on the VBD cloth a lagged per-vertex
+Known limit (one way): the cloth presses down to the skin, where real cloth would rest on the hair. Between guides
+(150 guides on a head are about 3 cm apart) it reaches the skin and slides under a guide's pinned root, and that
+whole fibre is outside. H7c-2 makes it two-way: on the VBD cloth a lagged per-vertex
 force from the hair (the cloth thread adds the hook); on ZOZO, which runs whole frames, a second pass against the
 hair's volume as an animated collision mesh.
 
@@ -398,9 +403,19 @@ corners, and the mean over the handover goes back to the cloth (`HairSolver.surf
 Resting hair hands the cloth its weight, m g. A guide stands for many real hairs, so the Hair Object's
 "Hairs per guide" (`represents`, default 1) scales what it pushes: 150 guides for a head's ~90k hairs is 600. ZOZO cannot take forces mid-frame: the Coupler catches its
 `NotImplementedError`, keeps the rule one way and warns once (the two-pass ZOZO route is still to come).
+The momentum alone does not hold a hood up: guides are centimetres apart and the cloth drapes between them onto
+the skin (#365). So two way, the VBD cloth also collides with the hair's **volume**: at every handover each Hair
+Object hands over a closed shell round its fibres (`HairSolver.volume_hulls`, the `hair/hull.py` shell also used
+for ZOZO's second pass: an icosphere whose every vertex sits 2 mm outside the farthest fibre point within 12
+degrees of it, never inside the scalp) with its velocities, and the cloth keeps a static mesh shape whose points,
+bounds and BVH are moved to it (`ClothVBDSolver.set_volume_collider`). Limits: to the cloth the hair is a firm
+shell (it does not squash under a heavy hood), and the shell is star-shaped about the body's centre (heads, manes,
+bodies of fur; a strand curling back behind itself is wrapped by its outer turn). Hair Object version 2 does this
+(`cloth_rests_on_hair`); version 1 nodes in old scenes keep the momentum-only behaviour.
 Gates: fibres lying on a still sheet press on it with the weight of their free points, within 10%
 (tests/hair/test_hair_cloth_two_way.py); the hood over 150 guides x 600 hairs leaves under 1% of the fibre
-points beside it through it (0.4% measured, 1.75% one way; tests/hair/test_hair_cloth.py, slow).
+points beside it through it on every seed (0 measured on the CPU; 0.9-2.1% before the volume; slow), and no cloth
+point ends up more than 1 mm inside the shell.
 
 **H7d, singeing (built).** Couple the gas solver into the hair solver (`field`, as for wind). When the gas carries
 temperature (`GasField.temperature`, K above ambient), every fibre point is a thin keratin cylinder heated by

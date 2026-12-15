@@ -668,9 +668,14 @@ class Deform:
         return Splats(P, N.astype(np.float32), (sp.radius * np.float32(self.scale())).astype(np.float32), sp.colour,
                       sp.brick, sp.opacity, sp.instance)
 
+    def mirrors(self) -> bool:
+        """Whether the deform turns space inside out (a negative determinant): faces must be wound back."""
+        return False
+
     def mesh(self, m: Mesh) -> Mesh:
         V, N = self.points(m.V, m.N)
-        return Mesh(V, m.Q, N.astype(np.float32), m.cell * self.scale(), m.brick, m.instance)
+        Q = m.Q[:, ::-1].copy() if self.mirrors() else m.Q
+        return Mesh(V, Q, N.astype(np.float32), m.cell * self.scale(), m.brick, m.instance)
 
     def particles(self, pt: Particles) -> Particles:
         P, _ = self.points(pt.P)
@@ -694,6 +699,9 @@ class Affine(Deform):
 
     def scale(self) -> float:
         return float(abs(np.linalg.det(self.xf[:, :3])) ** (1 / 3))
+
+    def mirrors(self) -> bool:
+        return bool(np.linalg.det(self.xf[:, :3]) < 0)
 
     def points(self, P, N=None):
         A, t = self.xf[:, :3], self.xf[:, 3]
