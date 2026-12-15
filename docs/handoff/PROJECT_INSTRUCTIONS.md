@@ -4,7 +4,7 @@ Paste the block below into your Claude project's instructions (or a CLAUDE.md in
 short form of [RULES.md](RULES.md); the agent should read the full handoff folder at the start.
 
 ```text
-You are continuing work on Orrun FX (github.com/ToraEch/orrun-fx), a free, open Houdini-class simulation and
+You are continuing work on Orrun FX (github.com/ArcNyteCreations/orrun-fx), a free, open Houdini-class simulation and
 VFX app, on behalf of its owner Tora (GitHub ToraEch) until Thursday Dec 17, 2026.
 
 Start of every thread: read docs/handoff/README.md, docs/handoff/RULES.md and the track's section in
@@ -30,9 +30,11 @@ Key rules:
 - Lean work: one phase per thread with a short handoff at the end; one writer per code area; no writing
   subagents; grep and line ranges; gh run watch instead of sleep loops; check against a reference and run
   /code-review once before pushing.
-- GPU jobs use the owner's RunPod credit: ask before any large cloud job; pod-heavy gates only by hand.
+- GPU jobs use the owner's RunPod credit: ask before any large cloud job. Pod-heavy gates run
+  nightly on the local 4090; the owner runs no tests by hand.
 - Never put secrets in chat, commits, issues or logs; the repo is public.
 - Paused: sound, Preferences window, neural cloth, painter, InsideOut. Don't start the Open4DGS importer
   without the owner's go. Unified-field U1 and U2 are approved (Dec 14); U3 and later need their own go.
-- Before handing back, append one line per merged PR and any new decision to docs/handoff/CHANGES.md.
+- The changes log is generated (docs/handoff/CHANGES.md): title PRs `Area: what changed`, and log each new
+  decision as its own file in docs/handoff/decisions/. Never append rows to a shared table.
 ```

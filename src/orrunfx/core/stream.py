@@ -22,7 +22,9 @@ bucket gives the very same nodes as ``PointLOD.build`` (tests/core/test_stream.p
 ``view(points)`` builds in the background, once per array (an array's buffer never changes after a node made
 it: copy-on-write), for the viewport. ``save``/``open`` keep a streamed LOD in a folder: ``meta.json`` (format
 ``orrunfx.stream/1``, written last, so a folder without it is an unfinished build) and raw little-endian
-files that numpy alone can map, so Orrun Render can read it without importing Orrun FX.
+files that numpy alone can map, so Orrun Render can read it without importing Orrun FX. The same format holds
+splat streams (meta ``kind`` "splats", below) and the unified field's brick stores (``kind`` "bricks",
+``orrunfx.unified.bricks``), which ``open_lod`` refuses.
 
 Settings: ``ORRUNFX_STREAM_BUCKET_ROWS`` (default 8,388,608 points per bucket), ``ORRUNFX_STREAM_WORKERS``
 (buckets built at once, default up to 4 as free RAM allows). Nothing here imports Qt.
@@ -431,6 +433,8 @@ def open_lod(folder: str | Path, meta: dict | None = None) -> PointLOD:
         meta = json.loads((folder / "meta.json").read_text())
     if meta.get("format") != FORMAT:
         raise ValueError(f"{folder}: not an {FORMAT} folder")
+    if meta.get("kind") == "bricks":  # the unified field's brick store shares the format, not the layout
+        raise ValueError(f"{folder}: a brick store; open it with orrunfx.unified.bricks.open_store")
     nodes = np.load(folder / "nodes.npy")
     levels = []
     for lev in range(meta["levels"]):

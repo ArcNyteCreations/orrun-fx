@@ -22,8 +22,8 @@ from typing import Any, Callable
 
 from . import __version__
 
-RELEASES = "https://api.github.com/repos/ToraEch/orrun-fx/releases"
-RELEASES_PAGE = "https://github.com/ToraEch/orrun-fx/releases"
+RELEASES = "https://api.github.com/repos/ArcNyteCreations/orrun-fx/releases"
+RELEASES_PAGE = "https://github.com/ArcNyteCreations/orrun-fx/releases"
 TAG_PREFIX = "v"
 CHANNELS = ("preview", "stable")
 TIMEOUT = 10  # seconds: a check must never hold the app up

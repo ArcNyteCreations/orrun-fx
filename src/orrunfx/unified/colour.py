@@ -49,6 +49,8 @@ class Part:
     uv: np.ndarray
     texture: np.ndarray
     name: str = ""
+    normals: np.ndarray | None = None  # (n, 3) world vertex normals, when the file has them
+    tangents: np.ndarray | None = None  # (n, 4) world vertex tangents + bitangent sign (glTF TANGENT)
 
 
 # -- reading a .gltf ---------------------------------------------------------------------------------------------
@@ -168,6 +170,8 @@ class Samples:
     c: np.ndarray  # (n, 3) float32, 0..255 sRGB
     uv: np.ndarray  # (n, 2) the texture coordinates they were read at
     part: np.ndarray  # (n,) int32, which part (texture)
+    tri: np.ndarray | None = None  # (n,) int64 triangle within the part
+    bary: np.ndarray | None = None  # (n, 3) barycentric weights
 
 
 def _tri_geometry(part: Part):
@@ -182,7 +186,7 @@ def sample(parts: list[Part], count: int, rng) -> Samples:
     geo = [_tri_geometry(pt) for pt in parts]
     areas = np.array([g[4].sum() for g in geo])
     per = rng.multinomial(count, areas / areas.sum())
-    P, N, C, UV, I = [], [], [], [], []
+    P, N, C, UV, I, T, W = [], [], [], [], [], [], []
     for j, (pt, (a, b, c, cr, area), k) in enumerate(zip(parts, geo, per, strict=True)):
         if k == 0:
             continue
@@ -195,7 +199,9 @@ def sample(parts: list[Part], count: int, rng) -> Samples:
         C.append(bilinear(pt.texture, uv))
         UV.append(uv)
         I.append(np.full(k, j, np.int32))
-    return Samples(*(np.concatenate(x) for x in (P, N, C, UV, I)))
+        T.append(t)
+        W.append(w)
+    return Samples(*(np.concatenate(x) for x in (P, N, C, UV, I, T, W)))
 
 
 def texel_size(parts: list[Part]) -> float:

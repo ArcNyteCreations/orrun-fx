@@ -85,7 +85,7 @@ platforms = ["windows", "linux"]
 source = "github-release"
 # Orrun FX's own ZOZO build (upstream plus packaging/zozo/*.patch, which adds buckling), released in this
 # repository under "zozo-..." tags by .github/workflows/zozo-release.yml
-repo = "ToraEch/orrun-fx"
+repo = "ArcNyteCreations/orrun-fx"
 only_tags = ["zozo-"]
 fallback_repo = "st-tech/ppf-contact-solver"  # only when tag is "latest" and this repo has no build for the machine
 # pinned with its hashes (review 2026-12-13, SEC-5): a new zozo-release run publishes a release, and a PR bumps
@@ -103,7 +103,7 @@ dest = "{components}/zozo"
 drop = ["**/.ppf-selfcontained"]
 env = { ORRUNFX_ZOZO_ROOT = "{found:frontend/__init__.py}" }
 modules = ["orrunfx.solvers.cloth_zozo"]
-pins = { "orrunfx.solvers.cloth_zozo:RELEASES" = "https://api.github.com/repos/ToraEch/orrun-fx/releases", "orrunfx.solvers.cloth_zozo:UPSTREAM_RELEASES" = "https://api.github.com/repos/st-tech/ppf-contact-solver/releases", "orrunfx.solvers.cloth_zozo:RELEASE_TAG_PREFIX" = "zozo-" }
+pins = { "orrunfx.solvers.cloth_zozo:RELEASES" = "https://api.github.com/repos/ArcNyteCreations/orrun-fx/releases", "orrunfx.solvers.cloth_zozo:UPSTREAM_RELEASES" = "https://api.github.com/repos/st-tech/ppf-contact-solver/releases", "orrunfx.solvers.cloth_zozo:RELEASE_TAG_PREFIX" = "zozo-" }
 
 # ---------------------------------------------------------------------------------------------------
 # Film audio tools. Each runs in its own Python environment (they pin clashing PyTorch versions), made by

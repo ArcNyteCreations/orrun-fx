@@ -135,7 +135,7 @@ drawing from Python first.
   B19 is a viewport LOD design.
 - Crash safety (PRE_RELEASE 2.2), one PR: **B15** sims play in their own process by default, crash toast with
   frame and log, drag/pinch through `Engine.sim_elsewhere`, recovery moves the bake cache to the new session
-  (kill test automated; 4090 steps in KILL_TEST.md). **B16** node status and overlay meshes cook on a geometry
+  (kill test automated on CPU and CUDA; KILL_TEST.md). **B16** node status and overlay meshes cook on a geometry
   thread (app/geo_jobs.py). **B17** revisited with a measured big scene (20k objects: 280 ms per autosave): copies
   over 512 KB go to an autosave thread, small scenes stay durable per edit; play keys on `Engine.changes`
   instead of a deep compare. **B19** viewport fluid capped at 2M particles, gathered on the device.
