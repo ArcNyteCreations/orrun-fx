@@ -26,6 +26,8 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 MIN_EV = -12.47393
 MAX_EV = 4.026069
 # row-vector form: rgb_out = rgb_in @ INSET (the GLSL source is column-major, so its listing reads the same)
