@@ -195,7 +195,7 @@ class SculptPanel(GlassFrame):
     def _fill_rows(self) -> None:
         while self.rows_lay.count():
             it = self.rows_lay.takeAt(0)
-            w = it.widget()
+            w = it.widget() if it is not None else None
             if w is not None:
                 w.deleteLater()
         for r in self.mode.layers:
@@ -210,7 +210,8 @@ class SculptPanel(GlassFrame):
     def _fit(self) -> None:
         if not self.isVisible():
             return
-        h = self.layout().totalHeightForWidth(self.width())
+        lay = self.layout()
+        h = lay.totalHeightForWidth(self.width()) if lay is not None else 0
         if h > 0 and h != self.height():
             self.setFixedHeight(h)
         self.place()

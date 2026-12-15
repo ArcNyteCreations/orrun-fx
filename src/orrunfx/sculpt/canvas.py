@@ -178,7 +178,7 @@ class Canvas:
 
     def to_bytes(self) -> bytes:
         keys = np.asarray(sorted(self.blocks), np.int32).reshape(-1, 3)
-        vals = np.stack([self.blocks[tuple(int(v) for v in k)] for k in keys]) if len(keys) else np.zeros((0, 7, 7, 7))
+        vals = np.stack([self.blocks[(int(k[0]), int(k[1]), int(k[2]))] for k in keys]) if len(keys) else np.zeros((0, 7, 7, 7))
         buf = io.BytesIO()
         np.savez_compressed(buf, cell=self.cell, keys=keys, blocks=vals.astype(np.float32))
         return buf.getvalue()
