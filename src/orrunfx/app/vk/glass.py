@@ -148,6 +148,7 @@ class GlassCompositor:
                                           address_u=spy.TextureAddressingMode.clamp_to_edge,
                                           address_v=spy.TextureAddressingMode.clamp_to_edge)
         self._keep: list = []
+        self.stamps = None  # a timestamp query pool (4): blur, probe, shapes and pictures timed (the 4090 gate)
         self.last_ms = 0.0
 
     # -- programs ------------------------------------------------------------------------------------------------
@@ -276,8 +277,12 @@ class GlassCompositor:
                                          usage=spy.BufferUsage.shader_resource)
         self._keep += [shape_buf, pt_buf, tri_buf]
         half = coarse = None
+        if self.stamps is not None:
+            enc.write_timestamp(self.stamps, 0)
         if shapes and frost:
             half, coarse = self.blur(enc, target)
+        if self.stamps is not None:
+            enc.write_timestamp(self.stamps, 1)
         if half is None:  # no frost anywhere: any texture stands in (never sampled)
             half = coarse = self._levels(w, h)[0][0]
         if shapes:
@@ -292,6 +297,8 @@ class GlassCompositor:
                 b["frame"] = spy.float2(w, h)
                 b["bed_lo"], b["bed_hi"] = float(GT.BED_ALPHA[0]), float(GT.BED_ALPHA[1])
                 cp.dispatch([len(shapes), 1, 1])
+        if self.stamps is not None:
+            enc.write_timestamp(self.stamps, 2)
         lx, ly = light
         n = max(1e-6, (lx * lx + ly * ly) ** 0.5)
         mat = material_colours(tokens)
@@ -337,3 +344,16 @@ class GlassCompositor:
                     rp.set_render_state(state)
                     rp.draw({"vertex_count": 6})
         rp.end()
+        if self.stamps is not None:
+            enc.write_timestamp(self.stamps, 3)
+        self.last = {"shapes": len(shapes), "layers": len(layers), "triangles": ntri,
+                     "picture_px": int(sum((lay.rect[2] - lay.rect[0]) * (lay.rect[3] - lay.rect[1])
+                                           for lay in layers if lay.picture is not None))}
+
+    def stage_ms(self) -> dict | None:
+        """GPU ms of the last compose's stages (``stamps`` set, after the frame was waited for)."""
+        if self.stamps is None:
+            return None
+        t = self.stamps.get_timestamp_results(0, 4)
+        return {"blur": round((t[1] - t[0]) * 1e3, 3), "probe": round((t[2] - t[1]) * 1e3, 3),
+                "draw": round((t[3] - t[2]) * 1e3, 3), **getattr(self, "last", {})}

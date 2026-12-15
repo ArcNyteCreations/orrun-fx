@@ -273,6 +273,8 @@ class VkSurfaceWidget(QWidget):
         enc.blit(out, tex)
         if self._glass is None:
             self._glass = GlassCompositor(self.device)
+        if self.timing and self._glass.stamps is None:
+            self._glass.stamps = self.device.create_query_pool(type=spy.QueryType.timestamp, count=4)
         bd = self.glass_backdrop
         self._glass.compose(enc, out, layers, px=dpr, light=self.glass_light(),
                             frost=bd is None or bool(bd.enabled), light_glass=light_glass())

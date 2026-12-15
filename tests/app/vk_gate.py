@@ -58,7 +58,7 @@ def main(out: Path) -> int:
     vp.timing = True
 
     def frames(sec: float) -> dict:
-        scene, glass, wall = [], [], []
+        scene, glass, wall, stages = [], [], [], []
         end = time.perf_counter() + sec
         while time.perf_counter() < end:
             vp.request_frame()
@@ -69,9 +69,13 @@ def main(out: Path) -> int:
                 scene.append(g[0])
                 glass.append(g[1])
                 wall.append(vp.frame_ms)
+                gl = getattr(vp, "_glass", None)
+                if gl is not None and gl.stamps is not None:
+                    stages.append(gl.stage_ms())
         med = (lambda v: round(statistics.median(v), 3) if v else None)
         return {"frames": len(scene), "scene_ms": med(scene), "glass_ms": med(glass), "wall_ms": med(wall),
-                "scene_p95_ms": round(sorted(scene)[int(0.95 * (len(scene) - 1))], 3) if scene else None}
+                "scene_p95_ms": round(sorted(scene)[int(0.95 * (len(scene) - 1))], 3) if scene else None,
+                "glass_stages": stages[len(stages) // 2] if stages else None}
 
     def mode(k: str) -> None:  # through the leg's button, as a user does (the leg latches it)
         b = getattr(win.stage, "view_buttons", {}).get(k) if getattr(win, "stage", None) is not None else None
