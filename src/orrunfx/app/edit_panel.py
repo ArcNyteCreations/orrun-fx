@@ -209,7 +209,7 @@ class EditPanel(GlassFrame):
         self._fill_cage(data)
         self.show()
         self._fit()
-        QTimer.singleShot(0, self._fit)  # new rows lay out on the next tick: fit again then
+        QTimer.singleShot(0, self, self._fit)  # new rows lay out on the next tick: fit again then
 
     def _fit(self) -> None:
         """Size the box to its contents at its fixed width (wrapped readouts and the cage badge need the height
