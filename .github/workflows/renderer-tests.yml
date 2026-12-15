@@ -45,6 +45,9 @@ jobs:
             mesa-vulkan-drivers libvulkan1  # lavapipe: the Slang renderer's software fallback (tests/test_slang.py)
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev,bench]"
+          # the tests import orrunfx from ../../src (PYTHONPATH below), so its imports must be here too:
+          # orrunfx.unified.colour_quality needs scipy (#442)
+          python -m pip install -q "scipy>=1.11"
       - name: Tests
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
