@@ -207,27 +207,13 @@ Sizes, from a 3,000-hair groom (17 points each): 2.4 MB as `.usda`, 0.65 MB as `
 **Direction (Tora, 12 December 2026):** final frames come from Orrun Render, so H4's Cycles path is a test
 yardstick, not the product. H5 is the product path, built in two parts with the renderer thread.
 
-**H5a, the fibre splat contract (built).** `export_hair_splats(node, path, start=None, end=None)` (MCP group
-`hair`, `hair/splats.py`) turns every fibre segment into one Gaussian:
-
-- centre = segment middle, local x axis = strand tangent, local z = the fibre normal (which way a ribbon faces);
-- `scales` = (half segment length, fibre radius, fibre radius), so a renderer can treat a hair row as an exact
-  **capsule**, which gives the offset `h` across the fibre that a hair BSDF needs;
-- `hair` (n, 5) per Gaussian = melanin, redness (pheomelanin share, the skin pigment model), longitudinal
-  roughness, azimuthal roughness, cuticle tilt in degrees. Defaults follow Principled Hair (0.3, 0.3, 2°), with
-  smoother whiskers, quills and spines. A NaN row means "not a hair": feather vanes and scales are flat Gaussians
-  (wide along the ribbon, thin through it) with an albedo until a ribbon BSDF exists;
-- `fibre` and `segment` per Gaussian, `ids` and `kinds` per fibre, so the renderer can tell fibres apart.
-
-Files: `.npz` (one frame; the renderer's tests load it without importing the app) or `.usda`/`.usdc`: a
-`ParticleField3DGaussianSplat` prim, the schema the character packages use, with `primvars:orrun:hair`
-(float, element size 5, -1 for "not a hair" because USD text has no NaN), `orrun:fibre`, `orrun:segment` and
-`splatchar:albedo`. A simulation writes positions, orientations and scales as time samples. Memory: 82 bytes per
-Gaussian (26 MB for 20,000 hairs of 16 segments). The renderer's fixture is `tests/data/hair/groom_small.npz`
-(400 hairs plus 24 feathers), rebuilt with `python -m orrunfx.hair.splats_fixture`.
-
-Gate: capsule ends equal the fibre points within 1 µm; frames orthonormal and right-handed; pigment equals the
-node; NPZ round trip exact; USD read back by usd-core within 1 µm; time samples per frame.
+**H5a, the fibre splat contract (retired by renderer FR8, 14 December 2026).** The `export_hair_splats` command
+and the File > Export > Hair as Splats item are gone: Orrun Render now hits hair as strands (round-cone pieces of
+the groom's Catmull-Rom curves, the Huang hair BSDF, vellus on skin fields; experimental/orrun-render README
+"What FR8 adds"), and splats are import and export only. It reads the same USD `export_hair` writes. A scene
+saved with the old hair splats migrates on load (each capsule becomes a straight two-point strand).
+`hair/splats.py` keeps `fibre_gaussians` (one Gaussian per segment, 82 bytes each) only as the size measure in
+the unified-field baseline (U0).
 
 **H5b, the hair BSDF in Orrun Render (renderer thread, next renderer phase after N2).** Agreed with the renderer
 thread: hair rows stay in the same Gaussian BVH, but the hit test for a hair row is an analytic ray-capsule
@@ -502,7 +488,7 @@ frame and never stored.
   on, posed or not. Its settings are Fibres, Shown fibres, Clump, Frizz, Length jitter, Density map and Seed.
   The wire carries only the shown fibres: an even pick that widens to cover the same skin. The binding is cached
   per node (the last four Fur nodes) and made again only when the skin topology, the guides' follicles or the spread settings change.
-  `export_hair_splats` on a Fur node makes every fibre, not just the shown ones, for Orrun Render. The
+  `export_hair` on a Fur node writes every fibre, not just the shown ones (Cycles and Orrun Render). The
   **Hair Object** has **Fur fibres** (`fur`, an added parameter). With it set, the hair solver makes the coat
   from the simulated guides every frame. The viewport shows up to 60,000 of those fibres, coloured, wetted and
   singed by their nearest guide. `HairSolver.fur(name, shown=None)` gives all of them.

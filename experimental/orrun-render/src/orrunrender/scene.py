@@ -32,6 +32,7 @@ import numpy as np
 
 from .principled import Principled
 from .skin import SkinParams
+from .strands import Strands
 
 CUTOFF_SIGMA = 3.0
 
@@ -80,6 +81,11 @@ class FieldInstance:
     bricks: object
     matrix: np.ndarray
     material: int = 0
+    # FR6 hero instance (bricks version 2): priority > 0 blends this store over the plain instances inside its
+    # cover box (local lo xyz, hi xyz) across ``band`` (local units); see field_store.Store.distance
+    priority: int = 0
+    cover: tuple | None = None
+    band: float = 0.0
     # FR4: where the instance is at the previous and next frame (3x4), for the Vector pass; None = not moving.
     # Not saved with the scene (a per-frame value, like Scene.camera_prev).
     matrix_prev: np.ndarray | None = None
@@ -126,12 +132,9 @@ class Gaussians:
     # part of a name before the first "/", e.g. "hero/hair" -> "hero")
     object_index: np.ndarray | None = None
     object_names: list[str] | None = None
-    # Hair (orrunfx.hair.splats contract): (n, 5) melanin, redness, roughness, radial roughness, cuticle tilt
-    # in degrees; a row of NaN = not a hair. Hair rows are capsules: local x = tangent, scales = (half
-    # length, radius, radius), shaded with the Huang 2022 hair BSDF (orrunrender.hair).
-    hair: np.ndarray | None = None
+    # Hair is not a splat: it renders as strands (FR8, ``Scene.add_strands``); splats are import/export only.
     # Principled surfaces on splats (cloth surfels): (n,) index into Scene.materials whose ``bsdf`` shades
-    # this Gaussian, with the Gaussian's own albedo as base colour; -1 = the R1 surface. Hair ignores it.
+    # this Gaussian, with the Gaussian's own albedo as base colour; -1 = the R1 surface.
     material: np.ndarray | None = None
     # (n,) 1 = this surfel is one face of a closed shell (seen from its front only, +z out), as the cloth
     # writer's orrun:shell; 0 = two-sided. Surfels with subsurface are always one-sided.
@@ -170,13 +173,6 @@ class Gaussians:
             k = self.skin[ok]
             if np.any((k[:, :4] < 0) | (k[:, :4] > 1)) or np.any(k[:, 4:] <= 0):
                 raise ValueError("Gaussian skin: fractions must be in [0, 1], thickness and scatter positive")
-        if self.hair is not None:
-            self.hair = np.broadcast_to(np.asarray(self.hair, dtype=np.float64), (n, 5)).copy()
-            k = self.hair[self.is_hair]
-            if np.any((k[:, :2] < 0) | (k[:, :2] > 1)) or np.any(k[:, 2] <= 0):
-                raise ValueError("Gaussian hair: melanin and redness must be in [0, 1], roughness positive")
-            if np.any(self.scales[self.is_hair, 1] <= 0):
-                raise ValueError("Gaussian hair: radius (second scale) must be positive")
         if np.any((self.subsurface < 0) | (self.subsurface > 1)):
             raise ValueError("Gaussian subsurface weights must be in [0, 1]")
         if np.any(self.subsurface_radius <= 0):
@@ -195,13 +191,7 @@ class Gaussians:
 
     @property
     def is_surfel(self) -> np.ndarray:
-        return (self.scales[:, 2] == 0.0) & ~self.is_hair
-
-    @property
-    def is_hair(self) -> np.ndarray:
-        if self.hair is None:
-            return np.zeros(len(self.positions), dtype=bool)
-        return ~np.isnan(self.hair[:, 0])
+        return self.scales[:, 2] == 0.0
 
     def rotation_matrices(self) -> np.ndarray:
         """(n, 3, 3) matrices whose columns are each Gaussian's local axes in world space."""
@@ -211,9 +201,6 @@ class Gaussians:
         """World-space boxes around each Gaussian's 3-sigma ellipsoid (or disc)."""
         r = self.rotation_matrices()
         half = CUTOFF_SIGMA * np.sqrt(np.einsum("nij,nj->ni", r**2, self.scales**2)) + 1e-6
-        hr = self.is_hair
-        if hr.any():  # capsules: the segment's extent along each world axis plus the radius
-            half[hr] = np.abs(r[hr, :, 0]) * self.scales[hr, :1] + self.scales[hr, 1:2] + 1e-6
         return self.positions - half, self.positions + half
 
     @staticmethod
@@ -231,8 +218,6 @@ class Gaussians:
             None if all(p.skin is None for p in parts) else np.concatenate(
                 [p.skin if p.skin is not None else np.full((len(p), 6), np.nan) for p in parts]),
             *Gaussians._merge_objects(parts),
-            hair=None if all(p.hair is None for p in parts) else np.concatenate(
-                [p.hair if p.hair is not None else np.full((len(p), 5), np.nan) for p in parts]),
             material=np.concatenate([p.material for p in parts]),
             shell=np.concatenate([p.shell for p in parts]),
             chunks=None if all(p.chunks is None for p in parts) else np.concatenate(
@@ -353,6 +338,8 @@ class Scene:
     camera_next: Camera | None = None
     lamps: list[Lamp] = field(default_factory=list)
     fields: list[FieldInstance] = field(default_factory=list)
+    strands: list[Strands] = field(default_factory=list)  # FR8: hair as curves
+    volumes: list = field(default_factory=list)  # FR6: volume.Volume (smoke, fire); one per scene for now
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -377,7 +364,8 @@ class Scene:
             return LampGeometry(self, set(), {}, None)
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
-                   self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields))
+                   self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields),
+                   list(self.strands), list(self.volumes))
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
@@ -451,7 +439,7 @@ class Scene:
         self.meshes.append(mesh)
         return mesh
 
-    def add_field(self, name: str, bricks, material: int = 0, matrix=None) -> FieldInstance:
+    def add_field(self, name: str, bricks, material: int = 0, matrix=None, hero=None) -> FieldInstance:
         """FR1: a brick store (``field.BrickSet``) as an object, placed by ``matrix`` (3x4 or 4x4 local-to-world,
         default identity). Field surfaces can't emit light. FR6: subsurface and biophysical skin walk inside the field
         (inside = negative distance; the walk leaves where the distance turns positive). FR2: a store
@@ -472,9 +460,39 @@ class Scene:
         if getattr(lv0, "facing", None) is not None and "roughmetal" in getattr(lv0, "tiles", {}) and mat.bsdf is None:
             raise ValueError(f"field {name} has roughness/metal tiles (FR2): give it a Principled material "
                              "(add_material(..., bsdf=Principled())), whose roughness and metallic the tiles replace")
+        tiles = getattr(lv0, "tiles", {}) if getattr(lv0, "facing", None) is not None else {}
+        if any(k in tiles for k in ("skin_epi", "skin_derm")) and mat.skin is None:
+            raise ValueError(f"field {name} has skin tiles (FR6): give it a skin material (add_material(..., "
+                             "skin=SkinParams(...))), whose values stand where the store has no tile")
         inst = FieldInstance(str(name), bricks, m, int(material))
+        if hero is not None:  # (priority, cover (6,), band)
+            pri, cov, band = hero
+            cov = tuple(map(float, np.asarray(cov, np.float64).reshape(6)))
+            if int(pri) <= 0 or not all(cov[k] < cov[k + 3] for k in range(3)) or float(band) <= 0:
+                raise ValueError(f"field {name}: a hero needs priority > 0, a cover box with lo < hi and a band > 0")
+            inst.priority, inst.cover, inst.band = int(pri), cov, float(band)
         self.fields.append(inst)
         return inst
+
+    def add_strands(self, st: Strands) -> Strands:
+        """FR8: hair as curves (``strands.Strands``: the hair tool's Catmull-Rom curves, ``strands.read_hair_usda``,
+        or ``strands.vellus`` grown on a field), shaded with the Huang 2022 hair BSDF."""
+        if not isinstance(st, Strands):
+            raise TypeError("add_strands takes a strands.Strands")
+        if len(st):
+            self.strands.append(st)
+        return st
+
+    def add_volume(self, vol) -> None:
+        """FR6: a participating medium (``volume.Volume``: Cycles' Principled Volume over sparse grids, e.g.
+        ``volume.pyro_volume(read_vdb(path), ambient)``). Grids are in scene units; density and emission are
+        per metre (``unit_scale``). One volume per scene: merge grids onto one lattice for more."""
+        from .volume import Volume
+        if not isinstance(vol, Volume):
+            raise TypeError("add_volume takes a volume.Volume")
+        if self.volumes:
+            raise ValueError("one volume per scene for now: put the grids on one lattice")
+        self.volumes.append(vol)
 
     def add_gaussians(self, g: Gaussians) -> None:
         self.gaussians = g if self.gaussians is None else Gaussians.concat([self.gaussians, g])
@@ -509,7 +527,12 @@ class Scene:
             "lamps": [{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()}
                       for la in self.lamps],
             "fields": [],
+            "strands": [],
         }
+        for i, st in enumerate(self.strands):
+            arrays.update({f"strands{i}_p": st.points, f"strands{i}_c": st.counts, f"strands{i}_w": st.widths,
+                           f"strands{i}_h": st.hair})
+            meta["strands"].append({"name": st.name, "basis": st.basis})
         stores: dict[int, int] = {}
         for f in self.fields:
             if id(f.bricks) not in stores:
@@ -517,7 +540,20 @@ class Scene:
                 from .field import to_arrays
                 arrays.update(to_arrays(f.bricks, f"store{stores[id(f.bricks)]}/"))
             meta["fields"].append({"name": f.name, "store": stores[id(f.bricks)], "material": f.material,
-                                   "matrix": np.asarray(f.matrix).tolist()})
+                                   "matrix": np.asarray(f.matrix).tolist(),
+                                   "hero": None if not f.priority else [f.priority, list(f.cover), f.band]})
+        meta["volumes"] = []
+        for i, v in enumerate(self.volumes):
+            grids = {}
+            for gname in ("density", "temperature_grid", "flame"):
+                g = getattr(v, gname)
+                if g is not None:
+                    arrays[f"vol{i}_{gname}_tiles"] = g.tiles
+                    arrays[f"vol{i}_{gname}_blocks"] = g.blocks
+                    grids[gname] = {"voxel_size": g.voxel_size, "translation": list(g.translation)}
+            meta["volumes"].append({"grids": grids, **{k: (list(x) if isinstance(x, tuple) else x)
+                                    for k, x in v.__dict__.items()
+                                    if k not in ("density", "temperature_grid", "flame")}})
         for i, m in enumerate(self.meshes):
             arrays[f"mesh{i}_v"] = m.vertices
             arrays[f"mesh{i}_t"] = m.triangles
@@ -529,8 +565,6 @@ class Scene:
             meta["gaussian_sss"] = [g.subsurface_ior, g.subsurface_roughness]
             if g.skin is not None:
                 arrays["g_skin"] = g.skin
-            if g.hair is not None:
-                arrays["g_hair"] = g.hair
             if (g.material >= 0).any():
                 arrays["g_mat"] = g.material
             if (g.shell > 0).any():
@@ -571,15 +605,39 @@ class Scene:
                 from .field import from_arrays
                 pre = f"store{k}/"
                 loaded[k] = from_arrays({n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)})
-            scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]))
+            scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]), f.get("hero"))
+        for i, sm in enumerate(meta.get("strands", [])):
+            scene.add_strands(Strands(arrays[f"strands{i}_p"], arrays[f"strands{i}_c"], arrays[f"strands{i}_w"],
+                                      arrays[f"strands{i}_h"], sm["basis"], sm["name"]))
+        hair_rows = None
+        if "g_hair" in arrays:  # FR8 migration: hair splats (capsules) become straight two-point strands
+            hair_rows = ~np.isnan(np.asarray(arrays["g_hair"], np.float64)[:, 0])
+            if hair_rows.any():
+                hr = np.asarray(arrays["g_hair"], np.float64)[hair_rows]
+                sc = np.asarray(arrays["g_scale"], np.float64)[hair_rows]
+                ax = quat_to_matrix(np.asarray(arrays["g_rot"], np.float64)[hair_rows])[:, :, 0] * sc[:, :1]
+                c = np.asarray(arrays["g_pos"], np.float64)[hair_rows]
+                scene.add_strands(Strands(np.stack([c - ax, c + ax], 1).reshape(-1, 3), np.full(len(c), 2),
+                                          np.repeat(2.0 * sc[:, 1], 2), hr, "linear", "hair"))
+        if meta["gaussians"] and hair_rows is not None and hair_rows.all():
+            meta["gaussians"] = False
+        for i, vm in enumerate(meta.get("volumes", [])):
+            from .volume import Grid, Volume
+            gr = {k: Grid(arrays[f"vol{i}_{k}_tiles"], arrays[f"vol{i}_{k}_blocks"], float(g["voxel_size"]),
+                          tuple(g["translation"])) for k, g in vm["grids"].items()}
+            kw = {k: (tuple(x) if isinstance(x, list) else x) for k, x in vm.items() if k != "grids"}
+            scene.add_volume(Volume(gr["density"], gr.get("temperature_grid"), gr.get("flame"), **kw))
         if meta["gaussians"]:
             ior, rough = meta.get("gaussian_sss", [1.4, 1.0])
+            arrays = {k: arrays[k] for k in arrays.files}
+            if hair_rows is not None and hair_rows.any():
+                for k in [k for k in arrays if k.startswith("g_") and k != "g_hair"]:
+                    arrays[k] = arrays[k][~hair_rows]
             scene.gaussians = Gaussians(arrays["g_pos"], arrays["g_scale"], arrays["g_rot"], arrays["g_op"], arrays["g_alb"],
                                         arrays["g_sss"] if "g_sss" in arrays else None,
                                         arrays["g_sss_r"] if "g_sss_r" in arrays else None, float(ior), float(rough),
                                         arrays["g_skin"] if "g_skin" in arrays else None,
                                         arrays["g_obj"] if "g_obj" in arrays else None, meta.get("gaussian_objects"),
-                                        arrays["g_hair"] if "g_hair" in arrays else None,
                                         arrays["g_mat"] if "g_mat" in arrays else None,
                                         arrays["g_shell"] if "g_shell" in arrays else None)
         return scene

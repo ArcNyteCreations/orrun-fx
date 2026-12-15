@@ -18,7 +18,6 @@ KINDS = {
     "gas": ("OpenVDB volume (*.vdb)", "smoke.vdb", "export_gas_vdb"),
     "gas_seq": ("", "smoke_frames", "export_baked_gas"),  # a folder: gas_####.vdb + pyro.json, from the bake
     "hair": ("USD scene (*.usda)", "hair.usda", "export_hair"),
-    "hair_splats": ("USD splats (*.usda);;Numpy splats, one frame (*.npz)", "hair_splats.usda", "export_hair_splats"),
 }
 
 
@@ -56,7 +55,7 @@ def why_not(w, kind: str) -> str:
         if not w.engine.scene.gas_domains:
             return N["need_gas"]
         return "" if getattr(w, "_baked_gas", 0) else N["need_bake"]
-    if kind in ("hair", "hair_splats"):
+    if kind == "hair":
         return "" if fibre_node(w) else N["need_hair"]
     return ""
 
@@ -107,7 +106,7 @@ def export(w, kind: str, path: str | None = None) -> bool:
         args = {"folder": path, "start": int(w.slider.range_in), "end": int(w.slider.range_out)}
     elif kind == "cache_hero":
         args["hero"] = True
-    elif kind in ("hair", "hair_splats"):
+    elif kind == "hair":
         node = fibre_node(w)
         args["node"] = node
         g = w.engine.scene.graph["nodes"][node]
@@ -141,7 +140,7 @@ _USD = (".usda", ".usdc", ".usd")
 
 def done_text(name: str, result) -> str | None:
     """The hint line after an export finished (None for any other command)."""
-    if name not in ("export_cache", "export_gas_vdb", "export_baked_gas", "export_hair", "export_hair_splats") \
+    if name not in ("export_cache", "export_gas_vdb", "export_baked_gas", "export_hair") \
             or not isinstance(result, dict):
         return None
     if name == "export_baked_gas":
@@ -158,5 +157,5 @@ def done_text(name: str, result) -> str | None:
         pass
     what = {"export_cache": f"{result.get('frames', '')} frames".strip(),
             "export_gas_vdb": f"smoke and fire at frame {result.get('frame', '?')}",
-            "export_hair": "hair", "export_hair_splats": "hair splats"}[name]
+            "export_hair": "hair"}[name]
     return f"Exported {what} to {p.name}{size}"

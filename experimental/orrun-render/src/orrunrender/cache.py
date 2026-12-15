@@ -289,7 +289,9 @@ def cache_entry(cd: CacheData, kind: int, prim: int, x: wp.vec3, d: wp.vec3, ng:
                 fb: int, fp: wp.vec3, fn: wp.vec3) -> int:
     """Index into cd.e for a hit of ray direction d (kind 1 triangle with geometric normal ng, kind 2
     Gaussian, kind 3 field: instance prim, brick row fb, brick cells fp, local normal fn); -1 = no entry
-    (hair, a field brick with no entries, the inside of a field surface)."""
+    (strand hair, kind 4; a field brick with no entries; the inside of a field surface)."""
+    if kind >= 4:
+        return -1
     if kind == 3:
         return field_entry(cd, prim, fb, fp, fn, ng, d)
     if kind == 1:
@@ -302,8 +304,6 @@ def cache_entry(cd: CacheData, kind: int, prim: int, x: wp.vec3, d: wp.vec3, ng:
         k = cd.tri_off[prim] + tri_cell(x, a, b, c, cd.tri_res[prim])
         return 2 * k + side
     sf = g_surfel[prim]
-    if sf == 3:
-        return -1
     side = int(0)
     if sf >= 1:
         rt = g_rt[prim]

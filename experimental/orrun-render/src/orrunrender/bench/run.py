@@ -75,7 +75,7 @@ def furnace_case(kind: str, albedo: float, res: int, spp: int, device: str | Non
             "spp": spp, "seconds": r.stats.seconds}
 
 
-SPP_CAP = {"groom": 4096}  # 160,000 hair capsules: keep the bench inside its time budget
+SPP_CAP = {"groom": 4096}  # 20,000 strands of 8 segments: keep the bench inside its time budget
 
 
 def compare_case(name: str, res: int, ref_spp: int, seconds: float, device: str | None, cycles_device: str,

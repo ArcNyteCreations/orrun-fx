@@ -82,7 +82,7 @@ LODS = ("far", "mid", "near")
 SPREAD = (2.0, 2.4)
 FAMILY = {"object": "obj", "collider": "obj", "modify": "mod", "attribute": "mod", "geometry": "geo",
           "field": "fld", "solver": "sol", "output": "out", "hair": "hair", "asset": "asset", "subnet": "sub",
-          "zone": "zone", "simulation": "zone"}
+          "zone": "zone", "simulation": "zone", "particles": "zone", "gas": "zone"}
 UNIT_WORD = {"points": "pts", "faces": "faces", "pieces": "pieces", "objects": "objects", "solvers": "solvers"}
 UNIT_ONE = {"points": "pt", "faces": "face", "pieces": "piece", "objects": "object", "solvers": "solver"}
 
@@ -216,6 +216,11 @@ TYPE_ICON = {
     "group_create": "tag", "field_to_mesh": "mesh.field", "sound_material": "tag",
     "foreach_begin": "each", "foreach_end": "each", "repeat_begin": "loop", "repeat_end": "loop",
     "sim_begin": "clock", "sim_end": "clock", "particle_step": "points", "bake": "disk",
+    **{k: "smoke" for k in ("gas_volume", "gas_emit", "gas_advect", "gas_buoyancy", "gas_vorticity", "gas_diffuse",
+                            "gas_project", "gas_dissipate")},
+    **{k: "wave" for k in ("force_wind", "force_fan", "force_point", "force_vortex", "force_drag")},
+    **{k: "points" for k in ("particle_source", "particle_attract", "particle_collide", "particle_kill",
+                             "particle_follow_gas")},
 }
 FAMILY_ICON = {"obj": "box", "mod": "move", "geo": "mesh", "fld": "shape", "sol": "solver", "out": "out",
                "hair": "hair", "asset": "asset", "sub": "copy", "zone": "loop"}

@@ -12,7 +12,7 @@ import json
 
 import numpy as np
 
-HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats", "bake_hair_hull")
+HAIR_COMMANDS = ("groom_stroke", "groom_clear", "export_hair", "bake_hair_hull")
 
 
 def _err(msg: str):
@@ -123,25 +123,6 @@ class HairCommands:
         maker = fur_maker(node, skin, skin.triangles()[0], st, p)
         fr = maker.make(skin.P, st.grid())
         return fr.to_strands(maker.b, st)
-
-    def export_hair_splats(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
-        """Write a node's fibres as strand-aligned Gaussians for Orrun Render: one Gaussian per segment (x axis =
-        tangent, scales = half length, radius, radius) with a hair row per Gaussian (melanin, redness, roughness,
-        radial roughness, cuticle tilt). path ends in .npz (one frame), .usda or .usdc (a splat particle field;
-        give start and end to write a simulation as time samples)."""
-        from ..core.commands import _path
-        from .splats import write_hair_splats
-
-        out = self._fibre_frames(node, start, end)
-        p = _path(path)
-        if p.suffix not in (".npz", ".usda", ".usdc"):
-            raise _err(f"path must end in .npz, .usda or .usdc, got {p.name!r}")
-        try:
-            return write_hair_splats(p, out, name=node, fps=float(self.scene.settings.fps))
-        except ValueError as e:
-            raise _err(str(e)) from None
-        except OSError as e:
-            raise _err(f"could not write {p}: {e.strerror or e}") from None
 
     def export_hair(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
         """Write a node's fibres (Groom Fibres, Fibre Solver...) to USD for Cycles: round fibres as BasisCurves

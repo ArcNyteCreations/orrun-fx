@@ -10,10 +10,11 @@ Passes (all averaged over the pixel's samples, like Cycles):
 - ``Combined`` RGBA (A = 1, or the share of samples that hit something with ``transparent=True``,
   which also leaves the sky out, like Blender's transparent film).
 - Light: ``DiffDir``, ``DiffInd``, ``DiffCol``, ``GlossDir``, ``GlossInd``, ``GlossCol``, ``TransDir``,
-  ``TransInd``, ``TransCol``, ``Emit``, ``Env``. Light on the first surface is split by that surface's
+  ``TransInd``, ``TransCol``, ``VolumeDir``, ``VolumeInd`` (FR6: light whose path scattered first in a
+  volume; no colour pass, as Cycles), ``Emit``, ``Env``. Light on the first surface is split by that surface's
   closures as Cycles does (direct light by each closure's share, later bounces by the shares of the
   sampled direction) and divided by the matching colour pass, so
-  ``sum(Col * (Dir + Ind)) + Emit + Env = Combined``. Colours are Cycles' closure weight x albedo:
+  ``sum(Col * (Dir + Ind)) + VolumeDir + VolumeInd + Emit + Env = Combined``. Colours are Cycles' closure weight x albedo:
   diffuse = Lambert, sheen and subsurface (subsurface light is diffuse, as in Blender 4 and later);
   glossy = coat, metal, specular, glass reflection and hair (Principled Hair is glossy in Cycles);
   transmission = glass refraction.
@@ -48,7 +49,8 @@ from . import spectral as sp
 from .hair import hair_albedo, hair_frame
 from .principled import PMat, c4, closures_setup
 from .field_gpu import FieldShade, field_normals, field_shade, shade_colour, shade_roughmetal
-from .render import RAY_EPS, Renderer, SplatTree, gaussian_normal, onb_cosine, trace
+from .render import Renderer, SplatTree, gaussian_normal, hair_preview, onb_cosine, trace
+from .volume import vol_col4, vol_k4, vol_shadow
 from .scene import Camera, Scene
 
 CRYPTO_RANKS = 6  # three layers (00, 01, 02) of two id/coverage pairs, Blender's default depth
@@ -70,8 +72,8 @@ def aov_kernel(
     mat_pidx: wp.array(dtype=int), mat_sss: wp.array(dtype=float), g_mat: wp.array(dtype=int),
     g_sss: wp.array(dtype=float), pmats: wp.array(dtype=PMat), p_spec: wp.array(dtype=wp.vec3),
     p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3), p_tab: wp.array(dtype=float),
-    g_hair: wp.array(dtype=wp.vec4), g_hair2: wp.array(dtype=wp.vec3),
-    gloss: wp.array(dtype=wp.vec3), trans: wp.array(dtype=wp.vec3),
+    n_splat_obj: int,
+    gloss: wp.array(dtype=wp.vec3), trans: wp.array(dtype=wp.vec3), vol_a: wp.array(dtype=float),
     to_prev: wp.array(dtype=wp.mat44), to_next: wp.array(dtype=wp.mat44),
     pos_prev: wp.array(dtype=wp.vec3), pos_next: wp.array(dtype=wp.vec3),
 ):
@@ -88,6 +90,10 @@ def aov_kernel(
         obj_ids[s, pix] = -1
         mat_ids[s, pix] = -1
         if h.kind == 0:
+            if gbvh.vol.n > 0:  # FR6: smoke in front of the sky counts in alpha by its opacity (as Cycles)
+                tv = vol_shadow(gbvh.vol, cam_pos, d, 1.0e30, vol_col4(gbvh.vol, wp.vec4(0.0), 0),
+                                vol_k4(gbvh.vol, wp.vec4(0.0), 0), wp.randi(rng))
+                vol_a[pix] = vol_a[pix] + 1.0 - wp.clamp((tv[0] + tv[1] + tv[2]) / 3.0, 0.0, 1.0)
             continue
         x = cam_pos + h.t * d
         n = h.normal
@@ -113,11 +119,15 @@ def aov_kernel(
             fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal)  # FR2: the field's tiles
             if fs.ok == 1:
                 alb = shade_colour(gbvh.fld, fs, alb)
+        elif h.kind == 4:  # FR8: a strand set; its object id comes after the splats', its material after theirs
+            alb = hair_preview(gbvh.st, h.prim)
+            obj_ids[s, pix] = n_mesh_obj + gbvh.fld.n + n_splat_obj + gbvh.st.cobj[gbvh.st.curve[h.prim]]
+            mat_ids[s, pix] = n_mats + 1
         else:
             n = gaussian_normal(x, g_pos[h.prim], g_rt[h.prim], g_inv_s[h.prim], g_surfel[h.prim], d)
             alb = g_albedo[h.prim]
             gm = g_mat[h.prim]
-            if gm >= 0 and g_surfel[h.prim] != 3:
+            if gm >= 0:
                 pid = mat_pidx[gm]
                 sssw = g_sss[h.prim]
             obj_ids[s, pix] = n_mesh_obj + gbvh.fld.n + g_obj[h.prim]
@@ -148,12 +158,11 @@ def aov_kernel(
             albedo[pix] = albedo[pix] + wp.vec3(cl.col_d[0], cl.col_d[1], cl.col_d[2])
             gloss[pix] = gloss[pix] + wp.vec3(cl.col_g[0], cl.col_g[1], cl.col_g[2])
             trans[pix] = trans[pix] + wp.vec3(cl.col_t[0], cl.col_t[1], cl.col_t[2])
-        elif h.kind == 2 and g_surfel[h.prim] == 3:  # hair: a glossy closure in Cycles
-            rtm = g_rt[h.prim]
-            hp = g_hair[h.prim]
-            cov = h.t * tan_half / float(width) / g_inv_s[h.prim][1]
-            fr = hair_frame(wp.vec3(rtm[0, 0], rtm[0, 1], rtm[0, 2]), n, -d, cov,
-                            wp.vec4(hp[0], hp[1], hp[2], hp[0]), hp[3], g_hair2[h.prim][2])
+        elif h.kind == 4:  # hair: a glossy closure in Cycles
+            hp = gbvh.st.hair[gbvh.st.curve[h.prim]]
+            cov = h.t * tan_half / float(width) / h.fp[0]
+            fr = hair_frame(h.fn, n, -d, cov, wp.vec4(hp[0], hp[1], hp[2], hp[0]), hp[3],
+                            gbvh.st.hair2[gbvh.st.curve[h.prim]][2])
             hal = hair_albedo(fr)
             gloss[pix] = gloss[pix] + wp.vec3(hal[0], hal[1], hal[2])
         else:
@@ -169,9 +178,12 @@ def aov_kernel(
             xn = wp.transform_point(to_next[h.prim], x)
         pos_prev[pix] = pos_prev[pix] + xp
         pos_next[pix] = pos_next[pix] + xn
-        o = x + ng * RAY_EPS
+        o = x + ng * h.eps
         if h.kind == 2:
             o = x
+        if h.kind == 4:  # FR8: from exactly on the fibre, skipping its piece
+            o = x
+            skip = -2 - h.prim
         ad = onb_cosine(ng, wp.randf(rng), wp.randf(rng))
         ha = trace(mesh, gbvh, o, ad, skip, wp.randi(rng), g_pos, g_rt, g_inv_s, g_op, g_surfel, ao_dist, 0)
         if ha.kind == 0:
@@ -313,7 +325,7 @@ def _object_names(scene: Scene) -> list[str]:
     names = [m.name for m in scene.meshes] + [f.name for f in scene.fields]
     if scene.gaussians is not None and len(scene.gaussians):
         names += list(scene.gaussians.object_names)
-    return names
+    return names + [st.name for st in scene.strands]
 
 
 def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = None, spectral: bool = False,
@@ -337,7 +349,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
         tri_obj = np.concatenate([tri_obj, np.zeros(r.tri_mat.shape[0] - len(tri_obj), dtype=np.int32)])
     g = scene.gaussians
     g_obj = g.object_index.astype(np.int32) if g is not None and len(g) else np.zeros(1, dtype=np.int32)
-    acc = {k: wp.zeros(npix, dtype=float, device=dev) for k in ("hits", "depth", "ao", "splat")}
+    acc = {k: wp.zeros(npix, dtype=float, device=dev) for k in ("hits", "depth", "ao", "splat", "vol_a")}
     acc.update({k: wp.zeros(npix, dtype=wp.vec3, device=dev)
                 for k in ("normal", "position", "albedo", "gloss", "trans", "pos_prev", "pos_next")})
     to_prev, to_next = field_motion(scene)
@@ -350,6 +362,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
     tan_half = math.tan(math.radians(scene.camera.fov_deg) / 2)
     tri_obj_wp = wp.array(tri_obj, dtype=int, device=dev)
     g_obj_wp = wp.array(g_obj, dtype=int, device=dev)
+    n_splat_obj = len(g.object_names) if g is not None and len(g) else 0
     done = 0
     while done < spp:
         n = min(chunk, spp - done)
@@ -361,7 +374,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
             w, h, done, n, int(seed), float(ao_distance),
             acc["hits"], acc["depth"], acc["normal"], acc["position"], acc["albedo"], acc["ao"], acc["splat"],
             obj_ids, mat_ids, r.mat_pidx, r.mat_sss, r.g_mat, r.g_sss, r.pmats, r.p_spec, r.p_coat, r.p_sheen,
-            r.p_tab, r.g_hair, r.g_hair2, acc["gloss"], acc["trans"], to_prev_wp, to_next_wp,
+            r.p_tab, n_splat_obj, acc["gloss"], acc["trans"], acc["vol_a"], to_prev_wp, to_next_wp,
             acc["pos_prev"], acc["pos_next"]])
         crypto_obj.add(obj_ids.numpy()[:n])
         crypto_mat.add(mat_ids.numpy()[:n])
@@ -397,7 +410,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
 
     if transparent:
         combined = combined - light["env"]
-        alpha = cov
+        alpha = np.minimum(cov + get("vol_a") / spp, 1.0)  # surfaces are opaque; smoke over the sky by its opacity
     else:
         alpha = np.ones_like(cov)
     vector = np.zeros((h, w, 4))
@@ -429,6 +442,8 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
         "TransDir": (split["trans"][0].astype(f), "RGB"),
         "TransInd": (split["trans"][1].astype(f), "RGB"),
         "TransCol": (split["trans"][2].astype(f), "RGB"),
+        "VolumeDir": (light["volume_direct"].astype(f), "RGB"),
+        "VolumeInd": (light["volume_indirect"].astype(f), "RGB"),
         "Emit": (light["emit"].astype(f), "RGB"),
         "Env": (light["env"].astype(f), "RGB"),
     }
@@ -438,7 +453,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
 
     # Cryptomatte
     objects = _object_names(scene)
-    materials = [scene.material_name(i) for i in range(len(scene.materials))] + ["splat"]
+    materials = [scene.material_name(i) for i in range(len(scene.materials))] + ["splat", "hair"]
     assets = [nm.split("/", 1)[0] for nm in objects]
     asset_names = sorted(set(assets))
 
