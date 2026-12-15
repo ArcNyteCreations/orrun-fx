@@ -371,18 +371,31 @@ def test_sharp_edge_cells_keep_a_box_crisp(tmp_path):
     L = sharp.levels[0]
     assert len(L.edge_cell) > 300 and np.all(np.diff(L.edge_cell.astype(np.int64)) > 0)
     assert set(np.unique(L.edge_planes[:, 0] & 3)) <= {2, 3} and not (L.edge_planes[:, 0] & 4).any()  # convex: max
+    assert ((L.edge_planes[:, 0] & 3) == 3).sum() <= 16  # three planes at the 8 corners, not along the edges
     e_soft = np.abs(soft.sample_sdf(p[near])).mean() / 0.01
     e_sharp = np.abs(sharp.sample_sdf(p[near])).mean() / 0.01
     assert e_soft > 0.1 and e_sharp < e_soft / 4
     np.testing.assert_allclose(sharp.sample_sdf(p[~near]), soft.sample_sdf(p[~near]), atol=0.002)  # faces untouched
+    # off the surface too (a cell either side): a true distance round the edges and corners, not max's underestimate
+    rng = np.random.default_rng(5)
+    q = rng.uniform(-0.4, 0.4, (400_000, 3))
+    w = dist(q)
+    q, w = q[np.abs(w) < 0.01], w[np.abs(w) < 0.01]
+    err_soft, err_sharp = (np.abs(st.sample_sdf(q) - w) / 0.01 for st in (soft, sharp))
+    g = np.floor((q - sharp.origin) / 0.01).astype(np.int64)
+    loc = g & 7
+    cid = L.find(g >> 3) * 512 + loc[:, 2] * 64 + loc[:, 1] * 8 + loc[:, 0]
+    ine = L.edge_cell[np.minimum(np.searchsorted(L.edge_cell, cid), len(L.edge_cell) - 1)] == cid
+    assert ine.sum() > 300 and err_sharp[ine].max() < 0.05 < 0.15 < np.percentile(err_soft[ine], 99)
     assert sharp.nbytes(0)["edges"] == len(L.edge_cell) * (4 + B.EDGE_BYTES)
     # a smooth ball has none; a subtracted box (a concave rim) gets min planes after resolve
     ball = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.01)
     assert len(ball.levels[0].edge_cell) == 0
-    ball.edit(lambda q: np.max(np.abs(np.asarray(q) - [0.3, 0.0, 0.0]) - 0.15, axis=1),
-              ((0.15, -0.15, -0.15), (0.45, 0.15, 0.15)), "subtract")
+    c, h = np.array([0.3037, 0.0021, 0.0013]), 0.1513  # off the grid (an edge on a grid line has no clean side)
+    ball.edit(lambda q: np.max(np.abs(np.asarray(q) - c) - h, axis=1), (c - h, c + h), "subtract")
     res = ball.resolve()
-    assert ((res.levels[0].edge_planes[:, 0] & 4) > 0).any()
+    ep = res.levels[0].edge_planes
+    assert ((ep[:, 0] & 4) > 0).sum() > 20 and ((ep[:, 0] & 4) == 0).sum() > 20  # concave walls, convex rim
     # on disk, and the octahedral normals
     back = B.open_store(B.save(sharp, tmp_path / "box"))
     assert np.array_equal(back.levels[0].edge_cell, L.edge_cell) and back.edge_angle == B.EDGE_ANGLE
