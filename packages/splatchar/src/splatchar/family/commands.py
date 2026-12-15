@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from ..commands import command
-from .tree import Family
+from .tree import EYEDROPPER, Family
 
 
 def _load(path: str) -> Family:
@@ -38,7 +38,7 @@ def _traits(fam: Family, traits) -> dict:
     from ..commands import _json
 
     t = _json(traits, {})
-    unknown = set(t) - set(fam.species.traits)
+    unknown = set(t) - set(fam.species.traits) - ({EYEDROPPER} if fam._has_dropper() else set())
     if unknown:
         raise ValueError(f"unknown traits {sorted(unknown)}; known: {sorted(fam.species.traits)}")
     return t
@@ -91,7 +91,8 @@ def family_add_founder(
 ) -> dict:
     """Add a hand-made member. ``mesh``: an OBJ of its rest body on the species topology (default the
     species base; ``demo_seed`` >= 0 makes a random demo face instead). ``traits``: {trait: value} for
-    colours, numbers, choices and seeds, e.g. {"skin_tone": [62, 14, 20], "eye_colour": [35, 6, 22]}.
+    colours, numbers, choices and seeds, e.g. {"melanin": 0.05, "eye_colour": [35, 6, 22]};
+    "skin_tone" takes a Lab colour as an eyedropper and stores the melanin pair that looks like it.
     ``modifiers``: how old, which sex and how healthy the body and colours given are, e.g. {"age": 70,
     "sex": 1, "weight": 0.5}; they are taken off so children inherit the neutral adult."""
     from ..commands import _json
@@ -190,16 +191,18 @@ def family_set_trait(
 
     fam = _load(path)
     before = fam.resolve()
-    if mode == "override" and fam.species.traits[trait].kind in ("shape", "proportions", "height") and mesh:
+    kind = fam.species.traits[trait].kind if trait in fam.species.traits else ""
+    if mode == "override" and kind in ("shape", "proportions", "height") and mesh:
         dec = fam.species.decompose(_body_from(fam, mesh, -1, 0.0))
-        kind = fam.species.traits[trait].kind
         value = dec["detail"] if kind == "shape" else dec[kind]
     elif isinstance(value, str) and value[:1] in "[{0123456789-.":
         value = _json(value, None)
     fam.set_control(member, trait, mode, parent, value)
     changed = fam.changes(before)
     fam.save(path)
-    return {"member": member, "trait": trait, "status": fam.resolve()[member]["status"][trait], "changed": changed}
+    st = fam.resolve()[member]["status"]
+    status = st[trait] if trait in st else {t: st[t] for t in ("melanin", "eumelanin")}  # the eyedropper
+    return {"member": member, "trait": trait, "status": status, "changed": changed}
 
 
 @command

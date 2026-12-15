@@ -14,7 +14,11 @@ feet on Z = 0). It splits into three layers that are inherited separately:
   is exactly the sum of its regions, and blending each region from a different parent stays
   smooth across the feathered borders.
 
-Colours (Lab), plain numbers, choices and seeds sit beside the shape traits.
+Colours (Lab), plain numbers, choices and seeds sit beside the shape traits. Human skin is not a colour:
+it is ``melanin`` (volume fraction, inherited in log space since it spans 0.013 to 0.43) and the
+``eumelanin`` share, the renderer's own biophysical values (``skin_optics``); its Lab colour is derived
+for display and the eyedropper. Family files from before (``splatchar-family/1``, a Lab ``skin_tone``)
+are converted on load.
 
 Human regions and heritability. The heritable face regions are the ones 3D twin studies
 measure (Tsagkrasoulis et al. 2017, TwinsUK: the nose tip, the area above the upper lip,
@@ -49,12 +53,22 @@ class TraitSpec:
     low: Any = None  # clamp for scalar, color and height values
     high: Any = None
     options: tuple[str, ...] = ()  # choice traits
+    log: bool = False  # scalar inherited (and spread) in log space: mean and bounds as values, sigma in ln units
 
     def __post_init__(self):
         if self.kind not in KINDS:
             raise ValueError(f"trait {self.name!r}: kind must be one of {KINDS}")
         if self.kind == "choice" and not self.options:
             raise ValueError(f"choice trait {self.name!r} needs options")
+        if self.log and self.kind != "scalar":
+            raise ValueError(f"trait {self.name!r}: only scalar traits can be inherited in log space")
+
+    def space(self, v):
+        """A value in the space it is inherited and spread in (log for ``log`` traits)."""
+        return np.log(np.maximum(np.asarray(v, np.float64), 1e-12)) if self.log else np.asarray(v, np.float64)
+
+    def unspace(self, v):
+        return np.exp(np.asarray(v, np.float64)) if self.log else np.asarray(v, np.float64)
 
     def clamp(self, v):
         if self.low is None and self.high is None:
@@ -75,6 +89,8 @@ class TraitSpec:
                 d[k] = np.asarray(v).tolist()
         if self.options:
             d["options"] = list(self.options)
+        if self.log:
+            d["log"] = True
         return d
 
 
@@ -262,18 +278,28 @@ def _human_traits() -> dict[str, TraitSpec]:
         t[name] = TraitSpec(name, "shape", h, label, sharp)
     t["proportions"] = TraitSpec("proportions", "proportions", 0.75, "Bone proportions", 0.3)
     t["height"] = TraitSpec("height", "height", 0.80, "Height", 0.2, mean=1.70, sigma=0.08, low=0.4, high=2.4)
-    # CIE Lab colours: L 0..100, a and b about -60..60
-    t["skin_tone"] = TraitSpec(
-        "skin_tone",
-        "color",
-        0.85,
-        "Skin tone",
-        0.2,
-        mean=(60.0, 14.0, 20.0),
-        sigma=(12.0, 3.0, 4.0),
-        low=(15.0, -5.0, 0.0),
-        high=(85.0, 30.0, 40.0),
+    # skin pigment as what it is made of (Jacques's melanosome fractions: light 0.013-0.063, moderately
+    # pigmented 0.11-0.16, darkly pigmented 0.18-0.43); the colour is derived (skin_optics). Pigmentation is
+    # among the most heritable human traits; the eumelanin share a little less.
+    t["melanin"] = TraitSpec(
+        "melanin", "scalar", 0.85, "Melanin", 0.2, mean=0.06, sigma=0.55, low=0.013, high=0.43, log=True
     )
+    t["eumelanin"] = TraitSpec(
+        "eumelanin",
+        "scalar",
+        0.70,
+        "Eumelanin share (red-yellow 0 .. brown-black 1)",
+        0.3,
+        mean=0.7,
+        sigma=0.12,
+        low=0.0,
+        high=1.0,
+    )
+    # skin marks (C1 skin generator): freckling is largely MC1R-driven and highly heritable; naevus (mole)
+    # count is about 60% heritable in twin studies
+    t["freckling"] = TraitSpec("freckling", "scalar", 0.80, "Freckling", 0.4, mean=0.25, sigma=0.2, low=0.0, high=1.0)
+    t["moles"] = TraitSpec("moles", "scalar", 0.60, "Moles", 0.3, mean=0.3, sigma=0.2, low=0.0, high=1.0)
+    # moves the eumelanin and blood balance of the skin (HumanModifiers.skin), not the colour directly
     t["undertone"] = TraitSpec(
         "undertone", "scalar", 0.60, "Undertone (cool -1 .. warm +1)", 0.5, mean=0.0, sigma=0.4, low=-1.0, high=1.0
     )
@@ -537,6 +563,7 @@ def load_species(path: str | Path) -> Species:
                 low=t.get("low"),
                 high=t.get("high"),
                 options=tuple(t.get("options", ())),
+                log=bool(t.get("log", False)),
             )
         modes = None
         if npz is not None and "modes" in npz.files:

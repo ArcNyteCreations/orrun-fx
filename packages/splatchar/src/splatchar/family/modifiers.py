@@ -153,6 +153,11 @@ class Sliders:
     def colours(self, values: dict, mods: dict, inverse: bool = False) -> dict:
         return dict(values)
 
+    def skin(self, values: dict, mods: dict | None = None):
+        """The body-average skin (``skin_optics.Skin``) of trait values as it looks with ``mods``, or None for
+        a species without the ``melanin`` trait. The C1 skin generator starts from it."""
+        return member_skin(values, {**NEUTRAL, **{k: float(x) for k, x in (mods or {}).items()}})
+
     def to_json(self) -> dict:
         return {k: {"neutral": NEUTRAL[k], "range": list(RANGES[k]), "label": LABELS[k]} for k in self.names}
 
@@ -291,20 +296,38 @@ class HumanModifiers(Sliders):
 
     # ---------------------------------------------------------------- colour
     def colours(self, values: dict, mods: dict, inverse: bool = False) -> dict:
-        """Skin pallor with ill health; greying hair with age."""
+        """Greying hair with age (skin pallor is in :meth:`skin`: skin is not a colour)."""
         v = {**NEUTRAL, **{k: float(x) for k, x in (mods or {}).items()}}
         out = dict(values)
-        sgn = -1.0 if inverse else 1.0
-        if "skin_tone" in out:
-            out["skin_tone"] = np.asarray(out["skin_tone"], np.float64) + sgn * v["frailty"] * np.array(
-                [5.0, -4.0, -2.0]
-            )
         g = float(np.clip((v["age"] - 35.0) / 35.0, 0.0, 1.0)) * 0.85
         if "hair_colour" in out and g > 0:
             grey = np.array([72.0, 0.0, 2.0])
             h = np.asarray(out["hair_colour"], np.float64)
             out["hair_colour"] = (h - g * grey) / (1.0 - g) if inverse else (1.0 - g) * h + g * grey
         return out
+
+
+def member_skin(values: dict, mods: dict):
+    """Body-average skin values from the traits and sliders. Undertone moves the eumelanin and blood balance
+    (warm: more pheomelanin, less visible blood; cool: the reverse); ill health pales (less blood, a little
+    less oxygen); the epidermis thins with age past 40 (by about a fifth at 80); men carry a little more
+    blood. Sizes are art-directed within published ranges, not fitted."""
+    from .skin_optics import Skin
+
+    if "melanin" not in values:
+        return None
+    u = float(np.asarray(values.get("undertone", 0.0)).reshape(-1)[0])
+    eu = float(np.asarray(values.get("eumelanin", 0.7)).reshape(-1)[0])
+    f, age, sex = float(mods.get("frailty", 0.0)), float(mods.get("age", 30.0)), float(mods.get("sex", 0.0))
+    base = Skin()
+    return Skin(
+        melanin=float(np.asarray(values["melanin"]).reshape(-1)[0]),
+        eumelanin=float(np.clip(eu - 0.12 * u, 0.0, 1.0)),
+        blood=base.blood * float(np.exp(-0.25 * u)) * (1.0 - 0.5 * f) * (1.0 + 0.1 * sex),
+        oxygenation=base.oxygenation - 0.05 * f,
+        epidermis_mm=base.epidermis_mm * (1.0 - 0.2 * float(np.clip((age - 40.0) / 40.0, 0.0, 1.0))),
+        scatter=base.scatter,
+    )
 
 
 def check_modifiers(mods: dict) -> dict:
