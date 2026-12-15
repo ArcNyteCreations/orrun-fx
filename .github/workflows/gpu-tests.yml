@@ -248,7 +248,9 @@ jobs:
           else soak=30; fuzz=25; fi
           echo "soak ${soak} min, fuzz x${fuzz}"
           export ORRUNFX_SOAK_MINUTES=$soak ORRUNFX_FUZZ_SCALE=$fuzz
-          "$VPY" -m pytest -q --nightly --gpu -p no:cacheprovider --durations=25 \
+          # -v: one line per finished test, so a cancelled or timed-out night still shows how far each suite got
+          # (with -q the cancelled 2026-12-15 night printed nothing in 2 hours)
+          "$VPY" -m pytest -v --nightly --gpu -p no:cacheprovider --durations=25 \
             tests/fuzz tests/property tests/physics tests/golden tests/huge tests/crash tests/soak \
             tests/audio/modal/test_sound_render.py::test_full_sound_gate_on_the_gpu
       - name: Repeated GPU gates (every run must pass; CUDA results vary run to run)
