@@ -15,6 +15,8 @@ for pkg in ("warp", "newton"):
     binaries += b
     hidden += h
 datas += collect_data_files("orrunfx")  # icons, themes, components.toml
+# the NeDO cloth worker runs as a script in NeDO's own Python (solvers/cloth_nedo.py), so it ships as a file
+datas += collect_data_files("orrunfx", include_py_files=True, includes=["solvers/nedo_worker.py"])
 # Warp loads its runtime (warp.dll / warp-clang.dll, or .so on Linux) from warp/bin by path, so
 # PyInstaller's import analysis never sees it: copy the folder as it is.
 warp_bin = os.path.join(os.path.dirname(importlib.util.find_spec("warp").origin), "bin")

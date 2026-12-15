@@ -47,11 +47,18 @@ def nonfinite_count(arrays, device) -> int:
     return int(bad.numpy()[0]) + host
 
 
-def resolve_cloth_backend(scene: Scene, requested: str | None = None) -> str:
-    """The cloth backend to use: the request, else the scene's setting; "auto" picks ZOZO where it fits."""
+def resolve_cloth_backend(scene: Scene, requested: str | None = None, preview: bool = False) -> str:
+    """The cloth backend to use: the request, else the scene's setting. "auto" picks NeDO for a preview (the app's
+    live view in fast runs) of soft garments when it is installed and on a CUDA GPU, else ZOZO where it fits, else
+    VBD. Film frames and caches (repeatable runs, bakes: ``preview`` False) never get NeDO."""
     backend = requested or scene.settings.cloth_backend
     if backend != "auto":
         return backend
+    if preview and not scene.settings.repeatable and default_device(scene.settings.device).startswith("cuda"):
+        from ..solvers import cloth_nedo
+
+        if cloth_nedo.available()[0] and cloth_nedo.scene_refusal(scene) is None:
+            return "nedo"
     from ..solvers.cloth_zozo import available
 
     if any(r["target"] == "cloth" and r.get("mode") == "field" for r in scene.coupling):
@@ -70,7 +77,35 @@ def resolve_cloth_backend(scene: Scene, requested: str | None = None) -> str:
 TINY_BOX = 0.01  # half extent [m] below which rigid boxes keep the full substep count
 
 
+def _cloth_solver(backend: str, substeps: int):
+    if backend == "zozo":
+        from ..solvers.cloth_zozo import ZozoClothSolver
+
+        return ZozoClothSolver(substeps=substeps)
+    if backend == "nedo":  # VBD takes over inside it for whatever NeDO cannot solve
+        from ..solvers.cloth_nedo import NedoClothSolver
+
+        return NedoClothSolver(substeps=substeps)
+    from ..solvers.cloth_vbd import ClothSolver
+
+    return ClothSolver(substeps=substeps, backend=backend)
+
+
 class Simulation:
+    def _build_auto_nedo(self, s, scene: Scene, substeps: int):
+        """Build the NeDO cloth "auto" picked; if the scene turns out to need something NeDO lacks (a moving body
+        for ZOZO, a collider NeDO cannot take), build what "auto" picks without NeDO instead (ZOZO or VBD)."""
+        try:
+            s.build(scene, self.device)
+            if s.fallback is None:
+                return s
+        except (ValueError, TypeError, NotImplementedError):
+            pass
+        s.close()
+        other = _cloth_solver(resolve_cloth_backend(scene, "auto", preview=False), substeps)
+        other.build(scene, self.device)
+        return other
+
     def __init__(
         self,
         scene: Scene,
@@ -79,13 +114,17 @@ class Simulation:
         rigid_substeps: int | None = 24,
         cloth_substeps: int = 48,
         cloth_backend: str | None = None,
+        preview: bool = False,
     ):
+        """``preview``: a live view while working (the app), where "auto" may pick the fast NeDO cloth backend;
+        False for film frames, caches and tests (see ``resolve_cloth_backend``)."""
         from ..solvers.rigid_newton import NewtonRigidSolver
         from ..solvers.sph_fluid import SPHFluidSolver
 
         self.scene = scene
         self.device = default_device(scene.settings.device)
         solvers = {}
+        auto_nedo = False
         if scene.animated_boxes:
             from ..solvers.animated import AnimatedSolver
 
@@ -102,15 +141,11 @@ class Simulation:
         if scene.fluids:
             solvers["fluid"] = SPHFluidSolver(substeps=substeps)
         if scene.garments or scene.straps or scene.hardware:
-            from ..solvers.cloth_vbd import ClothSolver
-
-            cloth_backend = resolve_cloth_backend(scene, cloth_backend)
-            if cloth_backend == "zozo":
-                from ..solvers.cloth_zozo import ZozoClothSolver
-
-                solvers["cloth"] = ZozoClothSolver(substeps=cloth_substeps)
-            else:
-                solvers["cloth"] = ClothSolver(substeps=cloth_substeps, backend=cloth_backend)
+            asked = cloth_backend or scene.settings.cloth_backend
+            cloth_backend = resolve_cloth_backend(scene, cloth_backend, preview)
+            # "auto" chose NeDO: if the build shows it cannot run this scene after all, auto chooses again without it
+            auto_nedo = asked == "auto" and cloth_backend == "nedo"
+            solvers["cloth"] = _cloth_solver(cloth_backend, cloth_substeps)
         if getattr(scene, "characters", None):
             from ..solvers.character import CharacterSolver
 
@@ -141,8 +176,11 @@ class Simulation:
             gas.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
             solvers["gas"] = gas
         determinism.use(scene.settings.repeatable)  # after the solver modules are imported, before they build
-        for s in solvers.values():
-            s.build(scene, self.device)
+        for name, s in list(solvers.items()):
+            if name == "cloth" and auto_nedo:
+                solvers[name] = self._build_auto_nedo(s, scene, cloth_substeps)
+            else:
+                s.build(scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
         if "metal" in solvers and not any(r.target == "metal" for r in rules):
             # metal sheets are hit by whatever moves unless the scene says otherwise

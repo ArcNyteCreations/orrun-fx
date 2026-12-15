@@ -39,6 +39,9 @@ on:
       cmd:
         description: "Instead of bench.py: a script in that checkout to run with the job's Python (e.g. a thread's own check)"
         default: ""
+      pod_minutes:
+        description: "target=runpod: pod lifetime in minutes (60 normally; up to 240 to fill an empty Warp reference cache)"
+        default: "60"
 
 permissions:
   contents: read
@@ -77,7 +80,10 @@ jobs:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
           PYTHONPATH: src
+          POD_MINUTES: ${{ inputs.pod_minutes || '60' }}  # typed values reach scripts as env only
         run: |
+          case "$POD_MINUTES" in ''|*[!0-9]*) echo "::error::pod_minutes must be a number"; exit 1;; esac
+          if [ "$POD_MINUTES" -lt 30 ] || [ "$POD_MINUTES" -gt 240 ]; then echo "::error::pod_minutes must be 30-240"; exit 1; fi
           resp=$(curl -sS -w '\n%{http_code}' -X POST \
             -H "Authorization: Bearer $GH_RUNNER_PAT" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/actions/runners/registration-token")
@@ -88,7 +94,7 @@ jobs:
           export GH_RUNNER_TOKEN
           IMAGE=$(python -m orrunfx.cloud.runpod pick-image)
           POD_ID=$(python -m orrunfx.cloud.runpod start-runner --repo "${{ github.repository }}" --label "$RUNNER_LABEL" \
-            --wait-online 300 --gpu "NVIDIA GeForce RTX 4090" --minutes 60 --image "$IMAGE")
+            --wait-online 300 --gpu "NVIDIA GeForce RTX 4090" --minutes "$POD_MINUTES" --image "$IMAGE")
           echo "pod_id=$POD_ID" >> "$GITHUB_OUTPUT"
           echo "Started pod $POD_ID ($IMAGE)"
       - env:
@@ -98,7 +104,9 @@ jobs:
 
   measure:
     needs: start
-    if: always() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.start.result == 'success' || needs.start.result == 'skipped')
+    # !cancelled(), never always(): a run cancelled while this job waited for Obelisk still started it with
+    # always() and held the 4090 for 3 hours (2026-12-15). A skipped start (target obelisk) still lets it run.
+    if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.start.result == 'success' || needs.start.result == 'skipped')"
     runs-on: [self-hosted, "${{ needs.start.outputs.label || 'local-gpu' }}"]
     timeout-minutes: 240
     defaults:
@@ -129,7 +137,15 @@ jobs:
             found="$RUNNER_TEMP/nvidia_icd.json (ours)"
           fi
           echo "NVIDIA ICD: $found"
-          ls /usr/lib/x86_64-linux-gnu/ | grep -i -E "GLX_nvidia|nvidia-vulkan|nvidia-glvkspirv" || echo "::warning::no NVIDIA graphics libraries in the container"
+          # Some RunPod hosts mount only the compute libraries (no graphics capability): Vulkan then sees no adapter.
+          # Install the user-space graphics part that matches the host driver exactly, from the CUDA image's apt repo.
+          if ! ls /usr/lib/x86_64-linux-gnu/ | grep -q -i -E "GLX_nvidia|nvidia-glvkspirv"; then
+            ver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1 | tr -d ' ')
+            echo "No NVIDIA graphics libraries in the container; installing libnvidia-gl-${ver%%.*}=${ver}-*"
+            $SUDO apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends "libnvidia-gl-${ver%%.*}=${ver}-*" >/dev/null \
+              || echo "::warning::no NVIDIA graphics libraries in the container, and libnvidia-gl-${ver%%.*} ${ver} is not in its apt sources"
+          fi
+          ls /usr/lib/x86_64-linux-gnu/ | grep -i -E "GLX_nvidia|nvidia-vulkan|nvidia-glvkspirv" || true
       - name: Install (own venv)
         timeout-minutes: 20
         run: |
@@ -142,6 +158,28 @@ jobs:
           "$VPY" -m pip list 2>/dev/null | grep -i -E "warp|slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
+      # Pods start empty, and a cold Warp compile of the reference renderer took 76 min on the 4090: keep Warp's
+      # kernels and the Warp reference pictures in the Actions cache. Dispatches on main fill it; PR runs and
+      # dispatches for other branches read main's. Entries are keyed by Warp's source hash inside, so a rolling
+      # cache (newest wins) never mixes renderers.
+      - name: Warp reference cache (pods)
+        if: runner.os == 'Linux'
+        run: |
+          echo "SLANG_BENCH_REF_CACHE=$RUNNER_TEMP/slang-refs/pictures" >> "$GITHUB_ENV"
+          echo "WARP_CACHE_PATH=$RUNNER_TEMP/slang-refs/warp-kernels" >> "$GITHUB_ENV"
+          # reference pictures only: Warp at -O1 compiles in minutes and draws the same picture up to float
+          # rounding (bench.py keeps them apart from -O3 ones); speed timings still use Warp's default -O3
+          echo "SLANG_BENCH_REF_OPT=1" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        if: runner.os == 'Linux'
+        id: refs
+        with:
+          path: ${{ runner.temp }}/slang-refs
+          key: slang-refs-pod-v1-${{ github.run_id }}
+          restore-keys: slang-refs-pod-v1-
+      - name: Files in the restored cache (pods)
+        if: runner.os == 'Linux'
+        run: echo "REFS_BEFORE=$(find "$RUNNER_TEMP/slang-refs" -type f 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
       - name: Hardware Vulkan adapter (not lavapipe)
         run: |
           "$VPY" - <<'PY'
@@ -159,14 +197,16 @@ jobs:
         run: '"$VPY" "$CMD"'
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         if: ${{ inputs.cmd == '' }}
-        timeout-minutes: 190
+        # a cold Warp compile of the reference renderer alone took 76 min on the 4090 (empty kernel cache, 2026-12-15)
+        timeout-minutes: 225
         working-directory: experimental/orrun-render/tools/slang
         env:
           ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
           # Warp reference pictures kept on the runner between runs, reused while the Warp sources are unchanged
-          export SLANG_BENCH_REF_CACHE="$RUNNER_TOOL_CACHE/orrun-slang-refs"
+          # (pods: restored from the Actions cache above)
+          export SLANG_BENCH_REF_CACHE="${SLANG_BENCH_REF_CACHE:-$RUNNER_TOOL_CACHE/orrun-slang-refs}"
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
       - name: D3D12 portability compile-check (diagnostics, not a gate)
         if: always() && runner.os == 'Windows' && inputs.cmd == ''
@@ -196,6 +236,20 @@ jobs:
         timeout-minutes: 10
         working-directory: experimental/orrun-render/tools/slang
         run: '"$VPY" device_loss.py'
+      - name: Did the Warp reference cache grow? (pods)
+        id: grew
+        if: always() && runner.os == 'Linux'
+        run: |
+          n=$(find "$RUNNER_TEMP/slang-refs" -type f 2>/dev/null | wc -l)
+          echo "Warp reference cache: ${REFS_BEFORE:-0} -> $n files (restored: ${{ steps.refs.outputs.cache-matched-key || 'nothing' }})"
+          du -sh "$RUNNER_TEMP/slang-refs" 2>/dev/null || true
+          if [ "$n" -gt "${REFS_BEFORE:-0}" ]; then echo "save=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        # saved even when the run failed or timed out, so a long compile is never paid twice
+        if: always() && steps.grew.outputs.save == '1'
+        with:
+          path: ${{ runner.temp }}/slang-refs
+          key: slang-refs-pod-v1-${{ github.run_id }}
       - name: Report
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true

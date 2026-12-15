@@ -277,6 +277,31 @@ jobs:
           mkdir -p "$ORRUNFX_LOOK_OUT"
           "$VPY" -m pytest -q --gpu -p no:cacheprovider -m look_still --reruns 1 --timeout=900 || [ $? = 5 ]
           ls "$ORRUNFX_LOOK_OUT"
+      - name: NeDO cloth previews (the nedo component in its own Python environment)
+        # Installs NeDO the way the app's setup window does (orrunfx-components: PyTorch cu128, Triton, the pinned
+        # NeDO tree) and runs its gates (-m nedo). The variables stay inside this step: exported for the whole job,
+        # "auto" in other steps' previews would switch their cloth to NeDO. On the PC the components folder (and uv's
+        # cache in it) is kept between runs, so PyTorch downloads once.
+        # after the other suites, and run whatever they did (always), so a failure here never skips them; on PRs only
+        # with the extra `nedo` label (it downloads PyTorch: about 4 GB on a fresh pod)
+        if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'nedo'))
+        env:
+          ORRUNFX_COMPONENTS_HOME: ${{ runner.tool_cache }}/orrunfx-components
+        run: |
+          "$VPY" -m pip install -q uv
+          export PATH="$(dirname "$VPY"):$PATH"
+          "$VPY" -m orrunfx.components.cli install nedo
+          while IFS='=' read -r k v; do
+            case "$k" in ORRUNFX_NEDO_*) export "$k=$v"; echo "$k=$v" ;; esac
+          done < <("$VPY" -m orrunfx.components.cli env | tr -d '\r')
+          "$VPY" -c "from orrunfx.solvers.cloth_nedo import available; ok, why = available(); print(why); assert ok"
+          "$VPY" -m pytest -q -s --gpu -p no:cacheprovider -m nedo --durations=10 --reruns 1 --timeout=900 \
+            tests/solvers tests/cloth tests/hair
+          if [ "$NIGHTLY" = "true" ]; then  # NeDO's hood gates, 4 more times each (CUDA results vary run to run)
+            for i in 1 2 3 4; do
+              "$VPY" -m pytest -q --gpu -p no:cacheprovider -m "nedo and gpu_repeat" --timeout=900 tests/hair
+            done
+          fi
       - name: AI agent exploratory tester
         if: env.NIGHTLY == 'true' && always()
         env:

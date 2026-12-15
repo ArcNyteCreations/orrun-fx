@@ -128,6 +128,8 @@ class FilmRenderer(SlangRenderer):
     def _check(self, scene) -> None:
         if scene.gaussians is not None and len(scene.gaussians):
             raise ValueError("Slang film mode renders no splats (splats are import/export only)")
+        if getattr(scene, "strands", None) or any(getattr(f, "shell", None) is not None for f in scene.fields):
+            raise ValueError("Slang film mode has no hair or posed bodies yet (the FR1 core, SlangRenderer, has both)")
         for f in scene.fields:
             if scene.materials[f.material].is_emissive:
                 raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")

@@ -376,7 +376,7 @@ class BodyLayer:
 
     name: str
     tissue: str
-    grids: dict  # {key: Canvas}
+    grids: dict  # {key: gens.Correction}
     frames: Frames
     opacity: float = 1.0
     driver: str = ""  # the joint whose angle drives a corrective
@@ -465,7 +465,7 @@ class SculptedBody:
     def lipschitz(self) -> float:
         s = 0.0
         for ly in self.layers:
-            s += max((g.to_band().slope() for g in ly.grids.values()), default=0.0) * abs(ly.opacity)
+            s += max((g.slope() for g in ly.grids.values()), default=0.0) * abs(ly.opacity)
         return 1.0 + s
 
     def key(self) -> str:

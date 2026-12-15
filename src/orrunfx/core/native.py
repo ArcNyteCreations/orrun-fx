@@ -670,4 +670,13 @@ TWINS: dict[str, tuple[str, str]] = {
     "BrickGen": ("orrunfx.unified.gen.BrickGen", BIT_EXACT),
     "tile_lsq": ("orrunfx.unified.colour_quality.lsq", CLOSE),
 }
+# Kernels with no numpy twin: features built on them need the compiled core and say so without it (owner rule
+# 2026-12-15: no new numpy brick code; docs/NATIVE_CORE.md "Compiled only"). Kernel -> the module that uses it,
+# which refuses with a readable error when the wheel lacks it.
+COMPILED_ONLY: dict[str, str] = {
+    "SculptStroke": "orrunfx.sculpt.gens",
+    "sculpt_correction": "orrunfx.sculpt.gens",
+    "sculpt_correction_stats": "orrunfx.sculpt.gens",
+    "sculpt_changed": "orrunfx.sculpt.gens",
+}
 

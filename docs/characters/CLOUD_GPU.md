@@ -41,7 +41,7 @@ Without `GH_RUNNER_PAT` the workflow skips GPU jobs with a notice instead of fai
 
 A plain CUDA pod spends many paid minutes installing system packages, the GitHub runner, PyTorch,
 gsplat and the rest before a job starts. The prebuilt image
-`ghcr.io/toraech/splatchar-gpu-runner:latest` (target `splatchar` of Orrun FX's shared recipe
+`ghcr.io/arcnytecreations/splatchar-gpu-runner:latest` (target `splatchar` of Orrun FX's shared recipe
 `docker/gpu-runner/Dockerfile`, see [../CLOUD_GPU.md](../CLOUD_GPU.md#prebuilt-pod-image-fast-boot))
 is the Orrun FX pod image plus:
 
@@ -62,7 +62,7 @@ A job then only checks out the code and installs splatchar itself, which takes s
   plus weekly (GitHub rejects runners that fall too far behind). A pull request that touches the
   recipe pushes `:pr-<number>` tags; run `char-gpu-tests` by hand with that `image` to try it on a pod.
 - **Use:** pods use it automatically when it can be pulled without a login
-  (`python -m orrunfx.cloud.runpod pick-image --image ghcr.io/toraech/splatchar-gpu-runner:latest`); otherwise they fall back to the plain CUDA image
+  (`python -m orrunfx.cloud.runpod pick-image --image ghcr.io/arcnytecreations/splatchar-gpu-runner:latest`); otherwise they fall back to the plain CUDA image
   and install at boot, so nothing breaks. Workflows detect it by `/opt/venv/bin/python`.
 - **Pushing from orrun-fx:** the package was first published from the old repo, so orrun-fx's
   workflow token can push to it only after the package grants orrun-fx write access (Package

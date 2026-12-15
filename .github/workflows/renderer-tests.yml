@@ -21,9 +21,19 @@ concurrency:
 
 jobs:
   test:
-    name: renderer tests (CPU, Cycles agreement)
+    name: renderer tests (CPU, Cycles agreement, ${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40  # lavapipe film-mode tests (tests/test_slang.py) add ~8 min
+    # two parts on two runners: one job ran 19-23 min on main and PR 454 (Slang FR8/FR9 on lavapipe) hit 35 min on
+    # a slow runner; the slow light-cache tests and the Slang tests (~half the time) run beside the rest
+    timeout-minutes: 40  # + lavapipe film-mode tests (~8 min, in the slang part)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: core
+            select: --ignore=tests/test_field_cache.py --ignore=tests/test_cache.py --ignore=tests/test_cache_smooth.py --ignore=tests/test_slang.py
+          - part: caches + slang
+            select: tests/test_field_cache.py tests/test_cache.py tests/test_cache_smooth.py tests/test_slang.py
     defaults:
       run:
         working-directory: experimental/orrun-render
@@ -50,4 +60,4 @@ jobs:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           # the Slang renderer builds the shared brick page table with orrunfx.unified.layout (docs/BRICK_LAYOUT.md)
           PYTHONPATH: ${{ github.workspace }}/src
-        run: python -m pytest -q -p no:cacheprovider --durations=10 --timeout=600 --timeout-method=thread
+        run: python -m pytest -q -p no:cacheprovider --durations=10 --timeout=600 --timeout-method=thread ${{ matrix.select }}

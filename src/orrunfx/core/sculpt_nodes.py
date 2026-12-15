@@ -141,8 +141,13 @@ def _character_body(ctx, inputs, p):
                                   help="Pose corrective: the joint whose angle blends in the strokes sculpted with a "
                                        "key (0 at rest, full at the key)"),
               "frames": ParamSpec("Rest frames", text=True, max_len=5_000_000,
-                                  help="The bones and muscles the layer rides, as they were when it was made")},
-      defaults={"strokes": "[]", "tissue": "surface", "opacity": 1.0, "cell": 0.0, "driver": "", "frames": ""},
+                                  help="The bones and muscles the layer rides, as they were when it was made"),
+              "gens": ParamSpec("Stored bricks", text=True, max_len=100_000,
+                                help="The brick generations the strokes made (content hashes), kept by undo and "
+                                     "saved beside the scene so the layer opens without replaying; set by Sculpt "
+                                     "mode, ignored when anything upstream changed")},
+      defaults={"strokes": "[]", "tissue": "surface", "opacity": 1.0, "cell": 0.0, "driver": "", "frames": "",
+                "gens": ""},
       summary="A sculpt layer: brush strokes that land on a tissue and re-apply when anything upstream changes")
 def _sculpt_layer(ctx, inputs, p):
     """One layer of Sculpt mode strokes. On a plain field, the strokes become a correction to its distance; on a
@@ -161,16 +166,11 @@ def _sculpt_layer(ctx, inputs, p):
     if body is None:
         if not spec.strokes:
             return {"field": f}
-        lo, hi = f.bounds()
-        cell = float(p["cell"]) or LY.auto_cell(lo, hi, p["tissue"])
-        grids, _ = LY.cook(spec, f.key(), f.distance, cell)
-        grid = grids.get(None)
-        for k, g in grids.items():  # keyed strokes on a plain field have no joint: they count fully
-            if k is not None:
-                grid = g if grid is None else _summed(grid, g)
-        if grid is None or not grid.blocks:
+        state, _key, _cell = plain_state(f, p, spec)
+        made = LY.band_node(f.root, state, opacity)
+        if made is None:
             return {"field": f}
-        nd, _store = LY.band_node(f.root, grid, opacity)  # _store: alive until the field holds it
+        nd, _store = made  # _store: alive until the field holds it
         try:
             return {"field": FieldModel.build(who, nd, [f])}
         except FieldError as e:
@@ -178,28 +178,34 @@ def _sculpt_layer(ctx, inputs, p):
     return {"field": _body_field(who, body.with_layer(_body_layer(who, body, spec, p, opacity)))}
 
 
-def _summed(a, b):
-    out = a.copy()
-    out.add(b)
-    return out
-
-
-def _body_layer(who, body, spec, p, opacity):
+def plain_state(f: FieldModel, p: dict, spec):
+    """A Sculpt Layer's state on a plain field ``f`` with params ``p``: (LayerGens, base key, cell)."""
     from ..sculpt import layer as LY
-    from ..sculpt.body import CELLS, BodyLayer, BodyState, Frames, SculptedBody, tissue_gate
 
-    tissue = p["tissue"] if p["tissue"] != "surface" else "skin"
-    cell = float(p["cell"]) or CELLS[tissue]
+    lo, hi = f.bounds()
+    cell = float(p.get("cell") or 0.0) or LY.auto_cell(lo, hi, p.get("tissue", "surface"))
+    key = f.key()
+    return LY.cook(spec, key, f.distance, cell, stored=p.get("gens", "")), key, cell
+
+
+def body_state(who: str, body, p: dict, spec):
+    """A Sculpt Layer's state on a body: (LayerGens, base key, cell, frames, tissue). Strokes are kept in the
+    layer's rest frames, so they are replayed on the body at rest (its lengths, no pose, no flex): a new pose or
+    flex then only moves the layer (BodyLayer.sample), it never replays it."""
+    from ..sculpt import layer as LY
+    from ..sculpt.body import CELLS, BodyState, Frames, SculptedBody, tissue_gate
+
+    tissue = p.get("tissue", "surface")
+    tissue = tissue if tissue != "surface" else "skin"
+    cell = float(p.get("cell") or 0.0) or CELLS[tissue]
     state = body.state
-    if p["frames"]:
+    if p.get("frames"):
         try:
             frames = Frames.from_dict(json.loads(p["frames"]))
         except (json.JSONDecodeError, AttributeError, TypeError):
             raise GraphError(f"node {who!r}: Rest frames are not readable; clear them to take the body's") from None
     else:
         frames = Frames.capture(state, tissue)
-    # Strokes are kept in the layer's rest frames, so they are replayed on the body at rest (its lengths, no pose,
-    # no flex): a new pose or flex then only moves the layer (BodyLayer.sample), it never replays it.
     rest = SculptedBody(state if not state.pose and not state.activations else
                         BodyState(state.template, state.lengths, {}, {}), body.layers)
     same = frames.identity(rest.state)
@@ -207,6 +213,18 @@ def _body_layer(who, body, spec, p, opacity):
     gate = tissue_gate(rest.state, tissue, posed=True)
     gate_fn = None if gate is None else (lambda q: gate(to_now(q)))
     fkey = hashlib.sha1(json.dumps(frames.to_dict(), sort_keys=True).encode()).hexdigest()
-    grids, _ = LY.cook(spec, f"{rest.key()}|{tissue}|{fkey}", lambda q: rest.sdf(to_now(q)), cell, gate_fn)
-    reach = max((float(np.abs(b).max()) for g in grids.values() for b in g.blocks.values()), default=0.0)
+    from ..sculpt.gens import BODY_BAND
+
+    key = f"{rest.key()}|{tissue}|{fkey}|band{BODY_BAND:g}"
+    st = LY.cook(spec, key, lambda q: rest.sdf(to_now(q)), cell, gate_fn, stored=p.get("gens", ""), band=BODY_BAND)
+    return st, key, cell, frames, tissue
+
+
+def _body_layer(who, body, spec, p, opacity):
+    from ..sculpt import layer as LY
+    from ..sculpt.body import BodyLayer
+
+    state, _key, cell, frames, tissue = body_state(who, body, p, spec)
+    grids = {k: g for k, g in state.grids().items() if not g.empty()}
+    reach = max((g.extent() for g in grids.values()), default=0.0)
     return BodyLayer(who, tissue, grids, frames, opacity, str(p["driver"]), LY.support(spec, cell, reach))
