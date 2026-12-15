@@ -106,6 +106,8 @@ def _popcount(x: np.ndarray) -> np.ndarray:
 
 
 def _top_grid(store) -> tuple[np.ndarray, np.ndarray]:
+    if not store.levels:
+        raise ValueError("a brick store with no levels (an assembly of instances only) has no brick index")
     T = store.levels[-1]
     if store.dense_top and any(store.top):
         return np.asarray(store.top0, np.int64), np.asarray(store.top, np.int64)

@@ -329,6 +329,9 @@ impl Mesh {
             }
             sp += 2;
         }
+        if bt == u32::MAX {
+            return f64::NAN; // a NaN or infinite point (or mesh): nothing compared nearer than infinity
+        }
         let t = bt as usize;
         let n = match bf {
             0 => self.fnrm[t],

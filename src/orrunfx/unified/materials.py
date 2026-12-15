@@ -478,8 +478,11 @@ def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0, use_nat
     from . import meshsdf
 
     lo, hi = part.points.min(0), part.points.max(0)
+    V, T = meshsdf.weld(part.points, part.tris)
+    if not len(T):  # every triangle collapsed when welded: the sampled distance, as before
+        return B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=seed), (lo, hi), cell, name=name,
+                                          edges=None, use_native=use_native)
     if native.wants("brick_build", use_native):
-        V, T = meshsdf.weld(part.points, part.tris)
         return B.BrickStore.from_distance(None, (lo, hi), cell, name=name, edges=None, program=meshsdf.program(0),
                                           meshes=[(V, T)], use_native=use_native)
     if len(part.tris) <= meshsdf.TWIN_MAX:

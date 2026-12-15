@@ -19,7 +19,7 @@ import numpy as np
 
 from ..core import native
 
-TWIN_MAX = 20_000  # triangles: above this, without the core, imports use the sampled approximation
+TWIN_MAX = 2_000  # triangles: above this, without the core, imports use the sampled approximation
 
 
 WELD = 1e-7  # points closer than this fraction of the mesh's size (on a grid) are one point
@@ -111,7 +111,7 @@ def _closest(p, a, b, c):
     return out, feat
 
 
-def distance_np(V: np.ndarray, T: np.ndarray, p: np.ndarray, normals=None, chunk: int = 4096) -> np.ndarray:
+def distance_np(V: np.ndarray, T: np.ndarray, p: np.ndarray, normals=None, chunk: int = 262_144) -> np.ndarray:
     """numpy twin of the core's mesh distance (welded V, T): exact, against every triangle."""
     V = np.asarray(V, np.float64)
     T = np.asarray(T, np.int64)
