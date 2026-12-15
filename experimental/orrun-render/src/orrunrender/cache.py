@@ -22,6 +22,8 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 CACHE_CELLS = 1 << 18  # target number of triangle cells (both sides counted once)
 MAX_RES = 64
 SPLAT_K = 8  # N8: neighbours per surfel for the splat smooth read

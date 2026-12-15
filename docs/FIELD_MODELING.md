@@ -106,6 +106,33 @@ connect(source="cut", output="field", target="hull_mesh", input="field")
 describe_geometry(node="hull_mesh")
 ```
 
+## Feature names (Edit mode, M1)
+
+Edit mode works on **named features**, never on indices, so a hand edit re-applies when anything upstream
+changes. The contract (one spelling for every feature; `fields/features.py` writes and reads it):
+
+| Feature | Name | Example |
+| --- | --- | --- |
+| Part | the shape's node id in the recipe (its owner) | `hull`, `pin_cut` |
+| Face | owner + role: `+x -x +y -y +z -z` on boxes (in the shape's own frame); `+z -z` caps and `wall` on cylinders; `side` on cones; `surface` on spheres, capsules and tori | `hull.+z`, `pin.wall` |
+| Edge | the two faces that meet there, sorted as text and joined by `\|` | `hull.+x\|hull.+z`, `hull.+z\|hull.-y`, `pin.+z\|pin.wall` (a rim) |
+| Corner | a box's owner + its three signs, in x y z order | `hull.+x+y+z` |
+| What an op made | the op's id is the owner: `hull_edit:3`, a loop cut's pieces `hull_edit:3-1`, `-2` | `hull_edit:1.+z` (the face an inset made) |
+
+- **One spelling.** Edge names are always sorted (`hull.+z|hull.-y`, not `hull.-y|hull.+z`); a name in any other
+  order does not resolve. `features.edge_name(a, b)` builds it.
+- **Lineage.** When an op splits a part (a loop cut), the old names move to the piece that now carries them
+  (`hull.+x` lives on the last piece). The op list keeps a rename table at cook time, so later ops still read
+  `hull.+x`.
+- **Geometric anchor.** Every op stores where its feature was (`anchor: {p, n}`). If the name is gone upstream
+  (the part was renamed), the cook uses the feature of the same kind at the same place (within 2 % of the part's
+  size and 5°) and shows the op as **moved**; nothing else ever guesses.
+- **Red and blocked.** An op whose feature is gone, or whose edit no longer fits (an inset wider than its face),
+  turns **red** with the reason and changes nothing; ops on what a red op made are **blocked by op N**; every
+  other op keeps working. Repairs: rebind to the nearest feature, disable, move, remove, roll back from here,
+  insert the next op at N (`field_edit_repair`).
+- Shapes that are helpers (`:bounds`, ids holding `/`, half spaces, profiles, cages) have no features.
+
 ## Phase plan
 
 One pull request per phase, merged automatically when CI is green, with screenshots after every phase that

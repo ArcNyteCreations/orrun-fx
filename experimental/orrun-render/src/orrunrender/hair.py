@@ -35,6 +35,8 @@ from pathlib import Path
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 HAIR_IOR = 1.55
 # Cycles' Principled Hair melanin absorption per unit radius (eumelanin, pheomelanin), linear Rec.709
 EUMELANIN = np.array([0.506, 0.841, 1.653])
