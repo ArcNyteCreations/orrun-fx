@@ -61,7 +61,9 @@ serial"` is the PR tier without the measured list.
 
 **Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
 run as 2 parts each, in the merge queue as 3 (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS`; with
-Team's 60 runners set them to 4 and 6), on main and nightly as one job per Python. Each part keeps whole
+Team's 60 runners set them to 4 and 6). On main and nightly Linux is one job per Python (its 3.13 job measures
+coverage and the test times, which need the whole suite; 120-minute limit there) and Windows is 3 parts
+(`CI_MAIN_WIN_SHARDS`; Windows stays under 60 minutes so it never holds the PC runner). Each part keeps whole
 modules, balanced by their measured time (`pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
 times map (the `where` job passes the exact cache key), so each test runs in exactly one part. The required
 checks keep their names: `ubuntu-latest / Python 3.13` and `windows-latest / Python 3.13` are small result jobs

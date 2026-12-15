@@ -88,9 +88,10 @@ The direction for geometry is one adaptive field per object (shape, matter, ligh
 8 x 8 x 8-cell bricks, read and written by the modeler, the solvers and the renderer, with splats, quads,
 particles and strands as views made from it ([UNIFIED_FIELD.md](UNIFIED_FIELD.md)). U1, the brick store, is
 built (`orrunfx.unified.bricks`: distance with sharp-edge cells, surface tiles, custom channels, edit layers, instances, levels of
-detail, an `orrunfx.stream/1` folder Orrun Render reads with numpy alone). Nothing in the graph or the solvers
-uses it yet: views (U2), solvers writing back (U3) and the renderer reading it (U4) come next, each with the
-owner's go.
+detail, an `orrunfx.stream/1` folder Orrun Render reads with numpy alone), and its views are built
+(`orrunfx.unified.views`, U2: splats, quads, particles and strands made from the bricks on demand; posing and
+instances move a view after it is made; the Field Views node). The solvers don't use it yet: solvers writing back
+(U3) and the renderer reading it (U4) come next.
 
 ## Rendering
 
