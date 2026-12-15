@@ -572,6 +572,15 @@ struct FieldHit
     float3 nl;     // local unit normal
 };
 
+static const float EPS_MAX = 1.0e-4;
+
+// FR8: within half its offset of the origin, a fine store's own surface is the one the ray left
+float inst_tmin(int inst, float tmin)
+{
+    float e = R.g_inst[inst].eps;
+    return e < EPS_MAX ? min(tmin, 0.5 * e) : tmin;
+}
+
 // Nearest field crossing in (tmin, tmax) along o + t d.
 FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
 {
@@ -586,7 +595,7 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
     RayDesc ray;
     ray.Origin = o;
     ray.Direction = d;
-    ray.TMin = tmin;
+    ray.TMin = 0.0;  // per-instance tmin below (FR8: fine stores start closer)
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, 0xff, ray);
@@ -603,7 +612,7 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
             int inst = int(q.CandidateInstanceIndex());
             int b;
             BrickHit h = brick_candidate(R.g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), tmin, fh.t, b);
+                                         q.CandidateObjectRayDirection(), inst_tmin(inst, tmin), fh.t, b);
             if (h.t >= 0.0 && h.t < fh.t)
             {
                 fh.t = h.t;
@@ -656,7 +665,7 @@ bool field_occluded(float3 o, float3 d, float tmin, float tmax)
     RayDesc ray;
     ray.Origin = o;
     ray.Direction = d;
-    ray.TMin = tmin;
+    ray.TMin = 0.0;  // per-instance tmin below (FR8: fine stores start closer)
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, 0xff, ray);
@@ -667,7 +676,7 @@ bool field_occluded(float3 o, float3 d, float tmin, float tmax)
             int inst = int(q.CandidateInstanceIndex());
             int b;
             BrickHit h = brick_candidate(R.g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), tmin, tmax, b);
+                                         q.CandidateObjectRayDirection(), inst_tmin(inst, tmin), tmax, b);
             if (h.t >= 0.0 && h.t < tmax) return true;
         }
     }

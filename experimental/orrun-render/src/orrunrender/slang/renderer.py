@@ -29,7 +29,7 @@ MAX_LEVELS = 9  # StoreInfo.child_lo/hi hold levels 1..8
 
 STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_base", "<i4"), ("top0", "<i4", 4),
                      ("dims", "<i4", 4), ("pad", "<i4", 4)])
-INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("pad", "<i4"), ("r", "<i4", 4),
+INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<f4"), ("r", "<i4", 4),
                     ("t0", "<i4", 4), ("w2o", "<f4", (3, 4))])
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
                                          "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "pad0", "pad1")])
@@ -80,15 +80,56 @@ def _aabb_blas(device, lo: np.ndarray, hi: np.ndarray):
     return _build(device, d, spy.AccelerationStructureKind.bottom_level), buf
 
 
-def _tlas(device, blases, mats):
+def _tlas(device, blases, mats, mask: int = 0xFF):
     il = device.create_acceleration_structure_instance_list(len(mats))
     for k, (m, blas) in enumerate(zip(mats, blases)):
         il.write(k, {"transform": spy.float3x4(np.asarray(m, np.float32)), "instance_id": k,
-                     "instance_mask": 0xFF, "instance_contribution_to_hit_group_index": 0,
+                     "instance_mask": mask, "instance_contribution_to_hit_group_index": 0,
                      "flags": spy.AccelerationStructureInstanceFlags.none, "acceleration_structure": blas.handle})
     d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
     return _build(device, d, spy.AccelerationStructureKind.top_level), il
+
+
+def strand_arrays(strands_list) -> tuple[dict, np.ndarray, np.ndarray, int]:
+    """FR8: the scene's strands as round-cone pieces (strands.tessellate, as StrandUpload): the shader arrays,
+    the pieces' boxes (lo, hi) and the piece count (0: one dummy piece, never traced)."""
+    from orrunrender import hair as H
+    from orrunrender import strands as S
+
+    parts = [S.tessellate(st) for st in strands_list]
+    n = sum(len(p) for p in parts)
+    f4 = np.float32
+    if n:
+        base = np.cumsum([0] + [len(st) for st in strands_list[:-1]])
+        cat = {k: np.concatenate([getattr(p, k) for p in parts]) for k in ("pa", "pb", "ra", "rb", "ta", "tb")}
+        curve = np.concatenate([p.curve + b for p, b in zip(parts, base, strict=True)])
+        hair = np.concatenate([st.hair for st in strands_list])
+    else:
+        z = np.zeros((1, 3))
+        cat = {"pa": z, "pb": z, "ra": np.ones(1), "rb": np.ones(1), "ta": z, "tb": z}
+        curve = np.zeros(1, np.int64)
+        hair = np.asarray([S.DEFAULT_HAIR], np.float64)
+
+    def v4(a, w):
+        out = np.zeros((len(a), 4), f4)
+        out[:, :3] = a
+        out[:, 3] = w
+        return out
+
+    sig = H.sigma_rgb(hair)
+    pig = H.pigments(hair)
+    arrays = {
+        "g_st_a": v4(cat["pa"], cat["ra"]), "g_st_b": v4(cat["pb"], cat["rb"]),
+        "g_st_ta": v4(cat["ta"], 0.0), "g_st_tb": v4(cat["tb"], 0.0),
+        "g_st_curve": curve.astype(np.int32),
+        "g_st_hair": np.column_stack([sig, hair[:, 2]]).astype(f4),
+        "g_st_hair2": np.column_stack([pig, hair[:, 4], np.zeros(len(hair))]).astype(f4),
+        "g_hair_e": np.ascontiguousarray(H.energy_table(), f4).ravel(),
+    }
+    lo = np.minimum(cat["pa"] - cat["ra"][:, None], cat["pb"] - cat["rb"][:, None])
+    hi = np.maximum(cat["pa"] + cat["ra"][:, None], cat["pb"] + cat["rb"][:, None])
+    return arrays, lo, hi, n
 
 
 def page_table(bs):
@@ -123,7 +164,9 @@ class SlangRenderer:
         from orrunrender.render import SOBOL_DIRECTIONS
 
         if scene.meshes or (scene.gaussians is not None and len(scene.gaussians)):
-            raise ValueError("the Slang FR1 core renders field instances only (no meshes or splats yet)")
+            raise ValueError("the Slang renderer draws field instances and strands only (no meshes or splats yet)")
+        if getattr(scene, "volumes", None):
+            raise ValueError("the Slang renderer has no volumes yet (FR6)")
         if any(la.kind != "sun" for la in scene.lamps):
             raise ValueError("the Slang FR1 core has the sun only (no point, spot or area lamps yet)")
         for m in scene.materials:
@@ -221,6 +264,9 @@ class SlangRenderer:
         insts = np.zeros(len(scene.fields), INST_DT)
         mats = []
         for k, inst in enumerate(scene.fields):
+            # FR8: fine stores leave their surface at 0.05 of their smallest world cell (field_gpu.EPS_CELLS)
+            wcell = inst.bricks.cell_at(0) * float(np.linalg.svd(np.asarray(inst.matrix)[:3, :3], compute_uv=False).min())
+            insts[k]["eps"] = min(G.EPS_MAX, G.EPS_CELLS * wcell)
             si = stores[id(inst.bricks)]
             m = np.eye(4)
             m[:3, :] = inst.matrix
@@ -241,8 +287,8 @@ class SlangRenderer:
         ao = cat([t.reshape(-1, t.shape[-1])[:, :1] for t in tex["occlusion"]], np.float64, np.zeros((0, 1))) / 255.0
         nrm = cat([t.reshape(-1, t.shape[-1])[:, :2] for t in tex["normal"]], np.float64, np.zeros((0, 2))) / 127.5 - 1.0
         arrays = {
-            "g_store": np.array(st_rows, STORE_DT),
-            "g_inst": insts,
+            "g_store": np.array(st_rows, STORE_DT) if st_rows else np.zeros(1, STORE_DT),
+            "g_inst": insts if len(insts) else np.zeros(1, INST_DT),
             "g_apron": cat(apr_all, np.float16, [0]).ravel(),
             "g_blo": cat(lo_all, np.float32, np.zeros((1, 4))),
             "g_nb": cat(nb_all, np.int32, [-1]).ravel(),
@@ -284,6 +330,8 @@ class SlangRenderer:
         assert len(tab) == 134176 + 3072, "principled table layout changed: update principled.slang OFF_*"
         arrays.update(g_mat_albedo=alb, g_mat_pidx=pidx, g_pmats=pm, g_ptab=tab.astype(np.float32),
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
+        st_arr, st_lo, st_hi, self.n_pieces = strand_arrays(list(getattr(scene, "strands", [])))
+        arrays.update(st_arr)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
 
@@ -297,9 +345,18 @@ class SlangRenderer:
             b, buf = _aabb_blas(dev, lo, hi)
             blases.append(b)
             self.keep.append(buf)
-        self.tlas, il = _tlas(dev, [blases[stores[id(i.bricks)]] for i in scene.fields], mats)
+        if scene.fields:
+            self.tlas, il = _tlas(dev, [blases[stores[id(i.bricks)]] for i in scene.fields], mats)
+        else:  # strands only: a masked-off dummy instance keeps the binding valid
+            db, dbuf = _aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3)))
+            self.tlas, il = _tlas(dev, [db], [np.eye(4)[:3]], mask=0)
+            self.keep += [db, dbuf]
         self.blases = blases
         self.keep += blases + [il]
+        # FR8: strand pieces, one BLAS under their own TLAS (masked off when the scene has none)
+        hb, hbuf = _aabb_blas(dev, st_lo, st_hi)
+        self.hair_tlas, hil = _tlas(dev, [hb], [np.eye(4)[:3]], mask=0xFF if self.n_pieces else 0)
+        self.keep += [hbuf, hb, hil]
         self.timings["bvh_s"] = time.perf_counter() - t0
         self.flags = {"g_smooth": 1 if field_normals == "smooth" else 0,
                       "g_seam": float(G.SEAM if field_seam is None else field_seam),
@@ -346,6 +403,8 @@ class SlangRenderer:
 
     def _fill(self, cur) -> None:
         cur["g_tlas"] = self.tlas
+        cur["g_hair_tlas"] = self.hair_tlas
+        cur["g_n_pieces"] = int(self.n_pieces)
         for k, v in self.bufs.items():
             cur[k] = v
         for k, v in self.flags.items():

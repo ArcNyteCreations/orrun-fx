@@ -63,3 +63,43 @@ def test_render_picture_rebuilds_after_device_drop():
     SR.drop_device("vulkan")
     b = SR.render_picture(sc, spp=4, api="vulkan")
     assert np.array_equal(a, b)
+
+
+# -- FR8 strands (hair) ----------------------------------------------------------------------------------------
+def _close(w, s, frac=0.01, mean=2e-4):
+    assert w.shape == s.shape
+    assert abs(float(w.mean()) - float(s.mean())) < mean * max(1.0, float(w.mean()))
+    # same sample streams: all but a few tie-break pixels (fibre edges, float order) agree
+    assert float((np.abs(w - s).max(-1) > 1e-3).mean()) < frac
+
+
+def test_hair_furnace_matches_warp():
+    from orrunrender.bench.slang_scenes import white_tuft
+
+    w, s = _pair(white_tuft(32, 32), 8)
+    _close(w, s)
+    assert abs(float(s.mean()) - 1.0) < 0.02  # white fibres in a white furnace give the sky back
+
+
+def test_groom_on_field_matches_warp():
+    from orrunrender.bench.slang_scenes import groom_sun
+
+    w, s = _pair(groom_sun(300, 48, 48), 8)
+    _close(w, s)
+
+
+def test_vellus_macro_matches_warp():
+    from orrunrender.bench.slang_scenes import vellus_macro
+
+    w, s = _pair(vellus_macro(64, 48, vellus=800, cell=0.5e-3), 8)
+    _close(w, s)
+
+
+def test_strands_only_scene():
+    from orrunrender.bench.slang_scenes import white_tuft
+    from orrunrender.slang import SlangRenderer
+
+    sc = white_tuft(16, 16)
+    sc.strands[0].hair[:, 0] = 0.9  # dark fibres: the tuft shows against the sky
+    img = SlangRenderer(sc, "vulkan").render(4, seed=1)
+    assert np.isfinite(img).all() and float(img.min()) < 0.5
