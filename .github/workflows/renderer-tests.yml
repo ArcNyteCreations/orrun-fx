@@ -23,7 +23,7 @@ jobs:
   test:
     name: renderer tests (CPU, Cycles agreement)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35  # main runs 19-23 min on a cold Warp cache (Slang FR8/FR9 tests add ~3); 25 cut PR 454 at 25:16
     defaults:
       run:
         working-directory: experimental/orrun-render
