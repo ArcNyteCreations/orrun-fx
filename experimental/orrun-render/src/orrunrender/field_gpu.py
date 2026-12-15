@@ -28,6 +28,8 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 from . import field as F
 from . import field_tiles as FT
 from . import recipe as recipe_mod
@@ -231,7 +233,7 @@ def cell_gradient(a: wp.array(dtype=wp.float16), b: int, cx: int, cy: int, cz: i
     return wp.vec3(gx, gy, gz)
 
 
-@wp.func
+@wp.func(inline=False)
 def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> wp.vec2:
     """Distance (cells) at brick-cell coords ``p`` of brick row ``b`` that may lie in any of its 26 neighbours
     (a face neighbour by its row, others by key), edge cells by their planes; with no brick there, ``p`` clamped
@@ -272,7 +274,7 @@ def sample_any(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> wp.vec2:
     return wp.vec2(sample_brick_e(fld, b, q) + wp.dot(g, p - q), 0.0)
 
 
-@wp.func
+@wp.func(inline=False)
 def smooth_gradient(fld: FieldTree, inst: int, b: int, p: wp.vec3) -> wp.vec3:
     """FR3 smooth normal: the gradient from the field at the 8 corners of a cube SMOOTH_H cells each side of ``p``
     (brick-cell coords), read across brick borders, sharp-edge cells by their planes: the CPU reference's
@@ -446,7 +448,7 @@ def _pn(fld: FieldTree, e: int, k: int) -> wp.vec3:
     return wp.vec3(pl[0], pl[1], pl[2])
 
 
-@wp.func
+@wp.func(inline=False)
 def solid_distance(fld: FieldTree, e: int, cnt: int, rel: wp.vec3, sg: float) -> float:
     """Distance from ``rel`` (outside) to the solid where every plane value times ``sg`` is <= 0: the nearest
     valid face, edge or corner (the CPU reference's ``field._solid_distance``)."""
@@ -493,7 +495,7 @@ def solid_distance(fld: FieldTree, e: int, cnt: int, rel: wp.vec3, sg: float) ->
     return best
 
 
-@wp.func
+@wp.func(inline=False)
 def edge_root(fld: FieldTree, e: int, pa: wp.vec3, pb: wp.vec3) -> wp.vec2:
     """First s in [0, 1] where edge record ``e``'s distance changes sign along pa + s (pb - pa) (cells from the
     cell centre) and the plane active there; s = -1 if none. Linear between plane crossings: exact."""
@@ -579,7 +581,7 @@ class _BrickHit:
     k: int  # ... and the plane active at the hit
 
 
-@wp.func
+@wp.func(inline=False)
 def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float) -> _BrickHit:
     """3D DDA over brick ``b``'s cells for the ray o + t d (brick-cell coords) between tn and tf: the first
     crossing (t = -1 if none). Sharp-edge cells (FR3) are solved against their planes, whatever their corners.
@@ -724,7 +726,7 @@ def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: fl
     return r
 
 
-@wp.func
+@wp.func(inline=False)
 def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
     m = fld.inst_inv[i]
     ol = wp.transform_point(m, o)
@@ -1106,7 +1108,7 @@ def _hero(fh: FieldHit, fld: FieldTree, h: int, o: wp.vec3, d: wp.vec3, tmin: fl
     return _band_march(fh, fld, h, o, d, cb, tb)
 
 
-@wp.func
+@wp.func(inline=False)
 def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float) -> FieldHit:
     """Nearest field crossing in (tmin, tmax) along o + t d (``inst`` = -1 if none)."""
     fh = FieldHit()
@@ -1206,7 +1208,7 @@ class _TileAt:
     uv: wp.vec2
 
 
-@wp.func
+@wp.func(inline=False)
 def tile_at(fld: FieldTree, inst: int, b: int, local: wp.vec3, f: int) -> _TileAt:
     """The tile for facing ``f`` at in-brick coords ``local`` ([0, 1]^3) of brick ``b``: its own, else the nearest
     of the 26 neighbours' (by the gap from the point to the neighbour's box), read at the shifted position."""
@@ -1352,7 +1354,7 @@ def texel(fld: FieldTree, inst: int, ch: int, t: int, i: int) -> wp.vec3:
     return wp.vec3(x, y, wp.sqrt(wp.max(1.0 - x * x - y * y, 0.0)))
 
 
-@wp.func
+@wp.func(inline=False)
 def tile_read(fld: FieldTree, inst: int, ch: int, b: int, t: int, f: int, uv: wp.vec2) -> wp.vec3:
     """Channel ``ch`` of tile ``t`` (of brick row ``b``, facing ``f``) at in-tile coords ``uv`` by the tree's
     filter (``FieldTree.filt``). Past the tile's border the taps read the neighbour brick's tile of the same
@@ -1660,7 +1662,7 @@ def _tile_normal(fld: FieldTree, inst: int, f: int, b: int, t: int, uv: wp.vec2,
     return tt * v[0] + bb * v[1] + nl * v[2]
 
 
-@wp.func
+@wp.func(inline=False)
 def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_world: wp.vec3) -> FieldShade:
     """Tiles and shading normal of a field hit (instance, brick row, in-brick cells, local unit normal)."""
     fs = FieldShade()

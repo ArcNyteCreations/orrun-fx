@@ -48,7 +48,7 @@ FOCUS = (("fx", "Effects", "Layout", None),
          ("splat", "Splat characters", "Splat", "pipe.splat"),
          ("all", "All of it", "Layout", None))  # fmt: skip
 MAX_RECENT = 6
-DOCS = "https://github.com/ToraEch/orrun-fx/blob/main/docs/"
+DOCS = "https://github.com/ArcNyteCreations/orrun-fx/blob/main/docs/"
 LEARN = (("Quick start", DOCS + "../README.md"), ("AI agents (optional)", DOCS + "AGENTS.md"),
          ("Interface and shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
 

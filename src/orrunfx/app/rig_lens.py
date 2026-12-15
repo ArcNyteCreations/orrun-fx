@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 from .names import RIG as NAMES
 from .widgets import PropPanel
 
+FOLLOW = "follow"  # splatchar.rig.follow.FOLLOW: a limb that swings after the body
+
 
 def fill(window, name: str, obj: dict) -> None:
     """Add the Pose section for ``name`` if it is a character (one call from MainWindow._fill_props)."""
@@ -163,14 +165,18 @@ def _muscles(panel: PropPanel, rig) -> None:
 
 
 def _limb_label(key: str) -> str:
-    """'leg.L.1' -> 'Leg L 2' (pairs counted from the back, from 1)."""
-    kind, side, k = key.split(".")
+    """'leg.L.1' -> 'Leg L 2' (pairs counted from the back, from 1); 'tail.0' -> 'Tail 1'."""
+    parts = key.split(".")
+    if len(parts) == 2:
+        return f"{parts[0].capitalize()} {int(parts[1]) + 1}"
+    kind, side, k = parts
     return f"{kind.capitalize()} {side} {int(k) + 1}"
 
 
 def _motion(panel: PropPanel, rig, name: str) -> None:
-    """Motion capture (A8): read a BVH file, edit which of its limbs each of this body's limbs follows (and how
-    far behind in the step cycle), then Import keys from the playhead."""
+    """Motion capture (A8): read a BVH or USD file, edit which of its limbs each of this body's limbs follows (and
+    how far behind in the step cycle; an arm or wing may follow through instead), set how loosely tails and such
+    limbs swing after the body, then Import keys from the playhead."""
     head = QLabel(NAMES["motion"])
     head.setObjectName("faint")
     panel.body_layout.addWidget(head)
@@ -202,6 +208,22 @@ def _motion(panel: PropPanel, rig, name: str) -> None:
     about.setObjectName("rig_motion_about")
     about.setWordWrap(True)
     panel.body_layout.addWidget(about)
+    if len(m.get("skeletons") or []) > 1:  # a USD file with several animated skeletons: which one to read
+        srow = QWidget()
+        sl = QHBoxLayout(srow)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.addWidget(QLabel(NAMES["motion_skeleton"]))
+        skel = QComboBox()
+        skel.setObjectName("rig_motion_skeleton")
+        skel.setToolTip(NAMES["motion_skeleton_tip"])
+        skel.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        skel.setMinimumContentsLength(6)
+        for sk in m["skeletons"]:
+            skel.addItem(sk.rsplit("/", 1)[-1] or sk, sk)
+        skel.setCurrentIndex(max(0, skel.findData(m.get("skeleton"))))
+        skel.currentIndexChanged.connect(lambda _i, c=skel: rig.pick_motion(name, m["path"], prim=c.currentData()))
+        sl.addWidget(skel, 1)
+        panel.body_layout.addWidget(srow)
     sources = {k: [s["key"] for s in m["source"] if s["kind"] == k] for k in ("leg", "arm")}  # a leg follows a leg
     for t in m["target"]:
         row = QWidget()
@@ -219,8 +241,10 @@ def _motion(panel: PropPanel, rig, name: str) -> None:
         combo.addItem(NAMES["motion_nothing"], "")
         for s in sources[t["kind"]]:
             combo.addItem(_limb_label(s), s)
+        if t["kind"] == "arm":  # an arm or a wing may swing after the body instead (a leg carries it)
+            combo.addItem(NAMES["motion_follow"], FOLLOW)
         now = m["mapping"].get(t["key"])
-        combo.setCurrentIndex(combo.findData(now[0]) if now else 0)
+        combo.setCurrentIndex(max(0, combo.findData(now[0])) if now else 0)
         rl.addWidget(combo, 1)
         phase = QSpinBox()
         phase.setObjectName(f"rig_motion_phase_{t['key']}")
@@ -230,14 +254,36 @@ def _motion(panel: PropPanel, rig, name: str) -> None:
         phase.setToolTip(NAMES["motion_phase_tip"])
         phase.setValue(round(100 * now[1]) if now else 0)
         phase.setMaximumWidth(64)
-        phase.setEnabled(now is not None)
+        phase.setEnabled(now is not None and now[0] != FOLLOW)
         combo.currentIndexChanged.connect(
             lambda _i, c=combo, p=phase, k=t["key"]: (rig.map_limb(k, c.currentData() or None, p.value() / 100.0),
-                                                     p.setEnabled(bool(c.currentData()))))  # fmt: skip
+                                                     p.setEnabled(c.currentData() not in ("", None, FOLLOW))))  # fmt: skip
         phase.valueChanged.connect(
             lambda v, c=combo, k=t["key"]: rig.map_limb(k, c.currentData() or None, v / 100.0) if c.currentData() else None)
         rl.addWidget(phase)
         panel.body_layout.addWidget(row)
+    for tail in m.get("tails") or []:  # always swing after the body (no limb of the file drives them)
+        trow = QLabel(f"{_limb_label(tail['key'])}: {NAMES['motion_tails'].lower()}")
+        trow.setObjectName(f"rig_motion_tail_{tail['key']}")
+        trow.setToolTip(" > ".join(tail["joints"]))
+        panel.body_layout.addWidget(trow)
+    frow = QWidget()
+    fl = QHBoxLayout(frow)
+    fl.setContentsMargins(0, 0, 0, 0)
+    flabel = QLabel(NAMES["motion_follow_short"])
+    flabel.setToolTip(NAMES["motion_follow_tip"])
+    fl.addWidget(flabel)
+    follow = QSlider(Qt.Orientation.Horizontal)
+    follow.setObjectName("rig_motion_follow")
+    follow.setRange(0, 100)
+    follow.setValue(round(100 * float(m.get("follow", 0.5))))
+    follow.setToolTip(NAMES["motion_follow_tip"])
+    fl.addWidget(follow, 1)
+    fval = QLabel(f"{follow.value()}%")
+    fval.setMinimumWidth(34)
+    follow.valueChanged.connect(lambda v, lab=fval: (lab.setText(f"{v}%"), rig.set_follow(v / 100.0)))
+    fl.addWidget(fval)
+    panel.body_layout.addWidget(frow)
     go = QWidget()
     gl = QHBoxLayout(go)
     gl.setContentsMargins(0, 0, 0, 0)

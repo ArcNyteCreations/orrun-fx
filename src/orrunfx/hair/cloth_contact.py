@@ -23,6 +23,7 @@ import warp as wp
 from ..core.limits import index32
 
 GAP = 0.3e-3  # m kept between a fibre and the cloth, on top of both their thicknesses
+FRICTION = 0.3  # fibre against cloth (and the cloth against the hair's volume, two way)
 
 
 @wp.kernel
@@ -116,7 +117,7 @@ def _push(mesh: wp.uint64, pts: wp.array(dtype=wp.vec3), prev: wp.array(dtype=wp
 class ClothContact:
     """A cloth mesh fibres collide with, moved on between handovers by its velocities."""
 
-    def __init__(self, device: str, friction: float = 0.3):
+    def __init__(self, device: str, friction: float = FRICTION):
         self.device = device
         self.friction = float(friction)
         self.mesh = None

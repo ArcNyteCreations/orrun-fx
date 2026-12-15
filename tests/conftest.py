@@ -55,6 +55,8 @@ def _on(config, opt: str, env: str) -> bool:
 
 
 def pytest_configure(config):
+    from orrunfx_tier import TierPlugin  # PR tier and main's durations map (orrunfx.cloud.pr_tier)
+    config.pluginmanager.register(TierPlugin(), "orrunfx-tier")
     if _on(config, "--nightly", "ORRUNFX_NIGHTLY"):
         os.environ["ORRUNFX_STRICT_TIMING"] = "1"  # speed limits fail only nightly (orrunfx_testing.check_speed)
 
@@ -69,13 +71,14 @@ _QUARANTINE = {t.strip() for t in os.environ.get("ORRUNFX_QUARANTINE", "").split
 
 # Flaky tests: CI reruns a failed test once (pytest-rerunfailures, --reruns 1). One that fails and then passes
 # is reported as a GitHub warning titled "flaky test"; the CI doctor turns it into an issue (= quarantine).
-_RERUN: set[str] = set()
+_RERUN: dict[str, str] = {}  # nodeid -> the end of its first failure, printed beside it (the rerun hides it)
 _FLAKY: set[str] = set()
 
 
 def pytest_runtest_logreport(report):
     if report.outcome == "rerun":
-        _RERUN.add(report.nodeid)
+        text = getattr(report, "longreprtext", "") or ""
+        _RERUN[report.nodeid] = "\n".join(text.strip().splitlines()[-12:])
     elif report.when == "call" and report.passed and report.nodeid in _RERUN:
         _FLAKY.add(report.nodeid)
 
@@ -86,6 +89,8 @@ def pytest_terminal_summary(terminalreporter):
     terminalreporter.section("flaky tests (failed, then passed on their rerun)")
     for nodeid in sorted(_FLAKY):
         terminalreporter.write_line(nodeid)
+        for line in _RERUN.get(nodeid, "").splitlines():  # why it failed the first time: triage needs this
+            terminalreporter.write_line(f"    {line}")
         if os.environ.get("GITHUB_ACTIONS"):
             msg = nodeid.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
             terminalreporter.write_line(f"::warning title=flaky test::{msg}")

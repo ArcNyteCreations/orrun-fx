@@ -25,6 +25,8 @@ import warp as wp
 from . import field_gpu as FG
 from .field_gpu import APRON3, KEY_Y, FieldTree, find_brick, sample_brick_e, smooth_gradient
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 CACHE_CELLS = 1 << 18  # target number of triangle cells (both sides counted once)
 MAX_RES = 64
 SPLAT_K = 8  # N8: neighbours per surfel for the splat smooth read
@@ -541,7 +543,7 @@ class FieldCache:
         rr = r * r
         slot = np.full(6 * max(n_rows, 1), -1, np.int64)
         split_all = np.full(6 * max(n_rows, 1), np.inf, np.float32)
-        cen_all, brick_all, soff_off, sp_all, sn_all, cnt_all = [], [], [], [], [], []
+        cen_all, brick_all, sp_all, sn_all, cnt_all = [], [], [], [], []
         store_first, store_n = [], []
         total = 0
         for st, ((row, p, nrm), (f, key, layer, split, used)) in enumerate(zip(samp, lay)):

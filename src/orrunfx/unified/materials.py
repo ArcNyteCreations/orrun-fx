@@ -384,19 +384,27 @@ def exact_mesh_distance(part: C.Part, device: str | None = None):
                    indices=wp.array(np.asarray(part.tris, np.int32).ravel(), dtype=int, device=dev))
     big = float(np.linalg.norm(pts.max(0) - pts.min(0))) * 4 + 1.0
 
-    def distance(p: np.ndarray) -> np.ndarray:
+    return _MeshDistance(mesh, ctr, big, dev)
+
+
+class _MeshDistance:
+    """``exact_mesh_distance``'s callable: holds the Warp mesh (alive as long as the function is) and its centre."""
+
+    def __init__(self, mesh, ctr: np.ndarray, big: float, dev):
+        self.mesh, self.ctr, self.big, self.dev = mesh, ctr, big, dev
+
+    def __call__(self, p: np.ndarray) -> np.ndarray:
+        import warp as wp
+
         p = np.asarray(p, np.float64)
         out = np.empty(len(p))
         for a in range(0, len(p), 4_000_000):
             q = p[a:a + 4_000_000]
-            qp = wp.array((q - ctr).astype(np.float32), dtype=wp.vec3, device=dev)
-            d = wp.zeros(len(q), dtype=float, device=dev)
-            wp.launch(_kernels(), len(q), [mesh.id, qp, big, d], device=dev)
+            qp = wp.array((q - self.ctr).astype(np.float32), dtype=wp.vec3, device=self.dev)
+            d = wp.zeros(len(q), dtype=float, device=self.dev)
+            wp.launch(_kernels(), len(q), [self.mesh.id, qp, self.big, d], device=self.dev)
             out[a:a + len(q)] = d.numpy()
         return out
-
-    distance.mesh = mesh  # keep it alive with the function
-    return distance
 
 
 @functools.cache
@@ -408,9 +416,10 @@ def _kernels():  # built on first use, so importing this module needs no Warp
         i = wp.tid()
         p = q[i]
         r = wp.mesh_query_point_sign_normal(mesh, p, big)
-        if r.result:
-            c = wp.mesh_eval_position(mesh, r.face, r.u, r.v)
-            out[i] = r.sign * wp.length(p - c)
+        # Warp's kernel language: the query result's fields exist on the device type, not in Warp's Python stubs
+        if r.result:  # ty: ignore[missing-attribute]
+            c = wp.mesh_eval_position(mesh, r.face, r.u, r.v)  # ty: ignore[missing-attribute]
+            out[i] = r.sign * wp.length(p - c)  # ty: ignore[missing-attribute]
         else:
             out[i] = big
 
