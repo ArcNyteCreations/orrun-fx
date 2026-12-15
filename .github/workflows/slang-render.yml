@@ -1,0 +1,97 @@
+# The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1 gates
+# against the Warp renderer (converged FLIP within Warp's noise floor, >= 3x samples/s on 10k instances, cold
+# compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
+# overhead, the app checks (headless render_picture, device rebuild, PyInstaller-frozen app) and the D3D12
+# portability check (printed, not gated: Vulkan ships). The lavapipe software-fallback test is in renderer-tests.
+name: slang-render
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - experimental/orrun-render/src/orrunrender/slang/**
+      - experimental/orrun-render/tools/slang/**
+      - .github/workflows/slang-render.yml
+  pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
+    paths:
+      - experimental/orrun-render/src/orrunrender/slang/**
+      - experimental/orrun-render/tools/slang/**
+      - .github/workflows/slang-render.yml
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "bench.py sections (comma list)"
+        default: "flip,speed,compile,qt,host,app"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slang-render-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # main runs finish (docs/TESTING.md)
+
+jobs:
+  measure:
+    if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, local-gpu]
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: nvidia-smi
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - name: Install (own venv)
+        timeout-minutes: 20
+        run: |
+          uv venv --seed --python 3.13 .svenv
+          if [ -x .svenv/Scripts/python.exe ]; then VPY=$PWD/.svenv/Scripts/python.exe; else VPY=$PWD/.svenv/bin/python; fi
+          "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" flip-evaluator \
+            scipy "PySide6-Essentials>=6.8" "pyinstaller>=6.10"
+          "$VPY" -m pip list 2>/dev/null | grep -i -E "warp|slang|pyside|numpy|flip|scipy|pyinstaller"
+          echo "VPY=$VPY" >> "$GITHUB_ENV"
+          echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
+      - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
+        timeout-minutes: 190
+        working-directory: experimental/orrun-render/tools/slang
+        env:
+          ONLY: ${{ inputs.only || 'flip,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
+        run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "$ONLY"'
+      - name: D3D12 portability compile-check (diagnostics, not a gate)
+        if: always()
+        timeout-minutes: 10
+        working-directory: experimental/orrun-render/tools/slang
+        run: |
+          mkdir -p "$RUNNER_TEMP/dump"
+          ORRUN_GPU_DEBUG=1 ORRUN_GPU_DUMP="$RUNNER_TEMP/dump/pt" "$VPY" d3d12_check.py 2>&1 | tail -60 || true
+          ORRUN_SHADER_MODEL=sm_6_6 "$VPY" d3d12_check.py 2>&1 | grep D3D12_CHECK || true
+          ls "$RUNNER_TEMP/dump" | head -20 || true
+          for f in "$RUNNER_TEMP"/dump/*.hlsl; do [ -f "$f" ] && { echo "== $f"; grep -n -E "register\(|cbuffer|ConstantBuffer" "$f" | head -40; }; done || true
+      - name: Frozen app renders headless (PyInstaller one-folder build)
+        if: always()
+        timeout-minutes: 25
+        run: |
+          mkdir -p "$RUNNER_TEMP/frz" && cd "$RUNNER_TEMP/frz"
+          "$VPY" -m PyInstaller --noconfirm "$GITHUB_WORKSPACE/experimental/orrun-render/tools/slang/freeze_check.spec" > build.log 2>&1 \
+            || { tail -40 build.log; echo 'FROZEN_RESULT {"error": "build failed"}'; exit 0; }
+          EXE=$(ls dist/orrun_frozen_check/orrun_frozen_check* | head -1)
+          DATA="$GITHUB_WORKSPACE/experimental/orrun-render/tests/data"
+          for api in vulkan d3d12; do
+            env -u PYTHONPATH "$EXE" $api "$DATA" 2>&1 | tail -15 || true
+          done
+          cd "$GITHUB_WORKSPACE/experimental/orrun-render/tools/slang" && "$VPY" freeze_entry.py vulkan "$DATA" 2>&1 | tail -3
+      - name: Report
+        if: always()
+        run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
+      - name: FR1 gates (Vulkan)
+        if: ${{ !inputs.only }}
+        run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: slang-render-${{ github.run_id }}
+          path: slang-out/
+          retention-days: 30

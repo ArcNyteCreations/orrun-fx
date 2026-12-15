@@ -1,4 +1,5 @@
-# Orrun Render (experimental/orrun-render) tests on GitHub's Linux runners, CPU only.
+# Orrun Render (experimental/orrun-render) tests on GitHub's Linux runners, CPU only (the Slang renderer runs on
+# Mesa lavapipe, its software fallback, against the Warp renderer on CPU).
 # Kept apart from the main suite on purpose: they run only when the renderer's folder changes, and the
 # main tests never look inside experimental/ (see experimental/orrun-render/README.md).
 name: renderer-tests
@@ -40,10 +41,13 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get -o Acquire::Retries=3 update -q
-          sudo apt-get -o Acquire::Retries=3 install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1
+          sudo apt-get -o Acquire::Retries=3 install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 \
+            mesa-vulkan-drivers libvulkan1  # lavapipe: the Slang renderer's software fallback (tests/test_slang.py)
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev,bench]"
       - name: Tests
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
+          # the Slang renderer builds the shared brick page table with orrunfx.unified.layout (docs/BRICK_LAYOUT.md)
+          PYTHONPATH: ${{ github.workspace }}/src
         run: python -m pytest -q -p no:cacheprovider --durations=10 --timeout=600 --timeout-method=thread
