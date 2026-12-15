@@ -239,6 +239,9 @@ class BrickLevel:
         return np.where(hit, i, -1)
 
 
+CREASE_KEYS = ("points", "depth_mm", "width_mm", "start")
+
+
 @dataclass
 class BrickSet:
     """One object's bricks: level 0 is the finest. See the module docstring for the contract."""
@@ -254,6 +257,9 @@ class BrickSet:
     # FR6: the detail recipe's singular points (cores, deltas, minutiae), rows (x, y, z, nx, ny, nz, s) in local
     # units, s = +-1 (orrunrender.recipe); None = none
     recipe_singular: np.ndarray | None = None
+    # C2: crease and nail-fold curves, {"points": (k, 3) local, "depth_mm": (k,), "width_mm": (k,), "start": (c,) first
+    # point of each curve} (orrunrender.recipe.h_creases); None = none
+    recipe_creases: dict | None = None
     _aprons: dict = field(default_factory=dict, init=False, repr=False)
 
     def cell_at(self, level: int) -> float:
@@ -480,7 +486,9 @@ def from_arrays(z) -> BrickSet:
                                  {k: np.asarray(z[f"L{l}.{k}"]) for k in channels if f"L{l}.{k}" in z}))
     return BrickSet(cell=float(z["cell"]), origin=np.asarray(z["origin"], np.float64), levels=levels,
                     band=float(z["band"]), channels=channels,
-                    recipe_singular=np.asarray(z["recipe_singular"]) if "recipe_singular" in z else None)
+                    recipe_singular=np.asarray(z["recipe_singular"]) if "recipe_singular" in z else None,
+                    recipe_creases={k: np.asarray(z[f"recipe_creases.{k}"]) for k in CREASE_KEYS}
+                    if "recipe_creases.points" in z else None)
 
 
 def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
@@ -499,6 +507,9 @@ def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
         out[f"{prefix}channels"] = np.array(FT.channels_to_json(bs.channels))
     if bs.recipe_singular is not None:
         out[f"{prefix}recipe_singular"] = np.asarray(bs.recipe_singular, np.float64)
+    if bs.recipe_creases is not None:
+        for k in CREASE_KEYS:
+            out[f"{prefix}recipe_creases.{k}"] = np.asarray(bs.recipe_creases[k])
     return out
 
 

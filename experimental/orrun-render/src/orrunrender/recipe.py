@@ -26,8 +26,15 @@ Height, in millimetres, at a surface point p with unit normal n (all terms <= 0,
   vary over the skin without shearing the pattern. e = (F2 - F1) / 2, h = -depth exp(-(e / w)^2),
   w = max(0.06 C, depth) (keeps furrow walls below a 1:1 slope).
 
+- **Creases** (C2; store meta ``recipe.creases``, ``BrickSet.recipe_creases``): flexion creases, knuckle wrinkles and
+  the nail fold as rest-space polylines, each point with a depth D and half width W (mm). At distance r (mm) from a
+  segment, with D and W interpolated along it, h = -D (1 - (r/W)^2)^2 for r < W; where creases meet, the deepest
+  wins. Each level-0 brick lists the segments within its box plus their half width (:func:`crease_lists`), so the
+  sum runs over a handful of segments.
+
 Bounds the renderer marches with (per brick, :func:`bounds`): H = max ridge depth + max pore radius + max relief
-depth (mm), and a slope bound L = pi * 1.5 * ridge_depth / 0.3 mm + 1.6 (pores) + 0.9 (relief).
+depth + its creases' deepest (mm), and a slope bound L = pi * 1.5 * ridge_depth / 0.3 mm + 1.6 (pores) + 0.9
+(relief) + 1.54 D / W (the crease profile's steepest).
 
 Hashes are 32-bit integer (murmur3's finaliser), identical in numpy and Warp.
 """
@@ -40,9 +47,17 @@ from . import field_tiles as FT
 
 CHANNELS = tuple(FT.RECIPE)
 PITCH_MIN_MM = 0.3
+CORE_MM = 0.1  # ridges blend to their mean depth this close to a singular point (its phase has no gradient bound)
+RIDGE_MEAN = 4.0 / (3.0 * np.pi)  # mean of ((1 - cos phi) / 2) ** 1.5 over a cycle
+PORE_CUT = (0.3, 0.5)  # pits fade out as their centre's distance off the tangent plane goes from 0.3 to 0.5 spacings
+PORE_SLOPE = 1.54  # max |d/dr| of -rho (1 - (r/rho)^2)^2
 CREST = (0.55, 0.85)
 RIDGE_MM = 0.45  # nominal friction-ridge period, for the footprint fade
 SEED_PORE = 0x9E3779B9
+SEED_PORE_KEEP = 0x5BD1E995
+PORE_DENSITY_MAX = 600.0  # per cm^2: the pores tile's top value
+PORE_LATTICE_MM = 10.0 / np.sqrt(PORE_DENSITY_MAX)  # one fixed jittered lattice; density picks which points are pits
+PORE_KEEP_SOFT = 0.05  # a pit grows in over this much of the occupancy as density rises past its own threshold
 SEED_CELL = 0x85EBCA6B
 _M32 = np.uint64(0xFFFFFFFF)
 
@@ -98,8 +113,22 @@ def ridge_phase(phase_cycles: np.ndarray, p: np.ndarray, singular: np.ndarray | 
     return phi
 
 
-def h_ridge(depth: np.ndarray, phi: np.ndarray) -> np.ndarray:
-    return -np.asarray(depth) * ((1.0 - np.cos(phi)) * 0.5) ** 1.5
+def h_ridge(depth: np.ndarray, phi: np.ndarray, core=None) -> np.ndarray:
+    """Ridge height; ``core`` (0..1, ``core_weight``) blends it to the mean depth at singular points."""
+    h = ((1.0 - np.cos(phi)) * 0.5) ** 1.5
+    if core is not None:
+        h = core * h + (1.0 - core) * RIDGE_MEAN
+    return -np.asarray(depth) * h
+
+
+def core_weight(p: np.ndarray, singular: np.ndarray | None, mm_unit: float) -> np.ndarray:
+    """1 away from the singular points, falling to 0 at each (smoothstep over CORE_MM): a spiral term's phase
+    gradient grows as 1 / distance, so without it a minutia's centre would have no slope bound."""
+    w = np.ones(len(p))
+    if singular is not None and len(singular):
+        for row in np.asarray(singular, np.float64):
+            w = np.minimum(w, smoothstep(0.0, CORE_MM, np.linalg.norm(p - row[:3], axis=1) / mm_unit))
+    return w
 
 
 def h_pores(p_mm: np.ndarray, n: np.ndarray, density: np.ndarray, size: np.ndarray) -> np.ndarray:
@@ -108,7 +137,9 @@ def h_pores(p_mm: np.ndarray, n: np.ndarray, density: np.ndarray, size: np.ndarr
     if not on.any():
         return out
     pm, nn = p_mm[on], n[on]
-    S = 10.0 / np.sqrt(density[on])
+    # a fixed lattice: scaling the lattice with density would slide every pit as density changes across the skin
+    S = np.full(len(pm), PORE_LATTICE_MM)
+    occ = density[on] / PORE_DENSITY_MAX
     rho = 0.5 * size[on]
     q = pm / S[:, None]
     c = np.floor(q).astype(np.int64)
@@ -122,33 +153,40 @@ def h_pores(p_mm: np.ndarray, n: np.ndarray, density: np.ndarray, size: np.ndarr
                 dn = (v * nn).sum(1)
                 r = np.linalg.norm(v - dn[:, None] * nn, axis=1)
                 x = np.clip(r / rho, 0.0, 1.0)
-                pit = np.where((np.abs(dn) < 0.5 * S) & (r < rho), -rho * (1 - x * x) ** 2, 0.0)
+                keep = 1.0 - smoothstep(PORE_CUT[0] * S, PORE_CUT[1] * S, np.abs(dn))  # no pit pops in or out
+                u = hash3(cc, SEED_PORE_KEEP)[:, 0]
+                keep = keep * smoothstep(u - PORE_KEEP_SOFT, u + PORE_KEEP_SOFT, occ)
+                pit = np.where(r < rho, -rho * (1 - x * x) ** 2 * keep, 0.0)
                 best = np.minimum(best, pit)
     out[on] = best
     return out
 
 
-def tension_axis(tdir: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Unit direction of Langer's lines (in the facing's in-tile axes) and the anisotropy a, from the doubled-angle
-    tile values (m, 2) read for facings ``f``."""
+def tension_axis(tdir: np.ndarray, f: np.ndarray, n: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Unit direction of Langer's lines and the anisotropy a, from the doubled-angle tile values (m, 2) read for
+    facings ``f`` (in the facing's in-tile axes). With unit normals ``n`` the direction is lifted along the facing
+    axis into the tangent plane (undoing the writer's drop of that axis), so neighbouring facings agree."""
     a = np.minimum(np.linalg.norm(tdir, axis=1), 1.0)
     ang = 0.5 * np.arctan2(tdir[:, 1], tdir[:, 0])
-    ax = np.array(FT.AXES)[np.asarray(f) // 2]
+    f = np.asarray(f)
+    ax = np.array(FT.AXES)[f // 2]
     v = np.zeros((len(a), 3))
     rr = np.arange(len(a))
     v[rr, ax[:, 0]] = np.cos(ang)
     v[rr, ax[:, 1]] = np.sin(ang)
+    if n is not None:
+        n = np.asarray(n, np.float64).reshape(-1, 3)
+        na = n[rr, f // 2]
+        v[rr, f // 2] = -(v * n).sum(1) / np.where(np.abs(na) < 1e-6, 1e-6, na)
+        v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
     return v, a
 
 
-def h_relief(p_mm: np.ndarray, depth: np.ndarray, cell: np.ndarray, t: np.ndarray, a: np.ndarray) -> np.ndarray:
-    out = np.zeros(len(p_mm))
-    on = depth > 1e-5
-    if not on.any():
-        return out
-    pm, C, tt, aa, dep = p_mm[on], np.maximum(cell[on], 1e-3), t[on], a[on], depth[on]
-    k = 1.0 - 1.0 / (1.0 + aa) ** 2  # the metric: |v|^2 - k (v.t)^2
-    q = pm / C[:, None]
+RELIEF_BASE_MM = 0.2  # relief cells come in octaves 0.2 x 2^k mm; a size between two blends their patterns
+
+
+def _relief_octave(pm, C, tt, k, dep):
+    q = pm / C
     c = np.floor(q).astype(np.int64)
     f1 = np.full(len(pm), np.inf)
     f2 = np.full(len(pm), np.inf)
@@ -160,9 +198,137 @@ def h_relief(p_mm: np.ndarray, depth: np.ndarray, cell: np.ndarray, t: np.ndarra
                 dd = np.sqrt(np.maximum((v * v).sum(1) - k * (v * tt).sum(1) ** 2, 0.0))
                 f2 = np.where(dd < f1, f1, np.minimum(f2, dd))
                 f1 = np.minimum(f1, dd)
-    e = 0.5 * (f2 - f1) * C
-    w = np.maximum(0.06 * C, dep)
-    out[on] = -dep * np.exp(-(e / w) ** 2)
+    e = 0.5 * (f2 - f1) * C[:, 0]
+    w = np.maximum(0.06 * C[:, 0], dep)
+    return -dep * np.exp(-(e / w) ** 2)
+
+
+def h_relief(p_mm: np.ndarray, depth: np.ndarray, cell: np.ndarray, t: np.ndarray, a: np.ndarray) -> np.ndarray:
+    """Worley-edge furrows of the tile's depth and cell size, stretched along Langer's lines. Cells sit on fixed
+    octave lattices (``RELIEF_BASE_MM`` x 2^k): a lattice scaled by the tile's own size would slide every furrow as
+    the size changes across the skin."""
+    out = np.zeros(len(p_mm))
+    on = depth > 1e-5
+    if not on.any():
+        return out
+    pm, C, tt, aa, dep = p_mm[on], np.maximum(cell[on], 1e-3), t[on], a[on], depth[on]
+    k = 1.0 - 1.0 / (1.0 + aa) ** 2  # the metric: |v|^2 - k (v.t)^2
+    lv = np.log2(np.maximum(C / RELIEF_BASE_MM, 1.0))
+    o = np.floor(lv)
+    beta = lv - o
+    c0 = (RELIEF_BASE_MM * 2.0 ** o)[:, None]
+    out[on] = (1.0 - beta) * _relief_octave(pm, c0, tt, k, dep) + beta * _relief_octave(pm, 2.0 * c0, tt, k, dep)
+    return out
+
+
+# C2: fine colour follows the relief. Furrows, creases and pore pits hold more pigment and a thicker horny layer over
+# less visible blood; crests are pinker (the judges' "crests and pores shift blood and melanin"). With s = clamp(-h /
+# COUPLE_MM, 0, 1): melanin x (1 + COUPLE_MELANIN s), blood x (1 - COUPLE_BLOOD s). Art-directed, to be judged at C6
+# against the reference photos.
+COUPLE_MM = 0.1
+COUPLE_MELANIN = 0.35
+COUPLE_BLOOD = 0.25
+
+
+def colour_coupling(h: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Melanin and blood multipliers at relief height ``h`` (mm, <= 0), the shading's read of the skin tiles."""
+    s = np.clip(-np.asarray(h, np.float64) / COUPLE_MM, 0.0, 1.0)
+    return 1.0 + COUPLE_MELANIN * s, 1.0 - COUPLE_BLOOD * s
+
+
+CREASE_SLOPE = 1.5396  # max |d/dx (1 - x^2)^2| (at x = 1 / sqrt 3)
+
+
+def crease_segments(bs):
+    """The store's crease curves as segments: (a (s, 3), b (s, 3) local units, depth at a and b, half width at a and
+    b (mm)); empty arrays when it has none."""
+    c = getattr(bs, "recipe_creases", None)
+    if not c or not len(c["points"]):
+        z = np.zeros((0, 3))
+        return z, z, np.zeros((0, 2)), np.zeros((0, 2))
+    pts = np.asarray(c["points"], np.float64)
+    dep = np.asarray(c["depth_mm"], np.float64)
+    wid = np.asarray(c["width_mm"], np.float64)
+    start = np.asarray(c["start"], np.int64)
+    end = np.append(start[1:], len(pts))
+    ia = np.concatenate([np.arange(s, e - 1) for s, e in zip(start, end, strict=True)]) if len(start) else \
+        np.zeros(0, np.int64)
+    ib = ia + 1
+    return pts[ia], pts[ib], np.stack([dep[ia], dep[ib]], 1), np.stack([wid[ia], wid[ib]], 1)
+
+
+def crease_lists(bs, mm_unit: float = 1e-3):
+    """Per level-0 brick, the crease segments that can reach it: (first (n,), count (n,), segment indices) and the
+    segments themselves (:func:`crease_segments`). A segment reaches every brick its box, grown by its half width,
+    touches. Cached on the brick set (per ``mm_unit`` and the creases' contents)."""
+    cache = bs.__dict__.setdefault("_crease_cache", {})
+    cr = getattr(bs, "recipe_creases", None)  # keyed on the contents: a dict edited in place must not read stale
+    digest = None if not cr else hash(b"".join(np.ascontiguousarray(cr[k]).tobytes() for k in sorted(cr)))
+    key = (float(mm_unit), digest)
+    if key not in cache:
+        cache.clear()
+        cache[key] = _crease_lists(bs, mm_unit)
+    return cache[key]
+
+
+def _crease_lists(bs, mm_unit: float):
+    a, b, dep, wid = crease_segments(bs)
+    lv = bs.levels[0]
+    n = len(lv)
+    first = np.zeros(n, np.int64)
+    count = np.zeros(n, np.int64)
+    if not len(a) or not n:
+        return first, count, np.zeros(0, np.int64), (a, b, dep, wid)
+    side = 8 * bs.cell_at(0)
+    grow = wid.max(1) * mm_unit
+    lo = np.floor((np.minimum(a, b) - grow[:, None] - bs.origin) / side).astype(np.int64)
+    hi = np.floor((np.maximum(a, b) + grow[:, None] - bs.origin) / side).astype(np.int64)
+    rows, segs = [], []
+    for s in range(len(a)):
+        g = np.stack(np.meshgrid(*[np.arange(lo[s, k], hi[s, k] + 1) for k in range(3)], indexing="ij"), -1)
+        j = lv.find(g.reshape(-1, 3))
+        j = j[j >= 0]
+        rows.append(j)
+        segs.append(np.full(len(j), s))
+    rows = np.concatenate(rows)
+    segs = np.concatenate(segs)
+    o = np.lexsort((segs, rows))
+    rows, segs = rows[o], segs[o]
+    count = np.bincount(rows, minlength=n).astype(np.int64)
+    first = (np.cumsum(count) - count).astype(np.int64)
+    return first, count, segs.astype(np.int64), (a, b, dep, wid)
+
+
+def h_creases(bs, p: np.ndarray, mm_unit: float = 1e-3, lists=None, fp_mm=0.0) -> np.ndarray:
+    """Crease relief h (mm, <= 0) at store-local points: the deepest crease reaching each point's level-0 brick,
+    each faded under the footprint ``fp_mm`` as a feature twice its half width."""
+    p = np.asarray(p, np.float64).reshape(-1, 3)
+    out = np.zeros(len(p))
+    first, count, idx, (a, b, dep, wid) = lists if lists is not None else crease_lists(bs, mm_unit)
+    if not len(idx):
+        return out
+    lv = bs.levels[0]
+    row = lv.find(np.floor((p - bs.origin) / (8 * bs.cell_at(0))).astype(np.int64))
+    ok = row >= 0
+    pi = np.nonzero(ok)[0]
+    k = count[row[ok]]
+    if not k.sum():
+        return out
+    pp = np.repeat(pi, k)
+    start = np.repeat(first[row[ok]], k)
+    off = np.arange(k.sum()) - np.repeat(np.cumsum(k) - k, k)
+    s = idx[start + off]
+    ab = b[s] - a[s]
+    t = np.clip(((p[pp] - a[s]) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-30), 0.0, 1.0)
+    r = np.linalg.norm(p[pp] - a[s] - t[:, None] * ab, axis=1) / mm_unit
+    D = dep[s, 0] + t * (dep[s, 1] - dep[s, 0])
+    W = np.maximum(wid[s, 0] + t * (wid[s, 1] - wid[s, 0]), 1e-6)
+    x = np.clip(r / W, 0.0, 1.0)
+    h = -D * (1 - x * x) ** 2
+    fp = np.broadcast_to(np.asarray(fp_mm, np.float64), (len(p),))[pp]
+    if fp.max() > 0:
+        h = h * fade(2.0 * W, fp)
+    np.minimum.at(out, pp, h)
     return out
 
 
@@ -192,11 +358,14 @@ def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool 
     n = np.asarray(n, np.float64).reshape(-1, 3)
     v = read_recipe(bs, p, n)
     p_mm = p / mm_unit
-    phi = ridge_phase(v["ridge_phase"][:, 0], p, getattr(bs, "recipe_singular", None))
-    hr = h_ridge(v["ridge_depth"][:, 0], phi)
-    crest = np.where(v["ridge_depth"][:, 0] > 0.005, smoothstep(*CREST, 0.5 * (1 + np.cos(phi))), 1.0)
+    sing = getattr(bs, "recipe_singular", None)
+    phi = ridge_phase(v["ridge_phase"][:, 0], p, sing)
+    core = core_weight(p, sing, mm_unit)
+    hr = h_ridge(v["ridge_depth"][:, 0], phi, core)
+    crest = core * smoothstep(*CREST, 0.5 * (1 + np.cos(phi))) + (1.0 - core) * 0.5
+    crest = np.where(v["ridge_depth"][:, 0] > 0.005, crest, 1.0)
     hp = h_pores(p_mm, n, v["pores"][:, 0], v["pores"][:, 1]) * crest
-    t, a = tension_axis(v["tension_dir"], FT.facing_of(n))
+    t, a = tension_axis(v["tension_dir"], FT.facing_of(n), n)
     hl = h_relief(p_mm, v["relief"][:, 0], v["relief"][:, 1], t, a)
     fp = np.broadcast_to(np.asarray(fp_mm, np.float64), (len(p),))
     if fp.max() > 0:
@@ -204,24 +373,25 @@ def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool 
         dens = v["pores"][:, 0]
         hp = hp * np.where(dens > 0.5, fade(10.0 / np.sqrt(np.maximum(dens, 1e-9)), fp), 1.0)
         hl = hl * fade(np.maximum(v["relief"][:, 1], 1e-3), fp)
-    h = hr + hp + hl
-    return (h, {"ridge": hr, "pores": hp, "relief": hl}) if parts else h
+    hc = h_creases(bs, p, mm_unit, fp_mm=fp)
+    h = hr + hp + hl + hc
+    return (h, {"ridge": hr, "pores": hp, "relief": hl, "creases": hc}) if parts else h
 
 
-def bounds(bs) -> tuple[np.ndarray, np.ndarray]:
+def bounds(bs, mm_unit: float = 1e-3) -> tuple[np.ndarray, np.ndarray]:
     """Per level-0 brick: depth bound H (mm) and slope bound L of the relief, from the brick's own tiles and its
-    six face neighbours' (a filtered read reaches one texel into them)."""
+    six face neighbours' (a filtered read reaches one texel into them), and the creases reaching it."""
     lv = bs.levels[0]
     n = len(lv)
     H = np.zeros(n)
     L = np.zeros(n)
-    if lv.facing is None or not any(c in lv.tiles for c in CHANNELS):
+    tiles = lv.facing is not None and any(c in lv.tiles for c in CHANNELS)
+    if not tiles and not getattr(bs, "recipe_creases", None):
         return H, L
-    pop = FT._POP[lv.facing.astype(np.int64)]
-    brick_of_tile = np.repeat(np.arange(n), pop)
+    brick_of_tile = np.repeat(np.arange(n), FT._POP[lv.facing.astype(np.int64)]) if tiles else None
 
     def tile_max(name, comp, fn=None):
-        if name not in lv.tiles or name not in bs.channels:
+        if not tiles or name not in lv.tiles or name not in bs.channels:
             return np.zeros(n)
         ch = bs.channels[name]
         tex = FT.texels(bs, name)[..., comp] * ch.scale[comp] + ch.offset[comp]
@@ -235,7 +405,43 @@ def bounds(bs) -> tuple[np.ndarray, np.ndarray]:
     pr = np.where(dens > 0.5, 0.5 * tile_max("pores", 1), 0.0)
     rl = tile_max("relief", 0)
     own_h = rd + pr + rl
-    own_l = np.pi * 1.5 * rd / PITCH_MIN_MM + np.where(pr > 0, 1.6, 0.0) + np.where(rl > 0, 0.9, 0.0)
+    # pits: their own profile, plus the crest weight they ride on (smoothstep slope 2.5 a radian of phase)
+    crest_l = np.where(rd > 0.005, 2.5 * 2 * np.pi / PITCH_MIN_MM, 0.0)
+    # furrows: their own profile, plus the blend between two octaves as the cell size changes across the tile
+    rch = bs.channels.get("relief")
+    r_rel = rch.r if rch is not None else 1
+    texel_mm = FT.BRICK * bs.cell_at(0) / r_rel / mm_unit
+
+    def octave_slope(tex):  # max |d log2(cell)| a mm between neighbouring texels (and to the next brick: x2)
+        lg = np.log2(np.maximum(tex, RELIEF_BASE_MM) / RELIEF_BASE_MM).reshape(len(tex), r_rel, r_rel)
+        d = np.zeros(len(tex))
+        if r_rel > 1:
+            d = np.maximum(np.abs(np.diff(lg, axis=1)).max((1, 2)), np.abs(np.diff(lg, axis=2)).max((1, 2)))
+        return 2.0 * d / texel_mm
+
+    rl_oct = tile_max("relief", 1, octave_slope)
+    own_l = np.pi * 1.5 * rd / PITCH_MIN_MM + np.where(pr > 0, PORE_SLOPE + 0.2 + pr * crest_l, 0.0) + \
+        np.where(rl > 0, 0.9 + rl * rl_oct, 0.0)
+    sing = getattr(bs, "recipe_singular", None)
+    if sing is not None and len(sing) and rd.any():  # minutia cores: the blend's slope on top of the ridge's
+        side = FT.BRICK * bs.cell_at(0)
+        lo = bs.origin + lv.coord.astype(np.float64) * side
+        near = np.zeros(n, bool)
+        for q in np.asarray(sing, np.float64)[:, :3]:
+            gap = np.maximum(np.maximum(lo - q, q - (lo + side)), 0.0)
+            near |= np.linalg.norm(gap, axis=1) < CORE_MM * mm_unit
+        own_l = own_l + np.where(near, 1.6 * rd / CORE_MM, 0.0)
+    first, count, idx, (_a, _b, dep, wid) = crease_lists(bs, mm_unit)
+    if len(idx):
+        seg_h = dep.max(1)
+        seg_l = CREASE_SLOPE * (dep / np.maximum(wid, 1e-6)).max(1)
+        rows = np.repeat(np.arange(n), count)
+        ch = np.zeros(n)
+        cl = np.zeros(n)
+        np.maximum.at(ch, rows, seg_h[idx])
+        np.maximum.at(cl, rows, seg_l[idx])
+        own_h = own_h + ch
+        own_l = own_l + cl
     H[:], L[:] = own_h, own_l
     for k in range(3):
         for s in (1, -1):

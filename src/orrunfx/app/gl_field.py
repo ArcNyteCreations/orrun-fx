@@ -57,7 +57,7 @@ def _slot_grid(n: int) -> tuple[int, int, int]:
 def pack(store) -> dict:
     """The textures and uniforms the shader reads (see the module docstring). Raises TooBig when the store is too
     big to trace (the caller bakes coarser), NoSurface when it has no level-0 bricks."""
-    from ..unified.bricks import BRICK, EDGE_PLANES, EDGE_RANGE, oct_decode
+    from ..unified.bricks import BRICK, CREASE_SLACK, EDGE_PLANES, EDGE_RANGE, crease_through, oct_decode
 
     L = store.levels[:MAX_LEVELS]
     if not L or not len(L[0]):
@@ -111,6 +111,7 @@ def pack(store) -> dict:
         recs[:, 3, 0] = ec % (BRICK ** 3)  # the cell in its brick (z*64 + y*8 + x)
         recs[:, 3, 1] = pl[:, 0] & 3  # planes used
         recs[:, 3, 2] = (pl[:, 0] >> 2) & 1  # 1: min (concave), 0: max (convex)
+        recs[:, 3, 3] = crease_through(pl, CREASE_SLACK)  # 0: a face cell beside a crease (no line for Wire)
     return {"index": index, "atlas": atlas, "slots": a, "lo": [tuple(int(v) for v in x) for x in los],
             "dims": [tuple(int(v) for v in x) for x in dims], "zoff": zoff, "levels": len(L),
             "origin": tuple(float(v) for v in store.origin), "cell": float(store.cell), "band": float(store.band),
@@ -321,7 +322,8 @@ const int ES = 4096;
 vec4 rec(int i, int k) { int j = 4 * i + k; return texelFetch(edgeRecs, ivec2(j % ES, j / ES), 0); }
 
 // distance from the sharp-edge record covering level-0 cell (slot, cell), or 1e30 when the cell has none.
-// ``gap`` gets the distance to the nearest line where two of its planes meet (a crease, for Wire)
+// ``gap`` gets the distance to the nearest line where two of its planes meet (a crease, for Wire; not in a face
+// cell beside a crease, whose record only sharpens the distance)
 float edgeDist(int slot, ivec3 c, vec3 rel, out float gap) {
     gap = 1e30;
     if (hasEdges == 0) return 1e30;
@@ -346,7 +348,7 @@ float edgeDist(int slot, ivec3 c, vec3 rel, out float gap) {
     }
     for (int i = 0; i < 3; ++i)
         for (int j = i + 1; j < 3; ++j)
-            if (j < cnt) gap = min(gap, abs(dk[i] - dk[j]) / max(length(nk[i] - nk[j]), 1e-3));
+            if (j < cnt && h.w > 0.5) gap = min(gap, abs(dk[i] - dk[j]) / max(length(nk[i] - nk[j]), 1e-3));
     return d;
 }
 

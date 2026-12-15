@@ -7,7 +7,7 @@ Each function returns a Scene that both Orrun Render and Cycles render. R1 adds:
 - ``hybrid``   B7-lite: splat surfels in a mesh room, lit by a mesh light; the surfels and meshes
   shadow and hide each other (target 6). Cycles renders the surfels as disc meshes whose shader mixes a
   Transparent BSDF by the same Gaussian alpha, so both renderers should agree.
-R2 adds ``chart`` (B2, spectral colour). The hair phase adds ``groom``: curly hair (capsule splats with the
+R2 adds ``chart`` (B2, spectral colour). The hair phase adds ``groom``: curly hair (FR8 strands with the
 Huang hair BSDF) on a head, against Cycles' Principled Hair (Huang model) on the same curves. R3 adds:
 - ``skin``     B4: subsurface "skin" on a head-sized sphere and a thin ear-like ellipsoid lit from behind,
   so light shows through the thin part. ``kind="mesh"`` is the polygon reference (both renderers);
@@ -22,6 +22,7 @@ import numpy as np
 
 from ..principled import Principled
 from ..scene import Camera, Gaussians, Scene, box, quad, quat_from_axis_angle, quat_shining, uv_sphere
+from ..strands import Strands
 
 
 def cornell(width: int = 128, height: int = 128, max_bounces: int = 8) -> Scene:
@@ -135,7 +136,7 @@ def furnace(kind: str = "mesh", albedo: float = 0.8, width: int = 64, height: in
             c = rng.uniform(-0.3, 0.3, 3)
             t = np.linspace(-0.9, 0.9, 9)[:, None]
             strands.append(c + t * a)
-        s.add_gaussians(strand_capsules(strands, 0.04, melanin=0.0 if albedo >= 1.0 else 0.5))
+        s.add_strands(strand_curves(strands, 0.04, melanin=0.0 if albedo >= 1.0 else 0.5))
     elif kind in PRINCIPLED_FURNACE:
         # Principled BSDF (orrunrender.principled) on a white sphere: energy-conserving lobes give back the sky
         m = s.add_material((albedo,) * 3, bsdf=PRINCIPLED_FURNACE[kind])
@@ -152,53 +153,14 @@ def furnace(kind: str = "mesh", albedo: float = 0.8, width: int = 64, height: in
     return s
 
 
-def strand_capsules(strands, radius: float, melanin: float = 0.5, redness: float = 0.3, roughness: float = 0.3,
-                    tilt_deg: float = 2.0, object_name: str = "hair") -> Gaussians:
-    """Hair splats (the orrunfx.hair.splats layout) from polylines: one capsule per segment, local x along
-    the segment, scales = (half length, radius, radius)."""
-    pos, rot, sc = [], [], []
-    for pts in strands:
-        pts = np.asarray(pts, np.float64)
-        a, b = pts[:-1], pts[1:]
-        d = b - a
-        ln = np.linalg.norm(d, axis=1)
-        x = d / ln[:, None]
-        ref = np.where(np.abs(x[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])
-        y = np.cross(ref, x)
-        y /= np.linalg.norm(y, axis=1, keepdims=True)
-        z = np.cross(x, y)
-        pos.append(0.5 * (a + b))
-        rot.append(_quat_from_frames(x, y, z))
-        sc.append(np.column_stack([0.5 * ln, np.full(len(ln), radius), np.full(len(ln), radius)]))
-    pos, rot, sc = np.concatenate(pos), np.concatenate(rot), np.concatenate(sc)
-    n = len(pos)
-    hair = np.tile([melanin, redness, roughness, roughness, tilt_deg], (n, 1))
-    from ..hair import sigma_rgb  # noqa: PLC0415
-
-    preview = np.exp(-4.0 * sigma_rgb(hair))
-    return Gaussians(pos, sc, rot, np.ones(n), preview, object_names=[object_name], hair=hair)
-
-
-def _quat_from_frames(x, y, z) -> np.ndarray:
-    """(w, x, y, z) quaternions of rotation matrices with columns x, y, z."""
-    m = np.stack([x, y, z], axis=2)
-    tr = m[:, 0, 0] + m[:, 1, 1] + m[:, 2, 2]
-    q = np.zeros((len(m), 4))
-    for i in range(len(m)):
-        r = m[i]
-        if tr[i] > 0:
-            k = 2.0 * math.sqrt(1.0 + tr[i])
-            q[i] = (0.25 * k, (r[2, 1] - r[1, 2]) / k, (r[0, 2] - r[2, 0]) / k, (r[1, 0] - r[0, 1]) / k)
-        elif r[0, 0] > r[1, 1] and r[0, 0] > r[2, 2]:
-            k = 2.0 * math.sqrt(1.0 + r[0, 0] - r[1, 1] - r[2, 2])
-            q[i] = ((r[2, 1] - r[1, 2]) / k, 0.25 * k, (r[0, 1] + r[1, 0]) / k, (r[0, 2] + r[2, 0]) / k)
-        elif r[1, 1] > r[2, 2]:
-            k = 2.0 * math.sqrt(1.0 + r[1, 1] - r[0, 0] - r[2, 2])
-            q[i] = ((r[0, 2] - r[2, 0]) / k, (r[0, 1] + r[1, 0]) / k, 0.25 * k, (r[1, 2] + r[2, 1]) / k)
-        else:
-            k = 2.0 * math.sqrt(1.0 + r[2, 2] - r[0, 0] - r[1, 1])
-            q[i] = ((r[1, 0] - r[0, 1]) / k, (r[0, 2] + r[2, 0]) / k, (r[1, 2] + r[2, 1]) / k, 0.25 * k)
-    return q / np.linalg.norm(q, axis=1, keepdims=True)
+def strand_curves(strands, radius: float, melanin: float = 0.5, redness: float = 0.3, roughness: float = 0.3,
+                  tilt_deg: float = 2.0, name: str = "hair", basis: str = "linear") -> Strands:
+    """FR8 strands from polylines (one curve each), constant ``radius``. ``basis`` "linear" keeps the polylines'
+    straight segments (what the old hair capsules drew); "catmull_rom" runs a smooth curve through the points."""
+    pts = [np.asarray(p, np.float64) for p in strands]
+    counts = [len(p) for p in pts]
+    return Strands(np.concatenate(pts), counts, np.full(sum(counts), 2.0 * radius),
+                   [melanin, redness, roughness, roughness, tilt_deg], basis, name)
 
 
 def curly_groom(strands: int = 20000, segments: int = 8, seed: int = 11, head=(0.0, 0.0, 1.0),
@@ -234,7 +196,7 @@ def curly_groom(strands: int = 20000, segments: int = 8, seed: int = 11, head=(0
 
 def groom(width: int = 128, height: int = 128, strands: int = 20000, max_bounces: int = 8, melanin: float = 0.45,
           redness: float = 0.35, roughness: float = 0.3) -> Scene:
-    """Hair gate scene: a curly brown groom (``strands`` x 8 capsule splats) on a grey head sphere, key light
+    """Hair gate scene: a curly brown groom (``strands`` curves of 8 straight segments) on a grey head sphere, key light
     from the upper side and a dim sky, so both the highlight (R), the coloured glow (TT/TRT) and multiple
     scattering between fibres show."""
     s = Scene(camera=Camera(position=(0.0, -2.6, 1.25), target=(0.0, 0.0, 0.95), fov_deg=40, width=width,
@@ -245,7 +207,35 @@ def groom(width: int = 128, height: int = 128, strands: int = 20000, max_bounces
     s.add_mesh("floor", *quad((-3, -3, 0), (6, 0, 0), (0, 6, 0)), grey)
     s.add_mesh("key", *quad((-1.6, -1.2, 2.2), (0, 0.8, 0), (0.8, 0, 0)), light)
     radius = 0.004 if strands >= 5000 else 0.004 * math.sqrt(5000 / max(strands, 1))
-    s.add_gaussians(strand_capsules(curly_groom(strands), radius, melanin, redness, roughness))
+    s.add_strands(strand_curves(curly_groom(strands), radius, melanin, redness, roughness))
+    return s
+
+
+def finger_macro(width: int = 192, height: int = 128, vellus: int = 3000, cell: float = 0.25e-3,
+                 seed: int = 4) -> Scene:
+    """FR8/FR7 finger macro: the back of a finger (a field capsule 16 mm across, 0.25 mm cells, the hero cell the
+    character plan picked) filling a frame about 2 cm wide, under a soft studio key from the upper left, with
+    ``vellus`` fine hairs (``strands.vellus``: 6 to 18 microns thick, 0.6 to 1.8 mm long) on its top half. Skin is a
+    plain diffuse surface until field subsurface lands (FR6)."""
+    from ..strands import vellus as grow_vellus  # noqa: PLC0415
+    from ..field import from_sdf  # noqa: PLC0415
+
+    r, half = 8e-3, 22e-3
+
+    def finger(p):
+        q = p.copy()
+        q[:, 0] = np.clip(q[:, 0], -half, half)
+        return np.linalg.norm(p - np.column_stack([q[:, 0], np.zeros(len(p)), np.zeros(len(p))]), axis=1) - r
+
+    bricks = from_sdf(finger, (-half - r, -r, -r), (half + r, r, r), cell)
+    s = Scene(camera=Camera(position=(0.002, -0.016, 0.031), target=(0.0, 0.0, 0.006), fov_deg=40, width=width,
+                            height=height), environment=(0.02, 0.02, 0.025), max_bounces=6)
+    skin = s.add_material((0.62, 0.42, 0.34), name="skin")
+    key = s.add_material(emission=(40.0, 38.0, 35.0), name="key")
+    s.add_field("finger", bricks, skin)
+    s.add_mesh("key", *quad((-0.04, -0.03, 0.05), (0.0, 0.02, 0.0), (0.02, 0.0, 0.01)), key)
+    if vellus:
+        s.add_strands(grow_vellus(bricks, vellus, seed=seed, region=lambda p: (p[:, 2] > 0.003) & (np.abs(p[:, 0]) < 0.016)))
     return s
 
 

@@ -209,12 +209,26 @@ def f16_decode(data: np.ndarray) -> np.ndarray:
         np.float32)
 
 
-# codec name -> (bytes per 4x4 block, channels it keeps, encode, decode). bc6h and f16 hold physical values (FR6 skin
-# tiles), not 0..255.
+def r32f_encode(blocks: np.ndarray) -> np.ndarray:
+    """(n, 16, c) floats -> (n, 64) uint8: the first value of 16 texels as little-endian float32 (the C2 ridge phase,
+    a continuous phase in cycles that 8 bits can't hold)."""
+    b = np.asarray(blocks, np.float32).reshape(len(blocks), 16, -1)[..., 0]
+    return np.ascontiguousarray(b.astype("<f4")).view(np.uint8).reshape(-1, 64)
+
+
+def r32f_decode(data: np.ndarray) -> np.ndarray:
+    return np.ascontiguousarray(np.asarray(data, np.uint8).reshape(-1, 64)).view("<f4").reshape(-1, 16, 1).astype(
+        np.float32)
+
+
+# codec name -> (bytes per 4x4 block, channels it keeps, encode, decode). bc6h, f16 and r32f hold physical values (FR6
+# skin tiles, the C2 ridge phase), not 0..255.
 CODECS = {
     "bc6h": (16, 3, bc6h_encode, bc6h_decode),
     "f16": (96, 3, f16_encode, f16_decode),
     "bc7": (16, 3, bc7_encode, bc7_decode),
     "bc5": (16, 2, bc5_encode, bc5_decode),
     "bc4": (8, 1, lambda b: bc4_encode(b[..., 0]), lambda d: bc4_decode(d)[..., None]),
+    "r32f": (64, 1, r32f_encode, r32f_decode),
 }
+FLOAT_CODECS = ("bc6h", "f16", "r32f")
