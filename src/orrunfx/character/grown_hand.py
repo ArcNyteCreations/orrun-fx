@@ -206,6 +206,7 @@ class GrownHandPose(P.CharacterPose):
     iters: int = 8
     ctrl_inside: np.ndarray | None = None  # control-mesh vertices inside other skin at rest (and the seam band)
     last_ctrl: np.ndarray | None = None  # the last pose's control mesh (hand frame)
+    crease: bool = True  # the control mesh's crease contact pass (``pose(contact=False)`` turns it off)
 
     @classmethod
     def for_model(cls, src: CharacterSource, model: GrownHandModel, levels: int = SHEET_LEVELS,
@@ -240,7 +241,10 @@ class GrownHandPose(P.CharacterPose):
             out.append(M @ rest[k])
         return np.stack(out)
 
-    def member_points(self, world: np.ndarray, solver: str = "anatomy", device: str | None = None) -> tuple:
+    def member_points(self, world: np.ndarray, solver: str = "anatomy", device: str | None = None,
+                      contact: bool | None = None) -> tuple:
+        if solver != "anatomy":
+            raise ValueError(f"a grown hand is posed by its anatomy, not {solver!r}")
         m = self.model
         hw = self.hand_world(world)
         X = m.hand.bone_transforms(hw)
@@ -254,7 +258,24 @@ class GrownHandPose(P.CharacterPose):
         # the flexion creases (the mesh, not the tissue): a short local contact pass flattens it
         if self.ctrl_inside is None:
             self.ctrl_inside = (m.seam > 0) | P.inside_other_skin(m.skin, m.faces)
-        x, _push, res, it = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH)
+        res, it = 0.0, 0
+        if self.crease if contact is None else contact:
+            owner = _owner(m)
+            x0 = x.copy()
+            x, _push, res, it = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH)
+            # the mesh pass cannot tell a crease (one part's skin folded on itself) from two parts that already
+            # meet on the envelope's contact surface, and can push the latter off it: those go back onto it,
+            # and the crease pass runs once more on just them
+            moved = (np.linalg.norm(x - x0, axis=1) > 1e-7) & (m.seam <= 0)
+            if moved.any():
+                x[moved] = m.hand.project(x[moved], hw, steps=4, owner=owner[moved])
+                x, _p2, res, it2 = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH,
+                                                     only=moved)
+                it += it2
+        # skin is never thinner than itself over bone, whatever the passes above did to a vertex or two
+        from splatchar.grown.hand import SKIN
+
+        x = np.where((m.seam > 0)[:, None], x, m.hand.keep_off_bones(x, hw, least=SKIN + 0.00005))
         self.last_ctrl = x
         return m.to_world(x), {"solver": "anatomy", "iterations": self.iters, "crease_left_mm": res * 1e3,
                                "crease_iterations": it}
@@ -264,7 +285,21 @@ class GrownHandPose(P.CharacterPose):
             faces = np.asarray(self.surface.faces, np.int64)
             far = self.model.to_hand(self.surface.points)[:, 0] < SHELL_REACH - 0.004
             self.rest_inside = P.inside_other_skin(self.surface.points, faces) | far
-        return super().pose(world, solver, contact, device)
+        self.crease = contact  # member_points (called by CharacterPose.pose) skips the crease pass with it
+        ps = super().pose(world, solver, contact, device)
+        if contact and self.shell.subdiv is None:
+            # the shell's own contact passes run on its cropped (open) sheet, which has no inside: a last pass on
+            # the whole closed skin catches what relaxing left in other skin
+            faces = np.asarray(self.surface.faces, np.int64)
+            closed, _p, res, it = P.resolve_contact(ps.closed, faces, skip=self.rest_inside,
+                                                    reach=self.contact_reach)
+            moved = np.linalg.norm(closed[self.keep] - ps.verts, axis=1) > 0
+            if moved.any():
+                self.shell.pose(closed[self.keep])
+            ps = P.PosedSheet(closed[self.keep], ps.contact, res,
+                              ps.iterations + it, ps.solver, closed)
+            self.last = ps
+        return ps
 
 
 def palm_normal_world(model: GrownHandModel) -> np.ndarray:
@@ -413,9 +448,10 @@ def hand_maps(model: GrownHandModel, angles: dict[str, float], thumb_goal: np.nd
             for j in reversed(chain):
                 reach(j, pos(tip), thumb_goal)
         if thumb_lift:
+            k = chain[1]
+            knuckle = pos(k) + h.palm * thumb_lift  # one fixed target: the outer joints pivot on the knuckle
             for _ in range(6):
-                k = chain[1]
-                reach(chain[0], pos(k), pos(k) + h.palm * (0.5 * thumb_lift))
+                reach(chain[0], pos(k), knuckle)
                 for _i in range(12):
                     for j in (chain[2], chain[1]):
                         reach(j, pos(tip), thumb_goal)
@@ -445,7 +481,7 @@ def source_world(src: CharacterSource, model: GrownHandModel, maps: np.ndarray) 
 
 FIST_PRESS = 0.002  # in a fist the other part's tissue stops this far off a finger's bones (soft tissue gives, bone stops)
 FIST_OVERCURL = 1.25  # a finger may close past C3's fist angles (times this) until its tissue meets the palm
-THUMB_LIFT = 0.005  # the thumb's knuckle raised off the fingers in a fist (it arches over them)
+THUMB_LIFT = 0.012  # the thumb's knuckle raised off the fingers in a fist (it arches over them)
 
 
 def fist(src: CharacterSource, model: GrownHandModel, curl: float = 1.0, fingers=None,
@@ -489,6 +525,8 @@ def fist_maps(model: GrownHandModel, curl: float = 1.0, fingers=None, thumb: boo
                 mid = 0.5 * (lo + hi)
                 lo, hi = (mid, hi) if _clearance(h, maps_at(mid), bones, ("palm",)) >= FIST_PRESS else (lo, mid)
             hi = lo
+        else:  # never meets the palm: the asked curl (closing further is only to reach it)
+            hi = float(curl)
         ang.update({f"{f}{k + 1}": a * hi for k, a in enumerate(aa)})
     maps = hand_maps(model, ang)
     if not thumb or curl <= 0:

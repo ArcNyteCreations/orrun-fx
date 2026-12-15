@@ -2,7 +2,8 @@
 """Build ``src/splatchar/data/grown_hand_bones.npz``: the bones a grown hand is made from (P1 of "grow bodies from
 anatomy", docs/characters/grown/README.md).
 
-    python -I tools/grown_hand/build_hand_bones.py zhand.npz OpenHands_data_v4.mat src/splatchar/data/grown_hand_bones.npz
+    python -I tools/grown_hand/build_hand_bones.py zhand.npz OpenHands_data_v4.mat \
+        src/splatchar/data/grown_hand_bones.npz
 
 Inputs:
 
@@ -189,7 +190,6 @@ def main(zpath, mpath, out):
         F = mat[oh]
         segs = [F.meanPP, F.meanMP, F.meanDP]
         soup = np.concatenate([s.vertices for s in segs])
-        nsoup = [len(s.vertices) for s in segs]
         ev = F.eigenVect.reshape(len(soup), 3, -1)  # interleaved xyz, segments in PP, MP, DP order
         sd = np.asarray(F.stdev, np.float64)
         # placement: OpenHands PP onto Z-Anatomy's PP (mm -> m)
@@ -210,7 +210,7 @@ def main(zpath, mpath, out):
         base_local = r.T @ (mcp[f] - t) / s  # knuckle centre in OpenHands PP coordinates (m)
         T = mcp[f] - s * R @ base_local
         off = 0
-        for seg, (bn, seg_s) in zip(segs, (("pp", None), ("mp", None), ("dp", None)), strict=True):
+        for seg, bn in zip(segs, ("pp", "mp", "dp"), strict=True):
             n = len(seg.vertices)
             v, fa, inv = weld(seg.vertices / 1000.0, seg.faces.astype(np.int64) - 1)
             vv = s * v @ R.T + T

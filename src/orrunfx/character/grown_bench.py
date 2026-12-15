@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from . import grown_hand as G
+from . import posing as P
 
 OUT = Path(__file__).resolve().parents[3] / "docs" / "characters" / "grown"
 MIN_SKIN = 0.0012
@@ -60,8 +61,9 @@ def bone_clearance(model: G.GrownHandModel, skin_hand: np.ndarray, maps=None) ->
 
 def knuckles(model: G.GrownHandModel, skin_hand: np.ndarray, maps) -> dict:
     """In the fist: soft tissue over each metacarpal head, out between its axis and the back of the hand (where a
-    fist's knuckles show), and how far the skin dips between neighbouring knuckles below the straight line joining
-    their tops (the knuckles sit on an arc, so a fixed direction would compare one knuckle with another's flank)."""
+    fist's knuckles show), and how deep the valley between neighbouring knuckles is: the skin's profile from one
+    top to the next, its dip below the lower of the highs either side (the knuckles sit on an arc, so a fixed
+    direction would compare one knuckle with another's flank)."""
     h = model.hand
     tops, dirs, tissue = {}, {}, {}
     ys = {f: h.joint_pos[h.joints.index(f"{f}1"), 1] for f in G_FINGERS}
@@ -72,18 +74,37 @@ def knuckles(model: G.GrownHandModel, skin_hand: np.ndarray, maps) -> dict:
         a = a / np.linalg.norm(a)
         head = float((mc @ a).max())
         near = skin_hand[(np.abs(skin_hand[:, 1] - ys[f]) < 0.0025) & (skin_hand @ a > head - 0.01)]
+        if not len(near):
+            tops[f], dirs[f], tissue[f] = None, a, np.nan
+            continue
         k = int(np.argmax(near @ a))
         tops[f], dirs[f], tissue[f] = near[k], a, float(near[k] @ a - head)
     dips = {}
     for f, g in zip(G_FINGERS[:-1], G_FINGERS[1:], strict=True):
-        mid = 0.5 * (tops[f] + tops[g])
+        if tops[f] is None or tops[g] is None:
+            dips[(f, g)] = np.nan
+            continue
+        # the skin's height profile from one knuckle top to the next (above their chord, out along the mean of the
+        # two directions); the valley's depth is how far the profile drops below the lower of the highs either
+        # side of it (a knuckle's prominence, so knuckles on an arc compare fairly)
         n = dirs[f] + dirs[g]
         n = n / np.linalg.norm(n)
-        r = skin_hand - mid
-        along = r @ n
-        perp = np.linalg.norm(r - np.outer(along, n), axis=1)
-        on = (perp < 0.0015) & (np.abs(along) < 0.01)
-        dips[(f, g)] = float(-along[on].max()) if on.any() else np.nan
+        ts = np.linspace(0.0, 1.0, 41)
+        prof = np.full(len(ts), np.nan)
+        for i, t in enumerate(ts):
+            c = tops[f] + (tops[g] - tops[f]) * t
+            r = skin_hand - c
+            along = r @ n
+            perp = np.linalg.norm(r - np.outer(along, n), axis=1)
+            on = (perp < 0.0015) & (np.abs(along) < 0.01)
+            if on.any():
+                prof[i] = along[on].max()
+        best = 0.0 if np.isfinite(prof).sum() >= 3 else np.nan  # nothing measured: NaN, never a flat valley
+        for i in range(1, len(ts) - 1):
+            if np.isnan(prof[i]):
+                continue
+            best = max(best, min(np.nanmax(prof[:i + 1]), np.nanmax(prof[i:])) - prof[i])
+        dips[(f, g)] = best
     out = {}
     for i, f in enumerate(G_FINGERS):
         d = [dips[p] for p in dips if f in p]
@@ -222,6 +243,13 @@ def run(out: Path = OUT, fist: bool = True) -> dict:
         posed_ctrl = cp.last_ctrl
         rep["containment"]["fist"] = bone_clearance(model, posed_ctrl, fist_maps)
         rep["knuckles"] = knuckles(model, posed_ctrl, fist_maps)
+        # an independent check with a wide reach (the contact passes search only a few mm): skin anywhere still
+        # inside other skin, on the whole closed sheet
+        faces = np.asarray(cp.surface.faces, np.int64)
+        deep = P.penetration(ps.closed, faces, reach=0.02)[0]
+        deep[cp.rest_inside] = 0.0
+        rep["fist_check"] = {"inside_other_skin_mm": round(float(deep.max()) * 1e3, 4),
+                             "vertices": int((deep > 0.00005).sum()), "pass": bool(deep.max() <= 0.00005 + 1e-9)}
         rep["fist"] = {"tips_to_palm": tips_reach_palm(model, posed_ctrl),
                        "crease_left_mm": round(float(ps.solver.get("crease_left_mm", 0.0)), 4),
                        "left_inside_other_skin_mm": round(ps.residual * 1e3, 4),
@@ -231,7 +259,8 @@ def run(out: Path = OUT, fist: bool = True) -> dict:
     pictures(out, model, model.to_world(model.skin), model.faces, fist_world, fist_maps)
     gates = [rep["shape"]["pass"], *[v["pass"] for v in rep["containment"].values()]]
     if fist:
-        gates += [rep["knuckles"]["pass"], rep["fist"]["pass"], rep["fist"]["tips_to_palm"]["pass"]]
+        gates += [rep["knuckles"]["pass"], rep["fist"]["pass"], rep["fist"]["tips_to_palm"]["pass"],
+                  rep["fist_check"]["pass"]]
     rep["pass"] = all(gates)
     (out / "grown.json").write_text(json.dumps(rep, indent=1))
     return rep

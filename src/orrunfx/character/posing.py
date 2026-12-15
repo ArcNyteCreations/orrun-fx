@@ -354,6 +354,8 @@ def inside_other_skin(verts, tris, at=None, normals=None, eps: float = CONTACT_E
         _KERNEL = _inside_kernel()
     wp.init()
     v = np.asarray(verts, np.float64)
+    if at is not None and normals is None:
+        raise ValueError("inside_other_skin: points given with ``at`` need their own ``normals``")
     p = v if at is None else np.asarray(at, np.float64).reshape(-1, 3)
     n = vertex_normals(v, tris) if normals is None else np.asarray(normals, np.float64).reshape(-1, 3)
     dev = "cpu"
@@ -382,6 +384,8 @@ def inside_other_skin(verts, tris, at=None, normals=None, eps: float = CONTACT_E
     from concurrent.futures import ThreadPoolExecutor
 
     k = max(1, min(8, os.cpu_count() or 1)) if len(p) > 20_000 else 1
+    if k > 1:
+        wp.load_module(_KERNEL.module, device=dev)  # compile once here, not from every thread at once
     cuts = np.linspace(0, len(p), k + 1).astype(int)
     parts = [slice(int(a), int(b)) for a, b in zip(cuts[:-1], cuts[1:], strict=True) if b > a]
     if len(parts) <= 1:

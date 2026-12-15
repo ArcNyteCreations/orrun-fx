@@ -48,7 +48,8 @@ def test_hand_size_follows_stature_and_sex():
     assert abs(f.hand_length - ANSUR["female"]["hand_length"][0]) < 1e-9
     assert abs(m.hand_breadth - ANSUR["male"]["hand_breadth"][0]) < 1e-9
     assert f.digit_ratio > m.digit_ratio  # 2D:4D is higher in women
-    assert reference(0.5, "digit_ratio")[0] == pytest.approx(np.mean([DIGIT_RATIO["female"][0], DIGIT_RATIO["male"][0]]))
+    mid = np.mean([DIGIT_RATIO["female"][0], DIGIT_RATIO["male"][0]])
+    assert reference(0.5, "digit_ratio")[0] == pytest.approx(mid)
 
 
 def test_bones_are_inside_the_skin(hand):

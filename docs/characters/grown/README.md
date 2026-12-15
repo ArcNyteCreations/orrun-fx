@@ -43,10 +43,23 @@ that folder's NOTICE.md. They are built by `packages/splatchar/tools/grown_hand/
 
 ## Posing (`orrunfx.character.grown_hand`)
 
-Bones turn rigidly about their hinge axes, carried by their parents. The thumb reaches its goal by CCD. The skin is
-carried by its binding to bones, refitted to the posed envelope, then goes through C3's chain: contact (ray
-method for whole hands), relax, the FR9 shell and wrinkles. `fist()` closes the fingertips onto the palm with the
-thumb across the index and middle fingers.
+Bones turn rigidly about their hinge axes, carried by their parents. The skin is carried by its binding to the
+bones, then refitted to the posed envelope.
+
+**Contact comes from the anatomy.** Each skin vertex belongs to one part (the palm or a digit, from its nearest
+bone). Its field is `max(union, (own - other) / 2)`. Where two parts' tissue overlaps, such as a fingertip on the
+palm, both skins settle on the surface where the two tissue fields are equal. They meet, flatten against each
+other and never pass through, without a mesh contact solve. Round a digit's own base the palm is not "other"
+tissue, so the finger still blends into the hand there.
+
+**The fist closes until tissue presses.** Each finger closes (up to 1.25 times C3's fist angles) until the palm's
+tissue comes within 2 mm of its middle and tip bones. The thumb reaches over the index and middle fingers' middle
+segments with its knuckle lifted 12 mm, so it arches over them rather than lying through them. Its pad stops where
+their tissue would come within 2 mm of its bones.
+
+After the fit come three short local passes. A mesh contact pass (3 mm reach) flattens skin folding into itself
+in flexion creases. Any skin within 1.2 mm of a bone is moved out. A last contact pass runs on the whole closed
+skin after C3's relax and FR9 shell.
 
 ## Gates (`python -m orrunfx.character.grown_bench`)
 
@@ -54,11 +67,11 @@ thumb across the index and middle fingers.
 |---|---|
 | Shape | Hand length, breadth, circumference and palm length within ANSUR II's 1st to 99th percentile for the member's sex. Palm share of hand length within 0.03. 2D:4D within 3 SD. |
 | Containment | Skin at least 1.2 mm from every bone, at rest and in the fist |
-| Knuckles (fist) | 1.5 to 5 mm of tissue over each metacarpal head, standing at least 1.5 mm proud of the valleys |
-| Fist | Each fingertip pad within 1.5 mm of the palm, and no more than 0.05 mm of skin left inside other skin |
+| Knuckles (fist) | 1.5 to 5 mm of tissue over each metacarpal head, and the valley between neighbouring knuckles at least 1.5 mm deep (the skin's profile from top to top) |
+| Fist | Each fingertip pad within 1.5 mm of the palm, and no more than 0.05 mm of skin left inside other skin, checked again on the whole closed skin with a 2 cm search |
 
 Results and labelled whole-hand pictures go to `docs/characters/grown/grown.json`, `rest_hand.png` and
-`fist_hand.png`. Tests: `tests/character/test_grown_hand.py` and `packages/splatchar/tests/test_grown_hand.py`.
+`fist_hand.png`. Tests: `tests/character/test_grown_hand.py` and `packages/splatchar/tests/test_grown_hand_bones.py`.
 
 ## The creator (owner's choice, 2026-12-15)
 

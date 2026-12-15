@@ -675,6 +675,8 @@ class GrownHand:
         (edge springs at ``rest_len``, tangential moves only), ``iters`` times. ``fixed``: vertices that stay.
         ``owner``: each vertex's part (``skin_owner``), for skin pressed on skin (``envelope``)."""
         x = self.project(v0, world, owner=owner)
+        if fixed is not None:
+            x[fixed] = np.asarray(v0, np.float64)[fixed]
         e = _edges(tris)
         for _ in range(iters):
             x = _membrane_step(x, e, rest_len, self.gradient(x, world, owner=owner)[1], fixed)
@@ -683,6 +685,25 @@ class GrownHand:
                 x2[fixed] = x[fixed]
             x = x2
         return self.unfold(x, tris, world, fixed, owner)
+
+    def keep_off_bones(self, x: np.ndarray, world=None, least: float = SKIN, skip=("radius", "ulna"),
+                       h: float = 0.0001) -> np.ndarray:
+        """Skin points moved out to at least ``least`` from every bone (the skin itself never thins below that):
+        along each near bone's distance gradient."""
+        x = np.asarray(x, np.float64).copy()
+        X = self.bone_transforms(world)
+        for b in self.bones:
+            if b in skip:
+                continue
+            d = self.bone_distance(b, x, X[b])
+            near = np.nonzero(d < least)[0]
+            if not len(near):
+                continue
+            p = x[near]
+            g = np.stack([(self.bone_distance(b, p + e, X[b]) - self.bone_distance(b, p - e, X[b])) / (2 * h)
+                          for e in np.eye(3) * h], 1)
+            x[near] = p + _unit(g) * (least - d[near])[:, None]
+        return x
 
     def unfold(self, x: np.ndarray, tris: np.ndarray, world=None, fixed=None, owner=None, rounds: int = 8):
         """Smooth out folds the fit left (a triangle turned back against its corners' normals, where the membrane
