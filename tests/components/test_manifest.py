@@ -46,6 +46,9 @@ def test_good_entry_parses():
     (("size = 10", "size = 0"), "size"),
     (('path = "x.bin"', 'path = "../x.bin"'), "inside dest"),
     (('dest = "{components}/x"', 'dest = "C:/x"'), "dest must start"),
+    (('dest = "{components}/x"', 'dest = "{comfyui}/x"'), "dest must start"),  # ComfyUI dropped (PRE_RELEASE 2.5)
+    (('group = "G"', 'group = "G"\nhidden = ""'), "hidden must say why"),
+    (('group = "G"', 'group = "G"\nhidden = "paused"\nrequired = true'), "hidden component can't be required"),
     (('product = "orrun-fx"', 'product = "houdini"'), "product"),
     (('source = "url"', 'source = "ftp"'), "source"),
     (('licence = "MIT"', 'licence = ""'), "licence is required"),
@@ -73,3 +76,23 @@ def test_override_file(tmp_path, monkeypatch):
     p.write_text("schema = 1\n" + GOOD)
     monkeypatch.setenv("ORRUNFX_COMPONENTS_MANIFEST", str(p))
     assert [c.id for c in manifest.load()] == ["x"]
+
+
+def test_what_the_candidate_offers():
+    """PRE_RELEASE.md 2.5: no ComfyUI/SDXL/IP-Adapter set, and the paused film-audio models are hidden."""
+    m = manifest.load()
+    ids = {c.id for c in m}
+    assert not ids & {"comfyui", "comfyui-ipadapter-plus", "realvisxl-v5", "controlnet-union-sdxl",
+                      "ip-adapter-plus-sdxl", "clip-vision-vit-h"}
+    paused = {"qwen3-tts", "humaneness-vc", "meanvc", "stable-audio-3-sfx"}
+    assert {c.id for c in m if c.hidden} == paused
+    for plat in manifest.PLATFORMS:
+        offered = {c.id for c in m.for_platform(plat)}
+        assert not offered & paused
+        assert paused & {c.id for c in m.for_platform(plat, include_hidden=True)} == {
+            c.id for c in m if c.id in paused and c.supported(plat)}
+
+
+def test_hidden_entry_parses():
+    c = manifest.parse("schema = 1\n" + GOOD.replace('group = "G"', 'group = "G"\nhidden = "paused"'))
+    assert c.components[0].hidden == "paused" and c.for_platform() == []
