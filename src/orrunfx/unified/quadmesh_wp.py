@@ -15,35 +15,35 @@ _DEVICE = "cpu"
 
 @wp.func
 def _round_to(o: wp.vec3d, q: wp.vec3d, t: wp.vec3d, p: wp.vec3d, s: wp.float64) -> wp.vec3d:
-    d = p - o
-    return o + q * (wp.round(wp.dot(q, d) / s) * s) + t * (wp.round(wp.dot(t, d) / s) * s)
+    d = p - o  # ty: ignore[unsupported-operator]
+    return o + q * (wp.round(wp.dot(q, d) / s) * s) + t * (wp.round(wp.dot(t, d) / s) * s)  # ty: ignore[no-matching-overload]
 
 
 @wp.func
 def _compat_dir(q0: wp.vec3d, q1: wp.vec3d, n1: wp.vec3d) -> wp.vec3d:
-    t1 = wp.cross(n1, q1)
-    d0 = wp.dot(q0, q1)
-    d1 = wp.dot(q0, t1)
+    t1 = wp.cross(n1, q1)  # ty: ignore[invalid-argument-type]
+    d0 = wp.dot(q0, q1)  # ty: ignore[no-matching-overload]
+    d1 = wp.dot(q0, t1)  # ty: ignore[no-matching-overload]
     if wp.abs(d1) > wp.abs(d0):
         if d1 < wp.float64(0.0):
-            return -t1
-        return t1
+            return -t1  # ty: ignore[unsupported-operator]
+        return t1  # ty: ignore[invalid-explicit-return]
     if d0 < wp.float64(0.0):
-        return -q1
+        return -q1  # ty: ignore[unsupported-operator]
     return q1
 
 
 @wp.func
 def _middle(p0: wp.vec3d, n0: wp.vec3d, p1: wp.vec3d, n1: wp.vec3d) -> wp.vec3d:
-    n0p0 = wp.dot(n0, p0)
-    n0p1 = wp.dot(n0, p1)
-    n1p1 = wp.dot(n1, p1)
-    n1p0 = wp.dot(n1, p0)
-    n0n1 = wp.dot(n0, n1)
+    n0p0 = wp.dot(n0, p0)  # ty: ignore[no-matching-overload]
+    n0p1 = wp.dot(n0, p1)  # ty: ignore[no-matching-overload]
+    n1p1 = wp.dot(n1, p1)  # ty: ignore[no-matching-overload]
+    n1p0 = wp.dot(n1, p0)  # ty: ignore[no-matching-overload]
+    n0n1 = wp.dot(n0, n1)  # ty: ignore[no-matching-overload]
     den = wp.float64(1.0) / (wp.float64(1.0) - n0n1 * n0n1 + wp.float64(1e-4))
     l0 = wp.float64(2.0) * (n0p1 - n0p0 - n0n1 * (n1p0 - n1p1)) * den
     l1 = wp.float64(2.0) * (n1p0 - n1p1 - n0n1 * (n0p1 - n0p0)) * den
-    return (p0 + p1) * wp.float64(0.5) - (n0 * l0 + n1 * l1) * wp.float64(0.25)
+    return (p0 + p1) * wp.float64(0.5) - (n0 * l0 + n1 * l1) * wp.float64(0.25)  # ty: ignore[unsupported-operator]
 
 
 @wp.kernel
@@ -74,17 +74,17 @@ def _sweep(
         j = nbr[e]
         n1 = N[j]
         q1 = _compat_dir(q0, Q[j], n1)
-        t1 = wp.cross(n1, q1)
+        t1 = wp.cross(n1, q1)  # ty: ignore[invalid-argument-type]
         mid = _middle(v0, n0, V[j], n1)
-        b1 = _round_to(O[j], q1, t1, mid, S[j])
-        b0 = _round_to(o0, q0, t0, b1, s0)
+        b1 = _round_to(O[j], q1, t1, mid, S[j])  # ty: ignore[invalid-argument-type]
+        b0 = _round_to(o0, q0, t0, b1, s0)  # ty: ignore[invalid-argument-type]
         acc = acc + (b1 - (b0 - o0)) * w[e]
         tot = tot + w[e]
     o = o0
     if tot > wp.float64(0.0):
         o = acc / tot
     o = o - n0 * wp.dot(n0, o - v0)
-    o = _round_to(o, q0, t0, v0, s0)
+    o = _round_to(o, q0, t0, v0, s0)  # ty: ignore[invalid-argument-type]
     if corner[i] != 0:
         o = v0
     elif crease[i] != 0:

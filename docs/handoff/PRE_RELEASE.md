@@ -6,8 +6,10 @@ rule). Live tree page (owner only): https://claude.ai/artifact/8G1z3FymowkBRqFiy
 
 **Owner decisions so far:** scope exactly as section 1, Windows only (Dec 13, 10:34 PM); code signing on
 hold, the preview ships unsigned and the notes say so (Dec 14); the `v0.1.0-rc.1` tag is pushed when every hard
-blocker in section 2 is done and green on one commit, including the 4090 gates; the hand-run gates (pod crash,
-pyro look) need the owner (Dec 14). **Scope change (owner, Dec 14, 10:19 AM): the renderer and the unified field
+blocker in section 2 is done and green on one commit, including the 4090 gates (Dec 14). **The owner runs no
+tests by hand (Dec 14):** every gate runs in CI on the 4090 (every merge or nightly), look checks go to a judge
+round from the stills in the `look-judge` issues, and the release job checks the full runs on the tag's commit
+(`orrunfx.cloud.full_runs`). **Scope change (owner, Dec 14, 10:19 AM): the renderer and the unified field
 must be in rc.1, "or it's not a real app test".**
 
 **The cut (owner chose "Everything to the finger gate", Dec 14, 10:20 AM):** rc.1 ships objects and characters on
@@ -66,18 +68,20 @@ abi3 wheels (B50).
 - [x] **B16** UI-thread stalls, **B17** autosave throttled, **B19** no full fluid copy every frame (PR 363).
 - [x] **B18** atomic writes of settings/user data, HF token user-only (PR 344).
 - [x] Kill test in CI: `tests/crash/test_kill_app_mid_bake.py` (PR 363).
-- [ ] Kill test on the 4090 by hand (`docs/handoff/KILL_TEST.md`): needs the owner.
+- [ ] Kill test on the 4090: automated (`tests/crash/test_kill_app_mid_bake.py` on CUDA in `gpu-tests`, every
+  merge and nightly; `docs/handoff/KILL_TEST.md`). Done when it is green in a full GPU run on the candidate.
 - [x] Hostile file test (PR 332, fuzz) clean; Rust readers return errors, never abort (B10 in PR 321, fuzz
   target PR 343). Re-run at release settings with the gates (2.6).
 
-### 2.3 Versioning and the release itself (all in **PR 360**; tick when it merges)
-- [ ] Set a real version (pyproject is `0.0.0`); `orrunfx.exe --version`, installer file name and the scene
+### 2.3 Versioning and the release itself (PR 360)
+- [x] Set a real version (`0.1.0-rc.1`, one source; docs/RELEASES.md); `orrunfx.exe --version`, installer file name and the scene
   file's writer version all agree.
-- [ ] A **release workflow**: on a tag, build the installer, run self-test + silent install/uninstall check,
+- [x] A **release workflow** (windows-app.yml job `release`): on a tag, build the installer, run self-test + silent install/uninstall check,
   attach installer + SBOM + attestation + sha256 to a GitHub pre-release (today the installer is only a 30-day CI
   artifact).
-- [ ] The in-app update check points at the preview channel.
-- [ ] Release notes generated from merged PRs since the last tag (CHANGES.md is the collaborator log only).
+- [x] The in-app update check points at the preview channel (Help > Check for Updates; channels in docs/RELEASES.md).
+- [x] Release notes generated from merged PRs since the last tag (packaging/release/notes.py; known limitations
+  from packaging/release/known-issues.md).
 - [x] Code signing decided (owner, Dec 14): on hold; the preview ships unsigned and the notes say so (SmartScreen
   warns). Signing is required before a stable release.
 
@@ -95,8 +99,8 @@ abi3 wheels (B50).
 - [ ] Licence audit of everything bundled: GPL-3.0-or-later for our code; Z-Anatomy subset (CC BY-SA);
   Rajdhani + JetBrains Mono (OFL); Steam Audio (Apache); ZOZO build (Apache); MHR assets; Warp/Newton; Qt
   (LGPL via PySide6). Third-party notices file in the installer.
-- [ ] `components.toml` matches what the candidate ships: ComfyUI/SDXL/IP-Adapter set dropped (owner), paused
-  audio models hidden (B12), every remaining download pinned and hashed (B11/B13 done). In **PR 360**.
+- [x] `components.toml` matches what the candidate ships: ComfyUI/SDXL/IP-Adapter set dropped (owner decided),
+  paused audio models hidden (`hidden`, B12), every remaining download pinned and hashed (B11/B13 done).
 - [ ] Clean-machine install test on Windows without Python, CUDA toolkit or Blender: app starts, no-GPU message
   is clear and CPU fallback works, Components window installs ZOZO.
 
@@ -104,9 +108,14 @@ abi3 wheels (B50).
 - [ ] Phase 1 gate (rigid bodies in a tank).
 - [ ] Cloth gate and outfit gate (ZOZO CUDA and CPU).
 - [ ] Destruction gate (glass into curtain, welded hull plate dented).
-- [ ] Pod crash gate, single frame (by hand; it uses pods).
-- [ ] Pyro look test (by hand).
+- [ ] Pod crash gate, single frame (`pod-crash-gate.yml`, nightly on the 4090; the numeric gate passes and a judge
+  round passes the stills in the "Look check: pod-crash-gate" issue).
+- [ ] Pyro look test (`pyro-look.yml`, nightly on the 4090; a judge round passes the "Look check: pyro-look" stills).
+- [ ] GPU repeat gates (`gpu_repeat` tests, e.g. hood over hair #365: 4 extra CUDA runs nightly, all pass) and the
+  `look_still` stills judged from the "Look check: gpu-nightly" issue.
 - [ ] Hair gates (H1-H8, fur gate on GPU: the 2M-fibre limit was never measured on a GPU).
+  Owner 2026-12-14: the two hood-over-hair gates may stay red for rc.1 if #369 isn't merged; #365 then ships
+  as a known GPU limitation (packaging/release/known-issues.md puts it in the notes). The one accepted exception.
 - [ ] Rig gates (drag 16 ms, range of motion, mocap retarget).
 - [ ] Field modeling gates F2/F3/FS1-FS6.
 - [ ] Performance check with `check_speed` strict (nightly mode) on the 4090; numbers recorded in the notes.
@@ -176,6 +185,8 @@ S3/S4 and Poly P2-P4 as separate paths. Held: F7, Rust mesh LOD, field-to-solver
 
 ## 5. Known limitations to state in the notes (unless fixed first)
 
+`packaging/release/known-issues.md` carries these into the release notes; keep the two in step.
+
 - Windows + NVIDIA RTX is the supported target; CPU fallback is slow for big sims.
 - Sim cache is RAM-only for some solvers; Warp arrays cap at 2.1B elements.
 - ZOZO cloth takes keyframed colliders only (no two-way cloth vs debris); hood/hair contact is not reliable yet.
@@ -188,7 +199,7 @@ S3/S4 and Poly P2-P4 as separate paths. Held: F7, Rust mesh LOD, field-to-solver
 ## 6. Suggested order
 
 1. Owner confirms scope (section 1). **Done.**
-2. Green main (2.1, PR 368) and crash safety (2.2, done but the 4090 kill run). **Now**, in parallel with U1/U2
+2. Green main (2.1, PR 368) and crash safety (2.2, done; the CUDA kill test runs in gpu-tests). **Now**, in parallel with U1/U2
    and the whole of 2.7 (U1/U2, renderer FR3-FR9, characters C1-C6), which is now the longest path to the tag.
 3. Versioning + release workflow (2.3), formats/API (2.4), licences/components (2.5).
 4. Deep judge round and its fixes (3.1), docs (3.2).

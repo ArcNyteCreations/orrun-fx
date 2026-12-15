@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 # editor contexts, most general first; a dotted name refines its parent (viewport.sculpt is inside viewport)
 CONTEXTS = (
-    "window", "viewport", "viewport.model", "viewport.edit", "viewport.sculpt", "viewport.pose", "viewport.paint", "viewport.groom", "viewport.cloth",
+    "window", "viewport", "viewport.model", "viewport.edit", "viewport.rig", "viewport.sculpt", "viewport.pose", "viewport.paint", "viewport.groom", "viewport.cloth",
     "node_editor", "timeline", "graph_editor", "pattern", "spreadsheet", "outliner", "palette",
 )  # fmt: skip
 
@@ -159,6 +159,20 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.edit", "Shift+S", "Snap Pie", "=", "", owner="Modeling"),
     K("viewport.edit", ".", "Pivot Pie", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", "Ctrl+Wheel", "Paint Select Size", "", "", owner="Modeling"),
+    # Rig mode (R1): joints on a field model's parts, posed in the viewport (Pose keys as in Blender)
+    K("viewport.rig", "Tab", "Object Mode", "=", "", owner="Rigging", shadow=True),
+    K("viewport.rig", "Click", "Pick Part (Shift adds) or Joint", "=", "", owner="Rigging"),
+    K("viewport.rig", "B", "Bind Parts Into a Body", "Ctrl+P (Parent)", "", owner="Rigging"),
+    K("viewport.rig", "J", "Add Joint at a Pin, Seam or Face", "", "", owner="Rigging"),
+    K("viewport.rig", "Drag Needle", "Pose the Joint (Shift fine)", "R (Pose mode)", "", owner="Rigging"),
+    K("viewport.rig", "I", "Key the Joint (or All)", "=", "K", owner="Rigging"),
+    K("viewport.rig", "Alt+R", "Clear Rotation", "=", "", owner="Rigging"),
+    K("viewport.rig", "Alt+G", "Clear Location", "=", "", owner="Rigging"),
+    K("viewport.rig", "P", "Kinematic / Physical", "", "", owner="Rigging"),
+    K("viewport.rig", "X", "Remove the Joint", "=", "", owner="Rigging", shadow=True),
+    K("viewport.rig", "Del", "Remove the Joint", "X", "", owner="Rigging", shadow=True),
+    K("viewport.rig", "L", "Show / Hide Part Tags", "", "", owner="Rigging", shadow=True),
+    K("viewport.rig", "Esc", "Cancel / Pick Nothing", "=", "", owner="Rigging", shadow=True),
     K("viewport.sculpt", "F", "Brush Radius", "=", status="planned", owner="Modeling", shadow=True),
     K("viewport.sculpt", "Shift+F", "Brush Strength", "=", status="planned", owner="Modeling"),
     K("viewport.sculpt", "Ctrl+F", "Brush Angle", "=", status="planned", owner="Modeling"),

@@ -69,6 +69,7 @@ class HairSolver:
         self._calls = 0
         self._acc = 0.0
         self._activity_reset()
+        self._hull_last: dict = {}  # name -> (time, shell points) of the last volume_hulls call
 
     def want(self) -> int:
         """Steps per frame the hair asks for (its most demanding object)."""
@@ -158,6 +159,7 @@ class HairSolver:
         self._calls = 0
         self._acc = 0.0
         self._activity_reset()
+        self._hull_last = {}
 
     # -- coupling ----------------------------------------------------------------
     def set_velocity_field(self, source: str, field) -> None:
@@ -192,6 +194,35 @@ class HairSolver:
             if f is not None:
                 f = f * float(h.represents)  # each guide pushes for the real hairs it stands for
                 out = f if out is None else out + f
+        return out
+
+    def volume_hulls(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """Two-way (rule cloth <-> hair, lagged): each Hair Object's volume as a closed shell (hair/hull.py, the
+        same topology every call), name -> (points (V, 3), velocities (V, 3)), for a VBD cloth to rest on, so a
+        hood lies on the hair instead of draping between guides onto the skin and cutting under their roots
+        (#365). Objects with ``cloth_rests_on_hair`` off (Hair Object version 1) are left out."""
+        from ..hair.hull import HairHull, roots_centre
+
+        out = {}
+        for h in self.objects:
+            if not h.cloth_rests_on_hair:
+                continue
+            s = self.solvers[h.name]
+            if getattr(self, "_hull", None) is None:
+                self._hull = HairHull()
+            P = s.x.numpy().reshape(s.S, s.n, 3)
+            pts = self._hull.points(P, *roots_centre(P[:, 0]))
+            last = self._hull_last.get(h.name)
+            vel = np.zeros_like(pts)  # no hair step since the last call: the shell stood still
+            if last is not None and s.time > last[0]:
+                vel = (pts - last[1]) / np.float32(s.time - last[0])
+                # a vertex jumps when another fibre point becomes the outermost in its cone; the shell's surface
+                # never moves faster than the hair itself, so its speed is capped at the fastest fibre point's
+                vmax = float(np.linalg.norm(s.v.numpy(), axis=1).max(initial=0.0))
+                sp = np.linalg.norm(vel, axis=1, keepdims=True)
+                vel = np.where(sp > vmax, vel * (vmax / np.maximum(sp, 1e-30)), vel).astype(np.float32)
+            self._hull_last[h.name] = (s.time, pts)
+            out[h.name] = (pts, vel)
         return out
 
     def graph_safe(self) -> bool:

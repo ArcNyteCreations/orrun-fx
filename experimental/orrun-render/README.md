@@ -472,8 +472,8 @@ one row of every per-splat array, so shading is unchanged, and no BVH nears Warp
 
 The owner approved the unified material field (`docs/UNIFIED_FIELD.md`) on Dec 14: one object = a sparse tree of
 8x8x8-cell bricks holding shape, colour and material, which every tool reads. Orrun Render will read bricks
-directly in both of its modes (the real-time viewport and film-quality finals), with splats kept as the weak-GPU
-fallback and export format. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
+directly in both of its modes (the real-time viewport and film-quality finals). Splats are import and export
+only (owner, Dec 14): there is no splat viewport fallback and no new splat-only render work. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
 thread) is the owner's doc [Orrun Render reads the unified field](https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7);
 the handoff note is `docs/handoff/notes/renderer-field.md`.
 
@@ -596,6 +596,17 @@ Measured (U0 hard and smooth objects, r = 8 at texel = cell, 40k probe rays, ana
 - GPU reads equal the CPU reference (`field_tiles.read`) to 0.002 in colour and 0.2 degrees in normals; a ball whose
   tiles hold one colour, roughness and metal renders like the ball whose material holds them (path traced, spectral
   and cached).
+
+## What FR6 adds: film mode (skin, fine relief, smoke and fire)
+
+- **Skin and subsurface on field surfaces**: the random walk runs inside the field; skin tiles (`skin_epi`,
+  `skin_derm`, f16 or BC6H) give each texel its own melanin, blood, epidermis and scatter.
+- **Fine relief at hit time**: detail-recipe tiles (friction ridges, pores, Langer-line microrelief) displace the
+  surface where a ray meets it (`recipe.py` is the CPU reference), so a 0.25 mm cell carries 0.01 mm detail.
+  Relief finer than a pixel fades.
+- **Volumes**: `Scene.add_volume(volume.pyro_volume(read_vdb(path), ambient))` renders a gas cache with Cycles'
+  Principled Volume look (soot scatters, flame glows as a blackbody), unbiased (delta tracking, no step size),
+  in RGB and spectral renders. EXR gets `VolumeDir` / `VolumeInd`.
 
 ## Use
 

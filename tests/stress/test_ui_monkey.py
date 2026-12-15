@@ -23,11 +23,13 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("ORRUNFX_NO_UPDATE_CHECK", "1")  # Help > Check for Updates answers without asking GitHub
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
 from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
@@ -381,7 +383,7 @@ def a_timeline(r, w):
 
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
-                   "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
+                   "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu", "export"])
@@ -668,6 +670,14 @@ def a_window(r, w):
             MW.QFileDialog.getSaveFileName = real
     elif op == "repeatable":
         w.repeat_badge.click()
+    elif op == "updates":  # Help > Check for Updates (offline answer: ORRUNFX_NO_UPDATE_CHECK), then close its box
+        from orrunfx.app import main_window as MW
+
+        w.act_check_updates.trigger()
+        wait_until(lambda: [b for b in w.findChildren(MW.QMessageBox) if b.isVisible()], 10,
+                   pump=QApplication.processEvents)
+        for b in w.findChildren(MW.QMessageBox):
+            b.close()
     elif op == "components":  # Help > Components: tick things about, never start a download
         d = w.show_components()
         for row in d.rows.values():
@@ -675,8 +685,6 @@ def a_window(r, w):
                 row.check.setChecked(not row.check.isChecked())
             if row.accept is not None and r.random() < 0.5:
                 row.accept.setChecked(not row.accept.isChecked())
-        if d.comfy_label is not None and d.comfy_start.isEnabled() and r.random() < 0.3:
-            d.start_comfyui(popen=lambda *a, **k: None)  # the button's path, without starting a server
         if r.random() < 0.3:  # what "Check for updates" does with its answer (no lookup online)
             d.on_updates({cid: "9.9" for cid in d.rows if d.rows[cid].status.installed and r.random() < 0.5})
         d.refresh()
@@ -901,10 +909,12 @@ def a_agent(r, w):
 
 
 def a_pyro(r, w):
-    """Drop a smoke or fire preset, kept coarse so CPU cooks stay quick; a second one must be refused politely."""
+    """Drop a smoke or fire preset, kept coarse so CPU cooks stay quick; a second one must be refused politely.
+    Detail 0.25 gives each preset 8x fewer voxels than 0.5 (5k-85k): at 0.5 the Thruster cooked 5 s a frame here
+    (1.7 s at 0.25), so a 117-frame cook ran past settle()'s hang detector on a busy runner (issue 259)."""
     from orrunfx.gas.presets import PYRO_PRESETS
 
-    w.add_pyro(r.choice(list(PYRO_PRESETS)), scale=0.25, detail=0.5)
+    w.add_pyro(r.choice(list(PYRO_PRESETS)), scale=0.25, detail=0.25)
 
 
 def a_flags(r, w):
@@ -1227,6 +1237,46 @@ def a_edit_mode(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_rig_mode(r, w):
+    """Rig mode (R1): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint placing,
+    key, kinematic/physical, rocks, pose keys, undo). Refusals (nothing picked, no rig yet) are expected."""
+    rm = getattr(w, "rig_mode", None)
+    stage = getattr(w, "stage", None)
+    if rm is None or stage is None:
+        return
+    g = w.engine.scene.graph
+    if not rm.active:
+        fields = [k for k, n in g["nodes"].items() if n["type"].startswith("field_") or n["type"] in ("rig", "rig_pose")]
+        if not fields:
+            w._graph_edit("create_node", type="field_box", name="rk_part")
+            return
+        if g.get("display") not in fields:
+            w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
+            return
+        stage.mode_buttons["rig"].click()
+        return
+    vp = w.viewport
+    vp.setFocus()
+    step = r.choice(["button", "button", "key", "key", "click", "undo", "out"])
+    box = getattr(w, "rig_panel", None)
+    if step == "button" and box is not None:
+        btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn])
+        if btn.isVisible() and btn.isEnabled():
+            btn.click()
+    elif step == "key":
+        key, mod = r.choice([(Qt.Key_B, Qt.NoModifier), (Qt.Key_J, Qt.NoModifier), (Qt.Key_I, Qt.NoModifier),
+                             (Qt.Key_P, Qt.NoModifier), (Qt.Key_R, Qt.AltModifier), (Qt.Key_G, Qt.AltModifier),
+                             (Qt.Key_L, Qt.NoModifier), (Qt.Key_Escape, Qt.NoModifier)])
+        QTest.keyClick(vp, key, mod)
+    elif step == "click":
+        QTest.mouseClick(vp.viewport() if hasattr(vp, "viewport") else vp, Qt.LeftButton, Qt.NoModifier,
+                         QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height()))))
+    elif step == "undo":
+        QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
+    else:
+        stage.mode_buttons[r.choice(["object", "rig"])].click()
+
+
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
@@ -1327,6 +1377,72 @@ def a_networks(r, w):
         w.add_node(r.choice(["grid", "__subnet__", "scatter"]), [r.randint(-200, 600), r.randint(-200, 400)])
 
 
+def a_zones(r, w):
+    """Zones and Bake (N4): add for-each, repeat and simulation zones from the Add menu, wire nodes through them,
+    bake a Bake node's frames and delete the bake, as someone building a loop or a small sim would."""
+    v = w.node_view
+    graph = w.engine.scene.graph or {"nodes": {}}
+    op = r.choice(["zone", "zone", "wire", "bake", "clear", "paint"])
+    if op == "zone":
+        w.add_node(r.choice(["__zone_foreach__", "__zone_repeat__", "__zone_simulation__", "bake", "particle_step"]),
+                   [r.randint(-200, 600), r.randint(-200, 400)])
+    elif op == "wire":
+        starts = [k for k, n in graph["nodes"].items() if n["type"] in ("foreach_begin", "repeat_begin", "sim_begin")]
+        geo = [k for k, n in graph["nodes"].items() if n["type"] in ("grid", "line", "scatter", "box_mesh")]
+        if starts and geo:
+            w.add_link(r.choice(geo), "geometry", r.choice(starts), "geometry")
+    elif op in ("bake", "clear"):
+        bakes = [k for k, n in graph["nodes"].items() if n["type"] == "bake"]
+        if bakes:
+            k = r.choice(bakes)
+            w._graph_edit("set_node_param", name=k, param="end", value=r.choice([1, 3, 0]))
+            v.select_node(k)
+            w._on_graph_node(k)
+            btn = getattr(w, "bake_node_btn" if op == "bake" else "clear_bake_btn", None)
+            try:
+                if btn is not None and btn.isEnabled():
+                    btn.click()
+            except RuntimeError:  # the Lens was rebuilt under it (a reply landed): nothing to press
+                pass
+    else:
+        v.viewport().repaint()
+
+
+N5_NODES = ["gas_volume", "gas_emit", "gas_advect", "gas_buoyancy", "gas_vorticity", "gas_diffuse", "gas_project",
+            "gas_dissipate", "force_wind", "force_fan", "force_point", "force_vortex", "force_drag", "particle_source",
+            "particle_attract", "particle_collide", "particle_kill", "particle_follow_gas"]
+
+
+def a_sim_parts(r, w):
+    """Simulation building blocks (N5): add forces, gas microsolvers and particle operators from the Add menu,
+    chain them into a simulation zone's body, nudge their settings (some past their limits) and scrub, as
+    someone building a spell from parts would."""
+    graph = w.engine.scene.graph or {"nodes": {}}
+    nodes = graph["nodes"]
+    op = r.choice(["add", "add", "chain", "chain", "param", "scrub"])
+    if op == "add":
+        w.add_node(r.choice(N5_NODES + ["__zone_simulation__", "particle_step"]),
+                   [r.randint(-200, 600), r.randint(-200, 400)])
+    elif op == "chain":
+        parts = [k for k, n in nodes.items() if n["type"] in N5_NODES or n["type"] == "particle_step"]
+        ends = [k for k, n in nodes.items() if n["type"] in ("sim_begin", "sim_end", "gas_volume")]
+        if parts and ends:
+            a, b = r.choice(parts + ends), r.choice(parts + ends)
+            if a != b:
+                w.add_link(a, "geometry", b, "geometry")
+    elif op == "param":
+        parts = [k for k, n in nodes.items() if n["type"] in N5_NODES]
+        if parts:
+            k = r.choice(parts)
+            name, value = r.choice([("rate", r.choice([0.0, 50.0, 1e9])), ("voxel", r.choice([0.02, 0.2, -1.0])),
+                                    ("strength", r.choice([0.0, 3.0, -50.0])), ("channels", r.choice(["density", "", "x y"])),
+                                    ("swirl", r.choice([1.0, 20.0])), ("response", r.choice(["bounce", "kill", "nope"]))])
+            w._graph_edit("set_node_param", name=k, param=name, value=value)
+    else:
+        w.go_to(r.choice([1, 2, 5, 12]))
+        w.node_view.viewport().repaint()
+
+
 def a_network_edit(r, w):
     """Network editing (N2): copy, paste, duplicate, cut, box, note, swap, align, reroute dots and folding, by
     key and by menu, on whatever is selected, as someone tidying a network fast would."""
@@ -1379,7 +1495,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_edit_mode, 4),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
 ]  # fmt: skip
 
 
@@ -1394,7 +1510,13 @@ def check_consistent(w):
             "nodes": [{"id": k} for k in graph["nodes"]], "edges": graph["links"]}
         assert set(v.items_by_id) == {n["id"] for n in level["nodes"]}, "node editor out of step with the graph"
         edges = {(e.edge["from"], e.edge["out"], e.edge["to"], e.edge["in"]) for e in v.edges}
-        assert edges == {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]}, "wires out of step"
+        # a zone's pairing wire is drawn as the zone region, not as a wire (N4), also where it crosses a subnet
+        from orrunfx.app import node_zones as NZ
+
+        shown_nodes = {n["id"]: n for n in level["nodes"]}
+        want = {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]
+                if not NZ.is_zone_wire(e, {**shown_nodes, **{k: n for k, n in graph["nodes"].items()}})}
+        assert edges == want, "wires out of step"
     G.Graph(graph).validate()
     names = scene.object_names()
     assert len(names) == len(set(names)), f"duplicate object names {names}"

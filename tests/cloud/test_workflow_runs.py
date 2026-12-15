@@ -102,7 +102,16 @@ def test_pull_requests_get_a_quick_windows_check():
     assert "schedule" in on  # nightly full run
     win = data["jobs"]["test-windows"]
     assert win["strategy"]["matrix"]["python"] == (
-        "${{ fromJSON(github.event_name == 'pull_request' && '[\"3.13\"]' || '[\"3.12\", \"3.13\"]') }}")
+        "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[\"3.13\"]'"
+        " || '[\"3.12\", \"3.13\"]') }}")
+    assert win["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.where.outputs.winshards) }}"
+    assert "nwinshards" in win["env"]["ORRUNFX_SHARD"]
+    # main's full Windows run is split too, so no part needs more than the PC runner's 60 minutes
+    parts = next(st for st in data["jobs"]["where"]["steps"] if st.get("id") == "parts")
+    assert "MAIN_WIN_N" in parts["env"] and "w=$MAIN_WIN_N" in parts["run"]
+    # the required check names are the result jobs over every part
+    assert data["jobs"]["windows-result"]["name"] == "windows-latest / Python 3.13"
+    assert data["jobs"]["linux-result"]["name"] == "ubuntu-latest / Python 3.13"
     tests = [st for st in win["steps"] if "pytest" in st.get("run", "")]
     assert len(tests) == 2  # parallel, then the timing-sensitive ones alone
     for st in tests:
@@ -156,3 +165,12 @@ def test_gpu_tests_on_the_pc_use_python_3_13():
     assert any("setup-uv" in str(s.get("uses", "")) for s in steps)
     install = next(s for s in steps if s.get("name") == "Install")["run"]
     assert "uv venv --seed --python 3.13" in install
+
+
+def test_a_nightly_pod_gets_time_for_the_whole_nightly():
+    """A "minutes" default of 60 overrode the nightly's 120 and the pod stopped itself mid-run (2026-12-15)."""
+    data = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/gpu-tests.yml").read_text(encoding="utf-8"))
+    on = data.get("on", data.get(True))
+    assert on["workflow_dispatch"]["inputs"]["minutes"].get("default", "") == ""
+    step = next(st for st in data["jobs"]["start"]["steps"] if "MINUTES" in st.get("env", {}))
+    assert "'120'" in step["env"]["MINUTES"]

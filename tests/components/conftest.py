@@ -109,7 +109,6 @@ def server():
 def home(tmp_path, monkeypatch):
     h = tmp_path / "components"
     monkeypatch.setenv("ORRUNFX_COMPONENTS_HOME", str(h))
-    monkeypatch.setenv("ORRUNFX_COMFYUI", str(tmp_path / "ComfyUI"))
     monkeypatch.delenv("ORRUNFX_BUNDLED_COMPONENTS", raising=False)
     return h
 
