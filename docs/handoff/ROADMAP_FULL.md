@@ -117,7 +117,7 @@ tagged), Blender/Nuke pass names, Cryptomatte, light groups; no deep EXR.
 | FR5 | Viewport straight from bricks (LOD by footprint, dithered); 1080p 30 fps on the 4090; no splat fallback | |
 | FR6 | Film mode: biophysical skin as per-surface channels (bake + read), fine relief from detail-recipe channels as hit-time displacement, SSS by distance sign, volumes by delta tracking, EXR passes | |
 | FR8 | Strand hair primitive (Huang near-field BSDF with melanin, vellus) | |
-| FR9 | Posed bodies through shell maps (rest store, posed prism/tet shell) | |
+| FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | This PR |
 | FR7 | = R8 hero gate + finger macro gate (photoreal finger close-up with vellus hair vs photo and Mitsuba 3), owner's blind A/B decides promotion | Last, after FR8 and FR9 |
 
 **Built before the field (still the base the FR phases reuse):** bench harness and hybrid core (R0-R1, PR 69);

@@ -38,6 +38,8 @@ from pathlib import Path
 import numpy as np
 import scipy.sparse as sp
 
+from ..core import native
+
 from orrunfx.unified import colour as C
 
 DIRS = C.DIRS
@@ -112,6 +114,12 @@ def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int =
 
 
 # -- tiles ----------------------------------------------------------------------------------------------------------
+def lsq(idx: np.ndarray, w: np.ndarray, c: np.ndarray, x0: np.ndarray, iters: int, lam_rel: float, r2: int,
+        use_native: bool | None = None) -> np.ndarray:
+    """``_lsq`` for tiles of ``r2`` texels (the compiled core when it has ``tile_lsq``); ``x0`` is not changed."""
+    return _lsq(idx, w, c, np.array(x0, np.float32), iters, lam_rel, r2=r2, use_native=use_native)
+
+
 def _bilerp(tx: np.ndarray, ty: np.ndarray, r: int) -> tuple[np.ndarray, np.ndarray]:
     """The 4 texels (index in an r x r tile, row-major) and weights a bilinear read clamped to the tile uses."""
     x, y = np.clip(tx - 0.5, 0, r - 1), np.clip(ty - 0.5, 0, r - 1)
@@ -123,14 +131,22 @@ def _bilerp(tx: np.ndarray, ty: np.ndarray, r: int) -> tuple[np.ndarray, np.ndar
     return idx, w
 
 
-def _lsq(idx: np.ndarray, w: np.ndarray, c: np.ndarray, x0: np.ndarray, iters: int, lam_rel: float) -> np.ndarray:
+def _lsq(idx: np.ndarray, w: np.ndarray, c: np.ndarray, x0: np.ndarray, iters: int, lam_rel: float,
+         r2: int | None = None, use_native: bool | None = None) -> np.ndarray:
     """Texel values x minimising |A x - c|^2 + lam |x - x0|^2, A the bilinear read (4 weights a row); Jacobi
-    preconditioned conjugate gradients, the three channels at once."""
+    preconditioned conjugate gradients, the three channels at once. With ``r2`` (texels a tile, every row's 4
+    texels in one tile) the compiled core solves it tile by tile (``tile_lsq``, same iteration)."""
     n, m = len(idx), len(x0)
+    diag = np.bincount(idx.ravel(), (w * w).ravel(), minlength=m).astype(np.float32)
+    lam = np.float32(lam_rel * float(np.median(diag[diag > 0]))) if (diag > 0).any() else np.float32(0)
+    if r2 and native.wants("tile_lsq", use_native):
+        core = native._core
+        assert core is not None
+        return core.tile_lsq(np.ascontiguousarray(idx, np.int32), np.ascontiguousarray(w, np.float32),
+                             np.ascontiguousarray(c, np.float32), np.ascontiguousarray(x0, np.float32), int(r2),
+                             int(iters), float(lam))
     A = sp.csr_matrix((w.ravel(), idx.ravel(), np.arange(0, 4 * n + 1, 4)), shape=(n, m))
     At = A.T  # a transposed view, no copy
-    diag = np.bincount(idx.ravel(), (w * w).ravel(), minlength=m).astype(np.float32)
-    lam = np.float32(lam_rel * float(np.median(diag[diag > 0])))
     pre = (1.0 / (diag + lam))[:, None].astype(np.float32)
     del diag
     x = x0  # updated in place (the caller's start values are not used again)
@@ -198,7 +214,7 @@ class Tiles:
         if iters:
             idx, w = _bilerp(tx, ty, self.r)
             idx = idx + (inv * r2).astype(np.int32)[:, None]
-            x0 = _lsq(idx, w, c.astype(np.float32), x0, iters, lam_rel)
+            x0 = _lsq(idx, w, c.astype(np.float32), x0, iters, lam_rel, r2=r2)
         self.img = np.clip(x0, 0, 255).reshape(-1, r2, 3)
         return self
 

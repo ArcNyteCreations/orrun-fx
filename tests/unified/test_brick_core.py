@@ -108,17 +108,22 @@ def test_native_build_has_the_twins_bits(obj, res):
 
 
 @needs_native
-def test_native_build_keeps_the_sharp_edges():
+@pytest.mark.parametrize("res,batch", [(96, 2_000_000), (160, 2_000_000), (96, 3000)])
+def test_native_build_keeps_the_sharp_edges(res, batch):
+    """``brick_edges`` (Rust) has the bits of ``find_edges`` sampling the same program in the same batches."""
     m = reference_field("hard")
     lo, hi = m.bounds()
-    cell = float((hi - lo).max()) / 96
-    a = B.BrickStore.from_field(m, cell)
-    twin = B.BrickStore.from_distance(S.distance(m), m.bounds(), cell, lipschitz=m.lipschitz(), use_native=False)
+    cell = float((hi - lo).max()) / res
+    a = B.BrickStore.from_field(m, cell, batch=batch)
+    twin = B.BrickStore.from_distance(S.distance(m), m.bounds(), cell, lipschitz=m.lipschitz(), batch=batch,
+                                      use_native=False)
     assert len(a.levels[0].edge_cell) > 0
     assert np.array_equal(a.levels[0].edge_cell, twin.levels[0].edge_cell)
     assert np.array_equal(a.levels[0].edge_planes, twin.levels[0].edge_planes)
     # against the recipe: the planes come from finite-difference gradients, which turn the recipe's last-bit
     # rounding into rare flips of a plane grouping
+    if res != 96 or batch != 2_000_000:
+        return
     b = B.BrickStore.from_field(m, cell, use_native=False)
     assert np.array_equal(a.levels[0].edge_cell, b.levels[0].edge_cell)
     assert (a.levels[0].edge_planes != b.levels[0].edge_planes).any(1).mean() < 0.02
@@ -185,3 +190,12 @@ def test_mesh_store_matches_the_twin_build():
     rust = M.part_store(part, cell)
     twin = M.part_store(part, cell, use_native=False)
     assert _same(rust, twin)
+    # a box with sharp edges: the core's edge pass has the twin's bits too
+    V = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], float) * 0.5 - 0.25
+    T = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7],
+                  [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
+    box = C.Part(V, T, np.zeros((8, 2)), np.zeros((4, 4, 3), np.uint8))
+    rust = M.part_store(box, cell, edges=30.0)
+    twin = M.part_store(box, cell, use_native=False, edges=30.0)
+    assert _same(rust, twin) and len(rust.levels[0].edge_cell) > 0
+    assert np.array_equal(rust.levels[0].edge_planes, twin.levels[0].edge_planes)
