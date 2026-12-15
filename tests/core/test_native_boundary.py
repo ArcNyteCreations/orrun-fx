@@ -49,6 +49,14 @@ calls = {
     "unpack_splats ragged": lambda: c.unpack_splats(np.zeros(21, np.uint8), np.zeros(65536, np.float32)),
     "quantize_chunks chunk 0": lambda: c.quantize_chunks(np.zeros((4, 3), np.float32), np.zeros((1, 3), np.float32),
                                                          np.ones((1, 3), np.float32), 0),
+    "sdf_eval bad program": lambda: c.sdf_eval("{", np.zeros((4, 3))),
+    "sdf_eval loop": lambda: c.sdf_eval('{"root": 0, "nodes": [{"kind": "offset", "child": 0, "amount": 1}]}',
+                                        np.zeros((4, 3))),
+    "sdf_eval mesh index": lambda: c.sdf_eval('{"root": 0, "nodes": [{"kind": "mesh", "mesh": 0}]}', np.zeros((4, 3)),
+                                              [(np.zeros((3, 3)), np.array([[0, 1, 7]]))]),
+    "brick_build huge grid": lambda: c.brick_build('{"root": 0, "nodes": [{"kind": "sphere", "radius": 1}]}',
+                                                   [0.0, 0.0, 0.0], 1.0, 2, 4.0, 1.0, 1.8, True, True, [0, 0, 0],
+                                                   [2**19, 2**19, 2**19], 1000),
 }
 for name, call in calls.items():
     try:
@@ -65,7 +73,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 6, r.stdout
+    assert len(lines) == 10, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 
