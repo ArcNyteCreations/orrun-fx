@@ -796,6 +796,7 @@ class NodeView(QGraphicsView):
         self._types_built: dict | None = None
         self._decor_src: tuple | None = None  # the boxes and notes the decor items were made from
         self._items_rect: QRectF | None = None  # what the nodes and decor cover (None: measure again)
+        self._index_rect: QRectF | None = None  # the scene's own rect (_keep_index_rect)
         self._n_stale = 0  # how many nodes are not laid out for this level yet (NodeItem.stale)
         self._grid: tuple | None = None  # (key, tiled grid brush)
         self._model_gen = 0  # bumped by set_graph and set_status (the path bar's totals)
@@ -849,6 +850,7 @@ class NodeView(QGraphicsView):
             # so every added node slid the others sideways (judges 12-13, Tab-add)
             r = r.united(shown)
         self.setSceneRect(r)
+        self._keep_index_rect(items)
         if had_items:
             self.centerOn(shown.center())
         now = self.mapToScene(self.viewport().rect()).boundingRect()
@@ -1122,6 +1124,18 @@ class NodeView(QGraphicsView):
             b = item.sceneBoundingRect()
             if not r.contains(b):
                 self._items_rect = r.united(b) if r.isValid() else b
+                self._keep_index_rect(self._items_rect)
+
+    def _keep_index_rect(self, r: QRectF) -> None:
+        """The scene's own rect (its index's), set and roomy. Left unset, Qt measures every item's bounds again on
+        a scroll or a query whenever an item changed (a view that isn't on a screen never settles that: 400 ms
+        frames at 50k nodes on a runner without a desktop). Room to grow, so a drag past it rebuilds the index
+        rarely."""
+        if not r.isValid() or (self._index_rect is not None and self._index_rect.contains(r)):
+            return
+        w, h = max(r.width(), 4000.0), max(r.height(), 4000.0)
+        self._index_rect = r.adjusted(-w, -h, w, h)
+        self.scene().setSceneRect(self._index_rect)
 
     # -- levels (node networks N3) ----------------------------------------------------------------------
     def _shown_graph(self, graph: dict) -> dict:
