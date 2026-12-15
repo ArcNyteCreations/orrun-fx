@@ -104,7 +104,9 @@ QT_ONLY = textwrap.dedent("""
 def test_the_brick_viewport_draws_with_software_opengl():
     if soft_gl.qt_software_dll() is None:
         pytest.skip("this Qt has no opengl32sw.dll")
-    env = dict(os.environ, ORRUNFX_GL="software", QT_LOGGING_RULES="qt.qpa.gl=true", QT_FORCE_STDERR_LOGGING="1")
+    # the real window platform: CI runs Qt "offscreen", which has no OpenGL at all
+    env = dict(os.environ, ORRUNFX_GL="software", QT_QPA_PLATFORM="windows", QT_LOGGING_RULES="qt.qpa.gl=true",
+               QT_FORCE_STDERR_LOGGING="1")
     r = subprocess.run([sys.executable, "-c", DRAW], capture_output=True, text=True, timeout=600, env=env)
     if not (r.returncode == 0 and "ok" in r.stdout):
         # for comparison: Qt's own software path (it loads opengl32sw.dll itself; PyOpenGL isn't involved here)
