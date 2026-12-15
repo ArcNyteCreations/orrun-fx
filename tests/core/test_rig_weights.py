@@ -172,7 +172,7 @@ def test_posing_every_bone_moves_only_the_soft_parts_that_follow_it(which, crit,
 
 
 def test_the_pose_node_flags_soft_parts_as_approximate(crit):
-    e, R, P = crit["e"], crit["R"], crit["P"]
+    e, P = crit["e"], crit["P"]
     e.rig_pose_set(P, "tent.L.2", [40.0, 0.0, 0.0])
     fp = e.field(P)
     soft = pose_of(fp)["soft"]
@@ -199,7 +199,6 @@ def test_forward_and_inverse_agree_and_normals_are_unit(crit):
 
 def test_dual_quaternion_keeps_a_twisted_tentacle_round(crit):
     """A 90 degree twist about the bone: linear blend pinches the joint (candy wrap), dual quaternion doesn't."""
-    e, R = crit["e"], crit["R"]
     rig, f, wt = _state(crit)
     sv = K.Solver(rig, K.rest_of(rig))
     head = np.asarray(S.bones(rig)["tent.L.4"]["head"])
@@ -344,3 +343,53 @@ def test_the_weight_map_reads_in_greyscale():
         hi_, lo_ = max(y_line, y_ramp), min(y_line, y_ramp)
         assert (hi_ + 0.05) / (lo_ + 0.05) >= 3.0, f"contour {lv}"
     assert (W.contour(np.array([0.1, 0.4, 0.6, 0.9])) == -1).all()
+
+
+# -- review fixes ---------------------------------------------------------------------------------------------------
+def test_subtracting_a_bone_hands_its_share_to_the_nearest_bones():
+    """Where every other bone was painted out, a subtract gives the share back by the volume guess (the tip's
+    neighbour), not evenly to every bone the volume reaches."""
+    c = _creature()
+    e, R = c["e"], c["R"]
+    at = [0.053, 0.0, -0.39]  # on tent.L.6, near the tip
+    e.rig_weight_paint(R, [{"op": "replace", "bone": "tent.L.6", "at": at, "radius": 0.03, "value": 1.0},
+                           {"op": "subtract", "bone": "tent.L.6", "at": at, "radius": 0.03, "strength": 0.5}])  # fmt: skip
+    w = e.rig_weight_probe(R, at)["weights"]
+    assert w.get("body", 0.0) < 0.01 and w.get("tent.L.1", 0.0) < 0.01, w
+    assert w.get("tent.L.5", 0.0) > 0.2, w
+
+
+def test_auto_bind_leaves_soft_parts_soft(bot):
+    e, R = bot["e"], bot["R"]
+    e.rig_bind_auto(R)  # every free part, not the soft covers
+    rig = S.parse(e.scene.graph["nodes"][R]["params"]["rig"])
+    assert set(bot["soft"]) <= set(W.soft_parts(rig)) and not set(bot["soft"]) & set(S.owner_of(rig))
+
+
+def test_a_soft_root_part_bends():
+    """A model that is one soft capsule (the part is the field's root) still bends when posed."""
+    e = Engine()
+    e.create_node("field_capsule", "worm", X._capsule([0.0, 0.0, 0.3], [0.0, 0.0, -0.3], 0.05))
+    e.set_node_flag("worm", "display")
+    a = e.rig_add("worm")
+    R = a["rig"]
+    e.rig_chain(R, "worm", points=[[0.0, 0.0, 0.3], [0.0, 0.0, 0.0], [0.0, 0.0, -0.3]], mirror=False)
+    e.rig_soft(R, ["worm"])
+    rig, f, _ = _state({"e": e, "R": R})
+    bones = list(S.bones(rig))
+    pose = K.Solver(rig, K.rest_of(rig)).pose({bones[-1]: [60.0, 0.0, 0.0]})
+    fp = posed(f, rig, pose, "posed")
+    tip = np.array([[0.0, 0.0, -0.3]])
+    assert fp.distance(tip)[0] > 0.02, "the tip has swung away from where it was"
+
+
+def test_bad_transfer_and_smooth_passes_say_why():
+    c = _creature()
+    e, R = c["e"], c["R"]
+    with pytest.raises(CommandError, match="passes"):
+        e.rig_weight_paint(R, [{"op": "smooth", "passes": 10_000_000}])
+    for pts, wts, words in (([[0, 0]], {"tent.L.1": [1.0]}, "three numbers"),
+                            ([[0, 0, 0]], {"tent.L.1": ["x"]}, "numbers"),
+                            ([[0, 0, 0]], {"nope": [1.0]}, "no bone")):  # fmt: skip
+        with pytest.raises(CommandError, match=words):
+            e.rig_weight_transfer(R, points=pts, weights=wts)

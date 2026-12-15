@@ -510,7 +510,7 @@ def bindable_parts(f: FieldModel) -> list[str]:
 def auto_bind(f: FieldModel, rig: dict, parts: list[str] | None = None, bones_only: list[str] | None = None,
               replace: bool = False) -> dict[str, dict]:  # fmt: skip
     """Bind parts to the bone nearest most of their volume, in place. ``parts``: these (default: every part no
-    body holds, or every part with ``replace``); ``bones_only``: choose among these bones. Answers ``{part:
+    body holds, or every part with ``replace``; never soft parts); ``bones_only``: choose among these bones. Answers ``{part:
     {"bone", "share"}}``; a share under 0.8 means the part spans bones (it rides the one with most, rigidly)."""
     bs = S.bones(rig)
     if bones_only:
@@ -521,8 +521,9 @@ def auto_bind(f: FieldModel, rig: dict, parts: list[str] | None = None, bones_on
     A = np.asarray([bs[b]["head"] for b in names], np.float64)
     B = np.asarray([bs[b]["tail"] for b in names], np.float64)
     owner = S.owner_of(rig)
-    if parts is None:
-        parts = [p for p in bindable_parts(f) if replace or p not in owner]
+    if parts is None:  # soft parts follow their weights, not one bone: make them hard first to bind them
+        soft = set((rig.get("skin") or {}).get("parts", []))
+        parts = [p for p in bindable_parts(f) if p not in soft and (replace or p not in owner)]
     out: dict[str, dict] = {}
     for part in parts:
         pts = part_samples(f, part)

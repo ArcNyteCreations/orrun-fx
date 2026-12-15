@@ -62,6 +62,7 @@ MAX_JOINTS = 512
 SKIN_OPS = ("add", "subtract", "replace", "blur", "smooth", "gradient", "mirror", "normalize")
 SKIN_DEFORMS = ("lbs", "dq")
 MAX_STROKES = 20_000
+MAX_PASSES = 50  # smooth passes in one stroke
 MAX_BODIES = 512
 WORDS = {"fixed": "fixed joint", "hinge": "hinge", "ball": "ball joint", "slider": "slider", "spring": "spring",
          "screw": "screw", "piston": "piston", "pin": "pin", "gear": "gear pair", "belt": "belt", "rack": "rack",
@@ -343,6 +344,8 @@ def _check_skin(sk, bodies: dict, owner: dict) -> None:
         for k in ("strength", "hardness", "value", "value_from", "value_to"):
             if k in st and (not _num(st[k]) or not 0 <= st[k] <= 1):
                 raise RigError(f"{what}: {k} must be 0 to 1")
+        if "passes" in st and (not _num(st["passes"]) or not 1 <= st["passes"] <= MAX_PASSES):
+            raise RigError(f"{what}: passes must be 1 to {MAX_PASSES}")
     tr = sk.get("transfer")
     if tr is not None:
         if not isinstance(tr, dict) or not isinstance(tr.get("points"), list) or not isinstance(tr.get("weights"), dict):
@@ -350,6 +353,13 @@ def _check_skin(sk, bodies: dict, owner: dict) -> None:
         n = len(tr["points"])
         if n == 0 or any(not isinstance(v, list) or len(v) != n for v in tr["weights"].values()):
             raise RigError("skin transfer: every bone needs one weight per point")
+        for p in tr["points"]:
+            _vec(p, "skin transfer: a point")
+        for b, v in tr["weights"].items():
+            if b not in bones:
+                raise RigError(f"skin transfer: no bone {b!r}")
+            if not all(_num(x) for x in v):
+                raise RigError(f"skin transfer: {b}'s weights must be numbers")
 
 
 def joint(rig: dict, jid: str) -> dict:

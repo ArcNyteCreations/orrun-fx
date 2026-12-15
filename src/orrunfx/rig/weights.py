@@ -70,7 +70,7 @@ def key(rig: dict) -> str:
     bones = S.bones(rig)
     sk = dict(settings(rig))
     sk.pop("deform")
-    return hashlib.sha1(json.dumps([bones, sk], sort_keys=True, default=float).encode()).hexdigest()
+    return hashlib.sha1(json.dumps([list(bones), bones, sk], sort_keys=True, default=float).encode()).hexdigest()
 
 
 def _seg_dist(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -105,6 +105,7 @@ class Weights:
         else:
             _BASES[bk] = _BASES.pop(bk)  # most recent last
             self.__dict__.update(base)
+        self._guess = base["W"]  # the volume guess (and transfer), shared: never written
         self.W = base["W"].copy()
         self.locks = [b for b in st["locks"] if b in self.bones]
         for i, stroke in enumerate(st["strokes"]):
@@ -113,6 +114,7 @@ class Weights:
             except (KeyError, TypeError, ValueError) as e:
                 raise S.RigError(f"weight stroke {i + 1} ({stroke.get('op', '?')}): {e}") from None
         self.W = self._limit(self.W, int(st["limit"]))
+        self.unweighted = int(np.count_nonzero(self.W.sum(1) < 1e-6))  # after the strokes, not the guess's
 
         # -- the grid the posed field reads -------------------------------------------------------------------------
         shape, inside, cid, g = self.shape, self._inside, self._cid, self._g
@@ -128,8 +130,14 @@ class Weights:
         tw = _norm(tw)  # the air's smoothed weights may have spread past four bones
         label = self._part_of[full]
         bi = np.nonzero(np.abs(self._d_soft) < 1.5 * self.h)[0]
-        if len(bi) > 6000:
-            bi = bi[np.linspace(0, len(bi) - 1, 6000).astype(int)]
+        if len(bi) > 6000:  # thinned, but every part keeps its extreme cells (the posed bounds need its tips)
+            keep = [bi[np.linspace(0, len(bi) - 1, 6000).astype(int)]]
+            lab, cen = label[bi], g[bi]
+            for k in np.unique(lab):
+                m = np.nonzero(lab == k)[0]
+                keep.append(bi[m[np.argmin(cen[m], 0)]])
+                keep.append(bi[m[np.argmax(cen[m], 0)]])
+            bi = np.unique(np.concatenate(keep))
         # the bones each part may follow: those weighing any cell of a part it meets (or of a blend it touches)
         pb = np.zeros((len(self.adding), len(self.bones)), bool)
         has = self.W > 0
@@ -333,8 +341,10 @@ class Weights:
         others = sub[:, free]
         s = others.sum(1, keepdims=True)
         empty = s[:, 0] < 1e-12
-        if empty.any():  # nothing left to share it out by: the reachable free bones, closest first
-            guess = self.reach[rows][:, free] * 1.0
+        if empty.any():  # nothing left to share it out by: the volume guess (closest bones first), else reach
+            guess = self._guess[rows][:, free].astype(np.float64)
+            none = guess.sum(1) < 1e-12
+            guess[none] = self.reach[rows][none][:, free]
             others[empty] = guess[empty]
             s = others.sum(1, keepdims=True)
         others = np.divide(others, s, out=np.zeros_like(others), where=s > 1e-12) * room[:, None]
@@ -422,14 +432,16 @@ class Weights:
 
     def _smooth(self, rows: np.ndarray, amount: np.ndarray) -> None:
         """Each cell in ``rows`` moves ``amount`` of the way to its inner neighbours' mean (locked bones stay)."""
-        G = self.graph
-        Gs = (G + G.T).tocsr()
-        Gs.data[:] = 1.0
-        deg = np.asarray(Gs.sum(1)).ravel()
-        mean = Gs @ self.W
-        mean = np.divide(mean, deg[:, None], out=self.W.copy(), where=deg[:, None] > 0)
+        if getattr(self, "_nbr", None) is None:  # the symmetric neighbour graph, once per Weights
+            G = self.graph
+            Gs = (G + G.T).tocsr()
+            Gs.data[:] = 1.0
+            self._nbr = (Gs, np.asarray(Gs.sum(1)).ravel())
+        Gs, deg = self._nbr
+        d = deg[rows][:, None]
+        mean = np.divide(Gs[rows] @ self.W, d, out=self.W[rows].copy(), where=d > 0)  # only the rows it touches
         lk = [self._bone(b) for b in self.locks]
-        new = self.W[rows] + (mean[rows] - self.W[rows]) * np.clip(amount, 0.0, 1.0)[:, None]
+        new = self.W[rows] + (mean - self.W[rows]) * np.clip(amount, 0.0, 1.0)[:, None]
         new[:, lk] = self.W[rows][:, lk]
         new = np.where(self.reach[rows], new, 0.0)
         self.W[rows] = new
@@ -499,12 +511,23 @@ def _base_key(f: FieldModel, rig: dict) -> tuple:
     bones = S.bones(rig)
     st = settings(rig)
     sk = {k: st[k] for k in ("parts", "cells", "transfer")}
-    return (f.key(), hashlib.sha1(json.dumps([bones, sk], sort_keys=True, default=float).encode()).hexdigest())
+    return (f.key(), hashlib.sha1(json.dumps([list(bones), bones, sk], sort_keys=True, default=float).encode()).hexdigest())
+
+
+_WEIGHTS: dict = {}  # (field key, rig key) -> Weights, the few most recent (each paint drag makes a new key)
 
 
 def weights(f: FieldModel, rig: dict) -> Weights:
-    """The rig's weights on rest field ``f``, cached on the field (one per bones-and-skin key)."""
-    return f.cached(("rig_weights", key(rig)), lambda: Weights(f, rig))
+    """The rig's weights on rest field ``f``: a small LRU (the last few strokes, for undo), so painting doesn't grow
+    memory with every drag."""
+    k = (f.key(), key(rig))
+    wt = _WEIGHTS.pop(k, None)
+    if wt is None:
+        wt = Weights(f, rig)
+    _WEIGHTS[k] = wt  # most recent last
+    while len(_WEIGHTS) > 4:
+        _WEIGHTS.pop(next(iter(_WEIGHTS)))
+    return wt
 
 
 # -- drawing the map ------------------------------------------------------------------------------------------------

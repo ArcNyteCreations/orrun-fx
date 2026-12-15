@@ -11,9 +11,9 @@ A ``skin`` recipe node ({child, skin: store id}) evaluates its child at the rest
 Newton steps on the blended map started from every bone that could hold it. The rest field's distance is then
 carried across: exact where the bones move the point rigidly, *approximate* where weights blend (the map
 stretches). ``SkinStore.lip`` bounds how much it can overestimate (the stretch of the inverse map over the surface
-band; the 1 % most squeezed points of a tight crease are left out), and the recipe's ``lipschitz`` reports it, so sphere tracers step safely and readers can flag the
-part as approximate distance. Where two rest points land on the same posed point (a fold inside a tight bend) the
-nearer surface wins, as a union.
+band; the 1 % most squeezed points of a tight crease are left out), and the recipe's ``lipschitz`` reports it,
+so sphere tracers step safely and readers can flag the part as approximate distance. Where two rest points land
+on the same posed point (a fold inside a tight bend) the nearer surface wins, as a union.
 
 Weights live in a ``WeightGrid``: at most ``K`` (bone, weight) pairs per cell of a regular grid over the soft parts'
 rest bounds, sampled trilinearly. Cells outside the volume hold the weights of the nearest inside cell, so the map
@@ -134,8 +134,10 @@ class WeightGrid:
             for dy in (0, 1):
                 for dz in (0, 1):
                     ii = np.minimum(i0 + (dx, dy, dz), hi)
-                    tw = (f[:, 0] if dx else 1 - f[:, 0]) * (f[:, 1] if dy else 1 - f[:, 1]) * (
-                        f[:, 2] if dz else 1 - f[:, 2]
+                    tw = (
+                        (f[:, 0] if dx else 1 - f[:, 0])
+                        * (f[:, 1] if dy else 1 - f[:, 1])
+                        * (f[:, 2] if dz else 1 - f[:, 2])
                     )
                     corners.append((ii, tw))
         if ok_lab is not None:
@@ -194,7 +196,8 @@ def _qmat(q: np.ndarray) -> np.ndarray:
     w, x, y, z = np.moveaxis(q, -1, 0)
     return np.stack([np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
                      np.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
-                     np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1)], -2)  # fmt: skip
+                     np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1)],
+                    -2)  # fmt: skip
 
 
 class SkinStore:
@@ -280,29 +283,7 @@ class SkinStore:
         tol = 0.02 * self.grid.cell if tol is None else float(tol)
         out_i, out_q = [], []
         for s in range(0, len(p), CHUNK):
-            P = p[s : s + CHUNK]
-            # a candidate per bone that could hold the point: its rigid inverse
-            near = self._candidates(P)
-            ii, bb = np.nonzero(near)
-            if len(ii) == 0:
-                continue
-            q = np.einsum("nij,nj->ni", self.Rinv[bb], P[ii] - self.M[bb, :, 3])
-            target = P[ii]
-            res = np.full(len(q), np.inf)
-            live = np.arange(len(q))
-            for _ in range(NEWTON + 1):  # Newton steps on the candidates not there yet
-                A = self.blended(q[live])
-                r = target[live] - (np.einsum("nij,nj->ni", A[:, :, :3], q[live]) + A[:, :, 3])
-                res[live] = np.linalg.norm(r, axis=1)
-                keep = res[live] >= 1e-4 * tol  # Newton is quadratic: a step more is cheap
-                live, A, r = live[keep], A[keep], r[keep]
-                if not len(live) or _ == NEWTON:
-                    break
-                try:
-                    step = np.linalg.solve(A[:, :, :3], r[:, :, None])[:, :, 0]
-                except np.linalg.LinAlgError:
-                    step = r
-                q[live] = q[live] + step
+            ii, q, res = self._newton(p[s : s + CHUNK], tol)
             ok = res < tol
             # the same rest point reached from two bones counts once
             ii, q = ii[ok], q[ok]
@@ -315,6 +296,44 @@ class SkinStore:
         if not out_i:
             return np.zeros(0, np.int64), np.zeros((0, 3))
         return np.concatenate(out_i), np.concatenate(out_q)
+
+    def closest(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """For posed points the inverse can't reach: each one's best rest point and how far its image lands from
+        it (inf where no bone could hold it)."""
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        q_out = np.zeros_like(p)
+        r_out = np.full(len(p), np.inf)
+        ii, q, res = self._newton(p, 0.02 * self.grid.cell)
+        if len(ii):
+            order = np.lexsort((res, ii))
+            first = order[np.r_[True, ii[order][1:] != ii[order][:-1]]]
+            q_out[ii[first]], r_out[ii[first]] = q[first], res[first]
+        return q_out, r_out
+
+    def _newton(self, P: np.ndarray, tol: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Newton from each candidate bone's rigid inverse: (point index, rest point, residual) per candidate."""
+        near = self._candidates(P)  # a candidate per bone that could hold the point
+        ii, bb = np.nonzero(near)
+        if len(ii) == 0:
+            return ii, np.zeros((0, 3)), np.zeros(0)
+        q = np.einsum("nij,nj->ni", self.Rinv[bb], P[ii] - self.M[bb, :, 3])
+        target = P[ii]
+        res = np.full(len(q), np.inf)
+        live = np.arange(len(q))
+        for _ in range(NEWTON + 1):  # Newton steps on the candidates not there yet
+            A = self.blended(q[live])
+            r = target[live] - (np.einsum("nij,nj->ni", A[:, :, :3], q[live]) + A[:, :, 3])
+            res[live] = np.linalg.norm(r, axis=1)
+            keep = res[live] >= 1e-4 * tol  # Newton is quadratic: a step more is cheap
+            live, A, r = live[keep], A[keep], r[keep]
+            if not len(live) or _ == NEWTON:
+                break
+            try:
+                step = np.linalg.solve(A[:, :, :3], r[:, :, None])[:, :, 0]
+            except np.linalg.LinAlgError:
+                step = r
+            q[live] = q[live] + step
+        return ii, q, res
 
     def _candidates(self, P: np.ndarray) -> np.ndarray:
         """(n, bones) which bones could have moved each posed point there: inside that bone's posed reach."""

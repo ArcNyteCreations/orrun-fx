@@ -794,8 +794,11 @@ class RigCommands:
         r, _ = self._rig_nodes(node)
         rig = self._rig(r)
         sk = rig.setdefault("skin", {})
-        sk["transfer"] = {"points": [[float(x) for x in p] for p in points],
-                          "weights": {b: [float(x) for x in v] for b, v in weights.items()}}  # fmt: skip
+        try:
+            sk["transfer"] = {"points": [[float(x) for x in p] for p in points],
+                              "weights": {b: [float(x) for x in v] for b, v in weights.items()}}  # fmt: skip
+        except (TypeError, ValueError):
+            raise _err("transfer points are [x, y, z] lists and weights {bone: [numbers]}") from None
         return self._skin_edit(r, rig, f"transfer weights ({len(points)} points)")
 
     def rig_weight_probe(self, node: str, point: list) -> dict:

@@ -59,7 +59,7 @@ def posed(f: FieldModel, rig: dict, pose: K.Pose, node_id: str, extra: dict | No
         tr["translate"] = [float(v) for v in R_b @ c + t_b - off]
         tr["rotate"] = K.to_euler(R_b @ R)
         nodes[s] = n
-    kids = [f.root]
+    kids = [f"{f.root}~skin" if f"{f.root}~skin" in nodes else f.root]  # a soft root is wrapped too
     for k, n in (extra or {}).items():
         nodes[k] = n
         kids.append(k)
@@ -94,8 +94,9 @@ def _soft(f: FieldModel, rig: dict, pose: K.Pose, nodes: dict) -> list:
     if np.allclose(M, np.eye(3, 4)[None]):
         return []
     wt = W.weights(f, rig)
-    if wt.bones != bones:  # the cache key covers the bones; this is a guard
+    if set(wt.bones) != set(bones):  # the cache key covers the bones; this is a guard
         raise S.RigError("the weights are out of date with the bones")
+    M = M[[bones.index(b) for b in wt.bones]]  # in the weights' bone order
     r = f.recipe()
     mode = W.settings(rig)["deform"]
     held = []

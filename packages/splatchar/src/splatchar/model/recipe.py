@@ -66,8 +66,7 @@ SHAPES = {
 }
 BOOLEANS = {"union", "intersect", "subtract"}
 BLENDS = {"morph"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band",
-             "skin"}
+MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band", "skin"}
 MAX_INSTANCES = 100_000
 MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
 DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
@@ -818,7 +817,8 @@ class Recipe:
 
     def _skin(self, n: dict, child: str, p: np.ndarray, ids: dict[str, int], track: bool):
         """The child at each posed point's rest point (the nearest surface where a fold gives two). Points no
-        bone reaches are outside: the distance to the posed bounds (at least half a weight cell)."""
+        bone reaches are outside: the distance to the posed bounds (at least half a weight cell); inside the
+        bounds, where Newton stalls within half a cell (a tight crease), the child at its best rest point."""
         from . import skin as SK
 
         st = SK.get(n["skin"])
@@ -831,6 +831,12 @@ class Recipe:
             fp = p[far]
             sub = list(self._eval(child, fp, ids, track))
             sub[0] = np.maximum(st.box_distance(fp), 0.5 * st.grid.cell)
+            inb = np.nonzero(sub[0] <= 0.5 * st.grid.cell)[0]  # inside the posed bounds: Newton fell short
+            if len(inb):  # (a tight crease): the best rest point is near, so read the child there
+                qb, rb = st.closest(fp[inb])
+                ok = rb <= 0.5 * st.grid.cell
+                if ok.any():
+                    sub[0][inb[ok]] = self._eval(child, qb[ok], ids, False)[0]
             cur = [np.zeros((N, *a.shape[1:]), a.dtype) for a in sub]
             for a, b in zip(cur, sub, strict=True):
                 a[far] = b
