@@ -88,10 +88,26 @@ DRAW = textwrap.dedent("""
 """)
 
 
+QT_ONLY = textwrap.dedent("""
+    from PySide6.QtGui import QGuiApplication, QOpenGLContext
+    app = QGuiApplication([])
+    from orrunfx.app.gl_viewport import gl_format
+    for fmt in (gl_format(), None):
+        c = QOpenGLContext()
+        if fmt is not None:
+            c.setFormat(fmt)
+        print("qt software:", c.create(), c.format().version(), c.format().profile())
+""")
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="software OpenGL is switched on only on Windows")
 def test_the_brick_viewport_draws_with_software_opengl():
     if soft_gl.qt_software_dll() is None:
         pytest.skip("this Qt has no opengl32sw.dll")
-    env = dict(os.environ, ORRUNFX_GL="software", QT_LOGGING_RULES="qt.qpa.gl=true")
+    env = dict(os.environ, ORRUNFX_GL="software", QT_LOGGING_RULES="qt.qpa.gl=true", QT_FORCE_STDERR_LOGGING="1")
     r = subprocess.run([sys.executable, "-c", DRAW], capture_output=True, text=True, timeout=600, env=env)
-    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-6000:]
+    if not (r.returncode == 0 and "ok" in r.stdout):
+        # for comparison: Qt's own software path (it loads opengl32sw.dll itself; PyOpenGL isn't involved here)
+        qt_env = dict(env, ORRUNFX_GL="hardware", QT_OPENGL="software")
+        q = subprocess.run([sys.executable, "-c", QT_ONLY], capture_output=True, text=True, timeout=120, env=qt_env)
+        pytest.fail(r.stdout[-2000:] + r.stderr[-5000:] + "\n--- Qt software alone ---\n" + q.stdout + q.stderr[-3000:])
