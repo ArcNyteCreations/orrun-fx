@@ -15,6 +15,8 @@ Paths measured per frame (median of ``--frames`` after warm-up):
   warp_graph   the same captured once as a CUDA graph, relaunched  (Warp's best case; GPU from CUDA events)
   slangpy      SlangPy command encoder per frame (bind + dispatch per launch), submit (CPU only)
   replay       simkit.vkreplay: recorded once, resubmitted         (GPU from Vulkan timestamps)
+  variants     barriers "none" (floor, unordered) and "fused" (projection: only the barriers left after phase 5a
+               fuses each colour's passes; results unordered, timing only)
 
 Gate (sims-off-warp VERDICT): replay CPU a few ms/frame (we use <= 5 ms) and replay GPU <= 1.25x warp_graph GPU.
 The report goes to stdout as ``REPORT_JSON {...}``. Warp is optional (no CUDA: Slang-only numbers).
@@ -56,14 +58,16 @@ def run_slang(wl: Workload, sched, frames: int, do_slangpy: bool, device=None, v
     mod = dev.load_module(str(HERE / "shaders" / "vbd_shape.slang"))
     out = {"adapter": dev.info.adapter_name, "launches": len(sched)}
     for i, (barrier, simul) in enumerate(variants):
-        rp = Replay(dev, barrier=barrier, simultaneous=simul)
-        r = _replay(rp, mod, wl, bufs, sched, frames)
+        fused = barrier == "fused"
+        rp = Replay(dev, barrier="compute" if fused else barrier, simultaneous=simul)
+        r = _replay(rp, mod, wl, bufs, sched, frames, fused)
         if i == 0:
             out.update(r)
             out["replay_barrier"] = barrier
         else:
-            out[f"variant_{barrier}{'_simul' if simul else ''}"] = {k: round(v, 3) for k, v in r.items()
-                                                                    if isinstance(v, float)}
+            out[f"variant_{barrier}{'_simul' if simul else ''}"] = {k: round(v, 3) if isinstance(v, float) else v
+                                                                    for k, v in r.items()
+                                                                    if isinstance(v, (float, int))}
         rp.close()
 
     if do_slangpy:  # SlangPy's own encoder per frame, the cost replay removes (CPU only: a stand-in kernel)
@@ -91,14 +95,24 @@ def run_slang(wl: Workload, sched, frames: int, do_slangpy: bool, device=None, v
     return out
 
 
-def _replay(rp, mod, wl, bufs, sched, frames) -> dict:
+def _colour_barriers(sched) -> list[bool]:
+    """PROJECTION ONLY (results are unordered): the barriers left once phase 5a fuses each colour's passes into
+    one dispatch: after every colour solve, and before each colour's first pass (closing the rigid block)."""
+    kinds = [k for k, _, _ in sched]
+    return [k == "solve" or (i + 1 < len(kinds) and kinds[i + 1] == "pass" and k != "pass")
+            for i, k in enumerate(kinds)]
+
+
+def _replay(rp, mod, wl, bufs, sched, frames, fused: bool = False) -> dict:
     ks = {name: rp.kernel(mod, entry) for name, entry in (("solve", "solve"), ("pass", "pass_"), ("tiny", "tiny"))}
     out = {}
     t0 = time.perf_counter()
     rec = rp.record()
-    for kind, n, off in sched:
-        rec.dispatch(ks[kind], n, wl.push(bufs, n, off))
+    bars = _colour_barriers(sched) if fused else [True] * len(sched)
+    for (kind, n, off), bar in zip(sched, bars):
+        rec.dispatch(ks[kind], n, wl.push(bufs, n, off), barrier=bar)
     rec.end()
+    out["barriers"] = sum(bars) if rp.barrier_mode != "none" else 0
     out["replay_record_ms"] = (time.perf_counter() - t0) * 1e3
     cpu, gpu, wall = [], [], []
     wl.reset_slang(bufs)
@@ -185,7 +199,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-warp", action="store_true")
     ap.add_argument("--no-slangpy", action="store_true", help="skip SlangPy's per-frame encoder (slow on lavapipe)")
     ap.add_argument("--json", default="")
-    ap.add_argument("--variants", default="compute,all,none,compute+simul",
+    ap.add_argument("--variants", default="compute,fused,none",
                     help="replay barrier variants measured on the first case (first = the gated one)")
     a = ap.parse_args(argv)
     report = {"cases": []}
@@ -197,9 +211,8 @@ def main(argv=None) -> int:
         for case in a.cases.split(","):
             sched = frame_schedule(wl, case, quick=a.quick)
             row = {"case": case, "scale": scale, "verts": wl.nv, "colours": wl.ncol}
-            first = not report["cases"]
-            vs = [(v.split("+")[0], v.endswith("+simul")) for v in a.variants.split(",")] if first else None
-            row.update(run_slang(wl, sched, a.frames, not a.no_slangpy, dev, vs or [(a.variants.split(",")[0], False)]))
+            vs = [(v.split("+")[0], v.endswith("+simul")) for v in a.variants.split(",")]
+            row.update(run_slang(wl, sched, a.frames, not a.no_slangpy, dev, vs))
             if not a.no_warp:
                 try:
                     row.update(run_warp(wl, sched, a.frames, graph_only=case == "storm"))
