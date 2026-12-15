@@ -21,6 +21,7 @@ def cell(z: dict | None, op: str) -> str:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
     reps = [json.load(open(p)) for p in sys.argv[1:]]
     out = []
     for r in reps:
