@@ -157,9 +157,10 @@ def test_a_test_that_passes_on_its_rerun_is_reported_and_a_quarantined_one_skipp
         def test_quarantined():
             assert False
     """))
-    env = {**os.environ, "GITHUB_ACTIONS": "true", "PYTHONPATH": os.pathsep.join([str(ROOT / "tests"), str(ROOT / "src")]),
+    # The CI job's own tier and shard settings (ORRUNFX_SHARD etc.) must not reach the sub-pytest (#399, as in test_pr_tier).
+    job_free = {k: v for k, v in os.environ.items() if not k.startswith("ORRUNFX_") and k != "PYTEST_ADDOPTS"}
+    env = {**job_free, "GITHUB_ACTIONS": "true", "PYTHONPATH": os.pathsep.join([str(ROOT / "tests"), str(ROOT / "src")]),
            "ORRUNFX_QUARANTINE": "test_x.py::test_quarantined\n"}
-    env.pop("ORRUNFX_NIGHTLY", None)
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "conftest", "-p", "no:randomly", "--reruns", "1",
                           "-p", "no:cacheprovider", "--rootdir", str(tmp_path), str(tmp_path)],
                          capture_output=True, text=True, env=env, cwd=tmp_path, timeout=300)
