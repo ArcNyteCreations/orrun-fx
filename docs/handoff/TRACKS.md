@@ -82,7 +82,7 @@ branch with a track's title before starting the same work (one writer per area).
 - Local GL tests: see SETUP.md. Run each MainWindow test id in its own process in the container.
 
 ### Field modelling - `docs/FIELD_MODELING.md`
-- F1-F4b and FS1-FS6 done. **F6** clean quads can start on U2's quads and edge planes. F7 held; F5 dropped; F8
+- F1-F4b and FS1-FS6 done. **F6** clean quads built (Field Quad Remesh); **F6b** regular quads next. F7 held; F5 dropped; F8
   replaced by M3; field-to-solver bridges wait for U3. Field tools show as a shelf "Fields" tab in Model.
 
 ### Anatomical rig and animation - `docs/characters/anatomical-rig.md`, `docs/ANIMATION.md`, notes `notes/rig-*.md`

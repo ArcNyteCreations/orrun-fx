@@ -152,7 +152,8 @@ changes the UI.
 | **F3 Real materials on every part** | Any part of a model, a field node or a group of mesh faces, gets a real-world material from the Orrun FX library (steel, aluminium, oak, pine, glass, concrete, leather, ...), its form (solid or shell), thickness, **grain direction** (wood, and bedding for stone; set in the part's own frame so it turns with the part, defaulting to the part's long axis), and joints to its neighbours, as in [SIM_READY_MODELING.md](SIM_READY_MODELING.md) (approved, until now only a guide). Field Material node and a Material panel in the app (pick a part in the viewport or the Shapes list, choose a material, set thickness; the AI can suggest but the panel stands alone); tags ride on `shape` through every boolean, cut faces tagged as interiors; a wall-thickness measure from the field flags thin parts as shells. A new Physical Part node turns a tagged model into simulation objects, each material choosing its solver: brittle and splintering parts become breakables (destruction fracture and glue); wood breaks like wood: pieces are cut from the part's own field by **crack fields** (fibrous surfaces stretched along the grain, booleaned with the part and meshed by the narrow-band mesher), so splinters are long, curved and concave in the simulation itself, not flat Voronoi cuts with render-only roughness as today; the cut faces inherit the part's material and grain through `shape`; and new anisotropic glue makes bonds across the grain far weaker than along it (oak: about 10 times in tension), so cracks run and peel along the fibres instead of snapping across them, thin metal becomes a metal shell built from the part's own mid-surface (today's metal sheets are flat plates only), flammable parts become burning solids that feed fuel and heat into the smoke and fire solver from their surface and char as they burn (new: the gas solver has no burning solids yet), and joints (weld, bolt, pinned tang) become destruction joints between parts of different solvers. USD export and import carry the same tags. | **Sword gate:** a sword modeled with fields (steel blade and tang, oak handle and guard pinned to the tang) is struck against a post and then set alight: the blade bends and springs back (or keeps a set past yield) without breaking, the handle splinters under the blow into long fibres that follow the grain (pieces weighted by mass: median length at least 4 times their width, and at least 80% with their long axis within 15° of the grain; the cracks open along the grain before any break across it), the splinters and handle burn with flame and smoke for at least 3 s while the steel does not, and the tang stays joined to the guard throughout. Checked by numbers (blade tip deflection and residual bend, splinter shape and alignment, fuel burned per material, joint intact) and by a rendered contact sheet. |
 | **F4 Live GPU view and direct editing** | Field nodes drawn in the viewport by sphere tracing the exact tree on the GPU, depth-composited with meshes and lit like Lit mode, at full frame rate; slider drags update the GPU program's numbers only; viewport handles for sizes, rotation and seam radius (drag the fillet itself); click the surface to select the node that made it (owner tracking); the gestures (pull, bevel, cut, loop cut) as viewport tools; a Shapes list (solo, hide, reorder). UI monkey test covers the new tools. | Editing a 50-shape part stays at 60 fps on the 4090 and 30 fps on a laptop GPU. |
 | **F5 Splat output** | Field to Splats node on top of the crease-aware surfel export (`model_to_splats`): colour and roughness per `shape`, splats written for the splat pipeline and the renderer. | A filleted part renders as splats with edges as sharp as the mesh at the same pixel size. |
-| **F6 Clean topology** | Well-made quad meshes from a field, for animation, UVs and hand editing, not a dense triangle soup. A cross field (the directions quads should follow) comes from the field itself: exact principal curvature directions from its second derivatives, snapped to sharp edges and to the boundaries between `shape` regions, which the field knows exactly. Quads are then laid out along that cross field (field-aligned parametrisation, after Instant Meshes, BSD-3, and QuadriFlow, MIT; our own code, checked against theirs as a baseline), vertices are projected back onto the exact surface, and sharp edges and seams become edge loops. Controls: target face count or edge length, density by curvature, loops kept around chosen shapes (holes, bolts). UV seams placed on sharp edges and shape boundaries, then unwrapped. | On the gate set (filleted hull with bores, L bracket with chamfers, pod hatch with panel lines, a revolved knob): at least 95% quads and 90% of vertices with four edges; at least 98% of every sharp edge's length lies on mesh edges; distance to the true surface under 0.2% of the part's size (95th percentile); 95% of quad corners between 60° and 120°; no flipped or degenerate faces; UV stretch within 10% for 95% of the area; and a 5,000-quad result from a 400-cell field in under 30 s using under 2 GB. Blender's QuadriFlow remesher and Instant Meshes run on the same set as references. |
+| **F6 Clean topology** (built, see "F6" below) | Well-made quad meshes from a field, for animation, UVs and hand editing, not a dense triangle soup. A cross field (the directions quads should follow) comes from the field itself: exact principal curvature directions from its second derivatives, snapped to sharp edges and to the boundaries between `shape` regions, which the field knows exactly. Quads are then laid out along that cross field (field-aligned parametrisation, after Instant Meshes, BSD-3, and QuadriFlow, MIT; our own code, checked against theirs as a baseline), vertices are projected back onto the exact surface, and sharp edges and seams become edge loops. Controls: target face count or edge length, density by curvature, loops kept around chosen shapes (holes, bolts). UV seams placed on sharp edges and shape boundaries, then unwrapped. | On the gate set (filleted hull with bores, L bracket with chamfers, pod hatch with panel lines, a revolved knob): at least 95% quads and 90% of vertices with four edges; at least 98% of every sharp edge's length lies on mesh edges; distance to the true surface under 0.2% of the part's size (95th percentile); 95% of quad corners between 60° and 120°; no flipped or degenerate faces; UV stretch within 10% for 95% of the area; and a 5,000-quad result from a 400-cell field in under 30 s using under 2 GB. Blender's QuadriFlow remesher and Instant Meshes run on the same set as references. |
+| **F6b Regular quads** | F6 kept, made as regular as QuadriFlow on smooth and flat areas: singularities placed on caps and round bores, whole-number edge counts between parallel creases, 3/5 pairs cancelled off creases (see "F6" below). | Valence 4 at least 97% on all four gate parts (knob 96%); no 3/5 pair on a flat face; a full loop round every bore; one singular point at most at a cap centre; corners 60-120 at 98%; no triangles; F6's sharp, distance, flip, closedness and time lines kept. |
 | **F7 Scale and quality** | Narrow-band meshing on the GPU (Warp, reusing `model/gpu.py`); adaptive cells (fewer faces on flat areas); split vertices in cells crossed twice (thin walls); mesh to field (import a model and keep editing it with fields); crack fields for glass (curved conchoidal shards), concrete and stone, and shards colliding by their own fields instead of convex hulls. | Hero mesh at 1024 effective cells under 5 s on the 4090 in under 4 GB of GPU memory; cloth drapes over a field with no mesh in between. |
 
 ### Fields and the brick store (unified field U1)
@@ -166,7 +167,7 @@ model reads it as one. The hard-surface edges and corners a field model makes st
 an edge passes through keep 2 or 3 planes (found from the model's gradient, about 10 bytes a cell), where plain
 8-bit corners would round them off within a cell. The Field Views node makes one from any field and hands on a
 view of it (U2, `unified.views`: the dual contouring mesh with those edges kept sharp, splats, particles or
-strands). Because U1 is the direction, F5 (splat output), F7 (scale and quality: mesh to field, adaptive
+strands); the Field Quad Remesh node turns it into clean quads (F6, below). Because U1 is the direction, F5 (splat output), F7 (scale and quality: mesh to field, adaptive
 cells) and F8 (sculpting) are on hold until they can build on the brick store instead of beside it: F8's sculpt
 layers are the store's `offset` layers (a signed displacement in the object's bricks, with opacity, tags and an
 optional bone frame), its "finer bricks only where detail was brushed" is the store's levels, and F7's "mesh to
@@ -379,6 +380,75 @@ tests/destruction/test_rebar_hang.py).
 - Not yet: growth that reads the scene (ice from the fluid solver's spray, frost from a gas temperature field,
   shade from the lights), icicles (gravity-fed drips), salt crust from drying brine, live GPU view of more than
   one band (a grown part shows its mesh).
+
+**F6 (built): clean quads from the brick store** (`unified/quadmesh.py`, node **Field Quad Remesh**,
+tests/unified/test_quadmesh.py, `python -m orrunfx.unified.quadmesh` writes docs/unified/f6/gate.json).
+- Input: a U1 brick store (and the exact field when there is one). Level-0 dual contouring gives the dense
+  surface; creases come from the store's sharp-edge planes (two planes more than 35 degrees apart; a corner needs
+  three independent ones), with a dihedral fallback where a cell has no planes.
+- Cross field: one global smoothest 4-direction field (a sparse complex solve, creases as fixed directions,
+  pulled towards principal curvature where it is strong), polished by a few Instant-Meshes-style sweeps. Quad
+  size: a conformal scale field (the harmonic partner of the cross field's angle), so rings of quads round a
+  revolve keep their count instead of growing a seam of 3/5 vertices; `conformal` 0 turns it off.
+- Positions: 4-PoSy lattice on a cluster hierarchy, coarse to fine, crease vertices held on lattice lines through
+  the crease; the sweep runs as a Warp kernel (CPU here, same float64 order as the numpy reference, tested equal).
+- Extraction and cleanup: lattice graph, faces by angular walk, doublets and odd faces merged, leftover triangles
+  paired by walking quad strips to each other, flipped and needle faces collapsed, then tangential relaxation with
+  Newton projection onto the exact surface and crease snapping. Layout `auto` uses half the vertices and one
+  subdivision step (all quads, valence 96-97%) unless two creases run closer than two edges (panel lines,
+  chamfers), where subdivision would cut across them; `regular` and `fine` force either.
+- UVs: seams on sharp edges and shape boundaries, LSCM then ARAP per chart, charts split when stretch is over 10%,
+  shelf packing that turns charts but never mirrors them.
+- Output geometry: quads (a triangle where one is left), point `N`, point group `crease`, prim `shape`, vertex
+  `uv`, prim `chart`.
+
+Gate (4-CPU cloud box, no GPU, 400 cells, about 5,000 faces; all pass):
+
+| Part | Quads | Valence 4 | Sharp length on edges | Distance p95 | Corners 60-120 | Flipped / degenerate / open edges | UV stretch ok | Store + remesh | Peak |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Hull with bores | 100.0% | 96.0% | 100.0% | 0.11% | 96.4% | 0 / 0 / 0 | 100.0% | 8.5 + 4.3 s | 841 MB |
+| L bracket, chamfers | 99.7% | 95.4% | 99.9% | 0.05% | 97.4% | 0 / 0 / 0 | 99.9% | 12.4 + 7.6 s | 893 MB |
+| Pod hatch, panel lines | 99.2% | 96.2% | 98.7% | 0.14% | 98.5% | 0 / 0 / 0 | 100.0% | 14.3 + 8.7 s | 944 MB |
+| Revolved knob | 100.0% | 97.6% | 99.6% | 0.02% | 96.9% | 0 / 0 / 0 | 100.0% | 17.0 + 5.6 s | 891 MB |
+
+Measured after U2 merged with U1's fixed sharp-edge planes: the knob no longer shows false thin features, so it
+takes the subdivided layout too (valence 4 93.6% -> 97.6%). Corner cells next to a corner can carry three planes,
+so each cluster of corner vertices keeps one (the tip). The subdivided layout is used only when its coarse layout
+has about 1,000 faces or more (coarser, it missed a box corner). Faces that fold back on themselves are dropped,
+strip pairing never doubles an edge, and UV seams also run where faces fold more than the crease angle (a coarse
+mesh can cut across a crease instead of following it).
+
+Seconds vary by about 20% between runs on this shared box. The 30 s line is for the remesh from a 400-cell
+field (4-9 s); building the U1 store from the exact field first takes another 8-17 s (13-23 s together), which is U1's to speed up. The slow test checks the remesh with `assert_fast` (strict on nightly runs).
+A closed surface (no open or doubled edges) is now part of the gate: the first judge sheets showed a small hole on
+the hull, from face walks that cross themselves at a lattice twist; cleanup now cuts those into simple loops.
+
+References on the same dense surface at 5,000 faces (`docs/unified/f6/references.py`, references.json; dev only,
+needs `pynanoinstantmeshes` and `bpy`, not shipped):
+- Instant Meshes (pure quad mode): more regular (valence 4 at 97-99%, corners 98-99.5%) in about 3 s, but it
+  loses sharp edges (bracket 82%, hatch 39%, knob 82% of their length on edges), misses the distance line on
+  three parts (0.26-0.65%) and flips 26 faces on the hatch.
+- Blender QuadriFlow (sharp edges marked at 35 degrees, vertices closer than 1e-4 merged first, which Blender
+  requires): hull 99.3% valence 4, 0.09% distance, 21 s; hatch 99.2% valence but 89% sharp and 3 flipped;
+  it refuses the bracket (not manifold after the merge) and fails on the knob.
+- So F6 is the only one that passes the gate on all four; the references are more regular on valence. Gaps: the
+  lattice size is not snapped to the spans between creases (QuadriFlow's integer step), so a flat face whose
+  length is not a whole number of edges gets a 3/5 pair; and a coarse field (under about 6 cells an edge) loosens
+  every line (tests at 200 cells hold looser guards). The knob is at 26 s of the 30 s budget here; GPU sweeps are
+  the next speed step.
+
+Judge round on the comparison sheets (2026-12-14, owner asleep, three judges: artist, geometry researcher,
+pipeline lead; sheets and numbers in project files orrun-fx/judges/2026-12-14/f6-quads/): two of three said ship
+F6 as it is, with regularity as the next phase; the artist would hold it for a short regularity pass. Taken: ship,
+then **F6b Regular quads** with this gate on the same four parts at 400 cells: valence 4 at least 97% (knob 96%);
+no 3/5 pair on a flat face and at most 2 irregular vertices in any disc of 4 edges on flat faces and caps; a full
+concentric loop round every bore with no valence 6+ within 2 rings; at most one singular point at a circular
+cap's centre (four at most per cap); corners 60-120 at 98%; no leftover triangles; sharp length, distance,
+flips and closedness no worse than F6; no part over 1.15 times its F6 time. Their ranked methods: singularity
+placement on caps and bores (merge close same-sign singularities), integer spans between parallel creases (round
+the edge count between creases by adjusting the size field), then pair cancellation of 3/5 pairs off creases; a
+full QuadriFlow-style min-cost flow only if those stall. Hot spots: knob cap centre, bracket hole ring and joint,
+hull bores and flat sides, hatch panel-line crossing.
 
 **F4 (built so far, in Solid shading):**
 - **Field view** (`app/gl_field.py`; was the live recipe trace, replaced Dec 14 so no field is ever meshed for
