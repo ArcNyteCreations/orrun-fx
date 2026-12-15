@@ -5,11 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "orrunrender"
 version = "0.1.0"
-description = "Orrun Render (experimental): a GPU path tracer for Gaussian splats and polygon meshes, built on NVIDIA Warp"
+description = "Orrun Render (experimental): a GPU path tracer for the unified brick field, on Slang (Vulkan) and NVIDIA Warp"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
-dependencies = ["warp-lang>=1.20", "numpy"]
+dependencies = ["warp-lang>=1.20", "numpy", "slangpy==0.43.1"]  # slangpy: the Slang renderer (orrunrender.slang)
 
 [project.optional-dependencies]
 # Cycles benchmark: Blender's Python module (its wheels need the matching Python, e.g. bpy 5.3 = Python 3.13)

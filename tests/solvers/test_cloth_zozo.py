@@ -73,6 +73,17 @@ def test_auto_backend_keeps_vbd_for_two_way_cloth_and_rigid(monkeypatch):
     assert resolve_cloth_backend(s) == "vbd"
 
 
+def test_auto_backend_keeps_vbd_when_hair_pushes_back_on_the_cloth(monkeypatch):
+    """ZOZO takes no forces mid-frame, so a hood resting on hair (cloth <-> hair lagged) would silently stay one
+    way there and never meet the hair's volume (#365: the 4090 ran the two-way hood gates on ZOZO)."""
+    monkeypatch.setattr(Z, "available", lambda: (True, "pretend"))
+    s = cloth_gate()
+    s.coupling.append({"source": "cloth", "target": "hair", "mode": "one_way"})
+    assert resolve_cloth_backend(s) == "zozo"
+    s.coupling[-1]["mode"] = "lagged"
+    assert resolve_cloth_backend(s) == "vbd"
+
+
 def test_cloth_backend_setting_is_checked():
     e = Engine()
     e.new_scene(preset="cloth_gate")

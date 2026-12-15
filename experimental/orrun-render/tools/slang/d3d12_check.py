@@ -5,19 +5,16 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import traceback
-from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def main() -> None:
     from orrunrender.bench.field import scene_for, u0_bricks
 
-    from slang_render import SlangRenderer
+    from orrunrender.slang import SlangRenderer
 
     sc = scene_for("hard", 64, "diffuse", bricks=u0_bricks("hard"))
     out = {"shader_model": os.environ.get("ORRUN_SHADER_MODEL", "default")}
