@@ -226,10 +226,13 @@ def live_field(node: str, field, fine: bool = True) -> LiveField | None:
         return live
 
 
-def shown_live(field) -> LiveField | None:
-    """The full bake of ``field`` if one was made already (a refresh keeps it instead of the quick one)."""
-    cache = getattr(field, "_cache", {})
-    return cache.get(("live_fine",))
+def shown_live(field, node: str) -> LiveField | None:
+    """The full bake of ``field`` if one was made already (a refresh keeps it instead of the quick one), for
+    ``node``: two nodes can yield the same field object, and the bake names the node a modeling drag edits."""
+    live = getattr(field, "_cache", {}).get(("live_fine",))
+    if live is None or live.node == node:
+        return live
+    return LiveField(node, live.field, live.store, live.packed, live.fine)
 
 
 def ray_hit(live: LiveField, o, d) -> float | None:
