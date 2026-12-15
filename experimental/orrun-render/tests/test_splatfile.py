@@ -33,10 +33,9 @@ def test_load_splats_gives_gaussians():
     g = load_splats(DATA / "splats_v1.npz", "hero")
     exp = np.load(DATA / "splats_v1_expected.npz")
     n_hair = len(exp["hair.kind"])
-    assert len(g) == len(exp["surface.kind"]) + n_hair and g.object_names == ["hero"]
-    assert g.is_hair.sum() == n_hair and g.is_surfel.sum() == len(g) - n_hair
+    assert n_hair > 0 and len(g) == len(exp["surface.kind"]) and g.object_names == ["hero"]  # hair is strands now
     assert (g.material == -1).all()
-    assert np.array_equal(g.shell, np.concatenate([exp["surface.shell"], exp["hair.shell"]]))
+    assert np.array_equal(g.shell, exp["surface.shell"])
     lo, hi = g.bounds()
     assert np.isfinite(lo).all() and (hi > lo).all()
 

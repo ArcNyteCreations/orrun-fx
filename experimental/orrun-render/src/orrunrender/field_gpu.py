@@ -57,6 +57,12 @@ RIDGE_MM = 0.45  # nominal friction-ridge period, for the footprint fade
 FILTERS = {name: k for k, name in enumerate(FT.FILTERS)}  # FieldTree.filt
 FILTER = FT.FILTER
 
+# FR8: new rays leave a field surface this many level-0 cells along its normal (the plan's 0.05 cell), never more than
+# the renderer's RAY_EPS (0.1 mm). At the finger macro bar a hero store's cell is 0.25 mm, so rays leave 12.5 microns
+# up: under a vellus hair lying on the skin, not over it.
+EPS_CELLS = 0.05
+EPS_MAX = 1.0e-4
+
 
 @wp.struct
 class FieldTree:
@@ -67,6 +73,7 @@ class FieldTree:
     inst_inv: wp.array(dtype=wp.mat44)  # per instance: world -> local
     inst_mat: wp.array(dtype=int)  # per instance: scene material
     inst_cell: wp.array(dtype=float)  # per instance: its store's level-0 cell (local units)
+    inst_eps: wp.array(dtype=float)  # FR8: per instance, how far new rays leave its surface (world units, see EPS_CELLS)
     b_lo: wp.array(dtype=wp.vec3)  # per brick: local lower corner
     apron: wp.array(dtype=wp.float16)  # per brick: 729 corner distances in cells, x fastest
     b_nb: wp.array(dtype=int)  # per brick: its 6 face neighbours' rows (+x, -x, +y, -y, +z, -z), -1 = absent
@@ -1171,14 +1178,18 @@ def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float
         cb = boxes_after(fld.tlas, o, d, fh.t * TIE_SLACK, done)
         for k in range(cb.n):  # dynamic loop, as in trace
             if k < 8:
+                # FR8: within half its offset of the origin, a fine store's own surface is the one the ray left
+                ti = tmin
+                if fld.inst_eps[cb.c[k]] < EPS_MAX:
+                    ti = wp.min(tmin, 0.5 * fld.inst_eps[cb.c[k]])
                 i = cb.c[k]
                 if fld.inst_shell[i] < 0:  # FR9: shell-carried instances are walked through their shells below
                     if fld.n_hero == 0:
-                        fh = _instance(fh, fld, i, o, d, tmin)
+                        fh = _instance(fh, fld, i, o, d, ti)
                     elif fld.inst_hero[i] > 0:
-                        fh = _hero(fh, fld, i, o, d, tmin)
+                        fh = _hero(fh, fld, i, o, d, ti)
                     else:
-                        fh = _plain_cut(fh, fld, i, o, d, tmin)
+                        fh = _plain_cut(fh, fld, i, o, d, ti)
         more = 0
         if cb.n == 8:
             more = 1
@@ -2399,6 +2410,7 @@ class FieldUpload:
             t.inst_inv = wp.array(np.eye(4, dtype=np.float32)[None], dtype=wp.mat44, device=dev)
             t.inst_mat = wp.zeros(1, dtype=int, device=dev)
             t.inst_cell = wp.ones(1, dtype=float, device=dev)
+            t.inst_eps = wp.full(1, EPS_MAX, dtype=float, device=dev)
             t.b_lo = wp.zeros(1, dtype=wp.vec3, device=dev)
             t.apron = wp.zeros(APRON3, dtype=wp.float16, device=dev)
             t.b_nb = wp.full(6, -1, dtype=int, device=dev)
@@ -2455,6 +2467,11 @@ class FieldUpload:
         t.inst_inv = wp.array(np.array(inv, np.float32), dtype=wp.mat44, device=dev)
         t.inst_mat = wp.array(np.array(mat, np.int32), dtype=int, device=dev)
         t.inst_cell = wp.array(np.array(cell, np.float32), dtype=float, device=dev)
+        # FR8: the smallest world size of a cell (its shortest stretched axis), so fine hero stores get fine offsets
+        wcell = [c * float(np.linalg.svd(np.asarray(inst.matrix)[:3, :3], compute_uv=False).min())
+                 for c, inst in zip(cell, instances, strict=True)]
+        self.eps = np.minimum(EPS_MAX, EPS_CELLS * np.array(wcell))
+        t.inst_eps = wp.array(self.eps.astype(np.float32), dtype=float, device=dev)
         self._heroes(dev, hp, hlo, hhi, hband, hsmin, horg, inv)
         self._coarse(dev, instances if t.n_hero else [])
         self._shells(dev, instances)
