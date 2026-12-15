@@ -72,6 +72,16 @@ jobs:
         timeout-minutes: 190
         working-directory: experimental/slang-render
         run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "${{ inputs.only || ''flip,speed,compile,qt,host,app'' }}"'
+      - name: D3D12 portability compile-check (diagnostics, not a gate)
+        if: always()
+        timeout-minutes: 10
+        working-directory: experimental/slang-render
+        run: |
+          mkdir -p "$RUNNER_TEMP/dump"
+          ORRUN_GPU_DEBUG=1 ORRUN_GPU_DUMP="$RUNNER_TEMP/dump/pt" "$VPY" d3d12_check.py 2>&1 | tail -60 || true
+          ORRUN_SHADER_MODEL=sm_6_6 "$VPY" d3d12_check.py 2>&1 | grep D3D12_CHECK || true
+          ls "$RUNNER_TEMP/dump" | head -20 || true
+          for f in "$RUNNER_TEMP"/dump/*.hlsl; do [ -f "$f" ] && { echo "== $f"; grep -n -E "register\(|cbuffer|ConstantBuffer" "$f" | head -40; }; done || true
       - name: Frozen app renders headless (PyInstaller one-folder build)
         if: always()
         timeout-minutes: 25

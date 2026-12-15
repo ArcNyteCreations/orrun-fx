@@ -7,6 +7,7 @@
 // Not ported (not in an FR1 scene): meshes and emissive triangles, point/spot/area lamps, splats, hair,
 // subsurface, render passes, the FR4 light cache, spectral mode. The Python side refuses scenes that use them.
 
+import res;
 import field;
 import principled;
 
@@ -33,15 +34,6 @@ struct Frame
 };
 
 uniform ConstantBuffer<Frame> g_frame;
-uniform StructuredBuffer<uint> g_sobol;       // 4 x 32 direction numbers
-uniform StructuredBuffer<float4> g_mat_albedo; // per scene material
-uniform StructuredBuffer<int> g_mat_pidx;     // per scene material: Principled row or -1 (Lambert)
-uniform StructuredBuffer<PMat> g_pmats;
-uniform StructuredBuffer<float4> g_p_spec;
-uniform StructuredBuffer<float4> g_p_coat;
-uniform StructuredBuffer<float4> g_p_sheen;
-uniform RWStructuredBuffer<float4> g_accum;
-uniform uint g_dispatch_w;
 
 // --- Warp's PCG random numbers (warp/native/rand.h) -----------------------------------------------------------
 uint rand_pcg(uint state)
@@ -91,7 +83,7 @@ uint sobol_u32(uint index, int dim)
     int b = 0;
     while (i != 0u)
     {
-        if ((i & 1u) != 0u) r = r ^ g_sobol[dim * 32 + b];
+        if ((i & 1u) != 0u) r = r ^ R.g_sobol[dim * 32 + b];
         i = i >> 1u;
         b += 1;
     }
@@ -213,7 +205,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
     Frame fr = g_frame;
     int width = fr.width;
     int height = fr.height;
-    int pix = int(tid.y * g_dispatch_w + tid.x);
+    int pix = int(tid.y * R.g_dispatch_w + tid.x);
     if (pix >= width * height) return;
     int px = pix % width;
     int py = pix / width;
@@ -248,9 +240,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 break;
             }
             float3 x = o + h.t * d;
-            int m = g_inst[h.inst].mat;
+            int m = R.g_inst[h.inst].mat;
             FieldShade fs = field_shade(h.inst, h.b, h.p, h.nl, h.normal);
-            float3 albedo = shade_colour(fs, g_mat_albedo[m].xyz);
+            float3 albedo = shade_colour(fs, R.g_mat_albedo[m].xyz);
             if (bounce == fr.max_bounces + 1) break;
             // FR3: leave on the side of the surface hit; shade with the smooth or tile normal
             bool flip = dot(h.ng, d) > 0.0;
@@ -259,10 +251,10 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             if (flip) ns = -ns;
             float3 n = valid_shading_normal(ng, -d, ns);
             float3 origin = x + ng * RAY_EPS;
-            int pid = g_mat_pidx[m];
+            int pid = R.g_mat_pidx[m];
             if (pid >= 0)
             {
-                PMat pm = g_pmats[pid];
+                PMat pm = R.g_pmats[pid];
                 if (fs.ok == 1)
                 {
                     float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
@@ -270,7 +262,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     pm.metallic = rmv.y;
                 }
                 int back = dot(h.normal, d) > 0.0 ? 1 : 0;
-                Closures cl = closures_setup(pm, c4(albedo), g_p_spec[pid], g_p_coat[pid], g_p_sheen[pid], 0.0, n, -d, back);
+                Closures cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], 0.0, n, -d, back);
                 float3 n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
                 LampSample ls = sample_sun(ul, origin, x - ng * RAY_EPS, ng);
                 if (ls.pdf > 0.0)
@@ -291,7 +283,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (fs.ok == 1)
                 {
                     if (bs.refract == 0 && bs.sss == 0 && dot(bs.wo, ng) <= 0.0) break;
-                    if (g_ao == 1) beta = beta * shade_occlusion(fs);
+                    if (R.g_ao == 1) beta = beta * shade_occlusion(fs);
                 }
                 beta = beta * bs.w.xyz;
                 if (bs.sss == 1) break;  // no subsurface on fields here (FR6)
@@ -323,7 +315,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             if (dot(nd, ng) <= 0.0) break;
             pdf_bsdf = max(dot(n, nd), 1.0e-8) / PI;
             beta = beta * albedo;
-            if (fs.ok == 1 && g_ao == 1) beta = beta * shade_occlusion(fs);
+            if (fs.ok == 1 && R.g_ao == 1) beta = beta * shade_occlusion(fs);
             if (bounce >= 3)
             {
                 float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
@@ -337,19 +329,28 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
     }
 #ifdef COLD_SALT
     // cold-compile runs: a constant only this build has, so no Slang or driver cache can serve the program
-    g_accum[pix] = g_accum[pix] + float4(total, float(COLD_SALT) * 1.0e-30);
+    R.g_accum[pix] = R.g_accum[pix] + float4(total, float(COLD_SALT) * 1.0e-30);
 #else
-    g_accum[pix] = g_accum[pix] + float4(total, 0.0);
+    R.g_accum[pix] = R.g_accum[pix] + float4(total, 0.0);
 #endif
 }
 
-// Accumulated mean to a display texture (linear, for the Qt surface test): accum / samples.
+// Accumulated mean to a display texture (gamma 2.2, for the Qt surface test): accum / samples.
+struct PresentArgs
+{
+    RWTexture2D<float4> img;
+    uint w;
+    uint h;
+    float inv_spp;
+};
+ParameterBlock<PresentArgs> g_present;
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void present(uint3 tid: SV_DispatchThreadID, RWTexture2D<float4> img, uniform uint w, uniform uint h, uniform float inv_spp)
+void present(uint3 tid: SV_DispatchThreadID)
 {
-    if (tid.x >= w || tid.y >= h) return;
-    float3 c = g_accum[tid.y * w + tid.x].xyz * inv_spp;
+    if (tid.x >= g_present.w || tid.y >= g_present.h) return;
+    float3 c = R.g_accum[tid.y * g_present.w + tid.x].xyz * g_present.inv_spp;
     c = pow(clamp(c, 0.0, 1.0), 1.0 / 2.2);
-    img[tid.xy] = float4(c, 1.0);
+    g_present.img[tid.xy] = float4(c, 1.0);
 }

@@ -8,6 +8,7 @@
 // sharp-edge slots) instead of Warp's binary search over Morton keys: ix_find and ix_edge_record below are the
 // GLSL reference of that page, in Slang. Every store's arrays sit in shared buffers with per-store bases.
 
+import res;
 static const int APRON = 9;
 static const int APRON3 = 729;
 static const int ROOT_STEPS = 22;
@@ -18,77 +19,32 @@ static const float EDGE_COS_LO = 0.9945;
 static const float EDGE_COS_HI = 0.9781;
 static const uint NONE = 0xFFFFFFFFu;
 
-struct StoreInfo
-{
-    float cell;       // level-0 cell (local units)
-    int base;         // first level-0 row in the shared brick arrays
-    int levels;       // page table: L
-    int top_base;     // first entry of its top grid in g_ix_top
-    int4 top0;        // xyz: top grid's first brick
-    int4 dims;        // xyz: top grid size
-    int4 pad;
-};
 
-struct InstInfo
-{
-    int store;
-    int mat;
-    int nax;          // 1 = normal tiles in the facing's axes ("normal-axis")
-    int pad;
-    int4 r;           // tile r of colour, roughmetal, occlusion, normal (0 = none)
-    int4 t0;          // first texel of its store in each channel's atlas
-    float4 w2o0;      // world -> local, rows
-    float4 w2o1;
-    float4 w2o2;
-};
 
-uniform RaytracingAccelerationStructure g_tlas;
-uniform StructuredBuffer<StoreInfo> g_store;
-uniform StructuredBuffer<InstInfo> g_inst;
-uniform StructuredBuffer<half> g_apron;     // per brick 729 corner distances in cells, x fastest
-uniform StructuredBuffer<float4> g_blo;     // per brick local lower corner
-uniform StructuredBuffer<int> g_nb;         // per brick 6 face neighbours (+x,-x,+y,-y,+z,-z), -1 absent
-uniform StructuredBuffer<int4> g_bcoord;    // per brick: level-0 brick coords, w = store
+
+
 // page table (docs/BRICK_LAYOUT.md); edge slots and records are global (store bases added)
-uniform StructuredBuffer<uint> g_ix_top;
-uniform StructuredBuffer<uint> g_ix_child;
-uniform StructuredBuffer<int> g_store_child; // per store 8: child row base of levels 1..8 (-1 = none)
-uniform StructuredBuffer<uint> g_ix_slot;   // per level-0 brick (global row): slot or NONE
-uniform StructuredBuffer<uint> g_ix_bits;   // 16 words a slot
-uniform StructuredBuffer<uint> g_ix_first;  // per slot: its first record (global)
 // sharp-edge records (FR3): header (count | concave << 2), 3 planes (unit normal, offset in cells)
-uniform StructuredBuffer<int> g_e_head;
-uniform StructuredBuffer<float4> g_e_pl;
 // FR2 tiles
-uniform StructuredBuffer<int> g_b_mask;
-uniform StructuredBuffer<int> g_b_tfirst;
-uniform StructuredBuffer<uint> g_tex_col;   // RGBA8 (sRGB-encoded)
-uniform StructuredBuffer<half> g_tex_rm;
-uniform StructuredBuffer<half> g_tex_ao;
-uniform StructuredBuffer<half> g_tex_nrm;
-uniform int g_smooth;
-uniform float g_seam;
-uniform int g_ao;
-uniform int g_filt;
 
 // --- page table (docs/BRICK_LAYOUT.md) ------------------------------------------------------------------------
 int child_base(int s, int m)
 {
-    return g_store_child[s * 8 + m - 1];
+    return R.g_store_child[s * 8 + m - 1];
 }
 
 // (store-local row or -1, level the walk ended at). Written without returns inside the loop: Slang 2026.x's
 // optimiser miscompiled the early-return form once inlined into the tile filters (garbage rows on lavapipe).
 int2 ix_find(int s, int level, int3 c)
 {
-    StoreInfo st = g_store[s];
+    StoreInfo st = R.g_store[s];
     int t = st.levels - 1;
     int3 r = (c >> (t - level)) - st.top0.xyz;
     int row = -1;
     int at = st.levels;
     if (all(r >= 0) && all(r < st.dims.xyz))
     {
-        uint top = g_ix_top[st.top_base + (r.z * st.dims.y + r.y) * st.dims.x + r.x];
+        uint top = R.g_ix_top[st.top_base + (r.z * st.dims.y + r.y) * st.dims.x + r.x];
         if (top != NONE)
         {
             row = int(top);
@@ -100,7 +56,7 @@ int2 ix_find(int s, int level, int3 c)
     {
         int sh = m - 1 - level;
         int k = ((c.x >> sh) & 1) | (((c.y >> sh) & 1) << 1) | (((c.z >> sh) & 1) << 2);
-        uint nxt = g_ix_child[(child_base(s, m) + row) * 8 + k];
+        uint nxt = R.g_ix_child[(child_base(s, m) + row) * 8 + k];
         if (nxt == NONE)
             row = -1;
         else
@@ -116,29 +72,29 @@ int2 ix_find(int s, int level, int3 c)
 // global level-0 row of the brick ``o`` bricks from global row b (same store), -1 if absent
 int find_near(int b, int3 o)
 {
-    int4 bc = g_bcoord[b];
+    int4 bc = R.g_bcoord[b];
     int2 f = ix_find(bc.w, 0, bc.xyz + o);
     if (f.x < 0) return -1;
-    return g_store[bc.w].base + f.x;
+    return R.g_store[bc.w].base + f.x;
 }
 
 int ix_edge_record(int b, int j)
 {
-    uint s = g_ix_slot[b];
+    uint s = R.g_ix_slot[b];
     if (s == NONE) return -1;
-    uint w = g_ix_bits[s * 16 + uint(j >> 5)];
+    uint w = R.g_ix_bits[s * 16 + uint(j >> 5)];
     if (((w >> uint(j & 31)) & 1u) == 0u) return -1;
     int below = countbits(w & ((1u << uint(j & 31)) - 1u));
-    for (int q = 0; q < (j >> 5); ++q) below += countbits(g_ix_bits[s * 16 + uint(q)]);
-    return int(g_ix_first[s]) + below;
+    for (int q = 0; q < (j >> 5); ++q) below += countbits(R.g_ix_bits[s * 16 + uint(q)]);
+    return int(R.g_ix_first[s]) + below;
 }
 
-bool has_edges(int b) { return g_ix_slot[b] != NONE; }
+bool has_edges(int b) { return R.g_ix_slot[b] != NONE; }
 
 // --- trilinear bricks -----------------------------------------------------------------------------------------
 float corner(int base, int x, int y, int z)
 {
-    return float(g_apron[base + x + APRON * y + APRON * APRON * z]);
+    return float(R.g_apron[base + x + APRON * y + APRON * APRON * z]);
 }
 
 float tri(float c000, float c100, float c010, float c110, float c001, float c101, float c011, float c111, float3 w)
@@ -265,15 +221,15 @@ int edge_find(int b, int cx, int cy, int cz)
 
 float plane_at(int e, int k, float3 rel)
 {
-    float4 pl = g_e_pl[3 * e + k];
+    float4 pl = R.g_e_pl[3 * e + k];
     return dot(pl.xyz, rel) - pl.w;
 }
 
-float3 pn(int e, int k) { return g_e_pl[3 * e + k].xyz; }
+float3 pn(int e, int k) { return R.g_e_pl[3 * e + k].xyz; }
 
 float2 edge_planes_value(int e, float3 rel)
 {
-    int h = g_e_head[e];
+    int h = R.g_e_head[e];
     int cnt = max(h & 3, 1);
     int concave = (h >> 2) & 1;
     float best = plane_at(e, 0, rel);
@@ -352,7 +308,7 @@ float solid_distance(int e, int cnt, float3 rel, float sg)
 
 float2 edge_value(int e, float3 rel)
 {
-    int h = g_e_head[e];
+    int h = R.g_e_head[e];
     int cnt = max(h & 3, 1);
     int concave = (h >> 2) & 1;
     float2 pv = edge_planes_value(e, rel);
@@ -363,7 +319,7 @@ float2 edge_value(int e, float3 rel)
 
 float2 edge_root(int e, float3 pa, float3 pb)
 {
-    int h = g_e_head[e];
+    int h = R.g_e_head[e];
     int cnt = max(h & 3, 1);
     float3 ab = pb - pa;
     float c0 = 2.0, c1 = 2.0, c2 = 2.0;
@@ -445,7 +401,7 @@ float2 sample_any(int b, float3 p)
         int sgn = ox;
         if (oy != 0) { k = 1; sgn = oy; }
         else if (oz != 0) { k = 2; sgn = oz; }
-        j = sgn > 0 ? g_nb[b * 6 + 2 * k] : g_nb[b * 6 + 2 * k + 1];
+        j = sgn > 0 ? R.g_nb[b * 6 + 2 * k] : R.g_nb[b * 6 + 2 * k + 1];
     }
     else
         j = find_near(b, int3(ox, oy, oz));
@@ -568,10 +524,10 @@ BrickHit walk_brick(int b, float3 o, float3 d, float tn, float tf)
 // The test of one candidate (instance's store s, brick prim of that store) for the object-space ray.
 BrickHit brick_candidate(int s, uint prim, float3 ol, float3 dl, float tmin, float tmax, out int b)
 {
-    StoreInfo st = g_store[s];
+    StoreInfo st = R.g_store[s];
     b = st.base + int(prim);
     float inv_c = 1.0 / st.cell;
-    float3 oc = (ol - g_blo[b].xyz) * inv_c;
+    float3 oc = (ol - R.g_blo[b].xyz) * inv_c;
     float3 dc = dl * inv_c;
     float tn = tmin;
     float tf = tmax;
@@ -633,7 +589,7 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
     ray.TMin = tmin;
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xff, ray);
+    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, 0xff, ray);
     BrickHit best;
     best.e = -1;
     best.k = 0;
@@ -646,7 +602,7 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
         {
             int inst = int(q.CandidateInstanceIndex());
             int b;
-            BrickHit h = brick_candidate(g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
+            BrickHit h = brick_candidate(R.g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
                                          q.CandidateObjectRayDirection(), tmin, fh.t, b);
             if (h.t >= 0.0 && h.t < fh.t)
             {
@@ -659,19 +615,19 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
         }
     }
     if (best_b < 0) return fh;
-    InstInfo ii = g_inst[fh.inst];
+    InstInfo ii = R.g_inst[fh.inst];
     float3 geo;
     float3 g;
     if (best.e >= 0)
     {
-        geo = g_e_pl[3 * best.e + best.k].xyz;
+        geo = R.g_e_pl[3 * best.e + best.k].xyz;
         g = geo;
     }
     else
     {
         geo = cell_gradient(best_b, best.cell.x, best.cell.y, best.cell.z, best.p - float3(best.cell));
         g = geo;
-        if (g_smooth == 1)
+        if (R.g_smooth == 1)
         {
             float3 gs = smooth_gradient(best_b, best.p);
             float lc = length(g);
@@ -703,14 +659,14 @@ bool field_occluded(float3 o, float3 d, float tmin, float tmax)
     ray.TMin = tmin;
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xff, ray);
+    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, 0xff, ray);
     while (q.Proceed())
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
             int inst = int(q.CandidateInstanceIndex());
             int b;
-            BrickHit h = brick_candidate(g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
+            BrickHit h = brick_candidate(R.g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
                                          q.CandidateObjectRayDirection(), tmin, tmax, b);
             if (h.t >= 0.0 && h.t < tmax) return true;
         }
@@ -731,12 +687,12 @@ struct FieldShade
 
 int tile_of(int b, int f)
 {
-    int m = g_b_mask[b];
+    int m = R.g_b_mask[b];
     if (((m >> f) & 1) == 0) return -1;
     int below = 0;
     for (int k = 0; k < 6; k++)
         if (k < f) below += (m >> k) & 1;
-    return g_b_tfirst[b] + below;
+    return R.g_b_tfirst[b] + below;
 }
 
 float2 uv_of(int f, float3 local)
@@ -852,13 +808,13 @@ float3 texel(InstInfo ii, int ch, int t, int i)
     int ti = ii.t0[ch] + t * r * r + i;
     if (ch == 0)
     {
-        uint c = g_tex_col[ti];
+        uint c = R.g_tex_col[ti];
         return float3(float(c & 0xFFu), float((c >> 8) & 0xFFu), float((c >> 16) & 0xFFu));
     }
-    if (ch == 1) return float3(float(g_tex_rm[2 * ti]), float(g_tex_rm[2 * ti + 1]), 0.0);
-    if (ch == 2) return float3(float(g_tex_ao[ti]), 0.0, 0.0);
-    float x = float(g_tex_nrm[2 * ti]);
-    float y = float(g_tex_nrm[2 * ti + 1]);
+    if (ch == 1) return float3(float(R.g_tex_rm[2 * ti]), float(R.g_tex_rm[2 * ti + 1]), 0.0);
+    if (ch == 2) return float3(float(R.g_tex_ao[ti]), 0.0, 0.0);
+    float x = float(R.g_tex_nrm[2 * ti]);
+    float y = float(R.g_tex_nrm[2 * ti + 1]);
     return float3(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)));
 }
 
@@ -866,7 +822,7 @@ float3 tile_read(InstInfo ii, int ch, int b, int t, int f, float2 uv)
 {
     int r = ii.r[ch];
     float rf = float(r);
-    if (g_filt == 0)
+    if (R.g_filt == 0)
     {
         float x = clamp(uv.x * rf - 0.5, 0.0, rf - 1.0);
         float y = clamp(uv.y * rf - 0.5, 0.0, rf - 1.0);
@@ -889,15 +845,15 @@ float3 tile_read(InstInfo ii, int ch, int b, int t, int f, float2 uv)
     int lo = -1;
     float4 wx = float4(1.0 - tx, tx, 0.0, 0.0);
     float4 wy = float4(1.0 - ty, ty, 0.0, 0.0);
-    if (g_filt == 1)
+    if (R.g_filt == 1)
     {
         n = 2;
         lo = 0;
     }
     else
     {
-        wx = cubic_w(tx, g_filt);
-        wy = cubic_w(ty, g_filt);
+        wx = cubic_w(tx, R.g_filt);
+        wy = cubic_w(ty, R.g_filt);
     }
     float wxa[4] = { wx.x, wx.y, wx.z, wx.w };
     float wya[4] = { wy.x, wy.y, wy.z, wy.w };
@@ -970,7 +926,7 @@ FieldShade field_shade(int inst, int b, float3 p, float3 nl, float3 n_world)
     fs.fb = 0; fs.tb = -1; fs.bb = -1; fs.ub = float2(0.0);
     fs.wb = 0.0;
     if (inst < 0 || b < 0) return fs;
-    InstInfo ii = g_inst[inst];
+    InstInfo ii = R.g_inst[inst];
     int4 rr = ii.r;
     if (rr.x + rr.y + rr.z + rr.w == 0) return fs;
     float3 ax = abs(nl);
@@ -987,10 +943,10 @@ FieldShade field_shade(int inst, int b, float3 p, float3 nl, float3 n_world)
     fs.ta = ra.t;
     fs.ba = ra.b;
     fs.ua = ra.uv;
-    if (g_seam < 1.0)
+    if (R.g_seam < 1.0)
     {
         float q = ax[a1] / max(ax[a0], 1.0e-30);
-        float x = clamp((q - g_seam) / (1.0 - g_seam), 0.0, 1.0);
+        float x = clamp((q - R.g_seam) / (1.0 - R.g_seam), 0.0, 1.0);
         float w = 0.5 * x * x * (3.0 - 2.0 * x);
         if (w > 0.0)
         {
@@ -1031,7 +987,7 @@ float3 rgb_at(InstInfo ii, int f, int b, int t, float2 uv)
 float3 shade_colour(FieldShade fs, float3 fallback)
 {
     if (fs.ok == 0) return fallback;
-    InstInfo ii = g_inst[fs.inst];
+    InstInfo ii = R.g_inst[fs.inst];
     if (ii.r.x == 0) return fallback;
     float3 c = float3(0.0);
     if (fs.wb < 1.0) c += rgb_at(ii, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
@@ -1047,7 +1003,7 @@ float2 lin_at(InstInfo ii, int ch, int f, int b, int t, float2 uv)
 float2 shade_roughmetal(FieldShade fs, float rough, float metal)
 {
     if (fs.ok == 0) return float2(rough, metal);
-    InstInfo ii = g_inst[fs.inst];
+    InstInfo ii = R.g_inst[fs.inst];
     if (ii.r.y == 0) return float2(rough, metal);
     float2 v = float2(0.0);
     if (fs.wb < 1.0) v += lin_at(ii, 1, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
@@ -1058,7 +1014,7 @@ float2 shade_roughmetal(FieldShade fs, float rough, float metal)
 float shade_occlusion(FieldShade fs)
 {
     if (fs.ok == 0) return 1.0;
-    InstInfo ii = g_inst[fs.inst];
+    InstInfo ii = R.g_inst[fs.inst];
     if (ii.r.z == 0) return 1.0;
     float v = 0.0;
     if (fs.wb < 1.0) v += lin_at(ii, 2, fs.fa, fs.ba, fs.ta, fs.ua).x * (1.0 - fs.wb);

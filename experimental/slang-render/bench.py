@@ -279,11 +279,8 @@ def bench_qt(apis, frames=200) -> dict:
                 with enc.begin_compute_pass() as pe:
                     so = pe.bind_pipeline(present.pipeline)
                     cur = spy.ShaderCursor(so)
-                    cur["g_accum"] = s.accum
-                    cur["img"] = img
-                    cur["w"] = W
-                    cur["h"] = H
-                    cur["inv_spp"] = 1.0
+                    cur["R"] = s.res
+                    cur["g_present"] = {"img": img, "w": W, "h": H, "inv_spp": 1.0}
                     pe.dispatch([W, H, 1])
 
             def offscreen():

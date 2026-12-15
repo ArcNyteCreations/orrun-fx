@@ -2,6 +2,7 @@
 // Orrun Render's Principled BSDF v2 (experimental/orrun-render/src/orrunrender/principled.py, Cycles' closures
 // and energy tables) ported line for line. Colours are four channels (RGB and their mean) as in the Warp code.
 
+import res;
 static const float PI = 3.14159265358979;
 static const float INV_PI = 0.318309886183791;
 static const int RES = 32;
@@ -17,23 +18,8 @@ static const int OFF_S_IOR = 68640;
 static const int OFF_S = 101408;
 static const int OFF_SHEEN = 134176;
 
-uniform StructuredBuffer<float> g_ptab;
 
-struct PMat
-{
-    float metallic;
-    float roughness;
-    float ior;
-    float spec_level;
-    float transmission;
-    float coat_w;
-    float coat_rough;
-    float coat_ior;
-    float sheen_w;
-    float sheen_rough;
-    float pad0;
-    float pad1;
-};
+
 
 struct Closures
 {
@@ -85,7 +71,7 @@ float lut1(float x, int offset, int size)
     int i = min(int(x), size - 1);
     int ni = min(i + 1, size - 1);
     float t = x - float(i);
-    return (1.0 - t) * g_ptab[offset + i] + t * g_ptab[offset + ni];
+    return (1.0 - t) * R.g_ptab[offset + i] + t * R.g_ptab[offset + ni];
 }
 
 float lut2(float x, float y, int offset, int xs, int ys)

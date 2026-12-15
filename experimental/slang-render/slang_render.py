@@ -12,6 +12,7 @@ brick page table of docs/BRICK_LAYOUT.md, built by ``orrunfx.unified.layout.buil
 from __future__ import annotations
 
 import math
+import os
 import time
 from pathlib import Path
 
@@ -41,10 +42,16 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None) ->
     opts.include_paths = [HERE]
     if salt is not None:
         opts.defines = {"COLD_SALT": str(int(salt))}
+    if os.environ.get("ORRUN_SHADER_MODEL"):  # e.g. sm_6_6 (diagnostics)
+        opts.shader_model = getattr(spy.ShaderModel, os.environ["ORRUN_SHADER_MODEL"])
+    if os.environ.get("ORRUN_GPU_DUMP"):  # write the generated HLSL/SPIR-V next to this prefix (diagnostics)
+        opts.dump_intermediates = True
+        opts.dump_intermediates_prefix = os.environ["ORRUN_GPU_DUMP"]
     kw = {}
     if cache is not None:
         kw["shader_cache_path"] = str(cache)
-    return spy.Device(type=DEVICE_TYPES[api], enable_debug_layers=False, enable_hot_reload=False,
+    debug = os.environ.get("ORRUN_GPU_DEBUG") == "1"  # driver validation layers (diagnostics)
+    return spy.Device(type=DEVICE_TYPES[api], enable_debug_layers=debug, enable_hot_reload=False,
                       compiler_options=opts, **kw)
 
 
@@ -308,6 +315,9 @@ class SlangRenderer:
         prog = dev.load_program("pt.slang", ["pt_main"])
         self.kernel = dev.create_compute_kernel(prog)
         self.timings["compile_s"] = time.perf_counter() - t0
+        # the scene block R: written once here, then bound with one call a dispatch
+        self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
+        self._fill(spy.ShaderCursor(self.res))
         self.samples = 0
         self.seconds = 0.0
 
@@ -334,7 +344,7 @@ class SlangRenderer:
             f["sun_on"] = 1
         return f
 
-    def _bind(self, cur, frame: dict) -> None:
+    def _fill(self, cur) -> None:
         cur["g_tlas"] = self.tlas
         for k, v in self.bufs.items():
             cur[k] = v
@@ -342,6 +352,9 @@ class SlangRenderer:
             cur[k] = v
         cur["g_accum"] = self.accum
         cur["g_dispatch_w"] = DISPATCH_W
+
+    def _bind(self, cur, frame: dict) -> None:
+        cur["R"] = self.res
         cur["g_frame"] = frame
 
     def encode(self, enc, spp: int, seed: int, chunk: int = 16, sample0: int | None = None) -> int:
