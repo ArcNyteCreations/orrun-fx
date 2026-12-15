@@ -7,6 +7,9 @@ Each one keeps what the editor shows; only the cost changes:
 - bounds: overflow() (the edge cues, every frame) reads a cached scene bounding rect, not itemsBoundingRect()
 - fit_near: the near level's "free room below each node" uses x buckets, not an all-pairs scan
 - press: a mouse press looks only at the items under the cursor (and the selection), not every node sorted
+- lazy_lod: crossing a zoom level (and a click at near) lays out only the nodes on screen now; the rest are
+  laid out as they scroll into view (bucketed "room below" for near)
+- selected: selected_nodes() (read on every drag move) asks the scene for its selection, not every node
 """
 
 from __future__ import annotations
@@ -127,6 +130,81 @@ def item_change(self, change, value):
 _orig_item_change = NE.NodeItem.itemChange
 
 
+def selected_nodes(self) -> list[str]:
+    return [i.node["id"] for i in self.scene().selectedItems() if isinstance(i, NE.NodeItem)]
+
+
+MARGIN = 400.0  # editor units around the view also laid out (a stale node may be up to 60 px narrower)
+
+
+def _buckets(self) -> dict:
+    b: dict[int, list] = {}
+    for o in self.items_by_id.values():
+        x, w = o.pos().x(), NE.L.W["near"]
+        for k in range(int(x // BUCKET), int((x + w) // BUCKET) + 1):
+            b.setdefault(k, []).append(o)
+    return b
+
+
+def _room(self, it, buckets) -> float:
+    base = L.layout(it.node, it.status, "near", NE._tokens(), it.ntype, room=0.0).h
+    x0, x1, top = it.pos().x() - 12, it.pos().x() + it.lay.w + 12, it.pos().y() + base
+    y, best, seen = it.pos().y() + 1, None, set()
+    for k in range(int(x0 // BUCKET), int(x1 // BUCKET) + 1):
+        for o in buckets.get(k, ()):
+            if o is it or id(o) in seen:
+                continue
+            seen.add(id(o))
+            oy = o.pos().y()
+            if oy >= y and o.pos().x() < x1 and o.pos().x() + o.lay.w > x0 and (best is None or oy < best):
+                best = oy
+    return max(0.0, best - top - 16) if best is not None else float("inf")
+
+
+def refresh_visible(self) -> None:
+    stale = getattr(self, "_stale", None)
+    if not stale:
+        return
+    r = self.mapToScene(self.viewport().rect()).boundingRect().adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN)
+    todo = [i for i in self.scene().items(r) if isinstance(i, NE.NodeItem) and id(i) in stale]
+    if not todo:
+        return
+    buckets = None
+    if self.lod == "near":
+        buckets = getattr(self, "_buckets", None)
+        if buckets is None:
+            buckets = self._buckets = _buckets(self)
+    for it in todo:
+        stale.discard(id(it))
+        if self.lod == "near":
+            it.room = float("inf") if it.isSelected() else _room(self, it, buckets)
+            it.setZValue(1 if it.isSelected() else 0)
+        else:
+            it.room = float("inf")
+            it.setZValue(0)
+        it.relayout()
+
+
+def lazy_fit_near(self) -> None:
+    self._buckets = None  # positions may have changed (a drag, a rebuild)
+    self._stale = {id(i) for i in self.items_by_id.values()}
+    refresh_visible(self)
+
+
+_orig_scroll = NE.NodeView.scrollContentsBy
+_orig_resize = NE.NodeView.resizeEvent
+
+
+def scroll_contents_by(self, dx, dy):
+    _orig_scroll(self, dx, dy)
+    refresh_visible(self)
+
+
+def resize_event(self, e):
+    _orig_resize(self, e)
+    refresh_visible(self)
+
+
 def apply(which: set[str]) -> None:
     if "grid" in which:
         NE.NodeView.drawBackground = draw_background
@@ -138,6 +216,12 @@ def apply(which: set[str]) -> None:
         NE.NodeView._fit_near = fit_near
     if "press" in which:
         NE.NodeView.mousePressEvent = press
+    if "lazy_lod" in which:
+        NE.NodeView._fit_near = lazy_fit_near
+        NE.NodeView.scrollContentsBy = scroll_contents_by
+        NE.NodeView.resizeEvent = resize_event
+    if "selected" in which:
+        NE.NodeView.selected_nodes = selected_nodes
 
 
-ALL = {"grid", "bounds", "fit_near", "press"}
+ALL = {"grid", "bounds", "fit_near", "press", "selected", "lazy_lod"}

@@ -209,7 +209,8 @@ def measure_zoom(view, app, name: str, scale: float, centre: QPointF, frames: in
     item = near[0]
     grab = QPointF(view.mapFromScene(item.sceneBoundingRect().center() + QPointF(0, -item.lay.h / 2 + 8)))
     mouse(view, QEvent.Type.MouseButtonPress, grab, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
-          Qt.KeyboardModifier.ShiftModifier)  # shift: keep the selection
+          )  # pressing a selected node keeps the selection (Qt)
+    out["drag200_pressed_selected"] = len(view.selected_nodes())
     pos, ms = QPointF(grab), []
     for i in range(frames):
         step = 6 if (i // 10) % 2 == 0 else -6
