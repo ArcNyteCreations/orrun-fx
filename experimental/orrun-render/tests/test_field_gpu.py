@@ -107,13 +107,13 @@ def test_inside_and_window(device):
     assert np.isfinite(t[0]) and np.isinf(t[1])
 
 
-def test_scene_refuses_lights_and_subsurface_and_round_trips(tmp_path):
+def test_scene_refuses_lights_and_round_trips(tmp_path):
     bs = S.field_sphere((0, 0, 0), 0.3, 1 / 32)
     s = Scene()
     with pytest.raises(ValueError, match="light"):
         s.add_field("x", bs, s.add_material(emission=(1, 1, 1)))
-    with pytest.raises(ValueError, match="FR6"):
-        s.add_field("x", bs, s.add_material(subsurface=1.0))
+    s.add_field("sss", bs, s.add_material(subsurface=1.0))  # FR6: subsurface walks inside the field
+    s.fields.clear()
     m = s.add_material((0.2, 0.4, 0.6))
     s.add_field("a", bs, m, np.diag([2.0, 1, 1, 1]))
     s.add_field("b", bs, m)
@@ -150,8 +150,8 @@ def cornell_ball(width, height, field: bool) -> Scene:
 def test_field_ball_renders_like_a_mesh_ball(device, mode):
     """Shading, shadows, inter-reflection and NEE on a field ball match the mesh ball. Both renders use the same
     seed, so their noise mostly cancels and FLIP shows the difference itself (FR1 target <= 0.03; measured
-    0.009, against 0.12 between two seeds of the mesh). The real-time cache has no field entries until FR4: its
-    field hits are path traced on, so the light is the same but noisier there; only the mean is compared."""
+    0.009, against 0.12 between two seeds of the mesh). In cache mode the field ball reads its own brick-facing
+    entries (FR4, test_field_cache) and nothing is updated here, so only the mean is compared."""
     kw = {"cache": True} if mode == "cache" else {"spectral": True} if mode == "spectral" else {}
     imgs = []
     for field in (False, True):

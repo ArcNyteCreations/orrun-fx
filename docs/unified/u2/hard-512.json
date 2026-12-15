@@ -1,0 +1,90 @@
+{
+ "format": "orrunfx.unified-views/1",
+ "object": "hard",
+ "resolution": 512,
+ "cell_m": 0.002254613934321506,
+ "bricks": 13361,
+ "edge_cells": 6195,
+ "machine": {
+  "cpus": 4,
+  "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+  "python": "3.13.18",
+  "numpy": "2.5.3"
+ },
+ "splats": {
+  "count": 643306,
+  "seconds": 1.598536385999978,
+  "us_per_splat": 2.4848771595476773,
+  "us_per_splat_no_colour": 1.9824695106216925,
+  "pack_seconds": 0.15367504799996823,
+  "us_per_splat_with_pack": 2.723760440598947,
+  "store_bytes": 20585792,
+  "area_m2": 2.820085889169383,
+  "distance_cells": {
+   "mean": 0.006900197827767631,
+   "p99": 0.03314347541545316
+  },
+  "normal_deg": {
+   "mean": 0.5218395382471737,
+   "p99": 15.448163148619031
+  }
+ },
+ "quads": {
+  "count": 643306,
+  "vertices": 643306,
+  "seconds": 1.5690994699998555,
+  "us_per_quad": 2.4391183511421555,
+  "triangles_seconds": 0.6648157580000316,
+  "distance_cells_p99": 0.03314347541545316,
+  "closed": true
+ },
+ "particles": {
+  "count": 1000000,
+  "seconds": 2.122584022999945,
+  "us_per_particle": 2.1225840229999453,
+  "inside_fraction": 1.0
+ },
+ "strands": {
+  "fibres": 20000,
+  "seconds": 1.242750254000157,
+  "us_per_fibre": 62.137512700007846
+ },
+ "pose": {
+  "bones": 8,
+  "seconds": 0.19217121800011228,
+  "us_per_splat": 0.29872442974278535
+ },
+ "levels": [
+  {
+   "level": 1,
+   "splats": 161204,
+   "seconds": 0.4001434809999864
+  },
+  {
+   "level": 2,
+   "splats": 40028,
+   "seconds": 0.1429245950000677
+  },
+  {
+   "level": 3,
+   "splats": 9996,
+   "seconds": 0.02910037900005591
+  },
+  {
+   "level": 4,
+   "splats": 2518,
+   "seconds": 0.008426757000052021
+  },
+  {
+   "level": 5,
+   "splats": 574,
+   "seconds": 0.003823426000053587
+  }
+ ],
+ "u0_chain": {
+  "splats": 1286307,
+  "seconds": 7.892826533999937,
+  "us_per_splat": 6.136036369233734,
+  "pose_us_per_splat": 6.43411202846603
+ }
+}

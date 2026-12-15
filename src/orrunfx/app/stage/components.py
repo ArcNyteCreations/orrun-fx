@@ -194,7 +194,7 @@ class StageButton(QToolButton):
 
         self._flash = True
         self.repaint()
-        QTimer.singleShot(140, self._unflash)
+        QTimer.singleShot(140, self, self._unflash)
 
     def _unflash(self) -> None:
         self._flash = False

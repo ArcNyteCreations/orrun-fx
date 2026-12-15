@@ -1385,6 +1385,37 @@ def a_networks(r, w):
         w.add_node(r.choice(["grid", "__subnet__", "scatter"]), [r.randint(-200, 600), r.randint(-200, 400)])
 
 
+def a_zones(r, w):
+    """Zones and Bake (N4): add for-each, repeat and simulation zones from the Add menu, wire nodes through them,
+    bake a Bake node's frames and delete the bake, as someone building a loop or a small sim would."""
+    v = w.node_view
+    graph = w.engine.scene.graph or {"nodes": {}}
+    op = r.choice(["zone", "zone", "wire", "bake", "clear", "paint"])
+    if op == "zone":
+        w.add_node(r.choice(["__zone_foreach__", "__zone_repeat__", "__zone_simulation__", "bake", "particle_step"]),
+                   [r.randint(-200, 600), r.randint(-200, 400)])
+    elif op == "wire":
+        starts = [k for k, n in graph["nodes"].items() if n["type"] in ("foreach_begin", "repeat_begin", "sim_begin")]
+        geo = [k for k, n in graph["nodes"].items() if n["type"] in ("grid", "line", "scatter", "box_mesh")]
+        if starts and geo:
+            w.add_link(r.choice(geo), "geometry", r.choice(starts), "geometry")
+    elif op in ("bake", "clear"):
+        bakes = [k for k, n in graph["nodes"].items() if n["type"] == "bake"]
+        if bakes:
+            k = r.choice(bakes)
+            w._graph_edit("set_node_param", name=k, param="end", value=r.choice([1, 3, 0]))
+            v.select_node(k)
+            w._on_graph_node(k)
+            btn = getattr(w, "bake_node_btn" if op == "bake" else "clear_bake_btn", None)
+            try:
+                if btn is not None and btn.isEnabled():
+                    btn.click()
+            except RuntimeError:  # the Lens was rebuilt under it (a reply landed): nothing to press
+                pass
+    else:
+        v.viewport().repaint()
+
+
 def a_network_edit(r, w):
     """Network editing (N2): copy, paste, duplicate, cut, box, note, swap, align, reroute dots and folding, by
     key and by menu, on whatever is selected, as someone tidying a network fast would."""
@@ -1437,7 +1468,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_late_results, 2), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_edit_mode, 4), (a_rig_mode, 3),
 ]  # fmt: skip
 
 
@@ -1452,7 +1483,13 @@ def check_consistent(w):
             "nodes": [{"id": k} for k in graph["nodes"]], "edges": graph["links"]}
         assert set(v.items_by_id) == {n["id"] for n in level["nodes"]}, "node editor out of step with the graph"
         edges = {(e.edge["from"], e.edge["out"], e.edge["to"], e.edge["in"]) for e in v.edges}
-        assert edges == {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]}, "wires out of step"
+        # a zone's pairing wire is drawn as the zone region, not as a wire (N4), also where it crosses a subnet
+        from orrunfx.app import node_zones as NZ
+
+        shown_nodes = {n["id"]: n for n in level["nodes"]}
+        want = {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]
+                if not NZ.is_zone_wire(e, {**shown_nodes, **{k: n for k, n in graph["nodes"].items()}})}
+        assert edges == want, "wires out of step"
     G.Graph(graph).validate()
     names = scene.object_names()
     assert len(names) == len(set(names)), f"duplicate object names {names}"
