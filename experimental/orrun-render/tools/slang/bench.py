@@ -4,10 +4,12 @@
     python bench.py OUT [--apis vulkan,d3d12] [--only flip,speed,compile,qt,host,app]
 
 - flip: FR1 hard/smooth x diffuse/glossy, FR2 tiles (baked U0 hard), FR3 golden store (sharp edges, 3-level page
-  tables). Reference = Warp at REF_SPP. Noise floor = FLIP(Warp at SPP, other seed). Slang at SPP (other seed)
+  tables), FR8 strands (groom on a field head, white tuft furnace, vellus at finger macro), FR9 posed finger
+  (diffuse, glossy) through its shell. Reference = Warp at REF_SPP. Noise floor = FLIP(Warp at SPP, other seed). Slang at SPP (other seed)
   must sit within it. Same-seed FLIP (Slang vs Warp, same sample streams) shows the port is the same renderer.
 - speed: end-to-end paths per second at 1920x1080 (camera ray, shading, sun NEE + shadow ray, 3 bounces), best
-  of 5 batches of 16 spp: FR1 hard glossy (1 object) and 10,000 instances (mixed Lambert / metal).
+  of 5 batches of 16 spp: FR1 hard glossy (1 object), 10,000 instances (mixed Lambert / metal), FR8 groom
+  (20,000 Catmull-Rom strands on a field head) and FR9 posed finger (0.25 mm store bent through its shell).
 - compile: cold (fresh caches and a salted program no cache has seen) and warm, process start to first frame, in
   subprocesses; Warp with an empty kernel cache.
 - qt: 1080p in a native child QWidget's swapchain, 1 spp a frame (moving camera: accumulation reset each frame).
@@ -124,6 +126,22 @@ def slang_render(scene, api, spp, seed, **kw):
     return SlangRenderer(scene, api, **kw).render(spp, seed=seed)
 
 
+def hair_scene(kind, res=RES):
+    from orrunrender.bench import slang_scenes as SS
+
+    if kind == "groom":
+        return SS.groom_sun(2000, res, res)
+    if kind == "tuft":
+        return SS.white_tuft(res, res)
+    return SS.vellus_macro(res, res * 2 // 3)
+
+
+def posed_scene(glossy=False, res=RES, w=None, h=None):
+    from orrunrender.bench import slang_scenes as SS
+
+    return SS.posed_finger(w or res, h or res, glossy=glossy)[0]
+
+
 # -- flip ------------------------------------------------------------------------------------------------------
 def bench_flip(apis, out: Path) -> list:
     from orrunrender import metrics as M
@@ -131,6 +149,8 @@ def bench_flip(apis, out: Path) -> list:
     cases = [(f"fr1_{n}_{m}", (lambda n=n, m=m: fr1_scene(n, m)), {}) for n in ("hard", "smooth")
              for m in ("diffuse", "glossy")]
     cases += [("fr2_tiles_hard", tiles_scene, {}), ("fr3_golden_edges", golden_scene, {})]
+    cases += [(f"fr8_{k}", (lambda k=k: hair_scene(k)), {}) for k in ("groom", "tuft", "vellus")]
+    cases += [(f"fr9_posed_{m}", (lambda m=m: posed_scene(m == "glossy")), {}) for m in ("diffuse", "glossy")]
     rows = []
     for name, make, kw in cases:
         row = {"case": name}
@@ -160,6 +180,12 @@ def bench_flip(apis, out: Path) -> list:
     return rows
 
 
+def _groom_1080p():
+    from orrunrender.bench import slang_scenes as SS
+
+    return SS.groom_sun(20000, W, H)
+
+
 # -- speed -----------------------------------------------------------------------------------------------------
 def _best(fn, reps=5):
     ts = []
@@ -176,12 +202,15 @@ def bench_speed(apis) -> list:
 
     rows = []
     for name, make in (("fr1_hard_glossy_1080p", lambda: fr1_scene("hard", "glossy", w=W, h=H)),
-                       ("instanced_10000_1080p", lambda: instanced_scene(100))):
+                       ("instanced_10000_1080p", lambda: instanced_scene(100)),
+                       ("fr8_groom_20000_1080p", lambda: _groom_1080p()),
+                       ("fr9_posed_finger_1080p", lambda: posed_scene(w=W, h=H))):
         row = {"case": name}
         try:
             sc = make()
             npix = sc.camera.width * sc.camera.height
             row["instances"] = len(sc.fields)
+            row["strands"] = int(sum(len(st) for st in getattr(sc, "strands", [])))
             r = Renderer(sc, device="cuda:0")
             r.render(16, seed=1, _image=False)
             t = _best(lambda: r.render(16, seed=1, _image=False))
