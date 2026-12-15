@@ -2,7 +2,7 @@
 """Stage layout, phase S0: the frame over the shot, the drawers and the Stage tokens (design system doc)."""
 
 import pytest
-from PySide6.QtCore import QRectF, QSettings, Qt
+from PySide6.QtCore import QPropertyAnimation, QRectF, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -96,12 +96,12 @@ def test_verb_acts_on_press_and_opens_its_tools(stage, app):
     QTest.mouseRelease(sim, Qt.LeftButton)
     app.processEvents()
     assert sim.isChecked() and not w.stage.verb_buttons["Model"].isChecked()
-    assert w.stage_open == ["Graph", "Lens"], "Simulate opens the node network and the Lens"
+    assert w.stage_open == ["Graph", "Lens"], "Simulate opens the node network; the Lens (Find) stays as it was"
     assert not any(d.isVisible() for d in w.docks()), (
         "a workspace never reopens Classic areas"
     )
     QTest.qWait(300)
-    assert w.stage.drawers["Graph"].is_open and not w.stage.drawers["Find"].is_open
+    assert w.stage.drawers["Graph"].is_open and "Find" not in w.stage.drawers  # Find: the Lens card's page
     QTest.mousePress(w.stage.verb_buttons["Dress"], Qt.LeftButton)
     QTest.qWait(300)
     assert w.workspace == "Cloth" and w.stage.drawers["Pattern"].is_open
@@ -119,43 +119,50 @@ def test_add_button_and_messages_in_stage(stage, app):
     assert w.stage.hint.isVisible() and "box" in w.stage.hint_label.text()
 
 
+def _settle(w, timeout_ms=5000):
+    """Wait until every drawer's slide has finished, however slow the machine."""
+    QTest.qWait(50)
+    for _ in range(timeout_ms // 20):
+        if all(dr._anim.state() != QPropertyAnimation.Running for dr in w.stage.drawers.values()):
+            return
+        QTest.qWait(20)
+    raise AssertionError("a drawer kept sliding")
+
+
 def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     w = stage
     d = w.stage.drawers
-    w.toggle_drawer("Find")
-    w.toggle_drawer("Lens")
-    QTest.qWait(400)  # the slide-in settles
+    w.toggle_drawer("Pattern")
+    w.toggle_drawer("Find")  # the Lens card's Find page (panels round: no Find card of its own)
+    _settle(w)  # the slide-in finishes (a fixed wait was too short on a loaded PC runner, #379)
     vw = w.viewport.width()
-    assert (
-        d["Find"].is_open and d["Find"].parent() is w.viewport
-    )  # over the shot, docked to its edge
+    assert d["Pattern"].is_open and d["Pattern"].parent() is w.viewport  # over the shot, at its side
     leg_right = w.stage.main_l.x() + w.stage.main_l.leg_w
-    assert d["Find"].geometry().left() > leg_right and d["Find"].geometry().top() > w.stage.main_l.arm_h
+    assert d["Pattern"].geometry().left() > leg_right and d["Pattern"].geometry().top() > w.stage.main_l.arm_h
     assert d["Lens"].is_open and d["Lens"].geometry().right() < vw
-    assert d["Find"].body is not None and d["Find"].body.isAncestorOf(w.outliner)
+    assert d["Lens"].body.isAncestorOf(w.outliner) and w.outliner.isVisible()
     assert d["Lens"].body.isAncestorOf(w.params)
     assert not any(dock.isVisible() for dock in w.docks()), "Classic docks stay closed"
-    before = d["Find"].geometry()
+    before = d["Pattern"].geometry()
     w._stage_sync()
-    QTest.qWait(250)
-    assert d["Find"].geometry() == before, "nothing moves at rest"
+    _settle(w)
+    assert d["Pattern"].geometry() == before, "nothing moves at rest"
     w.toggle_drawer("Timeline")
     w.toggle_drawer("Graph")  # same side as Timeline: replaces it
-    QTest.qWait(400)
+    _settle(w)
     assert (
         d["Graph"].is_open
         and not d["Timeline"].is_open
         and d["Graph"].body.isAncestorOf(w.node_view)
     )
-    assert d["Find"].geometry().bottom() < d["Graph"].geometry().top(), (
+    assert d["Pattern"].geometry().bottom() < d["Graph"].geometry().top(), (
         "side drawers end above the bottom one"
     )
     assert d["Graph"].geometry().bottom() < w.stage.view_l.y() + w.stage.view_l.height() - w.stage.view_l.arm_h
-    assert set(w.stage_open) == {"Find", "Lens", "Graph"}
-    assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(
-        w.stage_open
-    )
-    assert d["Find"].caption.text().startswith("FIND ·")
+    assert set(w.stage_open) == {"Pattern", "Lens", "Graph"}
+    assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(w.stage_open) | {"Find"}
+    w._stage_sync()
+    assert d["Lens"].caption.text().startswith("LENS · FIND ·")
     assert w.close_last_drawer() and "Graph" not in w.stage_open
     for _ in range(60):  # the slide out finishes (slow software GL may starve the animation timer)
         if not d["Graph"].isVisible():
@@ -176,7 +183,7 @@ def test_frame_parts_never_move_when_the_selection_changes(stage, app):
     name = w.engine.scene.object_names()[0]
     w.select(name)
     w._stage_sync()
-    assert w.stage.chip.text() == name
+    assert w.stage.chip.text().startswith(name + " · 1 of ")  # where it is in the scene (panels round)
     w.deselect()
     w._stage_sync()
     assert w.stage.chip.text() == "Nothing selected"
@@ -219,7 +226,7 @@ def test_states_have_colour_and_shape():
 def test_stage_tokens_pass_contrast():
     try:
         T.use_theme("stage")
-        for fg, bg, minimum in T.CONTRAST_PAIRS:
+        for fg, bg, minimum, *_ in T.CONTRAST_PAIRS:
             ratio = contrast(T.TOKENS[fg], T.TOKENS[bg])
             assert ratio >= minimum, (
                 f"Stage: {fg} on {bg}: {ratio:.2f}:1, needs {minimum}:1"
@@ -353,11 +360,11 @@ def test_round5_fixes(stage, app):
     assert len(st.main_l.findChildren(type(st.main_l), "stageDivider")) == 0  # dividers are plain widgets
     from PySide6.QtWidgets import QWidget
 
-    assert len([c for c in st.main_l.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 2
+    assert len([c for c in st.main_l.findChildren(QWidget) if c.objectName() == "stageDivider"]) == 3  # file | modes (M1) | verbs
     w._stage_verb("Model")
     w.toggle_drawer("Find", False)
     w.toggle_drawer("Lens", False)
-    assert "Add puts objects in" in st._note
+    assert st._note.startswith("Empty scene") and "Add" in st._note
     w.add_object("rigid_box")
     for _ in range(200):
         if not w.busy and w.selected and "Lens" in w.stage_open:
@@ -390,7 +397,7 @@ def test_window_menu_opens_a_drawer_panel_as_its_drawer(stage, app):
     w.outliner_dock.toggleViewAction().trigger()
     app.processEvents()
     app.processEvents()
-    assert "Find" in w.stage_open and not w.outliner_dock.isVisible()
+    assert "Lens" in w.stage_open and w.prop_tab == "find" and not w.outliner_dock.isVisible()
     w.spreadsheet_dock.toggleViewAction().trigger()
     app.processEvents()
     assert w.spreadsheet_dock.isVisible()
@@ -484,8 +491,12 @@ def test_the_title_pill_keeps_its_width_while_frames_cook(stage):
 def test_lens_fields_show_focus(stage):
     from orrunfx.app.theme import TOKENS
 
-    assert "QFrame#stageDrawer QDoubleSpinBox:focus" in stage.styleSheet() + QApplication.instance().styleSheet()
-    assert TOKENS["border.focus"]
+    # the Gamma style paints fields and their focus ring (tests/app/test_gamma_reskin.py checks the pixels); the
+    # stylesheet must not take the painting back with a background or a border
+    assert QApplication.instance().property("orrunfx_gamma")
+    sheet = stage.styleSheet()
+    assert "QDoubleSpinBox:focus { background" not in sheet and "QDoubleSpinBox:focus {background" not in sheet
+    assert TOKENS["focus.ring"]
 
 
 def test_the_menu_button_lists_templates_at_the_top(stage):

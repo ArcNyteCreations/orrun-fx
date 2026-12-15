@@ -22,7 +22,7 @@ from .params import ParamSpec
 FIELD_IN = Socket("field", "field")
 FIELD_OUT = Socket("field", "field")
 GEO_OUT = Socket("geometry", "geometry")
-PREVIEW_RESOLUTION = 64  # cells across for the display flag's quick mesh
+PREVIEW_RESOLUTION = 96  # cells across a field's quick brick store (the viewport's first bake, node previews)
 MAX_EXTENT = 500.0  # metres; past this the bounds are endless (a half space) and must be set by hand
 
 _V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
@@ -423,6 +423,35 @@ def _edge_bevel(ctx, inputs, p):
     if cuts:
         return _build(ctx, {"kind": "subtract", "children": [root, *cuts]}, [f], parts)
     return _build(ctx, {"kind": "union", "children": [root]}, [f], parts)
+
+
+def _keyed_ops(text) -> bool:
+    from ..fields.edit import keyed
+
+    return keyed(text)
+
+
+@node("field_edit", "Field Edit", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"ops": ParamSpec("Edits", text=True, max_len=2_000_000,
+                               help="Edit mode's ops as data, in order: each aims at a named face, edge, corner or "
+                                    "part (hull.+z, hull.+z|hull.-y) and re-applies whenever anything upstream "
+                                    "changes (docs/FIELD_MODELING.md, Edit mode)"),
+              "rollback": ParamSpec("Rollback", "", -1, 2000, -1, 50, 1, 0, integer=True,
+                                    help="Apply only the ops before this one (-1: all of them)")},
+      defaults={"ops": "[]", "rollback": -1}, timed=lambda p: _keyed_ops(p.get("ops")),
+      summary="Hand edits on named features (bevels, extrudes, cuts), redone when the shape upstream changes")
+def _field_edit(ctx, inputs, p):
+    """Hand edits from Edit mode (M1): an ordered list of ops on named features, re-applied on whatever comes
+    in. An op whose feature is gone or no longer fits turns red with the reason; the rest keep working."""
+    from ..fields import edit as ED
+
+    f = _need(ctx, inputs)
+    try:
+        ops = ED.parse(p["ops"])
+        out, _ = ED.apply(f, ops, ctx.node_id, ctx.frame, int(p["rollback"]))
+    except FieldError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    return {"field": out}
 
 
 @node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
@@ -1046,6 +1075,57 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
     return g
 
 
+def view_bricks(f: FieldModel, cells: int, edges: bool):
+    """The field as a U1 brick store for viewing (``cells`` level-0 cells along its longest side; sharp-edge planes
+    with ``edges``), made once per field and size. The viewport traces it (app/gl_field.py) and the Spreadsheet and
+    node previews read its surface: a field is never meshed for viewing; the mesher is for export (Field to Mesh)."""
+    from ..unified.bricks import EDGE_ANGLE, BrickStore
+
+    def make():
+        lo, hi = f.bounds()
+        ext = float(np.max(np.asarray(hi, np.float64) - np.asarray(lo, np.float64)))
+        if not np.isfinite(ext) or ext <= 0:
+            raise FieldError("the field has no size (empty, or endless like a half space)")
+        if ext > MAX_EXTENT:
+            raise FieldError("the field is endless (a half space?); intersect it with a box to see it")
+        return BrickStore.from_field(f, ext / cells, edges=EDGE_ANGLE if edges else None)
+
+    return f.cached(("bricks", int(cells), bool(edges)), make)
+
+
 def preview_geometry(f: FieldModel) -> Geometry:
-    """The quick mesh the display flag and Spreadsheet show for a field node (made once per field)."""
-    return f.cached(("preview", PREVIEW_RESOLUTION), lambda: field_geometry(f, PREVIEW_RESOLUTION, who=f.root))
+    """What the Spreadsheet, node previews and ``geometry`` show for a field node: one point per surface cell of
+    its quick brick store (U2 surface view), with N and the shape that made it (made once per field). Points, not
+    a mesh: meshing is an export step (Field to Mesh)."""
+
+    def make():
+        from ..unified.views import surface
+
+        try:
+            sv = surface(view_bricks(f, PREVIEW_RESOLUTION, False))
+        except FieldError as e:
+            raise GraphError(f"node {f.root!r}: {e}") from None
+        g = Geometry.from_points(sv.P)
+        if len(sv.P):
+            g.set_attrib("point", "N", np.asarray(sv.N, np.float64))
+            _, owner = f.evaluate(sv.P)
+            names = np.array(f.shape_names(), dtype=object)
+            g.set_attrib("point", "shape_id", owner.astype(np.int64)[:, None], type="int")
+            g.set_attrib("point", "shape", names[owner], type="string")
+            if f.tags:  # the physical parts and their materials (Field Material), as the export mesh carries them
+                tags = f.tags
+                parts = np.array(f.shape_parts(), dtype=object)
+                mats = np.array([tags[q]["material"] if q else "" for q in parts], dtype=object)
+                g.set_attrib("point", "part", parts[owner], type="string")
+                g.set_attrib("point", "material", mats[owner], type="string")
+            from ..fields.inside import point_values
+
+            ins = point_values(f, sv.P)
+            if ins is not None:  # ring or layer number (Field Inside)
+                g.set_attrib("point", "inside", ins[:, None])
+            marks = f.marks(sv.P)
+            if marks is not None:  # scorch from damage and melting
+                g.set_attrib("point", "scorch", np.asarray(marks)[:, None])
+        return g
+
+    return f.cached(("preview", PREVIEW_RESOLUTION), make)

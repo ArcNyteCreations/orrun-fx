@@ -244,6 +244,26 @@ doc section "Photoreal humans in extreme close-up" places the work:
   normal as it is now (a fast-turning patch may restart its history); per-frame `set_shell` round-trips the arrays
   through the host (fine for one character, revisit for crowds).
 
+## FR8 done (strand hair, branch claude/project-thread-p9aimc on FR3's nzespc)
+- `orrunrender.strands`: `Strands` (Catmull-Rom or linear curves, widths per point, pigment per curve),
+  `read_hair_usda` (the hair tool's BasisCurves export), `tessellate` (round cones within 5% of r from the curve),
+  `StrandTree`/`StrandUpload` (one BVH, rides in `SplatTree.st`), `vellus()` on a field. Hit kind 4: prim = piece,
+  `fn` = curve tangent, `fp.x` = radius. Skip index -2 - piece for rays leaving a fibre (`render.strand_skip`).
+- Splat hair removed from the renderer (Gaussians.hair, surfel 3, capsule code, load_hair_splats).  The app's
+  "Hair as Splats" export is retired too (export_hair_splats, splats_fixture, groom_small.npz); fibre_gaussians stays
+  as the U0 size measure.
+- Scale-aware offsets (FR3 handed this to FR8): `Hit.eps`; field hits leave at min(RAY_EPS, 0.05 world cell)
+  (`field_gpu.EPS_CELLS`, `FieldTree.inst_eps`), and field_trace's tmin per instance is min(tmin, eps / 2).
+- Reference: straight fibres render bit-identical to the old capsules; groom (800 strands) mean within 0.01%.
+- Sub-pixel coverage: geometric widening (pieces widened to half a pixel for camera rays, coverage-weighted light,
+  stochastic pass-through) was built, measured and DROPPED: unbiased only on sparse fibres; bands sink under skin
+  (vellus loses coverage at the root) and overlapping bands pick the wrong fibre in dense hair; +7-18% noise on
+  bright backgrounds, -45% on dark. Patch: project files orrun-fx/renderer/fr8/coverage-trial.patch. Point
+  sampling stays; Huang's near-field coverage (footprint / radius) is the in-BSDF sub-pixel integration and its far
+  field is the far-below-pixel (fur) lobe.
+- Open: cubic intersector if memory needs it, fibre-volume LOD for dense far pelts (not needed yet),
+  vellus look (pale fibres, specular) to be tuned against the owner's macro photos in FR7.
+
 ## C3 changes to FR9/FR6 code (characters thread, branch claude/project-thread-j89yjo) - docs/characters/C3.md
 - Shell = two prism layers (inner layer -> sheet -> outer layer), 6 tets a triangle; shell vertices (3 v, 3)
   [inner, sheet, outer]. A rest sheet point now maps onto the posed sheet exactly (it landed up to 0.87 mm off in

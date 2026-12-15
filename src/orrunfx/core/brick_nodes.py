@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Views: a field as a brick store, and the views made from it (docs/UNIFIED_FIELD.md "U2").
+"""Field Views: a field as a brick store, and the views made from it (docs/UNIFIED_FIELD.md "U2"); Field Quad
+Remesh: clean quads from that store (docs/FIELD_MODELING.md "F6").
 
 The node samples its field into a ``unified.bricks.BrickStore`` at the asked cell (made once per field and
 resolution, as Field to Mesh caches its mesh) and hands on one view of it as geometry: the dual contouring
@@ -107,3 +108,82 @@ def _make(V, st, kind: str, lv: int, p) -> Geometry:
         return V.strands(st, int(p["count"]), float(p["length"]), level=lv, droop=float(p["droop"]),
                          seed=int(p["seed"])).to_geometry()
     raise ValueError(f"unknown view {kind!r}")
+
+
+LAYOUTS = ("auto", "regular", "fine")
+
+
+@node("field_quad_remesh", "Field Quad Remesh", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
+      params={"faces": ParamSpec("Faces", "", 16, 2_000_000, 200, 50_000, 100, 0, integer=True,
+                                 help="About this many quads"),
+              "resolution": ParamSpec("Resolution", "", 0, 1024, 0, 512, 1, 0, integer=True,
+                                      help="Cells along the longest side of the bricks the quads are made from; 0 "
+                                           "picks enough for the face count (four cells to an edge)"),
+              "layout": ParamSpec("Layout", choices=LAYOUTS,
+                                  help="regular: laid out at twice the edge and split once (all quads, three in "
+                                       "four vertices regular); fine: laid out at the edge itself, follows "
+                                       "grooves and chamfers down to one edge wide; auto: regular unless two "
+                                       "creases run closer than two edges"),
+              "conformal": ParamSpec("Size follows shape", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
+                                     help="1: quads grow and shrink with the surface (rings round a revolved part "
+                                          "keep their count); 0: every quad the same size"),
+              "crease_angle": ParamSpec("Crease angle", "°", 5.0, 90.0, 10.0, 60.0, 1.0, 1,
+                                        help="Faces meeting at more than this make a sharp edge the quads follow"),
+              "uvs": ParamSpec("UVs", toggle=True, help="Unwrap: seams on sharp edges and shape boundaries")},
+      defaults={"faces": 5000, "resolution": 0, "layout": "auto", "conformal": 1.0, "crease_angle": 35.0,
+                "uvs": True},
+      summary="Clean quads, about {faces}, from the field ({layout} layout)")  # fmt: skip
+def _quad_remesh(ctx, inputs, p):
+    """Well-made quads from a field for animation, UVs and hand editing (F6): the quads follow a cross field
+    from the field itself (principal curvature, sharp edges), sharp edges become edge loops, vertices sit on the
+    exact surface. Points get N and the group ``crease``; primitives get shape / shape_id and chart; vertices
+    get uv."""
+    from ..unified import quadmesh as QM
+
+    f = _need(ctx, inputs)
+    faces = int(round(p["faces"]))
+    res = int(round(p["resolution"]))
+    lo, hi = (np.asarray(b, np.float64) for b in f.bounds())
+    if not np.isfinite(hi - lo).all() or float(np.max(hi - lo)) > MAX_EXTENT:
+        raise GraphError(f"node {ctx.node_id!r}: the field is endless (a half space?); intersect it with a box first")
+    if res <= 0:  # four cells to an edge, from a rough area (the box's) and the face count
+        ext = hi - lo
+        area = 2.0 * float(ext[0] * ext[1] + ext[1] * ext[2] + ext[0] * ext[2])
+        if not area > 0:
+            raise GraphError(f"node {ctx.node_id!r}: the field has no extent to remesh (an empty or flat field?)")
+        res = int(np.clip(np.ceil(4 * float(np.max(ext)) / np.sqrt(0.6 * area / max(faces, 1))), 32, 1024))
+    st = field_store(f, res, ctx.node_id)
+    sub = {"auto": "auto", "regular": True, "fine": False}[p["layout"]]
+    key = ("quads", ctx.node_id, res, faces, p["layout"], float(p["conformal"]), float(p["crease_angle"]),
+           bool(p["uvs"]))
+
+    def make():
+        try:
+            qm = QM.remesh(st, f, faces=faces, crease_angle=float(p["crease_angle"]), uv=bool(p["uvs"]),
+                           conformal=float(p["conformal"]), subdivide=sub)
+        except ValueError as e:
+            raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        return _quad_geometry(f, qm)
+
+    return {"geometry": f.cached(key, make)}
+
+
+def _quad_geometry(f, qm) -> Geometry:
+    polys = qm.polys()
+    g = Geometry.from_polys(qm.V, polys)
+    if not len(polys):
+        return g
+    g.set_attrib("point", "N", qm.N.astype(np.float64))
+    crease = np.zeros(len(qm.V), bool)
+    crease[qm.sharp.ravel()] = True
+    g.set_group("point", "crease", crease)
+    if qm.shape is not None:
+        names = np.array(f.shape_names(), dtype=object)
+        g.set_attrib("prim", "shape_id", qm.shape.astype(np.int64)[:, None], type="int")
+        g.set_attrib("prim", "shape", names[qm.shape], type="string")
+    if qm.uv is not None:
+        n = np.array([len(x) for x in polys])
+        uv = np.concatenate([qm.uv[i, :k] for i, k in enumerate(n)])
+        g.set_attrib("vertex", "uv", uv)
+        g.set_attrib("prim", "chart", qm.chart.astype(np.int64)[:, None], type="int")
+    return g

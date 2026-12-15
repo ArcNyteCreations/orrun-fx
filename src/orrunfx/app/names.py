@@ -49,8 +49,8 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
     "no_poses": "No saved poses yet",
     "motion": "Motion capture",
     "motion_pick": "Import motion…",
-    "motion_pick_tip": "Read a BVH motion capture file and show how its limbs map onto this body (any body plan: "
-                       "a human walk can drive four or six legs)",
+    "motion_pick_tip": "Read a motion file (BVH motion capture, or a USD file's skeletal animation) and show how its "
+                       "limbs map onto this body (any body plan: a human walk can drive four or six legs)",
     "motion_none": "No motion read yet",
     "motion_follows": "follows",
     "motion_nothing": "Nothing",
@@ -60,6 +60,14 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
     "motion_auto_tip": "Put the mapping back to the automatic one (legs to legs, arms to arms, by side)",
     "motion_every": "Key every",
     "motion_every_tip": "One key every this many frames (1: every frame, the closest to the capture)",
+    "motion_follow": "Follow-through",
+    "motion_follow_short": "Follow",
+    "motion_follow_tip": "Tails, and limbs set to Follow-through (such as wings), swing after the body: they lag when "
+                         "it starts, turns or stops, and settle (0%: they ride along stiffly; 100%: loose and heavy). "
+                         "Poses stay inside the limits",
+    "motion_tails": "Swings after the body",
+    "motion_skeleton": "Skeleton",
+    "motion_skeleton_tip": "The file's animated skeleton to read (a USD file can hold several)",
     "motion_import": "Import",
     "motion_import_tip": "Key the motion onto this body from the playhead: feet stay planted and every pose stays "
                          "inside the body's limits (one undo step; keys already there are replaced)",
@@ -104,8 +112,6 @@ EXPORT = {  # File > Export (app/export.py)
                    "scene here is not stepped",
     "hair": "Hair (USD)…",
     "hair_tip": "The selected hair node's fibres as USD curves for Cycles; a simulated groom writes the play range",
-    "hair_splats": "Hair as Splats…",
-    "hair_splats_tip": "The selected hair node's fibres as strand-aligned splats for Orrun Render",
     "greyed": "Greyed out",
     "need_bake": "bake first",
     "need_gas": "no smoke or fire in the scene",

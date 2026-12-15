@@ -22,8 +22,9 @@ binding system.
 - **Twin tiers.** `native.TWINS` lists every kernel, the wrapper that runs it and its tier:
   - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but one.
   - *within rounding*: the twin is a fallback that agrees to float rounding, not bit for bit, and its test
-    says what "close" means. Only `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
-    below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
+    says what "close" means. `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
+    below) and `sdf_eval` (field programs: the recipe rotates with a BLAS matmul and sums with einsum, whose
+    order depends on the CPU, so no fixed order gives its bits; "Brick core" below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
   A twin is never only a test oracle: the app runs it whenever the wheel is missing or lacks the kernel.
 - **Python reaches a kernel only through its wrapper**, which decides with `native.wants(name, use_native)`
   (`has(name)` by default), so an older wheel without a new kernel runs the twin, not an AttributeError.
@@ -111,6 +112,10 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `mesh_levels` (2M triangles, one bucket) | `meshstream.bucket_levels` vertex clustering | 0.28 vs 2.7 s (whole bucket 1.2 vs 3.4 s) |
 | `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
 | `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD, `stream.build_splats`) | 0.17 vs 2.8 s |
+| `brick_build` (hard object, 256 cells) | `BrickStore.from_field` / `from_distance` | 117 vs 643 ms |
+| `brick_edges` (hard object, 256 cells) | `bricks.find_edges` (twin sampling through `sdf_eval`) | 406 vs 1281 ms |
+| `tile_lsq` (1M samples, 30 CG steps) | `colour_quality.Tiles.fit` (`BrickStore.bake_tiles`) | 0.94 vs 4.0 s |
+| `BrickGen` (hard object, 256 cells: a generation + 16 sculpt dabs) | `gen.new_gen`, `BrickGen.edit` (brick objects, docs/BRICK_EDITS.md) | 18 vs 154 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`
@@ -177,8 +182,21 @@ shared-memory slots (regrown when a frame outgrows them), and the worker never o
 read. A 1M-point frame takes about 5 ms (19 ms as a pickle through the pipe). In the app, `SimWorker(engine,
 sim_process=True)` (or `ORRUNFX_SIM_PROCESS=1`) plays through it: any scene edit starts a fresh process from
 frame 0, and a crash emits `simCrashed(frame, resumed_from, log_path)` and carries on from the last checkpoint.
-It is off by default until Stage shows the crash notice. `Engine.cancel_bake()` stops a running bake from any
-thread; baking again carries on from its last checkpoint.
+It is **on by default** (`ORRUNFX_SIM_PROCESS=0` plays in the app's process, as before). The app's engine then
+never builds the sim: the UI asks `SimWorker.sim_frame` for the frame, and drag and pinch act at it through
+`Engine.sim_elsewhere` (the play process runs the change again from the start). A crash shows a toast with the
+frame and the log (one `sim-crash-*.log` per crash in the app's log folder) and drops the cooked frames past the
+checkpoint play carries on from. A baked or recovered cache of the same scene is lent to the play process, so
+play carries on from the bake's checkpoint, and handed back before `export_cache`, `bake` or recording.
+Known gap: agent tools that step on their own (`contact_sheet`, `scene_image` of a running sim, gas exports,
+`bake_hair_hull`) still build a sim in the app's process. `Engine.cancel_bake()` stops a running bake from any
+thread; baking again carries on from its last checkpoint. After a crash of the whole app, recovering the scene
+moves the bake cache to the new session (`recovery.adopt_cache`), so baking again carries on there too
+(`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).
+
+A frame carries at most `ORRUNFX_VIEW_POINTS` (2M) fluid particles to the viewport: past it every k-th particle
+is gathered on the solver's device with its speed (`app/snapshot.fluid_view`), so a big fluid never copies all
+positions and velocities to the host each frame. Solvers and caches keep every particle.
 
 ## Level of detail
 
@@ -470,3 +488,35 @@ for pods, render farms and agents.
 
 Not planned: a UI in Rust, rewriting Warp kernels, or porting the sims. The study found Python wasn't their
 bottleneck.
+
+## Brick core (unified field)
+
+The unified field's brick build and reads (stack judge round 2026-12-15: the brick core moves to Rust, numpy
+stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
+
+- `sdf_eval`: a field recipe compiled to a program (`orrunfx.unified.sdf_native.compile_model`: shapes,
+  booleans with every blend, morph, groove, shell, offset, displace, mirror, array, radial, transforms) and
+  evaluated the way the recipe's numpy code is, batch for batch, including where it culls. Recipes with cage,
+  edge, damage, band or scatter nodes give None and use the recipe. Within rounding of the recipe (above).
+- `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
+  the same program in the same batches. Also builds from an exact triangle-mesh distance (`meshsdf`: BVH,
+  angle-weighted pseudonormal sign; same bits as the brute-force numpy twin). Without the core, meshes over
+  `meshsdf.TWIN_MAX` triangles use Warp's BVH (`materials.exact_mesh_distance`).
+- `brick_edges`: the sharp-edge pass (`find_edges`) for a program or mesh: same bits as the numpy code sampling
+  the same program through `sdf_eval`. The numpy side keeps every sum in a fixed order for this (`_dot3`,
+  `_seq_sum`, Cramer's rule in `_solve3` for the corner point), and the Rust side follows numpy's NaN and tie
+  rules for max, min, argmax, argmin and median. The third pass (cells next to an edge cell borrowing its
+  planes, `_borrow_planes`) runs in the same chunks and picks the same neighbour on ties.
+- `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
+  and the 9^3 apron built on it.
+- `BrickGen` (a class, not a function): copy-on-write generations of a store's shape and the edit kernel on the
+  bricks an edit reaches (docs/BRICK_EDITS.md). Its twin `unified.gen.BrickGen` gives the same pages, dirty
+  lists, content hashes and undo byte counts; `gen.new_gen` picks one. The compiled edit finds the bricks in
+  reach chunk by chunk, so a dab costs the bricks it touches (about 1-2 ms on the hard object at 512 and 1024
+  cells), not the store.
+
+Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds in 0.48 s instead of 3.06 s
+(303 to 143 MB over start); with sharp edges, 1.9 s instead of 12.6 s (417 MB peak RSS against 584 MB). The
+SciFi helmet's bricks take 18 s instead of 505 s, and its whole import (`materials.import_parts`: bricks, tile
+bakes, BC encoding) 198 s and 5.9 GB peak instead of 815 s and 7.3 GB; what is left there is numpy raster,
+BC encoders, dilation and the coarse tile levels. The apron is 20x faster.

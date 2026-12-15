@@ -20,10 +20,12 @@ def cuda_device() -> str | None:
     return "cuda:0" if wp.is_cuda_available() else None
 
 
-# Wall-clock limits fail only where the machine is ours alone: nightly runs and ORRUNFX_STRICT_TIMING=1.
-# On pull requests, shared CI runners run other jobs beside ours, so a slow run is a warning, not a red X
-# (a correctness check never goes through here). tests/cloud/test_ci_health.py rejects raw `assert time...`.
-STRICT_TIMING = any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMING", "ORRUNFX_NIGHTLY"))
+# Wall-clock limits fail only where the machine is ours alone: nightly runs and ORRUNFX_STRICT_TIMING=1, on the PC
+# or a dev machine. GitHub's hosted runners are shared VMs (2-5x slower at random), so there a slow run is a
+# warning even at night: the nightly Windows/Linux jobs were red on speed gates alone (0.45 s vs 0.3 s, issue 259).
+# A correctness check never goes through here. tests/cloud/test_ci_health.py rejects raw `assert time...`.
+STRICT_TIMING = any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMING", "ORRUNFX_NIGHTLY")) and (
+    os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted")
 
 
 def check_speed(ok: bool, message: str) -> None:
@@ -116,3 +118,35 @@ def wait_until(cond, timeout: float = 300, *, pump=None, step: float = 0.01, wha
         if pump is not None:
             pump()
         time.sleep(step)
+
+
+def look_still(name: str, image) -> "os.PathLike | None":
+    """Save a still for the look judges when ``ORRUNFX_LOOK_OUT`` names a folder (the GPU nightly sets it for
+    tests marked ``look_still``; .github/workflows/gpu-tests.yml posts them to the "Look check: gpu-nightly"
+    issue). ``image`` is an HxWx3/4 uint8 array or a QImage. Returns the path, or None when not collecting."""
+    out = os.environ.get("ORRUNFX_LOOK_OUT")
+    if not out:
+        return None
+    from pathlib import Path
+
+    path = Path(out) / f"{name}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if hasattr(image, "save"):  # QImage
+        image.save(str(path))
+    else:  # plain PNG with the standard library (Pillow is not a dev dependency)
+        import struct
+        import zlib
+
+        import numpy as np
+
+        px = np.ascontiguousarray(image, dtype=np.uint8)
+        h, w, c = px.shape
+        raw = b"".join(b"\0" + px[y].tobytes() for y in range(h))
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 6 if c == 4 else 2, 0, 0, 0)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw))
+                         + chunk(b"IEND", b""))
+    return path

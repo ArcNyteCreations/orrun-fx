@@ -28,8 +28,9 @@
 #   repo, tag, asset              github-release: the repository, the tag ("latest" = newest), the picker
 #   skip_tags, only_tags          github-release: drop releases whose tag starts with these / keep only these
 #   fallback_repo                 github-release: looked up when repo has no release for this machine
-#   dest                          where it goes: {components} = the components folder,
-#                                 {comfyui} = the ComfyUI folder chosen in the setup window
+#   dest                          where it goes: {components} = the components folder
+#   hidden                        why the setup window and installer leave it out for now (a paused
+#                                 feature); `orrunfx-components install <id>` still installs it
 #   env                           variables the app sets at start-up when the component is installed;
 #                                 {dest} = its folder, {found:REL} = the folder that holds REL inside it
 #   modules                       Orrun FX modules that use it (the drift test reads these)
@@ -84,7 +85,7 @@ platforms = ["windows", "linux"]
 source = "github-release"
 # Orrun FX's own ZOZO build (upstream plus packaging/zozo/*.patch, which adds buckling), released in this
 # repository under "zozo-..." tags by .github/workflows/zozo-release.yml
-repo = "ToraEch/orrun-fx"
+repo = "ArcNyteCreations/orrun-fx"
 only_tags = ["zozo-"]
 fallback_repo = "st-tech/ppf-contact-solver"  # only when tag is "latest" and this repo has no build for the machine
 # pinned with its hashes (review 2026-12-13, SEC-5): a new zozo-release run publishes a release, and a PR bumps
@@ -102,146 +103,7 @@ dest = "{components}/zozo"
 drop = ["**/.ppf-selfcontained"]
 env = { ORRUNFX_ZOZO_ROOT = "{found:frontend/__init__.py}" }
 modules = ["orrunfx.solvers.cloth_zozo"]
-pins = { "orrunfx.solvers.cloth_zozo:RELEASES" = "https://api.github.com/repos/ToraEch/orrun-fx/releases", "orrunfx.solvers.cloth_zozo:UPSTREAM_RELEASES" = "https://api.github.com/repos/st-tech/ppf-contact-solver/releases", "orrunfx.solvers.cloth_zozo:RELEASE_TAG_PREFIX" = "zozo-" }
-
-# ---------------------------------------------------------------------------------------------------
-[[component]]
-id = "comfyui"
-name = "ComfyUI (portable, NVIDIA)"
-purpose = "Runs the image models InsideOut paints textures with. Start it with run_nvidia_gpu.bat."
-group = "InsideOut AI painting"
-product = "insideout"
-required = false
-version = "latest"
-licence = "GPL-3.0"
-licence_url = "https://github.com/Comfy-Org/ComfyUI/blob/master/LICENSE"
-homepage = "https://github.com/Comfy-Org/ComfyUI"
-redistribute = true
-# about 2 GB with its own Python and PyTorch, so setup fetches it
-bundle = false
-platforms = ["windows"]
-source = "github-release"
-repo = "Comfy-Org/ComfyUI"
-tag = "latest"
-asset = "orrunfx.components.pickers:comfyui_windows"
-approx_size = 2_000_000_000
-extract = { strip = "ComfyUI_windows_portable/", keep = ["*"] }
-# an update keeps what the user (and setup) put inside it
-preserve = ["ComfyUI/models", "ComfyUI/custom_nodes", "ComfyUI/input", "ComfyUI/output", "ComfyUI/user"]
-dest = "{components}/comfyui"
-
-[[component]]
-id = "comfyui-ipadapter-plus"
-name = "IPAdapter Plus nodes for ComfyUI"
-purpose = "The ComfyUI nodes that load IP-Adapter, used by InsideOut's painting flow."
-group = "InsideOut AI painting"
-product = "insideout"
-required = false
-version = "a0f451a"
-licence = "GPL-3.0"
-licence_url = "https://github.com/cubiq/ComfyUI_IPAdapter_plus/blob/main/LICENSE"
-homepage = "https://github.com/cubiq/ComfyUI_IPAdapter_plus"
-redistribute = true
-bundle = false
-source = "github-commit"
-repo = "cubiq/ComfyUI_IPAdapter_plus"
-commit = "a0f451a5113cf9becb0847b92884cb10cbdec0ef"
-approx_size = 2_000_000
-extract = { strip = "ComfyUI_IPAdapter_plus-a0f451a5113cf9becb0847b92884cb10cbdec0ef/", keep = ["*"] }
-dest = "{comfyui}/custom_nodes/ComfyUI_IPAdapter_plus"
-
-# ---------------------------------------------------------------------------------------------------
-# InsideOut AI texture painting (nb_gen "sdxl_union_ipadapter" flow, the commercial-safe one).
-# They go into the ComfyUI folder the user picks; InsideOut talks to that ComfyUI on 127.0.0.1.
-
-[[component]]
-id = "realvisxl-v5"
-name = "RealVisXL V5.0 (SDXL)"
-purpose = "Image model InsideOut paints skin and clothing textures with."
-group = "InsideOut AI painting"
-product = "insideout"
-required = false
-version = "5.0 fp16"
-licence = "CreativeML Open RAIL++-M"
-licence_url = "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md"
-homepage = "https://huggingface.co/SG161222/RealVisXL_V5.0"
-redistribute = true
-bundle = false
-accept_licence = true
-source = "url"
-dest = "{comfyui}/models/checkpoints"
-
-[[component.files]]
-url = "https://huggingface.co/SG161222/RealVisXL_V5.0/resolve/main/RealVisXL_V5.0_fp16.safetensors"
-sha256 = "6a35a7855770ae9820a3c931d4964c3817b6d9e3c6f9c4dabb5b3a94e5643b80"
-size = 6938065488
-path = "RealVisXL_V5.0_fp16.safetensors"
-
-[[component]]
-id = "controlnet-union-sdxl"
-name = "ControlNet Union SDXL ProMax"
-purpose = "Keeps painted textures on the body's shape (depth, normal and line guides)."
-group = "InsideOut AI painting"
-product = "insideout"
-required = false
-version = "1.0 promax"
-licence = "Apache-2.0"
-licence_url = "https://huggingface.co/xinsir/controlnet-union-sdxl-1.0"
-homepage = "https://huggingface.co/xinsir/controlnet-union-sdxl-1.0"
-redistribute = true
-bundle = false
-source = "url"
-dest = "{comfyui}/models/controlnet"
-
-[[component.files]]
-url = "https://huggingface.co/xinsir/controlnet-union-sdxl-1.0/resolve/main/diffusion_pytorch_model_promax.safetensors"
-sha256 = "9fae2e50cb431bfcbe05822b59ec2228df545ef27f711dea8949e9f4ed9f7cdc"
-size = 2513342408
-path = "controlnet_union_sdxl_promax.safetensors"
-
-[[component]]
-id = "ip-adapter-plus-sdxl"
-name = "IP-Adapter Plus SDXL"
-purpose = "Carries the look of a reference image into painted textures."
-group = "InsideOut AI painting"
-product = "insideout"
-required = false
-version = "vit-h"
-licence = "Apache-2.0"
-licence_url = "https://huggingface.co/h94/IP-Adapter"
-homepage = "https://huggingface.co/h94/IP-Adapter"
-redistribute = true
-bundle = false
-source = "url"
-dest = "{comfyui}/models/ipadapter"
-
-[[component.files]]
-url = "https://huggingface.co/h94/IP-Adapter/resolve/main/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors"
-sha256 = "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581"
-size = 847517512
-path = "ip-adapter-plus_sdxl_vit-h.safetensors"
-
-[[component]]
-id = "clip-vision-vit-h"
-name = "CLIP ViT-H/14 image encoder"
-purpose = "Reads reference images for IP-Adapter."
-group = "InsideOut AI painting"
-product = "insideout"
-required = false
-version = "laion2B-s32B-b79K"
-licence = "MIT"
-licence_url = "https://huggingface.co/laion/CLIP-ViT-H-14-laion2B-s32B-b79K"
-homepage = "https://huggingface.co/h94/IP-Adapter"
-redistribute = true
-bundle = false
-source = "url"
-dest = "{comfyui}/models/clip_vision"
-
-[[component.files]]
-url = "https://huggingface.co/h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors"
-sha256 = "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030"
-size = 2528373448
-path = "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+pins = { "orrunfx.solvers.cloth_zozo:RELEASES" = "https://api.github.com/repos/ArcNyteCreations/orrun-fx/releases", "orrunfx.solvers.cloth_zozo:UPSTREAM_RELEASES" = "https://api.github.com/repos/st-tech/ppf-contact-solver/releases", "orrunfx.solvers.cloth_zozo:RELEASE_TAG_PREFIX" = "zozo-" }
 
 # ---------------------------------------------------------------------------------------------------
 # Film audio tools. Each runs in its own Python environment (they pin clashing PyTorch versions), made by
@@ -276,6 +138,7 @@ purpose = "Speaks background characters' lines, and designs reference voices for
 group = "Film audio"
 product = "orrun-fx"
 required = false
+hidden = "paused with the film-audio work; its Hugging Face requirements are not pinned yet (backlog B12)"
 version = "qwen-tts 0.1.1, 1.7B models"
 licence = "Apache-2.0"
 licence_url = "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base"
@@ -300,6 +163,7 @@ purpose = "The default voice converter: turns an actor's take into a character's
 group = "Film audio"
 product = "orrun-fx"
 required = false
+hidden = "paused with the film-audio work; its Hugging Face requirements are not pinned yet (backlog B12)"
 version = "main"
 licence = "CC-BY-4.0 (credit LAION); bundled Chatterbox parts MIT"
 licence_url = "https://huggingface.co/laion/Humaneness-Voice-Converter/blob/main/NOTICE.md"
@@ -325,6 +189,7 @@ purpose = "Optional second converter for lines not in English (its content encod
 group = "Film audio"
 product = "orrun-fx"
 required = false
+hidden = "paused with the film-audio work; its Hugging Face requirements are not pinned yet (backlog B12)"
 version = "fe5286a"
 licence = "Apache-2.0"
 licence_url = "https://github.com/ASLP-lab/MeanVC/blob/main/LICENSE"
@@ -351,6 +216,7 @@ purpose = "Makes foley and sound effects from the sim's sound events and text cu
 group = "Film audio"
 product = "orrun-fx"
 required = false
+hidden = "paused with the film-audio work; its Hugging Face requirements are not pinned yet (backlog B12)"
 version = "small-sfx"
 licence = "Stability AI Community License"
 licence_url = "https://stability.ai/license"
@@ -381,6 +247,7 @@ modules = ["orrunfx.audio.foley.render"]
 "orrunfx.components.fetch" = "the component downloader itself"
 "orrunfx.components.hf" = "the component downloader's Hugging Face side (file lists and model files)"
 "orrunfx.components.store" = "resolves GitHub release assets for components"
+"orrunfx.updates" = "Help > Check for Updates: reads this repository's GitHub release list to say whether a newer Orrun FX is out; downloads nothing"
 
 # ---------------------------------------------------------------------------------------------------
 # Blender renders Orrun FX caches (orrunfx-blender) and hosts the InsideOut add-on. A Blender the user
@@ -493,3 +360,33 @@ url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185
 sha256 = "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d"
 size = 4399
 path = "OFL.txt"
+
+# ---------------------------------------------------------------------------------------------------
+[[component]]
+id = "mesa-llvmpipe"
+name = "Mesa software OpenGL (llvmpipe)"
+purpose = "Draws the viewport on PCs whose graphics driver has no OpenGL 3.3 (Remote Desktop, VMs, basic display)."
+group = "Interface"
+product = "orrun-fx"
+required = true
+version = "26.3.1"
+licence = "MIT"
+licence_url = "https://docs.mesa3d.org/license.html"
+homepage = "https://github.com/pal1000/mesa-dist-win"
+redistribute = true
+# inside the installer (owner's call 2026-12-14): a PC without OpenGL 3.3 still opens the same viewport offline.
+# Qt's own opengl32sw.dll is Mesa 11.2 and gives only OpenGL 3.0 on Windows (seen on the Windows CI runner)
+bundle = true
+platforms = ["windows"]
+source = "url"
+dest = "{components}/mesa/26.3.1"
+env = { ORRUNFX_MESA_GL = "{dest}" }
+modules = ["orrunfx.app.soft_gl"]
+pins = { "orrunfx.app.soft_gl:MESA_VERSION" = "26.3.1" }
+
+[[component.files]]
+url = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"
+sha256 = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
+size = 66270373
+# the 64-bit desktop OpenGL only: opengl32.dll (the WGL front) and the gallium driver it loads
+extract = { strip = "x64/", keep = ["opengl32.dll", "libgallium_wgl.dll"] }

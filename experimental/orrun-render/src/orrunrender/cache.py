@@ -25,6 +25,8 @@ import warp as wp
 from . import field_gpu as FG
 from .field_gpu import APRON3, KEY_Y, FieldTree, find_brick, sample_brick_e, smooth_gradient
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 CACHE_CELLS = 1 << 18  # target number of triangle cells (both sides counted once)
 MAX_RES = 64
 SPLAT_K = 8  # N8: neighbours per surfel for the splat smooth read
@@ -287,7 +289,9 @@ def cache_entry(cd: CacheData, kind: int, prim: int, x: wp.vec3, d: wp.vec3, ng:
                 fb: int, fp: wp.vec3, fn: wp.vec3) -> int:
     """Index into cd.e for a hit of ray direction d (kind 1 triangle with geometric normal ng, kind 2
     Gaussian, kind 3 field: instance prim, brick row fb, brick cells fp, local normal fn); -1 = no entry
-    (hair, a field brick with no entries, the inside of a field surface)."""
+    (strand hair, kind 4; a field brick with no entries; the inside of a field surface)."""
+    if kind >= 4:
+        return -1
     if kind == 3:
         return field_entry(cd, prim, fb, fp, fn, ng, d)
     if kind == 1:
@@ -300,8 +304,6 @@ def cache_entry(cd: CacheData, kind: int, prim: int, x: wp.vec3, d: wp.vec3, ng:
         k = cd.tri_off[prim] + tri_cell(x, a, b, c, cd.tri_res[prim])
         return 2 * k + side
     sf = g_surfel[prim]
-    if sf == 3:
-        return -1
     side = int(0)
     if sf >= 1:
         rt = g_rt[prim]
@@ -541,7 +543,7 @@ class FieldCache:
         rr = r * r
         slot = np.full(6 * max(n_rows, 1), -1, np.int64)
         split_all = np.full(6 * max(n_rows, 1), np.inf, np.float32)
-        cen_all, brick_all, soff_off, sp_all, sn_all, cnt_all = [], [], [], [], [], []
+        cen_all, brick_all, sp_all, sn_all, cnt_all = [], [], [], [], []
         store_first, store_n = [], []
         total = 0
         for st, ((row, p, nrm), (f, key, layer, split, used)) in enumerate(zip(samp, lay)):

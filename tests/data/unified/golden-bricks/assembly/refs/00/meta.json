@@ -35,7 +35,7 @@
   28
  ],
  "level_edges": [
-  700,
+  1453,
   0,
   0
  ],
@@ -148,5 +148,6 @@
   }
  ],
  "refs": [],
- "instances": 0
+ "instances": 0,
+ "hero_instances": 0
 }

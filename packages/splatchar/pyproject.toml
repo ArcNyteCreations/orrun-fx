@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Anatomical Gaussian-splat characters: bones, muscles, fat and skin, with splats on the skin"
 readme = "README.md"
 license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSE-CUDA-EXCEPTION.txt"]  # GPLv3 section 7 permission (docs/LICENSING.md)
 requires-python = ">=3.11"
 # The light core: what Orrun FX imports (anatomy field, skeleton and MHR loader, skin sheet, flesh
 # solver, implants, validator, package reader and writer, mesh export, GPU posing). Nothing here may

@@ -1,0 +1,1 @@
+Hand-run gates automated (owner runs no tests): kill test on CUDA in gpu-tests, pyro look and pod crash gate nightly on the local 4090 with stills posted to "Look check" issues for a judge round, `gpu_repeat` CUDA gates run 4 extra times nightly, `look_still` stills judged from the gpu-nightly issue.

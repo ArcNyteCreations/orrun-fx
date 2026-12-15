@@ -23,6 +23,13 @@ ENGINES = ["cepstral",
 FORMANT_MOVE = {"cepstral": 0.05, "praat": 0.15, "world": 0.12}
 
 
+@pytest.fixture(autouse=True)
+def in_this_process(monkeypatch):
+    """These tests check the sound, so they run the chain here even when another test loaded Warp; running it
+    in the voice FX process is test_fx_isolation.py's job."""
+    monkeypatch.setattr(fx, "shares_process_with_warp", lambda: False)
+
+
 @pytest.fixture(params=ENGINES)
 def engine(request, monkeypatch):
     monkeypatch.setattr(fx, "engine", lambda: request.param)

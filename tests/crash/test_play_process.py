@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from orrunfx.app.worker import SimWorker  # noqa: E402
-from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 
 pytestmark = pytest.mark.timeout(600)
 
@@ -24,7 +24,7 @@ def _worker():
     return e, w, frames, crashes
 
 
-def test_play_matches_in_process_and_an_edit_restarts():
+def test_play_matches_in_process_and_an_edit_starts_again_in_the_same_process():
     e, w, frames, _ = _worker()
     ref = Engine()
     ref.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
@@ -37,9 +37,15 @@ def test_play_matches_in_process_and_an_edit_restarts():
         first = w.live
         w._run("step", {"frames": 1})
         assert w.live is first and frames[-1].frame == 4  # same scene: the same process carries on
+        pid = first.proc.pid
         e.translate_object("heavy", [0.05, 0.0, 0.0])
         w._run("step", {"frames": 1})
-        assert w.live is not first and frames[-1].frame == 1  # an edit starts again from frame 0
+        # an edit starts again from frame 0, in the same process: a new process per edit took seconds each, and
+        # the UI monkey's bursts of edits never went idle in 600 s (ui-stress seeds 32200, 32217, December 2026)
+        assert w.live is first and first.proc.pid == pid and frames[-1].frame == 1
+        ref.translate_object("heavy", [0.05, 0.0, 0.0])
+        ref.step(1)
+        assert np.array_equal(frames[-1].points, ref.sim.solvers["fluid"].positions())  # the edited scene
         assert w._run("reset", {})["frame"] == 0
     finally:
         w.shutdown()
@@ -57,5 +63,18 @@ def test_a_crash_in_play_is_reported_and_play_carries_on(monkeypatch):
         assert len(crashes) == 1 and crashes[0][0] == 2 and crashes[0][1] >= 2
         assert e.scene.object_names()
         monkeypatch.delenv("ORRUNFX_TEST_CRASH_AT")
+    finally:
+        w.shutdown()
+
+
+def test_a_refused_edit_keeps_the_play_process():
+    e, w, frames, _ = _worker()
+    try:
+        w._run("step", {"frames": 2})
+        first = w.live
+        with pytest.raises(CommandError):
+            e.set_param("heavy", "density", -5.0)  # refused: the scene rolls back to an equal copy
+        w._run("step", {"frames": 1})
+        assert w.live is first and frames[-1].frame == 3  # play carries on, never back to frame 0
     finally:
         w.shutdown()

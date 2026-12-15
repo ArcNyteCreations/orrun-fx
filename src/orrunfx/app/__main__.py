@@ -132,7 +132,8 @@ def self_test(report_path: str) -> int:
 
         e = Engine()
         e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cpu")
-        stats = e.step(2)
+        # the clean-machine test plays a starter scene for longer (ORRUNFX_SELFTEST_FRAMES=60)
+        stats = e.step(max(1, int(os.environ.get("ORRUNFX_SELFTEST_FRAMES", "2"))))
         return {"frame": stats["frame"], "objects": len(e.scene.object_names())}
 
     def window():
@@ -145,9 +146,27 @@ def self_test(report_path: str) -> int:
         w.show()
         app.processEvents()
         n = len(w.node_view.items_by_id)
+        pc = [[c.state, c.text] for c in w.pc_checks()]  # the start screen's "This PC" lines (no-GPU message)
         w.close()
         app.processEvents()
-        return {"window": True, "nodes": n}
+        return {"window": True, "nodes": n, "pc_checks": pc}
+
+    def self_contained():
+        """The installed app runs on its own: every loaded module comes from the app folder, not from a Python,
+        CUDA toolkit or Blender on the machine (the clean-machine test, docs/handoff/CLEAN_MACHINE_TEST.md)."""
+        if not getattr(sys, "frozen", False):
+            return {"skipped": "not the installed app"}
+        from ..components.store import components_home
+
+        home = Path(sys.executable).resolve().parent
+        allowed = (home, components_home().resolve())  # the app folder, and tools the Components window fetched
+        outside = sorted({str(Path(f).resolve()) for m in list(sys.modules.values())
+                          if isinstance(f := getattr(m, "__file__", None), str) and Path(f).is_absolute()
+                          and not any(a in Path(f).resolve().parents for a in allowed)})
+        if outside:
+            raise RuntimeError(f"modules loaded from outside {home}: {outside[:10]}")
+        return {"home": str(home), "modules": len(sys.modules),
+                "env": {k: os.environ.get(k) for k in ("PYTHONHOME", "PYTHONPATH", "CUDA_PATH")}}
 
     def simulate_gpu():
         """The same two frames on the GPU, when there is one (the CPU check above always runs)."""
@@ -184,12 +203,29 @@ def self_test(report_path: str) -> int:
             raise RuntimeError(f"the stub arm drifted {drift} m at rest")
         return {"points": len(ch.body.points), "frames": 2, "rest_drift_m": drift}
 
+    def voice_fx():
+        """A voice FX chain runs in its own process (orrunfx.exe --voicefx), and pedalboard / Praat never load
+        here beside Warp (docs/LICENSING.md)."""
+        import numpy as np
+
+        from ..audio.voice import fx
+
+        x = np.sin(np.arange(12000) / 24000 * 2 * np.pi * 140).astype(np.float32)
+        # only what this run loads counts: a test process may hold them already from the audio tests
+        before = {m for m in ("pedalboard", "parselmouth") if m in sys.modules}
+        y = fx.apply(x, 24000, "large_creature")
+        loaded = [m for m in ("pedalboard", "parselmouth") if m in sys.modules and m not in before]
+        if loaded or not np.isfinite(y).all():
+            raise RuntimeError(f"voice FX ran beside Warp ({loaded}) or gave NaN")
+        return {"engine": fx.engine(), "isolated": fx.shares_process_with_warp(), "samples": int(y.shape[1])}
+
     def components():
         """The manifest loads, the installer shipped every bundled component, and installed ones load."""
         from ..components import load, status
 
         m = load()
         out = {c.id: vars(status(c)) for c in m.for_platform()}
+        report["hidden_components"] = [c.id for c in m.components if c.hidden]  # paused: never offered
         if getattr(sys, "frozen", False):
             missing = [c.id for c in m.for_platform() if c.bundle and out[c.id]["where"] != "bundled"]
             if missing:
@@ -203,10 +239,12 @@ def self_test(report_path: str) -> int:
     check("components", components)
     check("warp", warp)
     check("native_core", native_core)
+    check("voice_fx", voice_fx)
     check("simulate", simulate)
     check("simulate_gpu", simulate_gpu)
     check("character", character)
     check("window", window)
+    check("self_contained", self_contained)  # last: after every other check has loaded what it needs
     report["ok"] = ok
     Path(report_path).write_text(json.dumps(report, indent=2), encoding="utf-8")
     return 0 if ok else 1
@@ -245,6 +283,22 @@ def preload_native_libraries() -> None:
         from pxr import Gf, Sdf, Tf, Usd, UsdGeom  # noqa: F401
     except ImportError:  # USD is optional for some installs; nothing to race with then
         pass
+
+
+def install_kernels() -> None:
+    """Put the installer's precompiled solver kernels where Warp looks, before any kernel loads (core/gpu_kernels).
+    Every process that simulates calls it: the copy happens once, and each process picks CUBIN or PTX for itself."""
+    from ..core import gpu_kernels
+
+    if gpu_kernels.shipped_dir() is None:  # a source checkout: Warp compiles and caches as it always did
+        return
+    try:
+        rep = gpu_kernels.install()
+    except Exception as e:  # noqa: BLE001 - a broken kernel folder only costs a compile later
+        print(f"gpu kernels: not installed ({e})", file=sys.stderr)
+        return
+    if rep.get("copied") or rep.get("skipped"):
+        print(f"gpu kernels: {rep}", file=sys.stderr)
 
 
 def offer_first_run(window) -> None:
@@ -299,24 +353,35 @@ def install_components(which: str, report_path: str | None) -> int:
 def main(argv: list[str] | None = None) -> int:
     ensure_streams()
     raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["--glprobe"]:  # which OpenGL the system driver gives (soft_gl: run before the window loads any)
+        from .soft_gl import probe_main
+
+        return probe_main()
     if raw[:1] == ["--simworker"]:  # the installed app bakes sims in a copy of itself (Engine.bake)
         from ..components import activate
         from ..core import simworker
 
         activate()
+        install_kernels()
         return simworker.run(raw[1:])
     if raw[:1] == ["--livesim"]:  # ... and plays them in one too, so a solver crash never closes the app
         from ..components import activate
         from ..core import livesim
 
         activate()
+        install_kernels()
         return livesim.serve()
     if raw[:1] == ["--liveflesh"]:  # ... and the Pose tool's live flesh, so it never waits on the window
         from ..components import activate
         from ..core import liveflesh
 
         activate()
+        install_kernels()
         return liveflesh.serve()
+    if raw[:1] == ["--voicefx"]:  # ... and voice FX away from Warp: pedalboard/Praat are GPL-only (docs/LICENSING.md)
+        from ..audio.voice import fxworker
+
+        return fxworker.main(raw[1:])
     args = parse(argv)
     if args.version:
         print(f"orrun-fx {__version__}")
@@ -325,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     from ..components import activate
 
     activate()  # point the solvers at installed and bundled components (ZOZO, Steam Audio...)
+    install_kernels()  # the installer's precompiled solver kernels, before any solver builds
     if args.zozo_check:
         return zozo_check(args.zozo_check)
     if args.install_components:
@@ -332,6 +398,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return self_test(args.self_test)
 
+    from . import soft_gl
+
+    soft_gl.choose()  # no OpenGL 3.3 driver (Windows): Mesa's software OpenGL, loaded before Qt or PyOpenGL touch GL
     from PySide6.QtWidgets import QApplication
 
     from .main_window import MainWindow
@@ -374,10 +443,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.shading:
         apply_shading(w, args.shading)
     w.show()
+    if soft_gl.active():
+        w.notice("No OpenGL 3.3 graphics driver here: the viewport draws with software OpenGL (slower)", 12000)
     from PySide6.QtCore import QTimer
 
     if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash
-        QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
+        QTimer.singleShot(400, w, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
     start = None
     if not args.scene and not args.components:
         start = w.maybe_show_start_screen()

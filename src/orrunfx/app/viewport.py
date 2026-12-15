@@ -13,15 +13,18 @@ from __future__ import annotations
 
 import math
 import time
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
+from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
 from . import shader_check as SC
+from . import view_modes as VM
+from .stage.selection import sel_colour
 from .theme import TOKENS
 
 # Unit cube corners and faces (outward normals), for drawing boxes.
@@ -31,6 +34,12 @@ _FACES = [
     ((0, 4, 5, 1), (0, -1, 0)), ((2, 3, 7, 6), (0, 1, 0)),
     ((0, 2, 6, 4), (0, 0, -1)), ((1, 5, 7, 3), (0, 0, 1)),
 ]  # fmt: skip
+def _rgba(rgb, a: float = 1.0) -> QColor:
+    """A QColor from float rgb (clamped to 0..1) and alpha."""
+    r, g, b = (min(1.0, max(0.0, float(x))) for x in rgb[:3])
+    return QColor.fromRgbF(r, g, b, float(a))
+
+
 _LIGHT = np.array([0.35, -0.5, 0.8]) / np.linalg.norm([0.35, -0.5, 0.8])
 ORBIT_STEP = 0.008  # radians per pixel of mouse at orbit speed 1
 PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
@@ -116,13 +125,15 @@ class OrbitCamera:
 
     MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
 
-    def frame(self, lo, hi):
+    def frame(self, lo, hi) -> bool:
+        """Look at the box; False (and the view kept) when it holds no finite numbers."""
         lo, hi = np.asarray(lo, float), np.asarray(hi, float)
         if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
-            return  # nothing sensible to frame: keep the view
+            return False  # nothing sensible to frame: keep the view
         self.target = (lo + hi) / 2
         radius = max(float(np.linalg.norm(hi - lo)) / 2, self.MIN_FRAME_RADIUS)
         self.distance = radius / math.sin(0.5 * self.fov) * 1.05  # never 0: pan and zoom divide by it
+        return True
 
 
 class ViewportControls:
@@ -130,10 +141,20 @@ class ViewportControls:
 
     TOOLS = ("select", "move", "add", "groom", "field")
 
+    if TYPE_CHECKING:  # set by the window or the widget class this mixes into
+        scene: Any
+        snapshot: Any
+        camera: Any
+        update: Any
+
     def _init_controls(self) -> None:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
+        # Stage (Gamma phase 3): on_hover(name | None) when the object under the mouse changes; on_painted() after
+        # every frame drawn, so the selection marks and the edit box follow the camera and the sim
+        self.on_hover = self.on_painted = None
+        self._hover_name: str | None = None
         # on_pick_node(node): a click on the displayed mesh where a field node made it (its ``shape`` faces)
         self.on_pick_node = None
         # field modeling tools (F4): tool "field" with field_kind pull | bevel | slot | loopcut; the window gets
@@ -191,6 +212,8 @@ class ViewportControls:
         # Solid mode's options, as Blender's Solid popover has them: lighting (studio, matcap or flat), which
         # matcap, matcap tinted by the object's colour or not, cavity (ridges and valleys) and outline
         self.solid_light = "studio"
+        self.heat_quantity = "speed"  # Heatmap: what it colours by (view_modes.HEAT_QUANTITIES)
+        self.color_by = "object"  # Color: a shade per object, or one colour per solver
         self.matcap = "Clay"
         self.matcap_tint = False
         self.cavity = False
@@ -200,10 +223,11 @@ class ViewportControls:
         self.shader_check = False  # a rack of library-material spheres in front of the scene (shader_check.py)
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
-        # the displayed field node traced live on the GPU (gl_field.LiveField), when it can be; picking uses it
+        # the displayed field node as its brick store (gl_field.LiveField): traced on the GPU in every view mode,
+        # picked on the CPU from the same bricks. Fields are never meshed for the view (the mesher is for export)
         self.overlay_field = None
-        self.live_fields = True  # View > Live Field View: off shows every field as its mesh
         self.overlay_templates: list = []
+        self.overlay_template_fields: list = []  # template-flagged field nodes (LiveField), faint lines
         self._stream_poll = None  # QTimer while a huge cloud's streamed LOD builds (repaint when it is ready)
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
         self.on_handle = None  # set by the window: on_handle(gizmo, part, args, final)
@@ -242,15 +266,77 @@ class ViewportControls:
             self._stream_poll = None
         return "pending" if pending else "done"
 
-    SHADINGS = ("solid", "lit", "debug")
+    # Rendered is Orrun Render's: only once it has registered (view_modes.register_renderer, gate R8)
+    SHADINGS = ("wire", "solid", "xray", "heatmap", "color", "debug", "lit", "rendered")
 
     def set_shading(self, mode: str) -> None:
         if mode not in self.SHADINGS:
             raise ValueError(f"unknown shading {mode!r}")
+        if mode == "rendered" and VM.renderer() is None:
+            raise ValueError("Rendered needs Orrun Render, which is not part of the app yet")
         if mode == "lit" and getattr(self, "ready", False) and self.film is None:
             mode = "solid"  # no float render targets on this GPU
+        was, renderer = self.shading, VM.renderer()
         self.shading = mode
+        if renderer is not None and was == "rendered" and mode != "rendered":
+            renderer.stop(self)
+        if renderer is not None and mode == "rendered" and was != "rendered":
+            renderer.start(self)
         self.update()
+
+    def set_heat(self, quantity: str) -> None:
+        """Heatmap's quantity (view_modes.HEAT_QUANTITIES)."""
+        if quantity not in VM.HEAT_QUANTITIES:
+            raise ValueError(f"unknown heatmap quantity {quantity!r}")
+        self.heat_quantity = quantity
+        self.update()
+
+    def set_color_by(self, by: str) -> None:
+        """Color mode: one shade per object, or one colour per solver."""
+        if by not in VM.COLOR_BY:
+            raise ValueError(f"unknown colour grouping {by!r}")
+        self.color_by = by
+        self.update()
+
+    def heat(self) -> tuple[dict, tuple[float, float] | None]:
+        """Heatmap's values for this frame and the scale's (min, max) (None: nothing has the quantity). Kept per
+        snapshot, so both the drawing and the scale in the bottom arm read the same numbers."""
+        snap, cached = self.snapshot, getattr(self, "_heat", None)
+        if cached is None or cached[0] is not snap or cached[1] != self.heat_quantity:  # held, not by id()
+            vals = VM.heat_values(snap, self.heat_quantity)
+            self._heat = cached = (snap, self.heat_quantity, vals, VM.heat_range(vals))
+        return cached[2], cached[3]
+
+    def mode_colour(self, kind: str, name: str | None = None) -> tuple | None:
+        """The flat colour a view mode gives an object of this kind, or None to draw it as Solid would: Color's
+        object or solver colour, Wire's edge colour, Heatmap's no-data grey."""
+        if self.shading == "color":
+            index = self.object_index(kind, name) if name is not None and self.color_by == "object" else 0
+            return VM.object_colour(kind, index, self.color_by)
+        if self.shading == "wire":
+            return VM.wire_colour()
+        if self.shading == "heatmap":
+            return VM.nodata_colour()
+        return None
+
+    def object_index(self, kind: str, name: str) -> int:
+        """Where an object sits among the objects of its kind (Color's shade per object). The names are listed
+        once per scene and frame, not per draw."""
+        sc, snap = self.scene, self.snapshot
+        cache = self.__dict__.setdefault("_object_index", {})
+        hit = cache.get(kind)
+        if hit is None or hit[0] is not sc or hit[1] is not snap:
+            names: list = []
+            if kind == "rigid" and sc is not None:
+                names = [b.name for b in sc.rigid_boxes] + [b.name for b in getattr(sc, "breakables", ())]
+            elif kind == "character":
+                names = sorted(self.characters())
+            elif kind == "cloth":
+                names = sorted(self.cloth())
+            elif kind == "metal" and snap is not None:
+                names = sorted(getattr(snap, "sheets", {}) or {})
+            hit = cache[kind] = (sc, snap, {n: i for i, n in enumerate(names)})
+        return hit[2].get(name, 0)
 
     SOLID_LIGHTS = ("studio", "matcap", "flat")
 
@@ -258,7 +344,8 @@ class ViewportControls:
         """Brightness for world-space face normals in the software views: the studio light, or in Solid's
         MatCap and Flat lighting the matcap's brightness (this view keeps object colours) or none at all."""
         n = np.atleast_2d(np.asarray(normals, float))
-        light = self.solid_light if self.shading == "solid" else "studio"
+        light = self.solid_light if self.shading == "solid" else "flat" if self.shading in ("color", "wire") \
+            else "studio"
         if light == "flat":
             return np.ones(len(n))
         if light == "matcap":
@@ -342,14 +429,14 @@ class ViewportControls:
         for _x0, _vw, what in views:
             if "mesh" in what:
                 n = sum(len(c["mesh"]["triangles"]) for c in chars.values() if c.get("mesh"))
-                texts.append(("pipe.poly", "POLY  ·  posed mesh", f"{n:,} triangles" if n else "no mesh yet"))
+                texts.append(("vp.poly", "POLY  ·  posed mesh", f"{n:,} triangles" if n else "no mesh yet"))
             else:
                 n = sum(len(c["surfels"]) for c in chars.values() if c.get("surfels"))
-                texts.append(("pipe.splat", "SPLAT  ·  posed surfels",
+                texts.append(("vp.splat", "SPLAT  ·  posed surfels",
                               f"{n:,} surfels" if n else "no surfels yet: a dim mesh stands in until the character core makes them"))
         for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
             lab.setText(f"<span style='color:{TOKENS[token]}; font-weight:600'>{title}</span>"
-                        f"<br><span style='color:{TOKENS['text.dim']}'>{sub}</span>")
+                        f"<br><span style='color:{TOKENS['vp.label']}'>{sub}</span>")
             lab.adjustSize()
             lab.move(x0 + 12, 10)
             lab.raise_()
@@ -375,7 +462,8 @@ class ViewportControls:
             rb = SC.bounds(self.shader_spheres())
             b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
         if b is not None:
-            self.camera.frame(*b)
+            if self.camera.frame(*b):
+                self._framed()
         self.update()
 
     def ground_height(self) -> float:
@@ -417,6 +505,10 @@ class ViewportControls:
         if len(pts):  # a streamed geometry: its whole box, not just the triangles drawn now
             lo.append(np.min(pts, 0).astype(float))
             hi.append(np.max(pts, 0).astype(float))
+        live = getattr(self, "overlay_field", None)  # a displayed field: its bricks' box
+        if live is not None:
+            lo.append(np.asarray(live.lo, float))
+            hi.append(np.asarray(live.hi, float))
         if lo:
             return np.min(lo, 0), np.max(hi, 0)
         return None
@@ -425,7 +517,69 @@ class ViewportControls:
         self.camera.set_view(name)
         self.frame_all()
 
-    # -- mouse: MMB / Alt+LMB orbit, Shift+MMB / RMB pan, wheel zoom, LMB uses the tool ------
+    def set_view_lift(self, px: float, animate: bool = False) -> None:
+        """Lift the shot by ``px`` screen pixels (0: back where it was) by panning the camera along its up axis.
+
+        The Stage calls this when the timeline drawer opens or closes (bible: the view shifts up so the subject
+        stays visible above the drawer, and returns when it closes). The pan is kept as a world vector, so closing
+        takes back exactly what opening added, even if the user orbited in between; the camera moves at no other
+        time. ``animate`` eases it over the drawer's slide (off for Reduce motion and tests)."""
+        cam = self.camera
+        h = max(1, self.height())
+        s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
+        _, _, u = cam.basis()
+        want = -u * (float(px) * cam.distance / s) if px else np.zeros(3)
+        self._lift_px = float(px)
+        anim = getattr(self, "_lift_anim", None)
+        if anim is not None:  # a slide still running stops where it is: the new one starts from there
+            anim.stop()
+        applied = getattr(self, "_view_lift", None)  # what the camera carries now, half a slide included
+        delta = want - (np.zeros(3) if applied is None else applied)
+        if not np.any(delta):
+            return
+        if not animate:
+            self._lift_by(delta)
+            self.update()
+            return
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+
+        if anim is None:
+            anim = QVariantAnimation(self)  # one animation, reused: nothing piles up as drawers open and close
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.OutCubic)  # the same curve as the drawer, so they move as one
+            anim.valueChanged.connect(lambda v: self._lift_step(float(v)))
+            self._lift_anim = anim
+        anim.setDuration(TOKENS["motion.drawer"])
+        self._lift_left = (delta, 0.0)  # the whole move, and how much of it is done
+        anim.start()
+
+    def _lift_by(self, delta) -> None:
+        self.camera.target = self.camera.target + delta
+        applied = getattr(self, "_view_lift", None)
+        self._view_lift = delta.copy() if applied is None else applied + delta
+
+    def _framed(self) -> None:
+        """The camera was just framed afresh: framing centres the whole window, so lift again for an open drawer
+        (by what the drawer covers now: the window may have been resized since it opened)."""
+        anim = getattr(self, "_lift_anim", None)
+        if anim is not None:
+            anim.stop()
+        self._lift_left = None
+        self._view_lift = None
+        if getattr(self, "_lift_px", 0.0):
+            now = getattr(self, "lift_now", None)
+            self.set_view_lift(now() if now is not None else self._lift_px)
+
+    def _lift_step(self, t: float) -> None:
+        left = getattr(self, "_lift_left", None)
+        if left is None:
+            return
+        delta, done = left
+        self._lift_by(delta * (t - done))
+        self._lift_left = None if t >= 1.0 else (delta, t)
+        self.update()
+
     def _ray(self, pos):
         x0, vw = self.view_at(pos.x())  # in Compare each half is its own view of the same camera
         return self.camera.ray(pos.x() - x0, pos.y(), max(1, vw), max(1, self.height()))
@@ -573,7 +727,9 @@ class ViewportControls:
                 self.on_handle(drag.g, drag.part, args, True)
             self.update()
             return
-        if self._tool_drag is not None:
+        # A G move started while a button was held ends on the next click, not on this release: ending it here
+        # left the grab on with no drag, and that click then crashed the window (ui-stress seeds 28103, 29217)
+        if self._tool_drag is not None and not getattr(self, "_grabbing", False):
             name, _, _ = self._tool_drag
             offset = self.ghost[1] if self.ghost else None
             self._tool_drag, self.ghost = None, None
@@ -648,6 +804,8 @@ class ViewportControls:
             if changed:
                 self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
                 self.update()
+        if not e.buttons():
+            self._hover_soon(e.position())
         if self._tool_drag is not None:
             self._tool_move(e)
             return
@@ -771,7 +929,7 @@ class ViewportControls:
             if name is not None:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
                                                                                     self.hidden) if n == name), None)
-            if self.overlay_field is not None and self.live_fields:  # exact: the field itself, not its mesh
+            if self.overlay_field is not None:  # the field's bricks, as drawn
                 from .gl_field import pick as pick_field
 
                 node = pick_field(self.overlay_field, o, d, near)[0]
@@ -992,6 +1150,17 @@ class ViewportControls:
             t = ray_triangles(o, d, m.points, m.tris)
             if t is not None and (best is None or t < best):
                 best = t
+        for live in [*self.overlay_template_fields, self.overlay_field]:  # fields: their bricks, as drawn
+            if live is None:
+                continue
+            from .gl_field import ray_hit
+
+            dn = np.asarray(d, float) / np.linalg.norm(d)
+            t = ray_hit(live, o, dn)
+            if t is not None:
+                t /= np.linalg.norm(d)
+                if best is None or t < best:
+                    best = t
         return None if best is None else np.asarray(o, float) + best * np.asarray(d, float)
 
     def groom_cursor(self) -> np.ndarray:
@@ -1083,6 +1252,90 @@ class ViewportControls:
     def ghost_offset(self, name: str) -> np.ndarray | None:
         return self.ghost[1] if self.ghost and self.ghost[0] == name else None
 
+    # -- Stage selection: where an object is on screen, and what is under the mouse ------------------------
+    def object_corners(self, name: str) -> np.ndarray | None:
+        """World points round an object as this frame shows it: a box's 8 corners (a body where the sim carried
+        it), or the corners of a character's or garment's bounds. None when it is hidden or has no shape here."""
+        from .picking import object_boxes
+        from .stage.selection import box_corners
+
+        if self.scene is None or name in self.hidden:
+            return None
+        for n, c, R, half in object_boxes(self.scene, self.snapshot, self.hidden):
+            if n == name:
+                off = self.ghost_offset(name)
+                return box_corners(c if off is None else c + off, R, half)
+        b = CV.bounds({k: v for k, v in self.characters().items() if k == name})
+        if b is None:
+            b = ClothV.bounds({k: v for k, v in self.cloth().items() if k == name})
+        if b is None:
+            return None
+        lo, hi = np.asarray(b[0], float), np.asarray(b[1], float)
+        return box_corners((lo + hi) / 2, np.eye(3), (hi - lo) / 2)
+
+    def object_rect(self, name: str):
+        """The object's box on screen (QRectF, in the first view), or None when it is not in view."""
+        from .stage.selection import screen_rect
+
+        pts = self.object_corners(name)
+        if pts is None:
+            return None
+        x0, w, _ = self.views()[0]
+        return screen_rect(self.camera, pts, w, max(1, cast(QWidget, self).height()), x0)
+
+    def frame_object(self, name: str) -> bool:
+        """Frame one object (the edit box's Frame); False when it has no shape in this frame."""
+        pts = self.object_corners(name)
+        if pts is None:
+            return False
+        if self.camera.frame(pts.min(0), pts.max(0)):
+            self._framed()
+        cast(QWidget, self).update()
+        return True
+
+    def _hover_at(self, pos) -> None:
+        """The object under the mouse (select tool, no button held): tell the window when it changes."""
+        if self.on_hover is None or self.scene is None:
+            return
+        from .picking import pick
+
+        name = None
+        if self.tool == "select":
+            o, d = self._ray(pos)
+            name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        if name != self._hover_name:
+            self._hover_name = name
+            self.on_hover(name)
+
+    def _hover_soon(self, pos) -> None:
+        """Mouse moves: pick at the last position a moment later, so sweeping the mouse costs one pick, not one
+        per move event."""
+        if self.on_hover is None:
+            return
+        self._hover_pos = pos
+        t = getattr(self, "_hover_timer", None)
+        if t is None:
+            from PySide6.QtCore import QTimer
+
+            t = self._hover_timer = QTimer(cast(QObject, self))
+            t.setSingleShot(True)
+            t.timeout.connect(lambda: self._hover_at(self._hover_pos))
+        if not t.isActive():
+            t.start(40)
+
+    def leaveEvent(self, e):
+        t = getattr(self, "_hover_timer", None)
+        if t is not None:
+            t.stop()
+        if self._hover_name is not None and self.on_hover is not None:
+            self._hover_name = None
+            self.on_hover(None)
+        cast(Any, super()).leaveEvent(e)  # the Qt widget class this mixes into
+
+    def painted(self) -> None:
+        if self.on_painted is not None:
+            self.on_painted()
+
 
 class Viewport(ViewportControls, QWidget):
     def __init__(self, parent=None):
@@ -1100,7 +1353,8 @@ class Viewport(ViewportControls, QWidget):
     def set_scene(self, scene) -> None:
         self.scene = scene
         if scene is not None and scene.tank is not None:
-            self.camera.frame(scene.tank.lo, scene.tank.hi)
+            if self.camera.frame(scene.tank.lo, scene.tank.hi):
+                self._framed()
         self.update()
 
     def set_snapshot(self, snap) -> None:
@@ -1138,6 +1392,7 @@ class Viewport(ViewportControls, QWidget):
             p.restore()
         self.paint_field_label(p)
         p.end()
+        self.painted()
 
     def _segments(self, p, pts: np.ndarray, w, h, colour: QColor, width: float) -> None:
         """Line pairs, projected and drawn ``width`` logical pixels wide (Qt scales by the pixel ratio)."""
@@ -1151,6 +1406,31 @@ class Viewport(ViewportControls, QWidget):
         p.setPen(QPen(colour, width, Qt.SolidLine, Qt.SquareCap))
         p.drawLines([QLineF(*a[i], *b[i]) for i in range(len(a))])
 
+    def _draw_field_points(self, p, w, h, live, colour: QColor) -> None:
+        """A field in the software view: one dot per surface cell of its bricks (U2's surface view), shaded by its
+        normal, nearest last. The GPU view traces the same bricks; neither meshes the field."""
+        from ..unified.views import surface
+
+        pts = live.field.cached(("soft_view", id(live.store)), lambda: surface(live.store))
+        if not len(pts.P):
+            return
+        sel = np.arange(len(pts.P))[:: max(1, len(pts.P) // 60_000)]
+        P, N = pts.P[sel], pts.N[sel].astype(float)
+        xy, z = self.camera.project(P, w, h)
+        f, _, _ = self.camera.basis()
+        front = (z > 0.01) & ((N @ np.asarray(f, float)) < 0.2)
+        order = np.argsort(-z[front])
+        xy, shade = xy[front][order], self.solid_shade(N[front][order], 0.35, 1.0)
+        r0, g0, b0 = colour.redF(), colour.greenF(), colour.blueF()
+        for k in range(8):  # eight shade bands: one pen each
+            band = (np.clip(shade, 0, 1.0) * 7.999).astype(int) == k
+            if not band.any():
+                continue
+            s = 0.35 + 0.65 * (k + 0.5) / 8
+            c = QColor.fromRgbF(min(r0 * s, 1.0), min(g0 * s, 1.0), min(b0 * s, 1.0), colour.alphaF())
+            p.setPen(QPen(c, 2.0, Qt.SolidLine, Qt.RoundCap))
+            p.drawPoints([QPointF(*q) for q in xy[band]])
+
     def _draw_overlay(self, p, w, h) -> None:
         from . import geo_overlay as O
 
@@ -1161,6 +1441,10 @@ class Viewport(ViewportControls, QWidget):
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._segments(p, pts, w, h, tc, 1.0)
+        for live in self.overlay_template_fields:
+            self._draw_field_points(p, w, h, live, tc)
+        if self.overlay_field is not None:
+            self._draw_field_points(p, w, h, self.overlay_field, QColor(TOKENS["geo.display"]))
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), drawn like groomed hair
@@ -1190,7 +1474,7 @@ class Viewport(ViewportControls, QWidget):
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)
-        self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["text"]), 1.0)
+        self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["vp.cursor"]), 1.0)
         self._draw_handles(p, w, h)
 
     def _draw_handles(self, p, w, h) -> None:
@@ -1245,14 +1529,19 @@ class Viewport(ViewportControls, QWidget):
             is_back = np.linalg.norm(mid - eye) > np.linalg.norm(centre - eye)
             if is_back != back:
                 continue
-            col = QColor(TOKENS["text.faint"] if back else TOKENS["text.dim"])
+            col = QColor(TOKENS["vp.tank.back"] if back else TOKENS["vp.tank"])
             col.setAlpha(110 if back else 170)
             p.setPen(QPen(col, 1.2))
             self._line(p, corners[a], corners[b], w, h)
 
     def _draw_contents(self, p, w, h, what=("mesh",)):
-        items = []  # (depth, kind, payload) drawn back to front
+        items: list[tuple[float, int, Any]] = []  # (depth, kind, payload) drawn back to front
         snap = self.snapshot
+        mode = self.shading
+        see_through = mode in ("wire", "xray")
+        alpha = VM.XRAY_ALPHA if mode == "xray" else 1.0
+        heat_vals, heat_rng = self.heat() if mode == "heatmap" else ({}, None)
+        wire_col = QColor.fromRgbF(*VM.wire_colour())
         eye = self.camera.eye()
         fwd = self.camera.basis()[0]
         for name, c in self.cloth().items():  # cloth: both sides lit, each panel in its fabric's colour (kind 5)
@@ -1267,8 +1556,9 @@ class Viewport(ViewportControls, QWidget):
             shade = self.solid_shade(nn, 0.35, 1.0)
             depth = (centre - eye) @ fwd
             visible = (z[tris] > 0.01).all(1)
+            flat = self.mode_colour("cloth", name)
             for panel, fabric, ids in c["panels"]:
-                rgb = ClothV.shade_rgb(fabric)
+                rgb = flat or ClothV.shade_rgb(fabric)
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))
@@ -1282,32 +1572,37 @@ class Viewport(ViewportControls, QWidget):
                 n = np.cross(b - a, cc - a)
                 centre = (a + b + cc) / 3
                 facing = np.einsum("ij,ij->i", n, eye - centre) > 0
+                if see_through:  # Wire and X-ray draw the far side too
+                    facing[:] = True
                 front = facing & (z[tris] > 0.01).all(1)
                 nn = n[front] / np.maximum(np.linalg.norm(n[front], axis=1, keepdims=True), 1e-12)
                 shade = self.solid_shade(nn, 0.35, 1.0) * (0.5 if ghost else 1.0)
                 depth = (centre[front] - eye) @ fwd
+                rgb = self.mode_colour("character", name)
                 for t, s_, d in zip(tris[front], shade, depth, strict=True):
-                    items.append((d, 2, (xy[t], s_, name == self.selected)))
+                    items.append((d, 2, (xy[t], s_, name == self.selected, rgb)))
             if "surfels" in what and c.get("surfels"):
                 sf = CV.surfel_arrays(c["surfels"])
                 xy, z = self.camera.project(sf["centres"], w, h)
                 lit = self.solid_shade(sf["normals"], 0.45, 1.0)
+                flat = self.mode_colour("character", name)
+                albedo = np.broadcast_to(np.array(flat), sf["albedo"].shape) if flat else sf["albedo"]
                 for i in range(len(xy)):
-                    items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), sf["albedo"][i] * lit[i])))
+                    items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), albedo[i] * lit[i])))
         fluid_hidden = self.scene is not None and any(f.name in self.hidden for f in self.scene.fluids)
         if self.show_particles and not fluid_hidden and snap is not None and snap.points is not None and len(snap.points):
             off = self.ghost_offset(self.scene.fluids[0].name) if self.scene is not None and self.scene.fluids else None
             pts, z = self.camera.project(snap.points + (off if off is not None else 0.0), w, h)
             sp = snap.speeds if snap.speeds is not None else np.zeros(len(pts))
             for i in range(len(pts)):
-                items.append((z[i], 0, (pts[i], z[i], sp[i])))
+                items.append((z[i], 0, (pts[i], z[i], sp[i], i)))
         gas_hidden = self.scene is not None and any(d.name in self.hidden for d in getattr(self.scene, "gas_domains", ()))
         if self.show_particles and not gas_hidden and snap is not None and snap.gas_points is not None \
                 and len(snap.gas_points):
             stride = -(-len(snap.gas_points) // 6000)  # QPainter dots are slow: a thinner preview here
             gp, gz = self.camera.project(snap.gas_points, w, h)
             for i in range(0, len(gp), stride):
-                items.append((gz[i], 4, (gp[i], gz[i], snap.gas_density[i], snap.gas_heat[i])))
+                items.append((gz[i], 4, (gp[i], gz[i], snap.gas_density[i], snap.gas_heat[i], i)))
         if not self.show_bodies:
             pass
         elif snap is not None and snap.bodies is not None and self.scene is not None:
@@ -1332,56 +1627,97 @@ class Viewport(ViewportControls, QWidget):
         zs = [it[0] for it in items if it[1] == 0]
         znear, zfar = (min(zs), max(zs)) if zs else (0.0, 1.0)
         p.setPen(Qt.NoPen)
+        part_rgb = gas_rgb = None  # Heatmap and Color: one colour per particle or gas point, worked out at once
+        if mode == "heatmap":
+            nodata = np.array(VM.nodata_colour())
+            if snap is not None and snap.points is not None:
+                part_rgb = VM.heat_rgb(heat_vals["particles"], heat_rng or (0.0, 1.0)) if "particles" in heat_vals else \
+                    np.broadcast_to(nodata, (len(snap.points), 3))
+            if snap is not None and snap.gas_points is not None:
+                gas_rgb = VM.heat_rgb(heat_vals["gas"], heat_rng or (0.0, 1.0)) if "gas" in heat_vals else \
+                    np.broadcast_to(nodata, (len(snap.gas_points), 3))
+        elif mode == "color":
+            if snap is not None and snap.points is not None:
+                part_rgb = np.broadcast_to(np.array(VM.object_colour("fluid", 0, self.color_by)), (len(snap.points), 3))
+            if snap is not None and snap.gas_points is not None:
+                gas_rgb = np.broadcast_to(np.array(VM.object_colour("gas", 0, self.color_by)), (len(snap.gas_points), 3))
         for _, kind, payload in items:
             if kind == 0:
-                xy, z, speed = payload
+                xy, z, speed, k = payload
                 if z <= 0.01:
                     continue
                 r = max(1.0, radius * s / z)
+                if mode == "wire":  # particles as points
+                    p.setBrush(wire_col)
+                    p.drawEllipse(QPointF(*xy), max(0.8, r * VM.WIRE_POINT), max(0.8, r * VM.WIRE_POINT))
+                    continue
                 depth = (z - znear) / max(zfar - znear, 1e-6)  # 0 near, 1 far
                 shade = 1.0 - 0.45 * depth
+                if part_rgb is not None:  # Heatmap's ramp or Color's flat colour, depth-shaded a little
+                    rgb = part_rgb[k] * (shade if mode == "heatmap" else 1.0)
+                    p.setBrush(_rgba(rgb, 0.85))
+                    if mode == "color":  # flat, with a darker rim to tell drops apart (as the GPU view)
+                        p.setPen(QPen(_rgba(rgb * 0.65, 0.9), 0.8))
+                    p.drawEllipse(QPointF(*xy), r, r)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    continue
                 t = min(1.0, speed / 1.5)  # faster particles glow lighter, like foam
                 col = QColor.fromRgbF(
                     min(1.0, (fluid.redF() + (1 - fluid.redF()) * t * 0.8) * shade),
                     min(1.0, (fluid.greenF() + (1 - fluid.greenF()) * t * 0.8) * shade),
                     min(1.0, (fluid.blueF() + (1 - fluid.blueF()) * t * 0.5) * shade),
-                    0.28 + 0.4 * t,
+                    (0.28 + 0.4 * t) * alpha,
                 )
                 p.setBrush(col)
                 p.drawEllipse(QPointF(*xy), r, r)
-            elif kind == 5:  # a cloth triangle in its fabric's colour
-                poly, shade, rgb, hi = payload
-                if hi:
+            elif kind in (2, 5):  # a character triangle (clay) or a cloth triangle (its fabric's colour)
+                if kind == 5:
+                    poly, shade, rgb, sel = payload
+                    active = 0.28
+                else:
+                    poly, shade, sel, rgb = payload
+                    rgb, active = rgb or QColor(TOKENS["char.clay"]).getRgbF()[:3], 0.0
+                if sel and active and mode not in ("wire", "color"):
                     rgb = tuple(0.72 * c + 0.28 * a for c, a in zip(rgb, QColor(TOKENS["active"]).getRgbF()[:3], strict=True))
                 col = QColor.fromRgbF(*(min(1.0, c * shade) for c in rgb), 1.0)
-                p.setBrush(col)
-                p.setPen(QPen(col, 0.6))
-                p.drawPolygon(QPolygonF([QPointF(*v) for v in poly]))
-                p.setPen(Qt.NoPen)
-            elif kind == 2:  # a character triangle, clay shaded
-                poly, shade, sel = payload
-                col = QColor(TOKENS["char.clay"])
-                col = QColor.fromRgbF(min(1, col.redF() * shade), min(1, col.greenF() * shade),
-                                      min(1, col.blueF() * shade), 1.0)  # fmt: skip
-                p.setBrush(col)
-                p.setPen(QPen(QColor(TOKENS["active"]) if sel else col, 0.6))
-                p.drawPolygon(QPolygonF([QPointF(*v) for v in poly]))
+                face = QPolygonF([QPointF(*v) for v in poly])
+                if mode == "wire":
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(QColor(TOKENS["active"]) if sel and kind == 2 else wire_col, 0.8))
+                elif mode == "xray":
+                    col.setAlphaF(alpha)
+                    p.setBrush(col)
+                    edge = QColor.fromRgbF(*VM.wire_colour(), VM.XRAY_EDGE_ALPHA)
+                    p.setPen(QPen(edge, 0.6))
+                else:
+                    p.setBrush(col)
+                    p.setPen(QPen(QColor(TOKENS["active"]) if sel and kind == 2 else col, 0.6))
+                p.drawPolygon(face)
                 p.setPen(Qt.NoPen)
             elif kind == 3:  # a surfel, as a round splat facing the camera
                 xy, z, radius3, rgb = payload
                 if z <= 0.01:
                     continue
                 r = max(0.8, radius3 * s / z)
-                p.setBrush(QColor.fromRgbF(*np.clip(rgb[:3], 0, 1), 0.9))
+                if mode == "wire":
+                    p.setBrush(wire_col)
+                    r = max(0.8, r * VM.WIRE_POINT)
+                else:
+                    p.setBrush(QColor.fromRgbF(*np.clip(rgb[:3], 0, 1), 0.9 * alpha))
                 p.drawEllipse(QPointF(*xy), r, r)
             elif kind == 4:  # smoke and fire: grey puffs, warming to flame orange
-                xy, z, dens, heat = payload
+                xy, z, dens, heat, k = payload
                 if z <= 0.01:
                     continue
                 r = max(1.0, 0.45 * snap.gas_voxel * s / z)
-                col = QColor.fromRgbF(0.45 + 0.55 * heat, 0.45 + 0.1 * heat, 0.47 - 0.32 * heat,
-                                      min(0.6, 0.1 + 0.25 * dens + 0.5 * heat))
-                p.setBrush(col)
+                if mode == "wire":
+                    p.setBrush(wire_col)
+                    r = max(0.8, r * VM.WIRE_POINT)
+                elif gas_rgb is not None:
+                    p.setBrush(_rgba(gas_rgb[k], min(0.75, 0.3 + 0.5 * max(dens, heat))))
+                else:
+                    p.setBrush(QColor.fromRgbF(0.45 + 0.55 * heat, 0.45 + 0.1 * heat, 0.47 - 0.32 * heat,
+                                               min(0.6, 0.1 + 0.25 * dens + 0.5 * heat) * alpha))
                 p.drawEllipse(QPointF(*xy), r, r)
             else:
                 self._draw_box(p, w, h, *payload)
@@ -1434,18 +1770,37 @@ class Viewport(ViewportControls, QWidget):
         if (z < 0.01).any():
             return
         eye = self.camera.eye()
-        base = QColor(TOKENS["solver.rigid"])
+        flat = self.mode_colour("rigid", box.name)
+        base = QColor.fromRgbF(*flat) if flat else QColor(TOKENS["solver.rigid"])
         selected = box.name == self.selected
+        mode = self.shading
+        if mode == "wire":  # a collider as its outline: twelve edges
+            edges = [(a, b) for a in range(8) for b in range(a + 1, 8) if bin(a ^ b).count("1") == 1]
+            if selected:
+                p.setPen(QPen(sel_colour("sel.keyline"), 4.0))
+                p.drawLines([QLineF(*pts[a], *pts[b]) for a, b in edges])
+            p.setPen(QPen(sel_colour("sel.line") if selected else base, 2.0 if selected else 1.0))
+            p.drawLines([QLineF(*pts[a], *pts[b]) for a, b in edges])
+            p.setPen(Qt.NoPen)
+            return
         for idx, n in _FACES:
             n = R @ np.array(n, float)
             centre = world[list(idx)].mean(0)
-            if np.dot(n, eye - centre) <= 0:
+            if np.dot(n, eye - centre) <= 0 and mode != "xray":
                 continue
             shade = float(self.solid_shade(n, 0.45, 1.0)[0])
-            col = QColor.fromRgbF(*(min(1.0, c * shade) for c in (base.redF(), base.greenF(), base.blueF())), 1.0)
+            col = QColor.fromRgbF(*(min(1.0, c * shade) for c in (base.redF(), base.greenF(), base.blueF())),
+                                  VM.XRAY_ALPHA if mode == "xray" else 1.0)
             p.setBrush(QBrush(col))
-            edge = QColor(TOKENS["active"]) if selected else QColor(0, 0, 0, 90)
-            p.setPen(QPen(edge, 2.0 if selected else 1.0))
+            if mode == "xray" and not selected:
+                p.setPen(QPen(QColor.fromRgbF(*VM.wire_colour(), VM.XRAY_EDGE_ALPHA * 2), 1.0))
+            elif selected:  # white over a dark keyline (Stage); Classic's keyline is clear (its orange alone)
+                p.setPen(QPen(sel_colour("sel.keyline"), 4.0))
+                p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(sel_colour("sel.line"), 2.0))
+            else:
+                p.setPen(QPen(QColor(0, 0, 0, 90), 1.0))
             p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
         p.setPen(Qt.NoPen)
 

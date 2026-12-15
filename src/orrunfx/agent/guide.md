@@ -68,13 +68,17 @@ Two ways to build, and you can mix them:
 3. **Geometry tools** (attributes and groups): geometry nodes (Grid, Box, Sphere, Line, Scatter, Attribute Create/Randomize/Promote/Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Objects to Points, Copy to Points), read back with `describe_geometry` and `get_geometry`.
 4. **Viewport tools**: `set_node_flag` (display, bypass, template), `get_node_status` (which node is broken, which change over time), `get_handles` and `move_handle` (drag a gizmo as an artist would; animated values get a keyframe).
 5. **Assets**: `create_asset` packages nodes as one reusable node with promoted parameters (saved to the asset library), `explode_asset` unpacks one to edit it, `list_assets`, `describe_asset`, `install_asset` (load a .orrunasset file), `save_asset`.
-6. **Versions**: nodes keep the version they were made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
+6. **Subnets** (one graph, grouped): `create_subnet(nodes, label)` puts nodes in a network of their own, `describe_subnet(net)` shows one level as the editor does, `promote_param(net, "node.param")` shows an inner setting on the subnet, `explode_subnet` unpacks. Assets open in place with `edit_asset(node)` and close with `finish_asset_edit(net, save=True)` (the next version, for that node only). `node_help(type)` is the help card (with an example network).
+7. **Versions**: nodes keep the version they were made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
 
 ## Rules that save time
 
 - **Read before you write.** Call `describe_graph` (or `describe_scene`) before editing an unfamiliar scene, and `describe_node_types` or `describe_params` before guessing a parameter name or range.
 - **Every edit is checked.** If an edit cannot work (wrong socket type, a loop, a value past its limits, a node left with nothing wired into it), it is refused with the reason and **nothing changes**. Read the message and fix that one thing.
-- **Insert a node in two steps, input first.** Wire the source into the new node, then wire the new node onward, then `disconnect` the old direct wire. Wiring the output first is refused, because the new node would have nothing wired into it.
+- **Insert a node in one step.** `create_wired_node(type, source=..., output=..., target=..., input=...)` adds a node on an existing wire; `insert_node` puts an existing node on one. (By hand: wire the source into the new node first, then onward, then `disconnect` the old wire; wiring the output first is refused because the new node would have nothing wired into it.)
+- **Copy, paste and swap.** `copy_nodes` gives a clipboard of nodes and the wires between them, `paste_nodes` adds it (one undo step, taken names count on); `swap_node` changes a node's type keeping its name, wires and shared settings; `delete_nodes` removes several at once.
+- **Organise for the artist.** `set_network_box(title=..., nodes=[...])` frames related nodes, `set_sticky_note(text=..., rect=...)` leaves a note, `set_wire_dots` routes a long wire. They never re-run anything.
+- **In the app, a breaking edit is kept.** The node turns red; the command's result carries `broken` (node and reason) and `graph_status` keeps it until it is mended. On its own engine an agent's breaking edit is refused as before.
 - **Objects made by a node are edited on that node.** `set_param` on `box.002` is refused and names the Array that made it; change the Array (or the source box) instead.
 - **Undo is cheap.** `undo` and `redo` step through every change; `get_history` lists them.
 - **Layout is free.** `set_node_layout` never re-runs the simulation.
@@ -439,3 +443,12 @@ wood burned (`write=False` only reports them).
 - A box with a half size under about the particle spacing barely interacts with the fluid; make it larger or the spacing smaller.
 - Use a fixed `seed` in settings and on Randomize nodes for repeatable shots, and `set_settings(params={"repeatable": True})` before recording a cache you need to match exactly later. Scenes run in fast mode by default, which is several times quicker on the GPU but not bit-identical run to run.
 - When something looks wrong, read `describe_graph` warnings and `graph_status` before changing numbers.
+
+## Versions and deprecation
+
+- `api_info` returns the app version, the command API version (major.minor), the scene file format and any
+  deprecated tools. Within one API major version a tool keeps its name and every argument; new tools and new
+  optional arguments come in minor versions.
+- A tool on its way out still works for at least two minor app releases. Its description starts with
+  `DEPRECATED since orrun-fx X, removed in Y: use Z instead`, and the reference lists it under "Deprecated tools".
+  Switch to the replacement when you see it; scripts that check `api_info()["deprecated"]` can do so ahead of time.

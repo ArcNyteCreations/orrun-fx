@@ -31,6 +31,8 @@ from . import matcap as MC
 from . import shader_check as SC
 from .gl_body import BodyBuffers
 from .gl_film import FilmPipeline, light_radius
+from .stage.selection import sel_colour
+from . import view_modes as VM
 from .theme import TOKENS
 from .viewport import OrbitCamera, ViewportControls, quat_to_matrix
 
@@ -186,8 +188,9 @@ layout(location = 3) in vec3 albedo;
 uniform mat4 viewProj;
 uniform int quantized;
 uniform int chunk;
+uniform float shrink = 1.0;  // Wire: splats as small points
 uniform samplerBuffer boxes;
-out vec2 uv; out vec3 n; out vec3 wpos; out vec3 col;
+out vec2 uv; out vec3 n; out vec3 wpos; out vec3 vcol;
 vec4 unpack_rot(uint bits) {  // wxyz, as native.unpack_splats
     int big = int(bits >> 30u);
     vec3 c = vec3(float((bits >> 20u) & 1023u), float((bits >> 10u) & 1023u), float(bits & 1023u));
@@ -210,29 +213,32 @@ void main() {
     vec3 ax = vec3(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y));
     vec3 ay = vec3(2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x));
     n = vec3(2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y));
-    vec2 s = exp(log_scale.xy);  // a disc in the splat's own xy plane, one standard deviation across
+    vec2 s = exp(log_scale.xy) * shrink;  // a disc in the splat's own xy plane, one standard deviation across
     wpos = centre + uv.x * s.x * ax + uv.y * s.y * ay;
-    col = albedo;
+    vcol = albedo;
     gl_Position = viewProj * vec4(wpos, 1.0);
 }"""
 
 _SURFEL_FS = """#version 330 core
-in vec2 uv; in vec3 n; in vec3 wpos; in vec3 col; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
+in vec2 uv; in vec3 n; in vec3 wpos; in vec3 vcol; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform vec3 eye; uniform vec3 light;
+uniform vec4 override;  // a view mode's flat colour when override.a > 0 (Wire, Color, Heatmap's no-data grey)
+uniform float alpha = 1.0;  // X-ray
 """ + _SOLID_COMMON + """
 void main() {
     float r2 = dot(uv, uv);
     if (r2 > 1.0) discard;  // a round splat on the skin's tangent plane
+    vec3 col = override.a > 0.0 ? override.rgb : vcol;
     vec3 V = normalize(eye - wpos);
     vec3 N = dot(n, V) < 0.0 ? -n : n;
     vec3 Nv = normalize(viewRot * N);
     gnormal = vec4(Nv, 1.0);
-    if (lighting != 0) { color = vec4(solid_other(Nv, col) * (1.0 - 0.15 * r2), 1.0); return; }
+    if (lighting != 0) { color = vec4(solid_other(Nv, col) * (1.0 - 0.15 * r2), alpha); return; }
     vec3 L = normalize(light);
     float diff = max(dot(N, L), 0.0);
     float hemi = 0.5 + 0.5 * N.z;
     float edge = 1.0 - 0.25 * r2;  // a little darker at the rim, so single splats read
-    color = vec4(col * (0.22 + 0.3 * hemi + 0.6 * diff) * edge, 1.0);
+    color = vec4(col * (0.22 + 0.3 * hemi + 0.6 * diff) * edge, alpha);
 }"""
 
 _SPHERE_VS = """#version 330 core
@@ -250,6 +256,9 @@ void main() {
 _SPHERE_FS = """#version 330 core
 in vec2 uv; in vec3 vcentre; in float vspeed; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
 uniform mat4 proj; uniform float radius; uniform vec3 deep; uniform vec3 foam; uniform vec3 lightView;
+// view modes: 0 shaded deep to foam by speed, 1 Heatmap's ramp of the value over range, 2 flat deep (Wire, Color)
+uniform int mode; uniform vec2 range; uniform float alpha = 1.0;
+""" + VM.ramp_glsl() + """
 void main() {
     float r2 = dot(uv, uv);
     if (r2 > 1.0) discard;
@@ -261,11 +270,17 @@ void main() {
     vec3 L = normalize(lightView);
     float diff = max(dot(N, L), 0.0);
     float spec = pow(max(dot(N, normalize(L + vec3(0, 0, 1))), 0.0), 64.0);
+    if (mode == 2) { color = vec4(deep * (1.0 - 0.35 * r2 * r2), alpha); return; }  // flat, a darker rim to tell drops apart
     float t = clamp(vspeed / 1.5, 0.0, 1.0);
     vec3 base = mix(deep, foam, t * 0.85);
+    if (mode == 1) {  // the ramp, lit softly so the shape of the fluid still reads
+        base = heat_ramp((vspeed - range.x) / max(range.y - range.x, 1e-9));
+        color = vec4(base * (0.62 + 0.45 * diff), alpha);
+        return;
+    }
     float fres = pow(1.0 - N.z, 2.5);
     vec3 c = base * (0.45 + 0.6 * diff) + spec * 0.5 + fres * 0.3 * vec3(0.7, 0.9, 1.0);
-    color = vec4(c, 1.0);
+    color = vec4(c, alpha);
 }"""
 
 
@@ -387,7 +402,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
     def set_scene(self, scene) -> None:
         self.scene = scene
         if scene is not None and scene.tank is not None:
-            self.camera.frame(scene.tank.lo, scene.tank.hi)
+            if self.camera.frame(scene.tank.lo, scene.tank.hi):
+                self._framed()
         self.update()
 
     def set_snapshot(self, snap) -> None:
@@ -429,7 +445,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self.solid_fx = SolidTargets(_compile, samples=8)  # capped by the GPU
         except Exception as e:  # noqa: BLE001
             self.solid_fx, self.solid_fx_error = None, str(e)
-        try:  # the live field view (F4): field nodes traced exactly on the GPU; without it they show as meshes
+        try:  # the field view: field nodes traced from their brick stores (gl_field)
             from .gl_field import FieldPass
 
             self.field_pass, self.field_pass_error = FieldPass(_compile, _SOLID_COMMON), None
@@ -567,6 +583,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             painter.setRenderHint(QPainter.TextAntialiasing)
             self.paint_field_label(painter)
             painter.end()
+        self.painted()
 
     def _grab_backdrop(self, ratio: float) -> None:
         """Hand the Stage glass a small copy of this frame (1/16 size), made on the GPU from the frame just
@@ -580,7 +597,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 self._backdrop_missed = True
                 from PySide6.QtCore import QTimer
 
-                QTimer.singleShot(int(wait * 1000) + 10, self.update)
+                QTimer.singleShot(int(wait * 1000) + 10, self, self.update)
             return
         self._backdrop_t, self._backdrop_missed = now, False
         try:
@@ -616,7 +633,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         f = QFont(self.font())
         f.setPointSizeF(max(7.5, f.pointSizeF() - 1))
         painter.setFont(f)
-        painter.setPen(QColor(TOKENS["text.dim"]))
+        painter.setPen(QColor(TOKENS["vp.label"]))
         for x0, w, _ in self.views():
             _, view, proj, _, _ = self._camera(max(1, w), h)
             vp = proj @ view
@@ -752,6 +769,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
     def _solid_uniforms(self, view) -> None:
         """Solid lighting for the mesh and surfel shaders: Studio, MatCap or Flat (Debug keeps Studio)."""
         mode = {"studio": 0, "matcap": 1, "flat": 2}.get(self.solid_light, 0) if self.shading == "solid" else 0
+        if self.shading in ("wire", "color"):
+            mode = 2  # flat, unlit colour
         if mode == 1 and self._matcap_loaded != self.matcap:
             img = MC.image(self.matcap)
             GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex_matcap)
@@ -797,23 +816,113 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
         light = np.array(LIGHT)
         self._solid_uniforms(view)
+        self._vp, self._view_px = vp, (w * self.devicePixelRatioF(), h * self.devicePixelRatioF())
+        mode = self.shading
+        if mode == "xray":
+            # see-through: nothing writes depth, so every surface blends in; hidden edges first, faint
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            GL.glDepthMask(GL.GL_FALSE)
+            GL.glDisable(GL.GL_DEPTH_TEST)
+            try:
+                self._edges_only = True
+                self._set_veil(1.0 - VM.XRAY_EDGE_ALPHA, flat=True)
+                GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_LINE)
+                self._paint_meshes(vp, eye, light, what)
+                GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+                self._edges_only = False
+                self._set_veil(1.0 - VM.XRAY_ALPHA, flat=False)
+                self._paint_meshes(vp, eye, light, what)
+                self._paint_points(view, proj, vp, eye, light, what)
+            finally:
+                GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+                self._edges_only = False
+                self._set_veil(0.0, flat=False)
+                GL.glEnable(GL.GL_DEPTH_TEST)
+                GL.glDepthMask(GL.GL_TRUE)
+                GL.glDisable(GL.GL_BLEND)
+        elif mode == "wire":  # edges only: meshes as lines, colliders as outlines, particles as points
+            try:
+                self._edges_only = True
+                GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_LINE)
+                self._paint_meshes(vp, eye, light, what)
+            finally:
+                GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+                self._edges_only = False
+            self._paint_points(view, proj, vp, eye, light, what)
+        else:
+            self._paint_meshes(vp, eye, light, what)
+            self._paint_points(view, proj, vp, eye, light, what)
+        return vp, eye, w, h
+
+    def _paint_meshes(self, vp, eye, light, what):
+        """Everything drawn as triangles (the view modes draw it as lines or see-through too)."""
         if self.show_bodies:
             self._draw_boxes(vp, eye, light)
             self._draw_pieces(vp, eye, light)
             self._draw_joints(vp)
+            self._draw_sheets(vp, eye, light)
+        self._draw_characters(vp, eye, light, what, surfels=False)
+        self._draw_cloth(vp, eye, light)
+        self._draw_shader_check(vp, eye, light)
+        self._draw_overlay_faces(vp, eye, light)
+
+    def _paint_points(self, view, proj, vp, eye, light, what):
+        """Particles, smoke, debris and splats: round sprites, always filled (Wire shrinks them to points)."""
         if self.show_particles:
             self._draw_particles(view, proj, light)
             self._draw_gas(view, proj, light)
         if self.show_bodies:
             self._draw_debris(view, proj, light)
-        if self.show_bodies:
-            self._draw_sheets(vp, eye, light)
-        self._draw_characters(vp, eye, light, what)
-        self._draw_cloth(vp, eye, light)
-        self._draw_shader_check(vp, eye, light)
-        self._vp, self._view_px = vp, (w * self.devicePixelRatioF(), h * self.devicePixelRatioF())
-        self._draw_overlay_faces(vp, eye, light)
-        return vp, eye, w, h
+        if "surfels" in what:
+            self._draw_characters(vp, eye, light, what, meshes=False)
+
+    def _set_veil(self, veil: float, flat: bool) -> None:
+        """X-ray: the mesh shader's see-through share (and flat lighting for the faint hidden-edge pass)."""
+        GL.glUseProgram(self.p_mesh)
+        GL.glUniform1f(self._u(self.p_mesh, "veil"), veil)
+        GL.glUniform1i(self._u(self.p_mesh, "lighting"), 2 if flat else 0)
+        if flat:
+            GL.glUniform3f(self._u(self.p_mesh, "base"), *VM.wire_colour())
+        self._veil_flat = flat
+
+    def _base(self, p, rgb, kind: str | None = None, name: str | None = None, selected: bool = False,
+              dim: float = 1.0) -> None:
+        """Set a mesh's colour: the view mode's (Color, Wire, Heatmap's no data, X-ray's edges) on the plain mesh
+        shader, ``rgb`` otherwise (the film's programs always keep their own). ``rgb`` already carries the
+        selection tint and the dimming; over a mode's colour they are mixed in again: the active colour on a
+        selected object in Heatmap (as the software view does), the ghost's dimming in every mode."""
+        if p == self.p_mesh:
+            if getattr(self, "_veil_flat", False):
+                rgb = VM.wire_colour()
+            elif kind is not None:
+                c = self.mode_colour(kind, name)
+                if c is not None:
+                    if selected and self.shading == "heatmap":
+                        c = tuple(0.72 * x + 0.28 * a for x, a in zip(c, _rgb("active"), strict=True))
+                    rgb = tuple(dim * x for x in c)
+        GL.glUniform3f(self._u(p, "base"), *rgb)
+
+    def _sphere_style(self, kind: str, values: str | None = None) -> float:
+        """The sprite shader's view-mode uniforms for one kind of points; returns the radius factor (Wire's
+        points are smaller). ``values``: which Heatmap values (view_modes.heat_values) these points carry."""
+        p, mode = self.p_sphere, self.shading
+        GL.glUniform1f(self._u(p, "alpha"), VM.XRAY_ALPHA if mode == "xray" else 1.0)
+        GL.glUniform1i(self._u(p, "mode"), 0)
+        if mode in ("wire", "color"):
+            GL.glUniform1i(self._u(p, "mode"), 2)
+            GL.glUniform3f(self._u(p, "deep"), *(self.mode_colour(kind) or VM.wire_colour()))
+            return VM.WIRE_POINT if mode == "wire" else 1.0
+        if mode == "heatmap":
+            vals, rng = self.heat()
+            if values in vals and rng is not None:
+                GL.glUniform1i(self._u(p, "mode"), 1)
+                GL.glUniform2f(self._u(p, "range"), *rng)
+            else:
+                grey = VM.nodata_colour()
+                GL.glUniform3f(self._u(p, "deep"), *grey)
+                GL.glUniform3f(self._u(p, "foam"), *grey)
+        return 1.0
 
     def _paint_overlays(self, vp, eye, w, h):
         """Grid, tank, selection, wires and handles: on top, depth-tested against the opaque scene."""
@@ -895,7 +1004,9 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                     GL.glUniform1f(self._u(p, "rough"), LIBRARY[fabric].roughness)
                 if self.cloth_highlight == (name, panel) or (name == self.selected and not panel):
                     base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
-                GL.glUniform3f(self._u(p, "base"), *base)
+                    self._base(p, base, "cloth", name, selected=True)
+                else:
+                    self._base(p, base, "cloth", name)
                 GL.glDrawElements(GL.GL_TRIANGLES, tris.size, GL.GL_UNSIGNED_INT, None)
             for fpts, ftris, rgb in c.get("fasteners", ()):  # rivets, grommets, studs, spikes riding on it
                 if not len(ftris):
@@ -908,15 +1019,15 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, self.buf_char_idx)
                 GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, ft.nbytes, ft, GL.GL_STREAM_DRAW)
                 base = rgb if p != self.p_mesh else tuple(min(1.0, x ** (1 / 2.2)) for x in rgb)  # film is linear
-                GL.glUniform3f(self._u(p, "base"), *base)
+                self._base(p, base, "cloth", name)
                 GL.glDrawElements(GL.GL_TRIANGLES, ft.size, GL.GL_UNSIGNED_INT, None)
 
-    def _draw_characters(self, vp, eye, light, what, prog=None, surfels=True):
+    def _draw_characters(self, vp, eye, light, what, prog=None, surfels=True, meshes=True):
         chars = self.characters()
         # a character with no surfels yet stands in as a dim mesh in a surfel view, so it never just vanishes
         ghosts = {n for n, c in chars.items() if "surfels" in what and not c.get("surfels") and c.get("mesh")}
         p = prog or self.p_mesh
-        if "mesh" in what or ghosts:
+        if meshes and ("mesh" in what or ghosts):
             GL.glUseProgram(p)
             self._mat(p, "viewProj", vp)
             self._mat(p, "model", np.eye(4))
@@ -933,7 +1044,8 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                     base = tuple(0.5 * b for b in base)
                 elif name == self.selected:  # the active object's orange, mixed in
                     base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
-                GL.glUniform3f(self._u(p, "base"), *base)
+                self._base(p, base, "character", name, selected=name == self.selected,
+                           dim=0.5 if name in ghosts else 1.0)
                 GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_INT, None)
             GL.glBindVertexArray(self.vao_char)  # later passes draw with a VAO bound, as before
             self.bodies.keep_only(chars)
@@ -944,8 +1056,13 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             self._mat(self.p_surfel, "viewProj", vp)
             GL.glUniform3f(self._u(self.p_surfel, "eye"), *eye)
             GL.glUniform3f(self._u(self.p_surfel, "light"), *light)
+            mode = self.shading
+            GL.glUniform1f(self._u(self.p_surfel, "shrink"), VM.WIRE_POINT if mode == "wire" else 1.0)
+            GL.glUniform1f(self._u(self.p_surfel, "alpha"), VM.XRAY_ALPHA if mode == "xray" else 1.0)
             GL.glBindVertexArray(self.vao_surf)
-            for c in chars.values():
+            for name, c in chars.items():
+                flat = self.mode_colour("character", name)
+                GL.glUniform4f(self._u(self.p_surfel, "override"), *(flat or (0.0, 0.0, 0.0)), 1.0 if flat else 0.0)
                 store = c.get("surfels")
                 for block in store.blocks() if store else ():
                     self._draw_splat_block(block)
@@ -1046,7 +1163,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             base = SHEET_METAL
             if name == self.selected:
                 base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
-            GL.glUniform3f(self._u(pm, "base"), *base)
+            self._base(pm, base, "metal", name, selected=name == self.selected)
             GL.glDrawElements(GL.GL_TRIANGLES, idx.size, GL.GL_UNSIGNED_INT, None)
 
     def _draw_joints(self, vp):
@@ -1183,10 +1300,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _draw_overlay_faces(self, vp, eye, light, prog=None):
         """The displayed node's faces: solid shading, or a film program (shadow depth or lit HDR) in Lit."""
-        if prog is None and self.traced_field() is not None:
-            live = self.overlay_field
-            pixel = 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
-            self.field_pass.draw(live, vp, eye, light, _rgb("geo.display"), pixel, self.vao_cube, self._u)
+        if self._draw_field(vp, eye, light, prog):
             return
         self.stream_overlay()  # a huge mesh: this camera's triangles from its streamed LOD
         m = self.overlay_display
@@ -1205,7 +1319,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         vao, count = self._cached("overlay_faces", (m.points, m.tris, nrm), (m.points, nrm), m.tris)
         GL.glBindVertexArray(vao)
         display = _rgb("geo.display")
-        GL.glUniform3f(self._u(p, "base"), *display)
+        self._base(p, display, "geo")
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(1.0, 1.0)  # edges drawn later sit on top of the faces
         runs = m.material_runs if sum(r[1] for r in m.material_runs) * 3 == count else []  # not a streamed LOD
@@ -1221,7 +1335,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 GL.glVertexAttribPointer(2, 1, GL.GL_FLOAT, False, 0, None)
                 GL.glUniform1i(self._u(p, "stripes"), 1)
             for first, n, rgb in runs or [(0, count // 3, None)]:
-                GL.glUniform3f(self._u(p, "base"), *(rgb or display))
+                self._base(p, rgb or display, "geo")
                 GL.glDrawElements(GL.GL_TRIANGLES, 3 * n, GL.GL_UNSIGNED_INT, ctypes.c_void_p(12 * first))
             if inside is not None:
                 GL.glDisableVertexAttribArray(2)  # other draws with this VAO read the default (0): no stripes
@@ -1232,16 +1346,68 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
     def traced_field(self):
-        """The LiveField drawn by tracing right now (Solid and Debug shading), or None."""
-        if self.overlay_field is None or getattr(self, "field_pass", None) is None or not self.live_fields:
+        """The LiveField drawn from its bricks right now (every view mode), or None."""
+        if self.overlay_field is None or getattr(self, "field_pass", None) is None:
             return None
-        if self.shading == "lit" and self.film is not None:
-            return None  # Lit still draws the field's mesh (shadows and the film's materials need it)
         return self.overlay_field
+
+    def _field_pixel(self) -> float:
+        return 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, self.height() * self.devicePixelRatioF())
+
+    def _draw_field(self, vp, eye, light, prog=None) -> bool:
+        """The displayed field traced from its bricks in the current view mode (gl_field). False when there is
+        none (the displayed node is a mesh, or the GPU has no field pass)."""
+        live = self.traced_field()
+        if live is None:
+            return False
+        fp, pixel, mode = self.field_pass, self._field_pixel(), self.shading
+        assert fp is not None  # traced_field() is None without a field pass
+        display = _rgb("geo.display")
+        film = self.film if mode == "lit" else None
+        if prog is not None:  # Lit: the film's shadow-map depth pass or its HDR scene pass
+            if film is None:
+                return True
+            fp.draw_lit(live, film, eye, display, pixel, self.vao_cube, self._u, rough=0.5,
+                        shadow=prog == film.p_depth)
+            GL.glUseProgram(prog)
+            return True
+        if mode == "xray":
+            if getattr(self, "_edges_only", False):
+                return True  # one pass draws every layer and its lines (see-through)
+            GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+            fp.draw(live, vp, eye, light, self.mode_colour("geo") or display, pixel, self.vao_cube, self._u, mode=2,
+                    line=VM.wire_colour(), alpha=VM.XRAY_ALPHA, edge_alpha=min(1.0, 2.0 * VM.XRAY_EDGE_ALPHA))
+        elif mode == "wire":
+            GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
+            blend = GL.glIsEnabled(GL.GL_BLEND)
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            fp.draw(live, vp, eye, light, display, pixel, self.vao_cube, self._u, mode=1,
+                    line=self.mode_colour("geo") or VM.wire_colour(), edge_alpha=0.3)
+            if not blend:
+                GL.glDisable(GL.GL_BLEND)
+            GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_LINE)
+        else:
+            fp.draw(live, vp, eye, light, self.mode_colour("geo") or display, pixel, self.vao_cube, self._u)
+        return True
+
+    def _draw_template_fields(self, vp) -> None:
+        """Template-flagged field nodes: faint lines from their bricks (Wire's look), over the scene."""
+        fp = getattr(self, "field_pass", None)
+        lives = [t for t in getattr(self, "overlay_template_fields", ()) if t is not None]
+        if fp is None or not lives:
+            return
+        eye = self.camera.eye()
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        for live in lives:
+            fp.draw(live, vp, eye, None, _rgb("geo.template"), self._field_pixel(), self.vao_cube, self._u, mode=1,
+                    line=_rgb("geo.template"), edge_alpha=0.3)
+        GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_overlay_lines(self, vp):
         self.stream_overlay()  # huge clouds: this camera's points from their streamed LOD
         cross = max(self.camera.distance * 0.012, 1e-4)
+        self._draw_template_fields(vp)
         r, g, b = _rgb("geo.template")
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
@@ -1273,7 +1439,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                         depth=False)
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)  # a Groom stroke being drawn
         self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)  # a cloth drag, pinch or first click
-        r, g, b = _rgb("text")
+        r, g, b = _rgb("vp.cursor")
         self._thick(self.groom_cursor(), (r, g, b, 0.9), 1.0, depth=False)  # the brush circle
         r, g, b = _rgb("geo.points")
         if len(m.crosses) and len(m.cross_rgb) == len(m.crosses):  # points with a colour (Cd)
@@ -1301,7 +1467,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             return
         lo, hi = np.array(self.scene.tank.lo), np.array(self.scene.tank.hi)
         c, s = (lo + hi) / 2, (hi - lo) / 2
-        r, g, b = _rgb("text.dim")
+        r, g, b = _rgb("vp.tank")
         self._lines(vp, _CUBE_EDGES * s + c, (r, g, b, 0.22), depth=False)  # see-through ghost
         self._lines(vp, _CUBE_EDGES * s + c, (r, g, b, 0.7))
 
@@ -1331,9 +1497,16 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         if light is not None:
             GL.glUniform3f(self._u(p, "light"), *light)
         film = self.film is not None and p == self.film.p_lit  # Lit is the film look: neutral clay, not a UI colour
-        GL.glUniform3f(self._u(p, "base"), *_rgb("char.clay" if film else "solver.rigid"))
+        base = _rgb("char.clay" if film else "solver.rigid")
+        if prog is None and getattr(self, "_edges_only", False):  # Wire and X-ray: colliders as their outlines
+            alpha = 1.0 if self.shading == "wire" else VM.XRAY_EDGE_ALPHA * 2
+            for name, m in self._boxes():
+                rgb = self.mode_colour("rigid", name) or VM.wire_colour()
+                self._lines(vp, _CUBE_EDGES @ m[:3, :3].T + m[:3, 3], (*rgb, alpha))
+            return
         GL.glBindVertexArray(self.vao_cube)
-        for _, m in self._boxes():
+        for name, m in self._boxes():
+            self._base(p, base, "rigid", name)
             self._mat(p, "model", m)
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, 36)
 
@@ -1417,10 +1590,10 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                     m[:3, :3] = quat_to_matrix(xf[3:])
                     m[:3, 3] = xf[:3]
                     self._mat(pm, "model", m)
-                    GL.glUniform3f(self._u(pm, "base"), *outside)
+                    self._base(pm, outside, "rigid", b.name)
                     GL.glDrawArrays(GL.GL_TRIANGLES, start, n_out)
                     if n_in:
-                        GL.glUniform3f(self._u(pm, "base"), *cut)
+                        self._base(pm, cut, "rigid", b.name)
                         if ringed:
                             GL.glUniform1i(self._u(pm, "stripes"), 1)
                         GL.glDrawArrays(GL.GL_TRIANGLES, start + n_out, n_in)
@@ -1430,12 +1603,18 @@ class GLViewport(ViewportControls, QOpenGLWidget):
 
     def _draw_selection(self, vp):
         for name, m in self._boxes():
-            if name == self.selected:
+            if name == self.selected:  # Stage: white, with a dark keyline just outside (bible "Selection")
                 pts = (_CUBE_EDGES * 1.02) @ m[:3, :3].T + m[:3, 3]
-                r, g, b = _rgb("active")
+                line = sel_colour("sel.line")
+                r, g, b = line.redF(), line.greenF(), line.blueF()
                 self._lines(vp, pts, (r, g, b, 0.35), depth=False)
                 self._lines(vp, pts, (r, g, b, 1.0))
-                self._lines(vp, (_CUBE_EDGES * 1.035) @ m[:3, :3].T + m[:3, 3], (r, g, b, 0.6))
+                key = sel_colour("sel.keyline")
+                outer = (_CUBE_EDGES * 1.035) @ m[:3, :3].T + m[:3, 3]
+                if key.alphaF() > 0:
+                    self._lines(vp, outer, (key.redF(), key.greenF(), key.blueF(), key.alphaF()))
+                else:  # Classic: the second, softer line of the same colour
+                    self._lines(vp, outer, (r, g, b, 0.6))
 
     def _upload_particles(self) -> tuple[int, float]:
         """Send the fluid's particles to the GPU: (count, radius), or (0, 0) when there is nothing to draw."""
@@ -1464,12 +1643,13 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glUseProgram(self.p_sphere)
         self._mat(self.p_sphere, "view", view)
         self._mat(self.p_sphere, "proj", proj)
-        GL.glUniform1f(self._u(self.p_sphere, "radius"), radius)
         deep = (0.18, 0.56, 0.95)
         # Debug colours particles by speed (foam = fast); Solid shows the fluid in one colour
         foam = (0.85, 0.95, 1.0) if self.shading == "debug" else deep
         GL.glUniform3f(self._u(self.p_sphere, "deep"), *deep)
         GL.glUniform3f(self._u(self.p_sphere, "foam"), *foam)
+        radius *= self._sphere_style("fluid", "particles")  # Heatmap's speed is the speeds already uploaded
+        GL.glUniform1f(self._u(self.p_sphere, "radius"), radius)
         lv = view[:3, :3] @ light
         GL.glUniform3f(self._u(self.p_sphere, "lightView"), *lv)
         GL.glBindVertexArray(self.vao_parts)
@@ -1484,6 +1664,10 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             return
         pos = np.ascontiguousarray(snap.gas_points, np.float32)
         heat = np.ascontiguousarray(snap.gas_heat * 1.5 / 0.85, np.float32)  # the shader maps 1.5 to full mix
+        if self.shading == "heatmap":
+            vals, _ = self.heat()
+            if "gas" in vals:  # Heatmap: the chosen quantity itself, mapped by the shader's range
+                heat = np.ascontiguousarray(vals["gas"], np.float32)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_pos)
         GL.glBufferData(GL.GL_ARRAY_BUFFER, pos.nbytes, pos, GL.GL_STREAM_DRAW)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.buf_speed)
@@ -1491,9 +1675,9 @@ class GLViewport(ViewportControls, QOpenGLWidget):
         GL.glUseProgram(self.p_sphere)
         self._mat(self.p_sphere, "view", view)
         self._mat(self.p_sphere, "proj", proj)
-        GL.glUniform1f(self._u(self.p_sphere, "radius"), 0.35 * snap.gas_voxel)
         GL.glUniform3f(self._u(self.p_sphere, "deep"), 0.42, 0.42, 0.44)
         GL.glUniform3f(self._u(self.p_sphere, "foam"), 1.0, 0.55, 0.15)
+        GL.glUniform1f(self._u(self.p_sphere, "radius"), 0.35 * snap.gas_voxel * self._sphere_style("gas", "gas"))
         GL.glUniform3f(self._u(self.p_sphere, "lightView"), *(view[:3, :3] @ light))
         GL.glBindVertexArray(self.vao_parts)
         GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, len(pos))
@@ -1517,9 +1701,9 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             GL.glUseProgram(self.p_sphere)
             self._mat(self.p_sphere, "view", view)
             self._mat(self.p_sphere, "proj", proj)
-            GL.glUniform1f(self._u(self.p_sphere, "radius"), radius)
             GL.glUniform3f(self._u(self.p_sphere, "deep"), *deep)
             GL.glUniform3f(self._u(self.p_sphere, "foam"), *foam)
+            GL.glUniform1f(self._u(self.p_sphere, "radius"), radius * self._sphere_style("rigid"))
             GL.glUniform3f(self._u(self.p_sphere, "lightView"), *(view[:3, :3] @ light))
             GL.glBindVertexArray(self.vao_parts)
             GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 4, len(pos))
