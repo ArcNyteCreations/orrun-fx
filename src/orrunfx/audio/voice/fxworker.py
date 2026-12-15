@@ -126,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         if job["engine"] not in ENGINE_ORDER:
             raise FxError(f"unknown voice engine {job['engine']!r}")
         engine = usable_engine(job["engine"])
-        fx.engine = lambda: engine  # the caller's choice (tests pick one; the app passes what it found)
+        fx.engine = lambda: engine  # ty: ignore[invalid-assignment]  # the caller's choice (tests pick one; the app passes what it found)
         y = fx.apply_here(np.load(folder / "in.npy"), job["sr"], fx.load_chain(job["chain"]))
         np.save(folder / "out.npy", y)
         return 0
