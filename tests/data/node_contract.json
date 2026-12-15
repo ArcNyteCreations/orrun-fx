@@ -653,6 +653,22 @@
    ]
   }
  },
+ "field_quad_remesh@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "conformal": 1.0,
+   "crease_angle": 35.0,
+   "faces": 5000,
+   "layout": "auto",
+   "resolution": 0,
+   "uvs": true
+  }
+ },
  "field_radial@1": {
   "inputs": [
    "field"

@@ -132,7 +132,8 @@ def self_test(report_path: str) -> int:
 
         e = Engine()
         e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cpu")
-        stats = e.step(2)
+        # the clean-machine test plays a starter scene for longer (ORRUNFX_SELFTEST_FRAMES=60)
+        stats = e.step(max(1, int(os.environ.get("ORRUNFX_SELFTEST_FRAMES", "2"))))
         return {"frame": stats["frame"], "objects": len(e.scene.object_names())}
 
     def window():
@@ -145,9 +146,27 @@ def self_test(report_path: str) -> int:
         w.show()
         app.processEvents()
         n = len(w.node_view.items_by_id)
+        pc = [[c.state, c.text] for c in w.pc_checks()]  # the start screen's "This PC" lines (no-GPU message)
         w.close()
         app.processEvents()
-        return {"window": True, "nodes": n}
+        return {"window": True, "nodes": n, "pc_checks": pc}
+
+    def self_contained():
+        """The installed app runs on its own: every loaded module comes from the app folder, not from a Python,
+        CUDA toolkit or Blender on the machine (the clean-machine test, docs/handoff/CLEAN_MACHINE_TEST.md)."""
+        if not getattr(sys, "frozen", False):
+            return {"skipped": "not the installed app"}
+        from ..components.store import components_home
+
+        home = Path(sys.executable).resolve().parent
+        allowed = (home, components_home().resolve())  # the app folder, and tools the Components window fetched
+        outside = sorted({str(Path(f).resolve()) for m in list(sys.modules.values())
+                          if isinstance(f := getattr(m, "__file__", None), str) and Path(f).is_absolute()
+                          and not any(a in Path(f).resolve().parents for a in allowed)})
+        if outside:
+            raise RuntimeError(f"modules loaded from outside {home}: {outside[:10]}")
+        return {"home": str(home), "modules": len(sys.modules),
+                "env": {k: os.environ.get(k) for k in ("PYTHONHOME", "PYTHONPATH", "CUDA_PATH")}}
 
     def simulate_gpu():
         """The same two frames on the GPU, when there is one (the CPU check above always runs)."""
@@ -184,12 +203,29 @@ def self_test(report_path: str) -> int:
             raise RuntimeError(f"the stub arm drifted {drift} m at rest")
         return {"points": len(ch.body.points), "frames": 2, "rest_drift_m": drift}
 
+    def voice_fx():
+        """A voice FX chain runs in its own process (orrunfx.exe --voicefx), and pedalboard / Praat never load
+        here beside Warp (docs/LICENSING.md)."""
+        import numpy as np
+
+        from ..audio.voice import fx
+
+        x = np.sin(np.arange(12000) / 24000 * 2 * np.pi * 140).astype(np.float32)
+        # only what this run loads counts: a test process may hold them already from the audio tests
+        before = {m for m in ("pedalboard", "parselmouth") if m in sys.modules}
+        y = fx.apply(x, 24000, "large_creature")
+        loaded = [m for m in ("pedalboard", "parselmouth") if m in sys.modules and m not in before]
+        if loaded or not np.isfinite(y).all():
+            raise RuntimeError(f"voice FX ran beside Warp ({loaded}) or gave NaN")
+        return {"engine": fx.engine(), "isolated": fx.shares_process_with_warp(), "samples": int(y.shape[1])}
+
     def components():
         """The manifest loads, the installer shipped every bundled component, and installed ones load."""
         from ..components import load, status
 
         m = load()
         out = {c.id: vars(status(c)) for c in m.for_platform()}
+        report["hidden_components"] = [c.id for c in m.components if c.hidden]  # paused: never offered
         if getattr(sys, "frozen", False):
             missing = [c.id for c in m.for_platform() if c.bundle and out[c.id]["where"] != "bundled"]
             if missing:
@@ -203,10 +239,12 @@ def self_test(report_path: str) -> int:
     check("components", components)
     check("warp", warp)
     check("native_core", native_core)
+    check("voice_fx", voice_fx)
     check("simulate", simulate)
     check("simulate_gpu", simulate_gpu)
     check("character", character)
     check("window", window)
+    check("self_contained", self_contained)  # last: after every other check has loaded what it needs
     report["ok"] = ok
     Path(report_path).write_text(json.dumps(report, indent=2), encoding="utf-8")
     return 0 if ok else 1
@@ -321,6 +359,10 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return liveflesh.serve()
+    if raw[:1] == ["--voicefx"]:  # ... and voice FX away from Warp: pedalboard/Praat are GPL-only (docs/LICENSING.md)
+        from ..audio.voice import fxworker
+
+        return fxworker.main(raw[1:])
     args = parse(argv)
     if args.version:
         print(f"orrun-fx {__version__}")

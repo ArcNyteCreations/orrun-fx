@@ -91,18 +91,19 @@ abi3 wheels (B50).
   are there). Bricks in a scene need their own format step if 2.7 changes the scene file. **B32** (corpus covers 18 of 76 node types and only checks
   that files open): golden output per node version for the shipped nodes.
 - [ ] Every shipped node has a version; nothing changed in place since its last version (CLAUDE.md rule).
-- [ ] MCP/command API reports a version; deprecation path written in the agent skill (UPGRADE_PATH checklist).
+- [x] MCP/command API reports a version; deprecation path written in the agent skill (UPGRADE_PATH checklist).
 - [ ] Cache formats (`.orc` frame cache, `orrunfx.stream/1`, `orrunfx.meshstream/1`, USD caches) documented as
   stable or marked experimental. The `stream/1` "bricks" kind (U1) ships in the candidate, so it is frozen (versioned, golden file) too.
 
 ### 2.5 Licences and components
-- [ ] Licence audit of everything bundled: GPL-3.0-or-later for our code; Z-Anatomy subset (CC BY-SA);
+- [x] Licence audit of everything bundled: GPL-3.0-or-later for our code; Z-Anatomy subset (CC BY-SA);
   Rajdhani + JetBrains Mono (OFL); Steam Audio (Apache); ZOZO build (Apache); MHR assets; Warp/Newton; Qt
   (LGPL via PySide6). Third-party notices file in the installer.
 - [x] `components.toml` matches what the candidate ships: ComfyUI/SDXL/IP-Adapter set dropped (owner decided),
   paused audio models hidden (`hidden`, B12), every remaining download pinned and hashed (B11/B13 done).
-- [ ] Clean-machine install test on Windows without Python, CUDA toolkit or Blender: app starts, no-GPU message
-  is clear and CPU fallback works, Components window installs ZOZO.
+- [x] Clean-machine install test on Windows without Python, CUDA toolkit or Blender: app starts, no-GPU message
+  is clear and CPU fallback works, Components window installs ZOZO. Automatic: windows-app job clean-machine, green
+  on run 49399162089; GPU path in the 4090 suite.
 
 ### 2.6 Gates re-run on the candidate commit (4090)
 - [ ] Phase 1 gate (rigid bodies in a tank).

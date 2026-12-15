@@ -248,7 +248,7 @@ pale blue glass.
 Doc `docs/FIELD_MODELING.md`. Done: F1-F4b (fields in graph, profiles/greebles, materials per part, live GPU view
 and BoxCutter-style tools) and FS1-FS6 (damage, melt/erosion/pour/acid, welds/morph/ice, field colliders, inner
 structure, growth).
-- **F6** clean quads with a measured gate: can start now on U2's quads and edge planes.
+- **F6** clean quads: built (Field Quad Remesh; gate passes on all four parts, docs/FIELD_MODELING.md "F6"). Next **F6b** regular quads (judge round 2026-12-14).
 - **Held:** F7 GPU meshing / adaptive cells (U2 views make it), new field-to-solver bridges (sim-contact welds,
   rigid or ZOZO vs fields, moulds: become U3 write-back).
 - **Dropped:** F5 splat output (U2 makes splats for export). **Replaced:** F8 sculpting -> M3.

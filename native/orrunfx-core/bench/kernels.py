@@ -122,7 +122,19 @@ def _brick_cases(scale: float) -> dict:
         idx = idx + (g.integers(0, t, n) * r * r).astype(np.int32)[:, None]
         return idx, w, g.uniform(0, 255, (n, 3)).astype(np.float32), np.full((t * r * r, 3), 128, np.float32), r * r
 
+    def dabs(u):  # a 16-dab sculpt stroke across the object, each dab a new generation
+        from orrunfx.unified import gen as GN
+
+        st = hard()[3]
+        g = GN.new_gen(st, use_native=u)
+        lo, hi = st.bounds()
+        for t in np.linspace(0.2, 0.8, 16):
+            c = lo + (hi - lo) * np.array([t, 0.5, 1.0])
+            g, _ = g.edit({"kind": "sphere", "centre": tuple(c), "radius": 8 * st.cell}, "offset", 0.0, st.cell)
+        return g
+
     return {
+        "brick_gen + 16 sculpt dabs (hard object, 256 cells)": dabs,
         "brick_build (hard object, 256 cells)": lambda u: B.BrickStore.from_field(hard()[0], hard()[1], edges=None, use_native=u),
         "brick_edges (hard object, 256 cells)": edges,
         "tile_lsq (1M samples, 30 steps)": lambda u: Q.lsq(*samples()[:4], 30, 0.02, samples()[4], use_native=u),
