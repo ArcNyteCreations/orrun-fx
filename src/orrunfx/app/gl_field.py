@@ -376,17 +376,25 @@ vec2 slab(vec3 o, vec3 d) {
     return vec2(max(max(n.x, n.y), max(n.z, 0.0)), min(f.x, min(f.y, f.z)));
 }
 
+vec3 gradient(vec3 x, float e) {
+    return vec3(1, -1, -1) * field(x + e * vec3(1, -1, -1)) + vec3(-1, -1, 1) * field(x + e * vec3(-1, -1, 1))
+         + vec3(-1, 1, -1) * field(x + e * vec3(-1, 1, -1)) + vec3(1, 1, 1) * field(x + e * vec3(1, 1, 1));
+}
+
 void main() {
     vec3 o = eye, d = normalize(wpos - eye);
     vec2 span = slab(o, d);
     float t = span.x, tp = t, far = span.y;
     bool hit = false;
-    float best = 1e9, tbest = t;  // the ray's closest pass in pixels: a near miss is a partly covered pixel
+    float best = 1e9, tbest = t, fbest = 0.0;  // the ray's closest pass in pixels: a near miss is a partly covered pixel
+    // A hit is a sign change, never "close to zero": a cut's distance (max(a, -b)) is only a lower bound, and where
+    // the cutter's face lies on the part's face (pockets, chamfers, knife slots reach a hair past it) the bound
+    // dips to about zero across the whole opening with no surface there. Stopping there drew the uncut face.
     for (int s = 0; s < STEPS; ++s) {
         float f = field(o + t * d);
         float tol = pixel * max(t, 1e-3);
-        if (f / tol < best) { best = f / tol; tbest = t; }
-        if (f < -tol) {  // stepped through: bisect back to the surface
+        if (f / tol < best) { best = f / tol; tbest = t; fbest = f; }
+        if (f < 0.0) {  // stepped through: bisect back to the surface
             float a = tp, b = t;
             for (int k = 0; k < 20; ++k) {
                 float m = 0.5 * (a + b);
@@ -394,9 +402,8 @@ void main() {
             }
             t = 0.5 * (a + b); hit = true; break;
         }
-        if (abs(f) < tol) { hit = true; break; }
         tp = t;
-        t += max(max(f, 0.0) / lip, 0.25 * tol);
+        t += max(f / lip, 0.25 * tol);
         if (t > far) break;
     }
     float cover = 1.0;
@@ -405,11 +412,15 @@ void main() {
         cover = clamp(1.0 - (best - 0.5), 0.0, 1.0);
         if (cover <= 0.0) discard;
         t = tbest;
+        // only if a surface is really there: a step past the bound toward it must land inside (a cut's opening
+        // has no surface, its gradient is about zero, and the probe stays outside or is NaN)
+        vec3 xb = o + t * d;
+        vec3 g = gradient(xb, max(pixel * t * 0.5, 1e-6));
+        if (!(field(xb - normalize(g) * (fbest + 0.5 * pixel * t)) < 0.0)) discard;
     }
     vec3 x = o + t * d;
     float e = max(pixel * t * 0.5, 1e-6);
-    vec3 N = normalize(vec3(1, -1, -1) * field(x + e * vec3(1, -1, -1)) + vec3(-1, -1, 1) * field(x + e * vec3(-1, -1, 1))
-                     + vec3(-1, 1, -1) * field(x + e * vec3(-1, 1, -1)) + vec3(1, 1, 1) * field(x + e * vec3(1, 1, 1)));
+    vec3 N = normalize(gradient(x, e));
     vec4 clip = viewProj * vec4(x, 1.0);
     gl_FragDepth = clamp(0.5 * clip.z / clip.w + 0.5, 0.0, 1.0);
     vec3 V = -d, L = normalize(light);
