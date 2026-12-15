@@ -175,3 +175,11 @@ def test_a_nightly_pod_gets_time_for_the_whole_nightly():
     assert on["workflow_dispatch"]["inputs"]["minutes"].get("default", "") == ""
     step = next(st for st in data["jobs"]["start"]["steps"] if "MINUTES" in st.get("env", {}))
     assert "'120'" in step["env"]["MINUTES"]
+
+
+def test_the_local_nightly_soak_is_capped_except_the_weekly_run():
+    # the 2-hour soak (CPU + GPU) held the 4090 for 5+ hours a night ahead of the day's GPU work (2026-12-15)
+    text = next(p for p in WORKFLOWS if p.name == "gpu-tests.yml").read_text(encoding="utf-8")
+    step = text[text.index("- name: Nightly extreme tests"):text.index("- name: Repeated GPU gates")]
+    assert "soak=30; fuzz=25" in step and "soak=120; fuzz=100" in step and "date -u +%u" in step
+    assert "ORRUNFX_SOAK_MINUTES: ${{" not in step  # no uncapped value set in the env
