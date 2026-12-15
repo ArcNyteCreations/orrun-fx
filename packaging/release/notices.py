@@ -32,7 +32,7 @@ ROOT = HERE.parents[1]
 POLICY = HERE / "licences.toml"
 TEXTS = HERE / "licence-texts"
 COMPONENTS = ROOT / "src" / "orrunfx" / "components" / "components.toml"
-OUR_OWN = ("orrunfx", "splatchar", "orrunfx-core")  # our GPL code (LICENSE.txt beside the notices), not third party
+OUR_OWN = ("orrunfx", "splatchar", "orrunfx-core", "orrunrender")  # our GPL code (LICENSE.txt beside the notices), not third party
 _LICENCE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|THIRDPARTY|THIRD_PARTY|OFL|AUTHORS)", re.I)
 
 # licence strings seen in metadata that are not SPDX, and what they mean
