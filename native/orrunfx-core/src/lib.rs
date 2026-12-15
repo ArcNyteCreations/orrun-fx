@@ -20,6 +20,7 @@ mod bricks;
 mod cache;
 mod chunks;
 mod concat;
+mod edges;
 mod lodsel;
 mod mesh;
 mod sdf;
@@ -427,6 +428,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bricks::brick_index, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_apron, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_find, m)?)?;
+    m.add_function(wrap_pyfunction!(edges::brick_edges, m)?)?;
     m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;

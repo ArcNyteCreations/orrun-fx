@@ -67,6 +67,10 @@ def brick_find(coords: list[NDArray[np.int32]], top0: list[int], dims: list[int]
 def brick_apron(coords: list[NDArray[np.int32]], sdf: list[NDArray[np.uint8]], origin: list[float], cell: float,
                 band: float, dense_top: bool, top0: list[int], dims: list[int], level: int, absent: float
                 ) -> NDArray[np.uint8]: ...
+def brick_edges(program: str, coords: list[NDArray[np.int32]], sdf: list[NDArray[np.uint8]], origin: list[float],
+                cell: float, band: float, dense_top: bool, top0: list[int], dims: list[int], far: float, cos_t: float,
+                cos10: float, batch: int, per: int, meshes: list[tuple[NDArray[np.float64], I64]] | None = None
+                ) -> tuple[NDArray[np.uint32], NDArray[np.uint8]]: ...
 
 # cache.rs: the frame cache (orrunfx.core.framecache)
 class CacheWriter:

@@ -349,7 +349,7 @@ class BrickStore:
                                    [int(x) for x in b1], int(batch), meshes)
             store.levels = [Level(c, s) for c, s in out]
             if edges is not None and store.levels and len(store.levels[0]):
-                find_edges(store, distance, edges, batch=batch)
+                find_edges(store, distance, edges, batch=batch, program=program, meshes=meshes, use_native=use_native)
             return store
         grid = np.stack(np.meshgrid(*[np.arange(b0[i], b1[i] + 1) for i in range(3)], indexing="ij"), -1)
         cand = grid.reshape(-1, 3)
@@ -1219,7 +1219,7 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
                                        [np.ascontiguousarray(lv.sdf, np.uint8) for lv in store.levels],
                                        [float(x) for x in store.origin], float(store.cell), float(store.band),
                                        bool(store.dense_top), [int(x) for x in top0], [int(x) for x in dims],
-                                       float(store.far()), float(angle), int(batch), int(per), meshes)
+                                       float(store.far()), edge_cos(angle), _COS10, int(batch), int(per), meshes)
         L.edge_cell, L.edge_planes = cid, planes
         return int(len(cid))
     cell = store.cell

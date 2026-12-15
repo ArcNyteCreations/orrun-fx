@@ -665,5 +665,6 @@ TWINS: dict[str, tuple[str, str]] = {
     "brick_index": ("orrunfx.unified.layout.index", BIT_EXACT),
     "brick_find": ("orrunfx.unified.layout.lookup", BIT_EXACT),
     "brick_apron": ("orrunfx.unified.bricks.apron", BIT_EXACT),
+    "brick_edges": ("orrunfx.unified.bricks.find_edges", BIT_EXACT),
 }
 

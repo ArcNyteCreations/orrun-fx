@@ -497,10 +497,14 @@ stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
 - `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
   the same program in the same batches. Also builds from an exact triangle-mesh distance (`meshsdf`: BVH,
   angle-weighted pseudonormal sign; same bits as the brute-force numpy twin). Without the core, meshes over
-  `meshsdf.TWIN_MAX` triangles fall back to the old sampled approximation (`materials.mesh_distance`).
+  `meshsdf.TWIN_MAX` triangles use Warp's BVH (`materials.exact_mesh_distance`).
+- `brick_edges`: the sharp-edge pass (`find_edges`) for a program or mesh: same bits as the numpy code sampling
+  the same program through `sdf_eval`. The numpy side keeps every sum in a fixed order for this (`_dot3`,
+  `_seq_sum`, Cramer's rule in `_solve3` for the corner point), and the Rust side follows numpy's NaN and tie
+  rules for max, min, argmax, argmin and median.
 - `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
   and the 9^3 apron built on it.
 
 Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds in 0.48 s instead of 3.06 s
-(303 to 143 MB over start); with sharp edges, 6.3 s instead of 12.6 s (the edge pass is still numpy). The
+(303 to 143 MB over start); with sharp edges, 1.9 s instead of 12.6 s (417 MB peak RSS against 584 MB). The
 SciFi helmet's bricks take 18 s instead of 505 s. The apron is 20x faster.
