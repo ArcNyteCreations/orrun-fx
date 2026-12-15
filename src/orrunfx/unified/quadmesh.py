@@ -98,9 +98,9 @@ def _one_corner_each(V: np.ndarray, ce: np.ndarray, corner: np.ndarray, T: np.nd
     ci = np.nonzero(corner)[0]
     if len(ci) < 2:
         return corner, T
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    pairs = cKDTree(V[ci]).query_pairs(reach, output_type="ndarray")
+    pairs = KDTree(V[ci]).query_pairs(reach, output_type="ndarray")
     if not len(pairs):
         return corner, T
     lab = _components(len(ci), pairs)
@@ -304,7 +304,7 @@ def _cluster(d: Dense, h: float, keep_corners: bool) -> np.ndarray:
 
 def _level(d: Dense, lab: np.ndarray, spacing: float) -> Level:
     _, lab = np.unique(lab, return_inverse=True)
-    n = int(lab.max()) + 1
+    n = int(np.max(lab)) + 1
     a = d.area + 1e-30
     cnt_a = np.bincount(lab, a, n)
     V = _bincount3(lab, d.V * a[:, None], n) / cnt_a[:, None]
@@ -417,7 +417,7 @@ def _orient_sweep(lv: Level, g: _Graph, Q: np.ndarray) -> None:
 def _pin_orient(lv: Level, Q: np.ndarray, idx: np.ndarray | None = None) -> None:
     sel = (lv.crease & ~lv.corner) if idx is None else None
     if idx is None:
-        idx = np.nonzero(sel)[0]
+        idx = np.flatnonzero(sel)
     else:
         idx = idx[lv.crease[idx] & ~lv.corner[idx]]
     if len(idx):
@@ -560,7 +560,7 @@ def orient_global(lv: Level, curv: float = 0.1) -> np.ndarray:
 
     tgt = np.zeros(n, np.complex128)
     lam = np.zeros(n)
-    if curv and lv.Kdir is not None:
+    if curv and lv.Kdir is not None and lv.Kw is not None:
         lam = curv * lv.Kw * np.bincount(np.concatenate([i, j]), np.concatenate([w, w]), n)
         tgt = np.exp(4j * angle(lv.Kdir))
     A = coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsr()
@@ -743,7 +743,7 @@ def extract_graph(lv: Level, Q: np.ndarray, O: np.ndarray, S: np.ndarray) -> Gra
     same = (ad == 0) & (np.linalg.norm(O[i] - O[j], axis=1) < 0.3 * np.minimum(S[i], S[j]))
     lab = _components(len(lv.V), lv.E[same])
     _, lab = np.unique(lab, return_inverse=True)
-    n = int(lab.max()) + 1
+    n = int(np.max(lab)) + 1
     a = lv.area
     sa = np.bincount(lab, a, n)
     # cluster position: area-weighted mean of the lattice points (corners and creases pull it to themselves)
@@ -998,7 +998,7 @@ class _Faces:
     """Polygons with an edge -> faces map kept up to date as faces change."""
 
     def __init__(self, faces: list):
-        self.f = [list(x) for x in faces]
+        self.f: list = [list(x) for x in faces]  # a face, or None once it is gone
         self.ef: dict = {}
         for i, x in enumerate(self.f):
             self._add(i, x)
@@ -1084,9 +1084,9 @@ def pair_triangles(P: np.ndarray, faces: list, sharp: set, reach: int = 12) -> l
                     q.append((j, dpt + 1))
         if goal is None:
             continue
-        path = [goal]
-        while prev[path[-1]] is not None:
-            path.append(prev[path[-1]])
+        path: list[int] = [goal]
+        while (back := prev[path[-1]]) is not None:
+            path.append(back)
         path = path[::-1]  # t0, quads..., goal
         saved = [(i, fs.f[i]) for i in path]
         tri = t0
@@ -1191,14 +1191,14 @@ class _Creases:
     along both), for snapping points onto the nearest crease, and the corners."""
 
     def __init__(self, d: Dense):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         sel = d.on_crease & ~d.corner
         self.P, self.T = d.V[sel], d.T[sel]
         self.reach = d.cell
-        self.tree = cKDTree(self.P) if len(self.P) else None
+        self.tree = KDTree(self.P) if len(self.P) else None
         self.corners = d.V[d.corner]
-        self.ctree = cKDTree(self.corners) if len(self.corners) else None
+        self.ctree = KDTree(self.corners) if len(self.corners) else None
 
     def snap(self, p: np.ndarray, k: int = 6):
         """Closest points on the crease lines (each clipped to a cell either side of its vertex), their
@@ -1349,13 +1349,13 @@ def _folded(P: np.ndarray, Fa: np.ndarray, nrm: np.ndarray) -> np.ndarray:
 def _thin_features(d: Dense, width: float) -> bool:
     """Whether two creases run side by side (parallel tangents) less than ``width`` apart somewhere: a groove's
     or a rib's two walls. Neighbours along the same crease are not counted (their offset is along it)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     sel = np.nonzero(d.on_crease & ~d.corner)[0]
     if len(sel) < 2:
         return False
     P, T = d.V[sel], d.T[sel]
-    pairs = cKDTree(P).query_pairs(width, output_type="ndarray")
+    pairs = KDTree(P).query_pairs(width, output_type="ndarray")
     if not len(pairs):
         return False
     a, b = pairs[:, 0], pairs[:, 1]
@@ -1564,7 +1564,7 @@ def open_edges(polys: list) -> int:
     if not polys:
         return 0
     e = np.concatenate([np.stack([np.asarray(f), np.roll(np.asarray(f), -1)], 1) for f in polys]).astype(np.int64)
-    n = int(e.max()) + 1
+    n = int(np.max(e)) + 1
     k = e[:, 0] * n + e[:, 1]
     u, c = np.unique(k, return_counts=True)
     rev = e[:, 1] * n + e[:, 0]
@@ -1634,7 +1634,7 @@ def quality(
     pts = np.concatenate(pts)
     dist = np.abs(np.asarray(fn.distance(pts), np.float64)) if fn is not None else np.zeros(1)
     out["distance_p95"] = float(np.percentile(dist, 95) / size)
-    out["distance_max"] = float(dist.max() / size)
+    out["distance_max"] = float(np.max(dist) / size)
     # sharp edges: the true creases (dense dual contouring edges whose faces meet at more than the angle),
     # sampled every tenth of an edge; a sample counts when a mesh edge running the same way passes within a tenth
     # of the target edge length
@@ -1650,10 +1650,10 @@ def quality(
         S = (A[:, None] + (Bv - A)[:, None] * tt[None, :, None]).reshape(-1, 3)
         Sw = np.repeat(L / 4, 4)
         Sd = np.repeat(_unit(Bv - A), 4, 0)
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         ea, eb = V[E[:, 0]], V[E[:, 1]]
-        tree = cKDTree(0.5 * (ea + eb))
+        tree = KDTree(0.5 * (ea + eb))
         k = min(8, len(E))
         _, idx = tree.query(S, k)
         idx = idx.reshape(len(S), -1)
@@ -1980,7 +1980,7 @@ def uv_stretch(qm: QuadMesh) -> dict:
         return {}
     okA = totA = 0.0
     for c in np.unique(qm.chart):
-        faces = np.nonzero(qm.chart == c)[0]
+        faces = np.flatnonzero(qm.chart == c)
         T, own = _tris_of(qm.F, faces)
         # per-corner UVs of the triangles
         f = qm.F[faces]
