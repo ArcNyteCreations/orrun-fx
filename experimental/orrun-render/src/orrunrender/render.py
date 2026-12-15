@@ -44,6 +44,7 @@ from . import volume as volume_mod
 from .principled import PMat, closures_eval, closures_sample, closures_setup, safe_div4
 from .field_gpu import FILTER as FIELD_FILTER
 from .field_gpu import SEAM as FIELD_SEAM
+from .field_gpu import SHELL_PIX, shell_moved, shell_point
 from .field_gpu import (FieldShade, FieldTree, FieldUpload, colour_texels, field_normals, texel_linear, field_shade, field_trace, shade_colour,
                         shade_skin_a, shade_skin_b,
                         shade_occlusion, shade_roughmetal)
@@ -69,6 +70,8 @@ class Hit:
     fn: wp.vec3  # strand hits (FR8): the curve's tangent
     fg: wp.vec3  # FR3: field hits' geometric normal (the surface actually hit; ``normal`` is the smooth one)
     eps: float  # FR8: how far new rays leave the hit's surface: RAY_EPS, a fine field's 0.05 cell, 0 on a strand
+    fm: wp.mat33  # FR9: field hits' local -> world normal map (FieldHit.nm; carries a shell's map)
+    ftet: int  # FR9: the shell tet a field hit came through (-1: none), for its motion
 
 
 @wp.struct
@@ -206,6 +209,7 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
     h.prim = -1
     h.eps = RAY_EPS
     h.fb = -1
+    h.ftet = -1
     q = wp.mesh_query_ray(mesh, o, d, tmax)
     if q.result:
         h.t = q.t
@@ -239,6 +243,8 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
             h.fn = sh.tangent
             h.fp = wp.vec3(sh.radius, 0.0, 0.0)
             h.eps = 0.0
+        h.fm = fh.nm
+        h.ftet = fh.tet
     done = int(-1)
     more = int(1)
     while more == 1:
@@ -866,6 +872,7 @@ class GBuf:
     nrm: wp.array(dtype=wp.vec3)
     alb: wp.array(dtype=wp.vec3)
     ins: wp.array(dtype=int)  # FR4: the field instance the point belongs to (-1 = static), for its motion
+    prv: wp.array(dtype=wp.vec3)  # FR9: a shell-carried point's position at the previous frame (ins = SHELL_PIX)
     on: int
 
 
@@ -876,6 +883,7 @@ def gbuf_alloc(npix: int, device, on: bool) -> GBuf:
     g.nrm = wp.zeros(n, dtype=wp.vec3, device=device)
     g.alb = wp.zeros(n, dtype=wp.vec3, device=device)
     g.ins = wp.full(n, -1, dtype=int, device=device)
+    g.prv = wp.zeros(n, dtype=wp.vec3, device=device)
     g.on = int(on)
     return g
 
@@ -1627,7 +1635,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             deposit(c, bounce, PASS_EMIT, mat_lg[m], pw_d, pw_g, pix, npix, passes, lg)
                     albedo = mat_albedo[m]
                     if h.kind == 3:  # FR2: the field's tiles
-                        fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal)
+                        fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                         albedo = shade_colour(gbvh.fld, fs, albedo)
                 elif h.kind == 2:
                     albedo = g_albedo[h.prim]
@@ -1652,6 +1660,9 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                             gb.nrm[pix] = n
                             if h.kind == 3:
                                 gb.ins[pix] = h.prim
+                                if h.ftet >= 0:  # FR9: a posed body moves point by point
+                                    gb.ins[pix] = SHELL_PIX
+                                    gb.prv[pix] = shell_moved(gbvh.fld, h.ftet, x, 1)
                         ga = albedo
                         if h.kind == 1:
                             if wp.length_sq(mat_emit[tri_mat[h.prim]]) > 0.0:
@@ -2367,7 +2378,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                             deposit4(c4, lam, cmf, bounce, PASS_EMIT, mat_lg[m], pw_d, pw_g, pix, npix, passes, lg)
                     albedo = refl4(mat_refl[m], lam)
                     if h.kind == 3:  # FR2: the field's tiles, a spectrum per texel blended like the RGB read
-                        fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal)
+                        fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                         if fs.ok == 1 and gbvh.fld.inst_r[h.prim][0] > 0:
                             albedo = field_refl4(gbvh.fld, fs, lam)
                 elif h.kind == 2:
@@ -2668,7 +2679,7 @@ def surface_diffuse(kind: int, prim: int, tri_mat: wp.array(dtype=int), mat_albe
         alb = mat_albedo[m]
         pid = mat_pidx[m]
         if kind == 3:
-            fs = field_shade(fld, prim, h.fb, h.fp, h.fn, h.normal)
+            fs = field_shade(fld, prim, h.fb, h.fp, h.fn, h.normal, h.fm)
             alb = shade_colour(fld, fs, alb)
     else:
         alb = g_albedo[prim]
@@ -2706,9 +2717,21 @@ def field_site(cd: CacheData, fld: FieldTree, inst: int, b: int, j: int) -> Fiel
                  mi[0, 2] * nl[0] + mi[1, 2] * nl[1] + mi[2, 2] * nl[2])
     r.n = wp.normalize(gw)
     cw = wp.length(wp.transform_vector(m, nl * c))  # a cell, measured along the normal in world units
+    patch = cw
+    sh = fld.inst_shell[inst]
+    if sh >= 0:  # FR9: the entry is glued to the rest bricks; its site follows the posed shell
+        sp = shell_point(fld, sh, r.x)
+        if sp.tet >= 0:
+            na = wp.transpose(sp.a) * r.n
+            ln = wp.length(na)
+            if ln > 0.0:
+                r.x = sp.x
+                r.n = na / ln
+                cw = cw / ln  # a rest length along the normal, posed (skin stretches in its plane)
+                patch = patch / wp.max(wp.pow(wp.abs(wp.determinant(sp.a)), 1.0 / 3.0), 1.0e-6)
     r.off = 0.05 * cw
     r.o = r.x + r.n * wp.max(RAY_EPS, r.off)
-    r.patch = cw * 8.0 / float(wp.max(cd.f_res, 1))
+    r.patch = patch * 8.0 / float(wp.max(cd.f_res, 1))
     return r
 
 
@@ -3370,6 +3393,7 @@ class Renderer:
         self._f_now = np.array([np.vstack([np.asarray(f.matrix, np.float64)[:3], [0, 0, 0, 1]]) for f in scene.fields]
                                ).reshape(-1, 4, 4)
         self._f_last = self._f_now.copy()
+        self._sh_last = [sh.posed_shell for sh in self.fields.shells]  # FR9: the shells at the last cached render
         self._unbiased = False
         self.field_prev = wp.array(np.tile(np.eye(4, dtype=np.float32), (max(len(scene.fields), 1), 1, 1)),
                                    dtype=wp.mat44, device=dev)
@@ -3650,6 +3674,24 @@ class Renderer:
         if self.cache is not None and self.cache.field is not None:
             self.cache.data.f_m.assign(self._f_now.astype(np.float32))
 
+    def pose_shell(self, k: int, verts, normals=None) -> None:
+        """FR9: shell ``k`` (``FieldUpload.shells``, in scene order) takes a new pose: the skin sheet's posed
+        vertices (and normals; default from the posed triangles). Its bricks, tiles and cache entries stay glued to
+        the rest store, so the cache keeps its light; the next ``render`` writes each point's motion since the last
+        one into the G-buffer, so the denoiser keeps its history. Samples so far are dropped (``reset``)."""
+        if not 0 <= int(k) < len(self.fields.shells):
+            raise IndexError(f"shell {k}: the scene has {len(self.fields.shells)}")
+        sh = self.fields.shells[int(k)]
+        was = sh.posed, sh.posed_normals
+        sh.pose(verts, normals)
+        try:
+            self.fields.set_shell(int(k), prev=self._sh_last[int(k)])
+        except ValueError:  # a refused (folded) pose leaves the shell as it was drawn
+            sh.posed, sh.posed_normals = was
+            raise
+        self.gtree.fld = self.fields.tree
+        self.reset()
+
     def motion_to_prev(self) -> np.ndarray:
         """Per field instance, world now -> world at the previous ``render`` (4x4); identity for still ones."""
         return np.einsum("nij,njk->nik", self._f_last, np.linalg.inv(self._f_now)) if len(self._f_now) else np.zeros((0, 4, 4))
@@ -3661,6 +3703,9 @@ class Renderer:
             # FR4: the motion since the last cached render (the one that writes the G-buffer the denoiser reads)
             self.field_prev.assign(self.motion_to_prev().astype(np.float32))
             self._f_last = self._f_now.copy()
+            for k, sh in enumerate(self.fields.shells):  # FR9: posed bodies move point by point
+                self.fields.set_shell_prev(k, self._sh_last[k])
+                self._sh_last[k] = sh.posed_shell
         cam = self.scene.camera
         pos, right, up, fwd = cam.basis()
         tan_half = math.tan(math.radians(cam.fov_deg) / 2)

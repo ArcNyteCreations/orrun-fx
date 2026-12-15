@@ -218,3 +218,48 @@ doc section "Photoreal humans in extreme close-up" places the work:
   field is the far-below-pixel (fur) lobe.
 - Open: cubic intersector if memory needs it, fibre-volume LOD for dense far pelts (not needed yet),
   vellus look (pale fibres, specular) to be tuned against the owner's macro photos in FR7.
+
+## FR9 done (posed bodies through shell maps) - branch claude/project-thread-29w7i9 (on FR6 t30huj + U2 nbemfu)
+- `orrunrender.shell.ShellMap` (CPU reference + the shell's geometry): the skin sheet's triangles extruded into a
+  prism shell (per-vertex depth under / height over), each prism cut into 3 tets by a global vertex-order rule so
+  shared quads take one diagonal (tets meet face to face). `ShellMap.build(rest, tris, inner, outer, subdivide=1)` (defaults 2 mm layers);
+  `pose(verts)` takes the solver's own vertices; `Scene.add_field(..., shell=sh)` (instances sharing one ShellMap
+  are posed together, `matrix` places each store in the shell's rest world; heroes blend within their own shell).
+- GPU (`field_gpu._shell/_shell_tet`): a posed tet is an exact affine map to rest, so the ray's piece in it is a
+  rest-world ray with the same t; the shell's instances (plain or hero) are walked on it, clipped to the tet's span
+  (widened by 1e-5 so shared faces leave no gap). Tets come in batches of 8 from the shell's BVH (no nested BVH
+  queries). `ng` = the hit tet's map (the surface hit); the shading normal and normal tiles go through the blended
+  vertex maps (`FieldHit.nm`, `Hit.fm`): continuous across tets.
+- Renderer conditions: no tet facets in shading (test: the shading normal turns no faster at tet changes than
+  inside a tet; the per-tet map jumps there); per-brick displacement bounds stay in rest space, and the upload refuses
+  a shell that doesn't hold a store's surface with its deepest relief to spare (`ShellMap.coverage`, also catches
+  self-overlap); recipe read at the rest point (seamless by construction); relief fades by the footprint in rest
+  units (`tet_s` = cbrt det(posed -> rest)).
+- Measured (CPU, finger capsule r 8 mm, 1 mm cell, 50 deg bend): GPU vs CPU reference t 2 um at 6 cm, normals
+  < 0.1 deg; identity and rigid poses equal the plain/moved store (t < 1e-6). Geometry is piecewise linear, so the
+  posed surface kinks at tet faces by the posed turn between neighbouring sheet triangles (sheet dihedral, p99 / max,
+  posed finger): 9 / 21 deg (~26 um deep) on the solver sheet, 5.7 / 10.7 deg (~6.5 um) after the default 1 Loop
+  step, 3.4 / 5.4 deg (~1.6 um) after 2. Shading never shows them; silhouettes may at macro, so macro hero stores
+  take `subdivide=2`.
+- Cost (CPU, 64 px, posed finger, ray rate vs the plain store): 0 steps 3.1x / 2.2x (1 mm / 0.5 mm layers), 1 step
+  7.2x / 4.8x, 2 steps 26.7x / 13.8x. Rays pay per tet crossed, so thin layers and few steps win; the posed finger
+  bench uses 0.5 mm layers. First cut was 2000x: nearest-first batches of 8 tets, walks started at the tet entry
+  (not the ray origin) and stopping once a batch starts past the best hit. A tet-adjacency walk was rejected:
+  posed shells overlap in contact and need the BVH order. 4090 numbers come from the renderer-bench step
+  "FR9 posed body through a shell map" (`python -m orrunrender.bench.shell`).
+- Layers: depth at most CURVE_SHARE of the radius of curvature, and at most 0.45 of the clear room to any other part
+  of the sheet (probed in every direction, `_clear_kernel`), so side-by-side fingers' shells never overlap. In a pose,
+  a crease tighter than at rest squeezes the layer (down to 2%) instead of folding it; an LBS pinch past that is
+  refused with a count (`set_shell`; `Renderer.pose_shell` then keeps the drawn pose). The sheet itself maps the
+  same either way. Hero blends read only plain instances of their own space (shell group): a shell's rest world and
+  the posed world never mix. Upload coverage samples up to 200k surface cells; a cache site just outside every rest
+  tet takes its nearest tet's closest point.
+- Caches stay on rest facings; their update sites follow the shell (`shell_point`: rest-tet BVH point query, same
+  barycentrics on the posed tet). Motion: `Renderer.pose_shell(k, verts)`; the G-buffer marks shell pixels
+  (`SHELL_PIX`) with their previous position per pixel (`GBuf.prv`), the denoiser reprojects with it; the Vector pass
+  uses `ShellMap.prev/next`. SSS walks trace the posed surface itself (world space, exact stretch), not rest space
+  with a stretch factor: the walk already uses only ray crossings.
+- Bench scene `bench.scenes.posed_finger` (capsule_mesh, field_capsule, bend). Tests `tests/test_field_shell.py`.
+- Open: curved (non-linear) prism maps if 3 um kinks show at FR7; the denoiser compares a shell pixel's history
+  normal as it is now (a fast-turning patch may restart its history); per-frame `set_shell` round-trips the arrays
+  through the host (fine for one character, revisit for crowds).
