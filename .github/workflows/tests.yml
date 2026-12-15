@@ -53,7 +53,8 @@ jobs:
       # PRs and the merge queue split the Linux and Windows tests over parallel runners (GitHub Team: 60 jobs);
       # every shard job reads the same times map (exact cache key), so the split is the same in all of them
       # Part counts are repository variables (Settings > Variables), so they follow the runner limit without a PR:
-      # CI_PR_SHARDS (default 2) and CI_QUEUE_SHARDS (default 3; raise both once 60 runners are confirmed). Under a low job cap fewer parts finish sooner.
+      # CI_PR_SHARDS (default 4) and CI_QUEUE_SHARDS (default 6), sized for Team's 60 jobs (35+ seen running at once,
+      # Dec 15). Under a low job cap set them lower: fewer parts finish sooner.
       shards: ${{ steps.parts.outputs.list }}
       nshards: ${{ steps.parts.outputs.n }}
       # Windows parts: as above on PRs and in the queue; main and nightly full runs split in CI_MAIN_WIN_SHARDS
@@ -67,8 +68,8 @@ jobs:
     steps:
       - id: parts
         env:
-          PR_N: ${{ vars.CI_PR_SHARDS || '2' }}
-          QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '3' }}
+          PR_N: ${{ vars.CI_PR_SHARDS || '4' }}
+          QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '6' }}
           MAIN_WIN_N: ${{ vars.CI_MAIN_WIN_SHARDS || '3' }}
         run: |
           case "${{ github.event_name }}" in pull_request) n=$PR_N; w=$PR_N ;; merge_group) n=$QUEUE_N; w=$QUEUE_N ;; *) n=1; w=$MAIN_WIN_N ;; esac
@@ -96,7 +97,11 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
-          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename')
+          # No file list (API rate limit, outage): run everything rather than fail the required checks.
+          if ! files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename'); then
+            echo "::warning::Could not list the PR's files (GitHub API); running every job."
+            printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
+          fi
           # packages/splatchar has its own char-* workflows, and nothing in src/orrunfx imports it yet
           # (drop that pattern once the app depends on the package, phase M2). experimental/ (Orrun Render)
           # likewise has its own renderer-* workflows and nothing imports it.
@@ -154,7 +159,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: src
         run: |
-          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[] | {filename, status, patch} | tojson' > "$RUNNER_TEMP/changed.txt"
+          if ! gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[] | {filename, status, patch} | tojson' > "$RUNNER_TEMP/changed.txt"; then
+            echo "::warning::Could not list the PR's files (GitHub API); running every test."; echo "tests=all" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           sel=$(python3 -m orrunfx.cloud.impact select --changed "$RUNNER_TEMP/changed.txt" --map impact-map.json || echo all)
           if [ "$sel" = all ]; then echo "tests=all"; elif [ -z "$sel" ]; then echo "tests=none"; else echo "tests=$(echo $sel)"; fi >> "$GITHUB_OUTPUT"
           echo "$sel"

@@ -42,7 +42,6 @@
   "main_window:realtime_btn",
   "main_window:redo_btn",
   "main_window:solid_btn",
-  "main_window:tool_buttons",
   "main_window:workspace_buttons",
   "main_window:ws_menu_btn",
   "stage/window:add_btn",
