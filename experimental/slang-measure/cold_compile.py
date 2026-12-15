@@ -31,6 +31,7 @@ def child(backend: str, cache: Path) -> None:
     wp.config.kernel_cache_dir = str(cache / "warp")
     wp.config.quiet = True
     wp.init()
+    print("WARP_CACHE " + str(wp.config.kernel_cache_dir))
     import scenes as S
 
     sc = S.fr1("hard", 64, 64)
@@ -53,7 +54,8 @@ def child(backend: str, cache: Path) -> None:
     tr.trace()
     tr.sync()
     t1 = time.perf_counter()
-    print("RESULT " + json.dumps({"s": t1 - t0, "import_s": t0 - t_import}))
+    files = sum(1 for _ in (cache / "warp").rglob("*"))
+    print("RESULT " + json.dumps({"s": t1 - t0, "import_s": t0 - t_import, "warp_cache_files": files}))
 
 
 def run_one(backend: str, cache: Path, timeout: int = 3600) -> dict:
@@ -61,6 +63,7 @@ def run_one(backend: str, cache: Path, timeout: int = 3600) -> dict:
     env["OPTIX_CACHE_PATH"] = str(cache / "optix")
     env["__GL_SHADER_DISK_CACHE_PATH"] = str(cache / "nv")
     env["__GL_SHADER_DISK_CACHE"] = "1"
+    env["WARP_CACHE_PATH"] = str(cache / "warp")
     for k in ("optix", "nv", "warp", "slang"):
         (cache / k).mkdir(parents=True, exist_ok=True)
     try:
@@ -86,7 +89,7 @@ def main():
             cache = Path(td)
             cold = run_one(be, cache)
             warm = run_one(be, cache) if "error" not in cold else {}
-        r = {"cold_s": cold.get("s"), "warm_s": warm.get("s")}
+        r = {"cold_s": cold.get("s"), "warm_s": warm.get("s"), "cold_warp_cache_files": cold.get("warp_cache_files")}
         if "error" in cold:
             r["error"] = cold["error"]
         res[be] = r

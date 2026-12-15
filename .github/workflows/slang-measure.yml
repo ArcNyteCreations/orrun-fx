@@ -40,6 +40,13 @@ jobs:
           "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" "slangpy==0.43.1" flip-evaluator \
             "PySide6-Essentials>=6.8"
           "$VPY" -m pip install -q "warp-optix==0.4.0" || echo "::warning::warp-optix did not install on this Python"
+          # Slang's CUDA backend compiles with NVRTC, which the driver doesn't ship: take it from NVIDIA's wheel
+          "$VPY" -m pip install -q "nvidia-cuda-nvrtc>=13,<14" || "$VPY" -m pip install -q "nvidia-cuda-nvrtc-cu12" || true
+          NVRTC=$(find .svenv -iname 'nvrtc64*.dll' | grep -v -i builtins | head -1 || true)
+          if [ -n "$NVRTC" ]; then
+            CP=$(cd "$(dirname "$NVRTC")/.." && pwd -W 2>/dev/null || cd "$(dirname "$NVRTC")/.." && pwd)
+            echo "CUDA_PATH=$CP" >> "$GITHUB_ENV"; echo "NVRTC at $NVRTC (CUDA_PATH=$CP)"
+          else echo "::warning::no nvrtc dll found"; fi
           "$VPY" -m pip list 2>/dev/null | grep -i -E "warp|slang|optix|pyside|numpy|flip"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - name: Rays/s and per-ray match (FR1 bricks, 10k instances, 2M hair segments, 2M triangles)

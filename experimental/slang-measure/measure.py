@@ -53,23 +53,33 @@ def compare(o, h, ow, hw, rays, img_wh=None) -> dict:
     return r
 
 
-def timed(tr, min_s: float, max_reps: int = 60) -> dict:
+REPEATS = 5
+
+
+def timed(tr, min_s: float, max_reps: int = 400) -> dict:
+    """First launch (incl. any compile), then REPEATS timed batches; the best batch counts (the 4090 also drives
+    the owner's desktop, so the slower batches measure other work), all batches are kept."""
     t0 = time.perf_counter()
     tr.trace()
     tr.sync()
     first = time.perf_counter() - t0
-    tr.trace()
-    tr.sync()
-    reps = 0
-    t0 = time.perf_counter()
-    while True:
+    for _ in range(3):
         tr.trace()
-        reps += 1
-        if reps >= 3 and (reps >= max_reps or time.perf_counter() - t0 > min_s):
-            break
     tr.sync()
-    dt = (time.perf_counter() - t0) / reps
-    return {"first_s": first, "ms": dt * 1e3, "mrays_s": tr.n / dt / 1e6, "reps": reps}
+    batches = []
+    for _ in range(REPEATS):
+        reps = 0
+        t0 = time.perf_counter()
+        while True:
+            tr.trace()
+            reps += 1
+            if reps >= 3 and (reps >= max_reps or time.perf_counter() - t0 > min_s / REPEATS):
+                break
+        tr.sync()
+        batches.append((time.perf_counter() - t0) / reps)
+    dt = min(batches)
+    return {"first_s": first, "ms": dt * 1e3, "mrays_s": tr.n / dt / 1e6,
+            "ms_batches": [b * 1e3 for b in batches], "ms_median": float(np.median(batches)) * 1e3}
 
 
 def make(backend: str, scene, args):
@@ -336,7 +346,7 @@ def main():
     ap.add_argument("--strands", type=int, default=100_000)
     ap.add_argument("--segs", type=int, default=20)
     ap.add_argument("--tri-u", type=int, default=1000)
-    ap.add_argument("--min-s", type=float, default=1.0)
+    ap.add_argument("--min-s", type=float, default=2.0)
     ap.add_argument("--brute", type=int, default=200)
     args = ap.parse_args()
     out = Path(args.out)
